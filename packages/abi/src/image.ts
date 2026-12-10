@@ -1,0 +1,330 @@
+// The system image as it is served and kept (packages/image builds it): a manifest listing every
+// file with the hash of its contents, and a blob for each hash. A blob is fetched the first time
+// it is wanted and kept in the browser's private file storage, so later visits need no network.
+// HTTPFS (the filing system at "/") reads the image through this; so does the page, for the few
+// files of the desktop's look it needs before any module runs. From format 5 the
+// list itself is in pieces: manifest.json holds the top of the tree, and a large
+// directory's part is a blob of its own, read when something there is first looked for.
+import { bundleMembers } from "./bundle.ts";
+
+export { bundleMembers };
+
+/**
+ * `packed`: the blob is served gzipped, as blobs/<hash>.gzip (the hash is of what it holds unpacked).
+ * `bundle`: the file is fetched with the other small files under that directory, in one blob (format 4).
+ */
+export interface ManifestFile { hash: string; size: number; mode: number; packed?: number; bundle?: string }
+/**
+ * A bundle: one blob holding the contents of every file whose `bundle` names it, each distinct
+ * content once, in the order of the files' paths (sorted as strings), one after another.
+ */
+export interface ManifestBundle { hash: string; size: number; packed?: number }
+/**
+ * A piece of the list (format 5): a blob of JSON, a ManifestPiece, named by its hash. `group`: the
+ * directory is that group's, with `mode` its own: the sign-in gate gives the piece, and
+ * every blob only it names, only to the group's members.
+ */
+export interface ManifestPieceRef { hash: string; size: number; packed?: number; group?: string; mode?: number }
+/**
+ * Format 1: files only. Format 2 adds `links`, each path's symbolic link and what it holds. Format 3
+ * adds `packed`. Format 4 adds `bundles` (by directory) and a file's `bundle`. Format 5
+ * adds `pieces`: what is under each of those directories is listed in that piece, not here, and is
+ * read the first time something there is looked for; and `whole`, the whole image's entries and bytes.
+ * (Once pieces are read, ImageStore's `manifest` holds what they listed too.)
+ */
+export interface Manifest {
+  format: number; files: Record<string, ManifestFile>; links?: Record<string, string>; bundles?: Record<string, ManifestBundle>;
+  pieces?: Record<string, ManifestPieceRef>; whole?: { entries: number; bytes: number };
+}
+/** A piece's contents: its directory, and the files, links, bundles and pieces under it. */
+export interface ManifestPiece { format: 5; piece: string; files: Record<string, ManifestFile>; links: Record<string, string>; bundles: Record<string, ManifestBundle>; pieces: Record<string, ManifestPieceRef> }
+
+/** Where fetched blobs (and the last manifest) are kept between visits. */
+export interface BlobCache {
+  get(name: string): Promise<Uint8Array | null>;
+  put(name: string, data: Uint8Array): Promise<void>;
+}
+
+/** A directory of the origin's private file system, where there is one; otherwise memory. */
+export async function openBlobCache(name = "ossys-image"): Promise<BlobCache> {
+  const storage = (globalThis as { navigator?: { storage?: { getDirectory?: () => Promise<FileSystemDirectoryHandle> } } }).navigator?.storage;
+  if (storage?.getDirectory) {
+    try {
+      const dir = await (await storage.getDirectory()).getDirectoryHandle(name, { create: true });
+      return {
+        async get(name) {
+          try {
+            return new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer());
+          } catch {
+            return null;
+          }
+        },
+        async put(name, data) {
+          const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
+          await writable.write(data as Uint8Array<ArrayBuffer>);
+          await writable.close();
+        },
+      };
+    } catch {
+      // Private browsing and some embedded contexts refuse storage. Carry on without it.
+    }
+  }
+  const memory = new Map<string, Uint8Array>();
+  return { get: async (name) => memory.get(name) ?? null, put: async (name, data) => { memory.set(name, data); } };
+}
+
+/** Blobs larger than this are not held in memory once read (see ImageStore's blob). */
+export const HELD_UP_TO = 4 << 20;
+
+/** Kept blobs of this size or more are taken as checked when they were kept (see ImageStore's #fetchBlob). */
+export const TRUSTED_KEPT = 1 << 20;
+
+/**
+ * Thrown when the server behind a sign-in gate answers that the session has ended:
+ * 401, or a redirect to its sign-in page. The page hears of it on the channel `ossys-session` and
+ * offers "Sign in again"; the read can be tried again after.
+ */
+export class SignedOutError extends Error {
+  constructor() { super("the session with OSSys's server has ended: sign in again"); this.name = "SignedOutError"; }
+}
+
+/** The channel the page and the image's readers share news of the session on. */
+export const SESSION_CHANNEL = "ossys-session";
+
+function signedOut(res: Response): boolean {
+  if (res.status !== 401 && !(res.redirected && new URL(res.url).pathname === "/login")) return false;
+  try {
+    const channel = new BroadcastChannel(SESSION_CHANNEL);
+    channel.postMessage({ type: "signed-out" });
+    channel.close();
+  } catch {
+    // (No BroadcastChannel: the error alone says it.)
+  }
+  return true;
+}
+
+async function sha256(data: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", data as Uint8Array<ArrayBuffer>);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * `base` is the URL of the image directory (holding manifest.json and blobs/). A reader that is not the filing system
+ * leaves the keeping of the manifest to it (`keepManifest` false). `image`: the SHA-256 (hex) of the manifest the running
+ * page was built with (a production build's; none on the dev server or in Node). Online the manifest served is used, as
+ * ever; with no network only that one: the page and the kernel it runs are that build's, and a newer image's programs
+ * need what only a newer kernel has. It is the copy kept here if that is the one, else the service worker's own copy of
+ * its build's (vite.config.ts), else none at all.
+ */
+export interface ImageOptions { base: string; cache: BlobCache; fetch: typeof fetch; log(message: string): void; keepManifest?: boolean; image?: string }
+
+/** Where a production build's service worker keeps its build's manifest (vite.config.ts), in its cache of the app's files. */
+export const keptManifestKey = (base: string, image: string): string => new URL(`manifest.json?image=${image}`, base).href;
+
+export class ImageStore {
+  readonly #o: ImageOptions;
+  readonly #loaded = new Map<string, Promise<Uint8Array>>();
+  /** Bundles opened this session: each content in it, by hash (see #fetchBlob). */
+  readonly #bundles = new Map<string, Promise<Map<string, Uint8Array>>>();
+  /** Pieces of the list being read or read (format 5), and those read. */
+  readonly #pieces = new Map<string, Promise<void>>();
+  readonly #read = new Set<string>();
+  manifest!: Manifest;
+  /** True if the manifest came from the cache because the network was unreachable. */
+  offline = false;
+
+  constructor(options: ImageOptions) { this.#o = options; }
+
+  async load(): Promise<void> {
+    let text: string;
+    try {
+      const image = this.#o.image;
+      const fetched = async (cache: RequestCache) => {
+        const res = await this.#o.fetch(new URL("manifest.json", this.#o.base), { cache });
+        if (signedOut(res)) throw new SignedOutError();
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return new Uint8Array(await res.arrayBuffer());
+      };
+      let bytes = await fetched("no-cache");
+      // Pinned to a build, a manifest that is not the build's is asked for again past the browser's cache: Firefox with
+      // no network answers a fetch from its HTTP cache, which may hold a newer image's manifest; then this one fails.
+      // (Online, the page is fetched fresh, so its build's manifest is the one served, bar a deploy in between.)
+      if (image && (await sha256(bytes)) !== image) bytes = await fetched("no-store");
+      text = new TextDecoder().decode(bytes);
+      // (Kept behind, not waited for: the browser's file storage may be busy with the blobs another reader is keeping.)
+      if (this.#o.keepManifest !== false) void this.#o.cache.put("manifest.json", bytes).catch(() => {});
+    } catch (e) {
+      const cached = await this.#keptManifest();
+      if (!cached) {
+        const why = e instanceof Error ? e.message : String(e);
+        throw new Error(this.#o.image ? `could not fetch the image manifest (${why}), and this version's is not kept` : `could not fetch the image manifest (${why}) and none is cached`, { cause: e });
+      }
+      this.#o.log("image server unreachable: using the cached image");
+      text = new TextDecoder().decode(cached);
+      this.offline = true;
+    }
+    const manifest = JSON.parse(text) as Manifest;
+    // (A manifest of format 1, cached from an older image, has no links and means what it meant.)
+    if (![1, 2, 3, 4, 5].includes(manifest.format) || typeof manifest.files !== "object") throw new Error("unsupported image manifest");
+    this.manifest = manifest;
+  }
+
+  /** The manifest kept for when there is no network: the last one fetched, or (`image`) only the running build's. */
+  async #keptManifest(): Promise<Uint8Array | null> {
+    const image = this.#o.image;
+    const cached = await this.#o.cache.get("manifest.json");
+    if (!image) return cached;
+    if (cached && (await sha256(cached)) === image) return cached;
+    try {
+      const caches = (globalThis as { caches?: CacheStorage }).caches;
+      const hit = await caches?.match(keptManifestKey(this.#o.base, image));
+      const bytes = hit ? new Uint8Array(await hit.arrayBuffer()) : null;
+      return bytes && (await sha256(bytes)) === image ? bytes : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Reads the piece of the list for `dir` (format 5), once: its blob is had as any other (memory,
+   * the cache, the network, checked against the hash its parent list gives) and what it lists joins
+   * the manifest. Rejects if it cannot be had, or says something outside its directory.
+   */
+  piece(dir: string): Promise<void> {
+    let pending = this.#pieces.get(dir);
+    if (!pending) {
+      const ref = this.manifest.pieces?.[dir];
+      if (!ref) return Promise.reject(new Error(`image: no piece ${dir}`));
+      pending = this.#fetchBlob({ ...ref, mode: 0o444 }).then((data) => {
+        const piece = JSON.parse(new TextDecoder().decode(data)) as ManifestPiece;
+        const inside = (path: string) => path.startsWith(`${dir}/`);
+        if (piece.format !== 5 || piece.piece !== dir || typeof piece.files !== "object") throw new Error(`image: piece ${dir} is not one`);
+        if (![piece.files, piece.links, piece.pieces].every((r) => Object.keys(r ?? {}).every(inside)) || !Object.keys(piece.bundles ?? {}).every((b) => b === dir || inside(b))) throw new Error(`image: piece ${dir} lists something outside it`);
+        const m = this.manifest;
+        Object.assign(m.files, piece.files);
+        m.links = Object.assign(m.links ?? {}, piece.links);
+        m.bundles = Object.assign(m.bundles ?? {}, piece.bundles);
+        m.pieces = Object.assign(m.pieces ?? {}, piece.pieces);
+        this.#read.add(dir);
+        this.pieceRead(piece);
+      });
+      this.#pieces.set(dir, pending);
+      pending.catch(() => this.#pieces.delete(dir));
+    }
+    return pending;
+  }
+
+  /** Told of each piece as it joins the manifest (HTTPFS adds it to its tree). */
+  protected pieceRead(piece: ManifestPiece): void { void piece; }
+
+  /** The piece not yet read that `path` (a file or directory) lies in or names, the outermost; null if every one on its way is read. */
+  pieceFor(path: string): string | null {
+    const pieces = this.manifest.pieces;
+    if (!pieces) return null;
+    const parts = path.split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const dir = parts.slice(0, i).join("/");
+      if (Object.hasOwn(pieces, dir) && !this.#read.has(dir)) return dir;
+    }
+    return null;
+  }
+
+  /** Reads every piece on the way to `path`, outermost first. */
+  async reach(path: string): Promise<void> {
+    for (let dir = this.pieceFor(path); dir !== null; dir = this.pieceFor(path)) await this.piece(dir);
+  }
+
+  /**
+   * A file's contents: from memory, else the cache, else the network (checked against its hash).
+   * One larger than HELD_UP_TO is not held here once it has come: whoever asked holds it (an open
+   * file), and a later reader reads the browser's storage again. (The compiler would otherwise
+   * stay in the kernel's worker for the session; the kernel keeps programs compiled, so a program
+   * is read once a session either way.)
+   */
+  blob(file: ManifestFile): Promise<Uint8Array> {
+    let pending = this.#loaded.get(file.hash);
+    if (!pending) {
+      const loading = this.#fetchBlob(file);
+      pending = loading;
+      this.#loaded.set(file.hash, loading);
+      loading.then(() => { if (file.size > HELD_UP_TO) this.#loaded.delete(file.hash); }, () => this.#loaded.delete(file.hash));
+    }
+    return pending;
+  }
+
+  /** The file at a path from the image's root ("usr/themes/Modern/theme.css"), or null if there is none or it cannot be had. (No links are followed.) */
+  async read(path: string): Promise<Uint8Array | null> {
+    if (this.pieceFor(path) !== null && !(await this.reach(path).then(() => true, () => false))) return null;
+    const file = Object.hasOwn(this.manifest.files, path) ? this.manifest.files[path] : undefined;
+    return file ? this.blob(file).catch(() => null) : null;
+  }
+
+  /** The names of the files directly in a directory, sorted. */
+  async list(dir: string): Promise<string[]> {
+    if (this.pieceFor(dir) !== null && !(await this.reach(dir).then(() => true, () => false))) return [];
+    const names: string[] = [];
+    for (const path of Object.keys(this.manifest.files)) if (path.startsWith(`${dir}/`) && !path.includes("/", dir.length + 1)) names.push(path.slice(dir.length + 1));
+    return names.sort();
+  }
+
+  /**
+   * A bundle's contents, by hash: the bundle's blob is had as any other (memory, the cache, the
+   * network, checked against its hash) and kept whole, as one entry of the cache; its parts are held
+   * for the rest of the session. So the first header a compiler opens brings the directory's few
+   * hundred others with it, in one request, and nothing is fetched for a directory nobody opens.
+   */
+  #bundle(name: string): Promise<Map<string, Uint8Array>> | null {
+    const entry = this.manifest.bundles?.[name];
+    if (!entry) return null;
+    let pending = this.#bundles.get(name);
+    if (!pending) {
+      pending = this.#fetchBlob({ ...entry, mode: 0o444 }).then((data) => {
+        const parts = new Map<string, Uint8Array>();
+        let at = 0;
+        for (const [hash, size] of bundleMembers(this.manifest.files, name)) {
+          if (at + size > data.length) throw new Error(`bundle ${name}: shorter than its files`);
+          parts.set(hash, data.slice(at, at + size));
+          at += size;
+        }
+        if (at !== data.length) throw new Error(`bundle ${name}: longer than its files`);
+        return parts;
+      });
+      this.#bundles.set(name, pending);
+      pending.catch(() => this.#bundles.delete(name));
+    }
+    return pending;
+  }
+
+  async #fetchBlob(file: ManifestFile): Promise<Uint8Array> {
+    // (A file in a bundle comes from it; should the bundle fail, the file is fetched alone, as before.)
+    const bundle = file.bundle ? this.#bundle(file.bundle) : null;
+    if (bundle) {
+      const part = await bundle.then((parts) => parts.get(file.hash), () => undefined);
+      if (part && part.length === file.size) return part;
+    }
+    const cached = await this.#o.cache.get(file.hash);
+    // A large kept blob of the right size is not hashed again (the compiler is 60 MB: 0.1 to 0.2 s
+    // each session). What is trusted: that the cache's file named by a hash holds that blob. Why:
+    // the cache is written only below, after the bytes were checked against their hash; a write
+    // (createWritable) goes to a swap file that takes the entry's place only when closed, so an
+    // interrupted one leaves nothing, never a part; and the store is this origin's own, which no
+    // program reaches (OPFSFS keeps a directory of its own). Not guarded against: storage damaged
+    // under the browser, or the origin's own scripts (developer tools) writing there. Small blobs
+    // are still checked, as that costs nothing worth saving.
+    if (cached && cached.length === file.size && (cached.length >= TRUSTED_KEPT || (await sha256(cached)) === file.hash)) return cached;
+    // (A packed blob is unpacked when it has come, and kept unpacked: a later read needs no unpacking.)
+    const res = await this.#o.fetch(new URL(`blobs/${file.hash}${file.packed ? ".gzip" : ""}`, this.#o.base));
+    if (signedOut(res)) throw new SignedOutError();
+    if (!res.ok) throw new Error(`blob ${file.hash}: HTTP ${res.status}`);
+    let data = new Uint8Array(await res.arrayBuffer());
+    // (Unless the server sent it with Content-Encoding, so that the browser has unpacked it already:
+    // the name is not one servers take for a compressed file's, but the bytes say.)
+    if (file.packed && data[0] === 0x1f && data[1] === 0x8b) {
+      data = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+    }
+    if ((await sha256(data)) !== file.hash) throw new Error(`blob ${file.hash}: contents do not match their hash`);
+    // (Kept for next time without waiting: a first visit writes a file for each one it reads.)
+    void this.#o.cache.put(file.hash, data).catch(() => {});
+    return data;
+  }
+}

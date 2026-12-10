@@ -1,0 +1,21 @@
+{
+  "title": "Up and over",
+  "goal": "Put the light ball in the bucket on the shelf.",
+  "hints": ["A heavy weight dropped on one end of the see-saw throws what is on the other."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "seesaw", "x": 7, "y": 1.3, "length": 4, "angle": 25},
+    {"part": "ball", "id": "light", "variant": "light", "x": 5.6, "y": 1.2},
+    {"part": "beam", "x": 15.6, "y": 4.85, "length": 2.6},
+    {"part": "bucket", "id": "bucket", "x": 15.6, "y": 5.0},
+    {"part": "beam", "x": 16.75, "y": 9, "length": 8, "angle": 90}
+  ],
+  "tray": [
+    {"part": "ball", "variant": "heavy", "count": 1},
+    {"part": "ball", "variant": "medium", "count": 1}
+  ],
+  "win": {"type": "bucket", "part": "light", "bucket": "bucket"},
+  "solution": [
+    {"part": "ball", "variant": "heavy", "x": 8.5, "y": 9}
+  ]
+}

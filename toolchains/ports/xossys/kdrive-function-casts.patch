@@ -1,0 +1,24 @@
+--- a/hw/kdrive/src/kinput.c
++++ b/hw/kdrive/src/kinput.c
+@@ -63,6 +63,12 @@
+ };
+ 
+ /* kdKeyboards and kdPointers hold all the real devices. */
++/* A no-op of the right type: WebAssembly traps on a call through a pointer of another type. */
++static void
++KdNoopPtrCtrl(DeviceIntPtr pDev, PtrCtrl *ctrl)
++{
++}
++
+ static KdKeyboardInfo *kdKeyboards = NULL;
+ static KdPointerInfo *kdPointers = NULL;
+ static struct KdConfigDevice *kdConfigKeyboards = NULL;
+@@ -285,7 +291,7 @@
+         }
+ 
+         InitPointerDeviceStruct(pDev, pi->map, pi->nButtons, btn_labels,
+-                                (PtrCtrlProcPtr) NoopDDA,
++                                KdNoopPtrCtrl,
+                                 GetMotionHistorySize(), pi->nAxes, axes_labels);
+ 
+         free(btn_labels);

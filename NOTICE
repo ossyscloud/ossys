@@ -1,0 +1,72 @@
+OSSys: what in this repository is not under its BSD 3-Clause licence
+
+The repository is OSSys's own work under the BSD 3-Clause licence (LICENSE),
+except the material listed here, which keeps its own licence and notices.
+
+
+The components (components/)
+
+components/<name>
+    The components: the parts of OSSys kept apart from the base, each named
+    with its repository and pinned commit in components.json (ossys-gnu,
+    webdog, ossys-lgpl, ossys-gtk-apps, ossys-games, ossys-agpl and
+    ossys-iconsets, under other licences; ossys-riscos, the RISC OS
+    personality, under OSSys's own BSD 3-Clause licence). In a checkout of
+    the base a component is at components/<name>, or fetched into
+    .cache/components/<name>. Each has its own LICENSE and a NOTICE saying
+    which of its files are under which licence: its recipes, scripts and
+    tests are OSSys's own (BSD-3-Clause); a patch, or a file derived from a
+    program or compiled into it as part of it, is under that program's
+    licence. ossys-iconsets is the icon set Elementary, pictures from the
+    elementary-add icon theme under the GNU GPL, version 3: a separate
+    work, only aggregated with OSSys, which shows its pictures as icons; the
+    image carries it as /usr/iconsets/Elementary, with its licence in
+    /usr/share/doc/iconset-elementary.
+
+
+Others' code and data within OSSys's own files
+
+packages/node/src/lib/stream.ts, inspect.ts, events.ts
+    Parts follow Node.js's lib/ (Copyright Node.js contributors; MIT).
+packages/node/src/lib/zlib/brotli-dictionary.ts
+    Brotli's static dictionary (Copyright the Brotli Authors; MIT).
+    Both notices are in packages/node/NOTICE, which the sandbox's build
+    serves in its THIRD-PARTY-NOTICES.txt.
+packages/python/ossys/sharedctypes.py
+    synchronized and the Synchronized classes follow CPython's
+    Lib/multiprocessing/sharedctypes.py (Copyright Python Software
+    Foundation; PSF License Agreement, version 2).
+packages/apps/Internet/!Browse/entities.h
+    HTML5's named character references, generated from Python's
+    html.entities.html5, which follows the WHATWG HTML Standard's table
+    (Copyright WHATWG (Apple, Google, Mozilla, Microsoft); CC BY 4.0).
+toolchains/musl/overlay, overlay-threads
+    Among OSSys's files there, changed copies of files of musl (Copyright Rich
+    Felker et al.; MIT). musl's COPYRIGHT file, from the pinned release, is
+    toolchains/musl/COPYRIGHT.
+packages/node/src/lib/zlib/deflate.ts, packages/node/src/lib/readline.ts
+    The deflate levels' tuning numbers are zlib's, and the table of wide
+    characters follows the East Asian Width ranges Node.js and Markus
+    Kuhn's wcwidth use: facts, credited here though not protected.
+
+
+Recipes for others' work, and others' work fetched rather than kept
+
+toolchains/ports
+    Recipes for building other people's programs, whose sources are fetched
+    at build time. The recipes are OSSys's own; a patch there, and a file
+    written to be compiled into a program, is under that program's licence,
+    as its header or the port's notes say. The recipes of the GPL, LGPL and
+    AGPL programs are the components' (above), but for a few that hold
+    nothing of ours under those licences (FFmpeg's LGPL build, column, less,
+    Mbed TLS, which each have a permissive or dual licence or are unchanged).
+    Among those, what follows the program's licence and not OSSys's: the
+    edit toolchains/ports/column/build.sh makes in place to util-linux's
+    lib/fileutils.c (that file's terms: it is in the public domain), and the
+    edits toolchains/ports/less/build.sh makes in place to less's less.h
+    and os.c (less's licence: GPL-3.0-or-later or the Less Licence). toolchains/ports/ffmpeg/main.c is OSSys's own.
+    The image carries each program's licence and notices in /usr/share/doc
+    (/usr/share/doc/LICENCES lists them).
+xterm.js and the page's other dependencies
+    Bundled into the page by its build, which serves their licences in
+    THIRD-PARTY-NOTICES.txt beside the page.

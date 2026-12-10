@@ -1,0 +1,23 @@
+#!/bin/bash
+# A stand-in for the X server x2go -w starts for a session's window, for the x2go test: notes how it was
+# started ($FAKE/xserver: "args <display> <the rest>"), says it is ready on -displayfd's descriptor, then
+# waits to be ended ("ended" noted), or with FAKE_XCLOSE ends by itself that many seconds after the session's
+# program was asked for (or the session resumed) ("closed" noted), as when the user closes the window.
+FAKE=${FAKE:-/tmp/x2go-fake}
+display=$1
+shift
+echo "args $display $*" > "$FAKE/xserver"
+fd=
+while [ $# -gt 0 ]; do
+  case "$1" in -displayfd) fd=$2; shift 2 ;; *) shift ;; esac
+done
+trap 'echo ended >> "$FAKE/xserver"; exit 0' TERM
+echo "${display#:}" >&"$fd"
+eval "exec $fd>&-"
+if [ -n "$FAKE_XCLOSE" ]; then
+  for i in $(seq 300); do [ -e "$FAKE/args.x2goruncommand" ] || [ -e "$FAKE/args.x2goresume-session" ] && break; sleep 0.1; done
+  sleep "$FAKE_XCLOSE"
+  echo closed >> "$FAKE/xserver"
+  exit 0
+fi
+while :; do sleep 0.2; done

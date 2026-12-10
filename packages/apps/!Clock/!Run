@@ -1,0 +1,5 @@
+#!/bin/sh
+# !Run for Clock: runs its program, !RunImage, as the clock in a window. Of the plain
+# form, so whoever runs it starts the program itself, with no shell; $APP is the application's directory.
+# (On the icon bar the same program runs as the service Clock, Clock.json, started with OSSYS_STARTED_AS=applet.)
+exec "$APP/!RunImage" "$@"

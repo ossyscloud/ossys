@@ -1,0 +1,412 @@
+package ossys:kernel@0.7.0;
+
+/// The kernel's own interface. Every process and module holds it as handle 0, and its
+/// methods have fixed ids (1, 2, 3, ...) in declaration order, so a call can be made
+/// before anything has been bound.
+interface core {
+  enum error {
+    not-found,
+    denied,
+    invalid,
+    exists,
+    unsupported,
+    busy,
+    failed,
+    interrupted,
+  }
+
+  /// A module's exported interface. `lookup` returns one; the binding layer then
+  /// treats the handle as the interface that was asked for.
+  resource service;
+
+  /// Finds the newest loaded implementation compatible with `name`, e.g.
+  /// "ossys:fs/filesystem@0.3". Succeeds only for interfaces the caller was granted.
+  lookup: func(name: string) -> result<service, error>;
+
+  /// Resolves an (interface, method) pair to the integer id used on the call ring.
+  /// `method` is "name" for a function or "resource.name" for a resource method.
+  /// `iface` is satisfied as a lookup's name is: a binding made for 0.14.0 gets the
+  /// method of 0.15.0 (a newer minor has only additions); one for a newer minor or
+  /// another major than the kernel describes is `not-found`.
+  bind: func(iface: string, method: string) -> result<u32, error>;
+
+  /// Closes one of the caller's handles.
+  close: func(handle: u32);
+
+  /// Ends the calling process. Does not return.
+  exit: func(code: s32);
+
+  /// One call for `first` to make: a method id (from `bind`), one of the caller's handles,
+  /// and the arguments encoded as on the call ring.
+  record call {
+    method: u32,
+    handle: u32,
+    args: list<u8>,
+  }
+
+  /// What one of `first`'s calls answered: which call it was, its status as the call ring
+  /// has it (0 is ok), and its encoded result.
+  record answer {
+    index: u32,
+    status: u8,
+    payload: list<u8>,
+  }
+
+  /// Makes all the calls at once, as the caller, and answers with the first of them to
+  /// answer, or with none if
+  /// `timeout-ms` passes first (negative: no limit). The others are abandoned as a signal
+  /// abandons a waiting call, so each should be a wait that a signal can end (a descriptor's
+  /// `poll` or `wait-readable`, a socket's `poll`): this is how a process waits for the first
+  /// of several things. `interrupted` if a signal for the caller arrives first, or is
+  /// already waiting for it when the call is made.
+  first: func(calls: list<call>, timeout-ms: s32) -> result<option<answer>, error>;
+
+  /// Makes all the calls at once, as the caller, and answers when every one of them has,
+  /// with their answers in the order of the calls: for asking several things in one call
+  /// (each should answer at once, as a `poll` with a timeout of 0 does).
+  all: func(calls: list<call>) -> list<answer>;
+}
+
+interface process {
+  use core.{error};
+  use ossys:fs/types@0.5.0.{descriptor};
+
+  record preopen {
+    name: string,
+    dir: descriptor,
+  }
+
+  /// `signal` is 0 if the process exited by itself.
+  record exit-status {
+    code: s32,
+    signal: u8,
+  }
+
+  resource child {
+    pid: func() -> u32;
+    /// Waits for the process to end.
+    wait: func() -> exit-status;
+    kill: func(signal: u8) -> result<_, error>;
+  }
+
+  enum child-state {
+    exited,
+    killed,
+    stopped,
+    /// A stopped child that was continued (only from `wait-for` with `continued`).
+    continued,
+  }
+
+  /// What `wait-for` looks for. `exited`, `stopped` and `continued` say which changes of
+  /// state to report (at least one); `nohang` returns at once (pid 0) if none has happened;
+  /// `nowait` reports a change and leaves it to be reported again (the child is not forgotten).
+  flags wait-options {
+    nohang,
+    exited,
+    stopped,
+    continued,
+    nowait,
+  }
+
+  /// What `wait` reports. `pid` is 0 if nothing has happened yet (with `nohang`). `signal` is
+  /// the signal that killed or stopped the child.
+  record wait-status {
+    pid: u32,
+    state: child-state,
+    code: s32,
+    signal: u8,
+  }
+
+  /// One running process, as a task list shows it. `memory` is the size of its memory in
+  /// bytes, or 0 if that is not known. `user-time` is the processor time it has used, in
+  /// microseconds: the time its thread has spent not waiting for the system, which the
+  /// process measures itself. `system-time` is the time the kernel has spent carrying out
+  /// its calls, in microseconds. `started` is when it began, in milliseconds since 1970.
+  /// `group` and `session` are its process group and session. `running` is true while its
+  /// thread is executing its program (as opposed to waiting for a call to be answered or for
+  /// a signal). `args` is its command line, as it was started or last exec'ed, cut short
+  /// (whole arguments first, then the last one's end) so that all together they come to no
+  /// more than 4096 bytes. `threads` is how many threads it has (1 for a program without
+  /// threads); with more than one, `user-time` is theirs together and `running` says whether
+  /// any of them is running.
+  record process-info {
+    pid: u32,
+    ppid: u32,
+    name: string,
+    memory: u64,
+    stopped: bool,
+    user-time: u64,
+    system-time: u64,
+    started: u64,
+    group: u32,
+    session: u32,
+    running: bool,
+    args: list<string>,
+    threads: u32,
+  }
+
+  /// The processes that are running.
+  list: func() -> list<process-info>;
+
+  /// Processor time in microseconds, as for `process-info`. The children's figures are the
+  /// totals of the children that have ended and been waited for, and of theirs.
+  record cpu-times {
+    user: u64,
+    system: u64,
+    children-user: u64,
+    children-system: u64,
+  }
+
+  /// The calling process's processor time.
+  times: func() -> cpu-times;
+
+  /// The system as a whole. `boot-time` is when the kernel started, in milliseconds since
+  /// 1970; the other times are in microseconds. `kernel-time` is how long the kernel's
+  /// thread has spent carrying out calls (everyone's system time together), and `user-time`
+  /// the processor time of every process there has been. `load` is the load average over
+  /// the last 1, 5 and 15 minutes, multiplied by 65536: the average number of threads that
+  /// were busy (processes running their programs, and the kernel). `processes` is how many
+  /// are running and `memory` how many bytes they hold between them. `last-pid` is the
+  /// process number most recently given out (pids start at 2).
+  record system-stats {
+    boot-time: u64,
+    uptime: u64,
+    kernel-time: u64,
+    user-time: u64,
+    load: tuple<u32, u32, u32>,
+    processes: u32,
+    memory: u64,
+    last-pid: u32,
+  }
+
+  stats: func() -> system-stats;
+
+  /// Duplicates the calling process: same program, a copy of its memory, the same handles.
+  /// The caller's worker hands the kernel its memory image first. Returns the child's pid.
+  fork: func() -> result<u32, error>;
+
+  /// Starts another thread of the calling process: a worker running
+  /// the same program on the memory the caller's worker has just handed the kernel, with a call
+  /// buffer of its own, calling as the process (the same handles). Returns its thread id, taken
+  /// from the counter pids come from. `failed` if no worker could be started.
+  start-thread: func() -> result<u32, error>;
+
+  /// Ends thread `tid` of the calling process (pthread_exit): its worker is stopped. The process
+  /// ends, with code 0, when its last thread has (the first thread, whose id is the pid, included).
+  end-thread: func(tid: u32);
+
+  /// Makes every call the calling process is waiting in give up, as a signal would: how one
+  /// thread interrupts another for a signal meant for it alone.
+  wake: func();
+
+  /// Replaces the calling process's program, keeping its pid and its handles. `stdio` and
+  /// `preopens` name handles the caller already holds; `state` is passed to the new program's
+  /// personality untouched. Returns only if it fails.
+  exec: func(exe: borrow<descriptor>, args: list<string>, env: list<tuple<string, string>>, stdio: list<u32>, preopens: list<tuple<string, u32>>, state: list<u8>) -> result<_, error>;
+
+  /// Waits for a child of the calling process to end (and forgets it) or, with `stopped`, to
+  /// be stopped by a signal. `pid` is as for waitpid: a pid, -1 for any child, 0 for the
+  /// caller's process group, or minus a process group. `not-found` if there is no such child;
+  /// `interrupted` if a signal arrived for the caller first.
+  wait: func(pid: s32, nohang: bool, stopped: bool) -> result<wait-status, error>;
+
+  /// As `wait`, choosing what to report (waitid's options). `invalid` if `options` names no
+  /// change of state.
+  wait-for: func(pid: s32, options: wait-options) -> result<wait-status, error>;
+
+  /// Sends a signal. `pid` is as for kill: a pid, 0 for the caller's process group, or minus a
+  /// process group.
+  kill: func(pid: s32, signal: u8) -> result<_, error>;
+
+  /// Tells the kernel which signals (bit n-1 for signal n) the calling process handles,
+  /// ignores and has blocked, so that it knows when to apply a signal's default action.
+  set-signals: func(caught: u32, ignored: u32, blocked: u32);
+
+  /// Who sent a process its signal (the last one sent of that number): a process (0 for the
+  /// system, a terminal's Ctrl-C), and the value `queue-signal` gave (`queued`).
+  record signal-origin {
+    pid: u32,
+    value: s32,
+    queued: bool,
+  }
+
+  /// Who last sent the calling process `signal`, if anyone has.
+  signal-origin: func(signal: u8) -> option<signal-origin>;
+
+  /// As `kill` to one process, with a value its handler is given (sigqueue).
+  queue-signal: func(pid: u32, signal: u8, value: s32) -> result<_, error>;
+
+  /// Real-time signals (33 to 64) are queued, each with its sender and value: what
+  /// the calling process handles, ignores and has blocked of them (bit n-33 for signal n). Told
+  /// when it changes. Bit 31 of the call buffer's signal word says that one it handles and does
+  /// not block is waiting; bit 31 of `set-signals` is the kernel's for that (kernel 0.1.7).
+  set-high-signals: func(caught: u32, ignored: u32, blocked: u32);
+
+  /// A real-time signal as it waits: its number and who sent it.
+  record queued-signal {
+    signal: u8,
+    pid: u32,
+    value: s32,
+    queued: bool,
+  }
+
+  /// Takes the waiting real-time signal of `set` (bit n-33 for signal n) with the lowest number, the first sent of it.
+  take-high-signal: func(set: u32) -> option<queued-signal>;
+
+  /// The real-time signals waiting for the calling process (bit n-33 for signal n).
+  high-pending: func() -> u32;
+
+  /// SA_NOCLDWAIT: the calling process's children are forgotten when they end, as when it
+  /// ignores SIGCHLD, whose handler (if any) still runs. Not kept across exec.
+  set-no-child-wait: func(on: bool);
+
+  /// What a terminal is to do for process `pid` reading it (`signal` SIGTTIN) or, with TOSTOP,
+  /// writing it (SIGTTOU), its foreground group being `foreground`: `allowed` for the foreground
+  /// group, a process of another session, or a writer that ignores or blocks SIGTTOU; `refused`
+  /// (EIO) for a reader that ignores or blocks SIGTTIN, or a group that is orphaned; otherwise the
+  /// kernel has sent the signal to the process's group, which `stopped` says (the call is made again
+  /// once it is continued).
+  enum terminal-access {
+    allowed,
+    stopped,
+    refused,
+  }
+  terminal-access: func(pid: u32, foreground: u32, signal: u8) -> terminal-access;
+
+  /// Process groups and sessions. A `pid` of 0 means the caller.
+  get-group: func(pid: u32) -> result<u32, error>;
+  set-group: func(pid: u32, group: u32) -> result<_, error>;
+  get-session: func(pid: u32) -> result<u32, error>;
+  new-session: func() -> result<u32, error>;
+
+  /// A descriptor that polls readable once process `pid` has ended (pidfd_open; kernel 0.1.7).
+  watch: func(pid: u32) -> result<descriptor, error>;
+
+  /// Creates a pipe: (read end, write end).
+  pipe: func() -> tuple<descriptor, descriptor>;
+
+  /// Creates two connected sockets (socketpair): each end reads what the other writes, and
+  /// has `poll`, `shut-down`, `send-with` and `receive-with`. With `datagram`, each write is one message and a read takes
+  /// at most one (the rest of a message that does not fit is lost).
+  socket-pair: func(datagram: bool) -> tuple<descriptor, descriptor>;
+
+  /// Starts a program from its binary image. The personality is chosen from the
+  /// binary's imports. `stdio` (stdin, stdout, stderr) and `preopens` move to the child.
+  spawn: func(image: list<u8>, args: list<string>, env: list<tuple<string, string>>, stdio: list<descriptor>, preopens: list<preopen>) -> result<child, error>;
+
+  /// How `start` starts a program. `new-session`: the child leads a session and a process group
+  /// of its own (a process's child is otherwise in its parent's; a module's always has its own).
+  flags start-options {
+    new-session,
+  }
+
+  /// Starts the program at `path` (a whole path; links are followed), which the kernel reads
+  /// itself, as `exec` does: its bytes do not pass through the caller (kernel
+  /// 0.3.0). A script's "#!" line is followed to its interpreter, which is given the
+  /// script's path as its next argument. `args` are the program's arguments, the first its
+  /// name. With no `env`, the system variables (the Env module's) are its environment. It starts
+  /// in directory `cwd` (its PWD). `stdio` (stdin, stdout, stderr) and `preopens` move to the
+  /// child, which is also given the root of the file tree as "/" if `preopens` does not name
+  /// one. `not-found` if the program or a script's interpreter is not there.
+  start: func(path: string, args: list<string>, env: option<list<tuple<string, string>>>, cwd: string, stdio: list<descriptor>, preopens: list<preopen>, options: start-options) -> result<child, error>;
+
+  /// What posix_spawn is made of (kernel 0.4.0): starts the program in the open
+  /// file `exe` as a child of the calling process, with no copy of the caller's memory. The child
+  /// holds, under the same numbers, those of the caller's handles that `stdio`, `preopens` and
+  /// `handles` name (shared with the caller, which keeps its own, as after `fork`), and its
+  /// personality is given `state` untouched, as after `exec`. `options` are as for `start`.
+  /// Returns the child's pid, which `wait` then knows. `invalid` if the file is not a program or
+  /// a handle named is not the caller's; `denied` if the caller is not a process.
+  start-child: func(exe: borrow<descriptor>, args: list<string>, env: list<tuple<string, string>>, stdio: list<u32>, preopens: list<tuple<string, u32>>, handles: list<u32>, state: list<u8>, options: start-options) -> result<u32, error>;
+
+  /// One thread of a process (kernel 0.7.0), as /proc/<pid>/task shows
+  /// it: its id (the first thread's is the pid), the name `name-thread` gave it ("" if none),
+  /// the processor time it has used in microseconds (its own worker's count, as for
+  /// `process-info`), whether it is running its program now, and when it began, in milliseconds
+  /// since 1970.
+  record thread-info {
+    tid: u32,
+    name: string,
+    user-time: u64,
+    running: bool,
+    started: u64,
+  }
+
+  /// The threads of process `pid` that are running, the first first; empty if there is no such process.
+  list-threads: func(pid: u32) -> list<thread-info>;
+
+  /// Names thread `tid` of the calling process (prctl's PR_SET_NAME, pthread_setname_np): what
+  /// `list-threads` reports. `not-found` if the caller has no such thread.
+  name-thread: func(tid: u32, name: string) -> result<_, error>;
+}
+
+interface modules {
+  use core.{error};
+  use ossys:fs/types@0.5.0.{descriptor};
+
+  record module-info {
+    title: string,
+    version: string,
+    kind: string,
+    isolation: string,
+    exports: list<string>,
+    commands: list<string>,
+  }
+
+  /// RMLoad: loads the named module. Load, kill and reinit are refused (`denied`) to a process
+  /// whose program is not granted ossys:system/service-admin: modules and the
+  /// Supervisor's prompt may.
+  load: func(name: string) -> result<module-info, error>;
+  /// RMKill: finalises the module and revokes every handle it issued. The kernel remembers it
+  /// as unplugged (`unplugged`), for reinit to load again.
+  kill: func(title: string) -> result<_, error>;
+  /// RMReInit: kills and reloads; or loads again a module that is unplugged (kernel 0.5.0).
+  reinit: func(title: string) -> result<module-info, error>;
+  /// RMEnsure: succeeds if the module is loaded at `version` or newer.
+  ensure: func(title: string, version: string) -> result<_, error>;
+  /// A named amount of memory a module holds (a RAM filing system's contents, a cache), as
+  /// RISC OS showed its dynamic areas.
+  record area {
+    module: string,
+    name: string,
+    bytes: u64,
+  }
+
+  /// The memory areas modules report.
+  areas: func() -> list<area>;
+
+  /// What *Modules prints.
+  enumerate: func() -> list<module-info>;
+  /// Runs a *command from a module's command table, writing its output to `out`.
+  /// `not-found` means no module provides the command; `denied`, that it is a trusted command
+  /// (grant, svload, rmload, ...) and the caller is a process not granted ossys:system/service-admin.
+  run-command: func(line: string, out: borrow<descriptor>) -> result<s32, error>;
+  /// The modules that are unplugged, as RISC OS said: loaded once and killed since, or boot
+  /// modules that would not load (their title is then the name they were loaded by, their
+  /// version ""). reinit loads one again (kernel 0.5.0).
+  unplugged: func() -> list<module-info>;
+  /// The interface `id` (as a module's exports name it) described for people, a line to an
+  /// entry: its id, its methods with their parameters and results, its resources' methods,
+  /// and the records, enums and flags they use (kernel 0.5.0). `not-found` if the kernel
+  /// knows no such interface.
+  describe: func(id: string) -> result<list<string>, error>;
+
+  /// A message of the kernel's log: its sequence number, its time in
+  /// microseconds since the kernel started (strictly increasing), its level (syslog's: 0
+  /// emerg ... 7 debug), where it came from (a module's title, or "Kernel") and its text.
+  record log-entry {
+    seq: u64,
+    time-us: u64,
+    level: u8,
+    source: string,
+    text: string,
+  }
+  /// The kernel's log, what dmesg shows (kernel 0.6.0): the messages still in its ring (256 KiB
+  /// of text, the oldest let go) whose sequence number is after `after` (0: all of them).
+  messages: func(after: u64) -> list<log-entry>;
+}
+
+interface events {
+  /// Delivers an event to subscribers in load order. Returns true if one claimed it.
+  publish: func(topic: string, payload: list<u8>) -> bool;
+}

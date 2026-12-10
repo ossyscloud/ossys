@@ -1,0 +1,944 @@
+// Checkpoint: the exact core of suspended sessions. Loaded only when a session
+// is suspended or resumed. A freeze brings every process of a tree (a shell and what it started) to rest at a wait,
+// takes each one's image and the kernel's state for it through the kernel's hooks, describes every object their
+// handles lead to so that it can be made again (by path, by its bytes, as an interface, a terminal with its state),
+// and asks each module for its part; a thaw, in a freshly booted system, makes the objects again through the system's
+// own interfaces, the processes under their own pids, and gives each module its part back. A tree that cannot be
+// frozen whole is reported, with the reason, as one to start again: never half frozen; one that cannot be thawed whole
+// (a pid taken, its program changed) is not made at all, and is reported so.
+import { err, FsOpenFlags, NetReadiness, ok, type AudioOutput, type AudioSampleFormat, type AudioStream, type FsDescriptor, type FsFileswitch, type IoConsole, type KernelModules, type KernelProcess, type NetAddress, type NetLocal, type NetSocket, type NetWebsocket, type NetWebsocketInfo, type Stub, type SystemServiceAdmin } from "@ossys/abi";
+import { KERNEL_VERSION, OSSYS_VERSION, pairContents, pipeContents, type CheckpointHooks, type FrozenProcess, type ModuleDefinition, type ProcessState } from "@ossys/kernel";
+import { offerCheckpoint, type CheckpointApi, type Held, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
+import { ptyOfMaster, ptysOf, type PtySaved } from "./pty.ts";
+import { deviceNumber, terminalOf, terminalsOf, type TerminalSaved } from "./tty.ts";
+
+export type { SnapshotStore } from "./checkpoint-api.ts";
+
+/** How long a process has to come to a wait, by default. */
+const WAIT_MS = 500;
+const MAGIC = "OSSYS-SNAPSHOT\n";
+const SEALED = "OSSYS-SEALED 1\n";
+const FORMAT = 2;
+const PAGE = 4096;
+/** The open flags the POSIX personality keeps (O_ACCMODE, O_APPEND): how a file is opened again. */
+const O_WRONLY = 1, O_RDWR = 2, O_APPEND = 0o2000;
+const DESCRIPTOR = "ossys:fs/types@0.5.0#descriptor";
+const CONSOLE = deviceNumber(5, 1);
+const SIGWINCH = 28;
+/** The devices that hold nothing, which a thaw opens again by their paths. */
+const DEVICES = /^\/dev\/(null|zero|full|random|urandom)$/;
+/** Those devices by their numbers. */
+const GIVEN = new Map([[deviceNumber(1, 3), "/dev/null"], [deviceNumber(1, 5), "/dev/zero"], [deviceNumber(1, 7), "/dev/full"], [deviceNumber(1, 8), "/dev/random"], [deviceNumber(1, 9), "/dev/urandom"]]);
+
+/** An object a process held, as a snapshot describes it. Pipes are named by `pipe`, the same for both ends; a pseudo-terminal's master by its number. */
+type Saved =
+  | { kind: "service"; type: string }
+  | { kind: "pipe"; pipe: number; reads: boolean }
+  | { kind: "pair"; pair: number; side: 0 | 1 }
+  | { kind: "tty"; rdev: string }
+  | { kind: "ptm"; n: number }
+  | { kind: "dir"; path: string }
+  | { kind: "file"; path: string; flags: number; offset: string; bytes?: Uint8Array }
+  /** One of /dev's devices that hold nothing: opened again by its path. */
+  | { kind: "device"; path: string; flags: number }
+  /** An object of a module's that its part describes and makes again (the Wimp's windows). */
+  | { kind: "module"; module: string; type: string; data: unknown }
+  /**
+   * What the Net module held for it: made again as one the network has dropped (a socket reset, a
+   * WebSocket closed with 1006, a response or upload failed), or, for a socket listening inside OSSys or a
+   * datagram socket bound there, listening or bound again under its name, what was waiting dropped; a loopback TCP
+   * connection, reset (its other end closed).
+   */
+  | { kind: "dropped"; type: string; what: "socket" | "websocket" | "body" | "upload"; local?: NetAddress | null; peer?: NetAddress | null; info?: NetWebsocketInfo }
+  | { kind: "listen"; key: string; path: string | null; name: Uint8Array; type: number; datagram: boolean }
+  /**
+   * A sound stream of the Audio module's (/dev/dsp): made again as a new stream of the same rate, channels and
+   * format. What was written and not yet played is lost (a short gap); the program carries on writing to it.
+   */
+  | { kind: "audio"; type: string; rate: number; channels: number; format: AudioSampleFormat };
+
+interface Image { memory: { size: number; pages: number[]; bytes: Uint8Array }; globals: Record<string, number>; asyncify: number; state: { exe?: string; files: { handle: number; flags: number; path: string | null }[] } }
+interface Snapshot {
+  format: typeof FORMAT;
+  /** The system that made it: a thaw needs the same, and when, on both clocks. */
+  build: { ossys: string; kernel: string };
+  time: { wall: number; uptime: number };
+  /** Each tree frozen: its root and its pids, and what the caller called it (a thaw may ask for those of one tag). */
+  trees: { root: number; pids: number[]; tag?: string }[];
+  /** `bytes`: its program, where it was read from a filing system that can be written (a memory volume's), or was deleted. */
+  processes: { state: ProcessState; program: string; bytes?: Uint8Array; image: Image; handles: [n: number, object: number][]; /** Its other threads' ids (each thread's own is in the first's image). */ tids?: number[] }[];
+  objects: Saved[];
+  /**
+   * `output`: a service's standard output (fd 1) or error (2), read by the Services module; at the thaw, if no
+   * process of the snapshot reads it, the Services module gives the process new ones (`service-admin.output-for`).
+   */
+  pipes: { bytes: Uint8Array; readerOpen: boolean; writerOpen: boolean; output?: { pid: number; fd: 1 | 2 } }[];
+  /** Socket pairs (a Unix socket's connection, or a loopback TCP one): what waits at each end, and which ends a process of the snapshot holds (one that none does is closed at the thaw: its peer is reset). */
+  pairs?: { datagram: boolean; chunks: [Uint8Array[], Uint8Array[]]; held: [boolean, boolean] }[];
+  /** Each terminal (by device number), its state and what the caller described of it (a Terminal window's screen). */
+  terminals: [rdev: string, TerminalSaved, described: unknown][];
+  ptys: PtySaved[];
+  modules: [title: string, data: unknown][];
+  /** Trees that could not be frozen whole: their root, and why. They are started again from their command lines. */
+  again: { pid: number; args: string[]; why: string }[];
+}
+
+export default {
+  manifest: {
+    title: "Checkpoint", version: "0.6.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
+    commands: [
+      { name: "freeze", syntax: "*freeze [-k] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -t: how long each has to come to a wait.", trusted: true },
+      { name: "thaw", syntax: "*thaw <file>", help: "Makes the processes of a snapshot again, under their own pids, and lets them carry on.", trusted: true },
+    ],
+  },
+  init(ctx) {
+    const hooks = ctx.checkpoint;
+    if (!hooks) throw new Error("the kernel gave no checkpoint hooks");
+    const files = async () => ctx.lookup("ossys:fs/fileswitch@0.3");
+    const fileStore = (path: string): SnapshotStore => ({
+      write: async (bytes) => { await writeFile(await root(await files()), path, bytes); },
+      read: async () => readFile(await root(await files()), path),
+    });
+    const api: CheckpointApi = {
+      check: (pids) => check(ctx, hooks, pids),
+      freeze: (roots, how) => freeze(ctx, hooks, roots, how),
+      thaw: (store, how) => thaw(ctx, hooks, store, how),
+      sealed: (path, key, label) => sealed(fileStore(path), key, label),
+    };
+    offerCheckpoint(ctx.host, api);
+    return {
+      async command(name, tail, out) {
+        const words = tail.split(/\s+/).filter(Boolean);
+        if (name === "thaw") {
+          if (words.length !== 1) { await out.write("Syntax: *thaw <file>\n"); return 1; }
+          let done: Thawed;
+          try {
+            done = await thaw(ctx, hooks, fileStore(words[0]!), {});
+          } catch (e) {
+            await out.write(`Not thawed: ${words[0]}: ${e instanceof Error ? e.message : String(e)}\n`);
+            return 1;
+          }
+          for (const line of done.report) await out.write(`${line}\n`);
+          return 0;
+        }
+        const keep = words[0] === "-k" ? !!words.shift() : false;
+        const ms = words[0] === "-t" ? (words.shift(), Number(words.shift())) : WAIT_MS;
+        const [file, ...pids] = words;
+        if (!file || pids.length === 0 || pids.some((p) => !/^\d+$/.test(p)) || !(ms >= 0)) { await out.write("Syntax: *freeze [-k] [-t <ms>] <file> <pid>...\n"); return 1; }
+        const held = await freeze(ctx, hooks, pids.map(Number), { ms });
+        const report = [
+          ...held.again.map((a) => `Will be started again: pid ${a.pid} (${a.args[0] ?? "?"}): ${a.why}`),
+          ...held.exact.map((t) => `Frozen: ${t.pids.join(" ")}`),
+        ];
+        try {
+          const size = await held.write(fileStore(file));
+          report.push(`Snapshot: ${held.exact.reduce((n, t) => n + t.pids.length, 0)} processes, ${size} bytes`);
+          held.release(keep);
+        } catch (e) {
+          held.release(true);
+          report.push(`Not kept: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        for (const line of report) await out.write(`${line}\n`);
+        return 0;
+      },
+    };
+  },
+} satisfies ModuleDefinition;
+
+type Ctx = Parameters<ModuleDefinition["init"]>[0];
+
+/**
+ * Why these processes could not be frozen together ("pid N: why"), or "": a dry run of a freeze for a suspend's form
+ * by the kernel's rules and by what each holds, as `object` would describe it, without freezing.
+ * What only the freeze can find (a wait its wait-path list does not name, a process that does not come to a wait in
+ * time) is found then, as before.
+ */
+async function check(ctx: Ctx, hooks: CheckpointHooks, pids: number[]): Promise<string> {
+  for (const pid of pids) { const why = hooks.freezable(pid); if (why) return `pid ${pid}: ${why}`; }
+  const held = pids.map((pid) => ({ pid, handles: hooks.holds(pid) }));
+  try {
+    const x = await apartFromX(ctx, hooks, pids, held.flatMap((p) => p.handles.map((h) => ({ pid: p.pid, rep: h.rep }))));
+    if (x) return x;
+    const masters = new Set(held.flatMap((p) => p.handles.flatMap((h) => { const m = ptyOfMaster(h.rep); return m ? [m.n] : []; })));
+    for (const { pid, handles } of held) {
+      for (const h of handles) {
+        const why = await keeps(ctx, hooks, h, masters);
+        if (why) return `pid ${pid}: ${why}`;
+      }
+    }
+    return "";
+  } finally {
+    for (const [h, type] of new Map(held.flatMap((p) => p.handles.map((x) => [x.handle, x.type] as const)))) void ctx.client.wrap(type, h).dropAsync().catch(() => {});
+  }
+}
+
+/**
+ * Whether a process of `pids` is connected to an X server that is not among them: its connection would be
+ * reset at the thaw, which ends an X client, so it is started again instead. Only X servers are looked at (by name):
+ * a connection to another process outside the snapshot is reset as a dropped network would be.
+ */
+async function apartFromX(ctx: Ctx, hooks: CheckpointHooks, pids: number[], held: { pid: number; rep: object }[]): Promise<string> {
+  const mine = new Map(held.flatMap(({ pid, rep }) => { const p = pairContents(rep); return p?.peerOpen ? [[p.pair, pid] as const] : []; }));
+  if (mine.size === 0) return "";
+  const servers = (await (await ctx.lookup("ossys:kernel/process@0.2")).listAsync()).filter((p) => !pids.includes(p.pid) && /(^|\/)X(ossys|vfb)$/.test(p.args[0] ?? p.name));
+  for (const server of servers) {
+    const handles = hooks.holds(server.pid);
+    try {
+      for (const h of handles) {
+        const p = pairContents(h.rep);
+        const pid = p ? mine.get(p.pair) : undefined;
+        if (pid !== undefined) return `pid ${pid}: it is connected to the X server (pid ${server.pid}), which is not frozen with it`;
+      }
+    } finally {
+      for (const h of handles) void ctx.client.wrap(h.type, h.handle).dropAsync().catch(() => {});
+    }
+  }
+  return "";
+}
+
+/** Why one object a process holds could not be put back, or "": `object`'s rules, without what the process's personality says of it. */
+async function keeps(ctx: Ctx, hooks: CheckpointHooks, h: FrozenProcess["handles"][number], masters: Set<number>): Promise<string> {
+  if (h.service || pipeContents(h.rep) || ptyOfMaster(h.rep)) return "";
+  const pair = pairContents(h.rep);
+  if (pair) return pair.carrying ? `${h.owner} holds a socket with descriptors on their way through it` : "";
+  const rdev = terminalOf(h.rep);
+  if (rdev !== undefined) {
+    const major = rdev >> 32n;
+    if (major === 136n && !masters.has(Number(rdev & 0xffffffffn))) return `it uses /dev/pts/${rdev & 0xffffffffn}, whose master another program holds`;
+    return rdev === CONSOLE || major === 4n || major === 136n ? "" : `${h.owner} holds a terminal that cannot be put back`;
+  }
+  // (The network's: dropped, or listening again; a listening socket is a descriptor of the Net module's. A sound stream: opened again.)
+  if (h.owner === "Net" || (h.owner === "Audio" && h.type.endsWith("#stream"))) return "";
+  if (h.type.endsWith("#descriptor")) {
+    const st = await (ctx.client.wrap(DESCRIPTOR, h.handle) as unknown as FsDescriptor).statAsync();
+    return st.ok && (st.value.kind === "directory" || st.value.kind === "regular" || st.value.kind === "character-device" && h.owner === "DevFS") ? "" : `${h.owner} holds a descriptor that cannot be put back (${st.ok ? st.value.kind : st.error})`;
+  }
+  const part = await hooks.part(h.owner);
+  const why = part?.keeps?.(h.rep);
+  if (why !== undefined) return why;
+  return part?.describe ? "" : `${h.owner} holds a ${h.type.split("#").pop()} that cannot be put back`;
+}
+
+/** Freezes the trees of `roots` and holds them at rest. */
+export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], how: { ms: number; terminal?(rdev: bigint): unknown; tags?: Map<number, string> }): Promise<Held> {
+  const procs = await ctx.lookup("ossys:kernel/process@0.2");
+  let list = await procs.listAsync();
+  const snap: Snapshot = {
+    format: FORMAT, build: { ossys: OSSYS_VERSION, kernel: KERNEL_VERSION }, time: { wall: Date.now(), uptime: hooks.uptime() },
+    trees: [], processes: [], objects: [], pipes: [], pairs: [], terminals: [], ptys: [], modules: [], again: [],
+  };
+  const frozen: number[] = [];
+  const lent: Stub[] = [];
+  // (The services' processes: their standard output and error are the Services module's, given again at the thaw.)
+  const services = new Set(await ctx.lookup("ossys:system/services@0.3").then(async (s) => (await s.listAsync()).map((x) => x.pid).filter((pid) => pid > 0), () => []));
+  const objects = new Map<object, number>(), pipes = new Map<object, number>(), pairs = new Map<object, number>(), terminals = new Set<bigint>(), ptys = new Set<number>();
+  for (const root of roots) {
+    const tree = [root];
+    for (let i = 0; i < tree.length; i++) for (const p of list) if (p.ppid === tree[i] && !tree.includes(p.pid)) tree.push(p.pid);
+    const args = list.find((p) => p.pid === root)?.args ?? [];
+    // Every process of the tree at once: each comes to rest at its next wait. A child made meanwhile (a fork under way
+    // as the freeze began) is found by looking again once the others are at rest, and frozen too.
+    const got: { pid: number; r: Awaited<ReturnType<CheckpointHooks["freeze"]>> }[] = [];
+    for (let more = [...tree]; more.length > 0;) {
+      got.push(...await Promise.all(more.map(async (pid) => ({ pid, r: await hooks.freeze(pid, how.ms) }))));
+      list = await procs.listAsync();
+      more = [];
+      for (let i = 0; i < tree.length; i++) for (const p of list) if (p.ppid === tree[i] && !tree.includes(p.pid)) { tree.push(p.pid); more.push(p.pid); }
+    }
+    const done = got.flatMap((g) => (g.r.ok ? [g.r.value] : []));
+    for (const f of done) for (const h of f.handles) if (!lent.some((s) => s.handle === h.handle)) lent.push(ctx.client.wrap(h.type, h.handle));
+    const failed = got.find((g) => !g.r.ok);
+    let why = failed && !failed.r.ok ? `pid ${failed.pid}: ${failed.r.error}` : "";
+    const before = { objects: snap.objects.length, pipes: snap.pipes.length, pairs: snap.pairs!.length, processes: snap.processes.length, terminals: new Set(terminals), ptys: new Set(ptys) };
+    // (An X server frozen already in this freeze, a tree before this one, is frozen with it: the X service's.)
+    if (!why) why = await apartFromX(ctx, hooks, [...tree, ...frozen], done.flatMap((f) => f.handles.map((h) => ({ pid: f.state.pid, rep: h.rep }))));
+    if (!why) {
+      try {
+        for (const f of done) snap.processes.push(await describe(ctx, hooks, f, snap, objects, { pipes, pairs }, terminals, ptys, !!how.terminal, services.has(f.state.pid)));
+        const alone = [...ptys].find((n) => !snap.objects.some((o) => o.kind === "ptm" && o.n === n));
+        if (alone !== undefined) throw new Error(`it uses /dev/pts/${alone}, whose master another program holds`);
+      } catch (e) {
+        why = e instanceof Error ? e.message : String(e);
+      }
+    }
+    if (why) {
+      // Never half frozen: the whole tree carries on, and is noted to be started again.
+      for (const f of done) hooks.release(f.state.pid, true);
+      snap.objects.length = before.objects; snap.pipes.length = before.pipes; snap.processes.length = before.processes;
+      for (const [rep, i] of objects) if (i >= before.objects) objects.delete(rep);
+      for (const [pipe, i] of pipes) if (i >= before.pipes) pipes.delete(pipe);
+      snap.pairs!.length = before.pairs;
+      for (const [pair, i] of pairs) if (i >= before.pairs) pairs.delete(pair);
+      for (const t of terminals) if (!before.terminals.has(t)) terminals.delete(t);
+      for (const n of ptys) if (!before.ptys.has(n)) ptys.delete(n);
+      snap.again.push({ pid: root, args, why });
+      continue;
+    }
+    frozen.push(...tree);
+    snap.trees.push({ root, pids: tree, ...(how.tags?.has(root) ? { tag: how.tags.get(root)! } : {}) });
+  }
+  let released = false;
+  const release = (carryOn: boolean) => {
+    if (released) return;
+    released = true;
+    for (const s of lent) void s.dropAsync().catch(() => {});
+    for (const pid of frozen) hooks.release(pid, carryOn);
+  };
+  return {
+    exact: snap.trees.map((t) => ({ root: t.root, pids: [...t.pids] })),
+    again: snap.again,
+    top: Math.max(0, ...frozen, ...snap.processes.flatMap((p) => p.tids ?? [])),
+    release,
+    async write(store) {
+      // The terminals as they are now (what was typed meanwhile is input not yet read), and what the caller says of each.
+      snap.terminals = [];
+      for (const rdev of terminals) {
+        const t = terminalsOf(ctx.host).get(rdev);
+        if (t) snap.terminals.push([String(rdev), t.save(), rdev === CONSOLE || rdev >> 32n === 136n ? null : await how.terminal?.(rdev) ?? null]);
+      }
+      snap.ptys = [...ptys].flatMap((n) => ptysOf(ctx.host)?.get(n)?.save() ?? []);
+      // Each module's own part (the Supervisor's prompt, waiting for one of these).
+      snap.modules = [];
+      const pids = new Set(frozen);
+      if (pids.size) {
+        const modules = await ctx.lookup("ossys:kernel/modules@0.2") as KernelModules;
+        for (const m of await modules.enumerateAsync()) {
+          const part = await hooks.part(m.title);
+          const data = part ? await part.save(pids) : null;
+          if (data !== null && data !== undefined) snap.modules.push([m.title, data]);
+        }
+      }
+      const bytes = encode(snap);
+      await store.write(bytes);
+      return bytes.length;
+    },
+  };
+}
+
+/** A frozen process as the snapshot keeps it, with what its handles lead to added to `snap`. Throws, saying why, for anything that cannot be put back. */
+async function describe(ctx: Ctx, hooks: CheckpointHooks, f: FrozenProcess, snap: Snapshot, objects: Map<object, number>, pipes: { pipes: Map<object, number>; pairs: Map<object, number> }, terminals: Set<bigint>, ptys: Set<number>, windows: boolean, service = false): Promise<Snapshot["processes"][number]> {
+  const state = f.image.state as Image["state"];
+  const handles: [number, number][] = [];
+  for (const h of f.handles) {
+    let at = objects.get(h.rep);
+    if (at === undefined) {
+      const o = await object(ctx, hooks, h, state, snap, pipes, terminals, ptys, windows);
+      if (!o) continue;
+      snap.objects.push(o);
+      objects.set(h.rep, (at = snap.objects.length - 1));
+    }
+    handles.push([h.n, at]);
+  }
+  // A service's standard output and error, pipes the Services module reads: noted, for the thaw to ask it for new ones.
+  if (service) {
+    for (const fd of [1, 2] as const) {
+      const file = (state as { fds?: [number, number, boolean][] }).fds?.find(([n]) => n === fd)?.[1];
+      const at = handles.find(([n]) => n === state.files[file ?? -1]?.handle)?.[1];
+      const o = at === undefined ? undefined : snap.objects[at];
+      if (o?.kind === "pipe" && !o.reads) snap.pipes[o.pipe]!.output ??= { pid: f.state.pid, fd };
+    }
+  }
+  const program = state.exe ?? f.state.args[0] ?? "";
+  if (!program.startsWith("/")) throw new Error(`pid ${f.state.pid}: where its program is, is not known`);
+  const { image, tids } = threaded(f);
+  // A program from a memory volume (or one deleted since) goes with the snapshot: the kernel kept its bytes.
+  return { state: f.state, program, ...(f.program ? { bytes: f.program } : {}), image: { ...image, memory: pagesOf(image.memory) } as Image, handles, ...(tids.length ? { tids } : {}) };
+}
+
+type ThreadFrozen = { thread: { tid: number }; group?: { header: Uint8Array } };
+/**
+ * A process with threads: one image of the first thread's, which carries the memory, the latest of the
+ * group's blocks the threads saw at rest (the highest generations), and each other thread's stack, globals and state.
+ */
+function threaded(f: FrozenProcess): { image: FrozenProcess["image"]; tids: number[] } {
+  if (!f.threads?.length) return { image: f.image, tids: [] };
+  const all = [f.image, ...f.threads];
+  const frozen = (i: FrozenProcess["image"]) => (i.state as { frozen: ThreadFrozen & Record<string, unknown> }).frozen;
+  const first = all.find((i) => (i.state as { entry?: string }).entry !== "thread") ?? f.image;
+  const others = all.filter((i) => i !== first);
+  const gens = (i: FrozenProcess["image"]) => { const h = frozen(i).group?.header; return h ? [2, 3, 4].reduce((n, w) => n + new DataView(h.buffer, h.byteOffset).getInt32(w * 4, true), 0) : -1; };
+  const latest = all.reduce((a, b) => (gens(b) > gens(a) ? b : a));
+  const main = { ...frozen(first), group: frozen(latest).group, threads: others.map((i) => ({ asyncify: i.asyncify, globals: i.globals, frozen: { ...frozen(i), group: undefined } })) };
+  return { image: { ...first, memory: f.image.memory, state: { ...first.state as object, frozen: main } }, tids: others.map((i) => frozen(i).thread.tid) };
+}
+
+/** How one object a process holds is to be made again. */
+async function object(ctx: Ctx, hooks: CheckpointHooks, h: FrozenProcess["handles"][number], state: Image["state"], snap: Snapshot, seen: { pipes: Map<object, number>; pairs: Map<object, number> }, terminals: Set<bigint>, ptys: Set<number>, windows: boolean): Promise<Saved | null> {
+  if (h.service) return { kind: "service", type: h.type };
+  const pipe = pipeContents(h.rep);
+  if (pipe) {
+    let at = seen.pipes.get(pipe.pipe);
+    if (at === undefined) {
+      snap.pipes.push({ bytes: pipe.bytes, readerOpen: pipe.readerOpen, writerOpen: pipe.writerOpen });
+      seen.pipes.set(pipe.pipe, (at = snap.pipes.length - 1));
+    }
+    return { kind: "pipe", pipe: at, reads: pipe.reads };
+  }
+  // A socket pair's end (a Unix socket's connection, or a loopback TCP one): kept with what waits in it; an end that no
+  // process of the snapshot holds is closed at the thaw, so its peer finds the connection reset.
+  const pair = pairContents(h.rep);
+  if (pair) {
+    if (pair.carrying) throw new Error(`${h.owner} holds a socket with descriptors on their way through it`);
+    let at = seen.pairs.get(pair.pair);
+    if (at === undefined) {
+      snap.pairs!.push({ datagram: pair.datagram, chunks: [[], []], held: [false, false] });
+      seen.pairs.set(pair.pair, (at = snap.pairs!.length - 1));
+    }
+    const p = snap.pairs![at]!;
+    p.chunks[pair.side] = pair.chunks;
+    p.held[pair.side] = true;
+    return { kind: "pair", pair: at, side: pair.side };
+  }
+  const master = ptyOfMaster(h.rep);
+  if (master) {
+    ptys.add(master.n);
+    terminals.add(deviceNumber(136, master.n));
+    return { kind: "ptm", n: master.n };
+  }
+  const net = await dropped(ctx, h, state);
+  if (net) return net;
+  if (h.owner === "Audio" && h.type.endsWith("#stream")) {
+    const info = await (ctx.client.wrap(h.type, h.handle) as unknown as AudioStream).infoAsync();
+    return { kind: "audio", type: h.type, rate: info.sampleRate, channels: info.channels, format: info.format };
+  }
+  const rdev = terminalOf(h.rep);
+  if (rdev !== undefined) {
+    const major = rdev >> 32n;
+    // (A Terminal window's terminal only where its window can be made again: a suspend of the desktop, which describes it.)
+    if (major === 4n && !windows) throw new Error(`${h.owner} holds a Terminal window's terminal (only a suspend of the desktop keeps those)`);
+    if (major === 136n) {
+      // A pseudo-terminal's slave: its master must be in the snapshot too (held by a process of it), else it is another's.
+      ptys.add(Number(rdev & 0xffffffffn));
+    } else if (rdev !== CONSOLE && major !== 4n) throw new Error(`${h.owner} holds a terminal that cannot be put back`);
+    terminals.add(rdev);
+    return { kind: "tty", rdev: String(rdev) };
+  }
+  if (h.type.endsWith("#descriptor")) {
+    const d = ctx.client.wrap(DESCRIPTOR, h.handle) as unknown as FsDescriptor;
+    const st = await d.statAsync();
+    if (st.ok && st.value.kind === "directory") {
+      const path = await d.realPathAtAsync(".");
+      if (path.ok) return { kind: "dir", path: path.value };
+    }
+    // A file: by its path, as the process opened it (HTTPFS's and HostFS's inodes depend on the order things were read).
+    const file = state.files.find((x) => x.handle === h.n);
+    if (st.ok && st.value.kind === "regular" && file?.path) {
+      const at = await d.seekAsync(0n, "cur");
+      if (!at.ok) throw new Error(`${file.path}: its place could not be read (${at.error})`);
+      // A file deleted while open: its bytes go with the snapshot.
+      let bytes: Uint8Array | undefined;
+      if (st.value.nlink === 0) {
+        bytes = await readAll(d);
+        await d.seekAsync(at.value, "set");
+      }
+      return { kind: "file", path: file.path, flags: file.flags, offset: String(at.value), ...(bytes ? { bytes } : {}) };
+    }
+    // (/dev/null and its kin hold nothing: opened again by path.)
+    if (st.ok && st.value.kind === "character-device" && file?.path && DEVICES.test(file.path)) return { kind: "device", path: file.path, flags: file.flags };
+    // (One the process was given open, not opened itself, has no path in its personality's account: a service's /dev/null
+    // from the Services module. Known then by its device number, opened again for reading and writing.)
+    const number = st.ok && st.value.kind === "character-device" && !file?.path ? await d.deviceNumberAsync().catch(() => null) : null;
+    const given = number?.ok ? GIVEN.get(number.value) : undefined;
+    if (given) return { kind: "device", path: given, flags: FsOpenFlags.read | FsOpenFlags.write };
+    // A file the process's descriptors no longer name (one closed on exec whose handle is still being let go) is not kept.
+    if (st.ok && st.value.kind === "regular" && !file) return null;
+    throw new Error(`${h.owner} holds a descriptor that cannot be put back (${st.ok ? st.value.kind : st.error})`);
+  }
+  // (A module's own object: its part says what it is, or that it cannot be put back.)
+  const part = await hooks.part(h.owner);
+  const data = part?.describe?.(h.rep);
+  if (data !== undefined) return { kind: "module", module: h.owner, type: h.type, data };
+  throw new Error(`${h.owner} holds a ${h.type.split("#").pop()} that cannot be put back`);
+}
+
+/**
+ * What the Net module held, by what the process's personality says of the descriptor and the object's
+ * type: null if it is none of those. A connection between two programs inside OSSys that is not loopback TCP (a Unix
+ * socket's) is not one: it is not dropped, and such a tree is started again.
+ */
+async function dropped(ctx: Ctx, h: FrozenProcess["handles"][number], state: Image["state"]): Promise<Saved | null> {
+  const file = state.files.find((x) => x.handle === h.n) as (Image["state"]["files"][number] & { unix?: [number, string, number[] | null, string | null, unknown, number, unknown]; inet?: number }) | undefined;
+  const unix = file?.unix;
+  if (unix) {
+    const [type, st, name, key] = unix;
+    if ((st === "listening" || st === "bound") && key && name) {
+      // (A name in the file tree is known by its inode, which is another at a thaw: it is looked up again by its path.)
+      const bound = new TextDecoder().decode(new Uint8Array(name)).replace(/\0[^]*$/, "");
+      const path = key.startsWith("fs:") ? (bound.startsWith("/") ? bound : `${(state as { cwd?: string }).cwd ?? ""}/${bound}`) : null;
+      return { kind: "listen", key, path, name: new Uint8Array(name), type, datagram: st === "bound" };
+    }
+    return null;
+  }
+  if (h.owner !== "Net") return null;
+  const what = h.type.endsWith("#socket") ? "socket" : h.type.endsWith("#websocket") ? "websocket" : h.type.endsWith("#http-body") ? "body" : h.type.endsWith("#http-upload") ? "upload" : null;
+  if (!what) return null;
+  const o: Extract<Saved, { kind: "dropped" }> = { kind: "dropped", type: h.type, what };
+  if (what === "socket") {
+    const s = ctx.client.wrap(h.type, h.handle) as unknown as NetSocket;
+    const [local, peer] = await Promise.all([s.localAddressAsync().catch(() => null), s.peerAddressAsync().catch(() => null)]);
+    o.local = local?.ok ? local.value : null;
+    o.peer = peer?.ok ? peer.value : null;
+  } else if (what === "websocket") {
+    const info = await (ctx.client.wrap(h.type, h.handle) as unknown as NetWebsocket).infoAsync().catch(() => null);
+    if (info) o.info = { ...info, state: "closed", closeCode: info.state === "closed" ? info.closeCode : 1006, closeReason: info.state === "closed" ? info.closeReason : "", clean: info.state === "closed" && info.clean, buffered: 0 };
+  }
+  return o;
+}
+
+/** An object the network dropped while the session was suspended: every call answers as such a one does. */
+function droppedRep(o: Extract<Saved, { kind: "dropped" }>): object {
+  const R = NetReadiness, gone = () => err("connection-reset" as const);
+  const ready = (want: number) => ok(want & (R.readable | R.writable | R.hangUp | R.failed) || R.hangUp);
+  const plain = { drop() {}, dropAsync: async () => {} };
+  switch (o.what) {
+    case "socket": {
+      let told = false;
+      const none = () => err("not-connected" as const);
+      return {
+        ...plain, bind: () => ok(undefined), connect: () => err("is-connected" as const), send: gone, sendTo: gone, receive: gone, receiveFrom: gone,
+        shutdown: () => ok(undefined), poll: (want: number) => ready(want), pending: () => 0,
+        localAddress: () => (o.local ? ok(o.local) : none()), peerAddress: () => (o.peer ? ok(o.peer) : none()),
+        takeError: () => (told ? null : ((told = true), "connection-reset")), setOption: () => ok(undefined), getOption: () => ok(0n),
+      };
+    }
+    case "websocket":
+      return {
+        ...plain, send: () => err("pipe" as const), receive: () => ok(null), startClose: () => ok(undefined), poll: (want: number) => ready(want),
+        info: () => o.info ?? { state: "closed", url: "", protocol: "", extensions: "", closeCode: 1006, closeReason: "", clean: false, buffered: 0, carriedBy: "none" },
+      };
+    case "body": return { ...plain, read: gone };
+    default: return { ...plain, write: gone, send: gone };
+  }
+}
+
+/** Makes the trees of the snapshot in `store` again, each whole or not at all. */
+export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStore, how: { parent?: number; terminal?(rdev: bigint, described: unknown): Promise<bigint | null>; tag?: string }): Promise<Thawed> {
+  const snap = decode(await store.read());
+  // (Only the trees of the tag asked for: a tree without one is a Terminal window's shell's.)
+  if (how.tag !== undefined) {
+    const tagged = new Set(snap.trees.filter((t) => (t.tag ?? "") === how.tag).flatMap((t) => t.pids));
+    snap.trees = snap.trees.filter((t) => (t.tag ?? "") === how.tag);
+    snap.processes = snap.processes.filter((p) => tagged.has(p.state.pid));
+  }
+  const report: string[] = [];
+  const trees: Thawed["trees"] = [];
+  const fs = await ctx.lookup("ossys:fs/fileswitch@0.3") as FsFileswitch;
+  const procs = await ctx.lookup("ossys:kernel/process@0.2") as KernelProcess;
+  const dir = await root(fs);
+  // Exact only on the system that made it: its tables and the personality's state are not read by another build.
+  const other = snap.build.ossys !== OSSYS_VERSION || snap.build.kernel !== KERNEL_VERSION ? `it was made by OSSys ${snap.build.ossys} (kernel ${snap.build.kernel})` : "";
+  // Before anything is made, tree by tree: every pid free, every program there as it was (or carried).
+  const used = new Set((await procs.listAsync()).map((p) => p.pid));
+  const programs = new Map<number, Uint8Array>();
+  const ok = new Set<number>();
+  for (const t of snap.trees) {
+    let why = other;
+    for (const p of snap.processes.filter((x) => t.pids.includes(x.state.pid))) {
+      if (why) break;
+      if ([p.state.pid, ...p.tids ?? []].some((n) => used.has(n))) { why = `pid ${p.state.pid} is in use`; break; }
+      const bytes = p.bytes ?? await readFile(dir, p.program).catch(() => null);
+      if (!bytes) why = `${p.program} is not there`;
+      else if (await sha256(bytes) !== p.state.hash) why = `${p.program} has changed since the snapshot`;
+      else programs.set(p.state.pid, bytes);
+    }
+    trees.push({ root: t.root, why });
+    if (!why) ok.add(t.root);
+  }
+  const inTree = (pid: number) => snap.trees.find((t) => t.pids.includes(pid) && ok.has(t.root));
+  const wanted = new Set(snap.processes.filter((p) => inTree(p.state.pid)).flatMap((p) => p.handles.map(([, o]) => o)));
+  const fail = (o: number, why: string) => {
+    for (const t of snap.trees) {
+      if (!ok.has(t.root) || !snap.processes.some((p) => t.pids.includes(p.state.pid) && p.handles.some(([, x]) => x === o))) continue;
+      ok.delete(t.root);
+      trees.find((x) => x.root === t.root)!.why = why;
+    }
+  };
+  // Monotonic time goes on from where it was (a sleeping program sleeps what was left); the time of day has moved on.
+  if (ok.size) hooks.rebase(snap.time.uptime);
+  // Terminals: the console's is there; a Terminal window's is made by the caller; a pseudo-terminal under its own number.
+  const ttyPath = new Map<string, string>();
+  const ptyNumbers = new Set(snap.objects.flatMap((o, i) => (wanted.has(i) && o.kind === "ptm" ? [o.n] : [])));
+  for (const [rdev, saved, described] of snap.terminals) {
+    const at = snap.objects.findIndex((o, i) => wanted.has(i) && ((o.kind === "tty" && o.rdev === rdev) || (o.kind === "ptm" && String(deviceNumber(136, o.n)) === rdev)));
+    if (at < 0) continue;
+    const r = BigInt(rdev), major = r >> 32n;
+    let now: bigint | null = r;
+    if (major === 4n) now = how.terminal ? await how.terminal(r, described) : null;
+    else if (major === 136n) now = ptysOf(ctx.host)?.make(snap.ptys.find((p) => p.n === Number(r & 0xffffffffn))) ? r : null;
+    if (now === null) {
+      for (const [i] of snap.objects.entries()) if (wanted.has(i)) { const o = snap.objects[i]!; if ((o.kind === "tty" && o.rdev === rdev) || (o.kind === "ptm" && String(deviceNumber(136, o.n)) === rdev)) fail(i, `its terminal ${ttyName(r)} could not be made again`); }
+      continue;
+    }
+    const t = terminalsOf(ctx.host).get(now);
+    t?.restore(saved);
+    // (A pseudo-terminal's size is its master's, as it was.)
+    if (major === 136n) t?.resize(saved.state.rows, saved.state.cols);
+    ttyPath.set(rdev, ttyName(now));
+  }
+  const made: Stub[] = [];
+  const keep = <T>(s: T): T => { made.push(s as unknown as Stub); return s; };
+  // (A module's objects are made by its part, which is told whose they are.)
+  const parts = new Map<string, Awaited<ReturnType<CheckpointHooks["part"]>>>();
+  const part = async (title: string) => { if (!parts.has(title)) parts.set(title, await hooks.part(title)); return parts.get(title)!; };
+  const ends = await Promise.all(snap.pipes.map(async (p) => {
+    const [r, w] = await procs.pipeAsync();
+    keep(r); keep(w);
+    if (p.bytes.length && !p.output) await w.writeAsync(p.bytes);
+    return { r, w };
+  }));
+  await serviceOutput(ctx, snap, wanted, ends, keep, (pid) => !!inTree(pid));
+  // Socket pairs, with what waited at each end; an end nobody of the snapshot held is closed once the processes hold theirs.
+  const pairEnds = await Promise.all((snap.pairs ?? []).map(async (p) => {
+    const both = await procs.socketPairAsync(p.datagram);
+    // (What waits at one end is written at the other, a chunk at a time: a datagram each.)
+    for (const side of [0, 1] as const) for (const c of p.chunks[side]) await both[1 - side]!.writeAsync(c);
+    keep(both[0]); keep(both[1]);
+    return both;
+  }));
+  // (Each part told first of all its objects in the snapshot: windows a later thaw of other trees makes keep their numbers.)
+  for (const m of new Set(snap.objects.flatMap((o) => (o.kind === "module" ? [o.module] : [])))) (await part(m))?.reserve?.(snap.objects.flatMap((o) => (o.kind === "module" && o.module === m ? [o.data] : [])));
+  const objects = new Map<number, Stub>();
+  for (const [i, o] of snap.objects.entries()) {
+    if (!wanted.has(i) || !snap.trees.some((t) => ok.has(t.root) && snap.processes.some((p) => t.pids.includes(p.state.pid) && p.handles.some(([, x]) => x === i)))) continue;
+    try {
+      if (o.kind === "dropped") objects.set(i, keep(ctx.client.wrap(o.type, hooks.adopt(droppedRep(o), o.type, "Checkpoint")) as unknown as Stub));
+      else if (o.kind === "listen") objects.set(i, keep(await listenAgain(ctx, o, dir)));
+      else if (o.kind === "audio") objects.set(i, keep(await soundAgain(ctx, hooks, o)));
+      else if (o.kind === "module") {
+        const p = await part(o.module);
+        if (!p?.remake) throw new Error(`${o.module} cannot make its objects again`);
+        objects.set(i, keep(ctx.client.wrap(o.type, hooks.adopt(await p.remake(o.data), o.type, o.module)) as unknown as Stub));
+      } else objects.set(i, keep(await remake(ctx, o, dir, ends, pairEnds, ttyPath)));
+    } catch (e) {
+      fail(i, e instanceof Error ? e.message : String(e));
+    }
+  }
+  // (Pseudo-terminals stay locked until every end is open again, as they were.)
+  for (const n of ptyNumbers) ptysOf(ctx.host)?.settle(n);
+  const roots = new Set(snap.trees.map((t) => t.root));
+  const back = new Set<number>();
+  for (const t of snap.trees) {
+    if (!ok.has(t.root)) continue;
+    const thawed: number[] = [];
+    // Children before their parents (the tree is kept root first): a parent that goes on at once must find its children there to wait for.
+    for (const p of snap.processes.filter((x) => t.pids.includes(x.state.pid)).reverse()) {
+      const image = { ...p.image, memory: memoryOf(p.image.memory) };
+      // The tree's root becomes the child of whoever asked for it (the Terminal that will look after its window).
+      const state = how.parent !== undefined && roots.has(p.state.pid) ? { ...p.state, ppid: how.parent } : p.state;
+      const r = await hooks.thaw({ state, image, program: programs.get(p.state.pid)!, handles: p.handles.flatMap(([n, o]) => (objects.has(o) ? [[n, objects.get(o)!.handle] as [number, number]] : [])), ...(p.bytes ? { carried: true } : {}), ...(p.tids ? { tids: p.tids } : {}) });
+      if (!r.ok) {
+        // Never half thawed: what was made of the tree goes again.
+        for (const pid of thawed) await procs.killAsync(pid, 9).catch(() => {});
+        ok.delete(t.root);
+        trees.find((x) => x.root === t.root)!.why = `pid ${p.state.pid}: ${r.error}`;
+        break;
+      }
+      thawed.push(p.state.pid);
+      report.push(`Thawed: ${p.state.pid} (${p.program})`);
+    }
+    if (ok.has(t.root)) for (const pid of thawed) back.add(pid);
+  }
+  if (back.size) for (const [title, data] of snap.modules) await (await part(title))?.restore(data, hooks, back);
+  // A terminal whose screen is not the size it was: its foreground hears of it, as on a resize.
+  for (const [rdev, saved] of snap.terminals) {
+    const t = ttyPath.has(rdev) ? terminalsOf(ctx.host).get(terminalDevice(ttyPath.get(rdev)!)) : undefined;
+    const now = t?.state();
+    if (now && now.foreground && (now.rows !== saved.state.rows || now.cols !== saved.state.cols)) await procs.killAsync(-now.foreground, SIGWINCH).catch(() => {});
+  }
+  // The processes hold their own handles now; ends of pipes nobody held are closed.
+  for (const s of made) await s.dropAsync().catch(() => {});
+  await dir.dropAsync().catch(() => {});
+  for (const t of trees) if (t.why) report.push(`Not thawed: pid ${t.root}: ${t.why}`);
+  for (const a of snap.again) report.push(`To be started again: ${a.args.join(" ")} (${a.why})`);
+  return { trees, report };
+}
+
+/**
+ * A service's standard output and error made again: where a process of a tree being thawed wrote to a pipe the
+ * Services module read, and nothing in the snapshot reads it, it is given the writing end of a new pipe of the Services
+ * module's (`service-admin.output-for`), which keeps what it writes for the service that adopts it, as for one it
+ * started. What waited in the old pipe goes first. Without the Services module, the pipe is made as any other (and its
+ * reader closed).
+ */
+async function serviceOutput(ctx: Ctx, snap: Snapshot, wanted: Set<number>, ends: { r: FsDescriptor; w: FsDescriptor }[], keep: <T>(s: T) => T, thawing: (pid: number) => boolean): Promise<void> {
+  const read = new Set(snap.objects.flatMap((o, i) => (wanted.has(i) && o.kind === "pipe" && o.reads ? [o.pipe] : [])));
+  const byPid = new Map<number, number[]>();
+  for (const [i, p] of snap.pipes.entries()) if (p.output && thawing(p.output.pid) && !read.has(i)) byPid.set(p.output.pid, [...byPid.get(p.output.pid) ?? [], i]);
+  const admin = byPid.size ? await ctx.lookup("ossys:system/service-admin@0.4").catch(() => null) as SystemServiceAdmin | null : null;
+  const given = new Map<number, FsDescriptor>();
+  if (admin) {
+    for (const [pid, which] of byPid) {
+      const both = await admin.outputForAsync(pid).catch(() => null);
+      for (const [n, w] of (both ?? []).entries()) {
+        keep(w);
+        const i = which.find((x) => snap.pipes[x]!.output!.fd === n + 1);
+        if (i !== undefined) given.set(i, w);
+      }
+    }
+  }
+  for (const [i, p] of snap.pipes.entries()) {
+    if (!p.output) continue;
+    const w = given.get(i) ?? ends[i]!.w;
+    if (p.bytes.length) await w.writeAsync(p.bytes);
+    ends[i]!.w = w;
+  }
+}
+
+/**
+ * A sound stream made again: a new one of the Audio module's with the same settings. Where there is no sound
+ * now (no Audio module, or no audio host), a stand-in that takes samples at the pace they would be played, so that a
+ * program writing them is paced as before and hears nothing.
+ */
+async function soundAgain(ctx: Ctx, hooks: CheckpointHooks, o: Extract<Saved, { kind: "audio" }>): Promise<Stub> {
+  const out = await ctx.lookup("ossys:audio/output@0.1").catch(() => null) as AudioOutput | null;
+  const r = out ? await out.openOutputAsync(o.rate, o.channels, o.format) : null;
+  if (r?.ok) return r.value as unknown as Stub;
+  const frame = o.channels * (o.format === "u8" ? 1 : o.format === "s16le" ? 2 : 4);
+  let played = 0n, due = performance.now();
+  const info = () => ({ sampleRate: o.rate, channels: o.channels, format: o.format, bufferBytes: 0, framesPlayed: played, underruns: 0, peak: 0 });
+  const rep = {
+    drop() {}, dropAsync: async () => {},
+    async write(data: Uint8Array) {
+      const frames = Math.floor(data.length / frame);
+      const wait = due - performance.now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      due = Math.max(due, performance.now()) + (frames * 1000) / o.rate;
+      played += BigInt(frames);
+      return ok(Math.max(frames * frame, Math.min(data.length, 1)));
+    },
+    space: () => 1 << 16, waitWritable: () => ok(true), drain: () => ok(undefined), flush() {}, setVolume: () => ok(undefined), pause() {},
+    latency: () => ({ bufferedFrames: 0, latencyUs: 0 }), info, takePeak: () => 0,
+  };
+  return ctx.client.wrap(o.type, hooks.adopt(rep, o.type, "Checkpoint")) as unknown as Stub;
+}
+
+/** A socket listening (or a datagram socket bound) inside OSSys made again under its name: what waited for it is not kept. */
+async function listenAgain(ctx: Ctx, o: Extract<Saved, { kind: "listen" }>, dir: FsDescriptor): Promise<Stub> {
+  const local = await ctx.lookup("ossys:net/local@0.2").catch(() => null) as NetLocal | null;
+  if (!local) throw new Error("the Net module is not loaded, so its listening socket cannot be made again");
+  let key = o.key;
+  if (o.path !== null) {
+    const rel = o.path.replace(/^\/+/, "");
+    let st = await dir.statAtAsync(rel);
+    // (A socket's file that has gone, as one in /tmp has in a system whose memory volumes did not come back: made again.)
+    if (!st.ok && st.error === "noent" && (await dir.makeNodeAtAsync(rel, "socket", 0o777)).ok) st = await dir.statAtAsync(rel);
+    if (!st.ok || st.value.kind !== "socket") throw new Error(`its socket ${o.path} is not there`);
+    key = `fs:${st.value.dev}:${st.value.ino}`;
+  }
+  const r = o.datagram ? await local.bindDatagramAsync(key, o.name) : await local.listenAsync(key, o.name, o.type, 128);
+  if (!r.ok) throw new Error(`its socket could not listen again (${r.error})`);
+  return r.value as unknown as Stub;
+}
+
+/** /dev's name for a terminal, from its device number. */
+function ttyName(rdev: bigint): string {
+  const major = rdev >> 32n, minor = Number(rdev & 0xffffffffn);
+  return major === 4n ? `/dev/tty${minor}` : major === 136n ? `/dev/pts/${minor}` : "/dev/console";
+}
+function terminalDevice(path: string): bigint {
+  const m = /^\/dev\/(tty|pts\/)(\d+)$/.exec(path);
+  return m ? deviceNumber(m[1] === "tty" ? 4 : 136, Number(m[2])) : CONSOLE;
+}
+
+/** An object made again, in this module's table. */
+async function remake(ctx: Ctx, o: Saved, dir: FsDescriptor, ends: { r: FsDescriptor; w: FsDescriptor }[], pairEnds: [FsDescriptor, FsDescriptor][], ttys: Map<string, string>): Promise<Stub> {
+  const must = <T>(r: { ok: true; value: T } | { ok: false; error: string }, what: string): T => { if (!r.ok) throw new Error(`${what}: ${r.error}`); return r.value; };
+  switch (o.kind) {
+    case "service": return await ctx.client.lookupAsync(o.type as never) as unknown as Stub;
+    case "pipe": return (o.reads ? ends[o.pipe]!.r : ends[o.pipe]!.w) as unknown as Stub;
+    case "pair": return pairEnds[o.pair]![o.side] as unknown as Stub;
+    case "ptm": {
+      // (DevFS made it under its number; its master is opened as /dev/ptmx is, the number asked for.)
+      ptysOf(ctx.host)!.wanted = o.n;
+      try {
+        return must(await dir.openAtAsync("dev/ptmx", FsOpenFlags.read | FsOpenFlags.write, 0), "/dev/ptmx") as unknown as Stub;
+      } finally { ptysOf(ctx.host)!.wanted = -1; }
+    }
+    case "tty": {
+      if (BigInt(o.rdev) === CONSOLE) return await (await ctx.lookup("ossys:io/console@0.1" as never) as IoConsole).openAsync() as unknown as Stub;
+      const path = ttys.get(o.rdev);
+      if (!path) throw new Error(`its terminal ${ttyName(BigInt(o.rdev))} could not be made again`);
+      return must(await dir.openAtAsync(path.slice(1), FsOpenFlags.read | FsOpenFlags.write, 0), path) as unknown as Stub;
+    }
+    case "device": {
+      const access = (o.flags & 3) === O_RDWR ? FsOpenFlags.read | FsOpenFlags.write : (o.flags & 3) === O_WRONLY ? FsOpenFlags.write : FsOpenFlags.read;
+      return must(await dir.openAtAsync(o.path.slice(1), access, 0), o.path) as unknown as Stub;
+    }
+    case "dir": return must(await dir.openAtAsync(o.path.slice(1) || ".", FsOpenFlags.read | FsOpenFlags.directory, 0), o.path) as unknown as Stub;
+    case "file": {
+      const access = (o.flags & 3) === O_RDWR ? FsOpenFlags.read | FsOpenFlags.write : (o.flags & 3) === O_WRONLY ? FsOpenFlags.write : FsOpenFlags.read;
+      const flags = access | (o.flags & O_APPEND ? FsOpenFlags.append : 0);
+      let path = o.path.slice(1);
+      if (o.bytes) {
+        // A file that was deleted while open: made, opened, and deleted again.
+        path = `tmp/.thaw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        await writeFile(dir, path, o.bytes);
+      }
+      const f = must(await dir.openAtAsync(path, flags, 0), o.path);
+      if (o.bytes) await dir.unlinkAtAsync(path);
+      await f.seekAsync(BigInt(o.offset), "set");
+      return f as unknown as Stub;
+    }
+    default: throw new Error("a module's object, or the network's, is made where the thaw makes it");
+  }
+}
+
+// ---- Sealing -----------------------------------------------------------------------------------------------------
+// SEALED, a 12-byte nonce (fresh for each write), then the snapshot sealed with AES-256-GCM under the account's key,
+// `label` (the session's and the file's names) as associated data: a file moved to another session's place, or another
+// name, is refused as surely as one changed or sealed under another key.
+
+/** A store whose bytes are sealed under `key` on their way out and opened on their way in. */
+export function sealed(store: SnapshotStore, key: Uint8Array, label: string): SnapshotStore {
+  const head = new TextEncoder().encode(SEALED);
+  const data = new TextEncoder().encode(label);
+  const imported = () => crypto.subtle.importKey("raw", key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt", "decrypt"]);
+  return {
+    async write(bytes) {
+      if (key.length !== 32) throw new Error("the key is not 256 bits");
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: data }, await imported(), bytes as Uint8Array<ArrayBuffer>));
+      const out = new Uint8Array(head.length + iv.length + shut.length);
+      out.set(head);
+      out.set(iv, head.length);
+      out.set(shut, head.length + iv.length);
+      await store.write(out);
+    },
+    async read() {
+      const all = await store.read();
+      if (new TextDecoder().decode(all.subarray(0, head.length)) !== SEALED) throw new Error("it is not a sealed snapshot");
+      const iv = all.slice(head.length, head.length + 12);
+      try {
+        return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: data }, await imported(), all.subarray(head.length + 12) as Uint8Array<ArrayBuffer>));
+      } catch {
+        throw new Error("it could not be opened with this account's key");
+      }
+    },
+  };
+}
+
+// ---- The snapshot's format ------------------------------------------------------------------------------------
+// MAGIC, a 32-bit length, the snapshot as JSON with every byte array replaced by {"$b": n}, then the arrays one after
+// another, each a 32-bit length and its bytes. A process's memory is kept as its pages that are not all zero.
+
+function encode(snap: Snapshot): Uint8Array {
+  const blobs: Uint8Array[] = [];
+  const json = new TextEncoder().encode(MAGIC + JSON.stringify(snap, (_k, v: unknown) => (v instanceof Uint8Array ? { $b: blobs.push(v) - 1 } : v)));
+  const out = new Uint8Array(4 + json.length + blobs.reduce((n, b) => n + 4 + b.length, 0));
+  const view = new DataView(out.buffer);
+  view.setUint32(0, json.length, true);
+  out.set(json, 4);
+  let at = 4 + json.length;
+  for (const b of blobs) { view.setUint32(at, b.length, true); out.set(b, at + 4); at += 4 + b.length; }
+  return out;
+}
+
+function decode(bytes: Uint8Array): Snapshot {
+  // (A snapshot cut short, as one written to a volume that was full, is refused whole: never thawed in part.)
+  const short = () => new Error(`it is not whole (${bytes.length} bytes; cut short, as by a full volume)`);
+  if (bytes.length < 4) throw new Error("not a snapshot");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const len = view.getUint32(0, true);
+  const text = new TextDecoder().decode(bytes.subarray(4, 4 + len));
+  if (!text.startsWith(MAGIC)) throw new Error("not a snapshot");
+  if (4 + len > bytes.length) throw short();
+  const blobs: Uint8Array[] = [];
+  for (let at = 4 + len; at < bytes.length;) {
+    if (at + 4 > bytes.length) throw short();
+    const n = view.getUint32(at, true);
+    if (at + 4 + n > bytes.length) throw short();
+    blobs.push(bytes.slice(at + 4, at + 4 + n));
+    at += 4 + n;
+  }
+  const snap = JSON.parse(text.slice(MAGIC.length), (_k, v: unknown) => {
+    if (!(v && typeof v === "object" && "$b" in v)) return v;
+    const blob = blobs[(v as { $b: number }).$b];
+    if (!blob) throw short();
+    return blob;
+  }) as Snapshot;
+  if (snap.format !== FORMAT) throw new Error(`a snapshot of format ${String(snap.format)}`);
+  return snap;
+}
+
+/** A memory as its pages that are not all zero. */
+function pagesOf(memory: ArrayBuffer): Image["memory"] {
+  const all = new Uint8Array(memory), words = new BigUint64Array(memory, 0, memory.byteLength >>> 3);
+  const pages: number[] = [];
+  for (let p = 0; p * PAGE < all.length; p++) {
+    for (let i = (p * PAGE) >>> 3, end = i + PAGE / 8; i < end; i++) if (words[i]) { pages.push(p); break; }
+  }
+  const bytes = new Uint8Array(pages.length * PAGE);
+  pages.forEach((p, i) => bytes.set(all.subarray(p * PAGE, (p + 1) * PAGE), i * PAGE));
+  return { size: all.length, pages, bytes };
+}
+
+function memoryOf(m: Image["memory"]): ArrayBuffer {
+  const all = new Uint8Array(m.size);
+  m.pages.forEach((p, i) => all.set(m.bytes.subarray(i * PAGE, (i + 1) * PAGE), p * PAGE));
+  return all.buffer;
+}
+
+// ---- Files ----------------------------------------------------------------------------------------------------
+
+/** How much one read or write carries: well inside a call ring (1 MiB, header and all), as a filing system may be in a worker. */
+const PIECE = 1 << 18;
+
+async function root(fs: FsFileswitch): Promise<FsDescriptor> {
+  const r = await fs.rootAsync();
+  if (!r.ok) throw new Error(`no root (${r.error})`);
+  return r.value;
+}
+
+async function readAll(f: FsDescriptor): Promise<Uint8Array> {
+  const parts: Uint8Array[] = [];
+  for (;;) {
+    const r = await f.readAsync(PIECE);
+    if (!r.ok) throw new Error(`a read failed (${r.error})`);
+    if (r.value.length === 0) break;
+    parts.push(r.value);
+  }
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+async function readFile(dir: FsDescriptor, path: string): Promise<Uint8Array> {
+  const f = await dir.openAtAsync(path.replace(/^\/+/, ""), FsOpenFlags.read, 0);
+  if (!f.ok) throw new Error(`${path}: ${f.error}`);
+  try { return await readAll(f.value); } finally { await f.value.dropAsync(); }
+}
+
+/** Writes a file whole, making the directories above it, and waits until it is stored (with Dropbox, uploaded).
+ *  A file that could not be written whole is deleted, so that no part of one is left to be taken for a snapshot. */
+async function writeFile(dir: FsDescriptor, path: string, bytes: Uint8Array): Promise<void> {
+  try { await writeWhole(dir, path, bytes); } catch (e) {
+    await dir.unlinkAtAsync(path.replace(/^\/+/, "")).catch(() => null);
+    throw e;
+  }
+}
+
+async function writeWhole(dir: FsDescriptor, path: string, bytes: Uint8Array): Promise<void> {
+  const rel = path.replace(/^\/+/, "");
+  for (let i = rel.indexOf("/"); i > 0; i = rel.indexOf("/", i + 1)) await dir.createDirAtAsync(rel.slice(0, i), 0o755);
+  const f = await dir.openAtAsync(rel, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o600);
+  if (!f.ok) throw new Error(`${path}: ${f.error}`);
+  try {
+    for (let at = 0; at < bytes.length;) {
+      const w = await f.value.writeAsync(bytes.subarray(at, at + PIECE));
+      if (!w.ok) throw new Error(w.error === "nospc" ? `${path}: there is no room for it (${bytes.length} bytes)` : `${path}: ${w.error}`);
+      // (A filing system that is full takes what fits; the next write says so, or nothing is taken at all.)
+      if (w.value === 0) throw new Error(`${path}: there is no room for it (${bytes.length} bytes)`);
+      at += w.value;
+    }
+    // (A filing system that keeps nothing behind has no sync.)
+    const s = await f.value.syncAsync(false).catch(() => null);
+    if (s && !s.ok && s.error !== "notsup" && s.error !== "inval") throw new Error(`${path} could not be stored (${s.error})`);
+  } finally { await f.value.dropAsync(); }
+}
+
+async function sha256(bytes: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
+  return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

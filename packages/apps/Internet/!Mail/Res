@@ -1,0 +1,285 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "icon": {
+      "class": "Iconbar",
+      "auto": true,
+      "text": "Mail",
+      "sprite": "!mail",
+      "side": "right",
+      "menu": "icon-menu",
+      "event": "mailbox"
+    },
+    "icon-menu": {
+      "class": "Menu",
+      "title": "Mail",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "mailbox",
+          "text": "Mailbox...",
+          "event": "mailbox"
+        },
+        {
+          "name": "calendar",
+          "text": "Calendar...",
+          "event": "calendar"
+        },
+        {
+          "name": "new",
+          "text": "New message",
+          "event": "compose"
+        },
+        {
+          "name": "configure",
+          "text": "Configure...",
+          "event": "configure"
+        },
+        {
+          "name": "sign-in",
+          "text": "Sign in",
+          "event": "sign-in"
+        },
+        {
+          "name": "sign-out",
+          "text": "Sign out",
+          "event": "sign-out"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "submenu": "quit"
+        }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "Mail",
+      "purpose": "Microsoft 365 mail and calendars, through Microsoft Graph",
+      "licence": "BSD-3-Clause",
+      "version": "0.4.0",
+      "sprite": "!mail"
+    },
+    "quit": {
+      "class": "Quit",
+      "buttons": [
+        "Discard",
+        "Cancel"
+      ]
+    },
+    "dcs": {
+      "class": "DCS",
+      "message": "This message has not been sent. Save it as a draft (in Drafts, on the server), or discard what was written?",
+      "buttons": [
+        "Discard",
+        "Cancel",
+        "Save draft"
+      ]
+    },
+    "save-attachment": {
+      "class": "SaveAs",
+      "title": "Save as",
+      "file": "attachment",
+      "type": "xxx",
+      "event": "save-attachment"
+    },
+    "folder-menu": {
+      "class": "Menu",
+      "title": "Folder",
+      "entries": [
+        {
+          "name": "open",
+          "text": "Open"
+        },
+        {
+          "name": "folders",
+          "text": "Show folders in it"
+        },
+        {
+          "name": "refresh",
+          "text": "Refresh"
+        }
+      ]
+    },
+    "list-menu": {
+      "class": "Menu",
+      "title": "Mail",
+      "entries": [
+        {
+          "name": "message",
+          "text": "Message",
+          "submenu": "list-message"
+        },
+        {
+          "name": "new",
+          "text": "New message",
+          "event": "compose"
+        },
+        {
+          "name": "refresh",
+          "text": "Refresh"
+        }
+      ]
+    },
+    "list-message": {
+      "class": "Menu",
+      "title": "Message",
+      "entries": [
+        {
+          "name": "open",
+          "text": "Open"
+        },
+        {
+          "name": "read",
+          "text": "Mark unread"
+        },
+        {
+          "name": "delete",
+          "text": "Delete"
+        },
+        {
+          "name": "move",
+          "text": "Move to..."
+        }
+      ]
+    },
+    "message-menu": {
+      "class": "Menu",
+      "title": "Message",
+      "entries": [
+        {
+          "name": "reply",
+          "text": "Reply"
+        },
+        {
+          "name": "replyAll",
+          "text": "Reply to all"
+        },
+        {
+          "name": "forward",
+          "text": "Forward"
+        },
+        {
+          "name": "delete",
+          "text": "Delete"
+        },
+        {
+          "name": "move",
+          "text": "Move to..."
+        },
+        {
+          "name": "pictures",
+          "text": "Show pictures"
+        }
+      ]
+    },
+    "move-menu": {
+      "class": "Menu",
+      "title": "Move to",
+      "entries": []
+    },
+    "attachment-menu": {
+      "class": "Menu",
+      "title": "Attachment",
+      "entries": [
+        {
+          "name": "file",
+          "text": "File",
+          "submenu": "attachment-file"
+        }
+      ]
+    },
+    "attachment-file": {
+      "class": "Menu",
+      "title": "File",
+      "entries": [
+        {
+          "name": "open",
+          "text": "Open"
+        },
+        {
+          "name": "save",
+          "text": "Save as..."
+        }
+      ]
+    },
+    "attached-menu": {
+      "class": "Menu",
+      "title": "Attachments",
+      "entries": []
+    },
+    "event": {
+      "class": "Window",
+      "title": "New event",
+      "layout": "auto",
+      "flags": {
+        "closable": true
+      },
+      "help": "An event in the calendar: its day and times in local time, and the addresses of those invited.",
+      "gadgets": [
+        {
+          "type": "field",
+          "name": "subject",
+          "text": "Title"
+        },
+        {
+          "type": "field",
+          "name": "day",
+          "text": "Day (2026-12-31)"
+        },
+        {
+          "type": "field",
+          "name": "start",
+          "text": "Starts (14:30)"
+        },
+        {
+          "type": "field",
+          "name": "endday",
+          "text": "Last day"
+        },
+        {
+          "type": "field",
+          "name": "end",
+          "text": "Ends"
+        },
+        {
+          "type": "option",
+          "name": "allday",
+          "text": "All day",
+          "value": "off"
+        },
+        {
+          "type": "field",
+          "name": "place",
+          "text": "Where"
+        },
+        {
+          "type": "field",
+          "name": "people",
+          "text": "Invite (addresses)",
+          "help": "Addresses separated by commas."
+        },
+        {
+          "type": "field",
+          "name": "notes",
+          "text": "Notes"
+        },
+        {
+          "type": "button",
+          "name": "cancel",
+          "text": "Cancel"
+        },
+        {
+          "type": "button",
+          "name": "save",
+          "text": "Save"
+        }
+      ]
+    }
+  }
+}

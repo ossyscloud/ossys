@@ -1,0 +1,413 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "icon": {
+      "class": "Iconbar",
+      "auto": true,
+      "text": "Draw",
+      "sprite": "!draw",
+      "side": "right",
+      "menu": "icon-menu",
+      "event": "new"
+    },
+    "icon-menu": {
+      "class": "Menu",
+      "title": "Draw",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "submenu": "quit"
+        }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "Draw",
+      "purpose": "Vector drawings",
+      "author": "OSSys",
+      "licence": "BSD-3-Clause",
+      "version": "0.4.0",
+      "sprite": "!draw"
+    },
+    "quit": {
+      "class": "Quit",
+      "buttons": [
+        "Discard",
+        "Cancel"
+      ]
+    },
+    "dcs": {
+      "class": "DCS"
+    },
+    "menu": {
+      "class": "Menu",
+      "title": "Draw",
+      "entries": [
+        {
+          "name": "misc",
+          "text": "Misc",
+          "submenu": "misc"
+        },
+        {
+          "name": "save",
+          "text": "Save",
+          "submenu": "save"
+        },
+        {
+          "name": "select",
+          "text": "Select",
+          "submenu": "select"
+        },
+        {
+          "name": "style",
+          "text": "Style",
+          "submenu": "style"
+        },
+        {
+          "name": "enter",
+          "text": "Enter",
+          "submenu": "enter"
+        }
+      ]
+    },
+    "misc": {
+      "class": "Menu",
+      "title": "Misc",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "separator": true,
+          "submenu": "fileinfo"
+        },
+        {
+          "name": "undo",
+          "text": "Undo",
+          "event": "undo",
+          "keys": "F8"
+        },
+        {
+          "name": "redo",
+          "text": "Redo",
+          "event": "redo",
+          "keys": "F9"
+        }
+      ]
+    },
+    "fileinfo": {
+      "class": "FileInfo",
+      "type": "Draw",
+      "sprite": "file_draw"
+    },
+    "save": {
+      "class": "Menu",
+      "title": "Save",
+      "entries": [
+        {
+          "name": "draw",
+          "text": "Draw file",
+          "keys": "F3",
+          "submenu": "save-draw"
+        },
+        {
+          "name": "svg",
+          "text": "SVG",
+          "submenu": "save-svg"
+        }
+      ]
+    },
+    "save-draw": {
+      "class": "SaveAs",
+      "title": "Save as",
+      "file": "Drawing.draw",
+      "type": "draw",
+      "event": "save-draw"
+    },
+    "save-svg": {
+      "class": "SaveAs",
+      "title": "Save as",
+      "file": "Drawing.svg",
+      "type": "svg",
+      "event": "save-svg"
+    },
+    "select": {
+      "class": "Menu",
+      "title": "Select",
+      "entries": [
+        {
+          "name": "all",
+          "text": "Select all",
+          "event": "select-all",
+          "keys": "^A"
+        },
+        {
+          "name": "clear",
+          "text": "Clear",
+          "event": "clear",
+          "keys": "^Z"
+        },
+        {
+          "name": "delete",
+          "text": "Delete",
+          "event": "delete",
+          "keys": "^X"
+        },
+        {
+          "name": "front",
+          "text": "To front",
+          "event": "to-front",
+          "keys": "^F"
+        },
+        {
+          "name": "back",
+          "text": "To back",
+          "event": "to-back",
+          "keys": "^B",
+          "separator": true
+        },
+        {
+          "name": "group",
+          "text": "Group",
+          "event": "group",
+          "keys": "^G"
+        },
+        {
+          "name": "ungroup",
+          "text": "Ungroup",
+          "event": "ungroup",
+          "keys": "^U",
+          "separator": true
+        },
+        {
+          "name": "text",
+          "text": "Edit text",
+          "event": "edit-text",
+          "keys": "^E"
+        }
+      ]
+    },
+    "style": {
+      "class": "Menu",
+      "title": "Style",
+      "entries": [
+        {
+          "name": "line",
+          "text": "Line colour",
+          "submenu": "line-colour"
+        },
+        {
+          "name": "fill",
+          "text": "Fill colour",
+          "submenu": "fill-colour"
+        },
+        {
+          "name": "width",
+          "text": "Line width",
+          "submenu": "line-width"
+        },
+        {
+          "name": "size",
+          "text": "Text size",
+          "submenu": "text-size"
+        }
+      ]
+    },
+    "line-colour": {
+      "class": "Menu",
+      "title": "Line colour",
+      "entries": [
+        {
+          "name": "black",
+          "text": "Black",
+          "event": "line"
+        },
+        {
+          "name": "white",
+          "text": "White",
+          "event": "line"
+        },
+        {
+          "name": "grey",
+          "text": "Grey",
+          "event": "line"
+        },
+        {
+          "name": "red",
+          "text": "Red",
+          "event": "line"
+        },
+        {
+          "name": "orange",
+          "text": "Orange",
+          "event": "line"
+        },
+        {
+          "name": "yellow",
+          "text": "Yellow",
+          "event": "line"
+        },
+        {
+          "name": "green",
+          "text": "Green",
+          "event": "line"
+        },
+        {
+          "name": "blue",
+          "text": "Blue",
+          "event": "line"
+        }
+      ]
+    },
+    "fill-colour": {
+      "class": "Menu",
+      "title": "Fill colour",
+      "entries": [
+        {
+          "name": "none",
+          "text": "None",
+          "event": "fill"
+        },
+        {
+          "name": "black",
+          "text": "Black",
+          "event": "fill"
+        },
+        {
+          "name": "white",
+          "text": "White",
+          "event": "fill"
+        },
+        {
+          "name": "grey",
+          "text": "Grey",
+          "event": "fill"
+        },
+        {
+          "name": "red",
+          "text": "Red",
+          "event": "fill"
+        },
+        {
+          "name": "orange",
+          "text": "Orange",
+          "event": "fill"
+        },
+        {
+          "name": "yellow",
+          "text": "Yellow",
+          "event": "fill"
+        },
+        {
+          "name": "green",
+          "text": "Green",
+          "event": "fill"
+        },
+        {
+          "name": "blue",
+          "text": "Blue",
+          "event": "fill"
+        }
+      ]
+    },
+    "line-width": {
+      "class": "Menu",
+      "title": "Line width",
+      "entries": [
+        {
+          "name": "1",
+          "text": "1",
+          "event": "width"
+        },
+        {
+          "name": "2",
+          "text": "2",
+          "event": "width"
+        },
+        {
+          "name": "4",
+          "text": "4",
+          "event": "width"
+        },
+        {
+          "name": "8",
+          "text": "8",
+          "event": "width"
+        }
+      ]
+    },
+    "text-size": {
+      "class": "Menu",
+      "title": "Text size",
+      "entries": [
+        {
+          "name": "12",
+          "text": "12",
+          "event": "size"
+        },
+        {
+          "name": "18",
+          "text": "18",
+          "event": "size"
+        },
+        {
+          "name": "24",
+          "text": "24",
+          "event": "size"
+        },
+        {
+          "name": "36",
+          "text": "36",
+          "event": "size"
+        },
+        {
+          "name": "48",
+          "text": "48",
+          "event": "size"
+        }
+      ]
+    },
+    "enter": {
+      "class": "Menu",
+      "title": "Enter",
+      "entries": [
+        {
+          "name": "select",
+          "text": "Select",
+          "event": "tool"
+        },
+        {
+          "name": "line",
+          "text": "Line",
+          "event": "tool"
+        },
+        {
+          "name": "rectangle",
+          "text": "Rectangle",
+          "event": "tool"
+        },
+        {
+          "name": "ellipse",
+          "text": "Ellipse",
+          "event": "tool"
+        },
+        {
+          "name": "path",
+          "text": "Path",
+          "event": "tool"
+        },
+        {
+          "name": "text",
+          "text": "Text",
+          "event": "tool"
+        }
+      ]
+    }
+  }
+}

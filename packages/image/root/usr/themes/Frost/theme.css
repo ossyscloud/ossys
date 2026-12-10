@@ -1,0 +1,251 @@
+/* Frost: windows with rounded top corners, and the icon bar, menus and the window switcher of
+   frosted glass, showing a blurred, tinted view of what is behind them. Title bars and tab strips
+   are opaque, unless Configure's Look and feel asks for glass title bars (the option
+   desktop.glass-titles, #desktop[data-glass-titles]); everything is opaque where the browser, or
+   Configure's Reduce transparency (desktop.reduced-transparency, html[data-reduced-transparency]),
+   asks for less transparency. Contents are always opaque, and nothing of them is clipped: the
+   bottom corners are square. Selectors here are confined to the desktop, and the only pictures
+   named are this theme's own.
+
+   The glass is a layer of its own behind each piece of furniture (a ::before), not the piece
+   itself: an element with backdrop-filter becomes the "backdrop root" of everything inside it, so
+   a submenu nested in a menu that was itself blurred would see only that menu, never the desktop.
+   A window keeps no backdrop-filter, filter or opacity of its own for the same reason, and so that
+   it does not become the containing block of things inside it that are fixed (a dragged icon). */
+#desktop {
+  /* The glass: how much it blurs, and its tints. */
+  --glass-blur: 12px;
+  --glass-saturate: 1.6;
+  --glass-sheen: linear-gradient(rgb(255 255 255 / 42%), rgb(255 255 255 / 14%) 48%, rgb(255 255 255 / 4%) 52%, rgb(255 255 255 / 18%));
+  --glass-tint: rgb(228 233 237 / 40%);
+  --glass-focus-tint: rgb(92 158 196 / 58%);
+  --glass-bar-tint: rgb(226 234 240 / 52%);
+  --glass-menu-tint: rgb(243 247 250 / 72%);
+  --glass-edge: rgb(18 30 40 / 55%);
+  --glass-glow: 0 0 1px rgb(255 255 255 / 95%), 0 0 6px rgb(255 255 255 / 85%), 0 0 12px rgb(255 255 255 / 55%);
+
+  --texture: none;
+  --backdrop-colour: #1f3a4d;
+  --desktop-font: "DejaVu Sans", "Bitstream Vera Sans", "Segoe UI", system-ui;
+  --font-size: 13px;
+  --small-font-size: 12px;
+  --list-font-size: 13px;
+  --text-colour: #16212b;
+  --edge-colour: #6f7c86;
+  --bevel-light: #ffffff;
+  --bevel-dark: #c4ccd2;
+  --window-bg: #eef2f4;
+  --window-shadow: 0 6px 22px rgb(0 0 0 / 30%), 0 1px 3px rgb(0 0 0 / 25%);
+  --window-radius: 8px 8px 0 0;
+  --title-height: 26px;
+  /* (The title bar's colours as applets and the Wimp are told them: opaque. The bar itself is glass, below.) */
+  --title-bg: #d3dde3;
+  --title-image: none;
+  --title-focus-bg: #8fbcd3;
+  --title-focus-image: none;
+  --title-colour: #4a5661;
+  --title-focus-colour: #0c1720;
+  --title-weight: normal;
+  --title-edge: none;
+  --tool-size: 24px;
+  --tool-sprite-size: 24px;
+  --tool-bg: transparent;
+  --tool-hover-bg: transparent;
+  --tool-radius: 4px;
+  --tool-edge: none;
+  --tool-line: 0 solid transparent;
+  --scroll-width: 14px;
+  --scroll-trough: #e4e9ec;
+  --slider-bg: #d3dbe0;
+  --bar-height: 80px;
+  --bar-icon-size: 48px;
+  --icon-size: 48px;
+  --small-icon-size: 24px;
+  --item-width: 100px;
+  /* (Opaque, for applets, which paint their own backgrounds with it; the bar is glass.) */
+  --bar-bg: #c9d5dc;
+  --bar-image: none;
+  --bar-edge: 1px solid rgb(18 30 40 / 50%);
+  --bar-light: rgb(255 255 255 / 55%);
+  --menu-bg: #f3f7fa;
+  --menu-title-bg: #dce6ec;
+  --menu-title-weight: bold;
+  --menu-highlight-bg: #2f6f96;
+  --menu-highlight-colour: #ffffff;
+  --menu-disabled-colour: #8a959e;
+  --menu-shadow: 0 8px 24px rgb(0 0 0 / 30%), 0 1px 3px rgb(0 0 0 / 25%);
+  --menu-radius: 8px;
+  --dialogue-bg: #eef2f4;
+  --viewer-bg: #ffffff;
+  --paper-bg: #ffffff;
+  --field-bg: #ffffff;
+  --field-sink: #e3e8eb;
+  --button-bg: #f2f5f7;
+  --button-pressed-bg: #d5dee4;
+  --button-bevel-dark: #cfd7dc;
+  --button-radius: 4px;
+  --default-ring: #9cc6de;
+  --selection-bg: #2f6f96;
+  --selection-colour: #ffffff;
+  --item-name-colour: #16212b;
+  --application-name-colour: #1d6b3a;
+  --directory-name-colour: #1f4f8a;
+  --file-name-colour: #16212b;
+  --heading-bg: #5f8aa4;
+  --heading-colour: #ffffff;
+  --status-bg: #e6ecef;
+  --display-bg: #f5f8f9;
+  --rule-colour: #c2ccd2;
+  --disabled-colour: #8f99a1;
+  --tab-strip-height: 26px;
+  --tab-strip-bg: transparent;
+  --tab-width: 190px;
+  --tab-line: rgb(18 30 40 / 35%);
+  --tab-radius: 6px 6px 0 0;
+  --tab-bg: rgb(255 255 255 / 30%);
+  --tab-colour: #34414c;
+  --tab-shadow: inset 0 1px 0 rgb(255 255 255 / 60%);
+  --tab-active-bg: #eef2f4;
+  --tab-active-colour: #16212b;
+  --tab-active-shadow: inset 0 1px 0 #ffffff;
+  --gutter-bg: #f3f6f8;
+  --gutter-colour: #8f99a1;
+  --text-selection-bg: rgb(47 111 150 / 25%);
+  --syntax-keyword: #1f4f8a;
+  --syntax-type: #267f99;
+  --syntax-string: #a8341f;
+  --syntax-number: #098658;
+  --syntax-comment: #6a776d;
+  --syntax-meta: #7d3fa6;
+  --syntax-function: #7a5a12;
+}
+
+/* Windows: the top corners rounded (the title bar's with them), the bottom ones square, so that
+   nothing of a window's contents is clipped. The window itself has no background: each of its parts
+   below the title bar paints its own, and the title bar's part is left clear for its glass. (A
+   gradient on the window, opaque below the title bar, cost about a third more processor time while
+   a window was dragged.) Not a program's popup, which has no furniture. */
+.window:not(.popup) { border-color: var(--glass-edge); background: none; }
+.window.focused { box-shadow: 0 10px 32px rgb(0 0 0 / 42%), 0 1px 4px rgb(0 0 0 / 30%); border-color: rgb(10 22 32 / 70%); }
+
+/* The title bar, and the layer behind it (one sheet that also runs under the tabs): opaque, with a sheen. */
+.titlebar, .window.focused .titlebar { position: relative; background: transparent; border-bottom-color: rgb(18 30 40 / 40%); border-radius: 7px 7px 0 0; }
+.titlebar::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit;
+  background-color: var(--title-bg); background-image: var(--glass-sheen);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 55%);
+  transition: background-color 0.15s;
+}
+.window.focused .titlebar::before { background-color: var(--title-focus-bg); }
+.window.tabbed .titlebar::before { bottom: calc(-1px - var(--tab-strip-height)); border-radius: 7px 7px 0 0; }
+/* Glass title bars, where asked for: the same layer, translucent and blurring what is behind. */
+[data-glass-titles] .titlebar::before { background-color: var(--glass-tint); backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate)); }
+[data-glass-titles] .window.focused .titlebar::before { background-color: var(--glass-focus-tint); }
+.titlebar .title { text-shadow: var(--glass-glow); }
+.window:not(.focused) .titlebar .title { text-shadow: 0 0 1px rgb(255 255 255 / 80%), 0 0 6px rgb(255 255 255 / 70%); }
+.titlebar button { margin: 0 1px; }
+.titlebar button:last-child { margin-right: 4px; }
+.titlebar button:hover::before { filter: brightness(1.12) drop-shadow(0 0 3px rgb(255 255 255 / 90%)); }
+.titlebar .close:hover::before { filter: drop-shadow(0 0 3px rgb(255 120 90 / 95%)); }
+.window:not(.focused) .titlebar button::before { opacity: 0.75; }
+
+/* Tabs on the title bar's layer. */
+.window > .tabstrip { background: transparent; box-shadow: inset 0 -1px 0 var(--tab-line); }
+.tabstrip .tab { text-shadow: 0 0 4px rgb(255 255 255 / 80%); }
+.tabstrip .tab.active { text-shadow: none; }
+
+/* Toolbars and status lines: opaque, as the contents are. */
+.window > .toolbar { background: var(--window-bg); border-bottom-color: #c2ccd2; }
+.window > .status { border-top-color: #c2ccd2; }
+
+/* Scroll bars: light and thin. */
+.vbar, .hbar { border-color: #c2ccd2; }
+.scroll .slider { border-color: #9eabb4; border-radius: 4px; background-image: linear-gradient(90deg, #f7f9fa, #d9e1e6); box-shadow: none; }
+.hbar .slider { background-image: linear-gradient(#f7f9fa, #d9e1e6); }
+.scroll .arrow { background-image: linear-gradient(#fbfcfd, #e3e9ed); box-shadow: none; }
+.vbar .arrow.up, .vbar .arrow.down, .hbar .arrow.left, .hbar .arrow.right { border-color: #c2ccd2; }
+.scroll .arrow.up::before { border-bottom-color: #4a5661; }
+.scroll .arrow.down::before { border-top-color: #4a5661; }
+.scroll .arrow.left::before { border-right-color: #4a5661; }
+.scroll .arrow.right::before { border-left-color: #4a5661; }
+.window .resize { border-color: #c2ccd2; background-color: #eef2f4; box-shadow: none; }
+
+/* The icon bar: a sheet of glass along the bottom. */
+#iconbar {
+  background: var(--glass-sheen), var(--glass-bar-tint);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 55%), 0 -2px 10px rgb(0 0 0 / 18%);
+}
+#iconbar .icon { border-radius: 6px; text-shadow: var(--glass-glow); }
+/* (A colour the user chose for the bar, iconbar.background: flat and opaque, its names without the glow.) */
+[data-bar-colour] #iconbar { background: var(--bar-bg); backdrop-filter: none; }
+[data-bar-colour] #iconbar .icon { text-shadow: none; }
+#iconbar .icon:hover { background: rgb(255 255 255 / 35%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 60%), 0 0 8px rgb(255 255 255 / 35%); }
+
+/* Menus, and what an entry leads to: glass behind (see the note at the top), rounded, the highlight
+   a rounded block inside the edges. */
+.menu > .menu-panel { position: relative; }
+.menu-panel, .menu-info { background: transparent; border-color: var(--glass-edge); padding: 4px 0; }
+.menu-panel::before, .menu-info::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit;
+  background: var(--glass-menu-tint);
+  backdrop-filter: blur(16px) saturate(var(--glass-saturate));
+}
+.menu-info { border-radius: var(--menu-radius); }
+.menu-panel .entry.leads > .menu-panel, .menu-info { top: -5px; }
+.menu-title { background: transparent; border-bottom-color: rgb(18 30 40 / 25%); box-shadow: none; margin: -4px 0 4px; border-radius: 8px 8px 0 0; line-height: 1.9; text-shadow: var(--glass-glow); }
+.menu-panel .entry { margin: 0 4px; border-radius: 4px; }
+.menu-panel .entry.separator { border-bottom: 1px solid rgb(18 30 40 / 14%); border-radius: 4px 4px 0 0; }
+.info-rows .display { border-color: #b9c4cb; box-shadow: none; border-radius: 3px; }
+
+/* The window switcher on the same glass (it is not nested in anything blurred). */
+#switcher {
+  background: var(--glass-menu-tint);
+  backdrop-filter: blur(16px) saturate(var(--glass-saturate));
+}
+#switcher .switch-heading { background: transparent; box-shadow: none; border-bottom-color: rgb(18 30 40 / 25%); }
+
+/* Buttons and fields: rounded, a light gradient, the default ringed. */
+.window .buttons button, .save-name button, .form-body button.here, .toolbar button, .control .bumped button {
+  border: 1px solid #8796a1; background-image: linear-gradient(#ffffff, #e3e9ed); box-shadow: none; }
+.window .buttons button:hover, .save-name button:hover, .form-body button.here:hover, .toolbar button:hover:not(:disabled) { background-image: linear-gradient(#ffffff, #eef3f6); }
+.window .buttons button:active, .save-name button:active, .form-body button.here:active, .toolbar button:active:not(:disabled), .control .bumped button:active {
+  background-image: linear-gradient(#d6dee3, #e9eef1); box-shadow: inset 0 1px 2px rgb(0 0 0 / 16%); }
+.window[data-kind="box"] .buttons button:last-child, .window[data-kind="form"] .buttons button:last-child,
+.window[data-kind="box"] .buttons button:last-child:active, .window[data-kind="form"] .buttons button:last-child:active {
+  border-color: #2f6f96; box-shadow: 0 0 0 2px var(--default-ring); }
+.window input[type="text"], .menu-panel input, .control select, .control input[type="text"], .window[data-kind="box"] input, .window[data-kind="save"] input {
+  border: 1px solid #9eabb4; border-radius: 3px; box-shadow: inset 0 1px 1px rgb(0 0 0 / 8%); }
+.control input[type="checkbox"], .control input[type="radio"] { border-color: #8796a1; box-shadow: inset 0 1px 1px rgb(0 0 0 / 10%); }
+.control input[type="checkbox"] { border-radius: 3px; }
+.control input[type="checkbox"]:checked { background-image: url(theme:pictures/tick.svg); }
+.control input[type="radio"]:checked { background-image: url(theme:pictures/radio.svg); }
+.control select { background: #ffffff url(theme:pictures/popup.svg) right 2px center / 16px 16px no-repeat; }
+fieldset.control { border-color: #c8d0d5; border-radius: 6px; box-shadow: none; }
+.form-body h3 { border-bottom-color: #c8d0d5; box-shadow: none; }
+
+/* Viewers: white, the selection a rounded block. */
+.item.selected span { border-radius: 3px; }
+.rubber-band { border-color: #2f6f96; background: rgb(47 111 150 / 14%); border-radius: 2px; }
+.row.heading { background-image: linear-gradient(#729bb3, #5f8aa4); }
+
+/* Motion: only the title bar's change of colour as the keyboard moves; none where motion is to be reduced. */
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-reduced-motion="off"]) .titlebar::before { transition: none; }
+}
+html[data-reduced-motion="on"] .titlebar::before { transition: none; }
+
+/* Less transparency: the browser's preference, unless Configure's Reduce transparency says otherwise
+   (html[data-reduced-transparency], "on" or "off"). The glass is then opaque, and costs nothing to draw. */
+@media (prefers-reduced-transparency: reduce) {
+  html:not([data-reduced-transparency="off"]) [data-glass-titles] .titlebar::before { background-color: var(--title-bg); backdrop-filter: none; }
+  html:not([data-reduced-transparency="off"]) [data-glass-titles] .window.focused .titlebar::before { background-color: var(--title-focus-bg); }
+  html:not([data-reduced-transparency="off"]) #iconbar { background: var(--glass-sheen), var(--bar-bg); backdrop-filter: none; }
+  html:not([data-reduced-transparency="off"]) .menu-panel::before, html:not([data-reduced-transparency="off"]) .menu-info::before { background: var(--menu-bg); backdrop-filter: none; }
+  html:not([data-reduced-transparency="off"]) #switcher { background: var(--menu-bg); backdrop-filter: none; }
+}
+html[data-reduced-transparency="on"] [data-glass-titles] .titlebar::before { background-color: var(--title-bg); backdrop-filter: none; }
+html[data-reduced-transparency="on"] [data-glass-titles] .window.focused .titlebar::before { background-color: var(--title-focus-bg); }
+html[data-reduced-transparency="on"] #iconbar { background: var(--glass-sheen), var(--bar-bg); backdrop-filter: none; }
+html[data-reduced-transparency="on"] .menu-panel::before, html[data-reduced-transparency="on"] .menu-info::before { background: var(--menu-bg); backdrop-filter: none; }
+html[data-reduced-transparency="on"] #switcher { background: var(--menu-bg); backdrop-filter: none; }

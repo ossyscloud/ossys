@@ -1,0 +1,5 @@
+#!/bin/sh
+# !Boot for Apps: its name on the icon bar. Apps is a service
+# (/sys/services/apps.json, whose icon says the same name, for the first screen): the system shows
+# its icon from the start, and a click on it runs !Run, which asks the Filer to show /apps.
+filer barname "Apps"

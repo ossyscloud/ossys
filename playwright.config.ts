@@ -1,0 +1,57 @@
+import { fileURLToPath } from "node:url";
+import { defineConfig, devices } from "@playwright/test";
+import { componentTests } from "./packages/image/src/components.ts";
+
+// Most tests run against the dev server. The offline tests need the production build (only
+// that has a service worker), served by `vite preview` on another port; `pnpm check` builds
+// it just before.
+// Two sizes of run (see scripts/check.sh). The everyday one (`pnpm check`, the gate before a
+// commit) is the system's tests in Chromium, Firefox on the specs that try the platform
+// itself, and nothing that needs the internet; applications' own specs are left out unless
+// the application changed (OSSYS_SKIP_SPECS names those to leave out). The full one
+// (`pnpm check:full`, OSSYS_FULL=1) is everything in both browsers.
+// The components' specs (components/<name>/tests) are projects of their own, "chromium:<name>" (and, in the
+// full run, "firefox:<name>"): every component's, or those OSSYS_COMPONENT_TESTS names (`pnpm check` names those whose
+// files changed; `pnpm components check <name>` runs one's).
+const FULL = !!process.env.OSSYS_FULL;
+/** Specs to leave out of this run: applications that have not changed. */
+const SKIPPED = process.env.OSSYS_SKIP_SPECS ? [new RegExp(`/(${process.env.OSSYS_SKIP_SPECS})\\.spec\\.ts$`)] : [];
+/** What Firefox runs every time: the boot, the consoles and shells, the window manager's look, the terminal and the sandbox. */
+const FIREFOX_ALWAYS = /(boot|console|bash|look|terminal|filer-modern|modern|tabs|audio|applets|sandbox)\.spec\.ts/;
+const DEV = "http://localhost:5173";
+const PREVIEW = "http://localhost:4173";
+const COMPONENTS = componentTests(fileURLToPath(new URL(".", import.meta.url)));
+
+export default defineConfig({
+  testDir: "tests/e2e",
+  // (Tests that go out to the internet say so in their names. They fail for reasons that are not ours.)
+  ...(FULL ? {} : { grepInvert: /\[internet\]/ }),
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  // Four browsers at once in the check: at six (half the dev machine's twelve), with the dev server and
+  // the programs inside each page, tests that pass alone in seconds ran past their timeouts.
+  ...(process.env.CI ? { workers: 4 } : {}),
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  use: { baseURL: DEV },
+  webServer: [
+    {
+      command: "pnpm dev",
+      url: DEV,
+      reuseExistingServer: true, // so the check also works while `pnpm dev` is running
+    },
+    {
+      command: "pnpm --filter @ossys/desktop exec vite preview --port 4173 --strictPort",
+      url: PREVIEW,
+      reuseExistingServer: true,
+    },
+  ],
+  projects: [
+    { name: "chromium", testIgnore: [/offline\.spec\.ts/, ...SKIPPED], use: { ...devices["Desktop Chrome"] } },
+    { name: "firefox", ...(FULL ? { testIgnore: /offline\.spec\.ts/ } : { testMatch: FIREFOX_ALWAYS }), use: { ...devices["Desktop Firefox"] } },
+    { name: "offline-chromium", testMatch: /offline\.spec\.ts/, use: { ...devices["Desktop Chrome"], baseURL: PREVIEW } },
+    { name: "offline-firefox", testMatch: /offline\.spec\.ts/, use: { ...devices["Desktop Firefox"], baseURL: PREVIEW } },
+    // (Only the specs: the Vitest files beside them are Vitest's.)
+    ...COMPONENTS.map((c) => ({ name: `chromium:${c.name}`, testDir: c.dir, testMatch: /\.spec\.ts$/, use: { ...devices["Desktop Chrome"] } })),
+    ...(FULL ? COMPONENTS.map((c) => ({ name: `firefox:${c.name}`, testDir: c.dir, testMatch: /\.spec\.ts$/, use: { ...devices["Desktop Firefox"] } })) : []),
+  ],
+});

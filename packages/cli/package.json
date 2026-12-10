@@ -1,0 +1,23 @@
+{
+  "name": "@ossys/cli",
+  "private": true,
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "description": "The ossys command: OSSys headless in Node on the computer, and publishing applications.",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "ossys": "src/main.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ossys/abi": "workspace:*",
+    "@ossys/kernel": "workspace:*",
+    "@ossys/modules": "workspace:*",
+    "@ossys/personalities": "workspace:*"
+  }
+}

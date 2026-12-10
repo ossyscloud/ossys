@@ -1,0 +1,151 @@
+/* Modern: after the ROX Desktop. Flatter, lighter greys; white viewers; the title on the left
+   and small round buttons on the right (theme.json and !Sprites/tool_*); names coloured by kind;
+   the icon bar as a panel; flat menus with a highlight; a blue backdrop (Lagoon).
+   Selectors here are confined to the desktop, and the only pictures named are this theme's own. */
+#desktop {
+  --texture: none;
+  --backdrop-colour: #2f5f9a;
+  --desktop-font: "DejaVu Sans", "Bitstream Vera Sans", "Segoe UI", system-ui;
+  --font-size: 13px;
+  --small-font-size: 12px;
+  --list-font-size: 13px;
+  --text-colour: #1e1e1e;
+  --edge-colour: #8b8f96;
+  --bevel-light: #ffffff;
+  --bevel-dark: #c2c4c8;
+  --window-bg: #edece9;
+  --window-shadow: 1px 2px 7px rgb(0 0 0 / 32%);
+  --window-radius: 0;
+  --title-height: 22px;
+  --title-bg: #dcdcdc;
+  --title-image: linear-gradient(#f4f4f3, #d6d6d4);
+  --title-focus-bg: #4a7cc4;
+  --title-focus-image: linear-gradient(#78a3e0, #3d6db5);
+  --title-colour: #5c5c5c;
+  --title-focus-colour: #ffffff;
+  --title-weight: normal;
+  --title-edge: inset 0 1px 0 rgb(255 255 255 / 55%);
+  --tool-size: 20px;
+  --tool-sprite-size: 18px;
+  --tool-bg: transparent;
+  --tool-hover-bg: transparent;
+  --tool-radius: 50%;
+  --tool-edge: none;
+  --tool-line: 0 solid transparent;
+  --scroll-width: 15px;
+  --scroll-trough: #e3e3e1;
+  --slider-bg: #d9d9d7;
+  --bar-height: 80px;
+  --bar-icon-size: 48px;
+  --icon-size: 48px;
+  --small-icon-size: 24px;
+  --item-width: 100px;
+  --bar-bg: #dedddb;
+  --bar-image: linear-gradient(#f3f3f2, #d3d2cf);
+  --bar-edge: 1px solid #8f9297;
+  --bar-light: #ffffff;
+  --menu-bg: #f7f6f4;
+  --menu-title-bg: #e2e1de;
+  --menu-title-weight: bold;
+  --menu-highlight-bg: #3d6db5;
+  --menu-highlight-colour: #ffffff;
+  --menu-disabled-colour: #a0a0a0;
+  --menu-shadow: 2px 3px 8px rgb(0 0 0 / 28%);
+  --menu-radius: 0;
+  --dialogue-bg: #edece9;
+  --viewer-bg: #ffffff;
+  --paper-bg: #ffffff;
+  --field-bg: #ffffff;
+  --field-sink: #e6e6e6;
+  --button-bg: #efeeec;
+  --button-pressed-bg: #d6d5d2;
+  --button-bevel-dark: #d0d0ce;
+  --button-radius: 3px;
+  --default-ring: #9dbfeb;
+  --selection-bg: #3d6db5;
+  --selection-colour: #ffffff;
+  --item-name-colour: #1e1e1e;
+  --application-name-colour: #17791d;
+  --directory-name-colour: #1c3fa6;
+  --file-name-colour: #1e1e1e;
+  --heading-bg: #6f8fbf;
+  --heading-colour: #ffffff;
+  --status-bg: #e8e7e4;
+  --display-bg: #f6f6f5;
+  --rule-colour: #c0c0bd;
+  --disabled-colour: #9a9a9a;
+  --tab-strip-height: 26px;
+  --tab-strip-bg: #d6d5d2;
+  --tab-width: 190px;
+  --tab-line: #a3a6ab;
+  --tab-radius: 4px 4px 0 0;
+  --tab-bg: #e4e3e0;
+  --tab-colour: #5c5c5c;
+  --tab-shadow: inset 0 1px 0 rgb(255 255 255 / 70%);
+  --tab-active-bg: #edece9;
+  --tab-active-colour: #1e1e1e;
+  --tab-active-shadow: inset 0 2px 0 #3d6db5;
+  --gutter-bg: #f6f5f4;
+  --gutter-colour: #9a9996;
+  --text-selection-bg: rgb(61 109 181 / 25%);
+  --syntax-keyword: #1c3fa6;
+  --syntax-type: #267f99;
+  --syntax-string: #a8341f;
+  --syntax-number: #098658;
+  --syntax-comment: #6f7a6f;
+  --syntax-meta: #8a3fb0;
+  --syntax-function: #7a5a12;
+}
+
+/* Windows: a thin edge, the title bar a soft gradient (blue for the window with the keyboard). */
+.titlebar { border-bottom-color: #9a9da3; }
+.window.focused .titlebar { border-bottom-color: #2f5795; }
+.titlebar button { margin: 0 1px; }
+.titlebar button:last-child { margin-right: 3px; }
+.titlebar button:hover::before { filter: brightness(1.08) drop-shadow(0 0 1px rgb(255 255 255 / 80%)); }
+
+/* Scroll bars: light, with a softly rounded slider. */
+.scroll .slider { border-color: #9a9da3; border-radius: 3px; background-image: linear-gradient(90deg, #f6f6f5, #d9d9d6); }
+.hbar .slider { background-image: linear-gradient(#f6f6f5, #d9d9d6); }
+.vbar, .hbar { border-color: #b8bbbf; }
+.scroll .arrow { background-image: linear-gradient(#fafafa, #e0e0de); }
+.vbar .arrow.up, .vbar .arrow.down, .hbar .arrow.left, .hbar .arrow.right { border-color: #b8bbbf; }
+.scroll .arrow.up::before { border-bottom-color: #555a62; }
+.scroll .arrow.down::before { border-top-color: #555a62; }
+.scroll .arrow.left::before { border-right-color: #555a62; }
+.scroll .arrow.right::before { border-left-color: #555a62; }
+.window .resize { border-color: #b8bbbf; background-color: #eeeeec; box-shadow: none; }
+
+/* The icon bar as a panel: launchers on the left, running tasks and the system on the right. */
+#iconbar .icon { border-radius: 4px; }
+#iconbar .icon:hover { background: rgb(255 255 255 / 55%); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%); }
+
+/* Menus: flat, with a coloured highlight and a fine separator. */
+.menu-panel, .menu-info { border-color: #8f9297; }
+.menu-title { border-bottom-color: #b9bbbe; box-shadow: none; }
+.menu-panel .entry.separator { border-bottom: 1px solid #d6d5d2; }
+.info-rows .display { border-color: #b9bbbe; box-shadow: none; }
+
+/* Buttons and controls in the flatter style: rounded, a light gradient, the default one ringed in blue. */
+.window .buttons button, .save-name button, .form-body button.here, .toolbar button, .control .bumped button {
+  border: 1px solid #8b8f96; background-image: linear-gradient(#ffffff, #e4e3e0); box-shadow: none; }
+.window .buttons button:hover, .save-name button:hover, .form-body button.here:hover, .toolbar button:hover:not(:disabled) { background-image: linear-gradient(#ffffff, #eeedeb); }
+.window .buttons button:active, .save-name button:active, .form-body button.here:active, .toolbar button:active:not(:disabled), .control .bumped button:active {
+  background-image: linear-gradient(#d9d8d5, #ecebe9); box-shadow: inset 0 1px 2px rgb(0 0 0 / 18%); }
+.window[data-kind="box"] .buttons button:last-child, .window[data-kind="form"] .buttons button:last-child,
+.window[data-kind="box"] .buttons button:last-child:active, .window[data-kind="form"] .buttons button:last-child:active {
+  border-color: #3d6db5; box-shadow: 0 0 0 2px var(--default-ring); }
+.window input[type="text"], .menu-panel input, .control select, .control input[type="text"], .window[data-kind="box"] input, .window[data-kind="save"] input {
+  border: 1px solid #a3a6ab; border-radius: 2px; box-shadow: inset 0 1px 1px rgb(0 0 0 / 8%); }
+.control input[type="checkbox"], .control input[type="radio"] { border-color: #8b8f96; box-shadow: inset 0 1px 1px rgb(0 0 0 / 10%); }
+.control input[type="checkbox"] { border-radius: 2px; }
+.control input[type="checkbox"]:checked { background-image: url(theme:pictures/tick.svg); }
+.control input[type="radio"]:checked { background-image: url(theme:pictures/radio.svg); }
+.control select { background: #ffffff url(theme:pictures/popup.svg) right 2px center / 16px 16px no-repeat; }
+fieldset.control { border-color: #c8c8c5; border-radius: 3px; box-shadow: none; }
+.form-body h3 { border-bottom-color: #c8c8c5; box-shadow: none; }
+
+/* Viewers: white, with the selection as a coloured block. */
+.item.selected span { border-radius: 2px; }
+.rubber-band { border-color: #3d6db5; background: rgb(61 109 181 / 14%); }
+.row.heading { background-image: linear-gradient(#7f9dca, #6485b8); }

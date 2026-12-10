@@ -1,0 +1,20 @@
+# The wait-path list of packages/apps/Internet/!Browse: the functions on its stack at its waits, recorded by
+# node packages/cli/src/freeze-list.ts packages/apps/Internet/!Browse. Only these are instrumented with Asyncify.
+__libc_start_main
+__main_void
+__ossys_call_signalled
+__ossys_signalled
+_start
+by_curl
+fetch
+fetch_page
+libc_start_main_stage2
+main
+ossys_call
+ossys_desktop_wimp_poll
+ossys_wimp_poll
+sched_yield
+start_main
+tab_go
+tab_open
+tab_show

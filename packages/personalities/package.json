@@ -1,0 +1,20 @@
+{
+  "name": "@ossys/personalities",
+  "private": true,
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "exports": {
+    "./wasi": "./src/wasi.ts",
+    "./process-worker": "./src/process-worker.ts",
+    "./node": "./src/node/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ossys/abi": "workspace:*",
+    "@ossys/kernel": "workspace:*",
+    "@ossys/modules": "workspace:*"
+  }
+}

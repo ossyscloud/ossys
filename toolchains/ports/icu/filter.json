@@ -1,0 +1,25 @@
+{
+  "localeFilter": {
+    "filterType": "language",
+    "includeChildren": true,
+    "includelist": [
+      "en", "de", "fr", "es", "it", "nl", "pt", "pl", "cs", "sk", "ru", "uk", "be", "bg",
+      "fi", "sv", "da", "nb", "nn", "is", "hu", "ro", "ca", "gl", "eu", "el", "tr",
+      "he", "ar", "fa", "ja", "zh", "ko", "id", "vi", "hr", "sr", "sl", "lt", "lv", "et", "gd", "ga", "eo", "la"
+    ]
+  },
+  "featureFilters": {
+    "brkitr_dictionaries": "exclude",
+    "coll_ucadata": "exclude",
+    "coll_tree": "exclude",
+    "conversion_mappings": "exclude",
+    "translit": "exclude",
+    "unames": "exclude",
+    "rbnf_tree": "exclude",
+    "unit_tree": "exclude",
+    "curr_tree": "exclude",
+    "lang_tree": "exclude",
+    "region_tree": "exclude",
+    "zone_tree": "exclude"
+  }
+}

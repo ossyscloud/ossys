@@ -1,0 +1,5 @@
+#!/bin/sh
+# Scrapyard, the arena game of salvage robots and fizzing charges (OSSys's own; its program is built from the
+# .c files beside this by toolchains/ports/scrapyard). What it says goes to the system log under "Scrapyard"
+# (`logread -e Scrapyard`). SCRAPYARD_SEED=<number> fixes the yards. Of the plain form.
+OSSYS_LOG_TO=syslog:Scrapyard exec "$APP/!RunImage" "$@"

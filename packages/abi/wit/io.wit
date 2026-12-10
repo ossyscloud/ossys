@@ -1,0 +1,25 @@
+package ossys:io@0.2.0;
+
+interface console {
+  use ossys:fs/types@0.5.0.{descriptor};
+
+  /// Opens the system console as a terminal: reads return whole lines, writes appear on screen.
+  open: func() -> descriptor;
+}
+
+/// The terminals there are (io 0.2.0): the console, the Terminal windows and the pseudo-terminals.
+/// ProcFS reads it for each process's controlling terminal (tty_nr in /proc/<pid>/stat).
+interface terminals {
+  record terminal-info {
+    /// Its device number, as `rdev` in its stat (the major in the high 32 bits).
+    dev: u64,
+    /// Its name in /dev ("/dev/console", "/dev/tty1", "/dev/pts/0").
+    path: string,
+    /// The process group that has the keyboard, 0 if none has been said.
+    foreground: u32,
+    /// The session that took it as its controlling terminal (TIOCSCTTY), 0 if none has said so.
+    session: u32,
+  }
+
+  list: func() -> list<terminal-info>;
+}

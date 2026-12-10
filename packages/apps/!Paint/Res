@@ -1,0 +1,280 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "icon": {
+      "class": "Iconbar",
+      "auto": true,
+      "text": "Paint",
+      "sprite": "!paint",
+      "side": "right",
+      "menu": "icon-menu",
+      "event": "new-picture"
+    },
+    "icon-menu": {
+      "class": "Menu",
+      "title": "Paint",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "submenu": "quit"
+        }
+      ]
+    },
+    "quit": {
+      "class": "Quit"
+    },
+    "dcs": {
+      "class": "DCS"
+    },
+    "info": {
+      "class": "ProgInfo",
+      "purpose": "Pictures, from icons to photographs",
+      "author": "OSSys",
+      "licence": "BSD-3-Clause",
+      "version": "0.4.0",
+      "sprite": "!paint"
+    },
+    "picture-menu": {
+      "class": "Menu",
+      "title": "Paint",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "save",
+          "text": "Save",
+          "submenu": "save-menu"
+        },
+        {
+          "name": "clear",
+          "text": "Clear",
+          "event": "clear"
+        },
+        {
+          "name": "undo",
+          "text": "Undo",
+          "event": "undo",
+          "keys": "F8",
+          "greyed": true
+        },
+        {
+          "name": "redo",
+          "text": "Redo",
+          "event": "redo",
+          "keys": "F9",
+          "greyed": true
+        },
+        {
+          "name": "zoom",
+          "text": "Zoom",
+          "submenu": "zoom-menu"
+        },
+        {
+          "name": "grid",
+          "text": "Grid",
+          "event": "grid",
+          "ticked": true
+        }
+      ]
+    },
+    "save-menu": {
+      "class": "Menu",
+      "title": "Save",
+      "entries": [
+        {
+          "name": "png",
+          "text": "PNG",
+          "keys": "F3",
+          "submenu": "save-png"
+        },
+        {
+          "name": "svg",
+          "text": "SVG",
+          "submenu": "save-svg"
+        }
+      ]
+    },
+    "save-png": {
+      "class": "SaveAs",
+      "title": "Save as",
+      "file": "Picture.png",
+      "type": "png",
+      "event": "save"
+    },
+    "save-svg": {
+      "class": "SaveAs",
+      "title": "Save as",
+      "file": "Picture.svg",
+      "type": "svg",
+      "event": "save"
+    },
+    "zoom-menu": {
+      "class": "Menu",
+      "title": "Zoom",
+      "entries": [
+        {
+          "name": "fit",
+          "text": "Fit",
+          "event": "zoom",
+          "separator": true
+        },
+        {
+          "name": "s32",
+          "text": "1:32",
+          "event": "zoom"
+        },
+        {
+          "name": "s16",
+          "text": "1:16",
+          "event": "zoom"
+        },
+        {
+          "name": "s8",
+          "text": "1:8",
+          "event": "zoom"
+        },
+        {
+          "name": "s4",
+          "text": "1:4",
+          "event": "zoom"
+        },
+        {
+          "name": "s2",
+          "text": "1:2",
+          "event": "zoom"
+        },
+        {
+          "name": "z1",
+          "text": "1:1",
+          "event": "zoom"
+        },
+        {
+          "name": "z2",
+          "text": "2:1",
+          "event": "zoom"
+        },
+        {
+          "name": "z4",
+          "text": "4:1",
+          "event": "zoom"
+        },
+        {
+          "name": "z8",
+          "text": "8:1",
+          "event": "zoom"
+        },
+        {
+          "name": "z16",
+          "text": "16:1",
+          "event": "zoom"
+        }
+      ]
+    },
+    "new": {
+      "class": "Window",
+      "title": "Create new picture",
+      "layout": "absolute",
+      "width": 240,
+      "height": 100,
+      "flags": {
+        "closable": true
+      },
+      "help": "The size of a new, empty picture, in pixels.",
+      "gadgets": [
+        {
+          "type": "label",
+          "name": "label-width",
+          "text": "Width",
+          "x": 0,
+          "y": 3,
+          "width": 80,
+          "height": 22
+        },
+        {
+          "type": "number",
+          "name": "width",
+          "value": "32",
+          "options": [
+            "1",
+            "16384"
+          ],
+          "validation": {
+            "allow": "0-9",
+            "length": 5,
+            "min": 1,
+            "max": 16384,
+            "required": true,
+            "message": "A picture's width and height are whole numbers from 1 to 16384."
+          },
+          "help": "How many pixels across: 1 to 16384 (and 33,554,432 in all).",
+          "x": 86,
+          "y": 0,
+          "width": 150,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-height",
+          "text": "Height",
+          "x": 0,
+          "y": 35,
+          "width": 80,
+          "height": 22
+        },
+        {
+          "type": "number",
+          "name": "height",
+          "value": "32",
+          "options": [
+            "1",
+            "16384"
+          ],
+          "validation": {
+            "allow": "0-9",
+            "length": 5,
+            "min": 1,
+            "max": 16384,
+            "required": true,
+            "message": "A picture's width and height are whole numbers from 1 to 16384."
+          },
+          "help": "How many pixels down: 1 to 16384 (and 33,554,432 in all).",
+          "x": 86,
+          "y": 32,
+          "width": 150,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "cancel",
+          "text": "Cancel",
+          "x": 56,
+          "y": 72,
+          "width": 84,
+          "height": 28
+        },
+        {
+          "type": "button",
+          "name": "ok",
+          "text": "OK",
+          "value": "default",
+          "validate": true,
+          "help": "Makes the picture, in place of the one shown.",
+          "x": 152,
+          "y": 72,
+          "width": 84,
+          "height": 28
+        }
+      ]
+    }
+  }
+}

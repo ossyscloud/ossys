@@ -1,0 +1,79 @@
+{
+  "$comment": "The components OSSys is built with (`pnpm components`): each one's repository, the commit it is pinned at, its licence, whether the base needs it, and the components it builds on. `commit` is null while a component is in this tree, at `path`.",
+  "ossys-gnu": {
+    "repository": "https://github.com/ossyscloud/ossys-gnu",
+    "commit": "88c67ed9f6f65ad1f1ec6e161c819a1ac055a69c",
+    "licence": "GPL-3.0-or-later",
+    "required": true,
+    "needs": [
+      "ossys"
+    ]
+  },
+  "webdog": {
+    "repository": "https://github.com/ossyscloud/webdog",
+    "commit": "b3e8408ee6181506bdf900f29c45d8df1ba5f259",
+    "licence": "GPL-2.0-only",
+    "required": false,
+    "needs": [
+      "ossys",
+      "ossys-gnu"
+    ]
+  },
+  "ossys-lgpl": {
+    "repository": "https://github.com/ossyscloud/ossys-lgpl",
+    "commit": "09e708be358b5eee03cdffbb92435b26ffe00977",
+    "licence": "LGPL-2.1-or-later",
+    "required": false,
+    "needs": [
+      "ossys"
+    ]
+  },
+  "ossys-gtk-apps": {
+    "repository": "https://github.com/ossyscloud/ossys-gtk-apps",
+    "commit": "61727c51fd3277efde2220651f2c4fca0ac82b37",
+    "licence": "GPL-2.0-or-later",
+    "required": false,
+    "needs": [
+      "ossys",
+      "ossys-gnu",
+      "ossys-lgpl"
+    ]
+  },
+  "ossys-games": {
+    "repository": "https://github.com/ossyscloud/ossys-games",
+    "commit": "6abc33b0fc1b11357e541a6a4ba75c67435f1f09",
+    "licence": "GPL-2.0-or-later",
+    "required": false,
+    "needs": [
+      "ossys",
+      "ossys-lgpl"
+    ]
+  },
+  "ossys-agpl": {
+    "repository": "https://github.com/ossyscloud/ossys-agpl",
+    "commit": "7372b484738fe87fdab516dae2666aa43f901bac",
+    "licence": "AGPL-3.0-or-later",
+    "required": false,
+    "needs": [
+      "ossys"
+    ]
+  },
+  "ossys-iconsets": {
+    "repository": "https://github.com/ossyscloud/ossys-iconsets",
+    "commit": "7cdad30b7ce548b55be45b4509e15e0010664175",
+    "licence": "GPL-3.0-only",
+    "required": false,
+    "needs": [
+      "ossys"
+    ]
+  },
+  "ossys-riscos": {
+    "repository": "https://github.com/ossyscloud/ossys-riscos",
+    "commit": "d5d913321c45f5097520d4d55ac286bc72e9097f",
+    "licence": "BSD-3-Clause",
+    "required": false,
+    "needs": [
+      "ossys"
+    ]
+  }
+}

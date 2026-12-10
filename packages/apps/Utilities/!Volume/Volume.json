@@ -1,0 +1,8 @@
+{
+  "name": "Volume",
+  "version": "0.1.0",
+  "program": "/apps/Utilities/!Volume/!Run",
+  "provides": ["applet:Volume"],
+  "start": "manual",
+  "restart": "never"
+}

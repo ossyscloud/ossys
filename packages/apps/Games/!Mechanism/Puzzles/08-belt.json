@@ -1,0 +1,18 @@
+{
+  "title": "On the belt",
+  "goal": "Get the crate onto the shelf on the left.",
+  "hints": ["A conveyor belt carries what lands on it.", "F, or the menu on the belt, makes it run the other way."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "crate", "id": "crate", "x": 10, "y": 10},
+    {"part": "beam", "x": 3.25, "y": 5, "length": 5.5},
+    {"part": "beam", "x": 0.6, "y": 6.15, "length": 2.2, "angle": 90}
+  ],
+  "tray": [
+    {"part": "conveyor", "length": 4, "count": 1}
+  ],
+  "win": {"type": "inside", "part": "crate", "region": [0.7, 5.15, 6, 7]},
+  "solution": [
+    {"part": "conveyor", "x": 9, "y": 6.5, "flip": true}
+  ]
+}

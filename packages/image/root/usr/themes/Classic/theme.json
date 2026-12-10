@@ -1,0 +1,9 @@
+{
+  "name": "Classic",
+  "style": "Classic",
+  "about": "The desktop as RISC OS drew it: bevelled greys, a cream title bar for the window with the keyboard, back and close on the left of the title bar and iconise and toggle size on the right.",
+  "title-bar": ["back", "close", "title", "iconise", "toggle"],
+  "title-align": "centre",
+  "backdrop": "Stone",
+  "kind-colours": false
+}

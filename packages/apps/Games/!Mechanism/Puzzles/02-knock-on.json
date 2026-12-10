@@ -1,0 +1,23 @@
+{
+  "title": "Knock-on",
+  "goal": "Ring the bell.",
+  "hints": ["The dominoes only need the first one pushed.", "Put the ball where it can roll."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "beam", "x": 3, "y": 6, "length": 5, "angle": -10},
+    {"part": "domino", "x": 8.2, "y": 0.85},
+    {"part": "domino", "x": 9.0, "y": 0.85},
+    {"part": "domino", "x": 9.8, "y": 0.85},
+    {"part": "domino", "x": 10.6, "y": 0.85},
+    {"part": "domino", "x": 11.4, "y": 0.85},
+    {"part": "domino", "x": 12.2, "y": 0.85},
+    {"part": "bell", "id": "bell", "x": 13.1, "y": 2.2}
+  ],
+  "tray": [
+    {"part": "ball", "variant": "medium", "count": 1}
+  ],
+  "win": {"type": "bell", "part": "bell"},
+  "solution": [
+    {"part": "ball", "variant": "medium", "x": 1.5, "y": 7}
+  ]
+}

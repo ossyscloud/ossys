@@ -1,0 +1,21 @@
+{
+  "title": "Lights on",
+  "goal": "Light the lamp: the switch on the shelf turns it on.",
+  "hints": ["Two planks make a longer path.", "The ball only has to pass through the switch's lever."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "beam", "x": 2.5, "y": 11, "length": 4, "angle": -8},
+    {"part": "ball", "id": "ball", "variant": "medium", "x": 1.2, "y": 11.7},
+    {"part": "beam", "x": 14, "y": 4.5, "length": 7},
+    {"part": "switch", "id": "sw", "x": 15, "y": 4.65},
+    {"part": "lamp", "id": "lamp", "x": 18.5, "y": 0.3, "power": "sw"}
+  ],
+  "tray": [
+    {"part": "ramp", "length": 4, "count": 2}
+  ],
+  "win": {"type": "lamp", "part": "lamp"},
+  "solution": [
+    {"part": "ramp", "x": 6.5, "y": 8.6, "angle": -20},
+    {"part": "ramp", "x": 9.5, "y": 6.2, "angle": -15}
+  ]
+}

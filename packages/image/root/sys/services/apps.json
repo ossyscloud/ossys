@@ -1,0 +1,8 @@
+{
+  "name": "Apps",
+  "version": "0.1.0",
+  "program": "/apps/Utilities/!Apps/!Run",
+  "provides": ["icon:left:apps:Apps"],
+  "start": "demand",
+  "restart": "never"
+}

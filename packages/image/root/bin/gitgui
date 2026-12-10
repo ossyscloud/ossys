@@ -1,0 +1,8 @@
+#!/bin/python
+# gitgui [directory]: the repository in that directory (or the current one) in !Git, the git gui.
+import os
+import runpy
+import sys
+
+sys.argv = ["gitgui", os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")]
+runpy.run_path("/apps/Programming/!Git/!RunImage.py", run_name="__main__")

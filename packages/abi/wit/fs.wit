@@ -1,0 +1,467 @@
+package ossys:fs@0.5.0;
+
+interface types {
+  enum errno {
+    access,
+    again,
+    badf,
+    busy,
+    exist,
+    intr,
+    inval,
+    io,
+    isdir,
+    noent,
+    nospc,
+    nosys,
+    notdir,
+    notempty,
+    notsup,
+    notty,
+    perm,
+    pipe,
+    rofs,
+    spipe,
+    xdev,
+    /// No such device: a name that is not a file to open (a socket's name), or a device that is not there.
+    nxio,
+    /// Too many symbolic links on the way (40), or `nofollow` and the name is a link.
+    loop,
+    /// Only between a filing system and FileSwitch: the path goes through a symbolic link, which
+    /// the filing system does not follow (`read-link-at` says where it is). FileSwitch follows it.
+    link,
+  }
+
+  enum file-type {
+    unknown,
+    regular,
+    directory,
+    character-device,
+    symlink,
+    fifo,
+    /// The name a Unix-domain socket is bound to (made with `make-node-at`).
+    socket,
+  }
+
+  flags open-flags {
+    read,
+    write,
+    create,
+    exclusive,
+    truncate,
+    append,
+    directory,
+    /// A symbolic link at the end of the path is not followed: opening one is `loop`.
+    nofollow,
+    /// O_NONBLOCK: what a named pipe's open is to do instead of waiting for the other end (fs 0.2.9).
+    nonblock,
+  }
+
+  enum whence {
+    set,
+    cur,
+    end,
+  }
+
+  record stat {
+    kind: file-type,
+    size: u64,
+    mtime-ns: u64,
+    mode: u32,
+    ino: u64,
+    /// The device number of the filing system the object is on: distinct for each filing
+    /// system (and each MemFS volume), never 0 for a file or directory in the tree. The high
+    /// 32 bits are the major number, the low 32 the minor.
+    dev: u64,
+    /// How many names the object has (hard links): 0 once a file still open has none. 1 for a
+    /// directory, and for anything on a filing system without hard links.
+    nlink: u32,
+    /// When it was last read (fs 0.2.9): none if that is when it was last changed,
+    /// which is all a filing system that keeps no access time says.
+    atime-ns: option<u64>,
+    /// When it was made: none where the filing system does not know (statx then reports no birth time).
+    btime-ns: option<u64>,
+  }
+
+  /// A symbolic link found on a path (`read-link-at`): how many of the path's names lead to it
+  /// (it included), and what it holds.
+  record link-found {
+    at: u32,
+    target: string,
+  }
+
+  /// A filing system's size and use, in blocks of `block-size` bytes.
+  record fs-stat {
+    /// The kind of filing system: "memfs", "httpfs", "devfs", "opfsfs".
+    fs-type: string,
+    /// Its name as a volume (the disc name on RISC OS): "ramfs", "tmpfs", "image".
+    label: string,
+    /// The device number (as in `stat`).
+    dev: u64,
+    block-size: u32,
+    blocks: u64,
+    /// Blocks not in use.
+    free: u64,
+    /// Blocks a program may still fill: `free`, or less where something is held back.
+    available: u64,
+    files: u64,
+    files-free: u64,
+    name-max: u32,
+    read-only: bool,
+  }
+
+  record dir-entry {
+    name: string,
+    kind: file-type,
+    ino: u64,
+  }
+
+  /// A terminal's settings: the Linux termios flag words and control characters, the window
+  /// size, and the process group that owns the keyboard (0 for none).
+  record terminal-state {
+    iflag: u32,
+    oflag: u32,
+    cflag: u32,
+    lflag: u32,
+    cc: list<u8>,
+    rows: u16,
+    cols: u16,
+    foreground: u32,
+  }
+
+  /// What an object is ready for (`poll`). `hang-up`: the other end has gone (a pipe whose
+  /// writers have all closed, a terminal that has hung up, a socket shut down both ways);
+  /// `failed`: writing can only fail (nobody reads).
+  flags readiness {
+    readable,
+    writable,
+    hang-up,
+    failed,
+  }
+
+  /// What `poll` reports: what the object is ready for, and how many bytes a read would take
+  /// at once.
+  record poll-state {
+    ready: readiness,
+    bytes: u32,
+  }
+
+  /// A connection made to a listening Unix-domain socket: one end of a socket pair, and who is
+  /// at the other end (the process that connected, or that listened, and the name it was bound
+  /// to: empty if none).
+  record connection {
+    end: descriptor,
+    peer-pid: u32,
+    peer-name: list<u8>,
+  }
+
+  /// What a socket pair carries besides bytes: handles (SCM_RIGHTS), and the sender's notes on
+  /// them, which the kernel passes on untouched.
+  record message {
+    data: list<u8>,
+    handles: list<descriptor>,
+    notes: list<u8>,
+  }
+
+  /// What a watch reports (`watch-at`, `add-watch`, `take-changes`). The order is that of Linux's
+  /// inotify bits, so a set of them is the same number as Linux's mask.
+  flags change-kinds {
+    /// A file was read (or a directory listed).
+    access,
+    /// A file was written to, or its size changed.
+    modify,
+    /// Its mode, time or number of names changed.
+    attrib,
+    /// A file opened for writing was closed (its last handle went).
+    close-write,
+    /// One opened only for reading was closed.
+    close-nowrite,
+    open,
+    /// A name left a watched directory (the first half of a rename: `cookie` pairs it with the second).
+    moved-from,
+    /// A name came into one.
+    moved-to,
+    create,
+    delete,
+    /// What is watched has gone: its last name is gone and nothing has it open.
+    delete-self,
+    /// What is watched was renamed or moved.
+    move-self,
+    /// Never reported: Linux leaves this bit unused, and it keeps the bits after it in Linux's places.
+    reserved,
+    /// The filing system was taken away.
+    unmount,
+    /// Changes were lost: the queue was full. (Only from a watcher, as a change of its own.)
+    overflow,
+    /// The watch has ended (it was removed, or what it watched has gone): nothing more comes from it.
+    ignored,
+  }
+
+  /// How `add-watch` watches: only a directory (`notdir` otherwise), the last name not followed if
+  /// it is a link, kinds added to those of a watch that is there already, and one change only (then
+  /// the watch ends).
+  flags watch-options {
+    only-dir,
+    no-follow,
+    add,
+    oneshot,
+  }
+
+  /// One change: which watch saw it (a watcher's number for the watch, -1 for its own `overflow`; 0
+  /// from a filing system's watch), what happened, the name in a watched directory that it is about
+  /// (empty for what is watched itself), whether that is a directory, and the number that pairs a
+  /// `moved-from` with its `moved-to` (0 for anything else).
+  record change {
+    watch: s32,
+    kinds: change-kinds,
+    cookie: u32,
+    name: string,
+    is-dir: bool,
+  }
+
+  /// An open file, directory or device: what a POSIX file descriptor refers to.
+  /// Objects that cannot do an operation return `notsup`, `spipe` or `notdir`.
+  resource descriptor {
+    /// Reads up to `len` bytes at the current position. An empty list means end of file.
+    read: func(len: u32) -> result<list<u8>, errno>;
+    /// Writes at the current position (or the end, if opened for append).
+    write: func(data: list<u8>) -> result<u32, errno>;
+    seek: func(offset: s64, whence: whence) -> result<u64, errno>;
+    stat: func() -> result<stat, errno>;
+    /// The size and use of the filing system this object is on. FileSwitch's directories
+    /// answer for the filing system mounted at their path.
+    stat-fs: func() -> result<fs-stat, errno>;
+    set-size: func(size: u64) -> result<_, errno>;
+    read-dir: func() -> result<list<dir-entry>, errno>;
+    /// Paths are relative to this directory and may not climb above it. FileSwitch's directories
+    /// follow symbolic links; a filing system's answer `link` for a path
+    /// through one (`open-at`, `set-time-at` and `set-mode-at` for one at the end too).
+    open-at: func(path: string, %flags: open-flags, mode: u32) -> result<descriptor, errno>;
+    /// FileSwitch's follow a link at the end; a filing system's give the link's own stat.
+    stat-at: func(path: string) -> result<stat, errno>;
+    create-dir-at: func(path: string, mode: u32) -> result<_, errno>;
+    unlink-at: func(path: string) -> result<_, errno>;
+    remove-dir-at: func(path: string) -> result<_, errno>;
+    /// Renames or moves within this directory's subtree, replacing an existing file.
+    /// `xdev` if the two paths are on different filing systems.
+    rename-at: func(old-path: string, new-path: string) -> result<_, errno>;
+    /// Sets when a file or directory was last changed, in nanoseconds since 1970. An empty
+    /// path is this object itself, where the filing system can do that (an open file,
+    /// whether or not it still has a name); elsewhere it is `noent` or `notdir`.
+    set-time-at: func(path: string, mtime-ns: u64) -> result<_, errno>;
+    /// Sets a file's or directory's permission bits. A file with no write bit cannot be
+    /// opened for writing, nor one with no read bit for reading. An empty path is this object
+    /// itself, as for `set-time-at`.
+    set-mode-at: func(path: string, mode: u32) -> result<_, errno>;
+    /// Waits until a read would not have to wait: there is data, or end of file. Returns
+    /// false if `timeout-ms` passes first (0 only asks; negative waits for ever). Files are
+    /// always readable.
+    wait-readable: func(timeout-ms: s32) -> result<bool, errno>;
+    /// Optional: only objects whose writes can wait (a pipe's write end) have it; for the rest
+    /// the call answers no-such-method and a write never waits. Waits until a write would not
+    /// have to wait, and returns how many bytes it would take at once: 0 if `timeout-ms`
+    /// passes first (0 only asks; negative waits for ever). `pipe` if nobody reads any more.
+    wait-writable: func(timeout-ms: s32) -> result<u32, errno>;
+    /// Optional: objects whose reads or writes can wait (pipes, terminals, socket pairs) have
+    /// it; for the rest the call answers no-such-method. Waits until the object is ready for
+    /// one of `want`, or has hung up or failed (reported whatever was asked), for at most
+    /// `timeout-ms` (0 only asks; negative waits for ever), and says what it is ready for.
+    poll: func(want: readiness, timeout-ms: s32) -> result<poll-state, errno>;
+    /// Optional: for socket pairs. Ends reading, writing or both for every holder of the
+    /// socket: the other end reads end of file once writing has ended.
+    shut-down: func(read: bool, write: bool) -> result<_, errno>;
+    /// For terminals. Anything else answers `notty`.
+    get-terminal: func() -> result<terminal-state, errno>;
+    set-terminal: func(state: terminal-state) -> result<_, errno>;
+    /// Optional: for directories of filing systems that can hold one. Makes a name for something
+    /// that is neither a file nor a directory: so far only `socket`, the name a Unix-domain socket
+    /// is bound to. `exist` if the name is taken.
+    make-node-at: func(path: string, kind: file-type, mode: u32) -> result<_, errno>;
+    /// Optional: for a listening Unix-domain socket. Takes the oldest connection waiting, or waits
+    /// for one (`wait`; `intr` if a signal comes first); `again` if there is none and it may not
+    /// wait. A listener is readable (`poll`) while a connection waits.
+    accept: func(wait: bool) -> result<connection, errno>;
+    /// Optional: requests only some devices understand, as ioctl numbers (a pseudo-terminal's
+    /// number, its lock, the session that has taken a terminal as its controlling terminal), with
+    /// an integer argument and an integer answer. `notty` for a request the object does not know.
+    control: func(request: u32, arg: u32) -> result<u32, errno>;
+    /// Optional: for socket pairs. Writes as `write` does, with handles that travel with the
+    /// first byte (the caller keeps its own); the reader gets new handles on the same objects.
+    send-with: func(data: list<u8>, handles: list<borrow<descriptor>>, notes: list<u8>) -> result<u32, errno>;
+    /// Optional: for socket pairs. Reads as `read` does, with any handles sent with what is read.
+    /// A read never goes past bytes that carry handles into others. (`read` throws handles away.)
+    receive-with: func(len: u32) -> result<message, errno>;
+    /// Optional: for sockets (MSG_PEEK; fs 0.2.9). As `receive-with`, but what is read stays there
+    /// to be read again, and no handles come with it. Waits for something to read unless `wait`
+    /// is false (`again`). A datagram socket's `notes` are the sender's address.
+    peek: func(len: u32, wait: bool) -> result<message, errno>;
+    /// Optional: for FileSwitch's directories. As `stat-at`, but a symbolic link at the end of the
+    /// path is not followed: its own stat (kind `symlink`, size the length of its target). (A
+    /// filing system's `stat-at` never follows one.)
+    lstat-at: func(path: string) -> result<stat, errno>;
+    /// Optional: for directories of filing systems that keep symbolic links, and FileSwitch's. A
+    /// filing system walks the path and returns the first link on it, wherever it is; `inval` if
+    /// there is none. FileSwitch's directories follow links before the last name and read that one
+    /// (`at` is then the number of names in the path); `inval` if it is not a link.
+    read-link-at: func(path: string) -> result<link-found, errno>;
+    /// Optional: makes a symbolic link holding `target` (any text, not looked at) at `path`.
+    /// `exist` if the name is taken. Elsewhere FileSwitch answers `perm`.
+    symlink-at: func(target: string, path: string) -> result<_, errno>;
+    /// Optional: gives the object at `old-path` (not following a link there) a second name,
+    /// `new-path`, on the same filing system: `xdev` if it is another, `perm` for a directory,
+    /// `exist` if the name is taken. Elsewhere FileSwitch answers `perm`.
+    link-at: func(old-path: string, new-path: string) -> result<_, errno>;
+    /// Optional: as `set-time-at`, but a symbolic link at the end of the path is not followed:
+    /// its own time is set.
+    set-link-time-at: func(path: string, mtime-ns: u64) -> result<_, errno>;
+    /// Optional: sets the access time and the modification time (either left as it is if none;
+    /// fs 0.2.9), following a symbolic link at the end unless `follow` is false. An empty path is
+    /// this object itself, as for `set-time-at`. Where it is missing, FileSwitch sets the
+    /// modification time alone.
+    set-times-at: func(path: string, atime-ns: option<u64>, mtime-ns: option<u64>, follow: bool) -> result<_, errno>;
+    /// Optional: for FileSwitch's directories. Where a path really leads: the absolute path of
+    /// what it names, every link on the way followed (that at the end too). `noent` if it is not
+    /// there; a path ending in "/" must lead to a directory (`notdir`) that may be entered (its search
+    /// bit: `access`), as chdir needs. An empty path is the
+    /// directory itself.
+    real-path-at: func(path: string) -> result<string, errno>;
+    /// Optional: for directories of filing systems whose files change (MemFS). Watches what `path`
+    /// names (a link there is watched itself, and one before it is `link`, as for `open-at`) for
+    /// `kinds` of change, and gives the watch: an object with `take-changes` and `poll` that ends when
+    /// its last handle goes. A filing system without it never changes (the image): FileSwitch's
+    /// watcher gives such a path a watch that never reports anything.
+    watch-at: func(path: string, kinds: change-kinds) -> result<descriptor, errno>;
+    /// Optional: for a watch (`watch-at`) and a watcher (`fileswitch.watcher`). Takes the oldest
+    /// changes, as many as fit in `room` bytes counted as Linux's inotify records (16 bytes, and a
+    /// name's bytes with a NUL padded to a multiple of 16): `inval` if the first does not fit. With
+    /// none waiting it waits (`wait`; `intr` if a signal comes first) or answers `again`. A watch is
+    /// readable (`poll`) while changes wait, `bytes` being what they take as records. A change exactly
+    /// like the last one still waiting is not queued again.
+    take-changes: func(room: u32, wait: bool) -> result<list<change>, errno>;
+    /// Optional: for a watcher. Watches what `path` (from the root of the tree) names, every link on
+    /// the way followed, and the last too unless `no-follow`; answers the watch's number. The same
+    /// object watched again (by device and inode) keeps its number, its kinds replaced (or, with
+    /// `add`, added to). `notdir` with `only-dir` for anything else; `inval` for no kinds.
+    add-watch: func(path: string, kinds: change-kinds, options: watch-options) -> result<s32, errno>;
+    /// Optional: for a watcher. Ends a watch, which then reports `ignored`; `inval` if there is none
+    /// of that number.
+    remove-watch: func(watch: s32) -> result<_, errno>;
+    /// Optional: for a character device (fs 0.4.0), the device it stands for, as Linux numbers it
+    /// (st_rdev): the major in the high 32 bits, the minor in the low (/dev/null 1:3, /dev/pts/N
+    /// 136:N). Asked only of character devices, so an ordinary stat costs nothing more.
+    device-number: func() -> result<u64, errno>;
+    /// Optional: for directories (fs 0.4.0). `device-number` of what a path names, links followed;
+    /// `notsup` if it is not a character device.
+    device-number-at: func(path: string) -> result<u64, errno>;
+    /// Optional: for a file of a filing system that saves behind (fs 0.5.0; CloudFS).
+    /// Answers once what was written to this file before the call is where the filing system keeps
+    /// it (Dropbox), saving it now if it was waiting; `io` if it could not be (offline, refused).
+    /// With `all`, everything the filing system holds unsaved. A filing system that writes at once
+    /// leaves it out: the POSIX personality's fsync then asks that open file no more.
+    sync: func(all: bool) -> result<_, errno>;
+  }
+}
+
+/// The file tree: filing systems mounted at paths. FileSwitch exports this.
+interface fileswitch {
+  use types.{descriptor, errno};
+
+  record mount-info {
+    path: string,
+    filesystem: string,
+    read-only: bool,
+  }
+
+  /// A handle on the root of the whole tree.
+  root: func() -> result<descriptor, errno>;
+
+  /// Called by a filing system module to offer its root directory under a name, e.g. "memfs".
+  register: func(name: string, root: descriptor) -> result<_, errno>;
+  /// Withdraws a filing system and unmounts it everywhere.
+  unregister: func(name: string) -> result<_, errno>;
+
+  /// Mounts a registered filing system at an absolute path. If it has not registered yet,
+  /// the mount takes effect when it does.
+  mount: func(path: string, filesystem: string, read-only: bool) -> result<_, errno>;
+  unmount: func(path: string) -> result<_, errno>;
+  mounts: func() -> list<mount-info>;
+
+  /// The currently selected directory, as set by *dir. It belongs to the Supervisor's
+  /// session; a program is told it at start (PWD) and keeps its own after that.
+  get-dir: func() -> string;
+  /// Selects a directory. The path may be relative to the current one.
+  set-dir: func(path: string) -> result<_, errno>;
+
+  /// A new watcher, as an inotify instance is: one queue for the changes of every watch added to it
+  /// (`add-watch`), wherever each is mounted, read with `take-changes`, waited on with `poll`, and
+  /// ended with its last handle (with every watch it holds).
+  watcher: func() -> descriptor;
+}
+
+/// Advisory file locks, kept by FileSwitch in one table for every filing system, by the device
+/// and inode a file's `stat` gives. Nothing is ever
+/// refused a read or a write because of a lock: only other locks are. A lock belongs to an
+/// owner, and goes when the owner's last handle does (so when the processes holding it have all
+/// closed it or ended, however they ended).
+interface locks {
+  use types.{descriptor};
+
+  enum lock-error {
+    /// Someone else holds a lock that stands in the way, and `timeout-ms` was 0 or ran out.
+    again,
+    /// Waiting would never end: the holder is itself waiting, directly or through others, for
+    /// a lock this owner holds (only between owners that are processes).
+    deadlock,
+    /// A signal came first.
+    intr,
+    /// A range that cannot be (it ends past the largest offset), or a descriptor with no inode.
+    invalid,
+  }
+
+  enum lock-type {
+    shared,
+    exclusive,
+    unlocked,
+  }
+
+  /// A lock that stands in the way (`test`): its type, where it is (`len` 0: to the end of the
+  /// file), and who holds it: a process id, or -1 for an open file's lock.
+  record lock-holder {
+    %type: lock-type,
+    start: u64,
+    len: u64,
+    pid: s32,
+  }
+
+  /// Who holds locks. A process's owner holds POSIX record locks (fcntl F_SETLK); an open file's
+  /// holds `flock` locks and Linux's open-file-description locks (F_OFD_SETLK), shared by every
+  /// descriptor dup'ed or inherited from it. `flock` locks are in a table of their own: they
+  /// never stand in the way of record locks, nor these of them, as on Linux.
+  resource lock-owner {
+    /// The whole file, as `flock`: `unlocked` gives it up; changing a lock's type is done in one
+    /// step when nothing stands in the way. Waits up to `timeout-ms` (negative: for ever).
+    flock: func(file: borrow<descriptor>, %type: lock-type, timeout-ms: s32) -> result<_, lock-error>;
+    /// A byte range from `start`, `len` bytes long (0: to the end of the file, however long it
+    /// grows): `unlocked` gives it up. Ranges the owner already holds are split, replaced and
+    /// merged as POSIX says. Waits up to `timeout-ms` (negative: for ever). Answers on how many
+    /// files this owner holds record locks afterwards.
+    lock: func(file: borrow<descriptor>, %type: lock-type, start: u64, len: u64, timeout-ms: s32) -> result<u32, lock-error>;
+    /// The first lock of someone else's that would stand in the way of this one, if any (F_GETLK).
+    test: func(file: borrow<descriptor>, %type: lock-type, start: u64, len: u64) -> result<option<lock-holder>, lock-error>;
+    /// Gives up every record lock this owner holds on the file (a process closed a descriptor on
+    /// it). Answers on how many files it still holds record locks.
+    release: func(file: borrow<descriptor>) -> result<u32, lock-error>;
+  }
+
+  /// A new owner: a process's (`process`; F_GETLK reports the caller's pid for its locks) or an
+  /// open file's.
+  new-owner: func(process: bool) -> lock-owner;
+}
+
+/// What a filing system module exports.
+interface filesystem {
+  use types.{descriptor, errno};
+
+  /// A handle on the filing system's root directory.
+  root: func() -> result<descriptor, errno>;
+}

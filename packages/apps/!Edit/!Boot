@@ -1,0 +1,10 @@
+#!/bin/sh
+# !Boot for Edit: `filer` commands the Filer acts on before it first shows this application.
+# $APP stands for the application's directory.
+# Text files are opened by Edit, and so are C sources and headers, Markdown and JSON (shown coloured).
+# (Python files are not claimed: a .py runs itself, by /bin/python.)
+filer type txt "$APP/!Run"
+filer type c "$APP/!Run"
+filer type h "$APP/!Run"
+filer type md "$APP/!Run"
+filer type json "$APP/!Run"

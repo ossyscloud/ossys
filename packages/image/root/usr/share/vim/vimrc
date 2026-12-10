@@ -1,0 +1,9 @@
+" The system vimrc for OSSys: read by every Vim before the user's own ~/.vimrc.
+" Vim's defaults.vim does most of it: nocompatible, backspace over everything, the ruler,
+" showcmd, incremental search, the wildmenu, syntax colouring and filetype plugins. Vim would
+" read it by itself only when the user has no vimrc; here everyone gets it.
+source $VIMRUNTIME/defaults.vim
+let g:skip_defaults_vim = 1
+
+" The console and the Terminal are xterm.js, which shows 256 colours on a dark background.
+set background=dark

@@ -1,0 +1,376 @@
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { describe, expect, it } from "vitest";
+import { FsOpenFlags, SESSION_CHANNEL, SignedOutError, TRUSTED_KEPT } from "@ossys/abi";
+import { HttpFs, type BlobCache } from "../src/httpfs.ts";
+
+const enc = (s: string) => new TextEncoder().encode(s);
+const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+
+/** A fake image server plus a cache, with counters. */
+function world(files: Record<string, string>) {
+  const manifest = { format: 1, files: Object.fromEntries(Object.entries(files).map(([p, c]) => [p, { hash: hash(c), size: enc(c).length, mode: 0o644 }])) };
+  const blobs = new Map(Object.values(files).map((c) => [hash(c), c]));
+  const state = { online: true, fetched: [] as string[], corrupt: false, logs: [] as string[], signedOut: false };
+  const fetcher = (async (url: URL | string) => {
+    const path = new URL(url).pathname;
+    if (!state.online) throw new TypeError("network down");
+    state.fetched.push(path);
+    if (path === "/img/manifest.json") return new Response(JSON.stringify(manifest));
+    if (state.signedOut) return new Response("", { status: 401 });
+    const body = blobs.get(path.replace("/img/blobs/", ""));
+    return body === undefined ? new Response("", { status: 404 }) : new Response(state.corrupt ? `${body}!` : body);
+  }) as typeof fetch;
+  const store = new Map<string, Uint8Array>();
+  const cache: BlobCache = { get: async (n) => store.get(n) ?? null, put: async (n, d) => { store.set(n, d); } };
+  const make = () => new HttpFs({ base: "http://img.test/img/", cache, fetch: fetcher, log: (m) => state.logs.push(m) });
+  return { state, store, make };
+}
+
+describe("HttpFs", () => {
+  it("fetches a blob only when a file is first read, then serves it from memory", async () => {
+    const w = world({ "bin/hello": "HELLO", "etc/motd": "welcome" });
+    const fs = w.make();
+    await fs.load();
+    expect(w.state.fetched).toEqual(["/img/manifest.json"]);
+    const file = (fs.root.entries.get("etc") as { entries: Map<string, { file: { hash: string; size: number; mode: number } }> }).entries.get("motd")!.file;
+    expect(new TextDecoder().decode(await fs.blob(file))).toBe("welcome");
+    await fs.blob(file);
+    expect(w.state.fetched).toEqual(["/img/manifest.json", `/img/blobs/${hash("welcome")}`]);
+  });
+
+  it("boots from the cache when the network is gone", async () => {
+    const w = world({ "etc/motd": "welcome", "etc/other": "never read" });
+    const first = w.make();
+    await first.load();
+    const motd = { hash: hash("welcome"), size: 7, mode: 0o644 };
+    await first.blob(motd);
+
+    w.state.online = false;
+    const second = w.make();
+    await second.load();
+    expect(second.offline).toBe(true);
+    expect(w.state.logs).toEqual(["image server unreachable: using the cached image"]);
+    expect(new TextDecoder().decode(await second.blob(motd))).toBe("welcome");
+    // A file never read while online is not there to read offline.
+    await expect(second.blob({ hash: hash("never read"), size: 10, mode: 0o644 })).rejects.toThrow("network down");
+  });
+
+  it("reads manifests of format 1 (an older image, cached) to 5, and refuses any other", async () => {
+    const w = world({ "etc/motd": "welcome" });
+    await expect(w.make().load()).resolves.toBeUndefined();
+    const newer = new HttpFs({ base: "http://img.test/img/", cache: { get: async () => null, put: async () => {} }, fetch: (async () => new Response(JSON.stringify({ format: 6, files: {} }))) as typeof fetch, log: () => {} });
+    await expect(newer.load()).rejects.toThrow(/unsupported image manifest/);
+  });
+
+  it("fails clearly with no network and no cache", async () => {
+    const w = world({});
+    w.state.online = false;
+    await expect(w.make().load()).rejects.toThrow(/could not fetch the image manifest.*none is cached/);
+  });
+
+  it("says plainly that the session has ended when the sign-in gate refuses a blob, on the page's channel too", async () => {
+    const w = world({ "etc/motd": "welcome" });
+    const fs = w.make();
+    await fs.load();
+    w.state.signedOut = true;
+    const heard = new Promise((resolve) => { const c = new BroadcastChannel(SESSION_CHANNEL); c.onmessage = (e) => { c.close(); resolve(e.data); }; });
+    await expect(fs.blob({ hash: hash("welcome"), size: 7, mode: 0o644 })).rejects.toBeInstanceOf(SignedOutError);
+    expect(await heard).toEqual({ type: "signed-out" });
+    // Signed in again, the same read works.
+    w.state.signedOut = false;
+    expect(new TextDecoder().decode(await fs.blob({ hash: hash("welcome"), size: 7, mode: 0o644 }))).toBe("welcome");
+  });
+
+  it("rejects a blob that does not match its hash, and a damaged cache entry", async () => {
+    const w = world({ "f": "content" });
+    const file = { hash: hash("content"), size: 7, mode: 0o644 };
+    w.state.corrupt = true;
+    const fs = w.make();
+    await fs.load();
+    await expect(fs.blob(file)).rejects.toThrow(/do not match their hash/);
+    w.state.corrupt = false;
+    w.store.set(file.hash, enc("c0ntent"));
+    expect(new TextDecoder().decode(await fs.blob(file))).toBe("content");
+    expect(new TextDecoder().decode(w.store.get(file.hash)!)).toBe("content");
+  });
+
+  it("fetches a bundled file with the rest of its bundle, in one request, keeps the bundle whole, and falls back to the file alone (format 4)", async () => {
+    const files: Record<string, { hash: string; size: number; mode: number; bundle?: string }> = {
+      "inc/a.h": { hash: hash("aa"), size: 2, mode: 0o644, bundle: "inc" },
+      "inc/b.h": { hash: hash("bbb"), size: 3, mode: 0o644, bundle: "inc" },
+      "inc/sub/c.h": { hash: hash("aa"), size: 2, mode: 0o644, bundle: "inc" },
+      "lone": { hash: hash("x"), size: 1, mode: 0o644, bundle: "gone" },
+    };
+    const manifest = { format: 4, files, links: {}, bundles: { inc: { hash: hash("aabbb"), size: 5 } } };
+    const blobs = new Map([[hash("aabbb"), "aabbb"], [hash("aa"), "aa"], [hash("bbb"), "bbb"], [hash("x"), "x"]]);
+    const store = new Map<string, Uint8Array>();
+    const fetched: string[] = [];
+    const make = () => new HttpFs({
+      base: "http://img.test/img/", log: () => {},
+      cache: { get: async (n) => store.get(n) ?? null, put: async (n, d) => { store.set(n, d); } },
+      fetch: (async (url: URL) => {
+        const path = new URL(url).pathname;
+        fetched.push(path);
+        if (path.endsWith("manifest.json")) return new Response(JSON.stringify(manifest));
+        const body = blobs.get(path.replace("/img/blobs/", ""));
+        return body === undefined ? new Response("", { status: 404 }) : new Response(body);
+      }) as typeof fetch,
+    });
+    const fs = make();
+    await fs.load();
+    const read = async (path: string) => new TextDecoder().decode(await fs.blob(files[path]!));
+    expect(await Promise.all([read("inc/b.h"), read("inc/a.h"), read("inc/sub/c.h")])).toEqual(["bbb", "aa", "aa"]);
+    expect(fetched).toEqual(["/img/manifest.json", `/img/blobs/${hash("aabbb")}`]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect([...store.keys()].filter((k) => k !== "manifest.json")).toEqual([hash("aabbb")]);
+    // A file naming a bundle the manifest lacks is fetched alone.
+    expect(await read("lone")).toBe("x");
+    // A later session reads the kept bundle: nothing but the manifest is fetched.
+    fetched.length = 0;
+    const later = make();
+    await later.load();
+    expect(new TextDecoder().decode(await later.blob(files["inc/b.h"]!))).toBe("bbb");
+    expect(fetched).toEqual(["/img/manifest.json"]);
+  });
+
+  it("unpacks a packed blob (format 3: blobs/<hash>.gzip), checks it against the hash of what it holds, and keeps it unpacked", async () => {
+    const text = "packed ".repeat(1000);
+    const file = { hash: hash(text), size: text.length, mode: 0o644, packed: 0 };
+    const packed = gzipSync(text);
+    file.packed = packed.length;
+    const store = new Map<string, Uint8Array>();
+    const fetched: string[] = [];
+    const fs = new HttpFs({
+      base: "http://img.test/img/", log: () => {},
+      cache: { get: async (n) => store.get(n) ?? null, put: async (n, d) => { store.set(n, d); } },
+      fetch: (async (url: URL) => {
+        const path = new URL(url).pathname;
+        fetched.push(path);
+        return path.endsWith("manifest.json") ? new Response(JSON.stringify({ format: 3, files: { f: file } })) : path.endsWith(`${file.hash}.gzip`) ? new Response(packed) : new Response("", { status: 404 });
+      }) as typeof fetch,
+    });
+    await fs.load();
+    expect(new TextDecoder().decode(await fs.blob(file))).toBe(text);
+    expect(fetched).toEqual(["/img/manifest.json", `/img/blobs/${file.hash}.gzip`]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(new TextDecoder().decode(store.get(file.hash)!)).toBe(text);
+    // A server that sends it with Content-Encoding has had it unpacked by the browser: taken as it is.
+    const decoded = new HttpFs({
+      base: "http://img.test/img/", log: () => {}, cache: { get: async () => null, put: async () => {} },
+      fetch: (async (url: URL) => (new URL(url).pathname.endsWith("manifest.json") ? new Response(JSON.stringify({ format: 3, files: { f: file } })) : new Response(text))) as typeof fetch,
+    });
+    await decoded.load();
+    expect(new TextDecoder().decode(await decoded.blob(file))).toBe(text);
+  });
+
+  it("takes a large kept blob of the right size as checked when it was kept, and fetches one of the wrong size", async () => {
+    const big = "x".repeat(TRUSTED_KEPT);
+    const w = world({ "big": big });
+    const file = { hash: hash(big), size: big.length, mode: 0o644 };
+    const fs = w.make();
+    await fs.load();
+    expect((await fs.blob(file)).length).toBe(big.length);
+    expect(w.state.fetched).toEqual(["/img/manifest.json", `/img/blobs/${file.hash}`]);
+    // A new session finds it kept and does not hash it: what is kept is what was checked (here, made so by hand).
+    w.store.set(file.hash, enc(`y${big.slice(1)}`));
+    const again = w.make();
+    await again.load();
+    expect(new TextDecoder().decode((await again.blob(file)).subarray(0, 1))).toBe("y");
+    // One cut short is not taken.
+    w.store.set(file.hash, enc(big.slice(1)));
+    const third = w.make();
+    await third.load();
+    expect((await third.blob(file)).length).toBe(big.length);
+    expect(w.state.fetched.filter((p) => p.includes("blobs/"))).toHaveLength(2);
+  });
+});
+
+describe("HTTPFS module", () => {
+  it("serves the image read-only through FileSwitch", async () => {
+    const { Kernel } = await import("@ossys/kernel");
+    const { createTestHost } = await import("@ossys/kernel/testing");
+    const { default: fileswitch } = await import("../src/fileswitch.ts");
+    const { default: httpfs } = await import("../src/httpfs.ts");
+    const { vi } = await import("vitest");
+    const files: Record<string, string> = { "bin/hello": "HELLO", "etc/motd": "welcome\n" };
+    vi.stubGlobal("fetch", async (url: URL) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("manifest.json")) {
+        const links = { "usr/bin/hi": "../../bin/hello", "usr/b": "/bin" };
+        return new Response(JSON.stringify({ format: 2, files: Object.fromEntries(Object.entries(files).map(([p, c]) => [p, { hash: hash(c), size: c.length, mode: 0o644 }])), links }));
+      }
+      const hit = Object.values(files).find((c) => path.endsWith(hash(c)));
+      return hit ? new Response(hit) : new Response("", { status: 404 });
+    });
+    try {
+      const kernel = new Kernel(createTestHost());
+      await kernel.install(fileswitch, null, "/=httpfs,ro");
+      expect(await kernel.install(httpfs, null, "http://img.test/img")).toMatchObject({ ok: true });
+      let client!: import("@ossys/abi").Client;
+      await kernel.install({
+        manifest: { title: "User", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+        init: (ctx) => { client = ctx.client; return {}; },
+      });
+      const root = await (await client.lookupAsync<import("@ossys/abi").FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+      if (!root.ok) throw new Error("no root");
+      expect(((await root.value.readDirAsync()) as { value: { name: string; kind: string }[] }).value.map((e) => `${e.name}:${e.kind}`)).toEqual(["bin:directory", "etc:directory", "usr:directory"]);
+      // Symbolic links in the image (manifest format 2), which FileSwitch follows.
+      const read = async (path: string) => {
+        const o = await root.value.openAtAsync(path, FsOpenFlags.read, 0);
+        return o.ok ? new TextDecoder().decode(((await o.value.readAsync(100)) as { value: Uint8Array }).value) : o.error;
+      };
+      expect(await read("usr/bin/hi")).toBe("HELLO");
+      expect(await read("usr/b/hello")).toBe("HELLO");
+      expect(await read("usr/b/../etc/motd")).toBe("welcome\n");
+      expect(await root.value.lstatAtAsync("usr/bin/hi")).toMatchObject({ value: { kind: "symlink", size: 15n } });
+      expect(await root.value.readLinkAtAsync("usr/b")).toMatchObject({ value: { target: "/bin" } });
+      expect(await root.value.symlinkAtAsync("x", "usr/new")).toEqual({ ok: false, error: "rofs" });
+      const f = await root.value.openAtAsync("etc/motd", FsOpenFlags.read, 0);
+      if (!f.ok) throw new Error(f.error);
+      expect(new TextDecoder().decode(((await f.value.readAsync(4)) as { value: Uint8Array }).value)).toBe("welc");
+      expect(await f.value.seekAsync(-2n, "end")).toEqual({ ok: true, value: 6n });
+      expect(new TextDecoder().decode(((await f.value.readAsync(100)) as { value: Uint8Array }).value)).toBe("e\n");
+      expect(await f.value.statAsync()).toMatchObject({ value: { kind: "regular", size: 8n } });
+      // The image's size is its files' (13 bytes, one 4 KiB block); none of it is free.
+      expect(await f.value.statAsync()).toMatchObject({ value: { dev: 2n } });
+      expect(await f.value.statFsAsync()).toEqual({
+        ok: true,
+        value: { fsType: "httpfs", label: "image", dev: 2n, blockSize: 4096, blocks: 1n, free: 0n, available: 0n, files: 4n, filesFree: 0n, nameMax: 255, readOnly: true },
+      });
+      expect(await root.value.statFsAsync()).toMatchObject({ value: { fsType: "httpfs" } });
+      expect(await root.value.openAtAsync("etc/motd", FsOpenFlags.write, 0)).toEqual({ ok: false, error: "rofs" });
+      expect(await root.value.openAtAsync("etc/new", FsOpenFlags.write | FsOpenFlags.create, 0)).toEqual({ ok: false, error: "rofs" });
+      expect(await root.value.statAtAsync("etc/motd/x")).toEqual({ ok: false, error: "notdir" });
+      expect(await root.value.statAtAsync("nope")).toEqual({ ok: false, error: "noent" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reads a piece of the list (format 5) only when a lookup or listing looks inside its directory, checked against its hash", async () => {
+    const { Kernel } = await import("@ossys/kernel");
+    const { createTestHost } = await import("@ossys/kernel/testing");
+    const { default: fileswitch } = await import("../src/fileswitch.ts");
+    const { default: httpfs } = await import("../src/httpfs.ts");
+    const { buildImage } = await import("../../image/src/build.ts");
+    const { mkdtempSync, readFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { vi } = await import("vitest");
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const f = (path: string) => ({ path, data: enc(path), mode: 0o644 });
+    const built = buildImage([f("etc/motd"), f("usr/x"), ...[0, 1, 2, 3].map((i) => f(`usr/data/f${i}`)), ...[0, 1, 2, 3].map((i) => f(`usr/data/deep/g${i}`)), { path: "usr/data/up", link: "../x" }], out, [], ["etc"], { from: 4, upTo: 6 });
+    expect(Object.keys(built.pieces)).toEqual(["usr/data", "usr/data/deep"]);
+    const fetched: string[] = [];
+    let corrupt = false;
+    vi.stubGlobal("fetch", async (url: URL) => {
+      const path = new URL(url).pathname.replace("/img/", "");
+      fetched.push(path);
+      try { const body = readFileSync(join(out, path)); return new Response(corrupt ? Buffer.concat([body, Buffer.from(" ")]) : body); } catch { return new Response("", { status: 404 }); }
+    });
+    try {
+      const kernel = new Kernel(createTestHost());
+      await kernel.install(fileswitch, null, "/=httpfs,ro");
+      expect(await kernel.install(httpfs, null, "http://img.test/img")).toMatchObject({ ok: true });
+      let client!: import("@ossys/abi").Client;
+      await kernel.install({
+        manifest: { title: "User", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+        init: (ctx) => { client = ctx.client; return {}; },
+      });
+      const root = await (await client.lookupAsync<import("@ossys/abi").FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+      if (!root.ok) throw new Error("no root");
+      const read = async (path: string) => {
+        const o = await root.value.openAtAsync(path, FsOpenFlags.read, 0);
+        return o.ok ? new TextDecoder().decode(((await o.value.readAsync(100)) as { value: Uint8Array }).value) : o.error;
+      };
+      const names = async (path: string) => {
+        const o = await root.value.openAtAsync(path, FsOpenFlags.read | FsOpenFlags.directory, 0);
+        return o.ok ? ((await o.value.readDirAsync()) as { value: { name: string }[] }).value.map((e) => e.name).sort() : o.error;
+      };
+      const pieces = () => fetched.filter((p) => Object.values(built.pieces).some((r) => p.includes(r.hash)));
+      // The whole image's figures come from manifest.json; a piece's directory is a directory, unread.
+      expect(await root.value.statFsAsync()).toMatchObject({ value: { files: 11n } });
+      expect(await root.value.statAtAsync("usr/data")).toMatchObject({ value: { kind: "directory" } });
+      expect(await names("usr")).toEqual(["data", "x"]);
+      expect(pieces()).toEqual([]);
+      // A corrupt piece is an error, and is tried again later.
+      corrupt = true;
+      expect(await read("usr/data/f1")).toBe("io");
+      corrupt = false;
+      expect(await read("usr/data/f1")).toBe("usr/data/f1");
+      expect(await names("usr/data")).toEqual(["deep", "f0", "f1", "f2", "f3", "up"]);
+      expect(await read("usr/data/up")).toBe("usr/x");
+      expect(pieces()).toHaveLength(2);
+      expect(await read("usr/data/deep/g3")).toBe("usr/data/deep/g3");
+      expect(await root.value.statAtAsync("usr/data/deep/nope")).toEqual({ ok: false, error: "noent" });
+      expect(pieces()).toHaveLength(3);
+      // The page's reader of the same image: a listing or a read reaches through the pieces on its way.
+      const { ImageStore } = await import("@ossys/abi");
+      const page = new ImageStore({ base: "http://img.test/img/", cache: { get: async () => null, put: async () => {} }, fetch: (...a) => fetch(...a), log: () => {} });
+      await page.load();
+      expect(await page.list("usr/data/deep")).toEqual(["g0", "g1", "g2", "g3"]);
+      expect(new TextDecoder().decode((await page.read("usr/data/f2"))!)).toBe("usr/data/f2");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("gives a group's directory its group by its device, and reads it only for a member", async () => {
+    const { Kernel } = await import("@ossys/kernel");
+    const { createTestHost } = await import("@ossys/kernel/testing");
+    const { default: fileswitch } = await import("../src/fileswitch.ts");
+    const { default: httpfs } = await import("../src/httpfs.ts");
+    const { buildImage } = await import("../../image/src/build.ts");
+    const { groupImageDev, NO_GROUP, userBits } = await import("@ossys/abi");
+    const { mkdtempSync, readFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { vi } = await import("vitest");
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const f = (path: string) => ({ path, data: enc(path), mode: 0o644 });
+    const built = buildImage([f("etc/motd"), f("g/research/notes"), f("g/research/sub/x")], out, [], ["etc"], {}, { "g/research": { group: "research" } });
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", async (url: URL) => {
+      const path = new URL(url).pathname.replace("/img/", "");
+      fetched.push(path);
+      try { return new Response(readFileSync(join(out, path))); } catch { return new Response("", { status: 404 }); }
+    });
+    try {
+      const as = async (groups: string) => {
+        const kernel = new Kernel(createTestHost());
+        await kernel.install(fileswitch, null, `/=httpfs,ro user=ann:1001:1001 ${groups}`);
+        expect(await kernel.install(httpfs, null, `http://img.test/img ${groups}`)).toMatchObject({ ok: true });
+        let client!: import("@ossys/abi").Client;
+        await kernel.install({
+          manifest: { title: "User", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+          init: (ctx) => { client = ctx.client; return {}; },
+        });
+        const root = await (await client.lookupAsync<import("@ossys/abi").FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+        if (!root.ok) throw new Error("no root");
+        const read = async (path: string) => {
+          const o = await root.value.openAtAsync(path, FsOpenFlags.read, 0);
+          return o.ok ? new TextDecoder().decode(((await o.value.readAsync(100)) as { value: Uint8Array }).value) : o.error;
+        };
+        return { stat: (path: string) => root.value.statAtAsync(path), read, root: root.value };
+      };
+      const member = await as("groups=research.5000");
+      expect(await member.stat("g/research")).toMatchObject({ value: { kind: "directory", mode: 0o550, dev: groupImageDev(5000) } });
+      expect(await member.read("g/research/sub/x")).toBe("g/research/sub/x");
+      expect(await member.stat("g/research/sub")).toMatchObject({ value: { dev: groupImageDev(5000) } });
+      expect(userBits(0o550, groupImageDev(5000), "directory", undefined, [5000])).toBe(5);
+      // /etc/group names the user's groups.
+      const group = await member.root.openAtAsync("etc/group", FsOpenFlags.read, 0);
+      expect(new TextDecoder().decode(((await (group as { value: import("@ossys/abi").FsDescriptor }).value.readAsync(200)) as { value: Uint8Array }).value)).toBe("root:x:0:\nann:x:1001:\nresearch:x:5000:ann\nnogroup:x:65534:\n");
+      // Not a member: the name is seen, as nogroup's, and nothing in it is asked of the server.
+      fetched.length = 0;
+      const other = await as("");
+      expect(await other.stat("g/research")).toMatchObject({ value: { mode: 0o550, dev: groupImageDev(NO_GROUP) } });
+      expect(await other.read("g/research/notes")).toBe("access");
+      expect(fetched.filter((p) => p.includes(built.pieces["g/research"]!.hash))).toEqual([]);
+      expect(userBits(0o550, groupImageDev(NO_GROUP), "directory", undefined, [])).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

@@ -1,0 +1,545 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "icon": {
+      "class": "Iconbar",
+      "auto": true,
+      "text": "Edit",
+      "sprite": "!edit",
+      "side": "right",
+      "menu": "icon-menu",
+      "event": "new"
+    },
+    "icon-menu": {
+      "class": "Menu",
+      "title": "Edit",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "new",
+          "text": "New document",
+          "event": "new"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "submenu": "quit"
+        }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "Edit",
+      "purpose": "Text editor",
+      "author": "OSSys",
+      "licence": "BSD-3-Clause",
+      "version": "0.4.0",
+      "sprite": "!edit"
+    },
+    "quit": {
+      "class": "Quit",
+      "buttons": [
+        "Discard",
+        "Cancel"
+      ]
+    },
+    "dcs": {
+      "class": "DCS"
+    },
+    "menu": {
+      "class": "Menu",
+      "title": "Edit",
+      "entries": [
+        {
+          "name": "misc",
+          "text": "Misc",
+          "submenu": "misc"
+        },
+        {
+          "name": "save",
+          "text": "Save",
+          "event": "save-now"
+        },
+        {
+          "name": "save-as",
+          "text": "Save as",
+          "keys": "F3",
+          "submenu": "saveas"
+        },
+        {
+          "name": "select",
+          "text": "Select",
+          "submenu": "select"
+        },
+        {
+          "name": "edit",
+          "text": "Edit",
+          "submenu": "edit"
+        },
+        {
+          "name": "display",
+          "text": "Display",
+          "submenu": "display"
+        }
+      ]
+    },
+    "misc": {
+      "class": "Menu",
+      "title": "Misc",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "fileinfo"
+        },
+        {
+          "name": "print",
+          "text": "Print",
+          "event": "print"
+        },
+        {
+          "name": "wrap",
+          "text": "Wordwrap",
+          "event": "wrap",
+          "keys": "^F5"
+        }
+      ]
+    },
+    "misc-tabs": {
+      "class": "Menu",
+      "title": "Misc",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "fileinfo"
+        },
+        {
+          "name": "print",
+          "text": "Print",
+          "event": "print"
+        },
+        {
+          "name": "tab",
+          "text": "New tab",
+          "event": "new-tab"
+        },
+        {
+          "name": "wrap",
+          "text": "Wordwrap",
+          "event": "wrap",
+          "keys": "^F5"
+        }
+      ]
+    },
+    "fileinfo": {
+      "class": "FileInfo",
+      "type": "Text",
+      "sprite": "file_txt"
+    },
+    "saveas": {
+      "class": "SaveAs",
+      "title": "Save as",
+      "file": "Untitled.txt",
+      "type": "txt",
+      "event": "save"
+    },
+    "select": {
+      "class": "Menu",
+      "title": "Select",
+      "entries": [
+        {
+          "name": "all",
+          "text": "Select all",
+          "event": "select-all",
+          "keys": "^A"
+        },
+        {
+          "name": "copy",
+          "text": "Copy",
+          "event": "copy",
+          "keys": "^C"
+        },
+        {
+          "name": "cut",
+          "text": "Cut",
+          "event": "cut",
+          "keys": "^X"
+        },
+        {
+          "name": "paste",
+          "text": "Paste",
+          "event": "paste",
+          "keys": "^V"
+        },
+        {
+          "name": "clear",
+          "text": "Clear",
+          "event": "clear",
+          "keys": "^Z"
+        }
+      ]
+    },
+    "edit": {
+      "class": "Menu",
+      "title": "Edit",
+      "entries": [
+        {
+          "name": "find",
+          "text": "Find",
+          "event": "find",
+          "keys": "F4"
+        },
+        {
+          "name": "goto",
+          "text": "Goto",
+          "keys": "F5",
+          "submenu": "goto"
+        },
+        {
+          "name": "expand",
+          "text": "Expand tabs",
+          "event": "expand-tabs",
+          "separator": true
+        },
+        {
+          "name": "undo",
+          "text": "Undo",
+          "event": "undo",
+          "keys": "F8"
+        },
+        {
+          "name": "redo",
+          "text": "Redo",
+          "event": "redo",
+          "keys": "F9"
+        }
+      ]
+    },
+    "goto": {
+      "class": "Menu",
+      "title": "Goto",
+      "entries": [
+        {
+          "name": "line",
+          "text": "",
+          "event": "goto",
+          "field": ""
+        }
+      ]
+    },
+    "display": {
+      "class": "Menu",
+      "title": "Display",
+      "entries": [
+        {
+          "name": "font",
+          "text": "Font",
+          "submenu": "font"
+        },
+        {
+          "name": "size",
+          "text": "Font size",
+          "submenu": "font-size"
+        },
+        {
+          "name": "invert",
+          "text": "Invert",
+          "event": "invert"
+        },
+        {
+          "name": "wrap",
+          "text": "Window wrap",
+          "event": "wrap",
+          "keys": "^F5"
+        },
+        {
+          "name": "numbers",
+          "text": "Line numbers",
+          "event": "line-numbers"
+        },
+        {
+          "name": "syntax",
+          "text": "Syntax colouring",
+          "event": "syntax"
+        },
+        {
+          "name": "language",
+          "text": "Language",
+          "submenu": "language"
+        }
+      ]
+    },
+    "font": {
+      "class": "Menu",
+      "title": "Font",
+      "entries": [
+        {
+          "name": "monospace",
+          "text": "Monospace",
+          "event": "font"
+        },
+        {
+          "name": "sans-serif",
+          "text": "Sans",
+          "event": "font"
+        },
+        {
+          "name": "serif",
+          "text": "Serif",
+          "event": "font"
+        }
+      ]
+    },
+    "font-size": {
+      "class": "Menu",
+      "title": "Font size",
+      "entries": [
+        {
+          "name": "10",
+          "text": "10",
+          "event": "font-size"
+        },
+        {
+          "name": "12",
+          "text": "12",
+          "event": "font-size"
+        },
+        {
+          "name": "14",
+          "text": "14",
+          "event": "font-size"
+        },
+        {
+          "name": "18",
+          "text": "18",
+          "event": "font-size"
+        },
+        {
+          "name": "24",
+          "text": "24",
+          "event": "font-size"
+        }
+      ]
+    },
+    "language": {
+      "class": "Menu",
+      "title": "Language",
+      "entries": [
+        {
+          "name": "auto",
+          "text": "Auto",
+          "event": "language"
+        },
+        {
+          "name": "none",
+          "text": "None",
+          "event": "language",
+          "separator": true
+        },
+        {
+          "name": "c",
+          "text": "C",
+          "event": "language"
+        },
+        {
+          "name": "cpp",
+          "text": "C++",
+          "event": "language"
+        },
+        {
+          "name": "python",
+          "text": "Python",
+          "event": "language"
+        },
+        {
+          "name": "javascript",
+          "text": "JavaScript",
+          "event": "language"
+        },
+        {
+          "name": "typescript",
+          "text": "TypeScript",
+          "event": "language"
+        },
+        {
+          "name": "shell",
+          "text": "Shell",
+          "event": "language"
+        },
+        {
+          "name": "html",
+          "text": "HTML",
+          "event": "language"
+        },
+        {
+          "name": "css",
+          "text": "CSS",
+          "event": "language"
+        },
+        {
+          "name": "json",
+          "text": "JSON",
+          "event": "language"
+        },
+        {
+          "name": "markdown",
+          "text": "Markdown",
+          "event": "language"
+        },
+        {
+          "name": "makefile",
+          "text": "Makefile",
+          "event": "language"
+        },
+        {
+          "name": "fortran",
+          "text": "Fortran",
+          "event": "language"
+        },
+        {
+          "name": "rust",
+          "text": "Rust",
+          "event": "language"
+        },
+        {
+          "name": "go",
+          "text": "Go",
+          "event": "language"
+        },
+        {
+          "name": "java",
+          "text": "Java",
+          "event": "language"
+        },
+        {
+          "name": "sql",
+          "text": "SQL",
+          "event": "language"
+        },
+        {
+          "name": "yaml",
+          "text": "YAML",
+          "event": "language"
+        },
+        {
+          "name": "toml",
+          "text": "TOML",
+          "event": "language"
+        },
+        {
+          "name": "ini",
+          "text": "INI",
+          "event": "language"
+        },
+        {
+          "name": "lua",
+          "text": "Lua",
+          "event": "language"
+        },
+        {
+          "name": "perl",
+          "text": "Perl",
+          "event": "language"
+        },
+        {
+          "name": "ruby",
+          "text": "Ruby",
+          "event": "language"
+        },
+        {
+          "name": "asm",
+          "text": "Assembly",
+          "event": "language"
+        }
+      ]
+    },
+    "find": {
+      "class": "Window",
+      "title": "Find text",
+      "layout": "auto",
+      "flags": {
+        "closable": true
+      },
+      "gadgets": [
+        {
+          "type": "field",
+          "name": "find",
+          "text": "Find"
+        },
+        {
+          "type": "field",
+          "name": "replace",
+          "text": "Replace with"
+        },
+        {
+          "type": "option",
+          "name": "case",
+          "text": "Case sensitive",
+          "value": "off"
+        },
+        {
+          "type": "option",
+          "name": "magic",
+          "text": "Magic characters",
+          "value": "off"
+        },
+        {
+          "type": "button",
+          "name": "previous",
+          "text": "Previous"
+        },
+        {
+          "type": "button",
+          "name": "count",
+          "text": "Count"
+        },
+        {
+          "type": "button",
+          "name": "go",
+          "text": "Go"
+        }
+      ]
+    },
+    "found": {
+      "class": "Window",
+      "title": "Text found",
+      "layout": "auto",
+      "flags": {
+        "closable": true
+      },
+      "gadgets": [
+        {
+          "type": "button",
+          "name": "stop",
+          "text": "Stop"
+        },
+        {
+          "type": "button",
+          "name": "replace",
+          "text": "Replace"
+        },
+        {
+          "type": "button",
+          "name": "last",
+          "text": "Last replace"
+        },
+        {
+          "type": "button",
+          "name": "all",
+          "text": "End of file replace"
+        },
+        {
+          "type": "button",
+          "name": "continue",
+          "text": "Continue"
+        }
+      ]
+    }
+  }
+}

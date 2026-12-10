@@ -1,0 +1,86 @@
+package ossys:sync@0.2.0;
+
+/// Named semaphores shared between processes, as POSIX's sem_open gives them.
+/// Processes do not share memory, so a
+/// semaphore is kept here, by the Sync module, rather than in the memory of the programs
+/// using it: each holder has a handle, a forked child inherits its parent's (the same
+/// semaphore, the same count), and another process reaches it by its name. A semaphore whose
+/// name is unlinked lives on until its last handle is closed.
+interface semaphores {
+  enum semaphore-error {
+    /// `open` with `exclusive`: there is one by that name already (EEXIST).
+    exists,
+    /// `open` without `create`, or `unlink`: there is none by that name (ENOENT).
+    not-found,
+    /// A name that cannot be (empty, longer than 251 bytes, or with a "/"), or a value past
+    /// the largest (EINVAL).
+    invalid,
+    /// `wait`: none came before the time was up, or none was there with a time of 0 (EAGAIN,
+    /// ETIMEDOUT).
+    again,
+    /// `wait`: a signal came first (EINTR).
+    intr,
+    /// `post`: the count is at its largest, 2147483647 (EOVERFLOW).
+    overflow,
+  }
+
+  resource semaphore {
+    /// Takes one, waiting for one up to `timeout-ms` (negative: for ever; 0: not at all). A
+    /// waiter is given the next `post` before anyone who comes after it.
+    wait: func(timeout-ms: s32) -> result<_, semaphore-error>;
+    /// Gives one back, to the longest waiter if there is one.
+    post: func() -> result<_, semaphore-error>;
+    /// How many there are (0 while anyone waits).
+    value: func() -> u32;
+    /// A number that is this semaphore's alone while it lives: two handles on the same one
+    /// give the same number.
+    id: func() -> u64;
+  }
+
+  /// Opens the semaphore called `name` (a POSIX name without its leading "/"). `create`: one
+  /// is made, holding `value`, if there is none; with `exclusive` too, only then (`exists`
+  /// otherwise). Making one and naming it is one step: nobody can see it before it holds
+  /// `value`. `mode` is kept as its permissions (every process is the one user's).
+  open: func(name: string, create: bool, exclusive: bool, mode: u32, value: u32) -> result<semaphore, semaphore-error>;
+  /// Takes the name away. Those that have it open keep it until they close it.
+  unlink: func(name: string) -> result<_, semaphore-error>;
+}
+
+/// Memory shared between processes, explicitly.
+/// Processes share no memory; the system shares one buffer, which every process's worker is given at
+/// its start, and this hands out regions of it. A program never sees the buffer: the POSIX
+/// personality reaches a region it holds a handle on through imports of its own (ossys.shared_*),
+/// checked against the region's place. A forked child inherits the handle; another process opens
+/// the region by its token. A region goes when its last handle is closed.
+interface regions {
+  enum region-error {
+    /// A size past the largest, or a token that cannot be one (EINVAL).
+    invalid,
+    /// The shared buffer has no room left (ENOMEM).
+    no-space,
+    /// `open`: no region has that token (any more) (ENOENT).
+    not-found,
+    /// There is no shared buffer here (ENOSYS).
+    unsupported,
+  }
+
+  /// Where a region lies in the shared buffer: `offset` and `size` in bytes (the offset a multiple
+  /// of 16), and `id`, the number written in the 16 bytes before it while it lives (0 once it is gone).
+  record region-place {
+    offset: u32,
+    size: u32,
+    id: u32,
+  }
+
+  resource region {
+    /// Where it lies. It never moves.
+    place: func() -> region-place;
+    /// The region's token: 32 hexadecimal digits that `open` takes, in any process, while it lives.
+    token: func() -> string;
+  }
+
+  /// A new region of `size` bytes, all zero.
+  create: func(size: u32) -> result<region, region-error>;
+  /// Another handle on the region with that token.
+  open: func(token: string) -> result<region, region-error>;
+}

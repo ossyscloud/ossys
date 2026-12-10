@@ -1,0 +1,22 @@
+{
+  "title": "Windows",
+  "sprite": "configure_windows",
+  "order": 20,
+  "style": "both",
+  "live": true,
+  "at-set": ["help.tools"],
+  "controls": [
+    ["heading", "", "Windows", "", null],
+    ["tick", "windows.iconise", "Add iconise tool", "on", null],
+    ["tick", "windows.auto-scrollbars", "Scroll bars only when needed", "off", null],
+    ["tick", "windows.tabs", "Tabs enabled (windows can share a frame)", "@style.windows.tabs", null],
+    ["number", "desktop.workspaces", "Workspaces", "@style.desktop.workspaces", ["1", "9"]],
+    ["choice", "windows.switch-key", "Switch between windows", "ctrl", [["Ctrl-` (held, with the key left of 1)", "ctrl"], ["Alt-`", "alt"]]],
+    ["heading", "", "Mouse", "", null],
+    ["radio", "mouse.submenus", "Submenus", "Pointer over submenu arrow opens", [["Pointer over submenu arrow opens", "hover"], ["Click to open submenu", "click"]]],
+    ["radio", "mouse.pointer", "Pointer", "RISC OS's blue arrow", [["RISC OS's blue arrow", "riscos"], ["The system's own", "system"]]],
+    ["heading", "", "Help", "", null],
+    ["tick", "help.tools", "Describe window tools and the icon bar", "on", null],
+    ["label", "", "Interactive help is shown by the Help application, in Apps.", "", null]
+  ]
+}

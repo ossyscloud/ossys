@@ -1,0 +1,6 @@
+#!/bin/sh
+# !Boot for ResEd: `filer` commands the Filer acts on before it first shows this application.
+# $APP stands for the application's directory.
+# The files it opens: an application's
+# Toolbox objects, a file called Res (the Filer knows that name as the type "res") or ending .res.
+filer type res "$APP/!Run"

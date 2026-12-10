@@ -1,0 +1,182 @@
+OSSys: lua's prompt reads its lines outside any protected call, so that waiting at the prompt it has no lua_pcall on
+its stack (and its wait-path list needs none of the call machinery every Lua call goes through). main runs dotty
+after pmain, where pmain ran it; dotty reads each line itself and has the rest done protected as before (the prompt's
+text, the line made into a chunk with the lines before it, running it, printing its results). Nothing else changes.
+Applied by toolchains/ports/lua/build.sh with patch -p1. Licence: MIT, as Lua.
+
+--- a/src/lua.c
++++ b/src/lua.c
+@@ -87,6 +87,8 @@
+ 
+ static lua_State *globalL = NULL;
+ 
++static int interactive = 0;  /* OSSys: main runs dotty after pmain */
++
+ static const char *progname = LUA_PROGNAME;
+ 
+ 
+@@ -257,65 +259,101 @@
+ }
+ 
+ 
+-static int pushline (lua_State *L, int firstline) {
+-  char buffer[LUA_MAXINPUT];
+-  char *b = buffer;
+-  size_t l;
+-  const char *prmt = get_prompt(L, firstline);
+-  int readstatus = lua_readline(L, b, prmt);
+-  lua_pop(L, 1);  /* remove result from 'get_prompt' */
+-  if (readstatus == 0)
+-    return 0;  /* no input */
+-  l = strlen(b);
++/*
++** OSSys: the prompt's lines are read outside any protected call (dotty is
++** called by main, after pmain), so that at its prompt lua waits with no
++** lua_pcall on its stack; what is done with a line is done protected, by
++** pstep, as loadline and dotty did it.
++*/
++static int pprompt (lua_State *L) {
++  const char *p = get_prompt(L, lua_toboolean(L, 1));
++  lua_pushstring(L, p);
++  return 1;
++}
++
++
++/* a line read (1, in a buffer), whether it is a statement's first (2) and the
++** statement so far (3): returns the statement so far if it is incomplete,
++** else runs it, prints its results and returns nothing */
++static int pstep (lua_State *L) {
++  char *b = (char *)lua_touserdata(L, 1);
++  int firstline = lua_toboolean(L, 2);
++  int status;
++  size_t l = strlen(b);
+   if (l > 0 && b[l-1] == '\n')  /* line ends with newline? */
+     b[l-1] = '\0';  /* remove it */
+   if (firstline && b[0] == '=')  /* first line starts with `=' ? */
+     lua_pushfstring(L, "return %s", b+1);  /* change it to `return' */
+   else
+     lua_pushstring(L, b);
+-  lua_freeline(L, b);
+-  return 1;
+-}
+-
+-
+-static int loadline (lua_State *L) {
+-  int status;
+-  lua_settop(L, 0);
+-  if (!pushline(L, 1))
+-    return -1;  /* no input */
+-  for (;;) {  /* repeat until gets a complete line */
+-    size_t l;
+-    const char *line = lua_tolstring(L, 1, &l);
+-    status = luaL_loadbuffer(L, line, l, "=stdin");
+-    if (!incomplete(L, status)) break;  /* cannot try to add lines? */
+-    if (!pushline(L, 0))  /* no more input? */
+-      return -1;
++  if (!firstline) {
++    lua_pushvalue(L, 3);  /* the lines before... */
++    lua_insert(L, -2);
+     lua_pushliteral(L, "\n");  /* add a new line... */
+     lua_insert(L, -2);  /* ...between the two lines */
+     lua_concat(L, 3);  /* join them */
+   }
++  lua_replace(L, 1);
++  lua_settop(L, 1);  /* the statement, alone */
++  {
++    size_t n;
++    const char *line = lua_tolstring(L, 1, &n);
++    status = luaL_loadbuffer(L, line, n, "=stdin");
++  }
++  if (incomplete(L, status)) return 1;  /* more lines wanted */
+   lua_saveline(L, 1);
+   lua_remove(L, 1);  /* remove line */
+-  return status;
++  if (status == LUA_OK) status = docall(L, 0, LUA_MULTRET);
++  report(L, status);
++  if (status == LUA_OK && lua_gettop(L) > 0) {  /* any result to print? */
++    luaL_checkstack(L, LUA_MINSTACK, "too many results to print");
++    lua_getglobal(L, "print");
++    lua_insert(L, 1);
++    if (lua_pcall(L, lua_gettop(L)-1, 0, 0) != LUA_OK)
++      l_message(progname, lua_pushfstring(L,
++                             "error calling " LUA_QL("print") " (%s)",
++                             lua_tostring(L, -1)));
++  }
++  lua_settop(L, 0);
++  return 0;
+ }
+ 
+ 
+ static void dotty (lua_State *L) {
+-  int status;
+   const char *oldprogname = progname;
+   progname = NULL;
+-  while ((status = loadline(L)) != -1) {
+-    if (status == LUA_OK) status = docall(L, 0, LUA_MULTRET);
+-    report(L, status);
+-    if (status == LUA_OK && lua_gettop(L) > 0) {  /* any result to print? */
+-      luaL_checkstack(L, LUA_MINSTACK, "too many results to print");
+-      lua_getglobal(L, "print");
+-      lua_insert(L, 1);
+-      if (lua_pcall(L, lua_gettop(L)-1, 0, 0) != LUA_OK)
+-        l_message(progname, lua_pushfstring(L,
+-                               "error calling " LUA_QL("print") " (%s)",
+-                               lua_tostring(L, -1)));
++  lua_settop(L, 0);
++  lua_pushnil(L);  /* the statement so far: none */
++  for (;;) {
++    char buffer[LUA_MAXINPUT];
++    char *b = buffer;
++    const char *prmt;
++    int firstline = lua_isnil(L, 1);
++    int readstatus, status;
++    lua_pushcfunction(L, pprompt);
++    lua_pushboolean(L, firstline);
++    status = lua_pcall(L, 1, 1, 0);
++    if (status == LUA_OK) prmt = lua_tostring(L, -1);
++    else {
++      report(L, status);
++      lua_pushnil(L);
++      prmt = firstline ? LUA_PROMPT : LUA_PROMPT2;
++    }
++    readstatus = lua_readline(L, b, prmt);
++    lua_pop(L, 1);  /* remove the prompt */
++    if (readstatus == 0)
++      break;  /* no input */
++    lua_pushcfunction(L, pstep);
++    lua_pushlightuserdata(L, b);
++    lua_pushboolean(L, firstline);
++    lua_pushvalue(L, 1);
++    status = lua_pcall(L, 3, 1, 0);
++    lua_freeline(L, b);
++    if (status != LUA_OK) {  /* (no memory) */
++      report(L, status);
++      lua_pushnil(L);
+     }
++    lua_replace(L, 1);  /* the statement so far, or none */
+   }
+   lua_settop(L, 0);  /* clear stack */
+   luai_writeline();
+@@ -464,11 +502,11 @@
+   /* execute main script (if there is one) */
+   if (script && handle_script(L, argv, script) != LUA_OK) return 0;
+   if (args[has_i])  /* -i option? */
+-    dotty(L);
++    interactive = 1;  /* OSSys: dotty, by main */
+   else if (script == 0 && !args[has_e] && !args[has_v]) {  /* no arguments? */
+     if (lua_stdin_is_tty()) {
+       print_version();
+-      dotty(L);
++      interactive = 1;  /* OSSys: dotty, by main */
+     }
+     else dofile(L, NULL);  /* executes stdin as a file */
+   }
+@@ -491,6 +529,8 @@
+   status = lua_pcall(L, 2, 1, 0);
+   result = lua_toboolean(L, -1);  /* get result */
+   finalreport(L, status);
++  if (status == LUA_OK && result && interactive)
++    dotty(L);  /* OSSys: outside the protected call */
+   lua_close(L);
+   return (result && status == LUA_OK) ? EXIT_SUCCESS : EXIT_FAILURE;
+ }

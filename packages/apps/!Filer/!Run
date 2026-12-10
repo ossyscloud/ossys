@@ -1,0 +1,5 @@
+#!/bin/sh
+# !Run for the Filer: runs its program, !RunImage. Of the plain form, so the Filer
+# and the Services module start the program themselves, with no shell; $APP is the application's directory.
+# The services (/sys/services/filer.json, and Apps' !Run) name !RunImage itself.
+exec "$APP/!RunImage" "$@"

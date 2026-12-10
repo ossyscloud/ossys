@@ -1,0 +1,8 @@
+{
+  "name": "X",
+  "version": "0.1.0",
+  "program": "/usr/bin/Xossys",
+  "provides": ["unix:/tmp/.X11-unix/X0"],
+  "start": "demand",
+  "restart": "on-failure"
+}

@@ -1,0 +1,361 @@
+package ossys:net@0.5.0;
+
+/// Networking: names, stream and datagram sockets, echo requests and HTTP. The Net module
+/// exports this. What carries the traffic is the module's business, not the
+/// caller's: a relay (the ossys-netd helper, or a relay elsewhere), the browser alone (DNS
+/// over HTTPS and fetch), or nothing. `status` says which.
+///
+/// Every call that may wait (connect, send, receive, poll, resolve, echo, HTTP, WebSockets) gives
+/// up with `intr` when a signal arrives for the caller.
+interface network {
+  /// What went wrong, as the POSIX error a program would see (in brackets).
+  enum error {
+    /// Not allowed: the relay refused it, or its token was not accepted (EACCES).
+    access,
+    /// It would have to wait, and the caller said not to, or its time ran out (EAGAIN).
+    again,
+    address-in-use,
+    address-not-available,
+    /// A connect is already under way (EALREADY).
+    already,
+    connection-refused,
+    connection-reset,
+    connection-aborted,
+    host-unreachable,
+    /// A connect has started and is not finished: poll for writable, then take-error (EINPROGRESS).
+    in-progress,
+    intr,
+    invalid,
+    io,
+    is-connected,
+    message-size,
+    /// No transport: networking is off, or the relay it must use is not there (ENETDOWN).
+    network-down,
+    /// This transport cannot reach that: the browser alone reaches only HTTP and HTTPS (ENETUNREACH).
+    network-unreachable,
+    /// The name does not exist (EAI_NONAME).
+    no-name,
+    /// The name could not be looked up just now (EAI_AGAIN).
+    name-unavailable,
+    not-connected,
+    /// This transport or socket cannot do that (EOPNOTSUPP).
+    not-supported,
+    /// The socket can no longer send (EPIPE).
+    pipe,
+    timed-out,
+    /// Too many sockets are open (EMFILE).
+    too-many,
+    destination-required,
+    family-not-supported,
+  }
+
+  enum socket-kind {
+    /// TCP.
+    %stream,
+    /// UDP.
+    datagram,
+    /// ICMP echo, as Linux's "ping sockets" (SOCK_DGRAM with IPPROTO_ICMP): send-to an echo
+    /// request (type 8, or 128 for IPv6), receive-from the echo reply. The identifier is the
+    /// socket's own (its local port), as on Linux.
+    icmp,
+  }
+
+  /// An IP address and port. `ip` is 4 bytes (IPv4) or 16 (IPv6); all zeros is "any".
+  record address {
+    ip: list<u8>,
+    port: u16,
+  }
+
+  flags readiness {
+    readable,
+    writable,
+    /// The other end has finished (both ways), or the connection has gone.
+    hang-up,
+    /// There is an error to collect with take-error.
+    failed,
+  }
+
+  flags receive-flags {
+    /// Leave what is returned in the socket, to be received again.
+    peek,
+    /// Do not wait, whatever the socket's mode: answer `again` instead.
+    dont-wait,
+  }
+
+  /// Socket options. Those that do nothing here are kept and read back, so that programs that
+  /// set them carry on. The timeouts are in microseconds; 0 means none.
+  enum socket-option {
+    reuse-address,
+    reuse-port,
+    keep-alive,
+    no-delay,
+    broadcast,
+    /// How long a receive (or a poll for readable) waits before answering `again`.
+    receive-timeout,
+    /// How long a send, or a connect, waits before answering `again` (`in-progress` for a connect).
+    send-timeout,
+    receive-buffer,
+    send-buffer,
+    ttl,
+    linger,
+  }
+
+  record datagram {
+    data: list<u8>,
+    /// Its size as sent: more than `data` holds if it was cut to fit.
+    size: u32,
+    sender: address,
+    /// The time-to-live it arrived with, where known (ICMP replies through a relay); else 0.
+    ttl: u8,
+  }
+
+  /// A socket. Usable as a file descriptor by the POSIX layer: read is receive, write is send.
+  /// Closing the last handle closes the connection.
+  resource socket {
+    /// Sets the local address. For a datagram socket, the port to receive on (0: any). For a
+    /// stream, accepted and kept, but connections leave from wherever the transport chooses.
+    bind: func(local: address) -> result<_, error>;
+    /// A stream: connects, waiting until it is done unless `nonblocking` (then `in-progress`).
+    /// A datagram socket: sets where send goes and whose datagrams are received.
+    connect: func(remote: address, nonblocking: bool) -> result<_, error>;
+    /// Sends what fits now, waiting for room unless `nonblocking` (then `again` if none).
+    /// Returns how much was taken: at least one byte, unless `data` is empty.
+    send: func(data: list<u8>, nonblocking: bool) -> result<u32, error>;
+    /// A datagram (or ICMP echo request) to `remote`.
+    send-to: func(data: list<u8>, remote: address, nonblocking: bool) -> result<u32, error>;
+    /// Up to `len` bytes. An empty list means the other end has finished (end of file).
+    /// Waits for something unless `dont-wait` is given (as it is for a non-blocking descriptor).
+    receive: func(len: u32, %flags: receive-flags) -> result<list<u8>, error>;
+    /// The next datagram, cut to `len` bytes, with who sent it.
+    receive-from: func(len: u32, %flags: receive-flags) -> result<datagram, error>;
+    /// No more receiving, or sending (a stream's half close), or both.
+    shutdown: func(receive: bool, send: bool) -> result<_, error>;
+    /// Waits until the socket is one of `want` (hang-up and failed are always reported), or
+    /// `timeout-ms` has passed (0 only asks; negative waits for ever). Returns what it is now.
+    poll: func(want: readiness, timeout-ms: s32) -> result<readiness, error>;
+    local-address: func() -> result<address, error>;
+    peer-address: func() -> result<address, error>;
+    /// The error waiting on the socket (a failed non-blocking connect), cleared by asking.
+    take-error: func() -> option<error>;
+    set-option: func(which: socket-option, value: s64) -> result<_, error>;
+    get-option: func(which: socket-option) -> result<s64, error>;
+    /// How many bytes (stream) or the size of the next datagram that can be received now.
+    pending: func() -> u32;
+  }
+
+  /// Which transport carries traffic now.
+  enum transport {
+    /// None: networking is off, or the relay that must be used is not there.
+    none,
+    /// The relay at `relay` (real TCP, UDP and ICMP, as its features say).
+    relay,
+    /// The browser alone: DNS over HTTPS, and HTTP and HTTPS through fetch.
+    browser,
+  }
+
+  record status {
+    transport: transport,
+    /// The stored option network.mode: "Automatic", "Relay only", "Browser only" or "Off".
+    mode: string,
+    /// The relay's address (never its token).
+    relay: string,
+    /// The relay's name and features ("tcp", "udp", "dns", "icmp"), from its WELCOME; empty without one.
+    relay-name: string,
+    features: list<string>,
+    /// For people: what the state is and, after something failed, what would help.
+    message: string,
+  }
+
+  record echo-reply {
+    /// The round trip, in microseconds.
+    round-trip-us: u32,
+    /// The time-to-live of the reply (0 if not known).
+    ttl: u8,
+    /// Who answered (empty if not known).
+    responder: list<u8>,
+    /// True for a real ICMP echo (through a relay). False when it was something else that
+    /// was timed, which `method` names ("https": an HTTPS request to the host, the browser
+    /// alone having no ICMP).
+    icmp: bool,
+    method: string,
+  }
+
+  record http-header {
+    name: string,
+    value: string,
+  }
+
+  record http-request {
+    method: string,
+    /// An absolute http: or https: URL.
+    url: string,
+    headers: list<http-header>,
+    /// At most 1 MiB, as every call is: a larger one is written to an http-upload first.
+    body: list<u8>,
+    /// Gives up after this long (0: no limit of its own).
+    timeout-ms: u32,
+  }
+
+  /// A response's body, read in pieces as it arrives.
+  resource http-body {
+    /// Up to `len` bytes (at most 1 MiB). An empty list means the end.
+    read: func(len: u32) -> result<list<u8>, error>;
+  }
+
+  record http-response {
+    status: u16,
+    status-text: string,
+    /// Where the response came from, after redirects.
+    url: string,
+    /// Only those the browser lets a page see (CORS) when fetch carried it.
+    headers: list<http-header>,
+    body: http-body,
+  }
+
+  /// A request's body too large for one call (net 0.3.0), written in pieces and then sent. The
+  /// module keeps the pieces until `send`: fetch must be given a body whole (a body sent as it
+  /// is written is not something every browser's fetch can do).
+  resource http-upload {
+    /// Adds a piece (at most 1 MiB, as every call is) to the end of the body. `message-size`
+    /// once the body would pass 16 MiB; `too-many` while the bodies being kept for all callers
+    /// leave no room for it; `invalid` after `send`.
+    write: func(data: list<u8>) -> result<_, error>;
+    /// Makes the request, as http-request does, with what was written as its body, followed by
+    /// `request`'s own `body` if that is not empty. It can be done once: the pieces are then let
+    /// go, and so they are when the handle is dropped unsent.
+    send: func(request: http-request) -> result<http-response, error>;
+  }
+
+  enum websocket-state {
+    connecting,
+    open,
+    /// A close has been asked for, by either end, and the other has not yet answered.
+    closing,
+    closed,
+  }
+
+  /// A message, or a piece of one: a message longer than a receive takes comes in several, all
+  /// but the last with `more`. Text is UTF-8.
+  record websocket-message {
+    binary: bool,
+    data: list<u8>,
+    more: bool,
+  }
+
+  record websocket-info {
+    state: websocket-state,
+    /// The address as opened.
+    url: string,
+    /// The subprotocol the server chose from those offered ("" if none).
+    protocol: string,
+    extensions: string,
+    /// Once closed: the code and reason the close came with (1005 if none was given, 1006 if the
+    /// connection went without a close), and whether the closing handshake was finished.
+    close-code: u16,
+    close-reason: string,
+    clean: bool,
+    /// Bytes sent and not yet on their way (held here, or in the browser, or awaiting the relay's credit).
+    buffered: u32,
+    /// What carries it: the relay or the browser.
+    carried-by: transport,
+  }
+
+  /// A WebSocket (net 0.5.0), made by websocket-open. Each way holds a bounded
+  /// amount: a sender waits for room, and a reader that falls too far behind is caught up with
+  /// as the transport allows (the relay stops reading from the server; the browser cannot, so
+  /// the connection is closed, code 1008, once more than 4 MiB waits unread). Dropping the last
+  /// handle closes it (code 1000).
+  resource websocket {
+    /// Sends a message, or a piece of one (`more`: more of the same message follows; `binary` is
+    /// taken from the first piece). A piece is taken whole, at most 1 MiB, a whole message at most
+    /// 16 MiB (`message-size`). Waits up to `timeout-ms` for room (0: not at all, `again`; negative:
+    /// for ever). `invalid` for text that is not UTF-8; `pipe` once closing or closed.
+    send: func(data: list<u8>, binary: bool, more: bool, timeout-ms: s32) -> result<_, error>;
+    /// The next message, or the next piece of one (at most `len` bytes, and 256 KiB), waiting up
+    /// to `timeout-ms` (0: not at all, `again`; negative: for ever). None once the WebSocket has
+    /// closed and everything that came before the close has been received: `info` then says how.
+    receive: func(len: u32, timeout-ms: s32) -> result<option<websocket-message>, error>;
+    /// Starts the closing handshake: `code` is 1000 or 3000 to 4999, `reason` at most 123 bytes
+    /// of UTF-8 (`invalid` otherwise). Returns at once; messages that come meanwhile may still be
+    /// received (through the relay; the browser drops them), then receive says none.
+    /// (Not `close`: that is how Python's bindings let go of a handle.)
+    start-close: func(code: u16, reason: string) -> result<_, error>;
+    /// As a socket's poll: readable while a message waits or once closed, writable while a send
+    /// would be taken (and once closing, when it would fail at once), hang-up once closed. Waits up
+    /// to `timeout-ms` for one of `want` (0 only asks; negative waits for ever).
+    poll: func(want: readiness, timeout-ms: s32) -> result<readiness, error>;
+    info: func() -> websocket-info;
+  }
+
+  /// Opens a WebSocket to a ws: or wss: URL (net 0.5.0), offering the subprotocols
+  /// in `protocols` (none: any server), and waits until it is open or has failed, or `timeout-ms`
+  /// has passed (0: no limit of its own; `timed-out`). Through the relay helper the helper opens
+  /// it: `headers` are sent (Origin among them, none being sent otherwise), and ws: is allowed from
+  /// an https: page. In the browser alone the browser opens it, sending the page's Origin:
+  /// `headers` must be empty (`not-supported`), and ws: from an https: page is refused
+  /// (`network-unreachable`, as mixed content). The browser does not say why one failed:
+  /// `connection-refused` stands for every reason (no server, TLS, the server refused, a
+  /// subprotocol not offered).
+  websocket-open: func(url: string, protocols: list<string>, headers: list<http-header>, timeout-ms: u32) -> result<websocket, error>;
+
+  /// A new socket, of IPv6 if `ipv6`, else IPv4.
+  create-socket: func(ipv6: bool, kind: socket-kind) -> result<socket, error>;
+  /// The addresses of a name (4 or 16 bytes each). `family` is 4, 6 or 0 for either. An IP
+  /// address in text is its own answer, and "localhost" is the loopback address.
+  resolve: func(name: string, family: u8) -> result<list<list<u8>>, error>;
+  /// One echo request ("ping") to a host (a name or an address in text), waiting at most
+  /// `timeout-ms` for the answer. Without a relay the round trip timed is not ICMP: see echo-reply.
+  echo: func(host: string, sequence: u16, size: u16, timeout-ms: u32) -> result<echo-reply, error>;
+  /// What carries traffic, and why. Looks for the relay first if it is wanted and not there.
+  status: func() -> status;
+  /// An HTTP or HTTPS request made with the browser's fetch, whatever the transport: how a
+  /// program without TLS of its own reaches https: URLs. Only hosts that allow cross-origin
+  /// requests (send CORS headers) answer.
+  http-request: func(request: http-request) -> result<http-response, error>;
+  /// An empty request body to write to and then send (net 0.3.0): see http-upload.
+  create-upload: func() -> result<http-upload, error>;
+  /// Where a sign-in page (OAuth 2.0, the authorization code flow) sends the browser back to
+  /// OSSys (net 0.4.0): "<origin>/oauth/callback.html", a page of OSSys's own that
+  /// hands what it was given to the Net module and closes. "" where there is no such page.
+  redirect-uri: func() -> string;
+  /// What came back to redirect-uri with this `state` (the query, as "code=...&state=..."), taken
+  /// once: only a caller that knows the state it put in the sign-in address gets it. Waits up to
+  /// `timeout-ms` (0: not at all); `again` if nothing came in that time. What comes back is kept
+  /// ten minutes. `invalid` for a state that cannot be one chosen at random (22 to 256 letters,
+  /// digits, "-" and "_").
+  take-redirect: func(state: string, timeout-ms: u32) -> result<string, error>;
+}
+
+/// Unix-domain sockets with names (bind, listen, connect on a path or an abstract name). The
+/// Net module keeps the names that are being listened on; a connection is a socket pair made by
+/// the kernel, one end queued for the listener's `accept` (ossys:fs/types, descriptor.accept)
+/// and the other given to the caller of `connect`.
+interface local {
+  use network.{error};
+  use ossys:fs/types@0.5.0.{descriptor, connection};
+
+  /// Starts listening under `key` (a socket's name in the file tree is "fs:<device>:<inode>",
+  /// an abstract name "@" and its bytes), for at most `backlog` connections waiting. `name` is
+  /// the address as the program bound it (what getpeername shows its peers); `kind` is the
+  /// socket type (1 stream, 5 seqpacket). Returns the listening socket, a descriptor whose
+  /// `accept` takes connections and which is readable while one waits; closing it refuses
+  /// those still waiting and frees the key. `address-in-use` if someone listens there already.
+  listen: func(key: string, name: list<u8>, kind: u8, backlog: u32) -> result<descriptor, error>;
+
+  /// Connects to the socket listening under `key`. `name` is the caller's own bound name (empty
+  /// if none), for the listener's getpeername. Waits for room if the listener's queue is full
+  /// (`wait`; else `again`). `connection-refused` if nobody listens there; `invalid` if the
+  /// listener is of another kind (EPROTOTYPE).
+  connect: func(key: string, name: list<u8>, kind: u8, wait: bool) -> result<connection, error>;
+
+  /// A datagram socket bound under `key` (net 0.1.2): a descriptor that reads one
+  /// datagram at a time, readable while one waits, whose `receive-with` and `peek` give the
+  /// sender's address (as it bound it; empty if it did not) as `notes`. Closing it frees the key.
+  /// `address-in-use` if a socket is bound there already.
+  bind-datagram: func(key: string, name: list<u8>) -> result<descriptor, error>;
+
+  /// Sends one datagram to the socket bound under `key`, from `name` (the sender's bound address,
+  /// or empty). Waits for room if its queue is full (`wait`; else `again`). `connection-refused`
+  /// if nothing is bound there; `message-size` for a datagram larger than a queue holds.
+  send-datagram: func(key: string, data: list<u8>, name: list<u8>, wait: bool) -> result<u32, error>;
+}

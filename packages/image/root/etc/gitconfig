@@ -1,0 +1,38 @@
+# The system configuration for git on OSSys. Read before ~/.gitconfig (which is lost when the
+# page reloads: /home is a RAM disc), so these are the defaults every session starts with.
+[core]
+	# RAM discs keep symbolic links: a repository's are checked out as links.
+	symlinks = true
+	# MemFS keeps the mode bits chmod sets, so the executable bit is real.
+	filemode = true
+	# git runs it with LESS=FRX when LESS is unset: output that fits on one screen is printed and
+	# left there, colours pass through, and nothing pages in a pipe (git starts no pager there).
+	pager = less
+	editor = vim
+	# No threads: do not try to preload the index.
+	preloadindex = false
+[init]
+	defaultBranch = main
+	# No template directory (no sample hooks): an empty name says so.
+	templateDir =
+[color]
+	ui = auto
+[pull]
+	rebase = false
+[gc]
+	# Do not fork a background process after a commit or fetch.
+	autoDetach = false
+[maintenance]
+	auto = false
+[advice]
+	detachedHead = false
+[ssh]
+	# Dropbear's client is not OpenSSH, but it takes -p for the port like OpenSSH's, which is what
+	# the variant "ssh" uses ("simple" cannot give a port).
+	variant = ssh
+[core]
+	# git-ssh runs ssh -y, and explains a failed connection when there is no network helper.
+	sshCommand = git-ssh
+[protocol]
+	# Dropbear's client does not send GIT_PROTOCOL, and warns about the option that would.
+	version = 0

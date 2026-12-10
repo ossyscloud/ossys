@@ -1,0 +1,5 @@
+# Commands run once in the background when boot is over, with no input and their output thrown
+# away, so that the first program started in a language does not wait for its interpreter to be
+# compiled (the Services module reads this list: a command to a line, a whole path first).
+# For a large program that something is likely to want; one already running is left out.
+/bin/python -c "import ossys.wimp"

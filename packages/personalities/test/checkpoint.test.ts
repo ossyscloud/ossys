@@ -1,0 +1,673 @@
+// Suspended sessions, the exact core: bash trees frozen in one whole stack and thawed in another,
+// freshly booted, carrying on where they were. The second stack is given the files the first had (what the page's
+// archive of the memory volumes does in the browser), then the snapshot.
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { SystemServiceAdmin } from "@ossys/abi";
+import { checkpointOf } from "@ossys/modules";
+import { install } from "../conformance/harness.ts";
+import { NodeRelay as FakeRelay } from "@ossys/modules/node";
+import { ETC, loopbackServers } from "./net-helpers.ts";
+import { pythonBuilt, pythonFiles } from "./python-port.ts";
+import { bootStack, type Stack } from "./stack.ts";
+import { FakeAudio } from "../../modules/test/fake-audio.ts";
+import { caughtCalls, inCatch } from "../src/freeze.ts";
+// (The helpers and the two kinds of test by program are the test kit's, which the components' own programs' tests share.)
+import { carriesOnAtTerminal, command, drawsOn, page, read, tree, wait, write } from "../../test-kit/src/checkpoint.ts";
+
+const out = new URL("../../../.cache/ports/out/", import.meta.url);
+if (!existsSync(new URL("bin/bash", out))) throw new Error("The ports are not built. Run: pnpm image");
+
+/** The files every system has, and Python's once the tests that need it have added them (about 300 MB more on each volume). */
+const files: Record<string, URL> = {};
+let a: Stack;
+const stacks: Stack[] = [];
+
+beforeAll(async () => {
+  for (const name of ["bash", "sh"]) files[`bin/${name}`] = new URL(`bin/${name}`, out);
+  files["bin/freezetest"] = new URL("../../../.cache/programs/posix/freezetest.wasm", import.meta.url);
+  files["bin/threadfreeze"] = new URL("../../../.cache/programs/posix/threadfreeze.wasm", import.meta.url);
+  for (const name of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", out);
+  a = await bootStack(files);
+  if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+}, 60_000);
+
+afterEach(async () => {
+  for (const s of stacks.splice(0)) for (const p of s.kernel.processes()) if (p.running) s.kernel.signal(p.pid, 9);
+});
+
+/** Starts a bash script at the first stack's Supervisor and waits for it to print `ready`. Returns where its output starts. */
+async function start(script: string, ready: string): Promise<number> {
+  await write(a.root, "tmp/s.sh", `${script}\n`);
+  const at = a.host.output().length;
+  a.host.type("/bin/bash /tmp/s.sh\r");
+  await wait(() => a.host.output().slice(at).includes(ready), `no ${JSON.stringify(ready)}`, a);
+  return at;
+}
+
+/** Freezes the script's tree into /tmp/snap, then boots a second stack with the first one's files in /tmp, and thaws it there. */
+async function freezeAndThaw(copy: string[] = []): Promise<{ b: Stack; frozen: string; thawed: string; pids: number[] }> {
+  const pids = tree(a);
+  const frozen = await command(a, `freeze -t 2000 /tmp/snap ${pids[0]}`);
+  await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+  const b = await bootStack(files);
+  stacks.push(b);
+  if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+  for (const path of ["tmp/s.sh", "tmp/snap", ...copy]) await write(b.root, path, await read(a.root, path));
+  const thawed = await command(b, "thaw /tmp/snap");
+  return { b, frozen, thawed, pids };
+}
+
+describe("a bash tree frozen and thawed in a new system", () => {
+  it("bash in `read` mid-script finishes after a thaw, under the same pids", async () => {
+    await start('echo start; read x; echo "got [$x]"; echo end', "start\n");
+    const { b, frozen, thawed, pids } = await freezeAndThaw();
+    expect(frozen).toMatch(/^Frozen: /);
+    expect(thawed).toContain(`Thawed: ${pids[0]}`);
+    expect(tree(b)).toEqual(pids);
+    const at = b.host.output().length;
+    b.host.type("hello\r");
+    await wait(() => b.host.output().slice(at).includes("end\n"), "the script did not finish", b);
+    expect(b.host.output().slice(at)).toContain("got [hello]\nend\n");
+    await wait(() => b.host.output().endsWith("\n*"), "no prompt after the thawed script", b);
+  }, 60_000);
+
+  it("producer | consumer loses and doubles no byte of what was in the pipe", async () => {
+    await write(a.root, "tmp/want.sh", "seq 1 6000 | cksum\n");
+    const want = await a.run("/bin/bash /tmp/want.sh", 30_000);
+    // The producer has written half and waits for a line; the consumer has read one line and sleeps: the pipe holds about 14 KiB.
+    await start("{ seq 1 3000; echo filled >&2; read x; seq 3001 6000; } | { read first; sleep 1; { echo $first; cat; } | cksum; }", "filled\n");
+    const { b, thawed } = await freezeAndThaw();
+    expect(thawed.match(/Thawed/g)?.length).toBeGreaterThanOrEqual(3);
+    const at = b.host.output().length;
+    b.host.type("go\r");
+    await wait(() => b.host.output().endsWith("\n*"), "the pipeline did not finish", b);
+    expect(b.host.output().slice(at)).toContain(want.trim());
+  }, 60_000);
+
+  it("a stopped job stays stopped, and a background sleep keeps only what was left of it", async () => {
+    await start("set -m; sleep 100 & stopped=$!; kill -STOP $stopped; sleep 2 & t=$!; start=$(date +%s%N); echo waiting; read x; wait $t; echo slept $(( ($(date +%s%N) - start) / 1000000 )); jobs -l; kill -9 $stopped", "waiting\n");
+    await new Promise((r) => setTimeout(r, 1000));
+    const { b } = await freezeAndThaw();
+    // A while in the new system before the sleep could end on its own clock: it sleeps what was left (about 1 s), not 2 s again.
+    const at = b.host.output().length, from = Date.now();
+    b.host.type("\r");
+    // (The whole line: the number may come in more than one write.)
+    await wait(() => /slept \d+\n/.test(b.host.output().slice(at)), "the sleep did not end", b);
+    const took = Date.now() - from;
+    expect(took).toBeGreaterThan(300);
+    expect(took).toBeLessThan(1900);
+    // (The time of the script's own clocks goes on from where it was: the 2 s sleep took about 2 s for it.)
+    const slept = Number(/slept (\d+)\n/.exec(b.host.output().slice(at))![1]);
+    expect(slept).toBeGreaterThan(1800);
+    // (`jobs -l` prints after the echo: the script has ended once the prompt is back.)
+    await wait(() => b.host.output().endsWith("\n*"), "no prompt after the thawed script", b);
+    expect(b.host.output().slice(at)).toMatch(/slept \d+\n\[1\]\+ +\d+ Stopped/);
+  }, 60_000);
+
+  it("a file half read goes on from its place, and a file deleted while open keeps its bytes", async () => {
+    await write(a.root, "tmp/data", "line one\nline two\nline three\n");
+    await write(a.root, "tmp/gone", "the deleted file's bytes\n");
+    await start("exec 3</tmp/data 4</tmp/gone 5>/dev/null; rm /tmp/gone; read -u 3 l; echo \"first: $l\"; read x; read -u 3 l; echo \"then: $l\"; cat <&4; echo gone >&5 && echo null-ok; ls /tmp", "first: line one\n");
+    const { b } = await freezeAndThaw(["tmp/data"]);
+    const at = b.host.output().length;
+    b.host.type("\r");
+    await wait(() => b.host.output().endsWith("\n*"), "the script did not finish", b);
+    const shown = b.host.output().slice(at);
+    expect(shown).toContain("then: line two\nthe deleted file's bytes\nnull-ok\n");
+    expect(shown).not.toContain("gone");
+    expect(shown).not.toContain(".thaw-");
+  }, 60_000);
+
+  it("refuses a tree that does not come to a wait, saying why, and leaves it running", async () => {
+    await start("echo spinning; while :; do :; done", "spinning\n");
+    const pids = tree(a);
+    const said = await command(a, `freeze -t 300 /tmp/snap ${pids[0]}`);
+    expect(said).toContain(`Will be started again: pid ${pids[0]} (/bin/bash): pid ${pids[0]}: it did not come to a wait in time`);
+    expect(a.kernel.processes().find((p) => p.pid === pids[0])?.running).toBe(true);
+    a.host.type("\x03");
+    await wait(() => a.host.output().endsWith("\n*"), "the loop did not end at Ctrl-C", a);
+  }, 60_000);
+
+  it("says before anything is frozen what a tree holds that cannot be put back (a dry run)", async () => {
+    await start("mkfifo /tmp/f; exec 3<>/tmp/f; echo held; read x", "held\n");
+    const pids = tree(a);
+    const said = await checkpointOf(a.host)!.check(pids);
+    expect(said).toMatch(/^pid \d+: .* holds a descriptor that cannot be put back \(fifo\)$/);
+    // (Nothing was frozen: it carries on, and the freeze itself gives the same reason.)
+    expect(await command(a, `freeze -t 2000 /tmp/snap ${pids[0]}`)).toContain("cannot be put back (fifo)");
+    a.host.type("\r");
+    await wait(() => a.host.output().endsWith("\n*"), "the script did not go on", a);
+  }, 60_000);
+
+  it("a pseudo-terminal's tree (python's pty.spawn running bash) carries on, its pseudo-terminal under its own number", async () => {
+    if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
+    pythonFiles(files);
+    a = await bootStack(files);
+    if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    await write(a.root, "tmp/inner.sh", 'echo start; read x; tty; echo "got [$x]"; echo end\n');
+    await start(`/bin/python -c 'import pty; pty.spawn(["/bin/bash", "/tmp/inner.sh"])'`, "start");
+    const { b, frozen, thawed, pids } = await freezeAndThaw(["tmp/inner.sh"]);
+    expect(frozen).toMatch(/^Frozen: /);
+    expect(thawed.match(/Thawed/g)?.length).toBe(pids.length);
+    expect(tree(b)).toEqual(pids);
+    const at = b.host.output().length;
+    b.host.type("hello\r");
+    await wait(() => b.host.output().slice(at).includes("end"), "the script in the pseudo-terminal did not finish", b, 20_000);
+    expect(b.host.output().slice(at)).toContain("got [hello]");
+    expect(b.host.output().slice(at)).toContain("/dev/pts/0");
+    await wait(() => b.host.output().endsWith("\n*"), "no prompt after the thawed tree", b);
+  }, 120_000);
+
+  it("a sealed snapshot opens with the account's key only, and only under its own name", async () => {
+    await start('echo start; read x; echo "got [$x]"', "start\n");
+    const pids = tree(a);
+    const key = crypto.getRandomValues(new Uint8Array(32));
+    const api = checkpointOf(a.host)!;
+    const held = await api.freeze([pids[0]!], { ms: 2000 });
+    expect(held.exact.map((t) => t.root)).toEqual([pids[0]]);
+    await held.write(api.sealed("/tmp/sealed", key, "Work/processes"));
+    held.release(false);
+    await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+    const sealedBytes = await read(a.root, "tmp/sealed");
+    expect(new TextDecoder().decode(sealedBytes.subarray(0, 15))).toBe("OSSYS-SEALED 1\n");
+    // (Nothing of the program's memory can be read in it: bash's own name is not there to be found.)
+    expect(Buffer.from(sealedBytes).includes("/bin/bash")).toBe(false);
+    const b = await bootStack(files);
+    stacks.push(b);
+    if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    await write(b.root, "tmp/s.sh", await read(a.root, "tmp/s.sh"));
+    await write(b.root, "tmp/sealed", sealedBytes);
+    const other = checkpointOf(b.host)!;
+    await expect(other.thaw(other.sealed("/tmp/sealed", crypto.getRandomValues(new Uint8Array(32)), "Work/processes"), {})).rejects.toThrow(/key/);
+    await expect(other.thaw(other.sealed("/tmp/sealed", key, "Play/processes"), {})).rejects.toThrow(/key/);
+    expect(b.kernel.processes().filter((p) => p.running)).toEqual([]);
+    const done = await other.thaw(other.sealed("/tmp/sealed", key, "Work/processes"), {});
+    expect(done.trees).toEqual([{ root: pids[0], why: "" }]);
+    const at = b.host.output().length;
+    b.host.type("hello\r");
+    await wait(() => b.host.output().slice(at).includes("got [hello]"), "the thawed script did not go on", b);
+  }, 60_000);
+
+  it("a service's process, adopted after the thaw, has its output kept by the Services module again", async () => {
+    // (Systems of their own, with the Services module: as the X service's server is, frozen and given back to it.)
+    const manifest = JSON.stringify({ name: "svc", version: "1.0.0", program: "/bin/bash /tmp/svc.sh", start: "manual" });
+    const script = 'echo before; while [ ! -e /tmp/go ]; do /bin/sleep 0.1; done; echo "after: out"; echo "after: err" >&2; exec /bin/sleep 1000\n';
+    const system = async () => {
+      const s = await bootStack(files);
+      stacks.push(s);
+      for (const m of ["checkpoint", "services"]) if (!(await s.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
+      await write(s.root, "tmp/svc.json", manifest);
+      await write(s.root, "tmp/svc.sh", script);
+      expect(await s.run("svload /tmp/svc.json")).toBe("");
+      return s;
+    };
+    const one = await system();
+    expect(await one.run("svstart svc")).toBe("");
+    let shown = "";
+    for (const until = Date.now() + 10_000; !/\| before\n/.test(shown) && Date.now() < until;) shown = await one.run("services svc");
+    const pid = Number(/^svc +\S+ +running +(\d+)/m.exec(shown)?.[1]);
+    expect(pid, shown).toBeGreaterThan(0);
+    expect(await command(one, `freeze -t 2000 /tmp/snap ${pid}`)).toMatch(/^Frozen: /);
+    const two = await system();
+    await write(two.root, "tmp/snap", await read(one.root, "tmp/snap"));
+    expect(await command(two, "thaw /tmp/snap")).toContain(`Thawed: ${pid}`);
+    let admin!: SystemServiceAdmin;
+    await two.kernel.install({
+      manifest: { title: "Resumer", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:system/service-admin@0.4"] },
+      init: async (ctx) => { admin = await ctx.lookup("ossys:system/service-admin@0.4"); return {}; },
+    });
+    expect(await admin.adoptAsync("svc", pid)).toEqual({ ok: true, value: undefined });
+    // What it writes after the thaw is the service's, standard output and error alike, as for a program Services started.
+    await write(two.root, "tmp/go", "");
+    for (const until = Date.now() + 10_000; !shown.includes("| after: err\n") && Date.now() < until;) shown = await two.run("services svc");
+    expect(shown).toMatch(new RegExp(`^svc +\\S+ +running +${pid} `, "m"));
+    expect(shown).toContain("| after: out\n");
+    expect(shown).toContain("| after: err\n");
+  }, 90_000);
+});
+
+describe("a process with threads frozen as a group", () => {
+  it("three threads (in read, on a condition variable, computing) are frozen each at its own wait and carry on in a new system under the same ids", async () => {
+    const at = a.host.output().length;
+    a.host.type("/bin/threadfreeze 400000000\r");
+    await wait(() => /ready \d+/.test(a.host.output().slice(at)) && (a.host.output().slice(at).match(/started \d+/g)?.length ?? 0) === 3, "threadfreeze did not start its threads", a);
+    const before = a.host.output().slice(at);
+    const tids = [...before.matchAll(/started (\d+)/g)].map((m) => Number(m[1])).sort((x, y) => x - y);
+    const pid = Number(/ready (\d+)/.exec(before)![1]);
+    const frozen = await command(a, `freeze -t 8000 /tmp/snap ${pid}`);
+    expect(frozen).toMatch(/^Frozen: /);
+    // (The computing thread was still at it: it came to its wait late, after the others.)
+    expect(a.host.output().slice(at)).not.toContain("computer");
+    await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+    const b = await bootStack(files);
+    stacks.push(b);
+    if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    await write(b.root, "tmp/snap", await read(a.root, "tmp/snap"));
+    expect(await command(b, "thaw /tmp/snap")).toContain(`Thawed: ${pid}`);
+    const bt = b.host.output().length;
+    b.host.type("hello\r");
+    await wait(() => b.host.output().slice(bt).includes(`done ${pid}`), "the thawed threads did not finish", b, 30_000);
+    const after = b.host.output().slice(bt);
+    expect(after).toMatch(new RegExp(`reader (${tids.join("|")}) read \\[hello\\] \\(its own 1\\)`));
+    expect(after).toMatch(new RegExp(`waiter (${tids.join("|")}) woke to \\[hello\\] \\(its own 2\\)`));
+    expect(after).toMatch(new RegExp(`computer (${tids.join("|")}) summed 1400000000 \\(its own 3\\)`));
+    const said = [...after.matchAll(/(?:reader|waiter|computer) (\d+)/g)].map((m) => Number(m[1])).sort((x, y) => x - y);
+    expect(said).toEqual(tids);
+    await wait(() => b.host.output().endsWith("\n*"), "no prompt after the thawed program", b);
+  }, 120_000);
+
+  it("threads parked on futexes with no time limit are woken by the freeze, not by a clock, and carry on after it", async () => {
+    const at = a.host.output().length;
+    a.host.type("/bin/threadfreeze 0\r");
+    await wait(() => /computer \d+ summed 0/.test(a.host.output().slice(at)) && /ready \d+/.test(a.host.output().slice(at)), "threadfreeze did not start", a);
+    const pid = Number(/ready (\d+)/.exec(a.host.output().slice(at))![1]);
+    // (The first thread joins the reader and the waiter waits on its condition variable: both parked on futexes. Parked
+    // threads once looked twice a second, so three freezes in a row each took up to half a second.)
+    await new Promise((r) => setTimeout(r, 200));
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now();
+      expect(await command(a, `freeze -k -t 4000 /tmp/snap ${pid}`)).toMatch(/^Frozen: /);
+      expect(performance.now() - t0).toBeLessThan(250);
+    }
+    a.host.type("again\r");
+    await wait(() => a.host.output().slice(at).includes(`done ${pid}`), "threadfreeze did not carry on after the freezes", a);
+    expect(a.host.output().slice(at)).toMatch(/waiter \d+ woke to \[again\]/);
+  }, 60_000);
+
+  it("Python with a thread waiting on an Event, its first thread in a read, carries on", async () => {
+    if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
+    pythonFiles(files);
+    a = await bootStack(files);
+    if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    await write(a.root, "tmp/t.py", [
+      "import sys, threading",
+      "ev, got = threading.Event(), []",
+      "def work():",
+      "    ev.wait()",
+      "    print('worker saw', got[0], threading.get_native_id(), flush=True)",
+      "t = threading.Thread(target=work); t.start()",
+      "print('ready', t.native_id, flush=True)",
+      "got.append(sys.stdin.readline().strip()); ev.set(); t.join()",
+      "print('done', flush=True)",
+    ].join("\n") + "\n");
+    const at = a.host.output().length;
+    a.host.type("/bin/python /tmp/t.py\r");
+    await wait(() => /ready \d+/.test(a.host.output().slice(at)), "t.py did not start", a, 30_000);
+    const worker = /ready (\d+)/.exec(a.host.output().slice(at))![1];
+    await write(a.root, "tmp/s.sh", "");
+    const { b, frozen, thawed, pids } = await freezeAndThaw(["tmp/t.py"]);
+    expect(frozen).toMatch(/^Frozen: /);
+    expect(thawed).toContain(`Thawed: ${pids[0]}`);
+    const bt = b.host.output().length;
+    b.host.type("hello\r");
+    await wait(() => b.host.output().slice(bt).includes("done"), "the thawed Python did not finish", b, 30_000);
+    expect(b.host.output().slice(bt)).toContain(`worker saw hello ${worker}`);
+  }, 180_000);
+});
+
+describe("what the Net module held", () => {
+  it("a connected socket is reset at the thaw, a loopback connection is kept, and a socket listening inside OSSys listens again on its port", async () => {
+    if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
+    const relay = new FakeRelay();
+    const servers = await loopbackServers();
+    try {
+      const net = { net: relay.port(), options: [["network.token", relay.token]] as [string, string][] };
+      const sys = pythonFiles({ ...files, ...ETC });
+      a = await bootStack(sys, net);
+      if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+      await write(a.root, "tmp/s.sh", "");
+      await write(a.root, "tmp/n.py", [
+        "import socket, sys",
+        `s = socket.create_connection(("echo.test", ${servers.tcp}))`,
+        "s.sendall(b'ping'); print('echoed', s.recv(10).decode(), flush=True)",
+        "srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); srv.bind(('127.0.0.1', 8123)); srv.listen(4)",
+        "c0 = socket.create_connection(('127.0.0.1', 8123)); d0, _ = srv.accept(); c0.sendall(b'queued')",
+        "print('ready', flush=True)",
+        "sys.stdin.readline()",
+        "try:",
+        "    s.sendall(b'again'); print('received', s.recv(10), flush=True)",
+        "except OSError as e:",
+        "    print('reset:', type(e).__name__, flush=True)",
+        "print('kept', d0.recv(10).decode(), flush=True)",
+        "c = socket.create_connection(('127.0.0.1', 8123)); c.sendall(b'hi')",
+        "d, _ = srv.accept(); print('accepted', d.recv(10).decode(), flush=True)",
+      ].join("\n") + "\n");
+      const at = a.host.output().length;
+      a.host.type("/bin/python /tmp/n.py\r");
+      await wait(() => a.host.output().slice(at).includes("ready"), "n.py did not start", a, 30_000);
+      expect(a.host.output().slice(at)).toContain("echoed ping");
+      const pid = tree(a)[0]!;
+      expect(await command(a, `freeze -t 3000 /tmp/snap ${pid}`)).toMatch(/^Frozen: /);
+      await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+      const b = await bootStack(sys, net);
+      stacks.push(b);
+      if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+      for (const path of ["tmp/n.py", "tmp/snap"]) await write(b.root, path, await read(a.root, path));
+      expect(await command(b, "thaw /tmp/snap")).toContain(`Thawed: ${pid}`);
+      const bt = b.host.output().length;
+      b.host.type("\r");
+      await wait(() => b.host.output().slice(bt).includes("accepted"), "the thawed program did not go on", b, 30_000);
+      expect(b.host.output().slice(bt)).toContain("reset: ConnectionResetError");
+      expect(b.host.output().slice(bt)).toContain("accepted hi");
+      // (A loopback connection both of whose ends it held is kept, with what was waiting in it.)
+      expect(b.host.output().slice(bt)).toContain("kept queued");
+    } finally {
+      relay.kill();
+      await servers.close();
+    }
+  }, 180_000);
+});
+
+describe("a desktop program frozen in an interface call", () => {
+  it("waiting in the Wimp's poll, it is frozen there and carries on in a new system with its icon and what it held; at a wait its list does not name, it is refused, saying why", async () => {
+    if (!(await a.kernel.load("wimp")).ok) throw new Error("could not load the Wimp");
+    const at = a.host.output().length;
+    a.host.type("/bin/freezetest\r");
+    await wait(() => /ready \d+/.test(a.host.output().slice(at)), "freezetest did not start", a);
+    const icon = Number(/ready (\d+)/.exec(a.host.output().slice(at))![1]);
+    a.host.user({ type: "icon-click", id: icon, button: 1 });
+    await wait(() => a.host.output().slice(at).includes(`click 1 ${icon}`), "no first click", a);
+    const pid = tree(a)[0]!;
+    // In a sleep of its own, which its wait-path list does not name: refused at once, with the reason.
+    a.host.user({ type: "icon-click", id: icon, button: 2 });
+    await wait(() => a.host.output().slice(at).includes("stalling"), "no stall", a);
+    const from = Date.now();
+    const refused = await command(a, `freeze -t 5000 /tmp/snap ${pid}`);
+    expect(refused).toMatch(new RegExp(`Will be started again: pid ${pid} .*it was at a wait its wait-path list does not name`));
+    expect(Date.now() - from).toBeLessThan(4000);
+    // Back in the Wimp's poll: frozen there (the call answers "signalled"), and thawed in another system.
+    await new Promise((r) => setTimeout(r, 1500));
+    const frozen = await command(a, `freeze -t 2000 /tmp/snap ${pid}`);
+    expect(frozen).toMatch(/^Frozen: /);
+    await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+    const b = await bootStack(files);
+    stacks.push(b);
+    for (const m of ["checkpoint", "wimp"]) if (!(await b.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
+    await write(b.root, "tmp/snap", await read(a.root, "tmp/snap"));
+    const thawed = await command(b, "thaw /tmp/snap");
+    expect(thawed).toContain(`Thawed: ${pid}`);
+    // Its icon is made again under its number, and its click count goes on.
+    expect(b.host.displayed).toContainEqual(expect.objectContaining({ type: "icon-thawed", id: icon }));
+    const bt = b.host.output().length;
+    b.host.user({ type: "icon-click", id: icon, button: 1 });
+    await wait(() => b.host.output().slice(bt).includes(`click 2 ${icon}`), "the thawed program did not go on", b);
+    b.host.user({ type: "icon-click", id: icon, button: 3 });
+    await wait(() => b.host.output().endsWith("\n*"), "no prompt after the thawed program", b);
+  }, 60_000);
+
+  // Python's and QuickJS's runtimes take route b too: the same program in each, frozen in the Wimp's poll.
+  it("a Python program and a QuickJS program, each waiting in the Wimp's poll, carry on in a new system with their icons and counts", async () => {
+    if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
+    pythonFiles(files);
+    files["bin/qjs"] = new URL("bin/qjs", out);
+    a = await bootStack(files);
+    for (const m of ["checkpoint", "wimp"]) if (!(await a.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
+    await write(a.root, "tmp/count.py", [
+      "from ossys import wimp",
+      "icon = wimp.create_icon('Freeze', '!edit')",
+      "print('ready', icon.id(), flush=True)",
+      "clicks = 0",
+      "while True:",
+      "    e = wimp.poll()",
+      "    if e['kind'] != 'icon-click': continue",
+      "    if e['button'] > 2: break",
+      "    clicks += 1",
+      "    print('click', clicks, e['target'], flush=True)",
+    ].join("\n") + "\n");
+    await write(a.root, "tmp/count.js", [
+      'import * as wimp from "ossys/wimp";',
+      'const icon = wimp.createIcon("Freeze", "!edit");',
+      "console.log(`ready ${icon.id()}`);",
+      "let clicks = 0;",
+      // (With a timeout, which a call made again after a freeze shortens by what it had waited.)
+      "for (;;) { const e = wimp.poll(60000); if (e.kind !== \"icon-click\") continue; if (e.button > 2) break; console.log(`click ${++clicks} ${e.target}`); }",
+    ].join("\n") + "\n");
+    for (const program of ["/bin/python /tmp/count.py", "/bin/qjs /tmp/count.js"]) {
+      const at = a.host.output().length;
+      a.host.type(`${program}\r`);
+      await wait(() => /ready \d+/.test(a.host.output().slice(at)), `${program} did not start`, a, 30_000);
+      const icon = Number(/ready (\d+)/.exec(a.host.output().slice(at))![1]);
+      a.host.user({ type: "icon-click", id: icon, button: 1 });
+      await wait(() => a.host.output().slice(at).includes(`click 1 ${icon}`), `${program}: no first click`, a);
+      const pid = tree(a)[0]!;
+      const frozen = await command(a, `freeze -t 2000 /tmp/snap ${pid}`);
+      expect(frozen, program).toMatch(/^Frozen: /);
+      await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+      const b = await bootStack(files);
+      stacks.push(b);
+      for (const m of ["checkpoint", "wimp"]) if (!(await b.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
+      await write(b.root, "tmp/snap", await read(a.root, "tmp/snap"));
+      const thawed = await command(b, "thaw /tmp/snap");
+      expect(thawed, program).toContain(`Thawed: ${pid}`);
+      expect(b.host.displayed).toContainEqual(expect.objectContaining({ type: "icon-thawed", id: icon }));
+      const bt = b.host.output().length;
+      b.host.user({ type: "icon-click", id: icon, button: 1 });
+      await wait(() => b.host.output().slice(bt).includes(`click 2 ${icon}`), `${program}: the thawed program did not go on`, b);
+      b.host.user({ type: "icon-click", id: icon, button: 3 });
+      await wait(() => b.host.output().endsWith("\n*"), `${program}: no prompt after the thawed program`, b);
+    }
+  }, 180_000);
+
+  // Pixel surfaces: made again under their tokens with their pixels, the window attached to its own again.
+  it("a Python program drawing in a pixel surface carries on with its picture, and what it presents next reaches the window", async () => {
+    if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
+    pythonFiles(files);
+    a = await bootStack(files);
+    for (const m of ["checkpoint", "wimp"]) if (!(await a.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
+    await write(a.root, "tmp/draw.py", [
+      "from ossys import wimp",
+      "win = wimp.create_canvas('Draw', 16, 16)",
+      "s = wimp.Surface(win, 16, 16)",
+      "s.fill((255, 0, 0)); s.present()",
+      "icon = wimp.create_icon('Draw', '!edit')",
+      "print('ready', icon.id(), win.id(), flush=True)",
+      "while True:",
+      "    e = wimp.poll()",
+      "    if e['kind'] != 'icon-click': continue",
+      "    if e['button'] > 2: break",
+      "    s.fill((0, 255, 0), 0, 0, 4, 16); s.present()",
+      "    print('drew', flush=True)",
+    ].join("\n") + "\n");
+    const at = a.host.output().length;
+    a.host.type("/bin/python /tmp/draw.py\r");
+    await wait(() => /ready \d+ \d+/.test(a.host.output().slice(at)), "draw.py did not start", a, 30_000);
+    const [, icon, win] = /ready (\d+) (\d+)/.exec(a.host.output().slice(at))!.map(Number);
+    const pid = tree(a)[0]!;
+    const frozen = await command(a, `freeze -t 2000 /tmp/snap ${pid}`);
+    expect(frozen).toMatch(/^Frozen: /);
+    await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+    const b = await bootStack(files);
+    stacks.push(b);
+    for (const m of ["checkpoint", "wimp"]) if (!(await b.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
+    await write(b.root, "tmp/snap", await read(a.root, "tmp/snap"));
+    expect(await command(b, "thaw /tmp/snap")).toContain(`Thawed: ${pid}`);
+    // Its window is made again and attached to the surface made again, whose pixels are the red it presented.
+    type Attach = { type: string; id: number; buffer?: SharedArrayBuffer | null };
+    const attached = () => b.host.displayed.find((c) => c.type === "surface-attach" && (c as Attach).id === win && (c as Attach).buffer) as Attach | undefined;
+    await wait(() => attached() !== undefined, "the window was not attached to its surface again", b);
+    const pixel = (x: number) => new Uint32Array(attached()!.buffer!, 1024, 256)[x]! >>> 0;
+    expect(pixel(0)).toBe(0xff0000ff);
+    const bt = b.host.output().length;
+    b.host.user({ type: "icon-click", id: icon!, button: 1 });
+    await wait(() => b.host.output().slice(bt).includes("drew"), "the thawed program did not go on", b);
+    expect([pixel(0), pixel(7)]).toEqual([0xff00ff00, 0xff0000ff]);
+    b.host.user({ type: "icon-click", id: icon!, button: 3 });
+    await wait(() => b.host.output().endsWith("\n*"), "no prompt after the thawed program", b);
+  }, 180_000);
+});
+
+describe("sound", () => {
+  it("a Python program's open sound stream is opened again at the thaw, at its rate, and what it writes next is played", async () => {
+    if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
+    pythonFiles(files);
+    const before = new FakeAudio("running"), after = new FakeAudio("running");
+    try {
+      before.run(20);
+      a = await bootStack(files, {}, { audio: before });
+      if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+      await write(a.root, "tmp/t.py", [
+        "import array, sys",
+        "from ossys import audio",
+        "s = audio.Stream(rate=8000, channels=2, format=\"f32le\")",
+        "s.write(array.array(\"f\", [0.5, -0.5] * 400)); s.drain()",
+        "print('ready', flush=True)",
+        "sys.stdin.readline()",
+        "s.write(array.array(\"f\", [0.25, -0.25] * 400)); s.drain()",
+        "print('played', s.info()['channels'], s.info()['format'], flush=True)",
+      ].join("\n") + "\n");
+      const at = a.host.output().length;
+      a.host.type("/bin/python /tmp/t.py\r");
+      await wait(() => a.host.output().slice(at).includes("ready"), "t.py did not start", a, 30_000);
+      const pids = tree(a);
+      expect(await command(a, `freeze -t 4000 /tmp/snap ${pids[0]}`)).toMatch(/^Frozen: /);
+      after.run(20);
+      const b = await bootStack(files, {}, { audio: after });
+      stacks.push(b);
+      if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+      for (const path of ["tmp/t.py", "tmp/snap"]) await write(b.root, path, await read(a.root, path));
+      expect(await command(b, "thaw /tmp/snap")).toContain(`Thawed: ${pids[0]}`);
+      const bt = b.host.output().length;
+      b.host.type("go\r");
+      await wait(() => b.host.output().slice(bt).includes("played"), "the thawed program did not play", b, 30_000);
+      expect(b.host.output().slice(bt)).toContain("played 2 f32le");
+      // (The new system's audio was asked for a stream like the old one, and played what came after the thaw.)
+      const streams = [...after.streams.values(), ...after.gone];
+      expect(streams.some((x) => x.ring.rate === 8000 && x.ring.channels === 2 && x.played.slice(0, 2).join() === "0.25,-0.25")).toBe(true);
+    } finally { before.stop(); after.stop(); }
+  }, 180_000);
+});
+
+describe("X: the server and its clients frozen as one tree", () => {
+  const x11 = new URL("../../../.cache/ports/x11/root/", import.meta.url);
+  /** What the image carries of X (/usr from the staged tree) and its /etc, into a stack. */
+  async function withX(s: Stack): Promise<void> {
+    const copy = async (from: string, to: string): Promise<void> => {
+      await s.root.createDirAtAsync(to, 0o755).catch(() => {});
+      for (const name of readdirSync(from)) {
+        const p = `${from}/${name}`, st = lstatSync(p);
+        if (st.isSymbolicLink()) await s.root.symlinkAtAsync(readlinkSync(p), `${to}/${name}`);
+        else if (st.isDirectory()) await copy(p, `${to}/${name}`);
+        else if (st.isFile()) await install(s, `${to}/${name}`, readFileSync(p), st.mode & 0o111 ? 0o755 : 0o644);
+      }
+    };
+    await copy(new URL("usr", x11).pathname, "usr");
+    // (And xplanet, with its data, from the ports' tree.)
+    await install(s, "usr/bin/xplanet", readFileSync(new URL("usr/bin/xplanet", out)), 0o755);
+    await copy(new URL("usr/share/xplanet", out).pathname, "usr/share/xplanet");
+    const etc = new URL("../../image/root/etc/", import.meta.url);
+    await s.root.createDirAtAsync("etc", 0o755).catch(() => {});
+    for (const f of readdirSync(etc)) if (lstatSync(new URL(f, etc)).isFile()) await install(s, `etc/${f}`, readFileSync(new URL(f, etc)), 0o644);
+    // (The first system may have the Wimp already, from the tests before.)
+    for (const m of ["checkpoint", "wimp"]) if (!(await s.kernel.load(m)).ok && s !== a) throw new Error(`could not load ${m}`);
+  }
+  const scripts = {
+    "tmp/s.sh": [
+      "export XSTART_DISPLAY=:1 DISPLAY=:1",
+      "/usr/bin/xstart /usr/bin/xterm -T before -e /bin/bash /tmp/in.sh &",
+      "until [[ $(/usr/bin/xwininfo -root -tree 2>/dev/null) == *'\"before\"'* ]]; do sleep 0.2; done",
+      // (And xclock, a plain client with a wait-path list: redrawn each second, it ends if its connection does.)
+      "/usr/bin/xclock -update 1 &",
+      "until [[ $(/usr/bin/xwininfo -root -tree 2>/dev/null) == *'\"xclock\"'* ]]; do sleep 0.2; done",
+      // (And xplanet, built with threads and -ossys-sjlj, its list given after the link: drawn once, then waiting.)
+      "/usr/bin/xplanet -window -wait 30 -geometry 160x160 -window_title planet &",
+      "until [[ $(/usr/bin/xwininfo -root -tree 2>/dev/null) == *'\"planet\"'* ]]; do sleep 0.2; done",
+      "sleep 2",
+      "echo ready",
+      "read line",
+      "touch /tmp/go",
+      "for i in $(seq 100); do [[ $(/usr/bin/xwininfo -root -tree 2>&1) =~ thawed-[0-9]+ ]] && break; sleep 0.2; done",
+      "echo \"x-said ${BASH_REMATCH[0]:-nothing}\"",
+    ].join("\n") + "\n",
+    // (In the xterm: once told, it sets the window's title, which the server must take from it and the next client see.)
+    "tmp/in.sh": "while [ ! -f /tmp/go ]; do sleep 0.2; done\nprintf '\\033]2;thawed-%s\\007' \"$$\"\nexec sleep 100\n",
+  };
+
+  it("Xossys (by its wait-path list), an xterm with its shell, xclock and xplanet come back in a new system: the connections kept, the window's title set after the thaw seen by a new client", async () => {
+    if (!existsSync(new URL("usr/bin/Xossys", x11))) throw new Error("X is not built. Run: toolchains/ports/xossys/build-all.sh");
+    await withX(a);
+    const plain: number[] = []; // (xclock's and xplanet's pids)
+    const stopA = page(a);
+    try {
+      for (const [path, text] of Object.entries(scripts)) await write(a.root, path, text);
+      const at = a.host.output().length;
+      a.host.type("/bin/bash /tmp/s.sh\r");
+      await wait(() => a.host.output().slice(at).includes("ready"), "the xterm's window did not come", a, 60_000);
+      const pids = tree(a);
+      // (bash running the script, xstart, Xossys, the xterm and the shell in its pseudo-terminal.)
+      const procs = a.kernel.processes().filter((p) => pids.includes(p.pid));
+      expect(procs.map((p) => p.name).join(" ")).toMatch(/Xossys.*xterm|xterm.*Xossys/);
+      for (const name of [/xclock$/, /xplanet$/]) plain.push(procs.find((p) => name.test(p.name))!.pid);
+      // The xterm without its server: its connection would be reset, which ends it, so it is started again, saying why.
+      const xterm = procs.find((p) => /xterm$/.test(p.name))!.pid;
+      expect(await command(a, `freeze -t 4000 /tmp/alone ${xterm}`)).toMatch(new RegExp(`pid ${xterm}: it is connected to the X server \\(pid \\d+\\), which is not frozen with it`));
+      const frozen = await command(a, `freeze -t 4000 /tmp/snap ${pids[0]}`);
+      expect(frozen).toMatch(/^Frozen: /);
+      await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+    } finally { stopA(); }
+    const b = await bootStack(files);
+    stacks.push(b);
+    await withX(b);
+    const stopB = page(b);
+    try {
+      for (const [path, text] of Object.entries(scripts)) await write(b.root, path, text);
+      // (A session carries /tmp, a memory volume: here the server's log, open in it, and the socket's directory.)
+      await write(b.root, "tmp/snap", await read(a.root, "tmp/snap"));
+      await write(b.root, "tmp/Xossys.1.log", await read(a.root, "tmp/Xossys.1.log"));
+      await b.root.createDirAtAsync("tmp/.X11-unix", 0o1777).catch(() => {});
+      const thawed = await command(b, "thaw /tmp/snap");
+      expect(thawed).toContain("Thawed:");
+      expect(thawed).not.toContain("Not thawed");
+      const bt = b.host.output().length;
+      b.host.type("go\r");
+      await wait(() => /x-said \S+/.test(b.host.output().slice(bt)), "the thawed script did not go on", b, 60_000);
+      const said = /x-said (\S+)/.exec(b.host.output().slice(bt))![1]!;
+      expect(said).toMatch(/^thawed-\d+$/);
+      for (const pid of plain) expect(b.kernel.processes().find((p) => p.pid === pid)?.running).toBe(true);
+      expect(b.host.displayed.some((c) => c.type === "window-title" && (c as { title: string }).title === said)).toBe(true);
+    } finally { stopB(); }
+  }, 240_000);
+});
+
+// Ports built with threads, -ossys-sjlj or exceptions, given a wait-path list after the link
+// (packages/cli/src/freeze-build.ts): each is frozen as it draws and plays, and in a new system draws on.
+describe("ports with a wait-path list made after the link", () => {
+  it("a freeze at a call made inside a catch body is refused: the calls are read from the section ossys.caught", () => {
+    // (A module of no code with the section: offsets 0x29 and 0x29 + 300, as differences in LEB128.)
+    const name = [..."ossys.caught"].map((c) => c.charCodeAt(0)), body = [name.length, ...name, 0x29, 0xac, 0x02];
+    const calls = caughtCalls(new WebAssembly.Module(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0, body.length, ...body])));
+    expect([...calls!]).toEqual([0x29, 0x29 + 300]);
+    expect(inCatch("Error\n    at f (x.js:1:2)\n    at wasm://wasm/1:wasm-function[1]:0x155\n    at wasm://wasm/1:wasm-function[7]:0x10", calls!)).toBe(true);
+    expect(inCatch("Error\n    at wasm://wasm/1:wasm-function[1]:0x29a\n", calls!)).toBe(false);
+    expect(caughtCalls(new WebAssembly.Module(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])))).toBeNull();
+  });
+
+  const games = new URL("apps/Games/", out);
+  // (Each with what it needs, the command that starts it, and whether it draws all the time. The components' programs,
+  // Doom, LinCity-NG, WebDog and the PDF viewer among them, are their components' tests: components/<name>/tests.)
+  const programs: [name: string, files: Record<string, URL>, line: string, moving?: boolean, script?: string][] = [
+    ["Scrapyard", { "bin/scrapyard": new URL("!Scrapyard/!RunImage", games) }, "/bin/scrapyard"],
+    ["Mechanism", { "bin/mechanism": new URL("!Mechanism/!RunImage", games), "usr/share/fonts/dejavu/DejaVuSans.ttf": new URL("!Mechanism/fonts/DejaVuSans.ttf", games), "usr/share/fonts/dejavu/DejaVuSans-Bold.ttf": new URL("!Mechanism/fonts/DejaVuSans-Bold.ttf", games) }, "/bin/mechanism"],
+    // (ffplay, playing a film ffmpeg makes first, which the second system is given too, as a session's /tmp is.)
+    ["ffplay", { "bin/ffmpeg": new URL("usr/bin/ffmpeg", out), "bin/ffplay": new URL("usr/bin/ffmpeg", out) }, "/bin/bash /tmp/run.sh", true,
+      "/bin/ffmpeg -loglevel error -f lavfi -i testsrc=duration=20:size=160x120:rate=10 -f lavfi -i sine=duration=20 -c:v mpeg4 -c:a libvorbis /tmp/a.mkv && exec /bin/ffplay -loop 0 /tmp/a.mkv\n"],
+  ];
+  for (const [name, more, line, moving = true, script] of programs) drawsOn(name, more, line, moving, script);
+});
+
+// Programs that stay open at a terminal (less, top and watch without threads), given a wait-path list after the link
+// (packages/cli/src/freeze-build.ts), each in a pseudo-terminal (python's pty.spawn), frozen and thawed in a new system.
+describe("plain programs that stay open, with a wait-path list", () => {
+  // (Each with its command, what it shows once started, what is typed after the thaw and what that shows; and what is
+  // typed before the freeze, with what that shows, for state the thawed program must still have.)
+  const programs: [name: string, line: string, ready: RegExp, type: string, after: RegExp, before?: [string, RegExp]][] = [
+    ["less", "/usr/bin/less /tmp/lines", /line 1\b/, "G", /line 500\b/],
+    // (top and watch send only what changed on the screen: top's clock, the new word of the file watch shows.)
+    ["top", "/usr/bin/top -d 1", /PID +USER/, "", /top - \d\d:\d\d:\d\d/],
+    ["watch", "/usr/bin/watch -n 1 /bin/cat /tmp/said", /Every 1\.0s/, "", /after/],
+    // (gnuplot and calc at their prompts are ossys-lgpl's tests: components/ossys-lgpl/tests/checkpoint.test.ts.)
+    // (lua at its prompt, -ossys-sjlj, its prompt read outside lua_pcall: a variable and a function kept.)
+    ["lua", "/usr/bin/lua", /> /, "print(f(2))\r", /\b42\b/, ["x = 40\rfunction f(a) return a + x end\rprint(f(1))\r", /\b41\b/]],
+  ];
+  for (const [name, line, ready, type, after, before] of programs) carriesOnAtTerminal(name, line, ready, type, after, before);
+});

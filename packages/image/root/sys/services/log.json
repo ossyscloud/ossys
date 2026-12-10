@@ -1,0 +1,8 @@
+{
+  "name": "Log",
+  "version": "0.1.0",
+  "program": "/bin/logd",
+  "provides": ["unix-dgram:/dev/log", "unix:@ossys-log"],
+  "start": "demand",
+  "restart": "on-failure"
+}

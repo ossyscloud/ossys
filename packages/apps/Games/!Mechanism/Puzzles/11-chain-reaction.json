@@ -1,0 +1,25 @@
+{
+  "title": "Chain reaction",
+  "goal": "Put the light ball in the bucket. The fan is wired to the switch.",
+  "hints": ["Nothing blows until the switch is on.", "The rubber ball can turn the switch on as it passes."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "beam", "x": 17.5, "y": 11, "length": 4.6, "angle": 8},
+    {"part": "ball", "id": "ball", "variant": "medium", "x": 19.4, "y": 11.8},
+    {"part": "beam", "x": 4, "y": 6, "length": 6},
+    {"part": "switch", "id": "sw", "x": 3.5, "y": 6.15},
+    {"part": "fan", "id": "fan", "x": 2, "y": 0.8, "angle": 50, "power": "sw"},
+    {"part": "ball", "id": "light", "variant": "light", "x": 3, "y": 2.5},
+    {"part": "beam", "x": 3, "y": 2, "length": 1.2},
+    {"part": "bucket", "id": "bucket", "x": 7, "y": 0.3},
+    {"part": "beam", "x": 8.15, "y": 2.4, "length": 4.2, "angle": 90}
+  ],
+  "tray": [
+    {"part": "ramp", "length": 4, "count": 2}
+  ],
+  "win": {"type": "bucket", "part": "light", "bucket": "bucket"},
+  "solution": [
+    {"part": "ramp", "x": 13, "y": 8.8, "angle": 20},
+    {"part": "ramp", "x": 9.2, "y": 7.6, "angle": 10}
+  ]
+}

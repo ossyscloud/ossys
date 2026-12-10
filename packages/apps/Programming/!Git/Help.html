@@ -1,0 +1,49 @@
+<h1>Git</h1>
+<p>!Git is a window onto the real <code>git</code>. It does what git gui and gitk do, as OSSys windows: one window for
+a repository's changes and one for its history.</p>
+
+<h2>The repository window</h2>
+<p>The toolbar has <b>Rescan</b>, <b>Stage all</b>, <b>Commit</b>, <b>Fetch</b>, <b>Pull</b>, <b>Push</b>, <b>History</b> and
+the current branch: choose another branch there to switch to it. Below, the files that changed are listed as
+<i>Conflicts</i> (during a merge), <i>Unstaged changes</i>, <i>Staged changes</i> and <i>Untracked files</i>.</p>
+<ul>
+<li>Click a file's name to see its diff at the bottom of the window. Added lines are green, removed lines red and the
+header of each hunk blue.</li>
+<li><b>[stage]</b> and <b>[unstage]</b> move a whole file; <b>[stage hunk]</b> and <b>[unstage hunk]</b>, in the diff of
+a modified file, move one hunk (a new, deleted, renamed or binary file moves whole).</li>
+<li>The menu button on a file has Edit (opens it in !Edit), Discard changes, Ignore and Copy path.</li>
+<li><b>Commit</b> opens a Commit message window with Amend and Sign-off ticks; Commit there makes the commit.
+The first time, if git does not know your name and email, a form asks for them.</li>
+<li>The status line shows the branch, how far it is ahead of or behind its upstream, and what the last command said.</li>
+</ul>
+
+<h2>History</h2>
+<p>The History window shows <code>git log --graph</code>. Click a commit to see its message, files and diff. The menu
+button on a commit can check it out, branch from it, tag it, cherry-pick it, revert it, reset the current branch to it
+(soft, mixed or hard: a hard reset asks first and says what it will lose) or save it as a patch (drag the save box's icon
+to a directory). Type in the toolbar's field and press Return to show only commits whose message or author matches; F4
+finds text in what is shown.</p>
+
+<h2>Branches, merging, stashing</h2>
+<p>The Branch menu makes, renames, deletes (warning if the branch has commits not merged elsewhere) and merges branches.
+When a merge meets a conflict the files appear under Conflicts: use <b>[edit]</b> to open one in !Edit, fix the
+&lt;&lt;&lt;&lt;&lt;&lt;&lt; markers and save, then <b>[mark resolved]</b>, then Commit. Stash and Pop are in the Changes menu.</p>
+
+<h2>Remotes, and the network helper</h2>
+<p>A remote that is a path in the filing system (<code>/tmp/project.git</code>) works with nothing else. A remote reached
+over <b>ssh or https</b> (including every clone from the web) needs the <b>ossys-netd helper</b> running on your computer
+(Configure &#9656; Network): without it !Git says so and does not try. Fetch gets from the remote; <b>Pull is
+fast-forward only</b> (it refuses rather than make a merge: use Pull and merge in the Remote menu for that); Push sends
+the current branch and sets its upstream the first time. A <b>force push</b> is a separate menu entry and asks first.
+Long commands run in the background with their progress on the status line; Stop ends one.</p>
+
+<h2>Things that last only this session</h2>
+<p>Your files live in <code>/home</code>, which is emptied whenever this page reloads, until cloud storage exists. So are
+your <b>name and email</b> for commits and your <b>ssh key</b> (Repository &#9656; SSH key... shows the public key to copy to
+your Git host, and makes one the first time). Each session they are asked for or made again; push your work to a remote before
+you close the page.</p>
+
+<h2>Safety</h2>
+<p>Everything that comes from a repository, such as file names, branch names, commit messages and diffs, is shown
+as plain text, so a hostile repository cannot make a link or run anything. !Git runs git without the repository's hooks
+or file-system monitor, and opens files only in !Edit.</p>

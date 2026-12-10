@@ -1,0 +1,134 @@
+package ossys:audio@0.1.0;
+
+/// Sound output. The Audio module exports this. It keeps who owns which stream and
+/// routes; it does no mixing and no resampling: the page half (the browser's audio graph) does
+/// both, each stream being a node in it, so a stream's sample rate need not be the device's.
+///
+/// Samples do not travel in messages: a stream's samples go through a ring in shared memory to
+/// an audio worklet. A writer that gets ahead of the sound waits (back-pressure); one that
+/// falls behind gets silence, and the stream counts the underrun.
+///
+/// The browser lets a page make sound only after the user has clicked or pressed a key on it.
+/// Until then `status` says `waiting-for-click` (or, if the user has clicked and the audio still will not start, `silent`), and a stream accepts what is written at the
+/// pace it would be played, and the sound is lost: nothing waits for ever. The first click or
+/// key press starts the sound, from whatever is then being written.
+///
+/// Every call that may wait (write, wait-writable, drain) gives up with `intr` when a signal
+/// arrives for the caller. Closing the last handle on a stream stops it at once, and a program
+/// that is killed has its streams closed with the rest of its handles.
+interface output {
+  enum error {
+    /// There is no audio here: no audio host (no page, or a browser without AudioWorklet).
+    unavailable,
+    /// A rate, channel count or format this module does not do, or a value out of range.
+    invalid,
+    /// Too many streams are open.
+    too-many,
+    /// A waiting call was cut short by a signal (EINTR).
+    intr,
+    /// It would have to wait, and the caller said not to (EAGAIN).
+    again,
+  }
+
+  /// How samples are laid out in what is written: interleaved, little-endian.
+  enum sample-format {
+    /// Unsigned 8-bit (the classic /dev/dsp default).
+    u8,
+    /// Signed 16-bit.
+    s16le,
+    /// 32-bit floating point, -1 to 1.
+    f32le,
+  }
+
+  enum state {
+    /// No sound can be made: there is no audio host, or the browser has none.
+    unavailable,
+    /// Sound will be made: the browser has not started its audio yet (nothing has needed it),
+    /// but the user has already clicked or pressed a key.
+    ready,
+    /// The browser's audio is running.
+    running,
+    /// The browser is holding audio suspended until the user clicks or presses a key on the
+    /// page. Streams are accepted and paced as if playing, and their sound is lost.
+    waiting-for-click,
+    /// The user has clicked, but the browser's audio will not start (there is no sound device,
+    /// or the browser refuses). Streams are accepted and paced as if playing, and their sound is lost.
+    silent,
+  }
+
+  record status {
+    state: state,
+    /// The device's sample rate, 0 until the browser's audio has started.
+    sample-rate: u32,
+    /// Streams open now.
+    streams: u32,
+    /// Underruns (a stream's buffer ran dry while it was playing) since the system started.
+    underruns: u32,
+    /// The device's own delay, in microseconds, as the browser reports it.
+    output-latency-us: u32,
+    /// The master volume, 0 to 1, and whether it is muted (the stored options sound.volume and sound.mute).
+    volume: f32,
+    muted: bool,
+    /// For people: what the state is.
+    message: string,
+  }
+
+  record latency {
+    /// Frames written and not yet taken by the player.
+    buffered-frames: u32,
+    /// Delay from a written sample to the speaker: the buffered frames plus the device's own
+    /// latency, in microseconds. As reported, not measured at the speaker.
+    latency-us: u32,
+  }
+
+  record stream-info {
+    sample-rate: u32,
+    channels: u8,
+    %format: sample-format,
+    /// The most a stream's buffer holds, in bytes of what is written to it.
+    buffer-bytes: u32,
+    /// Frames the player has taken, since the stream opened.
+    frames-played: u64,
+    underruns: u32,
+    /// The highest level (0 to 1) heard since the last call to take-peak: for tests and meters.
+    peak: f32,
+  }
+
+  /// One output stream. Closing the last handle stops it.
+  resource stream {
+    /// Writes samples (whole frames; a part of a frame is kept for the next write). Takes what
+    /// fits now, waiting for room unless `nonblocking` (then `again` if there is none). Returns
+    /// how many bytes were taken: at least one, unless `data` is empty. The caller writes the
+    /// rest again.
+    write: func(data: list<u8>, nonblocking: bool) -> result<u32, error>;
+    /// How many bytes a write would take now without waiting.
+    space: func() -> u32;
+    /// Waits until a write would take something, or `timeout-ms` has passed (0 only asks;
+    /// negative waits for ever). True if it would.
+    wait-writable: func(timeout-ms: s32) -> result<bool, error>;
+    /// Waits until everything written has been played (and left the device).
+    drain: func() -> result<_, error>;
+    /// Throws away what is written and not yet played.
+    flush: func();
+    /// This stream's own volume, 0 to 1 (the master volume applies as well).
+    set-volume: func(volume: f32) -> result<_, error>;
+    /// Holds the stream still (silence, nothing taken) or lets it go on. Writes then fill the buffer and wait.
+    pause: func(paused: bool);
+    latency: func() -> latency;
+    info: func() -> stream-info;
+    /// The highest level (0 to 1) of what this stream has played since the last call.
+    take-peak: func() -> f32;
+  }
+
+  /// Opens a stream. Rates 8000 to 96000; 1 or 2 channels.
+  open-output: func(sample-rate: u32, channels: u8, %format: sample-format) -> result<stream, error>;
+  /// A simple beep at `frequency-hz` (20 to 20000) for `duration-ms` (up to 10000) at `volume`
+  /// (0 to 1), as VDU 7 wants. It does not wait, and is silent while waiting for a click.
+  tone: func(frequency-hz: f32, duration-ms: u32, volume: f32) -> result<_, error>;
+  /// The master volume (0 to 1) and mute. They are stored options, so they last.
+  master-volume: func() -> f32;
+  set-master-volume: func(volume: f32) -> result<_, error>;
+  master-muted: func() -> bool;
+  set-master-muted: func(muted: bool) -> result<_, error>;
+  status: func() -> status;
+}

@@ -1,0 +1,102 @@
+#!/bin/bash
+# A stand-in for "ssh user@host ..." to an X2Go server, for the x2go test (x2go.sh beside this file).
+# Every call is noted in $FAKE/calls; -o options in $FAKE/ssh-options, one a line; -O (a shared connection's
+# master told something) as "control <what> <host>" in $FAKE/calls. A command (the last argument, as the server's
+# shell would read it) is answered from canned text: x2gostartagent, x2goresume-session, x2golistsessions,
+# x2gosuspend-session, x2goterminate-session, and x2goruncommand (run in the background, as x2go asks).
+# The server's sessions are two canned ones, unless $FAKE/sessions exists: then it is the list (x2golistsessions'
+# lines), and starting, resuming, suspending and ending a session change it as a server would.
+# With -W host:port (OpenSSH's; -B, Dropbear's, too) it is the forwarded connection instead: the first $FAKE_REFUSE (2) tries fail as an
+# agent not yet listening does; then, by $FAKE_FAR:
+#   echo    reads a line and answers "pong:<line>", then reads to the end (the stand-in nxproxy's partner)
+#   record  keeps the first word that comes in two seconds in $FAKE/greeting, then closes
+#   nx      sends an agent proxy's opening (version, options with the cookie $FAKE_COOKIE, an empty list of
+#           caches), keeps the first word that comes back, holds the line $FAKE_HOLD seconds (1) and closes
+FAKE=${FAKE:-/tmp/x2go-fake}
+mkdir -p "$FAKE"
+forward= host= control=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -p|-i) echo "option $1 $2" >> "$FAKE/calls"; shift 2 ;;
+    -o) echo "$2" >> "$FAKE/ssh-options"; shift 2 ;;
+    -O) control=$2; shift 2 ;;
+    -W|-B) forward=$2; shift 2 ;;
+    -*) shift ;;
+    *) host=$1; shift; break ;;
+  esac
+done
+if [ -n "$control" ]; then
+  echo "control $control $host" >> "$FAKE/calls"
+  exit 0
+fi
+# Sets a listed session's state (R or S), or takes it out ("gone").
+state() {
+  [ -f "$FAKE/sessions" ] || return 0
+  : > "$FAKE/sessions.new"
+  while IFS= read -r line; do
+    IFS='|'; f=($line); unset IFS
+    if [ "${f[1]}" = "$1" ]; then
+      [ "$2" = gone ] && continue
+      f[4]=$2
+      line=$(IFS='|'; echo "${f[*]}")
+    fi
+    printf '%s\n' "$line" >> "$FAKE/sessions.new"
+  done < "$FAKE/sessions"
+  cat "$FAKE/sessions.new" > "$FAKE/sessions"
+  rm -f "$FAKE/sessions.new"
+}
+if [ -n "$forward" ]; then
+  # (Not $(( $(cat ...) + 1 )): bash 5.2 here then hangs at the "exit" below, after a warning
+  # "unwind_frame_run: parse_string top: frame not found".)
+  n=0
+  [ -f "$FAKE/tunnels" ] && read -r n < "$FAKE/tunnels"
+  n=$((n + 1))
+  echo $n > "$FAKE/tunnels"
+  echo "tunnel $n $forward $host" >> "$FAKE/calls"
+  if [ "$n" -le "${FAKE_REFUSE:-2}" ]; then
+    echo "ssh: Exited: Remote connection refused (stand-in, try $n)" >&2
+    exit 1
+  fi
+  case "${FAKE_FAR:-echo}" in
+    echo) read -r line; echo "pong:$line"; cat > /dev/null ;;
+    record) IFS= read -r -t 2 -d ' ' word; printf '%s' "$word" > "$FAKE/greeting" ;;
+    # (The opening as nxcomp's agent side writes it.)
+    nx) printf 'NXPROXY-3.0.0-3.5.99 cookie=%s,link=adsl,pack=16m-jpeg-9,cache=8M,render=1,taint=1,type=unix-kde-depth_24,strict=0,shseg=0,images=32M,delta=1,stream=4,data=4 cachelist=none ' "$FAKE_COOKIE"
+        IFS= read -r -t 5 -d ' ' word; printf '%s' "$word" > "$FAKE/greeting"; sleep "${FAKE_HOLD:-1}" ;;
+  esac
+  exit 0
+fi
+cmd="$*"
+echo "exec $host $cmd" >> "$FAKE/calls"
+background=
+case "$cmd" in *" 1>/dev/null 2>/dev/null & exit") background=1; cmd=${cmd% 1>/dev/null 2>/dev/null & exit} ;; esac
+eval "set -- $cmd"
+[ "$1" = setsid ] && shift
+printf '%s\n' "$@" > "$FAKE/args.$1"
+case "$1" in
+  x2gostartagent)
+    if [ -n "$FAKE_BROKEN" ]; then echo "x2gostartagent: no free display"; exit 1; fi
+    # (A line from the server's shell first, as a login message might be.) With a list of its own, each new
+    # session has the next display and is named for its type and command.
+    display=50 id=user-50-1764547200_stRxterm_dp24
+    if [ -f "$FAKE/sessions" ]; then
+      n=0
+      [ -f "$FAKE/started" ] && read -r n < "$FAKE/started"
+      n=$((n + 1))
+      echo $n > "$FAKE/started"
+      display=$((49 + n)) id="user-$((49 + n))-17645472${n}0_st${9}${10%%X2GO_SPACE_CHAR*}_dp24"
+      echo "4242|$id|$display|server|R|2026-12-08T10:0$n:00|0123456789abcdef0123456789abcdef|10.1.2.3|30001|30002|2026-12-08T10:0$n:00|user|0|30003|-1|-1" >> "$FAKE/sessions"
+    fi
+    printf '%s\n' "Welcome to the stand-in server" $display 0123456789abcdef0123456789abcdef 4242 \
+      $id 30001 30002 30003 ;;
+  x2goresume-session) state "$2" R; printf '%s\n' "gr_port=31001" "sound_port=31002" "fs_port=31003" ;;
+  x2golistsessions)
+    if [ -f "$FAKE/sessions" ]; then cat "$FAKE/sessions"; exit 0; fi
+    echo "4242|user-50-1764547200_stRxterm_dp24|50|server|S|2026-11-30T23:00:00|0123456789abcdef0123456789abcdef|10.1.2.3|30001|30002|2026-11-30T23:10:00|user|600|30003|-1|-1"
+    echo "4343|user-51-1764547300_stDXFCE_dp24|51|server|R|2026-11-30T23:01:40|fedcba9876543210fedcba9876543210|10.1.2.3|30011|30012|2026-11-30T23:11:00|user|500|30013|-1|-1" ;;
+  x2gosuspend-session) state "$2" S; echo "$1 $2: done" ;;
+  x2goterminate-session) state "$2" gone; echo "$1 $2: done" ;;
+  x2goruncommand) [ -n "$background" ] && echo "ran in the background" >> "$FAKE/calls" ;;
+  *) echo "stand-in server: $1: command not found" >&2; exit 127 ;;
+esac
+exit 0

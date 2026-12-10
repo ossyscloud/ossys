@@ -1,0 +1,342 @@
+{
+  "format": "ossys-templates",
+  "version": 1,
+  "windows": {
+    "connection": {
+      "title": "New connection",
+      "layout": "absolute",
+      "width": 434,
+      "height": 362,
+      "flags": {
+        "closable": true
+      },
+      "help": "A connection to an X2Go server: where it is, how to sign in, and what to run there.",
+      "gadgets": [
+        {
+          "type": "label",
+          "name": "label-name",
+          "text": "Name",
+          "x": 0,
+          "y": 3,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "field",
+          "name": "name",
+          "help": "What the connection is called in the list.",
+          "x": 206,
+          "y": 0,
+          "width": 224,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-host",
+          "text": "Host",
+          "x": 0,
+          "y": 35,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "field",
+          "name": "host",
+          "help": "The X2Go server's name or address.",
+          "x": 206,
+          "y": 32,
+          "width": 224,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-user",
+          "text": "User",
+          "x": 0,
+          "y": 67,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "field",
+          "name": "user",
+          "help": "Your user name on the server.",
+          "x": 206,
+          "y": 64,
+          "width": 224,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-port",
+          "text": "ssh port",
+          "x": 0,
+          "y": 99,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "number",
+          "name": "port",
+          "value": "22",
+          "options": [
+            "1",
+            "65535"
+          ],
+          "help": "The server's ssh port (22 unless it says otherwise).",
+          "x": 206,
+          "y": 96,
+          "width": 120,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-type",
+          "text": "Session type",
+          "x": 0,
+          "y": 131,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "popup",
+          "name": "type",
+          "help": "A desktop, or one program whose windows come one by one.",
+          "x": 206,
+          "y": 128,
+          "width": 224,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-command",
+          "text": "Command (for Custom command)",
+          "x": 0,
+          "y": 163,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "field",
+          "name": "command",
+          "help": "The program to run, for a Custom command session.",
+          "x": 206,
+          "y": 160,
+          "width": 224,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-size",
+          "text": "Desktop size",
+          "x": 0,
+          "y": 195,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "popup",
+          "name": "size",
+          "help": "The size of the session's desktop.",
+          "x": 206,
+          "y": 192,
+          "width": 224,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-layout",
+          "text": "Keyboard layout",
+          "x": 0,
+          "y": 227,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "field",
+          "name": "layout",
+          "help": "The keyboard layout the session uses (\"us\", \"gb\", \"de\"...).",
+          "x": 206,
+          "y": 224,
+          "width": 224,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-link",
+          "text": "Link speed",
+          "x": 0,
+          "y": 259,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "popup",
+          "name": "link",
+          "help": "How fast the connection is: slower ones are sent more compressed.",
+          "x": 206,
+          "y": 256,
+          "width": 224,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-key",
+          "text": "ssh key file (optional)",
+          "x": 0,
+          "y": 291,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "field",
+          "name": "key",
+          "help": "An OpenSSH private key file to sign in with; with none, ssh uses the keys in ~/.ssh and ssh-agent, or asks for a password.",
+          "x": 206,
+          "y": 288,
+          "width": 224,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "cancel",
+          "text": "Cancel",
+          "x": 238,
+          "y": 330,
+          "width": 90,
+          "height": 28
+        },
+        {
+          "type": "button",
+          "name": "save",
+          "text": "Save",
+          "value": "default",
+          "x": 340,
+          "y": 330,
+          "width": 90,
+          "height": 28
+        }
+      ]
+    },
+    "sessions": {
+      "title": "X2Go sessions",
+      "layout": "absolute",
+      "width": 594,
+      "height": 204,
+      "flags": {
+        "closable": true
+      },
+      "help": "Your sessions on this X2Go server. Click one to choose it, then Resume, Suspend or Terminate it; New starts another. Closing this window changes nothing on the server.",
+      "gadgets": [
+        {
+          "type": "heading",
+          "name": "head",
+          "text": "Sessions",
+          "x": 0,
+          "y": 0,
+          "width": 468,
+          "height": 24
+        },
+        {
+          "type": "label",
+          "name": "col-session",
+          "text": "Session",
+          "x": 24,
+          "y": 30,
+          "width": 150,
+          "height": 20
+        },
+        {
+          "type": "label",
+          "name": "col-display",
+          "text": "Display",
+          "x": 178,
+          "y": 30,
+          "width": 60,
+          "height": 20
+        },
+        {
+          "type": "label",
+          "name": "col-status",
+          "text": "Status",
+          "x": 242,
+          "y": 30,
+          "width": 86,
+          "height": 20
+        },
+        {
+          "type": "label",
+          "name": "col-started",
+          "text": "Started",
+          "x": 332,
+          "y": 30,
+          "width": 136,
+          "height": 20
+        },
+        {
+          "type": "label",
+          "name": "note",
+          "text": "",
+          "help": "How the list stands.",
+          "x": 0,
+          "y": 58,
+          "width": 468,
+          "height": 22
+        },
+        {
+          "type": "button",
+          "name": "resume",
+          "text": "Resume",
+          "value": "disabled",
+          "help": "Shows the chosen session in a window of its own here (one running elsewhere is moved here). Return does the same.",
+          "x": 484,
+          "y": 30,
+          "width": 110,
+          "height": 28
+        },
+        {
+          "type": "button",
+          "name": "suspend",
+          "text": "Suspend",
+          "value": "disabled",
+          "help": "Suspends the chosen session, if it is running: it stays on the server, to be resumed later.",
+          "x": 484,
+          "y": 64,
+          "width": 110,
+          "height": 28
+        },
+        {
+          "type": "button",
+          "name": "terminate",
+          "text": "Terminate",
+          "value": "disabled",
+          "help": "Ends the chosen session on the server, and every program in it (it asks first).",
+          "x": 484,
+          "y": 98,
+          "width": 110,
+          "height": 28
+        },
+        {
+          "type": "button",
+          "name": "new",
+          "text": "New",
+          "help": "Starts a new session of this connection's type, in a window of its own.",
+          "x": 484,
+          "y": 142,
+          "width": 110,
+          "height": 28
+        },
+        {
+          "type": "button",
+          "name": "cancel",
+          "text": "Cancel",
+          "help": "Closes this window; nothing changes on the server. Escape does the same.",
+          "x": 484,
+          "y": 176,
+          "width": 110,
+          "height": 28
+        }
+      ]
+    }
+  }
+}

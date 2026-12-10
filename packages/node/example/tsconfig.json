@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "WebWorker"],
+    "types": ["node"],
+    "paths": {
+      "ossys": ["../src/lib/ossys/index.ts"],
+      "ossys/*": ["../src/lib/ossys/*.ts"]
+    }
+  },
+  "include": ["**/*.ts"]
+}

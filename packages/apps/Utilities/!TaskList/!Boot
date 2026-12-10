@@ -1,0 +1,6 @@
+#!/bin/sh
+# !Boot for TaskList: the window list it needs,
+# and its service: it draws an area of its own on the icon bar, and is started
+# while the bar's layout lists it.
+filer grant ossys:desktop/windows@0.1
+filer service "$APP/TaskList.json"

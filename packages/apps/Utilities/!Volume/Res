@@ -1,0 +1,43 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "applet": {
+      "class": "Iconbar",
+      "text": "the volume",
+      "side": "right",
+      "applet": true,
+      "menu": "menu"
+    },
+    "menu": {
+      "class": "Menu",
+      "title": "Volume",
+      "entries": [
+        { "name": "info", "text": "Info", "submenu": "info" },
+        { "name": "mute", "text": "Mute", "event": "mute" },
+        { "name": "levels", "text": "Volume", "submenu": "levels" },
+        { "name": "configure", "text": "Sound settings...", "event": "configure" },
+        { "name": "quit", "text": "Quit", "event": "quit" }
+      ]
+    },
+    "levels": {
+      "class": "Menu",
+      "title": "Volume",
+      "entries": [
+        { "name": "v100", "text": "100%", "event": "v100" },
+        { "name": "v75", "text": "75%", "event": "v75" },
+        { "name": "v50", "text": "50%", "event": "v50" },
+        { "name": "v25", "text": "25%", "event": "v25" },
+        { "name": "v0", "text": "0%", "event": "v0" }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "Volume",
+      "purpose": "The master volume, on the icon bar",
+      "licence": "BSD-3-Clause",
+      "version": "0.1.0",
+      "sprite": "!volume"
+    }
+  }
+}

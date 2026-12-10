@@ -1,0 +1,2173 @@
+// Wimp: the window manager's kernel half. It keeps the list of windows and icons, who owns
+// each, and a queue of events per owner. The screen (the page) draws them and does the moving,
+// resizing, stacking and closing by itself, so nothing here or in any program can hold the
+// desktop up: a program finds out what happened when it next polls.
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFormOptions, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
+import type { ScreenCommand } from "./screen.ts";
+import { checkpointOf, snapshotKey, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
+import { readFile } from "./launch.ts";
+import { createTerminal, deviceNumber, terminalsOf, TTY_INO, type Terminal } from "./tty.ts";
+
+/** How long a shell has to act on a hangup when its Terminal window goes, before it is ended outright (the Terminal's own grace). */
+const HANG_GRACE_MS = 1500;
+const SIGHUP = 1, SIGKILL = 9, SIGCONT = 18;
+/** How long an owner has to collect a close-request before its window is closed anyway. */
+const CLOSE_GRACE_MS = 3000;
+/** How soon after the user acted on a program's windows it may open a browser tab without the user being asked. */
+const GESTURE_MS = 2000;
+/** How long take-icons waits for icons that were promised to be handed over (milliseconds). */
+const PROMISE_MS = 10_000;
+/** Events that come from the user doing something to the owner's windows, icons or menus. */
+const GESTURES = new Set<DesktopEvent["kind"]>(["icon-click", "menu-choice", "form-button", "item-click", "item-open", "window-menu", "pointer-down", "key-press", "key-down", "document-link", "box-choice"]);
+/** The only kind of address a program may have opened in a browser tab. */
+export const webAddress = (url: string): string | null => {
+  try {
+    const u = new URL(url);
+    return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password ? u.href : null;
+  } catch { return null; }
+};
+
+const NOTHING: DesktopEvent = { kind: "none", target: 0, button: 0, index: -1, text: "", shift: false, x: 0, y: 0 };
+const event = (kind: DesktopEvent["kind"], target: number, more: Partial<DesktopEvent> = {}): DesktopEvent => ({ ...NOTHING, kind, target, ...more });
+
+/** What raw input says about an event, beside it in the queue. */
+type Details = Omit<DesktopInputEvent, "event">;
+const NO_DETAILS: Details = { code: "", key: "", location: 0, modifiers: 0, buttons: 0, repeat: false, time: 0, dx: 0, dy: 0 };
+type Queued = DesktopEvent & { details?: Details };
+/** The plain event, as poll gives it. */
+const plain = (e: Queued): DesktopEvent => ({ kind: e.kind, target: e.target, button: e.button, index: e.index, text: e.text, shift: e.shift, x: e.x, y: e.y });
+/** Raw input's kinds as the queue has them (focus-in is the ordinary window-focus). */
+const RAW_KIND = { "key-down": "key-down", "key-up": "key-up", "text": "text-input", "pointer-down": "pointer-down", "pointer-up": "pointer-up", "pointer-move": "pointer-move", "wheel": "wheel", "enter": "pointer-enter", "leave": "pointer-leave", "focus-in": "window-focus", "focus-out": "focus-out", "pointer-lock": "pointer-lock", "grab-ended": "grab-ended" } as const;
+
+interface Queue { events: Queued[]; wake: (() => void) | null }
+
+/** The kinds of window that can be tabs of one frame: not boxes, save boxes, forms or the pinboard. */
+const GROUPABLE = new Set(["terminal", "icons", "text", "table", "canvas", "document"]);
+/** The kinds of window the window list lists: the same, applications' windows. */
+const LISTED = GROUPABLE;
+/** Windows a program cannot place (set-position) nor open a form beside: the desktop puts these itself. */
+const UNPLACED = new Set(["box", "save", "pinboard"]);
+/** Windows that come and go with what the user is doing: always shown on the workspace in use. */
+const TRANSIENT = new Set(["box", "save", "form"]);
+/** Controls that hold no value of the user's. */
+const UNVALUED = new Set(["heading", "label", "button", "label-box", "sprite"]);
+/** The unstored option that tells the page a start the user waits for is under way. */
+const STARTING = "desktop.starting";
+/** Reduced motion (stored: "" follows the browser, "on", "off"); "system.reduced-motion" reads it as it applies. */
+const REDUCED_MOTION = "desktop.reduced-motion";
+/**
+ * How long the busy dots may show for one start with nothing to show for it. Long enough for the
+ * slowest first start of a session (a GTK program under X: the X server's start, then the
+ * program's own of several seconds and more on a loaded machine), short enough that a program
+ * that never makes a window (a service, a tool) does not leave them for long.
+ */
+const STARTING_MOST_MS = 30_000;
+/** The interface for the window list, which a process looks up only if granted it. */
+const WINDOWS_ID = "ossys:desktop/windows@0.1.0";
+/** Ending the session: also granted, not for every process. */
+const SESSION_ID = "ossys:desktop/session@0.6.0";
+/** Where suspended sessions are kept; each session's frozen processes are `processes` in its directory, sealed. */
+const SNAPSHOTS = "/home/!Boot/snapshots";
+/** How long a Terminal's processes have to come to a wait when a session is suspended. */
+const FREEZE_MS = 2000;
+/** A session's name: a leaf name of SNAPSHOTS. */
+// eslint-disable-next-line no-control-regex -- control characters are what is refused
+const SESSION_NAME = /^[^/.\0-\x1f][^/\0-\x1f]{0,99}$/;
+/** How long an end of a save handed over through a pipe waits to be taken (take-transfer) before it is dropped. */
+const TRANSFER_MS = 30_000;
+/** An applet's width: 16 to 1024 pixels, or 0 for the room the bar has left. */
+const appletWidth = (width: number) => width === 0 || (width >= 16 && width <= 1024);
+/** Node programs, whose state is the browser's engine's and is never frozen. Python and QuickJS take route b. */
+const NODE = /(^|\/)node$/;
+/** Where a session's own pids begin (the kernel's *sessionpids), and its programs' window and icon numbers. */
+const SESSION_PIDS = 1000;
+const SESSION_NUMBERS = 1_000_000;
+
+/**
+ * Who a caller is, as one number: what windows, icons and event queues are kept by. Process
+ * ids and module ids are counted separately and overlap, so a module's is made negative:
+ * otherwise the process with the Filer's number would share the Filer's queue of events.
+ */
+const who = (caller: Caller): number => (caller.kind === "process" ? caller.id : -1 - caller.id);
+
+/** A menu's entries as the screen takes them. */
+const menuEntries = (entries: { text: string; info: string[]; parent: number; disabled: boolean; field?: string; ticked: boolean; keys: string; separator: boolean }[]) =>
+  entries.map((e) => ({ text: e.text, info: [...e.info], parent: e.parent, disabled: e.disabled, field: e.field ?? null, ticked: e.ticked, keys: e.keys, separator: e.separator }));
+
+export default {
+  manifest: {
+    title: "Wimp", version: "0.34.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.30.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
+    // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
+    optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
+    commands: [
+      { name: "desktop", syntax: "*desktop", help: "Shows the desktop. F12 switches between it and this console." },
+      { name: "iconsprites", syntax: "*iconsprites <directory>", help: "Loads the sprites in a directory (SVG or PNG files, named as the sprites) into the desktop's sprite pool, each replacing any of its name: the sprite applied last is the one shown." },
+    ],
+  },
+  async init(ctx) {
+    const display = ctx.host.display;
+    /** What the screen is told beyond the kernel's DisplayCommand (desktop 0.29.0: screen.ts). */
+    const screen = (command: ScreenCommand) => display?.send(command as DisplayCommand);
+    const procs = await ctx.lookup("ossys:kernel/process@0.2");
+    const terminals = terminalsOf(ctx.host);
+    const fs = await ctx.lookup("ossys:fs/fileswitch@0.3");
+    let nextId = 1;
+    // A session's programs (pids from SESSION_PIDS) number their windows and icons from SESSION_NUMBERS,
+    // apart from boot's: a frozen program's are made again under theirs at a resume, above any made since.
+    let sessionId = SESSION_NUMBERS;
+    const numberFor = (owner: number) => (owner >= SESSION_PIDS ? sessionId++ : nextId++);
+    const queues = new Map<number, Queue>();
+    const queue = (owner: number): Queue => {
+      let q = queues.get(owner);
+      if (!q) queues.set(owner, (q = { events: [], wake: null }));
+      return q;
+    };
+    /** When each owner was last acted on by the user (see GESTURES), for open-url. */
+    const gestures = new Map<number, number>();
+    const post = (owner: number, event: Queued) => {
+      if (GESTURES.has(event.kind)) gestures.set(owner, Date.now());
+      const q = queue(owner);
+      q.events.push(event);
+      q.wake?.();
+    };
+
+    /**
+     * A Terminal window has gone, and its terminal has hung up on the foreground group. The shell
+     * itself (the leader of that group's session) is hung up on too, even if stopped, and ended
+     * outright a little later if it is still there: it may ignore the hangup, or be too busy to
+     * hear it. This is done here, not left to the window's owner, which may have been killed (that
+     * is one way its windows go). Only a shell that is the owner's to end: its child, or an orphan
+     * (the owner has gone); never the session of a program that merely made a terminal window.
+     */
+    const endSession = (tasks: KernelProcessInfo[], group: number, owner: number) => {
+      const session = tasks.find((t) => t.group === group)?.session;
+      const leader = tasks.find((t) => t.pid === session);
+      if (!leader || (leader.ppid !== 0 && leader.ppid !== owner)) return;
+      const signal = (sig: number) => void procs.killAsync(leader.pid, sig).catch(() => {});
+      signal(SIGHUP);
+      signal(SIGCONT);
+      setTimeout(() => signal(SIGKILL), HANG_GRACE_MS);
+    };
+
+    class Window implements DesktopWindowImpl {
+      readonly number: number;
+      open = true;
+      /** For a terminal window: the screen's end of the terminal, and the terminal itself. */
+      port: ConsolePort | null = null;
+      tty: Terminal | null = null;
+      /** The process the window was made on behalf of (shown-for: an X server's window, its client's), if any. */
+      client = 0;
+      /** A terminal window's N in /dev/ttyN. */
+      ttyNumber = 0;
+      kind: "terminal" | "icons" | "text" | "save" | "box" | "table" | "canvas" | "pinboard" | "form" | "document" = "terminal";
+      /** For a document window: how far down it is scrolled, as last heard. */
+      scrolled = 0;
+      /** For a form: each control's value as last heard. */
+      values = new Map<string, string>();
+      /** In a form of placed controls: each radio of a group, by name, and its group (so that values follow the group). */
+      groups = new Map<string, string>();
+      /** Whether the owner is asked before the window closes (and so before the session ends). */
+      asks = false;
+      /** Whether the window keeps its size (set-fixed): such a window is never a tab. */
+      fixed = false;
+      /** For a Terminal window (not a console): the shell on it does not outlive it (endSession). */
+      shell = false;
+      /** For a console: whether anything has been written to it. */
+      wrote = false;
+      /** Running while the owner has a close-request it has not collected. */
+      closing: ReturnType<typeof setTimeout> | undefined;
+      /** For a text window: its text as last heard from the screen, and whether the owner knows it changed. */
+      text = "";
+      told = false;
+      selection: [number, number] = [0, 0];
+      /** For a terminal window: the text selected in it, as last heard from the screen. */
+      picked = "";
+      /** The owner's note of what the window stands for. */
+      data = "";
+      /** For the window list: its title, and how the screen last said it was. */
+      title = "";
+      shown = true;
+      workspace = 0;
+      iconised = false;
+      focused = false;
+      group = 0;
+      front = true;
+      place = { x: 0, y: 0, width: 0, height: 0, z: 0 };
+      readonly owner: number;
+      /**
+       * Made with create-canvas-with: it hears where it is moved to and when it is iconised; a popup
+       * (never listed, never a tab); the window it belongs to.
+       */
+      managed = false;
+      popup = false;
+      transientFor = 0;
+      /** A canvas a press does not bring to the front (set-click-raise, desktop 0.29.0): its focus does not either. */
+      stays = false;
+      constructor(owner: number, number = numberFor(owner)) { this.owner = owner; this.number = number; }
+      get listed() { return this.open && this.shown && !this.popup && LISTED.has(this.kind); }
+
+      id() { return this.number; }
+      /** What each item of an icons window is, for a save box's icon dropped on one (see "item-drop"). */
+      items: { sprite: string; data: string }[] = [];
+      setItems(items: DesktopItem[]) {
+        this.items = items.map((i) => ({ sprite: i.sprite, data: i.data }));
+        if (this.open && (this.kind === "icons" || this.kind === "pinboard")) display?.send({ type: "window-items", id: this.number, items: items.map((i) => ({ name: i.name, sprite: i.sprite, data: i.data, detail: i.detail, x: i.x, y: i.y })) });
+      }
+      setText(text: string) {
+        if (!this.open || this.kind !== "text") return;
+        this.text = text;
+        this.told = false;
+        display?.send({ type: "window-text", id: this.number, text });
+      }
+      getText(): Result<string, DesktopError> {
+        if (this.kind !== "text") return err("invalid");
+        this.told = false;
+        return ok(this.text);
+      }
+      getSelection(): [number, number] { return [...this.selection]; }
+      select(start: number, end: number) {
+        if (!this.open || this.kind !== "text") return;
+        this.selection = [start, end];
+        display?.send({ type: "text-select", id: this.number, start, end });
+      }
+      setWrap(wrap: boolean) { if (this.open && this.kind === "text") display?.send({ type: "text-wrap", id: this.number, wrap }); }
+      insert(text: string) { if (this.open && this.kind === "text") display?.send({ type: "text-insert", id: this.number, text }); }
+      undo(redo: boolean) { if (this.open && this.kind === "text") display?.send({ type: "text-undo", id: this.number, redo }); }
+      setStyle(font: string, size: number, invert: boolean) {
+        if (!this.open || (this.kind !== "text" && this.kind !== "document")) return;
+        const known = ["monospace", "sans-serif", "serif"].includes(font) ? font : "monospace";
+        display?.send({ type: "text-style", id: this.number, font: known, size: Math.min(72, Math.max(6, size)), invert });
+      }
+      setTextView(numbers: boolean, language: string) {
+        if (this.open && this.kind === "text") display?.send({ type: "text-view", id: this.number, numbers, language: language.length <= 32 ? language : "" });
+      }
+      setData(data: string) { this.data = data; }
+      setHelp(text: string) { if (this.open) display?.send({ type: "window-help", id: this.number, text }); }
+      setSize(width: number, height: number) {
+        const least = this.managed ? 1 : 16;
+        if (this.open && this.kind === "canvas" && width >= least && width <= 4096 && height >= least && height <= 4096) display?.send({ type: "window-size", id: this.number, width, height });
+      }
+      /** Where its contents go (any window of the owner's but boxes and the pinboard, desktop 0.21.0; the screen tells create-canvas-with's windows and placed forms where they went). */
+      setPosition(x: number, y: number) {
+        if (this.open && !UNPLACED.has(this.kind) && Math.abs(x) <= 65535 && Math.abs(y) <= 65535) display?.send({ type: "window-position", id: this.number, x, y });
+      }
+      raise() { if (this.open) display?.send({ type: "window-raise", id: this.number }); }
+      /** The keyboard too, but never taken from another program: only while it is with one of the owner's windows, or none. */
+      focus() {
+        const holder = [...windows.values()].find((w) => w.focused && w.open);
+        if (!this.open || this.popup || (holder && holder.owner !== this.owner)) return;
+        if (this.stays) screen({ type: "window-act", id: this.number, act: "keyboard" });
+        else display?.send({ type: "window-act", id: this.number, act: "raise" });
+      }
+      /** Whether a press in a canvas brings it to the front (desktop 0.29.0; RISC OS's windows: not). */
+      setClickRaise(raise: boolean) {
+        if (!this.open || this.kind !== "canvas") return;
+        this.stays = !raise;
+        screen({ type: "window-click-raise", id: this.number, raise });
+      }
+      /** A popup stacked with one of its owner's other windows, directly above it (desktop 0.29.0; a RISC OS pane). */
+      setPaneOf(parent: number): boolean {
+        const under = parent ? windows.get(parent) : undefined;
+        if (!this.open || !this.popup || (parent && (!under || !under.open || under.popup || under.owner !== this.owner || under === this))) return false;
+        screen({ type: "window-pane", id: this.number, parent });
+        return true;
+      }
+      iconise() { if (this.open && !this.popup) display?.send({ type: "window-act", id: this.number, act: "iconise" }); }
+      /** A pointer grab: one program's at a time, for a canvas with raw input. */
+      grabPointer(on: boolean): boolean {
+        if (!display || !this.open) return false;
+        if (!on) {
+          if (grabbing === this) { grabbing = null; display.send({ type: "pointer-grab", id: this.number, on: false }); }
+          return true;
+        }
+        if (!this.raw || this.kind !== "canvas" || (grabbing && grabbing.open && grabbing.owner !== this.owner)) return false;
+        if (grabbing && grabbing !== this && grabbing.open) display.send({ type: "pointer-grab", id: grabbing.number, on: false });
+        grabbing = windows.get(this.number) ?? null;
+        display.send({ type: "pointer-grab", id: this.number, on: true });
+        return true;
+      }
+      /** Whether a pixel surface was attached (such a canvas keeps its own size: no work area). */
+      surface = false;
+      /** The token of the surface attached last (0: none), for a suspended session to attach it again. */
+      surfaceToken = 0;
+      /** A canvas's work area (desktop 0.25.0): the page scrolls it; 0 by 0 takes it away. With a surface (0.28.0), the owner draws what is seen. */
+      setExtent(width: number, height: number): boolean {
+        const none = width === 0 && height === 0;
+        if (!this.open || this.kind !== "canvas" || this.popup || (this.raw && !this.surface)) return false;
+        if (!none && (width < 1 || height < 1 || width > 16384 || height > 16384 || width * height > 16_777_216)) return false;
+        display?.send({ type: "window-extent", id: this.number, width, height, ...(this.surface ? { surface: true } : {}) });
+        return true;
+      }
+      setScroll(x: number, y: number) { if (this.open && this.kind === "canvas") display?.send({ type: "window-scroll", id: this.number, x, y }); }
+      /** A drag out of a canvas (desktop 0.28.0): the page ends it with item-sent, wherever it goes. */
+      startDrag(image: { width: number; height: number; data: Uint8Array }, name: string): Result<void, DesktopError> {
+        if (this.kind !== "canvas" || image.width < 1 || image.height < 1 || image.width > 128 || image.height > 128 || image.data.length !== image.width * image.height * 4) return err("invalid");
+        if (!this.open) return err("closed");
+        display?.send({ type: "canvas-drag", id: this.number, width: image.width, height: image.height, rgba: image.data.slice(), name: name.replace(/[/\\]/g, "") });
+        return ok(undefined);
+      }
+      /** A canvas's owner hears the wheel over it (desktop 0.27.0): the page sends it unless the canvas has raw input or a work area. */
+      setWheel(on: boolean): boolean {
+        if (!this.open || this.kind !== "canvas") return false;
+        display?.send({ type: "window-wheel", id: this.number, on });
+        return true;
+      }
+      setFixed(fixed: boolean) {
+        this.fixed = fixed;
+        if (this.open) display?.send({ type: "window-fixed", id: this.number, fixed });
+      }
+      /**
+       * Moves this window into another window's frame as a tab. Only the owner
+       * may move it, and only into a window that can hold tabs, while tabs are on. Where it is
+       * shown is the page's business: it may still refuse (a window it cannot group).
+       */
+      groupWith(other: number, caller: Caller): boolean {
+        const into = windows.get(other);
+        if (!display || !this.open || who(caller) !== this.owner || !into || into === this) return false;
+        if (!tabsOn(options.get("desktop.style") ?? "", options.get("windows.tabs") ?? "")) return false;
+        if (!GROUPABLE.has(this.kind) || !GROUPABLE.has(into.kind) || this.fixed || into.fixed || this.popup || into.popup) return false;
+        display.send({ type: "window-group", id: this.number, with: other });
+        return true;
+      }
+      setAskClose(ask: boolean) {
+        this.asks = ask;
+        if (this.open) display?.send({ type: "window-ask", id: this.number, ask });
+      }
+      shownFor(pid: number) {
+        if (!this.open || pid < 2) return;
+        this.client = pid;
+        appeared(pid);
+      }
+      setMenuClose(tell: boolean) {
+        if (this.open) display?.send({ type: "window-menu-close", id: this.number, tell });
+      }
+      setTerminalStyle(style: DesktopTerminalStyle) {
+        if (!this.open || !this.tty) return;
+        // (Only what the screen can show: sizes within reason, and colours that are colours.)
+        const colour = (c: string, or: string) => (/^(#[0-9a-f]{3,8}|[a-z]+|rgba?\([\d\s.,%/]+\))$/i.test(c.trim()) ? c.trim() : or);
+        // A terminal nothing has been written to is still being set up: it keeps its size in characters.
+        display?.send({ type: "terminal-style", id: this.number, keep: this.wrote, style: {
+          fontSize: Math.min(72, Math.max(6, style.fontSize)), foreground: colour(style.foreground, "#e5e5e5"), background: colour(style.background, "#000000"),
+          palette: style.palette.slice(0, 16).map((c) => colour(c, "#000000")), scrollback: Math.min(100000, style.scrollback),
+          cursor: style.cursor, blink: style.blink, bell: style.bell,
+        } });
+      }
+      selectedText() { return this.picked; }
+      setToolbar(controls: DesktopControl[]) {
+        if (!this.open) return;
+        // (The toolbar's values sit with a form's: a window is one or the other.)
+        if (this.kind !== "form") this.values = valuesOf(controls);
+        display?.send({ type: "window-toolbar", id: this.number, controls: plainControls(controls) });
+      }
+      setStatus(text: string) { if (this.open) display?.send({ type: "window-status", id: this.number, text }); }
+      setDocument(html: string, base: string, at: string) {
+        if (!this.open || this.kind !== "document") return;
+        this.picked = "";
+        display?.send({ type: "document-set", id: this.number, html, base, at });
+      }
+      frameUrl(url: string) {
+        const href = webAddress(url);
+        if (!this.open || this.kind !== "document") return;
+        this.picked = "";
+        // (Anything that is not a web address is refused at once, as a framed site that will not show is.)
+        if (href) display?.send({ type: "document-frame", id: this.number, url: href });
+        else post(this.owner, event("frame-state", this.number, { text: "refused", index: 1 }));
+      }
+      findText(text: string, matchCase: boolean, backwards: boolean): boolean | Promise<boolean> {
+        if (!this.open || this.kind !== "document" || !text || !display) return false;
+        // The page searches (only it has the document) and answers; a stuck page is not waited for.
+        return new Promise((resolve) => {
+          const request = nextRequest++;
+          const timer = setTimeout(() => { finding.delete(request); resolve(false); }, 5000);
+          finding.set(request, (found) => { clearTimeout(timer); resolve(found); });
+          display.send({ type: "document-find", id: this.number, request, text, matchCase, backwards });
+        });
+      }
+      scrollPosition() { return this.scrolled; }
+      paste(text: string) { if (this.open && this.tty && text) display?.send({ type: "terminal-paste", id: this.number, text }); }
+      clearScrollback() { if (this.open && this.tty) display?.send({ type: "terminal-clear", id: this.number }); }
+      selectAll(all: boolean) { if (this.open && (this.kind === "icons" || this.tty)) display?.send({ type: "window-select", id: this.number, all }); }
+      setLayout(layout: "large" | "small" | "full") { if (this.open && this.kind === "icons") display?.send({ type: "window-layout", id: this.number, layout }); }
+      draw(commands: string) { if (this.open && this.kind === "canvas") display?.send({ type: "window-draw", id: this.number, commands }); }
+      /** Raw input (set-input): whether the owner hears it. */
+      raw = false;
+      /**
+       * A pixel surface: the screen's host finds the buffer by who asks and the token (a process can name
+       * only one it posted itself; a module has none), so only the caller's identity goes with it.
+       */
+      attachSurface(token: number, caller: Caller): Result<void, DesktopError> {
+        if (this.kind !== "canvas") return err("invalid");
+        if (!this.open) return err("closed");
+        this.surface = true;
+        this.surfaceToken = token;
+        display?.send({ type: "surface-attach", id: this.number, owner: who(caller), token });
+        return ok(undefined);
+      }
+      setInput(raw: boolean, text: boolean) {
+        if (!this.open || this.kind !== "canvas") return;
+        this.raw = raw;
+        display?.send({ type: "window-input", id: this.number, raw, text: raw && text });
+      }
+      setPointer(shape: string) { if (this.open && this.kind === "canvas") display?.send({ type: "window-pointer", id: this.number, shape }); }
+      setPointerImage(image: { width: number; height: number; data: Uint8Array }, hotX: number, hotY: number): Result<void, DesktopError> {
+        if (this.kind !== "canvas") return err("invalid");
+        if (image.width < 1 || image.height < 1 || image.width > 128 || image.height > 128 || image.data.length !== image.width * image.height * 4) return err("invalid");
+        if (this.open) display?.send({ type: "window-pointer-image", id: this.number, width: image.width, height: image.height, rgba: image.data.slice(), hotX, hotY });
+        return ok(undefined);
+      }
+      lockPointer(lock: boolean) { if (this.open && this.kind === "canvas") display?.send({ type: "pointer-lock", id: this.number, on: lock }); }
+      closeIfUnused() {
+        if (!this.open || !this.tty || this.wrote) return false;
+        this.shut(true);
+        return true;
+      }
+      setControls(controls: DesktopControl[]) {
+        if (!this.open || this.kind !== "form") return;
+        this.values = valuesOf(controls);
+        display?.send({ type: "window-controls", id: this.number, controls: plainControls(controls) });
+      }
+      /** A form of placed controls (create-form-with): replaced whole; in edit mode the page keeps the selection. */
+      setForm(controls: DesktopPlacedControl[], options: DesktopFormOptions) {
+        if (!this.open || this.kind !== "form") return;
+        this.values = valuesOf(controls.map((p) => p.control));
+        this.groups = groupsOf(controls, this.values);
+        display?.send({ type: "window-controls", id: this.number, controls: placedControls(controls, options), layout: formLayout(options) });
+      }
+      /** Some of a form's controls changed in place (desktop 0.23.0): the rest, and what the user left in them, untouched. */
+      updateControls(controls: DesktopControl[]) {
+        if (!this.open || this.kind !== "form" || controls.length === 0) return;
+        for (const [name, value] of valuesOf(controls)) if (this.values.has(name)) { this.values.set(name, value); if (value === "on") this.chose(name); }
+        display?.send({ type: "form-update", id: this.number, controls: plainControls(controls) });
+      }
+      /** A radio of a group put on: the page puts the others of its group off, and so do the values kept here. */
+      chose(name: string) {
+        const group = this.groups.get(name);
+        if (group) for (const [other, g] of this.groups) if (g === group && other !== name) this.values.set(other, "off");
+      }
+      editControls(edit: boolean, grid: number) {
+        if (this.open && this.kind === "form") display?.send({ type: "form-edit", id: this.number, on: edit, grid: Math.min(256, grid) });
+      }
+      getValues(): [string, string][] { return [...this.values]; }
+      setRows(rows: DesktopRow[]) {
+        if (this.open && this.kind === "table") display?.send({ type: "window-rows", id: this.number, rows: rows.map((r) => ({ label: r.label, value: r.value, bar: r.bar, heading: r.heading, extra: r.extra })) });
+      }
+      setTitle(title: string) {
+        if (!this.open) return;
+        this.title = title;
+        display?.send({ type: "window-title", id: this.number, title });
+        announce(this, "title");
+      }
+      terminal(): Result<FsDescriptorImpl, DesktopError> {
+        if (!this.open) return err("closed");
+        return this.tty ? ok(this.tty.open()) : err("invalid");
+      }
+      close() { this.shut(true); }
+      drop() { this.shut(true); }
+      /** `tell` is false when the screen has already taken the window away. */
+      shut(tell: boolean) {
+        if (!this.open) return;
+        const listed = this.listed;
+        this.open = false;
+        clearTimeout(this.closing);
+        windows.delete(this.number);
+        if (listed) announce(this, "closed", true);
+        // (A grab goes with its window: the screen lets go of it as the window goes.)
+        if (grabbing === this) grabbing = null;
+        // (Asked before the hang-up, which may end the foreground group at once.)
+        const group = this.shell ? this.tty?.state().foreground ?? 0 : 0;
+        const tasks = group ? procs.listAsync() : null;
+        this.tty?.hangUp();
+        if (this.tty) terminals.remove(deviceNumber(4, this.ttyNumber), this.tty);
+        if (tasks) void tasks.then((list) => endSession(list, group, this.owner)).catch(() => {});
+        if (tell) display?.send({ type: "window-close", id: this.number });
+        // A save box that was dropped on another program has now been saved from: that program is told.
+        const to = handing.get(this.number);
+        handing.delete(this.number);
+        // (A save that may go through a pipe: the sender may take its end just after it closes the box, as the Toolbox's
+        // save box does; until it does, the file in /tmp is waited for as before.)
+        const piped = to ? [...transfers].find(([, t]) => t.window === this.number && t.write)?.[0] : undefined;
+        if (to) void offerWhenSaved(to, piped).catch(() => {});
+      }
+    }
+    // Icons their owner is about to hand to a program it is starting (icon.promise), each with the batch it was
+    // promised in. The program asks for its icons as soon as it runs, and the owner can hand them over only once it
+    // has the program's pid: whichever is quicker, take-icons answers when the handing over is done. A process that
+    // asks waits until a batch has gone to it whole, or nothing is promised any more (PROMISE_MS at most).
+    const promised = new Map<number, string>();
+    const asking = new Set<{ pid: number; done: () => void }>();
+    const whole = (batch: string) => ![...promised.values()].includes(batch);
+    const kept = (icon: number, to?: number) => {
+      const batch = promised.get(icon);
+      if (batch === undefined) return;
+      promised.delete(icon);
+      for (const a of [...asking]) if (promised.size === 0 || (a.pid === to && whole(batch))) a.done();
+    };
+    class Icon implements DesktopIconImpl {
+      readonly number: number;
+      /** Who hears its events: the creator, or the process it was handed to. */
+      owner: number;
+      side = "right";
+      /** An applet: a drawing area on the bar (create-applet). */
+      applet = false;
+      /** Handed to a process (hand-to): who it goes back to, and whether that process has yet to take it. */
+      giver: number | null = null;
+      untaken = false;
+      /** The batch it was last promised in (icon.promise). */
+      batch = "";
+      constructor(owner: number, number = numberFor(owner)) { this.owner = owner; this.number = number; }
+      id() { return this.number; }
+      setName(name: string) { if (icons.has(this.number)) display?.send({ type: "icon-name", id: this.number, name }); }
+      draw(commands: string) { if (this.applet && icons.has(this.number)) display?.send({ type: "applet-draw", id: this.number, commands }); }
+      setWidth(width: number) { if (this.applet && icons.has(this.number) && appletWidth(width)) display?.send({ type: "applet-width", id: this.number, width }); }
+      setWheel(on: boolean) { if (this.applet && icons.has(this.number)) display?.send({ type: "applet-wheel", id: this.number, on }); }
+      remove() { kept(this.number); if (icons.delete(this.number)) display?.send({ type: "icon-remove", id: this.number }); }
+      drop() { this.remove(); }
+      promise(batch: number, caller: Caller) {
+        if (caller.kind === "process" || !icons.has(this.number)) return;
+        promised.set(this.number, this.batch = `${who(caller)}:${batch}`);
+      }
+      handTo(pid: number, wake: DesktopEvent, caller: Caller) {
+        if (caller.kind === "process" || !icons.has(this.number) || pid <= 0) return false;
+        // Handed to that process already: this is one more event for it (something done to the icon that reached
+        // the giver while the icon was on its way over). The icon stays as it is; nothing the process has is forgotten.
+        if (this.giver !== null && this.owner === pid) { post(pid, { ...wake, target: this.number }); return true; }
+        this.takeBack();
+        this.giver = this.owner;
+        this.owner = pid;
+        this.untaken = true;
+        post(pid, { ...wake, target: this.number });
+        kept(this.number, pid);
+        return true;
+      }
+      /** Back to whoever handed it over (what the process has not collected is forgotten). */
+      takeBack() {
+        kept(this.number);
+        if (this.giver === null) return;
+        const q = queues.get(this.owner);
+        if (q && this.untaken) q.events = q.events.filter((e) => e.target !== this.number);
+        this.owner = this.giver;
+        this.giver = null;
+        this.untaken = false;
+      }
+    }
+    /** A process's handle on an icon handed to it: letting go of it gives the icon back. */
+    class Taken implements DesktopIconImpl {
+      readonly icon: Icon;
+      readonly owner: number;
+      constructor(icon: Icon) { this.icon = icon; this.owner = icon.owner; }
+      #mine() { return this.icon.owner === this.owner && this.icon.giver !== null; }
+      id() { return this.icon.number; }
+      setName(name: string) { if (this.#mine()) this.icon.setName(name); }
+      draw(commands: string) { if (this.#mine()) this.icon.draw(commands); }
+      setWidth(width: number) { if (this.#mine()) this.icon.setWidth(width); }
+      setWheel(on: boolean) { if (this.#mine()) this.icon.setWheel(on); }
+      remove() { if (this.#mine()) this.icon.takeBack(); }
+      drop() { this.remove(); }
+      promise() {}
+      handTo() { return false; }
+      takeBack() { this.remove(); }
+    }
+    /** The desktop's stored options. The screen keeps them between sessions. */
+    const options = new Map<string, string>(display?.options ?? []);
+    /** The stored options changed since the Filer last wrote the user's Choices: the page's set, given in
+     * the hello, and kept here by the same rule as the page keeps it (a stored option set adds its name; the Filer's report
+     * of what it wrote takes out the names it holds as they are now). */
+    const unsaved = new Set<string>((options.get(UNSAVED_OPTION) ?? "").split("\n").filter((n) => n !== ""));
+    options.delete(UNSAVED_OPTION);
+    /** A style preset as it reads: stored, or else the style's. */
+    const preset = (name: "desktop.workspaces" | "windows.iconise-to" | typeof BAR_LAYOUT) => presetOf(name, options.get("desktop.style") ?? "", options.get(name) ?? "");
+    /** The theme's colours and sizes as the screen last reported them, for applets ("bar-bg", ...). */
+    const themeValues = new Map<string, string>();
+    /** The page has a new version of OSSys ready for the next start (the read-only option "system.update" reads "ready"). */
+    let updateReady = false;
+    /** What the last "Check for updates" found (set-option("system.update", "check")): "checking", "current", "offline",
+     * "none" (no service worker, as under the dev server) or "failed"; "" before any. "system.update" reads it unless one is ready. */
+    let updateCheck = "";
+    /** The account behind the sign-in gate, as the page was told it: JSON (login, name, email, role,
+     *  networking, expires, url), "" with no gate. Read-only (system.account): Configure's Account section shows it. */
+    let account = "";
+    /** What programs have for graphics ("system.graphics"), asked of the page the first time it is read, never at boot. */
+    let graphics: string | Promise<string> | undefined;
+    let graphicsHeard: ((text: string) => void) | undefined;
+    const graphicsOption = (): string | Promise<string> => {
+      if (graphics !== undefined) return graphics;
+      if (!display) return "unknown";
+      const asked = new Promise<string>((heard) => {
+        graphicsHeard = (text) => { graphics = text; graphicsHeard = undefined; heard(text); };
+        // (Not kept if the page never answers: the next read asks again.)
+        setTimeout(() => { if (graphics === asked) { graphics = undefined; graphicsHeard = undefined; heard("unknown"); } }, 3000);
+      });
+      graphics = asked;
+      display.send({ type: "option", name: "system.graphics", value: "probe" });
+      return asked;
+    };
+    /** The host browser's own reduced-motion preference, as the screen reports it ("on" or "off"; "" before it has). */
+    let browserMotion = "";
+    /** Reduced motion as programs should honour it (the read-only option "system.reduced-motion"): the stored
+     * desktop.reduced-motion, "on" or "off"; unset, the browser's preference. */
+    const reducedMotion = () => {
+      const stored = options.get(REDUCED_MOTION);
+      return stored === "on" || stored === "off" ? stored : browserMotion === "on" ? "on" : "off";
+    };
+    /** The read-only options CloudFS sets: how /home stands, and what may be offered for it. */
+    const home = new Map<string, string>();
+    /** Who watches which options (watch-options). */
+    const optionWatches = new Set<{ owner: number; names: string[]; drop(): void }>();
+    /** Tells the watchers of an option that it was set (once, until they collect it). */
+    const optionSet = (name: string) => {
+      for (const w of optionWatches) {
+        // ("*" stands for every option: the Filer keeps the user's Choices.)
+        if (!w.names.some((n) => n === name || n === "*" || (n.endsWith(".") && name.startsWith(n)))) continue;
+        const last = queue(w.owner).events.at(-1);
+        if (!(last?.kind === "option-changed" && last.text === name)) post(w.owner, event("option-changed", 0, { text: name }));
+      }
+    };
+    /** The window list: who watches it, who shows iconised windows, and the workspace shown. */
+    const listWatches = new Set<{ owner: number; drop(): void }>();
+    const presenters = new Set<{ owner: number; drop(): void }>();
+    let workspace = 0;
+    const workspaces = () => Number(preset("desktop.workspaces"));
+    /** What each owner is called in a task list: a module's title, or a process's task name (looked up when first wanted). */
+    const taskNames = new Map<number, string>();
+    /** Tells the window list's watchers that something about a listed window changed (or, `gone`, that it closed). */
+    const announce = (win: Window, what: string, gone = false) => {
+      if (!gone && !win.listed) return;
+      for (const w of listWatches) {
+        const last = queue(w.owner).events.at(-1);
+        if (!(last?.kind === "windows-changed" && last.target === win.number && last.text === what)) post(w.owner, event("windows-changed", win.number, { text: what }));
+      }
+    };
+    const tellWorkspace = () => { for (const w of listWatches) post(w.owner, event("workspace-changed", 0, { index: workspace, x: workspaces() })); };
+    /** Where an iconised window goes now: to the task list only while one is there to show it, so that none is ever lost. */
+    let iconiseTo: "pinboard" | "task list" = "pinboard";
+    const placeIconised = () => {
+      const now = preset("windows.iconise-to") === "task list" && presenters.size > 0 ? "task list" : "pinboard";
+      if (now === iconiseTo) return;
+      iconiseTo = now;
+      display?.send({ type: "iconise-to", where: now });
+    };
+    /** A window just made: its title, where it is, and the window list told. */
+    /**
+     * Starts the user is waiting for (`starting`), by pid: each one's end. A start
+     * ends when it, or any process started after it (an X server started on the program's
+     * connection), puts up a window, an icon or a menu, or a window is said to be shown for one
+     * of those (`shown-for`: an X server already running says whose window it has made); when it
+     * ends; when the page says the user clicked while the dots showed; or after STARTING_MOST_MS.
+     * While any is left, the page shows the busy dots (after a quarter of a second, its own rule),
+     * told by the unstored option STARTING. Module owners are negative: never later.
+     */
+    const starts = new Map<number, () => void>();
+    const appeared = (owner: number) => { for (const [pid, end] of starts) if (owner >= pid) end(); };
+    const register = (win: Window, title: string, caller: Caller) => {
+      if (win.kind !== "terminal" || win.shown) appeared(win.owner);
+      windows.set(win.number, win);
+      win.title = title;
+      win.workspace = TRANSIENT.has(win.kind) ? -1 : workspace;
+      if (caller.kind !== "process") taskNames.set(win.owner, caller.name);
+      announce(win, "opened");
+    };
+    const sprite = (win: Window, task: string) => (win.kind === "terminal" ? "terminal" : win.kind === "icons" ? "directory" : `!${task.toLowerCase()}`);
+    /**
+     * Programs learn the time zone from TZ. The page works the rule out (the zone chosen in Configure, or the
+     * browser's) and says it at the start and whenever the choice changes; `zoneHeard` is who waits for that.
+     */
+    const setZone = async (rule: string) => { await (await ctx.lookup("ossys:system/env@1")).setAsync("TZ", rule); };
+    let zoneHeard: (() => void) | null = null;
+    performance.mark("ossys:wimp start");
+    if (display) await setZone(display.tz ?? "UTC0");
+    performance.mark("ossys:wimp zone");
+    const plainControls = (controls: DesktopControl[]) => controls.map((c) => ({ kind: c.kind, name: c.name, label: c.label, value: c.value, options: [...c.options] }));
+    /** Controls with a place (create-form-with), sizes kept to what a screen could show. */
+    const clampPx = (n: number) => Math.max(-4096, Math.min(8192, n | 0));
+    /** With what may be typed into each (desktop 0.24.0): characters allowed, and the most. */
+    const placedControls = (controls: DesktopPlacedControl[], options: DesktopFormOptions) => {
+      const rules = new Map((options.validation ?? []).map((v) => [v.name, v]));
+      return controls.map((p) => {
+        const rule = rules.get(p.control.name);
+        return { ...plainControls([p.control])[0]!,
+          place: { x: clampPx(p.x), y: clampPx(p.y), width: clampPx(p.width), height: clampPx(p.height), nextTo: p.nextTo, group: p.group, help: p.help,
+            ...(rule && (rule.allow || rule.most) ? { allow: rule.allow.slice(0, 1024), most: Math.min(rule.most, 1 << 20) } : {}) } };
+      });
+    };
+    /** A placed form's radios of a group, by name; and only the last of a group given "on" kept on, as the page shows it. */
+    const groupsOf = (controls: DesktopPlacedControl[], values: Map<string, string>) => {
+      const groups = new Map(controls.filter((p) => p.control.kind === "radio" && p.group).map((p) => [p.control.name, p.group]));
+      const on = new Map<string, string>();
+      for (const [name, group] of groups) if (values.get(name) === "on") on.set(group, name);
+      for (const [name, group] of groups) if (on.has(group) && on.get(group) !== name) values.set(name, "off");
+      return groups;
+    };
+    const formLayout = (o: DesktopFormOptions) => ({ absolute: o.absolute, width: Math.min(8192, o.width), height: Math.min(8192, o.height), closable: o.closable });
+    /** What a form's get-values answers: each control the user can set (or a display field shows), by name. */
+    const valuesOf = (controls: DesktopControl[]) => new Map(controls.filter((c) => !UNVALUED.has(c.kind)).map((c) => [c.name, c.value]));
+    /** While programs are being asked whether the session may end: takes each one's answer. */
+    let quitAnswer: ((owner: number, agree: boolean) => void) | null = null;
+    /** The window holding the pointer grab, if any. */
+    let grabbing: Window | null = null;
+    /** Who showed the menu that is up, and so who hears what is chosen from it. */
+    let menuOwner: number | null = null;
+    const windows = new Map<number, Window>();
+    /** Where something dropped on a viewer goes: into a directory if it was dropped on one's icon, else the viewer's own. */
+    const dropDirectory = (win: Window, index: number): string => {
+      const onto = index >= 0 ? win.items[index] : undefined;
+      return onto && /^directory(\t|$)/.test(onto.sprite) ? onto.data : win.data;
+    };
+    /** Save boxes whose icon was dropped on another program: who gets the file, once it is saved. */
+    const handing = new Map<number, { owner: number; path: string }>();
+    /** Who hands saves over through a pipe (use-transfers; desktop 0.30.0). */
+    const transferers = new Set<{ owner: number; send: boolean; receive: boolean; drop(): void }>();
+    /**
+     * Saves being handed over through a pipe, by number: the pipe's ends until each is taken (the Wimp holds the
+     * handles, never the bytes, which go from the sender to the receiver), the sender's window, and the path in /tmp
+     * the file would have had.
+     */
+    const transfers = new Map<number, { from: number; window: number; to: number; path: string; read: FsDescriptor | null; write: FsDescriptor | null; timer: ReturnType<typeof setTimeout> }>();
+    let nextTransfer = 1;
+    const dropTransfer = (n: number) => {
+      const t = transfers.get(n);
+      if (!t) return;
+      transfers.delete(n);
+      clearTimeout(t.timer);
+      for (const end of [t.read, t.write]) if (end) void end.dropAsync().catch(() => {});
+    };
+    let clipboard = "";
+    /** Who watches the clipboard (watch-clipboard), and telling them it was set by someone else (`by`; null: the user, on the page). */
+    const clipboardWatches = new Set<{ owner: number; drop(): void }>();
+    const clipboardSet = (by: number | null) => {
+      for (const w of clipboardWatches) {
+        if (w.owner === by || queue(w.owner).events.at(-1)?.kind === "clipboard-changed") continue;
+        post(w.owner, event("clipboard-changed", 0));
+      }
+    };
+    /** Pictures the screen has been asked to turn into pixels, by request number: what to do with each answer. */
+    const rasterising = new Map<number, (r: Result<{ width: number; height: number; data: Uint8Array }, DesktopError>) => void>();
+    /** Searches in document windows the page has been asked for, by request number. */
+    const finding = new Map<number, (found: boolean) => void>();
+    let nextRequest = 1;
+    /**
+     * Offers a handed-over file to the program it was dropped on, once it is there. (The
+     * sender may put its save box away a moment before it has written the file; and if the
+     * box was closed without saving, there is nothing to offer.)
+     */
+    const offerWhenSaved = async (to: { owner: number; path: string }, piped?: number) => {
+      for (let tries = 0; tries < 30; tries++) {
+        // (Its sender took the pipe: the receiver has been offered that instead.)
+        if (piped !== undefined && !transfers.get(piped)?.write) return;
+        const root = await fs.rootAsync();
+        const there = root.ok && (await root.value.statAtAsync(to.path.slice(1))).ok;
+        if (root.ok) await root.value.dropAsync().catch(() => {});
+        if (there) {
+          if (piped !== undefined) dropTransfer(piped);
+          return post(to.owner, event("file-offered", 0, { text: to.path }));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (piped !== undefined && transfers.get(piped)?.write) dropTransfer(piped);
+    };
+    const icons = new Map<number, Icon>();
+    /** Who holds a bar-edit: while anyone does, the screen lets the bar be edited in place. */
+    const barEditors = new Set<{ owner: number }>();
+    let barMenuAt = -Infinity;
+    /** Puts an icon on the bar: for a layout entry if `entry` is given, else on a side, known by the task that made it. */
+    const addIcon = async (name: string, sprite: string, side: "left" | "right" | "far-right", caller: Caller, entry?: string) => {
+      const place: BarPlace = entry ? { entry } : await taskOf(caller);
+      const icon = new Icon(who(caller));
+      icon.side = side;
+      icons.set(icon.number, icon);
+      appeared(icon.owner);
+      display!.send({ type: "icon-add", id: icon.number, name, sprite, side, ...place });
+      return ok(icon);
+    };
+    /** The task a process is (Edit, for !Edit's program), by which the page finds its application in the bar's layout. */
+    const taskOf = async (caller: Caller): Promise<BarPlace> => {
+      const task = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.name : undefined;
+      return task ? { task } : {};
+    };
+
+    if (display) {
+      display.onEvent = (e) => {
+        if (e.type === "bar-edit") {
+          for (const editor of barEditors) post(editor.owner, event("bar-edit", 0, { text: e.layout }));
+          // With nobody editing the bar, applications dropped on it are the pinboard's owner's (the Filer's) to put on
+          // it and run: `target` is the pinboard, `index` the line of the layout where the first dropped entry is, `x` how many.
+          const pinboard = barEditors.size === 0 && e.drop ? [...windows.values()].find((w) => w.kind === "pinboard") : undefined;
+          if (pinboard && e.drop) post(pinboard.owner, event("bar-edit", pinboard.number, { text: e.layout, index: e.drop.at, x: e.drop.count }));
+          return;
+        }
+        if (e.type === "bar-menu") {
+          const pinboard = [...windows.values()].find((w) => w.kind === "pinboard");
+          if (pinboard) post(pinboard.owner, event("bar-menu", pinboard.number));
+          // (Pressed in the moment before the pinboard's program is up: it hears of it when it is.)
+          else barMenuAt = performance.now();
+          return;
+        }
+        if (e.type === "icon-click") {
+          const icon = icons.get(e.id);
+          if (icon) post(icon.owner, event("icon-click", e.id, { button: e.button, text: e.ctrl ? "ctrl" : "" }));
+          return;
+        }
+        if (e.type === "pointer" && e.icon) {
+          // In an applet: as in a canvas window, with the applet as the target.
+          const icon = icons.get(e.id);
+          if (!icon) return;
+          const kind = e.phase === "down" ? "pointer-down" : e.phase === "up" ? "pointer-up" : "pointer-move";
+          const q = queue(icon.owner);
+          if (kind === "pointer-move" && q.events.at(-1)?.kind === "pointer-move" && q.events.at(-1)?.target === e.id) q.events.pop();
+          post(icon.owner, event(kind, e.id, { button: e.button, x: e.x, y: e.y, shift: e.shift === true, text: e.ctrl ? "ctrl" : "", index: kind === "pointer-down" ? e.clicks ?? 1 : -1 }));
+          return;
+        }
+        if (e.type === "applet-wheel") {
+          // (Only from an applet whose owner asked, icon.set-wheel, or a canvas whose owner did, window.set-wheel: ids are one count.)
+          const owner = icons.get(e.id)?.owner ?? windows.get(e.id)?.owner;
+          if (owner !== undefined && e.notches) post(owner, event("applet-wheel", e.id, { x: e.x, y: e.y, index: e.notches }));
+          return;
+        }
+        if (e.type === "applet-size") {
+          const icon = icons.get(e.id);
+          if (icon) post(icon.owner, event("window-resized", e.id, { x: e.width, y: e.height }));
+          return;
+        }
+        if (e.type === "time-zone") {
+          void setZone(e.rule).catch(() => {}).then(() => zoneHeard?.());
+          return;
+        }
+        if (e.type === "theme-values") {
+          let changed = false;
+          for (const [name, value] of e.values) {
+            // (Not the theme's: the browser's motion preference, which system.reduced-motion follows while unset.)
+            if (name === "reduced-motion") {
+              const was = reducedMotion();
+              browserMotion = value;
+              if (reducedMotion() !== was) optionSet("system.reduced-motion");
+              continue;
+            }
+            if (themeValues.get(name) === value) continue;
+            themeValues.set(name, value);
+            changed = true;
+          }
+          if (changed) optionSet("theme.");
+          return;
+        }
+        if (e.type === "workspace") {
+          if (e.current === workspace || e.current < 0 || e.current >= workspaces()) return;
+          workspace = e.current;
+          tellWorkspace();
+          return;
+        }
+        if (e.type === "host-chosen") {
+          // What the user chose on their computer (choose-from-host), for whoever asked.
+          if (e.paths.length > 0) post(e.owner, event("host-chosen", 0, { text: e.paths.join("\n") }));
+          return;
+        }
+        if (e.type === "system") {
+          if (e.name === "system.graphics") graphicsHeard?.(e.value);
+          if (e.name === "system.account" && e.value !== account) {
+            account = e.value;
+            optionSet("system.account");
+          }
+          if (e.name === "system.suspend") suspendHeard?.(e.value);
+          // (The page's answer to the suspended sessions offered on its card, for the Filer, which watches every option.)
+          if (e.name === "system.session-chosen") {
+            options.set(e.name, e.value);
+            optionSet(e.name);
+          }
+          if (e.name === "system.update") {
+            if (e.value === "ready") updateReady = true;
+            updateCheck = e.value;
+            optionSet("system.update");
+          }
+          return;
+        }
+        if (e.type === "update-ready") {
+          if (!updateReady) { updateReady = true; optionSet("system.update"); }
+          return;
+        }
+        if (e.type === "window-tasks") {
+          // The page's window switcher names each window's task, as the window list does (task names looked up once, when first wanted).
+          void (async () => {
+            const wins = e.ids.map((id) => windows.get(id)).filter((w): w is Window => w !== undefined && w.open);
+            if (wins.some((w) => !taskNames.has(w.owner))) for (const p of await procs.listAsync().catch(() => [])) taskNames.set(p.pid, p.name);
+            display?.send({ type: "window-tasks", tasks: wins.map((w) => { const task = taskNames.get(w.owner) ?? "?"; return { id: w.number, task, sprite: sprite(w, task) }; }) });
+          })();
+          return;
+        }
+        if (e.type === "starting-over") {
+          // The user clicked while the dots showed: whatever is still awaited, they have stopped waiting for it.
+          for (const end of [...starts.values()]) end();
+          return;
+        }
+        if (e.type === "options") {
+          // (From the page: the user's Choices, read from their storage. Watchers hear of each that changed.)
+          const changed = e.values.filter(([name, value]) => options.get(name) !== value);
+          for (const [name, value] of e.values) options.set(name, value);
+          display.options = [...options];
+          for (const [name] of changed) optionSet(name);
+          return;
+        }
+        if (e.type === "help") {
+          for (const h of helpers) post(h.owner, event("help", 0, { text: e.text }));
+          return;
+        }
+        if (e.type === "rasterised") {
+          rasterising.get(e.request)?.(e.pixels ? ok({ width: e.width, height: e.height, data: e.pixels }) : err("invalid"));
+          rasterising.delete(e.request);
+          return;
+        }
+        if (e.type === "clipboard") {
+          clipboard = e.text;
+          clipboardSet(null);
+          return;
+        }
+        if (e.type === "document-found") {
+          finding.get(e.request)?.(e.found);
+          finding.delete(e.request);
+          return;
+        }
+        if (e.type === "save-drop") {
+          // Straight to another program: the sender saves in /tmp, and the receiver is told when the save box closes.
+          const from = windows.get(e.from);
+          const owner = e.icon ? icons.get(e.id)?.owner : windows.get(e.id)?.owner;
+          // (A drag out of a canvas, desktop 0.28.0, always ends with item-sent: over its owner's own window, or nowhere, with no path.)
+          if (from?.kind === "canvas" && (owner === undefined || owner === from.owner)) return post(from.owner, event("item-sent", from.number, { index: owner === undefined || e.icon ? 0 : e.id, x: e.x ?? 0, y: e.y ?? 0 }));
+          if (!from || owner === undefined || owner === from.owner) return;
+          const path = `/tmp/${e.name.replace(/[/\\]/g, "") || "Scrap"}`;
+          handing.set(from.number, { owner, path });
+          // (Both may hand it over through a pipe: the sender is told the transfer's number with the path.)
+          const piped = [...transferers].some((t) => t.owner === from.owner && t.send) && [...transferers].some((t) => t.owner === owner && t.receive);
+          // (Whatever an earlier hand-over left there goes first, so that it cannot be taken for this one.)
+          void (async () => {
+            const root = await fs.rootAsync();
+            if (root.ok) { await root.value.unlinkAtAsync(path.slice(1)); await root.value.dropAsync(); }
+            let index = -1;
+            if (piped && handing.get(from.number)?.path === path) {
+              const [read, write] = await procs.pipeAsync();
+              index = nextTransfer++;
+              transfers.set(index, { from: from.owner, window: from.number, to: owner, path, read, write, timer: setTimeout(() => dropTransfer(index), TRANSFER_MS) });
+            }
+            post(from.owner, event("item-sent", from.number, { text: path, index }));
+          })().catch(() => {});
+          return;
+        }
+        if (e.type === "hotkey") {
+          // For whoever owns the system's icon, at the far right.
+          for (const icon of icons.values()) if (icon.side === "far-right" && !icon.applet) post(icon.owner, event("hotkey", icon.number, { text: e.name }));
+          return;
+        }
+        if (e.type === "menu-drop") {
+          // A menu's save box dropped on a viewer: its owner is told the path, as if it had been typed.
+          const onto = e.icon ? undefined : windows.get(e.id);
+          if (menuOwner === null) return;
+          if (onto?.kind === "icons") { post(menuOwner, event("menu-choice", 0, { index: e.index, text: `${dropDirectory(onto, e.over).replace(/\/$/, "")}/${e.name}` })); return; }
+          // On another program's window or icon-bar icon: handed straight to it, as a save box window's is
+          // (see "save-drop"): the menu's owner saves in /tmp, and the other program is offered the file.
+          const owner = e.icon ? icons.get(e.id)?.owner : onto?.owner;
+          if (owner === undefined || owner === menuOwner) return;
+          const to = { owner, path: `/tmp/${e.name.replace(/[/\\]/g, "") || "Scrap"}` };
+          const saver = menuOwner;
+          void (async () => {
+            const root = await fs.rootAsync();
+            if (root.ok) { await root.value.unlinkAtAsync(to.path.slice(1)); await root.value.dropAsync(); }
+            post(saver, event("menu-choice", 0, { index: e.index, text: to.path }));
+            await offerWhenSaved(to);
+          })().catch(() => {});
+          return;
+        }
+        if (e.type === "menu-choice") {
+          if (menuOwner !== null) post(menuOwner, event("menu-choice", 0, { index: e.index, text: e.text ?? "", x: e.keep ? 1 : 0 }));
+          if (!e.keep) menuOwner = null;
+          return;
+        }
+        if (e.type === "item-drop" && e.icon) {
+          // Dropped on an icon-bar icon: its owner is told (the sender, which has no directory to hear of, is not).
+          const icon = icons.get(e.id);
+          if (icon) post(icon.owner, event("item-drop", e.id, { index: -1, text: e.data, shift: e.shift === true }));
+          return;
+        }
+        const win = windows.get(e.id);
+        if (!win) return;
+        if (e.type === "window-close-request") {
+          // The owner is asked, but not waited for: if it does not even collect the question, it
+          // is stuck, and the window goes.
+          clearTimeout(win.closing);
+          win.closing = setTimeout(() => {
+            win.shut(true);
+            post(win.owner, event("window-closed", e.id));
+          }, CLOSE_GRACE_MS);
+          post(win.owner, event("close-request", e.id));
+        } else if (e.type === "window-close-menu") {
+          post(win.owner, event("close-menu", e.id, { button: 2 }));
+        } else if (e.type === "box-choice") {
+          win.shut(true);
+          post(win.owner, event("box-choice", e.id, { index: e.index, text: e.text }));
+        } else if (e.type === "window-closed") {
+          win.shut(false);
+          post(win.owner, event("window-closed", e.id));
+        } else if (e.type === "window-focus") {
+          // (A window with raw input hears of the keyboard from the keyboard itself: focus-in, below.)
+          if (!win.raw) post(win.owner, event("window-focus", e.id));
+        } else if (e.type === "input") {
+          if (!win.raw || win.kind !== "canvas") return;
+          const kind = RAW_KIND[e.kind];
+          if (!kind) return;
+          if (kind === "grab-ended" && grabbing === win) grabbing = null;
+          const details: Details = { ...NO_DETAILS, code: e.code, key: e.key, location: e.location, modifiers: e.mods, buttons: e.buttons, repeat: e.repeat, time: e.time >>> 0, dx: e.dx, dy: e.dy };
+          const q = queue(win.owner);
+          const last = q.events.at(-1);
+          // Movements not yet collected collapse into the latest, distances (pointer lock) added up.
+          if (kind === "pointer-move" && last?.kind === "pointer-move" && last.target === e.id && last.details) {
+            q.events.pop();
+            details.dx += last.details.dx;
+            details.dy += last.details.dy;
+          }
+          const keyish = kind === "key-down" || kind === "key-up";
+          post(win.owner, { ...event(kind, e.id, {
+            button: e.button, x: e.x, y: e.y, index: kind === "pointer-down" ? e.clicks : -1,
+            text: keyish ? e.key : kind === "text-input" || kind === "pointer-lock" ? e.text : (e.mods & 2) !== 0 ? "ctrl" : "", shift: (e.mods & 1) !== 0,
+          }), details });
+          // (An X server's window acted on is the user acting on the client it was shown for, too: so a GTK program's
+          // print or download, written by it or a child, goes at once, as one of the Wimp's own programs' does.)
+          if (win.client && GESTURES.has(kind)) gestures.set(win.client, Date.now());
+        } else if (e.type === "window-state") {
+          // How the screen has the window now: the window list hears what changed.
+          const was = { shown: win.shown, workspace: win.workspace, iconised: win.iconised, focused: win.focused, group: win.group, front: win.front, place: JSON.stringify(win.place) };
+          const listed = win.listed;
+          Object.assign(win, { shown: e.shown, workspace: e.workspace, iconised: e.iconised, focused: e.focused, group: e.group, front: e.front, place: { x: e.x, y: e.y, width: e.width, height: e.height, z: e.z } });
+          // (A window made with create-canvas-with hears that it was iconised or brought back.)
+          if (win.managed && was.iconised !== win.iconised) post(win.owner, event("window-iconised", e.id, { index: win.iconised ? 1 : 0 }));
+          if (!listed) announce(win, "opened");
+          else if (!win.listed) announce(win, "closed", true);
+          else {
+            if (was.iconised !== win.iconised) announce(win, win.iconised ? "iconised" : "restored");
+            if (was.focused !== win.focused) announce(win, "focus");
+            if (was.workspace !== win.workspace) announce(win, "workspace");
+            if (was.group !== win.group || was.front !== win.front) announce(win, "group");
+            if (was.place !== JSON.stringify(win.place)) announce(win, "moved");
+          }
+        } else if (e.type === "item-click") {
+          const kind = e.button === 2 ? "window-menu" : e.double ? "item-open" : "item-click";
+          post(win.owner, event(kind, e.id, { button: e.button, index: e.index, shift: e.shift === true, text: e.link ?? (e.selection ?? []).join(",") }));
+        } else if (e.type === "document-link") {
+          post(win.owner, event("document-link", e.id, { button: 1, text: e.url, shift: e.shift === true }));
+        } else if (e.type === "document-scroll") {
+          win.scrolled = Math.max(0, Math.round(e.y));
+        } else if (e.type === "frame-state") {
+          post(win.owner, event("frame-state", e.id, { text: e.state, index: e.certain ? 1 : 0 }));
+        } else if (e.type === "item-drop" && e.index === -2) {
+          // A form's button dragged onto another of its owner's windows (desktop 0.23.0): only between one owner's own windows.
+          const from = windows.get(e.from);
+          if (from?.kind === "form" && from !== win && from.owner === win.owner) post(win.owner, event("item-drop", e.id, { index: -2, text: e.data, x: e.x ?? 0, y: e.y ?? 0 }));
+        } else if (e.type === "item-drop") {
+          post(win.owner, event("item-drop", e.id, { index: e.index, text: e.data, shift: e.shift === true, x: e.x ?? 0, y: e.y ?? 0 }));
+          // The sender hears where it went. From a save box, that makes the path to save to.
+          const from = windows.get(e.from);
+          if (from) {
+            const text = e.data.startsWith("save:") ? `${dropDirectory(win, e.index).replace(/\/$/, "")}/${e.data.slice(5)}` : win.data;
+            post(from.owner, event("item-sent", from.number, { text }));
+          }
+        } else if (e.type === "pointer") {
+          const kind = e.phase === "down" ? "pointer-down" : e.phase === "up" ? "pointer-up" : "pointer-move";
+          const q = queue(win.owner);
+          const last = q.events.at(-1);
+          // A program that is slow to collect movements gets the latest, not a backlog.
+          if (kind === "pointer-move" && last?.kind === "pointer-move" && last.target === e.id) q.events.pop();
+          post(win.owner, event(kind, e.id, { button: e.button, x: e.x, y: e.y, shift: e.shift === true, text: e.ctrl ? "ctrl" : "", index: kind === "pointer-down" ? e.clicks ?? 1 : -1 }));
+        } else if (e.type === "key") {
+          post(win.owner, event("key-press", e.id, { text: e.key }));
+        } else if (e.type === "window-moved") {
+          if (win.managed) post(win.owner, event("window-moved", e.id, { x: e.x, y: e.y }));
+        } else if (e.type === "window-resized") {
+          post(win.owner, event("window-resized", e.id, { x: e.width, y: e.height }));
+        } else if (e.type === "window-scrolled") {
+          // (A program slow to collect them gets the latest, not a backlog.)
+          const q = queue(win.owner), last = q.events.at(-1);
+          if (last?.kind === "window-scrolled" && last.target === e.id) q.events.pop();
+          post(win.owner, event("window-scrolled", e.id, { x: e.x, y: e.y }));
+        } else if (e.type === "form-changed") {
+          win.values.set(e.name, e.value);
+          // The owner is told which control, once until it collects that (typing in a field is many changes).
+          const waiting = queue(win.owner).events.at(-1);
+          if (!(waiting?.kind === "form-changed" && waiting.target === e.id && waiting.text === e.name)) post(win.owner, event("form-changed", e.id, { text: e.name }));
+        } else if (e.type === "form-button") {
+          post(win.owner, event("form-button", e.id, { text: e.name }));
+        } else if (e.type === "controls-edited" && win.kind === "form") {
+          // (Text edited in place, desktop 0.22.0: the control's name and its new text; else where controls are.)
+          const text = e.why === 3 ? `${e.controls[0]?.[0] ?? ""}\t${e.text ?? ""}` : e.controls.map((c) => c.join("\t")).join("\n");
+          post(win.owner, event("controls-edited", e.id, { index: e.why, text }));
+        } else if (e.type === "save-typed") {
+          post(win.owner, event("save-typed", e.id, { text: e.name }));
+        } else if (e.type === "text-selection") {
+          win.selection = [e.start, e.end];
+        } else if (e.type === "text-changed") {
+          win.text = e.text;
+          if (!win.told) post(win.owner, event("window-changed", e.id));
+          win.told = true;
+        } else if (e.type === "terminal-selection") {
+          win.picked = e.text;
+        } else if (e.type === "terminal-input") {
+          win.port?.onInput?.(e.bytes);
+        } else if (e.type === "terminal-size" && win.port) {
+          win.port.rows = e.rows;
+          win.port.cols = e.cols;
+          win.port.onResize?.();
+        }
+      };
+    }
+
+    /** The next event of a queue. An owner that collects a close-request is not stuck. */
+    const take = (q: Queue): Queued => {
+      const e = q.events.shift()!;
+      if (e.kind === "close-request") clearTimeout(windows.get(e.target)?.closing);
+      return e;
+    };
+    const claims = new Set<{ owner: number; types: string[]; drop(): void }>();
+    /** Who is watching for help (the !Help application). */
+    const helpers = new Set<{ owner: number; drop(): void }>();
+    /** `thawed`: a suspended session's window made again: its number if free, the window it was, and its screen. */
+    const terminalWindow = (title: string, cols: number, rows: number, lazy: boolean, caller: Caller, thawed?: { number: number; was: number; screen: string }): Result<Window, DesktopError> => {
+      if (!display) return err("no-display");
+      if (cols < 10 || cols > 500 || rows < 2 || rows > 300) return err("invalid");
+      const win = new Window(who(caller));
+      const id = win.number;
+      win.port = { write: (bytes) => { win.wrote = true; display.send({ type: "terminal-output", id, bytes }); }, onInput: null, rows, cols, onResize: null };
+      // Each terminal window is /dev/ttyN (4:N, the lowest number free), so tty, ps and /proc name it.
+      const n = thawed && thawed.number > 0 && !terminals.get(deviceNumber(4, thawed.number)) ? thawed.number : terminals.nextWindow();
+      win.tty = createTerminal(win.port, procs, (m) => ctx.log(m), { ino: TTY_INO + BigInt(n), rdev: deviceNumber(4, n) });
+      win.ttyNumber = n;
+      terminals.add(deviceNumber(4, n), `/dev/tty${n}`, win.tty);
+      win.shown = !lazy;
+      win.shell = !lazy;
+      register(win, title, caller);
+      display.send({ type: "window-open", id, title, kind: "terminal", cols, rows, ...(lazy ? { lazy: true } : {}), ...(thawed ? { was: thawed.was, screen: thawed.screen } : {}) });
+      if (thawed) win.wrote = true;
+      return ok(win);
+    };
+
+    /**
+     * Loads every SVG or PNG file in a directory into the sprite pool: the file's name without
+     * its extension is the sprite's name ("!edit.svg" is the sprite "!edit"). Returns how many.
+     * Directories asked for while another is being read are read at the same time, and go into the
+     * pool in the order they were asked for: when two hold a sprite of the same name, the same one
+     * always wins (the Filer asks for every application's sprites in a directory together).
+     */
+    let pooled: Promise<unknown> = Promise.resolve();
+    function iconSprites(dir: string, system = false, only = ""): Promise<number> {
+      if (!display) return Promise.resolve(0);
+      // (`only`: a confined personality's program adds and replaces sprites of its own prefix alone.)
+      const reading = readSprites(dir).then((all) => (only && all ? all.filter((s) => s.name.startsWith(only)) : all));
+      const before = pooled;
+      const result = (async () => {
+        const sprites = await reading;
+        await before;
+        if (sprites === null) return -1;
+        if (display) display.send({ type: "sprites", sprites, ...(system ? { system: true } : {}) });
+        return sprites.length;
+      })();
+      pooled = result.catch(() => {});
+      return result;
+    }
+    type SpriteFile = { name: string; type: string; bytes: Uint8Array };
+    /** The sprite files in a directory, read together (a theme brings some seventy); null if it is not there. */
+    async function readSprites(dir: string): Promise<SpriteFile[] | null> {
+      const root = await fs.rootAsync();
+      if (!root.ok) return [];
+      try {
+        const at = dir.replace(/^\/+|\/+$/g, "") || ".";
+        const opened = await root.value.openAtAsync(at, FsOpenFlags.read | FsOpenFlags.directory, 0);
+        if (!opened.ok) return null;
+        const entries = await opened.value.readDirAsync();
+        await opened.value.dropAsync();
+        const read = await Promise.all((entries.ok ? entries.value : []).map(async (e): Promise<SpriteFile | null> => {
+          const m = /^(.+)\.(svg|png)$/i.exec(e.name);
+          const bytes = m ? await readFile(root.value, `${at}/${e.name}`) : null;
+          return m && bytes ? { name: m[1]!.toLowerCase(), type: m[2]!.toLowerCase() === "svg" ? "image/svg+xml" : "image/png", bytes } : null;
+        }));
+        return read.filter((s): s is SpriteFile => s !== null);
+      } finally {
+        await root.value.dropAsync().catch(() => {});
+      }
+    }
+    // The system's own sprites, before anything asks for them: Classic's icon set, first of all.
+    void iconSprites("/usr/themes/Classic/!Sprites", true).then(() => performance.mark("ossys:wimp sprites done")).catch((e) => ctx.log(`sprites: ${String(e)}`));
+
+    /** Asks the screen to act on a listed window, as the user would (closing asks an owner that asks). */
+    const act = (id: number, what: "raise" | "iconise" | "restore" | "close"): boolean => {
+      if (!display || !windows.get(id)?.listed) return false;
+      display.send({ type: "window-act", id, act: what });
+      return true;
+    };
+
+    /**
+     * What a suspend keeps of the programs running: each program the Filer started (its arguments, to be
+     * started again by the Filer, as "run" lines), and each Terminal window's shell (the screen adds the directory it was
+     * in); what else runs in those shells' sessions will not resume. Which window was whose task, for the screen to put
+     * the new windows where these were.
+     */
+    const suspendPlan = async (exact?: CheckpointApi) => {
+      const tasks = await procs.listAsync();
+      const filer = [...windows.values()].find((w) => w.open && w.kind === "pinboard")?.owner ?? 0;
+      const shells = new Map<number, Window>();
+      for (const w of windows.values()) {
+        if (!w.open || !w.shell || !w.tty) continue;
+        const session = tasks.find((t) => t.group === w.tty!.state().foreground)?.session;
+        if (session) shells.set(session, w);
+      }
+      for (const t of tasks) if (!taskNames.has(t.pid)) taskNames.set(t.pid, t.name);
+      const report: { pid: number; name: string; resumes: boolean; why: string }[] = [];
+      const resume: string[] = [];
+      // (Whether each shell's tree can be frozen exactly, as far as can be told before it is tried.)
+      const tree = (root: number) => {
+        const pids = [root];
+        for (let i = 0; i < pids.length; i++) for (const t of tasks) if (t.ppid === pids[i] && !pids.includes(t.pid)) pids.push(t.pid);
+        return pids;
+      };
+      const unfrozen = new Map(await Promise.all([...shells.keys()].map(async (pid) => [pid, exact ? await exact.check(tree(pid)) : "it was not looked at"] as const)));
+      // The desktop programs the Filer started, each frozen exactly where it can be: the rest started again.
+      const programs = new Set<number>(), inShells = new Set<number>();
+      /** The services' processes frozen with the programs connected to them (the X server): by root, its service's name and its tree. */
+      const servers = new Map<number, { name: string; pids: number[] }>();
+      // (A service's process thawed at an earlier resume is the Filer's child, but the service's, not a program of the session.)
+      const services = await serviceList();
+      for (const t of tasks) {
+        if (shells.has(t.session)) {
+          const leader = t.pid === t.session, why = unfrozen.get(t.session)!;
+          if (!why) inShells.add(t.pid);
+          report.push(!why ? { pid: t.pid, name: t.name, resumes: true, why: "resumes as it is" }
+            : { pid: t.pid, name: t.name, resumes: leader, why: leader ? `started again: a new shell in its directory (${why})` : `will not resume (it ran in a Terminal's shell: ${why})` });
+        } else if (filer && t.ppid === filer && t.args.length > 0 && !t.args.some((a) => a.endsWith("/!Boot")) && !services.some((v) => v.pid === t.pid)) {
+          // (What the Wimp's part does not keep, said here rather than found at the freeze.)
+          const mine = [...windows.values()].filter((w) => w.open && w.owner === t.pid);
+          let why = !mine.some((w) => !w.tty) ? "it has no windows" : NODE.test(t.args[0] ?? "") ? "it is a Node program, whose state is the browser's"
+            : mine.some((w) => w.tty) ? "it has a terminal window of its own"
+            : [...icons.values()].some((i) => i.owner === t.pid && i.giver !== null) ? "it holds an icon another program handed it"
+            : exact ? await exact.check(tree(t.pid)) : "it was not looked at";
+          // (An X program connected to the X service: frozen with the server's tree, if that can be.
+          // Its windows are the server's, so it has none of its own.)
+          const X = /^pid \d+: it is connected to the X server \(pid (\d+)\)/;
+          if (exact && why === "it has no windows") { const c = await exact.check(tree(t.pid)); if (X.test(c)) why = c; }
+          const x = exact && X.exec(why);
+          const service = x ? services.find((v) => v.pid === Number(x[1])) : undefined;
+          if (exact && x && service) {
+            const server = Number(x[1]);
+            why = await exact.check([...tree(t.pid), ...tree(server)]);
+            if (!why) servers.set(server, { name: service.name, pids: tree(server) });
+          }
+          if (!why) programs.add(t.pid);
+          report.push({ pid: t.pid, name: t.name, resumes: true, why: why ? `started again (${why})` : "resumes as it is" });
+          resume.push(["program", String(t.pid), ...t.args].join("\t"));
+        }
+      }
+      // (The services frozen with them, thawed first at a resume and given back to Services: "service" lines, which the Filer passes over.)
+      for (const [pid, v] of servers) resume.push(`service\t${v.name}\t${pid}`);
+      // (And the Filer's directory viewers, which it opens again.)
+      for (const w of windows.values()) if (w.open && w.owner === filer && w.kind === "icons" && w.data.startsWith("/") && !w.data.includes("\n")) resume.push(`viewer\t${w.data}`);
+      const kept = [...windows.values()].filter((w) => w.open && (w.listed || (w.kind === "terminal" && w.shell)));
+      return { report, resume, shells, programs, inShells, servers, windows: kept.map((w) => ({ id: w.number, task: taskNames.get(w.owner) ?? "?", kind: w.kind, shell: w.shell })) };
+    };
+
+    /** The services declared (none if the Services module is not there). */
+    const serviceList = async (): Promise<SystemServiceInfo[]> => {
+      try { return await (await ctx.lookup("ossys:system/services@0.2")).listAsync(); } catch { return []; }
+    };
+    /**
+     * A suspended session's services: each service whose process was frozen with the
+     * desktop programs connected to it (session.json's "service" lines: the X server) is stopped before the thaw, so
+     * that Services lets go of its sockets (the thawed process makes its own listener again); the process is thawed with
+     * the programs, in the same thaw, and then given to Services as the service's running program. Returns what to do
+     * after the thaw, given the trees that came back.
+     */
+    const resumeServices = async (name: string): Promise<(back: Set<number>) => Promise<void>> => {
+      const root = await fs.rootAsync();
+      if (!root.ok) return async () => {};
+      const bytes = await readFile(root.value, `${SNAPSHOTS}/${name}/session.json`.slice(1)).finally(() => void root.value.dropAsync().catch(() => {}));
+      let lines: string[];
+      try { lines = ((JSON.parse(new TextDecoder().decode(bytes ?? new Uint8Array())) as { resume?: unknown }).resume as string[] | undefined ?? []).filter((l) => typeof l === "string" && l.startsWith("service\t")); } catch { return async () => {}; }
+      if (lines.length === 0) return async () => {};
+      let admin: SystemServiceAdmin;
+      try { admin = await ctx.lookup("ossys:system/service-admin@0.3"); } catch { ctx.log("resume: the services cannot be given back (no Services module)"); return async () => {}; }
+      const stopped: [service: string, pid: number][] = [];
+      for (const line of lines) {
+        const [, service = "", pid = "0"] = line.split("\t");
+        const now = (await serviceList()).find((v) => v.name === service);
+        if (!now) { ctx.log(`resume: the service ${service} is not declared: its frozen process is not given back to it`); continue; }
+        // (Running already, as the resumed configuration starts the services that ran: the frozen process takes its place.)
+        if (now.pid) ctx.log(`resume: the service ${service} is stopped (pid ${now.pid}) for its frozen process to take its place`);
+        await admin.stopAsync(service);
+        stopped.push([service, Number(pid)]);
+      }
+      return async (back) => {
+        for (const [service, pid] of stopped) {
+          const r = await admin.adoptAsync(service, back.has(pid) ? pid : 0);
+          if (!r.ok && back.has(pid)) { ctx.log(`resume: the service ${service} would not take its process ${pid} (${r.error}): it is ended`); await procs.killAsync(pid, 9).catch(() => {}); await admin.adoptAsync(service, 0); }
+        }
+      };
+    };
+    /** The Checkpoint module's offer, the module loaded first if it is not (only when a session is suspended or resumed); or why not. */
+    const checkpoint = async (): Promise<CheckpointApi | string> => {
+      const have = checkpointOf(ctx.host);
+      if (have) return have;
+      const r = await (await ctx.lookup("ossys:kernel/modules@0.2")).loadAsync("checkpoint");
+      return checkpointOf(ctx.host) ?? `the Checkpoint module could not be loaded (${r.ok ? "it offered nothing" : r.error})`;
+    };
+    /** What a Terminal window is, for a snapshot: its number, title, size, the shell it was made for and the screen the page gave. */
+    const describeTerminal = (rdev: bigint, screens: Record<string, string>, shells: Map<number, Window>) => {
+      const w = [...windows.values()].find((x) => x.tty && x.kind === "terminal" && deviceNumber(4, x.ttyNumber) === rdev);
+      const shell = [...shells].find(([, x]) => x === w)?.[0] ?? 0;
+      return w ? { number: w.ttyNumber, was: w.number, title: w.title, cols: w.port?.cols ?? 80, rows: w.port?.rows ?? 24, shell, screen: screens[String(w.number)] ?? "", ...(w.shown ? {} : { lazy: true }) } : null;
+    };
+    /**
+     * Freezes the shells of Terminal windows (each with what runs in it) for a suspend, holding them at rest until the
+     * snapshot is kept: null if there are none, or the account's key could not be had, or nothing could be frozen
+     * (each is then started again from its command line, `why` saying so).
+     */
+    const freezeShells = async (shells: Map<number, Window>, programs: Set<number>, servers: Map<number, { name: string }> = new Map()): Promise<{ api: CheckpointApi; held: Held; key: Uint8Array; screens: Record<string, string> } | { why: string } | null> => {
+      if (shells.size === 0 && programs.size === 0) return null;
+      const key = await snapshotKey(ctx.host);
+      if (typeof key === "string") return { why: key };
+      const api = await checkpoint();
+      if (typeof api === "string") return { why: api };
+      const screens: Record<string, string> = {};
+      // (The desktop programs too: tagged, for the Filer to have them thawed before the Terminal's shells.)
+      // (And the services they are connected to: thawed with them, in one thaw, as a connection is kept only between
+      // processes made again together.)
+      const tags = new Map<number, string>([...programs, ...servers.keys()].map((pid) => [pid, "program"] as const));
+      // (The servers first: a program is frozen only with the X server it is connected to frozen already.)
+      const held = await api.freeze([...servers.keys(), ...shells.keys(), ...programs], { ms: FREEZE_MS, terminal: (rdev) => describeTerminal(rdev, screens, shells), tags });
+      if (held.exact.length === 0) { held.release(true); return { why: held.again[0]?.why ?? "nothing could be frozen" }; }
+      for (const a of held.again) ctx.log(`suspend: ${programs.has(a.pid) ? "the program" : servers.has(a.pid) ? "the service's process" : "the shell"} ${a.pid} will be started again: ${a.why}`);
+      return { api, held, key, screens };
+    };
+    /**
+     * A session's frozen processes, as a thaw reads them: `processes`, or, where that will not open, `processes.renamed`
+     * (sealed for this name by `reseal` and not yet put in its place when a rename stopped).
+     */
+    const processesOf = (api: CheckpointApi, name: string, key: Uint8Array): SnapshotStore => {
+      const kept = api.sealed(`${SNAPSHOTS}/${name}/processes`, key, `${name}/processes`);
+      const renamed = api.sealed(`${SNAPSHOTS}/${name}/processes.renamed`, key, `${name}/processes`);
+      return { write: (bytes) => kept.write(bytes), read: () => kept.read().catch((e: unknown) => renamed.read().catch(() => { throw e; })) };
+    };
+    /** Removes a file, if it is there. */
+    const unlink = async (path: string) => {
+      const root = await fs.rootAsync();
+      if (!root.ok) return;
+      await root.value.unlinkAtAsync(path.slice(1)).catch(() => {});
+      await root.value.dropAsync().catch(() => {});
+    };
+
+    /** A suspend under way: told the next word of the page, then of the Filer (or "failed", if none comes in `ms`). */
+    let suspendHeard: ((word: string) => void) | null = null;
+    const heard = (ms: number) => new Promise<string>((resolve) => {
+      const timer = setTimeout(() => { suspendHeard = null; resolve("failed nothing answered"); }, ms);
+      suspendHeard = (word) => { clearTimeout(timer); suspendHeard = null; resolve(word); };
+    });
+
+    /** The Wimp's part of a snapshot, once loaded; and what the page gave of each frozen program's windows and icons. */
+    let part: CheckpointPart | undefined;
+    const pages = new Map<number, unknown>();
+    const requestQuit = (): boolean | Promise<boolean> => askQuit(new Set());
+    const askQuit = (except: ReadonlySet<number>): boolean | Promise<boolean> => {
+      // Ask each program that has a window which asks before closing. Nobody is waited
+      // for longer than a stuck program is ever allowed.
+      // (And whoever watches every option, which is the Filer keeping the user's Choices: it writes what waits to be
+      // written before agreeing.)
+      const owners = new Set([...[...windows.values()].filter((w) => w.asks && !except.has(w.owner)).map((w) => w.owner), ...[...optionWatches].filter((w) => w.names.includes("*")).map((w) => w.owner)]);
+      if (owners.size === 0) return true;
+      return new Promise<boolean>((resolve) => {
+        const waiting = new Set(owners);
+        let agreed = true;
+        const finish = () => { clearTimeout(timer); quitAnswer = null; resolve(agreed); };
+        const timer = setTimeout(finish, CLOSE_GRACE_MS);
+        quitAnswer = (owner, agree) => {
+          if (!waiting.delete(owner)) return;
+          if (!agree) agreed = false;
+          if (!agree || waiting.size === 0) finish();
+        };
+        for (const owner of owners) post(owner, event("quit-request", 0));
+      });
+    };
+
+    /** The browser the kernel runs in, as "Chrome 131.0.0.0". */
+    const browser = () => /(Firefox|Edg|Chrome|Safari)\/[\d.]+/.exec((globalThis.navigator as { userAgent?: string } | undefined)?.userAgent ?? "")?.[0].replace("Edg", "Edge").replace("/", " ") ?? "unknown";
+
+    /**
+     * The browser's storage for this site (where the system image is kept), as "<bytes used> <bytes allowed>";
+     * empty where the browser will not say. A program cannot ask the browser itself (the Filer's Free space display does).
+     */
+    const storage = async (): Promise<string> => {
+      const estimate = await (globalThis.navigator as { storage?: { estimate?: () => Promise<{ usage?: number; quota?: number }> } } | undefined)?.storage?.estimate?.().catch(() => undefined);
+      return estimate?.quota ? `${Math.round(estimate.usage ?? 0)} ${Math.round(estimate.quota)}` : "";
+    };
+
+    const show = (desktop: boolean): Result<void, DesktopError> => {
+      if (!display) return err("no-display");
+      display.send({ type: "show", desktop });
+      return ok(undefined);
+    };
+
+    return {
+      exports: {
+        "ossys:desktop/wimp@0.30.0": {
+          createIcon(name, sprite, side, caller) {
+            if (!display) return err("no-display");
+            // (The far right is the system's: a program there would hear the shutdown key.)
+            if (!name || (side === "far-right" && caller.kind === "process")) return err("invalid");
+            return addIcon(name, sprite, side, caller);
+          },
+          createPlacedIcon(name, sprite, entry, caller) {
+            if (!display) return err("no-display");
+            if (!name || !entry.startsWith("/")) return err("invalid");
+            return addIcon(name, sprite, "left", caller, entry);
+          },
+          editBar(caller) {
+            if (!display) return err("no-display");
+            const editor = { owner: who(caller), drop() { if (barEditors.delete(editor) && barEditors.size === 0) display.send({ type: "option", name: BAR_EDITING, value: "" }); } };
+            barEditors.add(editor);
+            if (barEditors.size === 1) display.send({ type: "option", name: BAR_EDITING, value: "on" });
+            return ok(editor);
+          },
+          async takeIcons(caller) {
+            // (Icons of a batch still on its way are waited for: so are any, while the caller has none and some are promised.)
+            const coming = () => promised.size > 0 && [...icons.values()].filter((i) => i.untaken && i.owner === who(caller)).every((i) => !whole(i.batch));
+            if (caller.kind === "process" && coming()) {
+              await new Promise<void>((done) => {
+                const late = setTimeout(() => asked.done(), PROMISE_MS);
+                const asked = { pid: caller.id, done: () => { clearTimeout(late); asking.delete(asked); done(); } };
+                asking.add(asked);
+              });
+            }
+            const mine = [...icons.values()].filter((i) => i.untaken && i.owner === who(caller));
+            for (const i of mine) i.untaken = false;
+            return mine.map((i) => new Taken(i));
+          },
+          async createApplet(name, width, side, caller) {
+            if (!display) return err("no-display");
+            if (!appletWidth(width)) return err("invalid");
+            const place = await taskOf(caller);
+            const icon = new Icon(who(caller));
+            icon.side = side;
+            icon.applet = true;
+            icons.set(icon.number, icon);
+            appeared(icon.owner);
+            display.send({ type: "applet-add", id: icon.number, name, width, side, ...place });
+            return ok(icon);
+          },
+          watchOptions(names, caller) {
+            const watch = { owner: who(caller), names: [...names], drop() { optionWatches.delete(watch); } };
+            optionWatches.add(watch);
+            return ok(watch);
+          },
+          createTerminal: (title, cols, rows, caller) => terminalWindow(title, cols, rows, false, caller),
+          createConsole: (title, cols, rows, caller) => terminalWindow(title, cols, rows, true, caller),
+          createBox(title, message, field, buttons, caller) {
+            if (!display) return err("no-display");
+            if (buttons.length === 0) return err("invalid");
+            const win = new Window(who(caller));
+            win.kind = "box";
+            register(win, title, caller);
+            display.send({ type: "window-open", id: win.number, title, kind: "box", message, field: field ?? null, buttons });
+            return ok(win);
+          },
+          watchHelp(caller) {
+            if (!display) return err("no-display");
+            const watch = { owner: who(caller), drop() { helpers.delete(watch); if (helpers.size === 0) display.send({ type: "help-watch", on: false }); } };
+            if (helpers.size === 0) display.send({ type: "help-watch", on: true });
+            helpers.add(watch);
+            return ok(watch);
+          },
+          typeText(text) { display?.send({ type: "type-text", text }); },
+          measureText(text, size, family) {
+            // Measured here where there is a canvas to measure with (a browser's worker); guessed otherwise.
+            const px = Math.min(400, Math.max(1, size));
+            const Canvas = (globalThis as { OffscreenCanvas?: new (w: number, h: number) => { getContext(kind: "2d"): { font: string; measureText(t: string): { width: number } } | null } }).OffscreenCanvas;
+            const ctx2d = Canvas ? new Canvas(1, 1).getContext("2d") : null;
+            if (!ctx2d) return Math.round(text.length * px * 0.55);
+            ctx2d.font = `${px}px ${family.replace(/[^\w ,-]/g, "") || "sans-serif"}`;
+            return Math.round(ctx2d.measureText(text).width);
+          },
+          rasterise(data, mediaType, width, height) {
+            if (!display) return err("no-display");
+            if (width > 1024 || height > 1024 || (width === 0) !== (height === 0) || !/^image\/[\w.+-]+$/.test(mediaType)) return err("invalid");
+            // The screen draws it (only the page can draw an SVG) and answers; a stuck page is not waited for.
+            return new Promise((resolve) => {
+              const request = nextRequest++;
+              const timer = setTimeout(() => { rasterising.delete(request); resolve(err("invalid")); }, 10_000);
+              rasterising.set(request, (r) => { clearTimeout(timer); resolve(r); });
+              display.send({ type: "rasterise", request, picture: { type: mediaType, bytes: data }, width, height });
+            });
+          },
+          setClipboard(text, caller) {
+            clipboard = text;
+            display?.send({ type: "clipboard", text });
+            clipboardSet(who(caller));
+          },
+          getClipboard: () => clipboard,
+          starting(pid) {
+            // (One already showing something, or already waited for, is not waited for again.)
+            if (!display || pid < 2 || starts.has(pid) || [...windows.values(), ...icons.values()].some((w) => w.owner >= pid || (w instanceof Window && w.client >= pid))) return;
+            let done = false;
+            let unwatch: (() => void) | null = null;
+            const end = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(limit);
+              starts.delete(pid);
+              unwatch?.();
+              if (starts.size === 0) display.send({ type: "option", name: STARTING, value: "" });
+            };
+            const limit = setTimeout(end, STARTING_MOST_MS);
+            starts.set(pid, end);
+            if (starts.size === 1) display.send({ type: "option", name: STARTING, value: "on" });
+            void procs.watchAsync(pid).then(async (w) => {
+              if (!w.ok || done) { if (w.ok) void w.value.dropAsync().catch(() => {}); return end(); }
+              unwatch = () => void w.value.dropAsync().catch(() => {});
+              await w.value.waitReadableAsync(STARTING_MOST_MS).catch(() => {});
+              end();
+            }, end);
+          },
+          watchClipboard(caller) {
+            const watch = { owner: who(caller), drop() { clipboardWatches.delete(watch); } };
+            clipboardWatches.add(watch);
+            return ok(watch);
+          },
+          claimFiles(types, caller) {
+            const claim = { owner: who(caller), types: types.map((t) => t.toLowerCase()), drop() { claims.delete(claim); } };
+            claims.add(claim);
+            return ok(claim);
+          },
+          useTransfers(send, receive, caller) {
+            const t = { owner: who(caller), send, receive, drop() { transferers.delete(t); } };
+            transferers.add(t);
+            return ok(t);
+          },
+          takeTransfer(number, caller) {
+            const t = transfers.get(number), me = who(caller);
+            if (!t) return err("invalid");
+            if (me === t.from && t.write) {
+              // The sender writes the file into its end: the receiver is offered the other at once, and the save box's closing offers nothing.
+              const write = t.write;
+              t.write = null;
+              handing.delete(t.window);
+              clearTimeout(t.timer);
+              t.timer = setTimeout(() => dropTransfer(number), TRANSFER_MS);
+              post(t.to, event("file-offered", 0, { text: t.path, index: number }));
+              return ok(write);
+            }
+            if (me === t.to && t.read && !t.write) {
+              const read = t.read;
+              t.read = null;
+              dropTransfer(number);
+              return ok(read);
+            }
+            return err("invalid");
+          },
+          offerFile(path, fileType) {
+            const type = fileType.toLowerCase();
+            const taker = [...claims].find((c) => c.types.includes(type) || c.types.includes("*"));
+            if (!taker) return false;
+            post(taker.owner, event("file-offered", 0, { text: path }));
+            return true;
+          },
+          createIcons(title, caller) {
+            if (!display) return err("no-display");
+            const win = new Window(who(caller));
+            win.kind = "icons";
+            register(win, title, caller);
+            display.send({ type: "window-open", id: win.number, title, kind: "icons" });
+            return ok(win);
+          },
+          createCanvas(title, width, height, caller) {
+            if (!display) return err("no-display");
+            if (width < 16 || width > 4096 || height < 16 || height > 4096) return err("invalid");
+            const win = new Window(who(caller));
+            win.kind = "canvas";
+            register(win, title, caller);
+            display.send({ type: "window-open", id: win.number, title, kind: "canvas", width, height });
+            return ok(win);
+          },
+          createCanvasWith(title, width, height, options, caller) {
+            if (!display) return err("no-display");
+            if (width < 1 || width > 4096 || height < 1 || height > 4096) return err("invalid");
+            if (options.placed && (Math.abs(options.x) > 65535 || Math.abs(options.y) > 65535)) return err("invalid");
+            // (Only one of the caller's own windows can be the one it belongs to.)
+            const under = options.transientFor ? windows.get(options.transientFor) : undefined;
+            if (options.transientFor && (!under || under.owner !== who(caller))) return err("invalid");
+            const win = new Window(who(caller));
+            win.kind = "canvas";
+            win.managed = true;
+            win.popup = options.popup;
+            win.transientFor = options.popup ? 0 : options.transientFor;
+            register(win, title, caller);
+            display.send({
+              type: "window-open", id: win.number, title, kind: "canvas", width, height, managed: true,
+              ...(options.placed ? { x: options.x, y: options.y } : {}), ...(win.popup ? { popup: true } : {}), ...(win.transientFor ? { transient: win.transientFor } : {}),
+            });
+            return ok(win);
+          },
+          createPinboard(caller) {
+            if (!display) return err("no-display");
+            if ([...windows.values()].some((w) => w.kind === "pinboard")) return err("invalid");
+            const win = new Window(who(caller));
+            win.kind = "pinboard";
+            register(win, "Pinboard", caller);
+            display.send({ type: "pinboard", id: win.number });
+            if (performance.now() - barMenuAt < 3000) post(win.owner, event("bar-menu", win.number));
+            return ok(win);
+          },
+          requestQuit,
+          answerQuit(agree, caller) { quitAnswer?.(who(caller), agree); },
+          createForm(title, controls, caller) {
+            if (!display) return err("no-display");
+            const win = new Window(who(caller));
+            win.kind = "form";
+            register(win, title, caller);
+            win.values = valuesOf(controls);
+            display.send({ type: "window-open", id: win.number, title, kind: "form", controls: plainControls(controls) });
+            return ok(win);
+          },
+          createFormWith(title, controls, options, caller) {
+            if (!display) return err("no-display");
+            const win = new Window(who(caller));
+            win.kind = "form";
+            register(win, title, caller);
+            win.values = valuesOf(controls.map((p) => p.control));
+            win.groups = groupsOf(controls, win.values);
+            // Where it opens (desktop 0.21.0): beside one of the caller's own windows, or at a place; then it hears where it is moved to.
+            const beside = options.beside === undefined ? undefined : windows.get(options.beside);
+            const near = beside && beside.open && beside.owner === win.owner && !UNPLACED.has(beside.kind) ? beside.number : undefined;
+            const at = options.x !== undefined && options.y !== undefined && Math.abs(options.x) <= 65535 && Math.abs(options.y) <= 65535 ? { x: options.x, y: options.y } : undefined;
+            win.managed = near !== undefined || at !== undefined;
+            display.send({ type: "window-open", id: win.number, title, kind: "form", controls: placedControls(controls, options), layout: formLayout(options),
+              ...(near !== undefined ? { beside: near } : at ?? {}) });
+            return ok(win);
+          },
+          getOption: (name) => (
+            // (Tabs as they are: on or off as set; unset, as the style has them.)
+            name === "windows.tabs" ? (tabsOn(options.get("desktop.style") ?? "", options.get(name) ?? "") ? "on" : "off")
+            // (Style presets as they read when unset; and the theme's values as the screen reported them.)
+            : name === "desktop.workspaces" || name === "windows.iconise-to" || name === BAR_LAYOUT ? preset(name)
+            : name === BAR_EDITING ? (barEditors.size > 0 ? "on" : "")
+            : name.startsWith("theme.") ? themeValues.get(name.slice(6)) ?? ""
+            : name === "system.browser" ? browser()
+            // (Connecting a folder of the computer: Chromium's showDirectoryPicker. Not Firefox's or Safari's.)
+            : name === "system.host-folders" ? (/^(Chrome|Edge) /.test(browser()) ? "on" : "off")
+            : name === "system.storage" ? storage()
+            : name === HOME_OPTION || name === HOME_OFFERS_OPTION || name === FOLDERS_STATE_OPTION ? home.get(name) ?? ""
+            // (A new version waits for the next start: the task manager offers Restart for it.)
+            : name === "system.update" ? (updateReady ? "ready" : updateCheck)
+            // (OpenGL ES on WebGL 2, or none: the page finds out the first time it is asked.)
+            : name === "system.graphics" ? graphicsOption()
+            : name === "system.reduced-motion" ? reducedMotion()
+            : name === "system.account" ? account
+            // (The system's version and build: a suspended session's processes resume exactly only on the same.)
+            : name === "system.version" ? OSSYS_VERSION
+            // (Every stored option, as the two files of $CHOICES keep them.)
+            : name === CHOICES_OPTION ? JSON.stringify(choicesOf(options))
+            : name === UNSAVED_OPTION ? [...unsaved].join("\n")
+            // (What the style in use sets an option to, for Configure's Default.)
+            : name.startsWith("style.") ? STYLES[styleOf(options.get("desktop.style") ?? "")]![name.slice(6)] ?? STYLE_DEFAULTS[styleOf(options.get("desktop.style") ?? "")]![name.slice(6)] ?? ""
+            // (An option exactly as stored, "" when it is not: for telling a preset that was never set from one set to the style's own value.)
+            : name.startsWith("stored.") ? options.get(name.slice(7)) ?? ""
+            : options.get(name) ?? ""),
+          // Files for the screen that it cannot read itself: passed on as they are; the page sets the limits and does the cleaning.
+          supply(what, path, data, more) { display?.send({ type: "supply", what, path, bytes: data.slice(), more }); },
+          async setOption(name, value, caller) {
+            // How /home and the further folders stand: read-only, kept up to date by CloudFS (a module), never stored.
+            if (name === HOME_OPTION || name === HOME_OFFERS_OPTION || name === FOLDERS_STATE_OPTION) {
+              if (caller.kind !== "module" || home.get(name) === value) return;
+              home.set(name, value);
+              optionSet(name);
+              return;
+            }
+            // Not an option to keep: "check" asks the page to look for a new version now; "system.update" then reads
+            // "checking" and, when the page answers, what it found, its watchers told each time. Anyone may ask: it is harmless.
+            if (name === "system.update") {
+              if (value !== "check" || updateCheck === "checking") return;
+              updateCheck = display ? "checking" : "none";
+              display?.send({ type: "option", name, value });
+              // (The page answers within a minute; should it not, the check has failed rather than stuck.)
+              if (display) setTimeout(() => { if (updateCheck === "checking") { updateCheck = "failed"; optionSet(name); } }, 90_000);
+              optionSet(name);
+              return;
+            }
+            // Suspended sessions: how the Filer's keeping of a snapshot goes ("uploading", "done", "failed <why>");
+            // the name a resumed session had, and that the sessions have been offered (for a Filer started again), which it sets.
+            if (name === "system.suspend-state") return suspendHeard?.(value);
+            // (Whether sessions with exact parts are kept, which the Filer finds at a start: the page holds an update back meanwhile.)
+            if (name === "system.exact-sessions") return display?.send({ type: "option", name, value });
+            if (name === "system.session-name" || name === "system.sessions-offered") {
+              options.set(name, value);
+              optionSet(name);
+              return;
+            }
+            // (And the layout of the session it resumes, for the page to place the windows as they come.)
+            if (name === "system.resume-layout") return display?.send({ type: "option", name, value });
+            // (And the sessions kept, for the page's chooser, and how the resume chosen there goes.)
+            if (name === "system.sessions-kept") return display?.send({ type: "option", name, value });
+            // Not an option to keep either: the Filer has written the Choices files whole, holding this text of system.choices.
+            // What it holds as it is now is saved; the page is told which names, and forgets them too.
+            if (name === SAVED_OPTION) {
+              const saved = savedOf(unsaved, value, (n) => options.get(n) ?? "");
+              if (saved.length === 0) return;
+              for (const n of saved) unsaved.delete(n);
+              display?.send({ type: "option", name, value: saved.join("\n") });
+              return;
+            }
+            // Read-only names: what modules and the page say, and what reads differently, are never stored,
+            // whoever asks (reads ignored them, but they were kept, and copied into the user's Choices).
+            if (!isStoredOption(name)) return;
+            const counted = workspaces();
+            const motion = reducedMotion();
+            const was = styleOf(options.get("desktop.style") ?? "");
+            options.set(name, value);
+            unsaved.add(name);
+            // The host's copy is what modules without a desktop read (the Net module reads network.*).
+            if (display) display.options = [...options];
+            // A style sets its own theme and nothing else: its presets are only what is read while they are unset, so
+            // one the user has set is kept across a change of theme. The look that follows from options is the page's.
+            const presets = name === "desktop.style" ? Object.entries(STYLES[styleOf(value)]!) : [];
+            if (name === "desktop.style") {
+              for (const [preset, to] of presets) {
+                options.set(preset, to);
+                unsaved.add(preset);
+                display?.send({ type: "option", name: preset, value: to });
+              }
+              if (display) display.options = [...options];
+            }
+            display?.send({ type: "option", name, value });
+            // (A program started as soon as this returns has the new zone: the page answers with its rule.)
+            if (name === "time.zone" && display) await new Promise<void>((heard) => { zoneHeard = heard; setTimeout(heard, 1000); });
+            // Fewer workspaces: the screen gathers the windows of those that went (and says if it now shows another).
+            if (workspaces() !== counted) {
+              workspace = Math.min(workspace, workspaces() - 1);
+              tellWorkspace();
+            }
+            placeIconised();
+            for (const [preset] of presets) optionSet(preset);
+            // (Presets and the bar's layout are never set by a style, but while one is unset it reads as the style's.)
+            if (name === "desktop.style" && styleOf(value) !== was) for (const unset of [...Object.keys(STYLE_DEFAULTS[was]!), BAR_LAYOUT]) if (!options.get(unset)) optionSet(unset);
+            optionSet(name);
+            if (reducedMotion() !== motion) optionSet("system.reduced-motion");
+            for (const heard of display?.optionListeners ?? []) heard(name, value);
+          },
+          createTable(title, caller) {
+            if (!display) return err("no-display");
+            const win = new Window(who(caller));
+            win.kind = "table";
+            register(win, title, caller);
+            display.send({ type: "window-open", id: win.number, title, kind: "table" });
+            return ok(win);
+          },
+          power(restart, caller) {
+            if (!display) return err("no-display");
+            if (caller.kind === "process") return err("invalid");
+            display.send({ type: "power", restart });
+            return ok(undefined);
+          },
+          createDocument(title, caller) {
+            if (!display) return err("no-display");
+            const win = new Window(who(caller));
+            win.kind = "document";
+            register(win, title, caller);
+            display.send({ type: "window-open", id: win.number, title, kind: "document" });
+            return ok(win);
+          },
+          openUrl(url, caller) {
+            if (!display) return err("no-display");
+            const href = webAddress(url);
+            if (!href) return err("invalid");
+            // Straight away only just after the user acted on this program, and once for each
+            // time they did; otherwise the page asks them (and it checks again for itself).
+            const owner = who(caller);
+            const fresh = Date.now() - (gestures.get(owner) ?? -Infinity) < GESTURE_MS;
+            if (fresh) gestures.delete(owner);
+            display.send({ type: "open-url", url: href, gesture: fresh });
+            return ok(undefined);
+          },
+          chooseFromHost(what, caller) {
+            if (!display) return err("no-display");
+            // (Since 5 Dec 2026: a host folder is chosen to be mounted, "mount" or "mount-write",
+            // answered by "folder:<number>:<name>", the number by which the page keeps its handle; "allow-folders" asks the
+            // browser to allow again every host folder it wants allowed. Folders are no longer connected under /host.)
+            if (!/^(files|folder|mount|mount-write|allow-folders)$/.test(what)) return err("invalid");
+            // The browser's chooser at once only just after the user acted on this program, as for open-url.
+            const owner = who(caller);
+            const fresh = Date.now() - (gestures.get(owner) ?? -Infinity) < GESTURE_MS;
+            if (fresh) gestures.delete(owner);
+            display.send({ type: "host-choose", owner, what, gesture: fresh });
+            return ok(undefined);
+          },
+          async offerDownload(name, token, writer, sinceMs, caller) {
+            if (caller.kind === "process") return err("invalid");
+            if (!display) return err("no-display");
+            // At once if the user acted on the writer, or on a process it came from (the Filer, for the zip it
+            // started), from two seconds before the file was opened; otherwise the page asks.
+            const since = Number(sinceMs) - GESTURE_MS;
+            const list = await procs.listAsync().catch(() => []);
+            let fresh = false;
+            for (let pid = writer, hops = 0; pid > 0 && hops < 32 && !fresh; hops++) {
+              fresh = (gestures.get(pid) ?? -Infinity) >= since;
+              pid = list.find((p) => p.pid === pid)?.ppid ?? 0;
+            }
+            display.send({ type: "download", token, name, gesture: fresh });
+            return ok(undefined);
+          },
+          createText(title, caller) {
+            if (!display) return err("no-display");
+            const win = new Window(who(caller));
+            win.kind = "text";
+            register(win, title, caller);
+            display.send({ type: "window-open", id: win.number, title, kind: "text" });
+            return ok(win);
+          },
+          createSave(title, name, sprite, caller) {
+            if (!display) return err("no-display");
+            if (!name || name.endsWith("/")) return err("invalid");
+            const win = new Window(who(caller));
+            win.kind = "save";
+            register(win, title, caller);
+            display.send({ type: "window-open", id: win.number, title, kind: "save", name, sprite });
+            return ok(win);
+          },
+          showMenu(title, entries, caller) {
+            if (!display) return err("no-display");
+            if (entries.length === 0) return err("invalid");
+            menuOwner = who(caller);
+            appeared(menuOwner);
+            display.send({ type: "menu-show", title, entries: menuEntries(entries) });
+            return ok(undefined);
+          },
+          /** A menu where its program puts it (desktop 0.29.0; RISC OS's Wimp_CreateMenu). */
+          showMenuAt(x, y, title, entries, caller) {
+            if (!display) return err("no-display");
+            if (entries.length === 0 || Math.abs(x) > 65535 || Math.abs(y) > 65535) return err("invalid");
+            menuOwner = who(caller);
+            appeared(menuOwner);
+            screen({ type: "menu-show-at", x, y, title, entries: menuEntries(entries) });
+            return ok(undefined);
+          },
+          poll(timeoutMs, caller: Caller) {
+            const q = queue(who(caller));
+            if (q.events.length > 0) return ok(plain(take(q)));
+            if (timeoutMs === 0) return ok(NOTHING);
+            // Only the caller waits. Events for it pile up in its queue meanwhile.
+            return new Promise<Result<DesktopEvent, DesktopError>>((resolve) => {
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              const done = (r: Result<DesktopEvent, DesktopError>) => {
+                forget();
+                if (timer !== undefined) clearTimeout(timer);
+                if (q.wake === woken) q.wake = null;
+                resolve(r);
+              };
+              const woken = () => done(ok(q.events.length > 0 ? plain(take(q)) : NOTHING));
+              const forget = caller.onInterrupt(() => done(err("interrupted")));
+              if (timeoutMs > 0) timer = setTimeout(() => done(ok(NOTHING)), timeoutMs);
+              q.wake?.();
+              q.wake = woken;
+            });
+          },
+          pollInput(timeoutMs, max, caller: Caller) {
+            const q = queue(who(caller));
+            const some = (): DesktopInputEvent[] => {
+              const got: DesktopInputEvent[] = [];
+              while (q.events.length > 0 && got.length < Math.max(1, max)) {
+                const e = take(q);
+                got.push({ event: plain(e), ...(e.details ?? NO_DETAILS) });
+              }
+              return got;
+            };
+            if (q.events.length > 0 || timeoutMs === 0) return ok(some());
+            // As poll: only the caller waits.
+            return new Promise<Result<DesktopInputEvent[], DesktopError>>((resolve) => {
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              const done = (r: Result<DesktopInputEvent[], DesktopError>) => {
+                forget();
+                if (timer !== undefined) clearTimeout(timer);
+                if (q.wake === woken) q.wake = null;
+                resolve(r);
+              };
+              const woken = () => done(ok(some()));
+              const forget = caller.onInterrupt(() => done(err("interrupted")));
+              if (timeoutMs > 0) timer = setTimeout(() => done(ok([])), timeoutMs);
+              q.wake?.();
+              q.wake = woken;
+            });
+          },
+          show,
+        },
+        [SESSION_ID]: {
+          async suspendReport() {
+            if (!display) return err("no-display");
+            // (The Checkpoint module only if there are Terminal windows' shells to say of.)
+            const first = await suspendPlan();
+            if (first.shells.size === 0 && !first.report.some((t) => t.why === "started again (it was not looked at)")) return ok(first.report);
+            const api = await checkpoint();
+            return ok((await suspendPlan(typeof api === "string" ? undefined : api)).report);
+          },
+          async suspend(name) {
+            if (!display) return err("no-display");
+            // (A leaf name of /home/!Boot/snapshots, where sessions are kept: only while /home is the user's storage, connected.)
+            name = name.trim();
+            if (!SESSION_NAME.test(name) || !/^(?!memory )\S+ online/.test(home.get(HOME_OPTION) ?? "")) return err("invalid");
+            // What is to come back, and which window was whose, before any of them goes; the page adds the layout, the
+            // Filer keeps the snapshot and says when it is safely stored (or why not: the page shows it, nothing ends).
+            // (The desktop programs to be frozen exactly are not asked before closing: they keep what they hold.)
+            const looked = await suspendPlan();
+            const api = looked.programs.size || looked.shells.size ? await checkpoint() : "";
+            const plan = typeof api === "string" ? looked : await suspendPlan(api);
+            // (Nor what runs in a Terminal's shell that is to be frozen: an X server there, asked, would end with its clients.)
+            // (Nor a service frozen with the programs connected to it: the X server's windows are its clients'.)
+            if (!(await askQuit(new Set([...plan.programs, ...plan.inShells, ...[...plan.servers.values()].flatMap((v) => v.pids)])))) return ok(false);
+            // (The page says so over the desktop from here on, while the programs are frozen and the snapshot is kept.)
+            display.send({ type: "option", name: "system.suspend-state", value: `starting ${name}` });
+            // The Terminal windows' shells and the desktop programs, frozen exactly where they can be and held at rest until
+            // the snapshot is kept; the page gives each shell's screen, and what it has of each program's
+            // windows, which go into the sealed snapshot, not session.json.
+            const frozen = await freezeShells(plan.shells, plan.programs, plan.servers);
+            const exact = frozen && "held" in frozen ? frozen : null;
+            if (frozen && "why" in frozen) ctx.log(`suspend: the Terminal windows' shells and the desktop programs will be started again: ${frozen.why}`);
+            const trees = exact ? exact.held.exact.map((t) => ({ pid: t.root, window: plan.shells.get(t.root)?.number ?? 0 })) : [];
+            // (Every frozen process's windows, a Terminal's shell's tree's too: an X server run there has its windows kept.)
+            const still = new Set(exact ? exact.held.exact.flatMap((t) => t.pids) : []);
+            // (A pointer grab of a frozen program's is let go: the page tells no one, as its owner is at rest.)
+            if (grabbing && still.has(grabbing.owner)) { display.send({ type: "pointer-grab", id: grabbing.number, on: false }); grabbing = null; }
+            const programs = [...windows.values(), ...icons.values()].filter((w) => still.has(w.owner)).map((w) => w.number);
+            const laid = heard(10_000);
+            display.send({ type: "option", name: "system.suspend", value: JSON.stringify({ name, resume: plan.resume, windows: plan.windows, exact: trees, programs, top: exact?.held.top ?? 0, system: OSSYS_VERSION }) });
+            let snapshot = await laid;
+            if (snapshot.startsWith("failed")) { exact?.held.release(true); display.send({ type: "option", name: "system.suspend-state", value: snapshot }); return ok(false); }
+            if (exact) {
+              const page = JSON.parse(snapshot) as { screens?: Record<string, string>; records?: Record<string, unknown>; exact?: unknown[] };
+              Object.assign(exact.screens, page.screens ?? {});
+              delete page.screens;
+              pages.clear();
+              for (const [n, record] of Object.entries(page.records ?? {})) pages.set(Number(n), record);
+              delete page.records;
+              // (A seal for this name left by a rename that stopped is not the session's any more.)
+              await unlink(`${SNAPSHOTS}/${name}/processes.renamed`);
+              try {
+                await exact.held.write(exact.api.sealed(`${SNAPSHOTS}/${name}/processes`, exact.key, `${name}/processes`));
+              } catch (e) {
+                // Not kept: the shells carry on, and are started again at a resume from their command lines.
+                ctx.log(`suspend: the frozen processes could not be kept: ${e instanceof Error ? e.message : String(e)}`);
+                exact.held.release(true);
+                page.exact = [];
+              }
+              snapshot = JSON.stringify(page);
+            }
+            // (What the page had of the windows goes only into the sealed snapshot, never into session.json.)
+            else { const page = JSON.parse(snapshot) as { screens?: unknown; records?: unknown }; delete page.screens; delete page.records; snapshot = JSON.stringify(page); }
+            if (!exact || !(JSON.parse(snapshot) as { exact?: unknown[] }).exact?.length) { await unlink(`${SNAPSHOTS}/${name}/processes`); await unlink(`${SNAPSHOTS}/${name}/processes.renamed`); }
+            options.set("system.suspend", snapshot);
+            optionSet("system.suspend");
+            // (The Filer says "writing" every few seconds while it writes, and "uploading" once it waits for the upload.)
+            let word = await heard(60_000);
+            for (; word === "writing" || word === "uploading"; word = await heard(word === "uploading" ? 30 * 60_000 : 60_000)) {
+              if (word === "uploading") display.send({ type: "option", name: "system.suspend-state", value: word });
+            }
+            options.delete("system.suspend");
+            if (word !== "done") {
+              exact?.held.release(true);
+              display.send({ type: "option", name: "system.suspend-state", value: word });
+              return ok(false);
+            }
+            for (const t of await procs.listAsync()) await procs.killAsync(t.pid, 9).catch(() => {});
+            display.send({ type: "option", name: "system.suspended", value: name });
+            display.send({ type: "power", restart: false });
+            return ok(true);
+          },
+          async resumeTerminals(name, caller) {
+            if (!display) return err("no-display");
+            if (!SESSION_NAME.test(name)) return err("invalid");
+            // What became of each tree, for the Filer, which starts again those that did not come back.
+            const said = (text: string) => { options.set("system.resumed-terminals", text); optionSet("system.resumed-terminals"); };
+            const key = await snapshotKey(ctx.host);
+            if (typeof key === "string") { said(`0 ${key}`); return ok([]); }
+            const api = await checkpoint();
+            if (typeof api === "string") { said(`0 ${api}`); return ok([]); }
+            const made: { win: Window; shell: number }[] = [];
+            let thawed;
+            try {
+              thawed = await api.thaw(processesOf(api, name, key), {
+                ...(caller.kind === "process" ? { parent: caller.id } : {}), tag: "",
+                terminal: async (_rdev, described) => {
+                  const d = described as { number: number; was: number; title: string; cols: number; rows: number; shell: number; screen: string } | null;
+                  if (!d) return null;
+                  const r = terminalWindow(d.title || "Terminal", d.cols, d.rows, false, caller, { number: d.number, was: d.was, screen: d.screen });
+                  if (!r.ok) return null;
+                  made.push({ win: r.value, shell: d.shell });
+                  return deviceNumber(4, r.value.ttyNumber);
+                },
+              });
+            } catch (e) {
+              for (const m of made) m.win.shut(true);
+              said(`0 ${e instanceof Error ? e.message : String(e)}`);
+              return ok([]);
+            }
+            for (const line of thawed.report) ctx.log(`resume: ${line}`);
+            // A window whose shell's tree did not come back goes again.
+            const back = new Set(thawed.trees.filter((t) => !t.why).map((t) => t.root));
+            const out = made.flatMap((m) => (back.has(m.shell) ? [{ window: m.win as unknown as DesktopWindow, shell: m.shell }] : (m.win.shut(true), [])));
+            said(thawed.trees.map((t) => `${t.root} ${t.why || "thawed"}`).join("\n") || "0 nothing was frozen");
+            return ok(out);
+          },
+          async reseal(name, newName) {
+            // A rename's first step: the frozen processes sealed again for the new
+            // name, beside the old seal, which stays until the Filer has moved the directory. Nothing else changes here.
+            if (!SESSION_NAME.test(name) || !SESSION_NAME.test(newName)) return err("invalid");
+            const from = `${SNAPSHOTS}/${name}/processes`, to = `${SNAPSHOTS}/${name}/processes.renamed`;
+            const root = await fs.rootAsync();
+            if (!root.ok) return err("invalid");
+            const there = await root.value.statAtAsync(from.slice(1)).finally(() => void root.value.dropAsync().catch(() => {}));
+            if (!there.ok) return err("invalid");
+            const key = await snapshotKey(ctx.host);
+            if (typeof key === "string") return ok(key);
+            const api = await checkpoint();
+            if (typeof api === "string") return ok(api);
+            try {
+              const bytes = await processesOf(api, name, key).read();
+              await api.sealed(to, key, `${newName}/processes`).write(bytes);
+            } catch (e) {
+              await unlink(to);
+              return ok(e instanceof Error ? e.message : String(e));
+            }
+            return ok("");
+          },
+          async resumePrograms(name, caller) {
+            if (!display) return err("no-display");
+            if (!SESSION_NAME.test(name)) return err("invalid");
+            const key = await snapshotKey(ctx.host);
+            const api = await checkpoint();
+            if (typeof key === "string" || typeof api === "string") { ctx.log(`resume: the desktop programs will be started again: ${typeof key === "string" ? key : api}`); return ok([]); }
+            const made: Window[] = [];
+            // The services the programs were connected to (the X server) stopped first, given back to Services after.
+            const giveBack = await resumeServices(name);
+            try {
+              // Their windows, icons and events first, made by the Wimp's part as each process's objects are; then the processes.
+              const thawed = await api.thaw(processesOf(api, name, key), {
+                ...(caller.kind === "process" ? { parent: caller.id } : {}), tag: "program",
+                // (The console a program the Filer started had: the caller's again, shown only if it was.)
+                terminal: async (_rdev, described) => {
+                  const d = described as { number: number; was: number; title: string; cols: number; rows: number; screen: string; lazy?: boolean } | null;
+                  const r = d ? terminalWindow(d.title || "Terminal", d.cols, d.rows, d.lazy === true, caller, { number: d.number, was: d.was, screen: d.screen }) : null;
+                  if (!r?.ok) return null;
+                  made.push(r.value);
+                  return deviceNumber(4, r.value.ttyNumber);
+                },
+              });
+              for (const line of thawed.report) ctx.log(`resume: ${line}`);
+              const back = thawed.trees.filter((t) => !t.why).map((t) => t.root);
+              await giveBack(new Set(back));
+              return ok(back);
+            } catch (e) {
+              await giveBack(new Set());
+              for (const w of made) w.shut(true);
+              ctx.log(`resume: the desktop programs will be started again: ${e instanceof Error ? e.message : String(e)}`);
+              return ok([]);
+            }
+          },
+          async power(restart) {
+            if (!display) return err("no-display");
+            // Programs with work to lose are asked first; one that objects tells the user why.
+            if (!(await requestQuit())) return ok(false);
+            for (const t of await procs.listAsync()) await procs.killAsync(t.pid, 9).catch(() => {});
+            display.send({ type: "power", restart });
+            return ok(true);
+          },
+          async logOut() {
+            if (!display) return err("no-display");
+            // (Only behind the site's sign-in gate, which tells the page whose account this is.)
+            if (!account) return err("invalid");
+            if (!(await requestQuit())) return ok(false);
+            for (const t of await procs.listAsync()) await procs.killAsync(t.pid, 9).catch(() => {});
+            display.send({ type: "power", restart: false, logOut: true });
+            return ok(true);
+          },
+        },
+        [WINDOWS_ID]: {
+          async list() {
+            const listed = [...windows.values()].filter((w) => w.listed);
+            // (Task names of processes are looked up once, when first wanted.)
+            if (listed.some((w) => !taskNames.has(w.owner))) {
+              for (const p of await procs.listAsync()) taskNames.set(p.pid, p.name);
+            }
+            return listed.map((w) => {
+              const task = taskNames.get(w.owner) ?? "?";
+              return { id: w.number, title: w.title, task, kind: w.kind, sprite: sprite(w, task), workspace: w.workspace, iconised: w.iconised, focused: w.focused, group: w.group, front: w.front, ...w.place };
+            });
+          },
+          watch(caller) {
+            const watch = { owner: who(caller), drop() { listWatches.delete(watch); } };
+            listWatches.add(watch);
+            return ok(watch);
+          },
+          presentIconised(caller) {
+            // (Dropped, by the owner or because it ended: windows iconise to the pinboard again, and those iconised get icons there.)
+            const presenter = { owner: who(caller), drop() { presenters.delete(presenter); placeIconised(); } };
+            presenters.add(presenter);
+            placeIconised();
+            return ok(presenter);
+          },
+          raise: (id) => act(id, "raise"),
+          iconise: (id) => act(id, "iconise"),
+          restore: (id) => windows.get(id)?.iconised === true && act(id, "restore"),
+          close: (id) => act(id, "close"),
+          moveToWorkspace(id, to) {
+            const win = windows.get(id);
+            if (!display || !win?.listed || to < -1 || to >= workspaces()) return false;
+            display.send({ type: "window-workspace", id, workspace: to });
+            return true;
+          },
+          workspace: () => workspace,
+          workspaceCount: () => workspaces(),
+          switchWorkspace(to) {
+            if (!display || to >= workspaces()) return false;
+            display.send({ type: "workspace-show", workspace: to });
+            return true;
+          },
+        },
+      },
+      async command(name, tail, out, confined) {
+        if (name === "iconsprites") {
+          const words = tail.split(/\s+/).filter(Boolean);
+          const dir = words[0];
+          if (!dir || words.length > 1) { await out.write("Syntax: *iconsprites <directory>\n"); return 1; }
+          const loaded = await iconSprites(dir, false, confined ? `${confined}_` : "");
+          if (loaded < 0) { await out.write(`'${dir}' not found\n`); return 1; }
+          return 0;
+        }
+        if (show(true).ok) return 0;
+        await out.write("There is no screen for a desktop here\n");
+        return 1;
+      },
+      // What a frozen program holds here, in a module of its own, loaded only for a suspend or a resume.
+      checkpoint: async () => (part ??= (await import("./wimp-checkpoint.ts")).wimpPart({
+        display: display ?? null, windows, icons, queues, queue, pages,
+        grabbing: () => grabbing,
+        grab: (w) => { const win = windows.get(w.number); if (display && win?.open && win.raw && !(grabbing && grabbing.open)) { grabbing = win; display.send({ type: "pointer-grab", id: win.number, on: true }); } },
+        isWindow: (rep): rep is Window => rep instanceof Window,
+        isIcon: (rep): rep is Icon => rep instanceof Icon,
+        makeWindow: (owner, n) => { sessionId = Math.max(sessionId, n + 1); return new Window(owner, n); },
+        makeIcon: (owner, n) => { sessionId = Math.max(sessionId, n + 1); return new Icon(owner, n); },
+        reserve: (n) => { sessionId = Math.max(sessionId, n + 1); },
+        watches: { options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, transfers: transferers },
+        makeWatch: (set, owner, d) => {
+          const into = ({ options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, transfers: transferers } as Record<string, Set<{ owner: number; drop(): void }>>)[set]!;
+          const w = { owner, ...(d.names ? { names: d.names } : {}), ...(d.types ? { types: d.types } : {}), ...(set === "transfers" ? { send: d.send === true, receive: d.receive === true } : {}), drop() { into.delete(w); if (into === helpers && helpers.size === 0) display?.send({ type: "help-watch", on: false }); } };
+          if (into === helpers && helpers.size === 0) display?.send({ type: "help-watch", on: true });
+          into.add(w);
+          return w;
+        },
+      })),
+      final() {
+        for (const w of [...windows.values()]) w.shut(true);
+        for (const i of [...icons.values()]) i.remove();
+        for (const q of queues.values()) q.wake?.();
+        if (display) {
+          display.onEvent = null;
+          display.send({ type: "show", desktop: false });
+        }
+      },
+    };
+  },
+} satisfies ModuleDefinition;

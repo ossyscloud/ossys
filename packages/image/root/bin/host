@@ -1,0 +1,25 @@
+#!/bin/python
+# host: looks a name up, as the Net module does for every program (through the relay, or DNS
+# over HTTPS in the browser alone), and prints its addresses.
+#   host [-4 | -6] name
+import sys
+from ossys import net
+
+args = sys.argv[1:]
+family = 0
+while args and args[0] in ("-4", "-6"):
+    family = int(args.pop(0)[1])
+if len(args) != 1:
+    print("usage: host [-4 | -6] name", file=sys.stderr)
+    sys.exit(2)
+name = args[0]
+try:
+    found = net.resolve(name, family)
+except net.NetError as e:
+    if e.code == "no-name":
+        print(f"Host {name} not found: 3(NXDOMAIN)")
+    else:
+        print(f"host: {name} could not be looked up: {e}", file=sys.stderr)
+    sys.exit(1)
+for a in sorted(found, key=lambda a: ":" in a):
+    print(f"{name} has {'IPv6 ' if ':' in a else ''}address {a}")

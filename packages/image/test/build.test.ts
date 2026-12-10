@@ -1,0 +1,164 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { gunzipSync } from "node:zlib";
+import { BUNDLE_UP_TO, buildImage, collect, PACK_FROM } from "../src/build.ts";
+
+const enc = (s: string) => new TextEncoder().encode(s);
+
+describe("image builder", () => {
+  it("writes a manifest and content-addressed blobs, deterministically", () => {
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const inputs = [
+      { path: "etc/motd", data: enc("hi\n"), mode: 0o644 },
+      { path: "bin/a", data: enc("same"), mode: 0o755 },
+      { path: "bin/b", data: enc("same"), mode: 0o755 },
+    ];
+    const manifest = buildImage(inputs, out);
+    expect(Object.keys(manifest.files)).toEqual(["bin/a", "bin/b", "etc/motd"]);
+    expect(manifest.files["etc/motd"]).toEqual({ hash: createHash("sha256").update("hi\n").digest("hex"), size: 3, mode: 0o644 });
+    // Identical contents share one blob.
+    expect(manifest.files["bin/a"]!.hash).toBe(manifest.files["bin/b"]!.hash);
+    expect(readdirSync(join(out, "blobs")).filter((f) => f !== "FORMAT")).toHaveLength(2);
+    expect(readFileSync(join(out, "blobs", manifest.files["etc/motd"]!.hash), "utf8")).toBe("hi\n");
+
+    const first = readFileSync(join(out, "manifest.json"), "utf8");
+    buildImage([...inputs].reverse(), out);
+    expect(readFileSync(join(out, "manifest.json"), "utf8")).toBe(first);
+  });
+
+  it("keeps a large blob gzipped when that makes it smaller, and keeps the blobs of the last build", () => {
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const big = enc("compiler ".repeat(PACK_FROM / 4));
+    let x = 2463534242;
+    const noise = new Uint8Array(PACK_FROM).map(() => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return x & 255; });
+    const manifest = buildImage([{ path: "big", data: big, mode: 0o755 }, { path: "noise", data: noise, mode: 0o644 }], out);
+    const hash = createHash("sha256").update(big).digest("hex");
+    expect(manifest.files["big"]).toMatchObject({ hash, size: big.length });
+    expect(manifest.files["big"]!.packed).toBeLessThan(big.length / 10);
+    expect(gunzipSync(readFileSync(join(out, "blobs", `${hash}.gzip`)))).toEqual(Buffer.from(big));
+    // What gzip does not shrink is kept as it is.
+    expect(manifest.files["noise"]!.packed).toBeUndefined();
+    expect(readdirSync(join(out, "blobs")).sort()).toEqual([`${hash}.gzip`, "FORMAT", manifest.files["noise"]!.hash].sort());
+    // A later build without "noise" removes its blob and leaves the other.
+    const again = buildImage([{ path: "big", data: big, mode: 0o755 }], out);
+    expect(again.files["big"]).toEqual(manifest.files["big"]);
+    expect(readdirSync(join(out, "blobs")).sort()).toEqual([`${hash}.gzip`, "FORMAT"].sort());
+  });
+
+  it("bundles a named directory's small files into one blob, each content once, in path order", () => {
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const large = new Uint8Array(BUNDLE_UP_TO + 1).fill(7);
+    const manifest = buildImage([
+      { path: "inc/b.h", data: enc("bbb"), mode: 0o644 },
+      { path: "inc/sub/a.h", data: enc("aa"), mode: 0o644 },
+      { path: "inc/a.h", data: enc("aa"), mode: 0o644 },
+      { path: "inc/large", data: large, mode: 0o644 },
+      { path: "other/c.h", data: enc("c"), mode: 0o644 },
+    ], out, ["inc", "missing"]);
+    expect(Object.keys(manifest.bundles)).toEqual(["inc"]);
+    expect(manifest.files["inc/a.h"]!.bundle).toBe("inc");
+    expect(manifest.files["inc/sub/a.h"]!.bundle).toBe("inc");
+    expect(manifest.files["inc/large"]!.bundle).toBeUndefined();
+    expect(manifest.files["other/c.h"]!.bundle).toBeUndefined();
+    // inc/a.h, inc/b.h, inc/sub/a.h: "aa" once, then "bbb".
+    const bundle = manifest.bundles["inc"]!;
+    expect(bundle).toEqual({ hash: createHash("sha256").update("aabbb").digest("hex"), size: 5 });
+    expect(readFileSync(join(out, "blobs", bundle.hash), "utf8")).toBe("aabbb");
+    // Each file still has a blob of its own, for a reader that knows no bundles.
+    expect(readFileSync(join(out, "blobs", manifest.files["inc/b.h"]!.hash), "utf8")).toBe("bbb");
+  });
+
+  it("lists a large directory in a piece of its own, named by its hash in the list above it, but not where boot reads (format 5)", () => {
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const f = (path: string, text = path) => ({ path, data: enc(text), mode: 0o644 });
+    const many = (dir: string, n: number) => Array.from({ length: n }, (_, i) => f(`${dir}/f${i}`));
+    const manifest = buildImage([
+      f("etc/motd"), ...many("bin", 5), ...many("usr/share/data", 4), ...many("usr/share/data/deep", 6), f("usr/share/x"),
+      ...many("apps/!App", 3), ...many("apps/!App/data", 4), ...many("inc/sub", 5), { path: "usr/share/data/up", link: "../x" },
+    ], out, ["inc"], ["bin"], { from: 4, upTo: 8 });
+    // usr/share/data (12 entries) is more than 8: deep is a piece of its own first, then the rest of data.
+    // bin is kept, !App is an application, inc/sub is inside a bundle's directory: only inc may be a piece.
+    expect(Object.keys(manifest.pieces)).toEqual(["apps/!App/data", "inc", "usr/share/data", "usr/share/data/deep"]);
+    const top = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
+    expect(top.format).toBe(5);
+    expect(top.whole).toEqual({ entries: 30, bytes: manifest.whole.bytes });
+    expect(Object.keys(top.pieces)).toEqual(["apps/!App/data", "inc", "usr/share/data"]);
+    expect(Object.keys(top.files)).toEqual(["apps/!App/f0", "apps/!App/f1", "apps/!App/f2", ...many("bin", 5).map((i) => i.path), "etc/motd", "usr/share/x"]);
+    expect(top.bundles).toEqual({});
+    const piece = (dir: string) => {
+      const blob = readFileSync(join(out, "blobs", manifest.pieces[dir]!.hash));
+      expect(createHash("sha256").update(blob).digest("hex")).toBe(manifest.pieces[dir]!.hash);
+      return JSON.parse(blob.toString("utf8"));
+    };
+    const data = piece("usr/share/data");
+    expect(data).toMatchObject({ format: 5, piece: "usr/share/data", links: { "usr/share/data/up": "../x" }, pieces: { "usr/share/data/deep": manifest.pieces["usr/share/data/deep"] } });
+    expect(Object.keys(data.files)).toHaveLength(4);
+    expect(Object.keys(piece("usr/share/data/deep").files)).toHaveLength(6);
+    expect(piece("inc").bundles).toEqual({ inc: manifest.bundles["inc"] });
+  });
+
+  it("makes a group's directory a piece of its own, and maps the blobs only it names to the group", () => {
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const f = (path: string, text = path) => ({ path, data: enc(text), mode: 0o644 });
+    const inputs = [f("etc/motd"), f("pub/same", "shared"), f("groups/research/notes"), f("groups/research/same", "shared"),
+      ...Array.from({ length: 5 }, (_, i) => f(`groups/research/big/f${i}`)), f("groups/research/inc/h")];
+    const built = buildImage(inputs, out, ["groups/research/inc"], ["etc"], { from: 4, upTo: 8 }, { "groups/research": { group: "research" } });
+    // Small as it is, the group's directory is a piece; big inside it is one by the usual rule.
+    expect(Object.keys(built.pieces)).toEqual(["groups/research", "groups/research/big"]);
+    const top = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
+    expect(top.pieces["groups/research"]).toMatchObject({ group: "research", mode: 0o750 });
+    expect(Object.keys(top.files)).toEqual(["etc/motd", "pub/same"]);
+    // Its piece, the piece in it, its bundle and its own files' blobs are the group's; the content the rest shares is not.
+    const h = (text: string) => createHash("sha256").update(text).digest("hex");
+    expect(built.groupMap.blobs).toEqual(Object.fromEntries([
+      built.pieces["groups/research"]!.hash, built.pieces["groups/research/big"]!.hash, built.bundles["groups/research/inc"]!.hash,
+      h("groups/research/notes"), h("groups/research/inc/h"), ...Array.from({ length: 5 }, (_, i) => h(`groups/research/big/f${i}`)),
+    ].sort().map((hash) => [hash, ["research"]])));
+    expect(built.groupMap.blobs[h("shared")]).toBeUndefined();
+    // Where it cannot be: in a bundle's directory, where boot reads, in an application, nowhere, or with a bad name.
+    expect(() => buildImage(inputs, out, ["groups"], [], {}, { "groups/research": { group: "research" } })).toThrow(/bundle/);
+    expect(() => buildImage(inputs, out, [], ["groups"], {}, { "groups/research": { group: "research" } })).toThrow(/boot reads/);
+    expect(() => buildImage([...inputs, f("apps/!A/g/x")], out, [], [], {}, { "apps/!A/g": { group: "research" } })).toThrow(/boot reads/);
+    expect(() => buildImage(inputs, out, [], [], {}, { "groups/art": { group: "art" } })).toThrow(/not a directory/);
+    expect(() => buildImage(inputs, out, [], [], {}, { "groups/research": { group: "Research" } })).toThrow(/name/);
+  });
+
+  it("rejects bad and duplicate paths", () => {
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const f = (path: string) => ({ path, data: enc("x"), mode: 0o644 });
+    for (const bad of ["/abs", "a//b", "a/../b", "trailing/", ""]) expect(() => buildImage([f(bad)], out)).toThrow(/bad path/);
+    expect(() => buildImage([f("a"), f("a")], out)).toThrow(/included twice/);
+  });
+
+  it("carries symbolic links, and refuses one that leads out of the image or to nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "src-"));
+    mkdirSync(join(dir, "bin"));
+    mkdirSync(join(dir, "usr/bin"), { recursive: true });
+    writeFileSync(join(dir, "bin/env"), "e", { mode: 0o755 });
+    symlinkSync("../../bin/env", join(dir, "usr/bin/env"));
+    const inputs = collect(dir);
+    expect(inputs).toContainEqual({ path: "usr/bin/env", link: "../../bin/env" });
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const file = (path: string) => ({ path, data: enc("x"), mode: 0o644 });
+    const manifest = buildImage([...inputs, { path: "lib", link: "usr" }, { path: "via", link: "/lib/bin/env" }, { path: "top", link: "/" }], out);
+    expect(manifest.format).toBe(5);
+    expect(manifest.links).toEqual({ lib: "usr", top: "/", "usr/bin/env": "../../bin/env", via: "/lib/bin/env" });
+    expect(Object.keys(manifest.files)).toEqual(["bin/env"]);
+    expect(JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")).links["usr/bin/env"]).toBe("../../bin/env");
+    for (const target of ["/home/x", "../../../etc", "nothing", "a", "/bin/env/x"]) {
+      expect(() => buildImage([file("bin/env"), { path: "a", link: target }], out), target).toThrow(/does not lead/);
+    }
+    expect(() => buildImage([{ path: "a", link: "b" }, { path: "b", link: "a" }], out)).toThrow(/does not lead/);
+  });
+
+  it("collects a directory tree", () => {
+    const dir = mkdtempSync(join(tmpdir(), "src-"));
+    mkdirSync(join(dir, "etc"));
+    writeFileSync(join(dir, "etc/motd"), "m");
+    writeFileSync(join(dir, "top"), "t", { mode: 0o755 });
+    expect(collect(dir, "sys").map((i) => `${i.path}:${"mode" in i ? i.mode.toString(8) : "link"}`)).toEqual(["sys/etc/motd:644", "sys/top:755"]);
+  });
+});

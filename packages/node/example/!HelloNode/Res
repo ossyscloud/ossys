@@ -1,0 +1,16 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "main": {
+      "class": "Window", "auto": true, "title": "Hello from Node", "layout": "absolute", "width": 240, "height": 70,
+      "flags": { "closable": true }, "menu": "menu",
+      "gadgets": [
+        { "type": "display", "name": "ticks", "text": "", "value": "0 ticks", "x": 4, "y": 4, "width": 230, "height": 24 },
+        { "type": "button", "name": "hello", "text": "Hello", "event": "hello", "x": 150, "y": 36, "width": 80, "height": 24 }
+      ]
+    },
+    "menu": { "class": "Menu", "title": "HelloNode", "entries": [{ "name": "info", "text": "Info", "submenu": "info" }, { "name": "quit", "text": "Quit", "event": "quit" }] },
+    "info": { "class": "ProgInfo", "name": "HelloNode", "purpose": "A Node program on the desktop", "version": "1.0" }
+  }
+}

@@ -1,0 +1,13 @@
+#!/bin/sh
+# git-ssh: what git runs to reach an ssh:// or user@host:path remote (core.sshCommand in
+# /etc/gitconfig). OpenSSH's ssh, so ~/.ssh/config, the user's keys (~/.ssh/id_ed25519 and the
+# rest) and ssh-agent are honoured; a server's key is accepted the first time it is seen
+# (StrictHostKeyChecking=accept-new) and remembered in ~/.ssh/known_hosts. If ssh fails and no
+# relay is carrying the network traffic (so it cannot have connected to anything), says that the
+# network helper is needed.
+ssh -o StrictHostKeyChecking=accept-new "$@"
+status=$?
+if [ "$status" -ne 0 ] && ! netstatus 2>/dev/null | grep -q '^Transport: relay'; then
+  echo "git-ssh: could not connect. ssh needs the ossys-netd helper running on your computer (see Configure > Network, or run netstatus)." >&2
+fi
+exit "$status"

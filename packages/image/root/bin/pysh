@@ -1,0 +1,5 @@
+#!/bin/python
+# pysh: the OSSys Python shell. See the ossys.shell module.
+from ossys.shell import main
+
+raise SystemExit(main())

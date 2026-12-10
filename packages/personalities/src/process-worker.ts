@@ -1,0 +1,246 @@
+/// <reference lib="webworker" />
+// The body of every process worker. The kernel posts one init message; after that the
+// process talks to the kernel only through its call buffer.
+import { Client, interfaces, RingConn, startCpuTime, type Conn, type FsDescriptor, type FsFileswitch, type FsLockOwner, type FsLocks, type KernelCore, type KernelModules, type AudioOutput, type AudioStream, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type SyncRegion, type SyncRegions, type SyncSemaphore, type SyncSemaphores, type SystemPersonalities } from "@ossys/abi/process";
+import type { ProcessInit } from "@ossys/kernel";
+import type { Linker } from "./dylink.ts";
+import type { Gl } from "./gl.ts";
+import { Posix } from "./posix.ts";
+import type { Surfaces } from "./surfaces.ts";
+import type { ThreadImage } from "./threads.ts";
+import { Wasi } from "./wasi.ts";
+
+declare const self: DedicatedWorkerGlobalScope;
+
+const DESCRIPTOR = "ossys:fs/types@0.5.0#descriptor";
+const SOCKET = "ossys:net/network@0.5.0#socket";
+const WEBSOCKET = "ossys:net/network@0.5.0#websocket";
+const LOCK_OWNER = "ossys:fs/locks@0.5.0#lock-owner";
+const STREAM = "ossys:audio/output@0.1.0#stream";
+const SEMAPHORE = "ossys:sync/semaphores@0.2.0#semaphore";
+const REGION = "ossys:sync/regions@0.2.0#region";
+/** 128 + SIGABRT: what a shell reports for a program that crashed. */
+const CRASHED = 134;
+
+/**
+ * The parts of the POSIX personality few programs use, each a module of its own loaded only for a program that
+ * imports what it answers: the program's imports are known before it runs, and a system call,
+ * which must answer at once, could not wait for a module to load. A forked child and a new thread run the same
+ * program, so they load what their parent had; an exec decides again for the new program.
+ */
+interface Parts { gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces }
+const loadGl = () => import("./gl.ts").then((m) => m.Gl);
+const loadLinker = () => import("./dylink.ts").then((m) => m.Linker);
+const loadSurfaces = () => import("./surfaces.ts").then((m) => m.Surfaces);
+/** Loads begun before a program came: a spare worker (the kernel worker says so while it waits) loads them ahead. */
+const early: { linker?: Promise<typeof Linker>; surfaces?: Promise<typeof Surfaces> } = {};
+
+/** What of the parts `module` needs: OpenGL ES if it imports `ossys_gl`; the dynamic loader if it can
+ * dlopen; pixel surfaces if it imports them, draws with OpenGL ES, or can dlopen (a library it loads may import them). */
+function partsFor(module: WebAssembly.Module): { gl: boolean; linker: boolean; surfaces: boolean } {
+  let gl = false, linker = false, surfaces = false;
+  for (const i of WebAssembly.Module.imports(module)) {
+    if (i.module === "ossys_gl") gl = true;
+    else if (i.module === "ossys" && i.name.startsWith("dl_")) linker = true;
+    else if (i.module === "ossys" && i.name.startsWith("surface_")) surfaces = true;
+  }
+  return { gl, linker, surfaces: surfaces || gl || linker };
+}
+
+self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
+  if ("warm" in message.data) {
+    // A spare: the parts are loaded while it waits, off the path of any start (a failure is met again, and reported, when one is wanted).
+    early.linker = loadLinker(); early.surfaces = loadSurfaces();
+    early.linker.catch(() => {}); early.surfaces.catch(() => {});
+    return;
+  }
+  const init = message.data;
+  // (A personality turned off: the process only says so, in start.)
+  if (init.personality === "node" && !init.refused) { startNode(init); return; }
+  const want = init.personality === "posix" && !init.refused ? partsFor(init.module) : null;
+  if (!want || (!want.gl && !want.linker && !want.surfaces)) { start(init, {}); return; }
+  Promise.all([want.gl ? loadGl() : undefined, want.linker ? (early.linker ?? loadLinker()) : undefined, want.surfaces ? (early.surfaces ?? loadSurfaces()) : undefined]).then(
+    ([gl, linker, surfaces]) => start(init, { ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}) }),
+    (e: unknown) => self.postMessage({ type: "crash", message: `a part of the POSIX personality could not be loaded: ${e instanceof Error ? e.message : String(e)}` }),
+  );
+};
+
+/**
+ * A Node program: the Node personality (packages/node) runs it in this worker, loaded only for such a
+ * process. In the browser a Node process never comes here: the kernel worker starts it in the sandbox. This is for
+ * Node (the tests, the `ossys` command).
+ */
+function startNode(init: ProcessInit): void {
+  const post = self.postMessage.bind(self);
+  // Never on the page's origin: only where the host is Node. (The runtime is named by a URL the page's build does not follow.)
+  if (typeof (globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node !== "string") {
+    post({ type: "crash", message: "a Node program runs only in the sandbox" });
+    return;
+  }
+  const runtime = new URL("../../node/src/worker.ts", import.meta.url).href;
+  (import(/* @vite-ignore */ runtime) as Promise<typeof import("../../node/src/worker.ts")>).then(({ runNode }) => runNode(init)).catch((e: unknown) => post({ type: "crash", message: `the Node personality failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}` }));
+}
+
+function start(init: ProcessInit, { gl, linker, surfaces }: Parts): void {
+  let code = CRASHED;
+  // The process's count of its processor time (packages/abi/src/ring.ts) carries on across an exec.
+  startCpuTime(new Int32Array(init.sab, 0, 8), init.cpu);
+  try {
+    const conn = new RingConn(init.sab);
+    // A program with threads: every call to the kernel is made outside
+    // the thread group's lock, so that no thread waiting in one holds up the others.
+    let posixRef: Posix | null = null;
+    const ring: Conn = init.memory
+      ? { call: (m, h, a) => (posixRef ? posixRef.aroundCall(() => conn.call(m, h, a)) : conn.call(m, h, a)), callAsync: (m, h, a) => conn.callAsync(m, h, a) }
+      : conn;
+    const client = new Client(ring, interfaces);
+    const core = client.core<KernelCore>();
+    const descriptor = (handle: number) => client.wrap(DESCRIPTOR, handle) as unknown as FsDescriptor;
+    const stdio = init.stdio.map(descriptor);
+    try {
+      const preopens = init.preopens.map((p) => ({ name: p.name, dir: descriptor(p.handle) }));
+      if (init.refused) {
+        // Its personality is turned off: nothing of the program runs. 126, as a shell says of what it cannot run.
+        stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: ${init.refused}\n`));
+        code = 126;
+      } else if (init.personality === "posix") {
+        // The Net module, looked up when a program first wants a socket. Null if it is not loaded
+        // (asked again each time, so a module loaded later is found). `again`: the handle kept is a
+        // dead instance's (the module was loaded again), so look it up afresh. The
+        // old handle is not dropped: another thread of the process may still hold its number.
+        let network: NetNetwork | null = null;
+        const net = (again = false) => {
+          if (!network || again) {
+            try { network = client.lookup<NetNetwork>("ossys:net/network@0.2"); } catch { network = null; }
+          }
+          return network;
+        };
+        // Its named Unix-domain sockets, looked up when a program first binds or connects one; as above.
+        let unix: NetLocal | null = null;
+        const local = (again = false) => {
+          if (!unix || again) {
+            try { unix = client.lookup<NetLocal>("ossys:net/local@0.2"); } catch { unix = null; }
+          }
+          return unix;
+        };
+        // FileSwitch's advisory locks, looked up when a program first locks a file.
+        let fileLocks: FsLocks | null | undefined;
+        const locks = () => {
+          if (fileLocks === undefined) {
+            try { fileLocks = client.lookup<FsLocks>("ossys:fs/locks@0.3"); } catch { fileLocks = null; }
+          }
+          return fileLocks;
+        };
+        // The Personalities module, looked up when a program execs a file that is neither WebAssembly nor a script.
+        let personas: SystemPersonalities | null | undefined;
+        const personalities = () => {
+          if (personas === undefined) {
+            try { personas = client.lookup<SystemPersonalities>("ossys:system/personalities@0.1"); } catch { personas = null; }
+          }
+          return personas;
+        };
+        // FileSwitch's watchers (inotify), looked up when a program first makes one.
+        let fileswitch: FsFileswitch | null | undefined;
+        const watcher = () => {
+          if (fileswitch === undefined) {
+            try { fileswitch = client.lookup<FsFileswitch>("ossys:fs/fileswitch@0.3"); } catch { fileswitch = null; }
+          }
+          return fileswitch?.watcher() ?? null;
+        };
+        // What modules hold in memory (sysinfo's sharedram), asked of the kernel's module manager.
+        let modules: KernelModules | null | undefined;
+        const shared = () => {
+          if (modules === undefined) {
+            try { modules = client.lookup<KernelModules>("ossys:kernel/modules@0.2"); } catch { modules = null; }
+          }
+          try { return modules ? modules.areas().reduce((n, a) => n + Number(a.bytes), 0) : 0; } catch { return 0; }
+        };
+        // The Audio module, looked up when a program first opens /dev/dsp. Null if it is not loaded.
+        let sound: AudioOutput | null | undefined;
+        const audio = () => {
+          if (sound === undefined) {
+            try { sound = client.lookup<AudioOutput>("ossys:audio/output@0.1"); } catch { sound = null; }
+          }
+          return sound;
+        };
+        // The Sync module's named semaphores, looked up at the first sem_open.
+        let named: SyncSemaphores | null | undefined;
+        const semaphores = () => {
+          if (named === undefined) {
+            try { named = client.lookup<SyncSemaphores>("ossys:sync/semaphores@0.1"); } catch { named = null; }
+          }
+          return named;
+        };
+        // Its regions of the buffer processes share, looked up when a region is first made or opened.
+        let held: SyncRegions | null | undefined;
+        const regions = () => {
+          if (held === undefined) {
+            try { held = client.lookup<SyncRegions>("ossys:sync/regions@0.2"); } catch { held = null; }
+          }
+          return held;
+        };
+        const root = preopens.find((p) => p.name === "/");
+        if (!root) throw new Error("a POSIX program needs the root directory");
+        // A program with threads imports its memory, shared: the first thread makes it, the others are given it.
+        const image = init.thread?.image as ThreadImage | undefined;
+        const memory = image?.memory ?? (init.memory ? new WebAssembly.Memory({ initial: init.memory.initial, maximum: init.memory.maximum, shared: true }) : undefined);
+        // Its size is in the section ossys.memory, which ossys-cc adds after linking; a strip afterwards takes it away.
+        if (!memory && WebAssembly.Module.imports(init.module).some((i) => i.kind === "memory")) {
+          throw new Error("this program imports its memory (it has threads) but has no ossys.memory section to say how large: was it stripped after linking? (strip only the name section: llvm-objcopy --remove-section=name)");
+        }
+        // Listening sockets handed over at the start (a service started on demand),
+        // as preopens named "listen:<type>:<name in hex>": descriptors 3 and on, with LISTEN_FDS
+        // and LISTEN_PID saying so, as systemd's socket activation does.
+        const listening = init.state || init.fork ? [] : preopens.flatMap((p) => {
+          const m = /^listen:(\d+):((?:[0-9a-f]{2})*)$/.exec(p.name);
+          return m ? [{ desc: p.dir, type: Number(m[1]), name: new Uint8Array((m[2]!.match(/../g) ?? []).map((h) => parseInt(h, 16))) }] : [];
+        });
+        const env: [string, string][] = listening.length === 0 ? init.env
+          : [...init.env.filter(([k]) => k !== "LISTEN_FDS" && k !== "LISTEN_PID" && k !== "LISTEN_FDNAMES"), ["LISTEN_FDS", String(listening.length)], ["LISTEN_PID", String(init.pid)]];
+        const posix = new Posix({
+          pid: init.pid, ppid: init.ppid, args: init.args, env, stdio, root: root.dir, listening,
+          process: client.lookup<KernelProcess>("ossys:kernel/process@0.2"), core, wrap: descriptor, state: init.state, net, local, audio, locks, personalities, watcher, shared, semaphores,
+          wrapSemaphore: (handle) => client.wrap(SEMAPHORE, handle) as unknown as SyncSemaphore,
+          regions, wrapRegion: (handle) => client.wrap(REGION, handle) as unknown as SyncRegion,
+          // The buffer processes share: the kernel's host adds it to every start message.
+          ...((init as ProcessInit & { shared?: SharedArrayBuffer }).shared ? { sharedBuffer: (init as ProcessInit & { shared: SharedArrayBuffer }).shared } : {}),
+          wrapLock: (handle) => client.wrap(LOCK_OWNER, handle) as unknown as FsLockOwner,
+          wrapStream: (handle) => client.wrap(STREAM, handle) as unknown as AudioStream,
+          wrapSocket: (handle) => client.wrap(SOCKET, handle) as unknown as NetSocket, fork: init.fork,
+          wrapWebsocket: (handle) => client.wrap(WEBSOCKET, handle) as unknown as NetWebsocket,
+          signals: new Int32Array(init.thread?.process ?? init.sab, 0, 8), boot: init.boot,
+          // Who the process runs as: the kernel's host adds it to the start message.
+          ...((init as ProcessInit & { user?: { uid: number; gid: number } }).user ? { user: (init as ProcessInit & { user: { uid: number; gid: number } }).user } : {}),
+          call: (methodId, handle, args) => ring.call(methodId, handle, args),
+          sendImage: (image) => self.postMessage({ type: "fork-image", image }, image.memory ? [image.memory] : []),
+          module: init.module,
+          sendSurface: (message) => (message.type === "surface" && message.port ? self.postMessage(message, [message.port]) : self.postMessage(message)),
+          ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}),
+          cwd: init.env.find(([k]) => k === "PWD")?.[1] ?? "/",
+          onUnimplemented: (nr) => stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: system call ${nr} is not implemented\n`)),
+          ...(memory ? { memory, sendThread: (image: ThreadImage) => self.postMessage({ type: "thread", image }) } : {}),
+          ...(init.thread && image ? { thread: { tid: init.thread.tid, image }, meter: new Int32Array(init.sab, 0, 8) } : {}),
+        });
+        posixRef = posix;
+        const instance = new WebAssembly.Instance(init.module, posix.imports());
+        code = init.thread ? posix.runThread(instance) : posix.run(instance);
+      } else {
+        const wasi = new Wasi({ args: init.args, env: init.env, stdio, preopens });
+        code = wasi.run(new WebAssembly.Instance(init.module, wasi.imports(init.module)));
+      }
+    } catch (e) {
+      // A C++ exception nothing caught: it ends the program as std::terminate would, by SIGABRT
+      // (what the kernel makes of a crash). Then nothing more is done here.
+      if (posixRef?.uncaught(e)) { self.postMessage({ type: "crash", message: "a C++ exception was thrown and not caught" }); return; }
+      // A trap (unreachable, out-of-bounds access, stack overflow) or a failed call.
+      // With a debug build (OSSYS_CC_DEBUG) the stack names the functions involved.
+      const frames = e instanceof Error && e.stack ? e.stack.split("\n").filter((l) => l.includes("wasm://")).slice(0, 8).map((l) => l.trim().split(" ")[1]).join(" < ") : "";
+      const what = (e instanceof Error ? e.message : String(e)) + (frames && !frames.includes("wasm-function") ? ` (in ${frames})` : "");
+      stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: ${what}\n`));
+    }
+    core.exit(code);
+  } catch (e) {
+    // The kernel could not be reached at all. Tell it the only other way there is.
+    self.postMessage({ type: "crash", message: e instanceof Error ? e.message : String(e) });
+  }
+}

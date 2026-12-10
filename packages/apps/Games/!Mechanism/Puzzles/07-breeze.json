@@ -1,0 +1,20 @@
+{
+  "title": "A breath of wind",
+  "goal": "Put the light ball in the bucket beyond the wall.",
+  "hints": ["A fan pushes light things hard and heavy things hardly at all.", "Fans turn: point it where the ball should go."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "beam", "x": 2.8, "y": 9, "length": 4.6, "angle": -8},
+    {"part": "ball", "id": "ball", "variant": "light", "x": 1, "y": 9.6},
+    {"part": "beam", "x": 8.5, "y": 3.25, "length": 6, "angle": 90},
+    {"part": "bucket", "id": "bucket", "x": 12, "y": 0.3},
+    {"part": "beam", "x": 13.15, "y": 3.25, "length": 6, "angle": 90}
+  ],
+  "tray": [
+    {"part": "fan", "count": 1}
+  ],
+  "win": {"type": "bucket", "part": "ball", "bucket": "bucket"},
+  "solution": [
+    {"part": "fan", "x": 4, "y": 6, "angle": 60}
+  ]
+}

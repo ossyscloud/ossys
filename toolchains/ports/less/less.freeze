@@ -1,0 +1,17 @@
+# The wait-path list of less: the functions on its stack at its waits, recorded by
+# node packages/cli/src/freeze-list.ts .cache/ports/less-710/less --seconds 4 --type 'j|G|g|/root|n|h| ' --list toolchains/ports/less/less.freeze --as /tmp/bin/less -- /bin/env TERM=xterm /tmp/bin/less /etc/passwd. Only these are instrumented with Asyncify.
+__libc_start_main
+__main_void
+__ossys_signalled
+__syscall_cp
+_start
+commands
+getcc
+getccu
+getchr
+iread
+libc_start_main_stage2
+main
+read
+sccp
+start_main

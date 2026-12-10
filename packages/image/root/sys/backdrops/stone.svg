@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><filter id="f" filterUnits="userSpaceOnUse" x="-16" y="-16" width="288" height="288" color-interpolation-filters="sRGB">
+<feTurbulence type="fractalNoise" baseFrequency="0.03125" numOctaves="4" seed="3" x="0" y="0" width="256" height="256" stitchTiles="stitch"/><feTile/>
+<feDiffuseLighting surfaceScale="4" lighting-color="#a5a49e"><feDistantLight azimuth="225" elevation="55"/></feDiffuseLighting>
+</filter><rect x="-16" y="-16" width="288" height="288" filter="url(#f)"/></svg>

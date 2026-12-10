@@ -1,0 +1,8 @@
+{
+  "name": "CPU",
+  "version": "0.3.0",
+  "program": "/apps/Utilities/!CPU/!Run",
+  "provides": ["applet:CPU load"],
+  "start": "manual",
+  "restart": "never"
+}

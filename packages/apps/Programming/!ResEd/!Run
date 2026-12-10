@@ -1,0 +1,4 @@
+#!/bin/sh
+# !Run for ResEd: runs its program, !RunImage.py, with Python. Of the plain form,
+# so whoever runs it starts Python itself, with no shell; $APP is the application's directory.
+exec /bin/python "$APP/!RunImage.py" "$@"

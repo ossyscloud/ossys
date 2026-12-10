@@ -1,0 +1,8 @@
+{
+  "name": "wasi",
+  "title": "WASI programs",
+  "version": "system",
+  "kind": "in-worker",
+  "imports": "wasi_snapshot_preview1",
+  "note": "Programs built with wasi-sdk or for Rust's wasm32-wasip1, and WebAssembly with no imports and a _start."
+}

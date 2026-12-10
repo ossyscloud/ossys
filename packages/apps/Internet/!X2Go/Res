@@ -1,0 +1,120 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "include": [
+    "Templates"
+  ],
+  "objects": {
+    "icon": {
+      "class": "Iconbar",
+      "auto": true,
+      "text": "X2Go",
+      "sprite": "!x2go",
+      "side": "right",
+      "menu": "icon-menu",
+      "event": "connections"
+    },
+    "icon-menu": {
+      "class": "Menu",
+      "title": "X2Go",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "connections",
+          "text": "Connections...",
+          "event": "connections"
+        },
+        {
+          "name": "new",
+          "text": "New connection...",
+          "event": "new"
+        },
+        {
+          "name": "help",
+          "text": "Help",
+          "event": "help"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "event": "quit"
+        }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "X2Go",
+      "purpose": "Sessions on X2Go servers",
+      "licence": "BSD-3-Clause",
+      "version": "0.3.0",
+      "sprite": "!x2go"
+    },
+    "connections-menu": {
+      "class": "Menu",
+      "title": "X2Go",
+      "entries": [
+        {
+          "name": "new",
+          "text": "New connection...",
+          "event": "new"
+        },
+        {
+          "name": "help",
+          "text": "Help",
+          "event": "help"
+        }
+      ]
+    },
+    "row-menu": {
+      "class": "Menu",
+      "title": "X2Go",
+      "entries": [
+        {
+          "name": "connection",
+          "text": "Connection",
+          "submenu": "connection-menu"
+        },
+        {
+          "name": "new",
+          "text": "New connection...",
+          "event": "new"
+        },
+        {
+          "name": "help",
+          "text": "Help",
+          "event": "help"
+        }
+      ]
+    },
+    "connection-menu": {
+      "class": "Menu",
+      "title": "Connection",
+      "entries": [
+        {
+          "name": "connect",
+          "text": "Connect",
+          "event": "connect"
+        },
+        {
+          "name": "sessions",
+          "text": "Sessions...",
+          "event": "sessions"
+        },
+        {
+          "name": "edit",
+          "text": "Edit...",
+          "event": "edit"
+        },
+        {
+          "name": "delete",
+          "text": "Delete",
+          "event": "delete"
+        }
+      ]
+    }
+  }
+}

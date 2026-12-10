@@ -1,0 +1,12 @@
+# The wait-path list of lua: the functions on its stack at its waits, recorded by
+# node packages/cli/src/freeze-list.ts .cache/ports/lua-5.2.4/src/program/lua --seconds 6 --type 'x = 40|function f(a)|return a + x end|print(f(2))' --list toolchains/ports/lua/lua.freeze --as /tmp/bin/lua -- /bin/env TERM=xterm /bin/python -c 'import pty; pty.spawn(["/tmp/bin/lua"])'. Only these are instrumented with Asyncify.
+__libc_start_main
+__main_void
+__ossys_signalled
+__stdio_read
+__uflow
+_start
+fgets
+libc_start_main_stage2
+main
+start_main

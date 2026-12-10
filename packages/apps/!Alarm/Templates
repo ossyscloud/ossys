@@ -1,0 +1,76 @@
+{
+  "format": "ossys-templates",
+  "version": 1,
+  "windows": {
+    "set": {
+      "title": "Set alarm",
+      "layout": "absolute",
+      "width": 340,
+      "height": 108,
+      "flags": {
+        "closable": true
+      },
+      "help": "Sets an alarm: at the time given, a box shows the message.",
+      "gadgets": [
+        {
+          "type": "label",
+          "name": "label-time",
+          "text": "Time (HH:MM)",
+          "x": 0,
+          "y": 3,
+          "width": 110,
+          "height": 22
+        },
+        {
+          "type": "field",
+          "name": "time",
+          "help": "When the alarm goes off, as hours and minutes on the 24-hour clock, such as 07:30.",
+          "x": 116,
+          "y": 0,
+          "width": 64,
+          "height": 26
+        },
+        {
+          "type": "label",
+          "name": "label-message",
+          "text": "Message",
+          "x": 0,
+          "y": 39,
+          "width": 110,
+          "height": 22
+        },
+        {
+          "type": "field",
+          "name": "message",
+          "value": "Alarm",
+          "help": "What the alarm's box says.",
+          "x": 116,
+          "y": 36,
+          "width": 220,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "cancel",
+          "text": "Cancel",
+          "help": "Closes this window without setting an alarm.",
+          "x": 150,
+          "y": 80,
+          "width": 90,
+          "height": 28
+        },
+        {
+          "type": "button",
+          "name": "set",
+          "text": "Set",
+          "value": "default",
+          "help": "Sets the alarm (Return does the same).",
+          "x": 246,
+          "y": 80,
+          "width": 90,
+          "height": 28
+        }
+      ]
+    }
+  }
+}

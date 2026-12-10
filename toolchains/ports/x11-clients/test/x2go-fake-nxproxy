@@ -1,0 +1,26 @@
+#!/bin/bash
+# A stand-in for nxproxy, for the x2go test: notes how it was started ($FAKE/nxproxy: arguments,
+# NX_COMMFD, NX_DISPLAY, DISPLAY), proves NX_COMMFD is the session's connection (a line there comes back
+# from the stand-in server's end as "pong:..."), says what nxproxy says when the proxies have met, waits
+# for x2goruncommand to have been asked for (when a session is started), says what nxproxy says when
+# the first X client is drawing, and ends a moment later as when the connection closes; with FAKE_STAY,
+# stays until it is ended, as while a session is in use.
+FAKE=${FAKE:-/tmp/x2go-fake}
+{ echo "args $*"; echo "NX_COMMFD=$NX_COMMFD"; echo "NX_DISPLAY=$NX_DISPLAY"; echo "DISPLAY=$DISPLAY"; } > "$FAKE/nxproxy"
+echo "Info: Using pack method 'stand-in'." >&2
+echo "ping" >&"$NX_COMMFD"
+read -r reply <&"$NX_COMMFD"
+echo "reply=$reply" >> "$FAKE/nxproxy"
+[ "$reply" = pong:ping ] || { echo "Error: no answer on NX_COMMFD" >&2; exit 1; }
+echo "Info: Connection with remote proxy completed." >&2
+if [ -z "$FAKE_RESUME" ]; then
+  for i in $(seq 100); do [ -e "$FAKE/args.x2goruncommand" ] || [ -e "$FAKE/args.x2goresume-session" ] && break; sleep 0.1; done
+fi
+echo "Info: Established X server connection." >&2
+if [ -n "$FAKE_STAY" ]; then
+  trap 'echo "Info: Shutting down the link and exiting." >&2; exit 0' TERM
+  while :; do sleep 0.2; done
+fi
+sleep 1
+echo "Info: Shutting down the link and exiting." >&2
+exit 0

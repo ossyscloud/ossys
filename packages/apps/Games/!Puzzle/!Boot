@@ -1,0 +1,3 @@
+#!/bin/sh
+# !Boot for Puzzle.
+filer sprites "$APP/!Sprites"

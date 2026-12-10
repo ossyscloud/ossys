@@ -1,0 +1,4 @@
+#!/bin/sh
+# !Run for Apps: the Filer, run for /apps (it asks the running Filer to show it, and ends). Of the
+# plain form, so it is started with no shell.
+exec /apps/!Filer/!RunImage /apps

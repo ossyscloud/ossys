@@ -1,0 +1,140 @@
+#!/bin/python
+# ping: echo requests to a host.
+#   ping [-c count] [-i interval] [-W timeout] [-s size] [-q] host
+# Through a relay that can send ICMP (the ossys-netd helper), these are real ICMP echoes from
+# a ping socket, reported as ping always has. A browser cannot send ICMP at all: without such
+# a relay this times HTTPS round trips to the host instead, and says plainly that it does.
+import os
+import select
+import signal
+import socket
+import struct
+import sys
+import time
+
+from ossys import net
+
+count, interval, timeout, size, quiet = None, 1.0, 5.0, 56, False
+args = sys.argv[1:]
+try:
+    while args and args[0].startswith("-") and len(args[0]) > 1:
+        flag = args.pop(0)
+        if flag == "-q":
+            quiet = True
+            continue
+        value = flag[2:] or args.pop(0)
+        if flag[:2] == "-c":
+            count = int(value)
+        elif flag[:2] == "-i":
+            interval = float(value)
+        elif flag[:2] == "-W":
+            timeout = float(value)
+        elif flag[:2] == "-s":
+            size = int(value)
+        else:
+            raise ValueError(flag)
+    if len(args) != 1:
+        raise ValueError("no host")
+except (ValueError, IndexError):
+    print("usage: ping [-c count] [-i interval] [-W timeout] [-s size] [-q] host", file=sys.stderr)
+    sys.exit(2)
+host = args[0]
+try:
+    ip = socket.getaddrinfo(host, None, socket.AF_INET, socket.SOCK_DGRAM)[0][4][0]
+except socket.gaierror as e:
+    print(f"ping: {host}: {e.strerror}", file=sys.stderr)
+    sys.exit(2)
+
+times = []
+sent = 0
+started = time.monotonic()
+
+
+def summary(title, sent_word, got_word, lost_word, show_mdev):
+    took = int((time.monotonic() - started) * 1000)
+    lost = 100 * (sent - len(times)) // sent if sent else 0
+    print(f"\n--- {host} {title} ---")
+    print(f"{sent} {sent_word} transmitted, {len(times)} {got_word}, {lost}% {lost_word}, time {took}ms"
+          if sent_word == "packets" else f"{sent} {sent_word}, {len(times)} {got_word}, {lost}% {lost_word}, time {took}ms")
+    if times:
+        avg = sum(times) / len(times)
+        mdev = (sum((t - avg) ** 2 for t in times) / len(times)) ** 0.5
+        print(f"rtt min/avg/max/mdev = {min(times):.3f}/{avg:.3f}/{max(times):.3f}/{mdev:.3f} ms" if show_mdev
+              else f"round trip min/avg/max = {min(times):.3f}/{avg:.3f}/{max(times):.3f} ms")
+
+
+def stop(*_):
+    raise KeyboardInterrupt
+
+
+signal.signal(signal.SIGINT, stop)
+
+try:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
+except OSError as e:
+    s = None
+    why = e.strerror or str(e)
+
+if s is not None:
+    # Real ICMP, through the relay.
+    try:
+        s.setsockopt(socket.IPPROTO_IP, 12, 1)  # IP_RECVTTL
+    except OSError:
+        pass
+    print(f"PING {host} ({ip}) {size}({size + 28}) bytes of data.")
+    seq = 0
+    try:
+        while count is None or seq < count:
+            seq += 1
+            payload = struct.pack("<d", time.monotonic()) + bytes((i & 0xff) for i in range(max(size - 8, 0)))
+            packet = struct.pack("!BBHHH", 8, 0, 0, 0, seq & 0xffff) + payload[:size]
+            t0 = time.monotonic()
+            s.sendto(packet, (ip, 0))
+            sent += 1
+            deadline = t0 + timeout
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or not select.select([s], [], [], left)[0]:
+                    break
+                data, anc, _flags, sender = s.recvmsg(65536, socket.CMSG_SPACE(4))
+                if len(data) < 8 or data[0] != 0 or struct.unpack("!H", data[6:8])[0] != seq & 0xffff:
+                    continue
+                ms = (time.monotonic() - t0) * 1000
+                times.append(ms)
+                ttl = next((int.from_bytes(d[:4], sys.byteorder) for level, kind, d in anc if level == socket.IPPROTO_IP and kind == 2), 0)
+                if not quiet:
+                    shown = f"{ms:.3g}" if ms < 1000 else f"{ms:.0f}"
+                    print(f"{len(data)} bytes from {sender[0]}: icmp_seq={seq}" + (f" ttl={ttl}" if ttl else "") + f" time={shown} ms")
+                break
+            if count is None or seq < count:
+                time.sleep(max(0.0, interval - (time.monotonic() - t0)))
+    except KeyboardInterrupt:
+        pass
+    summary("ping statistics", "packets", "received", "packet loss", True)
+    sys.exit(0 if times else 1)
+
+# No ICMP: say so, and time HTTPS round trips instead.
+print(f"ping: no ICMP here ({why}): ICMP needs the ossys-netd helper (see Configure > Network).", file=sys.stderr)
+print(f"Timing HTTPS round trips to {host} ({ip}) instead. These are not ICMP echoes.")
+seq = 0
+try:
+    while count is None or seq < count:
+        seq += 1
+        t0 = time.monotonic()
+        sent += 1
+        try:
+            r = net.echo(host, seq, size, timeout)
+        except net.NetError as e:
+            print(f"HTTPS request to {host}: seq={seq} failed: {e.code}")
+        else:
+            ms = r["round_trip_us"] / 1000
+            times.append(ms)
+            if not quiet:
+                what = "ICMP echo" if r["icmp"] else f"{r['method'].upper()} round trip"
+                print(f"{what} to {host}: seq={seq} time={ms:.1f} ms")
+        if count is None or seq < count:
+            time.sleep(max(0.0, interval - (time.monotonic() - t0)))
+except KeyboardInterrupt:
+    pass
+summary("HTTPS round-trip statistics", "requests", "answered", "unanswered", False)
+sys.exit(0 if times else 1)

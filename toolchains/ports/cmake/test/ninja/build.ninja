@@ -1,0 +1,17 @@
+# A hand-written build file.
+cflags = -O2
+
+rule cc
+  command = clang $cflags -MD -MF $out.d -c $in -o $out
+  depfile = $out.d
+  deps = gcc
+  description = CC $out
+
+rule link
+  command = clang $in -o $out
+  description = LINK $out
+
+build main.o: cc main.c
+build add.o: cc add.c
+build hello: link main.o add.o
+default hello

@@ -1,0 +1,1580 @@
+// CloudFS: the user's own storage as /home. Dropbox first: the app folder Apps/OSSys is /home.
+//
+// Dropbox is where the files are. What is here is a view of it, brought up to date before it is used:
+//   - The tree of names (with each file's revision and content hash) is listed from Dropbox at the first use,
+//     and afterwards brought up to date with Dropbox's list of changes since the last look (its cursor)
+//     whenever it is used and the last look is more than FRESH_MS old. Nothing is served from a listing older
+//     than that while Dropbox can be reached.
+//   - A file's bytes are fetched when it is first read, and held in memory (to HELD_MOST for the session).
+//     Files of up to WHOLE_MOST are also kept in the browser's private storage (OPFS) by content hash, as a
+//     cache for speed: a kept copy is used only when the listing names that very hash, so it is never stale.
+//     Larger files are read in pieces, as asked for, and never kept.
+//   - Writes are made here and saved behind: a file is sent to Dropbox when its last writer closes it (QUIET_MS
+//     later, so that a file renamed into place at once goes up once, under its final name), several at a time.
+//     Each upload is conditional on the revision the change was made from; if the file changed elsewhere in the
+//     meantime, what was written here is saved beside it as "name (conflict <date>).ext" and both are shown.
+//     The page shows "Saving…" while anything waits, holds a reload or a shutdown until it is saved (`flush`),
+//     and warns before the tab closes. Deleting, renaming and moving go to Dropbox at once (a lock file never
+//     saved is renamed here alone).
+//   - While connected and online, a request waits at Dropbox for any change (`list_folder/longpoll`); when one
+//     comes the changes are fetched at once and told to the watches, so open viewers show what changed elsewhere
+//     without waiting for their next use. `fsync` on a file waits for its save (fs 0.5.0's `sync`).
+//   - Offline (Dropbox cannot be reached), /home is the copy kept in this browser, read-only: the names as last
+//     listed, and the contents that were kept. Writes are refused (`rofs`) until Dropbox answers again.
+//   - Without a usable token (the user must connect again), everything is refused (`access`) and the page shows
+//     its Reconnect bar.
+//
+// Dropbox's names are not case sensitive (a name is found in any case, and kept as first written); it keeps no
+// modes, links or owners: modes are kept here for the session (files 644, directories 755), links are refused.
+// The page holds the tokens and hands this module an access token when asked (packages/abi/src/cloud-files.ts);
+// no token reaches a program.
+import {
+  Dropbox, DropboxError, err, folderPathProblem, FOLDERS_STATE_OPTION, FsChangeKinds as K, FsOpenFlags as F, HOME_OFFERS_OPTION, HOME_OPTION, HOME_PROVIDERS, homeOffers, ok,
+  type Caller, type CloudFilesPort, type DesktopWimp, type DropboxEndpoints, type DropboxEntry, type DropboxSpace, type Fetch, type FromCloudFs, type FsDescriptorImpl,
+  type FsDirEntry, type FsErrno, type FsFsStat, type FsStat, type HandedFolder, type Result, type ToCloudFs,
+} from "@ossys/abi";
+import type { HostServices, ModuleDefinition } from "@ossys/kernel";
+import { HostDir, HostTree } from "./hostfs.ts";
+import { MemDescriptor, MemFs, parseSize } from "./memfs.ts";
+import { ChangeQueue, NotAFile } from "./watches.ts";
+
+/** CloudFS's device number (the image is 2, DevFS 3, OPFS 4, ProcFS 5, HostFS 6, MemFS volumes 16 and up). */
+const DEV = 7n;
+/** A listing older than this is brought up to date before it is used. */
+export const FRESH_MS = 2000;
+/** A file closed after writing is saved this long after its last change. */
+export const QUIET_MS = 300;
+/** Uploads at once. */
+const PARALLEL = 4;
+/** Files up to this size are read whole (and kept by hash); larger ones are read in pieces of RANGE. */
+const WHOLE_MOST = 64 * 1024 * 1024;
+const RANGE = 4 * 1024 * 1024;
+/** Clean contents held in memory, at most (the least recently used, of files nobody has open, are let go). */
+const HELD_MOST = 256 * 1024 * 1024;
+/** Offline, Dropbox is asked again no more often than this. */
+const OFFLINE_RETRY_MS = 10_000;
+/** How long a request for changes waits at Dropbox (it adds up to 90 s of its own). */
+const LONGPOLL_S = 120;
+/** After a request for changes fails other than by being offline, none is made for this long. */
+const LONGPOLL_RETRY_MS = 60_000;
+/** The listing is kept in the browser this long after the last change to it. */
+const SAVE_TREE_MS = 2000;
+/** Dropbox's figures for the space are asked for again (behind) when older than this. */
+export const SPACE_FRESH_MS = 60_000;
+/** The first statfs waits this long at most for them (then says unknown; they are kept when they come). */
+const SPACE_WAIT_MS = 5000;
+/** Names Dropbox will not take (it ignores them): refused here at once. */
+const IGNORED = new Set(["desktop.ini", "thumbs.db", ".ds_store", "icon\r", ".dropbox", ".dropbox.attr"]);
+
+type State = "online" | "offline" | "reconnect";
+
+interface Common { name: string; parent: DirNode | null; ino: bigint; mtimeMs: number; mode: number; watches?: CloudWatch[]; gone?: boolean }
+/**
+ * A file. `rev`, `hash`, `rsize` and `rmtime` are Dropbox's copy as last seen (rev null: none, or none known at this
+ * name); `size`, `mtimeMs` and `data` are what is here. `dirty`: changed here and not yet saved.
+ */
+interface FileNode extends Common {
+  kind: "regular"; size: number; data: Uint8Array | null; dirty: boolean; version: number; changedAt: number;
+  rev: string | null; hash: string | null; rsize: number; rmtime: number;
+  /** The last `version` saved (-1: never, for a file made here); `lost`: a save Dropbox refused, for the next fsync to report. */
+  saved: number; lost?: boolean;
+  writers: number; opens: number; uploading: Promise<void> | null; loading: Promise<FsErrno | null> | null;
+}
+/** A directory; `remote`: Dropbox has it (one made here is made there when it is saved, or by a file saved in it). */
+interface DirNode extends Common { kind: "directory"; children: Map<string, Node>; remote: boolean }
+type Node = FileNode | DirNode;
+
+const key = (name: string) => name.toLowerCase();
+const nsOf = (ms: number) => BigInt(Math.round(ms)) * 1_000_000n;
+
+/** What the browser keeps for an account between visits: the listing as Dropbox last gave it (and its cursor), and contents by hash. */
+export interface SavedTree { cursor: string; entries: [path: string, tag: "file" | "folder", rev?: string, hash?: string, size?: number, modified?: number][] }
+export interface CloudCache {
+  loadTree(account: string): Promise<SavedTree | null>;
+  saveTree(account: string, tree: SavedTree): Promise<void>;
+  get(account: string, hash: string): Promise<Uint8Array | null>;
+  put(account: string, hash: string, data: Uint8Array): Promise<void>;
+  /** Forgets every kept content but these. */
+  keep(account: string, hashes: Set<string>): Promise<void>;
+  /** Forgets everything kept for the account: its contents, listing and cursor (Disconnect). */
+  forget(account: string): Promise<void>;
+}
+
+/** The cache in the browser's private storage (OPFS), as `ossys-cloud/<account>/`; none where there is no OPFS. */
+export async function opfsCache(): Promise<CloudCache | null> {
+  const storage = (globalThis as { navigator?: { storage?: { getDirectory?: () => Promise<FileSystemDirectoryHandle> } } }).navigator?.storage;
+  if (!storage?.getDirectory) return null;
+  let top: FileSystemDirectoryHandle;
+  try { top = await (await storage.getDirectory()).getDirectoryHandle("ossys-cloud", { create: true }); } catch { return null; }
+  const named = (account: string) => account.replace(/[^\w.-]/g, "_") || "_";
+  const dir = async (account: string, blobs = false) => {
+    const a = await top.getDirectoryHandle(named(account), { create: true });
+    return blobs ? a.getDirectoryHandle("blobs", { create: true }) : a;
+  };
+  const write = async (d: FileSystemDirectoryHandle, name: string, data: Uint8Array | string) => {
+    const w = await (await d.getFileHandle(name, { create: true })).createWritable();
+    await w.write(data as Uint8Array<ArrayBuffer> | string);
+    await w.close();
+  };
+  const read = async (d: FileSystemDirectoryHandle, name: string) => new Uint8Array(await (await (await d.getFileHandle(name)).getFile()).arrayBuffer());
+  return {
+    async loadTree(account) { try { return JSON.parse(new TextDecoder().decode(await read(await dir(account), "tree.json"))) as SavedTree; } catch { return null; } },
+    async saveTree(account, tree) { await write(await dir(account), "tree.json", JSON.stringify(tree)).catch(() => {}); },
+    async get(account, hash) { try { return await read(await dir(account, true), hash); } catch { return null; } },
+    async put(account, hash, data) { await write(await dir(account, true), hash, data).catch(() => {}); },
+    async keep(account, hashes) {
+      try {
+        const d = await dir(account, true);
+        const gone: string[] = [];
+        for await (const name of (d as unknown as { keys(): AsyncIterable<string> }).keys()) if (!hashes.has(name)) gone.push(name);
+        for (const name of gone) await d.removeEntry(name).catch(() => {});
+      } catch { /* nothing kept */ }
+    },
+    async forget(account) { await top.removeEntry(named(account), { recursive: true }).catch(() => {}); },
+  };
+}
+
+/** What the tree needs from around it: the network, the page (tokens), the cache, the log. */
+export interface CloudOptions {
+  fetch: Fetch;
+  post(message: FromCloudFs): void;
+  cache: CloudCache | null;
+  log(message: string, level?: number): void;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/** Dropbox's error as an errno, for a call made for a program. */
+function errnoOf(e: unknown): FsErrno {
+  if (!(e instanceof DropboxError)) return "io";
+  if (e.kind === "auth") return "access";
+  if (e.kind === "offline") return "io";
+  if (e.kind === "busy") return "again";
+  const s = e.summary;
+  return /not_found/.test(s) ? "noent" : /conflict/.test(s) ? "exist" : /insufficient_space/.test(s) ? "nospc"
+    : /disallowed_name|malformed_path|too_long/.test(s) ? "inval" : /no_write_permission|cant_/.test(s) ? "perm" : "io";
+}
+const conflicted = (e: unknown) => e instanceof DropboxError && e.kind === "call" && /^path\/conflict/.test(e.summary);
+const missing = (e: unknown) => e instanceof DropboxError && e.kind === "call" && /not_found/.test(e.summary);
+
+/** "a/b.txt" saved beside itself as "a/b (conflict 2026-12-02).txt". */
+export function conflictName(path: string, now: number): string {
+  const slash = path.lastIndexOf("/"), name = path.slice(slash + 1), dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : "";
+  return `${path.slice(0, slash + 1)}${stem} (conflict ${new Date(now).toISOString().slice(0, 10)})${ext}`;
+}
+
+/** A watch on one node, as MemFS's: it ends when its last handle goes, or when the node goes. */
+class CloudWatch extends NotAFile implements FsDescriptorImpl {
+  readonly queue = new ChangeQueue();
+  #node: Node | null;
+  readonly kinds: number;
+  constructor(node: Node, kinds: number) {
+    super();
+    this.#node = node;
+    this.kinds = kinds | K.ignored;
+    (node.watches ??= []).push(this);
+  }
+  #detach(): void {
+    const n = this.#node;
+    if (!n?.watches) return;
+    this.#node = null;
+    n.watches.splice(n.watches.indexOf(this), 1);
+    if (n.watches.length === 0) delete n.watches;
+  }
+  ended(): void {
+    this.queue.push({ watch: 0, kinds: K.ignored, cookie: 0, name: "", isDir: false });
+    this.queue.end();
+    queueMicrotask(() => this.#detach());
+  }
+  takeChanges(room: number, wait: boolean, caller: Caller) { return this.queue.take(room, wait, caller); }
+  poll(want: number, timeoutMs: number, caller: Caller) { return this.queue.poll(want, timeoutMs, caller); }
+  waitReadable() { return ok(true); }
+  drop(): void { this.#detach(); this.queue.end(); }
+}
+
+function tell(node: Node, kinds: number, name = "", isDir = false, cookie = 0): void {
+  if (!node.watches) return;
+  for (const w of node.watches) if (w.kinds & kinds) w.queue.push({ watch: 0, kinds: kinds | 0, cookie, name, isDir: isDir || (name === "" && node.kind === "directory") });
+}
+/** A change to `node`, told to its watches and its directory's. */
+function told(node: Node, kinds: number): void {
+  tell(node, kinds);
+  if (node.parent) tell(node.parent, kinds, node.name, node.kind === "directory");
+}
+function gone(node: Node): void {
+  node.gone = true;
+  tell(node, K.deleteSelf);
+  for (const w of node.watches ?? []) w.ended();
+  if (node.kind === "directory") for (const c of node.children.values()) gone(c);
+}
+
+/** The tree: the engine every directory and file of CloudFS is a view of. */
+export class CloudTree {
+  readonly #o: CloudOptions;
+  readonly #now: () => number;
+  #ino = 1n;
+  readonly root: DirNode;
+  state: State = "online";
+  #dbx: Dropbox | null = null;
+  #account = "";
+  #endpoints: DropboxEndpoints | null = null;
+  #token: string | null = null;
+  #asking: { promise: Promise<string>; resolve(t: string): void; reject(e: unknown): void } | null = null;
+  #starting: Promise<FsErrno | null> | null = null;
+  #cursor: string | null = null;
+  #synced = 0;
+  #tried = 0;
+  #syncing: Promise<void> | null = null;
+  #mutating = 0;
+  readonly #drained: (() => void)[] = [];
+  readonly #queue = new Set<Node>();
+  #inflight = 0;
+  #timer: ReturnType<typeof setTimeout> | null = null;
+  #urgent = false;
+  readonly #flushes: ((left: number) => void)[] = [];
+  /** What could not be saved, since it was last taken (the Storage icon shows it). */
+  #failed: string[] = [];
+  #reported = "";
+  #saveTimer: ReturnType<typeof setTimeout> | null = null;
+  readonly #held = new Map<FileNode, number>();
+  #heldBytes = 0;
+  /** Dropbox's figures for the space, as last asked for (null: never answered), and the question under way. */
+  #space: (DropboxSpace & { at: number }) | null = null;
+  #spacing: Promise<void> | null = null;
+  #spaceTried = -Infinity;
+  #cookie = 0;
+  /** The request waiting at Dropbox for changes, if one is. */
+  #poll: AbortController | null = null;
+  #pollFailed = -Infinity;
+  /** Disconnected: nothing more is fetched or kept. */
+  #closed = false;
+
+  constructor(o: CloudOptions) {
+    this.#o = o;
+    this.#now = o.now ?? Date.now;
+    this.root = this.#dir("", null, true);
+  }
+
+  #dir(name: string, parent: DirNode | null, remote: boolean): DirNode {
+    return { kind: "directory", name, parent, ino: this.#ino++, mtimeMs: this.#now(), mode: 0o755, children: new Map(), remote };
+  }
+  #file(name: string, parent: DirNode, e?: DropboxEntry): FileNode {
+    const size = e?.size ?? 0, mtime = e?.modified ?? this.#now();
+    return {
+      kind: "regular", name, parent, ino: this.#ino++, mtimeMs: mtime, mode: 0o644, size, data: e ? null : new Uint8Array(0), dirty: !e, version: 0, changedAt: this.#now(),
+      rev: e?.rev ?? null, hash: e?.hash ?? null, rsize: size, rmtime: mtime, saved: e ? 0 : -1, writers: 0, opens: 0, uploading: null, loading: null,
+    };
+  }
+
+  /** Disconnected: the request for changes is ended, and nothing more is saved or kept in the browser. */
+  close(): void {
+    this.#closed = true;
+    this.#poll?.abort();
+    this.#poll = null;
+    for (const t of [this.#timer, this.#saveTimer]) if (t) clearTimeout(t);
+    this.#timer = this.#saveTimer = null;
+  }
+
+  /** Disconnected: closed, and everything this browser kept of the account (contents, listing, cursor) forgotten. */
+  async forget(): Promise<void> {
+    this.close();
+    if (this.#account) await this.#o.cache?.forget(this.#account);
+  }
+
+  /** Keeps contents in the browser by hash (not once disconnected, when what was kept is being forgotten). */
+  #keepBlob(hash: string, data: Uint8Array): void {
+    if (!this.#closed && data.length <= WHOLE_MOST) void this.#o.cache?.put(this.#account, hash, data);
+  }
+
+  /** A node's path in Dropbox's terms: "" for the root, "/a/b" below it. */
+  pathOf(node: Node): string {
+    const parts: string[] = [];
+    for (let n: Node | null = node; n && n.parent; n = n.parent) parts.unshift(n.name);
+    return parts.length ? `/${parts.join("/")}` : "";
+  }
+
+  // --- The page: tokens ---------------------------------------------------------------------------------
+
+  /** Takes what the page says. */
+  receive(m: ToCloudFs): void {
+    if (m.op === "hello" || m.op === "folder" || m.op === "folders") return;
+    if (m.op === "flush") {
+      const id = m.id;
+      void this.flush().then((left) => this.#o.post({ op: "flushed", id, left }));
+      return;
+    }
+    if (m.account) this.#account = m.account;
+    this.#endpoints = m.endpoints;
+    if (m.op === "token") {
+      this.#token = m.token;
+      this.#asking?.resolve(m.token);
+      this.#asking = null;
+      if (this.state !== "online") { this.#setState("online"); this.#synced = 0; this.#tried = 0; this.#kick(0); }
+    } else {
+      this.#token = null;
+      const e = new DropboxError(m.why === "offline" ? "offline" : "auth", m.why === "offline" ? "Dropbox could not be reached" : "connect to Dropbox again");
+      this.#asking?.reject(e);
+      this.#asking = null;
+      this.#setState(m.why === "offline" ? "offline" : "reconnect");
+    }
+  }
+
+  /** A token: the one held unless it is `stale`, else the page's next. */
+  #tokenFor(stale?: string): Promise<string> {
+    if (this.#token && this.#token !== stale) return Promise.resolve(this.#token);
+    if (this.state === "reconnect" && !stale) return Promise.reject(new DropboxError("auth", "connect to Dropbox again"));
+    if (!this.#asking) {
+      let resolve!: (t: string) => void, reject!: (e: unknown) => void;
+      const promise = new Promise<string>((a, b) => { resolve = a; reject = b; });
+      this.#asking = { promise, resolve, reject };
+      this.#o.post({ op: "token-please", ...(stale ? { stale } : {}) });
+    }
+    return this.#asking.promise;
+  }
+
+  #setState(state: State): void {
+    if (this.state === state) return;
+    this.state = state;
+    this.#o.post({ op: "state", state });
+    if (state === "offline") this.#o.log("Dropbox cannot be reached: /home is the copy kept in this browser, read-only, until it can", 4);
+    if (state === "reconnect") this.#o.log("Dropbox refuses the token: connect again (the bar at the top of the page)", 4);
+    if (state === "online") this.#o.log("Dropbox is reachable: /home is writable");
+  }
+
+  // --- Keeping the tree up to date ----------------------------------------------------------------------
+
+  /** The first use: a token (and whose account), the listing kept in this browser, if any. */
+  #start(): Promise<FsErrno | null> {
+    return this.#starting ??= (async () => {
+      try { await this.#tokenFor(); } catch { /* the page said why: its state is set */ }
+      if (!this.#endpoints) { this.#starting = null; return "access"; }
+      this.#dbx = new Dropbox(this.#o.fetch, this.#endpoints, (stale) => this.#tokenFor(stale), this.#o.sleep);
+      const saved = this.#account ? await this.#o.cache?.loadTree(this.#account) : null;
+      if (saved) {
+        for (const [path, tag, rev, hash, size, modified] of saved.entries) this.#apply({ tag, path, name: path.slice(path.lastIndexOf("/") + 1), ...(rev ? { rev } : {}), ...(hash ? { hash } : {}), ...(size !== undefined ? { size } : {}), ...(modified !== undefined ? { modified } : {}) });
+        this.#cursor = saved.cursor;
+      }
+      return null;
+    })();
+  }
+
+  /** Before the tree is used: up to date (or, offline, as kept); null, or why it cannot be used. */
+  async #fresh(): Promise<FsErrno | null> {
+    const why = await this.#start();
+    if (why) return why;
+    if (this.state === "reconnect") return "access";
+    const now = this.#now();
+    if (now - this.#synced < FRESH_MS) return null;
+    if (this.state === "offline" && now - this.#tried < OFFLINE_RETRY_MS) return null;
+    await this.#sync();
+    return (this.state as State) === "reconnect" ? "access" : null;
+  }
+
+  /** Brings the tree up to date with Dropbox's changes (or its whole listing, the first time): never while a change of ours is under way. */
+  #sync(): Promise<void> {
+    return this.#syncing ??= (async () => {
+      while (this.#mutating > 0) await new Promise<void>((done) => this.#drained.push(done));
+      this.#tried = this.#now();
+      const dbx = this.#dbx!;
+      try {
+        if (this.#cursor) {
+          try {
+            for (let more = true; more;) {
+              const page = await dbx.listMore(this.#cursor);
+              for (const e of page.entries) this.#apply(e);
+              this.#cursor = page.cursor;
+              more = page.more;
+            }
+          } catch (e) {
+            if (!(e instanceof DropboxError && e.kind === "call" && /reset/.test(e.summary))) throw e;
+            this.#cursor = null;
+          }
+        }
+        if (!this.#cursor) {
+          const seen = new Set<Node>([this.root]);
+          let page = await dbx.listAll();
+          for (;;) {
+            for (const e of page.entries) this.#apply(e, seen);
+            if (!page.more) break;
+            page = await dbx.listMore(page.cursor);
+          }
+          this.#cursor = page.cursor;
+          this.#sweep(this.root, seen);
+          const hashes = new Set<string>();
+          const walk = (d: DirNode) => { for (const c of d.children.values()) if (c.kind === "directory") walk(c); else if (c.hash) hashes.add(c.hash); };
+          walk(this.root);
+          void this.#o.cache?.keep(this.#account, hashes);
+        }
+        this.#synced = this.#now();
+        this.#setState("online");
+        this.#saveSoon();
+      } catch (e) {
+        this.#failedWith(e, "the listing");
+      }
+    })().finally(() => { this.#syncing = null; this.#listen(); });
+  }
+
+  /**
+   * While online, a request waits at Dropbox for a change after the cursor; when one comes, the changes are fetched
+   * (and told to the watches) and it waits again. It stops offline, without a token, on disconnecting, and after a
+   * failure (the next look that succeeds starts it again, after a pause if Dropbox refused it).
+   */
+  #listen(): void {
+    if (this.#poll || this.#closed || !this.#dbx || !this.#cursor || this.state !== "online" || this.#now() - this.#pollFailed < LONGPOLL_RETRY_MS) return;
+    const stop = this.#poll = new AbortController();
+    const dbx = this.#dbx;
+    void (async () => {
+      try {
+        while (!stop.signal.aborted && this.state === "online" && this.#cursor) {
+          const r = await dbx.longpoll(this.#cursor, LONGPOLL_S, stop.signal);
+          if (stop.signal.aborted) break;
+          if (r.changes) { this.#synced = 0; await this.#sync(); }
+          if (r.backoff) await (this.#o.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))))(r.backoff * 1000);
+        }
+      } catch (e) {
+        if (!stop.signal.aborted && !(e instanceof DropboxError && e.kind === "offline")) {
+          this.#pollFailed = this.#now();
+          this.#o.log(`waiting for changes in Dropbox: ${e instanceof Error ? e.message : String(e)}`, 4);
+        }
+      } finally {
+        if (this.#poll === stop) this.#poll = null;
+      }
+    })();
+  }
+
+  /** What a failure says about Dropbox: offline, or the token gone (anything else is logged). */
+  #failedWith(e: unknown, what: string): void {
+    if (e instanceof DropboxError && e.kind === "offline") this.#setState("offline");
+    else if (e instanceof DropboxError && e.kind === "auth") { this.#token = null; this.#setState("reconnect"); }
+    else this.#o.log(`${what}: ${e instanceof Error ? e.message : String(e)}`, 4);
+  }
+
+  /** A change of ours to Dropbox: never while the tree is being brought up to date (whose changes would then cross ours). */
+  async #mutate<T>(f: () => Promise<T>): Promise<T> {
+    while (this.#syncing) await this.#syncing;
+    this.#mutating += 1;
+    try { return await f(); } finally {
+      if (--this.#mutating === 0) for (const done of this.#drained.splice(0)) done();
+    }
+  }
+
+  /** A file being changed or saved here is left alone by changes from elsewhere: its upload finds out (a conflict). */
+  #busy(n: Node): boolean {
+    if (n.kind === "regular") return n.dirty || n.uploading !== null || n.writers > 0;
+    for (const c of n.children.values()) if (this.#busy(c)) return true;
+    return false;
+  }
+
+  #find(parts: string[]): Node | null {
+    let n: Node = this.root;
+    for (const p of parts) {
+      if (n.kind !== "directory") return null;
+      const next = n.children.get(key(p));
+      if (!next) return null;
+      n = next;
+    }
+    return n;
+  }
+
+  /** One entry of Dropbox's listing or changes, taken into the tree (`seen` collects what a whole listing names). */
+  #apply(e: DropboxEntry, seen?: Set<Node>): void {
+    const parts = e.path.split("/").filter(Boolean);
+    if (parts.length === 0) return;
+    if (e.tag === "deleted") {
+      const n = this.#find(parts);
+      if (n) this.#removeRemote(n);
+      return;
+    }
+    let dir = this.root;
+    for (const part of parts.slice(0, -1)) {
+      let next = dir.children.get(key(part));
+      if (!next || next.kind !== "directory") {
+        if (next && this.#busy(next)) return;
+        if (next) this.#detach(next);
+        next = this.#dir(part, dir, true);
+        dir.children.set(key(part), next);
+        told(next, K.create);
+      }
+      next.remote = true;
+      seen?.add(next);
+      dir = next;
+    }
+    const name = parts.at(-1)!;
+    let node = dir.children.get(key(name));
+    if (node && node.kind !== (e.tag === "folder" ? "directory" : "regular")) {
+      if (this.#busy(node)) return;
+      this.#detach(node);
+      node = undefined;
+    }
+    if (e.tag === "folder") {
+      if (!node) { node = this.#dir(name, dir, true); dir.children.set(key(name), node); told(node, K.create); }
+      (node as DirNode).remote = true;
+    } else if (!node) {
+      node = this.#file(name, dir, e);
+      dir.children.set(key(name), node);
+      told(node, K.create);
+    } else {
+      const f = node as FileNode;
+      if (!this.#busy(f) && f.rev !== e.rev) {
+        f.rev = e.rev ?? null;
+        if (f.hash !== (e.hash ?? null)) { this.#letGo(f); f.data = null; }
+        f.hash = e.hash ?? null;
+        f.size = f.rsize = e.size ?? 0;
+        f.mtimeMs = f.rmtime = e.modified ?? this.#now();
+        told(f, K.modify);
+      }
+    }
+    seen?.add(node);
+  }
+
+  /** Gone from Dropbox: gone here too, but for what is being changed here (which Dropbox no longer has: its upload adds it). */
+  #removeRemote(n: Node): void {
+    if (n.kind === "regular") {
+      if (this.#busy(n)) { n.rev = null; return; }
+      this.#detach(n);
+      return;
+    }
+    n.remote = false;
+    for (const c of [...n.children.values()]) this.#removeRemote(c);
+    if (n.children.size === 0) this.#detach(n);
+  }
+
+  /** After a whole listing: what Dropbox has that the listing did not name is gone from it. */
+  #sweep(dir: DirNode, seen: Set<Node>): void {
+    for (const c of [...dir.children.values()]) {
+      if (c.kind === "directory") {
+        this.#sweep(c, seen);
+        if (!seen.has(c) && c.remote) { c.remote = false; if (c.children.size === 0) this.#detach(c); }
+      } else if (!seen.has(c) && c.rev !== null) this.#removeRemote(c);
+    }
+  }
+
+  /** Takes a node out of its directory, as removed. */
+  #detach(n: Node): void {
+    const parent = n.parent;
+    if (parent && parent.children.get(key(n.name)) === n) {
+      parent.children.delete(key(n.name));
+      parent.mtimeMs = this.#now();
+      tell(parent, K.delete, n.name, n.kind === "directory");
+    }
+    this.#queue.delete(n);
+    if (n.kind === "regular") this.#letGo(n);
+    gone(n);
+  }
+
+  /** The listing as Dropbox has it, kept in this browser for the next visit (and for offline), a little after it changes. */
+  #saveSoon(): void {
+    if (this.#closed || !this.#o.cache || !this.#account || !this.#cursor || this.#saveTimer) return;
+    this.#saveTimer = setTimeout(() => {
+      this.#saveTimer = null;
+      const entries: SavedTree["entries"] = [];
+      const walk = (d: DirNode) => {
+        for (const c of d.children.values()) {
+          if (c.kind === "directory") { if (c.remote) entries.push([this.pathOf(c), "folder"]); walk(c); }
+          else if (c.rev) entries.push([this.pathOf(c), "file", c.rev, c.hash ?? undefined, c.rsize, c.rmtime]);
+        }
+      };
+      walk(this.root);
+      void this.#o.cache?.saveTree(this.#account, { cursor: this.#cursor!, entries });
+    }, SAVE_TREE_MS);
+  }
+
+  // --- Contents -----------------------------------------------------------------------------------------
+
+  /** Contents held: counted, the least recently used of files nobody has open let go past HELD_MOST. */
+  #hold(f: FileNode, data: Uint8Array): void {
+    this.#letGo(f);
+    f.data = data;
+    if (f.dirty) return;
+    this.#held.set(f, data.length);
+    this.#heldBytes += data.length;
+    for (const [other, bytes] of this.#held) {
+      if (this.#heldBytes <= HELD_MOST) break;
+      if (other.opens > 0 || other.dirty || other === f) continue;
+      this.#held.delete(other);
+      this.#heldBytes -= bytes;
+      other.data = null;
+    }
+  }
+  #letGo(f: FileNode): void {
+    const bytes = this.#held.get(f);
+    if (bytes === undefined) return;
+    this.#held.delete(f);
+    this.#heldBytes -= bytes;
+  }
+
+  /** A file's contents brought here (from the browser's copy if it is that very content, else from Dropbox). */
+  load(f: FileNode): Promise<FsErrno | null> {
+    if (f.data) {
+      const bytes = this.#held.get(f);
+      if (bytes !== undefined) { this.#held.delete(f); this.#held.set(f, bytes); }
+      return Promise.resolve(null);
+    }
+    return f.loading ??= (async () => {
+      const hash = f.hash;
+      if (hash && this.#o.cache) {
+        const kept = await this.#o.cache.get(this.#account, hash);
+        if (kept && kept.length === f.rsize && f.hash === hash && !f.data) { this.#hold(f, kept); return null; }
+      }
+      if (f.data) return null;
+      try {
+        const rev = f.rev;
+        const data = await this.#dbx!.download(this.pathOf(f));
+        if (f.data) return null;
+        if (f.rev !== rev) return "again";
+        this.#hold(f, data);
+        if (hash && hash === f.hash) this.#keepBlob(hash, data);
+        return null;
+      } catch (e) {
+        this.#failedWith(e, `reading ${this.pathOf(f)}`);
+        return errnoOf(e);
+      }
+    })().finally(() => { f.loading = null; });
+  }
+
+  /** Bytes of a large file not held here, read from Dropbox. */
+  async range(f: FileNode, start: number, end: number): Promise<Result<Uint8Array, FsErrno>> {
+    try { return ok(await this.#dbx!.download(this.pathOf(f), start, end)); } catch (e) { this.#failedWith(e, `reading ${this.pathOf(f)}`); return err(errnoOf(e)); }
+  }
+  /** Whether a file is read in pieces (large, and not here). */
+  inPieces(f: FileNode): boolean { return !f.data && f.size > WHOLE_MOST; }
+
+  // --- Saving -------------------------------------------------------------------------------------------
+
+  /** Changes may be made: Dropbox is reachable, with a token. */
+  #writable(): FsErrno | null { return this.state === "offline" ? "rofs" : this.state === "reconnect" ? "access" : null; }
+
+  /** A change to a file's contents, here. */
+  changed(f: FileNode): void {
+    this.#letGo(f);
+    f.dirty = true;
+    f.version += 1;
+    f.changedAt = f.mtimeMs = this.#now();
+    told(f, K.modify);
+  }
+
+  /** A writer of a file has closed it: it is saved (after a quiet moment) once nobody writes to it. */
+  closedWriter(f: FileNode): void {
+    f.writers -= 1;
+    told(f, K.closeWrite);
+    if (f.writers === 0 && f.dirty && !f.gone) this.#want(f);
+  }
+
+  #want(n: Node): void {
+    this.#queue.add(n);
+    this.#kick(QUIET_MS);
+    this.#report();
+  }
+
+  #kick(ms: number): void {
+    if (this.#timer) clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => { this.#timer = null; this.#pump(); }, ms);
+  }
+
+  /** Starts what can be saved now. */
+  #pump(): void {
+    if (this.state !== "online") {
+      // (Offline: Dropbox is asked again now and then, and the saving goes on when it answers. Without a token: when the page has one.)
+      if (this.state === "offline" && this.#queue.size > 0) {
+        this.#kick(OFFLINE_RETRY_MS);
+        if (this.#dbx && this.#now() - this.#tried >= OFFLINE_RETRY_MS) void this.#sync().then(() => { if (this.state === "online") this.#pump(); });
+      }
+      this.#flushed();
+      return;
+    }
+    const now = this.#now();
+    let later = Infinity;
+    for (const n of [...this.#queue]) {
+      if (this.#inflight >= PARALLEL) break;
+      if (n.gone) { this.#queue.delete(n); continue; }
+      if (n.kind === "regular") {
+        if (n.writers > 0 || !n.dirty) { this.#queue.delete(n); continue; }
+        if (n.uploading) continue;
+        const wait = n.changedAt + QUIET_MS - now;
+        if (wait > 0 && !this.#urgent) { later = Math.min(later, wait); continue; }
+        this.#queue.delete(n);
+        void this.#upload(n);
+      } else {
+        if (n.remote) { this.#queue.delete(n); continue; }
+        // (A file saved in it makes it at Dropbox: only one left empty is made by itself.)
+        if (this.#holdsWaiting(n)) continue;
+        this.#queue.delete(n);
+        void this.#makeFolder(n);
+      }
+    }
+    if (later !== Infinity) this.#kick(later);
+    this.#report();
+    this.#flushed();
+  }
+
+  #holdsWaiting(d: DirNode): boolean {
+    // (Not a file still open for writing, which is saved when it is closed, perhaps much later: a program's log. The
+    // folder is made now, or it would wait here for as long, "Saving to Dropbox…" shown and a flush never answered.)
+    for (const c of d.children.values()) if (c.kind === "directory" ? this.#holdsWaiting(c) || this.#queue.has(c) : c.uploading || (c.dirty && c.writers === 0)) return true;
+    return false;
+  }
+
+  async #upload(f: FileNode): Promise<void> {
+    this.#inflight += 1;
+    const version = f.version, path = this.pathOf(f), data = f.data!.slice(0, f.size), base = f.rev;
+    let done!: () => void;
+    f.uploading = new Promise<void>((r) => { done = r; });
+    try {
+      const saved = await this.#mutate(async () => {
+        try {
+          return { entry: await this.#dbx!.upload(path, data, base ? { update: base } : "add", f.mtimeMs), copy: null };
+        } catch (e) {
+          if (!conflicted(e)) throw e;
+          // Changed elsewhere since: what was written here goes beside it, and both are shown.
+          return { entry: await this.#dbx!.upload(conflictName(path, this.#now()), data, "add", f.mtimeMs, true), copy: path };
+        }
+      });
+      if (saved.copy) {
+        this.#failed.push(`${saved.copy}: changed elsewhere meanwhile; what was written here is saved as ${saved.entry.path}`);
+        this.#o.log(`${saved.copy} changed in Dropbox meanwhile: saved as ${saved.entry.path}`, 4);
+        f.saved = Math.max(f.saved, version);
+        if (f.version === version && !f.gone) {
+          // (Shown as Dropbox has it now: a look made meanwhile may already have passed over its change.)
+          this.#detach(f);
+          const now = await this.#dbx!.metadata(path).catch(() => null);
+          if (now) this.#apply(now);
+        } else f.rev = null;
+        this.#synced = 0;
+      } else {
+        f.rev = saved.entry.rev ?? null;
+        f.hash = saved.entry.hash ?? null;
+        f.rsize = saved.entry.size ?? data.length;
+        f.rmtime = f.mtimeMs;
+        for (let d = f.parent; d; d = d.parent) d.remote = true;
+        f.saved = Math.max(f.saved, version);
+        if (f.version === version) {
+          f.dirty = false;
+          if (f.data && !f.gone) this.#hold(f, f.data);
+          if (f.hash) this.#keepBlob(f.hash, data);
+        }
+      }
+    } catch (e) {
+      if (e instanceof DropboxError && (e.kind === "offline" || e.kind === "auth" || e.kind === "busy")) {
+        this.#failedWith(e, `saving ${path}`);
+        if (!f.gone) this.#queue.add(f);
+        if (e.kind === "busy") this.#kick(5000);
+      } else {
+        // (Not to be tried again: Dropbox refuses it. It stays here, unsaved, for the session; the next fsync says so.)
+        f.dirty = false;
+        f.lost = true;
+        const why = e instanceof DropboxError ? e.summary : String(e);
+        this.#failed.push(`${path}: ${why}`);
+        this.#o.log(`${path} could not be saved to Dropbox: ${why}`, 3);
+      }
+    } finally {
+      f.uploading = null;
+      done();
+      this.#inflight -= 1;
+      this.#saveSoon();
+      this.#pump();
+    }
+  }
+
+  async #makeFolder(d: DirNode): Promise<void> {
+    this.#inflight += 1;
+    try {
+      await this.#mutate(() => this.#dbx!.createFolder(this.pathOf(d))).catch((e: unknown) => { if (!conflicted(e)) throw e; });
+      for (let n: DirNode | null = d; n; n = n.parent) n.remote = true;
+    } catch (e) {
+      if (e instanceof DropboxError && (e.kind === "offline" || e.kind === "auth" || e.kind === "busy")) { this.#failedWith(e, "making a folder"); if (!d.gone) this.#queue.add(d); }
+      else this.#o.log(`${this.pathOf(d)}: the folder could not be made in Dropbox: ${e instanceof Error ? e.message : String(e)}`, 3);
+    } finally {
+      this.#inflight -= 1;
+      this.#saveSoon();
+      this.#pump();
+    }
+  }
+
+  /** How many changes wait to be saved. */
+  get pending(): number { return this.#queue.size + this.#inflight; }
+
+  /** Tells the page how many wait (and what failed), when that changes. */
+  #report(): void {
+    const word = String(this.pending);
+    if (word === this.#reported) return;
+    this.#reported = word;
+    this.#o.post({ op: "saving", pending: this.pending, failed: [] });
+  }
+
+  /** What could not be saved since this was last asked. */
+  takeFailures(): string[] { return this.#failed.splice(0); }
+
+  /** Saves everything now; answers how many changes are left unsaved (offline, or no token) when nothing more can be done. */
+  flush(): Promise<number> {
+    return new Promise((done) => {
+      this.#flushes.push(done);
+      this.#urgent = true;
+      this.#pump();
+      this.#flushed();
+    });
+  }
+
+  /** Answers the page's flushes once nothing waits, or nothing can be saved now. */
+  #flushed(): void {
+    if (this.#flushes.length === 0) return;
+    if (this.pending > 0 && this.state === "online") return;
+    for (const done of this.#flushes.splice(0)) done(this.pending);
+    this.#urgent = false;
+  }
+
+  /**
+   * fsync (fs 0.5.0's `sync`): answers once what was written to `f` before the call is saved, saving it now if it
+   * waits (even while it is still open for writing); `io` if it cannot be (offline, no token, refused). With `all`,
+   * everything waiting.
+   */
+  async sync(f: FileNode | null, all: boolean): Promise<FsErrno | null> {
+    if (all || !f) return (await this.flush()) > 0 ? "io" : null;
+    const want = f.version;
+    for (let tries = 0; f.saved < want && f.dirty && !f.gone && !f.lost;) {
+      if (f.uploading) { await f.uploading; continue; }
+      if (this.state !== "online" || tries++ >= 3) return "io";
+      this.#queue.delete(f);
+      await this.#upload(f);
+    }
+    if (f.lost) { f.lost = false; return "io"; }
+    return null;
+  }
+
+  /** Waits for whatever of `n` is on its way to Dropbox. */
+  async #settle(n: Node): Promise<void> {
+    if (n.kind === "regular") { while (n.uploading) await n.uploading; return; }
+    for (const c of [...n.children.values()]) await this.#settle(c);
+  }
+
+  // --- What the descriptors ask ------------------------------------------------------------------------
+
+  stat(n: Node): FsStat {
+    return { kind: n.kind, size: n.kind === "regular" ? BigInt(n.size) : 0n, mtimeNs: nsOf(n.mtimeMs), mode: n.mode, ino: n.ino, dev: DEV, nlink: 1 };
+  }
+
+  /** Where `path` leads from `base`: the directory holding its last name, that name, and what it names (if anything). */
+  #walk(base: DirNode, path: string): Result<{ parent: DirNode; name: string; node: Node | undefined }, FsErrno> {
+    if (path.startsWith("/")) return err("perm");
+    const stack: DirNode[] = [base];
+    const parts = path.split("/").filter((p) => p !== "" && p !== ".");
+    for (const [i, part] of parts.entries()) {
+      const here = stack[stack.length - 1]!;
+      if (part === "..") {
+        if (stack.length === 1) return err("perm");
+        stack.pop();
+        continue;
+      }
+      const next = here.children.get(key(part));
+      if (i === parts.length - 1) return ok({ parent: here, name: next?.name ?? part, node: next });
+      if (!next) return err("noent");
+      if (next.kind !== "directory") return err("notdir");
+      stack.push(next);
+    }
+    const at = stack[stack.length - 1]!;
+    return ok({ parent: at.parent ?? at, name: "", node: at });
+  }
+
+  async statAt(base: DirNode, path: string): Promise<Result<FsStat, FsErrno>> {
+    const why = await this.#fresh();
+    if (why) return err(why);
+    const w = this.#walk(base, path);
+    if (!w.ok) return w;
+    return w.value.node && !w.value.node.gone ? ok(this.stat(w.value.node)) : err("noent");
+  }
+
+  async list(d: DirNode): Promise<Result<FsDirEntry[], FsErrno>> {
+    const why = await this.#fresh();
+    if (why) return err(why);
+    if (d.gone) return err("noent");
+    return ok([...d.children.values()].map((c) => ({ name: c.name, kind: c.kind, ino: c.ino })));
+  }
+
+  async open(base: DirNode, path: string, flags: number, mode: number): Promise<Result<FsDescriptorImpl, FsErrno>> {
+    const why = await this.#fresh();
+    if (why) return err(why);
+    const w = this.#walk(base, path);
+    if (!w.ok) return w;
+    let node = w.value.node;
+    const writing = (flags & (F.write | F.truncate | F.append)) !== 0;
+    if (!node) {
+      if (!(flags & F.create)) return err("noent");
+      const no = this.#writable() ?? this.#nameRefused(w.value.name);
+      if (no) return err(no);
+      const f = this.#file(w.value.name, w.value.parent);
+      f.mode = mode & 0o777 || 0o644;
+      w.value.parent.children.set(key(f.name), f);
+      w.value.parent.mtimeMs = this.#now();
+      told(f, K.create);
+      node = f;
+    } else if ((flags & F.create) && (flags & F.exclusive)) return err("exist");
+    if (node.kind === "directory") return writing ? err("isdir") : ok(new CloudDir(this, node));
+    if (flags & F.directory) return err("notdir");
+    if (writing) {
+      const no = this.#writable();
+      if (no) return err(no);
+      if (flags & F.truncate) {
+        if (node.size > 0 || !node.data) { this.#hold(node, new Uint8Array(0)); node.size = 0; }
+        this.changed(node);
+      } else {
+        const failed = await this.load(node);
+        if (failed) return err(failed);
+      }
+      node.writers += 1;
+      this.#queue.delete(node);
+    }
+    node.opens += 1;
+    return ok(new CloudFile(this, node, flags));
+  }
+
+  #nameRefused(name: string): FsErrno | null {
+    if (IGNORED.has(name.toLowerCase())) return "inval";
+    return new TextEncoder().encode(name).length > 255 ? "inval" : null;
+  }
+
+  async mkdir(base: DirNode, path: string, mode: number): Promise<Result<void, FsErrno>> {
+    const why = await this.#fresh();
+    if (why) return err(why);
+    const w = this.#walk(base, path);
+    if (!w.ok) return w;
+    if (w.value.node) return err("exist");
+    const no = this.#writable() ?? this.#nameRefused(w.value.name);
+    if (no) return err(no);
+    const d = this.#dir(w.value.name, w.value.parent, false);
+    d.mode = mode & 0o777 || 0o755;
+    w.value.parent.children.set(key(d.name), d);
+    w.value.parent.mtimeMs = this.#now();
+    told(d, K.create);
+    this.#want(d);
+    return ok(undefined);
+  }
+
+  async remove(base: DirNode, path: string, directory: boolean): Promise<Result<void, FsErrno>> {
+    const why = await this.#fresh() ?? this.#writable();
+    if (why) return err(why);
+    const w = this.#walk(base, path);
+    if (!w.ok) return w;
+    const n = w.value.node;
+    if (!n || n === this.root || w.value.name === "") return err(n ? "busy" : "noent");
+    if (directory !== (n.kind === "directory")) return err(directory ? "notdir" : "isdir");
+    if (n.kind === "directory" && n.children.size > 0) return err("notempty");
+    await this.#settle(n);
+    const remote = n.kind === "regular" ? n.rev !== null : n.remote;
+    if (remote) {
+      try { await this.#mutate(() => this.#dbx!.remove(this.pathOf(n))); } catch (e) {
+        if (!missing(e)) { this.#failedWith(e, `deleting ${this.pathOf(n)}`); return err(errnoOf(e)); }
+      }
+    }
+    this.#detach(n);
+    this.#saveSoon();
+    this.#report();
+    return ok(undefined);
+  }
+
+  async rename(base: DirNode, from: string, to: string): Promise<Result<void, FsErrno>> {
+    const why = await this.#fresh() ?? this.#writable();
+    if (why) return err(why);
+    const a = this.#walk(base, from), b = this.#walk(base, to);
+    if (!a.ok) return a;
+    if (!b.ok) return b;
+    const src = a.value.node, target = b.value.node, dir = b.value.parent, name = b.value.name;
+    if (!src || a.value.name === "") return err(src ? "busy" : "noent");
+    if (b.value.name === "") return err("busy");
+    const no = this.#nameRefused(name);
+    if (no) return err(no);
+    // (Not into itself.)
+    for (let d: DirNode | null = dir; d; d = d.parent) if (d === src) return err("inval");
+    if (target === src) {
+      if (target.name === b.value.name || name === src.name) return ok(undefined);
+    } else if (target) {
+      if (src.kind === "directory" && target.kind !== "directory") return err("notdir");
+      if (src.kind !== "directory" && target.kind === "directory") return err("isdir");
+      if (target.kind === "directory" && target.children.size > 0) return err("notempty");
+    }
+    await this.#settle(src);
+    if (target && target !== src) await this.#settle(target);
+    const toPath = `${this.pathOf(dir)}/${name}`;
+    const there = target && target !== src ? (target.kind === "regular" ? target.rev !== null : target.remote) : false;
+    const here = src.kind === "regular" ? src.rev !== null : src.remote;
+    try {
+      if (here) {
+        // At Dropbox too: what is in the way first, then the move.
+        const moved = await this.#mutate(async () => {
+          if (there) await this.#dbx!.remove(toPath).catch((e: unknown) => { if (!missing(e)) throw e; });
+          return this.#dbx!.move(this.pathOf(src), toPath);
+        });
+        if (src.kind === "regular") src.rev = moved.rev ?? src.rev;
+        // (Revisions within a folder moved are as they were; a look soon after confirms.)
+        if (src.kind === "directory") this.#synced = 0;
+      } else if (src.kind === "regular") {
+        // Never saved (a lock file, a temporary): renamed here alone. Saved, it replaces what Dropbox has at that name.
+        src.rev = target && target !== src && target.kind === "regular" ? target.rev : null;
+        if (target?.kind === "regular" && target !== src) { src.hash = target.hash; src.rsize = target.rsize; src.rmtime = target.rmtime; }
+      } else if (there) src.remote = true;
+    } catch (e) {
+      this.#failedWith(e, `renaming ${this.pathOf(src)}`);
+      return err(errnoOf(e));
+    }
+    // And here.
+    const cookie = this.#cookie = (this.#cookie + 1) >>> 0 || 1;
+    if (target && target !== src) { target.parent!.children.delete(key(target.name)); this.#queue.delete(target); if (target.kind === "regular") this.#letGo(target); gone(target); }
+    const oldParent = src.parent!, oldName = src.name;
+    oldParent.children.delete(key(oldName));
+    src.name = name;
+    src.parent = dir;
+    dir.children.set(key(name), src);
+    oldParent.mtimeMs = dir.mtimeMs = this.#now();
+    tell(oldParent, K.movedFrom, oldName, src.kind === "directory", cookie);
+    tell(dir, K.movedTo, name, src.kind === "directory", cookie);
+    tell(src, K.moveSelf);
+    // (A file waiting to be saved is saved under its new name.)
+    if (src.kind === "regular" && src.dirty && src.writers === 0) this.#want(src);
+    this.#saveSoon();
+    return ok(undefined);
+  }
+
+  async setTime(base: DirNode, path: string, mtimeNs: bigint): Promise<Result<void, FsErrno>> {
+    const why = await this.#fresh();
+    if (why) return err(why);
+    const w = this.#walk(base, path);
+    if (!w.ok) return w;
+    if (!w.value.node) return err("noent");
+    // (Kept here; Dropbox takes a file's time when it is next saved.)
+    w.value.node.mtimeMs = Number(mtimeNs / 1_000_000n);
+    told(w.value.node, K.attrib);
+    return ok(undefined);
+  }
+
+  async setMode(base: DirNode, path: string, mode: number): Promise<Result<void, FsErrno>> {
+    const why = await this.#fresh();
+    if (why) return err(why);
+    const w = this.#walk(base, path);
+    if (!w.ok) return w;
+    if (!w.value.node) return err("noent");
+    // (Dropbox keeps no modes: this lasts for the session.)
+    w.value.node.mode = mode & 0o7777;
+    told(w.value.node, K.attrib);
+    return ok(undefined);
+  }
+
+  async watch(base: DirNode, path: string, kinds: number): Promise<Result<FsDescriptorImpl, FsErrno>> {
+    const why = await this.#fresh();
+    if (why) return err(why);
+    const w = this.#walk(base, path);
+    if (!w.ok) return w;
+    return w.value.node ? ok(new CloudWatch(w.value.node, kinds)) : err("noent");
+  }
+
+  /** Asks Dropbox for the space (one question at a time); what it says is kept, a failure leaves the last figures. */
+  #askSpace(): Promise<void> {
+    return this.#spacing ??= (async () => {
+      this.#spaceTried = this.#now();
+      try {
+        if (await this.#start() || this.state !== "online" || !this.#dbx) return;
+        this.#space = { at: this.#now(), ...await this.#dbx.space() };
+      } catch (e) {
+        if (!(e instanceof DropboxError && (e.kind === "offline" || e.kind === "auth"))) this.#o.log(`the space in Dropbox: ${e instanceof Error ? e.message : String(e)}`, 4);
+      }
+    })().finally(() => { this.#spacing = null; });
+  }
+
+  /**
+   * Dropbox's figures (`users/get_space_usage`): the first call waits for the first answer (SPACE_WAIT_MS at most); after
+   * that the figures kept are given at once, and asked for again behind when they are older than SPACE_FRESH_MS. Offline,
+   * or without a token, the last figures; none known, a size of 0, which `df` and the Filer's Free space show as unknown.
+   */
+  async statFs(): Promise<Result<FsFsStat, FsErrno>> {
+    const can = this.state === "online" && !this.#closed && this.#endpoints !== null;
+    if (can && this.#now() - this.#spaceTried >= SPACE_FRESH_MS && (!this.#space || this.#now() - this.#space.at >= SPACE_FRESH_MS)) void this.#askSpace();
+    const asked = this.#spacing;
+    if (!this.#space && asked) {
+      // (Never longer than that first question: any call meanwhile waits for the same answer.)
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([asked, new Promise<void>((done) => { timer = setTimeout(done, SPACE_WAIT_MS); })]);
+      clearTimeout(timer);
+    }
+    const block = 4096, s = this.#space;
+    const blocks = s ? BigInt(Math.floor(s.total / block)) : 0n, free = s ? BigInt(Math.floor(s.free / block)) : 0n;
+    return ok({ fsType: "cloudfs", label: "dropbox", dev: DEV, blockSize: block, blocks, free: free > blocks ? blocks : free, available: free > blocks ? blocks : free, files: 0n, filesFree: 0n, nameMax: 255, readOnly: this.state !== "online" });
+  }
+}
+
+/** A directory of /home. */
+export class CloudDir implements FsDescriptorImpl {
+  readonly tree: CloudTree;
+  readonly node: DirNode;
+  constructor(tree: CloudTree, node: DirNode) { this.tree = tree; this.node = node; }
+  openAt(path: string, flags: number, mode: number) { return this.tree.open(this.node, path, flags, mode); }
+  statAt(path: string) { return this.tree.statAt(this.node, path); }
+  stat() { return this.tree.statAt(this.node, ""); }
+  readDir() { return this.tree.list(this.node); }
+  createDirAt(path: string, mode: number) { return this.tree.mkdir(this.node, path, mode); }
+  unlinkAt(path: string) { return this.tree.remove(this.node, path, false); }
+  removeDirAt(path: string) { return this.tree.remove(this.node, path, true); }
+  renameAt(from: string, to: string) { return this.tree.rename(this.node, from, to); }
+  setTimeAt(path: string, mtimeNs: bigint) { return this.tree.setTime(this.node, path, mtimeNs); }
+  setModeAt(path: string, mode: number) { return this.tree.setMode(this.node, path, mode); }
+  watchAt(path: string, kinds: number) { return this.tree.watch(this.node, path, kinds); }
+  statFs() { return this.tree.statFs(); }
+  async sync(all: boolean): Promise<Result<void, FsErrno>> { const why = all ? await this.tree.sync(null, true) : null; return why ? err(why) : ok(undefined); }
+  read() { return err<FsErrno>("isdir"); }
+  write() { return err<FsErrno>("isdir"); }
+  seek() { return err<FsErrno>("isdir"); }
+  setSize() { return err<FsErrno>("isdir"); }
+  waitReadable() { return ok(true); }
+  getTerminal() { return err<FsErrno>("notty"); }
+  setTerminal() { return err<FsErrno>("notty"); }
+}
+
+/**
+ * A Dropbox folder mounted at a path of the user's: a view of the tree at a
+ * path within the app folder, found again at every call (the tree's nodes come and go as Dropbox changes, and the tree
+ * itself is made afresh when Dropbox is connected again). The same files as /home/<folder>, so the same inodes.
+ */
+export class CloudPrefixDir implements FsDescriptorImpl {
+  readonly tree: () => CloudTree;
+  readonly prefix: string;
+  constructor(tree: () => CloudTree, prefix: string) { this.tree = tree; this.prefix = prefix; }
+  #at(path: string): string { return path === "" || path === "." ? this.prefix : `${this.prefix}/${path}`; }
+  #root() { const t = this.tree(); return [t, t.root] as const; }
+  openAt(path: string, flags: number, mode: number) { const [t, r] = this.#root(); return t.open(r, this.#at(path), flags, mode); }
+  statAt(path: string) { const [t, r] = this.#root(); return t.statAt(r, this.#at(path)); }
+  stat() { return this.statAt(""); }
+  async readDir(): Promise<Result<FsDirEntry[], FsErrno>> {
+    const [t, r] = this.#root();
+    const dir = await t.open(r, this.prefix, F.read | F.directory, 0);
+    return dir.ok ? (dir.value as CloudDir).readDir() : dir;
+  }
+  createDirAt(path: string, mode: number) { const [t, r] = this.#root(); return t.mkdir(r, this.#at(path), mode); }
+  unlinkAt(path: string) { const [t, r] = this.#root(); return t.remove(r, this.#at(path), false); }
+  removeDirAt(path: string) { const [t, r] = this.#root(); return t.remove(r, this.#at(path), true); }
+  renameAt(from: string, to: string) { const [t, r] = this.#root(); return t.rename(r, this.#at(from), this.#at(to)); }
+  setTimeAt(path: string, mtimeNs: bigint) { const [t, r] = this.#root(); return t.setTime(r, this.#at(path), mtimeNs); }
+  setModeAt(path: string, mode: number) { const [t, r] = this.#root(); return t.setMode(r, this.#at(path), mode); }
+  watchAt(path: string, kinds: number) { const [t, r] = this.#root(); return t.watch(r, this.#at(path), kinds); }
+  statFs() { return this.tree().statFs(); }
+  async sync(all: boolean): Promise<Result<void, FsErrno>> { const why = all ? await this.tree().sync(null, true) : null; return why ? err(why) : ok(undefined); }
+  read() { return err<FsErrno>("isdir"); }
+  write() { return err<FsErrno>("isdir"); }
+  seek() { return err<FsErrno>("isdir"); }
+  setSize() { return err<FsErrno>("isdir"); }
+  waitReadable() { return ok(true); }
+  getTerminal() { return err<FsErrno>("notty"); }
+  setTerminal() { return err<FsErrno>("notty"); }
+}
+
+/** An open file of /home: its contents are the file's here (every holder sees the others' writes, as on a disc). */
+export class CloudFile implements FsDescriptorImpl {
+  #pos = 0;
+  readonly tree: CloudTree;
+  readonly node: FileNode;
+  readonly flags: number;
+  /** For a large file read in pieces: the piece last read. */
+  #piece: { at: number; bytes: Uint8Array } | null = null;
+  constructor(tree: CloudTree, node: FileNode, flags: number) { this.tree = tree; this.node = node; this.flags = flags; }
+
+  async read(len: number): Promise<Result<Uint8Array, FsErrno>> {
+    if (!(this.flags & F.read)) return err("badf");
+    const f = this.node;
+    if (this.#pos >= f.size) return ok(new Uint8Array(0));
+    if (this.tree.inPieces(f)) {
+      const at = Math.floor(this.#pos / RANGE) * RANGE;
+      if (this.#piece?.at !== at) {
+        const got = await this.tree.range(f, at, Math.min(at + RANGE, f.size));
+        if (!got.ok) return got;
+        this.#piece = { at, bytes: got.value };
+      }
+      const out = this.#piece.bytes.slice(this.#pos - at, this.#pos - at + len);
+      this.#pos += out.length;
+      return ok(out);
+    }
+    const failed = await this.tree.load(f);
+    if (failed) return err(failed);
+    const out = f.data!.slice(this.#pos, Math.min(f.size, this.#pos + len));
+    this.#pos += out.length;
+    return ok(out);
+  }
+
+  async write(data: Uint8Array): Promise<Result<number, FsErrno>> {
+    if (!(this.flags & (F.write | F.append))) return err("badf");
+    const f = this.node;
+    if (!f.data) { const failed = await this.tree.load(f); if (failed) return err(failed); }
+    if (this.flags & F.append) this.#pos = f.size;
+    const end = this.#pos + data.length;
+    if (end > f.data!.length) {
+      const grown = new Uint8Array(Math.max(end, Math.min(f.data!.length * 2, end + 64 * 1024 * 1024), 4096));
+      grown.set(f.data!.subarray(0, f.size));
+      f.data = grown;
+    }
+    f.data!.set(data, this.#pos);
+    this.#pos = end;
+    f.size = Math.max(f.size, end);
+    this.tree.changed(f);
+    return ok(data.length);
+  }
+
+  seek(offset: bigint, whence: "set" | "cur" | "end"): Result<bigint, FsErrno> {
+    const to = (whence === "set" ? 0n : whence === "cur" ? BigInt(this.#pos) : BigInt(this.node.size)) + offset;
+    if (to < 0n || to > BigInt(Number.MAX_SAFE_INTEGER)) return err("inval");
+    this.#pos = Number(to);
+    return ok(to);
+  }
+
+  async setSize(size: bigint): Promise<Result<void, FsErrno>> {
+    if (!(this.flags & (F.write | F.append))) return err("inval");
+    const f = this.node, n = Number(size);
+    if (!f.data) { const failed = await this.tree.load(f); if (failed) return err(failed); }
+    if (n > f.data!.length) { const grown = new Uint8Array(n); grown.set(f.data!.subarray(0, f.size)); f.data = grown; }
+    else f.data!.fill(0, n, f.size);
+    f.size = n;
+    this.tree.changed(f);
+    return ok(undefined);
+  }
+
+  stat() { return ok(this.tree.stat(this.node)); }
+  statFs() { return this.tree.statFs(); }
+  async sync(all: boolean): Promise<Result<void, FsErrno>> { const why = await this.tree.sync(this.node, all); return why ? err(why) : ok(undefined); }
+  setTimeAt(path: string, mtimeNs: bigint): Result<void, FsErrno> {
+    if (path !== "") return err("notdir");
+    this.node.mtimeMs = Number(mtimeNs / 1_000_000n);
+    return ok(undefined);
+  }
+  setModeAt(path: string, mode: number): Result<void, FsErrno> {
+    if (path !== "") return err("notdir");
+    this.node.mode = mode & 0o7777;
+    return ok(undefined);
+  }
+  drop(): void {
+    this.node.opens -= 1;
+    if (this.flags & (F.write | F.append | F.truncate)) this.tree.closedWriter(this.node);
+  }
+  readDir() { return err<FsErrno>("notdir"); }
+  openAt() { return err<FsErrno>("notdir"); }
+  statAt() { return err<FsErrno>("notdir"); }
+  createDirAt() { return err<FsErrno>("notdir"); }
+  unlinkAt() { return err<FsErrno>("notdir"); }
+  removeDirAt() { return err<FsErrno>("notdir"); }
+  renameAt() { return err<FsErrno>("notdir"); }
+  waitReadable() { return ok(true); }
+  getTerminal() { return err<FsErrno>("notty"); }
+  setTerminal() { return err<FsErrno>("notty"); }
+}
+
+/** How the user's storage stands as ossys:fs/cloud says it: nothing connected, being connected, or mounted at /home. */
+type Connection = "none" | "connecting" | "mounted";
+
+/** The device of a host folder as /home (HostFS's /host is 6, CloudFS's Dropbox 7). */
+const FOLDER_DEV = 8n;
+/**
+ * The further folders' volumes are numbered from here (a memory volume's device is 15 more, as MemFS's own are: 1016 and
+ * up; a host folder's device is the same number, so no two folders share one, nor meet MemFS's own volumes, 16 and up).
+ */
+const FOLDERS_FROM = 1000n;
+/** A memory folder's size when none is given. */
+const FOLDER_MEMORY = 256 * 1024 * 1024;
+
+export default {
+  manifest: {
+    // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
+    title: "CloudFS", version: "0.4.2", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    exports: ["ossys:fs/cloud@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
+  },
+  async init(ctx) {
+    const fileswitch = await ctx.lookup("ossys:fs/fileswitch@0.3");
+    // The page's end (absent in a test that gives none, and wherever there is no page: then nothing connects).
+    const port = (ctx.host as HostServices & { cloud?: CloudFilesPort }).cloud ?? null;
+    const net = ctx.host.net;
+    // (The browser's storage is opened at the first use, not at boot.)
+    let opened: Promise<CloudCache | null> | null = null;
+    const kept = () => (opened ??= opfsCache());
+    const cache: CloudCache = {
+      loadTree: async (a) => (await kept())?.loadTree(a) ?? null,
+      saveTree: async (a, t) => { await (await kept())?.saveTree(a, t); },
+      get: async (a, h) => (await kept())?.get(a, h) ?? null,
+      put: async (a, h, d) => { await (await kept())?.put(a, h, d); },
+      keep: async (a, hs) => { await (await kept())?.keep(a, hs); },
+      forget: async (a) => { await (await kept())?.forget(a); },
+    };
+    const made = () => new CloudTree({
+      fetch: (url, init) => net ? net.fetch(url, init) : fetch(url, init),
+      // (What the tree tells the page: what failed to be saved goes with it, for the page to say; and the desktop hears how /home stands.)
+      post: (m) => {
+        port?.post(m.op === "saving" ? { ...m, failed: tree.takeFailures() } : m);
+        if (m.op === "saving" || m.op === "state") publish();
+      },
+      cache,
+      log: (message, level) => ctx.log(message, level),
+    });
+    let tree = made();
+    let connection: Connection = "none";
+    /** The provider connected, being connected, or refusing (one whose token or permission has lapsed): "" when none. */
+    let provider = "";
+    let suggested = "", ready: string[] = [], guest = false, refused = false, unsaved = false, account = "", hellos = 0;
+    /** A host folder as /home: its tree (HostFS's, rooted at the folder), while one is connected. */
+    let folder: HostTree | null = null;
+    const register = async () => {
+      const offered = await fileswitch.registerAsync("cloudfs", new CloudDir(tree, tree.root) as never);
+      if (!offered.ok) throw new Error(`FileSwitch refused the registration (${offered.error})`);
+    };
+    await register();
+
+    const offers = () => homeOffers({ guest, suggested, ready });
+    const state = () => guest ? "guest" : offers().length <= 1 ? "unavailable" : connection === "connecting" ? "connecting"
+      : connection === "mounted" ? (provider === "dropbox" ? tree.state : "online") : refused ? "reconnect" : "none";
+    const pending = () => (provider === "dropbox" && connection === "mounted" ? tree.pending : 0);
+    // How /home stands, for whoever shows it (Configure's Storage section, the Storage applet, the Filer for /home/!Boot):
+    // two read-only options of the Wimp's, never stored, its watchers told when they change.
+    let wimp: Promise<DesktopWimp | null> | null = null;
+    const said = new Map<string, string>();
+    const tell = (name: string, value: string) => {
+      if (said.get(name) === value) return;
+      said.set(name, value);
+      wimp ??= (ctx.lookup("ossys:desktop/wimp@0.19") as Promise<DesktopWimp>).catch(() => null);
+      void wimp.then((w) => w?.setOptionAsync(name, value)).catch(() => {});
+    };
+    function publish(): void {
+      tell(HOME_OFFERS_OPTION, offers().join(" "));
+      tell(HOME_OPTION, `${provider || "memory"} ${state()} ${pending()}`);
+    }
+
+    /** Connected: the provider's filing system takes /home, and what the memory volume held there is kept at /home/.unsaved. */
+    const mountHome = async (fs: string, what: string) => {
+      connection = "mounted";
+      let held = false;
+      const root = await fileswitch.rootAsync();
+      if (root.ok) {
+        const home = await root.value.openAtAsync("home", F.read | F.directory, 0);
+        if (home.ok) { const list = await home.value.readDirAsync(); held = list.ok && list.value.length > 0; await home.value.dropAsync(); }
+        await root.value.dropAsync();
+      }
+      await fileswitch.unmountAsync("/home");
+      await fileswitch.mountAsync("/home", fs, false);
+      if (held) unsaved = (await fileswitch.mountAsync("/home/.unsaved", "ramfs", false)).ok;
+      ctx.log(`/home is ${what}${unsaved ? " (what was in /home before is at /home/.unsaved, not saved)" : ""}`);
+      publish();
+      void settle(true);
+    };
+    const mounting = (fs: string, what: string) => void mountHome(fs, what).catch((e: unknown) => ctx.log(`/home could not be mounted: ${String(e)}`, 3));
+    /** The memory volume at /home again, with what it held. */
+    const unmountHome = async (why: string) => {
+      if (unsaved) await fileswitch.unmountAsync("/home/.unsaved");
+      await fileswitch.unmountAsync("/home");
+      await fileswitch.mountAsync("/home", "ramfs", false);
+      ctx.log(`/home is the memory volume again: ${why}`);
+      void settle(true);
+    };
+
+    /** A host folder (read and write) as /home: HostFS's tree, rooted at it, mounted as Dropbox is. */
+    const useFolder = async (handle: unknown, name: string) => {
+      if (folder) await fileswitch.unregisterAsync("homefolder");
+      folder = new HostTree(() => {}, { dev: FOLDER_DEV, floor: 1, label: name });
+      folder.receive({ op: "connect", name: "home", handle, writable: true, allowed: true });
+      const offered = await fileswitch.registerAsync("homefolder", new HostDir(folder, ["home"]) as never);
+      if (!offered.ok) throw new Error(`FileSwitch refused the registration (${offered.error})`);
+      provider = "folder";
+      account = name;
+      refused = false;
+      if (connection !== "mounted") await mountHome("homefolder", `the host folder '${name}'`);
+      else publish();
+    };
+
+    // --- The further folders ---------------------------------------------------------------------------------
+    //
+    // The page hands over the whole list (Configure ▸ Storage keeps it as the option storage.folders); each that can
+    // be is a filing system of its own, mounted at its path: a memory volume, a host folder (HostFS's tree, rooted at
+    // its handle), or a Dropbox folder (a view of the tree, while Dropbox holds /home). What cannot be is said in
+    // system.folders, and mounted once it can (allowed again, Dropbox connected). Those under /home are mounted again
+    // whenever /home changes provider, after it.
+    interface Mounted { key: string; fs: string }
+    let wanted: HandedFolder[] = [];
+    const mounted = new Map<string, Mounted>();
+    let folderCount = 0n;
+    let settling: Promise<void> = Promise.resolve();
+    /** What a folder's mount depends on: when it changes, the folder is mounted afresh. */
+    const keyOf = (f: HandedFolder) => [f.kind, f.source, f.writable ? "rw" : "ro", f.kind === "dropbox" ? dropboxHome() : f.kind === "folder" ? f.handle !== undefined && f.allowed : ""].join("\t");
+    const dropboxHome = () => provider === "dropbox" && connection === "mounted";
+    /** Why a folder may not be at `path` here, beyond how it is written: what the system has there. */
+    const placeProblem = async (path: string, mounts: { path: string }[]): Promise<string> => {
+      const ours = (p: string) => [...mounted.keys()].some((m) => p === m || p.startsWith(`${m}/`));
+      if (mounts.some((m) => m.path === path) && !mounted.has(path)) return `something is already mounted at ${path}`;
+      const root = await fileswitch.rootAsync();
+      if (!root.ok) return "";
+      try {
+        const parts = path.split("/").filter(Boolean);
+        const top = `/${parts[0]}`;
+        if (parts[0] !== "home" && !ours(top) && !mounted.has(path)) {
+          // A name the system has at the top (the image's, or a filing system's): not the user's to cover.
+          const st = await root.value.statAtAsync(parts[0]!);
+          if (st.ok && st.value.dev !== 1n) return `${top} is the system's`;
+          if (mounts.some((m) => (m.path === top || m.path.startsWith(`${top}/`)) && !ours(m.path))) return `${top} is the system's`;
+        }
+        const here = await root.value.statAtAsync(parts.join("/"));
+        if (here.ok && here.value.kind !== "directory") return `${path} is a file`;
+      } finally { await root.value.dropAsync().catch(() => {}); }
+      return "";
+    };
+    const unmountFolder = async (path: string) => {
+      const m = mounted.get(path);
+      if (!m) return;
+      mounted.delete(path);
+      await fileswitch.unmountAsync(path).catch(() => {});
+      await fileswitch.unregisterAsync(m.fs).catch(() => {});
+    };
+    const within = (f: HandedFolder) => f.source.split("/").filter((p) => p && p !== "." && p !== "..").join("/");
+    const mountFolder = async (f: HandedFolder): Promise<string> => {
+      const n = ++folderCount, fs = `folder-${n}`, number = FOLDERS_FROM + n;
+      let root: FsDescriptorImpl;
+      if (f.kind === "memory") {
+        let size = FOLDER_MEMORY;
+        try { if (f.source) size = parseSize(f.source, f.source); } catch { return "a size such as 256m or 1g, please"; }
+        const volume = new MemFs(fs, size, number);
+        root = new MemDescriptor(volume, volume.root, F.read | F.directory);
+      } else if (f.kind === "folder") {
+        const host = new HostTree(() => {}, { dev: 15n + number, floor: 1, label: f.name || "host" });
+        host.receive({ op: "connect", name: "f", handle: f.handle, writable: f.writable, allowed: true });
+        root = new HostDir(host, ["f"]);
+      } else {
+        const inside = within(f);
+        if (!inside) return "the Dropbox folder's name, please";
+        // (Made in Dropbox if it is not there yet.)
+        const made = await tree.mkdir(tree.root, inside, 0o755);
+        if (!made.ok && made.error !== "exist") return `the Dropbox folder could not be made (${made.error})`;
+        root = new CloudPrefixDir(() => tree, inside);
+      }
+      const offered = await fileswitch.registerAsync(fs, root as never);
+      if (!offered.ok) return `FileSwitch refused it (${offered.error})`;
+      const at = await fileswitch.mountAsync(f.path, fs, !f.writable);
+      if (!at.ok) { await fileswitch.unregisterAsync(fs).catch(() => {}); return at.error === "busy" ? `something is already mounted at ${f.path}` : `it could not be mounted (${at.error})`; }
+      mounted.set(f.path, { key: keyOf(f), fs });
+      ctx.log(`${f.path} is ${f.kind === "memory" ? "a memory volume" : f.kind === "folder" ? `the host folder '${f.name}'` : `the Dropbox folder /${within(f)}`}${f.writable ? "" : " (read-only)"}`);
+      return "";
+    };
+    /** Mounts what is wanted and can be, unmounts the rest, and says how each stands. `home`: /home changed provider. */
+    const settle = (home = false) => (settling = settling.then(async () => {
+      const paths = new Set(wanted.map((f) => f.path));
+      for (const [path, m] of [...mounted]) {
+        const f = wanted.find((w) => w.path === path);
+        if (!paths.has(path) || !f || keyOf(f) !== m.key || (home && path.startsWith("/home/"))) await unmountFolder(path);
+      }
+      const mounts = await fileswitch.mountsAsync().catch(() => []);
+      const states: string[] = [];
+      // (Shallower first: a folder inside another is mounted after it.)
+      for (const f of [...wanted].sort((a, b) => a.path.split("/").length - b.path.split("/").length)) {
+        let state = "mounted", why = folderPathProblem(f.path);
+        if (why) state = "refused";
+        else if (!mounted.has(f.path)) {
+          if (f.kind === "folder" && f.handle === undefined) [state, why] = ["missing", "this browser does not have it"];
+          else if (f.kind === "folder" && !f.allowed) [state, why] = ["allow", "the browser wants it allowed again"];
+          else if (f.kind === "dropbox" && !dropboxHome()) [state, why] = ["waiting", "for Dropbox to hold /home"];
+          else {
+            why = await placeProblem(f.path, mounts) || await mountFolder(f).catch((e: unknown) => String(e));
+            if (why) state = "refused";
+          }
+        }
+        if (state === "refused") ctx.log(`${f.path} was not mounted: ${why}`, 4);
+        states.push([f.path, state, why].join("\t"));
+      }
+      tell(FOLDERS_STATE_OPTION, states.join("\n"));
+    }).catch((e: unknown) => ctx.log(`the folders: ${String(e)}`, 3)));
+
+    if (port) port.onMessage = (m) => {
+      if (m.op === "folders") {
+        wanted = m.list;
+        void settle();
+        return;
+      }
+      if (m.op === "hello") {
+        suggested = m.suggested;
+        ready = m.ready;
+        guest = m.guest;
+        // The first: connected again by what this browser remembers, if anything (no window opens: the page asks first
+        // where the browser wants a folder allowed again). Never on boot's path: CloudFS is loaded after the first screen.
+        if (hellos++ === 0 && !guest && offers().length > 1 && connection === "none") {
+          connection = "connecting";
+          port.post({ op: "connect", provider: "", remembered: true });
+        }
+        publish();
+        return;
+      }
+      if (m.op === "folder") {
+        if (connection !== "mounted") connection = "connecting";
+        void useFolder(m.handle, m.name).catch((e: unknown) => { connection = "none"; ctx.log(`/home could not be the host folder '${m.name}': ${String(e)}`, 3); publish(); });
+        return;
+      }
+      if (m.op === "token") {
+        refused = false;
+        provider = "dropbox";
+        account = m.name;
+        tree.receive(m);
+        if (connection !== "mounted") mounting("cloudfs", "the Dropbox folder Apps/OSSys");
+        publish();
+        return;
+      }
+      // (Offline, with a connection this browser remembers: /home is the copy kept here, read-only.)
+      if (m.op === "no-token" && m.why === "offline" && m.account && connection === "connecting" && (m.provider ?? "dropbox") === "dropbox") {
+        provider = "dropbox";
+        tree.receive(m);
+        mounting("cloudfs", "the Dropbox folder Apps/OSSys, as kept in this browser (offline)");
+        return;
+      }
+      if (m.op === "no-token" && connection !== "mounted") {
+        connection = "none";
+        refused = m.why === "reconnect";
+        provider = refused ? m.provider ?? "dropbox" : "";
+        account = refused ? m.name ?? "" : "";
+        publish();
+        return;
+      }
+      if (provider === "dropbox") tree.receive(m);
+      else if (m.op === "flush") port.post({ op: "flushed", id: m.id, left: 0 });
+    };
+
+    return {
+      exports: {
+        "ossys:fs/cloud@0.1.0": {
+          status: () => ({ provider, state: state(), account, pending: pending(), suggested, failed: tree.takeFailures(), unsaved }),
+          connect: (to, remembered) => {
+            const known = HOME_PROVIDERS.find((p) => p.id === to);
+            if (!known || known.connects === "none" || !port || guest || !offers().includes(to)) return false;
+            // (Another provider is connected: Disconnect comes first, as the section does.)
+            if (connection === "mounted" && provider !== to) return false;
+            if (connection === "mounted" && !(provider === "dropbox" && tree.state === "reconnect")) return true;
+            if (connection === "none") connection = "connecting";
+            port.post({ op: "connect", provider: to, remembered });
+            publish();
+            return true;
+          },
+          disconnect: async () => {
+            if (connection === "none" && !refused) return false;
+            const was = provider;
+            if (connection === "mounted") {
+              // What waits is saved first (a few seconds at most), then /home is the memory volume again, with what it held.
+              if (was === "dropbox") await Promise.race([tree.flush(), new Promise((done) => setTimeout(done, 10_000))]);
+              await unmountHome(was === "folder" ? "the folder was disconnected" : "Dropbox was disconnected");
+            }
+            port?.post({ op: "disconnect", provider: was });
+            if (folder) { await fileswitch.unregisterAsync("homefolder"); folder = null; }
+            if (was === "dropbox" || was === "") {
+              // And this browser forgets the account's files: the contents, the listing and its cursor.
+              await tree.forget();
+              tree = made();
+              await register();
+            }
+            connection = "none";
+            provider = "";
+            refused = unsaved = false;
+            account = "";
+            publish();
+            void settle();
+            return true;
+          },
+        },
+      },
+      async final() {
+        for (const path of [...mounted.keys()]) await unmountFolder(path);
+        await fileswitch.unregisterAsync("cloudfs");
+        if (folder) await fileswitch.unregisterAsync("homefolder");
+      },
+    };
+  },
+} satisfies ModuleDefinition;

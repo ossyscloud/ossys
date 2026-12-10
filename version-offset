@@ -1,0 +1,2 @@
+# Added to the commit count in OSSys's version <version>_<n> (packages/image/src/version.ts). Set once, when the public base repository is made from fresh history, to the last number of the old repository, so that numbers never go back or repeat.
+328

@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2024", "WebWorker"], "types": ["node"] },
+  "include": ["src", "../../components/*/tests/**/*.test.ts", "../../components/*/ports/*/tools/**/*.ts"]
+}

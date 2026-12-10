@@ -1,0 +1,17 @@
+// What the Wimp module tells the screen beyond the kernel's DisplayCommand (desktop 0.29.0): kept here, beside the
+// module that sends it, so that the kernel is not touched for the screen's protocol. The page takes either.
+// Copyright (c) 2026, the OSSys authors. BSD-3-Clause.
+import type { DisplayCommand } from "@ossys/kernel";
+
+type MenuShow = Extract<DisplayCommand, { type: "menu-show" }>;
+
+export type ScreenCommand =
+  | DisplayCommand
+  /** A press in a canvas's contents brings it to the front, or (false) leaves it where it is in the stack (set-click-raise). */
+  | { type: "window-click-raise"; id: number; raise: boolean }
+  /** A popup stacked with window `parent`, directly above it (set-pane-of; 0: above every window again). */
+  | { type: "window-pane"; id: number; parent: number }
+  /** The keyboard to a window that a press does not raise (its focus), without bringing it forward. */
+  | { type: "window-act"; id: number; act: "keyboard" }
+  /** A menu with its top left here, in the desktop's pixels from the top left of the room windows have (show-menu-at). */
+  | (Omit<MenuShow, "type"> & { type: "menu-show-at"; x: number; y: number });

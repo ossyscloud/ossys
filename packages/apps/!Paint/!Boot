@@ -1,0 +1,9 @@
+#!/bin/sh
+# !Boot for Paint.
+# Pictures are opened by Paint.
+filer type png "$APP/!Run"
+filer type svg "$APP/!Run"
+filer type jpg "$APP/!Run"
+filer type jpeg "$APP/!Run"
+filer type gif "$APP/!Run"
+filer type webp "$APP/!Run"

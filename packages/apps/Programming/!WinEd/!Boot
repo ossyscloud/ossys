@@ -1,0 +1,6 @@
+#!/bin/sh
+# !Boot for WinEd: `filer` commands the Filer acts on before it first shows this application.
+# $APP stands for the application's directory.
+# The files it opens: window templates, a file called
+# Templates (the Filer knows that name as the type "templates") or ending .templates.
+filer type templates "$APP/!Run"

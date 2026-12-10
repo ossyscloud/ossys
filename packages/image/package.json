@@ -1,0 +1,12 @@
+{
+  "name": "@ossys/image",
+  "private": true,
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "exports": { ".": "./src/build.ts" },
+  "scripts": {
+    "build": "node src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

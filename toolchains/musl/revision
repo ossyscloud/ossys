@@ -1,0 +1,6 @@
+# The toolchain's revision: what ports and programs are rebuilt by. Bump the number when a change to
+# ossys-cc, ossys-c++, poll-loops.ts or memory-section.ts changes what they produce (a new flag's
+# default, a pass, a section, the stack), and only then: an edit that changes no output (a comment, an
+# option nobody's build uses yet) leaves it, and rebuilds nothing. The C library is rebuilt by its own
+# sources (build.sh), the threaded and dynamic parts by theirs.
+3

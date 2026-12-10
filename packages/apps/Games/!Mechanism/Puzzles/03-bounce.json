@@ -1,0 +1,20 @@
+{
+  "title": "Bounce",
+  "goal": "Get the ball over the wall and into the bucket.",
+  "hints": ["What goes down can come up again."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "beam", "x": 2.5, "y": 10, "length": 4, "angle": -8},
+    {"part": "ball", "id": "ball", "variant": "medium", "x": 1.2, "y": 10.7},
+    {"part": "beam", "x": 10, "y": 2.8, "length": 5, "angle": 90},
+    {"part": "bucket", "id": "bucket", "x": 13.4, "y": 0.3},
+    {"part": "beam", "x": 14.55, "y": 3.3, "length": 6, "angle": 90}
+  ],
+  "tray": [
+    {"part": "trampoline", "count": 1}
+  ],
+  "win": {"type": "bucket", "part": "ball", "bucket": "bucket"},
+  "solution": [
+    {"part": "trampoline", "x": 8, "y": 0.5, "angle": 0}
+  ]
+}

@@ -1,0 +1,1035 @@
+package ossys:desktop@0.30.0;
+
+/// The window manager. The Wimp module exports this.
+///
+/// The desktop is preemptive: the Wimp never waits for a program. It moves, resizes, stacks
+/// and closes windows itself and tells the owner afterwards, through the owner's event queue.
+/// A program that stops collecting its events holds up nobody else.
+interface wimp {
+  use ossys:fs/types@0.5.0.{descriptor};
+
+  enum error {
+    /// There is no screen to put a desktop on.
+    no-display,
+    invalid,
+    /// The window or icon has gone.
+    closed,
+    interrupted,
+  }
+
+  enum event-kind {
+    /// Nothing happened before the time ran out.
+    none,
+    /// An icon on the icon bar was clicked. `target` is the icon; `button` is 1 (select),
+    /// or 2 (menu). OSSys has two mouse buttons: there is no adjust. `text` is "ctrl" if Ctrl
+    /// was held (desktop 0.28.0), as for pointer events: RISC OS's adjust is Ctrl with select.
+    icon-click,
+    /// The user closed a window. It has already gone from the screen. `target` is the window.
+    window-closed,
+    /// The user asked to close a window whose owner wants to be asked first (set-ask-close).
+    /// The owner closes it, or does not. An owner that does not collect this event within a
+    /// few seconds is taken to be stuck, and the window is closed regardless.
+    close-request,
+    /// A button in a box was pressed: `index` is which, `text` what the box's field held.
+    /// The box has closed.
+    box-choice,
+    /// The session is about to end (Shutdown or Restart). Sent to every program that has a
+    /// window that asks before closing. The program answers with answer-quit: true to agree,
+    /// false to object (it has unsaved work, and tells the user so). One that has not
+    /// collected this within a few seconds is taken to be stuck, and to agree.
+    quit-request,
+    /// In a canvas window: a mouse button went down or up at (`x`, `y`), or the pointer moved
+    /// there with a button held. `button` is 1 (select) or 2 (menu). `shift` says whether
+    /// Shift was held, and `text` is "ctrl" if Ctrl was. For pointer-down, `index` counts the
+    /// clicks: 2 for the second press of a double-click.
+    pointer-down,
+    pointer-up,
+    pointer-move,
+    /// In a canvas window: a key was pressed. `text` is the character, or the key's name
+    /// ("Enter", "ArrowLeft", ...), or with Ctrl held "Ctrl+" and the key ("Ctrl+a"). In a text window: a function key was pressed ("F3"; with
+    /// Shift "Shift+F3", with Ctrl "Ctrl+F3"), for the owner's shortcuts. In a terminal window:
+    /// one of the keys a terminal keeps from the program in it, for its owner to act on:
+    /// "Ctrl+Shift++", "Ctrl+Shift+-" and "Ctrl+Shift+0" (larger, smaller and usual text).
+    key-press,
+    /// A canvas window changed size: it is now `x` wide and `y` high. What was drawn is kept
+    /// (cut off or with blank space added); the owner may draw again to suit.
+    window-resized,
+    /// A key the desktop keeps for everyone was pressed: `text` names it ("shutdown" for
+    /// Shift-Ctrl-F12). Sent to the owner of the system's icon at the far right of the icon
+    /// bar (not to applets there).
+    hotkey,
+    /// What is under the pointer changed: `text` says what it is and what can be done with
+    /// it (empty over nothing in particular). Sent to whoever holds a help-watch.
+    help,
+    /// A button in a form was pressed: `text` is its name. The form stays open.
+    form-button,
+    /// The user changed a control in a form: `text` is the control's name (get-values has
+    /// what it is now). For an owner that shows the effect of a setting as it is chosen.
+    form-changed,
+    /// The user pressed OK in a save box: `text` is what the name field held, which may be a
+    /// whole path or only a name.
+    save-typed,
+    /// Another program wants this one to open a file: `text` is its path (empty for a new
+    /// document). Sent to whoever claimed the file's type with claim-files. Also sent for a save
+    /// handed straight to the program (see item-sent). For a caller that receives transfers
+    /// (use-transfers; desktop 0.30.0), `index` above 0 says the file is not there: it is
+    /// transfer `index`, read from the end take-transfer gives, and `text` is only the path it
+    /// would have had, for its name. Otherwise `index` is -1.
+    file-offered,
+    /// A window became the one that takes typing.
+    window-focus,
+    /// An item in an icons window was clicked (`index` is which; `button` as for icon-click).
+    item-click,
+    /// An item was double-clicked. With Shift held, by RISC OS convention, a file is opened as
+    /// text and an application as a directory.
+    item-open,
+    /// The menu button was pressed in an icons window: on item `index`, or on no item (-1).
+    /// Also sent for a text, table or terminal window (`index` is the row, or -1).
+    /// The owner answers with `show-menu` if it has a menu for that.
+    window-menu,
+    /// An entry of the menu the caller last showed was chosen: `index` is which (its place in
+    /// the list given to show-menu). For an entry with a field, `text` is what was typed. `x` is
+    /// 1 if Ctrl was held, so that the menu stayed up (desktop 0.28.0; RISC OS's adjust): the
+    /// owner may show it again, changed, with show-menu, which puts it where it was.
+    menu-choice,
+    /// An item was dragged from an icons window (anyone's) and dropped on window `target`, on
+    /// item `index` or on no item (-1). `text` is the dragged item's `data`: paths, one to a
+    /// line, or "save:name" from a save box. Also sent when an item is dropped on one of the
+    /// program's icon-bar icons (`target` is then the icon's id) or on any of its windows that
+    /// is not a viewer: the program decides what to do with the paths, as RISC OS applications
+    /// load files dropped on their icons. Nothing is copied or moved by the drop itself.
+    /// On a canvas (desktop 0.28.0), `x` and `y` say where it was let go, in the canvas's pixels.
+    /// Also (desktop 0.23.0) a button of a form made by create-form-with dragged onto another of
+    /// the same owner's windows: `index` is -2, `text` the button's name, and `x`, `y` where the
+    /// dragged copy's top left was let go, in pixels from the top left of the window's contents
+    /// (of a form of placed controls, as its controls' places are measured). A button so dragged
+    /// is not pressed. (WinEd's palette: a gadget dragged to where it goes.)
+    item-drop,
+    /// The other side of item-drop, for the owner of the window the item was dragged from
+    /// (`target`): `text` is the `data` of the window it was dropped on (a directory, for a
+    /// Filer viewer). For an item dragged from a save box, the name in the box is added to
+    /// it: `text` is then the path to save to.
+    ///
+    /// A save box's icon may also be dropped on another program's window or icon-bar icon, to
+    /// hand the file straight to that program. `text` is then a path in /tmp: the owner
+    /// saves there and closes the save box, and when it closes the other program is sent
+    /// file-offered with that path. When the owner sends transfers and the other program receives
+    /// them (use-transfers; desktop 0.30.0), `index` is also a transfer's number (above 0): the
+    /// owner may instead take-transfer it and write the file into the pipe, and nothing is made in
+    /// /tmp. (`index` is -1 otherwise.)
+    ///
+    /// The end of a drag out of a canvas (window.start-drag, desktop 0.28.0): sent once for each,
+    /// wherever it ends. On a viewer or another program, as above (the window it came from stands
+    /// for the save box). Anywhere else `text` is empty, and `index` is the caller's own window it
+    /// was let go over (0 for none: the backdrop, Escape), with `x` and `y` where, in that
+    /// window's pixels.
+    item-sent,
+    /// The user changed the text in a text window. Sent once, until the owner next reads or
+    /// sets the text.
+    window-changed,
+    /// A link was followed in a document window: `text` is where it leads, made whole against
+    /// the document's base (a URL, or a path for a document from the filing system). The
+    /// document is not changed: the owner decides what to show. Links within the document
+    /// (to "#name") are followed by the desktop itself and not sent. `shift` and `button` as
+    /// for item-click: a menu-button press on a link arrives as window-menu, with the link's
+    /// target in `text`.
+    document-link,
+    /// What became of a page a document window was asked to frame (frame-url): `text` is
+    /// "loaded" (the site is showing), or "refused" (the browser would not show it framed: the
+    /// site forbids framing, or does not allow being embedded in a cross-origin isolated
+    /// page). `index` is 1 when the desktop is certain, 0 when it is a guess from timing.
+    frame-state,
+    /// An option the caller watches (watch-options) was set: `text` is its name. For the
+    /// theme's values ("theme.bar-bg" and the rest, which the screen reports), one event with
+    /// `text` "theme." whenever the screen reports new ones: an applet draws itself again.
+    option-changed,
+    /// For a holder of a window-list watch (ossys:desktop/windows): something about window
+    /// `target` changed. `text` says what: "opened", "closed", "title", "focus", "iconised",
+    /// "restored", "workspace", "group" or "moved" (its place, size or stacking: at most a few
+    /// times a second while it is dragged).
+    windows-changed,
+    /// For a holder of a window-list watch: the workspace shown, or the number of workspaces,
+    /// changed. `index` is the workspace now shown (from 0), `x` how many there are.
+    workspace-changed,
+    /// For a holder of a bar-edit (edit-bar): the user changed the icon bar on the bar itself
+    /// (dragged an icon along it, dropped an application on it, or chose Remove from an icon's
+    /// menu). `text` is the layout asked for, as the option "iconbar.layout" holds one. Nothing
+    /// has changed yet: the holder checks it and sets the option, or does not. Also sent to the
+    /// pinboard's owner while nobody holds a bar-edit, when applications are dropped on the bar:
+    /// `target` is the pinboard, `index` the line of the first dropped entry, `x` how many.
+    bar-edit,
+    /// The menu button was pressed on the icon bar itself, on no icon. Sent to the pinboard's
+    /// owner (`target` is the pinboard), which answers with `show-menu` if it has a menu for that.
+    bar-menu,
+    /// The menu button was pressed on the close icon of a window whose owner asked to hear of
+    /// that (set-menu-close). `target` is the window (in a frame of tabs, the tab in front).
+    /// Nothing has been done to it: what it means is the owner's (the Filer closes the viewer
+    /// and opens the directory's parent, as RISC OS's did).
+    close-menu,
+    /// The events below are sent only for a window with raw input (set-input), whose owner
+    /// reads them with poll-input. In such a window pointer-down and pointer-up
+    /// carry the real button (1 left, 2 middle, 3 right, 4 back, 5 forward), `index` the click
+    /// count; pointer-move comes with no button held too, at most once an animation frame; and
+    /// window-focus comes when the keyboard arrives. A pointer-down whose `index` is 0 (desktop
+    /// 0.29.0) is no press in the window: a button already held came over it from elsewhere (an
+    /// item dragged from a viewer, or a press begun in another window), so it is a drag arriving,
+    /// never a click; its pointer-up is the drag let go.
+    /// A key went down (`text` is its key, as `input-event.key`; held, it repeats).
+    key-down,
+    /// A key came up. Every key held comes up when the keyboard leaves the window.
+    key-up,
+    /// Text was typed (`text`), apart from the keys that typed it: dead keys and input methods
+    /// composed. Only when the window asked for text.
+    text-input,
+    /// The wheel turned at (`x`, `y`): `input-event.dx` and `dy` in notches.
+    wheel,
+    /// The pointer came over the window's contents, or left them.
+    pointer-enter,
+    pointer-leave,
+    /// The keyboard left the window (after key-ups for every key held).
+    focus-out,
+    /// Pointer lock (lock-pointer): `text` is "on" (the browser locked it: moves carry only
+    /// `input-event.dx` and `dy`), "off" (it ended: Escape, or the owner gave it up) or "waiting"
+    /// (the browser wants a press in the window first: the next one locks).
+    pointer-lock,
+    /// The events below are sent only for a window made with create-canvas-with,
+    /// and also for a placed form (form-options). The window was moved, by the user or by set-position: its contents
+    /// are now at (`x`, `y`), in the desktop's pixels from the top left of the room windows
+    /// have. Also sent once just after the window opens.
+    window-moved,
+    /// The user iconised the window (`index` 1) or brought it back (0).
+    window-iconised,
+    /// The desktop ended the caller's pointer grab (grab-pointer): the user pressed Escape and
+    /// the grab was still held a second later.
+    grab-ended,
+    /// For a holder of a clipboard-watch (watch-clipboard): the clipboard's text was set by
+    /// someone else (another program, or the user copying in a text window or a field). Read
+    /// it with get-clipboard. Not sent to the program that set it.
+    clipboard-changed,
+    /// For a caller of choose-from-host: what the user chose on their computer (desktop
+    /// 0.19.0). `text` is paths, one to a line: for files or a folder brought in, what is in
+    /// the new /host/dropped/<n>; for a folder connected (or allowed again), /host/<name>. Nothing
+    /// is sent if the user cancelled.
+    host-chosen,
+    /// For the owner of a form in edit mode (window.edit-controls; desktop 0.20.0):
+    /// `text` is controls with where they are, one to a line, "name<tab>x<tab>y<tab>width<tab>height"
+    /// (in pixels from the top left of the form's contents). `index` says why: 0, the user selected
+    /// these (none: nothing is selected); 1, the user moved or resized these, by dragging or with the
+    /// arrow keys (the page shows them there, but nothing has changed until the owner sets the form
+    /// again, as it decides); 2, every control as it is shown, sent when edit mode starts (for an
+    /// owner that turns an auto form into an absolute one); 3 (desktop 0.22.0), the user edited a
+    /// control's text in place (a double-click, then Return or a click elsewhere), and `text` is
+    /// "name<tab>new text" instead: for a field or a number its value, for a choice, sprite or
+    /// slider never, for any other kind its label (a label box's title). The page shows the old
+    /// text until the owner sets the form again.
+    controls-edited,
+    /// For a canvas with a work area (set-extent; desktop 0.25.0): what is seen of it moved, by the
+    /// user (its scroll bars, the wheel, Page Up and Down, Home and End) or as the window changed
+    /// size. (`x`, `y`) is the point of the work area at the top left of what is seen. At most one
+    /// an animation frame, and once just after set-extent.
+    window-scrolled,
+    /// For an applet whose owner asked for it (icon.set-wheel; desktop 0.26.0), or a canvas window
+    /// (window.set-wheel; desktop 0.27.0): the wheel turned over it at (`x`, `y`). `index` is how many whole notches, positive away from the user (a
+    /// touchpad's small movements are added up until they make one). Never sent otherwise, so a
+    /// program that does not know this kind never meets it.
+    applet-wheel,
+  }
+
+  record event {
+    kind: event-kind,
+    /// The id of the window or icon it is about.
+    target: u32,
+    button: u8,
+    index: s32,
+    /// For item-drop and item-sent, what was dropped or where it went (several, one to a
+    /// line). For window-menu, the indexes of the selected items, separated by commas.
+    text: string,
+    /// Whether Shift was held (for clicks and drops).
+    shift: bool,
+    /// A position in the window (pointer events; a drop on the pinboard), or a size (window-resized).
+    x: s32,
+    y: s32,
+  }
+
+  /// Where on the icon bar an icon goes: things that are always there (filing systems, pinned
+  /// programs) on the left, running tasks on the right, and the system's own icon at the far right.
+  enum bar-side {
+    left,
+    right,
+    far-right,
+  }
+
+  /// One entry of a menu. With `info`, the entry shows an arrow and leads to an info box
+  /// when the pointer is over it; it cannot be chosen. The first line of `info` is the box's
+  /// title ("About this program"), followed if wanted by a tab and the name of a sprite to
+  /// show. Each further line is a row: "Label: value" gives a label with its value in a
+  /// display field, as RISC OS's info boxes are laid out; a line with no label is a value alone.
+  /// Entries form a tree: `parent` is the index of the entry this one sits under (in its
+  /// submenu), or -1 at the top. An entry with entries under it shows an arrow and cannot be
+  /// chosen itself. With `field`, the entry is a place to type (starting with that text):
+  /// Return chooses it, and the menu-choice event's `text` is what was typed.
+  record menu-entry {
+    text: string,
+    info: list<string>,
+    parent: s32,
+    /// Shown greyed, and cannot be chosen.
+    disabled: bool,
+    field: option<string>,
+    /// Shown with a tick: the option is on, or this is the one in use.
+    ticked: bool,
+    /// The keys that do the same, shown at the right as RISC OS wrote them: "F3", "^C" for
+    /// Ctrl-C, "⇑F3" for Shift-F3. For show only: the owner acts on the keys itself.
+    keys: string,
+    /// A line is drawn under this entry, to divide groups.
+    separator: bool,
+  }
+
+  /// One row of a table window: a heading, or a label with a value and a bar (0 to 100; -1 for none;
+  /// -2 for none, the row shown greyed and struck through, as the Task Manager shows a module that
+  /// is unplugged: desktop 0.17.1).
+  /// `extra` is a second, short value shown in a narrow column before `value` (the Task
+  /// Manager's share of the processor); a table none of whose rows has one has no such column.
+  record row {
+    label: string,
+    value: string,
+    bar: s32,
+    heading: bool,
+    extra: string,
+  }
+
+  /// The kinds of control a form window can hold.
+  enum control-kind {
+    /// A heading over a group of controls.
+    heading,
+    /// A line of text.
+    label,
+    /// An option icon: a tick box. Its value is "on" or "off".
+    tick,
+    /// Radio icons: one of `options` is chosen. Its value is the chosen one.
+    radio,
+    /// A number, with bump arrows. `options` may give the least and the most.
+    number,
+    /// A display field with a pop-up menu of `options`. Its value is the chosen one.
+    choice,
+    /// A writable field.
+    field,
+    /// An action button. Buttons sit in a row at the bottom; the last is the default action.
+    /// (In an absolute form, where it is placed; there the one whose `value` is "default" is the default action, and
+    /// with none Return presses nothing.)
+    button,
+    /// A display field: `value` shown in a sunk field the user cannot change (desktop 0.20.0).
+    display,
+    /// A label box: a bordered frame with `label` as its title, drawn behind other controls. In an
+    /// absolute form it is where it is placed; in an auto form it heads a group, as a heading does.
+    label-box,
+    /// A sprite from the pool, named by `value`, drawn to fit.
+    sprite,
+    /// A slider: `options` may give the least and the most (0 and 100 otherwise); its value a number.
+    slider,
+  }
+
+  /// One control in a form window. `name` identifies it to its owner.
+  record control {
+    kind: control-kind,
+    name: string,
+    label: string,
+    value: string,
+    options: list<string>,
+  }
+
+  /// One control of a form made by create-form-with (desktop 0.20.0): a gadget of a
+  /// window template.
+  record placed-control {
+    control: control,
+    /// In an absolute form: where it is and its size, in pixels from the top left of the form's
+    /// contents. In an auto form `width` is its share of its row when it is next to another (0: its
+    /// own width), and the rest is not used.
+    x: s32,
+    y: s32,
+    width: s32,
+    height: s32,
+    /// In an auto form: on the same row as the control before it.
+    next-to: bool,
+    /// For a radio: the group it is one of. A radio with a group is one radio icon, `label` its
+    /// text and its value "on" or "off"; choosing it puts the others of its group off. A radio
+    /// with none is a set of radio icons, one for each of `options`, as in create-form.
+    group: string,
+    /// What interactive help says while the pointer is over it.
+    help: string,
+  }
+
+  /// What may be typed into one field or number of a form made by create-form-with (desktop 0.24.0).
+  record control-validation {
+    /// The control's name.
+    name: string,
+    /// The characters that may be typed: single characters and ranges, as "0-9a-fA-F" or "0-9.-"
+    /// (a "-" first or last stands for itself). Empty: any.
+    allow: string,
+    /// The most characters it may hold (0: no limit).
+    most: u32,
+  }
+
+  /// How a form made by create-form-with is set out.
+  record form-options {
+    /// Every control where it says (true), or set out in rows in order, as create-form does (false).
+    absolute: bool,
+    /// An absolute form's contents are this size, in pixels (0: just large enough).
+    width: u32,
+    height: u32,
+    /// Whether it has a close icon.
+    closable: bool,
+    /// Where it opens (desktop 0.21.0); with none of these, where the desktop chooses, as ever.
+    /// `x` and `y` (both, or neither): its contents' top left, in the desktop's pixels from the
+    /// top left of the room windows have, as create-canvas-with's `placed`. `beside`: the id of
+    /// one of the caller's open windows; the form opens next to it (on its right, else below it,
+    /// else on its left, else above it: the first side where it fits on the desktop clear of
+    /// other windows), and wins over `x` and `y`. Either way the whole window is kept on the
+    /// desktop. A placed form hears window-moved and window-iconised. Only when it
+    /// opens: set-form leaves it where it is.
+    x: option<s32>,
+    y: option<s32>,
+    beside: option<u32>,
+    /// What may be typed into its fields and numbers (desktop 0.24.0): the page keeps
+    /// to it as the user types or pastes. Kept through set-form's options and update-controls.
+    validation: option<list<control-validation>>,
+  }
+
+  /// One icon in an icons window. `data` is the owner's own note of what it stands for (a
+  /// path, say); it is what a drop elsewhere receives.
+  record item {
+    name: string,
+    sprite: string,
+    data: string,
+    /// More about it (size, date), shown in the full info layout.
+    detail: string,
+    /// On the pinboard: where it sits.
+    x: s32,
+    y: s32,
+  }
+
+  /// How an icons window sets out its items.
+  enum layout {
+    large,
+    small,
+    full,
+  }
+
+  /// How a terminal window draws its cursor.
+  enum cursor-style {
+    block,
+    underline,
+    bar,
+  }
+
+  /// How a terminal window looks and behaves.
+  record terminal-style {
+    /// The size of its text, in pixels. The window keeps its size: the terminal has more or
+    /// fewer characters, and the program in it is told.
+    font-size: u32,
+    /// Colours, as CSS writes them ("#000000").
+    foreground: string,
+    background: string,
+    /// The sixteen colours programs choose by number: black, red, green, yellow, blue,
+    /// magenta, cyan, white, then the bright ones. Fewer leaves the rest as they are.
+    palette: list<string>,
+    /// How many lines that have scrolled off the top are kept.
+    scrollback: u32,
+    cursor: cursor-style,
+    blink: bool,
+    /// Whether the bell (the character 7) makes a sound.
+    bell: bool,
+  }
+
+  /// A window on the desktop. Dropping it closes the window.
+  resource window {
+    id: func() -> u32;
+    set-title: func(title: string);
+    /// For a terminal window: the terminal, as a program's standard input and output.
+    terminal: func() -> result<descriptor, error>;
+    /// For a terminal window: how it looks and behaves.
+    set-terminal-style: func(style: terminal-style);
+    /// For a terminal or document window: the text the user has selected ("" if none).
+    selected-text: func() -> string;
+    /// For a terminal window: gives the program in it `text` as if it had been pasted
+    /// (marked as a paste, if the program has asked for pastes to be marked).
+    paste: func(text: string);
+    /// For a terminal window: forgets everything that has scrolled off the top, and clears
+    /// the screen down to the line the cursor is on.
+    clear-scrollback: func();
+    /// For a text window: replaces its text.
+    set-text: func(text: string);
+    /// For a text window: the text as the user has left it.
+    get-text: func() -> result<string, error>;
+    /// For a text window: where the selection starts and ends, counted in characters from
+    /// the start of the text. With nothing selected both are where the caret is.
+    get-selection: func() -> tuple<u32, u32>;
+    /// For a text window: selects from `start` to `end` and brings it into view. Equal values
+    /// put the caret there.
+    select: func(start: u32, end: u32);
+    /// For a text window: whether long lines wrap at the window's edge.
+    set-wrap: func(wrap: bool);
+    /// For a text window: replaces the selection with `text`, as if it had been typed, so
+    /// that the user can undo it.
+    insert: func(text: string);
+    /// For a text window: takes back the last change (or, with `redo`, puts it back).
+    undo: func(redo: bool);
+    /// For a text or document window: how the text is shown. `font` is "monospace", "sans-serif" or
+    /// "serif"; `size` is in pixels; `invert` gives light text on a dark page.
+    set-style: func(font: string, size: u32, invert: bool);
+    /// For a text window: whether its lines are numbered down the left, and the language its
+    /// text is coloured as, as you type: "c", "cpp", "python", "javascript", "typescript",
+    /// "shell", "html", "css", "json", "markdown", "makefile", "fortran", "rust", "go", "java",
+    /// "sql", "yaml", "toml", "ini", "lua", "perl", "ruby" or "asm"; "" (or any other) for none.
+    set-text-view: func(line-numbers: bool, language: string);
+    /// The owner's note of what the window stands for (a directory's path, for a Filer
+    /// viewer). Whoever drags an item onto the window is told it.
+    set-data: func(data: string);
+    /// What interactive help says while the pointer is over the window.
+    set-help: func(text: string);
+    /// For a form window: replaces its controls (and so their values).
+    set-controls: func(controls: list<control>);
+    /// For a form window, or a window with a toolbar: each control's name and its value as the user has left it.
+    get-values: func() -> list<tuple<string, string>>;
+    /// For a form: replaces its controls and how they are set out, as create-form-with has them
+    /// (desktop 0.20.0). Values are as given; in edit mode the selection is kept, by name.
+    set-form: func(controls: list<placed-control>, options: form-options);
+    /// For a form: edit mode on (true) or off, as the icon bar has one. While it is
+    /// on the controls do not work: the user selects them (a click; Ctrl-click adds), and in an
+    /// absolute form drags them, resizes the one selected by its corner, and moves them with the
+    /// arrow keys, each to the nearest multiple of `grid` pixels (0 or 1: any pixel); a double-click
+    /// edits a control's text in place (Return keeps it, Escape does not). Each is told to the
+    /// owner as controls-edited, which decides what becomes of it. With a grid of 2 or more an
+    /// absolute form shows it, as faint dots (desktop 0.23.0). Meanwhile function keys (F1 to F11)
+    /// and keys with Ctrl reach the owner as key-press ("F8", "Ctrl+z", "Ctrl+Shift+z"), for its
+    /// own shortcuts such as undo.
+    edit-controls: func(edit: bool, grid: u32);
+    /// For a form (desktop 0.23.0): changes the controls named, each to what is given (its kind,
+    /// label, value and options), keeping where it is placed, its group and its help; a name the
+    /// form does not have is passed over. The other controls, what the user has left in them, and
+    /// where the keyboard is, are as they were (set-form and set-controls make the form afresh).
+    update-controls: func(controls: list<control>);
+    /// For an icons window: selects every item (true) or none (false). For a terminal
+    /// window: selects all of its text, scrollback included, or none.
+    select-all: func(all: bool);
+    /// For an icons window: how its items are set out.
+    set-layout: func(layout: layout);
+    /// For a canvas window: draws. `commands` is one drawing command to a line:
+    ///   clear [colour]           fill the whole canvas (white if no colour is given)
+    ///   colour <css colour>      the colour for what follows
+    ///   width <n>                line width
+    ///   font <px> [family]       text size and font
+    ///   rect x y w h             filled rectangle        box x y w h      its outline
+    ///   circle x y r             filled circle           ring x y r       its outline
+    ///   line x1 y1 x2 y2         a line
+    ///   poly x1 y1 x2 y2 ...     filled polygon
+    ///   text x y <the text>      text, with its baseline at y
+    ///   align left|centre|right  where x is in the text that follows
+    ///   button x y w h up|down <label>   an action button as the desktop draws them, standing
+    ///                            proud (up) or pressed in (down), its label centred
+    ///   field x y w h            a writable field's well: white, sunk into the window
+    ///   sprite <name> x y [w h]  a sprite from the pool (34 by 34 unless a size is given)
+    ///   clip x y w h             draw only inside this rectangle, until `unclip` (which also
+    ///                            puts colour, width, font and align back as they were)
+    /// The desktop keeps the picture: a window that is moved, covered or left alone by a
+    /// stuck program still shows what was last drawn.
+    draw: func(commands: string);
+    /// For a table window: replaces its rows.
+    set-rows: func(rows: list<row>);
+    /// For an icons window: replaces the icons it shows.
+    set-items: func(items: list<item>);
+    /// For a canvas window: makes it `width` by `height` pixels, as if the user had resized it
+    /// (what was drawn is kept, and window-resized follows).
+    set-size: func(width: u32, height: u32);
+    /// Whether the window keeps the size it was made with: a fixed window has no adjust size
+    /// or toggle size icons, and no scroll bars. For a canvas that is a panel of controls.
+    set-fixed: func(fixed: bool);
+    /// For a canvas (desktop 0.27.0): whether its owner hears the wheel turned over it, as
+    /// applet-wheel events (true), or the wheel is left to the page (false, as at first). Not while
+    /// the canvas has raw input (which has the wheel itself) or a work area (which the wheel
+    /// scrolls). False, changing nothing, for a window that is not a canvas.
+    set-wheel: func(on: bool) -> bool;
+    /// For a canvas (desktop 0.25.0): gives it a work area of `width` by `height` pixels, larger than
+    /// what is seen of it, as a RISC OS window's extent. The canvas is then the work area (or larger,
+    /// where the window shows more): what was drawn is kept, drawing commands and pointer events are
+    /// in its pixels, and the desktop scrolls it itself (its scroll bars, the wheel, Page Up and Down,
+    /// Home and End, which then do not reach the owner), telling the owner window-scrolled.
+    /// window-resized then gives the size of what is seen. 0 by 0 takes the work area away: the
+    /// canvas follows the window again. False, changing nothing, for a window that is not a canvas,
+    /// a popup, one with raw input or a pixel surface, or a side over 16384 or an area over
+    /// 16777216 pixels.
+    ///
+    /// A canvas with a pixel surface (desktop 0.28.0) may have one too, as a RISC OS window's work
+    /// area is its program's to draw: the canvas then stays the size of what is seen (window-resized
+    /// says, and the owner makes its surface to suit), the desktop draws the scroll bars and scrolls
+    /// with them and the wheel, telling the owner window-scrolled, and the owner draws what comes
+    /// into view. The window grows no larger than the work area. Keys stay the owner's.
+    set-extent: func(width: u32, height: u32) -> bool;
+    /// For a canvas with a work area (desktop 0.28.0): what is seen moved so that the point (`x`,
+    /// `y`) of the work area is at its top left, kept within the work area. window-scrolled
+    /// follows if that moved it.
+    set-scroll: func(x: s32, y: s32);
+    /// For a canvas (desktop 0.28.0), while a button is held in it: a drag out of it, as a save
+    /// box's icon is dragged, `image` following the pointer (at most 128 by 128). `name` is the
+    /// file's name if known, or empty (a directory then ends with "/"). It ends with item-sent,
+    /// whatever becomes of it.
+    start-drag: func(image: pixels, name: string) -> result<_, error>;
+    /// Whether the owner is asked (close-request) before the user closes the window.
+    set-ask-close: func(ask: bool);
+    /// For a window made on behalf of another process (an X server's, for the client whose
+    /// window it is): that process. For the busy dots (starting), the window counts as that
+    /// process's as well as its owner's. Changes nothing else (wimp 0.18).
+    shown-for: func(pid: u32);
+    /// Whether the owner is told (close-menu) when the menu button is pressed on the window's
+    /// close icon. Unless it is, that press does nothing, as before. The select button on the
+    /// close icon is not changed by this.
+    set-menu-close: func(tell: bool);
+    /// For a console: closes it if nothing was ever written to it. True if it did.
+    close-if-unused: func() -> bool;
+    /// A row of controls along the top of the window, above its contents: buttons, fields,
+    /// labels, ticks and choices as a form has them (an empty list takes it away). Pressing a
+    /// button, or Return in a field, sends form-button with the control's name; changes send
+    /// form-changed; get-values gives their values. A button whose `value` is "disabled" is
+    /// greyed. The menu button on it sends window-menu (index -1). Any window may have one; a
+    /// browser's Back, Forward and address field are one.
+    set-toolbar: func(controls: list<control>);
+    /// A line of text along the bottom of the window ("" takes it away): what the window is
+    /// doing, or why. In a document window the target of the link under the pointer shows
+    /// there while the pointer is on it.
+    set-status: func(text: string);
+    /// For a document window: replaces what it shows with `html`, which the desktop cleans
+    /// to a plain subset (text, headings, paragraphs, lists, links, emphasis, code,
+    /// quotations, tables, pictures from data: URLs, rules) and shows where nothing in it
+    /// can run: no scripts, styles, frames, forms or fetches. `base` is what links are made
+    /// whole against (a URL, or a path in the filing system). `at` says where to show from:
+    /// "" the top, "#name" an anchor, or a number of pixels down.
+    set-document: func(html: string, base: string, at: string);
+    /// For a document window: shows the page at `url` (http: or https: only) as the
+    /// browser itself renders it, in a frame cut off from the desktop. Many sites refuse
+    /// to be framed, and some browsers cannot frame other sites from an isolated page at
+    /// all: a frame-state event says what happened.
+    frame-url: func(url: string);
+    /// For a document window: selects the next place (or with `backwards` the one before)
+    /// after the selection where `text` appears, and brings it into view. False if there
+    /// is none (the search goes round once from the end to the start).
+    find-text: func(text: string, match-case: bool, backwards: bool) -> bool;
+    /// For a document window: how far down it is scrolled, in pixels.
+    scroll-position: func() -> u32;
+    /// Puts this window into the frame of window `other` (any window id the caller knows,
+    /// its own or another program's) as a new tab, shown in front: the desktop shows windows
+    /// that share a frame as tabs of one window. Only the window's owner can do this, and only
+    /// while the user has tabs (the option windows.tabs reads "on"; never in the Classic
+    /// style); otherwise, or if either window is a box, a save box, a form, the pinboard or
+    /// fixed (set-fixed), nothing happens and the answer is false. The window stays the
+    /// caller's in every other way: its events, its menu, its closing. The user can drag the
+    /// tab out again, or into another window.
+    group-with: func(other: u32) -> bool;
+    /// For a canvas window: shows a pixel surface in it, in place of any shown
+    /// before. `token` is what the caller's own surface_create gave it (packages/c's
+    /// ossys/surface.h): a block of memory the process presents pixels to with no further call.
+    /// 0 shows none. Drawing commands still work, painted over at the next present. `invalid` for
+    /// a window that is not a canvas; a token the caller did not make shows nothing.
+    attach-surface: func(token: u32) -> result<_, error>;
+    /// For a canvas window: raw input on (true) or off. With it the owner hears
+    /// key-down and key-up in place of key-press, every movement and button, the wheel, enter
+    /// and leave, focus-out and pointer-lock, and reads their details with poll-input; with
+    /// `text`, also text-input, which the desktop composes (dead keys, input methods). The
+    /// desktop keeps F12, Ctrl-F2, Shift-Ctrl-F12, Ctrl-Alt-Left and -Right, and Ctrl-PageUp and
+    /// -PageDown in a frame of tabs; the browser keeps its own.
+    set-input: func(raw: bool, text: bool);
+    /// For a canvas window: the pointer's shape over it, a CSS cursor name ("crosshair", "text",
+    /// "grab", "ew-resize", ...); "" for the desktop's own, "none" to hide it.
+    set-pointer: func(shape: string);
+    /// For a canvas window: the pointer over it is this picture (red, green, blue, alpha; at most
+    /// 128 by 128), with its hot spot at (`hot-x`, `hot-y`). `invalid` if it is too large.
+    set-pointer-image: func(image: pixels, hot-x: u32, hot-y: u32) -> result<_, error>;
+    /// For a canvas window with raw input: asks for pointer lock (true: the pointer is hidden and
+    /// moves arrive as distances), or gives it up. A pointer-lock event says what happened. The
+    /// browser's Escape always ends it.
+    lock-pointer: func(lock: bool);
+    /// Puts its contents at (`x`, `y`), in the desktop's pixels (its title bar is kept where it
+    /// can be reached); for a canvas made with create-canvas-with or a placed form, window-moved
+    /// says where it went. Since desktop 0.21.0 it works on any of the caller's windows but boxes,
+    /// save boxes and the pinboard (it was for such canvases alone).
+    set-position: func(x: s32, y: s32);
+    /// For a canvas (desktop 0.29.0): whether a press in its contents brings it to the front (true, as
+    /// for every window at first) or leaves it where it is in the stack (false), as RISC OS's windows
+    /// are: its owner brings it forward itself, with raise, when it wants. The press still gives it the
+    /// keyboard, and focus then gives the keyboard without bringing it forward either. Its title bar and
+    /// the rest of its furniture still bring it to the front.
+    set-click-raise: func(raise: bool);
+    /// For a popup made with create-canvas-with (desktop 0.29.0): stacked with `parent`, one of the
+    /// caller's own windows that is not a popup, directly above it rather than above every window (a
+    /// pane, as a RISC OS window's tool bar is): it goes up and down the stack with that window, is on
+    /// its workspace and is hidden while it is iconised. 0 puts it back above every window. False if
+    /// this is not such a popup or `parent` is not such a window.
+    set-pane-of: func(parent: u32) -> bool;
+    /// Brings the window to the front, without the keyboard.
+    raise: func();
+    /// Brings the window to the front (its workspace shown, back from being iconised) with the
+    /// keyboard: only while the keyboard is with one of the caller's windows, or with none.
+    focus: func();
+    /// Iconises the window, as its iconise tool does.
+    iconise: func();
+    /// For a canvas with raw input: a pointer grab (true) or none. While it is held, every
+    /// pointer movement, button and wheel anywhere in the room windows have goes to this window
+    /// as raw input, at positions relative to its contents (outside them too); the icon bar and
+    /// the keys the desktop keeps stay the desktop's. One program holds a grab at a time: false
+    /// if another does. It ends when let go, when the window closes, or when the user presses
+    /// Escape and it is still held a second later (grab-ended).
+    grab-pointer: func(grab: bool) -> bool;
+    /// Takes the window off the screen. Calls on it afterwards do nothing.
+    close: func();
+  }
+
+  /// An icon on the icon bar. Dropping it removes the icon.
+  resource icon {
+    id: func() -> u32;
+    /// Changes the text under the icon (a clock shows the time there).
+    set-name: func(name: string);
+    /// For an applet (create-applet): replaces what it shows with a drawing, in the commands a
+    /// canvas window's `draw` takes. The applet is cleared to the bar's own background first,
+    /// so what is not drawn on is the bar. The desktop keeps the picture.
+    draw: func(commands: string);
+    /// For an applet: how wide it is, in pixels (16 to 1024), or 0 to take the room the bar
+    /// has left. A window-resized event follows with the width and height it now has.
+    set-width: func(width: u32);
+    /// For an applet (desktop 0.26.0): whether its owner hears the wheel turned over it, as
+    /// `applet-wheel` events (true), or the wheel is left to the page (false, as at first).
+    set-wheel: func(on: bool);
+    /// Takes the icon off the bar. On an icon handed over (take-icons), gives it back instead.
+    remove: func();
+    /// Hands the icon to process `pid`: from now on its events go to that
+    /// process, starting with `wake` (the event that made the caller start it), and the process
+    /// gets a handle on it from take-icons. When that process lets go of it (it ends, or drops
+    /// or removes its handle), the icon comes back to the caller, its events with it. False if
+    /// the caller is a process: this is how the system shows an icon for a program it starts
+    /// only when the icon is used (a service's placeholder). Handed again to the process that
+    /// has it, the icon stays as it is and `wake` is one more event for that process (one
+    /// that reached the caller while the icon was on its way over).
+    hand-to: func(pid: u32, wake: event) -> bool;
+    /// Takes the icon back from the process it was handed to, if that process has not let go.
+    /// (It also takes back a promise.)
+    take-back: func();
+    /// Says the caller is about to start a program and hand it the icon, with the others it
+    /// promises under the same `batch` (any number of the caller's choosing). The program asks
+    /// for its icons as soon as it runs, which may be before the caller can hand them over:
+    /// its take-icons waits until a batch has been handed to it whole (or, for a program that
+    /// is handed none, until no icon is promised any more; ten seconds at most). Taking the
+    /// icon back, or off the bar, ends the promise. Nothing if the caller is a process.
+    promise: func(batch: u32);
+  }
+
+  /// Adds an icon to the icon bar. `sprite` names its picture. The far right is the system's:
+  /// only a module may put an icon there (`invalid` for a process), and a program that is the
+  /// system's task manager is handed its icon (take-icons).
+  create-icon: func(name: string, sprite: string, side: bar-side) -> result<icon, error>;
+
+  /// Adds an icon that stands for an entry of the icon bar's layout (the option
+  /// "iconbar.layout"): it is shown where the layout lists `entry`, on whichever side that is,
+  /// and not at all while the layout does not list it. This is how the system shows a
+  /// service's icon and how a launcher for an application is shown. While a program whose own
+  /// icon or applet belongs to the same entry is running (one the layout names by its
+  /// application directory, as "/apps/!Edit" names the task Edit), that takes the entry's
+  /// place and this icon is out of sight.
+  create-placed-icon: func(name: string, sprite: string, entry: string) -> result<icon, error>;
+
+  /// Holding one of these says: the user may edit the icon bar on the bar itself.
+  resource bar-edit;
+
+  /// While any program holds one, the screen lets the user drag the bar's icons along it,
+  /// drop applications on it from a directory viewer, and choose Remove from the menu of any
+  /// icon the layout lists; each asks the holders, with a bar-edit event, for the layout that
+  /// would result. The option "iconbar.editing" (not stored) reads "on" meanwhile.
+  edit-bar: func() -> result<bar-edit, error>;
+
+  /// The icons handed to the caller (icon.hand-to) and not yet taken: a program the system
+  /// started for its icon calls this first, then polls, and the event that started it is
+  /// waiting. Each icon is given once. While icons are promised (icon.promise)
+  /// and the caller's have not all come, it waits for them.
+  take-icons: func() -> list<icon>;
+
+  /// Adds an applet to the icon bar: a small drawing area its owner draws in (icon.draw), as
+  /// high as the bar and `width` pixels wide (16 to 1024), or with 0, as wide as the room the
+  /// bar has left (a task list). On the left it sits after the icons that are always there;
+  /// on the right, before the running tasks' icons; at the far right, before the system's
+  /// icon. Its owner hears pointer-down, pointer-up and pointer-move (with a button held) at
+  /// positions in it, as a canvas window's owner does, with the applet's id as `target`; a
+  /// menu shown in answer to the menu button opens above the bar. window-resized (with the
+  /// applet's id) gives its size, at the start and whenever it changes. The theme's colours
+  /// and sizes, for an applet to look right in any theme, are options "theme.<name>"
+  /// (get-option): bar-height, bar-bg, bar-text, bar-light, edge, highlight-bg,
+  /// highlight-text, button-bg, button-pressed-bg, disabled, font, font-size,
+  /// desktop-width and desktop-height (the room windows have); watch-options(["theme."])
+  /// says when they change. `name` is what interactive help calls it.
+  create-applet: func(name: string, width: u32, side: bar-side) -> result<icon, error>;
+
+  /// Holding one of these says: tell me when these options are set.
+  resource option-watch;
+
+  /// Starts sending the caller option-changed events when any of `names` is set, by anyone
+  /// (a name ending in "." stands for every option starting so, and "*" for every option; a
+  /// holder of "*" is also sent quit-request at Restart and Shutdown, to save what it keeps,
+  /// as the Filer saves the user's Choices). The theme's values count as options
+  /// "theme.<name>". Lasts until the handle is dropped.
+  watch-options: func(names: list<string>) -> result<option-watch, error>;
+
+  /// Opens a window the program draws in, `width` by `height` pixels.
+  create-canvas: func(title: string, width: u32, height: u32) -> result<window, error>;
+
+  /// How a window made by create-canvas-with is to be.
+  record canvas-options {
+    /// Where its contents go, in the desktop's pixels from the top left of the room windows
+    /// have. Without `placed` the desktop chooses, as for any new window (window-moved says).
+    placed: bool,
+    x: s32,
+    y: s32,
+    /// A popup (a menu, a tooltip): no title bar, tools or scroll bars; it never takes the
+    /// keyboard; it sits above every ordinary window (below the desktop's own menus), on the
+    /// workspace in use; it is not in the window list and is never a tab.
+    popup: bool,
+    /// One of the caller's own windows this one belongs to (a dialogue box of it), or 0: it is
+    /// kept in front of that window, on its workspace.
+    transient-for: u32,
+  }
+
+  /// As create-canvas, `width` and `height` from 1 pixel, placed and kind as `options` says. Such a
+  /// window hears window-moved and window-iconised, and set-position, raise, focus and iconise
+  /// work on it.
+  create-canvas-with: func(title: string, width: u32, height: u32, options: canvas-options) -> result<window, error>;
+
+  /// The pinboard: the desktop's backdrop, as a place for icons. There is one; its items
+  /// have positions. A drop on the backdrop arrives as item-drop on it, with where.
+  create-pinboard: func() -> result<window, error>;
+
+  /// Asks every program with work to lose whether the session may end (quit-request).
+  /// True if none objected.
+  request-quit: func() -> bool;
+  /// A program's answer to quit-request.
+  answer-quit: func(agree: bool);
+
+  /// Opens a form: a dialogue of controls, as a Configure pane is. Pressing a button sends
+  /// form-button; the owner then reads the values and closes the form or not.
+  create-form: func(title: string, controls: list<control>) -> result<window, error>;
+
+  /// As create-form, with controls that may be placed, grouped and given help, set out as
+  /// `options` says (desktop 0.20.0). What a window template becomes.
+  create-form-with: func(title: string, controls: list<placed-control>, options: form-options) -> result<window, error>;
+
+  /// The desktop's stored options, by name ("pinboard.colour"). They are kept between
+  /// sessions, as RISC OS kept its configuration in non-volatile memory. Unset is "".
+  /// The backdrop is "pinboard.backdrop": the name of a texture in /sys/backdrops, "None"
+  /// for a plain colour, or "Picture file" for the picture whose path is "pinboard.picture"
+  /// (shown as "pinboard.picture-mode" says: "Scaled", "Tiled" or "Centred").
+  /// The theme is "desktop.theme": the name of one in /usr/themes, or the path of a directory
+  /// of the user's, which a program hands over with `supply`. The look these choose is the
+  /// screen's own business: it reads the image's themes and textures itself.
+  /// Some options are style presets (set when "desktop.style" is set) and read as what they
+  /// mean when unset: "windows.tabs" ("on" or "off"), "windows.iconise-to" ("pinboard" or
+  /// "task list"), "desktop.workspaces" (1 to 9) and "iconbar.layout" (what is on the icon
+  /// bar, in order: entries one to a line, a line "|" between those on the left and those on
+  /// the right; an entry is an application's directory, or that and ":<name>" for one icon of
+  /// an application with several, as "/apps/!Filer:Files"). "style.<option>" (not stored)
+  /// is what the style in use sets that option to. "system.host-folders" (not stored) is "on"
+  /// where the browser can connect a folder of the computer (choose-from-host). "system.browser" (not stored) is the
+  /// browser OSSys runs in, as "Chrome 131.0.0.0".
+  get-option: func(name: string) -> string;
+  /// Sets an option. Those the desktop itself understands take effect at once.
+  set-option: func(name: string, value: string);
+
+  /// Hands the screen a file it cannot read for itself (it reads only the system image): a
+  /// piece of the file `path` in the set `what`, the pieces of a file in order, the set whole
+  /// when `more` is false. "theme" is a theme of the user's, paths within its directory
+  /// ("theme.json", "theme.css", "pictures/x.svg", "sprites/x.svg"): it is shown while
+  /// "desktop.theme" names a directory outside the image, cleaned and limited exactly as one
+  /// of the system's, and kept for the next session's first screen until another theme is
+  /// chosen. "backdrop" is one picture, `path` its whole path: it is shown while
+  /// "pinboard.picture" names that path. Sets the screen does not know are ignored.
+  supply: func(what: string, path: string, data: list<u8>, more: bool);
+
+  /// Opens a window that shows rows of labels, values and bars, as a task list does.
+  create-table: func(title: string) -> result<window, error>;
+
+  /// Ends the session: the screen shows that OSSys has shut down, or (`restart`) starts it afresh.
+  /// For modules only (`invalid` for a process): a program asks through ossys:desktop/session,
+  /// which it must be granted.
+  power: func(restart: bool) -> result<_, error>;
+
+  /// A terminal window that stays out of sight until something is written to it: for a
+  /// program that may or may not print anything.
+  create-console: func(title: string, cols: u32, rows: u32) -> result<window, error>;
+
+  /// Opens a box: a message, an optional field to type in (starting with the text given), and
+  /// buttons. Pressing a button closes it and sends box-choice.
+  create-box: func(title: string, message: string, field: option<string>, buttons: list<string>) -> result<window, error>;
+
+  /// Holding one of these says: offer me files of these types. Dropping it withdraws that.
+  resource claim;
+
+  /// Holding one of these says: tell me what is under the pointer, as help events.
+  resource help-watch;
+
+  /// Starts sending the caller help events, as !Help wants them.
+  watch-help: func() -> result<help-watch, error>;
+
+  /// Types text into whatever the user was last typing in (a text window, a field, a
+  /// terminal), as if at the keyboard. !Chars uses it.
+  type-text: func(text: string);
+
+  /// A picture as pixels: `width` by `height`, four bytes to a pixel (red, green, blue,
+  /// alpha), a row at a time from the top.
+  record pixels {
+    width: u32,
+    height: u32,
+    data: list<u8>,
+  }
+
+  /// Turns a picture file's bytes into pixels, as the screen would draw it: an SVG, PNG,
+  /// JPEG, GIF or WebP (`media-type` is its type, "image/svg+xml" and so on). With `width`
+  /// and `height` it is drawn to fit that size exactly; with 0 for both, at its own size.
+  /// At most 1024 pixels each way. `invalid` if it is not a picture the screen can draw.
+  rasterise: func(data: list<u8>, media-type: string, width: u32, height: u32) -> result<pixels, error>;
+
+  /// How wide `text` is, in pixels, in a canvas window's font of `size` pixels (`family` as
+  /// for the font drawing command).
+  measure-text: func(text: string, size: u32, family: string) -> u32;
+
+  /// The clipboard: text that was cut or copied, shared by every program. Text copied in a
+  /// text window or a field goes here by itself.
+  set-clipboard: func(text: string);
+  get-clipboard: func() -> string;
+
+  /// Holding one of these says: tell me when the clipboard is set by someone else.
+  resource clipboard-watch;
+
+  /// Starts sending the caller clipboard-changed events, for a program that keeps a
+  /// clipboard of its own in step with the desktop's (the X server's bridge). Lasts until
+  /// the handle is dropped.
+  watch-clipboard: func() -> result<clipboard-watch, error>;
+
+  /// Says that process `pid`, which the caller has just started for the user (a double-click,
+  /// a first click on a service's icon, a menu's New task), is starting. Until it, or a process
+  /// started after it, puts up a window or an icon (or a window is shown for one of them:
+  /// window.shown-for), or it ends, or the user clicks, or 30 seconds have passed, the page shows
+  /// that something is loading beside the pointer, after a quarter of a second.
+  /// Changes nothing else; a pid that is not running is ignored (wimp 0.17).
+  starting: func(pid: u32);
+
+  /// Claims file types (extensions without the dot, lower case; "*" for all).
+  claim-files: func(types: list<string>) -> result<claim, error>;
+
+  /// Offers a file to whoever has claimed its type, as a file-offered event. False if nobody
+  /// has, in which case the caller starts a program for it.
+  offer-file: func(path: string, file-type: string) -> bool;
+
+  /// Holding one of these says: saves handed straight between this program and another may go
+  /// without a file (use-transfers). Dropping it says they go by files in /tmp again.
+  resource transfers;
+
+  /// Saves handed straight to another program through a pipe, not a file in /tmp (desktop
+  /// 0.30.0), as RISC OS's RAM transfer carries a save from task to task. With `send`, when
+  /// the caller's save box icon (or a drag out of its canvas) is dropped on a program that receives
+  /// so, its item-sent carries a transfer's number in `index`; with `receive`, another program's
+  /// save may come to it as file-offered with a transfer's number in `index`. Until a program asks,
+  /// and after it drops the handle, it saves into and is offered files in /tmp, as before; each side
+  /// alone decides nothing, so a program that never asks meets no change.
+  use-transfers: func(send: bool, receive: bool) -> result<transfers, error>;
+
+  /// One end of transfer `number` (item-sent's or file-offered's `index`), each given once: to the
+  /// sender the write end of a pipe, to the receiver the read end. The Wimp only hands the ends over:
+  /// the bytes go from one program to the other through the pipe. The sender takes its end only for
+  /// a file of at most 65536 bytes (what a pipe holds, so it writes the whole file and drops the end
+  /// without waiting for the receiver); for a larger one it saves to the path in /tmp, as without a
+  /// transfer, and the receiver is offered that file when the save box closes. Once the sender has
+  /// taken its end the receiver is sent file-offered, and reads its end to the end of file. `invalid`
+  /// for a number that is not the caller's, an end already given, or a transfer that has gone: one
+  /// whose sender's window closed without taking it, or an end not taken within 30 seconds.
+  take-transfer: func(number: u32) -> result<descriptor, error>;
+
+  /// Opens a window that holds a terminal of the given size in characters.
+  create-terminal: func(title: string, cols: u32, rows: u32) -> result<window, error>;
+
+  /// Opens a window that shows a grid of icons, as a directory viewer does.
+  create-icons: func(title: string) -> result<window, error>;
+
+  /// Opens a window that holds text the user can edit.
+  create-text: func(title: string) -> result<window, error>;
+
+  /// Opens a window that shows a document: HTML the owner gives it (set-document), cleaned
+  /// and shown where it cannot run anything, or a framed site (frame-url). The user can
+  /// scroll it, select and copy its text, and follow its links (document-link). The menu
+  /// button sends window-menu; function keys and keys with Ctrl send key-press, as in a
+  /// text window. selected-text, set-style (size, invert) and find-text work on it.
+  create-document: func(title: string) -> result<window, error>;
+
+  /// Opens an http: or https: address in a new tab of the browser OSSys runs in. The tab
+  /// opens straight away only just after the user did something in one of the caller's
+  /// windows or menus (a click, a key, a menu choice); otherwise the desktop asks the user
+  /// first, showing the address. `invalid` for any other kind of address.
+  open-url: func(url: string) -> result<_, error>;
+
+  /// Asks the user to choose something of their own computer's (desktop 0.19.0):
+  /// `what` is "files" (files brought in, read-only, under /host/dropped/<n>), "folder" (a folder
+  /// brought in so), "mount" or "mount-write" (a host folder chosen to be mounted, read-only or not,
+  /// answered by "folder:<number>:<name>", the number by which the page keeps its handle; only where
+  /// the browser can: "system.host-folders" is "on"), or
+  /// "allow-folders" (the browser asked to allow again every host folder it wants allowed). The
+  /// browser's own chooser opens straight away only just after the user acted on the caller, as for
+  /// open-url; otherwise the desktop asks first. The answer is a host-chosen event. `invalid` for any
+  /// other `what`.
+  choose-from-host: func(what: string) -> result<_, error>;
+
+  /// For the HostFS module (`invalid` for a process): a file `name` closed in /host/downloads is
+  /// ready, as the page's download `token`. It goes straight away if the user acted on process
+  /// `writer` or one of its ancestors no earlier than two seconds before `since-ms` (when the file
+  /// was opened, in milliseconds since 1970); otherwise the desktop asks, naming the file.
+  offer-download: func(name: string, token: u32, writer: u32, since-ms: u64) -> result<_, error>;
+
+  /// Opens a save box: a file's icon over its name, which the user can change. The user saves
+  /// by dragging the icon to a directory viewer; the owner then gets item-sent with the path.
+  create-save: func(title: string, name: string, sprite: string) -> result<window, error>;
+
+  /// Shows a menu where the pointer last pressed the menu button. One menu is up at a time.
+  /// The choice arrives as a menu-choice event; no event if the user dismisses it.
+  show-menu: func(title: string, entries: list<menu-entry>) -> result<_, error>;
+
+  /// As show-menu, but with its top left at (`x`, `y`), in the desktop's pixels from the top left
+  /// of the room windows have (desktop 0.29.0), moved in if it would run off the screen: a menu
+  /// where its program puts it, as RISC OS's Wimp_CreateMenu does.
+  show-menu-at: func(x: s32, y: s32, title: string, entries: list<menu-entry>) -> result<_, error>;
+
+  /// Takes the caller's next event, waiting up to `timeout-ms` for one (-1: for as long as
+  /// it takes). `interrupted` if a signal arrives for the caller first.
+  poll: func(timeout-ms: s32) -> result<event, error>;
+
+  /// An event with what raw input says about it. For other events the
+  /// details are empty.
+  record input-event {
+    event: event,
+    /// Keys: the physical key, the DOM's KeyboardEvent.code ("KeyA", "ShiftLeft", "Numpad0").
+    code: string,
+    /// Keys: what it means in the layout, the DOM's KeyboardEvent.key ("a", "A", "Enter", "Dead").
+    key: string,
+    /// Keys: 0 standard, 1 left, 2 right, 3 numeric keypad.
+    location: u8,
+    /// Held when it happened: Shift 1, Ctrl 2, Alt 4, Meta 8, Caps Lock 16, Num Lock 32, AltGr 64.
+    modifiers: u32,
+    /// The buttons held after it happened: bit n-1 for button n.
+    buttons: u32,
+    /// A key-down repeated by holding the key.
+    repeat: bool,
+    /// When, in milliseconds by the screen's clock.
+    time: u32,
+    /// wheel: notches (fractions from a fine wheel or a touchpad), positive away from the user
+    /// and to the right. pointer-move while the pointer is locked: how far it moved, in pixels.
+    dx: f32,
+    dy: f32,
+  }
+
+  /// As poll, but takes up to `max` of the caller's events at once (at least one, unless the
+  /// time runs out first: then none), each with its raw input details. For a program with raw
+  /// input, which hears a frame's worth of events at a time.
+  poll-input: func(timeout-ms: s32, max: u32) -> result<list<input-event>, error>;
+
+  /// Shows the desktop (true) or the system console (false).
+  show: func(desktop: bool) -> result<_, error>;
+}

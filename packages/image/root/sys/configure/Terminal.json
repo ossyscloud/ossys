@@ -1,0 +1,23 @@
+{
+  "title": "Terminal",
+  "sprite": "configure_terminal",
+  "order": 120,
+  "style": "both",
+  "live": false,
+  "notify": "terminal-preferences",
+  "controls": [
+    ["heading", "", "Text", "", null],
+    ["number", "terminal.font-size", "Font size", "14", ["6", "32"]],
+    ["heading", "", "Colours", "", null],
+    ["choice", "terminal.colours", "Colour scheme", "xterm", ["VGA", "xterm", "Tango", "Solarized dark", "Solarized light", "Custom"]],
+    ["field", "terminal.foreground", "Custom foreground", "", null],
+    ["field", "terminal.background", "Custom background", "", null],
+    ["label", "", "Changing a custom colour makes the scheme Custom, on the colours of the scheme it was. Blank: the scheme's own.", "", null],
+    ["heading", "", "Cursor", "", null],
+    ["radio", "terminal.cursor", "Cursor style", "Block", ["Block", "Underline", "Bar"]],
+    ["tick", "terminal.cursor-blink", "Cursor blinks", "on", null],
+    ["heading", "", "Behaviour", "", null],
+    ["number", "terminal.scrollback", "Scrollback lines", "5000", ["0", "100000"]],
+    ["tick", "terminal.bell", "Audible bell", "off", null]
+  ]
+}

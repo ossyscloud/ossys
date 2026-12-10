@@ -1,0 +1,20 @@
+# Switched off (9 Dec 2026): awk's list is in use only when this file is named awk.freeze (a rename puts it back). Recorded and
+# shown to work, but it costs in use (about +13% on a compute-bound script), so it is
+# left off for now. While it is off the recipe installs the program as before, without a list.
+# The wait-path list of awk: the functions on its stack at its waits, recorded by
+# node packages/cli/src/freeze-list.ts .cache/ports/20261106/awk --type 'a|b|c' --list toolchains/ports/awk/awk.freeze --as /tmp/bin/awk -- /tmp/bin/awk '{n++; print n ": " $0}' (at a terminal), then (adding) with --type 'd|e' and -- /bin/bash -c '/bin/cat | /tmp/bin/awk "{print NR, \$0}"' (reading a pipe). Only these are instrumented with Asyncify.
+__libc_start_main
+__main_void
+__ossys_signalled
+__stdio_read
+__uflow
+_start
+execute
+getc
+getrec
+libc_start_main_stage2
+main
+program
+readrec
+run
+start_main

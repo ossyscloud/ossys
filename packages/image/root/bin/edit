@@ -1,0 +1,4 @@
+#!/bin/sh
+# edit [file]: the text editor, !Edit, from the command line. The file goes to the Edit that is
+# running, or Edit starts with it.
+exec '/apps/!Edit/!RunImage' "$@"

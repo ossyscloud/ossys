@@ -1,0 +1,19 @@
+{
+  "title": "Spring",
+  "goal": "Ring the bell.",
+  "hints": ["A spring gives back what falls on it.", "Turn the spring to throw the ball sideways."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "beam", "x": 2.5, "y": 12, "length": 4, "angle": -8},
+    {"part": "ball", "id": "ball", "variant": "medium", "x": 1.2, "y": 12.7},
+    {"part": "beam", "x": 10, "y": 2.55, "length": 4.5, "angle": 90},
+    {"part": "bell", "id": "bell", "x": 13.5, "y": 6.5}
+  ],
+  "tray": [
+    {"part": "spring", "count": 1}
+  ],
+  "win": {"type": "bell", "part": "bell"},
+  "solution": [
+    {"part": "spring", "x": 7.5, "y": 2.5, "angle": -10}
+  ]
+}

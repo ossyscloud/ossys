@@ -1,0 +1,27 @@
+{
+  "title": "Across the gap",
+  "goal": "Ring the bell on the far side of the gap.",
+  "hints": ["Dominoes can fall across a gap a ball would drop into.", "Stand them less than a domino's height apart."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "beam", "x": 4, "y": 1.5, "length": 8},
+    {"part": "beam", "x": 14.4, "y": 1.5, "length": 11.2},
+    {"part": "ramp", "x": 1.6, "y": 2.6, "length": 3, "angle": -25},
+    {"part": "ball", "id": "ball", "variant": "medium", "x": 0.7, "y": 3.5},
+    {"part": "bell", "id": "bell", "x": 12.4, "y": 3.5}
+  ],
+  "tray": [
+    {"part": "domino", "count": 8}
+  ],
+  "win": {"type": "bell", "part": "bell"},
+  "solution": [
+    {"part": "domino", "x": 5.6, "y": 2.2},
+    {"part": "domino", "x": 6.4, "y": 2.2},
+    {"part": "domino", "x": 7.1, "y": 2.2},
+    {"part": "domino", "x": 7.8, "y": 2.2},
+    {"part": "domino", "x": 8.9, "y": 2.2},
+    {"part": "domino", "x": 9.7, "y": 2.2},
+    {"part": "domino", "x": 10.5, "y": 2.2},
+    {"part": "domino", "x": 11.3, "y": 2.2}
+  ]
+}

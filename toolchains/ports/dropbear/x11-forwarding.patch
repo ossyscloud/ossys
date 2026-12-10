@@ -1,0 +1,556 @@
+--- a/Makefile.in
++++ b/Makefile.in
+@@ -57,7 +57,7 @@
+ _CLIOBJS=cli-main.o cli-auth.o cli-authpasswd.o cli-kex.o \
+ 		cli-session.o cli-runopts.o cli-chansession.o \
+ 		cli-authpubkey.o cli-tcpfwd.o cli-channel.o cli-authinteract.o \
+-		cli-agentfwd.o cli-readconf.o
++		cli-agentfwd.o cli-readconf.o cli-x11fwd.o
+ CLIOBJS = $(patsubst %,$(OBJ_DIR)/%,$(_CLIOBJS))
+ 
+ _CLISVROBJS=common-session.o packet.o common-algo.o common-kex.o \
+--- a/src/channel.h
++++ b/src/channel.h
+@@ -81,6 +81,11 @@
+ 	/* Used by client chansession to handle ~ escaping, NULL ignored otherwise */
+ 	void (*read_mangler)(const struct Channel*, const unsigned char* bytes, int *len);
+ 
++	/* Used by client X11 forwarding: given data from the wire before it is
++	   written out, returns DROPBEAR_FAILURE to close the channel. It writes
++	   what it passes on into writebuf itself. NULL otherwise */
++	int (*recv_filter)(struct Channel*, const unsigned char* bytes, unsigned int len);
++
+ 	const struct ChanType* type;
+ 
+ 	enum dropbear_prio prio;
+--- a/src/cli-chansession.c
++++ b/src/cli-chansession.c
+@@ -34,6 +34,7 @@
+ #include "termcodes.h"
+ #include "chansession.h"
+ #include "agentfwd.h"
++#include "x11fwd.h"
+ 
+ static void cli_closechansess(const struct Channel *channel);
+ static int cli_initchansess(struct Channel *channel);
+@@ -360,6 +361,11 @@
+ 		cli_setup_agent(channel);
+ 	}
+ #endif
++#if DROPBEAR_CLI_X11FWD
++	if (cli_opts.x11_fwd) {
++		cli_setup_x11(channel);
++	}
++#endif
+ 	if (cli_opts.wantpty) {
+ 		send_chansess_pty_req(channel);
+ 		channel->prio = DROPBEAR_PRIO_LOWDELAY;
+--- a/src/cli-runopts.c
++++ b/src/cli-runopts.c
+@@ -74,6 +74,10 @@
+ #if DROPBEAR_CLI_AGENTFWD
+ 					"-A    Enable agent auth forwarding\n"
+ #endif
++#if DROPBEAR_CLI_X11FWD
++					"-X    Enable X11 forwarding to a local display (:n), always trusted\n"
++					"-Y    The same as -X\n"
++#endif
+ #if DROPBEAR_CLI_LOCALTCPFWD
+ 					"-L <[listenaddress:]listenport:remotehost:remoteport> Local port forwarding\n"
+ 					"-g    Allow remote hosts to connect to forwarded ports\n"
+@@ -179,6 +183,9 @@
+ 	cli_opts.agent_fd = -1;
+ 	cli_opts.agent_keys_loaded = 0;
+ #endif
++#if DROPBEAR_CLI_X11FWD
++	cli_opts.x11_fwd = 0;
++#endif
+ #if DROPBEAR_CLI_PROXYCMD
+ 	cli_opts.proxycmd = NULL;
+ #endif
+@@ -316,6 +323,12 @@
+ 					cli_opts.agent_fwd = 1;
+ 					break;
+ #endif
++#if DROPBEAR_CLI_X11FWD
++				case 'X':
++				case 'Y':
++					cli_opts.x11_fwd = 1;
++					break;
++#endif
+ #if DROPBEAR_USER_ALGO_LIST
+ 				case 'c':
+ 					next = &opts.cipher_list;
+@@ -1002,6 +1015,9 @@
+ #if DROPBEAR_CLI_AGENTFWD
+ 			"\tForwardAgent\n"
+ #endif
++#if DROPBEAR_CLI_X11FWD
++			"\tForwardX11\n"
++#endif
+ #if DROPBEAR_CLI_LOCALTCPFWD
+ 			"\tGatewayPorts\n"
+ #endif
+@@ -1063,6 +1079,13 @@
+ 		return;
+ 	}
+ #endif
++
++#if DROPBEAR_CLI_X11FWD
++	if (match_extendedopt(&optstr, "ForwardX11") == DROPBEAR_SUCCESS) {
++		cli_opts.x11_fwd = parse_flag_value(optstr);
++		return;
++	}
++#endif
+ 
+ #if DROPBEAR_CLI_LOCALTCPFWD
+ 	if (match_extendedopt(&optstr, "GatewayPorts") == DROPBEAR_SUCCESS) {
+--- a/src/cli-session.c
++++ b/src/cli-session.c
+@@ -36,6 +36,7 @@
+ #include "runopts.h"
+ #include "chansession.h"
+ #include "agentfwd.h"
++#include "x11fwd.h"
+ #include "crypto_desc.h"
+ #include "netio.h"
+ 
+@@ -93,6 +94,9 @@
+ #if DROPBEAR_CLI_AGENTFWD
+ 	&cli_chan_agent,
+ #endif
++#if DROPBEAR_CLI_X11FWD
++	&cli_chan_x11,
++#endif
+ 	NULL /* Null termination */
+ };
+ 
+--- a/src/cli-x11fwd.c
++++ b/src/cli-x11fwd.c
+@@ -0,0 +1,354 @@
++/*
++ * Dropbear - a SSH2 server
++ *
++ * Client side X11 forwarding (RFC 4254 section 6.3), written for OSSys.
++ * Copyright (c) 2026, the OSSys authors
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to deal
++ * in the Software without restriction, including without limitation the rights
++ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++ * copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++ * SOFTWARE. */
++
++/* The server is given a fake MIT-MAGIC-COOKIE-1 in the x11-req. Each x11
++ * channel it opens is connected to the local display's Unix socket, and the
++ * first thing the remote X client sends on it (the connection setup) must
++ * carry that fake cookie: it is checked, and replaced by the real cookie
++ * for the display from the user's Xauthority file, or by no authorisation
++ * at all if the file has none. Forwarding is always "trusted": there is no
++ * SECURITY extension handling. Only displays of the form ":n" or "unix:n"
++ * (optionally ".screen") are forwarded. */
++
++#include "includes.h"
++
++#if DROPBEAR_CLI_X11FWD
++
++#include "x11fwd.h"
++#include "session.h"
++#include "ssh.h"
++#include "dbutil.h"
++#include "channel.h"
++#include "packet.h"
++#include "buffer.h"
++#include "circbuffer.h"
++#include "dbrandom.h"
++#include "runopts.h"
++
++#define X11_AUTH_NAME "MIT-MAGIC-COOKIE-1"
++#define X11_AUTH_NAME_LEN 18 /* padded to 20 */
++#define X11_COOKIE_LEN 16
++/* The setup header carrying our fake cookie: 12 bytes, the name, the data */
++#define X11_SETUP_LEN (12 + 20 + X11_COOKIE_LEN)
++#define X11_SOCKET_DIR "/tmp/.X11-unix/X"
++/* Xauthority address families */
++#define X11_FAMILY_LOCAL 256
++#define X11_FAMILY_WILD 65535
++
++static int x11_requested = 0;
++static unsigned int x11_display = 0;
++static unsigned int x11_screen = 0;
++static unsigned char x11_fake[X11_COOKIE_LEN];
++
++/* The first bytes of a forwarded connection, until the header is complete */
++struct X11Setup {
++	unsigned char hdr[X11_SETUP_LEN];
++	unsigned int got;
++};
++
++static int new_x11_chan(struct Channel *channel);
++static void cleanup_x11_chan(const struct Channel *channel);
++
++const struct ChanType cli_chan_x11 = {
++	"x11",
++	new_x11_chan,
++	NULL,
++	NULL,
++	NULL,
++	cleanup_x11_chan
++};
++
++/* Parses ":n[.s]" or "unix:n[.s]". Returns DROPBEAR_SUCCESS or DROPBEAR_FAILURE */
++static int parse_display(const char *display, unsigned int *num, unsigned int *screen) {
++	const char *p = display;
++	char *end = NULL;
++	unsigned long n, s = 0;
++
++	if (strncmp(p, "unix:", 5) == 0) {
++		p += 5;
++	} else if (*p == ':') {
++		p++;
++	} else {
++		return DROPBEAR_FAILURE;
++	}
++	if (!ascii_isdigit(*p)) {
++		return DROPBEAR_FAILURE;
++	}
++	n = strtoul(p, &end, 10);
++	if (*end == '.') {
++		p = end + 1;
++		if (!ascii_isdigit(*p)) {
++			return DROPBEAR_FAILURE;
++		}
++		s = strtoul(p, &end, 10);
++	}
++	if (*end != '\0' || n > 65535 || s > 65535) {
++		return DROPBEAR_FAILURE;
++	}
++	*num = n;
++	*screen = s;
++	return DROPBEAR_SUCCESS;
++}
++
++/* Called once the session channel is open, before the shell or command */
++void cli_setup_x11(const struct Channel *channel) {
++	const char *display = getenv("DISPLAY");
++	char hex[X11_COOKIE_LEN * 2 + 1];
++	unsigned int i;
++
++	if (display == NULL || display[0] == '\0') {
++		dropbear_log(LOG_WARNING, "X11 forwarding requested but DISPLAY is not set");
++		return;
++	}
++	if (parse_display(display, &x11_display, &x11_screen) == DROPBEAR_FAILURE) {
++		dropbear_log(LOG_WARNING, "X11 forwarding needs a local display (:n), not DISPLAY=%s", display);
++		return;
++	}
++
++	genrandom(x11_fake, sizeof(x11_fake));
++	for (i = 0; i < X11_COOKIE_LEN; i++) {
++		snprintf(&hex[i * 2], 3, "%02x", x11_fake[i]);
++	}
++
++	TRACE(("x11-req for display %u screen %u", x11_display, x11_screen))
++	start_send_channel_request(channel, "x11-req");
++	buf_putbyte(ses.writepayload, 0); /* no reply wanted */
++	buf_putbyte(ses.writepayload, 0); /* not a single connection */
++	buf_putstring(ses.writepayload, X11_AUTH_NAME, X11_AUTH_NAME_LEN);
++	buf_putstring(ses.writepayload, hex, X11_COOKIE_LEN * 2);
++	buf_putint(ses.writepayload, x11_screen);
++	encrypt_packet();
++	m_burn(hex, sizeof(hex));
++
++	x11_requested = 1;
++}
++
++/* Reads a 16-bit length and that many bytes. Returns a new string or NULL */
++static unsigned char *read_counted(FILE *f, unsigned int *len) {
++	unsigned char b[2];
++	unsigned char *s;
++
++	if (fread(b, 1, 2, f) != 2) {
++		return NULL;
++	}
++	*len = (b[0] << 8) | b[1];
++	s = m_malloc(*len + 1);
++	if (fread(s, 1, *len, f) != *len) {
++		m_free(s);
++		return NULL;
++	}
++	return s;
++}
++
++/* Finds the MIT-MAGIC-COOKIE-1 for our display in $XAUTHORITY or
++ * ~/.Xauthority, as libXau would for a local connection.
++ * Returns DROPBEAR_SUCCESS with the cookie, or DROPBEAR_FAILURE if none */
++static int real_cookie(unsigned char cookie[X11_COOKIE_LEN]) {
++	const char *path = getenv("XAUTHORITY");
++	char *home_path = NULL;
++	char host[256], num[8];
++	FILE *f = NULL;
++	int ret = DROPBEAR_FAILURE;
++
++	if (path == NULL || path[0] == '\0') {
++		home_path = expand_homedir_path("~/.Xauthority");
++		path = home_path;
++	}
++	f = fopen(path, "r");
++	if (f == NULL) {
++		TRACE(("no Xauthority at %s", path))
++		goto out;
++	}
++	if (gethostname(host, sizeof(host) - 1) != 0) {
++		host[0] = '\0';
++	}
++	host[sizeof(host) - 1] = '\0';
++	snprintf(num, sizeof(num), "%u", x11_display);
++
++	while (ret == DROPBEAR_FAILURE) {
++		unsigned char fam[2];
++		unsigned char *addr = NULL, *number = NULL, *name = NULL, *data = NULL;
++		unsigned int addrlen, numberlen, namelen, datalen, family;
++		int whole = 0;
++
++		if (fread(fam, 1, 2, f) != 2) {
++			break;
++		}
++		family = (fam[0] << 8) | fam[1];
++		if ((addr = read_counted(f, &addrlen)) != NULL
++				&& (number = read_counted(f, &numberlen)) != NULL
++				&& (name = read_counted(f, &namelen)) != NULL
++				&& (data = read_counted(f, &datalen)) != NULL) {
++			whole = 1;
++			if ((family == X11_FAMILY_WILD
++					|| (family == X11_FAMILY_LOCAL && addrlen == strlen(host)
++						&& memcmp(addr, host, addrlen) == 0))
++				&& (numberlen == 0 || (numberlen == strlen(num)
++						&& memcmp(number, num, numberlen) == 0))
++				&& namelen == X11_AUTH_NAME_LEN
++				&& memcmp(name, X11_AUTH_NAME, X11_AUTH_NAME_LEN) == 0
++				&& datalen == X11_COOKIE_LEN) {
++				memcpy(cookie, data, X11_COOKIE_LEN);
++				ret = DROPBEAR_SUCCESS;
++			}
++		}
++		m_free(addr);
++		m_free(number);
++		m_free(name);
++		if (data) {
++			m_burn(data, datalen);
++			m_free(data);
++		}
++		if (!whole) {
++			/* truncated file */
++			break;
++		}
++	}
++	fclose(f);
++	TRACE(("Xauthority %s for %s:%s: %s", path, host, num,
++		ret == DROPBEAR_SUCCESS ? "found" : "none"))
++out:
++	m_free(home_path);
++	return ret;
++}
++
++static unsigned int get16(const unsigned char *p, int msb) {
++	return msb ? (p[0] << 8) | p[1] : (p[1] << 8) | p[0];
++}
++
++static void put16(unsigned char *p, unsigned int v, int msb) {
++	p[msb ? 0 : 1] = (v >> 8) & 0xff;
++	p[msb ? 1 : 0] = v & 0xff;
++}
++
++static void put_cbuf(circbuffer *cbuf, const unsigned char *data, unsigned int len) {
++	while (len > 0) {
++		unsigned int n = MIN(cbuf_writelen(cbuf), len);
++		memcpy(cbuf_writeptr(cbuf, n), data, n);
++		cbuf_incrwrite(cbuf, n);
++		data += n;
++		len -= n;
++	}
++}
++
++/* Holds the connection setup from the remote X client until it is all here,
++ * checks the fake cookie and passes the setup on with the real one.
++ * Returns DROPBEAR_FAILURE if the connection must be closed. */
++static int x11_recv_filter(struct Channel *channel, const unsigned char *data, unsigned int len) {
++	struct X11Setup *setup = channel->typedata;
++	unsigned char *hdr = setup->hdr;
++	unsigned char cookie[X11_COOKIE_LEN];
++	unsigned int take, outlen;
++	int msb;
++
++	take = MIN(X11_SETUP_LEN - setup->got, len);
++	memcpy(hdr + setup->got, data, take);
++	setup->got += take;
++	data += take;
++	len -= take;
++
++	if (setup->got < 12) {
++		return DROPBEAR_SUCCESS;
++	}
++	if (hdr[0] != 'B' && hdr[0] != 'l') {
++		TRACE(("x11: bad byte order %d", hdr[0]))
++		return DROPBEAR_FAILURE;
++	}
++	msb = hdr[0] == 'B';
++	if (get16(&hdr[6], msb) != X11_AUTH_NAME_LEN || get16(&hdr[8], msb) != X11_COOKIE_LEN) {
++		dropbear_log(LOG_INFO, "X11 connection rejected: wrong authorisation");
++		return DROPBEAR_FAILURE;
++	}
++	if (setup->got < X11_SETUP_LEN) {
++		return DROPBEAR_SUCCESS;
++	}
++	if (memcmp(&hdr[12], X11_AUTH_NAME, X11_AUTH_NAME_LEN) != 0
++			|| constant_time_memcmp(&hdr[32], x11_fake, X11_COOKIE_LEN) != 0) {
++		dropbear_log(LOG_INFO, "X11 connection rejected: wrong authorisation");
++		return DROPBEAR_FAILURE;
++	}
++
++	if (real_cookie(cookie) == DROPBEAR_SUCCESS) {
++		memcpy(&hdr[32], cookie, X11_COOKIE_LEN);
++		m_burn(cookie, sizeof(cookie));
++		outlen = X11_SETUP_LEN;
++	} else {
++		/* no authorisation for the local display */
++		put16(&hdr[6], 0, msb);
++		put16(&hdr[8], 0, msb);
++		outlen = 12;
++	}
++
++	/* What we held counted against the window as it arrived; what is
++	 * left out will never be written, so count it as done. */
++	put_cbuf(channel->writebuf, hdr, outlen);
++	put_cbuf(channel->writebuf, data, len);
++	channel->recvdonelen += X11_SETUP_LEN - outlen;
++
++	m_burn(setup, sizeof(*setup));
++	m_free(setup);
++	channel->typedata = NULL;
++	channel->recv_filter = NULL;
++	return DROPBEAR_SUCCESS;
++}
++
++/* The server opens an x11 channel for each connection to its forwarded display */
++static int new_x11_chan(struct Channel *channel) {
++	char path[sizeof(X11_SOCKET_DIR) + 8];
++	int fd;
++
++	if (!x11_requested) {
++		return SSH_OPEN_ADMINISTRATIVELY_PROHIBITED;
++	}
++
++	snprintf(path, sizeof(path), "%s%u", X11_SOCKET_DIR, x11_display);
++	fd = connect_unix(path);
++	if (fd < 0) {
++		dropbear_log(LOG_INFO, "X11 connection to %s failed: %s", path, strerror(errno));
++		return SSH_OPEN_CONNECT_FAILED;
++	}
++	TRACE(("x11 channel connected to %s", path))
++
++	setnonblocking(fd);
++	ses.maxfd = MAX(ses.maxfd, fd);
++
++	channel->readfd = fd;
++	channel->writefd = fd;
++	channel->bidir_fd = 1;
++	channel->prio = DROPBEAR_PRIO_LOWDELAY;
++	channel->typedata = m_malloc(sizeof(struct X11Setup));
++	channel->recv_filter = x11_recv_filter;
++
++	return 0;
++}
++
++static void cleanup_x11_chan(const struct Channel *channel) {
++	void *setup = channel->typedata;
++	if (setup) {
++		m_burn(setup, sizeof(struct X11Setup));
++		m_free(setup);
++	}
++}
++
++#endif /* DROPBEAR_CLI_X11FWD */
+--- a/src/common-channel.c
++++ b/src/common-channel.c
+@@ -823,6 +823,22 @@
+ 	channel->recvwindow -= datalen;
+ 	dropbear_assert(channel->recvwindow <= opts.recv_window);
+ 
++	if (channel->recv_filter && cbuf == channel->writebuf) {
++		if (channel->recv_filter(channel, buf_getptr(ses.payload, datalen), datalen)
++				== DROPBEAR_FAILURE) {
++			close_chan_fd(channel, fd, SHUT_WR);
++			if (channel->readfd >= 0) {
++				close_chan_fd(channel, channel->readfd, SHUT_RD);
++			}
++			buf_incrpos(ses.payload, datalen);
++			/* no IO event will bring channelio() to it */
++			check_close(channel);
++			return;
++		}
++		buf_incrpos(ses.payload, datalen);
++		return;
++	}
++
+ 	/* Attempt to write the data immediately without having to put it in the circular buffer */
+ 	consumed = datalen;
+ 	res = writechannel(channel, fd, cbuf, buf_getptr(ses.payload, datalen), &consumed);
+--- a/src/default_options.h
++++ b/src/default_options.h
+@@ -64,6 +64,8 @@
+ 
+ /* Enable X11 Forwarding - server only */
+ #define DROPBEAR_X11FWD 0
++/* Client X11 forwarding (-X): remote X programs shown on the local display */
++#define DROPBEAR_CLI_X11FWD 1
+ 
+ /* Enable TCP Fowarding */
+ /* 'Local' is "-L" style (client listening port forwarded via server)
+--- a/src/runopts.h
++++ b/src/runopts.h
+@@ -190,6 +190,9 @@
+ 	int agent_fd; /* The agent fd is only set during authentication. Forwarded
+ 	                 agent sessions have their own file descriptors */
+ #endif
++#if DROPBEAR_CLI_X11FWD
++	int x11_fwd;
++#endif
+ 
+ #if DROPBEAR_CLI_NETCAT
+ 	char *netcat_host;
+--- a/src/sysoptions.h
++++ b/src/sysoptions.h
+@@ -328,7 +328,7 @@
+ 
+ #define DROPBEAR_CLI_MULTIHOP ((DROPBEAR_CLI_NETCAT) && (DROPBEAR_CLI_PROXYCMD))
+ 
+-#define ENABLE_CONNECT_UNIX ((DROPBEAR_CLI_AGENTFWD) || (DROPBEAR_USE_PRNGD))
++#define ENABLE_CONNECT_UNIX ((DROPBEAR_CLI_AGENTFWD) || (DROPBEAR_USE_PRNGD) || (DROPBEAR_CLI_X11FWD))
+ 
+ /* if we're using authorized_keys or known_hosts */ 
+ #define DROPBEAR_KEY_LINES ((DROPBEAR_CLIENT) || (DROPBEAR_SVR_PUBKEY_AUTH))
+--- a/src/x11fwd.h
++++ b/src/x11fwd.h
+@@ -34,4 +34,10 @@
+ void x11cleanup(struct ChanSess *chansess);
+ 
+ #endif /* DROPBEAR_X11FWD */
++
++#if DROPBEAR_CLI_X11FWD
++#include "channel.h"
++extern const struct ChanType cli_chan_x11;
++void cli_setup_x11(const struct Channel *channel);
++#endif /* DROPBEAR_CLI_X11FWD */
+ #endif /* DROPBEAR__X11FWD_H_ */

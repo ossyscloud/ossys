@@ -1,0 +1,34 @@
+llvm-strings in the multi-call program (written for this port): GENERATE_DRIVER, and its main named
+llvm_strings_main as the driver calls it (the driver does what InitLLVM did), as llvm-size has it.
+
+--- a/llvm/tools/llvm-strings/CMakeLists.txt
++++ b/llvm/tools/llvm-strings/CMakeLists.txt
+@@ -13,6 +13,7 @@
+   llvm-strings.cpp
+   DEPENDS
+   StringsOptsTableGen
++  GENERATE_DRIVER
+   )
+ 
+ if(LLVM_INSTALL_BINUTILS_SYMLINKS)
+--- a/llvm/tools/llvm-strings/llvm-strings.cpp
++++ b/llvm/tools/llvm-strings/llvm-strings.cpp
+@@ -20,7 +20,7 @@
+ #include "llvm/Support/CommandLine.h"
+ #include "llvm/Support/Error.h"
+ #include "llvm/Support/Format.h"
+-#include "llvm/Support/InitLLVM.h"
++#include "llvm/Support/LLVMDriver.h"
+ #include "llvm/Support/MemoryBuffer.h"
+ #include "llvm/Support/Program.h"
+ #include "llvm/Support/WithColor.h"
+@@ -125,8 +125,7 @@
+     print(S - B, StringRef(S, E - S));
+ }
+ 
+-int main(int argc, char **argv) {
+-  InitLLVM X(argc, argv);
++int llvm_strings_main(int argc, char **argv, const llvm::ToolContext &) {
+   BumpPtrAllocator A;
+   StringSaver Saver(A);
+   StringsOptTable Tbl;

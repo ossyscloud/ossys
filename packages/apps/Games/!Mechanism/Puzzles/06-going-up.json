@@ -1,0 +1,22 @@
+{
+  "title": "Going up",
+  "goal": "Lift the crate up into the green box.",
+  "hints": ["The two cups hang from one rope: what goes down on one side lifts the other.", "The rubber ball weighs more than the crate."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "pulley", "x": 10, "y": 12.5, "length": 4, "drop_a": 7, "drop_b": 3},
+    {"part": "beam", "x": 8, "y": 4.2, "length": 2},
+    {"part": "crate", "id": "crate", "x": 8, "y": 4.95},
+    {"part": "beam", "x": 12, "y": 3.05, "length": 2},
+    {"part": "beam", "x": 17.3, "y": 10.5, "length": 4, "angle": 6},
+    {"part": "ball", "id": "ball", "variant": "medium", "x": 18.8, "y": 11.1}
+  ],
+  "tray": [
+    {"part": "ramp", "length": 3, "count": 1},
+    {"part": "ball", "variant": "light", "count": 1}
+  ],
+  "win": {"type": "inside", "part": "crate", "region": [7, 9.5, 9, 11.4]},
+  "solution": [
+    {"part": "ramp", "x": 14.4, "y": 9.2, "angle": 15}
+  ]
+}

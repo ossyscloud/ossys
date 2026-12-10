@@ -1,0 +1,9 @@
+{
+  "title": "Scheduled tasks",
+  "sprite": "scheduled",
+  "order": 107,
+  "style": "both",
+  "live": false,
+  "form": "cron",
+  "controls": []
+}

@@ -1,0 +1,28 @@
+{
+  "title": "Wake the motor",
+  "goal": "Lift the crate into the green box.",
+  "hints": ["The motor runs only once its switch is on.", "The steel ball is heavy enough to lift the crate."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "beam", "x": 2, "y": 13, "length": 3.4, "angle": -8},
+    {"part": "ball", "id": "ball", "variant": "medium", "x": 0.8, "y": 13.6},
+    {"part": "beam", "x": 7.3, "y": 10, "length": 3.2},
+    {"part": "switch", "id": "sw", "x": 7.6, "y": 10.15},
+    {"part": "gear", "id": "motor", "variant": "small", "x": 3, "y": 6, "motor": 3, "power": "sw"},
+    {"part": "gear", "id": "arm", "variant": "large", "x": 5.8, "y": 6, "arm": 2.4, "angle": -90},
+    {"part": "beam", "x": 7.55, "y": 3.25, "length": 2.9},
+    {"part": "ball", "id": "steel", "variant": "heavy", "x": 6.6, "y": 3.86},
+    {"part": "pulley", "x": 12, "y": 12.5, "length": 4, "drop_a": 9.3, "drop_b": 3},
+    {"part": "crate", "id": "crate", "x": 14, "y": 9.0},
+    {"part": "beam", "x": 14, "y": 8.2, "length": 1.6}
+  ],
+  "tray": [
+    {"part": "ramp", "length": 3, "count": 1},
+    {"part": "gear", "variant": "small", "count": 1}
+  ],
+  "win": {"type": "inside", "part": "crate", "region": [13, 10.2, 15, 11.6]},
+  "solution": [
+    {"part": "ramp", "x": 4.6, "y": 11.8, "angle": -15},
+    {"part": "gear", "variant": "small", "x": 4.2, "y": 6}
+  ]
+}

@@ -1,0 +1,17 @@
+# The wait-path list of xclients, for xclock and xeyes: the functions on its stack at its waits, recorded by
+# node packages/cli/src/freeze-list.ts .cache/ports/x11/clients/xclients --from 8 --seconds 16 --list toolchains/ports/x11-clients/xclients.freeze --as /tmp/bin/xclock -- /usr/bin/xstart /tmp/bin/xclock -update 1, and the same with --as /tmp/bin/xeyes -- /usr/bin/xstart /tmp/bin/xeyes. Only these are instrumented with Asyncify.
+XtAppMainLoop
+XtAppProcessEvent
+_XtWaitForSomething
+__libc_start_main
+__main_void
+__ossys_signalled
+__syscall_cp
+_start
+libc_start_main_stage2
+main
+poll
+sccp
+start_main
+xclock_main
+xeyes_main

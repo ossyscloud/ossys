@@ -1,0 +1,1171 @@
+/* Suspended sessions. A session is kept in /home/!Boot/snapshots, a directory named as the session, so
+   it lives wherever /home is kept (Dropbox, a host folder) and goes with the account from one browser to another:
+     session.json  format 2 (1 is read too): what the page said of it (name, time, uid, the kernel's version, the build,
+                   the image, "system": the version and build of OSSys, what was running in words, the "resume" lines,
+                   the windows' layout and terminals' text, "exact": the Terminal windows' shells frozen exactly, "top":
+                   the highest pid among them), with "config" (what of the system differed from the system as boot and
+                   /home/!Boot left it), "volumes" (the memory volumes kept) and "left" (what in them was left out);
+     files         the memory volumes' files (the MemFS volumes mounted: /tmp, and /home's own while it was moved to
+                   /home/.unsaved), in the archive described below;
+     processes     the Terminal windows' shells and what ran in them, frozen, sealed under the account's
+                   key: written by the Wimp, read by it when the Terminal asks (resume-terminals), never by this program.
+   Every read and write of a snapshot's files but `processes` is in this file.
+
+   Suspending: the Wimp asks the programs, the page lays out the windows, and the Wimp hands this program the snapshot
+   as the unstored option "system.suspend" (session_suspend). The files are written, then waited for until they are
+   stored (fsync: with Dropbox, until uploaded, the page showing that meanwhile: "system.suspend-state" "uploading"), and
+   the Wimp is told "done", or "failed <why>", in which case nothing ends.
+
+   Starting: once /home is connected and its !Boot has been acted on (home.c), and before its !Run, the sessions kept are
+   told to the page, which offers them on a card of its own, over the desktop before it is first shown where it knew
+   sessions might be kept (session_offer): Resume, Delete, New session. With none
+   kept the cost is reading one directory. Never under ?noboot (home.c does not get here), ?shell, nor a second time in a session (a Filer started
+   again). Resume puts the files back at once; once !Run has been acted on (session_booted) the configuration is put
+   back as far as it can be, the page is given the layout, and the programs are started again; what could not be put
+   back is said in a box. The snapshot is deleted ten seconds later (a resume that fails before then leaves it).
+
+   Exactly: a session whose `processes` was made by this version and build of OSSys has its Terminal
+   windows' shells made again as they were before anything is started again: the Terminal is offered `processes` (and
+   asks the Wimp to thaw them), and this program waits for the Wimp's word of each (the option
+   "system.resumed-terminals", at most RESUME_WAIT_MS), then starts again only the shells that did not come back, saying
+   why. One made by another version or build resumes as files and windows only, the chooser saying so. Every session
+   starts its programs at pid 1000 at least (*sessionpids), and a resumed one above the pids it froze, so that those are
+   free. While sessions with `processes` are kept, the page is told ("system.exact-sessions"), and takes no update.
+
+   Taken: /home may be in Dropbox, seen by two browsers at once. Resume first writes the marker "taken" in the snapshot's
+   directory ("<seconds since the epoch> <a random token of this resume>\n"), stored as session.json is (fsync), and
+   reads it back, going on only if the token is its own. Dropbox gives no atomic create, so two browsers choosing within
+   the same moment may both go on: this narrows the window, it does not close it. The chooser shows a session with a
+   marker as being resumed elsewhere, and Resume on one that has a marker when it is pressed has the page ask first: a resume that failed before the snapshot's deletion
+   leaves its marker, and the session must stay usable. A resume that fails before the programs are started removes
+   its own marker if it can; a suspend under the name replaces it, marker included.
+
+   The archive: "OSSYS-FILES 1\n", then for each volume "v <length>\n<mount point>", then its entries, then "e\n". An
+   entry is a line "<kind> <mode, octal> <mtime s> <mtime ns> <size> <path length> <target length>\n", the path within
+   the volume and the target (a link's text; a hard link's first path), and for a file its pieces, each
+   "@<offset> <length>\n<bytes>", ended by "@-\n": blocks of zeros are not written, so a sparse file stays sparse.
+   Kinds: d directory, f file, l symbolic link, h a further name of a file. Sockets, named pipes and devices are left
+   out and counted. Putting back merges: what is already there (made since boot) stays. */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <ftw.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/random.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include "filer.h"
+
+#define SNAPSHOTS HOME "/!Boot/snapshots"
+#define MAGIC "OSSYS-FILES 1\n"
+#define BLOCK 65536
+#define JSON_MOST (64 << 20)
+#define DELETE_AFTER_MS 10000
+#define TAKEN "taken"
+#define PROCESSES "processes"
+/* How long the Terminal windows' shells may take to be thawed before the rest is started without them. */
+#define RESUME_WAIT_MS 30000
+#define RESUME_POLL_MS 200
+/* Modules the system loads as it needs them, and those never stopped at a resume. */
+static const char *const SYSTEMS[] = { "CloudFS", "HostFS", "Checkpoint" };
+static const char *const ESSENTIAL[] = { "Console", "Supervisor", "FileSwitch", "HTTPFS", "MemFS", "DevFS", "ProcFS", "Env", "Sync", "Services", "Wimp", "CloudFS", "HostFS" };
+
+static bool among_(const char *const list[], size_t n, const char *name) {
+  for (size_t i = 0; i < n; i++) if (!strcmp(list[i], name)) return true;
+  return false;
+}
+
+/* ---- Lists of text ---------------------------------------------------------------------------------------- */
+
+struct list { char **items; int n; };
+static void list_add(struct list *l, const char *s) {
+  l->items = regrab(l->items, (size_t)(l->n + 1) * sizeof *l->items);
+  l->items[l->n++] = keep(s);
+}
+static void list_free(struct list *l) {
+  for (int i = 0; i < l->n; i++) free(l->items[i]);
+  free(l->items);
+  *l = (struct list){ 0 };
+}
+static bool list_has(const struct list *l, const char *s) {
+  for (int i = 0; i < l->n; i++) if (!strcmp(l->items[i], s)) return true;
+  return false;
+}
+static void json_list(struct buf *b, const char *key, const struct list *l) {
+  buf_addf(b, ",\n \"%s\": [", key);
+  for (int i = 0; i < l->n; i++) { if (i) buf_add(b, ", "); buf_json(b, l->items[i]); }
+  buf_add(b, "]");
+}
+
+/* ---- JSON read ------------------------------------------------------------------------------------------- */
+
+/* Where the value of an object's member starts, or NULL. */
+static const char *member(const char *json, const char *key) {
+  const char *at = json_space(json);
+  if (!at || *at != '{') return NULL;
+  at = json_space(at + 1);
+  while (at && *at == '"') {
+    char *k = NULL;
+    at = json_space(json_string(at, &k));
+    if (!at || *at != ':') { free(k); return NULL; }
+    at = json_space(at + 1);
+    bool hit = k && !strcmp(k, key);
+    free(k);
+    if (hit) return at;
+    at = json_space(json_skip(at));
+    if (at && *at == ',') at = json_space(at + 1);
+  }
+  return NULL;
+}
+
+/* An array of strings, added to `out` (what is not a string passed over). */
+static void strings_of(const char *at, struct list *out) {
+  at = json_space(at);
+  if (!at || *at != '[') return;
+  for (at = json_space(at + 1); at && *at && *at != ']';) {
+    char *s = NULL;
+    const char *next = *at == '"' ? json_string(at, &s) : json_skip(at);
+    if (s) { list_add(out, s); free(s); }
+    at = json_space(next);
+    if (at && *at == ',') at = json_space(at + 1);
+  }
+}
+
+/* A file's whole text (kept), or NULL. */
+static char *read_whole(const char *path, size_t most) {
+  struct stat st;
+  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || (size_t)st.st_size > most) return NULL;
+  FILE *f = fopen(path, "r");
+  if (!f) return NULL;
+  char *data = grab((size_t)st.st_size + 1);
+  size_t got = fread(data, 1, (size_t)st.st_size, f);
+  data[got] = 0;
+  fclose(f);
+  return data;
+}
+
+/* ---- How /home stands ------------------------------------------------------------------------------------- */
+
+/* The provider (dropbox, folder, memory) if /home is the user's storage, connected; else NULL. */
+static const char *home_provider(void) {
+  static char provider[32];
+  char state[32] = "";
+  if (sscanf(option("system.home"), "%31s %31s", provider, state) != 2 || !strcmp(provider, "memory") || strcmp(state, "online")) return NULL;
+  return provider;
+}
+
+/* The MemFS volumes mounted (their mount points), as /etc/mtab lists them; or whether one path is one. */
+static void memory_volumes(struct list *out) {
+  FILE *mtab = fopen("/etc/mtab", "r");
+  char label[256], at[1024], type[64];
+  while (mtab && fscanf(mtab, "%255s %1023s %63s %*[^\n]", label, at, type) == 3)
+    if (!strcmp(type, "memfs") && (!strcmp(label, "ramfs") || !strcmp(label, "tmpfs"))) list_add(out, at);
+  if (mtab) fclose(mtab);
+}
+
+/* ---- Writing the archive ---------------------------------------------------------------------------------- */
+
+struct linked { dev_t dev; ino_t ino; char *rel; };
+static struct {
+  FILE *out;
+  size_t root_len;
+  struct linked *links;
+  int nlinks;
+  uint64_t done, total;
+  unsigned left, unread;
+  double began, shown;
+  ossys_handle win;
+  const char *name;
+} w;
+
+static void progress(bool force) {
+  double now = now_ms();
+  /* (The Wimp waits a minute for a word at most: "writing" every ten seconds.) */
+  static double said;
+  if (now - said >= 10000) { said = now; set_option("system.suspend-state", "writing"); }
+  if (!force && now - w.shown < 250) return;
+  w.shown = now;
+  if (!w.win && now - w.began < 500) return;
+  char line[160];
+  snprintf(line, sizeof line, "Keeping the files in memory: %s", size_text(w.done));
+  snprintf(line + strlen(line), sizeof line - strlen(line), " of %s", size_text(w.total));
+  ossys_desktop_control_t c[] = { { OSSYS_DESKTOP_CONTROL_KIND_LABEL, "what", line, "", { NULL, 0 } } };
+  if (w.win) ossys_desktop_window_set_controls(w.win, (ossys_desktop_control_list_t){ c, 1 });
+  else {
+    char title[160];
+    snprintf(title, sizeof title, "Suspending '%s'", w.name);
+    if (ossys_desktop_wimp_create_form(ossys_wimp(), title, (ossys_desktop_control_list_t){ c, 1 }, &w.win, NULL) != 0) w.win = 0;
+  }
+}
+
+static void header(char kind, const struct stat *st, uint64_t size, const char *rel, const char *target) {
+  fprintf(w.out, "%c %o %lld %ld %llu %zu %zu\n", kind, st ? (unsigned)(st->st_mode & 07777) : 0u, st ? (long long)st->st_mtim.tv_sec : 0LL,
+          st ? (long)st->st_mtim.tv_nsec : 0L, (unsigned long long)size, strlen(rel), strlen(target));
+  fputs(rel, w.out);
+  fputs(target, w.out);
+}
+
+static bool zeros(const char *p, size_t n) {
+  for (size_t i = 0; i < n; i++) if (p[i]) return false;
+  return true;
+}
+
+static void put_file(const char *path, const char *rel, const struct stat *st) {
+  static char block[BLOCK];
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) { w.unread++; return; }
+  header('f', st, (uint64_t)st->st_size, rel, "");
+  uint64_t off = 0;
+  for (ssize_t got; (got = read(fd, block, BLOCK)) > 0; off += (uint64_t)got) {
+    if (!zeros(block, (size_t)got)) {
+      fprintf(w.out, "@%llu %zd\n", (unsigned long long)off, got);
+      fwrite(block, 1, (size_t)got, w.out);
+    }
+    w.done += (uint64_t)got;
+    progress(false);
+  }
+  fputs("@-\n", w.out);
+  close(fd);
+}
+
+static int put_entry(const char *path, const struct stat *st, int kind, struct FTW *at) {
+  (void)at;
+  const char *rel = path + w.root_len;
+  while (*rel == '/') rel++;
+  if (!*rel) return 0;
+  progress(false);
+  if (kind == FTW_D) header('d', st, 0, rel, "");
+  else if (kind == FTW_DNR || kind == FTW_NS) w.unread++;
+  else if (kind == FTW_SL || S_ISLNK(st->st_mode)) {
+    char target[4097];
+    ssize_t n = readlink(path, target, sizeof target - 1);
+    if (n < 0) { w.unread++; return 0; }
+    target[n] = 0;
+    header('l', st, 0, rel, target);
+  } else if (S_ISREG(st->st_mode)) {
+    if (st->st_nlink > 1) {
+      for (int i = 0; i < w.nlinks; i++) {
+        if (w.links[i].dev != st->st_dev || w.links[i].ino != st->st_ino) continue;
+        header('h', NULL, 0, rel, w.links[i].rel);
+        return ferror(w.out) ? 1 : 0;
+      }
+      w.links = regrab(w.links, (size_t)(w.nlinks + 1) * sizeof *w.links);
+      w.links[w.nlinks++] = (struct linked){ st->st_dev, st->st_ino, keep(rel) };
+    }
+    put_file(path, rel, st);
+  } else w.left++;
+  return ferror(w.out) ? 1 : 0;
+}
+
+static int count_entry(const char *path, const struct stat *st, int kind, struct FTW *at) {
+  (void)path; (void)at;
+  if (kind == FTW_F && S_ISREG(st->st_mode)) w.total += (uint64_t)st->st_size;
+  return 0;
+}
+
+/* Writes the memory volumes' files to `out`: NULL, or why not. The volumes are named in `kept`. */
+static const char *write_files(FILE *out, const char *name, struct list *kept) {
+  struct list vols = { 0 };
+  memory_volumes(&vols);
+  memset(&w, 0, sizeof w);
+  w.out = out;
+  w.began = now_ms();
+  w.name = name;
+  for (int i = 0; i < vols.n; i++) nftw(vols.items[i], count_entry, 16, FTW_PHYS | FTW_MOUNT);
+  fputs(MAGIC, out);
+  for (int i = 0; i < vols.n && !ferror(out); i++) {
+    fprintf(out, "v %zu\n%s", strlen(vols.items[i]), vols.items[i]);
+    w.root_len = strlen(vols.items[i]);
+    nftw(vols.items[i], put_entry, 16, FTW_PHYS | FTW_MOUNT);
+    list_add(kept, vols.items[i]);
+  }
+  fputs("e\n", out);
+  progress(true);
+  for (int i = 0; i < w.nlinks; i++) free(w.links[i].rel);
+  free(w.links);
+  if (w.win) { ossys_desktop_window_close(w.win); ossys_drop(w.win); }
+  list_free(&vols);
+  return ferror(out) ? strerror(errno) : NULL;
+}
+
+/* ---- Reading it back -------------------------------------------------------------------------------------- */
+
+struct made_dir { char *path; mode_t mode; struct timespec mtime; };
+struct restored { unsigned files, skipped, failed; struct list volumes_not; };
+
+static char *get_bytes(FILE *in, size_t n) {
+  char *s = grab(n + 1);
+  if (fread(s, 1, n, in) != n) { free(s); return NULL; }
+  s[n] = 0;
+  return s;
+}
+
+/* Puts the archive back, merged. False if it is not an archive this reads. */
+static bool read_files(FILE *in, struct restored *r) {
+  static char block[BLOCK];
+  char line[256];
+  struct list memory = { 0 };
+  struct made_dir *dirs = NULL;
+  int ndirs = 0;
+  char *vol = NULL;
+  bool here = false, good = fgets(line, sizeof line, in) && !strcmp(line, MAGIC);
+  memory_volumes(&memory);
+  while (good && fgets(line, sizeof line, in)) {
+    if (line[0] == 'e') break;
+    if (line[0] == 'v') {
+      size_t n = 0;
+      free(vol);
+      vol = sscanf(line, "v %zu", &n) == 1 && n < 4096 ? get_bytes(in, n) : NULL;
+      if (!vol) { good = false; break; }
+      here = list_has(&memory, vol);
+      if (!here) list_add(&r->volumes_not, vol);
+      continue;
+    }
+    char kind;
+    unsigned mode;
+    long long sec;
+    long nsec;
+    unsigned long long size;
+    size_t plen, tlen;
+    if (!vol || sscanf(line, "%c %o %lld %ld %llu %zu %zu", &kind, &mode, &sec, &nsec, &size, &plen, &tlen) != 7 || plen > 4096 || tlen > 4096) { good = false; break; }
+    char *rel = get_bytes(in, plen), *target = rel ? get_bytes(in, tlen) : NULL;
+    if (!target) { free(rel); good = false; break; }
+    char *full = keepf("%s/%s", vol, rel);
+    struct timespec times[2] = { { sec, nsec }, { sec, nsec } };
+    struct stat st;
+    bool there = lstat(full, &st) == 0;
+    if (kind == 'd') {
+      if (here && !there && mkdir(full, 0700) == 0) {
+        dirs = regrab(dirs, (size_t)(ndirs + 1) * sizeof *dirs);
+        dirs[ndirs++] = (struct made_dir){ keep(full), (mode_t)mode, times[0] };
+      } else if (here && there && !S_ISDIR(st.st_mode)) r->skipped++;
+    } else if (kind == 'l') {
+      if (!here) {}
+      else if (there) r->skipped++;
+      else if (symlink(target, full) == 0) utimensat(AT_FDCWD, full, times, AT_SYMLINK_NOFOLLOW);
+      else r->failed++;
+    } else if (kind == 'h') {
+      if (!here) {}
+      else if (there) r->skipped++;
+      else if (link(text("%s/%s", vol, target), full) != 0) r->failed++;
+    } else if (kind == 'f') {
+      int fd = !here ? -1 : there ? (r->skipped++, -1) : open(full, O_WRONLY | O_CREAT | O_EXCL, 0600);
+      if (here && !there && fd < 0) r->failed++;
+      bool wrote = true;
+      while (fgets(line, sizeof line, in) && strcmp(line, "@-\n")) {
+        unsigned long long off;
+        size_t len;
+        if (sscanf(line, "@%llu %zu", &off, &len) != 2) { good = false; break; }
+        while (len > 0) {
+          size_t piece = len < BLOCK ? len : BLOCK;
+          if (fread(block, 1, piece, in) != piece) { good = false; break; }
+          if (fd >= 0 && pwrite(fd, block, piece, (off_t)off) != (ssize_t)piece) wrote = false;
+          off += piece;
+          len -= piece;
+        }
+        if (!good) break;
+      }
+      if (fd >= 0) {
+        if (ftruncate(fd, (off_t)size) != 0) wrote = false;
+        fchmod(fd, (mode_t)mode);
+        futimens(fd, times);
+        close(fd);
+        if (wrote) r->files++;
+        else { r->failed++; unlink(full); }
+      }
+    } else good = false;
+    free(full);
+    free(rel);
+    free(target);
+  }
+  /* (A directory's mode and date once what is in it is there: the deepest first.) */
+  for (int i = ndirs - 1; i >= 0; i--) {
+    struct timespec times[2] = { dirs[i].mtime, dirs[i].mtime };
+    chmod(dirs[i].path, dirs[i].mode);
+    utimensat(AT_FDCWD, dirs[i].path, times, 0);
+    free(dirs[i].path);
+  }
+  free(dirs);
+  free(vol);
+  list_free(&memory);
+  return good;
+}
+
+/* ---- The configuration ------------------------------------------------------------------------------------ */
+
+/* The system as boot and /home/!Boot left it (taken once !Run has been acted on, before a resume changes it). */
+struct config { struct list modules, services, mounts, env; };
+static struct config base;
+static bool based;
+
+static void config_now(struct config *c) {
+  ossys_kernel_module_info_list_t mods = { NULL, 0 };
+  if (ossys_kernel_modules_enumerate(modules, &mods) == 0)
+    for (uint32_t i = 0; i < mods.len; i++) list_add(&c->modules, text("%s %s", mods.items[i].title, mods.items[i].version));
+  ossys_system_service_info_list_t svs = { NULL, 0 };
+  if (ossys_system_services_list(services, &svs) == 0)
+    for (uint32_t i = 0; i < svs.len; i++) if (svs.items[i].pid) list_add(&c->services, svs.items[i].name);
+  ossys_fs_mount_info_list_t ms = { NULL, 0 };
+  if (ossys_fs_fileswitch_mounts(fs, &ms) == 0)
+    for (uint32_t i = 0; i < ms.len; i++) {
+      const char *f = ms.items[i].filesystem, *p = ms.items[i].path;
+      /* (Not those Configure's Storage makes from the Choices, nor /home's.) */
+      if (!strncmp(f, "folder-", 7) || !strcmp(f, "cloudfs") || !strcmp(f, "homefolder") || !strcmp(p, HOME) || !strncmp(p, HOME "/.unsaved", 14)) continue;
+      list_add(&c->mounts, text("%s\t%s\t%s", p, f, ms.items[i].read_only ? "ro" : "rw"));
+    }
+  ossys_string_string_tuple_list_t all = { NULL, 0 };
+  if (ossys_system_env_all(env, &all) == 0) for (uint32_t i = 0; i < all.len; i++) list_add(&c->env, text("%s=%s", all.items[i].f0, all.items[i].f1));
+}
+static void config_free(struct config *c) { list_free(&c->modules); list_free(&c->services); list_free(&c->mounts); list_free(&c->env); }
+
+/* A module's title, from "Title version". */
+static const char *title_of(const char *entry) { return text("%.*s", (int)strcspn(entry, " "), entry); }
+static bool has_title(const struct list *l, const char *title) {
+  for (int i = 0; i < l->n; i++) if (!strcmp(title_of(l->items[i]), title)) return true;
+  return false;
+}
+static bool has_name(const struct list *l, const char *var) {
+  size_t n = strcspn(var, "=");
+  for (int i = 0; i < l->n; i++) if (!strncmp(l->items[i], var, n) && l->items[i][n] == '=') return true;
+  return false;
+}
+
+/* What differs from the base, as session.json's "config". */
+static void config_json(struct buf *b) {
+  struct config now = { 0 }, out[2] = { { 0 }, { 0 } };
+  config_now(&now);
+  for (int i = 0; i < now.modules.n; i++) {
+    const char *t = title_of(now.modules.items[i]);
+    if (!has_title(&base.modules, t) && !among_(SYSTEMS, COUNT(SYSTEMS), t)) list_add(&out[0].modules, now.modules.items[i]);
+  }
+  for (int i = 0; i < base.modules.n; i++) if (!has_title(&now.modules, title_of(base.modules.items[i]))) list_add(&out[1].modules, title_of(base.modules.items[i]));
+  for (int i = 0; i < now.services.n; i++)
+    if (!list_has(&base.services, now.services.items[i]) && strcmp(now.services.items[i], "Terminal")) list_add(&out[0].services, now.services.items[i]);
+  for (int i = 0; i < base.services.n; i++) if (!list_has(&now.services, base.services.items[i])) list_add(&out[1].services, base.services.items[i]);
+  for (int i = 0; i < now.mounts.n; i++) if (!list_has(&base.mounts, now.mounts.items[i])) list_add(&out[0].mounts, now.mounts.items[i]);
+  for (int i = 0; i < base.mounts.n; i++) if (!list_has(&now.mounts, base.mounts.items[i])) list_add(&out[1].mounts, base.mounts.items[i]);
+  for (int i = 0; i < now.env.n; i++) if (!list_has(&base.env, now.env.items[i])) list_add(&out[0].env, now.env.items[i]);
+  for (int i = 0; i < base.env.n; i++) if (!has_name(&now.env, base.env.items[i])) list_add(&out[1].env, text("%.*s", (int)strcspn(base.env.items[i], "="), base.env.items[i]));
+  buf_add(b, ",\n \"config\": {\"format\": 1");
+  json_list(b, "modules", &out[0].modules);
+  json_list(b, "stopped-modules", &out[1].modules);
+  json_list(b, "services", &out[0].services);
+  json_list(b, "stopped-services", &out[1].services);
+  json_list(b, "mounts", &out[0].mounts);
+  json_list(b, "unmounted", &out[1].mounts);
+  json_list(b, "env", &out[0].env);
+  json_list(b, "unset", &out[1].env);
+  buf_add(b, "}");
+  config_free(&now);
+  config_free(&out[0]);
+  config_free(&out[1]);
+}
+
+/* Puts the configuration back as far as it can: what cannot be is added to `not`. */
+static void config_apply(const char *config, struct list *not) {
+  struct config now = { 0 };
+  struct list l = { 0 };
+  config_now(&now);
+  strings_of(member(config, "modules"), &l);
+  for (int i = 0; i < l.n; i++) {
+    const char *t = title_of(l.items[i]);
+    char lower[64];
+    snprintf(lower, sizeof lower, "%s", t);
+    for (char *p = lower; *p; p++) if (*p >= 'A' && *p <= 'Z') *p = (char)(*p - 'A' + 'a');
+    ossys_kernel_module_info_t info;
+    if (!has_title(&now.modules, t) && ossys_kernel_modules_load(modules, lower, &info, NULL) != 0) list_add(not, text("the module %s (it would not load)", l.items[i]));
+  }
+  list_free(&l);
+  strings_of(member(config, "stopped-modules"), &l);
+  for (int i = 0; i < l.n; i++) {
+    if (!has_title(&now.modules, l.items[i])) continue;
+    if (among_(ESSENTIAL, COUNT(ESSENTIAL), l.items[i]) || ossys_kernel_modules_kill(modules, l.items[i], NULL) != 0) list_add(not, text("the module %s stopped (it is running)", l.items[i]));
+  }
+  list_free(&l);
+  strings_of(member(config, "services"), &l);
+  for (int i = 0; i < l.n; i++)
+    if (!list_has(&now.services, l.items[i]) && ossys_system_service_admin_start(admin, l.items[i], NULL) != 0) list_add(not, text("the service %s (it could not be started)", l.items[i]));
+  list_free(&l);
+  strings_of(member(config, "stopped-services"), &l);
+  for (int i = 0; i < l.n; i++)
+    if (list_has(&now.services, l.items[i]) && (!strcmp(l.items[i], "Filer") || ossys_system_service_admin_stop(admin, l.items[i], NULL) != 0)) list_add(not, text("the service %s stopped (it is running)", l.items[i]));
+  list_free(&l);
+  strings_of(member(config, "mounts"), &l);
+  for (int i = 0; i < l.n; i++) {
+    char path[1024], fsname[64], how[4];
+    const char *why = "";
+    if (list_has(&now.mounts, l.items[i])) continue;
+    if (sscanf(l.items[i], "%1023[^\t]\t%63[^\t]\t%3s", path, fsname, how) != 3 || strchr(path, ' ') || !command(text("mount %s %s%s", path, fsname, strcmp(how, "ro") ? "" : " ro"), &why))
+      list_add(not, text("the mount of %s at %.*s (%s)", strchr(l.items[i], '\t') ? strchr(l.items[i], '\t') + 1 : "?", (int)strcspn(l.items[i], "\t"), l.items[i], *why ? why : "refused"));
+  }
+  list_free(&l);
+  strings_of(member(config, "unmounted"), &l);
+  for (int i = 0; i < l.n; i++) list_add(not, text("%.*s unmounted (it is mounted again)", (int)strcspn(l.items[i], "\t"), l.items[i]));
+  list_free(&l);
+  strings_of(member(config, "env"), &l);
+  for (int i = 0; i < l.n; i++) {
+    char *eq = strchr(l.items[i], '=');
+    if (!eq) continue;
+    *eq = 0;
+    ossys_system_env_set(env, l.items[i], eq + 1);
+  }
+  list_free(&l);
+  strings_of(member(config, "unset"), &l);
+  for (int i = 0; i < l.n; i++) ossys_system_env_unset(env, l.items[i]);
+  list_free(&l);
+  config_free(&now);
+}
+
+/* ---- Suspending ------------------------------------------------------------------------------------------- */
+
+/* Keeps the snapshot the Wimp handed over in /home/!Boot/snapshots/<name>: NULL once it is safely stored, or why not. */
+static const char *keep_snapshot(const char *page) {
+  char *name = NULL;
+  json_string(member(page, "name"), &name);
+  const char *provider = home_provider(), *why = NULL;
+  if (!name || !*name || *name == '.' || strchr(name, '/')) { free(name); return "it has no name a directory may have"; }
+  if (!provider) { free(name); return "/home is not connected"; }
+  char *dir = keepf("%s/%s", SNAPSHOTS, name), *files = keepf("%s/files", dir), *json = keepf("%s/session.json", dir);
+  mkdir(HOME "/!Boot", 0755);
+  mkdir(SNAPSHOTS, 0755);
+  if (mkdir(dir, 0755) != 0 && errno != EEXIST) why = text("%s could not be made (%s)", dir, strerror(errno));
+  /* (Without session.json it is not offered: a replaced one is incomplete until the end.) */
+  if (!why) { unlink(json); unlink(text("%s/" TAKEN, dir)); }
+  FILE *out = why ? NULL : fopen(files, "w");
+  if (!why && !out) why = text("%s could not be written (%s)", files, strerror(errno));
+  struct list kept = { 0 };
+  if (out) {
+    setvbuf(out, NULL, _IOFBF, 1 << 20);
+    const char *wrong = write_files(out, name, &kept);
+    if (!wrong && fflush(out) != 0) wrong = strerror(errno);
+    /* Stored: with Dropbox, once uploaded (the page shows that it waits). */
+    if (!wrong && strcmp(provider, "folder")) set_option("system.suspend-state", "uploading");
+    if (!wrong && fsync(fileno(out)) != 0) wrong = text("the files could not be saved to your storage (%s)", strerror(errno));
+    if (fclose(out) != 0 && !wrong) wrong = strerror(errno);
+    if (wrong) why = text("its files could not be kept: %s", wrong);
+  }
+  if (!why) {
+    /* session.json: the page's, with the configuration, the volumes kept and what was left out. */
+    struct buf b = { 0 };
+    const char *end = page + strlen(page);
+    while (end > page && end[-1] != '}') end--;
+    buf_addn(&b, page, end > page ? (size_t)(end - page - 1) : 0);
+    config_json(&b);
+    json_list(&b, "volumes", &kept);
+    buf_addf(&b, ",\n \"left\": %u, \"unread\": %u\n}\n", w.left, w.unread);
+    int fd = open(json, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    bool ok = fd >= 0 && write(fd, b.data, b.len) == (ssize_t)b.len && fsync(fd) == 0;
+    if (fd >= 0 && close(fd) != 0) ok = false;
+    if (!ok) why = text("%s could not be written (%s)", json, strerror(errno));
+    free(b.data);
+  }
+  list_free(&kept);
+  free(dir);
+  free(files);
+  free(json);
+  free(name);
+  return why;
+}
+
+void session_suspend(void) {
+  char *page = keep(option("system.suspend"));
+  if (*page == '{') {
+    const char *why = keep_snapshot(page);
+    if (why) say("the session was not suspended: %s", why);
+    set_option("system.suspend-state", why ? text("failed %s", why) : "done");
+  }
+  free(page);
+}
+
+/* ---- The sessions kept, and the page's chooser ------------------------------------------------------------- */
+
+/* The page draws the chooser, over the desktop before it is shown; this program
+   lists, deletes and resumes. It tells the page in the unstored option KEPT_OPTION, a JSON object whose "state" is
+   "offer" (with "sessions", each its name, "about", "running" and "notes", the lines the chooser shows; "update"; and
+   at times "ask", a session marked taken that Resume was pressed on, or "error"), "none" (none kept, or none left),
+   "skipped" (the page said New session before they were known), "resuming" or "resumed" ("name": the session's windows
+   and programs are back as far as they will be, and the cover may go). The page answers in CHOSEN_OPTION: "new",
+   "resume\t<name>", "resume-anyway\t<name>" (asked about and confirmed), either with "\tfiles" (Resume as files and
+   windows only: what was frozen is started again), "delete\t<name>" (confirmed on the card). */
+#define KEPT_OPTION "system.sessions-kept"
+#define CHOSEN_OPTION "system.session-chosen"
+/* Whether a resumed session is kept to be resumed again (Configure's Checkpointing: off, used up, unless set). */
+#define KEEP_OPTION "sessions.keep"
+
+struct kept { char *name, *about, *running, *notes[2], *taken; int nnotes; double time; bool exact; };
+static struct { struct kept *items; int n; bool exact, open; } chooser;
+
+static int newest_first(const void *a, const void *b) {
+  double x = ((const struct kept *)a)->time, y = ((const struct kept *)b)->time;
+  return (x < y) - (x > y);
+}
+
+static void kept_free(void) {
+  for (int i = 0; i < chooser.n; i++) {
+    struct kept *k = &chooser.items[i];
+    free(k->name); free(k->about); free(k->running); free(k->taken);
+    for (int j = 0; j < k->nnotes; j++) free(k->notes[j]);
+  }
+  free(chooser.items);
+  chooser.items = NULL;
+  chooser.n = 0;
+}
+
+/* The sessions in /home/!Boot/snapshots (those with a session.json), newest first. */
+static void list_kept(void) {
+  kept_free();
+  chooser.exact = false;
+  DIR *d = opendir(SNAPSHOTS);
+  for (struct dirent *e; d && (e = readdir(d));) {
+    if (e->d_name[0] == '.') continue;
+    char *path = keepf("%s/%s/session.json", SNAPSHOTS, e->d_name), *json = read_whole(path, JSON_MOST);
+    free(path);
+    if (!json) continue;
+    struct kept k = { .name = keep(e->d_name) };
+    struct stat st;
+    uint64_t size = strlen(json) + (stat(text("%s/%s/files", SNAPSHOTS, e->d_name), &st) == 0 ? (uint64_t)st.st_size : 0);
+    const char *t = member(json, "time");
+    k.time = t ? strtod(t, NULL) : 0;
+    struct list tasks = { 0 };
+    strings_of(member(json, "tasks"), &tasks);
+    char stamp[64] = "";
+    time_t secs = (time_t)(k.time / 1000);
+    struct tm tm;
+    if (k.time > 0 && localtime_r(&secs, &tm)) strftime(stamp, sizeof stamp, "%a %d %b %H:%M", &tm);
+    k.about = keepf("Suspended %s, %s.", *stamp ? stamp : "at a time not known", size_text(size));
+    struct buf running = { 0 };
+    if (!tasks.n) buf_add(&running, "Nothing to start again.");
+    for (int i = 0; i < tasks.n; i++) buf_addf(&running, "%s%s", i ? ", " : "Running: ", tasks.items[i]);
+    k.running = running.data;
+    list_free(&tasks);
+    /* (Its Terminal windows' programs resume as they were only on the version and build that froze them.) */
+    if (stat(text("%s/%s/" PROCESSES, SNAPSHOTS, e->d_name), &st) == 0) {
+      char *made = NULL;
+      json_string(member(json, "system"), &made);
+      chooser.exact = true;
+      /* (Exact: what Resume carries on would be started again by Resume as files and windows only.) */
+      k.exact = made && !strcmp(made, option("system.version"));
+      k.notes[k.nnotes++] = k.exact ? keep("Its Terminal windows and desktop programs carry on as they were.")
+                          : keepf("Made by OSSys %s: its programs will be started again.", made && *made ? made : "of another version");
+      free(made);
+    }
+    free(json);
+    /* (Taken: a resume of it began, here or elsewhere, and has not used it up.) */
+    char *marker = read_whole(text("%s/%s/" TAKEN, SNAPSHOTS, e->d_name), 4096);
+    if (marker) {
+      long long since = 0;
+      char at[64] = "";
+      time_t s = sscanf(marker, "%lld", &since) == 1 ? (time_t)since : 0;
+      if (s > 0 && localtime_r(&s, &tm)) strftime(at, sizeof at, "%a %d %b %H:%M", &tm);
+      k.taken = keep(*at ? at : "a time not known");
+      k.notes[k.nnotes++] = keepf("Being resumed elsewhere since %s.", k.taken);
+      free(marker);
+    }
+    chooser.items = regrab(chooser.items, (size_t)(chooser.n + 1) * sizeof *chooser.items);
+    chooser.items[chooser.n++] = k;
+  }
+  if (d) closedir(d);
+  qsort(chooser.items, (size_t)chooser.n, sizeof *chooser.items, newest_first);
+}
+
+static bool listed(const char *name) {
+  for (int i = 0; i < chooser.n; i++) if (!strcmp(chooser.items[i].name, name)) return true;
+  return false;
+}
+
+/* The page told the sessions kept (and, at times, a question to ask about one, or why something failed). */
+static void tell_kept(const char *ask, const char *error) {
+  struct buf b = { 0 };
+  buf_add(&b, "{\"state\": \"offer\", \"sessions\": [");
+  for (int i = 0; i < chooser.n; i++) {
+    struct kept *k = &chooser.items[i];
+    buf_add(&b, i ? ", {\"name\": " : "{\"name\": ");
+    buf_json(&b, k->name);
+    buf_add(&b, ", \"about\": ");
+    buf_json(&b, k->about);
+    buf_add(&b, ", \"running\": ");
+    buf_json(&b, k->running);
+    buf_addf(&b, ", \"exact\": %s", k->exact ? "true" : "false");
+    /* (Since when it is marked taken: the card says so when Resume asks about it.) */
+    if (k->taken) { buf_add(&b, ", \"taken\": "); buf_json(&b, k->taken); }
+    buf_add(&b, ", \"notes\": [");
+    for (int j = 0; j < k->nnotes; j++) { if (j) buf_add(&b, ", "); buf_json(&b, k->notes[j]); }
+    buf_add(&b, "]}");
+  }
+  /* (A waiting update is not taken while sessions keep programs frozen by this version.) */
+  buf_addf(&b, "], \"update\": %s", chooser.exact && !strcmp(option("system.update"), "ready") ? "true" : "false");
+  if (ask) { buf_add(&b, ", \"ask\": "); buf_json(&b, ask); }
+  if (error) { buf_add(&b, ", \"error\": "); buf_json(&b, error); }
+  buf_add(&b, "}");
+  set_option(KEPT_OPTION, b.data);
+  free(b.data);
+}
+
+static void tell_state(const char *state, const char *name) {
+  struct buf b = { 0 };
+  buf_addf(&b, "{\"state\": \"%s\", \"name\": ", state);
+  buf_json(&b, name ? name : "");
+  buf_add(&b, "}");
+  set_option(KEPT_OPTION, b.data);
+  free(b.data);
+}
+
+static int remove_one(const char *path, const struct stat *st, int kind, struct FTW *at) {
+  (void)st; (void)at;
+  return (kind == FTW_DP ? rmdir(path) : unlink(path)) == 0 ? 0 : 1;
+}
+static bool remove_session(const char *name) { return nftw(text("%s/%s", SNAPSHOTS, name), remove_one, 16, FTW_DEPTH | FTW_PHYS) == 0; }
+
+/* ---- Resuming -------------------------------------------------------------------------------------------- */
+
+static struct {
+  char *name, *json; double delete_at;
+  /* Waiting for the Terminal windows' shells to be thawed: until when, the Wimp's word before, and what is then to start again. */
+  double thaw_until, look_at; char *before; struct list lines, not;
+  /* The desktop programs thawed, by pid: their "program" lines are not started again. */
+  struct list programs;
+  /* Resume as files and windows only was chosen: what was frozen is started again, not thawed. */
+  bool files_only;
+} resuming;
+/* This resume's token, written in the marker. */
+static char token[33];
+
+/* Marks the session taken and checks the mark is this resume's: NULL, or why not. */
+static const char *take(const char *name) {
+  unsigned char random_[16];
+  if (getentropy(random_, sizeof random_) != 0) {
+    unsigned long long mix = (unsigned long long)now_ms() * 2654435761ULL ^ (unsigned long long)getpid() << 32;
+    for (int i = 0; i < 16; i++) { mix = mix * 6364136223846793005ULL + 1442695040888963407ULL; random_[i] = (unsigned char)(mix >> 56); }
+  }
+  for (int i = 0; i < 16; i++) snprintf(token + 2 * i, 3, "%02x", random_[i]);
+  char *path = keepf("%s/%s/" TAKEN, SNAPSHOTS, name), *line = keepf("%lld %s\n", (long long)time(NULL), token);
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  bool ok = fd >= 0 && write(fd, line, strlen(line)) == (ssize_t)strlen(line) && fsync(fd) == 0;
+  if (fd >= 0 && close(fd) != 0) ok = false;
+  const char *why = ok ? NULL : text("it could not be marked as taken (%s)", strerror(errno));
+  /* (Read back: another browser that wrote its own after this one wins. Without an atomic create in Dropbox this
+     narrows the window in which both go on; it does not close it.) */
+  char *back = ok ? read_whole(path, 4096) : NULL, mine[33] = "";
+  if (ok && (!back || sscanf(back, "%*lld %32s", mine) != 1 || strcmp(mine, token))) why = "it is being resumed in another browser";
+  free(back);
+  free(line);
+  free(path);
+  return why;
+}
+
+/* A resume that did not get as far as starting the programs: its marker taken away, if it is still its own. */
+static void untake(const char *name) {
+  char *path = keepf("%s/%s/" TAKEN, SNAPSHOTS, name), *back = read_whole(path, 4096), mine[33] = "";
+  if (back && *token && sscanf(back, "%*lld %32s", mine) == 1 && !strcmp(mine, token)) unlink(path);
+  free(back);
+  free(path);
+}
+
+/* The files back at once (before !Run); the rest once !Run has been acted on (session_booted). */
+static void resume(const char *name) {
+  char *path = keepf("%s/%s/session.json", SNAPSHOTS, name), *json = read_whole(path, JSON_MOST);
+  free(path);
+  const char *format = json ? member(json, "format") : NULL;
+  long fmt = format ? strtol(format, NULL, 10) : 0;
+  if (fmt != 1 && fmt != 2) {
+    untake(name);
+    message(text("The session '%s' could not be read: a new session starts.", name));
+    free(json);
+    return;
+  }
+  FILE *in = fopen(text("%s/%s/files", SNAPSHOTS, name), "r");
+  struct restored r = { 0 };
+  bool read = in && read_files(in, &r);
+  if (in) fclose(in);
+  say("session '%s': %u files put back%s%s", name, r.files, r.skipped ? text(", %u left as they were", r.skipped) : "", read ? "" : " (its files could not all be read)");
+  resuming.name = keep(name);
+  resuming.json = json;
+  if (!read || r.failed || r.volumes_not.n) {
+    struct buf b = { 0 };
+    buf_addf(&b, "The session '%s' is resumed, but not all of its files are back:", name);
+    if (!read) buf_add(&b, " the kept files could not all be read.");
+    if (r.failed) buf_addf(&b, " %u could not be written.", r.failed);
+    for (int i = 0; i < r.volumes_not.n; i++) buf_addf(&b, " %s is not in memory now.", r.volumes_not.items[i]);
+    message(b.data);
+    free(b.data);
+  }
+  list_free(&r.volumes_not);
+  set_option("system.session-name", name);
+}
+
+/* A program's name looked up as the shell looks it up (PATH's directories in order; /bin and /usr/bin if PATH is not
+   set): its path, or NULL if no directory has it, executable. */
+static const char *on_path(const char *name) {
+  const char *path = getenv("PATH");
+  if (!path || !*path) path = "/bin:/usr/bin";
+  for (const char *p = path;; p++) {
+    const char *end = strchr(p, ':');
+    size_t len = end ? (size_t)(end - p) : strlen(p);
+    char *candidate = text("%.*s/%s", (int)(len ? len : 1), len ? p : ".", name);
+    if (access(candidate, X_OK) == 0) return candidate;
+    if (!end) return NULL;
+    p = end;
+  }
+}
+
+/* What the resumed session is to start again: "run" lines (a program the Filer had started, started again as a
+   double-click would, in the directory of the first file it was given, else /home), "program" lines (the same, with
+   the pid it had first: not started again if it was thawed), "viewer" lines (a directory viewer of
+   the Filer's own, opened again) and "terminal" lines (a Terminal window's shell, in the directory it was in; the
+   Terminal started with every directory, a window each). "service" lines are the Wimp's (a service thawed with the
+   programs connected to it), passed over here. */
+static void start_again(const struct list *lines, const struct list *thawed) {
+  const char *dirs[64];
+  uint32_t ndirs = 0;
+  for (int k = 0; k < lines->n; k++) {
+    char *line = lines->items[k];
+    const char *argv[64];
+    uint32_t argc = 0;
+    for (char *f = line, *t; f && argc < 63; f = t) {
+      t = strchr(f, '\t');
+      if (t) *t++ = 0;
+      argv[argc++] = f;
+    }
+    argv[argc] = NULL;
+    /* (A Terminal window's shell frozen exactly has its pid third: not started again if it came back.) */
+    if (argc >= 2 && !strcmp(argv[0], "terminal")) { if (ndirs < 64 && !(argc >= 3 && list_has(thawed, argv[2]))) dirs[ndirs++] = argv[1]; continue; }
+    struct stat st;
+    if (argc == 2 && !strcmp(argv[0], "viewer")) { if (stat(argv[1], &st) == 0 && S_ISDIR(st.st_mode)) view_open(argv[1]); continue; }
+    const char **args = argv + 1;
+    if (argc >= 3 && !strcmp(argv[0], "program")) {
+      if (list_has(&resuming.programs, argv[1])) continue;
+      args++;
+    } else if (strcmp(argv[0], "run")) continue;
+    uint32_t n = argc - (uint32_t)(args - argv);
+    if (n < 1 || !*args[0]) continue;
+    /* (A program named without a path, as a shell would find it: each directory of PATH in turn, else /bin and /usr/bin.) */
+    if (!strchr(args[0], '/') && !(args[0] = on_path(args[0]))) continue;
+    const char *cwd = HOME;
+    for (uint32_t i = 1; i < n; i++)
+      if (args[i][0] == '/' && stat(args[i], &st) == 0) { cwd = S_ISDIR(st.st_mode) ? args[i] : parent(args[i]); break; }
+    start_program(args, n, cwd);
+  }
+  if (ndirs == 1) terminal_here(dirs[0]);
+  else if (ndirs > 1 && ossys_system_service_admin_start_with(admin, "Terminal", (ossys_string_list_t){ dirs, ndirs }, NULL) != 0)
+    for (uint32_t i = 0; i < ndirs; i++) terminal_here(dirs[i]);
+}
+
+/* Whether the session being resumed has Terminal windows' shells to thaw, made by this version and build: NULL if it
+   has, else why not ("" if it has none). */
+static const char *exact_why(void) {
+  const char *e = json_space(member(resuming.json, "exact"));
+  struct stat st;
+  if (!e || *e != '[' || *json_space(e + 1) == ']') return "";
+  if (stat(text("%s/%s/" PROCESSES, SNAPSHOTS, resuming.name), &st) != 0) return "their frozen processes were not kept";
+  char *made = NULL;
+  json_string(member(resuming.json, "system"), &made);
+  const char *why = made && !strcmp(made, option("system.version")) ? NULL
+                  : text("they were frozen by OSSys %s, and this is %s", made && *made ? made : "of another version", option("system.version"));
+  free(made);
+  return why;
+}
+
+/* The rest of a resume, once the Terminal windows' shells have been thawed (or not): the programs started again. */
+static void resumed(void) {
+  struct list thawed = { 0 };
+  struct buf failed = { 0 };
+  /* The Wimp's word: "<pid> thawed" or "<pid> <why not>" a line, "0 <why>" if none could be. */
+  char *word = resuming.before ? keep(option("system.resumed-terminals")) : NULL;
+  if (resuming.before && !strcmp(word, resuming.before)) buf_add(&failed, "the Terminal did not make them again in time");
+  else if (word) for (char *line = strtok(word, "\n"); line; line = strtok(NULL, "\n")) {
+    char *sp = strchr(line, ' ');
+    if (!sp) continue;
+    *sp = 0;
+    if (!strcmp(sp + 1, "thawed")) list_add(&thawed, line);
+    else if (!failed.len || strcmp(line, "0")) buf_addf(&failed, "%s%s", failed.len ? "; " : "", sp + 1);
+  }
+  free(word);
+  if (failed.len) list_add(&resuming.not, text("Terminal windows were started again, not carried on as they were (%s)", failed.data));
+  free(failed.data);
+  start_again(&resuming.lines, &thawed);
+  /* (The windows of what was thawed are back, and what is started again is on its way: the page's cover may go.) */
+  tell_state("resumed", resuming.name);
+  list_free(&thawed);
+  list_free(&resuming.programs);
+  list_free(&resuming.lines);
+  free(resuming.before);
+  resuming.before = NULL;
+  resuming.thaw_until = 0;
+  struct list not = resuming.not;
+  memset(&resuming.not, 0, sizeof resuming.not);
+  if (not.n) {
+    struct buf b = { 0 };
+    buf_addf(&b, "The session '%s' is resumed, but not all of it could be put back:", resuming.name);
+    for (int i = 0; i < not.n; i++) buf_addf(&b, "%s %s", i ? ";" : "", not.items[i]);
+    buf_add(&b, ".");
+    message(b.data);
+    free(b.data);
+  }
+  list_free(&not);
+  free(resuming.json);
+  resuming.json = NULL;
+  resuming.delete_at = now_ms() + DELETE_AFTER_MS;
+}
+
+void session_booted(void) {
+  if (!based) { config_now(&base); based = true; }
+  if (!resuming.json) return;
+  const char *config = member(resuming.json, "config");
+  if (config) config_apply(config, &resuming.not);
+  const char *layout = member(resuming.json, "layout"), *end = json_skip(layout);
+  if (layout && end) set_option("system.resume-layout", text("%.*s", (int)(end - layout), layout));
+  strings_of(member(resuming.json, "resume"), &resuming.lines);
+  /* The Terminal windows' shells first, made again as they were: the Terminal is handed the frozen
+     processes and asks the Wimp, which says what came back. Then the rest (session_tick). */
+  const char *why = resuming.files_only ? "" : exact_why();
+  if (why && *why) list_add(&resuming.not, text("Terminal windows and desktop programs were started again, not carried on as they were (%s)", why));
+  if (why) { resumed(); return; }
+  /* The desktop programs frozen exactly, made again with their windows: the Filer's children again. */
+  static ossys_handle session;
+  ossys_u32_list_t back = { 0 };
+  if ((session || ossys_lookup(OSSYS_DESKTOP_SESSION, &session) == 0) && ossys_desktop_session_resume_programs(session, resuming.name, &back, NULL) == 0)
+    for (uint32_t i = 0; i < back.len; i++) list_add(&resuming.programs, text("%u", back.items[i]));
+  /* (The Terminal only if a shell was frozen: a "terminal" line with its pid.) */
+  bool shells = false;
+  for (int k = 0; k < resuming.lines.n && !shells; k++) {
+    const char *l = resuming.lines.items[k], *tab = strchr(l, '\t');
+    shells = !strncmp(l, "terminal\t", 9) && tab && strchr(tab + 1, '\t');
+  }
+  if (!shells) { resumed(); return; }
+  resuming.before = keep(option("system.resumed-terminals"));
+  resuming.thaw_until = now_ms() + RESUME_WAIT_MS;
+  resuming.look_at = now_ms() + RESUME_POLL_MS;
+  terminal_here(text("%s/%s/" PROCESSES, SNAPSHOTS, resuming.name));
+}
+
+/* Resuming uses the session up: deleted once the resumed session has been up ten seconds (unless sessions are kept). */
+double session_due(void) {
+  if (resuming.thaw_until > 0) return resuming.look_at;
+  return resuming.delete_at > 0 ? resuming.delete_at : -1;
+}
+void session_tick(void) {
+  if (resuming.thaw_until > 0) {
+    if (strcmp(option("system.resumed-terminals"), resuming.before) || now_ms() >= resuming.thaw_until) resumed();
+    else resuming.look_at = now_ms() + RESUME_POLL_MS;
+    return;
+  }
+  if (resuming.delete_at <= 0 || resuming.delete_at > now_ms()) return;
+  resuming.delete_at = 0;
+  /* Kept (Configure's Checkpointing, the stored option sessions.keep): it stays, to be resumed again; only this
+     resume's marker goes, so "taken" still means a resume under way (or one that did not finish). */
+  if (option_on(KEEP_OPTION)) { untake(resuming.name); return; }
+  if (!remove_session(resuming.name)) say("the resumed session '%s' could not be deleted from %s", resuming.name, SNAPSHOTS);
+}
+
+/* From now on pids are given from 1000 up, and in a resumed session above those its processes had, so that they are
+   free for its Terminal windows' shells. At the start of every session, as boot's programs are done. */
+void session_pids(void) {
+  const char *top = resuming.json ? member(resuming.json, "top") : NULL;
+  long n = top ? strtol(top, NULL, 10) : 0;
+  const char *why = NULL;
+  if (!command(n > 0 ? text("sessionpids %ld", n + 1) : "sessionpids", &why)) say("pids could not be kept for a session's programs (%s)", why ? why : "?");
+}
+
+/* ---- The offer ------------------------------------------------------------------------------------------- */
+
+/* Once /home is connected and its !Boot acted on: the sessions kept are told to the page, which shows its chooser (true:
+   !Run waits for the choice, which calls home_carry_on). With none kept, the page is told so (it then forgets its note
+   that some may be) and the cost is reading one directory. */
+bool session_offer(void) {
+  if (option_on("system.shell") || option_on("system.sessions-offered") || !home_provider()) return false;
+  set_option("system.sessions-offered", "on");
+  list_kept();
+  /* (The page takes no update while sessions keep processes frozen by this version.) */
+  set_option("system.exact-sessions", chooser.exact ? "some" : "none");
+  /* (New session was chosen on the page's card before they were known: none offered, all kept.) */
+  bool skipped = !strcmp(option(CHOSEN_OPTION), "new");
+  if (chooser.n == 0 || skipped) {
+    tell_state(chooser.n ? "skipped" : "none", NULL);
+    kept_free();
+    return false;
+  }
+  chooser.open = true;
+  tell_kept(NULL, NULL);
+  return true;
+}
+
+/* The choice made: the session resumed (the page's cover stays until it is), or none; then !Run. */
+static void chosen(const char *resume_name, bool files_only) {
+  char *name = resume_name ? keep(resume_name) : NULL;
+  chooser.open = false;
+  kept_free();
+  resuming.files_only = files_only;
+  if (name) {
+    tell_state("resuming", name);
+    resume(name);
+    /* (One that could not be read: a new session starts, and the page is told it may show it.) */
+    if (!resuming.json) tell_state("resumed", name);
+  }
+  free(name);
+  home_carry_on();
+}
+
+/* Resume chosen: marked taken first (one that already is: the page asks about it first), then resumed. The marker is
+   looked for now, not in the list the page was given, which another browser may have overtaken since it was read. */
+static void resume_chosen(const char *name, bool asked, bool files_only) {
+  struct stat st;
+  if (!asked && lstat(text("%s/%s/" TAKEN, SNAPSHOTS, name), &st) == 0) {
+    list_kept();
+    tell_kept(name, NULL);
+    return;
+  }
+  const char *why = take(name);
+  if (!why) { chosen(name, files_only); return; }
+  char *error = keep(text("The session '%s' was not resumed: %s.", name, why));
+  list_kept();
+  if (chooser.n == 0) { message(error); tell_state("none", NULL); chosen(NULL, false); }
+  else tell_kept(NULL, error);
+  free(error);
+}
+
+/* The page's answer (the unstored option system.session-chosen), acted on only while its chooser is up and only for a
+   session it was offered. */
+void session_choice(void) {
+  char *said = keep(option(CHOSEN_OPTION)), *name = strchr(said, '\t'), *how = NULL;
+  if (name) *name++ = 0;
+  /* (A third word "files": Resume as files and windows only.) */
+  if (name && (how = strchr(name, '\t'))) *how++ = 0;
+  if (!chooser.open) { free(said); return; }
+  if (!strcmp(said, "new")) chosen(NULL, false);
+  else if (!name || !listed(name)) {}
+  else if (!strcmp(said, "resume") || !strcmp(said, "resume-anyway")) resume_chosen(name, !strcmp(said, "resume-anyway"), how && !strcmp(how, "files"));
+  else if (!strcmp(said, "delete")) {
+    char *error = remove_session(name) ? NULL : keep(text("The session '%s' could not be deleted.", name));
+    list_kept();
+    if (chooser.n == 0) { if (error) message(error); tell_state("none", NULL); chosen(NULL, false); }
+    else tell_kept(NULL, error);
+    free(error);
+  }
+  free(said);
+}
+
+/* ---- Renaming ---------------------------------------------------------------------------------------------- */
+
+/* A session's name as Suspend takes it (the Wimp's SESSION_NAME): not starting with '.', no '/' or control
+   characters, at most 100 bytes. */
+static bool name_ok(const char *name) {
+  size_t len = strlen(name);
+  if (!len || len > 100 || *name == '.') return false;
+  for (const unsigned char *p = (const unsigned char *)name; *p; p++) if (*p == '/' || *p < 0x20) return false;
+  return true;
+}
+
+/* A file copied whole and stored (fsync): NULL, or why not. */
+static const char *copy_file(const char *from, const char *to) {
+  static char block[BLOCK];
+  int in = open(from, O_RDONLY), out = in < 0 ? -1 : open(to, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  const char *why = in < 0 || out < 0 ? strerror(errno) : NULL;
+  for (ssize_t got; !why && (got = read(in, block, BLOCK)) != 0;)
+    if (got < 0 || write(out, block, (size_t)got) != got) why = strerror(errno);
+  if (!why && fsync(out) != 0) why = strerror(errno);
+  if (out >= 0 && close(out) != 0 && !why) why = strerror(errno);
+  if (in >= 0) close(in);
+  return why ? text("%s could not be copied (%s)", from, why) : NULL;
+}
+
+/* Where a directory cannot be renamed (a host folder): the session copied whole into the new one, session.json last
+   (only then is it offered), then the old one removed, session.json first (so it is not offered half gone). Stopped
+   while copying: the old session is as it was, beside a directory without a session.json, which is not offered.
+   Stopped while removing: the new one is whole, and what is left of the old is not offered. */
+static const char *copy_session(const char *from, const char *to, bool sealed) {
+  char *a = keepf("%s/%s", SNAPSHOTS, from), *b = keepf("%s/%s", SNAPSHOTS, to);
+  const char *why = mkdir(b, 0755) == 0 ? NULL : text("%s could not be made (%s)", b, strerror(errno));
+  DIR *d = why ? NULL : opendir(a);
+  if (!why && !d) why = text("%s could not be read (%s)", a, strerror(errno));
+  for (struct dirent *e; d && !why && (e = readdir(d));) {
+    const char *n = e->d_name;
+    if (!strcmp(n, ".") || !strcmp(n, "..") || !strcmp(n, "session.json") || !strcmp(n, TAKEN) || !strcmp(n, PROCESSES ".renamed") || (sealed && !strcmp(n, PROCESSES))) continue;
+    why = copy_file(text("%s/%s", a, n), text("%s/%s", b, n));
+  }
+  if (d) closedir(d);
+  if (!why && sealed) why = copy_file(text("%s/" PROCESSES ".renamed", a), text("%s/" PROCESSES, b));
+  if (!why) why = copy_file(text("%s/session.json", a), text("%s/session.json", b));
+  if (why) {
+    if (!remove_session(to)) say("the incomplete copy %s could not be removed", b);
+    unlink(text("%s/" PROCESSES ".renamed", a));
+  } else {
+    unlink(text("%s/session.json", a));
+    if (!remove_session(from)) say("what is left of %s could not all be removed", a);
+  }
+  free(a);
+  free(b);
+  return why;
+}
+
+/* session.json's "name" made the new one: written beside, then put in its place. */
+static void rename_json(const char *to) {
+  char *path = keepf("%s/%s/session.json", SNAPSHOTS, to), *json = read_whole(path, JSON_MOST);
+  const char *at = json ? member(json, "name") : NULL, *end = at ? json_skip(at) : NULL;
+  if (end) {
+    struct buf b = { 0 };
+    buf_addn(&b, json, (size_t)(at - json));
+    buf_json(&b, to);
+    buf_add(&b, end);
+    char *beside = keepf("%s.new", path);
+    int fd = open(beside, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    bool ok = fd >= 0 && write(fd, b.data, b.len) == (ssize_t)b.len && fsync(fd) == 0;
+    if (fd >= 0 && close(fd) != 0) ok = false;
+    if (!ok || rename(beside, path) != 0) { unlink(beside); say("%s still names the session as it was", path); }
+    free(beside);
+    free(b.data);
+  }
+  free(json);
+  free(path);
+}
+
+/* Renames a suspended session (Configure's Checkpointing asks: `filer session rename <from>
+   <to>`). Refused: a name Suspend would not take, one already kept (whatever its case, as Dropbox has
+   it), a session being resumed (its marker "taken"). Its frozen processes, sealed under its name, are sealed again for
+   the new name first (the Wimp's session.reseal: "processes.renamed" beside "processes"); then the directory is
+   renamed and the new seal put in the old one's place. Stopped before the directory is renamed: the session is as it
+   was (the new seal, left beside, is not its: the next suspend or rename under the name removes it). Stopped after:
+   the session has its new name and both seals, and a resume, finding "processes" will not open, takes
+   "processes.renamed". Where a directory cannot be renamed, the session is copied (copy_session). */
+const char *session_rename(const char *from, const char *to) {
+  if (!home_provider()) return "/home is not connected";
+  if (!name_ok(from) || !name_ok(to)) return "a session's name has no '/' or control characters, does not start with '.', and is at most 100 bytes";
+  struct stat st;
+  if (stat(text("%s/%s/session.json", SNAPSHOTS, from), &st) != 0) return text("no session '%s' is kept", from);
+  if (!strcmp(from, to)) return NULL;
+  DIR *d = opendir(SNAPSHOTS);
+  bool used = false;
+  for (struct dirent *e; d && !used && (e = readdir(d));) used = strcmp(e->d_name, from) && !strcasecmp(e->d_name, to);
+  if (d) closedir(d);
+  if (used) return text("a session named '%s' is already kept", to);
+  if (lstat(text("%s/%s/" TAKEN, SNAPSHOTS, from), &st) == 0) return "it is being resumed, here or in another browser (or a resume of it did not finish)";
+  char *a = keepf("%s/%s", SNAPSHOTS, from), *b = keepf("%s/%s", SNAPSHOTS, to);
+  bool sealed = lstat(text("%s/" PROCESSES, a), &st) == 0;
+  const char *why = NULL;
+  if (sealed) {
+    static ossys_handle session;
+    const char *said = NULL;
+    unlink(text("%s/" PROCESSES ".renamed", a));
+    if (!session && ossys_lookup(OSSYS_DESKTOP_SESSION, &session) != 0) { session = 0; why = "the Wimp's sessions could not be reached"; }
+    else if (ossys_desktop_session_reseal(session, from, to, &said, NULL) != 0) why = "the Wimp would not seal its frozen programs again";
+    else if (said && *said) why = text("its frozen programs could not be sealed for the new name (%s)", said);
+  }
+  if (!why) {
+    if (rename(a, b) == 0) {
+      if (sealed && rename(text("%s/" PROCESSES ".renamed", b), text("%s/" PROCESSES, b)) != 0)
+        say("session '%s': its new seal stays beside the old one (%s); a resume takes it", to, strerror(errno));
+    } else why = copy_session(from, to, sealed);
+  }
+  if (!why) {
+    rename_json(to);
+    /* (The session running now, resumed from it, is suspended under its new name by default.) */
+    if (!strcmp(option("system.session-name"), from)) set_option("system.session-name", to);
+    say("session '%s' renamed '%s'", from, to);
+  }
+  free(a);
+  free(b);
+  return why;
+}

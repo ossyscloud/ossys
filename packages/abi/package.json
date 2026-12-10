@@ -1,0 +1,17 @@
+{
+  "name": "@ossys/abi",
+  "private": true,
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./process": "./src/process.ts",
+    "./generated": "./generated/abi.ts"
+  },
+  "scripts": {
+    "generate": "node tools/gen.ts && node tools/gen-python.ts && node tools/gen-quickjs.ts && node tools/gen-node.ts && node tools/gen-c.ts",
+    "generate:check": "node tools/gen.ts --check && node tools/gen-python.ts --check && node tools/gen-quickjs.ts --check && node tools/gen-node.ts --check && node tools/gen-c.ts --check",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

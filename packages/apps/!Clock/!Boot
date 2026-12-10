@@ -1,0 +1,5 @@
+#!/bin/sh
+# !Boot for Clock: its service: on the icon bar it is an area of its own
+# showing the time, started while the bar's layout lists it; and its section of Configure.
+filer service "$APP/Clock.json"
+filer section Clock "$APP/ClockSection.json"

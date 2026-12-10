@@ -1,0 +1,100 @@
+package ossys:system@0.4.0;
+
+/// Services: programs the system looks after. A service is declared by a
+/// manifest (name, version, program, provides, needs, start, restart, users), started and
+/// restarted by the Services module, and shown apart from the user's tasks; in every other
+/// respect it is an ordinary process. This interface is for anyone: what is declared, and in
+/// what state. Changing what is declared is `service-admin`, a privileged interface.
+///
+/// (WIT versions a package as one; our parser versions each file's package, so this one starts
+/// at 0.1.0 beside system.wit's 1.1.0, as windows.wit does beside desktop.wit; 0.2.0 added `start-with`,
+/// 0.3.0 `adopt`, 0.4.0 `output-for`.)
+interface services {
+  use ossys:fs/types@0.5.0.{descriptor};
+
+  enum error {
+    /// No service of that name is declared.
+    not-found,
+    /// A manifest that is not one: the reason is logged.
+    invalid,
+    /// A service of that name is declared already.
+    exists,
+    /// It could not be done (the program could not be started, its socket could not be listened on).
+    failed,
+  }
+
+  /// One service, as it is now.
+  record service-info {
+    name: string,
+    version: string,
+    /// The command line it runs: a whole path, then its arguments (no shell).
+    program: string,
+    /// What it offers: "unix:/path" or "unix:@abstract" sockets (and, later, interfaces).
+    provides: list<string>,
+    /// Privileged interfaces its program is granted while it is declared.
+    needs: list<string>,
+    /// "boot", "demand" or "manual".
+    start: string,
+    /// "never", "on-failure" or "always".
+    restart: string,
+    /// "declared", "starting", "running", "stopped" (told to) or "failed" (gave up).
+    state: string,
+    /// Its process while it runs, else 0.
+    pid: u32,
+    /// How many times it has been started again after ending.
+    restarts: u32,
+    /// How its process last ended ("code 1", "signal 9"), or "".
+    ended: string,
+    /// Where it was declared from: "image", "app", "supervisor", or what the declarer said.
+    origin: string,
+  }
+
+  /// Every declared service, in the order they were declared.
+  list: func() -> list<service-info>;
+
+  /// A watch: a descriptor that is readable once a service has changed (declared, started,
+  /// ended, removed) since it was last read. Each read gives the names of those that changed,
+  /// one to a line, waiting for one if there is none. Closing it ends the watch.
+  watch: func() -> descriptor;
+
+  /// The last lines its program wrote (its standard output and error go to the Services module).
+  output: func(name: string) -> result<list<string>, error>;
+}
+
+/// Changing what is declared: a privileged interface (`grantOnly`), for the task list's Stop and
+/// Restart and for what starts the style's applets. Holding a grant for it also lets a program run
+/// the trusted *commands (svload, grant, rmload, ...), which otherwise only the Supervisor's prompt
+/// and modules may run.
+interface service-admin {
+  use services.{error, service-info};
+  use ossys:fs/types@0.5.0.{descriptor};
+
+  /// Declares a service from a manifest (JSON text, as /sys/services/*.json holds) and starts it
+  /// if its `start` says so (`boot`: at once once the system is up; `demand`: its sockets are
+  /// listened on). `origin` is what `list` shows as where it came from.
+  declare: func(manifest: string, origin: string) -> result<service-info, error>;
+  /// Stops it (if it runs), takes away its grants and forgets it.
+  remove: func(name: string) -> result<_, error>;
+  /// Starts it now, if it is not running (a failed one too: its count of failures starts again).
+  start: func(name: string) -> result<_, error>;
+  /// Starts it now, as `start` does, with `args` after its program's own arguments for this one
+  /// run: how a service that waits for its icon to be used is started for something else to do
+  /// (the Terminal, for the Filer's "Open terminal here", with the directory). `failed` if it is
+  /// running or starting already: nothing is started, and the arguments go nowhere (0.2.0).
+  start-with: func(name: string, args: list<string>) -> result<_, error>;
+  /// Stops it: SIGTERM, and SIGKILL three seconds later if it is still there. It is not started again until asked.
+  stop: func(name: string) -> result<_, error>;
+  /// Stops it, waits for it to end, and starts it again.
+  restart: func(name: string) -> result<_, error>;
+  /// Takes the process `pid`, made again from a suspended session, as the service's
+  /// running program, watched as one started here: what it held for the service while it waited (its sockets) is let
+  /// go first, as the process listens on them itself. Pid 0: none came back, and it waits for its sockets or its
+  /// icon again, as after boot. `failed` if it is running or starting, or the process is not there (0.3.0).
+  adopt: func(name: string, pid: u32) -> result<_, error>;
+  /// New standard output and error for process `pid`, being made again from a suspended
+  /// session: the writing ends of two pipes whose reading ends this module keeps, as it does a service's it starts.
+  /// The Checkpoint module asks for them at the thaw for a service's process whose output was this module's; what the
+  /// process writes is kept for it, and is the service's output from `adopt` on (what came before with it). For a
+  /// process never adopted it goes when the process ends (0.4.0).
+  output-for: func(pid: u32) -> tuple<descriptor, descriptor>;
+}

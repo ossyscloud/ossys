@@ -1,0 +1,8 @@
+{
+  "name": "Pager",
+  "version": "0.1.0",
+  "program": "/apps/Utilities/!Pager/!Run",
+  "provides": ["applet:Pager"],
+  "start": "manual",
+  "restart": "never"
+}

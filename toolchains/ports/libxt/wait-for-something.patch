@@ -1,0 +1,28 @@
+Without XTHREADS, libXt 1.3.1 does not build: NextEvent.c defines _XtWaitForSomething, and calls it,
+with the drop_lock argument always, while InitialI.h declares it, and Shell.c calls it, with that
+argument only under XTHREADS. The argument is made unconditional in both, as in the definition.
+
+--- a/include/X11/InitialI.h
++++ b/include/X11/InitialI.h
+@@ -271,9 +271,7 @@
+     _XtBoolean 		/* ignoreInputs */,
+     _XtBoolean		/* ignoreSignals */,
+     _XtBoolean 		/* block */,
+-#ifdef XTHREADS
+     _XtBoolean		/* drop_lock */,
+-#endif
+     unsigned long*	/* howlong */
+ );
+ 
+--- a/src/Shell.c
++++ b/src/Shell.c
+@@ -2020,9 +2020,7 @@
+ 
+     while (timeout > 0) {
+         if (_XtWaitForSomething(app, FALSE, TRUE, TRUE, TRUE, TRUE,
+-#ifdef XTHREADS
+                                 FALSE,
+-#endif
+                                 &timeout) != -1) {
+             while (XCheckIfEvent(XtDisplay(w), event, isMine, (char *) &q)) {
+                 if (q.done)

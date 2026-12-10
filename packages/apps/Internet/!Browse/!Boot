@@ -1,0 +1,6 @@
+#!/bin/sh
+# !Boot for Browse: `filer` commands the Filer acts on before it first shows this application.
+# $APP stands for the application's directory.
+# HTML files are shown by Browse.
+filer type html "$APP/!Run"
+filer type htm "$APP/!Run"

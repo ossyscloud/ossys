@@ -1,0 +1,158 @@
+// What the page and CloudFS say to each other, over a MessagePort of their own that the kernel's
+// worker makes when CloudFS's worker starts, as for HostFS (host-files.ts). CloudFS asks the page to connect
+// (Configure's Storage section asked CloudFS); the page holds the user's tokens and folder handles:
+// it hands CloudFS a short-lived access token when asked, renews it from the refresh token it keeps, and says
+// when there is none to be had. CloudFS says how many changes are still to be saved, so the page can show
+// "Saving…" and hold a reload or a shutdown until they are; and it saves at once when the page asks.
+// Nothing here is on the call path: programs reach CloudFS through FileSwitch.
+import type { DropboxEndpoints } from "./dropbox.ts";
+
+/** From the page to CloudFS. */
+export type ToCloudFs =
+  /**
+   * At the start, and again when the gate has answered: the gate's word for this user ("" without a gate), the
+   * providers this page can connect (`ready`: an app key is set for it, or the browser keeps folder handles), and
+   * whether the user is a guest (no storage). CloudFS works out what to offer (`homeOffers`); the
+   * first hello also has it connect again by what this browser remembers.
+   */
+  | { op: "hello"; suggested: string; ready: string[]; guest: boolean }
+  /** A host folder for /home (the provider "folder"): its handle, allowed for reading and writing, and its name. */
+  | { op: "folder"; handle: unknown; name: string }
+  /** An access token for the account `account` (`name`: who, as the provider says); the endpoints are Dropbox's own unless a test says otherwise. */
+  | { op: "token"; token: string; account: string; name: string; endpoints: DropboxEndpoints }
+  /**
+   * No token: the user must connect again (`reconnect`), Dropbox cannot be reached (`offline`), this browser remembers no
+   * connection (`none`, for a connect with `remembered`), or the user did not allow it (`cancelled`). `account`: whose, if known.
+   */
+  | { op: "no-token"; why: "reconnect" | "offline" | "none" | "cancelled"; account: string; endpoints: DropboxEndpoints; provider?: string; name?: string }
+  /** Save everything now (a reload or a shutdown is waiting): answered by `flushed`. */
+  | { op: "flush"; id: number }
+  /**
+   * The further folders (FOLDERS_OPTION), the whole list, at the start and whenever it or a permission changes: each
+   * host folder with its handle (none: this browser has no such folder) and whether the browser allows it now.
+   */
+  | { op: "folders"; list: HandedFolder[] };
+
+/** A further folder as the page hands it to CloudFS. */
+export interface HandedFolder extends StorageFolder { handle?: unknown; allowed: boolean }
+
+/** From CloudFS to the page. */
+export type FromCloudFs =
+  /**
+   * Connect `provider`: with `remembered`, only by what this browser remembers (no window; `provider` "" for whichever
+   * it remembers); else by the provider's own page, or for "folder" the browser's folder chooser (or, for a folder
+   * remembered that the browser wants allowed again, its question).
+   */
+  | { op: "connect"; provider: string; remembered: boolean }
+  /** Disconnected: the page forgets the tokens (and tells the provider), or the folder handle. */
+  | { op: "disconnect"; provider: string }
+  /** A token is wanted: `stale`, if given, is one Dropbox refused, so a new one is needed. */
+  | { op: "token-please"; stale?: string }
+  /** How many files and folders are still to be saved; `failed`, what could not be (path and why), since the last word. */
+  | { op: "saving"; pending: number; failed: string[] }
+  /** Whether Dropbox is reachable: `offline` makes /home read-only (the copy kept here), `reconnect` refuses it. */
+  | { op: "state"; state: "online" | "offline" | "reconnect" }
+  /** The flush asked for is done, `left` changes not saved (offline, or no token). */
+  | { op: "flushed"; id: number; left: number };
+
+/** CloudFS's end of the port, as its worker gives it (`ctx.host` has it as `cloud`). */
+export interface CloudFilesPort {
+  post(message: FromCloudFs): void;
+  onMessage: ((message: ToCloudFs) => void) | null;
+}
+
+/** Where the page kept the stored options in the user's storage until 6 Dec 2026 (the Filer applies it once into $CHOICES). */
+export const OLD_CHOICES_PATH = "/.config/ossys/choices.json";
+
+/**
+ * The kinds of storage (Configure ▸ Storage): one entry for each, saying how it is
+ * chosen, connected and mounted. Each may hold /home (`home`) and be mounted as a further folder at a path of the user's
+ * (`folders`: the list `storage.folders`, FOLDERS_OPTION). Adding a kind is adding an entry here, its way of connecting
+ * on the page (`connectors` in packages/desktop/src/storage.ts), its filing system in CloudFS, and its line in
+ * Configure's table (`KINDS` in !Configure/storage.py).
+ */
+export interface StorageKind {
+  /** Its word: in `connect`, in the gate's `user_storage`, in the options system.home, system.home-offers and storage.folders. */
+  id: string;
+  /** As the user sees it, as where /home is kept. */
+  name: string;
+  /** As the user sees it, as a kind of folder. */
+  folderName: string;
+  /** How it is connected: not at all (memory), by the provider's own page (OAuth: the page keeps the tokens), or by a folder the browser gives. */
+  connects: "none" | "oauth" | "folder";
+  /** The filing system mounted at /home while it is connected (the memory volume otherwise). */
+  fs: string;
+  /** What it needs besides an account (no guest has storage): this OSSys set up for it (an app key), or a browser that keeps folder handles (Chromium). */
+  needs: "nothing" | "app-key" | "folder-handles";
+  /** A cloud provider, offered only where the gate's word names it (or there is no gate). */
+  cloud: boolean;
+  /** Whether it may hold /home, and be mounted as a folder of its own. */
+  home: boolean;
+  folders: boolean;
+  /**
+   * How a folder of it is chosen: by its size (a memory volume of its own), by a folder within it (Dropbox's, while
+   * Dropbox holds /home), or by the browser's folder chooser (a host folder: its handle kept by the page).
+   */
+  source: "size" | "within" | "chooser";
+}
+
+export const STORAGE_KINDS: readonly StorageKind[] = [
+  { id: "memory", name: "Memory only", folderName: "Memory", connects: "none", fs: "ramfs", needs: "nothing", cloud: false, home: true, folders: true, source: "size" },
+  { id: "dropbox", name: "Dropbox", folderName: "Dropbox folder", connects: "oauth", fs: "cloudfs", needs: "app-key", cloud: true, home: true, folders: true, source: "within" },
+  { id: "folder", name: "A host folder", folderName: "Host folder", connects: "folder", fs: "homefolder", needs: "folder-handles", cloud: false, home: true, folders: true, source: "chooser" },
+];
+/** Those that may hold /home. */
+export const HOME_PROVIDERS: readonly StorageKind[] = STORAGE_KINDS.filter((k) => k.home);
+/** (The name it had while only /home was kept so.) */
+export type HomeProvider = StorageKind;
+
+/** What a page with these means can offer, in the table's order: memory always; nothing else to a guest. */
+export function homeOffers(can: { guest: boolean; suggested: string; ready: readonly string[] }): string[] {
+  return HOME_PROVIDERS.filter((p) => p.connects === "none"
+    || (!can.guest && can.ready.includes(p.id) && (!p.cloud || can.suggested === "" || can.suggested === p.id))).map((p) => p.id);
+}
+
+/** The read-only options CloudFS keeps up to date through the Wimp: how /home stands ("<provider> <state> <pending>"), and what may be offered (words). */
+export const HOME_OPTION = "system.home", HOME_OFFERS_OPTION = "system.home-offers";
+
+/**
+ * The further folders: a stored option, one folder to a line,
+ * `<path>\t<kind>\t<source>\t<rw|ro>\t<name>`. The source is a memory volume's size ("256m"), a Dropbox folder's path
+ * within the app folder ("/Photos"), or a host folder's number, by which the page keeps its handle in this browser
+ * (`name` is then the folder's own name). Configure ▸ Storage changes it; the page reads it and hands CloudFS the list,
+ * with the handles; CloudFS mounts them and says how each stands in FOLDERS_STATE_OPTION, one to a line,
+ * `<path>\t<state>\t<why>`: `mounted`, `allow` (the browser wants the host folder allowed again), `missing` (this
+ * browser has no such host folder: it was added in another), `waiting` (for Dropbox to hold /home), `refused` (`why`).
+ */
+export const FOLDERS_OPTION = "storage.folders", FOLDERS_STATE_OPTION = "system.folders";
+
+export interface StorageFolder { path: string; kind: string; source: string; writable: boolean; name: string }
+
+export function parseFolders(text: string): StorageFolder[] {
+  const out: StorageFolder[] = [];
+  for (const line of text.split("\n")) {
+    const [path = "", kind = "", source = "", rw = "rw", name = ""] = line.split("\t");
+    if (!path || !STORAGE_KINDS.some((k) => k.id === kind && k.folders)) continue;
+    out.push({ path, kind, source, writable: rw !== "ro", name });
+  }
+  return out;
+}
+export function formatFolders(list: readonly StorageFolder[]): string {
+  return list.map((f) => [f.path, f.kind, f.source, f.writable ? "rw" : "ro", f.name].join("\t")).join("\n");
+}
+
+/** Top-level names that are the system's: no folder is mounted at or under them (nor at / or /home itself). */
+export const SYSTEM_TOPS: readonly string[] = ["apps", "bin", "boot", "dev", "etc", "host", "lib", "lib64", "opt", "proc", "root", "run", "sbin", "srv", "sys", "tmp", "usr", "var"];
+
+/** Why a folder may not be mounted at `path` as written ("" if it may): an absolute path, of plain names, not the system's. */
+export function folderPathProblem(path: string): string {
+  if (!path.startsWith("/")) return "a folder's path begins with /";
+  const parts = path.split("/").filter(Boolean);
+  if (parts.length === 0) return "/ is the system's";
+  if (parts.some((p) => p === "." || p === ".." || p.includes("\0") || p.includes("\t") || p.includes("\n"))) return "a path of plain names, please";
+  if (path !== `/${parts.join("/")}`) return `write it as /${parts.join("/")}`;
+  if (SYSTEM_TOPS.includes(parts[0]!)) return `/${parts[0]} is the system's`;
+  if (parts[0] === "home" && parts.length === 1) return "/home itself is chosen above, as Home";
+  if (parts[0] === "home" && parts[1] === ".unsaved") return "/home/.unsaved is the system's";
+  return "";
+}

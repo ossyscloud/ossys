@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+# A small pkg-config for the X ports (the build machine's never sees them). It reads .pc files from
+# PKG_CONFIG_LIBDIR (colon-separated) and answers what autoconf's PKG_CHECK_MODULES and the X.Org
+# configure scripts ask: --exists, --modversion, --cflags, --libs (with --static), --variable,
+# --atleast-version and version constraints written after a name ("xproto >= 7.0.17").
+# Libraries that are ported here without a .pc file (zlib, OpenSSL's libcrypto) are known by name.
+import os
+import re
+import sys
+
+KNOWN = {
+    "zlib": ("1.4", "", "-lz"),
+    "libcrypto": ("3.5.9", "", "-lcrypto"),
+    "openssl": ("3.5.9", "", "-lssl -lcrypto"),
+}
+
+
+def vkey(v):
+    return [int(p) if p.isdigit() else p for p in re.split(r"[.\-]", v)]
+
+
+def cmp(a, b):
+    ka, kb = vkey(a), vkey(b)
+    for x, y in zip(ka, kb):
+        if x == y:
+            continue
+        if isinstance(x, int) and isinstance(y, int):
+            return -1 if x < y else 1
+        return -1 if str(x) < str(y) else 1
+    return (len(ka) > len(kb)) - (len(ka) < len(kb))
+
+
+def find(name):
+    for d in os.environ.get("PKG_CONFIG_LIBDIR", os.environ.get("PKG_CONFIG_PATH", "")).split(":"):
+        p = os.path.join(d, name + ".pc")
+        if d and os.path.isfile(p):
+            return p
+    return None
+
+
+cache = {}
+
+
+def load(name):
+    if name in cache:
+        return cache[name]
+    p = find(name)
+    if p is None:
+        if name in KNOWN:
+            v, c, l = KNOWN[name]
+            pc = {"vars": {}, "Version": v, "Cflags": c, "Libs": l, "Requires": "", "Requires.private": "", "Libs.private": ""}
+        else:
+            pc = None
+    else:
+        vars = {"pcfiledir": os.path.dirname(p)}
+        fields = {}
+
+        def sub(s):
+            return re.sub(r"\$\{(\w+)\}", lambda m: vars.get(m.group(1), ""), s)
+
+        for line in open(p):
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            m = re.match(r"^([\w.]+)\s*=\s*(.*)$", line)
+            if m and ":" not in line.split("=", 1)[0]:
+                vars[m.group(1)] = sub(m.group(2))
+                continue
+            m = re.match(r"^([\w.]+)\s*:\s*(.*)$", line)
+            if m:
+                fields[m.group(1)] = sub(m.group(2))
+        pc = {"vars": vars, **{k: fields.get(k, "") for k in ("Version", "Cflags", "Libs", "Requires", "Requires.private", "Libs.private")}}
+    cache[name] = pc
+    return pc
+
+
+def parse_reqs(s):
+    out = []
+    toks = re.findall(r"[^\s,<>=!]+|[<>=!]=?", s)
+    i = 0
+    while i < len(toks):
+        name, op, ver = toks[i], None, None
+        if i + 2 < len(toks) and toks[i + 1] in ("<", "<=", "=", ">=", ">", "!="):
+            op, ver = toks[i + 1], toks[i + 2]
+            i += 3
+        else:
+            i += 1
+        out.append((name, op, ver))
+    return out
+
+
+def ok(v, op, want):
+    if op is None:
+        return True
+    c = cmp(v, want)
+    return {"<": c < 0, "<=": c <= 0, "=": c == 0, ">=": c >= 0, ">": c > 0, "!=": c != 0}[op]
+
+
+def closure(names):
+    seen, order = set(), []
+
+    def walk(n):
+        if n in seen:
+            return
+        seen.add(n)
+        pc = load(n)
+        if pc is None:
+            return
+        order.append(n)
+        reqs = pc["Requires"] + "," + pc["Requires.private"]
+        for r, _, _ in parse_reqs(reqs):
+            walk(r)
+
+    for n in names:
+        walk(n)
+    return order
+
+
+def dedup(flags):
+    out = []
+    for f in flags:
+        if f not in out or f.startswith("-l"):
+            out.append(f)
+    # keep the last copy of each -l so that static link order works
+    res = []
+    for i, f in enumerate(out):
+        if f.startswith("-l") and f in out[i + 1:]:
+            continue
+        res.append(f)
+    return res
+
+
+def main(argv):
+    opts, mods = [], []
+    for a in argv:
+        (opts if a.startswith("--") else mods).append(a)
+    o = {a.split("=", 1)[0]: (a.split("=", 1)[1] if "=" in a else True) for a in opts}
+    if "--version" in o:
+        print("0.29.2")
+        return 0
+    if "--atleast-pkgconfig-version" in o:
+        return 0
+    reqs = parse_reqs(" ".join(mods))
+    errs = "--print-errors" in o or "--short-errors" in o
+    for n, op, v in reqs:
+        pc = load(n)
+        if pc is None:
+            if errs:
+                print(f"Package {n} was not found in the pkg-config search path.", file=sys.stderr)
+            return 1
+        if not ok(pc["Version"], op, v):
+            if errs:
+                print(f"Requested '{n} {op} {v}' but version of {n} is {pc['Version']}", file=sys.stderr)
+            return 1
+        if "--atleast-version" in o and not ok(pc["Version"], ">=", o["--atleast-version"]):
+            return 1
+        if "--exact-version" in o and not ok(pc["Version"], "=", o["--exact-version"]):
+            return 1
+        if "--max-version" in o and not ok(pc["Version"], "<=", o["--max-version"]):
+            return 1
+    names = [n for n, _, _ in reqs]
+    if "--modversion" in o:
+        for n in names:
+            print(load(n)["Version"])
+        return 0
+    if "--variable" in o:
+        for n in names:
+            print(load(n)["vars"].get(o["--variable"], ""))
+        return 0
+    out = []
+    order = closure(names)
+    if "--cflags" in o or "--cflags-only-I" in o:
+        for n in order:
+            out += load(n)["Cflags"].split()
+        out = [f for f in out if f not in ("-I/usr/include",)]
+    if "--libs" in o or "--libs-only-l" in o or "--libs-only-L" in o:
+        for n in order:
+            pc = load(n)
+            out += pc["Libs"].split() + pc["Libs.private"].split()
+    if out:
+        print(" ".join(dedup(out)))
+    else:
+        print()
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

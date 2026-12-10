@@ -1,0 +1,9 @@
+{
+  "name": "posix",
+  "title": "POSIX programs",
+  "version": "system",
+  "kind": "in-worker",
+  "imports": "ossys",
+  "fixed": true,
+  "note": "Programs built with ossys-cc: the shells, Python, the desktop's own programs. The system is built on it, so it cannot be turned off."
+}

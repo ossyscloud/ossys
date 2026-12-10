@@ -1,0 +1,21 @@
+/* ossys: riscv32's, but for `_Addr`, which is long: clang's size_t for wasm32 is unsigned long
+   (ptrdiff_t and intptr_t long). C does not tell the two apart (both are 32 bits), C++ does:
+   `operator new(size_t)` and every mangled name with a size_t in it. */
+#define _Addr long
+#define _Int64 long long
+#define _Reg int
+
+#define __BYTE_ORDER 1234
+#define __LONG_MAX 0x7fffffffL
+
+#ifndef __cplusplus
+TYPEDEF int wchar_t;
+#endif
+
+TYPEDEF int blksize_t;
+TYPEDEF unsigned int nlink_t;
+
+TYPEDEF float float_t;
+TYPEDEF double double_t;
+
+TYPEDEF struct { long long __ll; long double __ld; } max_align_t;

@@ -1,0 +1,440 @@
+{
+  "format": "ossys-templates",
+  "version": 1,
+  "windows": {
+    "palette": {
+      "title": "Gadgets",
+      "layout": "absolute",
+      "width": 284,
+      "height": 232,
+      "flags": {
+        "closable": false
+      },
+      "help": "WinEd's gadgets: click one to add it to the window being edited, or drag it there.",
+      "gadgets": [
+        {
+          "type": "labelbox",
+          "name": "gadgets",
+          "text": "Add a gadget",
+          "x": 0,
+          "y": 0,
+          "width": 284,
+          "height": 160
+        },
+        {
+          "type": "button",
+          "name": "add-label",
+          "text": "Label",
+          "help": "Adds a label to the window being edited.",
+          "x": 10,
+          "y": 24,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-button",
+          "text": "Button",
+          "help": "Adds a button to the window being edited.",
+          "x": 100,
+          "y": 24,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-option",
+          "text": "Option",
+          "help": "Adds a option to the window being edited.",
+          "x": 190,
+          "y": 24,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-radio",
+          "text": "Radio",
+          "help": "Adds a radio to the window being edited.",
+          "x": 10,
+          "y": 56,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-field",
+          "text": "Field",
+          "help": "Adds a field to the window being edited.",
+          "x": 100,
+          "y": 56,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-number",
+          "text": "Number",
+          "help": "Adds a number to the window being edited.",
+          "x": 190,
+          "y": 56,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-popup",
+          "text": "Pop-up",
+          "help": "Adds a pop-up to the window being edited.",
+          "x": 10,
+          "y": 88,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-display",
+          "text": "Display",
+          "help": "Adds a display to the window being edited.",
+          "x": 100,
+          "y": 88,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-labelbox",
+          "text": "Label box",
+          "help": "Adds a label box to the window being edited.",
+          "x": 190,
+          "y": 88,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-sprite",
+          "text": "Sprite",
+          "help": "Adds a sprite to the window being edited.",
+          "x": 10,
+          "y": 120,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-slider",
+          "text": "Slider",
+          "help": "Adds a slider to the window being edited.",
+          "x": 100,
+          "y": 120,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "add-heading",
+          "text": "Heading",
+          "help": "Adds a heading to the window being edited.",
+          "x": 190,
+          "y": 120,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "number",
+          "name": "grid",
+          "text": "Grid",
+          "value": "4",
+          "options": [
+            "1",
+            "64"
+          ],
+          "help": "Gadgets dragged in the window being edited snap to this many pixels.",
+          "x": 0,
+          "y": 172,
+          "width": 150,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "delete",
+          "text": "Delete",
+          "help": "Deletes the selected gadgets.",
+          "x": 200,
+          "y": 172,
+          "width": 84,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "window",
+          "text": "Window...",
+          "help": "The window's own properties: title, layout, size, where it opens.",
+          "x": 0,
+          "y": 204,
+          "width": 120,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "undo",
+          "text": "Undo",
+          "help": "Takes back the last change to the file (F8).",
+          "x": 128,
+          "y": 204,
+          "width": 74,
+          "height": 26
+        },
+        {
+          "type": "button",
+          "name": "redo",
+          "text": "Redo",
+          "help": "Puts back the change last taken back (F9).",
+          "x": 210,
+          "y": 204,
+          "width": 74,
+          "height": 26
+        }
+      ]
+    },
+    "gadget": {
+      "title": "Gadget properties",
+      "layout": "auto",
+      "flags": {
+        "closable": false
+      },
+      "help": "The selected gadget's properties: a change shows at once in the window being edited.",
+      "gadgets": [
+        {
+          "type": "field",
+          "name": "name",
+          "text": "Name",
+          "help": "The gadget's name: what the program knows it by."
+        },
+        {
+          "type": "popup",
+          "name": "type",
+          "text": "Type",
+          "options": [
+            "label",
+            "button",
+            "option",
+            "radio",
+            "field",
+            "number",
+            "popup",
+            "display",
+            "labelbox",
+            "sprite",
+            "slider",
+            "heading"
+          ],
+          "help": "What kind of gadget it is.",
+          "join": true
+        },
+        {
+          "type": "field",
+          "name": "text",
+          "text": "Text",
+          "help": "Its label, or a button's text."
+        },
+        {
+          "type": "field",
+          "name": "value",
+          "text": "Value",
+          "help": "Its value to begin with: on or off for an option or a radio, a sprite's name for a sprite.",
+          "join": true
+        },
+        {
+          "type": "field",
+          "name": "options",
+          "text": "Options",
+          "help": "For a pop-up, the choices; for a number or a slider, the least and the most. Separated by commas."
+        },
+        {
+          "type": "field",
+          "name": "group",
+          "text": "Radio group",
+          "help": "Radios with the same group: choosing one puts the others off.",
+          "join": true
+        },
+        {
+          "type": "field",
+          "name": "help",
+          "text": "Help",
+          "help": "What interactive help says about it."
+        },
+        {
+          "type": "number",
+          "name": "x",
+          "text": "X",
+          "options": [
+            "-4096",
+            "8192"
+          ]
+        },
+        {
+          "type": "number",
+          "name": "y",
+          "text": "Y",
+          "options": [
+            "-4096",
+            "8192"
+          ],
+          "join": true
+        },
+        {
+          "type": "number",
+          "name": "width",
+          "text": "Width",
+          "options": [
+            "0",
+            "8192"
+          ]
+        },
+        {
+          "type": "number",
+          "name": "height",
+          "text": "Height",
+          "options": [
+            "0",
+            "8192"
+          ],
+          "join": true
+        },
+        {
+          "type": "option",
+          "name": "join",
+          "text": "On the row before (auto)",
+          "help": "In an auto window: on the same row as the gadget before it."
+        },
+        {
+          "type": "number",
+          "name": "span",
+          "text": "Share of row",
+          "options": [
+            "0",
+            "100"
+          ],
+          "join": true
+        },
+        {
+          "type": "heading",
+          "name": "vhead",
+          "text": "Validation",
+          "help": "What a field or number keeps to: typing is kept to the allowed characters and length; the rest is checked when a button that checks values is pressed."
+        },
+        {
+          "type": "field",
+          "name": "allow",
+          "text": "Allowed characters",
+          "help": "Characters and ranges, such as 0-9a-f. Empty: any."
+        },
+        {
+          "type": "number",
+          "name": "length",
+          "text": "Most characters",
+          "options": [
+            "0",
+            "4096"
+          ],
+          "help": "0: any length.",
+          "join": true
+        },
+        {
+          "type": "field",
+          "name": "vmin",
+          "text": "Least",
+          "help": "The least number it may be. Empty: no least."
+        },
+        {
+          "type": "field",
+          "name": "vmax",
+          "text": "Most",
+          "help": "The most it may be. Empty: no most.",
+          "join": true
+        },
+        {
+          "type": "option",
+          "name": "required",
+          "text": "Must be given"
+        },
+        {
+          "type": "field",
+          "name": "message",
+          "text": "Message",
+          "help": "What is said when the value is refused. Empty: a sentence made from the rules.",
+          "join": true
+        }
+      ]
+    },
+    "window": {
+      "title": "Window properties",
+      "layout": "auto",
+      "flags": {
+        "closable": true
+      },
+      "help": "The properties of the window being edited: a change shows at once.",
+      "gadgets": [
+        {
+          "type": "field",
+          "name": "wtitle",
+          "text": "Title"
+        },
+        {
+          "type": "popup",
+          "name": "layout",
+          "text": "Layout",
+          "options": [
+            "absolute",
+            "auto"
+          ],
+          "help": "Absolute: every gadget where it is placed. Auto: in rows, in order."
+        },
+        {
+          "type": "number",
+          "name": "wwidth",
+          "text": "Width",
+          "options": [
+            "0",
+            "8192"
+          ]
+        },
+        {
+          "type": "number",
+          "name": "wheight",
+          "text": "Height",
+          "options": [
+            "0",
+            "8192"
+          ],
+          "join": true
+        },
+        {
+          "type": "field",
+          "name": "wx",
+          "text": "Opens at X",
+          "help": "Where the window opens: its contents' left on the desktop. Empty (with Y): where the desktop chooses."
+        },
+        {
+          "type": "field",
+          "name": "wy",
+          "text": "Y",
+          "help": "Where the window opens: its contents' top on the desktop. Empty (with X): where the desktop chooses.",
+          "join": true
+        },
+        {
+          "type": "option",
+          "name": "closable",
+          "text": "Close icon"
+        },
+        {
+          "type": "field",
+          "name": "whelp",
+          "text": "Help"
+        }
+      ]
+    }
+  }
+}

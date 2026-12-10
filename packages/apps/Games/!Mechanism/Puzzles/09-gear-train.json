@@ -1,0 +1,22 @@
+{
+  "title": "Gear train",
+  "goal": "Get the ball into the bucket.",
+  "hints": ["The small gear on the left is driven by a motor.", "A gear dropped between two others meshes with both."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "gear", "id": "motor", "variant": "small", "x": 4, "y": 7, "motor": 2.5},
+    {"part": "gear", "id": "arm", "variant": "large", "x": 6.8, "y": 7, "arm": 2.4, "angle": -90},
+    {"part": "beam", "x": 9.55, "y": 4.25, "length": 4.7},
+    {"part": "ball", "id": "ball", "variant": "medium", "x": 7.6, "y": 4.9},
+    {"part": "bucket", "id": "bucket", "x": 13.2, "y": 0.3},
+    {"part": "beam", "x": 14.35, "y": 3, "length": 5.4, "angle": 90}
+  ],
+  "tray": [
+    {"part": "gear", "variant": "small", "count": 1},
+    {"part": "gear", "variant": "large", "count": 1}
+  ],
+  "win": {"type": "bucket", "part": "ball", "bucket": "bucket"},
+  "solution": [
+    {"part": "gear", "variant": "small", "x": 5.2, "y": 7}
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "title": "Mail",
+  "sprite": "!mail",
+  "order": 140,
+  "style": "both",
+  "live": true,
+  "controls": [
+    ["field", "mail.client-id", "Application (client) ID", "", null],
+    ["field", "mail.tenant", "Tenant (\"common\", \"organizations\", or your directory's ID or domain)", "common", null],
+    ["label", "", "Mail reads and sends Microsoft 365 and Outlook.com mail, and keeps their calendars (Calendar), through Microsoft Graph, with no relay helper. One registration serves every account Mail signs in to. It needs an application registered in Microsoft Entra (Azure): platform Single-page application, redirect URI this OSSys's address followed by /oauth/callback.html, delegated permissions Mail.ReadWrite, Mail.Send, Calendars.ReadWrite, User.Read and offline_access. Its Application (client) ID goes here.", "", null]
+  ]
+}

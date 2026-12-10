@@ -1,0 +1,47 @@
+// The plain form of an application's !Run, as the modules read it (launch.ts). The
+// Filer's reading in C (packages/apps/!Filer/plain.c) is held to the same cases by
+// packages/personalities/test/run-plain.test.ts.
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { applicationOf, plainRun, runImagesOf } from "../src/launch.ts";
+import { matches, offIn, parseManifest, refusal, type Manifest } from "../src/personalities.ts";
+
+interface Case { name: string; script: string; path?: string; app?: string; expect: { argv: string[]; rest: boolean; set: [string, string][] } | null }
+const { cases } = JSON.parse(readFileSync(new URL("./fixtures/plain-run.json", import.meta.url), "utf8")) as { cases: Case[] };
+
+describe("an application's !Run of the plain form", () => {
+  it.each(cases.map((c) => [c.name, c] as const))("%s", (_name, c) => {
+    expect(plainRun(c.script, c.path ?? "/apps/!Ex/!Run", c.app ?? "/apps/!Ex")).toEqual(c.expect);
+  });
+
+  it("is an application's only: its !Run in a directory named !Something", () => {
+    expect(applicationOf("/apps/!Edit/!Run")).toBe("/apps/!Edit");
+    expect(runImagesOf("/apps/Games/!X/!Run")).toEqual(["/apps/Games/!X/!RunImage", "/apps/Games/!X/!RunImage.py", "/apps/Games/!X/!RunImage.js"]);
+    expect([applicationOf("/bin/!Run"), applicationOf("/apps/!/!Run"), applicationOf("/apps/!Edit/!Run.py"), applicationOf("!Edit/!Run"), runImagesOf("").length]).toEqual([null, null, null, null, 0]);
+  });
+});
+
+describe("the personalities' manifests and recognition table", () => {
+  it("reads the system's manifests, refuses ill-formed ones, and matches by name and magic, never WebAssembly or #!", () => {
+    const dir = new URL("../../image/root/usr/lib/personalities/", import.meta.url);
+    const read = (url: URL, name: string) => parseManifest(readFileSync(url, "utf8"), name) as Manifest;
+    const all = readdirSync(dir).map((n) => read(new URL(n, dir), n));
+    expect(all.map((m) => [m.name, m.kind, !!m.fixed])).toEqual([["node", "in-worker", false], ["posix", "in-worker", true], ["wasi", "in-worker", false]]);
+    // A confined personality's, as a component brings one (each component's tests read its own manifest so).
+    const emu = parseManifest(JSON.stringify({ name: "emu", title: "Emulated programs", version: "0.1.0", kind: "confined", program: "/usr/bin/emu",
+      launch: ["/usr/bin/emu", "-run"], recognise: [{ suffix: [",ab1", ",ab2"] }, { extensions: ["emu"] }] }), "emu.json") as Manifest;
+    expect([emu.name, emu.kind, !!emu.fixed]).toEqual(["emu", "confined", false]);
+    const text = new TextEncoder().encode("PRINT 1\n");
+    expect(["prog,ab1", "!Run,AB2", "x.emu"].map((n) => emu.recognise!.some((r) => matches(r, n, text)))).toEqual([true, true, true]);
+    expect(["prog,ab3", "prog", "ab1"].map((n) => emu.recognise!.some((r) => matches(r, n, text)))).toEqual([false, false, false]);
+    expect(refusal(emu)).toBe("Emulated programs are turned off (Configure ▸ System ▸ Personalities)");
+    // Magic at an offset under a mask; WebAssembly and "#!" are never claimed, whatever a rule says.
+    const st = { magic: "601a", offset: 1, mask: "ffff" };
+    expect([matches(st, "a.prg", Uint8Array.of(0, 0x60, 0x1a)), matches(st, "a.prg", Uint8Array.of(0x60, 0x1a)), matches({ suffix: [".wasm"] }, "a.wasm", Uint8Array.of(0, 0x61, 0x73, 0x6d)), matches({ suffix: [".sh"] }, "a.sh", new TextEncoder().encode("#!/bin/sh"))]).toEqual([true, false, false, false]);
+    const bad = (m: object, name = "x.json") => parseManifest(JSON.stringify(m), name);
+    const ok = { name: "x", title: "X programs", version: "0.1.0", kind: "confined", launch: ["/bin/x"], recognise: [{ suffix: [",x"] }] };
+    expect(typeof bad(ok)).toBe("object");
+    expect([bad(ok, "y.json"), bad({ ...ok, launch: ["x"] }), bad({ ...ok, recognise: [{}] }), bad({ ...ok, recognise: [{ magic: "zz" }] }), bad({ ...ok, fixed: true }), bad({ ...ok, kind: "other" })].every((r) => typeof r === "string")).toBe(true);
+    expect([...offIn(" node, emu,,")]).toEqual(["node", "emu"]);
+  });
+});

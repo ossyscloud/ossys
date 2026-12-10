@@ -1,0 +1,9 @@
+{
+  "name": "Modern",
+  "style": "Modern",
+  "about": "After the ROX Desktop: flatter, lighter greys, white viewers, the title on the left with small round buttons on the right, names coloured by kind, and a blue backdrop.",
+  "title-bar": ["title", "iconise", "toggle", "close"],
+  "title-align": "left",
+  "backdrop": "Lagoon",
+  "kind-colours": true
+}

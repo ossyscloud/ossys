@@ -1,0 +1,74 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "applet": {
+      "class": "Iconbar",
+      "text": "the clock",
+      "side": "right",
+      "applet": true,
+      "menu": "menu",
+      "event": "open"
+    },
+    "menu": {
+      "class": "Menu",
+      "title": "Clock",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "style",
+          "text": "Style",
+          "submenu": "style"
+        },
+        {
+          "name": "seconds",
+          "text": "Seconds",
+          "event": "seconds"
+        },
+        {
+          "name": "twelve",
+          "text": "12-hour clock",
+          "event": "twelve"
+        },
+        {
+          "name": "configure",
+          "text": "Configure...",
+          "event": "configure"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "event": "quit"
+        }
+      ]
+    },
+    "style": {
+      "class": "Menu",
+      "title": "Style",
+      "entries": [
+        {
+          "name": "digital",
+          "text": "Digital",
+          "event": "digital"
+        },
+        {
+          "name": "analogue",
+          "text": "Analogue",
+          "event": "analogue"
+        }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "Clock",
+      "purpose": "The time, in a window or on the icon bar",
+      "licence": "BSD-3-Clause",
+      "version": "0.3.0",
+      "sprite": "!clock"
+    }
+  }
+}

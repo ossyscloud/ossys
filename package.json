@@ -1,0 +1,42 @@
+{
+  "name": "ossys",
+  "private": true,
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @ossys/desktop dev",
+    "build": "pnpm --filter @ossys/desktop exec vite build --config ../sandbox/vite.config.ts && pnpm --filter @ossys/desktop build",
+    "sandbox": "pnpm --filter @ossys/desktop exec vite --config ../sandbox/vite.config.ts",
+    "preview": "pnpm --filter @ossys/desktop preview",
+    "ossys": "node packages/cli/src/main.ts",
+    "lint": "eslint .",
+    "typecheck": "pnpm -r typecheck && tsc -p tsconfig.json && tsc -p packages/quickjs/tsconfig.json && tsc -p packages/node/example/tsconfig.json && tsc -p packages/sandbox/tsconfig.json",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "conformance": "./scripts/conformance/run.sh",
+    "bench": "./scripts/bench.sh",
+    "check": "./scripts/check.sh",
+    "check:full": "./scripts/check.sh --full",
+    "programs": "./scripts/build-programs.sh",
+    "generate": "pnpm --filter @ossys/abi generate",
+    "image": "./toolchains/musl/build.sh && ./scripts/build-programs.sh && pnpm ports && pnpm --filter @ossys/image build",
+    "sysroot": "./toolchains/musl/build.sh",
+    "ports": "node scripts/components.ts run",
+    "components": "node scripts/components.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@ossys/test-kit": "workspace:*",
+    "@playwright/test": "1.65.1",
+    "@types/node": "^26.6.6",
+    "eslint": "^10.15.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.1"
+  }
+}

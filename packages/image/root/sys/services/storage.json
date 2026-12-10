@@ -1,0 +1,8 @@
+{
+  "name": "Storage",
+  "version": "0.2.0",
+  "program": "/apps/Utilities/!Storage/!Run",
+  "provides": ["applet:Storage"],
+  "start": "manual",
+  "restart": "never"
+}

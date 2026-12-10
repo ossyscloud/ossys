@@ -1,0 +1,4 @@
+#!/bin/sh
+# browse [address or file]: the web browser, !Browse, from the command line. The page goes to the
+# Browse that is running, or Browse starts with it.
+exec '/apps/Internet/!Browse/!RunImage' "$@"

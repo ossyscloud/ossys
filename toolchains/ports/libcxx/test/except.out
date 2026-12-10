@@ -1,0 +1,29 @@
+  destroyed: an even frame
+  destroyed: an odd frame
+  destroyed: an even frame
+  destroyed: an odd frame
+caught by its base class: the bottom was reached
+  destroyed: an even frame
+  destroyed: an odd frame
+inner handler: code 42
+outer handler: code 43
+an int: 7
+something, caught by catch (...)
+out_of_range from vector::at
+invalid_argument from stoi
+a logic_error from map::at
+thrown again: kept for later, code 5
+a computing loop in a try block: the alarm rang
+  destroyed: an even frame
+system() in a handler: 4
+longjmp: back with 4
+fork, from inside a try block:
+  destroyed: an even frame
+  destroyed: an odd frame
+  destroyed: an even frame
+  child: caught code 42
+  destroyed: the frame that forked
+  child: leaving with 3
+  destroyed: the frame that forked
+  parent: the child returned 3
+uncaught in a child: aborted

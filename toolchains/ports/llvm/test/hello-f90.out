@@ -1,0 +1,4 @@
+ hello from Fortran inside OSSys
+sum 1..10 = 55, sum(v*v) = 55
+area of the unit circle =  3.14159
+z = ( 5.0,  5.0)

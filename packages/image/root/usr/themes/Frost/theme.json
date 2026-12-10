@@ -1,0 +1,9 @@
+{
+  "name": "Frost",
+  "style": "Modern",
+  "about": "Windows with rounded top corners; the icon bar, menus and the window switcher of frosted glass, showing a blurred, tinted view of what is behind them, and glass title bars if Look and feel asks for them.",
+  "title-bar": ["title", "iconise", "toggle", "close"],
+  "title-align": "left",
+  "backdrop": "Dusk",
+  "kind-colours": true
+}

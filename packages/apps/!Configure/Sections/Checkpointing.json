@@ -1,0 +1,9 @@
+{
+  "title": "Checkpointing",
+  "sprite": "checkpointing",
+  "order": 108,
+  "style": "both",
+  "live": false,
+  "form": "checkpointing",
+  "controls": []
+}

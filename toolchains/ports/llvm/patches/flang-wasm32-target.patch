@@ -1,0 +1,63 @@
+flang: code generation specifics for wasm32 (complex arguments byval, complex results sret,
+as clang does for wasm32). Without it flang stops with "target not implemented" for any wasm32
+triple. Written for this port.
+
+--- a/flang/lib/Optimizer/CodeGen/Target.cpp	2026-11-30 23:50:28.405078805 +0000
++++ b/flang/lib/Optimizer/CodeGen/Target.cpp	2026-11-30 23:50:28.425805921 +0000
+@@ -1893,6 +1893,45 @@
+ };
+ } // namespace
+ 
++//===----------------------------------------------------------------------===//
++// WebAssembly (wasm32) target specifics: the C ABI clang uses for wasm32
++// (clang/lib/CodeGen/Targets/WebAssembly.cpp). A complex value is an aggregate
++// there: passed by a pointer to a copy (byval) and returned through a hidden
++// pointer (sret).
++//===----------------------------------------------------------------------===//
++
++namespace {
++struct TargetWasm32 : public GenericTarget<TargetWasm32> {
++  using GenericTarget::GenericTarget;
++
++  static constexpr int defaultWidth = 32;
++
++  CodeGenSpecifics::Marshalling
++  complexArgumentType(mlir::Location, mlir::Type eleTy) const override {
++    assert(fir::isa_real(eleTy));
++    CodeGenSpecifics::Marshalling marshal;
++    // { t, t }, byval
++    auto structTy =
++        mlir::TupleType::get(eleTy.getContext(), mlir::TypeRange{eleTy, eleTy});
++    marshal.emplace_back(fir::ReferenceType::get(structTy),
++                         AT{/*alignment=*/0, /*byval=*/true});
++    return marshal;
++  }
++
++  CodeGenSpecifics::Marshalling
++  complexReturnType(mlir::Location, mlir::Type eleTy) const override {
++    assert(fir::isa_real(eleTy));
++    CodeGenSpecifics::Marshalling marshal;
++    // { t, t }, sret
++    auto structTy =
++        mlir::TupleType::get(eleTy.getContext(), mlir::TypeRange{eleTy, eleTy});
++    marshal.emplace_back(fir::ReferenceType::get(structTy),
++                         AT{/*alignment=*/0, /*byval=*/false, /*sret=*/true});
++    return marshal;
++  }
++};
++} // namespace
++
+ // Instantiate the overloaded target instance based on the triple value.
+ // TODO: Add other targets to this file as needed.
+ std::unique_ptr<fir::CodeGenSpecifics> fir::CodeGenSpecifics::get(
+@@ -1956,6 +1995,10 @@
+     return std::make_unique<TargetNVPTX>(ctx, std::move(trp),
+                                          std::move(kindMap), targetCPU,
+                                          targetFeatures, targetABI, dl);
++  case llvm::Triple::ArchType::wasm32:
++    return std::make_unique<TargetWasm32>(ctx, std::move(trp),
++                                          std::move(kindMap), targetCPU,
++                                          targetFeatures, targetABI, dl);
+   case llvm::Triple::ArchType::loongarch64:
+     return std::make_unique<TargetLoongArch64>(ctx, std::move(trp),
+                                                std::move(kindMap), targetCPU,

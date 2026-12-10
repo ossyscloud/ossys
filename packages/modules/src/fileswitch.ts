@@ -1,0 +1,840 @@
+// FileSwitch: the file tree. Filing system modules register a root directory with it under a
+// name; mounts place those at paths. It resolves paths across mount points, follows symbolic
+// links (the one place that does) and enforces read-only mounts, then
+// gets out of the way: an opened file is the filing system's own object, so reads and writes do
+// not pass through here. It also keeps the advisory locks of every filing system, by device and
+// inode (locks.ts).
+//
+// Its argument is a list of boot mounts: "/=memfs /tmp=memfs,ro". They take effect as the
+// filing systems register.
+//
+// A confined process reaches only the paths its personality's reach names: every walk checks where it
+// is going (so no "..", link or descriptor from elsewhere leads out), and changes need a path it may change.
+import { CallError, err, FsOpenFlags, NO_GROUP, ok, parseGroups, userBits, type Caller, type FsDescriptor, type FsDescriptorImpl, type FsDirEntry, type FsErrno, type FsFileType, type FsFsStat, type FsLinkFound, type FsMountInfo, type FsStat, type Result } from "@ossys/abi";
+import type { ModuleDefinition } from "@ossys/kernel";
+import { createFifos } from "./fifos.ts";
+import { createLocks } from "./locks.ts";
+import { Watcher, type Resolve } from "./watches.ts";
+import { formatMtab, type MountRow } from "./mounttable.ts";
+
+interface Mount { path: string[]; filesystem: string; readOnly: boolean }
+interface Located { mount: Mount; root: FsDescriptor; rel: string }
+
+const WRITING = FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate | FsOpenFlags.append;
+const show = (path: string[]) => `/${path.join("/")}`;
+const startsWith = (path: string[], prefix: string[]) => prefix.every((p, i) => path[i] === p);
+/** How many symbolic links one path may lead through (Linux's limit). */
+const MAX_LINKS = 40;
+
+/** Splits an absolute path into components, resolving "." and "..". Null if it is not absolute. */
+export function splitAbsolute(path: string): string[] | null {
+  if (!path.startsWith("/")) return null;
+  const out: string[] = [];
+  for (const part of path.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") out.pop();
+    else out.push(part);
+  }
+  return out;
+}
+
+/**
+ * What a confined caller may do with what a path names: "rw" or "ro" inside one of its paths (the
+ * longest that holds it); "pass" for a directory on the way to one (seen, never changed); null for anything else, which
+ * is not there for it. Anyone else: "rw". (The kernel's worker passes the caller itself, so FileSwitch must stay there.)
+ */
+export function reachOf(caller: Caller | undefined, abs: readonly string[]): "rw" | "ro" | "pass" | null {
+  const files = caller?.confined?.files;
+  if (!files) return "rw";
+  let best = -1, rw = false, pass = false;
+  for (const [path, writable] of files) {
+    const at = splitAbsolute(path) ?? [];
+    if (at.length <= abs.length && startsWith(abs as string[], at)) { if (at.length > best) { best = at.length; rw = writable; } }
+    else if (at.length > abs.length && startsWith(at, abs as string[])) pass = true;
+  }
+  return best >= 0 ? (rw ? "rw" : "ro") : pass ? "pass" : null;
+}
+
+/** A file opened for reading where a confined caller may not change things, on a filing system that may: it refuses every change, fchmod's too. */
+const READ_ONLY = new Set(["write", "setSize", "setModeAt", "setTimeAt", "setTimesAt", "setLinkTimeAt", "createDirAt", "unlinkAt", "removeDirAt", "renameAt", "linkAt", "symlinkAt", "makeNodeAt"]);
+function readOnlyFile(file: FsDescriptor): object {
+  return new Proxy({}, { get: (_, k) => (typeof k !== "string" ? undefined : READ_ONLY.has(k) ? () => err("rofs")
+    : k === "drop" ? () => file.dropAsync() : (...a: unknown[]) => (file as unknown as Record<string, (...b: unknown[]) => unknown>)[`${k}Async`]?.(...a.slice(0, -1))) });
+}
+
+/** Components with every ".." taken off against what comes before it, as written. */
+const collapse = (parts: string[]): string[] => {
+  const out: string[] = [];
+  for (const p of parts) if (p === "..") out.pop(); else out.push(p);
+  return out;
+};
+
+/**
+ * `base`, a physical path (no links in it), followed by the names of `path`. A ".." before any
+ * name of `path` is taken off against `base`; one after a name is kept, to be walked, since that
+ * name may be a link (POSIX: "link/.." is the parent of what the link points to). With `climb`
+ * false, a path that would go above `base` as written is null (a literal path may not climb out
+ * of the directory it is given to); with it true, ".." at the root is the root.
+ */
+export function joinPath(base: string[], path: string, climb: boolean): string[] | null {
+  const out = [...base];
+  let depth = base.length;
+  let named = false;
+  for (const part of path.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      if (!climb && depth <= base.length) return null;
+      if (named) out.push(".."); // (walked: at the root it stays there)
+      else if (depth === 0) continue;
+      else out.pop();
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    named = true;
+    depth += 1;
+    out.push(part);
+  }
+  return out;
+}
+
+/**
+ * A path made ready for a filing system: where it falls, and the path within that filing system
+ * (`rel`, with any ".." kept; `names` its components). `abs` is the path with ".." taken off as
+ * written, which is where it really leads when the filing system's walk meets no link on the way.
+ */
+interface Plan { abs: string[]; at: Located | null; rel: string; names: string[] }
+
+class FileSwitch {
+  readonly roots = new Map<string, FsDescriptor>();
+  /** Who registered each filing system: a module's title. */
+  readonly providers = new Map<string, string>();
+  readonly mounts: Mount[] = [];
+  /** The named pipes open now (fifos.ts). */
+  fifos: ReturnType<typeof createFifos> | null = null;
+  /** Who is using OSSys, when told: /etc/passwd and /etc/group name them. */
+  user: { name: string; uid: number; gid: number } | null = null;
+  /** The groups the gate's admin put them in: /etc/group lists them, and a group's directory of the image is theirs to read. */
+  groups: { name: string; gid: number }[] = [];
+  /** Those groups' gids, for userBits. */
+  get gids(): number[] { return this.groups.map((g) => g.gid); }
+
+  /** The files of /etc made up here (see MADE). */
+  get made(): Map<string, bigint> { return this.user ? MADE : MTAB_ONLY; }
+  /** Whether a path is one of them. */
+  isMade(path: string[]): boolean { return path.length === 2 && path[0] === "etc" && this.made.has(path[1]!); }
+
+  /** The mount a path falls under (the longest matching prefix) and the path within it. */
+  locate(path: string[]): Located | null {
+    let best: Mount | null = null;
+    for (const m of this.mounts) {
+      if (this.roots.has(m.filesystem) && startsWith(path, m.path) && (!best || m.path.length > best.path.length)) best = m;
+    }
+    if (!best) return null;
+    return { mount: best, root: this.roots.get(best.filesystem)!, rel: path.slice(best.path.length).join("/") || "." };
+  }
+
+  /** Names of mount points directly inside `path`, whether or not the directory exists beneath. */
+  mountNamesIn(path: string[]): string[] {
+    const names = new Set<string>();
+    for (const m of this.mounts) {
+      if (this.roots.has(m.filesystem) && m.path.length > path.length && startsWith(m.path, path)) names.add(m.path[path.length]!);
+    }
+    return [...names];
+  }
+
+  /**
+   * Where a path from the root falls. A path with no ".." in it is one filing system's whatever
+   * it holds (the walk there finds any link). One with ".." is handed over whole only if every
+   * step of it, as written, stays inside that one mount; otherwise null, and the caller finds the
+   * directory before the ".." first.
+   */
+  plan(comps: string[]): Plan | null {
+    if (!comps.includes("..")) {
+      const at = this.locate(comps);
+      return { abs: comps, at, rel: at?.rel ?? ".", names: at ? comps.slice(at.mount.path.length) : [] };
+    }
+    const abs = collapse(comps);
+    const at = this.locate(abs);
+    if (!at) return null;
+    const top = at.mount.path;
+    if (!startsWith(comps, top) || comps.slice(0, top.length).includes("..")) return null;
+    let depth = top.length;
+    for (let i = top.length; i < comps.length; i++) {
+      depth += comps[i] === ".." ? -1 : 1;
+      // Not above the mount's root, and not through a mount point beneath it. (A ".." goes back
+      // to a place already passed, so only names need looking at.)
+      if (depth < top.length) return null;
+      if (comps[i] !== ".." && this.locate(collapse(comps.slice(0, i + 1)))?.mount !== at.mount) return null;
+    }
+    const names = comps.slice(top.length);
+    return { abs, at, rel: names.join("/") || ".", names };
+  }
+}
+
+/** A filing system that has gone away (its module was killed) reads as an I/O error. */
+async function guard<T>(call: Promise<Result<T, FsErrno>>): Promise<Result<T, FsErrno>> {
+  try {
+    return await call;
+  } catch (e) {
+    if (e instanceof CallError) return err("io");
+    throw e;
+  }
+}
+
+/** A call of a method some filing systems leave out: `absent` if this one has not got it. */
+async function optional<T>(call: () => Promise<Result<T, FsErrno>>, absent: () => Promise<Result<T, FsErrno>> | Result<T, FsErrno>): Promise<Result<T, FsErrno>> {
+  try {
+    return await call();
+  } catch (e) {
+    if (e instanceof CallError && e.status === "no-such-method") return absent();
+    if (e instanceof CallError) return err("io");
+    throw e;
+  }
+}
+
+/** FileSwitch's own device number: for directories that exist only because something is mounted beneath. */
+const VIRTUAL_DEV = 1n;
+const VIRTUAL_DIR: FsStat = { kind: "directory", size: 0n, mtimeNs: 0n, mode: 0o555, ino: 0n, dev: VIRTUAL_DEV, nlink: 1 };
+const NO_FS: FsFsStat = { fsType: "fileswitch", label: "fileswitch", dev: VIRTUAL_DEV, blockSize: 4096, blocks: 0n, free: 0n, available: 0n, files: 0n, filesFree: 0n, nameMax: 255, readOnly: true };
+
+/**
+ * The table of mounted filing systems, as the file programs read it: /etc/mtab (musl's
+ * _PATH_MOUNTED, which df falls back on). FileSwitch makes it up each time it is opened from
+ * what is mounted then, so it follows *mount and *unmount. It is read-only, and covers any
+ * file the image has at that path. One line to a mount: "source mount-point type options 0 0",
+ * the source being the filing system's volume name ("image", "ramfs"), the type its kind
+ * ("httpfs", "memfs"), spaces and the like in a path written as octal escapes.
+ */
+const MTAB_PATH = ["etc", "mtab"];
+/**
+ * The files FileSwitch makes up in /etc, by name, with their inode numbers: the mount table, and,
+ * once it has been told who is using OSSys, the users and groups: root, and that
+ * user, with a group of their own. (Not told, the image's own files say the same of `user`, 1000.)
+ */
+const MADE = new Map([["mtab", 0x7fff_0001n], ["passwd", 0x7fff_0002n], ["group", 0x7fff_0003n]]);
+const MTAB_ONLY = new Map([["mtab", 0x7fff_0001n]]);
+
+/** A file made up when it was opened (the mount table, passwd, group), fixed from then on. */
+class MadeFile implements FsDescriptorImpl {
+  readonly #data: Uint8Array;
+  readonly #ino: bigint;
+  #pos = 0;
+  constructor(text: string, ino: bigint) { this.#data = new TextEncoder().encode(text); this.#ino = ino; }
+  read(len: number) {
+    const out = this.#data.slice(this.#pos, this.#pos + len);
+    this.#pos += out.length;
+    return ok(out);
+  }
+  seek(offset: bigint, whence: "set" | "cur" | "end") {
+    const to = (whence === "set" ? 0n : whence === "cur" ? BigInt(this.#pos) : BigInt(this.#data.length)) + offset;
+    if (to < 0n) return err("inval" as const);
+    this.#pos = Number(to);
+    return ok(to);
+  }
+  stat() { return ok<FsStat>({ kind: "regular", size: BigInt(this.#data.length), mtimeNs: BigInt(Date.now()) * 1_000_000n, mode: 0o444, ino: this.#ino, dev: VIRTUAL_DEV, nlink: 1 }); }
+  statFs() { return ok(NO_FS); }
+  write() { return err("rofs" as const); }
+  setSize() { return err("rofs" as const); }
+  readDir() { return err("notdir" as const); }
+  openAt() { return err("notdir" as const); }
+  statAt() { return err("notdir" as const); }
+  createDirAt() { return err("notdir" as const); }
+  unlinkAt() { return err("notdir" as const); }
+  removeDirAt() { return err("notdir" as const); }
+  renameAt() { return err("notdir" as const); }
+  setTimeAt() { return err("notdir" as const); }
+  setModeAt() { return err("notdir" as const); }
+  waitReadable() { return ok(true); }
+  getTerminal() { return err("notty" as const); }
+  setTerminal() { return err("notty" as const); }
+}
+
+/** What a walk is to do when a call answers: follow a link (`ask`: read-link-at says where; or the link itself), or stop. */
+type Follow = "ask" | FsLinkFound | null;
+/** A link before the last name is followed; one at the end is not (lstat, unlink, rename and the rest). */
+const throughLinks = (r: Result<unknown, FsErrno>): Follow => (!r.ok && r.error === "link" ? "ask" : null);
+/** A link anywhere is followed, the last name's too (stat, open). */
+const allLinks = (r: Result<FsStat, FsErrno>): Follow => (!r.ok && r.error === "link") || (r.ok && r.value.kind === "symlink") ? "ask" : null;
+
+/** A directory in the tree. It holds a path, not a filing system object, so it can span mounts. */
+class TreeDir implements FsDescriptorImpl {
+  readonly #fsw: FileSwitch;
+  /** Where it is: a physical path (no links in it). */
+  readonly #path: string[];
+
+  constructor(fsw: FileSwitch, path: string[]) {
+    this.#fsw = fsw;
+    this.#path = path;
+  }
+
+  /** A path relative to this directory, from the root. It may not climb above this directory. */
+  #comps(path: string): Result<string[], FsErrno> {
+    if (path.startsWith("/")) return err("perm");
+    // (At the root there is nothing to climb out to: ".." is the root.)
+    const out = joinPath(this.#path, path, this.#path.length === 0);
+    return out ? ok(out) : err("perm");
+  }
+
+  /**
+   * ProcFS has no symbolic links, so "self" and "thread-self" in /proc are resolved here, where
+   * the caller is known: for a process they become its pid. (Anyone else is left with a name
+   * that ProcFS says does not exist.) This is the only thing FileSwitch knows about ProcFS.
+   */
+  #asCaller(abs: string[], caller: Caller | undefined): string[] {
+    if (caller?.kind !== "process") return abs;
+    const at = this.#fsw.locate(abs);
+    if (!at || at.mount.filesystem !== "procfs") return abs;
+    const first = abs[at.mount.path.length];
+    return first === "self" || first === "thread-self" ? [...abs.slice(0, at.mount.path.length), String(caller.id), ...abs.slice(at.mount.path.length + 1)] : abs;
+  }
+
+  /**
+   * Follows `start` to where it leads and makes `op` there. When `follows` says the answer is a
+   * link, the link's target takes the place of the names that led to it and `op` is made again:
+   * a path with no link in it costs `op` alone. A ".." that would climb out of a mount is taken
+   * after finding the directory before it. `abs` is where the path led.
+   */
+  async #walk<T>(start: string[], caller: Caller | undefined, op: (p: Plan) => Promise<Result<T, FsErrno>>, follows: (r: Result<T, FsErrno>, p: Plan) => Follow): Promise<{ r: Result<T, FsErrno>; abs: string[] }> {
+    let comps = start;
+    for (let hops = 0; ;) {
+      comps = this.#asCaller(comps, caller);
+      // (Each time: a link followed may have led elsewhere.)
+      if (caller?.confined && reachOf(caller, collapse(comps)) === null) return { r: err("noent"), abs: collapse(comps) };
+      const p = this.#fsw.plan(comps);
+      if (!p) {
+        const i = comps.indexOf("..");
+        const dir = await this.#walk(comps.slice(0, i), caller, (q) => this.#statPlan(q), allLinks);
+        if (!dir.r.ok) return { r: err(dir.r.error), abs: comps };
+        if (dir.r.value.kind !== "directory") return { r: err("notdir"), abs: comps };
+        comps = [...dir.abs.slice(0, -1), ...comps.slice(i + 1)];
+        continue;
+      }
+      const r = await op(p);
+      let f = p.at ? follows(r, p) : null;
+      if (!f) return { r, abs: p.abs };
+      if (++hops > MAX_LINKS) return { r: err("loop"), abs: p.abs };
+      if (f === "ask") {
+        const found = await this.#readLink(p);
+        if (!found.ok) return { r: err(found.error), abs: p.abs };
+        f = found.value;
+      }
+      if (f.target === "") return { r: err("noent"), abs: p.abs };
+      // The names before the link were walked without meeting one: as written, they are where the link is.
+      const dir = collapse([...p.at!.mount.path, ...p.names.slice(0, f.at - 1)]);
+      comps = [...joinPath(f.target.startsWith("/") ? [] : dir, f.target, true)!, ...p.names.slice(f.at)];
+    }
+  }
+
+  /** The first link on a planned path, as its filing system says (`inval`: none; a filing system that keeps none has none). */
+  #readLink(p: Plan): Promise<Result<FsLinkFound, FsErrno>> {
+    const root = p.at!.root;
+    return optional(() => root.readLinkAtAsync(p.rel), async () => {
+      const st = await guard(root.statAtAsync(p.rel));
+      return st.ok ? err("inval") : st;
+    });
+  }
+
+  /** A made-up file of /etc as it is now: the mount table, or the users and groups. */
+  async #made(abs: string[]): Promise<MadeFile> {
+    const name = abs[1]!, u = this.#fsw.user ?? { name: "user", uid: 1000, gid: 1000 };
+    const gecos = u.name === "guest" ? "OSSys guest" : u.name;
+    const text = name === "passwd" ? `root:x:0:0:root:/:/bin/bash\n${u.name}:x:${u.uid}:${u.gid}:${gecos}:/home:/bin/bash\n`
+      // (A group's directory of the image shows `nogroup` to one not in its group.)
+      : name === "group" ? `root:x:0:\n${u.name}:x:${u.gid}:\n${this.#fsw.groups.map((g) => `${g.name}:x:${g.gid}:${u.name}\n`).join("")}nogroup:x:${NO_GROUP}:\n`
+      : await this.#mtab();
+    return new MadeFile(text, MADE.get(name)!);
+  }
+
+  /** The mount table as it is now (see MTAB_PATH). */
+  async #mtab(): Promise<string> {
+    const rows: MountRow[] = [];
+    for (const m of this.#fsw.mounts) {
+      const root = this.#fsw.roots.get(m.filesystem);
+      if (!root) continue; // not loaded: nothing is there
+      const info = await guard(root.statFsAsync());
+      rows.push({
+        path: show(m.path), fsType: info.ok ? info.value.fsType : m.filesystem, label: info.ok ? info.value.label : m.filesystem,
+        readOnly: m.readOnly || (info.ok && info.value.readOnly), dev: info.ok ? info.value.dev : 0n,
+      });
+    }
+    return formatMtab(rows);
+  }
+
+  /** The stat of what a planned path names, without following a link at its end. */
+  async #statPlan(p: Plan): Promise<Result<FsStat, FsErrno>> {
+    if (this.#fsw.isMade(p.abs)) return (await this.#made(p.abs)).stat();
+    const below = this.#fsw.mountNamesIn(p.abs).length > 0;
+    if (!p.at) return below ? ok(VIRTUAL_DIR) : err("noent");
+    const r = await guard(p.at.root.statAtAsync(p.rel));
+    // A directory that exists only because something is mounted beneath it.
+    return !r.ok && r.error === "noent" && below ? ok(VIRTUAL_DIR) : r;
+  }
+
+  async openAt(path: string, flags: number, mode: number, caller?: Caller): Promise<Result<FsDescriptorImpl | FsDescriptor, FsErrno>> {
+    const comps = this.#comps(path);
+    if (!comps.ok) return comps;
+    // O_CREAT|O_EXCL fails on any link at the end, dangling or not; O_NOFOLLOW on one is ELOOP.
+    const exclusive = (flags & FsOpenFlags.create) !== 0 && (flags & FsOpenFlags.exclusive) !== 0;
+    const found = await this.#walk(comps.value, caller, (p) => this.#statPlan(p), exclusive || flags & FsOpenFlags.nofollow ? throughLinks : allLinks);
+    const st = found.r;
+    if (st.ok && st.value.kind === "symlink") return err(exclusive ? "exist" : "loop");
+    const abs = found.abs;
+    const reach = reachOf(caller, abs);
+    // (Not there for a confined caller: O_CREAT must not make it either.)
+    if (!reach) return err("noent");
+    if (flags & WRITING && reach !== "rw") return err(reach === "ro" ? "rofs" : "access");
+    if (this.#fsw.isMade(abs) && this.#fsw.locate(["etc"])) {
+      if (flags & WRITING) return err("rofs");
+      if (flags & FsOpenFlags.directory) return err("notdir");
+      return ok(await this.#made(abs));
+    }
+    if (st.ok && st.value.kind === "directory") {
+      if (exclusive) return err("exist");
+      if (flags & (FsOpenFlags.write | FsOpenFlags.truncate)) return err("isdir");
+      // Opening a directory to read it needs its read bit, as listing it does (the owner's, or the others' for root's).
+      if (flags & FsOpenFlags.read && !(userBits(st.value.mode, st.value.dev, "directory", undefined, this.#fsw.gids) & 4)) return err("access");
+      return ok(new TreeDir(this.#fsw, abs));
+    }
+    if (st.ok && st.value.kind === "fifo" && this.#fsw.fifos) {
+      // A named pipe: the name is the filing system's, the pipe FileSwitch's.
+      if (exclusive) return err("exist");
+      if (flags & FsOpenFlags.directory) return err("notdir");
+      if ((flags & FsOpenFlags.read && !(st.value.mode & 0o400)) || (flags & FsOpenFlags.write && !(st.value.mode & 0o200))) return err("access");
+      return this.#fsw.fifos.open(st.value, flags, caller);
+    }
+    if (!st.ok && st.error !== "noent") return st;
+    // `abs` is where the path really leads (a link's target, if it ended at a dangling one: O_CREAT makes it).
+    const at = this.#fsw.locate(abs);
+    if (!at) return err("noent");
+    if (at.mount.readOnly && flags & WRITING) return err(st.ok || flags & FsOpenFlags.create ? "rofs" : "noent");
+    // The filing system's own file object goes straight back to the caller. (Were a link put there
+    // meanwhile, its `link` would reach the caller as ELOOP.)
+    const r = await guard(at.root.openAtAsync(at.rel, flags, mode));
+    if (r.ok && reach === "ro" && !at.mount.readOnly) return ok(readOnlyFile(r.value) as FsDescriptorImpl);
+    return !r.ok && r.error === "link" ? err("loop") : r;
+  }
+
+  stat(caller?: Caller): Promise<Result<FsStat, FsErrno>> { return reachOf(caller, this.#path) ? this.#statPlan(this.#fsw.plan(this.#path)!) : Promise.resolve(err("noent")); }
+
+  /** syncfs on a directory: the filing system mounted here saves what it holds back (fs 0.5.0); one that writes at once has nothing to do. */
+  async sync(all: boolean): Promise<Result<void, FsErrno>> {
+    const at = this.#fsw.locate(this.#path);
+    return at ? optional(() => at.root.syncAsync(all), () => ok(undefined)) : ok(undefined);
+  }
+
+  /** The size and use of the filing system mounted here. */
+  async statFs(caller?: Caller): Promise<Result<FsFsStat, FsErrno>> {
+    if (!reachOf(caller, this.#path)) return err("noent");
+    const at = this.#fsw.locate(this.#path);
+    if (!at) return ok(NO_FS);
+    const r = await guard(at.root.statFsAsync());
+    // A filing system mounted read-only is read-only here, whatever it is elsewhere.
+    return r.ok && at.mount.readOnly ? ok({ ...r.value, readOnly: true }) : r;
+  }
+
+  async statAt(path: string, caller?: Caller): Promise<Result<FsStat, FsErrno>> {
+    const comps = this.#comps(path);
+    return comps.ok ? (await this.#walk(comps.value, caller, (p) => this.#statPlan(p), allLinks)).r : comps;
+  }
+
+  async lstatAt(path: string, caller?: Caller): Promise<Result<FsStat, FsErrno>> {
+    const comps = this.#comps(path);
+    // (A trailing slash follows a link at the end: "link/" is the directory it points to.)
+    return comps.ok ? (await this.#walk(comps.value, caller, (p) => this.#statPlan(p), path.endsWith("/") ? allLinks : throughLinks)).r : comps;
+  }
+
+  /** The device a character device stands for (st_rdev), asked of the filing system it is on, links followed. */
+  async deviceNumberAt(path: string, caller?: Caller): Promise<Result<bigint, FsErrno>> {
+    const comps = this.#comps(path);
+    if (!comps.ok) return comps;
+    const found = await this.#walk(comps.value, caller, (p) => this.#statPlan(p), allLinks);
+    if (!found.r.ok) return found.r;
+    if (found.r.value.kind !== "character-device") return err("notsup");
+    const at = this.#fsw.isMade(found.abs) ? null : this.#fsw.locate(found.abs);
+    if (!at) return err("notsup");
+    return optional(() => at.root.deviceNumberAtAsync(at.rel), () => err("notsup"));
+  }
+
+  /** Where a path really leads, every link followed. A path ending in "/" must be a directory that may be entered (its search bit: chdir). */
+  async realPathAt(path: string, caller?: Caller): Promise<Result<string, FsErrno>> {
+    const comps = this.#comps(path);
+    if (!comps.ok) return comps;
+    const found = await this.#walk(comps.value, caller, (p) => this.#statPlan(p), allLinks);
+    if (!found.r.ok) return found.r;
+    if (path.endsWith("/") && found.r.value.kind !== "directory") return err("notdir");
+    if (path.endsWith("/") && !(userBits(found.r.value.mode, found.r.value.dev, "directory", undefined, this.#fsw.gids) & 1)) return err("access");
+    return ok(show(found.abs));
+  }
+
+  /**
+   * For a watcher (watches.ts): what a path names, followed across mounts and links (the last only
+   * if `follow`), and a way to ask the filing system it is on for a watch there. Nothing is watched
+   * where nothing is mounted, nor in the mount table; a filing system without `watch-at` never changes.
+   */
+  async resolveWatch(path: string, follow: boolean, caller?: Caller): ReturnType<Resolve> {
+    const comps = this.#comps(path);
+    if (!comps.ok) return comps;
+    const found = await this.#walk(comps.value, caller, (p) => this.#statPlan(p), follow ? allLinks : throughLinks);
+    if (!found.r.ok) return found.r;
+    const st = found.r.value;
+    const at = this.#fsw.isMade(found.abs) ? null : this.#fsw.locate(found.abs);
+    const key = st.dev === VIRTUAL_DEV ? `${show(found.abs)}` : `${st.dev}:${st.ino}`;
+    const none = async (): Promise<Result<FsDescriptor | null, FsErrno>> => ok(null);
+    return ok({ st, key, watch: !at || st.dev === VIRTUAL_DEV ? none : (kinds: number) => optional(() => at.root.watchAtAsync(at.rel, kinds), none) });
+  }
+
+  /** The link at the end of a path (those before it followed): `inval` if it is not one. */
+  async readLinkAt(path: string, caller?: Caller): Promise<Result<FsLinkFound, FsErrno>> {
+    const comps = this.#comps(path);
+    if (!comps.ok) return comps;
+    const found = await this.#walk(comps.value, caller, async (p) => (p.at ? this.#readLink(p) : err("noent")), (r, p) => (r.ok && r.value.at < p.names.length ? r.value : null));
+    return found.r;
+  }
+
+  async readDir(caller?: Caller): Promise<Result<FsDirEntry[], FsErrno>> {
+    const reach = reachOf(caller, this.#path);
+    if (!reach) return err("noent");
+    const mounted = this.#fsw.mountNamesIn(this.#path);
+    const entries: FsDirEntry[] = [];
+    const at = this.#fsw.locate(this.#path);
+    if (at) {
+      const dir = await guard(at.root.openAtAsync(at.rel, FsOpenFlags.read | FsOpenFlags.directory, 0));
+      if (dir.ok) {
+        const listed = await guard(dir.value.readDirAsync());
+        await dir.value.dropAsync().catch(() => {});
+        if (!listed.ok) return listed;
+        entries.push(...listed.value);
+      } else if (dir.error !== "noent" || mounted.length === 0) return dir;
+    } else if (mounted.length === 0) return err("noent");
+    for (const name of mounted) {
+      if (!entries.some((e) => e.name === name)) entries.push({ name, kind: "directory", ino: 0n });
+    }
+    // The mount table, passwd and group lie in /etc, whatever the image holds there.
+    if (this.#path.length === 1 && this.#path[0] === MTAB_PATH[0] && at) {
+      for (const [name, ino] of this.#fsw.made) {
+        const i = entries.findIndex((e) => e.name === name);
+        const entry = { name, kind: "regular" as const, ino };
+        if (i >= 0) entries[i] = entry; else entries.push(entry);
+      }
+    }
+    // (On the way to what a confined caller may reach: only what leads there.)
+    return ok(reach === "pass" ? entries.filter((e) => reachOf(caller, [...this.#path, e.name])) : entries);
+  }
+
+  /**
+   * A read-only mount refuses changes, unless the path only passes through it: a link on the way
+   * may lead elsewhere (`link`, so the walk follows it).
+   */
+  async #readOnly(p: Plan): Promise<Result<void, FsErrno>> {
+    const found = await this.#readLink(p);
+    return found.ok && found.value.at < p.names.length ? err("link") : err("rofs");
+  }
+
+  /** A change to what a path names: links before its last name are followed, one there is not (unless the filing system answers `link` for it). */
+  async #change(path: string, caller: Caller | undefined, op: (root: FsDescriptor, rel: string) => Promise<Result<void, FsErrno>>): Promise<Result<void, FsErrno>> {
+    const comps = this.#comps(path);
+    if (!comps.ok) return comps;
+    return (await this.#walk(comps.value, caller, async (p) => {
+      if (this.#fsw.mounts.some((m) => startsWith(m.path, p.abs))) return err("busy");
+      if (this.#fsw.isMade(p.abs)) return err("rofs");
+      if (!p.at) return err("noent");
+      if (p.at.mount.readOnly || reachOf(caller, p.abs) !== "rw") return this.#readOnly(p);
+      return guard(op(p.at.root, p.rel));
+    }, throughLinks)).r;
+  }
+  createDirAt(path: string, mode: number, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.createDirAtAsync(rel, mode)); }
+  unlinkAt(path: string, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.unlinkAtAsync(rel)); }
+  removeDirAt(path: string, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.removeDirAtAsync(rel)); }
+  /** (A link at the end is followed: the filing system answers `link` for one.) */
+  setTimeAt(path: string, mtimeNs: bigint, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.setTimeAtAsync(rel, mtimeNs)); }
+  setModeAt(path: string, mode: number, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.setModeAtAsync(rel, mode)); }
+  /** The time of a link itself; on a filing system without links, of what is there. */
+  setLinkTimeAt(path: string, mtimeNs: bigint, caller?: Caller) {
+    return this.#change(path, caller, (root, rel) => optional(() => root.setLinkTimeAtAsync(rel, mtimeNs), () => root.setTimeAtAsync(rel, mtimeNs)));
+  }
+  /** Access and modification times (utimensat); a filing system without access times has the modification time alone set. */
+  setTimesAt(path: string, atimeNs: bigint | undefined, mtimeNs: bigint | undefined, follow: boolean, caller?: Caller) {
+    return this.#change(path, caller, (root, rel) => optional(() => root.setTimesAtAsync(rel, atimeNs, mtimeNs, follow), async () => {
+      if (mtimeNs === undefined) { const st = await guard(root.statAtAsync(rel)); return st.ok ? ok(undefined) : st; }
+      return follow ? root.setTimeAtAsync(rel, mtimeNs) : optional(() => root.setLinkTimeAtAsync(rel, mtimeNs), () => root.setTimeAtAsync(rel, mtimeNs));
+    }));
+  }
+  /** A socket's name (bind): only where the filing system keeps such names (MemFS); elsewhere EPERM. */
+  makeNodeAt(path: string, kind: FsFileType, mode: number, caller?: Caller) {
+    return this.#change(path, caller, (root, rel) => optional(() => root.makeNodeAtAsync(rel, kind, mode), () => err("perm")));
+  }
+  /** A symbolic link: only where the filing system keeps them; elsewhere EPERM, as Linux says for vfat. */
+  symlinkAt(target: string, path: string, caller?: Caller) {
+    return this.#change(path, caller, (root, rel) => optional(() => root.symlinkAtAsync(target, rel), () => err("perm")));
+  }
+
+  /**
+   * An operation on two paths in one filing system (rename, link). Tried as the paths are written;
+   * if either goes through a link, each path's directory is found as it really is, and it is tried
+   * again from there.
+   */
+  async #two(oldPath: string, newPath: string, caller: Caller | undefined, op: (root: FsDescriptor, from: string, to: string) => Promise<Result<void, FsErrno>>): Promise<Result<void, FsErrno>> {
+    const from = this.#comps(oldPath);
+    if (!from.ok) return from;
+    const to = this.#comps(newPath);
+    if (!to.ok) return to;
+    let a = from.value, b = to.value;
+    for (let hops = 0; hops <= MAX_LINKS; hops++) {
+      const pa = this.#fsw.plan(this.#asCaller(a, caller)), pb = this.#fsw.plan(this.#asCaller(b, caller));
+      if (caller?.confined && (!reachOf(caller, collapse(a)) || !reachOf(caller, collapse(b)))) return err("noent");
+      if (pa && pb) {
+        if (this.#fsw.mounts.some((m) => startsWith(m.path, pa.abs) || startsWith(m.path, pb.abs))) return err("busy");
+        if (this.#fsw.isMade(pa.abs) || this.#fsw.isMade(pb.abs)) return err("rofs");
+        if (!pa.at || !pb.at) return err("noent");
+        let r: Result<void, FsErrno>;
+        if (pa.at.mount !== pb.at.mount) r = err("xdev");
+        else r = pa.at.mount.readOnly || reachOf(caller, pa.abs) !== "rw" ? await this.#readOnly(pa) : reachOf(caller, pb.abs) !== "rw" ? await this.#readOnly(pb) : await guard(op(pa.at.root, pa.rel, pb.rel));
+        // (A path through a link, on another mount, might be on the same one once followed.)
+        if (r.ok || (r.error !== "link" && (r.error !== "xdev" || hops > 0))) return r;
+      }
+      // Each path's directory as it really is, and its last name.
+      const real = async (c: string[]): Promise<Result<string[], FsErrno>> => {
+        const leaf = c[c.length - 1];
+        if (leaf === undefined || leaf === "..") return err("inval");
+        const dir = await this.#walk(c.slice(0, -1), caller, (p) => this.#statPlan(p), allLinks);
+        if (!dir.r.ok) return dir.r;
+        return dir.r.value.kind === "directory" ? ok([...dir.abs, leaf]) : err("notdir");
+      };
+      const ra = await real(a), rb = await real(b);
+      if (!ra.ok) return ra;
+      if (!rb.ok) return rb;
+      if (show(ra.value) === show(a) && show(rb.value) === show(b) && hops > 0) return err("loop");
+      a = ra.value;
+      b = rb.value;
+    }
+    return err("loop");
+  }
+  renameAt(oldPath: string, newPath: string, caller?: Caller) { return this.#two(oldPath, newPath, caller, (root, from, to) => root.renameAtAsync(from, to)); }
+  /** A hard link: on one filing system that keeps them (MemFS); elsewhere EPERM. A link at `oldPath` is linked, not followed. */
+  linkAt(oldPath: string, newPath: string, caller?: Caller) {
+    return this.#two(oldPath, newPath, caller, (root, from, to) => optional(() => root.linkAtAsync(from, to), () => err("perm")));
+  }
+
+  read() { return err("isdir" as const); }
+  write() { return err("isdir" as const); }
+  seek() { return err("isdir" as const); }
+  setSize() { return err("isdir" as const); }
+  waitReadable() { return ok(true); }
+  getTerminal() { return err("notty" as const); }
+  setTerminal() { return err("notty" as const); }
+}
+
+export default {
+  manifest: {
+    title: "FileSwitch", version: "0.5.2", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    exports: ["ossys:fs/fileswitch@0.5.0", "ossys:fs/locks@0.5.0"], imports: [],
+    commands: [
+      { name: "mounts", syntax: "*mounts", help: "Lists what is mounted where." },
+      { name: "mount", syntax: "*mount <path> <filing system> [ro]", help: "Mounts a filing system at a path.", trusted: true },
+      { name: "unmount", syntax: "*unmount <path>", help: "Removes a mount.", trusted: true },
+      { name: "dir", syntax: "*dir [<directory>]", help: "Selects a directory. With no argument, selects /home." },
+      { name: "cat", syntax: "*cat [<directory>]", help: "Lists a directory (the selected one by default). The Unix cat program is /bin/cat." },
+      { name: "type", syntax: "*type <file>", help: "Displays a file." },
+      { name: "up", syntax: "*up", help: "Selects the parent of the selected directory." },
+      { name: "info", syntax: "*info <path>", help: "Shows a file's or directory's size, permissions and date." },
+      { name: "cdir", syntax: "*cdir <directory>", help: "Creates a directory." },
+      { name: "copy", syntax: "*copy <from> <to>", help: "Copies a file. <to> may be a directory." },
+      { name: "rename", syntax: "*rename <from> <to>", help: "Renames or moves a file or directory within one filing system." },
+      { name: "delete", syntax: "*delete <path>", help: "Deletes a file or an empty directory." },
+    ],
+  },
+  init(ctx, args) {
+    const fsw = new FileSwitch();
+    if (ctx.fifo) fsw.fifos = createFifos(ctx.fifo);
+    const tree = new TreeDir(fsw, []);
+    /** The currently selected directory (*dir). */
+    let current: string[] = [];
+    /** A path as typed, absolute or relative to the selected directory, as a path from the root. */
+    const fromRoot = (path: string) => (splitAbsolute(path.startsWith("/") ? path : `${show(current)}/${path}`) ?? []).join("/") || ".";
+    const setDir = async (path: string): Promise<Result<void, FsErrno>> => {
+      // Where the directory really is, as getcwd says it after a cd through a link.
+      const to = await tree.realPathAt(`${fromRoot(path)}/`);
+      if (!to.ok) return to;
+      current = splitAbsolute(to.value) ?? [];
+      return ok(undefined);
+    };
+
+    const mount = (path: string, filesystem: string, readOnly: boolean): Result<void, FsErrno> => {
+      const at = splitAbsolute(path);
+      if (!at || !/^[a-z][a-z0-9-]*$/.test(filesystem)) return err("inval");
+      if (fsw.mounts.some((m) => show(m.path) === show(at))) return err("busy");
+      fsw.mounts.push({ path: at, filesystem, readOnly });
+      return ok(undefined);
+    };
+    const unmount = (path: string): Result<void, FsErrno> => {
+      const at = splitAbsolute(path);
+      if (!at) return err("inval");
+      const i = fsw.mounts.findIndex((m) => show(m.path) === show(at));
+      if (i < 0) return err("noent");
+      fsw.mounts.splice(i, 1);
+      return ok(undefined);
+    };
+    const list = (): FsMountInfo[] =>
+      fsw.mounts.map((m) => ({ path: show(m.path), filesystem: m.filesystem, readOnly: m.readOnly }));
+
+    for (const spec of args.split(/\s+/).filter(Boolean)) {
+      // Who is using OSSys: `user=<name>:<uid>:<gid>`; `user`, 1000 without.
+      const who = /^user=([a-z][a-z0-9_-]{0,31}):(\d+):(\d+)$/.exec(spec);
+      if (who) { fsw.user = { name: who[1]!, uid: Number(who[2]), gid: Number(who[3]) }; continue; }
+      // And their groups: `groups=<name>.<gid>+<name>.<gid>...`.
+      if (spec.startsWith("groups=")) { fsw.groups = parseGroups(spec.slice(7)); continue; }
+      const [path = "", rest = ""] = spec.split("=");
+      const [filesystem = "", option] = rest.split(",");
+      if (!mount(path, filesystem, option === "ro").ok) throw new Error(`bad boot mount '${spec}'`);
+    }
+
+    return {
+      exports: {
+        "ossys:fs/fileswitch@0.5.0": {
+          root: () => ok(new TreeDir(fsw, [])),
+          register(name, root, caller) {
+            if (!/^[a-z][a-z0-9-]*$/.test(name)) return err("inval");
+            const provider = caller.kind === "process" ? `process ${caller.id}` : caller.name;
+            // A module that died without unregistering (one in a worker of its own) and has been
+            // loaded again takes its filing system back: the old root is revoked and of no use to anyone.
+            if (fsw.roots.has(name) && (caller.kind !== "module" || fsw.providers.get(name) !== provider)) return err("exist");
+            void fsw.roots.get(name)?.dropAsync().catch(() => {});
+            fsw.roots.set(name, root);
+            fsw.providers.set(name, provider);
+            return ok(undefined);
+          },
+          async unregister(name) {
+            const root = fsw.roots.get(name);
+            if (!root) return err("noent");
+            fsw.roots.delete(name);
+            fsw.providers.delete(name);
+            await root.dropAsync().catch(() => {});
+            return ok(undefined);
+          },
+          // As the *commands (trusted): the mount table is not a process's to change.
+          mount: (path: string, filesystem: string, readOnly: boolean, caller?: Caller) => (caller?.kind === "process" ? err("access") : mount(path, filesystem, readOnly)),
+          unmount: (path: string, caller?: Caller) => (caller?.kind === "process" ? err("access") : unmount(path)),
+          mounts: list,
+          getDir: () => show(current),
+          setDir,
+          // An inotify instance.
+          watcher: () => new Watcher((path, follow, caller) => tree.resolveWatch(path, follow, caller)) as never,
+        },
+        // Advisory locks, for every filing system, by file identity.
+        "ossys:fs/locks@0.5.0": createLocks(),
+      },
+      async command(name, tail, out) {
+        const [a = "", b = "", c = ""] = tail.split(/\s+/);
+        const report = async (r: Result<unknown, FsErrno>, messages: Partial<Record<FsErrno, string>>) => {
+          if (r.ok) return 0;
+          await out.write(`${messages[r.error] ?? `Failed (${r.error})`}\n`);
+          return 1;
+        };
+        if (name === "mounts") {
+          const rows = list();
+          // Path, the filing system's name, and the module that provides it.
+          const table = rows.map((r) => [r.path, r.filesystem, fsw.providers.get(r.filesystem) ?? "(not loaded)", r.readOnly ? "read-only" : ""]);
+          table.unshift(["Path", "Filing system", "Module", ""]);
+          const widths = [0, 1, 2].map((i) => Math.max(...table.map((row) => row[i]!.length)));
+          for (const row of table) await out.write(`${row.map((cell, i) => cell.padEnd(widths[i] ?? 0)).join("  ").trimEnd()}\n`);
+          return 0;
+        }
+        if (name === "mount") {
+          if (!a || !b || (c && c !== "ro")) { await out.write("Syntax: *mount <path> <filing system> [ro]\n"); return 1; }
+          return report(mount(a, b, c === "ro"), { inval: "The path must be absolute, e.g. /tmp", busy: `Something is already mounted at ${a}` });
+        }
+        const messages = (path: string): Partial<Record<FsErrno, string>> => ({
+          noent: `'${path}' not found`, notdir: `'${path}' is not a directory`, isdir: `'${path}' is a directory`, io: `Could not read '${path}'`,
+          rofs: `'${path}' is on a read-only filing system`, exist: `'${path}' already exists`, notempty: `Directory '${path}' is not empty`,
+          busy: `'${path}' is in use`, xdev: "Cannot rename across filing systems: copy, then delete", nospc: "No space left",
+          notsup: "This filing system cannot do that", inval: `'${path}' is not a valid name here`, perm: `'${path}' is not allowed`,
+        });
+        const need = async (count: number, syntax: string): Promise<boolean> => {
+          if ((count >= 1 && !a) || (count >= 2 && !b)) { await out.write(`Syntax: ${syntax}\n`); return false; }
+          return true;
+        };
+        if (name === "up") return report(await setDir(".."), messages(".."));
+        if (name === "cdir") return (await need(1, "*cdir <directory>")) ? report(await tree.createDirAt(fromRoot(a), 0o755), messages(a)) : 1;
+        if (name === "rename") return (await need(2, "*rename <from> <to>")) ? report(await tree.renameAt(fromRoot(a), fromRoot(b)), messages(a)) : 1;
+        if (name === "delete") {
+          if (!(await need(1, "*delete <path>"))) return 1;
+          const st = await tree.statAt(fromRoot(a));
+          if (!st.ok) return report(st, messages(a));
+          return report(await (st.value.kind === "directory" ? tree.removeDirAt(fromRoot(a)) : tree.unlinkAt(fromRoot(a))), messages(a));
+        }
+        if (name === "info") {
+          if (!(await need(1, "*info <path>"))) return 1;
+          const st = await tree.statAt(fromRoot(a));
+          if (!st.ok) return report(st, messages(a));
+          const bits = [...Array(9).keys()].map((i) => (st.value.mode & (0o400 >> i) ? "rwx"[i % 3] : "-")).join("");
+          const when = st.value.mtimeNs > 0n ? `  ${new Date(Number(st.value.mtimeNs / 1_000_000n)).toISOString().slice(0, 19).replace("T", " ")}` : "";
+          const what = st.value.kind === "directory" ? "directory" : `${st.value.size} bytes`;
+          await out.write(`/${fromRoot(a) === "." ? "" : fromRoot(a)}  ${what}  ${st.value.kind === "directory" ? "d" : "-"}${bits}${when}\n`);
+          return 0;
+        }
+        if (name === "copy") {
+          if (!(await need(2, "*copy <from> <to>"))) return 1;
+          const src = await tree.openAt(fromRoot(a), FsOpenFlags.read, 0);
+          if (!src.ok) return report(src, messages(a));
+          if (src.value instanceof TreeDir) return report(err("isdir"), messages(a));
+          const from = src.value as FsDescriptor;
+          const mode = await guard(from.statAsync());
+          // Copying into a directory keeps the file's name.
+          const toStat = await tree.statAt(fromRoot(b));
+          const target = toStat.ok && toStat.value.kind === "directory" ? `${fromRoot(b)}/${fromRoot(a).split("/").pop()}` : fromRoot(b);
+          const dst = await tree.openAt(target, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, mode.ok ? mode.value.mode : 0o644);
+          if (!dst.ok || dst.value instanceof TreeDir) { await from.dropAsync(); return report(dst.ok ? err("isdir") : dst, messages(b)); }
+          const to = dst.value as FsDescriptor;
+          let failed: Result<unknown, FsErrno> | null = null;
+          for (;;) {
+            const r = await guard(from.readAsync(1 << 16));
+            if (!r.ok) { failed = r; break; }
+            if (r.value.length === 0) break;
+            const w = await guard(to.writeAsync(r.value));
+            if (!w.ok) { failed = w; break; }
+          }
+          await from.dropAsync();
+          await to.dropAsync();
+          return failed ? report(failed, messages(failed === null ? a : b)) : 0;
+        }
+        if (name === "dir") return report(await setDir(a || "/home"), messages(a || "/home"));
+        if (name === "cat") {
+          const at = fromRoot(a || ".");
+          const dir = await tree.openAt(at, FsOpenFlags.read | FsOpenFlags.directory, 0);
+          const listed: Result<FsDirEntry[], FsErrno> = !dir.ok ? dir : dir.value instanceof TreeDir ? await dir.value.readDir() : err("notdir");
+          if (!listed.ok) return report(listed, messages(a));
+          const entries = listed.value.sort((x, y) => (x.name < y.name ? -1 : 1));
+          const width = Math.max(0, ...entries.map((e) => e.name.length)) + 1;
+          await out.write(`Dir. /${at === "." ? "" : at}\n`);
+          for (const e of entries) {
+            if (e.kind === "directory") { await out.write(`${e.name}/\n`); continue; }
+            const st = await tree.statAt(`${at}/${e.name}`);
+            await out.write(`${e.name.padEnd(width)} ${st.ok ? String(st.value.size).padStart(8) : ""}\n`);
+          }
+          return 0;
+        }
+        if (name === "type") {
+          if (!a) { await out.write("Syntax: *type <file>\n"); return 1; }
+          const file = await tree.openAt(fromRoot(a), FsOpenFlags.read, 0);
+          if (!file.ok) return report(file, messages(a));
+          if (file.value instanceof TreeDir) return report(err("isdir"), messages(a));
+          const f = file.value as FsDescriptor;
+          const decoder = new TextDecoder();
+          let last = "\n";
+          for (;;) {
+            const r = await guard(f.readAsync(1 << 16));
+            if (!r.ok) { await f.dropAsync(); return report(r, messages(a)); }
+            if (r.value.length === 0) break;
+            const text = decoder.decode(r.value, { stream: true });
+            if (text) { last = text; await out.write(text); }
+          }
+          await f.dropAsync();
+          if (!last.endsWith("\n")) await out.write("\n");
+          return 0;
+        }
+        if (!a) { await out.write("Syntax: *unmount <path>\n"); return 1; }
+        return report(unmount(a), { inval: "The path must be absolute, e.g. /tmp", noent: `Nothing is mounted at ${a}` });
+      },
+    };
+  },
+} satisfies ModuleDefinition;

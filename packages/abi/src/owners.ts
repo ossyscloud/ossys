@@ -1,0 +1,73 @@
+// Who owns a file. One person uses OSSys at a time, and every process runs as them,
+// so owners are not kept per file: they follow from where a file is. The system's own filing
+// systems (the image, FileSwitch's directories, DevFS but its terminals) are root's; everything else
+// (MemFS's /home and /tmp, ProcFS, OPFSFS, HostFS) is the user's. Shared by FileSwitch and the POSIX
+// personality, which decide by the device number already in a stat: no call, no stored owner.
+//
+// A group's directory of the image is root's, in that group: HTTPFS gives what is in
+// it the device number GROUP_IMAGE_MAJOR:<gid>, so its group, too, follows from where it is.
+import type { FsFileType } from "../generated/abi.ts";
+
+/** FileSwitch's own directories, the image, DevFS (their stats' `dev`). */
+const VIRTUAL_DEV = 1n, IMAGE_DEV = 2n, DEVFS_DEV = 3n;
+
+/** The major device number of a group's directory of the image; its minor is the group's gid. */
+export const GROUP_IMAGE_MAJOR = 2n;
+/** The gid a group's directory reports to one who is not in it (whose gid OSSys is not told): `nogroup`. */
+export const NO_GROUP = 65534;
+
+/** The device number of a group's directory of the image. */
+export function groupImageDev(gid: number): bigint { return (GROUP_IMAGE_MAJOR << 32n) | BigInt(gid >>> 0); }
+
+/** The group a device number says owns what is on it (a group's directory of the image), or null: the owner's own. */
+export function groupOfDev(dev: bigint): number | null { return dev >> 32n === GROUP_IMAGE_MAJOR ? Number(dev & 0xffffffffn) : null; }
+
+/** Whether a device is the image's, a group's part of it included (read-only). */
+export function imageDev(dev: bigint): boolean { return dev === IMAGE_DEV || dev >> 32n === GROUP_IMAGE_MAJOR; }
+
+/**
+ * Whether root owns what a stat describes. `rdev` is a character device's number, where known: the
+ * terminals (/dev/ttyN, major 4, and /dev/pts/N, 136) are the user's. A character device of DevFS whose
+ * number is not known counts as the user's: its owner's bits are then what decide, which for DevFS's
+ * other devices (0666) is the same answer.
+ */
+export function rootOwns(dev: bigint, kind: FsFileType, rdev?: bigint): boolean {
+  if (dev === VIRTUAL_DEV || imageDev(dev)) return true;
+  if (dev !== DEVFS_DEV) return false;
+  if (kind !== "character-device") return true;
+  if (rdev === undefined) return false;
+  const major = rdev >> 32n;
+  return major !== 4n && major !== 136n;
+}
+
+/**
+ * The mode bits (read 4, write 2, search 1) that decide for the user: the owner's for the user's own
+ * files; for root's, the group's where the file is a group's (a directory of the image) and the user is
+ * in that group (`groups`: their supplementary groups' gids), else the others'.
+ */
+export function userBits(mode: number, dev: bigint, kind: FsFileType, rdev?: bigint, groups?: readonly number[]): number {
+  if (!rootOwns(dev, kind, rdev)) return (mode >> 6) & 7;
+  const gid = groupOfDev(dev);
+  return gid !== null && groups?.includes(gid) ? (mode >> 3) & 7 : mode & 7;
+}
+
+/** The most groups (besides their own) a user may be in: the gate refuses more, and OSSys reads no more. */
+export const MAX_GROUPS = 32;
+
+/**
+ * A user's groups as the gate's cookie and the boot arguments carry them:
+ * `<name>.<gid>` joined by `+`, e.g. `research.5001+art.5002`. Anything malformed is left out.
+ */
+export function parseGroups(text: string): { name: string; gid: number }[] {
+  const out: { name: string; gid: number }[] = [];
+  for (const part of text.split("+")) {
+    const m = /^([a-z][a-z0-9_-]{0,31})\.(\d{1,10})$/.exec(part);
+    const gid = m ? Number(m[2]) : 0;
+    if (m && gid > 0 && gid < 2 ** 31 && gid !== NO_GROUP && !out.some((g) => g.name === m[1] || g.gid === gid)) out.push({ name: m[1]!, gid });
+    if (out.length === MAX_GROUPS) break;
+  }
+  return out;
+}
+
+/** The same, written. */
+export function formatGroups(groups: readonly { name: string; gid: number }[]): string { return groups.map((g) => `${g.name}.${g.gid}`).join("+"); }

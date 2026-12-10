@@ -1,0 +1,8 @@
+{
+  "name": "Fetch",
+  "version": "0.1.0",
+  "program": "/bin/fetchd",
+  "provides": ["unix:@ossys-fetchd"],
+  "start": "demand",
+  "restart": "on-failure"
+}

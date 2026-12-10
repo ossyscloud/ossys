@@ -1,0 +1,107 @@
+--- a/xkb/ddxLoad.c
++++ b/xkb/ddxLoad.c
+@@ -30,6 +30,10 @@
+ 
+ #include <xkb-config.h>
+ 
++#ifndef OSSYS_XKM
++#define OSSYS_XKM "/usr/share/X11/xkb/compiled/ossys"
++#endif
++
+ #include <stdio.h>
+ #include <ctype.h>
+ #include <X11/X.h>
+@@ -115,6 +119,24 @@
+     const char *xkmfile = "-";
+ #endif
+ 
++#ifdef __ossys__
++    /* OSSys: xkbcomp is not run. Running it means fork, and a server that can fork must be built
++     * with Asyncify throughout; keyboards get the keymap compiled when the server was built
++     * (XkbCompileKeymapForDevice below), and requests to compile another fail. */
++    (void) callback;
++    (void) userdata;
++    (void) out;
++    (void) buf;
++    (void) keymap;
++    (void) xkm_output_dir;
++    (void) emptystring;
++    (void) xkbbasedirflag;
++    (void) xkbbindir;
++    (void) xkbbindirsep;
++    (void) xkmfile;
++    LogMessage(X_ERROR, "XKB: xkbcomp is not available; only the built-in keymap can be used\n");
++    return NULL;
++#else
+     snprintf(keymap, sizeof(keymap), "server-%s", display);
+ 
+     OutputDirectory(xkm_output_dir, sizeof(xkm_output_dir));
+@@ -202,6 +224,7 @@
+     }
+     free(buf);
+     return NULL;
++#endif
+ }
+ 
+ typedef struct {
+@@ -302,6 +325,13 @@
+     buf[0] = '\0';
+     if (mapName != NULL) {
+         OutputDirectory(xkm_output_dir, sizeof(xkm_output_dir));
++#ifdef __ossys__
++        if (mapName[0] == '/') {
++            if (snprintf(buf, PATH_MAX, "%s.xkm", mapName) >= PATH_MAX)
++                buf[0] = '\0';
++        }
++        else
++#endif
+         if ((XkbBaseDirectory != NULL) && (xkm_output_dir[0] != '/')
+ #ifdef WIN32
+             && (!isalpha(xkm_output_dir[0]) || xkm_output_dir[1] != ':')
+@@ -343,10 +373,15 @@
+         return 0;
+     }
+     missing = XkmReadFile(file, need, want, xkbRtrn);
++#ifdef __ossys__
++    if (keymap[0] == '/')
++        fileName[0] = '\0';
++#endif
+     if (*xkbRtrn == NULL) {
+         LogMessage(X_ERROR, "Error loading keymap %s\n", fileName);
+         fclose(file);
+-        (void) unlink(fileName);
++        if (fileName[0])
++            (void) unlink(fileName);
+         return 0;
+     }
+     else {
+@@ -354,7 +389,8 @@
+                (*xkbRtrn)->defined);
+     }
+     fclose(file);
+-    (void) unlink(fileName);
++    if (fileName[0])
++        (void) unlink(fileName);
+     return (need | want) & (~missing);
+ }
+ 
+@@ -466,6 +502,19 @@
+     XkbComponentNamesRec kccgst = { 0 };
+     char name[PATH_MAX];
+ 
++#ifdef __ossys__
++    /* OSSys: the keymap compiled when the server was built, whatever rules, model and layout were
++     * asked for (OSSYS_XKM names it, without ".xkm"). */
++    (void) rmlvo;
++    (void) name;
++    provided = LoadXKM(XkmAllIndicesMask, need, OSSYS_XKM, &xkb);
++    if ((need & provided) != need && xkb) {
++        XkbFreeKeyboard(xkb, 0, TRUE);
++        xkb = NULL;
++    }
++    (void) kccgst;
++    return xkb;
++#endif
+     if (XkbRMLVOtoKcCGST(dev, rmlvo, &kccgst)) {
+         provided =
+             XkbDDXLoadKeymapByNames(dev, &kccgst, XkmAllIndicesMask, need, &xkb,

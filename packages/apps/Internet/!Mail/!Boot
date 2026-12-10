@@ -1,0 +1,5 @@
+#!/bin/sh
+# !Boot for Mail: `filer` commands the Filer acts on before it first shows this application.
+# $APP stands for the application's directory.
+# Its section of Configure: the application (client) ID and the tenant to sign in with.
+filer section Mail "$APP/MailSection.json"

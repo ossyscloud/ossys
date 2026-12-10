@@ -1,0 +1,4 @@
+#!/bin/sh
+# !Boot for Draw.
+# Drawings are opened by Draw.
+filer type draw "$APP/!Run"

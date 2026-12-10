@@ -1,0 +1,4 @@
+#!/bin/sh
+# !Run for Calendar: Mail's program, asked for its calendar. A running Mail is handed the
+# request and shows its Calendar window; otherwise Mail starts with that window. Of the plain form.
+exec /bin/python "/apps/Internet/!Mail/!RunImage.py" --calendar "$@"

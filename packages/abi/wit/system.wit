@@ -1,0 +1,23 @@
+package ossys:system@1.1.0;
+
+/// System variables: settings every program starts with, such as HOME and PATH. A new
+/// process is given a copy as its environment; changing them here affects programs started
+/// afterwards.
+interface env {
+  get: func(name: string) -> option<string>;
+  set: func(name: string, value: string);
+  unset: func(name: string);
+  /// Every variable, sorted by name.
+  all: func() -> list<tuple<string, string>>;
+}
+
+/// The Supervisor's "*" prompt, for a program that wants to hand its terminal over to it
+/// (the `supervisor` command does).
+interface supervisor {
+  use ossys:fs/types@0.5.0.{descriptor};
+
+  /// Runs a Supervisor prompt on `terminal` (the caller's own terminal: its standard input)
+  /// until the user types `exit`. The caller should be that terminal's foreground program.
+  /// Returns 0.
+  run: func(terminal: borrow<descriptor>) -> s32;
+}

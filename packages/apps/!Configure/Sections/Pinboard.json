@@ -1,0 +1,17 @@
+{
+  "title": "Pinboard",
+  "sprite": "configure_pinboard",
+  "order": 50,
+  "style": "both",
+  "live": true,
+  "controls": [
+    ["choice", "pinboard.backdrop", "Backdrop", "@theme.backdrop", "None,/sys/backdrops,Picture file"],
+    ["field", "pinboard.picture", "Picture file", "", null],
+    ["choice", "pinboard.picture-mode", "Picture is", "Scaled", ["Scaled", "Tiled", "Centred"]],
+    ["label", "", "A picture file is a PNG, JPEG or SVG: give its full path. With no backdrop, the colour shows.", "", null],
+    ["choice", "pinboard.colour", "Background colour", "Grey", [["Grey", "#8a8a8a"], ["Slate", "#6f7f8f"], ["Teal", "#2f7f7f"], ["Navy", "#203060"], ["Black", "#000000"]]],
+    ["radio", "windows.iconise-to", "Iconised windows go to", "@style.windows.iconise-to", [["The pinboard", "pinboard"], ["The task list", "task list"]]],
+    ["choice", "pinboard.iconise-to", "Corner of the pinboard", "Top right", ["Top right", "Top left", "Bottom left"], "both", "windows.iconise-to=pinboard"],
+    ["label", "", "Windows iconised to the task list go to the pinboard while no task list is running.", "", null, "both", "windows.iconise-to=task list"]
+  ]
+}

@@ -1,0 +1,3 @@
+#!/bin/sh
+# !Boot for Scrapyard: its sprite.
+filer sprites "$APP/!Sprites"

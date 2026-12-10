@@ -1,0 +1,341 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+// !Edit's Find and replace: the Find text window (F4, or Edit > Find on the menu) and the Text
+// found window it leads to. The rest of Edit is tested in desktop.spec.ts.
+
+const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
+const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name}$`) }) });
+const editor = (page: Page) => page.locator('.window[data-kind="text"]');
+const box = (page: Page) => page.locator('.window[data-kind="box"]');
+/** The Find text or Text found window. */
+const form = (page: Page, title: string) => page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: new RegExp(`^${title}$`) }) });
+const press = (page: Page, title: string, button: string) => form(page, title).locator(`button[data-name="${button}"]`).click();
+
+/** Boots, starts !Edit from Apps and gives its new document some text, with the caret at the top. */
+async function edit(page: Page, text: string): Promise<Locator> {
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 30_000 });
+  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 20_000 });
+  await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
+  await item(viewer(page, "/apps"), "!Edit").dblclick();
+  await expect(editor(page).locator(".title")).toHaveText("Untitled", { timeout: 60_000 });
+  const area = editor(page).locator("textarea");
+  await area.fill(text);
+  await page.keyboard.press("Control+Home");
+  return area;
+}
+
+/**
+ * Puts the caret at the top of the text. By way of the end: the page tells the Wimp where the
+ * caret is only when it has moved from where the page last said it was, and a selection made
+ * by Edit does not always count, so a caret that goes straight back there can go unreported.
+ */
+async function top(page: Page, area: Locator) {
+  await area.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Control+Home");
+  await expect.poll(() => area.evaluate((a) => (a as HTMLTextAreaElement).selectionEnd)).toBe(0);
+}
+
+interface Search { find: string; replace?: string; sensitive?: boolean; magic?: boolean }
+
+/** Opens Find text with F4 (unless it is open), fills it in and presses one of its buttons. */
+async function find(page: Page, area: Locator, search: Search, button = "go") {
+  const window = form(page, "Find text");
+  if ((await window.count()) === 0) {
+    await area.focus();
+    await page.keyboard.press("F4");
+  }
+  await window.locator('input[data-name="find"]').fill(search.find);
+  await window.locator('input[data-name="replace"]').fill(search.replace ?? "");
+  await window.locator('input[data-name="case"]').setChecked(search.sensitive === true);
+  await window.locator('input[data-name="magic"]').setChecked(search.magic === true);
+  await press(page, "Find text", button);
+}
+
+const selected = (area: Locator) => area.evaluate((a) => { const t = a as HTMLTextAreaElement; return t.value.slice(t.selectionStart, t.selectionEnd); });
+const caret = (area: Locator) => area.evaluate((a) => (a as HTMLTextAreaElement).selectionStart);
+
+/** Reads a "Message from Edit" box and dismisses it. */
+async function told(page: Page, message: string) {
+  await expect(box(page).locator(".title")).toHaveText("Message from Edit");
+  await expect(box(page).locator("p")).toHaveText(message);
+  await box(page).locator("button", { hasText: "OK" }).click();
+  await expect(box(page)).toHaveCount(0);
+}
+
+test("Find text: Go and Continue step through the matches to the end; Count, Previous and Case sensitive", async ({ page }) => {
+  test.setTimeout(120_000);
+  const area = await edit(page, "One two three\nfour TWO six\nseven two nine\n" + "\n".repeat(60) + "last two\n");
+  // Go selects the first match after the caret and opens Text found in place of Find text.
+  await find(page, area, { find: "two" });
+  await expect(form(page, "Text found").locator("button[data-name]")).toHaveText(["Stop", "Replace", "Last replace", "End of file replace", "Continue"]);
+  await expect(form(page, "Find text")).toHaveCount(0);
+  await expect.poll(() => caret(area)).toBe(4);
+  expect(await selected(area)).toBe("two");
+  // Continue goes to the next, whatever its case, and scrolls to one that is out of sight.
+  await press(page, "Text found", "continue");
+  await expect.poll(() => caret(area)).toBe(19);
+  expect(await selected(area)).toBe("TWO");
+  await press(page, "Text found", "continue");
+  await expect.poll(() => caret(area)).toBe(33);
+  expect(await area.evaluate((a) => a.scrollTop)).toBe(0);
+  await press(page, "Text found", "continue");
+  await expect.poll(() => caret(area)).toBe(107);
+  expect(await area.evaluate((a) => a.scrollTop)).toBeGreaterThan(0);
+  // After the last there are no more: the search does not go round to the top.
+  await press(page, "Text found", "continue");
+  await told(page, "'two' was not found.");
+  await expect(form(page, "Text found")).toHaveCount(0);
+  expect(await caret(area)).toBe(107);
+  // Stop leaves the match selected.
+  await top(page, area);
+  await find(page, area, { find: "three" });
+  await expect.poll(() => selected(area)).toBe("three");
+  await press(page, "Text found", "stop");
+  await expect(form(page, "Text found")).toHaveCount(0);
+  expect(await selected(area)).toBe("three");
+  // Count says how many lie after the caret, and leaves Find text open. Case sensitive narrows it.
+  await top(page, area);
+  await find(page, area, { find: "two" }, "count");
+  await told(page, "'two' was found 4 times.");
+  await form(page, "Find text").locator('input[data-name="case"]').check();
+  await press(page, "Find text", "count");
+  await told(page, "'two' was found 3 times.");
+  await form(page, "Find text").locator('input[data-name="find"]').fill("TWO");
+  await press(page, "Find text", "go");
+  await expect.poll(() => selected(area)).toBe("TWO");
+  expect(await caret(area)).toBe(19);
+  // That was the only one. Nothing found from Find text leaves it open, to try something else.
+  await press(page, "Text found", "continue");
+  await told(page, "'TWO' was not found.");
+  await find(page, area, { find: "absent" });
+  await told(page, "'absent' was not found.");
+  await expect(form(page, "Find text")).toHaveCount(1);
+  // Find on the menu opens the window too, empty; Previous puts the last search back.
+  await form(page, "Find text").locator(".titlebar .close").click();
+  await expect(form(page, "Find text")).toHaveCount(0);
+  await area.click({ button: "right", position: { x: 300, y: 200 } });
+  await page.locator('.menu .entry[data-text="Edit"]').hover();
+  await page.locator('.menu .entry[data-text="Find"]').click();
+  await expect(form(page, "Find text").locator('input[data-name="find"]')).toHaveValue("");
+  await form(page, "Find text").locator('input[data-name="find"]').fill("TWO");
+  await form(page, "Find text").locator('input[data-name="case"]').check();
+  await press(page, "Find text", "count");
+  await told(page, "'TWO' was found 0 times.");
+  await area.focus();
+  await page.keyboard.press("F4");
+  await expect(form(page, "Find text").locator('input[data-name="find"]')).toHaveValue("");
+  await press(page, "Find text", "previous");
+  await expect(form(page, "Find text").locator('input[data-name="find"]')).toHaveValue("TWO");
+  await expect(form(page, "Find text").locator('input[data-name="case"]')).toBeChecked();
+  // The window belongs to its document: it goes when the document does. (It is first dragged
+  // off the document's close icon.)
+  const title = (await form(page, "Find text").locator(".titlebar .title").boundingBox())!;
+  await page.mouse.move(title.x + 30, title.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 330, title.y + 260, { steps: 4 });
+  await page.mouse.up();
+  await editor(page).locator(".titlebar .close").click();
+  await box(page).locator("button", { hasText: "Discard" }).click();
+  await expect(editor(page)).toHaveCount(0);
+  await expect(form(page, "Find text")).toHaveCount(0);
+});
+
+test("Unsaved changes: a star in front of the title, gone when undone back to what was saved; closing asks, Discard closes", async ({ page }) => {
+  test.setTimeout(120_000);
+  const area = await edit(page, "");
+  const title = editor(page).locator(".title");
+  await expect(title).toHaveText("Untitled");
+  await area.focus();
+  await page.keyboard.type("x");
+  await expect(title).toHaveText("* Untitled");
+  // Undone back to the new, empty document: nothing to save. Redone: changed again.
+  await page.keyboard.press("F8");
+  await expect(area).toHaveValue("");
+  await expect(title).toHaveText("Untitled");
+  await page.keyboard.press("F9");
+  await expect(area).toHaveValue("x");
+  await expect(title).toHaveText("* Untitled");
+  await editor(page).locator(".close").click();
+  await expect(box(page).locator("p")).toHaveText("'Untitled.txt' has changes that are not saved.");
+  await expect(box(page).locator(".title")).toHaveText("Message from Edit");
+  await box(page).locator("button", { hasText: "Discard" }).click();
+  await expect(editor(page)).toHaveCount(0);
+  // The icon's menu (the Res file's): Info about Edit, and Quit, which with nothing unsaved ends it.
+  const icon = page.locator('#iconbar .icon[data-icon-name="Edit"]');
+  await icon.click({ button: "right" });
+  await expect.poll(() => page.locator(".menu > .entry").evaluateAll((es) => es.map((e) => e.getAttribute("data-text")))).toEqual(["Info", "New document", "Quit"]);
+  await page.locator('.menu .entry[data-text="Info"]').hover();
+  await expect(page.locator(".menu-info p").first()).toHaveText("About this program");
+  await expect(page.locator(".menu-info p", { hasText: "Name:" })).toHaveText("Name: Edit");
+  await page.locator('.menu .entry[data-text="Quit"]').click();
+  await expect(icon).toHaveCount(0);
+});
+
+test("Text found: Replace, Last replace and End of file replace, each undone by F8", async ({ page }) => {
+  test.setTimeout(120_000);
+  const text = "cat dog cat\nCat bird cat\ncat\n";
+  const area = await edit(page, text);
+  await expect(editor(page).locator(".title")).toHaveText("* Untitled");
+  // Replace replaces this match and goes on to the next.
+  await find(page, area, { find: "cat", replace: "horse" });
+  await expect.poll(() => caret(area)).toBe(0);
+  await press(page, "Text found", "replace");
+  await expect(area).toHaveValue("horse dog cat\nCat bird cat\ncat\n");
+  await expect.poll(() => selected(area)).toBe("cat");
+  expect(await caret(area)).toBe(10);
+  // Continue passes one by; Last replace replaces one and stops.
+  await press(page, "Text found", "continue");
+  await expect.poll(() => selected(area)).toBe("Cat");
+  await press(page, "Text found", "last");
+  await expect(area).toHaveValue("horse dog cat\nhorse bird cat\ncat\n");
+  await expect(form(page, "Text found")).toHaveCount(0);
+  // F8 undoes the replacements one at a time.
+  await area.focus();
+  await page.keyboard.press("F8");
+  await expect(area).toHaveValue("horse dog cat\nCat bird cat\ncat\n");
+  await page.keyboard.press("F8");
+  await expect(area).toHaveValue(text);
+  // End of file replace does this match and all after it, not those before, and says how many.
+  await top(page, area);
+  await find(page, area, { find: "cat", replace: "ox" });
+  await expect.poll(() => caret(area)).toBe(0);
+  await press(page, "Text found", "continue");
+  await expect.poll(() => caret(area)).toBe(8);
+  await press(page, "Text found", "all");
+  await told(page, "4 replaced.");
+  await expect(area).toHaveValue("cat dog ox\nox bird ox\nox\n");
+  await expect(form(page, "Text found")).toHaveCount(0);
+  // It is one step to undo, and can be put back with F9.
+  await area.focus();
+  await page.keyboard.press("F8");
+  await expect(area).toHaveValue(text);
+  await page.keyboard.press("F9");
+  await expect(area).toHaveValue("cat dog ox\nox bird ox\nox\n");
+  await page.keyboard.press("F8");
+  await expect(area).toHaveValue(text);
+  // Case sensitive, and replacing with nothing.
+  await top(page, area);
+  await find(page, area, { find: "Cat ", sensitive: true });
+  await expect.poll(() => caret(area)).toBe(12);
+  await press(page, "Text found", "all");
+  await told(page, "1 replaced.");
+  await expect(area).toHaveValue("cat dog cat\nbird cat\ncat\n");
+});
+
+test("Magic characters: patterns in Find, and the found text in Replace with", async ({ page }) => {
+  test.setTimeout(120_000);
+  const text = "x=1\ty=22\nname: Ann.\nname: Bob?\nend\n";
+  const area = await edit(page, text);
+  // Without the tick, a backslash is a backslash.
+  await find(page, area, { find: "\\d" });
+  await told(page, "'\\d' was not found.");
+  // \d is a digit, \a a letter or digit, \. any character, \n and \t newline and tab.
+  await find(page, area, { find: "\\d\\d", magic: true });
+  await expect.poll(() => selected(area)).toBe("22");
+  await press(page, "Text found", "stop");
+  await expect(form(page, "Text found")).toHaveCount(0);
+  await top(page, area);
+  await find(page, area, { find: "\\d\\t\\a", magic: true });
+  await expect.poll(() => selected(area)).toBe("1\ty");
+  await press(page, "Text found", "stop");
+  await expect(form(page, "Text found")).toHaveCount(0);
+  await top(page, area);
+  await find(page, area, { find: "n\\.\\nn", magic: true });
+  await expect.poll(() => selected(area)).toBe("n.\nn");
+  await press(page, "Text found", "stop");
+  await expect(form(page, "Text found")).toHaveCount(0);
+  // A plain dot is only a dot, and \* is any string, as short as will do, within the line.
+  await top(page, area);
+  await find(page, area, { find: ".", magic: true }, "count");
+  await told(page, "'.' was found once.");
+  await find(page, area, { find: "name: \\*\\a\\n", magic: true }, "count");
+  await told(page, "'name: \\*\\a\\n' was found 0 times.");
+  await find(page, area, { find: "name: \\*\\.\\n", replace: "[\\&]\\x21\\\\", magic: true });
+  await expect.poll(() => selected(area)).toBe("name: Ann.\n");
+  // In Replace with, \& is what was found; \xXX is a character by its code; \\ is a backslash.
+  await press(page, "Text found", "all");
+  await told(page, "2 replaced.");
+  await expect(area).toHaveValue("x=1\ty=22\n[name: Ann.\n]!\\[name: Bob?\n]!\\end\n");
+  await area.focus();
+  await page.keyboard.press("F8");
+  await expect(area).toHaveValue(text);
+});
+
+test("Display: line numbers, and syntax colouring by the file's name, as the text is typed and undone", async ({ page }) => {
+  test.setTimeout(120_000);
+  const area = await edit(page, "int main(void) {\n  return 0; /* done */\n}\n");
+  const win = editor(page);
+  const choose = async (...path: string[]) => {
+    await area.click({ button: "right", position: { x: 300, y: 200 } });
+    for (const step of path.slice(0, -1)) await page.locator(`.menu .entry[data-text="${step}"]`).hover();
+    return page.locator(`.menu .entry[data-text="${path.at(-1)}"]`);
+  };
+  // An untitled document is in no language, and lines are not numbered: the text area is as it always was.
+  await expect(win.locator(".text-layer")).toHaveCount(0);
+  await expect(await choose("Display", "Language", "Auto (None)")).toHaveClass(/ticked/);
+  await page.keyboard.press("Escape");
+  // Line numbers: a block a line in the layer behind the text, numbered in a gutter the text starts after.
+  await (await choose("Display", "Line numbers")).click();
+  await expect(win.locator(".content")).toHaveClass(/numbered/);
+  await expect(win.locator(".text-layer .line")).toHaveCount(4);
+  await expect(win.locator(".text-layer .line").nth(3)).toHaveAttribute("data-n", "4");
+  expect(await win.locator(".text-layer .line").first().evaluate((l) => getComputedStyle(l, "::before").content)).toBe(`"1"`);
+  expect(await area.evaluate((a) => parseFloat(getComputedStyle(a).paddingLeft))).toBeGreaterThan(20);
+  await expect(win.locator(".text-layer .sx-keyword")).toHaveCount(0);
+  // Saved as a C file, it is coloured as C.
+  await area.click({ button: "right" });
+  await page.locator('.menu .entry[data-text="Save as"]').hover();
+  const save = page.locator('.window[data-kind="save"], .menu-save:visible');
+  await save.locator("input").fill("/tmp/colour.c");
+  await save.locator("input").press("Enter");
+  await expect(win.locator(".title")).toHaveText("/tmp/colour.c");
+  await expect(win.locator(".text-layer .sx-keyword")).toHaveText(["return"]);
+  await expect(win.locator(".text-layer .sx-type")).toHaveText(["int", "void"]);
+  await expect(win.locator(".text-layer .sx-comment")).toHaveText(["/* done */"]);
+  // The text area's own text is not drawn: the layer's is what shows.
+  expect(await area.evaluate((a) => getComputedStyle(a).color)).toBe("rgba(0, 0, 0, 0)");
+  // Typing is coloured at once; a comment opened runs on to the next line's end of a comment, and undoing it puts them back.
+  await area.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("while (1) {}\n");
+  await expect(win.locator(".text-layer .sx-keyword")).toHaveText(["return", "while"]);
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("/*");
+  await expect(win.locator(".text-layer .sx-keyword")).toHaveText(["while"]);
+  await expect(win.locator(".text-layer .sx-type")).toHaveCount(0);
+  await page.keyboard.press("F8");
+  await expect(area).toHaveValue("int main(void) {\n  return 0; /* done */\n}\nwhile (1) {}\n");
+  await expect(win.locator(".text-layer .sx-keyword")).toHaveText(["return", "while"]);
+  await expect(win.locator(".text-layer .line")).toHaveCount(5);
+  // Undo takes back the typing too, and the colouring follows.
+  await page.keyboard.press("F8");
+  await expect(area).toHaveValue("int main(void) {\n  return 0; /* done */\n}\n");
+  await expect(win.locator(".text-layer .sx-keyword")).toHaveText(["return"]);
+  // Without line numbers the colouring stays; without colouring too, the layer goes.
+  await (await choose("Display", "Line numbers")).click();
+  await expect(win.locator(".content")).not.toHaveClass(/numbered/);
+  await expect(win.locator(".text-layer .sx-keyword")).toHaveText(["return"]);
+  await (await choose("Display", "Syntax colouring")).click();
+  await expect(win.locator(".text-layer")).toHaveCount(0);
+  expect(await area.evaluate((a) => getComputedStyle(a).color)).not.toBe("rgba(0, 0, 0, 0)");
+});
+
+test("Misc ▸ Print hands the text to lpr, and the page prints it at once (the menu was the user's act on Edit)", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Chromium prints from a frame; Firefox from a tab");
+  // (A hook stands in for the browser's print dialog, which no test can answer.)
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { __printed: string[] }).__printed = seen;
+    (window as unknown as { __ossysPrint: (frame: HTMLIFrameElement, name: string) => void }).__ossysPrint = (frame, name) => {
+      void fetch(frame.src).then((r) => r.arrayBuffer()).then((b) => seen.push(`${name} ${new TextDecoder().decode(b.slice(0, 5))}`));
+    };
+  });
+  const area = await edit(page, "Printed from Edit\n");
+  await area.click({ button: "right", position: { x: 300, y: 200 } });
+  await page.locator('.menu .entry[data-text="Misc"]').hover();
+  await page.locator('.menu .entry[data-text="Print"]').click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: string[] }).__printed), { timeout: 30_000 }).toEqual(["Untitled.txt.pdf %PDF-"]);
+  await expect(page.locator(".window.ask-open")).toHaveCount(0);
+});

@@ -1,0 +1,10 @@
+ok   an object live across setjmp is kept by the longjmp and destroyed once
+ok   a frame with its own setjmp, passed through, has its destructors run
+ok   recursion: the levels passed through are destroyed, the first once at its end
+ok   a C++ exception through a frame with a setjmp runs its destructors
+ok   catch (...) does not see a longjmp
+ok   after a longjmp came back, an exception destroys the frame's object once
+ok   nested scopes and a try in the setjmp's frame: what the longjmp left is kept, and destroyed once
+ok   a message left before the longjmp, and a value worked out before the setjmp, are there after it
+ok   a thousand longjmps, each object destroyed once
+0 failures

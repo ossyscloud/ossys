@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Browse</title></head>
+<body>
+<h1>Browse</h1>
+<p>OSSys runs inside a tab of your own web browser, and a browser inside a browser can only do
+so much. Browse shows each page in one of three ways. <strong>View</strong> on the menu chooses
+one; <strong>Automatic</strong> picks for each page.</p>
+
+<h2 id="reader">Reader</h2>
+<p>Browse fetches the page and shows a clean copy of it: its text, headings, lists, links, tables
+and pictures. Nothing on the page runs: no scripts, no adverts, no tracking. It cannot sign you
+in to anything, fill in forms, or play video.</p>
+<p>From inside a browser tab, Browse can fetch only from sites that allow it. With the
+<code>ossys-netd</code> helper running on your computer (Configure &#9656; Network), it can fetch
+any site, over a real connection.</p>
+<ul>
+<li><a href="https://en.wikipedia.org/wiki/RISC_OS">RISC OS on Wikipedia</a> (through its API, which any page may use)</li>
+<li><a href="https://httpbin.org/html">A page of Moby-Dick</a></li>
+<li><a href="https://raw.githubusercontent.com/python/cpython/main/README.rst">Python's README</a>, as text</li>
+<li><a href="https://pypi.org/pypi/pip/json">pip on PyPI</a>, as data</li>
+</ul>
+
+<h2 id="framed">Framed</h2>
+<p>The site itself, as your browser draws it, in a frame inside the window: scripts, styles and
+all. Many sites forbid being framed, and you are never signed in inside the frame. Chrome, Edge
+and other Chromium browsers can frame the sites that allow it; Firefox cannot frame other sites
+from a page like OSSys's at all, so there Browse uses Reader instead.</p>
+<ul>
+<li><a href="https://docs.python.org/3/">The Python documentation</a></li>
+<li><a href="https://text.npr.org/">NPR's text-only news</a></li>
+<li><a href="https://www.openstreetmap.org/export/embed.html?bbox=-0.15,51.49,-0.07,51.53">A map of London</a></li>
+</ul>
+
+<h2 id="tab">Tab</h2>
+<p>Anything else &mdash; signing in, shopping, video, sites built of scripts &mdash; is for a real
+tab of your browser. <strong>Tab</strong> on the toolbar, or Page &#9656; Open in a browser tab,
+opens the page there. Sites like these forbid framing and do not let other pages fetch them:</p>
+<ul>
+<li><a href="https://github.com/">GitHub</a></li>
+<li><a href="https://news.ycombinator.com/">Hacker News</a></li>
+</ul>
+
+<h2>Files</h2>
+<p>A double-click on an HTML file in a Filer window opens it here, in Reader mode; links and
+pictures beside it in the filing system work. Shift-double-click opens it as text instead.
+From a terminal, <code>browse</code> with an address or a file opens it.</p>
+<hr>
+<p><small>The hotlist (Browse's bookmarks) is on the menu.</small></p>
+</body>
+</html>

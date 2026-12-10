@@ -1,0 +1,17 @@
+threads: hardware_concurrency known
+  thread_local of thread 1 destroyed
+thread joined: it saw 101, main still has 100
+atomic total: 40000, flag first set: 1
+producer and consumer: sum 5050
+timed wait: timed out
+async total: 60, from a promise
+deferred: 7
+call_once ran 1 time(s)
+shared mutex: 3 readers saw it
+  thread_local of thread 3 destroyed
+  thread_local of thread 2 destroyed
+caught in the thread: inside the thread
+carried by the future: thrown by the task
+carried by the promise: 17
+future_error: already retrieved
+done

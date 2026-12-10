@@ -1,0 +1,211 @@
+// /proc as the shell, coreutils, Python and a C program see it: whole stack, in Node.
+import { existsSync, readFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "vitest";
+import { FsOpenFlags } from "@ossys/abi";
+import { pythonBuilt, pythonFiles } from "./python-port.ts";
+import { bootStack, type Stack } from "./stack.ts";
+
+const out = new URL("../../../.cache/ports/out/", import.meta.url);
+const programs = new URL("../../../.cache/programs/", import.meta.url);
+if (!pythonBuilt) throw new Error("The ports are not built. Run: pnpm image");
+if (!existsSync(new URL("posix/procfstest.wasm", programs))) throw new Error("The test programs are not built. Run: pnpm image");
+
+let s: Stack;
+
+beforeAll(async () => {
+  const files: Record<string, URL> = {
+    "bin/bash": new URL("bin/bash", out), "bin/grep": new URL("bin/grep", out),
+    "bin/posix/procfstest": new URL("posix/procfstest.wasm", programs),
+    "bin/ps": new URL("bin/ps", out), "bin/top": new URL("usr/bin/top", out),
+    "bin/posix/threadtest": new URL("posix/threadtest.wasm", programs),
+  };
+  for (const name of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", out);
+  pythonFiles(files);
+  s = await bootStack(files, {}, { mounts: "/=memfs /home=ramfs /tmp=tmpfs /dev=devfs /proc=procfs", volumes: "memfs ramfs=64m tmpfs=16m" });
+  await s.root.createDirAtAsync("etc", 0o755);
+  // A confined personality of the test's own: bash marked as its program, as a confined personality's recipe marks its program.
+  const put = async (path: string, bytes: Uint8Array, mode = 0o644) => {
+    const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, mode);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(bytes);
+    await f.value.dropAsync();
+  };
+  const enc = new TextEncoder(), section = enc.encode("\x0dossys.confinetst");
+  await put("bin/cbash", Uint8Array.from([...readFileSync(new URL("bin/bash", out)), 0, section.length, ...section]), 0o755);
+  for (const d of ["usr/lib/personalities", "home/ro"]) await s.root.createDirAtAsync(d, 0o755);
+  await put("usr/lib/personalities/tst.json", enc.encode(JSON.stringify({
+    name: "tst", title: "Test programs", version: "0.1.0", kind: "confined", launch: ["/bin/cbash"], recognise: [{ suffix: [",zzz"] }],
+    reach: { interfaces: ["ossys:kernel/process"], files: { "/home": "rw", "/home/ro": "ro" }, starts: ["/bin/cbash", "/bin/cat"] },
+  })));
+  await put("etc/secret", enc.encode("secret\n"));
+  await put("home/mine", enc.encode("mine\n"));
+  expect((await s.root.symlinkAtAsync("/etc/secret", "home/link")).ok).toBe(true);
+}, 120_000);
+
+async function bash(script: string, timeout = 30_000): Promise<string> {
+  const f = await s.root.openAtAsync("tmp/script.sh", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+  if (!f.ok) throw new Error(f.error);
+  await f.value.writeAsync(new TextEncoder().encode(`${script}\n`));
+  await f.value.dropAsync();
+  return s.run("/bin/bash /tmp/script.sh", timeout);
+}
+
+async function python(script: string): Promise<string> {
+  const f = await s.root.openAtAsync("tmp/script.py", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+  if (!f.ok) throw new Error(f.error);
+  await f.value.writeAsync(new TextEncoder().encode(`${script}\n`));
+  await f.value.dropAsync();
+  return s.run("/bin/python /tmp/script.py", 60_000);
+}
+
+describe("/proc seen from a C program", () => {
+  it("passes procfstest: the process itself, its links and descriptors, the system's files, another process", async () => {
+    const out = await s.run("/bin/posix/procfstest", 30_000);
+    expect(out.split("\n").filter((l) => !l.startsWith("ok "))).toEqual(["procfstest: all passed", ""]);
+  }, 60_000);
+});
+
+describe("/proc seen from bash and coreutils", () => {
+  it("cats the system files", async () => {
+    const [uptime, load, version] = (await bash("cat /proc/uptime /proc/loadavg /proc/version")).trim().split("\n");
+    expect(uptime).toMatch(/^\d+\.\d\d \d+\.\d\d$/);
+    expect(load).toMatch(/^\d+\.\d\d \d+\.\d\d \d+\.\d\d \d+\/\d+ \d+$/);
+    expect(version).toMatch(/^OSSys version 0\.7\.10 \(ossys@browser\) \(wasm32\) #1 /);
+    // A file of size 0 with content: wc counts what is read, and cat and head cope.
+    expect(Number(await bash("wc -c < /proc/uptime"))).toBeGreaterThan(8);
+    expect(Number(await bash("wc -c /proc/loadavg | cut -d' ' -f1"))).toBeGreaterThan(14);
+    expect(await bash("head -c 3 /proc/version; echo")).toBe("OSS\n");
+    expect(await bash("stat -c '%A %s' /proc/uptime")).toBe("-r--r--r-- 0\n");
+  }, 60_000);
+
+  it("shows the process itself under self: cat is cat, and the shell's own pid is in /proc", async () => {
+    const out = await bash("cat /proc/self/stat; echo $$");
+    const [stat, shell] = out.trim().split("\n") as [string, string];
+    const f = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    expect(stat).toMatch(/^\d+ \(cat\) /);
+    // cat's parent is the shell, whose pid is $$.
+    expect(f[1]).toBe(shell);
+    expect(Number(stat.split(" ")[0])).toBeGreaterThan(Number(shell));
+    const [listed, same] = (await bash("ls /proc | grep -x $$; echo $$")).trim().split("\n");
+    expect(listed).toBe(same);
+    expect(await bash("ls /proc | grep -c -x -e self -e thread-self -e uptime -e meminfo")).toBe("4\n");
+    expect(await bash("ls -l /proc | grep ' self'")).toMatch(/self -> \d+\n$/);
+    expect(await bash("p=$(readlink /proc/self); [ \"$p\" -gt $$ ] && echo yes")).toBe("yes\n");
+    expect(await bash("cat /proc/$$/cmdline | tr '\\0' ' '; echo")).toBe("/bin/bash /tmp/script.sh \n");
+    // A script is known by its own name, as in the task list.
+    expect(await bash("cat /proc/$$/comm")).toBe("script.sh\n");
+    expect(await bash("grep -E '^(Name|Threads):' /proc/$$/status | tr '\\t' ' '")).toBe("Name: script.sh\nThreads: 1\n");
+  }, 60_000);
+
+  it("lists a process while it runs and not after it is killed", async () => {
+    expect(await bash("sleep 100 & p=$!; [ -e /proc/$p/stat ] && echo up; tr '\\0' ' ' < /proc/$p/cmdline; echo; kill $p; wait $p 2>/dev/null; [ -e /proc/$p ] || echo gone"))
+      .toBe("up\nsleep 100 \ngone\n");
+  }, 60_000);
+
+  it("gives the descriptors of the process itself, and its exe, as links", async () => {
+    expect(await bash("readlink /proc/self/exe")).toBe("/bin/readlink\n");
+    expect(await bash("cd /tmp && readlink /proc/self/cwd")).toBe("/tmp\n");
+    expect(await bash("ls -l /proc/self/fd | tail -n +2 | tr -s ' ' | cut -d' ' -f1,9- | cut -c1,12- | sort -n | head -n 3")).toMatch(/^l0 -> \S+\nl1 -> \S+\nl2 -> \S+\n$/);
+    expect(await bash("tty")).toBe("/dev/console\n");
+    expect(await bash("echo hi > /tmp/f; readlink /proc/self/fd/0 < /tmp/f; readlink /proc/self/fd/1 | cat")).toMatch(/^\/tmp\/f\npipe:\[\d+\]\n$/);
+  }, 60_000);
+
+  it("is read-only", async () => {
+    expect(await bash("echo x > /proc/uptime; echo status=$?")).toMatch(/Permission denied\nstatus=1\n$/);
+    expect(await bash("mkdir /proc/x; echo status=$?")).toMatch(/\nstatus=1\n$/);
+    // (-f: the file has no write bit, so without it rm asks first, as on Linux, and the console has no answer.)
+    expect(await bash("rm -f /proc/uptime; echo status=$?")).toMatch(/\nstatus=1\n$/);
+  }, 60_000);
+
+  it("runs uptime and nproc", async () => {
+    expect(await bash("uptime")).toMatch(/up .*load average: \d+\.\d\d, \d+\.\d\d, \d+\.\d\d\n$/);
+    expect(await bash("nproc")).toMatch(/^[1-9]\d*\n$/);
+  }, 60_000);
+
+  it("gives df the mount table through /proc/self/mountinfo, with the output it had", async () => {
+    const rows = (await bash("df -TP")).trim().split("\n").slice(1).map((l) => l.trim().split(/\s+/));
+    // (df leaves out pseudo filing systems such as devfs and proc unless asked.)
+    expect(rows.map((r) => r.at(-1)).sort()).toEqual(["/", "/home", "/tmp"]);
+    expect(rows.find((r) => r.at(-1) === "/home")!.slice(0, 2)).toEqual(["ramfs", "memfs"]);
+    expect(await bash("df -a | grep -c ' /proc$'")).toBe("1\n");
+    // The device numbers df is given are the ones stat gives.
+    const info = (await bash("cat /proc/self/mountinfo")).trim().split("\n").map((l) => l.split(" "));
+    expect(info.map((l) => l[4])).toEqual(["/", "/home", "/tmp", "/dev", "/proc"]);
+    const devs = (await bash("stat -c %d / /home /tmp /dev /proc")).trim().split("\n").map(Number);
+    // musl's dev_t for major 0 is the minor number itself.
+    expect(info.map((l) => Number(l[2]!.split(":")[1]))).toEqual(devs);
+    expect(info.map((l) => l[2]!.split(":")[0])).toEqual(["0", "0", "0", "0", "0"]);
+    expect(await bash("cat /proc/mounts")).toBe(await bash("cat /etc/mtab"));
+    // Proof that df reads mountinfo: put another /proc under it and df follows what that says.
+    expect(await s.run("unmount /proc")).toBe("");
+    expect(await s.run("mount /proc tmpfs")).toBe("");
+    expect(await bash("mkdir -p /proc/self && echo \"1 1 0:$(stat -c %d /) / / rw - memfs faked rw\" > /proc/self/mountinfo && df -P / | tail -n 1 | cut -d' ' -f1; rm /proc/self/mountinfo; rmdir /proc/self")).toBe("faked\n");
+    expect(await s.run("unmount /proc")).toBe("");
+    expect(await s.run("mount /proc procfs")).toBe("");
+    expect(await bash("df -P / | tail -n 1 | cut -d' ' -f1")).toBe("memfs\n");
+  }, 90_000);
+
+  it("gives ps (procps') a view of the tasks, with the terminal each is on", async () => {
+    // bash runs on the console, which the Supervisor gave its group: the console is its terminal, and ps's.
+    const shown = await bash("ps -o pid,tty,comm; tty; stat -c '%t:%T' /dev/null /dev/tty /dev/console $(tty); ps -e -o comm | grep -c '^ps$'; sleep 5 </dev/null >/dev/null 2>&1 & ps -p $! -o tty=; kill $!");
+    const lines = shown.trim().split("\n");
+    expect(lines[0]).toMatch(/^\s*PID TT\s+COMMAND$/);
+    expect(lines.slice(1, 3).map((l) => l.trim().split(/\s+/).slice(1).join(" "))).toEqual(["console script.sh", "console ps"]);
+    expect(lines.slice(3)).toEqual(["/dev/console", "1:3", "5:0", "5:1", "5:1", "1", "console"]);
+    }, 60_000);
+
+  it("has a directory per thread in task/, with each thread's name, as threadtest, ps -L, ps -T and top -H see it", async () => {
+    const out = await s.run("/bin/posix/threadtest tasks", 30_000);
+    expect(out.split("\n").filter((l) => !l.startsWith("ok "))).toEqual(["threadtest tasks: all passed", ""]);
+    const shown = await bash("/bin/posix/threadtest named 8000 & p=$!; sleep 2; ps -L -o pid=,lwp=,comm= -p $p; ps -T -o spid=,comm= -p $p; top -H -b -n 1 -p $p | grep -c posix/t; kill $p");
+    const [l1, l2, l3, t1, t2, t3, top] = shown.trim().split("\n").map((l) => l.trim().split(/\s+/));
+    expect([l1, l2, l3].map((l) => l![2])).toEqual(["threadtest", "sleeper-a", "sleeper-b"]);
+    expect(new Set([l1, l2, l3].map((l) => l![0])).size).toBe(1);
+    expect(l1![1]).toBe(l1![0]);
+    expect([t1, t2, t3].map((l) => l!.join(" "))).toEqual([l1, l2, l3].map((l) => `${l![1]} ${l![2]}`));
+    expect(top).toEqual(["3"]);
+  }, 60_000);
+});
+
+describe("/proc seen from Python", () => {
+  it("reads the files, descriptors and links", async () => {
+    expect(await python(`
+import os
+print(os.cpu_count() >= 1)
+status = open('/proc/self/status').read()
+print(status.split('\\n')[0], 'Pid:\\t%d' % os.getpid() in status)
+print(sorted(int(n) for n in os.listdir('/proc/self/fd'))[:3])
+print(os.readlink('/proc/self/exe'), os.readlink('/proc/self/cwd') == os.getcwd(), os.readlink('/proc/self') == str(os.getpid()))
+print(os.stat('/proc/self/exe').st_size > 1000, os.path.islink('/proc/self/exe'), os.path.exists('/proc/self/exe'))
+print(str(os.getpid()) in os.listdir('/proc'), os.stat('/proc/uptime').st_size, len(open('/proc/uptime').read()) > 8)
+fields = open('/proc/self/stat').read()
+print(fields.split(' ')[0] == str(os.getpid()), fields[fields.rindex(')') + 2] in 'RS', len(fields[fields.rindex(')') + 2:].split(' ')) + 2)
+mem = dict(l.split(':') for l in open('/proc/meminfo').read().splitlines())
+print(mem['MemTotal'].strip(), os.sysconf('SC_PAGE_SIZE'))
+print(os.statvfs('/proc').f_blocks, os.statvfs('/proc').f_flag)
+`)).toBe("True\nName:\tscript.py True\n[0, 1, 2]\n/bin/python True True\nTrue True True\nTrue 0 True\nTrue True 52\n1048576 kB 65536\n0 2\n");
+  }, 60_000);
+});
+
+describe("a confined program", () => {
+  it("reaches only its manifest's files and programs, and sees and signals only its own; an unconfined one as before", async () => {
+    // (A space in each command keeps bash from treating the words as its own.)
+    // (Not there for it is what a path outside its reach is; a program it can see but its reach does not name is refused.)
+    const held = await bash([
+      "sleep 5 & outside=$!",
+      "cp /bin/cat /home/cat2",
+      `/bin/cbash -c 'cat /home/mine; cat /etc/secret; cat /home/../etc/secret; cat /home/link; cat /proc/'$outside'/status; cat /proc/self/status;
+        echo x > /home/ro/new; echo y > /home/new && cat /home/new; /bin/grep x /home/mine; /home/cat2 /home/mine;
+        kill -0 '$outside' || echo no signal; kill -0 $$ && echo own signal; cd /; echo /*' 2>&1`,
+      "kill $outside",
+    ].join("\n"));
+    const gone = (path: string) => `cat: ${path}: No such file or directory`;
+    expect(held.split("\n")).toEqual([
+      "mine", gone("/etc/secret"), gone("/home/../etc/secret"), gone("/home/link"), expect.stringMatching(/^cat: \/proc\/\d+\/status: No such file/), gone("/proc/self/status"),
+      "/bin/cbash: line 2: /home/ro/new: Read-only file system", "y", "/bin/cbash: line 2: /bin/grep: No such file or directory",
+      "/bin/cbash: line 2: /home/cat2: Permission denied", expect.stringMatching(/kill: \(\d+\) - No such process$/), "no signal", "own signal", "/bin /dev /home", "",
+    ]);
+    // The same, unconfined.
+    expect(await bash("cat /etc/secret /home/link; echo x > /home/ro/new && cat /home/ro/new")).toBe("secret\nsecret\nx\n");
+  }, 60_000);
+});

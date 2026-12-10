@@ -1,0 +1,14 @@
+{
+  "name": "@ossys/node",
+  "private": true,
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "exports": {
+    "./worker": "./src/worker.ts",
+    "./stub": "./src/stub.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

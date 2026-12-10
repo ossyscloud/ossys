@@ -1,0 +1,5 @@
+#!/bin/sh
+# Mechanism, the puzzle of contraptions (OSSys's own; its program is built from the .cpp files beside this
+# by toolchains/ports/mechanism). What it says goes to the system log under "Mechanism" (`logread -e
+# Mechanism`). Progress is kept in ~/.config/mechanism. Of the plain form.
+OSSYS_LOG_TO=syslog:Mechanism exec "$APP/!RunImage" "$@"

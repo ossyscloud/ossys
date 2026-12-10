@@ -1,0 +1,91 @@
+// @ossys/test-kit/e2e: what the desktop's Playwright specs share, the base's (tests/e2e) and the components'
+// (components/<name>/tests). Only @playwright/test is needed.
+import { expect, type Locator, type Page } from "@playwright/test";
+
+/** The base's checkout (its root directory), for files a spec reads or runs from it (e.g. tools/ossys-netd). */
+export const repo = new URL("../../../", import.meta.url);
+
+/** Every window on the desktop. */
+export const windows = (page: Page): Locator => page.locator(".window");
+/** A window's text mirror (a terminal's `.window-text`). */
+export const textOf = (win: Locator): Locator => win.locator(".window-text");
+
+/** Loads the page and waits for the desktop, with the Terminal on the icon bar. */
+export async function boot(page: Page): Promise<void> {
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 30_000 });
+  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 20_000 });
+  await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();
+}
+
+/** Opens a Terminal window from the icon bar and waits for its prompt. */
+export async function openTerminal(page: Page): Promise<Locator> {
+  const before = await windows(page).count();
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+  await expect(windows(page)).toHaveCount(before + 1);
+  const win = windows(page).nth(before);
+  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
+  return win;
+}
+
+/** A command typed into a Terminal window that has the keyboard, and what it printed. */
+export const sh = (page: Page, win: Locator, line: string, timeout = 20_000): Promise<string> => typeCommand(page, textOf(win), line, timeout);
+
+/** A Filer viewer of a directory, by its path. */
+export const viewer = (page: Page, path: string): Locator =>
+  page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
+/** An item of a viewer, by its name. */
+export const item = (win: Locator, name: string): Locator =>
+  win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(/[.$]/g, "\\$&")}$`) }) });
+
+/**
+ * Types a command into the terminal that has the keyboard and gives what it printed, once the
+ * prompt is back. `text` is the terminal's text mirror (a window's `.window-text`).
+ *
+ * The shell draws its prompt again whenever the window's size changes (a resize, a zoom, a tab
+ * joining a frame), so this waits for a whole prompt first and counts the command's appearances
+ * rather than characters: a mirror caught half-way through a redraw is not mistaken for output.
+ */
+export async function typeCommand(page: Page, text: Locator, line: string, timeout = 20_000): Promise<string> {
+  const typed = `$ ${line}\n`;
+  // (Counted without white space: a long command is wrapped, and a fitted terminal drops trailing spaces.)
+  const squash = (s: string) => s.replace(/\s+/g, "");
+  const count = (s: string) => squash(s).split(`$${squash(line)}`).length - 1;
+  // (A terminal that was fitted again may have lost the space after the prompt.)
+  await expect(text).toHaveText(/\$ ?$/, { timeout });
+  const was = (await text.textContent()) ?? "";
+  const before = count(was);
+  const head = was.trimEnd().slice(0, 40);
+  await page.keyboard.type(line);
+  await page.keyboard.press("Enter");
+  let now = "";
+  await expect(async () => {
+    now = (await text.textContent()) ?? "";
+    // (Unless the command has scrolled out of what the terminal keeps, with what was there before.)
+    const scrolledAway = head !== "" && !now.startsWith(head);
+    if (!scrolledAway) expect(count(now)).toBeGreaterThan(before);
+    expect(now).toMatch(/\$ ?$/);
+  }).toPass({ timeout });
+  const at = now.lastIndexOf(typed);
+  if (at >= 0) return now.slice(at + typed.length, now.lastIndexOf("\n") + 1);
+  // (Not found as typed: a long command the terminal wrapped. What follows it, by length.)
+  return now.startsWith(was) ? now.slice(was.length + line.length + 1, now.lastIndexOf("\n") + 1) : "";
+}
+
+/** Picks `text` from a choice field's pop-up menu, the desktop's own: opens it with a click, then clicks the entry,
+    and puts the pointer back on the field (where the entry was, a link under it would show in a status line). */
+export async function pickFrom(field: Locator, text: string): Promise<void> {
+  await field.click();
+  await field.page().locator(`.menu .entry[data-text="${text.replace(/"/g, '\\"')}"]`).click();
+  await field.hover();
+}
+
+/**
+ * A directory listing as a viewer shows it (its names, one a line), with the names of the optional components' applications
+ * allowed but not required: the base's tests do not assume that any optional component is in the image.
+ * `names` in the viewer's order; each name in `optional` may be there or not (but the first, which must be there).
+ */
+export function listing(names: string[], optional: string[]): RegExp {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${names.map((n, i) => (i === 0 ? esc(n) : optional.includes(n) ? `(?:\\n${esc(n)})?` : `\\n${esc(n)}`)).join("")}$`);
+}

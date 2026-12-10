@@ -1,0 +1,29 @@
+{
+  "title": "Filer",
+  "sprite": "configure_filer",
+  "order": 10,
+  "style": "both",
+  "live": false,
+  "follows": [
+    ["filer.open", "A new tab", "windows.tabs", "on"],
+    ["windows.tabs", "off", "filer.open", "A new window", "A new tab"]
+  ],
+  "controls": [
+    ["radio", "filer.display", "Display", "Large icons", ["Large icons", "Small icons", "Full info"]],
+    ["choice", "filer.sort", "Sort by", "Name", ["Name", "Type", "Size", "Date"]],
+    ["tick", "filer.reverse", "Reverse order", "off", null],
+    ["tick", "filer.hidden", "Show hidden files", "off", null],
+    ["heading", "", "Directory windows", "", null],
+    ["radio", "filer.open", "Opening a directory shows it in", "@style.filer.open", [["This window", "replace"], ["A new window", "window"], ["A new tab", "tab"]]],
+    ["tick", "windows.tabs", "Tabs enabled", "@style.windows.tabs", null],
+    ["tick", "filer.toolbar", "Toolbar", "@style.filer.toolbar", null],
+    ["tick", "filer.status", "Status line", "@style.filer.status", null],
+    ["tick", "filer.thumbnails", "Thumbnails for pictures", "@style.filer.thumbnails", null],
+    ["tick", "filer.open-icons", "Show open directories as open", "@style.filer.open-icons", null],
+    ["tick", "filer.single-click", "A single click opens", "off", null],
+    ["heading", "", "File operations", "", null],
+    ["tick", "filer.confirm-deletes", "Confirm deletes", "off", null],
+    ["tick", "filer.verbose", "Verbose file operations", "off", null],
+    ["tick", "filer.force", "Replace files without asking", "off", null]
+  ]
+}

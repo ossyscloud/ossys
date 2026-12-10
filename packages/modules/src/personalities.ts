@@ -1,0 +1,250 @@
+// The Personalities module: the ways OSSys runs programs of different kinds,
+// each described by a manifest, `/usr/lib/personalities/<name>.json`, and turned on or off in Configure ▸ System (the
+// stored option `personalities.off`, names comma-separated, kept in Boot.json).
+//
+// Two kinds. An in-worker personality (POSIX, WASI, Node) is a shim of the system's that answers a program's imports in
+// its worker: the kernel picks it from the program's imports (`pickPersonality`), and asks this module, only for one
+// that is not POSIX, whether it is turned off (`refused`); a refused process only writes why, and ends (126). A confined
+// personality (an emulator, say, which a component brings) is an ordinary program started for the files it recognises:
+// the kernel asks `recognise`, only for a file that is neither WebAssembly nor a "#!" script, at a start by path, and
+// the POSIX personality at execve and posix_spawn; the answer is the words the file is started with, as a "#!" line's.
+// Turned off, its rules still match, but what they start says it is off and fails. POSIX cannot be turned off. Turning
+// one off refuses new starts only.
+//
+// Nothing is read at boot: the manifests are read at the first question, and the option is read from the host's copy
+// of the stored options (as the Net module reads network.*) at each, so a change is seen at the next start.
+//
+// A manifest:
+//   name       as `personalities.off` names it ("node"); its file is <name>.json
+//   title      for people, the programs it runs ("Node.js programs")
+//   version    its own, or "system": the build's (OSSys's version)
+//   kind       "in-worker" (`imports`: the import module that marks its programs) or "confined" (`launch`: the words a
+//              file it recognises is started with, then the file's path and its arguments; `program`: its program)
+//   recognise  (confined) rules, the first that matches winning: `suffix` (names ending so, without regard to case),
+//              `extensions` (without the dot), `magic` (hex, at `offset`, under `mask` if given; "\0asm" and "#!" are
+//              reserved and never claimed)
+//   reach      (confined) what its programs may reach (enforced): `interfaces`
+//              (each one of CONFINABLE's, with the methods listed there), `files` (a path to "ro" or "rw"), `starts`
+//              (programs it may start), `commands` (*commands it may run), and `network`, `clipboard`, `print`.
+//   fixed      true for POSIX: it cannot be turned off
+//   note       a line for Configure
+import { err, FsOpenFlags, ok, type FsDescriptor, type FsFileswitch, type SystemConfinement, type SystemPersonality, type SystemPersonalitiesImpl } from "@ossys/abi";
+import { OSSYS_BASE_VERSION, type ModuleDefinition } from "@ossys/kernel";
+
+/** The stored option that names the personalities turned off. */
+export const OFF_OPTION = "personalities.off";
+export const MANIFESTS = "usr/lib/personalities";
+/** Where Configure lets it be changed, as every refusal says. */
+const WHERE = "Configure ▸ System ▸ Personalities";
+
+export interface Rule { suffix?: string[]; extensions?: string[]; magic?: string; offset?: number; mask?: string }
+export interface Manifest {
+  name: string; title: string; version: string; kind: "in-worker" | "confined";
+  imports?: string; program?: string; launch?: string[]; recognise?: Rule[]; fixed?: boolean; note?: string;
+  reach?: { interfaces?: string[]; files?: Record<string, "ro" | "rw">; starts?: string[]; commands?: string[]; network?: boolean; clipboard?: boolean; print?: boolean };
+}
+
+/**
+ * What a confined personality's programs may call of each interface its reach may name, as the kernel
+ * reads it (SystemConfinement's `interfaces`): "name"; "name=a|b", only with a first argument beginning so; "name@", its
+ * first argument (a Unix socket's key) taken within the personality's own namespace. An interface not here cannot be
+ * named, and nothing not listed is reached: the policy starts from nothing and adds. Left
+ * out on purpose: spawn (a program from bytes), terminal-access, watch and list-threads (other processes); the Wimp's
+ * options, power, typing, opening URLs, the computer's files, downloads, the icon bar's editing, terminals, file claims.
+ */
+export const CONFINABLE: Record<string, string[]> = {
+  "ossys:kernel/process": ["list", "times", "stats", "fork", "start-thread", "end-thread", "wake", "exec", "wait", "wait-for", "kill", "set-signals", "signal-origin",
+    "queue-signal", "set-high-signals", "take-high-signal", "high-pending", "set-no-child-wait", "get-group", "set-group", "get-session", "new-session", "pipe",
+    "socket-pair", "start", "start-child", "name-thread"],
+  "ossys:desktop/wimp": ["create-canvas", "create-canvas-with", "create-box", "create-icon", "show-menu", "show-menu-at", "poll", "poll-input", "use-transfers",
+    "take-transfer", "answer-quit", "measure-text", "get-option=theme."],
+  "ossys:audio/output": ["open-output", "tone", "master-volume", "master-muted", "status"],
+  "ossys:net/local": ["listen@", "connect@", "bind-datagram@", "send-datagram@"],
+  "ossys:fs/locks": ["new-owner"],
+  "ossys:kernel/modules": ["run-command", "areas"],
+  "ossys:system/personalities": ["list", "recognise", "refused"],
+};
+/** What `network` adds (not the redirects, which are the sign-in's), `clipboard` (to the Wimp, if named) and `print` (a file there is printed). */
+const NETWORK: [string, string[]] = ["ossys:net/network", ["create-socket", "resolve", "websocket-open", "http-request", "create-upload", "echo", "status"]];
+const CLIPBOARD = ["get-clipboard", "set-clipboard", "watch-clipboard"];
+const PRINT = "/host/print";
+/** The devices every confined program has (the POSIX personality answers /dev/tty, /dev/fd and /dev/dsp itself). */
+const DEVICES = ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"];
+/** What `network` lets them read besides: where names are looked up (the Net module answers at 127.0.0.53), and the certificates TLS checks against. */
+const NETWORK_FILES = ["/etc/resolv.conf", "/etc/hosts", "/etc/ssl"];
+
+const hex = (s: string) => (/^(?:[0-9a-f]{2})*$/i.test(s) ? Uint8Array.from(s.match(/../g) ?? [], (h) => parseInt(h, 16)) : null);
+const strings = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/** A manifest's text checked, or why it is not one. (`file`: its leaf, which must be its name.) */
+export function parseManifest(text: string, file: string): Manifest | string {
+  let m: Manifest;
+  try { m = JSON.parse(text) as Manifest; } catch (e) { return `${file}: not JSON (${String(e)})`; }
+  if (!m || typeof m !== "object" || typeof m.name !== "string" || `${m.name}.json` !== file || !/^[a-z0-9_-]+$/.test(m.name)) return `${file}: its name must be its file's, in lower case`;
+  if (typeof m.title !== "string" || typeof m.version !== "string") return `${file}: a title and a version are needed`;
+  if (m.kind === "in-worker") return typeof m.imports === "string" ? m : `${file}: an in-worker personality names its programs' import module`;
+  if (m.kind !== "confined") return `${file}: kind is "in-worker" or "confined"`;
+  if (m.fixed) return `${file}: only an in-worker personality may be fixed on`;
+  if (!strings(m.launch) || !m.launch!.length || !m.launch![0]!.startsWith("/") || !Array.isArray(m.recognise)) return `${file}: a confined personality has launch words and recognise rules`;
+  const reach = m.reach ?? {};
+  const absolute = (v: unknown) => strings(v) && (v as string[]).every((p) => /^\/[^\0]*[^/]$/.test(p) && !p.split("/").some((c) => c === "." || c === ".."));
+  if ((reach.interfaces !== undefined && (!strings(reach.interfaces) || !reach.interfaces.every((i) => i in CONFINABLE))) || (reach.starts !== undefined && !absolute(reach.starts))
+    || (reach.commands !== undefined && !strings(reach.commands)) || (reach.files !== undefined && (!absolute(Object.keys(reach.files)) || !Object.values(reach.files).every((v) => v === "ro" || v === "rw")))) {
+    return `${file}: its reach names interfaces a confined program may have (${Object.keys(CONFINABLE).join(", ")}), and whole absolute paths`;
+  }
+  for (const r of m.recognise!) {
+    if (!r || typeof r !== "object" || (r.suffix !== undefined && !strings(r.suffix)) || (r.extensions !== undefined && !strings(r.extensions))) return `${file}: a rule's suffix and extensions are lists of text`;
+    const magic = r.magic === undefined ? null : hex(r.magic);
+    if (r.magic !== undefined && (!magic || !magic.length || (r.mask !== undefined && hex(r.mask)?.length !== magic.length))) return `${file}: a rule's magic (and mask) are hexadecimal, as long as each other`;
+    if (!r.suffix && !r.extensions && !magic) return `${file}: a rule matches on something`;
+  }
+  return m;
+}
+
+/** Whether a rule claims a file by its name and first bytes. "\0asm" and "#!" are never claimed (the kernel never asks of them). */
+export function matches(rule: Rule, name: string, head: Uint8Array): boolean {
+  const lower = name.toLowerCase();
+  if (rule.suffix && !rule.suffix.some((s) => lower.endsWith(s.toLowerCase()))) return false;
+  if (rule.extensions && !rule.extensions.some((e) => lower.endsWith(`.${e.toLowerCase()}`))) return false;
+  if (rule.magic !== undefined) {
+    const magic = hex(rule.magic)!, mask = rule.mask === undefined ? null : hex(rule.mask)!, at = rule.offset ?? 0;
+    if (head.length < at + magic.length) return false;
+    for (let i = 0; i < magic.length; i++) if ((head[at + i]! & (mask ? mask[i]! : 0xff)) !== magic[i]) return false;
+  }
+  return !(head[0] === 0 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d) && !(head[0] === 0x23 && head[1] === 0x21);
+}
+
+/** The names a value of `personalities.off` turns off. */
+export const offIn = (value: string) => new Set(value.split(",").map((s) => s.trim()).filter(Boolean));
+
+/** What a personality turned off says. */
+export const refusal = (m: Manifest) => `${m.title} are turned off (${WHERE})`;
+
+/** For people: what a personality recognises. */
+function recognises(m: Manifest): string {
+  if (m.kind === "in-worker") return `programs importing ${m.imports}`;
+  return (m.recognise ?? []).map((r) => [r.suffix && `names ending ${r.suffix.join(", ")}`, r.extensions && `.${r.extensions.join(", .")} files`, r.magic && `files beginning ${r.magic}${r.offset ? ` at ${r.offset}` : ""}`].filter(Boolean).join(" and ")).join("; ");
+}
+
+export default {
+  manifest: {
+    title: "Personalities", version: "0.2.0", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    exports: ["ossys:system/personalities@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
+  },
+  init(ctx) {
+    // Read once, at the first question (nothing at boot). The system's are /usr/lib/personalities's.
+    let known: Promise<Manifest[]> | null = null;
+    const manifests = () => (known ??= (async () => {
+      const fs = await ctx.lookup("ossys:fs/fileswitch@0.3") as FsFileswitch;
+      const root = await fs.rootAsync();
+      if (!root.ok) return [];
+      try {
+        const dir = await root.value.openAtAsync(MANIFESTS, FsOpenFlags.read | FsOpenFlags.directory, 0);
+        const list = dir.ok ? await dir.value.readDirAsync() : dir;
+        if (dir.ok) void dir.value.dropAsync().catch(() => {});
+        const names = list.ok ? list.value.map((e) => e.name).filter((n) => n.endsWith(".json")).sort() : [];
+        const read = await Promise.all(names.map((n) => readSmall(root.value, `${MANIFESTS}/${n}`)));
+        const out: Manifest[] = [];
+        for (const [i, n] of names.entries()) {
+          const m = read[i] === null ? `${n}: could not be read` : parseManifest(new TextDecoder().decode(read[i]!), n);
+          if (typeof m === "string") ctx.log(`/${MANIFESTS}/${m}`, 4);
+          else out.push(m);
+        }
+        // The system's own first (POSIX, then the other in-worker ones), then by name.
+        return out.sort((a, b) => Number(!a.fixed) - Number(!b.fixed) || Number(a.kind !== "in-worker") - Number(b.kind !== "in-worker") || (a.name < b.name ? -1 : 1));
+      } finally { void root.value.dropAsync().catch(() => {}); }
+    })().catch((e: unknown) => { ctx.log(`personalities: ${String(e)}`, 3); known = null; return []; }));
+    const off = () => offIn(ctx.host.display?.options?.find(([n]) => n === OFF_OPTION)?.[1] ?? "");
+    const isOff = (m: Manifest, now = off()) => !m.fixed && now.has(m.name);
+    const shown = (m: Manifest, now: Set<string>): SystemPersonality => ({
+      name: m.name, title: m.title, version: m.version === "system" ? OSSYS_BASE_VERSION : m.version, kind: m.kind,
+      on: !isOff(m, now), mayBeOff: !m.fixed, recognises: recognises(m),
+    });
+
+    // A confined personality's reach as the kernel holds its programs to it: worked out once, its programs found by what they are.
+    const reaches = new Map<string, Promise<SystemConfinement | null>>();
+    const confinement = (m: Manifest) => reaches.get(m.name) ?? reaches.set(m.name, (async (): Promise<SystemConfinement | null> => {
+      const r = m.reach ?? {};
+      const interfaces = (r.interfaces ?? []).map((id): [string, string[]] => [id, [...CONFINABLE[id]!, ...(id === "ossys:desktop/wimp" && r.clipboard ? CLIPBOARD : [])]]);
+      if (r.network) interfaces.push(NETWORK);
+      const files = new Map<string, boolean>(Object.entries(r.files ?? {}).map(([path, how]) => [path, how === "rw"]));
+      for (const path of [...DEVICES, ...(r.interfaces?.includes("ossys:audio/output") ? ["/dev/dsp"] : [])]) if (!files.has(path)) files.set(path, true);
+      if (r.print && !files.has(PRINT)) files.set(PRINT, true);
+      for (const path of r.network ? NETWORK_FILES : []) if (!files.has(path)) files.set(path, false);
+      // The programs it may start are seen, read-only, where nothing else names them.
+      for (const path of r.starts ?? []) if (![...files.keys()].some((f) => path === f || path.startsWith(`${f}/`))) files.set(path, false);
+      const fs = await ctx.lookup("ossys:fs/fileswitch@0.3") as FsFileswitch;
+      const root = await fs.rootAsync();
+      if (!root.ok) { reaches.delete(m.name); return null; }
+      try {
+        const starts = (await Promise.all((r.starts ?? []).map((path) => root.value.statAtAsync(path.slice(1))))).flatMap((st): [bigint, bigint][] => (st.ok ? [[st.value.dev, st.value.ino]] : []));
+        return { interfaces, files: [...files], starts, commands: r.commands ?? [] };
+      } finally { void root.value.dropAsync().catch(() => {}); }
+    })().catch((e: unknown) => { ctx.log(`personalities: ${m.name}'s reach: ${String(e)}`, 3); reaches.delete(m.name); return null; })).get(m.name)!;
+
+    const api: SystemPersonalitiesImpl = {
+      async list() { const now = off(); return (await manifests()).map((m) => shown(m, now)); },
+      async recognise(name, head) {
+        const now = off();
+        for (const m of await manifests()) {
+          if (m.kind !== "confined" || !m.recognise!.some((r) => matches(r, name, head))) continue;
+          // Off: what starts says so and fails, as a refused in-worker program does (the file's path comes after as $0).
+          return ok(isOff(m, now) ? ["/bin/sh", "-c", `echo "$0: ${refusal(m)}" >&2; exit 126`] : m.launch!);
+        }
+        return err("not-found");
+      },
+      async refused(name) {
+        const m = (await manifests()).find((p) => p.name === name);
+        // (An in-worker personality without a manifest is never refused: the kernel knows it, so it was built in.)
+        return m && isOff(m) ? refusal(m) : undefined;
+      },
+      async confinement(name) {
+        const m = (await manifests()).find((p) => p.name === name && p.kind === "confined");
+        const c = m ? await confinement(m) : null;
+        return c ? ok(c) : err("not-found");
+      },
+    };
+    return {
+      exports: { "ossys:system/personalities@0.2.0": api },
+      async command(_name, tail, out) {
+        const which = tail.trim();
+        const now = off();
+        const all = await manifests();
+        if (!which) {
+          if (!all.length) { await out.write(`No personalities are described (/${MANIFESTS}).\n`); return 0; }
+          for (const m of all) {
+            const p = shown(m, now);
+            await out.write(`${p.name.padEnd(10)} ${p.version.padEnd(9)} ${(m.fixed ? "on (fixed)" : p.on ? "on" : "off").padEnd(11)} ${p.kind.padEnd(10)} ${p.title}: ${p.recognises}\n`);
+          }
+          return 0;
+        }
+        const m = all.find((p) => p.name === which);
+        if (!m) { await out.write(`No personality '${which}'.\n`); return 1; }
+        const p = shown(m, now);
+        const lines = [`${p.title} (${p.name} ${p.version}, ${p.kind}): ${p.on ? "on" : "off"}${m.fixed ? ", cannot be turned off" : ""}`, `Recognises: ${p.recognises}`];
+        if (m.kind === "confined") lines.push(`Started as: ${m.launch!.join(" ")} <file> [<arguments>]`);
+        if (m.reach) {
+          const r = m.reach;
+          lines.push("May reach (its programs are held to it):",
+            `  interfaces: ${(r.interfaces ?? []).join(", ") || "none"}`,
+            `  files: ${Object.entries(r.files ?? {}).map(([path, how]) => `${path} (${how})`).join(", ") || "none"}; and ${DEVICES.join(", ")}`,
+            `  starts: ${(r.starts ?? []).join(", ") || "nothing"}`, `  commands: ${(r.commands ?? []).join(", ") || "none"}`,
+            `  network: ${r.network ? "yes" : "no"}, clipboard: ${r.clipboard ? "yes" : "no"}, printing: ${r.print ? "yes" : "no"}`);
+        }
+        if (m.note) lines.push(m.note);
+        await out.write(lines.join("\n") + "\n");
+        return 0;
+      },
+    };
+  },
+} satisfies ModuleDefinition;
+
+/** A small file's contents (a manifest: at most 64 KiB), or null. */
+async function readSmall(root: FsDescriptor, path: string): Promise<Uint8Array | null> {
+  const file = await root.openAtAsync(path, FsOpenFlags.read, 0);
+  if (!file.ok) return null;
+  const [st, bytes] = await Promise.all([file.value.statAsync(), file.value.readAsync(64 * 1024)]);
+  void file.value.dropAsync().catch(() => {});
+  return st.ok && bytes.ok && st.value.kind === "regular" && st.value.size === BigInt(bytes.value.length) ? bytes.value : null;
+}

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="256" height="256" color-interpolation-filters="sRGB">
+<feTurbulence type="fractalNoise" baseFrequency="0.4" numOctaves="2" seed="7" stitchTiles="stitch"/>
+<feColorMatrix values="1.2 1.2 0 0 -.7 1.2 1.2 0 0 -.7 1.2 1.2 0 0 -.7 0 0 0 0 1"/>
+<feComponentTransfer><feFuncR type="discrete" tableValues=".36 .44 .55 .58 .6 .62 .65 .7 .74 .74"/><feFuncG type="discrete" tableValues=".34 .42 .51 .54 .56 .58 .6 .65 .7 .7"/><feFuncB type="discrete" tableValues=".35 .42 .51 .54 .56 .57 .59 .64 .69 .69"/></feComponentTransfer>
+</filter><rect width="256" height="256" filter="url(#f)"/></svg>

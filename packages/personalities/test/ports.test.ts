@@ -1,0 +1,594 @@
+// The ported software (bash, coreutils, grep, sed, awk) running on the whole stack in Node.
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
+import { FsOpenFlags, surfaceOf } from "@ossys/abi";
+import type { DisplayEvent, RawInputKind } from "@ossys/kernel";
+import { strip } from "../../quickjs/tools/strip.ts";
+import { bootStack, type Stack } from "./stack.ts";
+
+const out = new URL("../../../.cache/ports/out/", import.meta.url);
+if (!existsSync(new URL("bin/bash", out))) throw new Error("The ports are not built. Run: pnpm image");
+
+let s: Stack;
+const files: Record<string, URL> = {};
+
+beforeAll(async () => {
+  for (const name of ["bash", "sh", "grep", "sed", "awk", "find", "xargs", "tar", "gzip", "gunzip", "zcat"]) files[`bin/${name}`] = new URL(`bin/${name}`, out);
+  // coreutils is one binary under many names.
+  for (const name of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", out);
+  files["bin/hello"] = new URL("../../../.cache/programs/posix/hello.wasm", import.meta.url);
+  files["bin/spawntest"] = new URL("../../../.cache/programs/posix/spawntest.wasm", import.meta.url);
+  files["bin/abitest"] = new URL("../../../.cache/programs/posix/abitest.wasm", import.meta.url);
+  files["bin/ctortest"] = new URL("../../../.cache/programs/posix/ctortest.wasm", import.meta.url);
+  files["bin/templatetest"] = new URL("../../../.cache/programs/posix/templatetest.wasm", import.meta.url);
+  files["bin/toolboxtest"] = new URL("../../../.cache/programs/posix/toolboxtest.wasm", import.meta.url);
+  files["bin/qjs"] = new URL("bin/qjs", out);
+  s = await bootStack(files);
+  for (const dir of ["sys", "etc"]) await s.root.createDirAtAsync(dir, 0o755);
+  const motd = await s.root.openAtAsync("etc/motd", FsOpenFlags.write | FsOpenFlags.create, 0o644);
+  if (motd.ok) await motd.value.writeAsync(new TextEncoder().encode("Welcome to OSSys.\n"));
+}, 60_000);
+
+/** Runs a script with bash from the Supervisor and returns what it printed. */
+async function bash(script: string): Promise<string> {
+  const f = await s.root.openAtAsync("tmp/script.sh", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+  if (!f.ok) throw new Error(f.error);
+  await f.value.writeAsync(new TextEncoder().encode(`${script}\n`));
+  await f.value.dropAsync();
+  return s.run("/bin/bash /tmp/script.sh", 30_000);
+}
+
+describe("bash with coreutils and grep", () => {
+  it("runs builtins, arithmetic, loops and functions", async () => {
+    expect(await bash("echo $((6 * 7)); for i in a b; do echo $i; done; f() { echo f:$1; }; f x")).toBe("42\na\nb\nf:x\n");
+  }, 30_000);
+
+  it("ls / | grep sys", async () => {
+    expect(await bash("ls / | grep sys")).toBe("sys\n");
+    // To a terminal ls prints in columns; to a pipe, one name per line.
+    expect(await bash("ls /")).toBe("bin  dev  etc  home  sys  tmp\n");
+    expect(await bash("ls / | cat")).toBe("bin\ndev\netc\nhome\nsys\ntmp\n");
+    expect(await bash("ls / | grep nothing; echo status=$?")).toBe("status=1\n");
+  }, 30_000);
+
+  it("sed edits in place, with ranges, back-references, scripts and e", async () => {
+    expect(await bash("cd /tmp && printf 'one two\\nthree four\\nfive\\n' > f && sed -i 's/o/0/g' f && cat f && cp f /home/g && sed -i.bak '2d' /home/g && ls /home | tr '\\n' ' ' && cat /home/g; rm -f /tmp/f /home/g /home/g.bak")).toBe("0ne tw0\nthree f0ur\nfive\ng g.bak 0ne tw0\nfive\n");
+    expect(await bash("echo 'john smith' | sed -E 's/(\\w+) (\\w+)/\\2, \\1/'; seq 1 10 | sed -n '3,4p;$p' | tr '\\n' ' '; echo hello | sed 'y/el/ip/'; printf 'a\\nb\\nc\\nd\\n' | sed 'N;P;D' | tr '\\n' ' '; echo; printf 's/a/A/\\n' > /tmp/s.sed; echo abc | sed --posix -f /tmp/s.sed; echo 'echo hi' | sed e; rm -f /tmp/s.sed")).toBe("smith, john\n3 4 10 hippo\na b c d \nAbc\nhi\n");
+  }, 30_000);
+
+  it("find walks and filters, and xargs builds commands", async () => {
+    const script = [
+      "cd /tmp && mkdir -p ft/a/b && echo hi > ft/a/x.txt && : > ft/a/b/Y.TXT && ln -s a ft/lnk && cd ft",
+      "find . -name '*.txt'; find . -iname '*.txt' | sort | tr '\\n' ' '; find . -type l; find . -empty -type f; find lnk/ -type f; find -L . -type f | sort | tr '\\n' ' '; echo",
+      "find . -type f -print0 | xargs -0 -n1 echo | sort | tr '\\n' ' '; find . -type f -exec echo {} + | wc -w; find . -path ./a/b -prune -o -type f -print | sort | tr '\\n' ' '",
+      "seq 1 7 | xargs -n3 echo; echo q | xargs -I{} echo '[{}]'; seq 1 4 | xargs -P 2 -n1 sh -c 'echo p$1' _ | sort | tr '\\n' ' '; find . -name Y.TXT -delete; find a -type f; cd /; rm -rf /tmp/ft",
+    ].join("\n");
+    expect(await bash(script)).toBe("./a/x.txt\n./a/b/Y.TXT ./a/x.txt ./lnk\n./a/b/Y.TXT\nlnk/b/Y.TXT\nlnk/x.txt\n./a/b/Y.TXT ./a/x.txt ./lnk/b/Y.TXT ./lnk/x.txt \n./a/b/Y.TXT ./a/x.txt 2\n./a/x.txt 1 2 3\n4 5 6\n7\n[q]\np1 p2 p3 p4 a/x.txt\n");
+  }, 30_000);
+
+  it("tar creates, lists and extracts, keeps modes, times and links, and refuses unsafe names", async () => {
+    const script = [
+      "cd /tmp && mkdir -p tt/src/d tt/out && cd tt && echo hello > src/a.txt && echo more > src/d/b.txt && chmod 750 src/d/b.txt && touch -d '2020-01-02 03:04:05' src/a.txt && ln src/a.txt src/hl && ln -s a.txt src/sl",
+      "tar -cf a.tar -C src . && tar -tf a.tar | sort | tr '\\n' ' '; echo",
+      "tar -xpf a.tar -C out 2>&1; echo tar=$?; stat -c '%A %y' out/d/b.txt out/a.txt | cut -c1-10 | head -1; stat -c %y out/a.txt | cut -c1-19; readlink out/sl; [ out/a.txt -ef out/hl ] && echo linked",
+      "tar -cf - -C src d | tar -xf - -C out && ls out/d; mkdir s2 && tar -xf a.tar -C s2 --strip-components=1 ./d/b.txt && ls s2; echo changed > out/a.txt; tar -xf a.tar -C out ./a.txt; cat out/a.txt; tar -xkf a.tar -C out ./a.txt 2>&1",
+      "tar -cf e.tar -C src --exclude='*.txt' . && tar -tf e.tar | wc -l; echo z > z.txt; tar -rf a.tar z.txt && tar -tf a.tar | tail -1",
+      "printf 'x' > ../up; tar -cPf bad.tar /tmp/tt/z.txt ../up 2>/dev/null; mkdir u; tar -xf bad.tar -C u 2>&1 | grep -c leading; ls u/tmp/tt; tar -xf bad.tar -C u 2>&1 | grep -c \"contains '..'\"; cd /; rm -rf /tmp/tt /tmp/up",
+    ].join("\n");
+    expect(await bash(script)).toBe([
+      "./ ./a.txt ./d/ ./d/b.txt ./hl ./sl ", "tar=0", "-rwxr-x---", "2020-01-02 03:04:05", "a.txt", "linked", "b.txt", "d", "hello", "tar: ./a.txt: Cannot open: File exists", "tar: Exiting with failure status due to previous errors", "4", "z.txt", "2", "z.txt", "1", "",
+    ].join("\n"));
+  }, 30_000);
+
+  it("gzip compresses and decompresses, with gunzip and zcat, and tar -z", async () => {
+    const script = [
+      "cd /tmp && mkdir -p gt/src && cd gt && echo 'some text some text some text' > g.txt && echo hello > src/a.txt",
+      "gzip -9 -k g.txt && ls g.txt*; gzip -l g.txt.gz | tail -1 | cut -c1-39 | tr -s ' '; gzip -t g.txt.gz && echo ok; zcat g.txt.gz; gzip -dc g.txt.gz | wc -c; rm g.txt && gunzip g.txt.gz && cat g.txt",
+      "echo piped | gzip | gzip -d; echo p2 | gzip -c | zcat; echo junk | gzip -c > bad.gz; echo more >> bad.gz; gzip -t bad.gz 2>&1; echo rc=$?",
+      "tar -czf z.tgz -C src . && tar -tzf z.tgz | sort | tr '\\n' ' '; mkdir o && tar -xzf z.tgz -C o && cat o/a.txt; tar -cf - -C src . | gzip | tar -xzf - -C o; tar -cjf x.tbz -C src . 2>&1 | head -1; cd /; rm -rf /tmp/gt",
+    ].join("\n");
+    expect(await bash(script)).toBe([
+      "g.txt  g.txt.gz", " 40 30", "ok", "some text some text some text", "30", "some text some text some text", "piped", "p2", "", "gzip: bad.gz: decompression OK, trailing garbage ignored", "rc=2", "./ ./a.txt hello", "/bin/sh: 1: bzip2: not found", "",
+    ].join("\n"));
+  }, 30_000);
+
+  it("awk splits fields, keeps arrays, formats numbers and runs commands", async () => {
+    expect(await bash("printf 'alice:30:paris\\nbob:25:rome\\ncarol:35:paris\\n' > /tmp/p && awk -F: -v t=26 'BEGIN{print \"start\"} $2>t {print $1} {c[$3]+=$2} END{for(k in c) n++; print NR, n, c[\"paris\"]; printf \"%5.2f|%05d|%x\\n\", 3.14159, 42, 255}' /tmp/p; rm -f /tmp/p")).toBe("start\nalice\ncarol\n3 2 65\n 3.14|00042|ff\n");
+    expect(await bash("awk 'BEGIN{\"echo hi\" | getline x; print x; print \"b\\na\" | \"sort\"; close(\"sort\"); r=system(\"exit 3\"); print r, length(\"h\\303\\251llo\"), 1/3}'")).toBe("hi\na\nb\n3 5 0.333333\n");
+  }, 30_000);
+
+  it("does command substitution and longer pipelines", async () => {
+    expect(await bash("echo got: $(cat /etc/motd)")).toBe("got: Welcome to OSSys.\n");
+    expect(await bash("x=$(ls /bin | wc -l); test $x -gt 100 && echo many")).toBe("many\n");
+    expect(await bash("seq 1 200 | tr '\\n' ' ' | wc -w")).toMatch(/^\s*200\n$/);
+    expect(await bash("seq 1 5000 | sort -rn | head -n 3 | tr '\\n' ,; echo")).toBe("5000,4999,4998,\n");
+  }, 30_000);
+
+  it("uses the file tools on real files", async () => {
+    expect(await bash("cd /tmp && mkdir -p a/b && echo one > a/b/f && cp a/b/f a/g && mv a/g a/h && cat a/b/f a/h && ls -1 a")).toBe("one\none\nb\nh\n");
+    expect(await bash("cd /tmp && echo two >> a/h && wc -l < a/h && rm -r a && ls -A | wc -l")).toMatch(/^\s*2\n\s*1\n$/);
+    expect(await bash("ls -l /etc/motd")).toMatch(/^-rw-r--r-- 1 \S+ \S+ 18 .* \/etc\/motd\n$/);
+    expect(await bash("stat -c '%s %F' /etc/motd; basename /a/b/c.txt .txt; dirname /a/b/c")).toBe("18 regular file\nc\n/a/b\n");
+  }, 30_000);
+
+  it("handles redirection, here-documents, exit statuses and missing commands", async () => {
+    expect(await bash("cat <<EOF\nline $((1+1))\nEOF")).toBe("line 2\n");
+    expect(await bash("false; echo $?; true && echo yes; nosuchcommand 2>/dev/null; echo $?")).toMatch(/^1\nyes\n127\n$/);
+    expect(await bash("exit 3")).toBe("Return code 3\n");
+    // (A command substitution in arithmetic saves bash's jmp_buf, sets it and copies it back; the exit after it must not jump into the parse that has gone.)
+    expect(await bash("{ n=$(( $(echo 4) + 1 )); echo n=$n; exit 5; }; echo not reached")).toBe("n=5\nReturn code 5\n");
+    expect(await bash("echo to-stderr >&2; ls /nonexistent 2>&1 | head -n 1")).toMatch(/^to-stderr\nls: cannot access '\/nonexistent': No such file or directory\n$/);
+  }, 30_000);
+
+  it("runs background jobs and waits for them", async () => {
+    expect(await bash("(sleep 0.2; echo late) & echo early; wait; echo done")).toBe("early\nlate\ndone\n");
+    expect(await bash("sleep 5 & pid=$!; kill $pid; wait $pid; echo status=$?")).toMatch(/status=143\n$/);
+  }, 30_000);
+
+  it("uptime and time report the system's uptime, the load and processor time", async () => {
+    // coreutils' uptime has no utmp to read: it works the boot time out from CLOCK_BOOTTIME,
+    // counts no users, and takes the load from sysinfo.
+    // (Up for as long as this file's stack has been: under load, more than a minute.)
+    expect(await bash("uptime")).toMatch(/^ \d\d:\d\d:\d\d {2}up {3}0:0\d, {2}0 users, {2}load average: \d\.\d\d, \d\.\d\d, \d\.\d\d\n$/);
+    // (The loop comes first: once bash has had a child it blocks and unblocks SIGCHLD on every
+    // turn, which is two calls to the kernel, and waiting for those is not processor time.)
+    const out = await bash("TIMEFORMAT='%R %U %S'; i=0; time while [ $i -lt 10000 ]; do i=$((i+1)); done; time sleep 0.5");
+    const [looped, slept] = out.trim().split("\n").map((l) => l.split(" ").map(Number)) as [number[], number[]];
+    // In a loop, processor time keeps step with the clock. Asleep, time passes and next to none is used.
+    expect(slept[0]).toBeGreaterThanOrEqual(0.5);
+    expect(slept[1]! + slept[2]!).toBeLessThan(0.3);
+    expect(looped[0]).toBeGreaterThan(0.01);
+    expect(looped[1]).toBeGreaterThan(looped[0]! * 0.7);
+    expect(looped[1]).toBeLessThanOrEqual(looped[0]! + 0.02);
+  }, 30_000);
+
+  it("runs other programs and shells", async () => {
+    expect(await bash("hello a | cat; sh -c 'echo from dash'; env | grep ^HOME")).toBe("Hello from OSSys!\n  arg 1: a\nfrom dash\nHOME=/home\n");
+    expect(s.kernel.processes()).toEqual([]);
+  }, 30_000);
+});
+
+describe("the personality sweep, as bash and coreutils see it", () => {
+  it("runs a script through #!/usr/bin/env, and test -x and -r read the mode bits", async () => {
+    await s.root.createDirAtAsync("usr", 0o755);
+    await s.root.createDirAtAsync("usr/bin", 0o755);
+    const env = await s.root.openAtAsync("usr/bin/env", FsOpenFlags.write | FsOpenFlags.create, 0o755);
+    if (!env.ok) throw new Error(env.error);
+    await env.value.writeAsync(readFileSync(new URL("bin/coreutils", out)));
+    await env.value.dropAsync();
+    expect(await bash("cd /tmp && printf '#!/usr/bin/env bash\\necho via env $1\\n' > viaenv && chmod +x viaenv && ./viaenv ok")).toBe("via env ok\n");
+    expect(await bash("cd /tmp && echo x > plain && [ -x plain ] || echo not-x; [ -x /bin/ls ] && echo ls-x; [ -x /tmp ] && echo dir-x; chmod 200 plain; [ -r plain ] || echo not-r; [ -w plain ] && echo w")).toBe("not-x\nls-x\ndir-x\nnot-r\nw\n");
+    // Command search passes over a file that is not executable; with nothing else, bash says so (126), as on Linux.
+    expect(await bash("mkdir -p /tmp/a && echo 'echo wrong' > /tmp/a/hello && PATH=/tmp/a:/bin hello")).toBe("Hello from OSSys!\n");
+    expect(await bash("PATH=/tmp/a hello 2>&1; echo status=$?")).toMatch(/\/tmp\/a\/hello: Permission denied\nstatus=126\n$/);
+  }, 30_000);
+
+  it("keeps and enforces ulimit -n, and reports the limits", async () => {
+    expect(await bash("ulimit -n; ulimit -Hn; ulimit -s; ulimit -n 50; ulimit -n")).toBe("1024\n4096\n1024\n50\n");
+    expect(await bash("(ulimit -n 10; exec 9>/dev/null && echo nine; exec 10>/dev/null) 2>&1; echo status=$?")).toMatch(/^nine\n.*10: .*\nstatus=1\n$/s);
+  }, 30_000);
+
+  it("a directory's own bits are kept to: rm -r stops at a read-only one, tar -xp fills a 0555 one before setting it", async () => {
+    expect(await bash("cd /tmp && mkdir -p rp/ro && echo x > rp/ro/f && chmod 555 rp/ro && rm -rf rp 2>&1; echo rm=$?; ls rp/ro; chmod 755 rp/ro && rm -rf rp && echo gone")).toBe("rm: cannot remove 'rp/ro/f': Permission denied\nrm=1\nf\ngone\n");
+    expect(await bash("cd /tmp && mkdir -p tp/d && echo y > tp/d/f && chmod 555 tp/d && tar -cf tp.tar -C tp d && mkdir tx && tar -xpf tp.tar -C tx; echo tar=$?; stat -c %a tx/d; cat tx/d/f; touch tx/d/new 2>&1; chmod 755 tp/d tx/d; rm -rf tx tp tp.tar")).toBe("tar=0\n555\ny\ntouch: cannot touch 'tx/d/new': Permission denied\n");
+  }, 30_000);
+
+  it("tail -f follows a growing file by inotify", async () => {
+    // With -s 1000 a tail that polled would look again only after 1000 seconds: the lines arrive because it is woken.
+    expect(await bash("cd /tmp && echo a > tf.log && { tail -s 1000 -f tf.log > tf.out 2>&1 & } ; t=$!; for i in 1 2; do sleep 0.3; echo l$i >> tf.log; for n in $(seq 50); do grep -q l$i tf.out && break; sleep 0.1; done; done; kill $t; cat tf.out; rm tf.log tf.out")).toBe("a\nl1\nl2\n");
+  }, 30_000);
+});
+
+describe("users, groups and permissions", () => {
+  it("runs everything as the user of OSSys, who owns their own files and not the system's", async () => {
+    const u = await bootStack(files, {}, { mounts: "/=memfs /dev=devfs /proc=procfs", user: { name: "ann", uid: 1001, gid: 1001 } });
+    const f = await u.root.openAtAsync("tmp/script.sh", FsOpenFlags.write | FsOpenFlags.create, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(new TextEncoder().encode([
+      "id; echo $USER; cat /etc/passwd /etc/group; grep -E '^(Uid|Gid)' /proc/self/status",
+      "cd /tmp && touch mine && stat -c '%n %U:%G %u:%g' mine /dev /dev/null /proc/self",
+      // Root's directory is the others' bits to the user: /dev (0755) is not theirs to write.
+      "[ -w /dev ] || echo dev-not-w; [ -w mine ] && echo mine-w",
+      // Only root gives files away; a user's own group is no change; -1 for both changes nothing.
+      "chown 0 mine 2>&1; chgrp root mine 2>&1; chown ann:ann mine && chgrp ann mine && echo own-ok; chown 1001 /dev/null 2>&1; true",
+    ].join("\n")));
+    await f.value.dropAsync();
+    expect(await u.run("/bin/bash /tmp/script.sh", 30_000)).toBe([
+      "uid=1001(ann) gid=1001(ann) groups=1001(ann)", "ann",
+      "root:x:0:0:root:/:/bin/bash", "ann:x:1001:1001:ann:/home:/bin/bash", "root:x:0:", "ann:x:1001:", "nogroup:x:65534:",
+      "Uid:\t1001\t1001\t1001\t1001", "Gid:\t1001\t1001\t1001\t1001",
+      "mine ann:ann 1001:1001", "/dev root:root 0:0", "/dev/null root:root 0:0", "/proc/self ann:ann 1001:1001",
+      "dev-not-w", "mine-w",
+      "chown: changing ownership of 'mine': Operation not permitted", "chgrp: changing group of 'mine': Operation not permitted", "own-ok",
+      "chown: changing ownership of '/dev/null': Operation not permitted", "",
+    ].join("\n"));
+  }, 60_000);
+
+  it("gives the user the groups the gate's admin put them in", async () => {
+    const u = await bootStack(files, {}, { mounts: "/=memfs /dev=devfs", user: { name: "ann", uid: 1001, gid: 1001, groups: [{ name: "research", gid: 5001 }, { name: "art", gid: 5002 }] } });
+    const f = await u.root.openAtAsync("tmp/script.sh", FsOpenFlags.write | FsOpenFlags.create, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(new TextEncoder().encode([
+      "id; id -Gn; grep -v '^root' /etc/group",
+      // A group the user is in is allowed (not kept: a file's group follows from where it is); another is not.
+      "cd /tmp && touch mine && chgrp research mine && chown :art mine && echo chgrp-ok; chgrp 5003 mine 2>&1; true",
+    ].join("\n")));
+    await f.value.dropAsync();
+    expect(await u.run("/bin/bash /tmp/script.sh", 30_000)).toBe([
+      "uid=1001(ann) gid=1001(ann) groups=1001(ann),5001(research),5002(art)", "ann research art",
+      "ann:x:1001:", "research:x:5001:ann", "art:x:5002:ann", "nogroup:x:65534:",
+      "chgrp-ok", "chgrp: changing group of 'mine': Operation not permitted", "",
+    ].join("\n"));
+  }, 60_000);
+});
+
+describe("bash at the terminal", () => {
+  it("hears every Ctrl-C, during a job and while it is still reading typed keys", async () => {
+    // Each round was once a likely hang: a signal that came while bash's wait for a key was on its
+    // way to the kernel, or that readline handled after another call, left bash waiting for a key.
+    const { host, kernel } = s;
+    const wait = async (test: () => boolean, what: string) => {
+      const until = Date.now() + 5000;
+      while (!test()) {
+        if (Date.now() > until) throw new Error(`${what}; console shows:\n${host.output().slice(-400)}`);
+        await new Promise((r) => setTimeout(r, 2));
+      }
+    };
+    host.type("/bin/bash -i\r");
+    await wait(() => host.output().endsWith("$ "), "no prompt");
+    try {
+      for (let i = 0; i < 8; i++) {
+        let at = host.output().length;
+        host.type("sleep 100\r");
+        await wait(() => kernel.processes().some((p) => p.name === "sleep"), "sleep did not start");
+        await new Promise((r) => setTimeout(r, 10 * i));
+        host.type("\x03");
+        await wait(() => /\^C\n[^]*\$ $/.test(host.output().slice(at)), `round ${i}: no prompt after the job`);
+        at = host.output().length;
+        for (const key of "half a line") { host.type(key); await new Promise((r) => setTimeout(r, i % 2)); }
+        host.type("\x03");
+        // (A key readline had already read when the Ctrl-C came may be echoed after the "^C": the
+        // terminal empties its queue at a Ctrl-C, so that key was read before it, and the line is
+        // abandoned all the same, as on Linux.)
+        await wait(() => /\^C[^\n]*\n[^]*\$ $/.test(host.output().slice(at)), `round ${i}: no prompt after the typed line`);
+      }
+    } catch (e) {
+      // (bash is ended even when a round fails, so that the tests after this one find the Supervisor's prompt.)
+      host.type("\x15exit\r");
+      await wait(() => host.output().endsWith("*"), "bash did not exit").catch(() => {});
+      throw e;
+    }
+    host.type("exit\r");
+    await wait(() => host.output().endsWith("*"), "bash did not exit");
+  }, 60_000);
+});
+
+describe("posix_spawn, system and popen", () => {
+  it("passes the spawn test", async () => {
+    await s.root.createDirAtAsync("tmp/spawn", 0o755);
+    const out = await s.run("/bin/spawntest /tmp/spawn", 60_000);
+    expect(out.split("\n").filter((l) => !l.startsWith("ok ") && !l.startsWith("info "))).toEqual(["spawntest: all passed", ""]);
+    expect(out.split("\n").filter((l) => l.startsWith("ok ")).length).toBeGreaterThan(20);
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+});
+
+describe("an application's own programs are given its directory as APP", () => {
+  it("by exec from bash and by a start by path, by the real path, in place of an inherited APP", async () => {
+    const setUp = [
+      "mkdir -p '/tmp/ex/!App' /tmp/ex/NotApp",
+      "printf '#!/bin/sh\\necho \"APP=$APP $*\"\\n' > '/tmp/ex/!App/!Run'",
+      "cp '/tmp/ex/!App/!Run' '/tmp/ex/!App/!Boot'; cp '/tmp/ex/!App/!Run' '/tmp/ex/NotApp/!Run'; chmod 755 '/tmp/ex/!App/!Run' '/tmp/ex/!App/!Boot' '/tmp/ex/NotApp/!Run'",
+      "cp /bin/printenv '/tmp/ex/!App/!RunImage'",
+      "ln -s '/tmp/ex/!App/!Run' /tmp/ex/go; ln -s '/tmp/ex/!App' '/tmp/ex/!Alias'",
+    ];
+    const runs = [
+      "export APP=/inherited",
+      "'/tmp/ex/!App/!Run' a b", // by its whole path
+      "(cd '/tmp/ex/!App' && ./!Run c)", // relative
+      "/tmp/ex/go d", // through a link to it
+      "'/tmp/ex/!Alias/!Run' e", // through a link to its directory: the real one
+      "'/tmp/ex/!App/!Boot'",
+      "(exec -a printenv '/tmp/ex/!App/!RunImage' APP)", // compiled
+      "'/tmp/ex/NotApp/!Run' f", // not in an application: nothing
+      "sh '/tmp/ex/!App/!Run' g", // the script as sh's argument: not covered
+    ];
+    expect(await bash([...setUp, ...runs].join("\n"))).toBe([
+      "APP=/tmp/ex/!App a b", "APP=/tmp/ex/!App c", "APP=/tmp/ex/!App d", "APP=/tmp/ex/!App e", "APP=/tmp/ex/!App ",
+      "/tmp/ex/!App", "APP=/inherited f", "APP=/inherited g", "",
+    ].join("\n"));
+    // process.start (the Supervisor's prompt), with the system variables as the environment.
+    expect(await s.run("set APP /inherited")).toBe("");
+    expect(await s.run("/tmp/ex/!App/!Run h", 30_000)).toBe("APP=/tmp/ex/!App h\n");
+    expect(await s.run("/tmp/ex/NotApp/!Run i", 30_000)).toBe("APP=/inherited i\n");
+    expect(await s.run("unset APP")).toBe("");
+  }, 60_000);
+});
+
+describe("C++: the programs of toolchains/ports/libcxx/test", () => {
+  const tests = new URL("../../../toolchains/ports/libcxx/test/", import.meta.url);
+  it.each(["hello", "stl", "except", "threads", "threads-eh", "sjlj", "sjlj-threads"])("%s prints what it should", async (name) => {
+    const f = await s.root.openAtAsync(`bin/cxx-${name}`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(readFileSync(new URL(`../../../.cache/programs/cxx/${name}.wasm`, import.meta.url)));
+    await f.value.dropAsync();
+    expect(await s.run(`/bin/cxx-${name}`, 60_000)).toBe(readFileSync(new URL(`${name}.out`, tests), "utf8"));
+    // The limit: fork where a handler is open ends the program, which says so.
+    if (name === "except") expect(await s.run("/bin/cxx-except limit", 60_000)).toMatch(/fork in a handler:\n\/bin\/cxx-except: fork was called where a C\+\+ exception handler is open .*not supported\nReturn code 134\n$/);
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+});
+
+describe("how a program starts and ends (toolchains/musl/overlay/crt/wasm32/crt1.c)", () => {
+  it("runs static constructors once, after the C library is ready, and gives a three-argument main the environment", async () => {
+    expect(await s.run("/bin/ctortest", 30_000)).toBe(
+      "constructor ran 1 time(s), HOME=/home\nthird argument: the environment\nin a signal handler: 1\nin a thread: 1\nin a forked child: 1\nat the end: 1\n",
+    );
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+
+  it("ends a C++ program with threads where exit is called, and one that lets an exception go, as std::terminate would", async () => {
+    const f = await s.root.openAtAsync("bin/cxx-ends", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(readFileSync(new URL("../../../.cache/programs/cxx/ends.wasm", import.meta.url)));
+    await f.value.dropAsync();
+    // exit runs what atexit holds, and no destructor of a frame, and no catch (...) sees it. An
+    // exception nobody catches ends the program by SIGABRT, as abort would (the frames it passed
+    // through have run their destructors: WebAssembly's exceptions unwind as they go).
+    expect(await s.run("/bin/cxx-ends exit", 30_000)).toBe("exiting\natexit ran\nReturn code 3\n");
+    expect(await s.run("/bin/cxx-ends throw", 30_000)).toMatch(/^throwing\n(destructor of the thrower's frame ran\n)?\/bin\/cxx-ends: terminating: a C\+\+ exception was thrown and not caught\nTerminated by signal 6\n$/);
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+});
+
+describe("setjmp and longjmp on WebAssembly's exceptions (ossys-cc -ossys-sjlj: toolchains/musl/dl/sjlj.c)", () => {
+  const expected = (threads: boolean) => [
+    "setjmp returns again with longjmp's value", "longjmp with 0 gives 1", "longjmp across twenty frames, a volatile local kept",
+    "nested setjmps, the outer one jumped to", "through a function with a setjmp of its own", "a chain of handlers, each passing the error on",
+    "a thousand jumps leave the stack where it was", "longjmp out of a signal handler",
+  ].map((l) => `ok   ${l}\n`).join("") + "     after it, SIGUSR1 is blocked\n" + [
+    "and again", "two hundred times, the stack where it was", "out of a handler that interrupted pause", "out of an SA_SIGINFO handler",
+    "posix_spawn starts a child", ...(threads ? ["in three threads at once"] : []),
+  ].map((l) => `ok   ${l}\n`).join("").replace("ok   posix_spawn", "child ran\nok   posix_spawn") + "0 failures\n";
+
+  it.each([["sjljtest", false], ["sjljtest-threads", true]] as const)("%s: nested, across functions, out of signal handlers, and posix_spawn", async (name, threads) => {
+    const f = await s.root.openAtAsync(`bin/${name}`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(readFileSync(new URL(`../../../.cache/programs/posix/${name}.wasm`, import.meta.url)));
+    await f.value.dropAsync();
+    expect(await s.run(`/bin/${name}`, 60_000)).toBe(expected(threads));
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+
+  it("refuses to link a program that forks, or that keeps the C library's setjmp", () => {
+    const cc = new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname;
+    const dir = mkdtempSync(join(tmpdir(), "sjlj-"));
+    const build = (body: string) => {
+      writeFileSync(join(dir, "p.c"), `#include <setjmp.h>\n#include <unistd.h>\n${body}\n`);
+      return spawnSync(cc, ["-ossys-sjlj", "-o", join(dir, "p.wasm"), join(dir, "p.c")], { encoding: "utf8" });
+    };
+    try {
+      let r = build("int main(void) { jmp_buf b; if (setjmp(b)) return 1; return fork() > 0; }");
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/calls fork .* cannot do: it has no Asyncify/);
+      expect(existsSync(join(dir, "p.wasm"))).toBe(false);
+      r = build("int main(void) { sigjmp_buf b; if (sigsetjmp(b, 1)) return 1; siglongjmp(b, 1); }");
+      expect(r.status).toBe(1);
+      expect(r.stderr).toMatch(/still has the C library's setjmp or longjmp/);
+      r = build("int main(void) { jmp_buf b; if (setjmp(b)) return 0; longjmp(b, 1); }");
+      expect(r.stderr).toBe("");
+      expect(r.status).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
+describe("nxproxy, the X2Go proxy (components/ossys-gnu/ports/nx-libs: C++; /usr/bin/nxproxy in the image)", () => {
+  const nxproxy = new URL("../../../.cache/ports/dev/bin/nxproxy", import.meta.url);
+  it.skipIf(!existsSync(nxproxy))("starts, parses a session's options and fails cleanly with nothing to connect to", async () => {
+    const f = await s.root.openAtAsync("bin/nxproxy", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(readFileSync(nxproxy));
+    await f.value.dropAsync();
+    expect(await s.run("/bin/nxproxy -v", 30_000)).toBe("NXPROXY - Version 3.5.99.27\n");
+    await s.root.createDirAtAsync("tmp/.X11-unix", 0o777);
+    expect(await s.run("/bin/nxproxy -S nx/nx,connect=unix:/tmp/nx.sock,retry=1,display=:0:50", 30_000))
+      .toMatch(/Info: Proxy running in server mode[^]*Error: Connection to Unix file socket '\/tmp\/nx.sock' failed. Error is 2 [^]*Session terminated/);
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+});
+
+describe("the bindings for C and for TypeScript on QuickJS", () => {
+  it("a C program and a script on /bin/qjs make interface calls, and start programs by their path", async () => {
+    expect(await s.run("/bin/abitest", 30_000)).toBe("HOME=/home\nunset=0\nme=abitest args=1 group=1\nopen=1 noent\nlookup=-1\ntogether=0 0:/home 0:0 1:noent\nchild ended 0, own session 1\nmissing=-1 not-found\nshared=300 size=64 token=32 past=-1\ngone=-1\n");
+    // TypeScript as an application's is written, turned into what is shipped (the types taken out), and run by its "#!" line.
+    // (The example application: no bundled one is in TypeScript, and `pnpm typecheck` checks this one as it would theirs.)
+    const source = readFileSync(new URL("../../quickjs/example/app.ts", import.meta.url), "utf8");
+    const f = await s.root.openAtAsync("tmp/app.js", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(new TextEncoder().encode(strip(source)));
+    await f.value.dropAsync();
+    expect(await s.run("/tmp/app.js", 30_000)).toBe('/home undefined\n/bin/qjs /tmp/app.js\nnoent\n{"code":0,"signal":0}\nnot-found\n');
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+
+  it("a script on /bin/qjs shows its own pixels (wimp.Surface) and reads raw input (wimp.pollInput)", async () => {
+    if (!(await s.kernel.load("wimp")).ok) throw new Error("could not load the Wimp");
+    const f = await s.root.openAtAsync("tmp/app.js", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(new TextEncoder().encode(strip(readFileSync(new URL("../../quickjs/example/app.ts", import.meta.url), "utf8"))));
+    await f.value.dropAsync();
+    const ran = s.run("/tmp/app.js surface", 60_000);
+    await s.host.waitFor("ready", 30_000);
+    // ("ready" may already be in the output of an earlier test on this stack: wait for the window and its pixels.)
+    let id = -1;
+    for (const until = Date.now() + 30_000; Date.now() < until; await new Promise((r) => setTimeout(r, 20))) {
+      const open = s.host.displayed.findLast((c) => c.type === "window-open" && c.kind === "canvas" && c.title === "Surface");
+      id = open?.type === "window-open" ? open.id : -1;
+      if (id >= 0 && s.host.displayed.some((c) => c.type === "surface-attach" && c.id === id)) break;
+    }
+    const pixel = (x: number, y: number) => {
+      const attached = s.host.displayed.filter((c) => c.type === "surface-attach" && c.id === id).pop();
+      const surface = attached?.type === "surface-attach" ? surfaceOf(attached.buffer) : null;
+      const p = surface!.pixels, at = (y * surface!.width + x) * 4;
+      return `${surface!.width}x${surface!.height} ${p[at]},${p[at + 1]},${p[at + 2]},${p[at + 3]}`;
+    };
+    // (Attached before its first present: under load the pixels may still be blank for a moment.)
+    await expect.poll(() => [pixel(0, 0), pixel(12, 12), pixel(39, 29)], { timeout: 10_000 }).toEqual(["40x30 255,128,0,255", "40x30 0,0,128,255", "40x30 255,128,0,255"]);
+    const act = async (kind: RawInputKind, more: Partial<Extract<DisplayEvent, { type: "input" }>> = {}) => {
+      s.host.user({ type: "input", id, kind, x: 0, y: 0, button: 0, buttons: 0, clicks: 0, code: "", key: "", location: 0, mods: 0, repeat: false, dx: 0, dy: 0, time: 0, text: "", ...more });
+      await new Promise((r) => setTimeout(r, 50));
+    };
+    await act("key-down", { code: "KeyA", key: "a", mods: 1 });
+    await act("text", { text: "a" });
+    await act("pointer-down", { x: 3, y: 4, button: 3, buttons: 4, clicks: 1 });
+    await act("wheel", { x: 6, y: 8, dy: 1 });
+    s.host.user({ type: "window-resized", id, width: 20, height: 10 });
+    expect(await ran).toBe(
+      "1 2 false\n3\nrefused: a rectangle reaches past the end of the pixels\nready\n"
+      + "key-down KeyA 0 0 0 0 1 0\ntext-input a 0 0 0 0 0 0\npointer-down  3 4 3 4 0 0\nwheel  6 8 0 0 0 1\nwindow-resized  20 10 0 0 0 0\n20 10 800\n",
+    );
+    expect(pixel(19, 9)).toBe("20x10 1,2,3,255");
+  }, 90_000);
+
+  it("window templates: C and QuickJS make a Templates file's window by name and hear its gadgets by name", async () => {
+    // (Loaded already if the test before ran.)
+    await s.kernel.load("wimp");
+    const put = async (path: string, text: string) => {
+      const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+      if (!f.ok) throw new Error(f.error);
+      await f.value.writeAsync(new TextEncoder().encode(text));
+      await f.value.dropAsync();
+    };
+    await put("tmp/Templates", JSON.stringify({ format: "ossys-templates", version: 1, windows: { main: { title: "Main", layout: "absolute", width: 200, height: 60, flags: { closable: false },
+      gadgets: [{ type: "field", name: "host", text: "Host", x: 4, y: 4, width: 190, height: 24, help: "Where to" }, { type: "button", name: "ok", text: "OK", x: 120, y: 32, width: 70, height: 24, value: "default" }] } } }));
+    await put("tmp/tpl.js", strip(`#!/bin/qjs
+import * as templates from "ossys/templates";
+import * as wimp from "ossys/wimp";
+const t = templates.load(scriptArgs[1]);
+console.log("windows: " + t.names().join(","));
+try { t.create("nosuch"); } catch (e) { console.log((e as Error).message); }
+const w = t.create("main", { title: "From QuickJS" });
+w.set({ host: "set by QuickJS" });
+console.log("ready " + w.get("host"));
+for (;;) {
+  const e = templates.event(wimp.poll());
+  if (e?.kind === "changed") console.log("changed " + e.name + " " + e.value);
+  if (e?.kind === "clicked") { console.log("clicked " + e.name + " host=" + w.get("host")); break; }
+}
+`));
+    for (const [command, who] of [["/bin/templatetest /tmp/Templates", "C"], ["/tmp/tpl.js /tmp/Templates", "QuickJS"]]) {
+      const ran = s.run(command!, 30_000);
+      let id = -1;
+      await expect.poll(() => {
+        const open = s.host.displayed.findLast((c) => c.type === "window-open" && c.kind === "form" && c.title === `From ${who}`);
+        id = open?.type === "window-open" ? open.id : -1;
+        // (Set by name: that gadget alone, update-controls, desktop 0.23.0.)
+        return s.host.displayed.some((c) => c.type === "form-update" && c.id === id && c.controls.length === 1 && c.controls[0]!.value === `set by ${who}`);
+      }, { timeout: 20_000 }).toBe(true);
+      const open = s.host.displayed.find((c) => c.type === "window-open" && c.id === id);
+      expect(open?.type === "window-open" && open.kind === "form" && [open.layout, open.controls[0]!.place]).toEqual([
+        { absolute: true, width: 200, height: 60, closable: false }, { x: 4, y: 4, width: 190, height: 24, nextTo: false, group: "", help: "Where to" }]);
+      s.host.user({ type: "form-changed", id, name: "host", value: "typed" });
+      await new Promise((r) => setTimeout(r, 50));
+      s.host.user({ type: "form-button", id, name: "ok" });
+      expect(await ran).toBe(`windows: main\nno window 'nosuch' in the templates\nready set by ${who}\nchanged host typed\nclicked ok host=typed\n`);
+    }
+  }, 90_000);
+
+  it("the Toolbox: C and QuickJS load a Res file, show its menu with a ProgInfo, name what is chosen (a held entry by its path) and pressed, star a modified window's title, ask a DCS with the program's message and reason, and refuse a value outside its validation", async () => {
+    await s.kernel.load("wimp");
+    const put = async (path: string, text: string) => {
+      const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+      if (!f.ok) throw new Error(f.error);
+      await f.value.writeAsync(new TextEncoder().encode(text));
+      await f.value.dropAsync();
+    };
+    await put("tmp/Res", JSON.stringify({ format: "ossys-res", version: 1, objects: {
+      main: { class: "Window", auto: true, title: "Main", layout: "absolute", width: 200, height: 60, flags: { closable: false }, menu: "menu", gadgets: [
+        { type: "field", name: "host", text: "Host", value: "bad!", validation: { allow: "a-z", length: 8, required: true }, x: 4, y: 4, width: 190, height: 24 },
+        { type: "button", name: "ok", text: "OK", value: "default", validate: true, event: "ok-pressed", x: 120, y: 32, width: 70, height: 24 }] },
+      menu: { class: "Menu", title: "Test", entries: [{ name: "info", text: "Info", submenu: "info" }, { name: "go", text: "Go" },
+        { name: "more", text: "More", entries: [{ name: "deep", text: "Deep" }] }] },
+      info: { class: "ProgInfo", name: "Test", version: "1.2.3" }, dcs: { class: "DCS" } } }));
+    await put("tmp/tb.js", strip(`#!/bin/qjs
+import * as toolbox from "ossys/toolbox";
+const tb = toolbox.load(scriptArgs[1]);
+console.log(\`loaded \${tb.app} \${tb.objects.info!.class}\`);
+tb.entry("menu", "go", { ticked: true });
+tb.showMenu("menu");
+tb.setModified(tb.window("main")!);
+tb.ask("dcs", { window: tb.window("main")!.id, message: "Lose it?", why: "new" });
+for (;;) {
+  const e = tb.poll();
+  if (!e.name) continue;
+  console.log(\`\${e.name} \${e.component} \${e.value}\`);
+  if (e.name === "ok-pressed") { console.log("host=" + e.window!.get("host")); break; }
+}
+`));
+    const settle = () => new Promise((r) => setTimeout(r, 50));
+    for (const command of ["/bin/toolboxtest /tmp/Res", "/tmp/tb.js /tmp/Res"]) {
+      const from = s.host.displayed.length;
+      const ran = s.run(command, 30_000);
+      const since = () => s.host.displayed.slice(from);
+      // The menu, with the ProgInfo's box leading from Info and Go ticked by the program.
+      await expect.poll(() => since().some((c) => c.type === "menu-show"), { timeout: 20_000 }).toBe(true);
+      const menu = since().find((c) => c.type === "menu-show");
+      expect(menu?.type === "menu-show" && menu.entries.map((e) => [e.text, e.info, e.ticked, e.parent])).toEqual([["Info", ["About this program\t!test", "Name: Test", "Version: 1.2.3"], false, -1],
+        ["Go", [], true, -1], ["More", [], false, -1], ["Deep", [], false, 2]]);
+      // The "auto" window, the desktop told what may be typed into its field.
+      const open = since().find((c) => c.type === "window-open" && c.kind === "form" && c.title === "Main");
+      const id = open?.type === "window-open" ? open.id : -1;
+      expect(open?.type === "window-open" && open.kind === "form" && open.controls[0]!.place).toMatchObject({ allow: "a-z", most: 8 });
+      // Marked modified, its title has a star in front.
+      await expect.poll(() => since().some((c) => c.type === "window-title" && c.id === id && c.title === "* Main"), { timeout: 10_000 }).toBe(true);
+      // The DCS the program asked, titled as every such box is, with its message; the answer carries its reason.
+      await expect.poll(() => since().some((c) => c.type === "window-open" && c.kind === "box" && c.message === "Lose it?"), { timeout: 10_000 }).toBe(true);
+      const asked = since().find((c) => c.type === "window-open" && c.kind === "box" && c.message === "Lose it?");
+      expect(asked?.type === "window-open" && asked.title).toBe("Message from Test");
+      s.host.user({ type: "box-choice", id: asked?.type === "window-open" ? asked.id : -1, index: 2, text: "" });
+      await settle();
+      // (An entry held by another is named by its path.)
+      s.host.user({ type: "menu-choice", index: 3 });
+      await settle();
+      // OK checks first: "bad!" is refused with a message, and nothing is reported.
+      s.host.user({ type: "form-button", id, name: "ok" });
+      await expect.poll(() => since().some((c) => c.type === "window-open" && c.kind === "box" && c.message === "Host must be made of the characters a-z."), { timeout: 10_000 }).toBe(true);
+      s.host.user({ type: "form-changed", id, name: "host", value: "good" });
+      await settle();
+      s.host.user({ type: "form-button", id, name: "ok" });
+      expect(await ran).toBe("loaded Test ProgInfo\ndcs.save  new\nmenu.more/deep.chosen more/deep \nmain.host.changed host good\nok-pressed ok \nhost=good\n");
+    }
+  }, 90_000);
+});
+
+describe("signal handlers run by the program, set-ID bits and robust mutexes", () => {
+  const install = async (name: string) => {
+    const f = await s.root.openAtAsync(`bin/${name}`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(readFileSync(new URL(`../../../.cache/programs/posix/${name}.wasm`, import.meta.url)));
+    await f.value.dropAsync();
+  };
+  const failed = (out: string) => out.split("\n").filter((l) => !l.startsWith("ok "));
+
+  it("a handler forks: the child returns from it into the call it interrupted (raise, pause, SA_RESTART, siginfo, sigaltstack, sa_mask, sigsuspend)", async () => {
+    await install("sigforktest");
+    expect(failed(await s.run("/bin/sigforktest", 60_000))).toEqual(["sigforktest: all passed", ""]);
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+
+  it("a robust mutex whose owner thread ended holding it says EOWNERDEAD, however the thread ended", async () => {
+    await install("robusttest");
+    expect(failed(await s.run("/bin/robusttest", 60_000))).toEqual(["robusttest: all passed", ""]);
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+
+  it("exec takes up no set-ID bit, and every mount says nosuid", async () => {
+    // (A program could only be given ids it already has: the user owns every file it may write.)
+    expect(await bash("mkdir -p /tmp/s && cp /bin/id /tmp/s/id && chmod 6755 /tmp/s/id && stat -c %A /tmp/s/id && [ \"$(/tmp/s/id -u -r) $(/tmp/s/id -u) $(/tmp/s/id -g)\" = \"$(id -u) $(id -u) $(id -g)\" ] && echo same ids; grep -vc nosuid /etc/mtab; true")).toBe("-rwsr-sr-x\nsame ids\n0\n");
+  }, 30_000);
+});

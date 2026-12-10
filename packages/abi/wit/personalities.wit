@@ -1,0 +1,58 @@
+package ossys:system@0.2.0;
+
+/// The personalities: the ways OSSys runs programs of different kinds, each described by a manifest in
+/// /usr/lib/personalities and turned on or off in Configure ▸ System (the stored option `personalities.off`, names
+/// comma-separated). An in-worker personality is a shim of the system's that answers a program's imports in its
+/// worker (POSIX, WASI, Node); a confined one is an ordinary program started for the files it recognises (an emulator,
+/// say). Turning one off refuses new starts only: what runs carries on. The Personalities module exports it; the kernel
+/// asks it only for a start that is not a POSIX program's, and (0.2.0) for a confined personality's reach.
+interface personalities {
+  enum personality-error {
+    not-found,
+  }
+
+  record personality {
+    /// As `personalities.off` names it: "posix", "wasi", "node".
+    name: string,
+    /// For people: "Node.js programs".
+    title: string,
+    version: string,
+    /// "in-worker" or "confined".
+    kind: string,
+    on: bool,
+    /// False for POSIX, which the system is built on.
+    may-be-off: bool,
+    /// What it recognises, for people: "files named *.exe", "programs importing ossys_node".
+    recognises: string,
+  }
+
+  /// What a confined personality's programs may reach (0.2.0), from its manifest's `reach`.
+  record confinement {
+    /// The interfaces they may look up, each with the methods of it they may call: "name"; "name=a|b", only with a
+    /// first argument beginning with one of those; "name@", with the first argument (a name others meet at: a Unix
+    /// socket's key) taken within the personality's own namespace. Methods of what those give (a window) are theirs.
+    interfaces: list<tuple<string, list<string>>>,
+    /// The paths they may reach, each with whether it may be changed: a directory and all beneath it, or one file.
+    /// Directories on the way to one are seen, not changed; nothing else is there for them.
+    files: list<tuple<string, bool>>,
+    /// The programs they may start, by the device and inode `stat` gives.
+    starts: list<tuple<u64, u64>>,
+    /// The *commands they may run.
+    commands: list<string>,
+  }
+
+  /// Every personality whose manifest there is, the system's first.
+  list: func() -> list<personality>;
+  /// The words a file is started with, as a "#!" line's (the file's path and its arguments follow them), if a
+  /// personality recognises it by its name (`name`, its leaf) and its first bytes (`head`, at most 256): its program,
+  /// or, while it is turned off, a command that says so and fails. `not-found` if none does. Never asked of
+  /// WebAssembly or a "#!" script.
+  recognise: func(name: string, head: list<u8>) -> result<list<string>, personality-error>;
+  /// Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure ▸
+  /// System ▸ Personalities)"); none if it may.
+  refused: func(name: string) -> option<string>;
+  /// What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as
+  /// its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds
+  /// that process, and every process it starts, to it. `not-found` if no confined personality has the name.
+  confinement: func(name: string) -> result<confinement, personality-error>;
+}

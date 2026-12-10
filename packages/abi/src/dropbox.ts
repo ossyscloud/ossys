@@ -1,0 +1,323 @@
+// Dropbox, as the user's storage: the HTTP API the page and CloudFS share.
+//
+// The browser is Dropbox's OAuth client itself: a public client (no secret), the authorisation code flow with
+// PKCE, a refresh token (`token_access_type=offline`) that the page keeps, and short-lived access tokens it
+// hands to CloudFS. OSSys's server never sees a token or a byte. The app has app-folder access: everything
+// here is relative to Apps/OSSys, whose root is the path "".
+//
+// The API is called with CORS from the page and from CloudFS's worker. RPC calls (api.dropboxapi.com) take
+// and give JSON; content calls (content.dropboxapi.com) take their argument in the Dropbox-API-Arg header,
+// where every character past ASCII must be written as \uXXXX. Errors are a status and, for 409 (the call's
+// own error), JSON with an `error_summary` such as "path/not_found/..". 429 and 503 ask to try again later.
+
+/** Where Dropbox is (a test's stand-in is somewhere else). `notify` answers `list_folder/longpoll`; where absent, `api` does. */
+export interface DropboxEndpoints { authorize: string; api: string; content: string; notify?: string }
+export const DROPBOX: DropboxEndpoints = { authorize: "https://www.dropbox.com/oauth2/authorize", api: "https://api.dropboxapi.com", content: "https://content.dropboxapi.com", notify: "https://notify.dropboxapi.com" };
+
+export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Why a call failed. `auth`: the token is no good and a new one did not help (the user must connect again);
+ * `offline`: Dropbox could not be reached; `call`: Dropbox refused this call (`summary` says why, as Dropbox
+ * put it: "path/not_found/..", "path/conflict/file/..", "path/insufficient_space/.."); `busy`: still refused
+ * after waiting as asked (429, 503).
+ */
+export class DropboxError extends Error {
+  readonly kind: "auth" | "offline" | "call" | "busy";
+  readonly summary: string;
+  readonly status: number;
+  constructor(kind: DropboxError["kind"], summary: string, status = 0) {
+    super(`Dropbox: ${summary}`);
+    this.name = "DropboxError";
+    this.kind = kind;
+    this.summary = summary;
+    this.status = status;
+  }
+}
+
+/** A file or folder as Dropbox lists it (or one that was deleted, in a list of changes). `path` is as the user named it. */
+export interface DropboxEntry {
+  tag: "file" | "folder" | "deleted";
+  path: string;
+  name: string;
+  rev?: string;
+  size?: number;
+  /** Dropbox's content_hash: SHA-256 over the SHA-256 of each 4 MiB block. */
+  hash?: string;
+  /** client_modified, in ms since 1970. */
+  modified?: number;
+}
+
+/**
+ * How much the account may still put in Dropbox. `used`: what the user's own files take; `free`: what they may add;
+ * `total` = used + free (0, with `free` 0: not known, as for an allocation Dropbox names "other"). `team`: the space is
+ * a team's, shared with its other members.
+ */
+export interface DropboxSpace { used: number; free: number; total: number; team: boolean }
+
+/** users/get_space_usage's answer. */
+export type RawSpace = {
+  used: number;
+  allocation?: {
+    ".tag"?: string; allocated?: number;
+    // (A team's: `used` and `allocated` are the whole team's; the member may have a limit of their own within it.)
+    used?: number; user_within_team_space_allocated?: number; user_within_team_space_limit_type?: { ".tag"?: string };
+    user_within_team_space_used_cached?: number;
+  };
+};
+
+/**
+ * The space as Dropbox describes it. An individual account: its allocation, less what is used. A team's: the team's
+ * shared space left (its allocation less what the whole team uses); where the member has a limit of their own within it
+ * (`user_within_team_space_allocated` above 0) that stops syncing past it (limit type `stop_sync`), the less of that and
+ * what is left of the member's limit (an `alert_only` limit only warns, so the shared space is what holds).
+ */
+export function spaceOf(r: RawSpace): DropboxSpace {
+  const used = Math.max(0, r.used || 0), a = r.allocation ?? {};
+  if (a[".tag"] === "individual") {
+    const total = Math.max(0, a.allocated ?? 0);
+    return total > 0 ? { used, free: Math.max(0, total - used), total: Math.max(total, used), team: false } : { used, free: 0, total: 0, team: false };
+  }
+  if (a[".tag"] === "team") {
+    const allocated = Math.max(0, a.allocated ?? 0);
+    if (allocated === 0) return { used, free: 0, total: 0, team: true };
+    let free = Math.max(0, allocated - Math.max(0, a.used ?? used));
+    const limit = a.user_within_team_space_allocated ?? 0;
+    if (limit > 0 && a.user_within_team_space_limit_type?.[".tag"] === "stop_sync") {
+      free = Math.min(free, Math.max(0, limit - Math.max(used, a.user_within_team_space_used_cached ?? 0)));
+    }
+    return { used, free, total: used + free, team: true };
+  }
+  return { used, free: 0, total: 0, team: false };
+}
+
+/** A page of a folder's listing, or of the changes since a cursor. */
+export interface DropboxPage { entries: DropboxEntry[]; cursor: string; more: boolean }
+
+/** How an upload may replace what is there: only that revision (`update`), nothing (`add`), or anything (`overwrite`). */
+export type DropboxWriteMode = { update: string } | "add" | "overwrite";
+
+/** Uploads larger than this go up in pieces of this size (an upload session); one call takes at most 150 MB. */
+export const DROPBOX_PIECE = 8 * 1024 * 1024;
+/** How many times a call is tried again when Dropbox asks to wait (429, 503), the wait doubling from a second unless Dropbox names one. */
+const TRIES = 5;
+/** How long a call may wait for Dropbox's answer to begin (more for what it sends: see #call). */
+const CALL_MS = 60_000;
+
+type Raw = { ".tag": string; name: string; path_display?: string; path_lower?: string; rev?: string; size?: number; content_hash?: string; client_modified?: string };
+
+function entry(raw: Raw): DropboxEntry {
+  const tag = raw[".tag"] === "folder" ? "folder" : raw[".tag"] === "file" ? "file" : "deleted";
+  return {
+    tag, name: raw.name, path: raw.path_display ?? raw.path_lower ?? `/${raw.name}`,
+    ...(raw.rev ? { rev: raw.rev } : {}), ...(raw.size !== undefined ? { size: raw.size } : {}),
+    ...(raw.content_hash ? { hash: raw.content_hash } : {}),
+    ...(raw.client_modified ? { modified: Date.parse(raw.client_modified) } : {}),
+  };
+}
+
+/** A content call's argument, for its header: JSON with nothing past ASCII (Dropbox's rule for Dropbox-API-Arg). */
+export function headerArg(arg: unknown): string {
+  return JSON.stringify(arg).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/** A time as Dropbox takes it: to the second, in UTC. */
+const dropboxTime = (ms: number) => new Date(Math.floor(Math.max(0, ms) / 1000) * 1000).toISOString().replace(".000Z", "Z");
+
+/**
+ * The API, with a token from `token`: asked again (with the one that failed) when Dropbox says it has
+ * expired. Network failures are `offline`; 429 and 503 are waited out (`sleep`) a few times.
+ */
+export class Dropbox {
+  readonly #fetch: Fetch;
+  readonly endpoints: DropboxEndpoints;
+  readonly #token: (stale?: string) => Promise<string>;
+  readonly #sleep: (ms: number) => Promise<void>;
+
+  constructor(fetch: Fetch, endpoints: DropboxEndpoints, token: (stale?: string) => Promise<string>, sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))) {
+    // (Called as a plain function: the browser's fetch refuses to be called on another object.)
+    this.#fetch = (url, init) => fetch(url, init);
+    this.endpoints = endpoints;
+    this.#token = token;
+    this.#sleep = sleep;
+  }
+
+  /** One call: tried again with a new token after a 401, and again after a wait when Dropbox asks. */
+  async #call(url: string, init: RequestInit): Promise<Response> {
+    let token = await this.#token();
+    let renewed = false;
+    for (let attempt = 0; ; attempt++) {
+      let res: Response;
+      try {
+        // (Never left waiting for good: a request that gets no answer, the network having changed under it or the
+        // computer having slept, counts as Dropbox not reached, and is tried again as that is. A minute, and for what
+        // is sent a second more for each 20 KiB.)
+        const stop = new AbortController(), sent = (init.body as { byteLength?: number } | null | undefined)?.byteLength ?? 0;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<never>((_, no) => { timer = setTimeout(() => { stop.abort(); no(new Error("no answer")); }, CALL_MS + sent / 20); });
+        try {
+          res = await Promise.race([this.#fetch(url, { ...init, signal: init.signal ?? stop.signal, headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${token}` } }), late]);
+        } finally { clearTimeout(timer); }
+      } catch {
+        throw new DropboxError("offline", "Dropbox could not be reached");
+      }
+      if (res.ok) return res;
+      const text = await res.text().catch(() => "");
+      let body: { error_summary?: string; error?: { retry_after?: number; ".tag"?: string } } = {};
+      try { body = JSON.parse(text) as typeof body; } catch { /* not JSON */ }
+      if (res.status === 401) {
+        if (renewed) throw new DropboxError("auth", body.error_summary ?? "the token is not accepted", 401);
+        renewed = true;
+        token = await this.#token(token);
+        continue;
+      }
+      if (res.status === 429 || res.status === 503) {
+        if (attempt + 1 >= TRIES) throw new DropboxError("busy", body.error_summary ?? `Dropbox is busy (${res.status})`, res.status);
+        const asked = Number(res.headers.get("Retry-After") ?? body.error?.retry_after ?? NaN);
+        await this.#sleep(Number.isFinite(asked) && asked >= 0 ? Math.min(asked, 300) * 1000 : 1000 * 2 ** attempt);
+        continue;
+      }
+      if (res.status >= 500 && attempt + 1 < TRIES) { await this.#sleep(1000 * 2 ** attempt); continue; }
+      throw new DropboxError("call", body.error_summary ?? (text.slice(0, 200) || `HTTP ${res.status}`), res.status);
+    }
+  }
+
+  async #rpc<T>(name: string, arg: unknown): Promise<T> {
+    const res = await this.#call(`${this.endpoints.api}/2/${name}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: arg === null ? "null" : JSON.stringify(arg) });
+    return await res.json() as T;
+  }
+
+  async #content(name: string, arg: unknown, body?: Uint8Array, headers: Record<string, string> = {}): Promise<Response> {
+    return this.#call(`${this.endpoints.content}/2/${name}`, {
+      method: "POST",
+      headers: { "Dropbox-API-Arg": headerArg(arg), ...(body ? { "Content-Type": "application/octet-stream" } : {}), ...headers },
+      ...(body ? { body: body as Uint8Array<ArrayBuffer> } : {}),
+    });
+  }
+
+  /** Everything under the app folder, a page at a time (then `listMore` with the cursor until `more` is false). */
+  async listAll(): Promise<DropboxPage> {
+    const r = await this.#rpc<{ entries: Raw[]; cursor: string; has_more: boolean }>("files/list_folder", { path: "", recursive: true, include_deleted: false, limit: 2000 });
+    return { entries: r.entries.map(entry), cursor: r.cursor, more: r.has_more };
+  }
+
+  /** What has changed since `cursor` (deleted entries included). A cursor Dropbox no longer knows is `call` with a summary starting "reset". */
+  async listMore(cursor: string): Promise<DropboxPage> {
+    const r = await this.#rpc<{ entries: Raw[]; cursor: string; has_more: boolean }>("files/list_folder/continue", { cursor });
+    return { entries: r.entries.map(entry), cursor: r.cursor, more: r.has_more };
+  }
+
+  /**
+   * Waits (up to `seconds`, 30 to 480, plus Dropbox's own jitter) for a change after `cursor`: `changes` true when there
+   * is one to fetch with `listMore`; `backoff`, seconds to wait before asking again. It takes no token (the cursor is
+   * enough) and is not tried again: `offline` if Dropbox cannot be reached (or `signal` ends it), `call` otherwise
+   * ("reset" for a cursor Dropbox no longer knows).
+   */
+  async longpoll(cursor: string, seconds: number, signal?: AbortSignal): Promise<{ changes: boolean; backoff?: number }> {
+    let res: Response;
+    try {
+      res = await this.#fetch(`${this.endpoints.notify ?? this.endpoints.api}/2/files/list_folder/longpoll`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cursor, timeout: seconds }), ...(signal ? { signal } : {}) });
+    } catch {
+      throw new DropboxError("offline", "Dropbox could not be reached");
+    }
+    const text = await res.text().catch(() => "");
+    let body: { changes?: boolean; backoff?: number; error_summary?: string; error?: { ".tag"?: string } } = {};
+    try { body = JSON.parse(text) as typeof body; } catch { /* not JSON */ }
+    if (!res.ok) throw new DropboxError(res.status === 429 || res.status >= 500 ? "busy" : "call", body.error_summary ?? body.error?.[".tag"] ?? (text.slice(0, 200) || `HTTP ${res.status}`), res.status);
+    return { changes: body.changes === true, ...(typeof body.backoff === "number" ? { backoff: body.backoff } : {}) };
+  }
+
+  /** A file's bytes, or those from `start` to `end` (exclusive). */
+  async download(path: string, start?: number, end?: number): Promise<Uint8Array> {
+    const range: Record<string, string> = start !== undefined ? { Range: `bytes=${start}-${end !== undefined ? end - 1 : ""}` } : {};
+    const res = await this.#content("files/download", { path }, undefined, range);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  /** Writes a file as `mode` allows (a conflict is `call` with "path/conflict/..."); in pieces if it is large. */
+  async upload(path: string, data: Uint8Array, mode: DropboxWriteMode, modified: number, autorename = false): Promise<DropboxEntry> {
+    const commit = { path, mode: typeof mode === "string" ? mode : { ".tag": "update", update: mode.update }, autorename, client_modified: dropboxTime(modified), mute: true, strict_conflict: false };
+    if (data.length <= DROPBOX_PIECE) return entry(await (await this.#content("files/upload", commit, data)).json() as Raw);
+    const first = await (await this.#content("files/upload_session/start", { close: false }, data.subarray(0, DROPBOX_PIECE))).json() as { session_id: string };
+    let offset = DROPBOX_PIECE;
+    for (; offset + DROPBOX_PIECE < data.length; offset += DROPBOX_PIECE) {
+      await this.#content("files/upload_session/append_v2", { cursor: { session_id: first.session_id, offset }, close: false }, data.subarray(offset, offset + DROPBOX_PIECE));
+    }
+    const done = await this.#content("files/upload_session/finish", { cursor: { session_id: first.session_id, offset }, commit }, data.subarray(offset));
+    return entry(await done.json() as Raw);
+  }
+
+  async createFolder(path: string): Promise<DropboxEntry> {
+    return entry({ ...(await this.#rpc<{ metadata: Raw }>("files/create_folder_v2", { path, autorename: false })).metadata, ".tag": "folder" });
+  }
+
+  /** What Dropbox has at `path` now (null: nothing). */
+  async metadata(path: string): Promise<DropboxEntry | null> {
+    try { return entry(await this.#rpc<Raw>("files/get_metadata", { path })); } catch (e) {
+      if (e instanceof DropboxError && e.kind === "call" && /not_found/.test(e.summary)) return null;
+      throw e;
+    }
+  }
+
+  async remove(path: string): Promise<void> { await this.#rpc("files/delete_v2", { path }); }
+
+  async move(from: string, to: string): Promise<DropboxEntry> {
+    return entry((await this.#rpc<{ metadata: Raw }>("files/move_v2", { from_path: from, to_path: to, autorename: false, allow_ownership_transfer: false })).metadata);
+  }
+
+  /** The account's space (`users/get_space_usage`, which the scope account_info.read allows): see `spaceOf`. */
+  async space(): Promise<DropboxSpace> {
+    return spaceOf(await this.#rpc<RawSpace>("users/get_space_usage", null));
+  }
+}
+
+// --- Connecting: OAuth 2 with PKCE, in the page --------------------------------------------------------------
+
+/** What connecting gives: an access token and when it expires, the refresh token (only from a code), and whose account it is. */
+export interface DropboxTokens { access: string; expires: number; refresh?: string; account: string }
+
+const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+/** A PKCE verifier and its S256 challenge. */
+export async function pkce(): Promise<{ verifier: string; challenge: string }> {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+  return { verifier, challenge };
+}
+
+/** Where to send the user to allow OSSys its folder (and back to `redirect` with a code and `state`). */
+export function authorizeUrl(endpoints: DropboxEndpoints, appKey: string, redirect: string, challenge: string, state: string): string {
+  const q = new URLSearchParams({ client_id: appKey, response_type: "code", code_challenge: challenge, code_challenge_method: "S256", token_access_type: "offline", redirect_uri: redirect, state });
+  return `${endpoints.authorize}?${q}`;
+}
+
+async function tokenCall(fetch: Fetch, endpoints: DropboxEndpoints, form: Record<string, string>, now: number): Promise<DropboxTokens> {
+  let res: Response;
+  try {
+    res = await fetch(`${endpoints.api}/oauth2/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
+  } catch {
+    throw new DropboxError("offline", "Dropbox could not be reached");
+  }
+  const body = await res.json().catch(() => ({})) as { access_token?: string; expires_in?: number; refresh_token?: string; account_id?: string; error?: string; error_description?: string };
+  if (!res.ok || !body.access_token) {
+    // (invalid_grant: the refresh token was revoked, or the code is spent. Anything else at 4xx is ours to fix, but means the same to the user.)
+    if (res.status >= 500 || res.status === 429) throw new DropboxError("busy", body.error_description ?? `Dropbox is busy (${res.status})`, res.status);
+    throw new DropboxError("auth", body.error_description ?? body.error ?? `HTTP ${res.status}`, res.status);
+  }
+  return { access: body.access_token, expires: now + (body.expires_in ?? 14_400) * 1000, ...(body.refresh_token ? { refresh: body.refresh_token } : {}), account: body.account_id ?? "" };
+}
+
+/** Exchanges the code Dropbox sent back for tokens. */
+export function exchangeCode(fetch: Fetch, endpoints: DropboxEndpoints, appKey: string, code: string, verifier: string, redirect: string, now = Date.now()): Promise<DropboxTokens> {
+  return tokenCall(fetch, endpoints, { code, grant_type: "authorization_code", code_verifier: verifier, client_id: appKey, redirect_uri: redirect }, now);
+}
+
+/** A new access token from the refresh token (no secret: a public client). */
+export function refreshTokens(fetch: Fetch, endpoints: DropboxEndpoints, appKey: string, refresh: string, now = Date.now()): Promise<DropboxTokens> {
+  return tokenCall(fetch, endpoints, { grant_type: "refresh_token", refresh_token: refresh, client_id: appKey }, now);
+}
+
+/** Tells Dropbox to forget a token (disconnecting). Failures are not reported: the token is forgotten here anyway. */
+export async function revokeToken(fetch: Fetch, endpoints: DropboxEndpoints, access: string): Promise<void> {
+  await fetch(`${endpoints.api}/2/auth/token/revoke`, { method: "POST", headers: { Authorization: `Bearer ${access}` } }).catch(() => {});
+}

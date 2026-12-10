@@ -1,0 +1,23 @@
+# The wait-path list of Xossys: the functions on its stack at its waits, recorded with
+# xclock and with xterm as the client by node packages/cli/src/freeze-list.ts <Xossys linked without the list, so with its names> --list toolchains/ports/xossys/Xossys.freeze --as /tmp/bin/Xossys -- /usr/bin/xstart /usr/bin/xterm. Only these are instrumented with Asyncify.
+# Added by hand: the C library's poll and its system call (sccp, __syscall_cp), which __wrap_poll calls to see what is ready
+# and, for a descriptor with no handle, to wait; a signal handled there meets a freeze on its way back.
+Dispatch
+WaitForSomething
+__libc_start_main
+__main_void
+__ossys_call_signalled
+__ossys_signalled
+__syscall_cp
+__wrap_poll
+_start
+dix_main
+libc_start_main_stage2
+main
+ospoll_wait
+ossys_call
+ossys_first_send
+poll
+sccp
+sched_yield
+start_main

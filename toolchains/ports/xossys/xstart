@@ -1,0 +1,85 @@
+#!/bin/sh
+# xstart [-rooted] [program [argument...]]: X on the OSSys desktop.
+#
+# Rootless (the usual way): every X window is a window of the desktop. On the desktop the X server is a
+# service (Services starts it when the first program connects to display :0), so X programs need no
+# xstart at all: `xclock &` in a Terminal is enough. xstart then only runs the program (xterm if none).
+# Where there is no such service (a shell under ?shell, or tests), it starts the server rootless
+# (Xossys, display :0) and runs the program, and waits for the server, which ends by itself once it has
+# had no window and no client for thirty seconds.
+#
+# -rooted: the server in one window of the desktop holding the whole X screen, with the twm window manager
+# in it, then the program; closing that window ends the server, and with it every X program. Its display
+# is :1 when :0 is the service's (:0 otherwise). If the server is running already, only runs the program.
+#
+# The server's messages are in /tmp/Xossys.<display>.log, the window manager's in /tmp/xstart-wm.<display>.log.
+#
+#   XSTART_DISPLAY      another display
+#   XSTART_SERVER_ARGS  more arguments for the server (for example -screen 1024x768)
+#   XSTART_WM           rooted: another window manager than twm, or none
+#
+# This file is part of OSSys (BSD-3-Clause): toolchains/ports/xossys/xstart.
+rooted=
+if [ "$1" = "-rooted" ]; then rooted=1; shift; fi
+if [ -n "$XSTART_DISPLAY" ]; then display=$XSTART_DISPLAY
+elif [ -n "$rooted" ] && [ -S /tmp/.X11-unix/X0 ] && [ ! -f /tmp/.X0-lock ]; then display=:1
+else display=:0
+fi
+n=${display#:}
+lock=/tmp/.X$n-lock
+export DISPLAY="$display"
+
+running() {
+  # (A server xstart started has a lock; the service's socket is there whether or not the server is running.)
+  if [ -f "$lock" ]; then
+    pid=$(tr -d ' ' < "$lock" 2>/dev/null)
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
+  fi
+  [ -z "$rooted" ] && [ -S "/tmp/.X11-unix/X$n" ] && [ ! -f "$lock" ]
+}
+
+if running; then
+  if [ $# -gt 0 ]; then exec "$@"; else exec xterm; fi
+fi
+
+# A server that ended without tidying up left its lock and socket.
+rm -f "$lock" "/tmp/.X11-unix/X$n"
+log=/tmp/Xossys.$n.log
+ready=/tmp/.xstart-ready.$n.$$
+: > "$ready"
+# (-displayfd: the server writes its display's number there once it accepts connections.)
+# shellcheck disable=SC2086
+mode=-rootless
+[ -n "$rooted" ] && mode=
+Xossys "$display" $mode -displayfd 3 $XSTART_SERVER_ARGS 3> "$ready" > "$log" 2>&1 &
+server=$!
+tries=0
+until [ -s "$ready" ]; do
+  if ! kill -0 "$server" 2>/dev/null; then
+    rm -f "$ready"
+    echo "xstart: the X server did not start:" >&2
+    tail -n 5 "$log" >&2
+    exit 1
+  fi
+  tries=$((tries + 1))
+  if [ "$tries" -gt 600 ]; then
+    rm -f "$ready"
+    echo "xstart: the X server did not answer in 30 seconds (see $log)" >&2
+    exit 1
+  fi
+  sleep 0.05
+done
+rm -f "$ready"
+# (A server told -displayfd keeps no lock file of its own: this is the one it would have kept, so that
+# a second xstart, or another server, finds the display taken.)
+printf '%10d\n' "$server" > "$lock"
+
+if [ -n "$rooted" ]; then
+  wm=${XSTART_WM:-twm}
+  if [ "$wm" != none ]; then
+    "$wm" > "/tmp/xstart-wm.$n.log" 2>&1 &
+  fi
+fi
+if [ $# -gt 0 ]; then "$@" & else xterm & fi
+wait "$server"
+rm -f "$lock"

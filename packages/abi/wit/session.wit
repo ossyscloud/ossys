@@ -1,0 +1,75 @@
+package ossys:desktop@0.6.0;
+
+/// Ending the session: a power over every program and the machine, so its own interface, which
+/// a process may look up only if it has been granted it. The Wimp module exports
+/// it beside `wimp`. The task manager (/apps/Utilities/!Tasks) is granted it by its service manifest.
+///
+/// (Our parser versions each file's package, so this one starts at 0.1.0 beside desktop.wit's
+/// 0.9.6, as windows.wit does.)
+interface session {
+  use ossys:desktop/wimp@0.30.0.{error, window};
+
+  /// Ends the session. Every program that asks before closing is asked first (request-quit):
+  /// if one objects, nothing ends and the answer is false (the objector tells the user why).
+  /// Otherwise every process is ended, the caller among them, and the screen shows that OSSys
+  /// has shut down, or (`restart`) starts it afresh.
+  power: func(restart: bool) -> result<bool, error>;
+
+  /// Ends the session as `power` does, then signs this browser out of the site's sign-in gate
+  /// (its sign-in ended there too, wherever a copy of its cookie is) and shows the gate's sign-in
+  /// page. Without a gate (the read-only option `system.account` empty, as under the development
+  /// server), `invalid`: Shutdown is the way there.
+  log-out: func() -> result<bool, error>;
+
+  /// A process as a suspend would treat it (session 0.3.0): `resumes` is whether it is started again
+  /// when the session is resumed, and `why` says how ("started again", "started again in /home/src", or why not).
+  record suspended-task {
+    pid: u32,
+    name: string,
+    resumes: bool,
+    why: string,
+  }
+
+  /// What a suspend would keep of the programs running now: those the Filer started and the shells of Terminal
+  /// windows (started again), and what else runs in those shells' sessions (which will not resume). Programs the
+  /// system runs for itself are not listed.
+  suspend-report: func() -> result<list<suspended-task>, error>;
+
+  /// Suspends the session as `name` (session 0.3.0): `invalid` unless `name` is a leaf name and /home
+  /// is the user's storage, connected. Every program that asks before closing is asked first, as by `power` (one
+  /// objecting: false, nothing ends); then the Filer keeps the memory volumes' files, the windows' places and terminals'
+  /// text, what is to be started again and the configuration in /home/!Boot/snapshots/`name`, and once that is safely
+  /// stored every process is ended and the screen shows that the session is suspended. Not stored (the reason shown on
+  /// the screen): false, and the session carries on.
+  suspend: func(name: string) -> result<bool, error>;
+
+  /// A Terminal window's shell thawed by `resume-terminals`: its window, now the caller's, and the shell's pid (the
+  /// caller's child now).
+  record resumed-terminal {
+    window: window,
+    shell: u32,
+  }
+
+  /// Makes again, exactly, the Terminal windows' shells (and what ran in them) frozen when the session `name` was
+  /// suspended (session 0.4.0): their processes under their own pids, each window with its screen, the
+  /// windows the caller's and the shells its children. Asked by the Terminal, once the Filer has put the session's files
+  /// back. Those that could not be made again are not in the list; the read-only option `system.resumed-terminals` then
+  /// says of every tree "<pid> thawed" or "<pid> <why not>", a line each ("0 <why>": none could be), for the Filer.
+  /// `invalid` unless `name` is a leaf name.
+  resume-terminals: func(name: string) -> result<list<resumed-terminal>, error>;
+
+  /// Makes again, exactly, the desktop programs frozen when the session `name` was suspended (session
+  /// 0.5.0): each under its own pid, the caller's child, with its windows, icons and events as they were, made
+  /// before it carries on. Asked by the Filer, once the session's files and configuration are back. The pids of those
+  /// that came back (the rest are started again); `invalid` unless `name` is a leaf name.
+  resume-programs: func(name: string) -> result<list<u32>, error>;
+
+  /// Seals the frozen processes of the session `name` again for the name `new-name` (session 0.6.0, for a
+  /// rename): the seal's associated data names the session, so its `processes` would not
+  /// open under another name. Writes `processes.renamed` beside `processes` (which is left as it is), sealed as
+  /// `new-name`'s; whoever renames then moves the directory and puts it in `processes`' place (a resume that finds
+  /// `processes` will not open tries `processes.renamed`). "" once written, else why not (no key, the Checkpoint module
+  /// would not load, it would not open, it could not be written: nothing is left of it). `invalid` unless both are leaf
+  /// names and the session has frozen processes. Asked by the Filer.
+  reseal: func(name: string, new-name: string) -> result<string, error>;
+}

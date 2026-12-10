@@ -1,0 +1,60 @@
+// What the Checkpoint module (checkpoint.ts, loaded only when a session is suspended or resumed) offers the Wimp, which
+// freezes and thaws Terminal windows' shells through it, and where the account's key for snapshots comes
+// from. Kept apart, and small, so that the Wimp can name these without the Checkpoint module's code coming with it.
+
+/** Where a snapshot's bytes are written and read: the one place, so that encryption comes in here. */
+export interface SnapshotStore {
+  write(bytes: Uint8Array): Promise<void>;
+  read(): Promise<Uint8Array>;
+}
+
+/** Trees frozen and held at rest (none of their processes runs) until `release`. */
+export interface Held {
+  /** The trees frozen whole: their root and every pid. */
+  exact: { root: number; pids: number[] }[];
+  /** The trees that could not be: their root, and why. They carry on, and are to be started again. */
+  again: { pid: number; args: string[]; why: string }[];
+  /** The highest pid frozen (0: none). */
+  top: number;
+  /** Writes the snapshot (each terminal described as the freeze's `terminal` says now); returns its size. */
+  write(store: SnapshotStore): Promise<number>;
+  /** The processes carry on (`carryOn`), or are ended. */
+  release(carryOn: boolean): void;
+}
+
+/** What a thaw did, tree by tree: each root's pid, and why it was not made again ("" if it was). */
+export interface Thawed { trees: { root: number; why: string }[]; report: string[] }
+
+export interface CheckpointApi {
+  /** Why one of these processes could not be frozen ("pid N: why"), or "" if each could, by a dry run: what they hold is looked at, nothing is frozen. */
+  check(pids: number[]): Promise<string>;
+  /**
+   * Freezes each root's tree (a tree whole or not at all) within `ms`. A terminal other than the console's is kept only
+   * where `terminal` describes it (the Wimp: a Terminal window's, its screen and size); a pseudo-terminal always.
+   * `tags` names roots' trees ("program", a desktop program's), for a thaw to ask for those alone.
+   */
+  freeze(roots: number[], how: { ms: number; terminal?(rdev: bigint): unknown; tags?: Map<number, string> }): Promise<Held>;
+  /**
+   * Makes the trees of a snapshot again. Their roots become `parent`'s children (the Terminal that asked), if given.
+   * A Terminal window's terminal is made again by `terminal` (given its device number and what was described), which
+   * answers the device number it has now (null: it could not be: that tree is not made again). `tag`: only the trees
+   * of that tag ("": those of none); all of them if it is not given.
+   */
+  thaw(store: SnapshotStore, how: { parent?: number; terminal?(rdev: bigint, described: unknown): Promise<bigint | null>; tag?: string }): Promise<Thawed>;
+  /** A file of the snapshot, sealed with AES-256-GCM under `key`: a fresh nonce for each write, `label` as associated data. */
+  sealed(path: string, key: Uint8Array, label: string): SnapshotStore;
+}
+
+const apis = new WeakMap<object, CheckpointApi>();
+/** The Checkpoint module offers itself to the other modules of the system whose modules share `host`. */
+export const offerCheckpoint = (host: object, api: CheckpointApi): void => { apis.set(host, api); };
+export const checkpointOf = (host: object): CheckpointApi | undefined => apis.get(host);
+
+/**
+ * The account's key for snapshots, or why there is none: the host asks the page, which asks the sign-in gate (or, in
+ * development without one, uses a fixed key). Asked each time it is needed, and never kept: it reaches no process, file
+ * or local storage.
+ */
+const keys = new WeakMap<object, () => Promise<Uint8Array | string>>();
+export const keySource = (host: object, ask: () => Promise<Uint8Array | string>): void => { keys.set(host, ask); };
+export const snapshotKey = (host: object): Promise<Uint8Array | string> => keys.get(host)?.() ?? Promise.resolve("this system has no key for suspended sessions");

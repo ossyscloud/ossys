@@ -1,0 +1,3 @@
+#!/bin/sh
+# !Boot for Patience.
+filer sprites "$APP/!Sprites"

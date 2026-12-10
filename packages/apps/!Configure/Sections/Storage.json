@@ -1,0 +1,9 @@
+{
+  "title": "Storage",
+  "sprite": "configure_storage",
+  "order": 105,
+  "style": "both",
+  "live": false,
+  "form": "storage",
+  "controls": []
+}

@@ -1,0 +1,4 @@
+#!/bin/sh
+# !Run for Storage: runs its program, !RunImage. Of the plain form, so the Filer starts
+# the program itself, with no shell; $APP is the application's directory.
+exec "$APP/!RunImage" "$@"

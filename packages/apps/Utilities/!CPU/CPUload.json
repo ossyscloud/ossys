@@ -1,0 +1,13 @@
+{
+  "title": "CPU load",
+  "sprite": "!cpu",
+  "order": 130,
+  "style": "both",
+  "live": true,
+  "controls": [
+    ["choice", "cpumon.view", "The window shows", "cpu", [["The total load (CPU)", "cpu"], ["Each task's load (Per task)", "tasks"]]],
+    ["choice", "cpumon.span", "Time span", "30", [["10 seconds", "10"], ["30 seconds", "30"], ["1 minute", "60"], ["5 minutes", "300"]]],
+    ["choice", "cpumon.background", "Background colour", "#000000", [["Black", "#000000"], ["Dark grey", "#303030"], ["Grey", "#808080"], ["White", "#ffffff"], ["Navy", "#001848"], ["Green", "#00c000"], ["Light green", "#80ff80"], ["Blue", "#3070ff"], ["Red", "#e03030"], ["Amber", "#ffb000"], ["Yellow", "#f0e000"], ["Cyan", "#00c8d8"], ["Magenta", "#d040d0"]]],
+    ["choice", "cpumon.load", "Load colour", "#00c000", [["Black", "#000000"], ["Dark grey", "#303030"], ["Grey", "#808080"], ["White", "#ffffff"], ["Navy", "#001848"], ["Green", "#00c000"], ["Light green", "#80ff80"], ["Blue", "#3070ff"], ["Red", "#e03030"], ["Amber", "#ffb000"], ["Yellow", "#f0e000"], ["Cyan", "#00c8d8"], ["Magenta", "#d040d0"]]]
+  ]
+}

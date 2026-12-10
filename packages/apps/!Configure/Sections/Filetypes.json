@@ -1,0 +1,9 @@
+{
+  "title": "File types",
+  "sprite": "configure_filer",
+  "order": 12,
+  "style": "both",
+  "live": false,
+  "window": "filetypes",
+  "controls": []
+}

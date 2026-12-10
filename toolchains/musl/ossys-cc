@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+# The C compiler for ossys POSIX programs: clang, our musl sysroot, and the link settings a
+# program needs. Use it as CC in a port's build, in the build environment.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+sysroot="${OSSYS_SYSROOT:-$root/.cache/sysroot}"
+: "${WASI_SDK_PATH:?WASI_SDK_PATH is not set: source the env.sh scripts/setup-dev.sh wrote}"
+
+link=1
+# -pthread (or OSSYS_CC_THREADS=1, for a port whose build drops the flag somewhere): a program
+# with threads, against the threaded libc, its memory shared.
+threads="${OSSYS_CC_THREADS:-}"
+# Dynamic linking is asked for by -dynamic (or OSSYS_CC_DYNAMIC=1):
+# it links a program that can load libraries, or with -shared a library (its objects compiled with
+# -fPIC). -shared alone fails as it always has, so that a port's configure, which tries it to see
+# whether it may build shared libraries, decides as it did before.
+dynamic="${OSSYS_CC_DYNAMIC:-}"
+library=""
+# -fwasm-exceptions (or OSSYS_CC_EXCEPTIONS=1; ossys-c++ gives both): the program uses WebAssembly's
+# exception handling, which the steps after linking must be told.
+exceptions="${OSSYS_CC_EXCEPTIONS:-}"
+for arg in "$@"; do [ "$arg" = -fwasm-exceptions ] && exceptions=1; done
+# -ossys-sjlj (or OSSYS_CC_SJLJ=1): setjmp and longjmp on WebAssembly's exceptions, for a program that
+# uses them (for its errors, as MuPDF, FreeType and Lua do) and never forks. Each function that calls
+# setjmp is compiled to catch longjmp's exception itself (-mllvm -wasm-enable-sjlj), the runtime is
+# dl/sjlj.c (libossys_sjlj.a, made by build-dl.sh), and the program is linked without Asyncify, as
+# OSSYS_CC_NOASYNCIFY=1: a program instrumented for setjmp ran three to four times slower (MuPDF). So it
+# cannot fork: the link is refused if it calls fork, vfork, daemon or forkpty (posix_spawn, system and
+# popen are the kernel's, and work), or if a setjmp or longjmp of the C library is left in it
+# (sigsetjmp and siglongjmp, which LLVM does not lower, or an object compiled without the option).
+# longjmp out of a signal handler works (the exception passes through the personality's frames).
+# With C++ exceptions too (ossys-c++ -fexceptions) both are WebAssembly exceptions, in the legacy
+# instructions; a longjmp runs the destructors of the frames it passes, not those of the frame whose
+# setjmp it goes back to (C++ is compiled through dl/sjlj-cleanups.ts for that, below), and catch (...)
+# does not see it.
+sjlj="${OSSYS_CC_SJLJ:-}"
+[ "$sjlj" = 0 ] && sjlj=""
+for arg in "$@"; do [ "$arg" = -ossys-sjlj ] && sjlj=1; done
+for arg in "$@"; do [ "$arg" = -dynamic ] && dynamic=1; done
+if [ -n "$dynamic" ]; then for arg in "$@"; do [ "$arg" = -shared ] && library=1; done; fi
+# The stack: 1 MiB unless OSSYS_CC_STACK=<bytes> or the caller's own -Wl,-z,stack-size=<bytes> says
+# otherwise (the caller's flag wins over both).
+stack="${OSSYS_CC_STACK:-1048576}"
+args=()
+for arg in "$@"; do
+  case "$arg" in -c|-E|-S|-M|-MM|--version|-v|-dumpmachine|-print-*) link=0 ;; esac
+  case "$arg" in
+    -pthread|-pthreads) threads=1 ;;
+    -Wl,-z,stack-size=*) stack="${arg#-Wl,-z,stack-size=}" ;;
+    -dynamic|-ossys-sjlj) ;;
+    -shared) [ -n "$library" ] || args+=("$arg") ;;
+    # (A library takes the C library from the program that loads it: it must not carry a copy.)
+    -lc) [ -n "$library" ] || args+=("$arg") ;;
+    *) args+=("$arg") ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
+case "$stack" in ''|*[!0-9]*) echo "ossys-cc: the stack size must be a number of bytes, not '$stack'" >&2; exit 1 ;; esac
+if [ -n "$threads" ]; then
+  sysroot="${OSSYS_SYSROOT_THREADS:-$root/.cache/sysroot-threads}"
+fi
+
+# The target is bare WebAssembly, so clang defines no OS macros. Programs see a Unix with the
+# Linux system call interface, which is what the personality provides.
+common=(--target=wasm32-unknown-unknown --sysroot="$sysroot" -nostdinc -isystem "$sysroot/include"
+        -isystem "$(ls -d "$WASI_SDK_PATH"/lib/clang/*/include | head -1)"
+        -D__ossys__ -D__unix__ -D__unix -D__linux__ -fno-trapping-math -Wno-unused-command-line-argument)
+[ -n "$threads" ] && common+=(-matomics -mbulk-memory -D_REENTRANT)
+# What -dynamic compiles has default visibility, as on Linux, so that it is exported (WebAssembly's
+# default is hidden: a program or library exports only what is declared visible).
+[ -n "$dynamic" ] && common+=(-fvisibility=default)
+if [ -n "$sjlj" ]; then
+  if [ -n "$dynamic" ]; then echo "ossys-cc: -ossys-sjlj (OSSYS_CC_SJLJ) and -dynamic do not go together: a library is always built with Asyncify" >&2; exit 1; fi
+  # (Each -mllvm option once: LLVM refuses one given twice, and ossys-c++ -fexceptions gives the second.)
+  have_sjlj="" have_legacy=""
+  for arg in "$@"; do
+    case "$arg" in -wasm-enable-sjlj*) have_sjlj=1 ;; -wasm-use-legacy-eh*) have_legacy=1 ;; esac
+  done
+  [ -n "$have_sjlj" ] || common+=(-mllvm -wasm-enable-sjlj)
+  [ -n "$have_legacy" ] || common+=(-mllvm -wasm-use-legacy-eh=true)
+  exceptions=1
+fi
+
+# C++ with exceptions under -ossys-sjlj is compiled through dl/sjlj-cleanups.ts, which keeps a longjmp
+# back to a function's own setjmp from running that function's clean-ups (the destructors of what is
+# still live there); C is compiled as it is. A link given sources has them compiled so first.
+sjlj_cxx=""
+if [ -n "$sjlj" ]; then
+  [ -n "${OSSYS_CC_EXCEPTIONS:-}" ] && sjlj_cxx=1
+  for arg in "$@"; do case "$arg" in -fexceptions|-fwasm-exceptions|-fcxx-exceptions) sjlj_cxx=1 ;; esac; done
+fi
+if [ "$link" = 0 ]; then
+  [ -n "$sjlj_cxx" ] && exec node "$root/toolchains/musl/dl/sjlj-cleanups.ts" "$WASI_SDK_PATH/bin/clang" "${common[@]}" "$@"
+  exec "$WASI_SDK_PATH/bin/clang" "${common[@]}" "$@"
+fi
+if [ -n "$sjlj_cxx" ]; then
+  objects="$(mktemp -d "${TMPDIR:-/tmp}/ossys-sjlj.XXXXXX")"
+  trap 'rm -rf "$objects"' EXIT
+  linked=()
+  while IFS= read -r -d '' arg; do linked+=("$arg"); done < <(node "$root/toolchains/musl/dl/sjlj-cleanups.ts" --objects "$objects" "${#common[@]}" "$WASI_SDK_PATH/bin/clang" "${common[@]}" "$@")
+  [ "${#linked[@]}" -gt 0 ] || exit 1
+  set -- "${linked[@]}"
+fi
+out=a.out
+prev=""
+for arg in "$@"; do
+  [ "$prev" = "-o" ] && out="$arg"
+  prev="$arg"
+done
+
+# OSSYS_CC_FREEZE_LIST=<file>: a wait-path build, for a program that is not otherwise instrumented
+# with Asyncify. Only the functions the file names (one a line; # starts a comment) are instrumented: those on the
+# stack at the program's waits, which a recording run finds (packages/cli/src/freeze-list.ts). The list goes into the
+# program as the custom section "ossys.freeze" (function numbers), by which the personality checks the stack at a
+# freeze: anywhere else the program is not frozen, and is started again. Names it no longer has are said, as stale.
+# The program is linked keeping its function names for that (they are taken out again after), and the option is
+# refused where it cannot apply: a library, threads, -dynamic, -ossys-sjlj, exceptions.
+freeze_list="${OSSYS_CC_FREEZE_LIST:-}"
+if [ -n "$freeze_list" ] && [ "$link" = 1 ]; then
+  if [ ! -f "$freeze_list" ]; then echo "ossys-cc: OSSYS_CC_FREEZE_LIST: no file $freeze_list" >&2; exit 1; fi
+  if [ -n "$library$threads$dynamic$sjlj$exceptions" ]; then
+    echo "ossys-cc: OSSYS_CC_FREEZE_LIST is for a program without threads, -dynamic, -ossys-sjlj or exceptions" >&2; exit 1
+  fi
+  kept=()
+  for arg in "$@"; do case "$arg" in -Wl,--strip-all|-s) ;; *) kept+=("$arg") ;; esac; done
+  set -- "${kept[@]}" -Wl,--strip-debug
+fi
+
+# __stack_pointer and the function table are exported for fork and for signal handlers. A
+# program with threads imports its memory (every thread's instance shares it), shared, with the
+# whole 32-bit space as its maximum (an engine reserves address space for that, not memory), and
+# exports __tls_base, which fork carries over for the thread that forks.
+shared=()
+[ -n "$threads" ] && shared=(-Wl,--import-memory -Wl,--shared-memory -Wl,--max-memory=4294967296 -Wl,--export=__tls_base)
+# A program that can load libraries has the whole C library, all of it exported (libc.exports, made
+# by build-dl.sh: a library may call any of it), exports its own visible symbols (a library's imports
+# are connected to them) and has a function table that grows.
+dyn=()
+[ -n "$dynamic" ] && [ -z "$library" ] && dyn=(-Wl,--whole-archive -lossys_dl -lc -Wl,--no-whole-archive
+  -Wl,--export-dynamic -Wl,@"$sysroot/lib/libc.exports" -Wl,--growable-table)
+if [ -n "$library" ]; then
+  # A library: position-independent, its memory and table the program's, its visible symbols
+  # exported (what dlsym finds), what it does not define imported, and what the loader calls.
+  [ -n "$threads" ] && shared=(-Wl,--shared-memory)
+  "$WASI_SDK_PATH/bin/clang" "${common[@]}" -nostdlib "$@" "$sysroot/lib/dlpoll.o" -L"$sysroot/lib" -lclang_rt.builtins \
+    -Wl,-shared -Wl,--no-entry -Wl,--export-dynamic -Wl,--unresolved-symbols=import-dynamic -Wl,--export=__ossys_dl_yield \
+    -Wl,--export-if-defined=__wasm_call_ctors -Wl,--export-if-defined=__wasm_init_tls -Wl,--export-if-defined=__tls_base \
+    -Wl,--export-if-defined=__tls_size -Wl,--export-if-defined=__tls_align ${shared[@]+"${shared[@]}"}
+else
+# (A program with exceptions exports their tag: the personality knows it by that.)
+eh=()
+[ -n "$exceptions" ] && eh=(-Wl,--export-if-defined=__cpp_exception)
+if [ -z "$sjlj" ]; then
+"$WASI_SDK_PATH/bin/clang" "${common[@]}" -nostdlib "$sysroot/lib/crt1.o" "$@" \
+  -L"$sysroot/lib" ${dyn[@]+"${dyn[@]}"} -lc -lclang_rt.builtins \
+  -Wl,--export=__stack_pointer -Wl,--export=__heap_base -Wl,--export-table \
+  -Wl,-z,stack-size="$stack" -Wl,--stack-first ${shared[@]+"${shared[@]}"} ${eh[@]+"${eh[@]}"}
+else
+  # (wasm-ld says which file defines _Fork, the C library's fork, when one is linked: fork, vfork,
+  # daemon and forkpty call it, posix_spawn does not.)
+  if [ ! -f "$sysroot/lib/libossys_sjlj.a" ]; then
+    echo "ossys-cc: no libossys_sjlj.a in $sysroot/lib: run pnpm sysroot (or toolchains/musl/build-dl.sh)" >&2; exit 1
+  fi
+  if ! "$WASI_SDK_PATH/bin/clang" "${common[@]}" -nostdlib "$sysroot/lib/crt1.o" "$@" \
+    -L"$sysroot/lib" -lossys_sjlj -lc -lclang_rt.builtins \
+    -Wl,--export=__stack_pointer -Wl,--export=__heap_base -Wl,--export-table \
+    -Wl,-z,stack-size="$stack" -Wl,--stack-first ${shared[@]+"${shared[@]}"} ${eh[@]+"${eh[@]}"} \
+    -Wl,--trace-symbol=_Fork > "$out.trace"; then
+    grep -v ': [a-z ]*\(definition of\|reference to\) _Fork$' "$out.trace" || true
+    rm -f "$out.trace"; exit 1
+  fi
+  grep -v ': [a-z ]*\(definition of\|reference to\) _Fork$' "$out.trace" || true
+  if grep -q ': definition of _Fork$' "$out.trace"; then
+    rm -f "$out" "$out.trace"
+    echo "ossys-cc: $out calls fork (or vfork, daemon, forkpty), which a program built with -ossys-sjlj (OSSYS_CC_SJLJ) cannot do: it has no Asyncify. Build it without the option, or start programs with posix_spawn" >&2
+    exit 1
+  fi
+  rm -f "$out.trace"
+  if grep -q -a -e "$(printf '\005ossys\006setjmp')" -e "$(printf '\005ossys\007longjmp')" "$out"; then
+    rm -f "$out"
+    echo "ossys-cc: $out still has the C library's setjmp or longjmp, which a program built with -ossys-sjlj (OSSYS_CC_SJLJ) cannot use: sigsetjmp and siglongjmp are not lowered (use setjmp and longjmp), and every object that calls setjmp must be compiled with the option" >&2
+    exit 1
+  fi
+fi
+fi
+
+# Every loop is given a periodic check for signals, so that a program that computes without
+# calling the system still hears Ctrl-C (see poll-loops.ts). OSSYS_CC_NOPOLL=1 leaves it out.
+if [ -z "${OSSYS_CC_NOPOLL:-}" ]; then
+  if ! node "$root/toolchains/musl/poll-loops.ts" "$out"; then
+    rm -f "$out"
+    echo "ossys-cc: poll-loops failed on $out" >&2
+    exit 1
+  fi
+fi
+
+binaryen="${BINARYEN_PATH:-$root/.cache/toolchains/binaryen}"
+# The features clang's default wasm target uses; a stripped binary no longer names them.
+features="--enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-multivalue --enable-reference-types --enable-call-indirect-overlong"
+[ -n "$threads" ] && features="$features --enable-threads"
+[ -n "$exceptions" ] && features="$features --enable-exception-handling"
+# OSSYS_CC_DEBUG=1 keeps function names, so a trap's stack trace can be read.
+[ -n "${OSSYS_CC_DEBUG:-}" ] && features="$features -g"
+passes=""
+
+# OSSYS_CC_FPCAST=1: for old C that calls functions through pointers of the wrong type (bash's
+# cleanup handlers, for one). WebAssembly checks the type at every indirect call and traps on
+# a mismatch; this pass routes indirect calls through adapters so they behave as on other
+# machines. It costs some size and speed, so it is opt-in per port. The adapters give every function
+# one type of 16 parameters, Binaryen's default; OSSYS_CC_FPCAST=<n> with n above 1 makes it n, for a
+# program with functions of more (GTK has 17: Binaryen refuses those with "max-func-params needs to be
+# at least 17").
+fpcast="${OSSYS_CC_FPCAST:-}"
+case "$fpcast" in
+  '') ;;
+  *[!0-9]*) echo "ossys-cc: OSSYS_CC_FPCAST must be 1 or a number of parameters, not '$fpcast'" >&2; exit 1 ;;
+  0|1) passes="$passes --fpcast-emu" ;;
+  *) passes="$passes --fpcast-emu --pass-arg=max-func-params@$fpcast" ;;
+esac
+
+# A program that can fork, or that uses setjmp/longjmp, is instrumented with Asyncify, so its
+# call stack can be saved and resumed. Other programs are left alone: the pass costs size and speed.
+# OSSYS_CC_NOASYNCIFY=1 leaves it out of a program that names them only on paths it never takes
+# (LLVM): there fork fails with ENOSYS, setjmp returns 0, and a longjmp ends the program, saying so.
+if [ -n "$library" ]; then
+  # A library is always instrumented, sharing the program's Asyncify state (it imports the two
+  # globals a program that can load libraries exports): a fork or longjmp may unwind through it
+  # whenever it calls back into the program, so every import it makes is taken to unwind.
+  passes="$passes --asyncify --pass-arg=asyncify-relocatable"
+elif [ -z "${OSSYS_CC_NOASYNCIFY:-}" ] && [ -z "$sjlj" ] && grep -q -a -e "$(printf '\005ossys\004fork')" -e "$(printf '\005ossys\006setjmp')" -e "$(printf '\005ossys\007longjmp')" "$out"; then
+  passes="$passes --asyncify --pass-arg=asyncify-imports@ossys.fork,ossys.setjmp,ossys.longjmp"
+  [ -n "$dynamic" ] && passes="$passes --pass-arg=asyncify-export-globals"
+fi
+
+if [ -n "$freeze_list" ] && [ "$link" = 1 ]; then
+  if [[ "$passes" == *--asyncify* ]]; then
+    rm -f "$out"
+    echo "ossys-cc: $out is instrumented with Asyncify throughout already (it forks, or uses setjmp): it needs no OSSYS_CC_FREEZE_LIST" >&2; exit 1
+  fi
+  only="$(mktemp "${TMPDIR:-/tmp}/ossys-freeze.XXXXXX")"
+  sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$freeze_list" > "$only"
+  passes="$passes --asyncify --pass-arg=asyncify-imports@ossys.fork --pass-arg=asyncify-onlylist@@$only"
+  features="$features -g"
+fi
+
+# A program with exceptions is shipped with the legacy instructions (try, catch) that clang was
+# told to emit and Asyncify accepts: every engine here runs them. OSSYS_CC_EXNREF=1 turns the
+# finished program into the newer form (try_table, exnref), should an engine ever need it.
+late=""
+[ -n "$exceptions" ] && [ -n "${OSSYS_CC_EXNREF:-}" ] && late="--emit-exnref"
+[ -n "$passes" ] && passes="$passes -O1"
+
+if [ -n "$passes$late" ]; then
+  # shellcheck disable=SC2086
+  if ! "$binaryen/bin/wasm-opt" $features "$out" $passes $late -o "$out.opt"; then
+    rm -f "$out" "$out.opt"
+    echo "ossys-cc: wasm-opt failed on $out" >&2
+    exit 1
+  fi
+  mv "$out.opt" "$out"
+  chmod +x "$out"
+fi
+if [ -n "$freeze_list" ] && [ "$link" = 1 ]; then
+  rm -f "$only"
+  if ! node "$root/packages/cli/src/freeze-section.ts" "$out" "$freeze_list" ${OSSYS_CC_DEBUG:+--keep-names}; then
+    rm -f "$out"
+    echo "ossys-cc: freeze-section failed on $out" >&2
+    exit 1
+  fi
+fi
+
+# A program with threads says how large its shared memory starts and may grow, which the
+# personality needs to make it (an import does not say, to JavaScript).
+if [ -n "$threads" ] && [ -z "$library" ] && ! node "$root/toolchains/musl/memory-section.ts" "$out"; then
+  rm -f "$out"
+  echo "ossys-cc: memory-section failed on $out" >&2
+  exit 1
+fi

@@ -1,0 +1,12 @@
+{
+  "title": "Sound",
+  "sprite": "configure_sound",
+  "order": 30,
+  "style": "both",
+  "live": false,
+  "controls": [
+    ["tick", "sound.beep", "Beep when an error occurs", "off", null],
+    ["slider", "sound.volume", "Volume", "100", ["0", "100"]],
+    ["tick", "sound.mute", "Mute", "off", null]
+  ]
+}

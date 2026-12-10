@@ -1,0 +1,23 @@
+{
+  "name": "@ossys/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ossys/abi": "workspace:*",
+    "@ossys/kernel": "workspace:*",
+    "@ossys/modules": "workspace:*",
+    "@ossys/personalities": "workspace:*",
+    "@xterm/xterm": "6.0.0"
+  },
+  "devDependencies": {
+    "vite": "^8.3.8"
+  }
+}

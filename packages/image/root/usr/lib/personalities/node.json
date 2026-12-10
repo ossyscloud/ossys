@@ -1,0 +1,8 @@
+{
+  "name": "node",
+  "title": "Node.js programs",
+  "version": "system",
+  "kind": "in-worker",
+  "imports": "ossys_node",
+  "note": "node, npm and npx, run in a sandbox on a second origin, made at the first Node program; turned off, it is never made. It costs nothing until used, so this is a choice of trust, not of speed."
+}

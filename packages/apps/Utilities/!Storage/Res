@@ -1,0 +1,43 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "applet": {
+      "class": "Iconbar",
+      "text": "Storage",
+      "side": "right",
+      "applet": true,
+      "menu": "menu",
+      "event": "configure"
+    },
+    "menu": {
+      "class": "Menu",
+      "title": "Storage",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "configure",
+          "text": "Configure...",
+          "event": "configure"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "event": "quit"
+        }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "Storage",
+      "purpose": "Where /home is kept, and how it stands",
+      "author": "OSSys",
+      "version": "0.2.0",
+      "sprite": "!storage"
+    }
+  }
+}

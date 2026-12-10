@@ -1,0 +1,15 @@
+{
+  "name": "@ossys/test-kit",
+  "private": true,
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./e2e": "./src/e2e.ts",
+    "./checkpoint": "./src/checkpoint.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

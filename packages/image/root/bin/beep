@@ -1,0 +1,20 @@
+#!/bin/python
+# beep: a tone.
+#   beep [frequency [milliseconds]]       (440 Hz and 200 ms if not given)
+import sys
+
+from ossys import audio
+
+try:
+    frequency = float(sys.argv[1]) if len(sys.argv) > 1 else 440.0
+    duration = int(sys.argv[2]) if len(sys.argv) > 2 else 200
+    if len(sys.argv) > 3:
+        raise ValueError("too many arguments")
+except ValueError:
+    print("usage: beep [frequency [milliseconds]]", file=sys.stderr)
+    sys.exit(2)
+try:
+    audio.tone(frequency, duration)
+except audio.AudioError as e:
+    print(f"beep: {e}", file=sys.stderr)
+    sys.exit(1)

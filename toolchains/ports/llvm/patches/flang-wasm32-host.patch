@@ -1,0 +1,136 @@
+flang running on a 32-bit WebAssembly host (written for this port):
+- Evaluate/constant.cpp: an int64 product narrowed into size_t in braces does not compile where
+  size_t is 32 bits; cast it.
+- Evaluate/host.cpp: WebAssembly's C libraries define only FE_TONEAREST; define the other
+  rounding modes (fesetround then refuses them and folding rounds to nearest) and the exception
+  flags as 0 (never consulted when built with clang).
+- Semantics/mod-file.cpp: a module file's 64-bit checksum was kept in a size_t, so on a 32-bit
+  host it never matched and every chained USE of an intrinsic module failed.
+- Optimizer/CodeGen/FIROpPatterns.cpp: a descriptor's dimension fields (CFI_index_t, 32 bits on
+  wasm32) were loaded or extracted at the type asked for (the 64-bit index type), giving
+  mismatched comparisons ('llvm.icmp' op requires all operands to have the same type) and wrong
+  loads; read them at their own width and convert, as getValueFromBox already does.
+- Optimizer/CodeGen/CodeGen.cpp: fir.assumed_size_extent was made a constant of FIR's 64-bit
+  index type where its result converts to i32, leaving an unrealized cast (every assumed-size
+  array, e.g. the reference BLAS, failed with "LLVM Translation failed").
+
+diff -ru a/flang/lib/Evaluate/constant.cpp b/flang/lib/Evaluate/constant.cpp
+--- a/flang/lib/Evaluate/constant.cpp	2026-12-01 01:17:29.793823552 +0000
++++ b/flang/lib/Evaluate/constant.cpp	2026-12-01 01:17:29.823933373 +0000
+@@ -320,7 +320,8 @@
+     return count;
+   } else {
+     std::size_t copied{0};
+-    std::size_t elementBytes{length_ * sizeof(decltype(values_[0]))};
++    std::size_t elementBytes{
++        static_cast<std::size_t>(length_ * sizeof(decltype(values_[0])))};
+     ConstantSubscripts sourceSubscripts{source.lbounds()};
+     while (copied < count) {
+       auto *dest{&values_.at(SubscriptsToOffset(resultSubscripts) * length_)};
+diff -ru a/flang/lib/Evaluate/host.cpp b/flang/lib/Evaluate/host.cpp
+--- a/flang/lib/Evaluate/host.cpp	2026-12-01 01:24:12.585992434 +0000
++++ b/flang/lib/Evaluate/host.cpp	2026-12-01 01:24:12.620292955 +0000
+@@ -15,6 +15,37 @@
+ #include <xmmintrin.h>
+ #endif
+ 
++// WebAssembly has one rounding mode and no floating-point exception flags, and its C libraries
++// define only FE_TONEAREST. A directed rounding mode asked of fesetround fails (the C library
++// accepts only FE_TONEAREST), so folding then rounds to nearest; the flags are never consulted
++// when the compiler is clang (hardwareFlagsAreReliable_ is false).
++#if defined(__wasm__)
++#ifndef FE_TOWARDZERO
++#define FE_TOWARDZERO 0xc00
++#endif
++#ifndef FE_UPWARD
++#define FE_UPWARD 0x800
++#endif
++#ifndef FE_DOWNWARD
++#define FE_DOWNWARD 0x400
++#endif
++#ifndef FE_INVALID
++#define FE_INVALID 0
++#endif
++#ifndef FE_DIVBYZERO
++#define FE_DIVBYZERO 0
++#endif
++#ifndef FE_OVERFLOW
++#define FE_OVERFLOW 0
++#endif
++#ifndef FE_UNDERFLOW
++#define FE_UNDERFLOW 0
++#endif
++#ifndef FE_INEXACT
++#define FE_INEXACT 0
++#endif
++#endif
++
+ namespace Fortran::evaluate::host {
+ using namespace Fortran::parser::literals;
+ 
+diff -ru a/flang/lib/Optimizer/CodeGen/CodeGen.cpp b/flang/lib/Optimizer/CodeGen/CodeGen.cpp
+--- a/flang/lib/Optimizer/CodeGen/CodeGen.cpp	2026-12-01 02:38:54.096224386 +0000
++++ b/flang/lib/Optimizer/CodeGen/CodeGen.cpp	2026-12-01 02:38:54.112321151 +0000
+@@ -854,7 +854,9 @@
+   matchAndRewrite(fir::AssumedSizeExtentOp op, OpAdaptor,
+                   mlir::ConversionPatternRewriter &rewriter) const override {
+     mlir::Location loc = op.getLoc();
+-    mlir::Type ity = lowerTy().indexType();
++    // The type the result converts to (index: 32 bits on a 32-bit target), not
++    // FIR's 64-bit index type, or a cast is left that nothing removes.
++    mlir::Type ity = convertType(op.getType());
+     auto cst = fir::genConstantIndex(loc, ity, rewriter, -1);
+     rewriter.replaceOp(op, cst.getResult());
+     return mlir::success();
+diff -ru a/flang/lib/Optimizer/CodeGen/FIROpPatterns.cpp b/flang/lib/Optimizer/CodeGen/FIROpPatterns.cpp
+--- a/flang/lib/Optimizer/CodeGen/FIROpPatterns.cpp	2026-12-01 02:21:37.938766701 +0000
++++ b/flang/lib/Optimizer/CodeGen/FIROpPatterns.cpp	2026-12-01 02:21:37.950840308 +0000
+@@ -146,24 +146,31 @@
+          "in memory");
+   mlir::LLVM::GEPOp p = genGEP(loc, boxTy.llvm, rewriter, box, 0,
+                                static_cast<int>(kDimsPosInBox), dim, off);
+-  auto loadOp = mlir::LLVM::LoadOp::create(rewriter, loc, ty, p);
++  // The field is read at its own width (CFI_index_t: 32 bits on a 32-bit
++  // target), then converted to the type asked for.
++  mlir::Type fieldTy = getBoxEleTy(boxTy.llvm, {kDimsPosInBox, 0, off});
++  auto loadOp = mlir::LLVM::LoadOp::create(rewriter, loc, fieldTy, p);
+   attachTBAATag(loadOp, boxTy.fir, nullptr, p);
+-  return loadOp;
++  return integerCast(loc, rewriter, ty, loadOp);
+ }
+ 
+ mlir::Value ConvertFIRToLLVMPattern::getDimFieldFromBox(
+     mlir::Location loc, TypePair boxTy, mlir::Value box, int dim, int off,
+     mlir::Type ty, mlir::ConversionPatternRewriter &rewriter) const {
++  // The field is read at its own width (CFI_index_t: 32 bits on a 32-bit
++  // target), then converted to the type asked for.
++  mlir::Type fieldTy = getBoxEleTy(boxTy.llvm, {kDimsPosInBox, dim, off});
+   if (mlir::isa<mlir::LLVM::LLVMPointerType>(box.getType())) {
+     mlir::LLVM::GEPOp p = genGEP(loc, boxTy.llvm, rewriter, box, 0,
+                                  static_cast<int>(kDimsPosInBox), dim, off);
+-    auto loadOp = mlir::LLVM::LoadOp::create(rewriter, loc, ty, p);
++    auto loadOp = mlir::LLVM::LoadOp::create(rewriter, loc, fieldTy, p);
+     attachTBAATag(loadOp, boxTy.fir, nullptr, p);
+-    return loadOp;
++    return integerCast(loc, rewriter, ty, loadOp);
+   }
+-  return mlir::LLVM::ExtractValueOp::create(
++  mlir::Value field = mlir::LLVM::ExtractValueOp::create(
+       rewriter, loc, box,
+       llvm::ArrayRef<std::int64_t>{kDimsPosInBox, dim, off});
++  return integerCast(loc, rewriter, ty, field);
+ }
+ 
+ mlir::Value ConvertFIRToLLVMPattern::getStrideFromBox(
+diff -ru a/flang/lib/Semantics/mod-file.cpp b/flang/lib/Semantics/mod-file.cpp
+--- a/flang/lib/Semantics/mod-file.cpp	2026-12-01 02:15:05.337102080 +0000
++++ b/flang/lib/Semantics/mod-file.cpp	2026-12-01 02:15:05.339112641 +0000
+@@ -1533,7 +1533,7 @@
+   bool ignoreChecksumMismatch{
+       context_.langOptions().OffloadDevice && isIntrinsic.value_or(false)};
+ 
+-  std::optional<size_t> requiredHash;
++  std::optional<ModuleCheckSumType> requiredHash;
+   if (!ignoreChecksumMismatch) {
+     requiredHash = context_.moduleDependences().GetRequiredHash(
+         name.ToString(), isIntrinsic.value_or(false));

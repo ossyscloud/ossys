@@ -1,0 +1,53 @@
+/* The desktop program's layer (ossys/wimp.h). */
+#include <stdio.h>
+#include <stdlib.h>
+#include "ossys/wimp.h"
+
+ossys_handle ossys_wimp(void) {
+  static ossys_handle wimp;
+  if (!wimp && ossys_lookup(OSSYS_DESKTOP_WIMP, &wimp) != 0) {
+    fprintf(stderr, "no desktop (%s)\n", ossys_error());
+    exit(1);
+  }
+  return wimp;
+}
+
+void ossys_wimp_poll(int32_t timeout_ms, ossys_desktop_event_t *event) {
+  ossys_handle wimp = ossys_wimp();
+  ossys_release();
+  /* (Made again after a freeze, for what is left of its time: its timeout is the last word of its arguments.) */
+  ossys_timed(4);
+  /* (Interrupted by a signal, or the call itself failed: nothing happened.) */
+  if (ossys_desktop_wimp_poll(wimp, timeout_ms, event, NULL) != 0)
+    *event = (ossys_desktop_event_t){ .kind = OSSYS_DESKTOP_EVENT_KIND_NONE, .index = -1, .text = "" };
+}
+
+bool ossys_wimp_poll_or(ossys_handle readable, int32_t timeout_ms, ossys_desktop_event_t *event) {
+  ossys_handle wimp = ossys_wimp();
+  bool ready = false;
+  ossys_release();
+  *event = (ossys_desktop_event_t){ .kind = OSSYS_DESKTOP_EVENT_KIND_NONE, .index = -1, .text = "" };
+  /* The two waits together: whichever answers first is the one read. */
+  ossys_together_begin();
+  ossys_desktop_wimp_poll(wimp, -1, NULL, NULL);
+  ossys_fs_descriptor_wait_readable(readable, -1, NULL, NULL);
+  ossys_timed(4);
+  int which = ossys_first_send(timeout_ms);
+  if (which == 0) {
+    if (ossys_desktop_wimp_poll(wimp, -1, event, NULL) != 0) *event = (ossys_desktop_event_t){ .kind = OSSYS_DESKTOP_EVENT_KIND_NONE, .index = -1, .text = "" };
+  } else if (which == 1) ready = true;
+  ossys_together_end();
+  return ready;
+}
+
+ossys_desktop_menu_entry_t ossys_menu_entry(const char *text) {
+  return (ossys_desktop_menu_entry_t){ .text = text, .parent = -1, .keys = "" };
+}
+
+ossys_desktop_row_t ossys_row(const char *label, const char *value, int32_t bar, const char *extra) {
+  return (ossys_desktop_row_t){ .label = label, .value = value ? value : "", .bar = bar, .heading = false, .extra = extra ? extra : "" };
+}
+
+ossys_desktop_row_t ossys_heading(const char *label, const char *extra) {
+  return (ossys_desktop_row_t){ .label = label, .value = "", .bar = -1, .heading = true, .extra = extra ? extra : "" };
+}

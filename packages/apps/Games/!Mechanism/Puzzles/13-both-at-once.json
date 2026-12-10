@@ -1,0 +1,22 @@
+{
+  "title": "Both at once",
+  "goal": "Light the lamp and ring the bell, with one ball.",
+  "hints": ["A ball passes straight through a switch's lever.", "The bell hangs too high for a rolling ball: lift it."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "beam", "x": 2.5, "y": 12, "length": 4, "angle": -8},
+    {"part": "ball", "id": "ball", "variant": "medium", "x": 1.0, "y": 12.6},
+    {"part": "beam", "x": 7.2, "y": 9, "length": 3.4},
+    {"part": "switch", "id": "sw", "x": 7.8, "y": 9.15},
+    {"part": "lamp", "id": "lamp", "x": 1.2, "y": 0.3, "power": "sw"},
+    {"part": "bell", "id": "bell", "x": 16, "y": 4}
+  ],
+  "tray": [
+    {"part": "trampoline", "count": 1},
+    {"part": "ramp", "length": 3, "count": 1}
+  ],
+  "win": [{"type": "lamp", "part": "lamp"}, {"type": "bell", "part": "bell"}],
+  "solution": [
+    {"part": "trampoline", "x": 11, "y": 1.5, "angle": -30}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "title": "Down the slope",
+  "goal": "Get the rubber ball into the bucket.",
+  "hints": ["The ball leaves its shelf moving to the right. Catch it with the plank and let it roll on."],
+  "fixed": [
+    {"part": "beam", "x": 10, "y": 0.15, "length": 20},
+    {"part": "beam", "x": 3, "y": 9, "length": 5, "angle": -6},
+    {"part": "ball", "id": "ball", "variant": "medium", "x": 1.2, "y": 9.8},
+    {"part": "bucket", "id": "bucket", "x": 15.3, "y": 0.3},
+    {"part": "beam", "x": 16.4, "y": 2.8, "length": 5, "angle": 90}
+  ],
+  "tray": [
+    {"part": "ramp", "length": 6, "angle": -20, "count": 1}
+  ],
+  "win": {"type": "bucket", "part": "ball", "bucket": "bucket"},
+  "solution": [
+    {"part": "ramp", "x": 9, "y": 5.5, "angle": -20}
+  ]
+}

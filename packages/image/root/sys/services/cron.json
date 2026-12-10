@@ -1,0 +1,8 @@
+{
+  "name": "cron",
+  "version": "0.1.0",
+  "program": "/bin/crond",
+  "provides": [],
+  "start": "boot",
+  "restart": "on-failure"
+}

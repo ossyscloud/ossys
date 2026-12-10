@@ -1,0 +1,5 @@
+# The shells a user may have as a login shell.
+/bin/sh
+/bin/dash
+/bin/bash
+/usr/bin/sh

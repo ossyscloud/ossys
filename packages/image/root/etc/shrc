@@ -1,0 +1,5 @@
+# Read by sh (dash) when it is interactive, through $ENV. dash does not understand the
+# backslash escapes in PS1 that bash uses, so it gets a plain prompt; unset first, so that
+# the plain one is not passed on to a bash started from here.
+unset PS1
+PS1='$ '

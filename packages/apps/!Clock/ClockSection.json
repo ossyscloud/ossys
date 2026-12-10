@@ -1,0 +1,12 @@
+{
+  "title": "Clock",
+  "sprite": "!clock",
+  "order": 135,
+  "style": "both",
+  "live": true,
+  "controls": [
+    ["radio", "clock.style", "On the icon bar, show the time as", "digital", [["Digital", "digital"], ["Analogue", "analogue"]]],
+    ["tick", "clock.seconds", "Show seconds", "off", null],
+    ["radio", "clock.hours", "Hours", "24", [["24-hour clock", "24"], ["12-hour clock (am and pm)", "12"]]]
+  ]
+}

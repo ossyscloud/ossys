@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+<feTurbulence type="fractalNoise" baseFrequency="0.0039" numOctaves="3" seed="41" stitchTiles="stitch"/>
+<feColorMatrix values="1.9 0 0 0 -.45 1.9 0 0 0 -.45 1.9 0 0 0 -.45 0 0 0 0 1"/>
+<feComponentTransfer><feFuncR type="table" tableValues=".09 .11 .15 .22 .3 .37 .31 .21"/><feFuncG type="table" tableValues=".19 .23 .29 .36 .42 .39 .31 .22"/><feFuncB type="table" tableValues=".27 .31 .38 .45 .52 .56 .49 .37"/></feComponentTransfer>
+</filter><clipPath id="c"><rect width="512" height="512"/></clipPath><rect width="512" height="512" filter="url(#f)"/>
+<path clip-path="url(#c)" d="M32 0L0 32 M64 0L0 64 M96 0L0 96 M128 0L0 128 M160 0L0 160 M192 0L0 192 M224 0L0 224 M256 0L0 256 M288 0L0 288 M320 0L0 320 M352 0L0 352 M384 0L0 384 M416 0L0 416 M448 0L0 448 M480 0L0 480 M512 0L0 512 M544 0L0 544 M576 0L0 576 M608 0L0 608 M640 0L0 640 M672 0L0 672 M704 0L0 704 M736 0L0 736 M768 0L0 768 M800 0L0 800 M832 0L0 832 M864 0L0 864 M896 0L0 896 M928 0L0 928 M960 0L0 960 M992 0L0 992 M1024 0L0 1024" stroke="#fff" stroke-opacity=".06" stroke-width="2"/></svg>

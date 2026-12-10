@@ -1,0 +1,15 @@
+{
+  "title": "System",
+  "sprite": "configure_system",
+  "order": 110,
+  "style": "both",
+  "live": false,
+  "status": "boot",
+  "personalities": true,
+  "controls": [
+    ["heading", "", "Date and time", "", null],
+    ["choice", "time.zone", "Time zone", "Automatic", ["Automatic", "UTC", "Europe/London", "Europe/Dublin", "Europe/Lisbon", "Europe/Paris", "Europe/Berlin", "Europe/Madrid", "Europe/Rome", "Europe/Amsterdam", "Europe/Stockholm", "Europe/Warsaw", "Europe/Athens", "Europe/Helsinki", "Europe/Kyiv", "Europe/Istanbul", "Europe/Moscow", "America/New_York", "America/Toronto", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Vancouver", "America/Anchorage", "Pacific/Honolulu", "America/Mexico_City", "America/Bogota", "America/Sao_Paulo", "Africa/Lagos", "Africa/Cairo", "Africa/Johannesburg", "Africa/Nairobi", "Asia/Jerusalem", "Asia/Dubai", "Asia/Karachi", "Asia/Kolkata", "Asia/Dhaka", "Asia/Bangkok", "Asia/Singapore", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Tokyo", "Asia/Seoul", "Australia/Perth", "Australia/Adelaide", "Australia/Brisbane", "Australia/Sydney", "Australia/Melbourne", "Pacific/Auckland"]],
+    ["label", "", "Automatic follows the browser. Programs already running keep the zone they started with.", "", null],
+    ["heading", "", "Boot", "", null]
+  ]
+}

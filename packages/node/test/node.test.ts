@@ -1,0 +1,246 @@
+// The Node personality on the whole stack in Node: /usr/bin/node is the stub the image has, the kernel
+// starts it on the Node personality, and the program runs in an ordinary process worker. Programs run from the
+// Supervisor's prompt (a terminal) or from bash (pipes).
+import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { FsOpenFlags } from "../../abi/src/index.ts";
+import { bootStack, type Stack } from "../../personalities/test/stack.ts";
+import { NODE_STUB } from "../src/stub.ts";
+
+const out = new URL("../../../.cache/ports/out/", import.meta.url);
+const ready = existsSync(new URL("bin/bash", out)) && existsSync(new URL("bin/coreutils", out));
+const ts = new URL("../../../.cache/node/typescript/package/", import.meta.url);
+const haveTs = existsSync(new URL("lib/_tsc.js", ts));
+const dir = mkdtempSync(join(tmpdir(), "ossys-node-"));
+writeFileSync(join(dir, "node.wasm"), NODE_STUB);
+
+let s: Stack;
+async function put(path: string, text: string, mode = 0o644): Promise<void> {
+  const parts = path.split("/");
+  for (let i = 1; i < parts.length; i++) await s.root.createDirAtAsync(parts.slice(0, i).join("/"), 0o755);
+  const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, mode);
+  if (!f.ok) throw new Error(`open ${path}: ${f.error}`);
+  await f.value.writeAsync(new TextEncoder().encode(text));
+  await f.value.dropAsync();
+}
+/** Runs a script with bash and returns what it printed. */
+async function bash(script: string, timeout = 30_000): Promise<string> {
+  await put("tmp/script.sh", `cd /home\n${script}\n`);
+  return s.run("/bin/bash /tmp/script.sh", timeout);
+}
+
+describe.skipIf(!ready)("the Node personality", () => {
+  beforeAll(async () => {
+    const files: Record<string, URL> = { "usr/bin/node": pathToFileURL(join(dir, "node.wasm")), "bin/bash": new URL("bin/bash", out), "usr/bin/env": new URL("bin/coreutils", out),
+      "usr/lib/personalities/node.json": new URL("../../image/root/usr/lib/personalities/node.json", import.meta.url) };
+    for (const name of ["cat", "echo", "sleep", "touch"]) files[`bin/${name}`] = new URL("bin/coreutils", out);
+    s = await bootStack(files);
+    await s.run("*set NO_COLOR 1");
+  }, 60_000);
+  afterAll(() => { /* the stack's workers end with the test process */ });
+
+  it("runs a script: arguments, console.log as Node formats, exit codes", async () => {
+    await put("home/a.js", [
+      'console.log("hi", process.argv.slice(2), { a: 1, b: "two", c: [1, 2, 3] }, new Map([["k", 1]]));',
+      'console.log("%s is %d", "x", 42, process.platform, process.arch, process.version.startsWith("v24"));',
+      "process.exitCode = 3;",
+    ].join("\n"));
+    expect(await s.run("/usr/bin/node /home/a.js one two")).toBe("hi [ 'one', 'two' ] { a: 1, b: 'two', c: [ 1, 2, 3 ] } Map(1) { 'k' => 1 }\nx is 42 linux wasm32 true\nReturn code 3\n");
+    expect(await s.run("/usr/bin/node -e \"process.exit(7)\"")).toBe("Return code 7\n");
+    expect(await s.run("/usr/bin/node -p \"[1+1, typeof require, __filename]\"")).toBe("[ 2, 'function', '[eval]' ]\n");
+    expect(await s.run("/usr/bin/node --version")).toMatch(/^v24\.\d+\.\d+\n$/);
+    // An error nothing catches: the line it was thrown at, the stack, Node's version, and 1.
+    await put("home/throws.js", 'const x = 1;\nthrow new TypeError("boom");\n');
+    const thrown = await s.run("/usr/bin/node /home/throws.js");
+    expect(thrown).toMatch(/^\/home\/throws\.js:2\nthrow new TypeError\("boom"\);\n\^\n\nTypeError: boom\n {4}at .*\/home\/throws\.js:2:7\)\n\nNode/);
+    expect(thrown).toMatch(/\nNode\.js v24\.\d+\.\d+\nReturn code 1\n$/);
+    expect(await s.run("/usr/bin/node -e \"Promise.reject(new Error('later'))\"")).toMatch(/Error: later\n[\s\S]*Return code 1\n$/);
+  }, 60_000);
+
+  it("loads CommonJS and ES modules from node_modules, both ways round", async () => {
+    await put("home/p/node_modules/cjs-lib/package.json", JSON.stringify({ name: "cjs-lib", main: "lib/index.js" }));
+    await put("home/p/node_modules/cjs-lib/lib/index.js", "exports.add = (a, b) => a + b;\nexports.name = require('../package.json').name;\n");
+    await put("home/p/node_modules/esm-lib/package.json", JSON.stringify({ name: "esm-lib", type: "module", exports: { ".": { import: "./main.js", require: "./main.js" }, "./extra": "./extra.js" }, imports: { "#util": "./util.js" } }));
+    await put("home/p/node_modules/esm-lib/main.js", 'import { twice } from "#util";\nexport const greet = (n) => `hello ${n}`;\nexport default twice;\nexport { twice };\n');
+    await put("home/p/node_modules/esm-lib/util.js", "export function twice(x) { return x * 2; }\n");
+    await put("home/p/node_modules/esm-lib/extra.js", "export const extra = import.meta.url;\n");
+    await put("home/p/data.json", '{ "n": 5 }');
+    await put("home/p/main.cjs", [
+      "const { add, name } = require('cjs-lib');",
+      "const esm = require('esm-lib');",
+      "const path = require('node:path');",
+      "console.log(add(2, 3), name, esm.greet('cjs'), esm.default(4), path.basename(__filename), require.resolve('cjs-lib'));",
+    ].join("\n"));
+    await put("home/p/main.mjs", [
+      'import { add } from "cjs-lib";',
+      'import cjs from "cjs-lib";',
+      'import twice, { greet } from "esm-lib";',
+      'import { extra } from "esm-lib/extra";',
+      'import { join } from "node:path";',
+      'import data from "./data.json" with { type: "json" };',
+      "const fs = await import('node:fs');",
+      'const { greet: g2 } = await import("esm-lib");',
+      "console.log(add(1, 2), cjs.name, twice(5), greet('esm'), g2 === greet, extra, join('a', 'b'), data.n, typeof fs.readFileSync, import.meta.dirname);",
+    ].join("\n"));
+    expect(await s.run("/usr/bin/node /home/p/main.cjs")).toBe("5 cjs-lib hello cjs 8 main.cjs /home/p/node_modules/cjs-lib/lib/index.js\n");
+    expect(await s.run("/usr/bin/node /home/p/main.mjs")).toBe("3 cjs-lib 10 hello esm true file:///home/p/node_modules/esm-lib/extra.js a/b 5 function /home/p\n");
+    // A cycle of imports, and a module of a package with no "type" told by what it is written as.
+    await put("home/c/a.mjs", 'import { b } from "./b.mjs";\nexport function a() { return "a"; }\nconsole.log(b());\n');
+    await put("home/c/b.mjs", 'import { a } from "./a.mjs";\nexport function b() { return `b sees ${a()}`; }\n');
+    await put("home/c/plain.js", 'import { sep } from "node:path";\nconsole.log("detected", sep);\n');
+    expect(await s.run("/usr/bin/node /home/c/a.mjs")).toBe("b sees a\n");
+    expect(await s.run("/usr/bin/node /home/c/plain.js")).toBe("detected /\n");
+    // import() from CommonJS, also inside `new Function` (as prettier's bin has it), goes against the calling file; node:module's
+    // static members import by name; vm runs code here, a context's properties in scope.
+    await put("home/d/lib/m.mjs", 'import { createRequire } from "node:module";\nexport const r = typeof createRequire(import.meta.url);\n');
+    await put("home/d/main.cjs", [
+      "const vm = require('vm');",
+      "import('./lib/m.mjs').then((a) => new Function('m', 'return import(m)')('./lib/m.mjs').then((b) => {",
+      "  console.log(a.r, a === b, vm.runInThisContext('1 + 2'), vm.runInNewContext('x * y', { x: 6, y: 7 }), new vm.Script('typeof require').runInThisContext());",
+      "}));",
+    ].join("\n"));
+    expect(await s.run("/usr/bin/node /home/d/main.cjs")).toBe("function true 3 42 undefined\n");
+    // What is not here yet says so.
+    expect(await s.run("/usr/bin/node -e \"require('cluster').isMaster\"")).toMatch(/ERR_OSSYS_NOT_SUPPORTED[\s\S]*'cluster' is not available in OSSys's Node yet/);
+  }, 60_000);
+
+  it("runs a #!/usr/bin/env node script, and reads and writes pipes", async () => {
+    await put("home/upper", '#!/usr/bin/env node\nlet t = "";\nprocess.stdin.setEncoding("utf8");\nprocess.stdin.on("data", (d) => { t += d; });\nprocess.stdin.on("end", () => { process.stdout.write(t.toUpperCase()); console.error("isTTY", !!process.stdout.isTTY); });\n', 0o755);
+    expect(await bash("echo hello there | /home/upper 2>&1 | cat")).toBe("HELLO THERE\nisTTY false\n");
+    await put("home/lines.js", 'const rl = require("readline").createInterface({ input: process.stdin });\nlet n = 0;\nrl.on("line", (l) => { n += Number(l); });\nrl.on("close", () => console.log("sum", n));\n');
+    expect(await bash("printf '1\\n2\\n3\\n' | /usr/bin/node /home/lines.js")).toBe("sum 6\n");
+    // On the Supervisor's terminal, stdout is one, with its size.
+    expect(await s.run("/usr/bin/node -e \"console.log(process.stdout.isTTY, process.stdout.columns > 0)\"")).toBe("true true\n");
+  }, 60_000);
+
+  it("is refused while turned off in Configure ▸ System, from the prompt and from bash, and what runs carries on", async () => {
+    const off = "/usr/bin/node: Node.js programs are turned off (Configure ▸ System ▸ Personalities)\n";
+    // One started before: it says it is up, and carries on until told.
+    await put("tmp/both.sh", [
+      "/usr/bin/node -e \"const fs = require('fs'); fs.writeFileSync('/tmp/up', ''); const t = setInterval(() => { if (fs.existsSync('/tmp/done')) { console.log('carried on'); clearInterval(t); } }, 20)\" &",
+      "while [ ! -e /tmp/off ]; do sleep 0.05; done",
+      "/usr/bin/node -e 1; echo \"status $?\"",
+      "touch /tmp/done; wait",
+    ].join("\n"));
+    const done = s.run("/bin/bash /tmp/both.sh", 30_000);
+    for (let i = 0; i < 600 && !(await s.root.statAtAsync("tmp/up")).ok; i++) await new Promise((r) => setTimeout(r, 50));
+    s.host.display.options = [["personalities.off", "node"]];
+    try {
+      await put("tmp/off", "");
+      expect(await done).toBe(`${off}status 126\ncarried on\n`);
+      expect(await s.run("/usr/bin/node -e 1")).toBe(`${off}Return code 126\n`);
+    } finally { s.host.display.options = []; }
+    expect(await s.run("/usr/bin/node -e \"console.log(1)\"")).toBe("1\n");
+  }, 60_000);
+
+  it("waits for its timers in the kernel (idle, not busy), and ends at Ctrl-C", async () => {
+    // Idle: a timer of a second and a half costs next to no processor time.
+    const idle = await s.run("/usr/bin/node -e \"const a = process.cpuUsage(); setTimeout(() => { const d = process.cpuUsage(a); console.log(d.user < 400000 ? 'idle' : 'busy ' + d.user); }, 1500)\"");
+    expect(idle).toBe("idle\n");
+    // Ctrl-C with nobody listening ends it, as SIGINT does Node; with a listener, the listener hears it.
+    const prompt = s.host.output().length;
+    s.host.type("/usr/bin/node -e \"setInterval(() => {}, 1000); console.log('wait' + 'ing')\"\r");
+    await s.host.waitFor("waiting", 20_000);
+    s.host.type("\x03");
+    await s.host.waitFor("Terminated by signal 2", 10_000);
+    expect(s.host.output().slice(prompt)).toContain("waiting");
+    s.host.type("/usr/bin/node -e \"process.on('SIGINT', (n) => { console.log('heard', n); process.exit(0); }); setInterval(() => {}, 1000); console.log('listen' + 'ing')\"\r");
+    await s.host.waitFor("listening", 20_000);
+    s.host.type("\x03");
+    await s.host.waitFor("heard SIGINT", 10_000);
+    for (const end = Date.now() + 5000; !s.host.output().endsWith("\n*") && Date.now() < end;) await new Promise((r) => setTimeout(r, 10));
+  }, 90_000);
+
+  // TypeScript's own compiler, unchanged, gives what the host's Node gives (fetched by packages/node/test/fetch-typescript.sh).
+  it.skipIf(!haveTs)("runs tsc unchanged: the same diagnostics and emitted files as the host's Node (needs .cache/node/typescript)", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const { readdirSync, readFileSync, mkdirSync } = await import("node:fs");
+    for (const name of readdirSync(new URL("lib/", ts))) {
+      if (name === "_tsc.js" || name === "tsc.js" || (name.startsWith("lib.") && name.endsWith(".d.ts"))) await put(`usr/lib/node_modules/typescript/lib/${name}`, readFileSync(new URL(`lib/${name}`, ts), "utf8"));
+    }
+    await put("usr/lib/node_modules/typescript/package.json", readFileSync(new URL("package.json", ts), "utf8"));
+    const project: Record<string, string> = {
+      "tsconfig.json": JSON.stringify({ compilerOptions: { target: "ES2022", module: "ESNext", strict: true, outDir: "out", lib: ["ES2022"] }, include: ["src"] }),
+      "src/a.ts": 'import { b } from "./b";\nexport const a: number = b + 1;\nexport function hello(name: string): string { return `hi ${name}`; }\n',
+      "src/b.ts": "export const b = 41;\nexport const bad: string = b;\n",
+    };
+    const host = join(dir, "home/proj");
+    mkdirSync(join(host, "src"), { recursive: true });
+    for (const [name, text] of Object.entries(project)) { writeFileSync(join(host, name), text); await put(`home/proj/${name}`, text); }
+    let want: string;
+    try { want = execFileSync("node", [new URL("lib/tsc.js", ts).pathname, "-p", "home/proj", "--pretty", "false"], { cwd: dir, encoding: "utf8" }); } catch (e) { want = (e as { stdout: string }).stdout; }
+    expect(want).toContain("TS2322");
+    const got = await s.run("/usr/bin/node /usr/lib/node_modules/typescript/lib/tsc.js -p home/proj --pretty false", 120_000);
+    expect(got.replace(/Return code \d+\n$/, "")).toBe(want);
+    for (const f of ["out/a.js", "out/b.js"]) {
+      const r = await s.root.openAtAsync(`home/proj/${f}`, FsOpenFlags.read, 0);
+      if (!r.ok) throw new Error(`${f} was not written: ${r.error}`);
+      const bytes = await r.value.readAsync(1 << 20);
+      expect(new TextDecoder().decode(bytes.ok ? bytes.value : new Uint8Array())).toBe(readFileSync(join(host, f), "utf8"));
+    }
+  }, 180_000);
+
+  it("runs TypeScript by stripping types, as Node 24 does", async () => {
+    await put("home/ts/main.ts", 'import { add, type Pair } from "./lib.mts";\nimport c from "./c.cts";\nconst p: Pair = [1, 2];\nconsole.log(add(...p), (c as { n: number }).n, typeof require, (process.argv[2] as string | undefined)!);\n');
+    await put("home/ts/lib.mts", "export type Pair = [number, number];\nexport const add = (a: number, b: number): number => a + b;\n");
+    await put("home/ts/c.cts", "const n: number = 5;\nmodule.exports = { n } as { n: number };\n");
+    await put("home/ts/esm.ts", 'import { add } from "./lib.mts";\nenum Bad { A }\nconsole.log(add(1, 2));\n');
+    await put("home/ts/ok.ts", "interface I { a: number }\nclass K implements I { a: number = 2; private b?: string; m<T>(x: T): T { return x; } }\nconsole.log(new K().m<number>(3) satisfies number);\n");
+    expect(await s.run("/usr/bin/node /home/ts/main.ts arg")).toBe("3 5 undefined arg\n");
+    expect(await s.run("/usr/bin/node /home/ts/ok.ts")).toBe("3\n");
+    expect(await s.run("/usr/bin/node /home/ts/esm.ts")).toMatch(/TypeScript enum is not supported in strip-only mode[\s\S]*ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX/);
+    await put("home/ts/node_modules/dep/index.ts", "export const x: number = 1;\n");
+    await put("home/ts/dep.js", 'require("dep/index.ts");\n');
+    expect(await bash("cd /home/ts; /usr/bin/node dep.js 2>&1")).toMatch(/ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING/);
+  }, 60_000);
+
+  it("gives Node's prompt: values, multi-line input, _, await, require, errors, history, .exit", async () => {
+    await put("home/r/lib.js", "module.exports = { five: 5 };\n");
+    const mark = s.host.output().length;
+    s.host.type("/usr/bin/node\r");
+    await s.host.waitFor('Type ".help" for more information.', 20_000);
+    const say = async (line: string, expect: string) => { s.host.type(`${line}\r`); await s.host.waitFor(expect, 15_000); };
+    await say("1 + 2", "3");
+    await say("const o = { a: [1, 2], b: 'x' }", "undefined");
+    await say("o", "{ a: [ 1, 2 ], b: 'x' }");
+    await say("function f(x) {", "... ");
+    await say("  return x * 2;", "... ");
+    await say("}", "undefined");
+    await say("f(21)", "42");
+    await say("_ + 1", "43");
+    // The line editor: Tab completes, a second Tab lists; history by what was typed first; Ctrl-A, Ctrl-W, Ctrl-U.
+    await say("Math.PI.toFix\t(3)", "'3.142'");
+    s.host.type("process.versio\t\t");
+    await s.host.waitFor("process.versions", 15_000);
+    s.host.type("\x15");
+    await say("Math.max(400, 911)", "911");
+    await say("Math.ma\x1b[A\x01-", "-911");
+    await say("8000 + 80 oops\x17", "8080");
+    // .editor, ended by Ctrl-D; Ctrl-R finds a line again.
+    await say(".editor", "Entering editor mode");
+    s.host.type("const e1 = 2\re1 * 2121\x04");
+    await s.host.waitFor("4242", 15_000);
+    await say("\x12max(40\x05-1", "-912");
+    // Ctrl-C gives up a line, then says how to leave; and gives up an await that never ends.
+    s.host.type("abc\x03\x03");
+    await s.host.waitFor("(To exit, press Ctrl+C again", 15_000);
+    s.host.type("await new Promise(() => {})\r");
+    await new Promise((r) => setTimeout(r, 300));
+    s.host.type("\x03");
+    await s.host.waitFor("Script execution was interrupted", 15_000);
+    await say("await Promise.resolve('w')", "'w'");
+    await say("require('/home/r/lib').five + path.sep.length", "6");
+    await say("nothere", "Uncaught ReferenceError: nothere is not defined");
+    await say("_error.name", "'ReferenceError'");
+    await say(".help", "Print this help message");
+    s.host.type(".exit\r");
+    for (const end = Date.now() + 10_000; !s.host.output().endsWith("\n*") && Date.now() < end;) await new Promise((r) => setTimeout(r, 10));
+    const shown = s.host.output().slice(mark);
+    expect(shown).toContain("Welcome to Node.js v24.");
+    expect(shown).not.toContain("not available");
+    expect(await bash("cat /home/.node_repl_history")).toMatch(/_error\.name\n\.help\n\.exit\n$/);
+  }, 120_000);
+});

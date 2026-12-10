@@ -1,0 +1,104 @@
+// Git (components/ossys-gnu/ports/git) on the whole stack in Node: local work in a repository in /home.
+import { existsSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "vitest";
+import { FsOpenFlags } from "@ossys/abi";
+import { gitFiles } from "./git-helpers.ts";
+import { nodeNet } from "./net-helpers.ts";
+import { bootStack, type Stack } from "./stack.ts";
+
+const out = new URL("../../../.cache/ports/out/", import.meta.url);
+const ready = existsSync(new URL("bin/git", out)) && existsSync(new URL("bin/vim", out));
+
+let s: Stack;
+let browserOnly: Stack;
+
+beforeAll(async () => {
+  if (!ready) return;
+  const files = gitFiles();
+  for (const name of ["vim", "vi"]) files[`bin/${name}`] = new URL(`bin/${name}`, out);
+  s = await bootStack(files);
+  // A second system whose network is the browser alone (no relay helper), as a page without ossys-netd has it.
+  // The Fetch service refuses TLS without the helper: https needs it in the stack to say so.
+  browserOnly = await bootStack({ ...gitFiles(), "bin/fetchd": new URL("../../../.cache/programs/system/fetchd.wasm", import.meta.url), "sys/services/fetch.json": new URL("../../image/root/sys/services/fetch.json", import.meta.url) }, { net: nodeNet(), options: [["network.mode", "Browser only"]] });
+  const services = await browserOnly.kernel.load("services");
+  if (!services.ok) throw new Error(services.error);
+}, 120_000);
+
+/** Runs a script with bash from the Supervisor, in /home, and returns what it printed. */
+async function bash(script: string, timeout = 120_000, on: Stack = s): Promise<string> {
+  const f = await on.root.openAtAsync("tmp/script.sh", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+  if (!f.ok) throw new Error(f.error);
+  await f.value.writeAsync(new TextEncoder().encode(`cd /home\ngit() { command git -c color.ui=never -c core.pager=cat "$@"; }\n${script}\n`));
+  await f.value.dropAsync();
+  return on.run("/bin/bash /tmp/script.sh", timeout);
+}
+
+describe.skipIf(!ready)("git, local", () => {
+  it("makes a repository, commits, shows status, log and diff", async () => {
+    // (No template directory, so no warning; symbolic links work, so /etc/gitconfig's core.symlinks stands.)
+    expect(await bash("git init r 2>&1; cd r; git config user.name Tester; git config user.email t@example.com; git config core.symlinks")).toBe("Initialized empty Git repository in /home/r/.git/\ntrue\n");
+    expect(await bash("cd r; echo one > a; mkdir d; echo two > d/b; git add a d; git commit -m first 2>&1 | head -n 1; git status | head -n 2")).toMatch(/^\[main \(root-commit\) [0-9a-f]{7}\] first\nOn branch main\nnothing to commit, working tree clean\n$/);
+    expect(await bash("cd r; echo more >> a; echo new > c; git status --short; git diff | grep '^[+-][^+-]'; git diff --stat | cat; git add -A; git commit -qm second; git log --oneline | wc -l; git log -1 --format=%s")).toBe(" M a\n?? c\n+more\n a | 1 +\n 1 file changed, 1 insertion(+)\n2\nsecond\n");
+    // (The tests page with cat: the system pager is less, which is not in this stack.)
+    expect(await bash("cd r; git log --format=%s")).toBe("second\nfirst\n");
+  }, 120_000);
+
+  it("does not put colour escapes in a pipe, and does on the terminal", async () => {
+    expect(await bash("cd r; echo x >> a; command git diff --stat | od -c | grep -c 033; command git diff | od -c | grep -c 033; command git -c color.ui=always diff --stat | od -c | grep -c 033; git checkout a 2>&1")).toBe("0\n0\n1\nUpdated 1 path from the index\n");
+    // (on the terminal, `ls` and git draw colour)
+    expect(await bash("cd r; command git -c core.pager=cat log -1 --oneline")).toContain("\x1b[");
+  }, 120_000);
+
+  it("keeps the executable bit, as MemFS keeps the mode", async () => {
+    expect(await bash("cd r; git config core.filemode; echo '#!/bin/sh' > run.sh; git add run.sh; git commit -qm run; chmod +x run.sh; git diff --summary; git ls-files -s run.sh | cut -d' ' -f1; git add run.sh; git ls-files -s run.sh | cut -d' ' -f1; git commit -qm exec; git checkout -q HEAD~1 -- run.sh; ls -l run.sh | cut -c1-10")).toBe("true\n mode change 100644 => 100755 run.sh\n100644\n100755\n-rw-r--r--\n");
+  }, 120_000);
+
+  it("branches, switches, fast-forwards and merges with a conflict", async () => {
+    expect(await bash("cd r; git branch feature; git switch -q feature; echo f > f; git add f; git commit -qm 'feature work'; git checkout -q main; git merge feature 2>&1 | head -n 1; ls f; git log --oneline | wc -l")).toMatch(/^Updating [0-9a-f]+\.\.[0-9a-f]+\nf\n5\n$/);
+    // A real three-way merge: both sides change a different file, then the same line.
+    expect(await bash("cd r; git switch -q -c left; echo left > l; echo 'left line' > a; git add -A; git commit -qm left; git switch -q main; echo 'main line' > a; echo m > m; git add -A; git commit -qm main-side; git merge left 2>&1; echo status=$?; git status --short")).toMatch(/CONFLICT \(content\): Merge conflict in a[\s\S]*status=1\nUU a\nA {2}l\n$/);
+    expect(await bash("cd r; grep -c '^<<<<<<<\\|^>>>>>>>' a; echo resolved > a; git add a; git commit -qm merged; git log --graph --oneline | head -n 2 | cut -c1-2 | tr '\n' ,; echo; git merge left 2>&1")).toBe("2\n* ,|\\,\nAlready up to date.\n");
+    // A clean three-way merge needs no editor when --no-edit is given.
+    expect(await bash("cd r; git switch -q -c x1 HEAD~1; echo p > p; git add p; git commit -qm p; git switch -q main; echo q > q; git add q; git commit -qm q; git merge --no-edit x1 2>&1 | head -n 2; ls p q")).toMatch(/Merge made by the 'ort' strategy\./);
+  }, 180_000);
+
+  it("stashes, tags and rebases", async () => {
+    expect(await bash("cd r; echo scratch >> m; git stash 2>&1 | head -n 1 | cut -d: -f1; git status --short | wc -l; git stash pop 2>&1 | head -n 1; git stash list | wc -l; git checkout -- m")).toBe("Saved working directory and index state WIP on main\n0\nOn branch main\n0\n");
+    expect(await bash("cd r; git tag v1; git tag -a v2 -m annotated; git tag | tr '\\n' ' '; git describe")).toBe("v1 v2 v2\n");
+    expect(await bash("git init -q rb; cd rb; git config user.name T; git config user.email t@e; echo 0 > base; git add base; git commit -qm base; git switch -q -c topic; echo 1 > t1; git add t1; git commit -qm t1; echo 2 > t2; git add t2; git commit -qm t2; git switch -q main; echo m > m; git add m; git commit -qm m; git switch -q topic; git rebase main 2>&1 | tr '\\r' '\\n' | tail -n 1; git log --oneline | cut -d' ' -f2- | tr '\\n' ,; ls | tr '\\n' ' '; echo")).toBe("Successfully rebased and updated refs/heads/topic.\nt2,t1,m,base,base m t1 t2 \n");
+  }, 180_000);
+
+  it("packs objects with gc, reads them back, and checks them with fsck", async () => {
+    const t = Date.now();
+    expect(await bash("cd /home/r; for i in 1 2 3 4 5 6 7 8; do seq $i 300 > bulk; git add bulk; git commit -qm bulk$i; done; git gc 2>&1 | tail -n 1; ls .git/objects | grep -c '^[0-9a-f][0-9a-f]$'; ls .git/objects/pack | cut -d. -f2 | tr '\\n' ' '; echo")).toMatch(/idx pack /);
+    // Loose objects are gone, so everything below is read from the pack (without mmap).
+    expect(await bash("cd /home/r; git fsck 2>&1 | grep -c -E 'error|missing|corrupt'; git count-objects -v | grep -E '^count:'; git show HEAD:bulk | tail -n 1; git cat-file -p HEAD~3:bulk | head -n 1; git verify-pack -v .git/objects/pack/*.idx | tail -n 1 | cut -d: -f2")).toBe("0\ncount: 0\n300\n5\n ok\n");
+    console.log("gc, fsck, read-back:", Date.now() - t, "ms");
+  }, 240_000);
+
+  it("runs the editor for a commit message, and vim as core.editor", async () => {
+    expect(await bash("cd r; echo e > e; git add e; GIT_EDITOR=true git commit 2>&1 | head -n 1; git log -1 --format=%s")).toMatch(/Aborting commit due to empty commit message/);
+    // vim, as the configured editor, writes the message in its own way (silent Ex mode).
+    expect(await bash("cd r; git config core.editor \"vim -u NONE -es -c 'normal ggdGiedited by vim' -c wq\"; git commit 2>&1 | head -n 1 | cut -d] -f2; git log -1 --format=%s; git config core.editor vim; git config core.editor")).toBe(" edited by vim\nedited by vim\nvim\n");
+    expect(await bash("cd r; echo e2 >> e; git add e; GIT_EDITOR=true git commit --amend --no-edit 2>&1 | head -n 1 | cut -d] -f2; git log -1 --format=%s")).toBe(" edited by vim\nedited by vim\n");
+  }, 180_000);
+
+  it("pushes, clones and fetches with a bare repository under /tmp, a volume of its own", async () => {
+    // (Once failed with "not a git repository: '.'": the first directory of /tmp and of /home had one inode number.)
+    expect(await bash("git init -q --bare /tmp/up.git; git init -q fresh; cd fresh; git config user.name T; git config user.email t@e; echo 1 > f; git add f; git commit -qm one; git push -q /tmp/up.git main 2>&1; git clone -q /tmp/up.git /tmp/cl 2>&1; git -C /tmp/cl log --format=%s; echo 2 >> f; git commit -qam two; git push -q /tmp/up.git main 2>&1; git -C /tmp/cl pull -q 2>&1; git -C /tmp/cl log --format=%s | tr '\\n' ,; echo")).toBe("one\ntwo,one,\n");
+  }, 120_000);
+
+  it("without the network helper, ssh and https clones fail at once, saying what is needed", async () => {
+    const t = Date.now();
+    const ssh = await bash("git clone ssh://user@192.0.2.1/repo.git x 2>&1; echo status=$?", 60_000, browserOnly);
+    console.log("ssh without the relay:", JSON.stringify(ssh));
+    expect(ssh).toMatch(/ossys-netd/);
+    expect(ssh).toMatch(/fatal: Could not read from remote repository/);
+    expect(Date.now() - t).toBeLessThan(30_000);
+    if (!existsSync(new URL("bin/git-remote-https", out))) return;
+    const https = await bash("git clone https://192.0.2.1/repo.git y 2>&1; echo status=$?", 60_000, browserOnly);
+    console.log("https without the relay:", JSON.stringify(https));
+    expect(https).toMatch(/ossys-netd/);
+    expect(https).toMatch(/status=128/);
+  }, 120_000);
+});

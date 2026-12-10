@@ -1,0 +1,2881 @@
+{
+ "functional/argv": {
+  "status": "pass"
+ },
+ "functional/basename": {
+  "status": "pass"
+ },
+ "functional/clocale_mbfuncs": {
+  "status": "pass"
+ },
+ "functional/clock_gettime": {
+  "status": "pass"
+ },
+ "functional/crypt": {
+  "status": "pass"
+ },
+ "functional/dirname": {
+  "status": "pass"
+ },
+ "functional/dlopen": {
+  "status": "pass",
+  "class": "c",
+  "step": "9",
+  "note": "passes since 30 Nov 2026, with dynamic linking (it failed because: needs dynamic linking (dlopen is a stub: 'Dynamic loading not supported'))"
+ },
+ "functional/env": {
+  "status": "pass"
+ },
+ "functional/fcntl": {
+  "status": "pass",
+  "class": "c",
+  "step": "7",
+  "note": "fcntl F_SETLK/F_GETLK (13/12 on 32-bit) answer EINVAL: no record locks"
+ },
+ "functional/fdopen": {
+  "status": "pass"
+ },
+ "functional/fnmatch": {
+  "status": "fail",
+  "class": "d",
+  "step": "-",
+  "note": "the test is newer than musl 1.2.5 and checks a fix made to musl after it"
+ },
+ "functional/fscanf": {
+  "status": "pass"
+ },
+ "functional/fwscanf": {
+  "status": "pass"
+ },
+ "functional/iconv_open": {
+  "status": "pass"
+ },
+ "functional/inet_pton": {
+  "status": "pass"
+ },
+ "functional/ipc_msg": {
+  "status": "fail",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "System V IPC (msgget, semget, shmget...) is absent"
+ },
+ "functional/ipc_sem": {
+  "status": "fail",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "System V IPC (msgget, semget, shmget...) is absent"
+ },
+ "functional/ipc_shm": {
+  "status": "fail",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "System V IPC (msgget, semget, shmget...) is absent"
+ },
+ "functional/mbc": {
+  "status": "pass"
+ },
+ "functional/memstream": {
+  "status": "pass"
+ },
+ "functional/mntent": {
+  "status": "fail",
+  "class": "d",
+  "step": "-",
+  "note": "the test is newer than musl 1.2.5 and checks a fix made to musl after it"
+ },
+ "functional/popen": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: posix_spawn returns ENOSYS, so popen, system and posix_spawnp fail)"
+ },
+ "functional/pthread_cancel": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "functional/pthread_cancel-points": {
+  "status": "fail",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "threads work (29 Nov 2026); the shm_open case fails because there is no /dev/shm: the open fails, the test prints, and printing is a cancellation point"
+ },
+ "functional/pthread_cond": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "functional/pthread_mutex": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "functional/pthread_mutex_pi": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "functional/pthread_robust": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "functional/pthread_tsd": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "functional/qsort": {
+  "status": "pass"
+ },
+ "functional/random": {
+  "status": "pass"
+ },
+ "functional/search_hsearch": {
+  "status": "pass"
+ },
+ "functional/search_insque": {
+  "status": "pass"
+ },
+ "functional/search_lsearch": {
+  "status": "pass"
+ },
+ "functional/search_tsearch": {
+  "status": "pass"
+ },
+ "functional/sem_init": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "functional/sem_open": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 30 Nov 2026: named semaphores are FileSwitch's objects; before, sem_open mapped /dev/shm/sem.NAME shared, which is refused"
+ },
+ "functional/setjmp": {
+  "status": "pass"
+ },
+ "functional/snprintf": {
+  "status": "pass"
+ },
+ "functional/socket": {
+  "status": "fail",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "UDP to the machine's own address and listen/accept: nothing inside OSSys can be connected to"
+ },
+ "functional/spawn": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: posix_spawn returns ENOSYS, so popen, system and posix_spawnp fail)"
+ },
+ "functional/sscanf": {
+  "status": "pass"
+ },
+ "functional/sscanf_long": {
+  "status": "pass"
+ },
+ "functional/stat": {
+  "status": "pass"
+ },
+ "functional/strftime": {
+  "status": "pass"
+ },
+ "functional/string": {
+  "status": "pass"
+ },
+ "functional/string_memcpy": {
+  "status": "pass"
+ },
+ "functional/string_memmem": {
+  "status": "pass"
+ },
+ "functional/string_memset": {
+  "status": "pass"
+ },
+ "functional/string_strchr": {
+  "status": "pass"
+ },
+ "functional/string_strcspn": {
+  "status": "pass"
+ },
+ "functional/string_strstr": {
+  "status": "pass"
+ },
+ "functional/strptime": {
+  "status": "fail",
+  "class": "d",
+  "step": "-",
+  "note": "the test is newer than musl 1.2.5 and checks a fix made to musl after it"
+ },
+ "functional/strtod": {
+  "status": "pass"
+ },
+ "functional/strtod_long": {
+  "status": "pass"
+ },
+ "functional/strtod_simple": {
+  "status": "pass"
+ },
+ "functional/strtof": {
+  "status": "pass"
+ },
+ "functional/strtol": {
+  "status": "pass"
+ },
+ "functional/strtold": {
+  "status": "fail",
+  "class": "d",
+  "step": "-",
+  "note": "the test is newer than musl 1.2.5 and checks a fix made to musl after it"
+ },
+ "functional/swprintf": {
+  "status": "pass"
+ },
+ "functional/tgmath": {
+  "status": "pass"
+ },
+ "functional/time": {
+  "status": "pass"
+ },
+ "functional/tls_align": {
+  "status": "nobuild",
+  "class": "c",
+  "step": "9",
+  "note": "links the program against its library at build time (tls_align_dso.so), which is not supported: the program would have to be position-independent"
+ },
+ "functional/tls_align_dlopen": {
+  "status": "pass",
+  "class": "c",
+  "step": "9",
+  "note": "passes since 30 Nov 2026, with dynamic linking (it failed because: needs dynamic linking (dlopen is a stub: 'Dynamic loading not supported'))"
+ },
+ "functional/tls_init": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "functional/tls_init_dlopen": {
+  "status": "pass",
+  "class": "c",
+  "step": "9",
+  "note": "passes since 30 Nov 2026, with dynamic linking (it failed because: needs dynamic linking (dlopen is a stub: 'Dynamic loading not supported'))"
+ },
+ "functional/tls_local_exec": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "functional/udiv": {
+  "status": "pass"
+ },
+ "functional/ungetc": {
+  "status": "pass"
+ },
+ "functional/utime": {
+  "status": "pass",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "atime is not kept apart from mtime (the file interface has one time); futimens on a file with no name, which the test uses, works since 29 Nov"
+ },
+ "functional/vfork": {
+  "status": "pass"
+ },
+ "functional/wcsstr": {
+  "status": "pass"
+ },
+ "functional/wcstol": {
+  "status": "pass"
+ },
+ "functional/wordexp": {
+  "status": "fail",
+  "class": "d",
+  "step": "-",
+  "note": "musl 1.2.5's own wordexp: $1, $2, $#, $*, $@ in the words are its shell's two arguments, and eval's syntax errors reach stderr before its 2>/dev/null applies; it forks itself (no posix_spawn), 26 s for 400 cases"
+ },
+ "math/acos": {
+  "status": "pass"
+ },
+ "math/acosf": {
+  "status": "pass"
+ },
+ "math/acosh": {
+  "status": "pass"
+ },
+ "math/acoshf": {
+  "status": "pass"
+ },
+ "math/acoshl": {
+  "status": "pass"
+ },
+ "math/acosl": {
+  "status": "pass"
+ },
+ "math/asin": {
+  "status": "pass"
+ },
+ "math/asinf": {
+  "status": "pass"
+ },
+ "math/asinh": {
+  "status": "pass"
+ },
+ "math/asinhf": {
+  "status": "pass"
+ },
+ "math/asinhl": {
+  "status": "pass"
+ },
+ "math/asinl": {
+  "status": "pass"
+ },
+ "math/atan": {
+  "status": "pass"
+ },
+ "math/atan2": {
+  "status": "pass"
+ },
+ "math/atan2f": {
+  "status": "pass"
+ },
+ "math/atan2l": {
+  "status": "pass"
+ },
+ "math/atanf": {
+  "status": "pass"
+ },
+ "math/atanh": {
+  "status": "pass"
+ },
+ "math/atanhf": {
+  "status": "pass"
+ },
+ "math/atanhl": {
+  "status": "pass"
+ },
+ "math/atanl": {
+  "status": "pass"
+ },
+ "math/cbrt": {
+  "status": "pass"
+ },
+ "math/cbrtf": {
+  "status": "pass"
+ },
+ "math/cbrtl": {
+  "status": "pass"
+ },
+ "math/ceil": {
+  "status": "pass"
+ },
+ "math/ceilf": {
+  "status": "pass"
+ },
+ "math/ceill": {
+  "status": "pass"
+ },
+ "math/copysign": {
+  "status": "pass"
+ },
+ "math/copysignf": {
+  "status": "pass"
+ },
+ "math/copysignl": {
+  "status": "pass"
+ },
+ "math/cos": {
+  "status": "pass"
+ },
+ "math/cosf": {
+  "status": "pass"
+ },
+ "math/cosh": {
+  "status": "pass"
+ },
+ "math/coshf": {
+  "status": "pass"
+ },
+ "math/coshl": {
+  "status": "pass"
+ },
+ "math/cosl": {
+  "status": "pass"
+ },
+ "math/drem": {
+  "status": "pass"
+ },
+ "math/dremf": {
+  "status": "pass"
+ },
+ "math/erf": {
+  "status": "pass"
+ },
+ "math/erfc": {
+  "status": "pass"
+ },
+ "math/erfcf": {
+  "status": "pass"
+ },
+ "math/erfcl": {
+  "status": "pass"
+ },
+ "math/erff": {
+  "status": "pass"
+ },
+ "math/erfl": {
+  "status": "pass"
+ },
+ "math/exp": {
+  "status": "pass"
+ },
+ "math/exp10": {
+  "status": "pass"
+ },
+ "math/exp10f": {
+  "status": "pass"
+ },
+ "math/exp10l": {
+  "status": "pass"
+ },
+ "math/exp2": {
+  "status": "pass"
+ },
+ "math/exp2f": {
+  "status": "pass"
+ },
+ "math/exp2l": {
+  "status": "pass"
+ },
+ "math/expf": {
+  "status": "pass"
+ },
+ "math/expl": {
+  "status": "pass"
+ },
+ "math/expm1": {
+  "status": "pass"
+ },
+ "math/expm1f": {
+  "status": "pass"
+ },
+ "math/expm1l": {
+  "status": "pass"
+ },
+ "math/fabs": {
+  "status": "pass"
+ },
+ "math/fabsf": {
+  "status": "pass"
+ },
+ "math/fabsl": {
+  "status": "pass"
+ },
+ "math/fdim": {
+  "status": "pass"
+ },
+ "math/fdimf": {
+  "status": "pass"
+ },
+ "math/fdiml": {
+  "status": "pass"
+ },
+ "math/fenv": {
+  "status": "pass"
+ },
+ "math/floor": {
+  "status": "pass"
+ },
+ "math/floorf": {
+  "status": "pass"
+ },
+ "math/floorl": {
+  "status": "pass"
+ },
+ "math/fma": {
+  "status": "fail",
+  "class": "d",
+  "step": "-",
+  "note": "the test is newer than musl 1.2.5 and checks a fix made to musl after it"
+ },
+ "math/fmaf": {
+  "status": "fail",
+  "class": "d",
+  "step": "-",
+  "note": "the test is newer than musl 1.2.5 and checks a fix made to musl after it"
+ },
+ "math/fmal": {
+  "status": "pass"
+ },
+ "math/fmax": {
+  "status": "pass"
+ },
+ "math/fmaxf": {
+  "status": "pass"
+ },
+ "math/fmaxl": {
+  "status": "pass"
+ },
+ "math/fmin": {
+  "status": "pass"
+ },
+ "math/fminf": {
+  "status": "pass"
+ },
+ "math/fminl": {
+  "status": "pass"
+ },
+ "math/fmod": {
+  "status": "pass"
+ },
+ "math/fmodf": {
+  "status": "pass"
+ },
+ "math/fmodl": {
+  "status": "pass"
+ },
+ "math/fpclassify": {
+  "status": "pass"
+ },
+ "math/frexp": {
+  "status": "pass"
+ },
+ "math/frexpf": {
+  "status": "pass"
+ },
+ "math/frexpl": {
+  "status": "pass"
+ },
+ "math/hypot": {
+  "status": "pass"
+ },
+ "math/hypotf": {
+  "status": "pass"
+ },
+ "math/hypotl": {
+  "status": "pass"
+ },
+ "math/ilogb": {
+  "status": "pass"
+ },
+ "math/ilogbf": {
+  "status": "pass"
+ },
+ "math/ilogbl": {
+  "status": "pass"
+ },
+ "math/isless": {
+  "status": "pass"
+ },
+ "math/j0": {
+  "status": "pass"
+ },
+ "math/j0f": {
+  "status": "pass"
+ },
+ "math/j1": {
+  "status": "pass"
+ },
+ "math/j1f": {
+  "status": "pass"
+ },
+ "math/jn": {
+  "status": "pass"
+ },
+ "math/jnf": {
+  "status": "pass"
+ },
+ "math/ldexp": {
+  "status": "pass"
+ },
+ "math/ldexpf": {
+  "status": "pass"
+ },
+ "math/ldexpl": {
+  "status": "pass"
+ },
+ "math/lgamma": {
+  "status": "pass"
+ },
+ "math/lgamma_r": {
+  "status": "pass"
+ },
+ "math/lgammaf": {
+  "status": "pass"
+ },
+ "math/lgammaf_r": {
+  "status": "pass"
+ },
+ "math/lgammal": {
+  "status": "pass"
+ },
+ "math/lgammal_r": {
+  "status": "pass"
+ },
+ "math/llrint": {
+  "status": "pass"
+ },
+ "math/llrintf": {
+  "status": "pass"
+ },
+ "math/llrintl": {
+  "status": "pass"
+ },
+ "math/llround": {
+  "status": "pass"
+ },
+ "math/llroundf": {
+  "status": "pass"
+ },
+ "math/llroundl": {
+  "status": "pass"
+ },
+ "math/log": {
+  "status": "pass"
+ },
+ "math/log10": {
+  "status": "pass"
+ },
+ "math/log10f": {
+  "status": "pass"
+ },
+ "math/log10l": {
+  "status": "pass"
+ },
+ "math/log1p": {
+  "status": "pass"
+ },
+ "math/log1pf": {
+  "status": "pass"
+ },
+ "math/log1pl": {
+  "status": "pass"
+ },
+ "math/log2": {
+  "status": "pass"
+ },
+ "math/log2f": {
+  "status": "pass"
+ },
+ "math/log2l": {
+  "status": "pass"
+ },
+ "math/logb": {
+  "status": "pass"
+ },
+ "math/logbf": {
+  "status": "pass"
+ },
+ "math/logbl": {
+  "status": "pass"
+ },
+ "math/logf": {
+  "status": "pass"
+ },
+ "math/logl": {
+  "status": "pass"
+ },
+ "math/lrint": {
+  "status": "pass"
+ },
+ "math/lrintf": {
+  "status": "pass"
+ },
+ "math/lrintl": {
+  "status": "pass"
+ },
+ "math/lround": {
+  "status": "pass"
+ },
+ "math/lroundf": {
+  "status": "pass"
+ },
+ "math/lroundl": {
+  "status": "pass"
+ },
+ "math/modf": {
+  "status": "pass"
+ },
+ "math/modff": {
+  "status": "pass"
+ },
+ "math/modfl": {
+  "status": "pass"
+ },
+ "math/nearbyint": {
+  "status": "pass"
+ },
+ "math/nearbyintf": {
+  "status": "pass"
+ },
+ "math/nearbyintl": {
+  "status": "pass"
+ },
+ "math/nextafter": {
+  "status": "pass"
+ },
+ "math/nextafterf": {
+  "status": "pass"
+ },
+ "math/nextafterl": {
+  "status": "pass"
+ },
+ "math/nexttoward": {
+  "status": "pass"
+ },
+ "math/nexttowardf": {
+  "status": "pass"
+ },
+ "math/nexttowardl": {
+  "status": "pass"
+ },
+ "math/pow": {
+  "status": "pass"
+ },
+ "math/pow10": {
+  "status": "pass"
+ },
+ "math/pow10f": {
+  "status": "pass"
+ },
+ "math/pow10l": {
+  "status": "pass"
+ },
+ "math/powf": {
+  "status": "pass"
+ },
+ "math/powl": {
+  "status": "pass"
+ },
+ "math/remainder": {
+  "status": "pass"
+ },
+ "math/remainderf": {
+  "status": "pass"
+ },
+ "math/remainderl": {
+  "status": "pass"
+ },
+ "math/remquo": {
+  "status": "pass"
+ },
+ "math/remquof": {
+  "status": "pass"
+ },
+ "math/remquol": {
+  "status": "pass"
+ },
+ "math/rint": {
+  "status": "pass"
+ },
+ "math/rintf": {
+  "status": "pass"
+ },
+ "math/rintl": {
+  "status": "pass"
+ },
+ "math/round": {
+  "status": "pass"
+ },
+ "math/roundf": {
+  "status": "pass"
+ },
+ "math/roundl": {
+  "status": "pass"
+ },
+ "math/scalb": {
+  "status": "pass"
+ },
+ "math/scalbf": {
+  "status": "pass"
+ },
+ "math/scalbln": {
+  "status": "pass"
+ },
+ "math/scalblnf": {
+  "status": "pass"
+ },
+ "math/scalblnl": {
+  "status": "pass"
+ },
+ "math/scalbn": {
+  "status": "pass"
+ },
+ "math/scalbnf": {
+  "status": "pass"
+ },
+ "math/scalbnl": {
+  "status": "pass"
+ },
+ "math/sin": {
+  "status": "pass"
+ },
+ "math/sincos": {
+  "status": "pass"
+ },
+ "math/sincosf": {
+  "status": "pass"
+ },
+ "math/sincosl": {
+  "status": "pass"
+ },
+ "math/sinf": {
+  "status": "pass"
+ },
+ "math/sinh": {
+  "status": "pass"
+ },
+ "math/sinhf": {
+  "status": "pass"
+ },
+ "math/sinhl": {
+  "status": "pass"
+ },
+ "math/sinl": {
+  "status": "pass"
+ },
+ "math/sqrt": {
+  "status": "pass"
+ },
+ "math/sqrtf": {
+  "status": "pass"
+ },
+ "math/sqrtl": {
+  "status": "pass"
+ },
+ "math/tan": {
+  "status": "pass"
+ },
+ "math/tanf": {
+  "status": "pass"
+ },
+ "math/tanh": {
+  "status": "pass"
+ },
+ "math/tanhf": {
+  "status": "pass"
+ },
+ "math/tanhl": {
+  "status": "pass"
+ },
+ "math/tanl": {
+  "status": "pass"
+ },
+ "math/tgamma": {
+  "status": "pass"
+ },
+ "math/tgammaf": {
+  "status": "pass"
+ },
+ "math/tgammal": {
+  "status": "pass"
+ },
+ "math/trunc": {
+  "status": "pass"
+ },
+ "math/truncf": {
+  "status": "pass"
+ },
+ "math/truncl": {
+  "status": "pass"
+ },
+ "math/y0": {
+  "status": "pass"
+ },
+ "math/y0f": {
+  "status": "pass"
+ },
+ "math/y1": {
+  "status": "pass"
+ },
+ "math/y1f": {
+  "status": "pass"
+ },
+ "math/yn": {
+  "status": "pass"
+ },
+ "math/ynf": {
+  "status": "pass"
+ },
+ "regression/daemon-failure": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: dup, dup3 and fcntl(F_DUPFD) have no limit: no EMFILE, so a loop of dup never ends)"
+ },
+ "regression/dn_expand-empty": {
+  "status": "pass"
+ },
+ "regression/dn_expand-ptr-0": {
+  "status": "pass"
+ },
+ "regression/execle-env": {
+  "status": "pass"
+ },
+ "regression/fflush-exit": {
+  "status": "pass"
+ },
+ "regression/fgets-eof": {
+  "status": "pass"
+ },
+ "regression/fgetwc-buffering": {
+  "status": "pass"
+ },
+ "regression/flockfile-list": {
+  "status": "pass"
+ },
+ "regression/fpclassify-invalid-ld80": {
+  "status": "pass"
+ },
+ "regression/ftello-unflushed-append": {
+  "status": "pass"
+ },
+ "regression/getpwnam_r-crash": {
+  "status": "pass"
+ },
+ "regression/getpwnam_r-errno": {
+  "status": "pass"
+ },
+ "regression/iconv-roundtrips": {
+  "status": "pass"
+ },
+ "regression/inet_ntop-v4mapped": {
+  "status": "pass"
+ },
+ "regression/inet_pton-empty-last-field": {
+  "status": "pass"
+ },
+ "regression/iswspace-null": {
+  "status": "pass"
+ },
+ "regression/lrand48-signextend": {
+  "status": "pass"
+ },
+ "regression/lseek-large": {
+  "status": "pass",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "MemFS caps a file at 2 GiB and rejects a seek beyond it (EINVAL); POSIX allows the seek"
+ },
+ "regression/malloc-0": {
+  "status": "pass"
+ },
+ "regression/malloc-brk-fail": {
+  "status": "pass"
+ },
+ "regression/malloc-oom": {
+  "status": "pass"
+ },
+ "regression/mbsrtowcs-overflow": {
+  "status": "pass"
+ },
+ "regression/memmem-oob": {
+  "status": "pass"
+ },
+ "regression/memmem-oob-read": {
+  "status": "pass"
+ },
+ "regression/mkdtemp-failure": {
+  "status": "pass"
+ },
+ "regression/mkstemp-failure": {
+  "status": "pass"
+ },
+ "regression/printf-1e9-oob": {
+  "status": "pass"
+ },
+ "regression/printf-fmt-g-round": {
+  "status": "pass"
+ },
+ "regression/printf-fmt-g-zeros": {
+  "status": "pass"
+ },
+ "regression/printf-fmt-n": {
+  "status": "pass"
+ },
+ "regression/pthread-robust-detach": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "regression/pthread_atfork-errno-clobber": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: setrlimit(RLIMIT_NPROC) is ignored (limits are not kept), so fork does not fail)"
+ },
+ "regression/pthread_cancel-sem_wait": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "regression/pthread_cond-smasher": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "regression/pthread_cond_wait-cancel_ignored": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "regression/pthread_condattr_setclock": {
+  "status": "pass"
+ },
+ "regression/pthread_create-oom": {
+  "status": "pass"
+ },
+ "regression/pthread_exit-cancel": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "regression/pthread_exit-dtor": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "regression/pthread_once-deadlock": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "regression/pthread_rwlock-ebusy": {
+  "status": "pass",
+  "class": "c",
+  "step": "10",
+  "note": "passes since 29 Nov 2026, with threads (it failed because: needs threads (clone returns EAGAIN; futex, set_robust_list are absent))"
+ },
+ "regression/putenv-doublefree": {
+  "status": "pass"
+ },
+ "regression/raise-race": {
+  "status": "pass",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "passes since 4 Dec 2026, with fork inside a signal handler (it failed because fork inside a handler ended the program); the heaviest test (about 17 s alone, 101 processes), so run.ts gives it 120 s"
+ },
+ "regression/regex-backref-0": {
+  "status": "pass"
+ },
+ "regression/regex-bracket-icase": {
+  "status": "pass"
+ },
+ "regression/regex-ere-backref": {
+  "status": "pass"
+ },
+ "regression/regex-escaped-high-byte": {
+  "status": "pass"
+ },
+ "regression/regex-negated-range": {
+  "status": "pass"
+ },
+ "regression/regexec-nosub": {
+  "status": "pass"
+ },
+ "regression/rewind-clear-error": {
+  "status": "pass"
+ },
+ "regression/rlimit-open-files": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: dup, dup3 and fcntl(F_DUPFD) have no limit: no EMFILE, so a loop of dup never ends)"
+ },
+ "regression/scanf-bytes-consumed": {
+  "status": "pass"
+ },
+ "regression/scanf-match-literal-eof": {
+  "status": "pass"
+ },
+ "regression/scanf-nullbyte-char": {
+  "status": "pass"
+ },
+ "regression/sem_close-unmap": {
+  "status": "pass"
+ },
+ "regression/setenv-oom": {
+  "status": "pass"
+ },
+ "regression/setvbuf-unget": {
+  "status": "pass"
+ },
+ "regression/sigaltstack": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: sigaltstack is a stub (SA_ONSTACK is ignored: handlers run on the program's own stack))"
+ },
+ "regression/sigprocmask-internal": {
+  "status": "pass"
+ },
+ "regression/sigreturn": {
+  "status": "pass"
+ },
+ "regression/sscanf-eof": {
+  "status": "pass"
+ },
+ "regression/statvfs": {
+  "status": "pass"
+ },
+ "regression/strverscmp": {
+  "status": "pass"
+ },
+ "regression/syscall-sign-extend": {
+  "status": "pass"
+ },
+ "regression/tls_get_new-dtv": {
+  "status": "crash",
+  "class": "c",
+  "step": "9",
+  "note": "dlopen while ten threads run is refused (a library would have to be connected in every thread first); the threads then call the null dlsym gives and trap"
+ },
+ "regression/uselocale-0": {
+  "status": "pass"
+ },
+ "regression/wcsncpy-read-overflow": {
+  "status": "pass"
+ },
+ "regression/wcsstr-false-negative": {
+  "status": "pass"
+ },
+ "sweep/files": {
+  "status": "pass"
+ },
+ "sweep/files#files/ENAMETOOLONG-component": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: ENOENT where POSIX says ENAMETOOLONG)"
+ },
+ "sweep/files#files/ENAMETOOLONG-path": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: ENOENT where POSIX says ENAMETOOLONG)"
+ },
+ "sweep/files#files/F_DUPFD_CLOEXEC-min": {
+  "status": "pass"
+ },
+ "sweep/files#files/F_SETFL-nonblock": {
+  "status": "pass"
+ },
+ "sweep/files#files/O_DIRECTORY-on-file": {
+  "status": "pass"
+ },
+ "sweep/files#files/O_EXCL-EEXIST": {
+  "status": "pass"
+ },
+ "sweep/files#files/O_NOFOLLOW-on-file-ok": {
+  "status": "pass"
+ },
+ "sweep/files#files/O_PATH": {
+  "status": "pass"
+ },
+ "sweep/files#files/O_SYNC-accepted": {
+  "status": "pass"
+ },
+ "sweep/files#files/O_SYNC-in-getfl": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: O_SYNC is accepted at open but not kept: F_GETFL does not report it)"
+ },
+ "sweep/files#files/O_TMPFILE": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: O_TMPFILE is not understood (EISDIR))"
+ },
+ "sweep/files#files/access-R_OK-denied": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: faccessat tests existence only (R_OK on a file with no read bit succeeds))"
+ },
+ "sweep/files#files/access-W_OK-ok": {
+  "status": "pass"
+ },
+ "sweep/files#files/access-X_OK-denied": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: faccessat tests existence only; read permission is not enforced on open (only the write bit is))"
+ },
+ "sweep/files#files/append-ignores-lseek": {
+  "status": "pass"
+ },
+ "sweep/files#files/append-two-fds": {
+  "status": "pass"
+ },
+ "sweep/files#files/chmod-sticks": {
+  "status": "pass"
+ },
+ "sweep/files#files/chown-to-root": {
+  "status": "pass"
+ },
+ "sweep/files#files/copy_file_range": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: system call absent (truncate64, fdatasync (fixed in the audit), fallocate, sendfile64, copy_file_range))"
+ },
+ "sweep/files#files/ctime-present": {
+  "status": "pass"
+ },
+ "sweep/files#files/d_type-dir": {
+  "status": "pass"
+ },
+ "sweep/files#files/d_type-regular": {
+  "status": "pass"
+ },
+ "sweep/files#files/dev-full-ENOSPC": {
+  "status": "pass"
+ },
+ "sweep/files#files/dev-null": {
+  "status": "pass"
+ },
+ "sweep/files#files/dev-random": {
+  "status": "pass"
+ },
+ "sweep/files#files/dev-urandom": {
+  "status": "pass"
+ },
+ "sweep/files#files/dev-zero": {
+  "status": "pass"
+ },
+ "sweep/files#files/dir-mtime-moves-on-create": {
+  "status": "pass"
+ },
+ "sweep/files#files/dot-dotdot": {
+  "status": "pass"
+ },
+ "sweep/files#files/double-slashes": {
+  "status": "pass"
+ },
+ "sweep/files#files/dup-shares-offset": {
+  "status": "pass"
+ },
+ "sweep/files#files/dup2-same": {
+  "status": "pass"
+ },
+ "sweep/files#files/dup3-cloexec": {
+  "status": "pass"
+ },
+ "sweep/files#files/exec-without-x-EACCES": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/bin/env": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/bin/sh": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/dev/console": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/dev/fd": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: /dev/fd, /dev/stdin, /dev/stdout, /dev/stderr are links into /proc/self/fd (plan: after links; the personality could answer them now, as it does /proc/self))"
+ },
+ "sweep/files#files/exists:/dev/ptmx": {
+  "status": "pass",
+  "class": "c",
+  "step": "5",
+  "note": "passes since 29 Nov 2026, Unix sockets and ptys (it failed because: pseudo-terminals)"
+ },
+ "sweep/files#files/exists:/dev/pts": {
+  "status": "pass",
+  "class": "c",
+  "step": "5",
+  "note": "passes since 29 Nov 2026, Unix sockets and ptys (it failed because: pseudo-terminals)"
+ },
+ "sweep/files#files/exists:/dev/shm": {
+  "status": "fail",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "no /dev/shm (POSIX shared memory, sem_open)"
+ },
+ "sweep/files#files/exists:/dev/stderr": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: /dev/fd, /dev/stdin, /dev/stdout, /dev/stderr are links into /proc/self/fd (plan: after links; the personality could answer them now, as it does /proc/self))"
+ },
+ "sweep/files#files/exists:/dev/stdin": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: /dev/fd, /dev/stdin, /dev/stdout, /dev/stderr are links into /proc/self/fd (plan: after links; the personality could answer them now, as it does /proc/self))"
+ },
+ "sweep/files#files/exists:/dev/stdout": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: /dev/fd, /dev/stdin, /dev/stdout, /dev/stderr are links into /proc/self/fd (plan: after links; the personality could answer them now, as it does /proc/self))"
+ },
+ "sweep/files#files/exists:/dev/tty": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/etc/fstab": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/etc/group": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/etc/hostname": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/etc/hosts": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/etc/ld.so.conf": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/etc/localtime": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/etc/mtab": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/etc/nsswitch.conf": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+ },
+ "sweep/files#files/exists:/etc/passwd": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/etc/profile": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/etc/protocols": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+ },
+ "sweep/files#files/exists:/etc/resolv.conf": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/etc/services": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/etc/shells": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+ },
+ "sweep/files#files/exists:/etc/termcap": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/etc/timezone": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/home": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/lib": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/mnt": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/opt": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/proc/cpuinfo": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/proc/meminfo": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/proc/mounts": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/proc/self/cmdline": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/proc/self/cwd": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/proc/self/environ": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/proc/self/exe": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/proc/self/fd": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/proc/self/maps": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/proc/self/mounts": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/proc/self/status": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/proc/uptime": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/root": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/run": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/sys": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/tmp": {
+  "status": "pass"
+ },
+ "sweep/files#files/exists:/usr/bin": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+ },
+ "sweep/files#files/exists:/usr/bin/env": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+ },
+ "sweep/files#files/exists:/usr/bin/sh": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+ },
+ "sweep/files#files/exists:/usr/include": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/usr/lib": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/usr/local": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/usr/share/zoneinfo": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/var": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/exists:/var/tmp": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+ },
+ "sweep/files#files/fallocate": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: system call absent (truncate64, fdatasync (fixed in the audit), fallocate, sendfile64, copy_file_range))"
+ },
+ "sweep/files#files/fdatasync": {
+  "status": "pass"
+ },
+ "sweep/files#files/fifo-blocking-open-meets-writer": {
+  "status": "pass"
+ },
+ "sweep/files#files/fifo-nonblock-reader-eof": {
+  "status": "pass"
+ },
+ "sweep/files#files/fifo-nonblock-writer-ENXIO": {
+  "status": "pass"
+ },
+ "sweep/files#files/fifo-stat": {
+  "status": "pass"
+ },
+ "sweep/files#files/file-as-dir-ENOTDIR": {
+  "status": "pass"
+ },
+ "sweep/files#files/fstat-unlinked-nlink0": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "passes since 29 Nov 2026 (it failed because: st_nlink of an unlinked open file stays 1)"
+ },
+ "sweep/files#files/fsync": {
+  "status": "pass"
+ },
+ "sweep/files#files/ftruncate-grow-zero-fill": {
+  "status": "pass"
+ },
+ "sweep/files#files/ftruncate-shrink": {
+  "status": "pass"
+ },
+ "sweep/files#files/getcwd-after-chdir": {
+  "status": "pass"
+ },
+ "sweep/files#files/getfl-append": {
+  "status": "pass"
+ },
+ "sweep/files#files/hard-link": {
+  "status": "pass",
+  "class": "c",
+  "step": "3",
+  "note": "passes since 29 Nov 2026 (it failed because: hard links)"
+ },
+ "sweep/files#files/lseek-2GiB-plus-1": {
+  "status": "pass",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "MemFS 2 GiB cap; SEEK_DATA/SEEK_HOLE not provided"
+ },
+ "sweep/files#files/lseek-5GiB": {
+  "status": "pass",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "MemFS 2 GiB cap; SEEK_DATA/SEEK_HOLE not provided"
+ },
+ "sweep/files#files/lseek-SEEK_DATA": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: MemFS 2 GiB cap; SEEK_DATA/SEEK_HOLE not provided)"
+ },
+ "sweep/files#files/lseek-end": {
+  "status": "pass"
+ },
+ "sweep/files#files/lseek-negative-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/files#files/lstat-symlink": {
+  "status": "pass",
+  "class": "c",
+  "step": "3",
+  "note": "passes since 29 Nov 2026 (it failed because: symbolic links)"
+ },
+ "sweep/files#files/mkdir": {
+  "status": "pass"
+ },
+ "sweep/files#files/mkdir-EEXIST": {
+  "status": "pass"
+ },
+ "sweep/files#files/mkdir-mode-umask": {
+  "status": "pass"
+ },
+ "sweep/files#files/mkfifo": {
+  "status": "pass",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "there are no FIFOs: mkfifo and mknod of a device are EPERM (since 29 Nov; ENOSYS before)"
+ },
+ "sweep/files#files/mknod-char": {
+  "status": "pass"
+ },
+ "sweep/files#files/mtime-moves-on-write": {
+  "status": "pass"
+ },
+ "sweep/files#files/mtime-on-create-is-now": {
+  "status": "pass"
+ },
+ "sweep/files#files/mtime-unchanged-by-read": {
+  "status": "pass"
+ },
+ "sweep/files#files/no-read-bit-EACCES": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: faccessat tests existence only; read permission is not enforced on open (only the write bit is))"
+ },
+ "sweep/files#files/no-write-bit-EACCES": {
+  "status": "pass"
+ },
+ "sweep/files#files/open-dir-for-write-EISDIR": {
+  "status": "pass"
+ },
+ "sweep/files#files/open-empty-ENOENT": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: open('') gives EACCES, not ENOENT)"
+ },
+ "sweep/files#files/owner-is-getuid": {
+  "status": "pass"
+ },
+ "sweep/files#files/posix_fallocate": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: system call absent (truncate64, fdatasync (fixed in the audit), fallocate, sendfile64, copy_file_range))"
+ },
+ "sweep/files#files/pread": {
+  "status": "pass"
+ },
+ "sweep/files#files/pread-keeps-offset": {
+  "status": "pass"
+ },
+ "sweep/files#files/pwrite": {
+  "status": "pass"
+ },
+ "sweep/files#files/read-dir-EISDIR": {
+  "status": "pass"
+ },
+ "sweep/files#files/readdir-unlink-all-seen": {
+  "status": "pass"
+ },
+ "sweep/files#files/readlink": {
+  "status": "pass",
+  "class": "c",
+  "step": "3",
+  "note": "passes since 29 Nov 2026 (it failed because: symbolic links)"
+ },
+ "sweep/files#files/readv": {
+  "status": "pass"
+ },
+ "sweep/files#files/realpath": {
+  "status": "pass"
+ },
+ "sweep/files#files/rename-into-itself-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/files#files/rename-over-open-new-name": {
+  "status": "pass"
+ },
+ "sweep/files#files/rename-over-open-ok": {
+  "status": "pass"
+ },
+ "sweep/files#files/rename-over-open-old-data": {
+  "status": "pass"
+ },
+ "sweep/files#files/rewinddir": {
+  "status": "pass"
+ },
+ "sweep/files#files/rmdir-after-emptying": {
+  "status": "pass"
+ },
+ "sweep/files#files/rmdir-file-ENOTDIR": {
+  "status": "pass"
+ },
+ "sweep/files#files/rmdir-nonempty-ENOTEMPTY": {
+  "status": "pass"
+ },
+ "sweep/files#files/root-dotdot-is-root": {
+  "status": "pass"
+ },
+ "sweep/files#files/seekdir-telldir": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: telldir/seekdir do not work (only rewinddir does): a directory stream has no position to return to)"
+ },
+ "sweep/files#files/sendfile": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: system call absent (truncate64, fdatasync (fixed in the audit), fallocate, sendfile64, copy_file_range))"
+ },
+ "sweep/files#files/sparse-blocks-small": {
+  "status": "fail",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "MemFS keeps holes as zeros (st_blocks counts them)"
+ },
+ "sweep/files#files/sparse-reads-zero": {
+  "status": "pass"
+ },
+ "sweep/files#files/sparse-size": {
+  "status": "pass"
+ },
+ "sweep/files#files/statvfs": {
+  "status": "pass"
+ },
+ "sweep/files#files/statx": {
+  "status": "pass"
+ },
+ "sweep/files#files/statx-btime-reported": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "atime and birth time are not kept apart from mtime"
+ },
+ "sweep/files#files/symlink": {
+  "status": "pass",
+  "class": "c",
+  "step": "3",
+  "note": "passes since 29 Nov 2026 (it failed because: symbolic links)"
+ },
+ "sweep/files#files/sync-returns": {
+  "status": "pass"
+ },
+ "sweep/files#files/trailing-slash-on-file-ENOTDIR": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: open('file/') succeeds; POSIX: ENOTDIR)"
+ },
+ "sweep/files#files/truncate-path": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: system call absent (truncate64, fdatasync (fixed in the audit), fallocate, sendfile64, copy_file_range))"
+ },
+ "sweep/files#files/umask-applied": {
+  "status": "pass"
+ },
+ "sweep/files#files/unlink-dir-EISDIR": {
+  "status": "pass"
+ },
+ "sweep/files#files/unlink-open-file-ok": {
+  "status": "pass"
+ },
+ "sweep/files#files/unlink-open-file-still-readable": {
+  "status": "pass"
+ },
+ "sweep/files#files/unlinked-name-gone": {
+  "status": "pass"
+ },
+ "sweep/files#files/utimensat-atime-separate": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "atime and birth time are not kept apart from mtime"
+ },
+ "sweep/files#files/utimensat-epoch": {
+  "status": "pass"
+ },
+ "sweep/files#files/utimensat-mtime": {
+  "status": "pass"
+ },
+ "sweep/files#files/utimensat-omit": {
+  "status": "pass"
+ },
+ "sweep/files#files/utimes": {
+  "status": "pass"
+ },
+ "sweep/files#files/write-read-3MiB": {
+  "status": "pass"
+ },
+ "sweep/mem": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/fork-with-big-heap": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/madvise-DONTNEED": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/malloc-3GiB-fails-cleanly": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/malloc-64MiB": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/malloc-after-free-64MiB": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/malloc-churn": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/mincore": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/mlock": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: memory-mapped files, MAP_FIXED, mremap, mlock)"
+ },
+ "sweep/mem#mem/mmap-256MiB": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/mmap-MAP_FIXED": {
+  "status": "pass",
+  "class": "c",
+  "step": "6",
+  "note": "memory-mapped files, MAP_FIXED, mremap, mlock"
+ },
+ "sweep/mem#mem/mmap-anon-private": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/mmap-anon-shared": {
+  "status": "fail",
+  "class": "c",
+  "step": "10",
+  "note": "refused on purpose (ENODEV): fork copies memory, so shared anonymous memory could not be shared; it was accepted and silently not shared"
+ },
+ "sweep/mem#mem/mmap-anon-usable": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/mmap-anon-zeroed": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/mmap-file-contents": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/mmap-file-private-read": {
+  "status": "pass",
+  "class": "c",
+  "step": "6",
+  "note": "memory-mapped files, MAP_FIXED, mremap, mlock"
+ },
+ "sweep/mem#mem/mmap-file-shared": {
+  "status": "pass",
+  "class": "c",
+  "step": "6",
+  "note": "memory-mapped files, MAP_FIXED, mremap, mlock"
+ },
+ "sweep/mem#mem/mmap-shared-write-visible-by-read": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/mprotect": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/mremap-grow": {
+  "status": "pass",
+  "class": "c",
+  "step": "6",
+  "note": "memory-mapped files, MAP_FIXED, mremap, mlock"
+ },
+ "sweep/mem#mem/munmap-part": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/posix_memalign-4096": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/realloc-grow": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/sbrk-0": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/sbrk-grow": {
+  "status": "pass"
+ },
+ "sweep/proc": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/cloexec-closed-and-env": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/exec-3000-args": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/exec-ENOENT": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/exec-garbage-ENOEXEC": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/exec-shebang": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/execlp-PATH-search": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/popen": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: posix_spawn returns ENOSYS; popen and system are built on it)"
+ },
+ "sweep/proc#exec/posix_spawn": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: posix_spawn returns ENOSYS; popen and system are built on it)"
+ },
+ "sweep/proc#exec/signal-dispositions-across-exec": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/sysconf-ARG_MAX": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/system": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: posix_spawn returns ENOSYS; popen and system are built on it)"
+ },
+ "sweep/proc#exec/vfork": {
+  "status": "pass"
+ },
+ "sweep/proc#pipe/EOF-after-writer-closed": {
+  "status": "pass"
+ },
+ "sweep/proc#pipe/EPIPE-with-SIGPIPE-ignored": {
+  "status": "pass"
+ },
+ "sweep/proc#pipe/FIONREAD-on-pipe": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "passes since 29 Nov 2026, the wait on several descriptors and socketpair (it failed because: pipe ioctls and fcntls answer EINVAL/ENOTTY)"
+ },
+ "sweep/proc#pipe/F_GETPIPE_SZ": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: pipe ioctls and fcntls answer EINVAL/ENOTTY)"
+ },
+ "sweep/proc#pipe/PIPE_BUF-writes-atomic": {
+  "status": "pass"
+ },
+ "sweep/proc#pipe/SIGPIPE-kills-writer": {
+  "status": "pass"
+ },
+ "sweep/proc#pipe/fcntl-nonblock-pipe-read-EAGAIN": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: O_NONBLOCK is ignored on pipes and terminals: the call blocks)"
+ },
+ "sweep/proc#pipe/nonblock-tty-read-EAGAIN": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: O_NONBLOCK is ignored on pipes and terminals: the call blocks)"
+ },
+ "sweep/proc#pipe/nonblock-write-full-EAGAIN": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: O_NONBLOCK is ignored on pipes and terminals: the call blocks)"
+ },
+ "sweep/proc#pipe/pipe-fds-low": {
+  "status": "pass"
+ },
+ "sweep/proc#pipe/pipe2-nonblock-read-EAGAIN": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: O_NONBLOCK is ignored on pipes and terminals: the call blocks)"
+ },
+ "sweep/proc#pipe/poll-POLLHUP-writer-closed": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "passes since 29 Nov 2026, the wait on several descriptors and socketpair (it failed because: poll on a pipe whose writer has closed does not say POLLHUP (it says POLLIN))"
+ },
+ "sweep/proc#pipe/poll-POLLIN-data": {
+  "status": "pass"
+ },
+ "sweep/proc#process/RLIMIT_CORE": {
+  "status": "pass"
+ },
+ "sweep/proc#process/RLIMIT_NOFILE-enforced-EMFILE": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: resource limits are not kept: prlimit64 answers RLIM_INFINITY and ignores a set)"
+ },
+ "sweep/proc#process/RLIMIT_NOFILE-sane": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: resource limits are not kept: prlimit64 answers RLIM_INFINITY and ignores a set)"
+ },
+ "sweep/proc#process/RLIMIT_STACK-sane": {
+  "status": "pass"
+ },
+ "sweep/proc#process/chroot-EPERM": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: identity and priority calls absent or pretending (getpriority/setpriority fixed in the audit))"
+ },
+ "sweep/proc#process/getgroups": {
+  "status": "pass"
+ },
+ "sweep/proc#process/gethostname": {
+  "status": "pass"
+ },
+ "sweep/proc#process/getpid-positive": {
+  "status": "pass"
+ },
+ "sweep/proc#process/getppid": {
+  "status": "pass"
+ },
+ "sweep/proc#process/getpriority": {
+  "status": "pass"
+ },
+ "sweep/proc#process/getrandom-NONBLOCK": {
+  "status": "pass"
+ },
+ "sweep/proc#process/getrandom-bad-flags-EINVAL": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: getrandom ignores its flags)"
+ },
+ "sweep/proc#process/getresuid": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: identity and priority calls absent or pretending (getpriority/setpriority fixed in the audit))"
+ },
+ "sweep/proc#process/nice": {
+  "status": "pass"
+ },
+ "sweep/proc#process/pathconf": {
+  "status": "pass"
+ },
+ "sweep/proc#process/prctl-PR_GET_NAME-roundtrip": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: prctl is a stub that does nothing)"
+ },
+ "sweep/proc#process/prctl-PR_SET_NAME": {
+  "status": "pass"
+ },
+ "sweep/proc#process/sched_getaffinity": {
+  "status": "pass"
+ },
+ "sweep/proc#process/seteuid-self": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: identity and priority calls absent or pretending (getpriority/setpriority fixed in the audit))"
+ },
+ "sweep/proc#process/setgid-root-EPERM": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: identity and priority calls absent or pretending (getpriority/setpriority fixed in the audit))"
+ },
+ "sweep/proc#process/setpgid-other-session": {
+  "status": "pass"
+ },
+ "sweep/proc#process/setpgid-self": {
+  "status": "pass"
+ },
+ "sweep/proc#process/setpriority": {
+  "status": "pass"
+ },
+ "sweep/proc#process/setrlimit-roundtrip": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: resource limits are not kept: prlimit64 answers RLIM_INFINITY and ignores a set)"
+ },
+ "sweep/proc#process/setsid-in-child": {
+  "status": "pass"
+ },
+ "sweep/proc#process/setsid-leader-EPERM-or-new": {
+  "status": "pass"
+ },
+ "sweep/proc#process/setuid-root-EPERM": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: identity and priority calls absent or pretending (getpriority/setpriority fixed in the audit))"
+ },
+ "sweep/proc#process/setuid-self": {
+  "status": "pass"
+ },
+ "sweep/proc#process/sysconf-PAGESIZE": {
+  "status": "pass"
+ },
+ "sweep/proc#process/sysconf-misc": {
+  "status": "pass"
+ },
+ "sweep/proc#process/sysconf-nprocessors": {
+  "status": "pass"
+ },
+ "sweep/proc#process/uid-gid-same-fixed": {
+  "status": "pass"
+ },
+ "sweep/proc#process/uname": {
+  "status": "pass"
+ },
+ "sweep/proc#process/uname-sysname-is-Linux-compatible": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "uname says 'ossys', not 'Linux' (a decision to take, not a bug)"
+ },
+ "sweep/proc#signal/SA_NOCLDSTOP-no-signal-on-stop": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: SA_NOCLDWAIT, SA_NOCLDSTOP and an ignored SIGCHLD are not honoured)"
+ },
+ "sweep/proc#signal/SA_NOCLDWAIT-reaps-children": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "the kernel does not know the flag (set-signals carries caught, ignored and blocked); an ignored SIGCHLD does reap"
+ },
+ "sweep/proc#signal/SA_NODEFER-nests": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/SA_RESETHAND": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/SA_RESTART-restarts-read": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/SIGCHLD-ignored-reaps-children-ECHILD": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: SA_NOCLDWAIT, SA_NOCLDSTOP and an ignored SIGCHLD are not honoured)"
+ },
+ "sweep/proc#signal/SIGCHLD-on-child-exit": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/SIGRTMIN-SIGRTMAX": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/alarm-pause-no-SA_RESTART": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/alarm-pause-signal()": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/alarm-select-EINTR": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/blocked-stays-pending": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGABRT": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGALRM": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGBUS": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGCHLD": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGCONT": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGFPE": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGHUP": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGILL": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGINT": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGIO": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGKILL": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGPIPE": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGPROF": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGPWR": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGQUIT": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGRT6": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "real-time signals (32 to 64): the kernel's signal word is 32 bits"
+ },
+ "sweep/proc#signal/default-SIGRTMAX": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "real-time signals (32 to 64): the kernel's signal word is 32 bits"
+ },
+ "sweep/proc#signal/default-SIGRTMIN": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "real-time signals (32 to 64): the kernel's signal word is 32 bits"
+ },
+ "sweep/proc#signal/default-SIGSEGV": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGSTKFLT": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGSTOP": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGSYS": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGTERM": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGTSTP": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGTTIN": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGTTOU": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGURG": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGUSR1": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGUSR2": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGVTALRM": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGWINCH": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGXCPU": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/default-SIGXFSZ": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/handler-blocks-own-signal": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/handler-runs-after-kill": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/kill-0-self": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/kill-bad-signal-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/kill-negative-pgid": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/kill-nonexistent-ESRCH": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/nanosleep-EINTR-remaining": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: nanosleep does not fill in the time remaining)"
+ },
+ "sweep/proc#signal/no-SA_RESTART-EINTR": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/real-time-lowest-first": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/real-time-pending": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/real-time-queued-not-merged": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/setitimer-PROF": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: only ITIMER_REAL (the plan's timers that count processor time))"
+ },
+ "sweep/proc#signal/setitimer-REAL": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/setitimer-VIRTUAL": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: only ITIMER_REAL (the plan's timers that count processor time))"
+ },
+ "sweep/proc#signal/sigaction-0-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/sigaction-65-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/sigaction-SIGKILL-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/sigaction-real-time": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/sigaltstack-get-back": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: sigaltstack keeps nothing)"
+ },
+ "sweep/proc#signal/sigaltstack-set": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/siginfo-si_code-SI_USER": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/siginfo-si_pid": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: siginfo carries only si_signo (si_pid, si_uid, si_code are zero))"
+ },
+ "sweep/proc#signal/siginfo-si_uid": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: siginfo carries only si_signo (si_pid, si_uid, si_code are zero))"
+ },
+ "sweep/proc#signal/sigqueue": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: rt_sigqueueinfo and rt_sigtimedwait are absent: no sigqueue, sigtimedwait, sigwait, sigwaitinfo)"
+ },
+ "sweep/proc#signal/sigsuspend-EINTR": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/sigtimedwait": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: rt_sigqueueinfo and rt_sigtimedwait are absent: no sigqueue, sigtimedwait, sigwait, sigwaitinfo)"
+ },
+ "sweep/proc#signal/sigtimedwait-timeout-EAGAIN": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: rt_sigqueueinfo and rt_sigtimedwait are absent: no sigqueue, sigtimedwait, sigwait, sigwaitinfo)"
+ },
+ "sweep/proc#signal/sigwait": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: rt_sigqueueinfo and rt_sigtimedwait are absent: no sigqueue, sigtimedwait, sigwait, sigwaitinfo)"
+ },
+ "sweep/proc#signal/standard-signals-coalesce": {
+  "status": "pass"
+ },
+ "sweep/proc#signal/unblock-delivers": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/WCONTINUED": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: waitid has no WCONTINUED and no WNOWAIT)"
+ },
+ "sweep/proc#wait/WNOHANG-running-returns-0": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/WUNTRACED-stopped": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/abort-is-SIGABRT": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/exit-status": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/fork-20-wait-20": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/null-write-is-fatal": {
+  "status": "fail",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "a wild write in WebAssembly is not an error: memory is flat (no guard page at 0)"
+ },
+ "sweep/proc#wait/orphan-completes": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/orphan-ppid": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/reaped-once": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/signaled-status": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/wait-no-children-ECHILD": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/waitid-WNOWAIT": {
+  "status": "pass"
+ },
+ "sweep/proc#wait/waitid-then-reaps": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: waitid has no WCONTINUED and no WNOWAIT)"
+ },
+ "sweep/sys": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_ADD_SEALS": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_DUPFD-min": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_GETFL-access-mode": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_GETLK": {
+  "status": "pass",
+  "class": "a",
+  "step": "7",
+  "note": "record locks answer EINVAL"
+ },
+ "sweep/sys#fcntl/F_GETOWN": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_OFD_SETLK": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_SETFD": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_SETLK": {
+  "status": "pass",
+  "class": "a",
+  "step": "7",
+  "note": "record locks answer EINVAL"
+ },
+ "sweep/sys#fcntl/F_SETLKW": {
+  "status": "pass",
+  "class": "a",
+  "step": "7",
+  "note": "record locks answer EINVAL"
+ },
+ "sweep/sys#fcntl/F_SETOWN": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: F_SETOWN/F_GETOWN: EINVAL (no SIGIO))"
+ },
+ "sweep/sys#fcntl/F_SETPIPE_SZ": {
+  "status": "fail",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "the kernel's pipes hold a fixed 64 KiB: F_GETPIPE_SZ says so, asking for more is EPERM"
+ },
+ "sweep/sys#fcntl/bad-cmd-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/bad-fd-EBADF": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/flock-EX": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/flock-second-opener-excluded": {
+  "status": "pass",
+  "class": "a",
+  "step": "7",
+  "note": "flock always succeeds, even for two opens of one file"
+ },
+ "sweep/sys#fcntl/lockf": {
+  "status": "pass",
+  "class": "a",
+  "step": "7",
+  "note": "record locks answer EINVAL"
+ },
+ "sweep/sys#ids/LOGNAME": {
+  "status": "pass"
+ },
+ "sweep/sys#ids/env": {
+  "status": "pass"
+ },
+ "sweep/sys#ids/getgrgid-self": {
+  "status": "pass"
+ },
+ "sweep/sys#ids/getlogin": {
+  "status": "pass"
+ },
+ "sweep/sys#ids/getpwnam-root": {
+  "status": "pass"
+ },
+ "sweep/sys#ids/getpwuid-self": {
+  "status": "pass"
+ },
+ "sweep/sys#ids/passwd-entry": {
+  "status": "pass"
+ },
+ "sweep/sys#ioctl/FIOCLEX-file": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: ioctl on a file or pipe other than FIONBIO is ENOTTY (FIONREAD, FIOCLEX, FIONCLEX))"
+ },
+ "sweep/sys#ioctl/FIONBIO-file": {
+  "status": "pass"
+ },
+ "sweep/sys#ioctl/FIONREAD-file": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: ioctl on a file or pipe other than FIONBIO is ENOTTY (FIONREAD, FIOCLEX, FIONCLEX))"
+ },
+ "sweep/sys#ioctl/TCGETS-on-file-ENOTTY": {
+  "status": "pass"
+ },
+ "sweep/sys#net/MSG_PEEK-unix-stream": {
+  "status": "pass"
+ },
+ "sweep/sys#net/bind-AF_UNIX-dgram": {
+  "status": "pass"
+ },
+ "sweep/sys#net/bind-loopback": {
+  "status": "pass"
+ },
+ "sweep/sys#net/getaddrinfo-localhost": {
+  "status": "pass"
+ },
+ "sweep/sys#net/gethostbyname-localhost": {
+  "status": "pass"
+ },
+ "sweep/sys#net/getprotobyname-tcp": {
+  "status": "pass"
+ },
+ "sweep/sys#net/getservbyname-http": {
+  "status": "pass"
+ },
+ "sweep/sys#net/inet_pton": {
+  "status": "pass"
+ },
+ "sweep/sys#net/listen": {
+  "status": "fail",
+  "class": "c",
+  "step": "NOT IN THE PLAN",
+  "note": "listen and accept are refused (outgoing connections only)"
+ },
+ "sweep/sys#net/sendto-AF_UNIX-dgram": {
+  "status": "pass"
+ },
+ "sweep/sys#net/socket-AF_NETLINK-refused-cleanly": {
+  "status": "pass"
+ },
+ "sweep/sys#net/socket-AF_UNIX-dgram": {
+  "status": "pass",
+  "class": "c",
+  "step": "5",
+  "note": "passes since 29 Nov 2026, Unix sockets and ptys (it failed because: no AF_UNIX, no socketpair (Python's asyncio needs one))"
+ },
+ "sweep/sys#net/socket-AF_UNIX-stream": {
+  "status": "pass",
+  "class": "c",
+  "step": "5",
+  "note": "passes since 29 Nov 2026, Unix sockets and ptys (it failed because: no AF_UNIX, no socketpair (Python's asyncio needs one))"
+ },
+ "sweep/sys#net/socket-raw": {
+  "status": "pass"
+ },
+ "sweep/sys#net/socket-tcp": {
+  "status": "pass"
+ },
+ "sweep/sys#net/socket-tcp6": {
+  "status": "pass"
+ },
+ "sweep/sys#net/socket-udp": {
+  "status": "pass"
+ },
+ "sweep/sys#net/socketpair": {
+  "status": "pass",
+  "class": "c",
+  "step": "5",
+  "note": "passes since 29 Nov 2026, the wait on several descriptors and socketpair (it failed because: no AF_UNIX, no socketpair (Python's asyncio needs one))"
+ },
+ "sweep/sys#poll/poll-POLLNVAL": {
+  "status": "pass"
+ },
+ "sweep/sys#poll/poll-no-fds-sleeps": {
+  "status": "pass"
+ },
+ "sweep/sys#poll/poll-regular-file-ready": {
+  "status": "pass"
+ },
+ "sweep/sys#poll/poll-two-fds-latency": {
+  "status": "pass"
+ },
+ "sweep/sys#poll/poll-two-fds-second-ready": {
+  "status": "pass"
+ },
+ "sweep/sys#poll/select-timeout-0": {
+  "status": "pass"
+ },
+ "sweep/sys#sys/absent-calls-all-ENOSYS": {
+  "status": "pass"
+ },
+ "sweep/term": {
+  "status": "pass"
+ },
+ "sweep/term#term/FIOCLEX": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: terminal ioctls answer ENOTTY on a terminal: TIOCGSID, FIONREAD, TCFLSH, TCSBRK, FIOCLEX)"
+ },
+ "sweep/term#term/FIONREAD-tty": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "passes since 29 Nov 2026, the wait on several descriptors and socketpair (it failed because: terminal ioctls answer ENOTTY on a terminal: TIOCGSID, FIONREAD, TCFLSH, TCSBRK, FIOCLEX)"
+ },
+ "sweep/term#term/SIGWINCH": {
+  "status": "pass"
+ },
+ "sweep/term#term/TIOCGWINSZ": {
+  "status": "pass"
+ },
+ "sweep/term#term/TIOCNOTTY": {
+  "status": "pass"
+ },
+ "sweep/term#term/TIOCOUTQ": {
+  "status": "pass"
+ },
+ "sweep/term#term/TIOCSCTTY": {
+  "status": "pass"
+ },
+ "sweep/term#term/TIOCSWINSZ-roundtrip": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "passes since 29 Nov 2026, Unix sockets and ptys (it failed because: TIOCSWINSZ is accepted and ignored)"
+ },
+ "sweep/term#term/background-read-SIGTTIN-stops": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "job-control signals from the terminal (SIGTTIN, SIGTTOU) are not raised for a background group on the Supervisor's console (to check under bash)"
+ },
+ "sweep/term#term/background-write-TOSTOP-SIGTTOU": {
+  "status": "pass",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "job-control signals from the terminal (SIGTTIN, SIGTTOU) are not raised for a background group on the Supervisor's console (to check under bash)"
+ },
+ "sweep/term#term/baud-roundtrip": {
+  "status": "pass"
+ },
+ "sweep/term#term/ctermid": {
+  "status": "pass"
+ },
+ "sweep/term#term/default-ICANON-ECHO-ISIG": {
+  "status": "pass"
+ },
+ "sweep/term#term/default-OPOST-ONLCR": {
+  "status": "pass"
+ },
+ "sweep/term#term/default-cc-VINTR-VEOF-VERASE": {
+  "status": "pass"
+ },
+ "sweep/term#term/default-cc-VSUSP-VQUIT-VKILL": {
+  "status": "pass"
+ },
+ "sweep/term#term/dev-tty-isatty": {
+  "status": "pass"
+ },
+ "sweep/term#term/isatty-devnull-no": {
+  "status": "pass"
+ },
+ "sweep/term#term/isatty-file-no": {
+  "status": "pass"
+ },
+ "sweep/term#term/isatty-pipe-no": {
+  "status": "pass"
+ },
+ "sweep/term#term/isatty-stdin": {
+  "status": "pass"
+ },
+ "sweep/term#term/open-dev-ptmx": {
+  "status": "pass",
+  "class": "c",
+  "step": "5",
+  "note": "passes since 29 Nov 2026, Unix sockets and ptys (it failed because: pseudo-terminals)"
+ },
+ "sweep/term#term/open-dev-tty": {
+  "status": "pass"
+ },
+ "sweep/term#term/openpty": {
+  "status": "pass",
+  "class": "c",
+  "step": "5",
+  "note": "passes since 29 Nov 2026, Unix sockets and ptys (it failed because: pseudo-terminals)"
+ },
+ "sweep/term#term/pgrp-ids": {
+  "status": "pass"
+ },
+ "sweep/term#term/poll-tty-no-input-times-out": {
+  "status": "pass"
+ },
+ "sweep/term#term/roundtrip-iflag-oflag": {
+  "status": "pass"
+ },
+ "sweep/term#term/tcdrain": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: terminal ioctls answer ENOTTY on a terminal: TIOCGSID, FIONREAD, TCFLSH, TCSBRK, FIOCLEX)"
+ },
+ "sweep/term#term/tcflow": {
+  "status": "pass"
+ },
+ "sweep/term#term/tcflush": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: terminal ioctls answer ENOTTY on a terminal: TIOCGSID, FIONREAD, TCFLSH, TCSBRK, FIOCLEX)"
+ },
+ "sweep/term#term/tcgetattr": {
+  "status": "pass"
+ },
+ "sweep/term#term/tcgetpgrp": {
+  "status": "pass"
+ },
+ "sweep/term#term/tcgetsid": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: terminal ioctls answer ENOTTY on a terminal: TIOCGSID, FIONREAD, TCFLSH, TCSBRK, FIOCLEX)"
+ },
+ "sweep/term#term/tcsendbreak": {
+  "status": "pass"
+ },
+ "sweep/term#term/tcsetattr-non-tty-ENOTTY": {
+  "status": "pass"
+ },
+ "sweep/term#term/tcsetattr-roundtrip-VMIN-VTIME": {
+  "status": "pass"
+ },
+ "sweep/term#term/tcsetattr-roundtrip-lflag": {
+  "status": "pass"
+ },
+ "sweep/term#term/tcsetpgrp-same": {
+  "status": "pass"
+ },
+ "sweep/term#term/termios-initial": {
+  "status": "pass"
+ },
+ "sweep/term#term/ttyname": {
+  "status": "pass"
+ },
+ "sweep/term#term/ttyname-is": {
+  "status": "pass"
+ },
+ "sweep/term#term/we-are-in-the-foreground": {
+  "status": "pass"
+ },
+ "sweep/time": {
+  "status": "pass"
+ },
+ "sweep/time#time/TZ-UTC": {
+  "status": "pass"
+ },
+ "sweep/time#time/TZ-posix-rule": {
+  "status": "fail",
+  "class": "d",
+  "step": "-",
+  "note": "TZ=EST5EDT without a rule reads as daylight time all year: musl's own default, not looked into further"
+ },
+ "sweep/time#time/TZ-zoneinfo-name": {
+  "status": "fail",
+  "class": "a",
+  "step": "NOT IN THE PLAN",
+  "note": "time-zone files: a name such as Europe/London is not understood (zones.ts maps the browser's zone to a POSIX rule)"
+ },
+ "sweep/time#time/adjtimex": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock()": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-BOOTTIME": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-BOOTTIME_ALARM": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-MONOTONIC": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-MONOTONIC_COARSE": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-MONOTONIC_RAW": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-PROCESS_CPUTIME": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-REALTIME": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-REALTIME_ALARM": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-REALTIME_COARSE": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-TAI": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getres-THREAD_CPUTIME": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-BOOTTIME": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-BOOTTIME_ALARM": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-MONOTONIC": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-MONOTONIC_COARSE": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-MONOTONIC_RAW": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-PROCESS_CPUTIME": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-REALTIME": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-REALTIME_ALARM": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-REALTIME_COARSE": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-TAI": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-THREAD_CPUTIME": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_gettime-bad-id-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_nanosleep-ABSTIME-monotonic": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_nanosleep-ABSTIME-realtime": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_settime-EPERM": {
+  "status": "pass"
+ },
+ "sweep/time#time/cputime-advances-while-computing": {
+  "status": "pass"
+ },
+ "sweep/time#time/epoll_create1": {
+  "status": "pass",
+  "class": "c",
+  "step": "2",
+  "note": "eventfd, timerfd (step 2); epoll (step 4); signalfd NOT IN THE PLAN"
+ },
+ "sweep/time#time/eventfd": {
+  "status": "fail",
+  "class": "c",
+  "step": "2",
+  "note": "eventfd, timerfd (step 2); epoll (step 4); signalfd NOT IN THE PLAN"
+ },
+ "sweep/time#time/getrusage-utime": {
+  "status": "pass"
+ },
+ "sweep/time#time/gettimeofday": {
+  "status": "pass"
+ },
+ "sweep/time#time/inotify_init1": {
+  "status": "pass",
+  "class": "c",
+  "step": "7",
+  "note": "change events"
+ },
+ "sweep/time#time/monotonic-advances-over-usleep": {
+  "status": "pass"
+ },
+ "sweep/time#time/monotonic-never-goes-back": {
+  "status": "pass"
+ },
+ "sweep/time#time/nanosleep-30ms": {
+  "status": "pass"
+ },
+ "sweep/time#time/nanosleep-negative-EINVAL": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: nanosleep does not check its argument)"
+ },
+ "sweep/time#time/realtime-is-this-century": {
+  "status": "pass"
+ },
+ "sweep/time#time/settimeofday-EPERM": {
+  "status": "pass"
+ },
+ "sweep/time#time/signalfd": {
+  "status": "fail",
+  "class": "c",
+  "step": "2",
+  "note": "eventfd, timerfd (step 2); epoll (step 4); signalfd NOT IN THE PLAN"
+ },
+ "sweep/time#time/sleep-1s": {
+  "status": "pass"
+ },
+ "sweep/time#time/timer_create-SIGEV_SIGNAL": {
+  "status": "pass",
+  "note": "passes since 29 Nov 2026 (it failed because: timers)"
+ },
+ "sweep/time#time/timer_settime-fires": {
+  "status": "pass"
+ },
+ "sweep/time#time/timerfd_create": {
+  "status": "fail",
+  "class": "c",
+  "step": "2",
+  "note": "eventfd, timerfd (step 2); epoll (step 4); signalfd NOT IN THE PLAN"
+ },
+ "sweep/time#time/times": {
+  "status": "pass"
+ },
+ "sweep/time#time/usleep-1ms-took": {
+  "status": "pass"
+ }
+}

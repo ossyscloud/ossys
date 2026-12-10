@@ -1,0 +1,8 @@
+{
+  "name": "TaskList",
+  "version": "0.1.0",
+  "program": "/apps/Utilities/!TaskList/!Run",
+  "provides": ["applet:Task list"],
+  "start": "manual",
+  "restart": "never"
+}

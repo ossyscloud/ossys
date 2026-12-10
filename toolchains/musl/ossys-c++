@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# The C++ compiler for ossys POSIX programs: ossys-cc with libc++'s headers and libraries (built
+# by the recipe toolchains/ports/libcxx/build.sh, which `pnpm ports` runs). Use it as CXX in a
+# port's build, in the build environment.
+#
+#   STATUS: without threads it is proved, with and without exceptions, by
+#   toolchains/ports/libcxx/test (which the whole-stack tests run). UNTESTED: -pthread, and a
+#   port's configure script using it as CXX.
+#
+# Exceptions are off unless asked for (as in wasi-sdk and Emscripten): a `throw` in the source
+# is then a compile error, and the program is the same size and speed as one in C. -fexceptions
+# or -fwasm-exceptions (or OSSYS_CXX_EXCEPTIONS=1, for a port whose build drops the flag) turns
+# them on: WebAssembly's own exception handling, in its legacy instructions (try, catch), which
+# is the form Binaryen's Asyncify (fork, setjmp) accepts and the form that is shipped. Such a
+# program is given its loop checks (poll-loops.ts) and Asyncify like any other.
+#
+#   THE LIMIT: fork, vfork or setjmp called from inside a catch handler, or from a destructor
+#   that an exception is running, ends the program (Asyncify does not instrument catch bodies:
+#   it traps with "unreachable"). From inside a try block, and anywhere else, they work; so do
+#   posix_spawn, system and popen anywhere, which copy nothing. longjmp out of a handler to a
+#   setjmp made outside it works too.
+#
+# -ossys-sjlj (or OSSYS_CC_SJLJ=1) is passed to ossys-cc, which says what it does: setjmp and longjmp
+# on WebAssembly exceptions, with or without C++'s, and no Asyncify (so no fork, and THE LIMIT above
+# does not arise).
+#
+# -pthread: the threaded flavour (the recipe with OSSYS_PORT_THREADS=1). -dynamic: not yet.
+# A .c file is compiled as C, not as C++ as clang++ would.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+
+threads="${OSSYS_CC_THREADS:-}"
+exceptions="${OSSYS_CXX_EXCEPTIONS:-}"
+[ "$exceptions" = 0 ] && exceptions=""
+link=1 stdlib=1 stdinc=1 dynamic="${OSSYS_CC_DYNAMIC:-}"
+args=()
+for arg in "$@"; do
+  case "$arg" in -c|-E|-S|-M|-MM|--version|-v|-dumpmachine|-print-*|-fsyntax-only) link=0 ;; esac
+  case "$arg" in
+    -pthread|-pthreads) threads=1; args+=("$arg") ;;
+    -dynamic) dynamic=1; args+=("$arg") ;;
+    -fexceptions|-fwasm-exceptions|-fcxx-exceptions) exceptions=1 ;;
+    -fno-exceptions|-fno-cxx-exceptions) exceptions="" ;;
+    -nostdlib|-nodefaultlibs|-nostdlib++) stdlib=0; [ "$arg" = -nostdlib++ ] || args+=("$arg") ;;
+    -nostdinc++) stdinc=0 ;;
+    # (The only C++ library there is.)
+    -stdlib=libc++|-lstdc++|-lc++|-lc++abi) ;;
+    *) args+=("$arg") ;;
+  esac
+done
+if [ "$link" = 1 ] && [ -n "$dynamic" ]; then
+  echo "ossys-c++: -dynamic is not supported for C++ yet" >&2
+  exit 1
+fi
+
+sysroot="${OSSYS_SYSROOT:-$root/.cache/sysroot}"
+[ -n "$threads" ] && sysroot="${OSSYS_SYSROOT_THREADS:-$root/.cache/sysroot-threads}"
+# (OSSYS_CXX_PREFIX: where the recipe installed, when it was told LIBCXX_PREFIX.)
+prefix="${OSSYS_CXX_PREFIX:-$sysroot}"
+if [ ! -f "$prefix/include/c++/v1/__config_site" ]; then
+  echo "ossys-c++: no C++ library in $prefix: run toolchains/ports/libcxx/build.sh${threads:+ with OSSYS_PORT_THREADS=1}" >&2
+  exit 1
+fi
+
+if [ -n "$exceptions" ]; then
+  args+=(-fwasm-exceptions -mllvm -wasm-use-legacy-eh=true)
+  libdir="$prefix/lib/eh"
+  libs=(-lc++ -lc++abi -lunwind)
+  export OSSYS_CC_EXCEPTIONS=1
+else
+  args+=(-fno-exceptions)
+  libdir="$prefix/lib"
+  libs=(-lc++ -lc++abi)
+fi
+# -I, not -isystem: ossys-cc names the C library's headers with -isystem before anything given
+# here, and libc++'s own <stdlib.h>, <math.h> and the rest must be found before the C library's.
+# (They come after the program's own -I directories. The headers mark themselves as system ones.)
+[ "$stdinc" = 1 ] && args+=(-I"$prefix/include/c++/v1")
+if [ "$link" = 1 ] && [ "$stdlib" = 1 ]; then
+  [ -f "$libdir/libc++abi.a" ] || { echo "ossys-c++: $libdir has no C++ library of this flavour" >&2; exit 1; }
+  # (ossys-cc puts the C library after these.)
+  args+=(-L"$libdir" "${libs[@]}")
+fi
+exec "$here/ossys-cc" "${args[@]}"

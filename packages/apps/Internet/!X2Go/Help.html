@@ -1,0 +1,53 @@
+<h1>X2Go</h1>
+<p>!X2Go opens sessions on X2Go servers, each in one window of its own: a whole remote desktop, or single programs
+shown inside that window. It runs <code>/bin/x2go</code>, which talks to the server over ssh and shows the session through
+<code>nxproxy</code> and an X server of its own for the session's window.</p>
+
+<h2>Connections</h2>
+<p>A click on X2Go's icon on the icon bar opens <b>Connections</b>. <b>New...</b> asks for:</p>
+<ul>
+<li><b>Name</b>, <b>Host</b>, <b>User</b> and <b>ssh port</b> (22 unless the server says otherwise);</li>
+<li><b>Session type</b>: Terminal (xterm), or a desktop (XFCE, MATE, LXDE, KDE: the server must have it installed), or
+Custom command, a program of your choosing (give it in <b>Command</b>). Either way the session is one window; an
+xterm's or a command's windows are inside it, where there is no window manager to move them;</li>
+<li><b>Desktop size</b> (Fit the desktop: the session takes its window's size, and follows it when you resize the
+window; or a fixed size, which stays as it is), <b>Keyboard layout</b> (us, gb, de, ...) and <b>Link
+speed</b> (modem to lan: slower links compress more);</li>
+<li><b>ssh key file</b>, optional: an OpenSSH private key (<code>ssh-keygen -t ed25519</code> makes
+<code>~/.ssh/id_ed25519</code>). Without one, ssh uses your keys in <code>~/.ssh</code>, ssh-agent and
+<code>~/.ssh/config</code>, or asks for your password.</li>
+</ul>
+<p>Click a connection to choose it; the menu button on it has Connect, Sessions..., Edit... and Delete.</p>
+<p><b>Connections are kept in <code>~/.x2go/connections.json</code>, in /home, which is emptied when this page
+reloads</b> (until cloud storage exists): they, and any key there, last for this session only.</p>
+
+<h2>Connecting</h2>
+<p><b>Connect</b> first lists your sessions on the server, in a terminal window titled <i>X2Go: name</i>. ssh asks its
+questions there: whether to trust the server's key the first time, and your password if there is no key. They are
+asked once: the same ssh connection carries what follows, for a few minutes after it was last used.</p>
+<ul>
+<li>With no sessions on the server, a new one starts at once.</li>
+<li>With any (suspended, or running elsewhere), a window lists them, a row each: what it runs, its display, whether it
+is suspended or running, and when it was started. Click a row to choose it (the arrow keys move the choice); the buttons
+at the right then act on it. <b>Cancel</b>, Escape or closing the window changes nothing on the server.</li>
+</ul>
+<p>The session opens in a window of its own, which can be moved, resized and iconised. The terminal window closes
+once the session is up; if connecting fails, it stays with the error until you close it.</p>
+<p><b>Closing the session's window suspends the session</b> on the server: nothing in it is lost, and the next Connect
+offers to resume it. If the session ends by itself (you log out of the remote desktop, or its program ends), its
+window closes. When the session's window closes and no other window of X2Go's is open, X2Go quits; <b>Quit</b> on the
+icon's menu suspends every session first.</p>
+<p>Before connecting X2Go checks what is needed and says plainly what is missing: the ossys-netd helper (ssh needs it
+to reach the network: see Configure &gt; Network, or run <code>netstatus</code>), nxproxy, the X server, and the key
+file if one is named.</p>
+
+<h2>Sessions</h2>
+<p><b>Sessions...</b> shows the same list of your sessions on the server. <b>Resume</b>, <b>Suspend</b> and
+<b>Terminate</b> are greyed until a session is chosen. <b>Resume</b> (or Return) shows the chosen one in a window here (one
+running elsewhere is moved here); <b>Suspend</b>, for a running one, leaves it on the server to be resumed later;
+<b>Terminate</b> asks once, then ends it and every program in it; <b>New</b> starts a new one. With only one session, it
+is chosen already.</p>
+
+<h2>Not there</h2>
+<p>Sound, file sharing, printing and the clipboard are not carried. The same can be done in a Terminal with
+<code>x2go</code> (<code>x2go -h</code> lists its options).</p>

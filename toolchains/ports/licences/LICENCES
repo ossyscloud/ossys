@@ -1,0 +1,151 @@
+Licences of what is in this OSSys image
+=======================================
+
+One line for each component: its name, its licence (SPDX identifiers where there is one), and where its text is
+in this image. A program's directory in /usr/share/doc, or an application's doc/, also holds what else its
+licence asks for: in most, a SOURCE note naming the release it was built from, OSSys's changes, and what is linked
+into it. The build scripts those notes name are in /usr/share/doc/ossys-source/ossys-ports.tar.xz (README beside it).
+
+The OSSys project: https://github.com/ossyscloud. Where a note here says "ask the OSSys project", or names the OSSys
+project as the contact for a modified program, that is the address.
+
+Every program is linked with musl, the C library (/usr/share/doc/musl), and a program in C++ with LLVM's C++
+runtime (/usr/share/doc/llvm). A library linked into several programs is listed once, with where a copy of its
+text is; a program's own directory may hold another copy.
+
+OSSys itself
+  OSSys (the kernel, modules, desktop, system      BSD-3-Clause                         /usr/share/doc/ossys/LICENSE
+    programs, the applications in /apps that are
+    OSSys's, the ossys Python package, the Node
+    personality, themes, icon sets but Elementary,
+    the Xcursor theme, Mechanism, Scrapyard)
+  Elementary icon set                              GPL-3.0                              /usr/share/doc/iconset-elementary/
+  RISC OS personality's modules, when the image    their own                            /usr/lib/riscos/LICENCE
+    carries them
+
+The C library, compilers and runtimes
+  musl 1.2.5, with OSSys's port to wasm32          MIT                                  /usr/share/doc/musl/COPYRIGHT
+  LLVM 23.1.0: clang, lld, LLVM tools, MLIR,       Apache-2.0 WITH LLVM-exception       /usr/share/doc/llvm/
+    flang and its runtime; libc++, libc++abi,
+    libunwind, OpenMP's runtime; compiler-rt
+  CPython 3.14.10 (python, python-sci, the         PSF-2.0 and the terms LICENSE lists  /usr/share/doc/python/LICENSE
+    standard library)
+  QuickJS-ng 0.18.0 (/bin/qjs)                     MIT                                  /usr/share/doc/quickjs/LICENSE
+  Lua 5.2.4                                        MIT                                  /usr/share/doc/lua/
+  npm 11.6.2 and what it bundles                   Artistic-2.0; bundled: their own     /usr/share/doc/npm/
+  CMake 4.5.1 and its bundled libraries            BSD-3-Clause; bundled: their own     /usr/share/doc/cmake/
+  Ninja 1.13.2                                     Apache-2.0                           /usr/share/doc/ninja/COPYING
+  GNU make 4.4.1                                   GPL-3.0-or-later                     /usr/share/doc/make/
+
+Shells and tools
+  bash 5.2.37                                      GPL-3.0-or-later                     /usr/share/doc/bash/
+  dash 0.5.12                                      BSD-3-Clause (and as COPYING says)   /usr/share/doc/dash/COPYING
+  GNU coreutils 9.6                                GPL-3.0-or-later                     /usr/share/doc/coreutils/
+  GNU grep 3.11                                    GPL-3.0-or-later                     /usr/share/doc/grep/
+  GNU sed 4.9                                      GPL-3.0-or-later                     /usr/share/doc/sed/
+  GNU tar 1.35                                     GPL-3.0-or-later                     /usr/share/doc/tar/
+  GNU gzip 1.14                                    GPL-3.0-or-later                     /usr/share/doc/gzip/
+  GNU findutils 4.10.0                             GPL-3.0-or-later                     /usr/share/doc/findutils/
+  GNU diffutils 3.12                               GPL-3.0-or-later                     /usr/share/doc/diffutils/
+  GNU patch 2.8.1                                  GPL-3.0-or-later                     /usr/share/doc/patch/
+  GNU which 2.26                                   GPL-3.0-or-later                     /usr/share/doc/which/
+  rsync 3.5.2                                      GPL-3.0-or-later                     /usr/share/doc/rsync/
+  GNU wget 1.25.0                                  GPL-3.0-or-later WITH OpenSSL exc.   /usr/share/doc/wget/
+  tree 2.3.2                                       GPL-2.0-or-later                     /usr/share/doc/tree/
+  procps-ng 4.0.7 (pgrep, pidof, watch, top)       GPL-2.0-or-later; LGPL-2.1-or-later  /usr/share/doc/procps/
+  psmisc 23.7 (killall, pstree)                    GPL-2.0-or-later                     /usr/share/doc/psmisc/
+  The One True Awk 20261106                        MIT-like (its LICENSE)               /usr/share/doc/awk/LICENSE
+  less 710                                         Less licence (or GPL-3.0-or-later)   /usr/share/doc/less/
+  util-linux 2.42.4: column, libsmartcols          BSD-4-Clause-UC; LGPL-2.1-or-later   /usr/share/doc/column/
+  file 5.48                                        BSD-2-Clause                         /usr/share/doc/file/COPYING
+  bzip2 1.0.8                                      bzip2-1.0.6                          /usr/share/doc/bzip2/LICENSE
+  XZ Utils 5.8.4 (xz, liblzma)                     0BSD                                 /usr/share/doc/xz/
+  Info-ZIP Zip 3.0                                 Info-ZIP                             /usr/share/doc/zip/LICENSE
+  Info-ZIP UnZip 6.0                               Info-ZIP                             /usr/share/doc/unzip/LICENSE
+  ncurses 6.6 (clear, tput, tset; the library)     X11-style (MIT)                      /usr/share/doc/ncurses/COPYING
+  Vim 9.2.1417, modified                           Vim licence                          /usr/share/doc/vim/
+  calc 2.17.0.2                                    LGPL-2.1                             /usr/share/doc/calc/
+  SQLite 3.54.1 (sqlite3, and in Python)           public domain                        /usr/share/doc/sqlite/NOTICE
+  libedit 20260512-3.1                             BSD-3-Clause                         /usr/share/doc/libedit/COPYING
+  zlib 1.4                                         Zlib                                 /usr/share/doc/zlib/LICENSE
+  git 2.56.1                                       GPL-2.0-only                         /usr/share/doc/git/
+
+Network and security
+  OpenSSL 3.5.9 (/bin/openssl; libssl and          Apache-2.0                           /usr/share/doc/openssl/LICENSE.txt
+    libcrypto in Python, OpenSSH, Alpine, Lynx,
+    NeoMutt, wget, HexChat, WebDog, ...)
+  Mbed TLS 3.6.8 (in curl)                         Apache-2.0 OR GPL-2.0-or-later       /usr/share/doc/mbedtls/LICENSE
+  curl 8.23.0 (/bin/curl, libcurl)                 curl                                 /usr/share/doc/curl/COPYING
+  Mozilla's CA certificates, 2026-11-05            MPL-2.0                              /etc/ssl/certs/ca-certificates.crt (its header)
+  OpenSSH 10.6p2 (client tools)                    OpenSSH (BSD-style)                  /usr/share/doc/openssh/
+  Dropbear 2026.94 (client)                        MIT; libtom*: public domain          /usr/share/doc/dropbear/LICENSE
+  ELinks 0.20.0                                    GPL-2.0-only                         /usr/share/doc/elinks/
+  Lynx 2.9.3                                       GPL-2.0-only, OpenSSL permitted      /usr/share/doc/lynx/
+  NeoMutt 20260616                                 GPL-2.0-or-later                     /usr/share/doc/neomutt/
+  Alpine 2.26                                      Apache-2.0                           /usr/share/doc/alpine/
+  WebDog 1.0, based on NetSurf 3.11, and NetSurf's GPL-2.0-only with NetSurf's OpenSSL  /usr/share/doc/webdog/
+    libraries                                      exception; the libraries MIT         (OpenSSL's licence: /usr/share/doc/openssl/)
+  Claws Mail 4.4.0                                 GPL-3.0-or-later                     /apps/Internet/!ClawsMail/doc/
+  HexChat 2.16.2                                   GPL-2.0-or-later                     /apps/Internet/!HexChat/doc/
+  nxproxy (nx-libs 3.5.99.27)                      GPL-2.0-only; nxcomp BSD-2-Clause    /usr/share/doc/nxproxy/
+
+X
+  Xossys (the X.Org server 21.1.26's kdrive with   MIT/X11                              /usr/share/doc/xossys/COPYING
+    OSSys's display driver)
+  twm 1.0.13.1                                     MIT/X11                              /usr/share/doc/twm/COPYING
+  xterm 412                                        MIT/X11                              /usr/share/doc/xterm/COPYING
+  xkbcomp 1.5.0                                    MIT/X11, HPND                        /usr/share/doc/xkbcomp/COPYING
+  xclock, xeyes, xev, xdpyinfo, xwininfo, xprop,   MIT/X11                              /usr/share/doc/x11-clients/
+    xwd, xauth, xsetroot
+  libX11, libxcb, libXau, libXext, libXt, libXaw,  MIT/X11                              /usr/share/doc/x11-libraries/
+    libXmu, libXpm, libICE, libSM, libXi, libXtst,
+    libXrandr, libXrender, libXfixes, libXcursor,
+    libxkbfile, libXfont2, libfontenc, pixman,
+    xtrans
+  X.Org's misc fonts                               public domain and as each says       /usr/share/fonts/X11/misc/COPYING.*
+
+Libraries for pictures, sound and text
+  FreeType 2.15.0                                  FTL OR GPL-2.0-or-later              /usr/share/doc/freetype/
+  libpng 1.6.59                                    libpng-2.0                           /usr/share/doc/libpng/LICENSE
+  libjpeg 10 (Independent JPEG Group)              IJG                                  /usr/share/doc/libjpeg/README
+  libogg 1.3.6                                     BSD-3-Clause                         /usr/share/doc/libogg/COPYING
+  libvorbis 1.3.7                                  BSD-3-Clause                         /usr/share/doc/libvorbis/COPYING
+  SDL 2.32.10, SDL_image, SDL_mixer, SDL_ttf,      Zlib (no notice asked of programs)   their recipes, in ossys-ports.tar.xz
+    SDL2_gfx, PhysicsFS
+  GTK 3.24.52 and 2.24.33, GLib, Pango, cairo,     LGPL-2.1-or-later (cairo also        each GTK application's doc/libraries/,
+    ATK, gdk-pixbuf, fribidi, Enchant, gspell,     MPL-1.1; Hunspell MPL-1.1 OR GPL     e.g. /apps/Office/!AbiWord/doc/libraries/
+    Hunspell, libgsf, GOffice, wv; HarfBuzz,       OR LGPL; GOffice GPL-2.0 OR 3.0;
+    fontconfig, libepoxy, pixman, libxml2,         wv GPL-2.0-or-later; HarfBuzz,
+    libxslt, PCRE2, gumbo, libetpan, GnuTLS,       fontconfig, libxml2 and the rest
+    Nettle, GMP, libtasn1, Expat, ICU, Brotli      MIT, BSD or their own)
+  GtkSourceView 4.8.4's data                       LGPL-2.1-or-later                    /usr/share/doc/gtksourceview/COPYING
+  Adwaita icon theme 3.38                          CC-BY-SA-3.0 OR LGPL-3.0             /usr/share/icons/Adwaita/COPYING
+  Hunspell dictionaries en_GB-ise, en_US (SCOWL)   MIT-like, parts public domain        /usr/share/doc/hunspell-en/
+  DejaVu fonts 2.37                                Bitstream-Vera                       /usr/share/fonts/dejavu/LICENSE
+  Liberation fonts 2.1.5                           OFL-1.1                              /usr/share/doc/fonts-liberation/
+  Carlito, Caladea fonts                           OFL-1.1                              /usr/share/doc/fonts-carlito/, fonts-caladea/
+
+Documents, graphics and media
+  Ghostscript 10.08.0, with its fonts              AGPL-3.0-or-later                    /usr/share/doc/ghostscript/
+  MuPDF 1.28.7 (mutool)                            AGPL-3.0-or-later                    /usr/share/doc/mupdf/
+  qpdf 12.4.3                                      Apache-2.0                           /usr/share/doc/qpdf/
+  gnuplot 6.0.6, modified                          gnuplot                              /usr/share/doc/gnuplot/
+  Graphviz 16.1.2, with GTS                        EPL-1.0; GTS LGPL-2.0-or-later       /usr/share/doc/graphviz/
+  xplanet 1.3.1                                    GPL-2.0-or-later                     /usr/share/doc/xplanet/
+  FFmpeg 9.1                                       LGPL-2.1-or-later                    /usr/share/doc/ffmpeg/
+  mpv 0.42.0, with libplacebo, libass              LGPL-2.1-or-later; libass ISC        /usr/share/doc/mpv/
+  FluidSynth 2.6.3                                 LGPL-2.1-or-later                    /usr/share/doc/fluidsynth/
+  TimGM6mb soundfont 1.3                           GPL-2.0                              /usr/share/doc/timgm6mb/
+  AbiWord 3.0.8                                    GPL-2.0-or-later                     /apps/Office/!AbiWord/doc/
+  Gnumeric 1.12.62                                 GPL-2.0-only OR GPL-3.0-only         /apps/Office/!Gnumeric/doc/
+  Geany 2.1 and its plugins                        GPL-3.0-or-later                     /apps/Programming/!Geany/doc/
+  Mousepad 0.7.0                                   GPL-2.0-or-later                     /apps/Programming/!Mousepad/doc/
+
+Games
+  Chocolate Doom 3.1.1                             GPL-2.0-or-later                     /apps/Games/!Doom/doc/
+  Freedoom 0.13.0                                  BSD-3-Clause                         /apps/Games/!Doom/doc/
+  LinCity-NG 2.14.2, its data and font             GPL-2.0-or-later; data CC-BY-SA      /apps/Games/!LinCity/doc/
+  LinCity 1.13.1                                   GPL-2.0-or-later                     /apps/Games/!LinCityX/doc/
+  OpenTTD 15.3, OpenGFX, OpenSFX, OpenMSX          GPL-2.0-only; the sets their own     /apps/Games/!OpenTTD/doc/
+  Widelands 1.3.1 and its data                     GPL-2.0-or-later; data per CREDITS   /apps/Games/!Widelands/doc/
+  Box2D 2.4.2 (in Mechanism)                       MIT                                  /apps/Games/!Mechanism/doc/LICENSE.Box2D

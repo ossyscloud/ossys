@@ -1,0 +1,146 @@
+#!/bin/python
+# nc: connects to a host and port, then copies standard input to the connection and the
+# connection to standard output. At the end of the input it half-closes the connection and
+# carries on until the other end has finished.
+#   nc [-u] [-v] [-z] [-w seconds] host port
+#   nc -U [-l] [-v] path
+#   -u  UDP instead of TCP   -v  say what happens   -z  only see whether it connects
+#   -w  give up connecting (and, with -u, waiting for an answer) after this long
+#   -U  a Unix-domain socket at path; with -l, listen there for one connection
+import errno
+import os
+import select
+import socket
+import sys
+
+from ossys import net
+
+udp = verbose = scan = unix = listen = False
+wait = None
+args = sys.argv[1:]
+while args and args[0].startswith("-") and len(args[0]) > 1:
+    flag = args.pop(0)
+    for i, c in enumerate(flag[1:]):
+        if c == "u":
+            udp = True
+        elif c == "v":
+            verbose = True
+        elif c == "z":
+            scan = True
+        elif c == "U":
+            unix = True
+        elif c == "l":
+            listen = True
+        elif c == "w":
+            rest = flag[2 + i:]
+            wait = float(rest or args.pop(0))
+            break
+        else:
+            print(f"nc: unknown option -{c}", file=sys.stderr)
+            sys.exit(2)
+if listen and not unix:
+    print("nc: -l needs -U: nothing outside can connect in (only Unix-domain sockets listen here)", file=sys.stderr)
+    sys.exit(2)
+if len(args) != (1 if unix else 2):
+    print("usage: nc [-u] [-v] [-z] [-w seconds] host port\n       nc -U [-l] [-v] path", file=sys.stderr)
+    sys.exit(2)
+if unix:
+    host, port, kind = args[0], 0, "unix"
+else:
+    host, port = args[0], int(args[1])
+    kind = "udp" if udp else "tcp"
+
+
+def explain(e):
+    """Why it failed, and, where the transport is the reason, what would help."""
+    if e.errno in (errno.ENETUNREACH, errno.ENETDOWN, errno.EOPNOTSUPP, errno.EACCES):
+        try:
+            print(f"nc: {net.status()['message']}", file=sys.stderr)
+        except Exception:
+            pass
+
+
+def unix_socket(path):
+    """A connection on a Unix-domain socket: made to `path`, or (-l) the first one made to it."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(wait)
+    if not listen:
+        s.connect(path)
+        return s
+    s.bind(path)
+    s.listen(1)
+    if verbose:
+        print(f"Bound on {path}\nListening on {path}", file=sys.stderr)
+    try:
+        conn, _ = s.accept()
+    finally:
+        s.close()
+    if verbose:
+        print(f"Connection received on {path}", file=sys.stderr)
+    return conn
+
+
+if unix:
+    try:
+        s = unix_socket(host)
+    except OSError as e:
+        print(f"nc: {host}: {e.strerror or e}", file=sys.stderr)
+        sys.exit(1)
+    address = (host,)
+else:
+    try:
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_DGRAM if udp else socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        print(f"nc: getaddrinfo for host \"{host}\" port {port}: {e.strerror}", file=sys.stderr)
+        sys.exit(1)
+    family, socktype, proto, _, address = infos[0]
+    s = socket.socket(family, socktype, proto)
+    s.settimeout(wait)
+try:
+    if not unix:
+        s.connect(address)
+except OSError as e:
+    reason = e.strerror or ("timed out" if isinstance(e, TimeoutError) else str(e))
+    print(f"nc: connect to {host} port {port} ({kind}) failed: {reason}", file=sys.stderr)
+    explain(e)
+    sys.exit(1)
+if (verbose or scan) and not listen:
+    print(f"Connection to {host} succeeded!" if unix else f"Connection to {host} ({address[0]}) {port} port [{kind}/*] succeeded!", file=sys.stderr)
+if scan:
+    s.close()
+    sys.exit(0)
+s.settimeout(None)
+
+reading = True
+while True:
+    ready, _, _ = select.select([0, s] if reading else [s], [], [], wait if udp and not reading else None)
+    if not ready:
+        break  # (UDP, input finished, and nothing more came within -w)
+    if s in ready:
+        try:
+            data = s.recv(65536)
+        except ConnectionRefusedError:
+            continue  # (UDP: nothing there; the next datagram may fare better)
+        except OSError as e:
+            print(f"nc: {e.strerror or e}", file=sys.stderr)
+            explain(e)
+            sys.exit(1)
+        if not data and not udp:
+            break
+        os.write(1, data)
+    if 0 in ready:
+        data = os.read(0, 65536)
+        if data:
+            try:
+                s.sendall(data)
+            except OSError as e:
+                print(f"nc: {e.strerror or e}", file=sys.stderr)
+                explain(e)
+                sys.exit(1)
+        else:
+            reading = False
+            if not udp:
+                s.shutdown(socket.SHUT_WR)
+            elif wait is None:
+                break
+s.close()

@@ -1,0 +1,15 @@
+{
+  "title": "Network",
+  "sprite": "configure_network",
+  "order": 100,
+  "style": "both",
+  "live": false,
+  "status": "network",
+  "controls": [
+    ["radio", "network.mode", "Mode", "Automatic", ["Automatic", "Relay only", "Browser only", "Off"]],
+    ["field", "network.relay", "Relay address", "ws://127.0.0.1:7677/ossys-net/1", null],
+    ["field", "network.token", "Token", "", null],
+    ["label", "", "The relay is ossys-netd, a small program run on this computer: it prints the token to enter here. Without it, only names and HTTP(S) to sites that allow it work (Automatic falls back to that).", "", null],
+    ["label", "", "Where OSSys is served behind a sign-in and your account allows networking, the site's own relay is used while no token is given here: leave the address and the token as they are.", "", null]
+  ]
+}

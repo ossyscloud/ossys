@@ -1,0 +1,2 @@
+# What the Supervisor starts at boot. One command line; lines starting with # are ignored.
+desktop

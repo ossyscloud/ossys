@@ -1,0 +1,10 @@
+{
+  "title": "Account",
+  "sprite": "account",
+  "order": 104,
+  "style": "both",
+  "live": false,
+  "needs": "system.account",
+  "form": "account",
+  "controls": []
+}

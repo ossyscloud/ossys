@@ -1,0 +1,36 @@
+/* ossys/wimp.h: the little a desktop program in C needs beside ossys/abi.h, as ossys.wimp is
+   for Python and "ossys/wimp" for TypeScript. Windows, icons and menus are the interface
+   ossys:desktop/wimp itself: ossys_desktop_wimp_*(ossys_wimp(), ...) and
+   ossys_desktop_window_*(window, ...). In packages/c/wimp.c.
+
+       #include <ossys/wimp.h>
+
+       ossys_handle win;
+       ossys_desktop_wimp_create_text(ossys_wimp(), "Notes", &win, NULL);
+       for (;;) {
+         ossys_desktop_event_t e;
+         ossys_wimp_poll(-1, &e);                 // waits for something to happen
+         if (e.kind == OSSYS_DESKTOP_EVENT_KIND_WINDOW_CLOSED) break;
+       }
+
+   The desktop never waits for a program: a program hears what happened when it next polls. */
+#ifndef OSSYS_WIMP_H
+#define OSSYS_WIMP_H
+#include "abi.h"
+
+/* The Wimp's interface, looked up when first wanted. The program ends, saying so, if there is no desktop. */
+ossys_handle ossys_wimp(void);
+/* The next event, waiting up to timeout_ms for one (-1: as long as it takes). Its kind is
+   "none" if the time ran out or a signal arrived first. Everything earlier calls returned is let
+   go first (ossys_release): the event's text lasts until the next poll. */
+void ossys_wimp_poll(int32_t timeout_ms, ossys_desktop_event_t *event);
+/* As ossys_wimp_poll, but also waiting for a descriptor (a watcher on files, a pipe, a socket) to
+   have something to read: true if it has (the event's kind is then "none"). */
+bool ossys_wimp_poll_or(ossys_handle readable, int32_t timeout_ms, ossys_desktop_event_t *event);
+/* A menu entry with nothing set but its text; change what differs (parent, keys, disabled, ...). */
+ossys_desktop_menu_entry_t ossys_menu_entry(const char *text);
+/* A table row: a label with a value, a bar (0 to 100, -1 for none) and a short extra value; or a heading. */
+ossys_desktop_row_t ossys_row(const char *label, const char *value, int32_t bar, const char *extra);
+ossys_desktop_row_t ossys_heading(const char *label, const char *extra);
+
+#endif

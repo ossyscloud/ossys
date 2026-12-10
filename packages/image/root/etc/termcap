@@ -1,0 +1,11 @@
+# Terminal descriptions for programs that use termcap (bash's line editor).
+# The OSSys console is xterm.js, so one xterm entry covers it. Written for OSSys.
+xterm|xterm-256color|xterm-color|OSSys console (xterm.js):\
+	:am:bs:km:mi:ms:xn:co#100:li#30:it#8:\
+	:AL=\E[%dL:DC=\E[%dP:DL=\E[%dM:DO=\E[%dB:IC=\E[%d@:LE=\E[%dD:RI=\E[%dC:UP=\E[%dA:\
+	:al=\E[L:bl=^G:cd=\E[J:ce=\E[K:cl=\E[H\E[2J:cm=\E[%i%d;%dH:cr=^M:cs=\E[%i%d;%dr:\
+	:dc=\E[P:dl=\E[M:do=^J:ei=\E[4l:ho=\E[H:im=\E[4h:kb=^?:kD=\E[3~:kd=\EOB:ke=\E[?1l\E>:\
+	:kh=\EOH:@7=\EOF:kl=\EOD:kr=\EOC:ks=\E[?1h\E=:ku=\EOA:le=^H:md=\E[1m:me=\E[m:mr=\E[7m:\
+	:nd=\E[C:se=\E[27m:sf=^J:so=\E[7m:sr=\EM:ta=^I:ue=\E[24m:up=\E[A:us=\E[4m:
+dumb|a terminal with no abilities:\
+	:am:co#80:bl=^G:cr=^M:do=^J:sf=^J:

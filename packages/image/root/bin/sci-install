@@ -1,0 +1,8 @@
+#!/bin/python-sci
+# Installs Pyodide's packages (numpy, pandas, scipy, matplotlib...) for /bin/python-sci:
+# `sci-install --help`.
+import sys
+
+from ossys.pyodide import main
+
+sys.exit(main())

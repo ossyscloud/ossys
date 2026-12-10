@@ -1,0 +1,23 @@
+package ossys:fs@0.1.0;
+
+/// The host computer as a filing system: the HostFS module, mounted at /host, holds
+/// the browser's references to the user's own files. `/host/dropped/<n>` holds what the user brought
+/// in (read-only), a file closed in `/host/downloads` becomes a download, and `/host/<name>` is a
+/// folder of the user's computer that they connected (Chromium only). This interface is about the
+/// connected folders; everything else is done by path.
+interface host {
+  /// A connected folder: its name under /host, whether it may be written to, and whether the
+  /// browser allows it now (false: it was remembered from an earlier visit and the browser wants
+  /// the user to allow it again, which choose-from-host "allow:<name>" asks).
+  record host-folder {
+    name: string,
+    writable: bool,
+    allowed: bool,
+  }
+
+  /// The connected folders.
+  list: func() -> list<host-folder>;
+  /// Disconnects a folder and forgets it for later visits. The files on the computer stay as they
+  /// are. False if there is no folder of that name.
+  disconnect: func(name: string) -> bool;
+}

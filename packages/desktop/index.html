@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OSSys</title>
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <style>
+      html, body { height: 100%; margin: 0; }
+      body { background: #777; color: #000; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; display: grid; place-items: center; }
+      /* The system console's panel (F12): the banner's card, with the Supervisor's terminal in it. */
+      #boot { position: relative; background: #fff; padding: 30px 34px 28px 36px; min-width: 22rem; box-shadow: 3px 3px 0 rgba(0, 0, 0, .35); }
+      #boot::before { content: ""; position: absolute; left: 14px; top: 14px; bottom: 14px; width: 3px; background: #0a3d8f; }
+      #boot::after { content: ""; position: absolute; right: 14px; top: 14px; width: 46%; height: 4px; background: #ffbb00; }
+      #boot h1 { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin: 0 0 6px; font-size: 16px; }
+      #boot-logo { width: 150px; height: auto; display: block; }
+      /* (What the kernel reported at start is kept for tests and readers; an error, or the end of the session, is shown.) */
+      body[data-boot="ok"] #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      #status { margin: 0; white-space: pre-wrap; }
+      body[data-boot="failed"] #status { color: #a00000; font-weight: bold; }
+      #take-over { margin-top: 12px; font: inherit; padding: 4px 12px; }
+      /* The banner shown while the system starts (after RISC OS 4's). It takes no clicks and fades when boot ends. */
+      #splash { position: fixed; inset: 0; z-index: 100000; display: grid; place-content: center; justify-items: center; gap: 14px; background: #777; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .18s ease-out, visibility 0s .18s; font: 13px/1.45 system-ui, "Segoe UI", Helvetica, Arial, sans-serif; }
+      /* (Kept up until the desktop shows, so the Supervisor's prompt is not seen on the way: data-splash, boot.ts.) */
+      body[data-splash] #splash { opacity: 1; visibility: visible; transition: none; }
+      body[data-splash] #boot { visibility: hidden; }
+      #splash-card { position: relative; display: grid; grid-template-columns: auto auto; gap: 34px; align-items: center; background: #fff; padding: 40px 44px 38px 40px; box-shadow: 3px 3px 0 rgba(0, 0, 0, .35); }
+      #splash-card::before { content: ""; position: absolute; left: 14px; top: 14px; bottom: 14px; width: 3px; background: #0a3d8f; }
+      #splash-card::after { content: ""; position: absolute; right: 14px; top: 14px; width: 46%; height: 4px; background: #ffbb00; }
+      #splash-rule { position: absolute; left: 14px; bottom: 14px; width: 46%; height: 4px; background: #0a3d8f; }
+      .splash-logo { width: 250px; height: auto; display: block; margin-left: 6px; }
+      #splash-about { color: #0d1628; max-width: 15.5rem; }
+      #splash-about strong { display: block; font-size: 15px; margin-bottom: 6px; color: #0a3d8f; }
+      #splash-about p { margin: 0; }
+      #splash-about .small { margin-top: 8px; font-size: 11px; color: #444; }
+      #splash-status { background: #ddd; border: 1px solid #000; box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #888; padding: 3px 14px; font-weight: 600; color: #000; }
+      /* Its progress bar (boot.ts, progress): a slabbed well, filled in the logo's blue as far as --progress (0 to 1). */
+      #splash-progress { --progress: 0; position: relative; width: 260px; height: 10px; background: #fff; border: 1px solid #000; box-shadow: inset 1px 1px 0 #888; overflow: hidden; }
+      #splash-progress::before { content: ""; position: absolute; inset: 0; background: #0a3d8f; transform: scaleX(var(--progress)); transform-origin: left; transition: transform .2s ease-out; }
+      @media (max-width: 640px) { #splash-card { grid-template-columns: auto; gap: 18px; } }
+      /* Reduced motion: the browser's preference, unless the option desktop.reduced-motion says on or off (html[data-reduced-motion], desktop.ts). */
+      @media (prefers-reduced-motion: reduce) { html:not([data-reduced-motion="off"]) #splash, html:not([data-reduced-motion="off"]) #splash-progress::before { transition: none; } }
+      html[data-reduced-motion="on"] #splash, html[data-reduced-motion="on"] #splash-progress::before { transition: none; }
+      #console { margin: 12px 0 0; padding: 8px; background: #000; }
+      /* While the console is there it takes the whole page, less an even margin, and the terminal is fitted to it (console.ts).
+         Never less than 80 by 24: console.ts gives #console that as its least size, and a smaller window scrolls the page. */
+      body[data-console] { display: block; place-items: normal; height: auto; padding: 8px; }
+      body[data-console] #boot { box-sizing: border-box; min-width: min-content; min-height: calc(100vh - 16px); min-height: calc(100dvh - 16px); padding-bottom: 20px; display: flex; flex-direction: column; }
+      body[data-console] #console { flex: 1 1 0; min-height: 0; overflow: hidden; }
+      /* The screen's text, kept for screen readers (and tests); the terminal itself is drawn. */
+      #console-text, .window-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: pre; }
+      #to-desktop { font: inherit; padding: 1px 12px; background: #ddd; border: 1px solid #000; box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #888; }
+      /* Behind the sign-in gate: the session ended while OSSys ran. Never shown without a gate. */
+      #signed-out { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 100001; display: flex; gap: 12px; align-items: center; padding: 4px 6px 4px 14px; background: #ffffbb; border: 1px solid #000; border-top: 0; box-shadow: 3px 3px 0 rgba(0, 0, 0, .35); font: 13px/1.45 system-ui, "Segoe UI", Helvetica, Arial, sans-serif; }
+      #signed-out[hidden] { display: none; }
+      /* (The user's storage: shown while changes wait to be saved.) */
+      #saving { position: fixed; top: 0; right: 12px; z-index: 100001; padding: 1px 10px; background: #ffffbb; border: 1px solid #000; border-top: 0; font: 12px/1.45 system-ui, "Segoe UI", Helvetica, Arial, sans-serif; pointer-events: none; }
+      #saving[hidden] { display: none; }
+      #signed-out button { font: inherit; padding: 1px 12px; background: #ddd; border: 1px solid #000; box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #888; }
+
+      /* The desktop's look as named variables, set here to the Classic theme's values. A theme
+         (/usr/themes/<Name>/theme.css) sets its own over them; Classic's sets these same values. */
+      #desktop {
+        --backdrop-colour: #8a8a8a;
+        --desktop-font: system-ui;
+        --mono-font: ui-monospace, Menlo, Consolas, monospace;
+        --font-size: 13px;
+        --small-font-size: 12px;
+        --list-font-size: 14px;
+        --text-colour: #000;
+        --edge-colour: #000;
+        --bevel-light: #fff;
+        --bevel-dark: #888;
+        --window-bg: #ddd;
+        --window-shadow: 2px 3px 0 rgb(0 0 0 / 28%);
+        --window-radius: 0;
+        --title-height: 24px;
+        --title-bg: #ccc;
+        --title-image: var(--texture);
+        --title-focus-bg: #ffffbb;
+        --title-focus-image: none;
+        --title-colour: #333;
+        --title-focus-colour: #000;
+        --title-weight: normal;
+        --title-edge: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--bevel-dark);
+        --tool-size: 24px;
+        --tool-sprite-size: 20px;
+        --tool-bg: #ccc;
+        --tool-hover-bg: #fff;
+        --tool-radius: 0;
+        --tool-edge: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--bevel-dark);
+        --tool-line: 1px solid var(--edge-colour);
+        --scroll-width: 18px;
+        --scroll-trough: #8c8c8c;
+        --slider-bg: #ccc;
+        --bar-height: 64px;
+        --bar-icon-size: 34px;
+        --icon-size: 34px;
+        --small-icon-size: 18px;
+        --item-width: 96px;
+        --bar-bg: #c6c6c6;
+        --bar-image: var(--texture);
+        --bar-edge: 1px solid var(--edge-colour);
+        --bar-light: #f6f6f6;
+        --menu-bg: #ddd;
+        --menu-title-bg: #ccc;
+        --menu-title-weight: bold;
+        --menu-highlight-bg: #000;
+        --menu-highlight-colour: #fff;
+        --menu-disabled-colour: #999;
+        --menu-shadow: 3px 3px 0 rgb(0 0 0 / 35%);
+        --menu-radius: 0;
+        --dialogue-bg: #ddd;
+        --viewer-bg: #e4e4e4;
+        --paper-bg: #fff;
+        --field-bg: #fff;
+        --field-sink: #999;
+        --button-bg: #d8d8d8;
+        --button-pressed-bg: #c4c4c4;
+        --button-bevel-dark: #777;
+        --button-radius: 0;
+        --default-ring: #ffffbb;
+        --selection-bg: #000;
+        --selection-colour: #fff;
+        --item-name-colour: #000;
+        --application-name-colour: var(--item-name-colour);
+        --directory-name-colour: var(--item-name-colour);
+        --file-name-colour: var(--item-name-colour);
+        --heading-bg: #777;
+        --heading-colour: #fff;
+        --status-bg: #e6e6e6;
+        --display-bg: #e6e6e6;
+        --rule-colour: #777;
+        --disabled-colour: #8a8a8a;
+        --tab-strip-height: 24px;
+        --tab-strip-bg: #bbb;
+        --tab-width: 180px;
+        --tab-line: #000;
+        --tab-radius: 0;
+        --tab-bg: #c8c8c8;
+        --tab-colour: #333;
+        --tab-shadow: inset 1px 1px 0 var(--bevel-light);
+        --tab-active-bg: #ddd;
+        --tab-active-colour: #000;
+        --tab-active-shadow: inset 1px 1px 0 var(--bevel-light);
+        --gutter-bg: #eee;
+        --gutter-colour: #888;
+        --text-selection-bg: rgb(0 90 255 / 25%);
+        --syntax-keyword: #0000c0;
+        --syntax-type: #00707a;
+        --syntax-string: #a31515;
+        --syntax-number: #9a4d00;
+        --syntax-comment: #2e7d32;
+        --syntax-meta: #7b1fa2;
+        --syntax-function: #795e26;
+      }
+      /* The desktop: windows above an icon bar. The system console (#boot) shows instead of it. */
+      #desktop { position: fixed; inset: 0; display: none; background: var(--backdrop, var(--backdrop-colour)); overflow: hidden; user-select: none; }
+      body[data-view="desktop"] #desktop { display: block; }
+      body[data-view="desktop"] #boot { display: none; }
+      /* (Clipped, not hidden: so that giving the keyboard to a window hanging off an edge cannot scroll the desktop.) */
+      #windows { position: absolute; inset: 0 0 var(--bar-height) 0; overflow: clip; }
+      #iconbar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--bar-height); box-sizing: border-box; display: flex; padding: 0 8px; }
+      #iconbar-left, #iconbar-right, #iconbar-system { display: flex; gap: 4px; align-items: center; }
+      #iconbar-left { flex: 1; }
+      /* Applets: drawing areas on the bar, after the icons that are always there, before the running tasks'. */
+      .applet { position: relative; flex: none; align-self: stretch; min-width: 0; overflow: hidden; order: 1; }
+      #iconbar-right .applet, #iconbar-system .applet { order: -1; }
+      .applet.stretch { flex: 1 1 0; }
+      /* What the bar's layout lists stands in the layout's order; an entry's icon is out of sight while the layout does not list it. */
+      #iconbar .applet.placed { order: 0; }
+      #iconbar [hidden] { display: none; }
+      #desktop.bar-editing #iconbar .placed { outline: 1px dashed var(--edge-colour); outline-offset: -3px; }
+      #iconbar .bar-dragged { opacity: 0.5; }
+      .applet canvas { position: absolute; left: 0; top: 0; display: block; touch-action: none; }
+      .applet-text { position: absolute; inset: 0; overflow: hidden; pointer-events: none; color: transparent; }
+      .applet-text span { position: absolute; white-space: pre; line-height: 1; }
+      /* Workspaces: windows (and their pinboard icons) on another workspace than the one shown are not shown. */
+      .window.off-workspace, .item.iconised.off-workspace { display: none; }
+      .window[hidden] { display: none; }
+      .window[data-kind="box"] .content { background: var(--dialogue-bg); padding: 14px 18px; display: grid; gap: 10px; min-width: 260px; max-width: 460px; font: var(--font-size)/1.4 var(--font, var(--desktop-font)), sans-serif; }
+      .window[data-kind="box"] p { margin: 0; white-space: pre-wrap; }
+      .window[data-kind="box"] .content.with-sprite { grid-template-columns: 34px 1fr; align-items: start; }
+      .window[data-kind="box"] .content.with-sprite > :not(.sprite):not(p) { grid-column: 1 / -1; }
+      .window[data-kind="box"] input { font: inherit; padding: 2px 4px; border: 1px solid var(--edge-colour); }
+      .window[data-kind="box"] .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+      .window[data-kind="box"] .buttons button { font: inherit; padding: 2px 14px; border: 1px solid var(--edge-colour); }
+      /* The default action: rightmost, in a cream surround. Return does it. */
+      .window[data-kind="box"] .buttons button:last-child { box-shadow: 0 0 0 3px var(--default-ring), 0 0 0 4px var(--edge-colour); margin-right: 4px; }
+      .window[data-kind="box"] .resize { display: none; }
+      .icon { display: grid; justify-items: center; gap: 0; min-width: 64px; padding: 4px 6px; border: 0; background: none; color: var(--text-colour); font: var(--small-font-size)/1.3 var(--font, var(--desktop-font)), sans-serif; cursor: default; }
+      .icon:focus-visible { outline: 1px dotted var(--edge-colour); }
+      .window { position: absolute; display: grid; grid-template-columns: auto auto; background: var(--window-bg); border: 1px solid var(--edge-colour); border-radius: var(--window-radius); }
+      /* (The title bar takes its width from the window, and adds nothing to it.) */
+      .window > .titlebar { grid-column: 1 / -1; width: 0; min-width: 100%; }
+      .window > .content { grid-column: 1; grid-row: 2; }
+      /* Bevelled like RISC OS: light on the top and left edges, dark on the bottom and right. */
+      .titlebar { display: flex; align-items: center; height: var(--title-height); background: var(--title-bg); border-bottom: 1px solid var(--edge-colour); touch-action: none; box-shadow: var(--title-edge); }
+      .window.focused .titlebar { background: var(--focus, var(--title-focus-bg)); }
+      #desktop.no-iconise .titlebar .iconise { display: none; }
+      .titlebar .title { flex: 1; text-align: center; font: var(--font-size)/var(--title-height) var(--font, var(--desktop-font)), sans-serif; font-weight: var(--title-weight); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      /* (Where the title sits, and the order of the tools, are the theme's: theme.json.) */
+      #desktop[data-title-align="left"] .titlebar .title { text-align: left; padding: 0 8px; }
+      .titlebar button { width: var(--tool-size); height: var(--tool-size); padding: 0; border: 0; border-right: var(--tool-line); background: var(--tool-bg); border-radius: var(--tool-radius); cursor: default; box-shadow: var(--tool-edge); font: bold 16px/22px var(--font, var(--desktop-font)), sans-serif; }
+      .titlebar button[data-side="right"] { border-right: 0; border-left: var(--tool-line); }
+      .titlebar button[hidden] { display: none; }
+      .titlebar .iconise::before { content: "\2012"; }
+      .titlebar .close::before { content: "\00d7"; }
+      .titlebar .back::before { content: "\29c9"; font-size: 13px; }
+      .titlebar .toggle::before { content: "\25a2"; font-size: 13px; }
+      .titlebar button:hover { background: var(--tool-hover-bg); }
+      /* Dialogue boxes have a back icon and a title, and nothing else. */
+      .window[data-kind="box"] .toggle, .window[data-kind="save"] .toggle, .window[data-kind="box"] .iconise, .window[data-kind="save"] .iconise, .window[data-kind="box"] .close { display: none; }
+      /* Forms: Configure panes and the like. */
+      .window[data-kind="form"] .content { background: var(--dialogue-bg); padding: 12px 16px; min-width: 300px; font: var(--font-size)/1.5 var(--font, var(--desktop-font)), sans-serif; display: grid; gap: 12px; }
+      .window[data-kind="form"] .resize, .window[data-kind="form"] .toggle { display: none; }
+      /* (A form taller than the screen scrolls its controls, and keeps its buttons in sight.) */
+      .form-body { display: grid; gap: 6px; max-height: calc(100vh - 190px); overflow-y: auto; }
+      .form-body .with-button { display: flex; gap: 8px; align-items: end; }
+      .form-body .side-by-side { display: flex; gap: 8px; align-items: stretch; }
+      .form-body .side-by-side > fieldset.control.radio { flex: 1 1 0; min-width: 0; min-height: 5.5em; max-height: 11em; overflow-y: auto; align-content: start; }
+      .form-body .side-by-side > .between { display: grid; gap: 6px; align-content: center; }
+      .form-body .side-by-side > .between > button.here { padding: 2px 10px; border: 1px solid var(--edge-colour); white-space: nowrap; }
+      /* (A list with its button: the group fills the row and scrolls when it holds many; the button at its top.) */
+      .form-body .with-button:has(> fieldset.control.radio) { align-items: start; }
+      .form-body .with-button > fieldset.control.radio { flex: 1; min-width: 0; max-height: 9.5em; overflow-y: auto; }
+      .form-body .with-button > fieldset.control.radio + button.here { margin-top: 10px; min-width: 5.5em; }
+      .form-body .with-button > button.here { flex: none; padding: 2px 12px; border: 1px solid var(--edge-colour); white-space: nowrap; }
+      .form-body h3 { margin: 6px 0 0; font-size: var(--font-size); border-bottom: 1px solid var(--rule-colour); }
+      .form-body p { margin: 0; max-width: 140ch; }
+      .control { display: flex; align-items: center; gap: 8px; }
+      .control.choice span:first-child, .control.field span:first-child, .control.number span:first-child { min-width: 130px; }
+      .control input[type="text"], .control select { font: inherit; padding: 1px 4px; border: 1px solid var(--edge-colour); background: var(--field-bg); }
+      .control.number input { width: 60px; text-align: right; }
+      .control .bumped { display: flex; gap: 2px; }
+      .control .bumped button { font-size: 10px; padding: 0 4px; border: 1px solid var(--edge-colour); background: var(--button-bg); }
+      fieldset.control { display: grid; gap: 2px; border: 1px solid var(--rule-colour); padding: 4px 10px 6px; margin: 0; align-items: start; }
+      fieldset.control label { display: flex; gap: 6px; align-items: center; }
+      .window[data-kind="form"] .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+      .window[data-kind="form"] .buttons button { font: inherit; padding: 2px 14px; border: 1px solid var(--edge-colour); }
+      .window[data-kind="form"] .buttons button:last-child { box-shadow: 0 0 0 3px var(--default-ring), 0 0 0 4px var(--edge-colour); margin-right: 4px; }
+      /* Forms of placed controls (create-form-with): absolute, each control in a box where its owner put it; auto, in rows. */
+      .form-body.placed { display: block; position: relative; overflow: hidden; max-height: none; }
+      .form-body.placed .gadget { position: absolute; box-sizing: border-box; display: flex; z-index: 1; }
+      .form-body.placed .gadget[data-kind="label-box"] { z-index: 0; }
+      .form-body.placed .gadget > * { flex: 1; min-width: 0; margin: 0; box-sizing: border-box; }
+      .form-body.placed .gadget > .control.choice span:first-child, .form-body.placed .gadget > .control.field span:first-child, .form-body.placed .gadget > .control.number span:first-child { min-width: 0; }
+      .form-body.placed .gadget > .control span:empty { display: none; }
+      .form-body.placed .control input[type="text"], .form-body.placed .control select, .form-body.placed .control .display-field { flex: 1; min-width: 0; }
+      .form-body.placed .gadget > button { font: inherit; padding: 0 8px; border: 1px solid var(--edge-colour); background: var(--button-bg) var(--texture); color: var(--text-colour); border-radius: var(--button-radius); box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--button-bevel-dark); }
+      .form-body.placed .gadget > button:active { background: var(--button-pressed-bg); box-shadow: inset 1px 1px 0 var(--button-bevel-dark), inset -1px -1px 0 var(--bevel-light); }
+      .form-body.placed .gadget > button.default { box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--button-bevel-dark), 0 0 0 3px var(--default-ring), 0 0 0 4px var(--edge-colour); }
+      .form-body.placed .gadget > img.sprite { object-fit: contain; width: 100%; height: 100%; }
+      .form-row { display: flex; gap: 12px; align-items: center; }
+      .form-row > * { flex: 1 1 auto; min-width: 0; }
+      .display-field { display: block; padding: 1px 5px; min-height: 1.5em; border: 1px solid var(--edge-colour); background: var(--dialogue-bg); box-shadow: inset 1px 1px 0 var(--field-sink); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+      fieldset.label-box { border: 1px solid var(--rule-colour); box-shadow: inset 1px 1px 0 var(--bevel-light), 1px 1px 0 var(--bevel-light); padding: 0 8px; }
+      fieldset.label-box legend { padding: 0 4px; }
+      .control input[type="range"] { flex: 1; min-width: 60px; accent-color: var(--default-ring); }
+      /* Edit mode: the controls do not work; the selected are marked, the one selected has a grip to resize it by. */
+      .window.editing .content .gadget { cursor: move; outline: 1px dashed var(--rule-colour); outline-offset: 1px; }
+      .window.editing .content .gadget * { pointer-events: none; }
+      .window.editing .content .gadget.selected { outline: 2px solid var(--selection-bg); }
+      .window.editing.edit-grid .form-body.placed { background-image: radial-gradient(circle at 1px 1px, var(--rule-colour) 1px, transparent 1.5px); background-size: var(--form-grid) var(--form-grid); background-attachment: local; }
+      .window.editing .content .gadget > input.text-edit { pointer-events: auto; cursor: text; position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; min-width: 4em; box-sizing: border-box; margin: 0; font: inherit; }
+      .window.editing .content .gadget .grip { pointer-events: auto; position: absolute; right: -4px; bottom: -4px; width: 8px; height: 8px; background: var(--selection-bg); cursor: nwse-resize; }
+      /* "Click to open submenu": submenus wait for a click instead of opening under the pointer. */
+      .click-submenus .menu-panel .entry.leads:hover > .menu-panel { display: none; }
+      .menu-panel .entry.leads.open > .menu-panel, .click-submenus .menu-panel .entry.leads.open > .menu-panel { display: grid; }
+      .item.iconised { position: absolute; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+      /* Scroll bars after RISC OS, drawn by the desktop: a dark trough, a raised slider that fills it when
+         everything is in view, an arrow at each end, and the adjust size icon where the two bars meet. */
+      .scrolled { scrollbar-width: none; }
+      .scrolled::-webkit-scrollbar { display: none; }
+      .scroll { display: none; background: var(--scroll-trough); }
+      .window.barred > .scroll { display: flex; }
+      .vbar { grid-column: 2; grid-row: 2; width: var(--scroll-width); flex-direction: column; border-left: 1px solid var(--edge-colour); }
+      .hbar { grid-column: 1; grid-row: 3; height: var(--scroll-width); border-top: 1px solid var(--edge-colour); }
+      .scroll .trough { flex: 1; position: relative; min-width: 0; min-height: 0; touch-action: none; }
+      .scroll .slider { position: absolute; box-sizing: border-box; background: var(--slider-bg); border: 1px solid var(--edge-colour); box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--bevel-dark); }
+      .vbar .slider { left: 0; right: 0; border-left: 0; border-right: 0; }
+      .hbar .slider { top: 0; bottom: 0; border-top: 0; border-bottom: 0; }
+      .scroll .arrow { flex: none; width: var(--scroll-width); height: var(--scroll-width); padding: 0; border: 0; background: var(--slider-bg); box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--bevel-dark); position: relative; }
+      .vbar .arrow.up { border-bottom: 1px solid var(--edge-colour); } .vbar .arrow.down { border-top: 1px solid var(--edge-colour); }
+      .hbar .arrow.left { border-right: 1px solid var(--edge-colour); } .hbar .arrow.right { border-left: 1px solid var(--edge-colour); }
+      .scroll .arrow::before { content: ""; position: absolute; left: 50%; top: 50%; border: 5px solid transparent; }
+      .scroll .arrow.up::before { border-bottom-color: var(--text-colour); margin: -8px 0 0 -5px; }
+      .scroll .arrow.down::before { border-top-color: var(--text-colour); margin: -2px 0 0 -5px; }
+      .scroll .arrow.left::before { border-right-color: var(--text-colour); margin: -5px 0 0 -8px; }
+      .scroll .arrow.right::before { border-left-color: var(--text-colour); margin: -5px 0 0 -2px; }
+      .scroll .arrow:active { box-shadow: inset 1px 1px 0 var(--bevel-dark), inset -1px -1px 0 var(--bevel-light); }
+      .window.barred > .resize { position: relative; grid-column: 2; grid-row: 3; width: var(--scroll-width); height: var(--scroll-width); box-sizing: border-box; }
+      /* A fixed window is the size it was made: nothing to scroll or resize it with. */
+      .window.fixed > .scroll, .window.fixed > .resize, .window.fixed .titlebar .toggle { display: none; }
+      /* "Scroll bars only when needed" (windows.auto-scrollbars): a bar with everything in view is not shown, and the
+         contents take its place; with neither, the adjust size icon sits over the corner as in a window without bars. */
+      #desktop[data-auto-bars] .window.barred.no-vbar > .vbar, #desktop[data-auto-bars] .window.barred.no-hbar > .hbar { display: none; }
+      #desktop[data-auto-bars] .window.barred.no-vbar > .content { grid-column: 1 / 3; }
+      #desktop[data-auto-bars] .window.barred.no-hbar > .content, #desktop[data-auto-bars] .window.barred.no-hbar > .vbar { grid-row-end: span 2; }
+      #desktop[data-auto-bars] .window.barred.no-vbar:not(.no-hbar) > .hbar { grid-column: 1; }
+      #desktop[data-auto-bars] .window.barred.no-vbar.no-hbar > .resize { position: absolute; grid-column: auto; grid-row: auto; width: 17px; height: 17px; z-index: 1; }
+      /* A terminal scrolls up and down only: its one bar ends at the adjust size icon. (The emulator's own bar is not shown.) */
+      .window[data-kind="terminal"] > .hbar, .window[data-kind="terminal"] .xterm-scrollable-element > .scrollbar { display: none; }
+      .window[data-kind="terminal"] > .vbar { margin-bottom: var(--scroll-width); }
+      .window[data-kind="terminal"].barred > .resize { grid-row: 2; align-self: end; border-left: 1px solid var(--edge-colour); border-top: 1px solid var(--edge-colour); background: var(--slider-bg); }
+      .window .content { background: #000; padding: 4px; overflow: hidden; box-sizing: content-box; }
+      .window[data-kind="icons"] .content { background: var(--viewer-bg); width: 440px; height: 240px; overflow: auto; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 2px; }
+      .window[data-kind="text"] .content { background: var(--paper-bg); padding: 0; width: 560px; height: 320px; display: grid; }
+      .window[data-kind="text"] textarea { border: 0; margin: 0; padding: 6px; resize: none; outline: none; font: 14px/1.4 var(--mono-font); white-space: pre; overflow: auto; tab-size: 4; }
+      .window[data-kind="text"] textarea.inverted { background: #111; color: #eee; }
+      /* Line numbers and syntax colouring (textlayer.ts): the text is drawn again, coloured and numbered, by a layer
+         behind the text area, which keeps its caret and selection and has its own text transparent. Both have the same font,
+         padding and wrapping. A wrapped line is one block with one number; the gutter stays put as the text scrolls sideways. */
+      .window[data-kind="text"] .content.layered { grid-template: minmax(0, 1fr) / minmax(0, 1fr); --gutter: 0px; }
+      .window[data-kind="text"] .content.numbered { --gutter: calc(var(--gutter-digits, 3) * 1ch + 12px); }
+      .window[data-kind="text"] .content.layered > textarea { grid-area: 1 / 1; position: relative; z-index: 1; background: transparent; color: transparent; caret-color: FieldText; overflow-wrap: break-word; padding-left: calc(var(--gutter) + 6px); }
+      .window[data-kind="text"] .content.layered > textarea::selection { background: var(--text-selection-bg); color: transparent; }
+      .window[data-kind="text"] .content.layered.inverted > textarea { caret-color: #eee; }
+      .text-layer { grid-area: 1 / 1; overflow: hidden; pointer-events: none; color: FieldText; background: linear-gradient(to right, var(--gutter-bg) var(--gutter), var(--paper-bg) var(--gutter)); }
+      /* (Never width: max-content here: finding it is a pass over every line at each key.) The layer follows the text area's scrolling by a transform. */
+      .text-layer .lines { padding: 6px 6px 6px calc(var(--gutter) + 6px); font: 14px/1.4 var(--mono-font); white-space: pre; tab-size: 4; will-change: transform; }
+      .wrapped .text-layer .lines { white-space: pre-wrap; overflow-wrap: break-word; }
+      .text-layer .line { position: relative; }
+      .numbered .text-layer .line::before { content: attr(data-n); position: absolute; top: 0; bottom: 0; left: calc(var(--scrolled-x, 0px) - var(--gutter) - 6px); width: calc(var(--gutter) + 6px); box-sizing: border-box; padding-right: 12px; text-align: right; color: var(--gutter-colour); background: linear-gradient(to right, var(--gutter-bg) var(--gutter), var(--paper-bg) var(--gutter)); }
+      /* Inverted: the layer drawn dark on light and turned over, so the colours keep their hues. */
+      .inverted > .text-layer { --paper-bg: #eee; color: #111; filter: invert(1) hue-rotate(180deg); }
+      .sx-keyword { color: var(--syntax-keyword); } .sx-type { color: var(--syntax-type); } .sx-string { color: var(--syntax-string); } .sx-number { color: var(--syntax-number); }
+      .sx-comment { color: var(--syntax-comment); } .sx-meta { color: var(--syntax-meta); } .sx-function { color: var(--syntax-function); }
+      .window[data-kind="save"] .content { background: var(--dialogue-bg); padding: 10px 16px; display: grid; justify-items: center; gap: 6px; }
+      .window[data-kind="save"] .item { width: auto; cursor: grab; }
+      .window[data-kind="save"] input { font: var(--font-size) var(--font, var(--desktop-font)), sans-serif; width: 180px; padding: 2px 4px; border: 1px solid var(--edge-colour); }
+      .window[data-kind="save"] .resize { display: none; }
+      .item { display: grid; justify-items: center; width: var(--item-width); padding: 6px 2px; border: 0; background: none; color: var(--item-name-colour); font: var(--small-font-size)/1.3 var(--font, var(--desktop-font)), sans-serif; cursor: default; touch-action: none; }
+      .item span { max-width: calc(var(--item-width) - 4px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 3px; }
+      /* Item names coloured by kind (directory, application, file), if the theme says so. */
+      #desktop[data-kind-colours] .window .item[data-kind="application"]:not(.selected) span { color: var(--application-name-colour); }
+      #desktop[data-kind-colours] .window .item[data-kind="directory"]:not(.selected) span { color: var(--directory-name-colour); }
+      #desktop[data-kind-colours] .window .item[data-kind="file"]:not(.selected) span { color: var(--file-name-colour); }
+      .item.selected span { background: var(--selection-bg); color: var(--selection-colour); }
+      img.sprite { display: block; pointer-events: none; }
+      /* Icons are as large as the theme says: items (viewers, the pinboard, save boxes) and the icon bar. */
+      .item img.sprite { width: var(--icon-size); height: var(--icon-size); }
+      /* A symbolic link: a small boxed arrow on the top left of its icon. */
+      .window .item.cut { opacity: 0.5; }
+      .window .item.link { position: relative; }
+      .item.link::before { content: ""; position: absolute; left: calc(50% - var(--icon-size) / 2 - 1px); top: 5px; width: 11px; height: 11px; box-sizing: border-box; border: 1px solid #000; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath d='M2 7L6.6 2.4M3.4 2H7V5.6' fill='none' stroke='%23000' stroke-width='1.3'/%3E%3C/svg%3E") center / 9px 9px no-repeat; pointer-events: none; }
+      .content[data-layout="small"] .item.link::before, .content[data-layout="full"] .item.link::before { left: 2px; top: 0; width: 9px; height: 9px; background-size: 7px 7px; }
+      .icon img.sprite { width: var(--bar-icon-size); height: var(--bar-icon-size); }
+      /* The icon bar without names (iconbar.names): icons alone, as large as the bar's height allows. */
+      #desktop.no-bar-names { --bar-icon-size: calc(var(--bar-height) - 14px); }
+      #desktop.no-bar-names #iconbar .icon { min-width: 0; padding: 0 6px; }
+      #desktop.no-bar-names #iconbar .icon > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .window[data-kind="icons"] .content { position: relative; }
+      .rubber-band { position: absolute; border: 1px dashed var(--edge-colour); background: rgb(0 0 0 / 8%); pointer-events: none; }
+      .item small { display: none; }
+      /* Small icons: a row each, in columns. Full info: one to a line, with size and date. */
+      .content[data-layout="small"] .item, .content[data-layout="full"] .item { grid-template-columns: calc(var(--small-icon-size) + 2px) auto; justify-items: start; align-items: center; width: 190px; padding: 1px 4px; gap: 4px; }
+      .content[data-layout="small"] .item img, .content[data-layout="full"] .item img { width: var(--small-icon-size); height: var(--small-icon-size); }
+      .content[data-layout="small"] .item span, .content[data-layout="full"] .item span { max-width: 160px; }
+      .content[data-layout="full"] .item { grid-template-columns: calc(var(--small-icon-size) + 2px) 200px auto; width: 100%; }
+      .content[data-layout="full"] .item span { max-width: 196px; }
+      .content[data-layout="full"] .item small { display: block; font: var(--small-font-size) var(--mono-font); white-space: pre; }
+      #pinboard { position: absolute; inset: 0; }
+      #pinboard .item { position: absolute; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+      #pinboard .item.selected span { text-shadow: none; }
+      .window[data-kind="canvas"] .content { background: var(--paper-bg); padding: 0; overflow: hidden; line-height: 0; }
+      .window[data-kind="canvas"] canvas { outline: none; touch-action: none; }
+      .window[data-kind="canvas"].extent .content { overflow: auto; overscroll-behavior: contain; }
+      /* A work area its owner draws (a pixel surface, desktop 0.28.0): the canvas stays in view, over a spacer the work area's size. */
+      .window[data-kind="canvas"].extent.surface canvas { position: sticky; left: 0; top: 0; display: block; }
+      /* A popup (a menu or tooltip of a program's): its contents alone, no furniture. */
+      #desktop .window.popup { border: none; border-radius: 0; box-shadow: none; background: none; }
+      #desktop .window.popup > :not(.content) { display: none; }
+      /* A pointer grab: a layer over every window (under the desktop's menus) that takes the pointer for one window. */
+      .pointer-grab { position: absolute; inset: 0; z-index: 99999; touch-action: none; }
+      .save-name { display: flex; gap: 6px; }
+      /* A save box inside a menu ("Copy as"): the icon over its name, as the save box window has them. */
+      .menu-save { display: grid; justify-items: center; gap: 6px; padding: 10px 14px; background: var(--dialogue-bg) var(--texture); }
+      .menu-save .item { width: auto; padding: 0; position: relative; }
+      .menu-save .item.link::before { left: -3px; top: -2px; }
+      .menu-save input { font: inherit; width: 9em; }
+      .save-name button { font: var(--font-size) var(--font, var(--desktop-font)), sans-serif; padding: 1px 10px; border: 2px solid var(--edge-colour); background: #eee; }
+      .item.dragging { position: fixed; z-index: 100000; opacity: 0.7; pointer-events: none; }
+      .dragged-button { position: fixed; z-index: 100000; opacity: 0.7; pointer-events: none; margin: 0; box-sizing: border-box; font: var(--font-size)/1.2 var(--font, var(--desktop-font)), sans-serif; }
+      .dragging-items iframe { pointer-events: none; }
+      .menu { position: fixed; z-index: 100001; }
+      .menu-scroll { display: grid; overflow-y: auto; }
+      /* The busy dots: under the pointer's arrow, lit red, then blue, then green, while a program starts. */
+      #busy { position: fixed; left: 0; top: 0; z-index: 100002; display: flex; gap: 3px; margin: 22px 0 0 2px; pointer-events: none; }
+      #busy[hidden] { display: none; }
+      /* (The same dots wait in the box a suspend shows while its snapshot is uploaded: .busy-dots.) */
+      #busy span, .busy-dots span { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--edge-colour); background: var(--window-bg); animation: busy-dot 0.9s steps(1, end) infinite; }
+      #busy span:nth-child(1), .busy-dots span:nth-child(1) { --lit: #e02020; }
+      #busy span:nth-child(2), .busy-dots span:nth-child(2) { --lit: #2050e0; animation-delay: 0.3s; }
+      #busy span:nth-child(3), .busy-dots span:nth-child(3) { --lit: #20a040; animation-delay: 0.6s; }
+      @keyframes busy-dot { 0% { background: var(--lit); } 33.4% { background: var(--window-bg); } }
+      @media (prefers-reduced-motion: reduce) { html:not([data-reduced-motion="off"]) :is(#busy, .busy-dots) span { animation: none; background: var(--lit); } }
+      html[data-reduced-motion="on"] :is(#busy, .busy-dots) span { animation: none; background: var(--lit); }
+      /* The window switcher (Ctrl-` held): a list of windows in the menus' colours, centred over the desktop; no motion, so nothing for reduced motion to stop. */
+      #switcher { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; min-width: 280px; max-width: min(560px, 90vw); max-height: 70vh; overflow-y: auto; z-index: 100003; background: var(--menu-bg); background-image: var(--texture); color: var(--text-colour); border: 1px solid var(--edge-colour); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow); font: var(--font-size)/1.4 var(--font, var(--desktop-font)), sans-serif; cursor: default; }
+      #switcher .switch-heading { position: sticky; top: 0; background: var(--menu-title-bg); border-bottom: 1px solid var(--edge-colour); text-align: center; padding: 0 12px; box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--bevel-dark); font-weight: var(--menu-title-weight); line-height: 1.6; }
+      #switcher .switch-row { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; padding: 3px 12px; }
+      #switcher .switch-row img { grid-row: span 2; width: var(--icon-size); height: var(--icon-size); }
+      #switcher .switch-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #switcher .switch-task { font-size: 0.85em; opacity: 0.75; white-space: nowrap; }
+      #switcher .switch-row.iconised .switch-title { color: var(--menu-disabled-colour); }
+      #switcher .switch-row.chosen { background: var(--menu-highlight-bg); color: var(--menu-highlight-colour); }
+      #switcher .switch-row.chosen .switch-title { color: inherit; }
+      .menu-panel { min-width: 140px; display: grid; background: var(--menu-bg); border: 1px solid var(--edge-colour); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow); font: var(--font-size)/1.6 var(--font, var(--desktop-font)), sans-serif; }
+      .menu-panel .entry { border: 0; background: none; font: inherit; text-align: left; padding: 1px 12px; color: var(--text-colour); cursor: default; white-space: nowrap; }
+      .menu-panel .entry.disabled { color: var(--menu-disabled-colour); }
+      .menu-panel .entry { position: relative; padding-left: 22px; display: flex; justify-content: space-between; gap: 24px; }
+      .menu-panel .entry.ticked::before { content: "\2713"; position: absolute; left: 6px; }
+      .menu-panel .entry.separator { border-bottom: 1px dashed #777; }
+      .menu-panel .entry kbd { font: inherit; }
+      .menu-panel .entry:not(.disabled):hover, .menu-panel .entry:not(.disabled):focus-visible { background: var(--menu-highlight-bg); color: var(--menu-highlight-colour); outline: none; }
+      .menu-panel input { font: inherit; margin: 3px; padding: 1px 4px; border: 1px solid var(--edge-colour); min-width: 150px; }
+      .menu-panel .entry.leads { position: relative; padding-right: 28px; }
+      .menu-panel .entry.leads::after { content: "\25b8"; position: absolute; right: 8px; }
+      /* What an entry leads to (a submenu, or a box of information) shows beside it while the pointer is there. */
+      .menu-panel .entry.leads > .menu-panel, .menu-info { display: none; position: absolute; left: 100%; top: -1px; }
+      .menu.leftward .entry.leads > .menu-panel, .menu.leftward .menu-info { left: auto; right: 100%; }
+      .menu-info { min-width: 250px; width: max-content; background: var(--menu-bg); color: var(--text-colour); border: 1px solid var(--edge-colour); box-shadow: var(--menu-shadow); text-align: left; }
+      .menu-info p { margin: 0; white-space: nowrap; }
+      /* Rows as RISC OS set them out: labels ranged right down the left, each value in a display field. */
+      .info-rows { display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; align-items: center; padding: 12px 14px; }
+      .info-rows p { display: contents; }
+      .info-rows b { font-weight: normal; text-align: right; }
+      .info-rows .display { border: 1px solid var(--edge-colour); background: var(--display-bg); padding: 1px 10px; min-width: 190px; text-align: center; box-shadow: inset 1px 1px 0 var(--field-sink); }
+      .info-rows p > .display:only-child { grid-column: 1 / -1; }
+      .info-rows > img.sprite { grid-column: 1 / -1; justify-self: center; }
+      .info-rows .display.with-icon { display: flex; align-items: center; justify-content: center; gap: 8px; padding-block: 3px; }
+      .info-rows .display.with-icon > img.sprite { width: var(--small-icon-size); height: var(--small-icon-size); }
+      /* A value shown as a picture (a logo): the picture at its own shape, the words kept out of sight. */
+      .info-rows .display.pictured { padding: 8px 14px; background: #fff; }
+      .info-rows .display.pictured > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .info-rows .display.pictured > img.sprite { width: 170px; height: auto; margin: 0 auto; }
+      .menu-panel .entry.leads:hover > .menu-panel, .menu-panel .entry.leads:focus-within > .menu-panel, .menu-panel .entry.leads:hover > .menu-info, .menu-panel .entry.leads:focus > .menu-info { display: grid; }
+      .menu-panel .entry.leads:hover > .menu-info, .menu-panel .entry.leads:focus > .menu-info { display: block; }
+      .window[data-kind="table"] .content { background: var(--viewer-bg); padding: 0 0 6px; width: 460px; height: 380px; overflow: auto; font: var(--list-font-size)/1.45 var(--font, var(--desktop-font)), sans-serif; }
+      .row { display: grid; grid-template-columns: 170px 70px 1fr; gap: 12px; padding: 0 14px; }
+      .row.heading { background: var(--heading-bg); color: var(--heading-colour); padding: 2px 8px; margin: 0 0 4px; }
+      .row.heading:not(:first-child) { margin-top: 6px; }
+      /* (A heading's words stay on one line, running on over the empty columns beside them.) */
+      .row.heading > span:first-child { white-space: nowrap; }
+      .extras > .row { grid-template-columns: 170px 36px 70px 1fr; }
+      .row .extra { text-align: right; }
+      .row.struck { color: var(--disabled-colour); text-decoration: line-through; }
+      /* (A heading has less padding than a row: its column label lines up with the figures below.) */
+      .row.heading .extra { position: relative; left: 6px; }
+      /* (A value too long for its column, such as the load averages, spreads to the left.) */
+      .row .value { text-align: right; justify-self: end; white-space: nowrap; }
+      .row .bar { align-self: center; height: 10px; }
+      .row .bar i { display: block; height: 100%; background: #3c8c00; border: 1px solid var(--edge-colour); box-sizing: border-box; }
+      #off { display: none; }
+      body[data-boot="off"] #off { display: block; margin-top: 12px; font: inherit; padding: 4px 12px; }
+      body[data-boot="off"] #console, body[data-boot="off"] #to-desktop { display: none; }
+      .menu-title { background: var(--menu-title-bg); border-bottom: 1px solid var(--edge-colour); text-align: center; padding: 0 12px; box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--bevel-dark); color: var(--text-colour); font-weight: var(--menu-title-weight); }
+      .menu button { border: 0; background: none; font: inherit; text-align: left; padding: 1px 12px; color: var(--text-colour); cursor: default; }
+      .menu button:hover, .menu button:focus-visible { background: var(--menu-highlight-bg); color: var(--menu-highlight-colour); outline: none; }
+      /* The adjust size icon, in the corner. */
+      .window .resize { position: absolute; right: 0; bottom: 0; width: 17px; height: 17px; cursor: nwse-resize; touch-action: none;
+        background: var(--slider-bg); border-left: 1px solid var(--edge-colour); border-top: 1px solid var(--edge-colour); box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--bevel-dark); }
+      .window .resize::before { content: ""; position: absolute; left: 3px; top: 3px; width: 5px; height: 5px; border: 1px solid var(--edge-colour); }
+      .window .resize::after { content: ""; position: absolute; right: 2px; bottom: 2px; width: 8px; height: 8px; border: 1px solid var(--edge-colour); }
+      /* ---- The look: textures, window tools drawn from sprites, slabbed buttons, sunk fields. ---- */
+      /* A fine grain over the greys, as RISC OS 4 textured its windows. Configure can turn it off. */
+      #desktop { --texture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .1 0'/%3E%3C/filter%3E%3Crect width='96' height='96' filter='url(%23n)'/%3E%3C/svg%3E"); }
+      #desktop.no-textures { --texture: none; }
+      .titlebar { background-image: var(--title-image); }
+      .window.focused .titlebar { background-image: var(--title-focus-image); }
+      #iconbar { background-color: var(--bar-bg); background-image: var(--bar-image); border-top: var(--bar-edge); box-shadow: inset 0 2px 0 var(--bar-light); }
+      /* A colour of the user's for the bar (iconbar.background): flat, with names that read on it. */
+      #desktop[data-bar-colour] #iconbar { background-color: var(--bar-bg); background-image: none; }
+      #desktop[data-bar-colour] #iconbar .icon { color: var(--bar-text); }
+      .menu-title, .menu-panel, .menu-info, .window[data-kind="box"] .content, .window[data-kind="form"] .content, .window[data-kind="save"] .content { background-image: var(--texture); }
+      .window { box-shadow: var(--window-shadow); }
+      .window:not(.focused) .titlebar .title { color: var(--title-colour); }
+      .window.focused .titlebar .title { color: var(--title-focus-colour); }
+      /* Window tools: each is a sprite (tool_close, tool_back, ...), so a set of sprites can restyle them. */
+      #desktop.tools .titlebar button::before { content: ""; display: block; width: 100%; height: 100%; background: center / var(--tool-sprite-size) var(--tool-sprite-size) no-repeat; }
+      #desktop.tools .titlebar .close::before { background-image: var(--tool-close); }
+      #desktop.tools .titlebar .back::before { background-image: var(--tool-back); }
+      #desktop.tools .titlebar .iconise::before { background-image: var(--tool-iconise); }
+      #desktop.tools .titlebar .toggle::before { background-image: var(--tool-toggle); }
+      #desktop.tools .window .resize::before { left: 0; top: 0; width: 100%; height: 100%; border: 0; background: var(--tool-resize) center / 17px 17px no-repeat; }
+      #desktop.tools .window .resize::after { content: none; }
+      /* Action buttons stand proud of the window and go in when pressed. */
+      .window .buttons button, .save-name button, .form-body button.here, .control .bumped button { background: var(--button-bg) var(--texture); color: var(--text-colour); border-radius: var(--button-radius); box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--button-bevel-dark); }
+      .window[data-kind="box"] .buttons button:last-child, .window[data-kind="form"] .buttons button:last-child { box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--button-bevel-dark), 0 0 0 3px var(--default-ring), 0 0 0 4px var(--edge-colour); }
+      .window .buttons button:active, .save-name button:active, .form-body button.here:active, .control .bumped button:active { background: var(--button-pressed-bg); box-shadow: inset 1px 1px 0 var(--button-bevel-dark), inset -1px -1px 0 var(--bevel-light); }
+      .window[data-kind="box"] .buttons button:last-child:active, .window[data-kind="form"] .buttons button:last-child:active { box-shadow: inset 1px 1px 0 var(--button-bevel-dark), inset -1px -1px 0 var(--bevel-light), 0 0 0 3px var(--default-ring), 0 0 0 4px var(--edge-colour); }
+      /* Writable fields are white and sunk into it. */
+      .window input[type="text"], .menu-panel input, .control select { box-shadow: inset 1px 1px 0 var(--field-sink); }
+      .form-body h3 { border-bottom-color: var(--rule-colour); box-shadow: 0 1px 0 var(--bevel-light); }
+      fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0 var(--bevel-light), 1px 1px 0 var(--bevel-light); }
+      /* Option and radio icons, and pop-up menu fields, drawn as RISC OS drew them rather than as the browser does. */
+      .control input[type="checkbox"], .control input[type="radio"] { appearance: none; -webkit-appearance: none; flex: none; width: 16px; height: 16px; margin: 0; background: var(--field-bg) center / 14px 14px no-repeat; border: 1px solid var(--edge-colour); box-shadow: inset 1px 1px 0 var(--field-sink); }
+      .control input[type="checkbox"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2 7.5l3.2 3.3L12 2.6' fill='none' stroke='%23c02000' stroke-width='2.4'/%3E%3C/svg%3E"); }
+      .control input[type="radio"] { border-radius: 50%; }
+      .control input[type="radio"]:checked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Ccircle cx='7' cy='7' r='3.6' fill='%23c02000'/%3E%3C/svg%3E"); }
+      .control input:focus-visible, .control select:focus-visible { outline: 1px dotted var(--edge-colour); outline-offset: 1px; }
+      .control select { appearance: none; -webkit-appearance: none; border-radius: 0; padding: 1px 26px 1px 5px; color: var(--text-colour);
+        background: var(--field-bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect x='.5' y='.5' width='19' height='19' fill='%23d8d8d8' stroke='%23000'/%3E%3Cpath d='M1.5 18.5v-17h17' fill='none' stroke='%23fff'/%3E%3Cpath d='M18.5 1.5v17h-17' fill='none' stroke='%23777'/%3E%3Cpath d='M5 6h10M5 10h10M5 14h10' stroke='%23000' stroke-width='1.6'/%3E%3C/svg%3E") right 1px center / 18px 18px no-repeat; }
+      /* The pointer is RISC OS's: a blue arrow. */
+      #desktop { --pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='24' viewBox='0 0 20 24'%3E%3Cpath d='M1.5 1.5v17.2l4.4-4 3.2 7.4 3-1.3-3.2-7.3h6.3z' fill='%2300a0e8' stroke='%23002a50' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E") 1 1, default; cursor: var(--pointer); }
+      /* (Or the pointer the user's own system draws, if Configure's Windows pane says so.) */
+      #desktop.system-pointer { --pointer: default; }
+      #desktop button, #desktop .entry, #desktop .item, #desktop .icon, #desktop select, #desktop label, #desktop .titlebar, #desktop canvas { cursor: var(--pointer); }
+      /* The backdrop and the insides of viewers carry the grain too. */
+      #desktop, .window[data-kind="icons"] .content, .window[data-kind="table"] .content { background-image: var(--texture); }
+      /* The backdrop: a texture repeated, or a picture stretched over the screen or set in the middle of it. */
+      #desktop[data-backdrop="tiled"] { background-image: var(--backdrop-picture); background-repeat: repeat; }
+      #desktop[data-backdrop="scaled"] { background-image: var(--backdrop-picture); background-size: cover; background-position: center; background-repeat: no-repeat; }
+      #desktop[data-backdrop="centred"] { background-image: var(--backdrop-picture); background-position: center; background-repeat: no-repeat; }
+      /* A toolbar: a row of controls under the title bar, as any window may have; and a status line along the bottom. */
+      .window > .toolbar { grid-column: 1 / -1; grid-row: 2; width: 0; min-width: 100%; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 4px;
+        border-bottom: 1px solid var(--edge-colour); background: var(--window-bg) var(--texture); font: var(--font-size)/1.4 var(--font, var(--desktop-font)), sans-serif; }
+      .window.has-toolbar > .content, .window.has-toolbar > .vbar { grid-row: 3; }
+      .window.has-toolbar > .hbar, .window.has-toolbar.barred > .resize { grid-row: 4; }
+      .toolbar button { font: inherit; padding: 1px 8px; border: 1px solid var(--edge-colour); background: var(--button-bg) var(--texture); color: var(--text-colour); border-radius: var(--button-radius); box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--button-bevel-dark); white-space: nowrap; }
+      .toolbar button:active:not(:disabled) { background-color: var(--button-pressed-bg); box-shadow: inset 1px 1px 0 var(--button-bevel-dark), inset -1px -1px 0 var(--bevel-light); }
+      .toolbar button:disabled, .window .buttons button:disabled, .form-body.placed .gadget > button:disabled, .form-body button.here:disabled { color: var(--disabled-colour); }
+      /* A toolbar button drawn as a sprite (the Filer's): little padding, faded when greyed, sunk when it is a switch that is on. */
+      .toolbar button.bar-sprite { padding: 2px; display: inline-flex; }
+      .toolbar button.bar-sprite img.sprite { width: 22px; height: 22px; }
+      .toolbar button.bar-sprite:disabled img.sprite { opacity: 0.35; }
+      .toolbar button.bar-sprite.on { background-color: var(--button-pressed-bg); box-shadow: inset 1px 1px 0 var(--button-bevel-dark), inset -1px -1px 0 var(--bevel-light); }
+      .toolbar p { margin: 0 4px; white-space: nowrap; }
+      /* (A toolbar's rows wrap when the window is narrow: a control goes down whole, a field no narrower than its label and 60 pixels of input.) */
+      .toolbar .control.field { flex: 1; } .toolbar .control.field input { flex: 1; width: 60px; min-width: 60px; }
+      .toolbar .control span:first-child { min-width: 0 !important; white-space: nowrap; }
+      .toolbar .control span:empty { display: none; }
+      .window > .status { grid-column: 1 / -1; grid-row: 9; width: 0; min-width: 100%; box-sizing: border-box; display: none; padding: 0 22px 0 8px; border-top: 1px solid var(--edge-colour);
+        background: var(--status-bg); font: var(--small-font-size)/18px var(--font, var(--desktop-font)), sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .window.has-status > .status { display: block; }
+      /* Document windows: a frame showing a cleaned document (or a framed site), with one scroll bar, as a terminal has. */
+      .window[data-kind="document"] .content { background: var(--paper-bg); padding: 0; width: 720px; height: 440px; display: grid; }
+      .window[data-kind="document"] iframe { grid-area: 1 / 1; width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+      .window[data-kind="document"].framed iframe.reader, .window[data-kind="document"].framed > .vbar > * { visibility: hidden; }
+      .window[data-kind="document"] > .hbar { display: none; }
+      .window[data-kind="document"] > .vbar { margin-bottom: var(--scroll-width); }
+      .window[data-kind="document"].barred > .resize { grid-row: 2; align-self: end; border-left: 1px solid var(--edge-colour); border-top: 1px solid var(--edge-colour); background: var(--slider-bg); }
+      .window[data-kind="document"].has-toolbar.barred > .resize { grid-row: 3; }
+      .window.ask-open p { overflow-wrap: anywhere; }
+      /* Tabs: windows that share a frame. Only the tab in front is shown; the strip of
+         tabs sits under its title bar, and everything else in it moves down a row. Never in Classic. */
+      .window.tab-hidden { display: none; }
+      .window > .tabstrip { grid-column: 1 / -1; grid-row: 2; width: 0; min-width: 100%; box-sizing: border-box; height: var(--tab-strip-height); display: flex; align-items: flex-end; gap: 2px; padding: 0 4px;
+        overflow: hidden; background: var(--tab-strip-bg) var(--texture); box-shadow: inset 0 -1px 0 var(--tab-line); border-bottom: 0; touch-action: none; }
+      .window.tabbed > .toolbar { grid-row: 3; }
+      .window.tabbed > .content, .window.tabbed > .vbar { grid-row: 3; }
+      .window.tabbed.has-toolbar > .content, .window.tabbed.has-toolbar > .vbar { grid-row: 4; }
+      .window.tabbed > .hbar, .window.tabbed.barred > .resize { grid-row: 4; }
+      .window.tabbed.has-toolbar > .hbar, .window.tabbed.has-toolbar.barred > .resize { grid-row: 5; }
+      .window[data-kind="terminal"].tabbed.barred > .resize, .window[data-kind="document"].tabbed.barred > .resize { grid-row: 3; }
+      .window[data-kind="document"].tabbed.has-toolbar.barred > .resize { grid-row: 4; }
+      .tabstrip .tab, .tab-ghost { flex: 0 1 var(--tab-width); min-width: 56px; height: calc(var(--tab-strip-height) - 4px); margin-bottom: 1px; box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 2px 0 8px;
+        background: var(--tab-bg) var(--texture); color: var(--tab-colour); border: 1px solid var(--tab-line); border-bottom: 0; border-radius: var(--tab-radius); box-shadow: var(--tab-shadow);
+        font: var(--small-font-size)/1 var(--font, var(--desktop-font)), sans-serif; white-space: nowrap; }
+      .tabstrip .tab.active, .tab-ghost { height: calc(var(--tab-strip-height) - 2px); margin-bottom: 0; background-color: var(--tab-active-bg); color: var(--tab-active-colour); box-shadow: var(--tab-active-shadow); }
+      .tabstrip .tab-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      .tabstrip .tab-close { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 2px; background: none; color: inherit; font: bold 13px/16px var(--font, var(--desktop-font)), sans-serif; opacity: 0.7; }
+      .tabstrip .tab-close::before { content: "\00d7"; }
+      .tabstrip .tab-close:hover { opacity: 1; background: rgb(0 0 0 / 12%); }
+      .tab-ghost { position: fixed; z-index: 100000; pointer-events: none; opacity: 0.85; }
+      /* An entry that leads on: a solid arrow at the right. */
+      .menu-panel .entry.leads::after { content: ""; top: 50%; margin-top: -5px; border: 5px solid transparent; border-left: 7px solid currentColor; border-right: 0; }
+    </style>
+  </head>
+  <body data-boot="booting" data-view="console" data-splash>
+    <div id="desktop">
+      <div id="windows"></div>
+      <nav id="iconbar" aria-label="Icon bar"><div id="iconbar-left"></div><div id="iconbar-right"></div><div id="iconbar-system"></div></nav>
+    </div>
+    <div id="saving" role="status" hidden>Saving to Dropbox…</div>
+    <div id="signed-out" role="alert" hidden>Your session with OSSys's server has ended. <button id="sign-in-again" type="button">Sign in again</button></div>
+    <div id="splash" aria-hidden="true">
+      <div id="splash-card">
+        <svg class="splash-logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3130 1116" role="img" aria-label="OSSys"><g id="ossys-logo"><path d="M624.91 198.82 A303.50 303.50 0 0 1 624.91 573.18" fill="none" stroke="#0A3D8F" stroke-width="165.00"/><path d="M573.18 624.91 A303.50 303.50 0 0 1 198.82 624.91" fill="none" stroke="#0A3D8F" stroke-width="165.00"/><path d="M147.09 573.18 A303.50 303.50 0 0 1 147.09 198.82" fill="none" stroke="#0A3D8F" stroke-width="165.00"/><path d="M198.82 147.09 A303.50 303.50 0 0 1 573.18 147.09" fill="none" stroke="#0A3D8F" stroke-width="165.00"/><circle cx="386.00" cy="386.00" r="107.69" fill="#FFBB00"/><g fill="#0A3D8F"><path d="M1128 772Q1026 772 956.5 740Q887 708 851.5 652.5Q816 597 816 525H996Q996 551 1010.5 572.5Q1025 594 1054 606Q1083 618 1128 618Q1167 618 1194.5 608Q1222 598 1236.5 580Q1251 562 1251 537Q1251 505 1224 487.5Q1197 470 1133 465L1086 461Q973 451 906 390Q839 329 839 228Q839 156 872.5 105Q906 54 967 27Q1028 0 1111 0Q1201 0 1263.5 30Q1326 60 1359 114.5Q1392 169 1392 241H1212Q1212 217 1200 197Q1188 177 1165.5 165.5Q1143 154 1111 154Q1081 154 1060.5 163.5Q1040 173 1029.5 190Q1019 207 1019 228Q1019 256 1038 276Q1057 296 1104 300L1151 304Q1233 311 1296 339.5Q1359 368 1395 417Q1431 466 1431 537Q1431 608 1394.5 661Q1358 714 1290.5 743Q1223 772 1128 772Z"/><path d="M1757 772Q1655 772 1585.5 740Q1516 708 1480.5 652.5Q1445 597 1445 525H1625Q1625 551 1639.5 572.5Q1654 594 1683 606Q1712 618 1757 618Q1796 618 1823.5 608Q1851 598 1865.5 580Q1880 562 1880 537Q1880 505 1853 487.5Q1826 470 1762 465L1715 461Q1602 451 1535 390Q1468 329 1468 228Q1468 156 1501.5 105Q1535 54 1596 27Q1657 0 1740 0Q1830 0 1892.5 30Q1955 60 1988 114.5Q2021 169 2021 241H1841Q1841 217 1829 197Q1817 177 1794.5 165.5Q1772 154 1740 154Q1710 154 1689.5 163.5Q1669 173 1658.5 190Q1648 207 1648 228Q1648 256 1667 276Q1686 296 1733 300L1780 304Q1862 311 1925 339.5Q1988 368 2024 417Q2060 466 2060 537Q2060 608 2023.5 661Q1987 714 1919.5 743Q1852 772 1757 772Z"/><path d="M2122 972V820H2249Q2272 820 2288 814Q2304 808 2314 794.5Q2324 781 2329 757L2453 200H2625L2480 792Q2464 860 2435.5 899.5Q2407 939 2357.5 955.5Q2308 972 2229 972ZM2297 740V600H2413V740ZM2213 740 2052 200H2234L2385 740Z"/><path d="M2878 770Q2758 770 2689 720.5Q2620 671 2615 581H2775Q2779 606 2806 624Q2833 642 2882 642Q2917 642 2942.5 631.5Q2968 621 2968 597Q2968 576 2948 562.5Q2928 549 2875 544L2837 540Q2731 529 2681 482Q2631 435 2631 364Q2631 303 2661 263.5Q2691 224 2744 204Q2797 184 2865 184Q2976 184 3044 232.5Q3112 281 3116 372H2956Q2952 347 2929 329.5Q2906 312 2863 312Q2832 312 2812.5 323Q2793 334 2793 354Q2793 375 2811.5 385Q2830 395 2871 400L2909 404Q3015 415 3072.5 462.5Q3130 510 3130 587Q3130 644 3099.5 685Q3069 726 3012.5 748Q2956 770 2878 770Z"/></g></g><rect x="0" y="1022" width="3130" height="94" rx="47" fill="#FFBB00"/></svg>
+        <div id="splash-about">
+          <strong>An operating system in your browser</strong>
+          <p>A lightweight cloud environment enabling you to be productive anywhere.</p>
+          <p class="small">Version 1.0.1<br />Copyright © 2026 Nick Brown<br />BSD 3-Clause licence</p>
+        </div>
+        <div id="splash-rule"></div>
+      </div>
+      <div id="splash-status">OSSys is starting…</div>
+      <div id="splash-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+    </div>
+    <main id="boot">
+      <h1><svg id="boot-logo" viewBox="0 0 3130 980" role="img" aria-label="OSSys"><use href="#ossys-logo" /></svg> <button id="to-desktop" type="button" hidden title="Show the desktop (F12)">Desktop</button></h1>
+      <pre id="status">booting…</pre>
+      <button id="take-over" type="button" hidden>Use OSSys in this tab instead</button>
+      <button id="off" type="button">Restart</button>
+      <div id="console" hidden></div>
+      <pre id="console-text" aria-label="OSSys console text"></pre>
+    </main>
+    <script type="module" src="/src/boot.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,4 @@
+#!/bin/sh
+# !Boot for Mechanism: its sprites, and its saved builds (.mechanism files) open in it.
+filer sprites "$APP/!Sprites"
+filer type mechanism "$APP/!Run"

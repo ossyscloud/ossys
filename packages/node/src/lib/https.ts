@@ -1,0 +1,232 @@
+// node:https: requests carried by the Net module's `http-request` (the browser's fetch; Node's own in
+// tests and the `ossys` command), so that the process needs no TLS of its own. A request is sent whole when it ends,
+// and its response is read as it arrives. What that cannot do as Node does: the browser follows redirects itself and
+// shows only the headers CORS lets a page see, and it reaches only servers that allow requests from other sites.
+// Listening is refused, as for http.
+import { nodeError } from "../errors.ts";
+import { loop } from "../loop.ts";
+import { Buffer } from "./buffer.ts";
+import { EventEmitter } from "./events.ts";
+import { HttpFailed, netHttp, readBody } from "./fetch.ts";
+import { Agent as HttpAgent, ClientRequest, IncomingMessage, OutgoingMessage, requestOptions, Server as HttpServer, type RequestOptions } from "./http.ts";
+import { viaNet } from "./netcore.ts";
+import { connect as tlsConnect } from "./tls.ts";
+import type { NetHttpBody } from "../../../abi/src/process.ts";
+
+/**
+ * Headers this path does not send. In a browser the request is a page's fetch to another site, and a header that is not
+ * CORS-safelisted makes the browser ask the server first (a preflight), which servers that never expected browsers refuse:
+ * the npm registry answers 404, so npm's own headers (npm-command, npm-auth-type, npm-session, pacote-*: its statistics)
+ * would stop every install. User-Agent too: Firefox would send it and ask first; Chromium sends its own whatever is given.
+ * Dropped here for every program, so that one runs alike in the browser and in Node.
+ */
+const CROSS_SITE_UNSENT = /^(npm-|pacote-|user-agent$)/i;
+
+/** The options that make a request one for our own TLS (below), and that keep apart an agent's connections. */
+const TLS_OPTIONS = ["ca", "cert", "key", "pfx", "passphrase", "ciphers", "ecdhCurve", "minVersion", "maxVersion", "secureProtocol", "rejectUnauthorized", "checkServerIdentity", "servername", "secureContext", "ALPNProtocols"] as const;
+
+export class Agent extends HttpAgent {
+  constructor(options?: ConstructorParameters<typeof HttpAgent>[0]) {
+    super(options);
+    this.defaultPort = 443;
+    this.protocol = "https:";
+  }
+  /** A TLS connection of our own (used only when a request goes by tls.connect: see request below). */
+  override createConnection(o: RequestOptions): never {
+    const host = o.host ?? "localhost";
+    return tlsConnect({ ...o, host, port: Number(o.port ?? 443), path: o.socketPath, servername: o.servername ?? (o.socketPath ? undefined : host) } as never) as never;
+  }
+  override getName(o: RequestOptions = {}): string {
+    let name = super.getName(o);
+    for (const k of TLS_OPTIONS) { const v = o[k]; name += `:${v === undefined ? "" : typeof v === "string" || typeof v === "boolean" ? String(v) : JSON.stringify(v)}`; }
+    return name;
+  }
+}
+export const globalAgent = new Agent({ keepAlive: true, scheduling: "lifo", timeout: 5000 });
+
+/** What a request's 'socket' event gives: a stand-in, there being no socket in this process. */
+class FetchSocket extends EventEmitter {
+  readonly encrypted = true;
+  readonly authorized = true;
+  readonly alpnProtocol = "http/1.1";
+  remoteAddress?: string;
+  remotePort?: number;
+  destroyed = false;
+  readonly #req: HttpsRequest;
+  constructor(req: HttpsRequest) { super(); this.#req = req; }
+  setTimeout(ms: number, cb?: () => void): this { this.#req.setTimeout(ms, cb); return this; }
+  setNoDelay(): this { return this; }
+  setKeepAlive(): this { return this; }
+  ref(): this { return this; }
+  unref(): this { return this; }
+  getPeerCertificate(): Record<string, never> { return {}; }
+  getProtocol(): string { return "TLSv1.3"; }
+  destroy(err?: Error): this { if (!this.destroyed) { this.destroyed = true; this.#req.destroy(err); } return this; }
+  end(): this { return this; }
+}
+
+export class HttpsRequest extends OutgoingMessage {
+  readonly method: string;
+  readonly path: string;
+  readonly host: string;
+  readonly protocol = "https:";
+  readonly agent: HttpAgent | undefined;
+  readonly reusedSocket = false;
+  aborted = false;
+  res: IncomingMessage | null = null;
+  readonly #url: string;
+  readonly #parts: Uint8Array[] = [];
+  #timer: ReturnType<typeof loop.timer> | null = null;
+  #timeoutMs = 0;
+  #done = false;
+  #body: NetHttpBody | null = null;
+
+  constructor(input: unknown, options?: unknown, cb?: (res: IncomingMessage) => void) {
+    super();
+    if (typeof options === "function") { cb = options as typeof cb; options = undefined; }
+    const o: RequestOptions = requestOptions(input, options, { protocol: "https:", port: 443 });
+    if (o.protocol !== "https:") throw nodeError("ERR_INVALID_PROTOCOL", `Protocol "${o.protocol}" not supported. Expected "https:"`, TypeError);
+    if (o.socketPath) throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "https over a Unix socket is not available in OSSys's Node (it has no TLS of its own)");
+    this.method = o.method!;
+    this.path = o.path!;
+    this.host = o.host!;
+    this.agent = o.agent instanceof HttpAgent ? o.agent : globalAgent;
+    this.useChunkedEncodingByDefault = false;
+    const h = o.host!.includes(":") ? `[${o.host}]` : o.host!;
+    this.#url = `https://${h}${Number(o.port) === 443 ? "" : `:${o.port}`}${o.path}`;
+    if (cb) this.once("response", cb);
+    const headers = o.headers;
+    if (Array.isArray(headers)) for (let i = 0; i < headers.length; i += 2) this.appendHeader(headers[i]!, headers[i + 1]!);
+    else if (headers) for (const [k, v] of Object.entries(headers)) if (v !== undefined) this.setHeader(k, v as string);
+    if (o.auth && !this.hasHeader("authorization")) this.setHeader("Authorization", `Basic ${Buffer.from(o.auth).toString("base64")}`);
+    if (o.timeout !== undefined) this.setTimeout(o.timeout);
+    if (o.signal) {
+      const s = o.signal;
+      const abort = () => this.destroy(Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" }));
+      if (s.aborted) loop.nextTick(abort, []); else s.addEventListener("abort", abort, { once: true });
+    }
+    const socket = new FetchSocket(this);
+    loop.nextTick(() => { if (!this.destroyed) this.emit("socket", socket); }, []);
+    (this as { socket: unknown }).socket = null;
+  }
+  _implicitHeader(): void { this._header = ""; }
+  _attached(): boolean { return false; }
+  _send(bytes: Uint8Array, cb?: (e?: Error | null) => void, last = false): boolean {
+    if (bytes.length) this.#parts.push(bytes);
+    if (cb) loop.nextTick(cb as never, []);
+    if (last) void this.#go();
+    return true;
+  }
+  setTimeout(ms: number, cb?: () => void): this {
+    if (cb) this.once("timeout", cb);
+    this.#timeoutMs = ms;
+    this.#arm();
+    return this;
+  }
+  #arm(): void {
+    if (this.#timer) { loop.clearTimer(this.#timer); this.#timer = null; }
+    if (this.#timeoutMs > 0 && !this.#done) { this.#timer = loop.timer(() => this.emit("timeout"), this.#timeoutMs, [], false); this.#timer.unref(); }
+  }
+  async #go(): Promise<void> {
+    const lines = this._headerLines().filter(([k]) => !/^(host|connection|content-length|transfer-encoding|keep-alive)$/i.test(k) && !CROSS_SITE_UNSENT.test(k));
+    let res;
+    try {
+      res = await netHttp({ method: this.method, url: this.#url, headers: lines, body: Buffer.concat(this.#parts) });
+    } catch (e) {
+      if (this.destroyed) return;
+      const err = e instanceof HttpFailed ? Object.assign(new Error(`${e.code === "ENOTFOUND" ? "getaddrinfo ENOTFOUND" : "request to"} ${this.host}: ${e.message}`), { code: e.code }) : (e as Error);
+      this.#finish();
+      this.emit("error", err);
+      this.emit("close");
+      return;
+    }
+    if (this.destroyed) { void res.body.dropAsync(); return; }
+    this.#arm();
+    const r = new IncomingMessage(null);
+    // The transport's fetch has already undone any content-encoding (gzip, br): the body comes as it was before, so the
+    // headers that describe the encoded body are taken away, lest a program (npm's minipass-fetch) decode it again.
+    const encoded = res.headers.some(([k, v]) => k.toLowerCase() === "content-encoding" && !/^identity$/i.test(v.trim()));
+    const raw = (encoded ? res.headers.filter(([k]) => !/^(content-encoding|content-length)$/i.test(k)) : res.headers).flat();
+    r._setHead({ major: 1, minor: 1, status: res.status, statusText: res.statusText, raw });
+    r.req = this as never;
+    this.res = r;
+    this.#body = res.body;
+    const pump = async () => {
+      try {
+        for (;;) {
+          if (this.destroyed) return;
+          const piece = await readBody(res.body);
+          this.#arm();
+          if (!piece.length) break;
+          if (!r.push(Buffer.from(piece))) await new Promise<void>((resolve) => { r._wantMore = resolve; });
+        }
+        r.complete = true;
+        r.push(null);
+      } catch (e) { r.destroy(Object.assign(new Error("aborted"), { code: "ECONNRESET", cause: e })); }
+      this.#finish();
+    };
+    r.once("end", () => { this.emit("close"); });
+    if (!this.emit("response", r)) r._dump();
+    void pump();
+  }
+  #finish(): void {
+    this.#done = true;
+    if (this.#timer) { loop.clearTimer(this.#timer); this.#timer = null; }
+    if (this.#body) { void this.#body.dropAsync(); this.#body = null; }
+  }
+  abort(): void { if (!this.aborted) { this.aborted = true; loop.nextTick(() => this.emit("abort"), []); this.destroy(); } }
+  destroy(err?: Error): this {
+    if (this.destroyed) return this;
+    this.destroyed = true;
+    this.#finish();
+    if (this.res && !this.res.complete) this.res.destroy(Object.assign(new Error("aborted"), { code: "ECONNRESET" }));
+    loop.nextTick(() => { if (err) this.emit("error", err); this.emit("close"); }, []);
+    return this;
+  }
+  setNoDelay(): void {}
+  setSocketKeepAlive(): void {}
+}
+
+/**
+ * Most requests go through the Net module's http-request (above), which needs no TLS in the process and works in the
+ * browser without the relay helper. A request goes over a TLS connection of our own (tls.connect, through the
+ * relay) when it asks what http-request cannot give: roots of its own (ca), a client certificate, its own identity
+ * check or rejectUnauthorized: false, given to it or to its agent while the relay is up; a Unix socket (socketPath);
+ * or a createConnection of its own.
+ */
+export function request(input: unknown, options?: unknown, cb?: (res: IncomingMessage) => void): HttpsRequest | ClientRequest {
+  if (typeof options === "function") { cb = options as typeof cb; options = undefined; }
+  const o = requestOptions(input, options, { protocol: "https:", port: 443 });
+  const agentOptions = (o.agent instanceof HttpAgent ? o.agent.options : {}) as Record<string, unknown>;
+  // Only what http-request cannot give: roots or a certificate of the request's own, no checking, a check of its own.
+  // (npm's agent carries rejectUnauthorized: true and null ca, cert and key: those keep to http-request.)
+  const given = (k: string) => { const v = o[k] ?? agentOptions[k]; return v !== undefined && v !== null; };
+  const wantsTls = ["ca", "cert", "key", "pfx", "checkServerIdentity", "secureContext"].some(given) || o.rejectUnauthorized === false || agentOptions.rejectUnauthorized === false;
+  if (o.protocol === "https:" && (o.socketPath || o.createConnection || (wantsTls && relayUp()))) {
+    const agent = o.agent === undefined || o.agent === true ? (o.createConnection ? undefined : globalAgent) : o.agent === false ? new Agent() : o.agent;
+    const req = new ClientRequest({ ...o, protocol: "http:", defaultPort: 443, agent }, undefined, cb);
+    req.protocol = "https:";
+    return req;
+  }
+  return new HttpsRequest(o, undefined, cb);
+}
+let relayAt = 0, relayWas = false;
+/** Whether the Net module's transport is the relay (asked at most every five seconds). */
+function relayUp(): boolean {
+  if (Date.now() - relayAt < 5000) return relayWas;
+  try { relayWas = viaNet((n) => n.status()).transport === "relay"; } catch { relayWas = false; }
+  relayAt = Date.now();
+  return relayWas;
+}
+export function get(input: unknown, options?: unknown, cb?: (res: IncomingMessage) => void): HttpsRequest | ClientRequest {
+  const req = request(input, options, cb);
+  req.end();
+  return req;
+}
+
+export function makeHttps(): Record<string, unknown> {
+  return {
+    Agent, globalAgent, request, get, Server: HttpServer,
+    createServer: () => { throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "https.createServer is not available in OSSys's Node: it has no TLS of its own, and nothing outside connects in (an http server on a Unix socket works)"); },
+  };
+}

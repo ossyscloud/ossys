@@ -1,0 +1,39 @@
+package ossys:fs@0.1.0;
+
+/// The user's storage as /home: the CloudFS module. Connecting is done by the page
+/// (the provider's own sign-in page, its tokens kept by the page, never by a program); once connected,
+/// CloudFS is mounted at /home in place of the memory volume. The Storage icon on the bar uses this
+/// interface; files are reached by path.
+interface cloud {
+  /// How the user's storage stands.
+  record cloud-status {
+    /// The provider connected, or being connected ("dropbox"); "" when none.
+    provider: string,
+    /// "none", "unavailable" (this OSSys has no provider set up), "guest" (a guest has no storage),
+    /// "connecting", "online", "offline"
+    /// (Dropbox cannot be reached: /home is the copy kept in this browser, read-only) or "reconnect"
+    /// (the provider refuses the token: connect again).
+    state: string,
+    /// Who is connected, as the provider says (a name and an address); "" when not known.
+    account: string,
+    /// Files and folders changed here and not yet saved.
+    pending: u32,
+    /// The provider to offer first: the sign-in gate's word for this user ("dropbox"), or "".
+    suggested: string,
+    /// What could not be saved since this was last asked: "<path>: <why>" each.
+    failed: list<string>,
+    /// Whether /home held files in memory when storage was connected: they are at /home/.unsaved
+    /// (still in memory, not saved), until storage is disconnected and they are /home again.
+    unsaved: bool,
+  }
+
+  status: func() -> cloud-status;
+  /// Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no
+  /// window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it
+  /// asks first if the user did not just act). Answers at once, false for a provider not known;
+  /// `status` says how it goes.
+  connect: func(provider: string, remembered: bool) -> bool;
+  /// Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this
+  /// browser forget the connection. False if none was connected.
+  disconnect: func() -> bool;
+}

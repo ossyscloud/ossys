@@ -1,0 +1,13 @@
+# The wait-path list of programs/posix/freezetest.c: the functions on its stack at its waits, recorded by
+# node packages/cli/src/freeze-list.ts programs/posix/freezetest.c. Only these are instrumented with Asyncify.
+__libc_start_main
+__original_main
+__ossys_call_signalled
+__ossys_signalled
+_start
+libc_start_main_stage2
+ossys_call
+ossys_desktop_wimp_poll
+ossys_wimp_poll
+sched_yield
+start_main

@@ -1,0 +1,9 @@
+{
+  "name": "Terminal",
+  "version": "0.2.0",
+  "program": "/apps/!Terminal/!Run",
+  "provides": ["icon:left:terminal:Terminal"],
+  "needs": ["ossys:desktop/session@0.4"],
+  "start": "demand",
+  "restart": "never"
+}
