@@ -97,8 +97,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.35.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.31.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
+    title: "Wimp", version: "0.36.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.32.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -266,6 +266,12 @@ export default {
         if (!this.open || this.kind !== "canvas") return;
         this.stays = !raise;
         screen({ type: "window-click-raise", id: this.number, raise });
+      }
+      /** A canvas drawn finer than the desktop (desktop 0.32.0): so many of its own pixels to each of the desktop's. */
+      setDensity(density: number): boolean {
+        if (!this.open || this.kind !== "canvas" || !(density >= 1 && density <= 8)) return false;
+        screen({ type: "window-density", id: this.number, density });
+        return true;
       }
       /** A popup stacked with one of its owner's other windows, directly above it (desktop 0.29.0; a RISC OS pane). */
       setPaneOf(parent: number): boolean {
@@ -611,6 +617,8 @@ export default {
       const stored = options.get(REDUCED_MOTION);
       return stored === "on" || stored === "off" ? stored : browserMotion === "on" ? "on" : "off";
     };
+    /** The screen's pixels to each of the desktop's (the read-only option display.density), as the page reports it. */
+    let density = "1";
     /** The read-only options CloudFS sets: how /home stands, and what may be offered for it. */
     const home = new Map<string, string>();
     /** Who watches which options (watch-options). */
@@ -844,6 +852,10 @@ export default {
               const was = reducedMotion();
               browserMotion = value;
               if (reducedMotion() !== was) optionSet("system.reduced-motion");
+              continue;
+            }
+            if (name === "density") {
+              if (density !== value) { density = value; optionSet("display.density"); }
               continue;
             }
             if (themeValues.get(name) === value) continue;
@@ -1410,7 +1422,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.31.0": {
+        "ossys:desktop/wimp@0.32.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -1673,6 +1685,7 @@ export default {
             // (OpenGL ES on WebGL 2, or none: the page finds out the first time it is asked.)
             : name === "system.graphics" ? graphicsOption()
             : name === "system.reduced-motion" ? reducedMotion()
+            : name === "display.density" ? density
             : name === "system.account" ? account
             // (The system's version and build: a suspended session's processes resume exactly only on the same.)
             : name === "system.version" ? OSSYS_VERSION

@@ -164,7 +164,7 @@ export interface FsCloudImpl {
   disconnect(caller: Caller): MaybePromise<boolean>;
 }
 
-// ---- ossys:desktop/wimp@0.31.0 -------------------------------------------------------
+// ---- ossys:desktop/wimp@0.32.0 -------------------------------------------------------
 
 export type DesktopError = "no-display" | "invalid" | "closed" | "interrupted";
 const T_desktop_wimp_error: TypeDesc = { k: "enum", cases: ["no-display", "invalid", "closed", "interrupted"], name: "error" };
@@ -429,6 +429,9 @@ export interface DesktopWindow extends Handle {
   /** For a canvas window: shows a pixel surface in it, in place of any shown before. `token` is what the caller's own surface_create gave it (packages/c's ossys/surface.h): a block of memory the process presents pixels to with no further call. 0 shows none. Drawing commands still work, painted over at the next present. `invalid` for a window that is not a canvas; a token the caller did not make shows nothing. */
   attachSurface(token: number): Result<void, DesktopError>;
   attachSurfaceAsync(token: number): Promise<Result<void, DesktopError>>;
+  /** For a canvas window (desktop 0.32.0): its owner draws `density` of its own pixels to each of the desktop's, across and down (1 to 8, fractions allowed), for a picture as fine as the screen: the option "display.density" says how many the screen has. The canvas is then shown at its size in its own pixels divided by `density`, and everything about it is in its own pixels: its size in window-resized and set-size, the positions of its pointer events, raw input (locked movement too) and drops. Its place (set-position, window-moved) and the window list stay in the desktop's pixels. 1 is as every canvas is at first. False, changing nothing, for a window that is not a canvas or a density out of range; a canvas with a work area (set-extent) keeps 1, and a canvas with a density other than 1 is given no work area. */
+  setDensity(density: number): boolean;
+  setDensityAsync(density: number): Promise<boolean>;
   /** For a canvas window: raw input on (true) or off. With it the owner hears key-down and key-up in place of key-press, every movement and button, the wheel, enter and leave, focus-out and pointer-lock, and reads their details with poll-input; with `text`, also text-input, which the desktop composes (dead keys, input methods). The desktop keeps F12, Ctrl-F2, Shift-Ctrl-F12, Ctrl-Alt-Left and -Right, and Ctrl-PageUp and -PageDown in a frame of tabs; the browser keeps its own. */
   setInput(raw: boolean, text: boolean): void;
   setInputAsync(raw: boolean, text: boolean): Promise<void>;
@@ -557,6 +560,8 @@ export interface DesktopWindowImpl {
   groupWith(other: number, caller: Caller): MaybePromise<boolean>;
   /** For a canvas window: shows a pixel surface in it, in place of any shown before. `token` is what the caller's own surface_create gave it (packages/c's ossys/surface.h): a block of memory the process presents pixels to with no further call. 0 shows none. Drawing commands still work, painted over at the next present. `invalid` for a window that is not a canvas; a token the caller did not make shows nothing. */
   attachSurface(token: number, caller: Caller): MaybePromise<Result<void, DesktopError>>;
+  /** For a canvas window (desktop 0.32.0): its owner draws `density` of its own pixels to each of the desktop's, across and down (1 to 8, fractions allowed), for a picture as fine as the screen: the option "display.density" says how many the screen has. The canvas is then shown at its size in its own pixels divided by `density`, and everything about it is in its own pixels: its size in window-resized and set-size, the positions of its pointer events, raw input (locked movement too) and drops. Its place (set-position, window-moved) and the window list stay in the desktop's pixels. 1 is as every canvas is at first. False, changing nothing, for a window that is not a canvas or a density out of range; a canvas with a work area (set-extent) keeps 1, and a canvas with a density other than 1 is given no work area. */
+  setDensity(density: number, caller: Caller): MaybePromise<boolean>;
   /** For a canvas window: raw input on (true) or off. With it the owner hears key-down and key-up in place of key-press, every movement and button, the wheel, enter and leave, focus-out and pointer-lock, and reads their details with poll-input; with `text`, also text-input, which the desktop composes (dead keys, input methods). The desktop keeps F12, Ctrl-F2, Shift-Ctrl-F12, Ctrl-Alt-Left and -Right, and Ctrl-PageUp and -PageDown in a frame of tabs; the browser keeps its own. */
   setInput(raw: boolean, text: boolean, caller: Caller): MaybePromise<void>;
   /** For a canvas window: the pointer's shape over it, a CSS cursor name ("crosshair", "text", "grab", "ew-resize", ...); "" for the desktop's own, "none" to hide it. */
@@ -770,7 +775,7 @@ export interface DesktopWimp extends Handle {
   /** As create-form, with controls that may be placed, grouped and given help, set out as `options` says (desktop 0.20.0). What a window template becomes. */
   createFormWith(title: string, controls: DesktopPlacedControl[], options: DesktopFormOptions): Result<DesktopWindow, DesktopError>;
   createFormWithAsync(title: string, controls: DesktopPlacedControl[], options: DesktopFormOptions): Promise<Result<DesktopWindow, DesktopError>>;
-  /** The desktop's stored options, by name ("pinboard.colour"). They are kept between sessions, as RISC OS kept its configuration in non-volatile memory. Unset is "". The backdrop is "pinboard.backdrop": the name of a texture in /sys/backdrops, "None" for a plain colour, or "Picture file" for the picture whose path is "pinboard.picture" (shown as "pinboard.picture-mode" says: "Scaled", "Tiled" or "Centred"). The theme is "desktop.theme": the name of one in /usr/themes, or the path of a directory of the user's, which a program hands over with `supply`. The look these choose is the screen's own business: it reads the image's themes and textures itself. Some options are style presets (set when "desktop.style" is set) and read as what they mean when unset: "windows.tabs" ("on" or "off"), "windows.iconise-to" ("pinboard" or "task list"), "desktop.workspaces" (1 to 9) and "iconbar.layout" (what is on the icon bar, in order: entries one to a line, a line "|" between those on the left and those on the right; an entry is an application's directory, or that and ":<name>" for one icon of an application with several, as "/apps/!Filer:Files"). "style.<option>" (not stored) is what the style in use sets that option to. "system.host-folders" (not stored) is "on" where the browser can connect a folder of the computer (choose-from-host). "system.browser" (not stored) is the browser OSSys runs in, as "Chrome 131.0.0.0". */
+  /** The desktop's stored options, by name ("pinboard.colour"). They are kept between sessions, as RISC OS kept its configuration in non-volatile memory. Unset is "". The backdrop is "pinboard.backdrop": the name of a texture in /sys/backdrops, "None" for a plain colour, or "Picture file" for the picture whose path is "pinboard.picture" (shown as "pinboard.picture-mode" says: "Scaled", "Tiled" or "Centred"). The theme is "desktop.theme": the name of one in /usr/themes, or the path of a directory of the user's, which a program hands over with `supply`. The look these choose is the screen's own business: it reads the image's themes and textures itself. Some options are style presets (set when "desktop.style" is set) and read as what they mean when unset: "windows.tabs" ("on" or "off"), "windows.iconise-to" ("pinboard" or "task list"), "desktop.workspaces" (1 to 9) and "iconbar.layout" (what is on the icon bar, in order: entries one to a line, a line "|" between those on the left and those on the right; an entry is an application's directory, or that and ":<name>" for one icon of an application with several, as "/apps/!Filer:Files"). "style.<option>" (not stored) is what the style in use sets that option to. "system.host-folders" (not stored) is "on" where the browser can connect a folder of the computer (choose-from-host). "system.browser" (not stored) is the browser OSSys runs in, as "Chrome 131.0.0.0". "display.density" (not stored; desktop 0.32.0) is how many of the screen's own pixels there are to each of the desktop's, across and down, as a decimal ("1", "1.5", "2"): the browser's device pixel ratio times the desktop's Zoom (display.scale). It follows the screen (another monitor, the browser's zoom), and its watchers hear when it changes; a canvas drawn that much finer (window.set-density) is sharp. */
   getOption(name: string): string;
   getOptionAsync(name: string): Promise<string>;
   /** Sets an option. Those the desktop itself understands take effect at once. */
@@ -896,7 +901,7 @@ export interface DesktopWimpImpl {
   createForm(title: string, controls: DesktopControl[], caller: Caller): MaybePromise<Result<DesktopWindowImpl | DesktopWindow, DesktopError>>;
   /** As create-form, with controls that may be placed, grouped and given help, set out as `options` says (desktop 0.20.0). What a window template becomes. */
   createFormWith(title: string, controls: DesktopPlacedControl[], options: DesktopFormOptions, caller: Caller): MaybePromise<Result<DesktopWindowImpl | DesktopWindow, DesktopError>>;
-  /** The desktop's stored options, by name ("pinboard.colour"). They are kept between sessions, as RISC OS kept its configuration in non-volatile memory. Unset is "". The backdrop is "pinboard.backdrop": the name of a texture in /sys/backdrops, "None" for a plain colour, or "Picture file" for the picture whose path is "pinboard.picture" (shown as "pinboard.picture-mode" says: "Scaled", "Tiled" or "Centred"). The theme is "desktop.theme": the name of one in /usr/themes, or the path of a directory of the user's, which a program hands over with `supply`. The look these choose is the screen's own business: it reads the image's themes and textures itself. Some options are style presets (set when "desktop.style" is set) and read as what they mean when unset: "windows.tabs" ("on" or "off"), "windows.iconise-to" ("pinboard" or "task list"), "desktop.workspaces" (1 to 9) and "iconbar.layout" (what is on the icon bar, in order: entries one to a line, a line "|" between those on the left and those on the right; an entry is an application's directory, or that and ":<name>" for one icon of an application with several, as "/apps/!Filer:Files"). "style.<option>" (not stored) is what the style in use sets that option to. "system.host-folders" (not stored) is "on" where the browser can connect a folder of the computer (choose-from-host). "system.browser" (not stored) is the browser OSSys runs in, as "Chrome 131.0.0.0". */
+  /** The desktop's stored options, by name ("pinboard.colour"). They are kept between sessions, as RISC OS kept its configuration in non-volatile memory. Unset is "". The backdrop is "pinboard.backdrop": the name of a texture in /sys/backdrops, "None" for a plain colour, or "Picture file" for the picture whose path is "pinboard.picture" (shown as "pinboard.picture-mode" says: "Scaled", "Tiled" or "Centred"). The theme is "desktop.theme": the name of one in /usr/themes, or the path of a directory of the user's, which a program hands over with `supply`. The look these choose is the screen's own business: it reads the image's themes and textures itself. Some options are style presets (set when "desktop.style" is set) and read as what they mean when unset: "windows.tabs" ("on" or "off"), "windows.iconise-to" ("pinboard" or "task list"), "desktop.workspaces" (1 to 9) and "iconbar.layout" (what is on the icon bar, in order: entries one to a line, a line "|" between those on the left and those on the right; an entry is an application's directory, or that and ":<name>" for one icon of an application with several, as "/apps/!Filer:Files"). "style.<option>" (not stored) is what the style in use sets that option to. "system.host-folders" (not stored) is "on" where the browser can connect a folder of the computer (choose-from-host). "system.browser" (not stored) is the browser OSSys runs in, as "Chrome 131.0.0.0". "display.density" (not stored; desktop 0.32.0) is how many of the screen's own pixels there are to each of the desktop's, across and down, as a decimal ("1", "1.5", "2"): the browser's device pixel ratio times the desktop's Zoom (display.scale). It follows the screen (another monitor, the browser's zoom), and its watchers hear when it changes; a canvas drawn that much finer (window.set-density) is sharp. */
   getOption(name: string, caller: Caller): MaybePromise<string>;
   /** Sets an option. Those the desktop itself understands take effect at once. */
   setOption(name: string, value: string, caller: Caller): MaybePromise<void>;
@@ -2384,7 +2389,7 @@ export interface DesktopResumedTerminal {
   window: DesktopWindow;
   shell: number;
 }
-const T_desktop_session_resumed_terminal: TypeDesc = { k: "record", fields: [["window", { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }], ["shell", "u32"]], name: "resumed-terminal" };
+const T_desktop_session_resumed_terminal: TypeDesc = { k: "record", fields: [["window", { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }], ["shell", "u32"]], name: "resumed-terminal" };
 
 /** Ending the session: a power over every program and the machine, so its own interface, which a process may look up only if it has been granted it. The Wimp module exports it beside `wimp`. The task manager (/apps/Utilities/!Tasks) is granted it by its service manifest.  (Our parser versions each file's package, so this one starts at 0.1.0 beside desktop.wit's 0.9.6, as windows.wit does.) */
 export interface DesktopSession extends Handle {
@@ -2698,50 +2703,50 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/wimp@0.31.0": {
-    id: "ossys:desktop/wimp@0.31.0",
+  "ossys:desktop/wimp@0.32.0": {
+    id: "ossys:desktop/wimp@0.32.0",
     funcs: [
-      { name: "create-icon", js: "createIcon", params: ["string", "string", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "side"] },
-      { name: "create-placed-icon", js: "createPlacedIcon", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "entry"] },
-      { name: "edit-bar", js: "editBar", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#bar-edit" }, err: T_desktop_wimp_error }, names: [] },
-      { name: "take-icons", js: "takeIcons", params: [], result: { k: "list", t: { k: "own", res: "ossys:desktop/wimp@0.31.0#icon" } }, names: [] },
-      { name: "create-applet", js: "createApplet", params: ["string", "u32", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "width", "side"] },
-      { name: "watch-options", js: "watchOptions", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#option-watch" }, err: T_desktop_wimp_error }, names: ["names"] },
-      { name: "create-canvas", js: "createCanvas", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height"] },
-      { name: "create-canvas-with", js: "createCanvasWith", params: ["string", "u32", "u32", T_desktop_wimp_canvas_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height", "options"] },
-      { name: "create-pinboard", js: "createPinboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "create-icon", js: "createIcon", params: ["string", "string", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "side"] },
+      { name: "create-placed-icon", js: "createPlacedIcon", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "entry"] },
+      { name: "edit-bar", js: "editBar", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#bar-edit" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "take-icons", js: "takeIcons", params: [], result: { k: "list", t: { k: "own", res: "ossys:desktop/wimp@0.32.0#icon" } }, names: [] },
+      { name: "create-applet", js: "createApplet", params: ["string", "u32", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "width", "side"] },
+      { name: "watch-options", js: "watchOptions", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#option-watch" }, err: T_desktop_wimp_error }, names: ["names"] },
+      { name: "create-canvas", js: "createCanvas", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height"] },
+      { name: "create-canvas-with", js: "createCanvasWith", params: ["string", "u32", "u32", T_desktop_wimp_canvas_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height", "options"] },
+      { name: "create-pinboard", js: "createPinboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: [] },
       { name: "request-quit", js: "requestQuit", params: [], result: "bool", names: [] },
       { name: "answer-quit", js: "answerQuit", params: ["bool"], result: null, names: ["agree"] },
-      { name: "create-form", js: "createForm", params: ["string", { k: "list", t: T_desktop_wimp_control }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls"] },
-      { name: "create-form-with", js: "createFormWith", params: ["string", { k: "list", t: T_desktop_wimp_placed_control }, T_desktop_wimp_form_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls", "options"] },
+      { name: "create-form", js: "createForm", params: ["string", { k: "list", t: T_desktop_wimp_control }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls"] },
+      { name: "create-form-with", js: "createFormWith", params: ["string", { k: "list", t: T_desktop_wimp_placed_control }, T_desktop_wimp_form_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls", "options"] },
       { name: "get-option", js: "getOption", params: ["string"], result: "string", names: ["name"] },
       { name: "set-option", js: "setOption", params: ["string", "string"], result: null, names: ["name", "value"] },
       { name: "supply", js: "supply", params: ["string", "string", { k: "list", t: "u8" }, "bool"], result: null, names: ["what", "path", "data", "more"] },
-      { name: "create-table", js: "createTable", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-table", js: "createTable", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
       { name: "power", js: "power", params: ["bool"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["restart"] },
-      { name: "create-console", js: "createConsole", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
-      { name: "create-box", js: "createBox", params: ["string", "string", { k: "option", t: "string" }, { k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title", "message", "field", "buttons"] },
-      { name: "watch-help", js: "watchHelp", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#help-watch" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "create-console", js: "createConsole", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
+      { name: "create-box", js: "createBox", params: ["string", "string", { k: "option", t: "string" }, { k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title", "message", "field", "buttons"] },
+      { name: "watch-help", js: "watchHelp", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#help-watch" }, err: T_desktop_wimp_error }, names: [] },
       { name: "type-text", js: "typeText", params: ["string"], result: null, names: ["text"] },
       { name: "rasterise", js: "rasterise", params: [{ k: "list", t: "u8" }, "string", "u32", "u32"], result: { k: "result", ok: T_desktop_wimp_pixels, err: T_desktop_wimp_error }, names: ["data", "media-type", "width", "height"] },
       { name: "measure-text", js: "measureText", params: ["string", "u32", "string"], result: "u32", names: ["text", "size", "family"] },
       { name: "set-clipboard", js: "setClipboard", params: ["string"], result: null, names: ["text"] },
       { name: "get-clipboard", js: "getClipboard", params: [], result: "string", names: [] },
-      { name: "watch-clipboard", js: "watchClipboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#clipboard-watch" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "watch-clipboard", js: "watchClipboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#clipboard-watch" }, err: T_desktop_wimp_error }, names: [] },
       { name: "starting", js: "starting", params: ["u32"], result: null, names: ["pid"] },
-      { name: "starting-soon", js: "startingSoon", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#claim" }, err: T_desktop_wimp_error }, names: [] },
-      { name: "claim-files", js: "claimFiles", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
+      { name: "starting-soon", js: "startingSoon", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#claim" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "claim-files", js: "claimFiles", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
       { name: "offer-file", js: "offerFile", params: ["string", "string"], result: "bool", names: ["path", "file-type"] },
-      { name: "use-transfers", js: "useTransfers", params: ["bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#transfers" }, err: T_desktop_wimp_error }, names: ["send", "receive"] },
+      { name: "use-transfers", js: "useTransfers", params: ["bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#transfers" }, err: T_desktop_wimp_error }, names: ["send", "receive"] },
       { name: "take-transfer", js: "takeTransfer", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_desktop_wimp_error }, names: ["number"] },
-      { name: "create-terminal", js: "createTerminal", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
-      { name: "create-icons", js: "createIcons", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
-      { name: "create-text", js: "createText", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
-      { name: "create-document", js: "createDocument", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-terminal", js: "createTerminal", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
+      { name: "create-icons", js: "createIcons", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-text", js: "createText", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-document", js: "createDocument", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
       { name: "open-url", js: "openUrl", params: ["string"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["url"] },
       { name: "choose-from-host", js: "chooseFromHost", params: ["string"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["what"] },
       { name: "offer-download", js: "offerDownload", params: ["string", "u32", "u32", "u64"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["name", "token", "writer", "since-ms"] },
-      { name: "create-save", js: "createSave", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.31.0#window" }, err: T_desktop_wimp_error }, names: ["title", "name", "sprite"] },
+      { name: "create-save", js: "createSave", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title", "name", "sprite"] },
       { name: "show-menu", js: "showMenu", params: ["string", { k: "list", t: T_desktop_wimp_menu_entry }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["title", "entries"] },
       { name: "show-menu-at", js: "showMenuAt", params: ["s32", "s32", "string", { k: "list", t: T_desktop_wimp_menu_entry }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["x", "y", "title", "entries"] },
       { name: "poll", js: "poll", params: ["s32"], result: { k: "result", ok: T_desktop_wimp_event, err: T_desktop_wimp_error }, names: ["timeout-ms"] },
@@ -2749,7 +2754,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "show", js: "show", params: ["bool"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["desktop"] },
     ],
     resources: {
-      "window": { key: "ossys:desktop/wimp@0.31.0#window", methods: [
+      "window": { key: "ossys:desktop/wimp@0.32.0#window", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "set-title", js: "setTitle", params: ["string"], result: null, names: ["title"] },
         { name: "terminal", js: "terminal", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_desktop_wimp_error }, names: [] },
@@ -2796,6 +2801,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "scroll-position", js: "scrollPosition", params: [], result: "u32", names: [] },
         { name: "group-with", js: "groupWith", params: ["u32"], result: "bool", names: ["other"] },
         { name: "attach-surface", js: "attachSurface", params: ["u32"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["token"] },
+        { name: "set-density", js: "setDensity", params: ["f32"], result: "bool", names: ["density"] },
         { name: "set-input", js: "setInput", params: ["bool", "bool"], result: null, names: ["raw", "text"] },
         { name: "set-pointer", js: "setPointer", params: ["string"], result: null, names: ["shape"] },
         { name: "set-pointer-image", js: "setPointerImage", params: [T_desktop_wimp_pixels, "u32", "u32"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["image", "hot-x", "hot-y"] },
@@ -2809,7 +2815,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "grab-pointer", js: "grabPointer", params: ["bool"], result: "bool", names: ["grab"] },
         { name: "close", js: "close", params: [], result: null, names: [] },
       ] },
-      "icon": { key: "ossys:desktop/wimp@0.31.0#icon", methods: [
+      "icon": { key: "ossys:desktop/wimp@0.32.0#icon", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "set-name", js: "setName", params: ["string"], result: null, names: ["name"] },
         { name: "draw", js: "draw", params: ["string"], result: null, names: ["commands"] },
@@ -2820,12 +2826,12 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "take-back", js: "takeBack", params: [], result: null, names: [] },
         { name: "promise", js: "promise", params: ["u32"], result: null, names: ["batch"] },
       ] },
-      "bar-edit": { key: "ossys:desktop/wimp@0.31.0#bar-edit", methods: [] },
-      "option-watch": { key: "ossys:desktop/wimp@0.31.0#option-watch", methods: [] },
-      "claim": { key: "ossys:desktop/wimp@0.31.0#claim", methods: [] },
-      "help-watch": { key: "ossys:desktop/wimp@0.31.0#help-watch", methods: [] },
-      "clipboard-watch": { key: "ossys:desktop/wimp@0.31.0#clipboard-watch", methods: [] },
-      "transfers": { key: "ossys:desktop/wimp@0.31.0#transfers", methods: [] },
+      "bar-edit": { key: "ossys:desktop/wimp@0.32.0#bar-edit", methods: [] },
+      "option-watch": { key: "ossys:desktop/wimp@0.32.0#option-watch", methods: [] },
+      "claim": { key: "ossys:desktop/wimp@0.32.0#claim", methods: [] },
+      "help-watch": { key: "ossys:desktop/wimp@0.32.0#help-watch", methods: [] },
+      "clipboard-watch": { key: "ossys:desktop/wimp@0.32.0#clipboard-watch", methods: [] },
+      "transfers": { key: "ossys:desktop/wimp@0.32.0#transfers", methods: [] },
     },
   },
   "ossys:fs/types@0.5.0": {
@@ -3206,7 +3212,7 @@ export interface InterfaceMap {
   "ossys:fs/cloud@0.1.0": FsCloud;
   "ossys:fs/cloud@0.0": FsCloud;
   "ossys:fs/cloud@0.1": FsCloud;
-  "ossys:desktop/wimp@0.31.0": DesktopWimp;
+  "ossys:desktop/wimp@0.32.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
   "ossys:desktop/wimp@0.2": DesktopWimp;
@@ -3239,6 +3245,7 @@ export interface InterfaceMap {
   "ossys:desktop/wimp@0.29": DesktopWimp;
   "ossys:desktop/wimp@0.30": DesktopWimp;
   "ossys:desktop/wimp@0.31": DesktopWimp;
+  "ossys:desktop/wimp@0.32": DesktopWimp;
   "ossys:fs/types@0.5.0": FsTypes;
   "ossys:fs/types@0.0": FsTypes;
   "ossys:fs/types@0.1": FsTypes;
@@ -3373,7 +3380,7 @@ export interface InterfaceMap {
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.1.0": FsCloudImpl;
-  "ossys:desktop/wimp@0.31.0": DesktopWimpImpl;
+  "ossys:desktop/wimp@0.32.0": DesktopWimpImpl;
   "ossys:fs/types@0.5.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.5.0": FsFileswitchImpl;
   "ossys:fs/locks@0.5.0": FsLocksImpl;

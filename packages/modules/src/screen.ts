@@ -11,6 +11,8 @@ export type ScreenCommand =
   | { type: "window-click-raise"; id: number; raise: boolean }
   /** A popup stacked with window `parent`, directly above it (set-pane-of; 0: above every window again). */
   | { type: "window-pane"; id: number; parent: number }
+  /** A canvas drawn `density` of its own pixels to each of the desktop's (set-density, desktop 0.32.0): shown that much finer. */
+  | { type: "window-density"; id: number; density: number }
   /** The keyboard to a window that a press does not raise (its focus), without bringing it forward. */
   | { type: "window-act"; id: number; act: "keyboard" }
   /** A menu with its top left here, in the desktop's pixels from the top left of the room windows have (show-menu-at). */

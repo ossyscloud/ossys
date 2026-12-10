@@ -325,6 +325,8 @@ interface Win {
   /** For the window switcher: its owner's task and a sprite for it, as the window list has them (asked of the Wimp when first wanted). */
   task?: string;
   sprite?: string;
+  /** For a canvas drawn finer than the desktop (set-density, desktop 0.32.0): its own pixels to each of the desktop's. Unset is 1. */
+  density?: number;
 }
 
 /**
@@ -944,6 +946,9 @@ export class Desktop {
     window.addEventListener("resize", () => this.#themeChanged());
     // The browser's own reduced-motion preference: the Wimp hears it with the theme's values (system.reduced-motion follows it while desktop.reduced-motion is unset).
     matchMedia(REDUCE_MOTION).addEventListener("change", () => this.#themeChanged());
+    // The screen's density, which changes without a resize when the browser's window goes to another monitor.
+    const density = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener("change", () => { this.#themeChanged(); density(); }, { once: true });
+    density();
   }
 
   /** Carries out what the Wimp module asks for. (Showing and hiding is the page's business.) */
@@ -1367,8 +1372,8 @@ export class Desktop {
       case "window-size": {
         const win = this.#open.get(command.id);
         if (!win) return;
-        win.content.style.width = `${command.width}px`;
-        win.content.style.height = `${command.height}px`;
+        win.content.style.width = `${command.width / (win.density ?? 1)}px`;
+        win.content.style.height = `${command.height / (win.density ?? 1)}px`;
         // (Held to the least width its furniture needs: the owner then hears the size it got.)
         this.#holdLeast(command.id, false);
         this.#resizers.get(command.id)?.();
@@ -1399,7 +1404,7 @@ export class Desktop {
       case "window-extent": {
         // A canvas's work area (desktop 0.25.0): made only when first asked for, so other canvases have nothing of it.
         const win = this.#open.get(command.id);
-        if (!win || win.el.dataset.kind !== "canvas" || win.el.classList.contains("popup") || (this.#live.get(command.id)?.raw && !command.surface)) return;
+        if (!win || win.el.dataset.kind !== "canvas" || win.el.classList.contains("popup") || win.density || (this.#live.get(command.id)?.raw && !command.surface)) return;
         let area = this.#extents.get(command.id);
         if (!area && !command.width) return;
         if (!area) this.#extents.set(command.id, area = new WorkArea(command.id, win.el, win.content, (event) => this.#send(event)));
@@ -1466,6 +1471,13 @@ export class Desktop {
       case "window-act": return this.#act(command.id, command.act);
       // (Desktop 0.29.0, for RISC OS's windows: a press that leaves a canvas where it is in the stack; a pane; a menu at a place.)
       case "window-click-raise": return void this.#open.get(command.id)?.el.classList.toggle("stays", !command.raise);
+      case "window-density": {
+        // (Shown at the size it has now; the canvas then holds so many more pixels, and its owner hears its size in them.)
+        const win = this.#open.get(command.id);
+        if (!win || win.el.dataset.kind !== "canvas" || this.#extents.get(command.id)?.on || (win.density ?? 1) === command.density) return;
+        win.density = command.density === 1 ? undefined : command.density;
+        return this.#resizers.get(command.id)?.();
+      }
       case "window-pane": return this.#setPane(command.id, command.parent);
       case "menu-show-at": {
         const room = this.#windows.getBoundingClientRect();
@@ -2900,7 +2912,7 @@ export class Desktop {
     canvas.setAttribute("aria-label", title);
     const el = this.#frame(id, title, "canvas", () => {
       // A new size keeps what was drawn (cut off, or with blank space added) and tells the owner.
-      const w = Math.max(16, content.clientWidth), h = Math.max(16, content.clientHeight);
+      let w = Math.max(16, content.clientWidth), h = Math.max(16, content.clientHeight);
       // (With a work area, the canvas is that, or more where the window shows more; the owner hears the size seen.)
       const area = this.#extents.get(id);
       if (area?.on && !area.surface) {
@@ -2909,6 +2921,10 @@ export class Desktop {
         if (seen) this.#send({ type: "window-resized", id, width: w, height: h });
         return;
       }
+      // (Drawn finer, its pixels are so many to each of the desktop's: it is shown at the window's size, and its owner hears its own.)
+      const n = win.density ?? 1;
+      if (n !== 1 || canvas.style.width) { canvas.style.width = n === 1 ? "" : `${w}px`; canvas.style.height = n === 1 ? "" : `${h}px`; }
+      if (n !== 1) { w = Math.round(w * n); h = Math.round(h * n); }
       if (w === canvas.width && h === canvas.height) return;
       const kept = document.createElement("canvas");
       kept.width = canvas.width;
@@ -2922,7 +2938,8 @@ export class Desktop {
     });
     const content = el.querySelector<HTMLElement>(".content")!;
     content.append(canvas);
-    this.#open.set(id, { el, content, terminal: null, data: [] });
+    const win: Win = { el, content, terminal: null, data: [] };
+    this.#open.set(id, win);
     // Made with create-canvas-with: a popup has no furniture and sits above ordinary windows;
     // a transient window is on its window's workspace and kept in front of it; it may be put where its owner says.
     if (how.popup) {
@@ -2939,7 +2956,7 @@ export class Desktop {
     // A surface, raw input and the pointer's look, when the owner asks for them; until then its handlers do nothing.
     const live = new LiveCanvas(id, canvas, {
       send: (event) => this.#send(event),
-      scale: () => this.#scale,
+      scale: () => this.#scale / (win.density ?? 1),
       hidden: () => el.hidden === true || el.classList.contains("tab-hidden") || el.classList.contains("off-workspace") || document.body.dataset.view !== "desktop",
       takesFocus: () => !how.popup,
       scrolls: () => this.#extents.get(id)?.on === true,
@@ -2961,7 +2978,7 @@ export class Desktop {
     const pointer = (phase: "down" | "up" | "move", event: PointerEvent, button: number) => {
       const box = canvas.getBoundingClientRect();
       this.#send({
-        type: "pointer", id, phase, x: Math.round((event.clientX - box.left) / this.#scale), y: Math.round((event.clientY - box.top) / this.#scale), button,
+        type: "pointer", id, phase, x: Math.round((event.clientX - box.left) * (win.density ?? 1) / this.#scale), y: Math.round((event.clientY - box.top) * (win.density ?? 1) / this.#scale), button,
         ...(event.shiftKey ? { shift: true } : {}), ...(event.ctrlKey ? { ctrl: true } : {}), ...(phase === "down" ? { clicks: clicks } : {}),
       });
     };
@@ -3268,8 +3285,8 @@ export class Desktop {
         if (!onto && other && !other.matches('.window[data-kind="icons"]') && !data.startsWith("save:")) {
           const target = Number(other.dataset.window ?? other.dataset.icon);
           // (On a canvas, where: desktop 0.28.0.)
-          const box = other.querySelector("canvas")?.getBoundingClientRect();
-          const at = box ? { x: Math.round((e.clientX - box.left) / this.#scale), y: Math.round((e.clientY - box.top) / this.#scale) } : {};
+          const box = other.querySelector("canvas")?.getBoundingClientRect(), unit = this.#scale / (this.#open.get(Number(other.dataset.window))?.density ?? 1);
+          const at = box ? { x: Math.round((e.clientX - box.left) / unit), y: Math.round((e.clientY - box.top) / unit) } : {};
           if (target !== id) this.#send({ type: "item-drop", id: target, index: -1, data, from: id, shift: e.shiftKey, icon: other.classList.contains("icon"), ...at });
           return;
         }
@@ -3800,8 +3817,8 @@ export class Desktop {
       const viewer = under?.closest<HTMLElement>('.window[data-kind="icons"]');
       if (viewer) return this.#send({ type: "item-drop", id: Number(viewer.dataset.window), index: Number(under?.closest<HTMLElement>(".item")?.dataset.index ?? -1), data: `save:${name}`, from: id });
       const other = under?.closest<HTMLElement>(".window") ?? under?.closest<HTMLElement>("#iconbar .icon");
-      const box = (other?.querySelector("canvas") ?? other)?.getBoundingClientRect();
-      const at = e && box ? { x: Math.round((e.clientX - box.left) / this.#scale), y: Math.round((e.clientY - box.top) / this.#scale) } : {};
+      const box = (other?.querySelector("canvas") ?? other)?.getBoundingClientRect(), unit = this.#scale / (this.#open.get(Number(other?.dataset.window))?.density ?? 1);
+      const at = e && box ? { x: Math.round((e.clientX - box.left) / unit), y: Math.round((e.clientY - box.top) / unit) } : {};
       this.#send({ type: "save-drop", id: Number(other?.dataset.window ?? other?.dataset.icon ?? 0), icon: other?.classList.contains("icon") === true, name, from: id, ...at });
     };
     const cancel = () => end(null);
@@ -4626,6 +4643,8 @@ export class Desktop {
       ["backdrop", this.#theme.backdrop],
       // (Not the theme's: the browser's reduced-motion preference, which the Wimp keeps apart.)
       ["reduced-motion", matchMedia(REDUCE_MOTION).matches ? "on" : "off"],
+      // (Nor this: the screen's pixels to each of the desktop's, which the Wimp gives as display.density.)
+      ["density", String(+(devicePixelRatio * this.#scale).toFixed(3))],
     ];
     probe.remove();
     return values;

@@ -18,6 +18,11 @@
   next click locks again while SDL is still in relative mode. Meanwhile movements are made
   relative from the positions. Cursors are CSS cursors or pictures.
 
+  High density. A surface made with a density above 1 (SDL_ossysvideo.c: a high-density window) is
+  a canvas told so (window.set-density): the desktop shows it that much finer, and its sizes,
+  positions and movements come in its pixels, which are made the window's points here (sizes
+  rounded, positions down), and sizes go out in its pixels. Any other surface is untouched.
+
   The clipboard, titles, sizes, closing (asked first, as SDL expects) and focus are real. Files
   dropped on a window (the Wimp's item-drop, from a Filer viewer) become SDL_DROPFILE, one a path;
   a program may show the desktop's menu (SDL_ossys.h), whose choice comes back as an SDL event.
@@ -59,7 +64,8 @@ struct OSSYS_HopSurface
     char *title;         /* until the window is opened */
     Uint32 shown_at;     /* SDL_GetTicks when it was made */
     SDL_bool want_lock;  /* relative mode asked for before the window opened */
-    int w, h;          /* the window's canvas, as last heard */
+    int w, h;          /* the window's canvas, as last heard, in points */
+    float density;     /* its pixels to a point (1 for an ordinary window) */
     int32_t pixels;    /* the pixel surface (0: none yet) */
     int pw, ph;        /* its size */
     int32_t presented; /* the number of its last present */
@@ -199,7 +205,23 @@ static void apply_cursor(OSSYS_HopSurface *s)
     }
 }
 
-static OSSYS_HopSurface *wimp_surface_create(const char *title, int w, int h, SDL_bool resizable)
+/* A high-density surface's pixels as points (a position, rounded down) and a size in points as its pixels. */
+static int point_of(const OSSYS_HopSurface *s, int px) { return s->density > 1 ? (int)SDL_floor(px / (double)s->density) : px; }
+static int pixels_of(const OSSYS_HopSurface *s, int pt) { return s->density > 1 ? (int)(pt * (double)s->density + 0.5) : pt; }
+
+/* The screen's pixels to each of the desktop's (display.density, "1.5"), for a high-density window made now: 1 to 8. */
+static float wimp_density(void)
+{
+    const char *value = NULL;
+    double n;
+    if (ossys_desktop_wimp_get_option(wimp, "display.density", &value) != 0 || !value) {
+        return 1;
+    }
+    n = SDL_atof(value);
+    return n > 1 && n <= 8 ? (float)n : 1;
+}
+
+static OSSYS_HopSurface *wimp_surface_create(const char *title, int w, int h, SDL_bool resizable, float density)
 {
     OSSYS_HopSurface *s = (OSSYS_HopSurface *)SDL_calloc(1, sizeof(*s));
     if (!s) {
@@ -211,6 +233,7 @@ static OSSYS_HopSurface *wimp_surface_create(const char *title, int w, int h, SD
     s->w = w;
     s->h = h;
     s->resizable = resizable;
+    s->density = density > 1 ? density : 1;
     s->shown_at = SDL_GetTicks();
     /* (The desktop's window is opened by the first present: open_window.) */
     s->next = surfaces;
@@ -230,6 +253,10 @@ static int open_window(OSSYS_HopSurface *s)
         return SDL_SetError("ossys: cannot make a window (%s)", ossys_error()[0] ? ossys_error() : ossys_desktop_error_name(error));
     }
     ossys_desktop_window_id(s->window, &s->wid);
+    /* (Shown finer: its canvas is then its pixels, which SDL's framebuffer is too.) */
+    if (s->density > 1) {
+        ossys_desktop_window_set_density(s->window, s->density, NULL);
+    }
     SDL_free(s->title);
     s->title = NULL;
     /* SDL closes a window when the program says so: the close icon asks (SDL_WINDOWEVENT_CLOSE). */
@@ -323,7 +350,7 @@ static void wimp_surface_resize(OSSYS_HopSurface *s, int w, int h)
 {
     if (!s->gone && (w != s->w || h != s->h)) {
         if (s->window) {
-            ossys_desktop_window_set_size(s->window, (uint32_t)w, (uint32_t)h);
+            ossys_desktop_window_set_size(s->window, (uint32_t)pixels_of(s, w), (uint32_t)pixels_of(s, h));
         }
         s->w = w;
         s->h = h;
@@ -501,21 +528,21 @@ static void translate(const ossys_desktop_input_event_t *in)
         break;
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_MOVE:
         if ((e = push(OSSYS_HOP_MOTION, s->id)) != NULL) {
-            e->x = we->x;
-            e->y = we->y;
+            e->x = point_of(s, we->x);
+            e->y = point_of(s, we->y);
             e->mods = mods_of(in->modifiers);
             /* Locked: the movement itself. Otherwise (relative mode asked for, not yet given) made from the positions. */
-            e->dx = s->locked ? in->dx : (float)(we->x - s->last_x);
-            e->dy = s->locked ? in->dy : (float)(we->y - s->last_y);
+            e->dx = s->locked ? in->dx / s->density : (float)(e->x - s->last_x);
+            e->dy = s->locked ? in->dy / s->density : (float)(e->y - s->last_y);
         }
-        s->last_x = we->x;
-        s->last_y = we->y;
+        s->last_x = point_of(s, we->x);
+        s->last_y = point_of(s, we->y);
         break;
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_DOWN:
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_UP:
         if ((e = push(we->kind == OSSYS_DESKTOP_EVENT_KIND_POINTER_DOWN ? OSSYS_HOP_BUTTON_DOWN : OSSYS_HOP_BUTTON_UP, s->id)) != NULL) {
-            e->x = we->x;
-            e->y = we->y;
+            e->x = point_of(s, we->x);
+            e->y = point_of(s, we->y);
             e->mods = mods_of(in->modifiers);
             /* (Raw input numbers the buttons as SDL does: 1 left, 2 middle, 3 right, 4 back, 5 forward.) */
             e->button = we->button;
@@ -524,16 +551,16 @@ static void translate(const ossys_desktop_input_event_t *in)
         break;
     case OSSYS_DESKTOP_EVENT_KIND_WHEEL:
         if ((e = push(OSSYS_HOP_WHEEL, s->id)) != NULL) {
-            e->x = we->x;
-            e->y = we->y;
+            e->x = point_of(s, we->x);
+            e->y = point_of(s, we->y);
             e->dx = in->dx;
             e->dy = in->dy;
             e->mods = mods_of(in->modifiers);
         }
         break;
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_ENTER:
-        s->last_x = we->x;
-        s->last_y = we->y;
+        s->last_x = point_of(s, we->x);
+        s->last_y = point_of(s, we->y);
         push(OSSYS_HOP_ENTER, s->id);
         break;
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_LEAVE:
@@ -543,11 +570,11 @@ static void translate(const ossys_desktop_input_event_t *in)
         s->locked = we->text && SDL_strcmp(we->text, "on") == 0 ? SDL_TRUE : SDL_FALSE;
         break;
     case OSSYS_DESKTOP_EVENT_KIND_WINDOW_RESIZED:
-        s->w = we->x;
-        s->h = we->y;
+        s->w = s->density > 1 ? (int)(we->x / (double)s->density + 0.5) : we->x;
+        s->h = s->density > 1 ? (int)(we->y / (double)s->density + 0.5) : we->y;
         if ((e = push(OSSYS_HOP_RESIZED, s->id)) != NULL) {
-            e->x = we->x;
-            e->y = we->y;
+            e->x = s->w;
+            e->y = s->h;
         }
         break;
     case OSSYS_DESKTOP_EVENT_KIND_CLOSE_REQUEST:
@@ -771,6 +798,7 @@ const OSSYS_Hop OSSYS_hop_wimp = {
     wimp_get_clipboard,
     wimp_cursor_set,
     wimp_relative_mode,
+    wimp_density,
 };
 
 #endif /* SDL_VIDEO_DRIVER_OSSYS */

@@ -82,10 +82,11 @@ static int set_size(OSSYS_HopSurface *s, int w, int h)
     return 0;
 }
 
-static OSSYS_HopSurface *null_surface_create(const char *title, int w, int h, SDL_bool resizable)
+static OSSYS_HopSurface *null_surface_create(const char *title, int w, int h, SDL_bool resizable, float density)
 {
     OSSYS_HopSurface *s = (OSSYS_HopSurface *)SDL_calloc(1, sizeof(*s));
     (void)title;
+    (void)density; /* (always 1: this hop has no density) */
     (void)resizable;
     if (!s) {
         SDL_OutOfMemory();
@@ -266,6 +267,7 @@ const OSSYS_Hop OSSYS_hop_null = {
     null_get_clipboard,
     NULL, /* (no pointer to give a look) */
     NULL, /* (nor to lock) */
+    NULL, /* (one pixel to a point) */
 };
 
 #endif /* SDL_VIDEO_DRIVER_OSSYS */

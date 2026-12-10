@@ -1,4 +1,4 @@
-package ossys:desktop@0.31.0;
+package ossys:desktop@0.32.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -629,6 +629,16 @@ interface wimp {
     /// 0 shows none. Drawing commands still work, painted over at the next present. `invalid` for
     /// a window that is not a canvas; a token the caller did not make shows nothing.
     attach-surface: func(token: u32) -> result<_, error>;
+    /// For a canvas window (desktop 0.32.0): its owner draws `density` of its own pixels to each
+    /// of the desktop's, across and down (1 to 8, fractions allowed), for a picture as fine as the
+    /// screen: the option "display.density" says how many the screen has. The canvas is then shown
+    /// at its size in its own pixels divided by `density`, and everything about it is in its own
+    /// pixels: its size in window-resized and set-size, the positions of its pointer events, raw
+    /// input (locked movement too) and drops. Its place (set-position, window-moved) and the
+    /// window list stay in the desktop's pixels. 1 is as every canvas is at first. False, changing
+    /// nothing, for a window that is not a canvas or a density out of range; a canvas with a work
+    /// area (set-extent) keeps 1, and a canvas with a density other than 1 is given no work area.
+    set-density: func(density: f32) -> bool;
     /// For a canvas window: raw input on (true) or off. With it the owner hears
     /// key-down and key-up in place of key-press, every movement and button, the wheel, enter
     /// and leave, focus-out and pointer-lock, and reads their details with poll-input; with
@@ -831,7 +841,11 @@ interface wimp {
   /// an application with several, as "/apps/!Filer:Files"). "style.<option>" (not stored)
   /// is what the style in use sets that option to. "system.host-folders" (not stored) is "on"
   /// where the browser can connect a folder of the computer (choose-from-host). "system.browser" (not stored) is the
-  /// browser OSSys runs in, as "Chrome 131.0.0.0".
+  /// browser OSSys runs in, as "Chrome 131.0.0.0". "display.density" (not stored; desktop 0.32.0)
+  /// is how many of the screen's own pixels there are to each of the desktop's, across and down,
+  /// as a decimal ("1", "1.5", "2"): the browser's device pixel ratio times the desktop's Zoom
+  /// (display.scale). It follows the screen (another monitor, the browser's zoom), and its
+  /// watchers hear when it changes; a canvas drawn that much finer (window.set-density) is sharp.
   get-option: func(name: string) -> string;
   /// Sets an option. Those the desktop itself understands take effect at once.
   set-option: func(name: string, value: string);

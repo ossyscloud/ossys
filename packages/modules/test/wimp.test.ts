@@ -425,6 +425,25 @@ describe("Wimp", () => {
     expect(await win.value.setExtentAsync(0, 0)).toBe(true);
   });
 
+  it("desktop 0.32.0: the screen's density as a read-only option its watchers hear; a canvas drawn finer", async () => {
+    expect(await wimp.getOptionAsync("display.density")).toBe("1");
+    const watch = await other.watchOptionsAsync(["display.density"]);
+    if (!watch.ok) throw new Error(watch.error);
+    host.user({ type: "theme-values", values: [["density", "2"]] });
+    expect(await wimp.getOptionAsync("display.density")).toBe("2");
+    expect(await other.pollAsync(0)).toMatchObject({ ok: true, value: { kind: "option-changed", text: "display.density" } });
+    await other.setOptionAsync("display.density", "3");
+    expect(await wimp.getOptionAsync("display.density")).toBe("2");
+    const win = await (await client.lookupAsync<DesktopWimp>("ossys:desktop/wimp@0.32")).createCanvasAsync("Page", 400, 300);
+    if (!win.ok) throw new Error(win.error);
+    const id = await win.value.idAsync();
+    expect(await win.value.setDensityAsync(1.5)).toBe(true);
+    expect(host.displayed.at(-1)).toEqual({ type: "window-density", id, density: 1.5 });
+    const box = await wimp.createTerminalAsync("Not a canvas", 80, 24);
+    if (!box.ok) throw new Error(box.error);
+    expect([await win.value.setDensityAsync(0.5), await win.value.setDensityAsync(9), await box.value.setDensityAsync(2)]).toEqual([false, false, false]);
+  });
+
   it("desktop 0.28.0: a surface's work area, scrolled by the owner; a drag out of a canvas always ends in item-sent; Ctrl on icons and menus", async () => {
     const win = await wimp.createCanvasAsync("Text", 300, 200);
     const mine = await wimp.createCanvasAsync("Other text", 100, 100);

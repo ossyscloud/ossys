@@ -15,6 +15,13 @@
   The screen's size is the desktop's when the hop can tell it (the Wimp's theme.desktop-width
   and -height), else SDL_OSSYS_SCREEN ("1280x800"), else 1024 by 768.
 
+  High density. A window made with SDL_WINDOW_ALLOW_HIGHDPI on a screen with more than one pixel to
+  each of the desktop's (the Wimp's display.density, read as the window is made) is as SDL's own
+  drivers make one on a dense screen: its size, the display modes and the pointer are in points
+  (the desktop's pixels), and SDL_GetWindowSizeInPixels, the renderer's output size and the
+  framebuffer (SDL_GetWindowSurface) are in pixels, density times as many. The desktop shows its
+  canvas that much finer. Any other window is exactly as before: one pixel to a point.
+
   This file is part of OSSys's port of SDL (toolchains/ports/sdl2), under SDL's own zlib licence.
 */
 #include "../../SDL_internal.h"
@@ -92,10 +99,14 @@ static int OSSYS_SetDisplayMode(_THIS, SDL_VideoDisplay *display, SDL_DisplayMod
 
 static int OSSYS_CreateWindow(_THIS, SDL_Window *window)
 {
+    OSSYS_VideoData *video = (OSSYS_VideoData *)_this->driverdata;
     OSSYS_WindowData *data = (OSSYS_WindowData *)SDL_calloc(1, sizeof(*data));
-    (void)_this;
     if (!data) {
         return SDL_OutOfMemory();
+    }
+    data->density = 1;
+    if ((window->flags & SDL_WINDOW_ALLOW_HIGHDPI) && video->hop->density) {
+        data->density = video->hop->density();
     }
     window->driverdata = data;
     /* The surface is made when the window is shown (SDL shows it next unless it was made hidden); the
@@ -119,7 +130,7 @@ static void OSSYS_ShowWindow(_THIS, SDL_Window *window)
     if (data->surface) {
         return;
     }
-    data->surface = video->hop->surface_create(window->title, window->w, window->h, (window->flags & SDL_WINDOW_RESIZABLE) ? SDL_TRUE : SDL_FALSE);
+    data->surface = video->hop->surface_create(window->title, window->w, window->h, (window->flags & SDL_WINDOW_RESIZABLE) ? SDL_TRUE : SDL_FALSE, data->density);
     if (!data->surface) {
         return;
     }
@@ -182,6 +193,20 @@ static void OSSYS_SetWindowSize(_THIS, SDL_Window *window)
     }
 }
 
+/* A high-density window's pixels: density to each point, rounded as the desktop rounds its canvas. */
+static void OSSYS_GetWindowSizeInPixels(_THIS, SDL_Window *window, int *w, int *h)
+{
+    OSSYS_WindowData *data = (OSSYS_WindowData *)window->driverdata;
+    (void)_this;
+    if (data && data->density > 1) {
+        *w = (int)(window->w * (double)data->density + 0.5);
+        *h = (int)(window->h * (double)data->density + 0.5);
+    } else {
+        *w = window->w;
+        *h = window->h;
+    }
+}
+
 static void OSSYS_SetWindowResizable(_THIS, SDL_Window *window, SDL_bool resizable)
 {
     OSSYS_VideoData *video = (OSSYS_VideoData *)_this->driverdata;
@@ -207,9 +232,9 @@ static int OSSYS_CreateWindowFramebuffer(_THIS, SDL_Window *window, Uint32 *form
     data->fb_w = w;
     data->fb_h = h;
     data->fb_pitch = w * 4;
-    /* The surface follows: a window SDL resized (full screen, or the program's own SDL_SetWindowSize). */
+    /* The surface follows: a window SDL resized (full screen, or the program's own SDL_SetWindowSize). (The hop is told points.) */
     if (data->surface) {
-        video->hop->surface_resize(data->surface, w, h);
+        video->hop->surface_resize(data->surface, window->w, window->h);
     }
     *format = OSSYS_FORMAT;
     *pixels = data->framebuffer;
@@ -417,6 +442,7 @@ static SDL_VideoDevice *create(const OSSYS_Hop *hop)
     device->SetWindowTitle = OSSYS_SetWindowTitle;
     device->SetWindowSize = OSSYS_SetWindowSize;
     device->SetWindowResizable = OSSYS_SetWindowResizable;
+    device->GetWindowSizeInPixels = OSSYS_GetWindowSizeInPixels;
     device->CreateWindowFramebuffer = OSSYS_CreateWindowFramebuffer;
     device->UpdateWindowFramebuffer = OSSYS_UpdateWindowFramebuffer;
     device->DestroyWindowFramebuffer = OSSYS_DestroyWindowFramebuffer;

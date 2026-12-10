@@ -19,6 +19,7 @@ typedef struct
 {
     OSSYS_HopSurface *surface; /* NULL while the window is hidden */
     Uint32 surface_id;
+    float density;             /* pixels to a point: 1, or above for a high-density window (SDL_WINDOW_ALLOW_HIGHDPI) */
     Uint8 *framebuffer;        /* XBGR8888, what SDL draws into */
     int fb_w, fb_h, fb_pitch;
     SDL_bool presented;        /* the program has presented a frame (until then a shown window is not opened on the desktop) */

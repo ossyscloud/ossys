@@ -10,6 +10,11 @@
     wimp  (SDL_ossyshop_wimp.c)  the desktop: a canvas window of the Wimp for each surface,
                                  showing a pixel surface, with raw input.
 
+  Sizes and positions are the SDL window's: its points, which are its pixels unless it is a
+  high-density window (SDL_WINDOW_ALLOW_HIGHDPI, given a density above 1 by surface_create). Such a
+  window has `density` pixels to each point, across and down, as SDL's own drivers on dense
+  screens have it: the framebuffer, and so what surface_present is given, is in its pixels.
+
   Pixels handed to surface_present are SDL_PIXELFORMAT_XBGR8888: four bytes to a pixel, red,
   green, blue and one unused byte, in that order in memory (the order of a canvas's ImageData).
   The unused byte is undefined: the surface is opaque.
@@ -32,7 +37,7 @@ typedef enum
     OSSYS_HOP_KEY_DOWN,    /* code, key, mods, repeat */
     OSSYS_HOP_KEY_UP,      /* code, key, mods */
     OSSYS_HOP_TEXT,        /* text: what typing produced, apart from the keys (UTF-8) */
-    OSSYS_HOP_MOTION,      /* x, y: where the pointer is now, in the surface's pixels; dx, dy: how far it moved (for relative mode) */
+    OSSYS_HOP_MOTION,      /* x, y: where the pointer is now, in the window's points; dx, dy: how far it moved (for relative mode) */
     OSSYS_HOP_BUTTON_DOWN, /* button, clicks, x, y */
     OSSYS_HOP_BUTTON_UP,   /* button, x, y */
     OSSYS_HOP_WHEEL,       /* dx, dy: notches; dy positive is away from the user, dx to the right */
@@ -77,8 +82,9 @@ typedef struct OSSYS_Hop
     int (*init)(int *screen_w, int *screen_h);
     void (*quit)(void);
 
-    /* A surface of w by h pixels, shown at once (the wimp hop: shown with its first present, see there); resizable says whether the user may resize it. NULL with SDL_SetError. */
-    OSSYS_HopSurface *(*surface_create)(const char *title, int w, int h, SDL_bool resizable);
+    /* A surface for a window of w by h points, shown at once (the wimp hop: shown with its first present, see there); resizable says
+       whether the user may resize it; density is its pixels to a point (1, or what `density` said for a high-density window). NULL with SDL_SetError. */
+    OSSYS_HopSurface *(*surface_create)(const char *title, int w, int h, SDL_bool resizable, float density);
     Uint32 (*surface_id)(OSSYS_HopSurface *surface);
     /* Shows `rects` (all of it if n is 0) of the pixels (w by h, pitch bytes to a row: see the top). 0, or -1 with SDL_SetError. */
     int (*surface_present)(OSSYS_HopSurface *surface, const void *pixels, int w, int h, int pitch, const SDL_Rect *rects, int n);
@@ -109,6 +115,10 @@ typedef struct OSSYS_Hop
     /* Relative mode on or off: the pointer locked to `surface` (NULL: the one with the keyboard),
        motion events then carrying dx, dy. NULL if the screen has no such thing. */
     int (*relative_mode)(OSSYS_HopSurface *surface, SDL_bool on);
+
+    /* How many of the screen's pixels there are to each of its points (1 or more), for a window made
+       now with SDL_WINDOW_ALLOW_HIGHDPI. NULL if the screen has only one pixel to a point. */
+    float (*density)(void);
 } OSSYS_Hop;
 
 extern const OSSYS_Hop OSSYS_hop_null;

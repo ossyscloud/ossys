@@ -7,7 +7,7 @@ package ossys:desktop@0.6.0;
 /// (Our parser versions each file's package, so this one starts at 0.1.0 beside desktop.wit's
 /// 0.9.6, as windows.wit does.)
 interface session {
-  use ossys:desktop/wimp@0.31.0.{error, window};
+  use ossys:desktop/wimp@0.32.0.{error, window};
 
   /// Ends the session. Every program that asks before closing is asked first (request-quit):
   /// if one objects, nothing ends and the answer is false (the objector tells the user why).

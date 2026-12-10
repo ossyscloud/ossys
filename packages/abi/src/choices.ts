@@ -38,7 +38,7 @@ export const BOOT_PREFIXES = ["time.", "network.", "storage.", "personalities."]
 /** Names that are never stored, and that no program may set (the Wimp refuses them): what modules and the page say
  * (system.*, theme.*), what reads differently (style.*, stored.*), and what the Wimp keeps for the moment. */
 const UNSTORED_PREFIXES = ["system.", "theme.", "style.", "stored."];
-const UNSTORED = new Set(["desktop.starting", "iconbar.editing", "document.framing"]);
+const UNSTORED = new Set(["desktop.starting", "iconbar.editing", "document.framing", "display.density"]);
 
 /** Whether an option of this name is one that is stored (and may be set by a program). */
 export function isStoredOption(name: string): boolean {

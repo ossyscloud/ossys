@@ -41,7 +41,7 @@
   },
   "ossys-games": {
     "repository": "https://github.com/ossyscloud/ossys-games",
-    "commit": "da71f16dc57432640e2ed974807b3a341d283753",
+    "commit": "7b5049c73262bea29eec67eefdffaa156b064ef2",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -51,7 +51,7 @@
   },
   "ossys-agpl": {
     "repository": "https://github.com/ossyscloud/ossys-agpl",
-    "commit": "3a051c5048a4cc2385bea97f3ccc1717dfae849b",
+    "commit": "600a2a61700b0133f300cb4d429bbcdc461abfb4",
     "licence": "AGPL-3.0-or-later",
     "required": false,
     "needs": [
