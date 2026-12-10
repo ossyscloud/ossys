@@ -2,7 +2,7 @@
   "$comment": "The components OSSys is built with (`pnpm components`): each one's repository, the commit it is pinned at, its licence, whether the base needs it, and the components it builds on. `commit` is null while a component is in this tree, at `path`.",
   "ossys-gnu": {
     "repository": "https://github.com/ossyscloud/ossys-gnu",
-    "commit": "88c67ed9f6f65ad1f1ec6e161c819a1ac055a69c",
+    "commit": "77728a5601afb4b26083bf8819fde45d85cc80de",
     "licence": "GPL-3.0-or-later",
     "required": true,
     "needs": [
@@ -11,7 +11,7 @@
   },
   "webdog": {
     "repository": "https://github.com/ossyscloud/webdog",
-    "commit": "b3e8408ee6181506bdf900f29c45d8df1ba5f259",
+    "commit": "f0e80a1b8212739f3f29dd82d5646039d0096319",
     "licence": "GPL-2.0-only",
     "required": false,
     "needs": [
@@ -21,7 +21,7 @@
   },
   "ossys-lgpl": {
     "repository": "https://github.com/ossyscloud/ossys-lgpl",
-    "commit": "09e708be358b5eee03cdffbb92435b26ffe00977",
+    "commit": "8b999af849d1c079ffd0b0863caef17f777b1a3d",
     "licence": "LGPL-2.1-or-later",
     "required": false,
     "needs": [
@@ -30,7 +30,7 @@
   },
   "ossys-gtk-apps": {
     "repository": "https://github.com/ossyscloud/ossys-gtk-apps",
-    "commit": "61727c51fd3277efde2220651f2c4fca0ac82b37",
+    "commit": "9dc460862fd9047b89fb317f75d2ba3fb1dd476c",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -41,7 +41,7 @@
   },
   "ossys-games": {
     "repository": "https://github.com/ossyscloud/ossys-games",
-    "commit": "6abc33b0fc1b11357e541a6a4ba75c67435f1f09",
+    "commit": "d4ad7138295c152cb99f3d56a0db21d8c29cb845",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -51,7 +51,7 @@
   },
   "ossys-agpl": {
     "repository": "https://github.com/ossyscloud/ossys-agpl",
-    "commit": "7372b484738fe87fdab516dae2666aa43f901bac",
+    "commit": "3a051c5048a4cc2385bea97f3ccc1717dfae849b",
     "licence": "AGPL-3.0-or-later",
     "required": false,
     "needs": [
@@ -60,7 +60,7 @@
   },
   "ossys-iconsets": {
     "repository": "https://github.com/ossyscloud/ossys-iconsets",
-    "commit": "7cdad30b7ce548b55be45b4509e15e0010664175",
+    "commit": "4d5938de427e4df506ed13be303fc8d8f97035c9",
     "licence": "GPL-3.0-only",
     "required": false,
     "needs": [

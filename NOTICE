@@ -14,8 +14,9 @@ components/<name>
     personality, under OSSys's own BSD 3-Clause licence). In a checkout of
     the base a component is at components/<name>, or fetched into
     .cache/components/<name>. Each has its own LICENSE and a NOTICE saying
-    which of its files are under which licence: its recipes, scripts and
-    tests are OSSys's own (BSD-3-Clause); a patch, or a file derived from a
+    which of its files are under which licence: its recipes, scripts,
+    applications and tests, OSSys's own, are under the component's licence
+    (ossys-riscos's being this one); a patch, or a file derived from a
     program or compiled into it as part of it, is under that program's
     licence. ossys-iconsets is the icon set Elementary, pictures from the
     elementary-add icon theme under the GNU GPL, version 3: a separate
