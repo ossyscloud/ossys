@@ -1,6 +1,6 @@
 {
   "name": "Tasks",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "program": "/apps/Utilities/!Tasks/!Run",
   "provides": ["icon:far-right:switcher:OSSys"],
   "needs": ["ossys:system/service-admin@0.1", "ossys:desktop/session@0.3", "ossys:desktop/windows@0.1"],

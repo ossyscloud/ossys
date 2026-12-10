@@ -165,6 +165,8 @@ export interface TableDeps {
   log(message: string): void;
   /** The program of a service was started for the user (its icon used, or start-with): the desktop shows it is loading. */
   started?(pid: number): void;
+  /** A start for the user is about to be made, with no pid yet: says so, and gives what to call when the start has returned. */
+  soon?(): () => void;
   /** There is no desktop: a service with an icon is a desktop's, and stays declared, neither shown nor started (the `ossys` command). */
   headless?: boolean;
 }
@@ -260,7 +262,9 @@ export function createTable(deps: TableDeps) {
     e.held = null;
     // (The program asks for its icons as soon as it runs, and may well run before its pid has come back here.)
     if (e.icon) await e.icon.promise().catch(() => {});
-    const r = await deps.spawn(e.m, held, args);
+    // (For the user, as far as is known yet: the desktop shows a start is on its way while the program is fetched and compiled.)
+    const soon = e.wake !== null || args !== undefined ? deps.soon?.() : undefined;
+    const r = await deps.spawn(e.m, held, args).finally(() => soon?.());
     // (For the user: woken by its icon, at any moment until now, or started with arguments.)
     const byUser = e.wake !== null || args !== undefined;
     if (table.get(e.m.name) !== e) { if (typeof r !== "string") void r.kill(SIGKILL); return; }
@@ -516,12 +520,12 @@ const rel = (path: string) => path.replace(/^\/+/, "") || ".";
 
 export default {
   manifest: {
-    title: "Services", version: "0.10.0", kind: "js", entry: "modules/services", isolation: "worker",
+    title: "Services", version: "0.10.1", kind: "js", entry: "modules/services", isolation: "worker",
     exports: ["ossys:system/services@0.4.0", "ossys:system/service-admin@0.4.0"],
     grantOnly: ["ossys:system/service-admin@0.4.0"],
     imports: ["ossys:fs/fileswitch@0.3", "ossys:kernel/process@0.2", "ossys:system/env@1"],
     // (Sockets for services started on demand, and icons for those with one: looked up when first wanted.)
-    optional: ["ossys:net/local@0.2", "ossys:desktop/wimp@0.17"],
+    optional: ["ossys:net/local@0.2", "ossys:desktop/wimp@0.31"],
     events: ["ossys:system/startup", "ossys:system/shown"],
     commands: [
       { name: "services", syntax: "*services [<name>]", help: "Lists the services: name, version, state, process, what each provides, restarts. With a name, also the last lines it wrote." },
@@ -543,13 +547,13 @@ export default {
     const procs = await ctx.lookup("ossys:kernel/process@0.2");
     const vars = await ctx.lookup("ossys:system/env@1");
     /** An optional interface: looked up the first time it is wanted, and null if no module provides it (then, and from then on). */
-    const optional = <T>(name: "ossys:net/local@0.2" | "ossys:desktop/wimp@0.17") => {
+    const optional = <T>(name: "ossys:net/local@0.2" | "ossys:desktop/wimp@0.31") => {
       let found: Promise<T | null> | null = null;
       // (`again`: looked up afresh, for when the module that provided it has been loaded again and the handle held is revoked.)
       return (again = false) => (found = (again ? null : found) ?? (ctx.lookup(name) as Promise<T>).catch(() => null));
     };
     const netLocal = optional<NetLocal>("ossys:net/local@0.2");
-    const wimpOf = optional<DesktopWimp>("ossys:desktop/wimp@0.17");
+    const wimpOf = optional<DesktopWimp>("ossys:desktop/wimp@0.31");
     /** The services' icons, by id, and whether this module is polling for their events. */
     const icons = new Map<number, string>();
     let polling = false;
@@ -634,6 +638,8 @@ export default {
       if (typeof to !== "string" && --to.open === 0 && thawed.get(pid) === to) thawed.delete(pid);
     })().catch(() => {});
 
+    /** The last start by pid told to the desktop. */
+    let told: Promise<unknown> = Promise.resolve();
     const table = createTable({
       headless,
       now: () => performance.now(),
@@ -642,7 +648,12 @@ export default {
       ungrant: (program, iface) => ctx.ungrant?.(program, iface) ?? false,
       changed: (name) => { for (const w of watches) w.note(name); },
       log: (message) => ctx.log(message),
-      started: (pid) => void wimpOf().then((wimp) => wimp?.startingAsync(pid)).catch(() => {}),
+      started: (pid) => void (told = wimpOf().then((wimp) => wimp?.startingAsync(pid)).catch(() => {})),
+      soon: () => {
+        const held = wimpOf().then((wimp) => wimp?.startingSoonAsync()).catch(() => undefined);
+        // (Let go a moment later, once the start by pid has been said, so that the dots do not go out between the two.)
+        return () => void held.then(async (r) => { await new Promise((f) => setTimeout(f, 0)); await told; if (r?.ok) await r.value.dropAsync(); }).catch(() => {});
+      },
       async listen(m) {
         // (What an instance that died had started may still hold these sockets: not until it has gone.)
         await cleared;

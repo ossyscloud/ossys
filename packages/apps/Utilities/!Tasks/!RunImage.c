@@ -686,13 +686,18 @@ static void new_task(const char *line) {
   ossys_handle child = 0;
   uint32_t pid = 0;
   if (argc == 0) return;
-  if (ossys_start(argv, "/home", true, &child) == 0) {
-    /* The desktop shows it is loading until something of it appears. */
-    if (ossys_kernel_child_pid(child, &pid) == 0) ossys_desktop_wimp_starting(ossys_wimp(), pid);
+  /* The desktop shows it is loading, from before the program is fetched until something of it appears. */
+  ossys_handle soon = 0;
+  if (ossys_desktop_wimp_starting_soon(ossys_wimp(), &soon, NULL) != 0) soon = 0;
+  int failed = ossys_start(argv, "/home", true, &child);
+  const char *why = failed ? text("%s", ossys_error()) : "";
+  if (!failed && ossys_kernel_child_pid(child, &pid) == 0) ossys_desktop_wimp_starting(ossys_wimp(), pid);
+  if (soon) ossys_drop(soon);
+  if (!failed) {
     ossys_drop(child);
     return;
   }
-  box(strcmp(ossys_error(), "not-found") ? text("Could not run '%s': %s.", argv[0], ossys_error()) : text("Could not run '%s': '%s' not found.", argv[0], argv[0]), false);
+  box(strcmp(why, "not-found") ? text("Could not run '%s': %s.", argv[0], why) : text("Could not run '%s': '%s' not found.", argv[0], argv[0]), false);
 }
 
 static void show_menu(const char *title, ossys_desktop_menu_entry_t *entries, uint32_t n) {
