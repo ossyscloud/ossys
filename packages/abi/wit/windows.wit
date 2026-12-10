@@ -16,7 +16,7 @@ package ossys:desktop@0.1.0;
 /// Events come in the caller's ordinary Wimp queue (wimp.poll), while it holds a watch:
 /// windows-changed (`target` the window, `text` what changed) and workspace-changed.
 interface windows {
-  use ossys:desktop/wimp@0.30.0.{error};
+  use ossys:desktop/wimp@0.31.0.{error};
 
   /// One window, as the desktop has it now.
   record window-info {

@@ -97,8 +97,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.34.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.30.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
+    title: "Wimp", version: "0.35.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.31.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -659,6 +659,9 @@ export default {
      * told by the unstored option STARTING. Module owners are negative: never later.
      */
     const starts = new Map<number, () => void>();
+    /** Starts on their way that have no pid yet (`starting-soon`): each one's end. The dots show for these too. */
+    const soon = new Set<() => void>();
+    const waiting = () => starts.size + soon.size;
     const appeared = (owner: number) => { for (const [pid, end] of starts) if (owner >= pid) end(); };
     const register = (win: Window, title: string, caller: Caller) => {
       if (win.kind !== "terminal" || win.shown) appeared(win.owner);
@@ -895,7 +898,7 @@ export default {
         }
         if (e.type === "starting-over") {
           // The user clicked while the dots showed: whatever is still awaited, they have stopped waiting for it.
-          for (const end of [...starts.values()]) end();
+          for (const end of [...starts.values(), ...soon]) end();
           return;
         }
         if (e.type === "options") {
@@ -1407,7 +1410,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.30.0": {
+        "ossys:desktop/wimp@0.31.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -1513,17 +1516,29 @@ export default {
               clearTimeout(limit);
               starts.delete(pid);
               unwatch?.();
-              if (starts.size === 0) display.send({ type: "option", name: STARTING, value: "" });
+              if (waiting() === 0) display.send({ type: "option", name: STARTING, value: "" });
             };
             const limit = setTimeout(end, STARTING_MOST_MS);
             starts.set(pid, end);
-            if (starts.size === 1) display.send({ type: "option", name: STARTING, value: "on" });
+            if (waiting() === 1) display.send({ type: "option", name: STARTING, value: "on" });
             void procs.watchAsync(pid).then(async (w) => {
               if (!w.ok || done) { if (w.ok) void w.value.dropAsync().catch(() => {}); return end(); }
               unwatch = () => void w.value.dropAsync().catch(() => {});
               await w.value.waitReadableAsync(STARTING_MOST_MS).catch(() => {});
               end();
             }, end);
+          },
+          startingSoon(caller) {
+            const held = { owner: who(caller), drop() { end(); } };
+            const end = () => {
+              if (!soon.delete(end)) return;
+              clearTimeout(limit);
+              if (waiting() === 0) display?.send({ type: "option", name: STARTING, value: "" });
+            };
+            const limit = setTimeout(end, 4 * STARTING_MOST_MS);
+            soon.add(end);
+            if (waiting() === 1) display?.send({ type: "option", name: STARTING, value: "on" });
+            return ok(held);
           },
           watchClipboard(caller) {
             const watch = { owner: who(caller), drop() { clipboardWatches.delete(watch); } };

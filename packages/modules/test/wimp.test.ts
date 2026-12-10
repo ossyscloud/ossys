@@ -71,6 +71,12 @@ describe("Wimp", () => {
     await (await client.lookupAsync<DesktopWimp>("ossys:desktop/wimp@0.17")).startingAsync(9999);
     expect(host.displayed).toContainEqual({ type: "option", name: "desktop.starting", value: "on" });
     await expect.poll(() => host.displayed.at(-1)).toEqual({ type: "option", name: "desktop.starting", value: "" });
+    // A start with no pid yet (the kernel still fetching the program) shows the same, for as long as its claim is held.
+    const soon = await (await client.lookupAsync<DesktopWimp>("ossys:desktop/wimp@0.31")).startingSoonAsync();
+    if (!soon.ok) throw new Error(soon.error);
+    expect(host.displayed.at(-1)).toEqual({ type: "option", name: "desktop.starting", value: "on" });
+    await soon.value.dropAsync();
+    await expect.poll(() => host.displayed.at(-1)).toEqual({ type: "option", name: "desktop.starting", value: "" });
   });
 
   it("ends a start when a window is shown for the process (an X server's), or when the user clicks while the dots show", async () => {

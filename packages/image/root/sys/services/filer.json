@@ -1,6 +1,6 @@
 {
   "name": "Filer",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "program": "/apps/!Filer/!RunImage",
   "provides": ["icon:left:harddisc:Files"],
   "needs": ["ossys:system/service-admin@0.2", "ossys:desktop/session@0.6"],

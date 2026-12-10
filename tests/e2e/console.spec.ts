@@ -10,7 +10,7 @@ async function boot(page: Page) {
   // ?safe stops at the Supervisor's prompt instead of going on to start bash.
   await page.goto("/?safe");
   await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 30_000 });
-  await expect(consoleText(page)).toHaveText(/^OSSys v1\.0\.1(_\d+)? supervisor\n\n\*$/);
+  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.0(_\d+)? supervisor\n\n\*$/);
   await page.locator("#console").click();
 }
 

@@ -527,8 +527,13 @@ static uint32_t launch_program(const char *const argv[], uint32_t argc, const ch
 /* Runs a program for the user, as launch_program does, and tells the desktop it is starting: the
    page shows it is loading until something of it appears. */
 static uint32_t run_program(const char *const argv[], uint32_t argc, const char *name, const char *cwd) {
+  /* (The kernel fetches and compiles a program before there is a process: until the start returns with a pid,
+     the desktop is told that one is on its way, so the first run of a large program shows it is loading too.) */
+  ossys_handle soon = 0;
+  if (ossys_desktop_wimp_starting_soon(ossys_wimp(), &soon, NULL) != 0) soon = 0;
   uint32_t pid = launch_program(argv, argc, name, cwd, false);
   if (pid) ossys_desktop_wimp_starting(ossys_wimp(), pid);
+  if (soon) ossys_drop(soon);
   return pid;
 }
 

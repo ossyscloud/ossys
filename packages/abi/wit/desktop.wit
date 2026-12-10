@@ -1,4 +1,4 @@
-package ossys:desktop@0.30.0;
+package ossys:desktop@0.31.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -913,6 +913,14 @@ interface wimp {
   /// that something is loading beside the pointer, after a quarter of a second.
   /// Changes nothing else; a pid that is not running is ignored (wimp 0.17).
   starting: func(pid: u32);
+
+  /// Says that the caller is about to start a program for the user and has no pid to give yet: the
+  /// kernel reads a program, fetching it if it must, and compiles it before the process exists,
+  /// which the first time can take long. While the claim is held the page shows that something is
+  /// loading, as for starting; the caller drops it when the start has returned (having said
+  /// starting(pid) first, if it started). It also ends when the user clicks, or after two
+  /// minutes. Changes nothing else (wimp 0.31).
+  starting-soon: func() -> result<claim, error>;
 
   /// Claims file types (extensions without the dot, lower case; "*" for all).
   claim-files: func(types: list<string>) -> result<claim, error>;
