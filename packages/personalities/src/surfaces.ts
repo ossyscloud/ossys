@@ -19,7 +19,7 @@
 // A frame surface (format FRAMES) has no pixels here: it is what EGL draws a
 // window surface into. Its header is posted out as any other, with a MessagePort the frames (ImageBitmaps) go to the
 // page on, one message a frame and none through the kernel; surface_present refuses it.
-import { clipRect, frameSurfaceBuffer, presentDamage, SURFACE, SURFACE_FORMAT, SURFACE_HEADER_BYTES, SURFACE_MAX_SIDE, surfaceBuffer, type SurfaceRect } from "@ossys/abi/process";
+import { clipRect, frameSurfaceBuffer, presentDamage, SURFACE, SURFACE_FORMAT, SURFACE_HEADER_BYTES, SURFACE_MAX_PIXELS, SURFACE_MAX_SIDE, surfaceBuffer, type SurfaceRect } from "@ossys/abi/process";
 
 const EBADF = 9, EINVAL = 22, ENODEV = 19, ENOSYS = 38, ENOMEM = 12;
 /** How long a new surface waits for the host to say it has the buffer (then: there is no screen). */
@@ -59,7 +59,7 @@ export class Surfaces {
 
   create(width: number, height: number, format: number): number {
     if (!this.#host.send) return -ENOSYS;
-    if (width < 1 || height < 1 || width > SURFACE_MAX_SIDE || height > SURFACE_MAX_SIDE || (format !== SURFACE_FORMAT.RGBX && format !== SURFACE_FORMAT.BGRX && format !== SURFACE_FORMAT.FRAMES)) return -EINVAL;
+    if (width < 1 || height < 1 || width > SURFACE_MAX_SIDE || height > SURFACE_MAX_SIDE || width * height > SURFACE_MAX_PIXELS || (format !== SURFACE_FORMAT.RGBX && format !== SURFACE_FORMAT.BGRX && format !== SURFACE_FORMAT.FRAMES)) return -EINVAL;
     if (this.#all.size >= MOST) return -ENOMEM;
     const frames = format === SURFACE_FORMAT.FRAMES;
     if (frames && typeof MessageChannel !== "function") return -ENOSYS;

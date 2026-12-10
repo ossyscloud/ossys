@@ -97,7 +97,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.36.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.36.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.32.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -247,7 +247,7 @@ export default {
       setHelp(text: string) { if (this.open) display?.send({ type: "window-help", id: this.number, text }); }
       setSize(width: number, height: number) {
         const least = this.managed ? 1 : 16;
-        if (this.open && this.kind === "canvas" && width >= least && width <= 4096 && height >= least && height <= 4096) display?.send({ type: "window-size", id: this.number, width, height });
+        if (this.open && this.kind === "canvas" && width >= least && width <= 8192 && height >= least && height <= 8192 && width * height <= 4096 * 4096) display?.send({ type: "window-size", id: this.number, width, height });
       }
       /** Where its contents go (any window of the owner's but boxes and the pinboard, desktop 0.21.0; the screen tells create-canvas-with's windows and placed forms where they went). */
       setPosition(x: number, y: number) {

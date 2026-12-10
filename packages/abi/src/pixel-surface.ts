@@ -30,7 +30,9 @@ export const SURFACE_STATE = { ATTACHED: 1, SHOWN: 2 } as const;
 export const SURFACE_FORMAT = { RGBX: 0, BGRX: 1, FRAMES: 2 } as const;
 /** What a surface's KIND word says: pixels in the buffer, or frames sent as pictures. */
 export const SURFACE_KIND = { PIXELS: 0, FRAMES: 1 } as const;
-export const SURFACE_MAX_SIDE = 4096;
+export const SURFACE_MAX_SIDE = 8192;
+/** The most pixels a surface may have: a long side is paid for by a short one (a wide window at twice the desktop's density). */
+export const SURFACE_MAX_PIXELS = 4096 * 4096;
 
 export type SurfaceRect = [x: number, y: number, width: number, height: number];
 
@@ -50,7 +52,7 @@ export function surfaceOf(buffer: unknown): { header: Int32Array; pixels: Uint8A
   if (!(buffer instanceof SharedArrayBuffer) || buffer.byteLength < SURFACE_HEADER_BYTES) return null;
   const header = new Int32Array(buffer, 0, SURFACE_HEADER_BYTES / 4);
   const width = header[SURFACE.WIDTH]!, height = header[SURFACE.HEIGHT]!;
-  if (header[SURFACE.MAGIC] !== SURFACE_MAGIC || width < 1 || height < 1 || width > SURFACE_MAX_SIDE || height > SURFACE_MAX_SIDE) return null;
+  if (header[SURFACE.MAGIC] !== SURFACE_MAGIC || width < 1 || height < 1 || width > SURFACE_MAX_SIDE || height > SURFACE_MAX_SIDE || width * height > SURFACE_MAX_PIXELS) return null;
   if (buffer.byteLength < SURFACE_HEADER_BYTES + width * height * 4) return null;
   return { header, pixels: new Uint8Array(buffer, SURFACE_HEADER_BYTES, width * height * 4), width, height };
 }
