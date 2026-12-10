@@ -20,7 +20,7 @@ export const KERNEL_VERSION = KERNEL_RELEASE;
 /** Set by the page's build (`define` in packages/desktop/vite.config.ts): the number of commits the build was made from. */
 declare const __OSSYS_BUILD__: string | undefined;
 /** The version of OSSys as a whole without the build: what packages/image/root/sys/version holds. */
-export const OSSYS_BASE_VERSION = "1.2.0";
+export const OSSYS_BASE_VERSION = "1.2.1";
 /** The version of OSSys as a whole, which is what the user is shown (the Supervisor's title; /sys/version in the image says the
  * same): the base version and `_<n>`, n the number of commits it was built from (`git rev-list --count HEAD`); the base alone
  * where nothing says the build (Node tests). */

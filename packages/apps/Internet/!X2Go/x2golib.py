@@ -5,7 +5,9 @@ A connection is a dict: name, host, user, port, type (a label of SESSION_TYPES),
 `check` makes one from what was typed, or says what is wrong; `load` and `save` keep them in
 ~/.x2go/connections.json. The `*_argv` functions give /bin/x2go's argument lists: they are run
 as lists, never through a shell; `in_window` makes a start or resume one in a window of its own
-(-w: a rooted X server x2go starts for it; -F when the size is "fit", so that it follows the window). What comes from a server (session lists) is untrusted text: `parse_list` takes only rows of
+(-w: a rooted X server x2go starts for it; -F when the size is "fit", so that it follows the window; -D n on a
+dense screen, `density`, so that the server draws n of its pixels to each of the desktop's and the session is told
+96 n dots to the inch). What comes from a server (session lists) is untrusted text: `parse_list` takes only rows of
 the expected shape, `describe` says what a row is in plain words (shown as plain text), and `esc`
 is the only way any of it, or any name the user typed, goes into HTML.
 """
@@ -186,10 +188,22 @@ def _session_opts(c, desktop):
     return ["-g", geometry(c, desktop), "-k", c["layout"], "-L", c["link"]]
 
 
-def in_window(c, argv):
+def density(screen, forced=None):
+    """X's pixels to each of the desktop's, as the X server chooses them: XOSSYS_DENSITY's (`forced`) if set, else
+    the screen's density (the option display.density, "1.5") rounded to the nearest whole number; 1 to 4."""
+    try:
+        n = int(forced) if forced else int(float(screen or "1") + 0.5)
+    except ValueError:
+        n = 1
+    return max(1, min(4, n))
+
+
+def in_window(c, argv, n=1):
     """A start or resume (connect_argv, resume_argv) as a session in one window of its own: x2go -w, and with
-    "fit" -F, the session's screen following the window's size; -N the connection's name, for the window's title."""
-    return argv[:1] + ["-w"] + (["-F"] if c["size"] == "fit" else []) + (["-N", c["name"]] if c["name"] else []) + argv[1:]
+    "fit" -F, the session's screen following the window's size; -N the connection's name, for the window's title;
+    at a density `n` above 1, -D n (the session's size stays in the desktop's pixels)."""
+    return argv[:1] + ["-w"] + (["-F"] if c["size"] == "fit" else []) + (["-D", str(n)] if n > 1 else []) + \
+        (["-N", c["name"]] if c["name"] else []) + argv[1:]
 
 
 def connect_argv(c, desktop=(1280, 720)):

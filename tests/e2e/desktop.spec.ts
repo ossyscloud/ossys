@@ -37,7 +37,7 @@ test("boots to the desktop, with the Terminal app on the icon bar", async ({ pag
   await expect(windows(page)).toHaveCount(0);
   await expect(page.locator('#iconbar .icon[data-icon-name="OSSys"]')).toBeVisible();
   // The Supervisor started the desktop and is waiting at its prompt behind it.
-  await expect(page.locator("#console-text")).toHaveText(/^OSSys v1\.2\.0(_\d+)? supervisor\n\n\*$/);
+  await expect(page.locator("#console-text")).toHaveText(/^OSSys v1\.2\.1(_\d+)? supervisor\n\n\*$/);
 });
 
 test("a click on Terminal opens a window with a shell; each window has its own", async ({ page }) => {
@@ -638,7 +638,7 @@ test("the OSSys menu: Info shows the version, Shutdown stops everything, Restart
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeHidden();
   await page.locator('.menu .entry[data-text="Info"]').hover();
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeVisible();
-  await expect(page.locator('.menu .entry[data-text="Info"] .menu-info p')).toHaveText(["About this program", "Name: OSSys", "Purpose: A lightweight operating system in the browser", "Licence: BSD-3-Clause", "Others' notices: /THIRD-PARTY-NOTICES.txt (the page), /usr/share/doc/LICENCES (programs)", /^Version: 1\.2\.0(_\d+)?$/]);
+  await expect(page.locator('.menu .entry[data-text="Info"] .menu-info p')).toHaveText(["About this program", "Name: OSSys", "Purpose: A lightweight operating system in the browser", "Licence: BSD-3-Clause", "Others' notices: /THIRD-PARTY-NOTICES.txt (the page), /usr/share/doc/LICENCES (programs)", /^Version: 1\.2\.1(_\d+)?$/]);
   // Sessions are kept in /home: with /home in memory only, Suspend... says so instead of asking for a name.
   await page.locator('.menu .entry[data-text="Suspend..."]').click();
   await expect(box(page)).toContainText("while /home is in memory only");
@@ -1359,7 +1359,7 @@ test("supervisor in a Terminal window gives the * prompt in that window, not on 
   const before = (await page.locator("#console-text").textContent()) ?? "";
   await page.keyboard.type("supervisor");
   await page.keyboard.press("Enter");
-  await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.2\.0(_\d+)? supervisor\n\n\*$/);
+  await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.2\.1(_\d+)? supervisor\n\n\*$/);
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
   await expect(textOf(term)).toHaveText(/\/home {2}ramfs {10}MemFS\n[^]*\*$/);
@@ -3096,7 +3096,7 @@ test("Configure ▸ System lists the personalities, POSIX always on; one turned 
   // Two lists: those enabled, with Disable greyed until a row that may be disabled is chosen (never POSIX's), and those disabled.
   const row = (list: string, text: RegExp) => pane.locator(`input[data-name="${list}"]`).and(pane.locator("label", { hasText: text }).locator("input"));
   const disable = pane.locator('button[data-name="pers-disable"]');
-  await expect(row("pers-on", /^POSIX programs \(1\.2\.0\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
+  await expect(row("pers-on", /^POSIX programs \(1\.2\.1\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
   await expect(pane.locator('input[data-name="pers-off"]')).toHaveCount(0);
   await expect(disable).toBeDisabled();
   // (The Terminal may lie over the pane: its controls are worked where they are.)

@@ -22,6 +22,16 @@
    follow. A change of the theme's values (watch-options on "theme.", among them the desktop's size when
    the browser's window is resized) is passed on, for a rootless server to follow the desktop's size.
 
+   Density. On a dense screen the server draws n of X's pixels to each of the desktop's, each way (a whole
+   number, chosen once when it connects: host_connect), and every canvas is told so (window.set-density): the
+   desktop then shows it at its size divided by n, as fine as the screen. Sizes and the pointer's positions
+   in a canvas are then in its own pixels, which are X's, so they pass as they are; places on the desktop
+   (where a window is put, where it went) are in the desktop's pixels, and are converted here: X's root
+   coordinates are the desktop's times n. The desktop rounds a canvas to its own pixels, so a size it
+   reports within n of the one last asked for is taken as that one, and a place it reports where it was
+   last asked to put the window as the place asked for, so that X's sizes and places are kept to the pixel.
+   At n = 1 none of this changes anything.
+
    This file is part of OSSys (BSD-3-Clause). */
 #include <poll.h>
 #include <stdio.h>
@@ -38,6 +48,8 @@
 #define PACE_MS 100
 /* At most this many windows at once (an X server's top-levels, with menus and tooltips). */
 #define WINDOWS 256
+/* The most X pixels to each of the desktop's. */
+#define MAX_DENSITY 4
 
 typedef struct {
   ossys_handle window;  /* 0: a free place */
@@ -47,12 +59,18 @@ typedef struct {
   double last_present;
   int cursor;           /* the cursor it was last given (cursor_made at the time) */
   int focused;          /* it has the keyboard */
+  int ask_w, ask_h;     /* the size last asked for or heard, in X pixels */
+  int at_x, at_y;       /* the place last asked for, in X pixels, ... */
+  int sent_x, sent_y;   /* ... and in the desktop's (sent: 1 once there is one) */
+  int sent;
 } hwin;
 
 static ossys_handle wimp;
 /* The watch on the desktop's clipboard (watch-clipboard): 0 if the Wimp has none. The watch on the theme's values (the desktop's size among them). */
 static ossys_handle clipboard_watch, theme_watch;
 static hwin wins[WINDOWS + 1];
+/* X's pixels to each of the desktop's, each way. */
+static int density = 1;
 static double last_pump;
 /* The window the pointer is in (or was last), the one grabbing the pointer, and how many have the keyboard. */
 static int pointer_in, grabbing;
@@ -78,6 +96,10 @@ static double now_ms(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
+
+/* A place in X's pixels as the desktop's (rounded down, below zero too), and one of the desktop's as X's. */
+static int to_desktop(int v) { return density == 1 ? v : v >= 0 ? v / density : -((-v + density - 1) / density); }
+static int to_x(int v) { return v * density; }
 
 static hwin *win_of(int n) { return n > 0 && n <= WINDOWS && wins[n].window ? &wins[n] : NULL; }
 
@@ -316,15 +338,21 @@ static void translate(const ossys_desktop_input_event_t *in) {
     push(HOST_FOCUS, n);
     break;
   case OSSYS_DESKTOP_EVENT_KIND_WINDOW_RESIZED:
+    /* (Within n of the size asked for: the desktop's rounding of it, so that size.) */
+    if (density == 1 || abs(we->x - wins[n].ask_w) >= density || abs(we->y - wins[n].ask_h) >= density) {
+      wins[n].ask_w = we->x;
+      wins[n].ask_h = we->y;
+    }
     if ((e = push(HOST_RESIZED, n)) != NULL) {
-      e->x = we->x;
-      e->y = we->y;
+      e->x = wins[n].ask_w;
+      e->y = wins[n].ask_h;
     }
     break;
   case OSSYS_DESKTOP_EVENT_KIND_WINDOW_MOVED:
     if ((e = push(HOST_MOVED, n)) != NULL) {
-      e->x = we->x;
-      e->y = we->y;
+      int asked = wins[n].sent && we->x == wins[n].sent_x && we->y == wins[n].sent_y;
+      e->x = asked ? wins[n].at_x : to_x(we->x);
+      e->y = asked ? wins[n].at_y : to_x(we->y);
     }
     break;
   case OSSYS_DESKTOP_EVENT_KIND_GRAB_ENDED:
@@ -419,13 +447,30 @@ int __wrap_system(const char *command) {
 
 /* ---- The windows and their surfaces ------------------------------------------------------------ */
 
-int host_connect(char *why, int why_len) {
+/* The density: the one asked for (-density), else XOSSYS_DENSITY's, else the screen's (display.density) rounded
+   to the nearest whole number; 1 to MAX_DENSITY. */
+static int choose_density(int asked) {
+  const char *forced = getenv("XOSSYS_DENSITY"), *value = NULL;
+  double screen = 1;
+  int n;
+  if (asked <= 0 && forced && *forced) asked = atoi(forced);
+  if (asked > 0) return asked > MAX_DENSITY ? MAX_DENSITY : asked;
+  if (ossys_desktop_wimp_get_option(wimp, "display.density", &value) == 0 && value) screen = atof(value);
+  ossys_release();
+  n = (int)(screen + 0.5);
+  return n < 1 ? 1 : n > MAX_DENSITY ? MAX_DENSITY : n;
+}
+
+int host_density(void) { return density; }
+
+int host_connect(int density_asked, char *why, int why_len) {
   if (wimp) return 0;
   if (ossys_lookup(OSSYS_DESKTOP_WIMP, &wimp) != 0) {
     wimp = 0;
     snprintf(why, (size_t)why_len, "no desktop (%s): Xossys shows its screen in a window of the OSSys desktop", ossys_error());
     return -1;
   }
+  density = choose_density(density_asked);
   /* (A Wimp before 0.16 has no watch: X's selections then only reach the desktop, never come back.) */
   {
     ossys_desktop_error_t error;
@@ -471,38 +516,42 @@ void host_default_size(int *width, int *height, int whole) {
   /* (Read-only options the page reports: the room windows have, in the desktop's own pixels. Rooted, what
      is left once a window's furniture is taken off, within 640x480 and 1280x1024.) */
   int w = option_number("theme.desktop-width"), h = option_number("theme.desktop-height");
-  if (w <= 0 || h <= 0) { *width = 1024; *height = 768; return; }
+  /* (In X's pixels: the desktop's times the density.) */
+  if (w <= 0 || h <= 0) { *width = to_x(1024); *height = to_x(768); return; }
   if (whole) {
-    *width = w < 64 ? 64 : w > 4096 ? 4096 : w;
-    *height = h < 64 ? 64 : h > 4096 ? 4096 : h;
+    *width = to_x(w < 64 ? 64 : w > 4096 ? 4096 : w);
+    *height = to_x(h < 64 ? 64 : h > 4096 ? 4096 : h);
     return;
   }
   w -= 80;
   h -= 160;
-  *width = w < 640 ? 640 : w > 1280 ? 1280 : w;
-  *height = h < 480 ? 480 : h > 1024 ? 1024 : h;
+  *width = to_x(w < 640 ? 640 : w > 1280 ? 1280 : w);
+  *height = to_x(h < 480 ? 480 : h > 1024 ? 1024 : h);
 }
 
 int host_window_open(const host_window_spec *spec, char *why, int why_len) {
   ossys_desktop_error_t error;
   ossys_desktop_canvas_options_t options;
   ossys_handle window;
-  int n, made;
+  int n, made, width, height;
   for (n = 1; n <= WINDOWS && wins[n].window; n++) {}
   if (n > WINDOWS) {
     snprintf(why, (size_t)why_len, "too many windows");
     return -1;
   }
+  /* (Made at its size on the desktop, rounded up, then told its density: its canvas is then the size in X's pixels, or up to n - 1 more.) */
+  width = (spec->width + density - 1) / density;
+  height = (spec->height + density - 1) / density;
   if (spec->managed || spec->popup) {
     memset(&options, 0, sizeof options);
     options.placed = spec->placed != 0;
-    options.x = spec->x;
-    options.y = spec->y;
+    options.x = to_desktop(spec->x);
+    options.y = to_desktop(spec->y);
     options.popup = spec->popup != 0;
     options.transient_for = win_of(spec->transient_for) ? wins[spec->transient_for].id : 0;
-    made = ossys_desktop_wimp_create_canvas_with(wimp, spec->title, (uint32_t)spec->width, (uint32_t)spec->height, options, &window, &error);
+    made = ossys_desktop_wimp_create_canvas_with(wimp, spec->title, (uint32_t)width, (uint32_t)height, options, &window, &error);
   } else
-    made = ossys_desktop_wimp_create_canvas(wimp, spec->title, (uint32_t)spec->width, (uint32_t)spec->height, &window, &error);
+    made = ossys_desktop_wimp_create_canvas(wimp, spec->title, (uint32_t)width, (uint32_t)height, &window, &error);
   if (made != 0) {
     snprintf(why, (size_t)why_len, "cannot make a window (%s)", ossys_error()[0] ? ossys_error() : ossys_desktop_error_name(error));
     ossys_release();
@@ -511,6 +560,16 @@ int host_window_open(const host_window_spec *spec, char *why, int why_len) {
   memset(&wins[n], 0, sizeof wins[n]);
   wins[n].window = window;
   ossys_desktop_window_id(window, &wins[n].id);
+  wins[n].ask_w = spec->width;
+  wins[n].ask_h = spec->height;
+  if (spec->placed && (spec->managed || spec->popup)) {
+    wins[n].at_x = spec->x;
+    wins[n].at_y = spec->y;
+    wins[n].sent_x = options.x;
+    wins[n].sent_y = options.y;
+    wins[n].sent = 1;
+  }
+  if (density > 1) ossys_desktop_window_set_density(window, (float)density, NULL);
   /* Every key, button and movement; no text (keys are the keymap's to make into text). */
   ossys_desktop_window_set_input(window, true, false);
   /* An X top-level is closed by its client: the close tool asks (WM_DELETE_WINDOW). */
@@ -539,12 +598,21 @@ int host_window_surface(int n, int width, int height) {
 
 void host_window_size(int n, int width, int height) {
   hwin *w = win_of(n);
-  if (w) ossys_desktop_window_set_size(w->window, (uint32_t)width, (uint32_t)height);
+  if (!w) return;
+  w->ask_w = width;
+  w->ask_h = height;
+  ossys_desktop_window_set_size(w->window, (uint32_t)width, (uint32_t)height);
 }
 
 void host_window_move(int n, int x, int y) {
   hwin *w = win_of(n);
-  if (w) ossys_desktop_window_set_position(w->window, x, y);
+  if (!w) return;
+  w->at_x = x;
+  w->at_y = y;
+  w->sent_x = to_desktop(x);
+  w->sent_y = to_desktop(y);
+  w->sent = 1;
+  ossys_desktop_window_set_position(w->window, w->sent_x, w->sent_y);
 }
 
 void host_window_title(int n, const char *title) {

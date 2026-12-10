@@ -22,7 +22,7 @@ enum {
   HOST_CLOSED,        /* the window has gone (closed by the user, or the desktop closed it) */
   HOST_QUIT,          /* the session is ending */
   HOST_CLOSE_REQUEST, /* the user asked to close the window (its close tool, Ctrl-F2): it is still there */
-  HOST_MOVED,         /* x, y: where the window's contents now are, in desktop pixels */
+  HOST_MOVED,         /* x, y: where the window's contents now are, in X's root coordinates */
   HOST_FOCUS,         /* down: the window has the keyboard now (1), or has lost it (0) */
   HOST_ENTER,         /* the pointer came over the window */
   HOST_GRAB_ENDED,    /* the desktop ended the pointer grab (Escape, and the server did not let go) */
@@ -44,7 +44,7 @@ typedef struct {
 /* How a window is to be made (host_window_open). */
 typedef struct {
   const char *title;
-  int x, y;           /* where its contents go (desktop pixels), if `placed` */
+  int x, y;           /* where its contents go (X's root coordinates), if `placed` */
   int width, height;
   int placed;         /* else the desktop chooses, and says where (HOST_MOVED) */
   int popup;          /* a menu or tooltip: no furniture, never the keyboard, above ordinary windows */
@@ -53,8 +53,13 @@ typedef struct {
   int client_pid;     /* the process the window is for (the X client's), or 0 */
 } host_window_spec;
 
-/* Finds the desktop: 0, or -1 with why set (no Wimp: under ?shell, or in Node without one). */
-int host_connect(char *why, int why_len);
+/* Finds the desktop: 0, or -1 with why set (no Wimp: under ?shell, or in Node without one). Chooses the
+   density, X's pixels to each of the desktop's each way, once: `density` if above 0, else XOSSYS_DENSITY's,
+   else the screen's (the option display.density) rounded to the nearest whole number; 1 to 4. */
+int host_connect(int density, char *why, int why_len);
+/* The density chosen (1 until host_connect). Every size and position passed through this file is in X's
+   pixels; host.c converts places on the desktop. */
+int host_density(void);
 /* The size the screen should be when none was asked for: rooted, what fits in a window on the desktop;
    with `whole`, the whole room windows have (rootless: X's root is the desktop). */
 void host_default_size(int *width, int *height, int whole);

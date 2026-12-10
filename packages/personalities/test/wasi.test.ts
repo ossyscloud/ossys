@@ -203,7 +203,7 @@ describe("POSIX signals", () => {
 
 describe("the supervisor program", () => {
   it("runs a Supervisor prompt on top of the first, and exit returns from it", async () => {
-    expect(await run("supervisor")).toBe("OSSys v1.2.0 supervisor\n\n");
+    expect(await run("supervisor")).toBe("OSSys v1.2.1 supervisor\n\n");
     expect(kernel.processes()).toHaveLength(1);
     // The inner prompt does what the outer one does: *commands and programs.
     expect(await run("rmkill DevFS")).toBe("");
@@ -219,7 +219,7 @@ describe("the supervisor program", () => {
     await host.waitFor("Terminated by signal 2\n*");
     expect(kernel.processes()).toHaveLength(1);
     // Prompts nest, and each exit leaves one.
-    expect(await run("supervisor")).toBe("OSSys v1.2.0 supervisor\n\n");
+    expect(await run("supervisor")).toBe("OSSys v1.2.1 supervisor\n\n");
     expect(kernel.processes()).toHaveLength(2);
     expect(await run("exit")).toBe("");
     expect(kernel.processes()).toHaveLength(1);
@@ -244,7 +244,7 @@ describe("the supervisor program", () => {
   it("exit at the first prompt starts the Supervisor afresh", async () => {
     expect(await run("cdir /work")).toBe("");
     expect(await run("dir /work")).toBe("");
-    expect(await run("exit")).toBe("\nOSSys v1.2.0 supervisor\n\n");
+    expect(await run("exit")).toBe("\nOSSys v1.2.1 supervisor\n\n");
     expect(await run("help commands")).toMatch(/Supervisor[^]*exit/);
     expect(await run("/bin/posix/write here.txt x")).toBe("");
     expect(await run("type /here.txt")).toBe("x\n");

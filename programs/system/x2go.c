@@ -14,7 +14,11 @@
  * NX pack method, 16m-jpeg-9), -p <port> and -i <key file> (for ssh), -v (nxproxy's and ssh's own
  * messages on standard error; otherwise they go to ~/.x2go/<session>.log), -w (the session in one window:
  * below), -F (with -w: the session's screen follows the window's size), -N name (with -w: the window's title is
- * "X2Go: name", else "X2Go: user@host").
+ * "X2Go: name", else "X2Go: user@host"), -D n (the screen's density, a whole number: the session is told a
+ * resolution of 96 n dots to the inch, so that its desktop sizes its text for a screen of n times the pixels;
+ * with -w the X server is told -density n and the session's size, -g's, is in the desktop's pixels, n times as
+ * many of the session's each way. 1 unless given: the server is then held to one to one, XOSSYS_DENSITY=1, and
+ * everything is as before).
  * No sound, file sharing, printing or clipboard.
  *
  * In one window (-w, for start and resume): a rooted X server of its own (X2GO_XSERVER, or Xossys) on
@@ -71,8 +75,8 @@
 static struct {
   const char *target, *ssh, *nxproxy, *port, *key;
   const char *geometry, *link, *pack, *layout, *desktop, *xserver, *name;
-  int verbose, window, follow, share;
-} opt = {.geometry = "1024x768", .link = "adsl", .pack = "16m-jpeg-9", .layout = "us"};
+  int verbose, window, follow, share, density;
+} opt = {.density = 1, .geometry = "1024x768", .link = "adsl", .pack = "16m-jpeg-9", .layout = "us"};
 
 static volatile sig_atomic_t stopping;
 static void on_stop(int sig) { stopping = sig; }
@@ -505,7 +509,14 @@ static int start_xserver(void) {
       /* (The window's title: "X2Go: " and the connection's name, -N, or user@host.) */
       char title[160];
       snprintf(title, sizeof title, "X2Go: %s", opt.name ? opt.name : opt.target);
-      execlp(opt.xserver, opt.xserver, display, "-screen", opt.geometry, "-displayfd", fd, "-noreset", "-title", title, (char *)NULL);
+      char density[16];
+      snprintf(density, sizeof density, "%d", opt.density);
+      /* (At 1 the server is held to it, whatever the screen's density: the session's size is then its pixels, as asked.) */
+      if (opt.density <= 1) setenv("XOSSYS_DENSITY", "1", 1);
+      if (opt.density > 1)
+        execlp(opt.xserver, opt.xserver, display, "-screen", opt.geometry, "-displayfd", fd, "-noreset", "-title", title, "-density", density, (char *)NULL);
+      else
+        execlp(opt.xserver, opt.xserver, display, "-screen", opt.geometry, "-displayfd", fd, "-noreset", "-title", title, (char *)NULL);
       dprintf(2, "x2go: cannot run %s: %s\n", opt.xserver, strerror(errno));
       _exit(127);
     }
@@ -670,10 +681,14 @@ static int start(const char *command) {
   s.command = opt.desktop ? opt.desktop : command ? command : "xterm";
   char *cmd = x2go_spaces(s.command), type[2] = {s.type, 0}, kbtype[64];
   snprintf(kbtype, sizeof kbtype, "pc105/%s", opt.layout);
-  const char *words[] = {"x2gostartagent", agent_geometry(), opt.link, opt.pack, "unix-kde-depth_24", opt.layout, kbtype, "1",
+  /* (At a density above 1 the agent is given its resolution, as X2Go's own clients do: X2GODPI before the
+   * command, which the server's login shell takes as the command's environment.) */
+  char dpi[32];
+  snprintf(dpi, sizeof dpi, "X2GODPI=%d", 96 * opt.density);
+  const char *words[] = {dpi, "x2gostartagent", agent_geometry(), opt.link, opt.pack, "unix-kde-depth_24", opt.layout, kbtype, "1",
                          type, cmd, "none", NULL};
   int status;
-  char *out = remote(words, &status);
+  char *out = remote(opt.density > 1 ? words : words + 1, &status);
   char *copy = xstrdup(out);
   if (status != 0 || parse_start(out, &s) < 0) {
     fprintf(stderr, "x2go: x2gostartagent did not start a session (status %d)%s\n%s", status, *copy ? ":" : "", copy);
@@ -731,7 +746,7 @@ static int simple(const char *what, const char *id) {
 }
 
 static void usage(void) {
-  fputs("usage: x2go [-w [-F] [-N name]] [-d desktop] [-g WxH] [-k layout] [-L link] [-P pack] [-p port] [-i key] [-v] user@host [command]\n"
+  fputs("usage: x2go [-w [-F] [-N name]] [-D density] [-d desktop] [-g WxH] [-k layout] [-L link] [-P pack] [-p port] [-i key] [-v] user@host [command]\n"
         "       x2go -l user@host             list sessions\n"
         "       x2go -r|-s|-t id user@host    resume, suspend or end a session\n", stderr);
   exit(2);
@@ -741,7 +756,7 @@ int main(int argc, char **argv) {
   char action = 0;
   const char *id = NULL;
   int c;
-  while ((c = getopt(argc, argv, "+lr:s:t:d:g:k:L:P:p:i:N:vwFh")) != -1) {
+  while ((c = getopt(argc, argv, "+lr:s:t:d:g:k:L:P:p:i:N:D:vwFh")) != -1) {
     switch (c) {
       case 'l': action = 'l'; break;
       case 'r': case 's': case 't': action = c; id = optarg; break;
@@ -756,8 +771,17 @@ int main(int argc, char **argv) {
       case 'w': opt.window = 1; break;
       case 'N': opt.name = optarg; break;
       case 'F': opt.follow = 1; break;
+      case 'D': opt.density = atoi(optarg); break;
       default: usage();
     }
+  }
+  if (opt.density < 1 || opt.density > 4) die("a density is 1 to 4");
+  /* (In a window of its own the session's screen is the X server's, n times -g's size each way.) */
+  static char scaled[32];
+  unsigned gw, gh;
+  if (opt.window && opt.density > 1 && sscanf(opt.geometry, "%ux%u", &gw, &gh) == 2) {
+    snprintf(scaled, sizeof scaled, "%ux%u", gw * opt.density, gh * opt.density);
+    opt.geometry = scaled;
   }
   if (optind >= argc) usage();
   opt.target = argv[optind++];

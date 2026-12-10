@@ -32,6 +32,16 @@
    own. A rootless server ends once it has had no window and no client for thirty seconds (-idle); as a
    service, the Services module then listens again.
 
+   On a dense screen the server works at the screen's density, n, a whole number (host.c chooses it once,
+   at start: -density, else XOSSYS_DENSITY, else the screen's density rounded; a server already running
+   keeps its n): the X screen has n times the desktop's pixels each way, every desktop window shows its X
+   window that much finer, and X's root coordinates are the desktop's times n. So that programs draw at a
+   size that suits, the server then says the scale as a desktop's settings would: its resolution is 96 n
+   dots to the inch (unless -dpi chose one); it is the XSETTINGS manager, with Gdk/WindowScalingFactor n
+   (GTK 3 scales by it), Gdk/UnscaledDPI 96 and Xft/DPI 96 n (GTK 2 sizes its fonts so); and the root's
+   RESOURCE_MANAGER (the X resources) has Xft.dpi 96 n and a larger font for xterm. At n = 1 it does none of
+   this, and is as it always was.
+
    Input comes from host.c already made into evdev key codes and X buttons at positions in a window,
    through kdrive's keyboard and pointer drivers; the pointer is absolute. The keymap is the prebuilt US
    one the patched XKB reads (toolchains/ports/xorg-server/xkb-builtin-keymap.patch). The cursor is the
@@ -68,7 +78,8 @@
 
 #define MAX_RECTS 64
 #define MIN_SIDE 64
-#define MAX_SIDE 4096
+/* (The desktop's largest, 4096, at the largest density.) */
+#define MAX_SIDE 16384
 /* A rootless server with no window and no client for this long ends (ms), unless -idle says otherwise. */
 #define IDLE_MS 30000
 /* (ICCCM's flags, as Xutil.h has them for clients.) */
@@ -104,6 +115,8 @@ static CARD32 idle_since;
 static int idle_ms = IDLE_MS;
 /* -title: the rooted window's title (X2Go's "X2Go: <connection>"); NULL for "X display :N". */
 static const char *title_given;
+/* -density: X's pixels to each of the desktop's, or 0 to follow the screen's. */
+static int density_given;
 
 /* ---- Rootless: X's top-level windows, each a desktop window ------------------------------------- */
 
@@ -650,8 +663,8 @@ static Bool all_latin1(const char *utf8) {
   return TRUE;
 }
 
-/* The server takes a selection with its own window, as SetSelectionOwner does for a client. */
-static void own(Atom selection) {
+/* The server takes a selection with a window of its own, as SetSelectionOwner does for a client. */
+static void own_with(Atom selection, WindowPtr win) {
   Selection *s;
   SelectionInfoRec info;
   int rc = dixLookupSelection(&s, selection, serverClient, DixSetAttrAccess);
@@ -673,14 +686,16 @@ static void own(Atom selection) {
     WriteEventsToClient(s->client, 1, &ev);
   }
   s->lastTimeChanged = currentTime;
-  s->window = clip_win->drawable.id;
-  s->pWin = clip_win;
+  s->window = win->drawable.id;
+  s->pWin = win;
   s->client = serverClient;
   info.selection = s;
   info.client = serverClient;
   info.kind = SelectionSetOwner;
   CallCallbacks(&SelectionCallback, &info);
 }
+
+static void own(Atom selection) { own_with(selection, clip_win); }
 
 /* The desktop's clipboard changed: X's CLIPBOARD and PRIMARY are now the server's, holding it. */
 static void clipboard_from_desktop(void) {
@@ -874,6 +889,62 @@ static void clipboard_block(ScreenPtr pScreen, void *timeout) {
   if (fetching) AdjustWaitForDelay(timeout, CLIP_WAIT_MS / 4);
 }
 
+/* ---- The scale, said to programs (only at a density above 1) ----------------------------------- */
+
+/* Once a server generation: the X resources on the root, and the XSETTINGS manager's selection and
+   settings, on a window of the server's own that no client sees. */
+static Bool settings_made;
+
+static void settings_put(CARD8 **at, const char *name, INT32 value) {
+  CARD16 len = (CARD16) strlen(name);
+  CARD32 serial = 0;
+  CARD8 *p = *at;
+  p[0] = 0;  /* an integer */
+  p[1] = 0;
+  memcpy(p + 2, &len, 2);
+  memcpy(p + 4, name, len);
+  p += 4 + ((len + 3) & ~3);
+  memcpy(p, &serial, 4);
+  memcpy(p + 4, &value, 4);
+  *at = p + 8;
+}
+
+static void settings_block(ScreenPtr pScreen) {
+  int n = host_density(), error;
+  WindowPtr win;
+  XID id;
+  char resources[256], name[32];
+  CARD8 data[256], *at = data;
+  CARD32 serial = 0, count = 3;
+
+  if (settings_made || !pScreen->root || n <= 1)
+    return;
+  settings_made = TRUE;
+  /* The X resources, as xrdb would set them: Xft's resolution (Xt and Xft programs size fonts in points
+     by it), and xterm's font made larger (the bitmap fonts have one size each). */
+  snprintf(resources, sizeof resources, "Xft.dpi:\t%d\nXTerm*VT100.font:\t10x20\nXTerm*VT100.utf8Fonts.font:\t10x20\n", 96 * n);
+  dixChangeWindowProperty(serverClient, pScreen->root, XA_RESOURCE_MANAGER, XA_STRING, 8, PropModeReplace, strlen(resources), resources, TRUE);
+  /* XSETTINGS (freedesktop.org's): the manager owns _XSETTINGS_S<screen> with a window whose
+     _XSETTINGS_SETTINGS holds the settings (here in this machine's byte order, said in the first byte). */
+  id = FakeClientID(0);
+  win = CreateWindow(id, pScreen->root, -1, -1, 1, 1, 0, InputOnly, 0, NULL, 0, serverClient, CopyFromParent, &error);
+  if (!win || !AddResource(id, RT_WINDOW, win)) {
+    ErrorF("Xossys: no window for XSETTINGS: GTK programs are not told the scale\n");
+    return;
+  }
+  memset(data, 0, sizeof data);
+  data[0] = 0;  /* LSBFirst: WebAssembly is little-endian */
+  memcpy(data + 4, &serial, 4);
+  memcpy(data + 8, &count, 4);
+  at = data + 12;
+  settings_put(&at, "Gdk/WindowScalingFactor", n);
+  settings_put(&at, "Gdk/UnscaledDPI", 96 * 1024);
+  settings_put(&at, "Xft/DPI", 96 * n * 1024);
+  dixChangeWindowProperty(serverClient, win, atom("_XSETTINGS_SETTINGS"), atom("_XSETTINGS_SETTINGS"), 8, PropModeReplace, at - data, data, TRUE);
+  snprintf(name, sizeof name, "_XSETTINGS_S%d", pScreen->myNum);
+  own_with(atom(name), win);
+}
+
 /* ---- Rooted: the frame buffer, one window ------------------------------------------------------- */
 
 static Bool map_framebuffer(KdScreenInfo *screen) {
@@ -948,6 +1019,7 @@ static void block_handler(ScreenPtr pScreen, void *timeout) {
     rootless_block(pScreen, timeout);
   else
     present(pScreen, timeout);
+  settings_block(pScreen);
   clipboard_block(pScreen, timeout);
 }
 
@@ -1040,8 +1112,11 @@ static Bool screen_initialize(KdScreenInfo *screen) {
   char why[200], title[64];
   host_window_spec spec;
 
-  if (host_connect(why, sizeof why) != 0)
+  if (host_connect(density_given, why, sizeof why) != 0)
     FatalError("Xossys: %s\n", why);
+  /* (Denser: 96 dots to the inch at each of the desktop's pixels. At 1 kdrive's own, as ever.) */
+  if (host_density() > 1 && !monitorResolution)
+    monitorResolution = 96 * host_density();
   if (!screen->width || !screen->height) {
     host_default_size(&screen->width, &screen->height, rootless);
     follow_desktop = rootless;
@@ -1113,8 +1188,9 @@ static void close_screen(ScreenPtr pScreen) {
   while (tops)
     free_top(tops);
   redirected = FALSE;
-  /* (The clipboard's window went with the server's resources.) */
+  /* (The clipboard's window went with the server's resources, and the settings' with it.) */
   clip_win = NULL;
+  settings_made = FALSE;
   fetching = fetch_next = None;
   reown = FALSE;
 }
@@ -1568,6 +1644,8 @@ void ddxUseMsg(void) {
   ErrorF("                       desktop); rootless, the root's (by default the desktop's, following it)\n");
   ErrorF("-title text            rooted, the window's title (by default \"X display :N\")\n");
   ErrorF("-idle seconds          rootless, end after this long with no window and no client (0: never; %d)\n", IDLE_MS / 1000);
+  ErrorF("-density n             X's pixels to each of the desktop's, 1 to 4 (by default XOSSYS_DENSITY's, else the\n");
+  ErrorF("                       screen's density rounded to a whole number); -screen sizes are in X's pixels\n");
   ErrorF("-reset                 reset when the last client leaves\n");
   ErrorF("Rooted, closing the window ends the server. Started by the Services module with a listening socket\n");
   ErrorF("(LISTEN_FDS), it is rootless and listens on that alone.\n");
@@ -1580,6 +1658,10 @@ int ddxProcessArgument(int argc, char **argv, int i) {
   }
   if (!strcmp(argv[i], "-title") && i + 1 < argc) {
     title_given = argv[i + 1];
+    return 2;
+  }
+  if (!strcmp(argv[i], "-density") && i + 1 < argc) {
+    density_given = atoi(argv[i + 1]);
     return 2;
   }
   if (!strcmp(argv[i], "-idle") && i + 1 < argc) {

@@ -13,6 +13,8 @@
 #     lists (ISO 8859-1, -2, -3, -4, -5, -7, -9, -13, -14, -15; KOI8-R for the medium ones) by ucs2any;
 #   - 7x14 in JIS X 0201 (half-width katakana) and k14 in JIS X 0208, both from font-misc-misc;
 #   - one font each for KS C 5601 (Daewoo's 16-pixel Mincho) and GB 2312 (ISAS's 16-pixel Fangsong);
+#   - 10x20 in ISO 10646-1, xterm's font when the X server works at a density above 1 (its X resources say
+#     so), where 6x13 would be half the size on the desktop; alias 10x20;
 #   - the cursor font, and aliases: fixed and 6x13 (6x13 ISO 8859-1, as on other systems: a program in a
 #     UTF-8 locale, xterm among them, finds the ISO 10646 font of the same name), variable and 6x13bold
 #     (its bold), 9x15 and 9x15bold.
@@ -42,7 +44,7 @@ gcc -O2 -o "$host/ucs2any" "$util/ucs2any.c"
 work="$ports/xfonts-work"
 rm -rf "$work"; mkdir -p "$work"
 cd "$work"
-for f in 6x13 6x13B 9x15 9x15B 7x14; do cp "$misc/$f.bdf" .; done
+for f in 6x13 6x13B 9x15 9x15B 7x14 10x20; do cp "$misc/$f.bdf" .; done
 cp "$misc/k14.bdf" "$daewoo/hanglm16.bdf" "$isas/gb16fs.bdf" "$cursor/cursor.bdf" .
 eight=(ISO8859-1 ISO8859-2 ISO8859-3 ISO8859-4 ISO8859-5 ISO8859-7 ISO8859-9 ISO8859-13 ISO8859-14 ISO8859-15)
 # (One set to a run, as font-misc-misc's own Makefile does: ucs2any 1.4.1 overruns a buffer when it is
@@ -69,6 +71,7 @@ variable     -misc-fixed-bold-r-semicondensed--13-120-75-75-c-60-iso8859-1
 6x13bold     -misc-fixed-bold-r-semicondensed--13-120-75-75-c-60-iso8859-1
 9x15         -misc-fixed-medium-r-normal--15-140-75-75-c-90-iso8859-1
 9x15bold     -misc-fixed-bold-r-normal--15-140-75-75-c-90-iso8859-1
+10x20        -misc-fixed-medium-r-normal--20-200-75-75-c-100-iso10646-1
 ALIAS
 # Each font's licence travels with it (the misc fonts are public domain; the others say so in COPYING).
 for d in "$misc" "$cursor" "$daewoo" "$isas"; do

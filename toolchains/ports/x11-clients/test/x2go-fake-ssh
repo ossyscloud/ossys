@@ -71,6 +71,8 @@ echo "exec $host $cmd" >> "$FAKE/calls"
 background=
 case "$cmd" in *" 1>/dev/null 2>/dev/null & exit") background=1; cmd=${cmd% 1>/dev/null 2>/dev/null & exit} ;; esac
 eval "set -- $cmd"
+# (An assignment before the command, as X2GODPI=192 before x2gostartagent, is the command's environment: noted in $FAKE/env.)
+while case "$1" in [A-Z]*=*) true ;; *) false ;; esac; do echo "$1" >> "$FAKE/env"; shift; done
 [ "$1" = setsid ] && shift
 printf '%s\n' "$@" > "$FAKE/args.$1"
 case "$1" in

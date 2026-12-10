@@ -62,7 +62,7 @@ FAKE_RESUME=1 X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -v -r $id user@server
 cat /tmp/resume.out
 expect "x2go -r ended cleanly" [ $st -eq 0 ]
 same "x2goresume-session got the session and options" "$FAKE/args.x2goresume-session" \
-  "$(printf '%s\n' x2goresume-session $id 1024x768 adsl 16m-jpeg-9 us pc105/us 1 none)"
+  "$(printf '%s\n' x2goresume-session $id 1024x768 adsl 16m-jpeg-9 us pc105/us 0 none)"
 expect "the graphics port came from gr_port= (31001)" grep -q '^tunnel 3 localhost:31001 user@server$' "$FAKE/calls"
 expect "display and cookie came from x2golistsessions" grep -qx "NX_DISPLAY=nx/nx,root=/tmp/home/.x2go,id=$id,cookie=$cookie:50" "$FAKE/nxproxy"
 expect "no x2goruncommand on resume" [ ! -e "$FAKE/args.x2goruncommand" ]
@@ -99,6 +99,14 @@ expect "-N: the window's title has the connection's name" grep -qE ' -title X2Go
 expect "and ends its X server (the window closes), suspending nothing" sh -c "grep -qx ended $FAKE/xserver && ! grep -q x2gosuspend-session $FAKE/calls"
 same "-F: the agent is told X2Go's full-screen geometry, to follow the window" "$FAKE/args.x2gostartagent" \
   "$(printf '%s\n' x2gostartagent fullscreen adsl 16m-jpeg-9 unix-kde-depth_24 us pc105/us 1 D XFCE none)"
+expect "at density 1 the agent is given no resolution" [ ! -e "$FAKE/env" ]
+fresh
+FAKE_STAY=1 FAKE_XCLOSE=1 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -D 2 -g 800x600 user@server > /tmp/w4.out 2> /tmp/w4.err; st=$?
+expect "-D 2: x2go -w ended cleanly" [ $st -eq 0 ]
+expect "-D 2: its X server has twice the session's size each way, at density 2" grep -qE '^args :10 -screen 1600x1200 -displayfd [0-9]+ -noreset -title X2Go: user@server -density 2$' "$FAKE/xserver"
+same "-D 2: the agent is told 96 x 2 dots to the inch (X2GODPI), and the screen's size in its own pixels" "$FAKE/env" "X2GODPI=192"
+same "-D 2: ... with the rest as before" "$FAKE/args.x2gostartagent" \
+  "$(printf '%s\n' x2gostartagent 1600x1200 adsl 16m-jpeg-9 unix-kde-depth_24 us pc105/us 1 D xterm none)"
 fresh
 FAKE_RESUME=1 FAKE_STAY=1 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -r $id user@server > /tmp/w3.out 2>&1 & pid=$!
 for i in $(seq 200); do grep -q '^connected' /tmp/w3.out && break; sleep 0.1; done

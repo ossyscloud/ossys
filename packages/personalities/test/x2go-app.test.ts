@@ -82,6 +82,8 @@ print(x.list_argv(c))
 print(x.resume_argv(c, "user-50-1764547200_stDXFCE_dp24", (1280, 656)))
 print(x.suspend_argv(c, "user-50-1764547200_stDXFCE_dp24"))
 print(x.terminate_argv(c, "user-50-1764547200_stDXFCE_dp24"))
+print(x.in_window(c, ["/bin/x2go", "user@x2go.example.org"]), x.in_window(c, ["/bin/x2go", "user@x2go.example.org"], x.density("2")))
+print([x.density(d, f) for d, f in (("1", None), ("1.25", None), ("1.5", None), ("2.25", None), ("3", "1"), ("9", None), ("", None))])
 for sid in ("", "-x", "a b", "a;rm", "a'b", "$(id)"):
     try:
         x.terminate_argv(c, sid); print("accepted", repr(sid))
@@ -98,6 +100,8 @@ Custom command | ['/bin/x2go', '-g', '1024x768', '-k', 'us', '-L', 'adsl', 'user
 ['/bin/x2go', '-g', '1272x616', '-k', 'us', '-L', 'adsl', '-p', '2200', '-i', '/home/k', '-r', 'user-50-1764547200_stDXFCE_dp24', 'user@x2go.example.org']
 ['/bin/x2go', '-p', '2200', '-i', '/home/k', '-s', 'user-50-1764547200_stDXFCE_dp24', 'user@x2go.example.org']
 ['/bin/x2go', '-p', '2200', '-i', '/home/k', '-t', 'user-50-1764547200_stDXFCE_dp24', 'user@x2go.example.org']
+['/bin/x2go', '-w', '-F', '-N', 'n', 'user@x2go.example.org'] ['/bin/x2go', '-w', '-F', '-D', '2', '-N', 'n', 'user@x2go.example.org']
+[1, 1, 2, 2, 1, 4, 1]
 refused ''
 refused '-x'
 refused 'a b'

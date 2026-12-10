@@ -25,7 +25,7 @@ async function boot(page: Page, options: [string, string][]) {
   await page.addInitScript((o) => { localStorage.setItem("ossys-options", JSON.stringify(o)); }, options);
   await page.goto("/?shell");
   await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 30_000 });
-  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.0(_\d+)? supervisor\n\nuser@ossys:~\$ $/, { timeout: 20_000 });
+  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.1(_\d+)? supervisor\n\nuser@ossys:~\$ $/, { timeout: 20_000 });
   await page.locator("#console").click();
 }
 

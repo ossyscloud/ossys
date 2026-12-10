@@ -620,7 +620,7 @@ class X2Go:
         if not self.ready(c, "resume" if sid else "connect"):
             return
         argv = x.resume_argv(c, sid, self.desktop()) if sid else x.connect_argv(c, self.desktop())
-        r = Session(self, c, x.in_window(c, argv))
+        r = Session(self, c, x.in_window(c, argv, x.density(wimp.get_option("display.density", "1"), os.environ.get("XOSSYS_DENSITY"))))
         if not r.pid:
             r.check()
 
