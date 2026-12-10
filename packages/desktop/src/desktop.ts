@@ -9,7 +9,7 @@ import type { DisplayCommand, DisplayEvent, FormControl, FormLayout } from "@oss
 import type { ScreenCommand } from "@ossys/modules";
 import { TerminalView } from "./console.ts";
 import { LiveCanvas } from "./live-canvas.ts";
-import { WorkArea } from "./extent.ts";
+import { WorkArea, fineFor, fineOf, sizeCanvas, unfine } from "./extent.ts";
 import { TextLayer } from "./textlayer.ts";
 import { cleanInto, DOCUMENT_SANDBOX, documentSrcdoc, SITE_SANDBOX } from "./document.ts";
 import { BACKDROPS_DIR, BASE_THEME_DIR, backdropNames, CLASSIC_THEME, filesIn, iconsetDir, MAX_KEPT, MAX_SUPPLY, pack, pictureType, readIconset, readTheme, themeDir, unpack, type Files, type Picture, type Theme, type ThemeFacts } from "./look.ts";
@@ -327,6 +327,8 @@ interface Win {
   sprite?: string;
   /** For a canvas drawn finer than the desktop (set-density, desktop 0.32.0): its own pixels to each of the desktop's. Unset is 1. */
   density?: number;
+  /** For a canvas: a pixel surface has been shown in it, so it stays one of its pixels to each of the desktop's. */
+  surfaced?: boolean;
 }
 
 /**
@@ -355,7 +357,11 @@ const SWITCHER_SHOW_MS = 120;
 const MAX_WORKSPACES = 9;
 const MOVES_MS = 250;
 /** An applet on the icon bar: its drawing area, and what it was last asked to show. */
-interface Applet { el: HTMLElement; canvas: HTMLCanvasElement; picture: string; text: HTMLElement; /** Its owner hears the wheel (icon.set-wheel). */ wheel?: boolean }
+interface Applet {
+  el: HTMLElement; canvas: HTMLCanvasElement; picture: string; text: HTMLElement; /** Its owner hears the wheel (icon.set-wheel). */ wheel?: boolean;
+  /** The size its owner was last told; and, made finer for the screen, its canvas's pixels to each of the desktop's. */
+  w?: number; h?: number; fine?: number;
+}
 
 /** A document window's two frames (the cleaned document's, and a framed site's) and its look. */
 interface DocumentState {
@@ -428,6 +434,8 @@ export class Desktop {
   #menu: HTMLElement | null = null;
   /** How much the whole desktop is magnified (the display.scale option). */
   #scale = 1;
+  /** The screen's pixels to each of the desktop's (devicePixelRatio times the Zoom): canvases drawn by commands, and applets, are made that much finer. */
+  #fine = +devicePixelRatio.toFixed(3);
   /** What was last cut or copied, and whether the browser's own clipboard could not be given it. */
   #clip = "";
   /** The backdrop picture, if there is one, and what to call when a window's size has been set for it. */
@@ -991,13 +999,13 @@ export class Desktop {
     return {
       commands, fields, scroll: [win.content.scrollTop, win.content.scrollLeft],
       ...(area ? { text: area.value, selection: [area.selectionStart, area.selectionEnd], textScroll: [area.scrollTop, area.scrollLeft], focused: document.activeElement === area } : {}),
-      ...(canvas && canvas.width > 0 ? { pixels: canvas.toDataURL() } : {}),
+      ...(canvas && canvas.width > 0 ? { pixels: canvas.toDataURL(), ...(fineOf(canvas) !== 1 ? { fine: fineOf(canvas) } : {}) } : {}),
     };
   }
 
   /** A frozen program's window or icon made again at a resume, and its window put where it was. */
   #thawed(id: number, page: unknown, window: boolean): void {
-    const p = page as { commands: DisplayCommand[]; fields?: { value: string; checked: boolean }[]; scroll?: [number, number]; text?: string; selection?: [number, number]; textScroll?: [number, number]; focused?: boolean; pixels?: string } | null;
+    const p = page as { commands: DisplayCommand[]; fields?: { value: string; checked: boolean }[]; scroll?: [number, number]; text?: string; selection?: [number, number]; textScroll?: [number, number]; focused?: boolean; pixels?: string; fine?: number } | null;
     for (const c of p?.commands ?? []) { this.#handleCommand(c); this.#record(c); }
     const win = window ? this.#open.get(id) : undefined;
     if (!win || !p) return;
@@ -1013,7 +1021,8 @@ export class Desktop {
     const canvas = win.content.querySelector("canvas");
     if (canvas && p.pixels) {
       const img = new Image();
-      img.onload = () => canvas.getContext("2d")?.drawImage(img, 0, 0);
+      // (At its size on the desktop, however fine it was kept and is now.)
+      img.onload = () => canvas.getContext("2d")?.drawImage(img, 0, 0, img.width / (p.fine ?? 1), img.height / (p.fine ?? 1));
       img.src = p.pixels;
     }
     requestAnimationFrame(() => {
@@ -1278,7 +1287,12 @@ export class Desktop {
         if (/^(desktop\.(theme|style|iconset)|pinboard\.(backdrop|picture|picture-mode))$/.test(command.name)) void this.#look();
         if (command.name === "time.zone") this.#send({ type: "time-zone", rule: this.timeZone() });
         return;
-      case "surface-attach": return this.#live.get(command.id)?.attach(command.buffer ?? null);
+      case "surface-attach": {
+        // (A canvas a surface is shown in is one of its pixels to each of the desktop's from then on, as its owner draws them.)
+        const win = this.#open.get(command.id), canvas = win?.content.querySelector("canvas");
+        if (win && command.buffer) { win.surfaced = true; if (canvas && fineOf(canvas) !== 1) unfine(canvas); }
+        return this.#live.get(command.id)?.attach(command.buffer ?? null);
+      }
       case "window-input": return this.#live.get(command.id)?.setInput(command.raw, command.text);
       case "window-pointer": return this.#live.get(command.id)?.setPointer(command.shape);
       case "window-pointer-image": return this.#live.get(command.id)?.setPointerImage(command.width, command.height, command.rgba, command.hotX, command.hotY);
@@ -2908,23 +2922,32 @@ export class Desktop {
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
+    sizeCanvas(canvas, width, height, fineFor(this.#fine, width, height));
     canvas.tabIndex = 0;
     canvas.setAttribute("aria-label", title);
     const el = this.#frame(id, title, "canvas", () => {
       // A new size keeps what was drawn (cut off, or with blank space added) and tells the owner.
       let w = Math.max(16, content.clientWidth), h = Math.max(16, content.clientHeight);
       // (With a work area, the canvas is that, or more where the window shows more; the owner hears the size seen.)
+      // (Drawn by commands, it is made finer for the screen; made finer or coarser, its owner hears its size again, and draws it again.)
       const area = this.#extents.get(id);
       if (area?.on && !area.surface) {
-        const { resized, seen } = area.fit(canvas, w, h);
+        const { resized, seen, refined } = area.fit(canvas, w, h, win.surfaced ? 1 : this.#fine);
         if (resized) { live.resized(); bars?.(); }
-        if (seen) this.#send({ type: "window-resized", id, width: w, height: h });
+        if (seen || refined) this.#send({ type: "window-resized", id, width: w, height: h });
         return;
       }
-      // (Drawn finer, its pixels are so many to each of the desktop's: it is shown at the window's size, and its owner hears its own.)
+      // (Drawn finer by its owner, its pixels are so many to each of the desktop's: it is shown at the window's size, and its owner hears its own.)
       const n = win.density ?? 1;
-      if (n !== 1 || canvas.style.width) { canvas.style.width = n === 1 ? "" : `${w}px`; canvas.style.height = n === 1 ? "" : `${h}px`; }
-      if (n !== 1) { w = Math.round(w * n); h = Math.round(h * n); }
+      if (n === 1) {
+        if (sizeCanvas(canvas, w, h, win.surfaced ? 1 : fineFor(this.#fine, w, h))) { live.resized(); this.#send({ type: "window-resized", id, width: w, height: h }); }
+        return;
+      }
+      if (fineOf(canvas) !== 1) unfine(canvas);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      w = Math.round(w * n);
+      h = Math.round(h * n);
       if (w === canvas.width && h === canvas.height) return;
       const kept = document.createElement("canvas");
       kept.width = canvas.width;
@@ -4611,6 +4634,9 @@ export class Desktop {
 
   /** The theme's values may have changed (a theme, an option, the window's size): applets hear them, once things settle. */
   #themeChanged(): void {
+    // (The screen's density may have changed with it: canvases drawn by commands, and applets, follow.)
+    const fine = +(devicePixelRatio * this.#scale).toFixed(3);
+    if (fine !== this.#fine) this.#refine(fine);
     if (this.#themeDue || !this.#listening) return;
     this.#themeDue = true;
     setTimeout(() => {
@@ -4621,6 +4647,18 @@ export class Desktop {
       this.#themeSaid = said;
       this.#send({ type: "theme-values", values });
     }, 50);
+  }
+
+  /**
+   * The screen's density changed (another monitor, the browser's zoom, the Zoom option): each canvas window is sized
+   * again (one drawn by commands is made finer or coarser, and its owner, hearing its size, draws it again; until then
+   * its picture is stretched), and each applet is drawn again from what its owner last sent.
+   */
+  #refine(fine: number): void {
+    this.#fine = fine;
+    // (One out of sight, measuring nothing, is sized when it is seen again.)
+    for (const [id, win] of this.#open) if (win.el.dataset.kind === "canvas" && win.content.clientWidth > 0) this.#resizers.get(id)?.();
+    for (const [id, applet] of this.#applets) this.#sizeApplet(id, applet);
   }
 
   /** The colours and sizes an applet needs to look right in the theme in use, as CSS gives them ("rgb(...)", pixels). */
@@ -4794,14 +4832,7 @@ export class Desktop {
     // On the left after what is always there; on the right before the running tasks; at the far right before the system's icon (index.html orders them).
     (side === "left" ? this.#icons : side === "right" ? this.#appIcons : this.#systemIcons).append(el);
     // The picture follows its size, and the owner is told the size (to draw again to suit).
-    new ResizeObserver(() => {
-      const w = el.clientWidth, h = el.clientHeight;
-      if (!w || !h || (w === canvas.width && h === canvas.height)) return;
-      canvas.width = w;
-      canvas.height = h;
-      this.#paintApplet(applet);
-      this.#send({ type: "applet-size", id, width: w, height: h });
-    }).observe(el);
+    new ResizeObserver(() => this.#sizeApplet(id, applet)).observe(el);
     let held = 0;
     let clicks = 0;
     let last = { time: 0, x: 0, y: 0, button: 0 };
@@ -4847,12 +4878,30 @@ export class Desktop {
     applet.el.style.width = width ? `${width}px` : "";
   }
 
+  /** An applet's canvas sized to the applet (made finer for the screen as a canvas window is), drawn again, and its owner told a new size. */
+  #sizeApplet(id: number, applet: Applet): void {
+    const { el, canvas } = applet, w = el.clientWidth, h = el.clientHeight;
+    if (!w || !h) return;
+    const k = fineFor(this.#fine, w, h), bw = k === 1 ? w : Math.round(w * k), bh = k === 1 ? h : Math.round(h * k);
+    if (bw === canvas.width && bh === canvas.height) return;
+    if (k !== 1 || canvas.style.width) { canvas.style.width = k === 1 ? "" : `${w}px`; canvas.style.height = k === 1 ? "" : `${h}px`; }
+    canvas.width = bw;
+    canvas.height = bh;
+    applet.fine = k === 1 ? undefined : k;
+    this.#paintApplet(applet);
+    if (w === applet.w && h === applet.h) return;
+    applet.w = w;
+    applet.h = h;
+    this.#send({ type: "applet-size", id, width: w, height: h });
+  }
+
   /** Draws what an applet's owner asked for, over the bar's own background. */
   #paintApplet(applet: Applet): void {
     // (Setting the size clears it and puts the drawing state back as it starts.)
     const { width } = applet.canvas;
     applet.canvas.width = width;
     const ctx = applet.canvas.getContext("2d");
+    if (ctx && applet.fine) ctx.setTransform(applet.fine, 0, 0, applet.fine, 0, 0);
     if (ctx && applet.picture) paint(ctx, applet.picture);
     let size = 14;
     applet.text.replaceChildren(...applet.picture.split("\n").flatMap((line) => {

@@ -1073,6 +1073,38 @@ test("a program draws in its own window: !Scribble follows the mouse and the key
   await expect(scribble).toHaveCount(0);
 });
 
+test.describe("on a dense screen", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test("a canvas drawn by commands, and an applet, have two pixels to each of the desktop's: drawn where they were, sharp", async ({ page }) => {
+    test.setTimeout(120_000);
+    await boot(page);
+    // (Classic's bar has one applet, Volume.)
+    const applet = () => page.evaluate(() => {
+      const c = document.querySelector<HTMLCanvasElement>("#iconbar .applet canvas");
+      return c ? [c.width, 2 * c.clientWidth, c.height, 2 * c.clientHeight].join() : "";
+    });
+    await expect.poll(applet).toMatch(/^([1-9]\d*),\1,([1-9]\d*),\2$/);
+    await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
+    await item(viewer(page, "/apps"), "!Scribble").dblclick();
+    const win = page.locator('.window[data-kind="canvas"]');
+    await expect(win.locator(".title")).toHaveText("Scribble (k)", { timeout: 60_000 });
+    const canvas = win.locator("canvas");
+    const size = await canvas.evaluate((c) => [(c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height, c.clientWidth, c.clientHeight]);
+    expect([size[0], size[1]]).toEqual([2 * size[2]!, 2 * size[3]!]);
+    // A line drawn along y = 150 (the desktop's pixels, 4 wide) is at 300 in the canvas's, 8 wide: black there, white 10 below.
+    const pixel = (x: number, y: number) => canvas.evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(","), { x, y });
+    const at = (await canvas.boundingBox())!;
+    await page.mouse.move(at.x + 100, at.y + 150);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 300, at.y + 150, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(() => pixel(400, 300)).toBe("0,0,0");
+    expect(await pixel(400, 303)).toBe("0,0,0");
+    expect(await pixel(400, 310)).toBe("255,255,255");
+    await win.locator(".close").click();
+  });
+});
+
 test("a program shows pixels in a window and takes raw input; an ordinary canvas hears what it always did", async ({ page }) => {
   test.setTimeout(120_000);
   await boot(page);

@@ -14,6 +14,13 @@ pictures), its status line the pointer's coordinates; Save asks by a save box (d
 directory, or type a whole path: the extension chooses png, svg, pdf...). A window resized by the
 user resizes its figure and draws it again.
 
+On a dense screen (wimp.screen_density() above 1) the window is drawn finer: its surface has that
+many pixels to each of the desktop's and Agg draws the figure at its dpi times as many (matplotlib's
+own device pixel ratio, as its Qt and Tk backends have it), so the window is the figure's size on
+the desktop and sharp. Its events are in those pixels, as matplotlib's backends give them, and
+fig.dpi says the dpi drawn at, as theirs do; savefig uses the dpi the figure was made with, as on
+any other screen. The density is read when the window is made.
+
 plt.show() blocks until the windows close (Ctrl-C stops it); plt.show(block=False), plt.pause(t),
 plt.ion() and fig.canvas.flush_events() draw without blocking, and timers (animation.FuncAnimation)
 run while matplotlib's loop does. At the interactive prompt, the windows are kept alive between
@@ -41,7 +48,7 @@ from ossys import wimp
 
 __all__ = ["FigureCanvasOSSys", "FigureManagerOSSys", "NavigationToolbar2OSSys", "TimerOSSys"]
 
-backend_version = "1.0"
+backend_version = "1.1"
 
 _windows = {}       # window id -> manager
 _saves = {}         # save box id -> (box, canvas)
@@ -426,7 +433,10 @@ class FigureManagerOSSys(FigureManagerBase):
             try:
                 self.window = wimp.create_canvas(f"Figure {num}", w, h)
                 self.window.set_input(True, False)
-                self.surface = wimp.Surface(self.window, w, h, "RGBX")
+                self.surface = wimp.Surface(self.window, w, h, "RGBX", density=wimp.screen_density())
+                # (Drawn finer: the figure is drawn at its dpi times the density, which savefig leaves out.)
+                if self.surface.density != 1:
+                    canvas._set_device_pixel_ratio(self.surface.density)
             except (OSError, ossys.Error) as e:
                 if self.window is not None:
                     self.window.close()

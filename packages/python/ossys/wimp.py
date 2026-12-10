@@ -37,7 +37,7 @@ import _ossys
 
 import ossys
 
-__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_toolbar", "create_text", "create_icons", "create_save", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "watch_help", "type_text", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
+__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_toolbar", "create_text", "create_icons", "create_save", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "watch_help", "type_text", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
 
 # Events also include "hotkey" (a key kept for the system) for the system's own task.
 _NOTHING = {"kind": "none", "target": 0, "button": 0, "index": -1, "text": "", "shift": False, "x": 0, "y": 0}
@@ -218,12 +218,34 @@ class Surface:
     resize(x, y) then makes a surface of that size in the window (its pixels start black).
     Drawing commands still work in the window, painted over at the next present. A surface
     belongs to the thread that made it. There is a surface only where there is a screen:
-    otherwise OSError (ENODEV, or ENOSYS)."""
+    otherwise OSError (ENODEV, or ENOSYS).
 
-    def __init__(self, window, width, height, format="RGBX"):
+    On a dense screen (more than one of its pixels to each of the desktop's: screen_density()),
+    a surface drawn one pixel to the desktop's is stretched, and fuzzy. To be sharp, ask for more:
+
+        s = wimp.Surface(win, 320, 200, density=wimp.screen_density())
+
+    Then width and height are still the window's size on the desktop, as create_canvas took
+    them, but the surface has round(width * density) by round(height * density) pixels (its
+    `width` and `height` say so, and `density` how many it has to each of the desktop's), and from
+    then on everything the window says is in the surface's pixels: window-resized (so resize(x, y)
+    takes its size as it comes), pointer positions and raw input. The window keeps its size and
+    place on the desktop. `density` is 1 (as without it) where the window cannot be drawn finer:
+    a window with a work area, or a desktop too old to know how. The density is read once: a
+    later change of screen leaves the window as it was made."""
+
+    def __init__(self, window, width, height, format="RGBX", density=1):
         if format not in _FORMATS:
             raise ValueError("format is 'RGBX' or 'BGRX'")
-        self.window, self.format, self.token, self.last = window, format, 0, 0
+        self.window, self.format, self.token, self.last, self.density = window, format, 0, 0, 1
+        if density != 1:
+            try:
+                if window.set_density(float(density)):
+                    self.density = float(density)
+            except (AttributeError, LookupError, ossys.Error):
+                pass
+        if self.density != 1:
+            width, height = round(width * self.density), round(height * self.density)
         self.resize(width, height)
 
     def resize(self, width, height):
@@ -297,6 +319,17 @@ class Surface:
 
     def __exit__(self, *exc):
         self.close()
+
+
+def screen_density():
+    """How many of the screen's pixels there are to each of the desktop's, across and down (1.0,
+    1.5, 2.0...): the browser's device pixel ratio times the desktop's Zoom. A program drawing its
+    own pixels may draw that many finer to be sharp (Surface's `density`). 1.0 where the desktop
+    does not say, and never under 1."""
+    try:
+        return max(1.0, float(_wimp().get_option("display.density") or 1))
+    except (ValueError, LookupError, ossys.Error):
+        return 1.0
 
 
 def poll_input(timeout_ms=-1, most=64):

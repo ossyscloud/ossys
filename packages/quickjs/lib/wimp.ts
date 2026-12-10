@@ -97,6 +97,16 @@ const checked = (r: number, what: string): number => {
  * waits; wait() waits until the screen has taken the last present, pacing the program to the
  * display. On "window-resized" (x, y the new size), resize(x, y) gives a surface of that size.
  * Only where there is a screen: otherwise the constructor throws (errno 19 or 38).
+ *
+ * On a dense screen (screenDensity() above 1) a surface one pixel to the desktop's is stretched,
+ * and fuzzy. To be sharp, ask for more: `new wimp.Surface(win, 320, 200, "RGBX", wimp.screenDensity())`.
+ * Width and height are still the window's size on the desktop, as createCanvas took them, but
+ * the surface has Math.round(width * density) by Math.round(height * density) pixels (`width`,
+ * `height`; `density` says how many to each of the desktop's), and from then on everything the
+ * window says is in the surface's pixels: window-resized (resize takes its size as it comes),
+ * pointer positions and raw input. The window keeps its size and place on the desktop. `density`
+ * is 1 (as without it) where the window cannot be drawn finer: one with a work area, or a desktop
+ * too old to know how. It is read once: a later change of screen leaves the window as it was made.
  */
 export class Surface {
   token = 0;
@@ -107,10 +117,16 @@ export class Surface {
   pixels = new Uint8Array(0);
   readonly window: DesktopWindow;
   readonly format: keyof typeof FORMATS;
-  constructor(window: DesktopWindow, width: number, height: number, format: keyof typeof FORMATS = "RGBX") {
+  /** The surface's pixels to each of the desktop's, across and down: 1 unless it asked for more and the window could. */
+  readonly density: number = 1;
+  constructor(window: DesktopWindow, width: number, height: number, format: keyof typeof FORMATS = "RGBX", density = 1) {
     if (!(format in FORMATS)) throw new TypeError("format is RGBX or BGRX");
     this.window = window;
     this.format = format;
+    if (density !== 1) {
+      try { if (window.setDensity(density)) this.density = density; } catch { /* (A desktop without set-density: drawn one to one.) */ }
+    }
+    if (this.density !== 1) { width = Math.round(width * this.density); height = Math.round(height * this.density); }
     this.resize(width, height);
   }
 
@@ -161,6 +177,18 @@ export class Surface {
     if (this.token) native.surfaceFree(this.token);
     this.token = 0;
   }
+}
+
+/**
+ * How many of the screen's pixels there are to each of the desktop's, across and down (1, 1.5, 2...): the browser's
+ * device pixel ratio times the desktop's Zoom, never under 1 (1 where the desktop does not say). A program drawing its own
+ * pixels may draw that many finer to be sharp (Surface's `density`).
+ */
+export function screenDensity(): number {
+  try {
+    const d = Number(wimp().getOption("display.density") || 1);
+    return Number.isFinite(d) ? Math.max(1, d) : 1;
+  } catch { return 1; }
 }
 
 /** An event as poll() gives it, with the raw input details of poll-input. */

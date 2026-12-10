@@ -575,4 +575,16 @@ while True:
     );
     expect(pixel(19, 9)).toBe("20x10 1,2,3,255");
   }, 90_000);
+
+  it("a surface asks for a density: the window keeps its size, the surface has that many pixels to each of the desktop's; screen_density reads the screen's", async () => {
+    const ran = python(`
+from ossys import wimp
+s = wimp.Surface(wimp.create_canvas("Fine", 40, 30), 40, 30, density=1.5)
+t = wimp.Surface(wimp.create_canvas("Plain", 40, 30), 40, 30)
+print(wimp.screen_density(), s.density, s.width, s.height, len(s.pixels), t.density, t.width)
+`);
+    expect(await ran).toBe("1.0 1.5 60 45 10800 1 40\n");
+    // (The Wimp module's own command to the page, beyond the kernel's.)
+    expect(s.host.displayed.some((c) => { const d = c as unknown as { type: string; density?: number }; return d.type === "window-density" && d.density === 1.5; })).toBe(true);
+  }, 60_000);
 });

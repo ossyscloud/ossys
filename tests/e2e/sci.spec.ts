@@ -126,3 +126,44 @@ test("[internet] matplotlib's figures open in desktop windows: pixels, the point
   await expect.poll(log, { timeout: 20_000 }).toMatch(/closed/);
   expect(await typeCommand(page, text, "head -c 5 /tmp/saved.svg; echo")).toMatch(/^<\?xml/);
 });
+
+test.describe("on a dense screen", () => {
+  test.use({ deviceScaleFactor: 2 });
+  test("[internet] a matplotlib figure's window is drawn at twice its dpi, its own size on the desktop; the pointer finds the data; savefig is as ever", async ({ page }) => {
+    test.skip(!(await online()), "no way out to the internet from here");
+    test.setTimeout(600_000);
+    page.setDefaultTimeout(30_000);
+    await page.goto("/");
+    await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 30_000 });
+    await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+    const term = page.locator('.window[data-kind="terminal"]').last();
+    const text = term.locator(".window-text");
+    await expect(text).toHaveText(/\$ $/, { timeout: 20_000 });
+    expect(await typeCommand(page, text, "sci-install matplotlib | tail -1", 300_000)).toMatch(/sci-install: \d+ installed/);
+    const script = [
+      "import matplotlib.pyplot as plt, matplotlib.image as image",
+      "fig, ax = plt.subplots()",
+      "ax.plot([0, 1], [0, 1], color='red', linewidth=8)",
+      "fig.canvas.mpl_connect('button_press_event', lambda e: print('press', round(e.xdata, 1), round(e.ydata, 1), flush=True))",
+      "plt.pause(0.1)",
+      "fig.savefig('/tmp/dense.png'); print('saved', image.imread('/tmp/dense.png').shape[:2], flush=True)",
+      "plt.show()",
+    ];
+    await typeCommand(page, text, `printf '%s\\n' ${script.map((l) => `"${l}"`).join(" ")} > /tmp/fig.py; python-sci /tmp/fig.py > /tmp/fig.log 2>&1 &`);
+    const figure = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator('.title:text-is("Figure 1")') });
+    await expect(figure).toBeVisible({ timeout: 120_000 });
+    const canvas = figure.locator("canvas");
+    // 640 by 480 on the desktop, 1280 by 960 pixels: the line through the Axes' middle is red at twice its place.
+    await expect.poll(() => canvas.evaluate((c) => [(c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height, c.clientWidth, c.clientHeight].join()), { timeout: 30_000 }).toBe("1280,960,640,480");
+    const pixel = (x: number, y: number) => canvas.evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(","), { x, y });
+    await expect.poll(() => pixel(656, 484), { timeout: 30_000 }).toBe("255,0,0");
+    const at = (await canvas.boundingBox())!;
+    await page.mouse.click(at.x + 328, at.y + 242);
+    const log = async () => { await term.locator(".title").click(); return typeCommand(page, text, "cat /tmp/fig.log"); };
+    await expect.poll(log).toMatch(/press 0\.5 0\.5/);
+    expect(await log()).toContain("saved (480, 640)");
+    await term.getByRole("button", { name: "Send to back" }).click();
+    await figure.locator(".close").click();
+    await expect(figure).toHaveCount(0);
+  });
+});

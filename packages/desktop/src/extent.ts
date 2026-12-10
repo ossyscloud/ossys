@@ -3,11 +3,61 @@
 // its window's contents are what scrolls, and the desktop scrolls it itself: its own scroll bars
 // (#bars in desktop.ts, over the contents), the wheel (the contents scroll as any element does),
 // and Page Up, Page Down, Home and End. Drawing commands and pointer events are in the canvas's
-// pixels, so in work-area coordinates with no work by anyone; the owner hears where the part seen
+// desktop pixels, so in work-area coordinates with no work by anyone; the owner hears where the part seen
 // is (window-scrolled), at most once an animation frame. Nothing here exists for a canvas whose
 // owner never set a work area.
 
 export interface Scrolled { type: "window-scrolled"; id: number; x: number; y: number }
+
+// Canvases drawn finer: a canvas whose owner sends drawing commands (rather than its own pixels)
+// is given a backing store the screen's density times its size each way, its drawing context
+// scaled to match, so that its lines and text are as sharp as the rest of the page while every
+// position, size and event stays in the desktop's pixels. Its CSS size is then set to its size on
+// the desktop. Nothing of this exists for a canvas at 1 (a screen of one pixel to the desktop's).
+
+/** The most pixels a canvas is given in all when made finer (64 MiB), and on a side. */
+const FINE_AREA = 1 << 24, FINE_SIDE = 16384;
+const fines = new WeakMap<HTMLCanvasElement, { k: number; w: number; h: number }>();
+
+/** How many of its pixels a canvas has to each of the desktop's (1 unless made finer). */
+export const fineOf = (canvas: HTMLCanvasElement): number => fines.get(canvas)?.k ?? 1;
+
+/** How fine a canvas w by h on the desktop is made at the screen's density `d`: never under 1, and no larger than the limits allow. */
+export function fineFor(d: number, w: number, h: number): number {
+  if (d <= 1) return 1;
+  return Math.max(1, Math.min(d, FINE_SIDE / Math.max(w, h, 1), Math.sqrt(FINE_AREA / Math.max(1, w * h))));
+}
+
+/**
+ * Sizes a canvas drawn by commands for w by h of the desktop's pixels with k of its own to each, keeping what was
+ * drawn (shown at the same place and size, so it is stretched until drawn again at a new k). False if nothing changed.
+ */
+export function sizeCanvas(canvas: HTMLCanvasElement, w: number, h: number, k: number): boolean {
+  const was = fines.get(canvas), from = was?.k ?? 1;
+  const bw = k === 1 ? w : Math.round(w * k), bh = k === 1 ? h : Math.round(h * k);
+  // (Shown at its size on the desktop; at 1, as big as it is, its CSS size unset, as a canvas has it.)
+  if (k !== 1 || canvas.style.width) { canvas.style.width = k === 1 ? "" : `${w}px`; canvas.style.height = k === 1 ? "" : `${h}px`; }
+  if (bw === canvas.width && bh === canvas.height && k === from) return false;
+  const kept = document.createElement("canvas");
+  kept.width = canvas.width;
+  kept.height = canvas.height;
+  kept.getContext("2d")!.drawImage(canvas, 0, 0);
+  canvas.width = bw;
+  canvas.height = bh;
+  const ctx = canvas.getContext("2d")!;
+  if (k === from) ctx.drawImage(kept, 0, 0);
+  else ctx.drawImage(kept, 0, 0, kept.width * k / from, kept.height * k / from);
+  // (Setting the size put the context back as it starts: the scale is set again.)
+  if (k !== 1) { ctx.setTransform(k, 0, 0, k, 0, 0); fines.set(canvas, { k, w, h }); }
+  else fines.delete(canvas);
+  return true;
+}
+
+/** A canvas made finer put back to one of its pixels to each of the desktop's (a surface is to be shown in it), keeping what was drawn. */
+export function unfine(canvas: HTMLCanvasElement): void {
+  const was = fines.get(canvas);
+  if (was) sizeCanvas(canvas, was.w, was.h, 1);
+}
 
 export class WorkArea {
   width = 0;
@@ -62,24 +112,16 @@ export class WorkArea {
 
   /**
    * Sizes the canvas for `w` by `h` seen: the work area, or more where the window shows more, keeping
-   * what was drawn. Says whether the canvas changed size, and whether what is seen did.
+   * what was drawn, made finer for the screen's density `d` as far as its size allows. Says whether the
+   * canvas changed size, whether what is seen did, and whether it was made finer or coarser (drawn again so).
    */
-  fit(canvas: HTMLCanvasElement, w: number, h: number): { resized: boolean; seen: boolean } {
-    const cw = Math.max(this.width, w), ch = Math.max(this.height, h);
-    const resized = cw !== canvas.width || ch !== canvas.height;
-    if (resized) {
-      const kept = document.createElement("canvas");
-      kept.width = canvas.width;
-      kept.height = canvas.height;
-      kept.getContext("2d")!.drawImage(canvas, 0, 0);
-      canvas.width = cw;
-      canvas.height = ch;
-      canvas.getContext("2d")!.drawImage(kept, 0, 0);
-    }
+  fit(canvas: HTMLCanvasElement, w: number, h: number, d = 1): { resized: boolean; seen: boolean; refined: boolean } {
+    const cw = Math.max(this.width, w), ch = Math.max(this.height, h), was = fineOf(canvas), k = fineFor(d, cw, ch);
+    const resized = sizeCanvas(canvas, cw, ch, k);
     const seen = `${w},${h}` !== this.#seen;
     this.#seen = `${w},${h}`;
     this.report();
-    return { resized, seen };
+    return { resized, seen, refined: k !== was };
   }
 
   /** Scrolls so that the point x, y of the work area is at the top left of what is seen (the browser keeps it within). */
