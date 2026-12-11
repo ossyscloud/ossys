@@ -22,6 +22,8 @@ from ossys import net
 LOGIN = "https://login.microsoftonline.com"
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = "openid profile offline_access User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite"
+# What a sign-in to read mail only asks for: for an organisation that lets its people consent to no more.
+READ_SCOPES = "offline_access Mail.Read"
 PAGE = 25
 # Graph's limits on attachments: under 3 MB, one request with the bytes in it;
 # from 3 MB to 150 MB, an upload session, in pieces of under 4 MB (these are 3.125 MiB). The message as a
@@ -59,8 +61,9 @@ def esc(s):
 class SignIn:
     """One sign-in under way: the address to open, and what to send for the code that comes back."""
 
-    def __init__(self, login, tenant, client_id, redirect_uri):
+    def __init__(self, login, tenant, client_id, redirect_uri, scopes=SCOPES):
         self.login, self.tenant, self.client_id, self.redirect_uri = login.rstrip("/"), tenant, client_id, redirect_uri
+        self.scopes = scopes
         self.verifier = secrets.token_urlsafe(48)
         self.state = secrets.token_urlsafe(24)
         self.started = time.monotonic()
@@ -71,7 +74,7 @@ class SignIn:
     def address(self):
         return f"{self.login}/{urllib.parse.quote(self.tenant, safe='')}/oauth2/v2.0/authorize?" + urllib.parse.urlencode({
             "client_id": self.client_id, "response_type": "code", "redirect_uri": self.redirect_uri, "response_mode": "query",
-            "scope": SCOPES, "state": self.state, "code_challenge": self.challenge(), "code_challenge_method": "S256",
+            "scope": self.scopes, "state": self.state, "code_challenge": self.challenge(), "code_challenge_method": "S256",
             "prompt": "select_account"})
 
     def finish(self, query):
@@ -83,17 +86,18 @@ class SignIn:
             raise MailError(f"Signing in did not work: {show(got.get('error_description') or got['error'])}")
         if not got.get("code"):
             raise MailError("The sign-in page sent back no code.")
-        tokens = Tokens(self.login, self.tenant, self.client_id, self.redirect_uri)
+        tokens = Tokens(self.login, self.tenant, self.client_id, self.redirect_uri, self.scopes)
         tokens.ask({"grant_type": "authorization_code", "code": got["code"], "redirect_uri": self.redirect_uri,
-                    "code_verifier": self.verifier, "scope": SCOPES})
+                    "code_verifier": self.verifier, "scope": self.scopes})
         return tokens
 
 
 class Tokens:
     """The access token, renewed with the refresh token as it runs out. Kept in memory only."""
 
-    def __init__(self, login, tenant, client_id, redirect_uri):
+    def __init__(self, login, tenant, client_id, redirect_uri, scopes=SCOPES):
         self.login, self.tenant, self.client_id, self.redirect_uri = login, tenant, client_id, redirect_uri
+        self.scopes = scopes
         self.access, self.refresh_token, self.until = "", "", 0.0
 
     def ask(self, form):
@@ -114,7 +118,7 @@ class Tokens:
     def renew(self):
         if not self.refresh_token:
             raise MailError("The sign-in has run out: sign in again.")
-        self.ask({"grant_type": "refresh_token", "refresh_token": self.refresh_token, "scope": SCOPES})
+        self.ask({"grant_type": "refresh_token", "refresh_token": self.refresh_token, "scope": self.scopes})
 
     def bearer(self):
         if time.monotonic() >= self.until:
@@ -172,6 +176,12 @@ class Graph:
 
     def me(self):
         return self.get("/me", **{"$select": "displayName,mail,userPrincipalName"})
+
+    def sender(self):
+        """The account's address where /me may not be read (signed in to read mail only): who sent a message
+        of Sent Items, or "" when there is none."""
+        got = self.get("/me/mailFolders/sentitems/messages", **{"$top": "1", "$select": "from"}).get("value", [])
+        return ((got[0].get("from") or {}).get("emailAddress") or {}).get("address", "") if got else ""
 
     FOLDER_FIELDS = "id,displayName,unreadItemCount,totalItemCount,childFolderCount"
 

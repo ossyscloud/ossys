@@ -92,12 +92,16 @@ def midnight(seconds, days=0):
 class Account:
     """One signed-in account: its tokens (in memory only), and what the mailbox shows of it."""
 
-    def __init__(self, tokens, graph, user):
-        self.tokens, self.graph, self.user = tokens, graph, user
+    def __init__(self, tokens, graph, user, write=True):
+        # (write: False for an account signed in to read mail only, which may change nothing and has no calendar.)
+        self.tokens, self.graph, self.user, self.write = tokens, graph, user, write
         self.top, self.below, self.parent, self.by_id, self.known = [], {}, {}, {}, {}
         self.folder, self.open = "", []
         self.pages, self.page_at, self.next_page, self.messages = [], 0, "", []
         self.search, self.search_all = "", False
+
+    def signed_in(self):
+        return f"Signed in as {self.user}." if self.write else f"Signed in as {self.user}, to read mail only."
 
     def folder_is(self, well_known, fid=None):
         if well_known not in self.known:
@@ -243,7 +247,7 @@ class Mailbox(Document):
             controls.append({"kind": "button", "name": "signout", "label": "Sign out"})
         controls += self.account_controls(acct)
         controls += [{"kind": "button", "name": "refresh", "label": "Refresh", "value": off},
-                     {"kind": "button", "name": "new", "label": "New message", "value": off},
+                     {"kind": "button", "name": "new", "label": "New message", "value": off if acct and acct.write else "disabled"},
                      {"kind": "button", "name": "newer", "label": "Newer", "value": off if acct and acct.page_at > 0 else "disabled"},
                      {"kind": "button", "name": "older", "label": "Older", "value": off if acct and acct.next_page else "disabled"}]
         if acct:
@@ -408,12 +412,14 @@ class Reader(Document):
 
     def toolbar(self):
         unread = not (self.msg or {}).get("isRead", True)
+        pictures = {"kind": "button", "name": "pictures", "label": "Hide pictures" if self.pictures else "Show pictures"}
+        if not self.acct.write:
+            return wimp.set_toolbar(self.window, [pictures])
         wimp.set_toolbar(self.window, [
             {"kind": "button", "name": "reply", "label": "Reply"}, {"kind": "button", "name": "replyAll", "label": "Reply to all"},
             {"kind": "button", "name": "forward", "label": "Forward"}, {"kind": "button", "name": "delete", "label": "Delete"},
             {"kind": "button", "name": "unread", "label": "Mark read" if unread else "Mark unread"},
-            {"kind": "button", "name": "move", "label": "Move to..."},
-            {"kind": "button", "name": "pictures", "label": "Hide pictures" if self.pictures else "Show pictures"}])
+            {"kind": "button", "name": "move", "label": "Move to..."}, pictures])
 
     def button(self, name):
         a = self.app
@@ -437,6 +443,8 @@ class Reader(Document):
         self.app.show_menu("attachment-menu", self, att)
 
     def popup(self):
+        for name in ("reply", "replyAll", "forward", "delete", "move"):
+            self.app.tb.entry("message-menu", name, greyed=not self.acct.write)
         self.app.tb.entry("message-menu", "pictures", ticked=self.pictures)
         self.app.show_menu("message-menu", self)
 
@@ -593,7 +601,7 @@ class Calendar(Document):
         if self.acct not in a.accounts:
             self.acct = a.current
         self.events = []
-        if not self.acct:
+        if not self.acct or not self.acct.write:
             return
         first, after = self.range()
         if self.view == "Month":
@@ -938,7 +946,17 @@ class Mail:
                                   None, ["OK", "Configure..."])
             self.boxes[box.id()] = lambda index, text: self.configure() if index == 1 else None
 
+    def may_write(self, acct):
+        """Whether the account may change anything; says why not for one signed in to read mail only."""
+        if acct and not acct.write:
+            self.say("This account is signed in to read mail only (Access, in Configure > Mail): it cannot send, change or move "
+                     "messages, and has no calendar.")
+            return False
+        return True
+
     def show_calendar(self):
+        if not self.may_write(self.current):
+            return
         if self.calendar is None:
             self.calendar = Calendar(self)
             self.tell_setup()
@@ -968,7 +986,8 @@ class Mail:
         uri = self.redirect_uri()
         if not uri:
             return self.say("This OSSys has no page for a sign-in to come back to (it is not running in a browser).")
-        self.pending = m.SignIn(self.option("mail.login", m.LOGIN), self.option("mail.tenant", "common") or "common", self.client_id(), uri)
+        scopes = m.READ_SCOPES if self.option("mail.access") == "read" else m.SCOPES
+        self.pending = m.SignIn(self.option("mail.login", m.LOGIN), self.option("mail.tenant", "common") or "common", self.client_id(), uri, scopes)
         try:
             wimp.open_url(self.pending.address())
         except (ossys.Error, ossys.CallError) as e:
@@ -1001,17 +1020,25 @@ class Mail:
         try:
             tokens = p.finish(query)
             graph = m.Graph(self.option("mail.graph", m.GRAPH), tokens)
-            me = graph.me()
-            user = m.show(me.get("mail") or me.get("userPrincipalName") or me.get("displayName") or "")
+            write = p.scopes != m.READ_SCOPES
+            if write:
+                me = graph.me()
+                user = m.show(me.get("mail") or me.get("userPrincipalName") or me.get("displayName") or "")
+            else:
+                try:
+                    user = m.show(graph.sender())
+                except m.MailError:
+                    user = ""
+                user = user or "Microsoft account"
             # (Signed in again as an account already here: its new tokens, the same windows.)
             acct = next((x for x in self.accounts if x.user.lower() == user.lower()), None)
             if acct:
-                acct.tokens, acct.graph = tokens, graph
+                acct.tokens, acct.graph, acct.write = tokens, graph, write
             else:
-                acct = Account(tokens, graph, user)
+                acct = Account(tokens, graph, user, write)
                 self.accounts.append(acct)
             self.current = acct
-            self.note = f"Signed in as {user}."
+            self.note = acct.signed_in()
             acct.load_folders()
             self.open_folder(acct, acct.known.get("inbox") or (acct.top[0]["id"] if acct.top else ""), show=False)
         except (m.MailError, OSError, ValueError) as e:
@@ -1026,7 +1053,7 @@ class Mail:
         acct = next((x for x in self.accounts if x.user == user), None)
         if acct and acct is not self.current:
             self.current = acct
-            self.note = f"Signed in as {acct.user}."
+            self.note = acct.signed_in()
             if not acct.pages:
                 self.open_folder(acct, acct.folder or acct.known.get("inbox", ""), show=False)
             self.render()
@@ -1075,7 +1102,7 @@ class Mail:
             name = "Found" if acct.search else acct.name(acct.folder)
             first = acct.page_at * m.PAGE + 1
             self.note = f"{name}: messages {first} to {first + len(acct.messages) - 1}." if acct.messages else f"{name}: none."
-            self.note += f" Signed in as {acct.user}."
+            self.note += " " + acct.signed_in()
         except m.MailError as e:
             self.failed(e)
         if show:
@@ -1112,7 +1139,7 @@ class Mail:
     # -- Messages --
 
     def read(self, acct, summary):
-        if summary.get("isDraft"):
+        if summary.get("isDraft") and acct.write:
             return self.open_draft(acct, summary)
         for w in self.windows.values():
             if isinstance(w, Reader) and w.mid == summary["id"]:
@@ -1122,7 +1149,7 @@ class Mail:
             self.busy("Fetching the message...")
             w.load()
             w.render()
-            if not w.msg.get("isRead"):
+            if not w.msg.get("isRead") and acct.write:
                 self.mark(acct, w.msg, True)
                 w.toolbar()
         except m.MailError as e:
@@ -1131,6 +1158,8 @@ class Mail:
         self.busy("")
 
     def mark(self, acct, msg, read):
+        if not self.may_write(acct):
+            return
         try:
             acct.graph.mark(msg["id"], read)
         except m.MailError as e:
@@ -1143,13 +1172,17 @@ class Mail:
 
     def message_menu(self, acct, summary):
         self.tb.entry("list-menu", "message", text=f"Message '{m.show(summary.get('subject'))[:30]}'")
-        self.tb.entry("list-message", "read", text="Mark unread" if summary.get("isRead") else "Mark read")
+        self.tb.entry("list-message", "read", text="Mark unread" if summary.get("isRead") else "Mark read", greyed=not acct.write)
+        for name in ("delete", "move"):
+            self.tb.entry("list-message", name, greyed=not acct.write)
         self.show_menu("list-menu", self.main, (acct, summary))
 
     def move_menu(self, acct, msg, win=None):
         """The Res file's move-menu with every folder, as a tree: a folder with folders in it holds them, its first
         entry itself. Each entry is named by a folder's place in a table; the choice comes back as move-to, its
         path ending in that place."""
+        if not self.may_write(acct):
+            return
         fids = []
 
         def entries(folders, depth):
@@ -1170,6 +1203,8 @@ class Mail:
             self.show_menu("move-menu", win, (acct, msg, fids))
 
     def move(self, acct, msg, fid):
+        if not self.may_write(acct):
+            return
         try:
             acct.graph.move(msg["id"], fid)
         except m.MailError as e:
@@ -1177,6 +1212,9 @@ class Mail:
         self.forget(acct, msg["id"])
 
     def delete(self, acct, msg):
+        if not self.may_write(acct):
+            return
+
         def go():
             try:
                 if acct.folder_is("deleteditems"):
@@ -1284,6 +1322,8 @@ class Mail:
         acct = acct or self.current
         if not acct:
             return self.say("Sign in first.")
+        if not self.may_write(acct):
+            return None
         w = Composer(self, acct, to, cc, subject, text, how, mid)
         if files:
             self.add_files(w, files)
@@ -1493,7 +1533,8 @@ class Mail:
     def icon_state(self):
         """The icon's menu as things stand (before the Toolbox or we show it)."""
         tb = self.tb
-        tb.entry("icon-menu", "new", greyed=not self.current)
+        tb.entry("icon-menu", "new", greyed=not self.current or not self.current.write)
+        tb.entry("icon-menu", "calendar", greyed=bool(self.current) and not self.current.write)
         tb.entry("icon-menu", "sign-in", text="Add account" if self.accounts else "Sign in", greyed=bool(self.pending))
         tb.entry("icon-menu", "sign-out", text=f"Sign out of {self.current.user}"[:60] if self.current else "Sign out", greyed=not self.current)
 

@@ -638,6 +638,7 @@ async function fakeMicrosoft(page: Page, messages: Record<string, { subject: str
       if (user !== "me@example.org") return route.fulfill(json({ value: [summary("T1", "For the second account")] }));
       return route.fulfill(json({ value: Object.entries(messages).map(([id, m], n) => summary(id, m.subject, n)) }));
     }
+    if (path === "/me/mailFolders/sentitems/messages") return route.fulfill(json({ value: [{ from: { emailAddress: { address: "me@example.org" } } }] }));
     if (path === "/me/mailFolders/Fsub/messages") return route.fulfill(json({ value: [summary("S1", "In the subfolder", 1)] }));
     if (path === "/me/mailFolders/Fdrafts/messages") {
       return route.fulfill(json({ value: Object.values(fake.drafts).filter((d) => !d.sent).map((d) => summary(d.id, d.subject, 1, { isDraft: true, toRecipients: d.toRecipients })) }));
@@ -705,8 +706,8 @@ async function fakeMicrosoft(page: Page, messages: Record<string, { subject: str
 }
 
 /** Mail started from Apps ▸ Internet, told to use the stand-ins, and signed in through the callback page. */
-async function mailSignedIn(page: Page): Promise<Locator> {
-  await sh(page, `python -c "from ossys import wimp; [wimp.set_option(k, v) for k, v in (('mail.client-id', 'test-client'), ('mail.login', '${LOGIN}'), ('mail.graph', '${GRAPH}'))]"`);
+async function mailSignedIn(page: Page, access = "full"): Promise<Locator> {
+  await sh(page, `python -c "from ossys import wimp; [wimp.set_option(k, v) for k, v in (('mail.client-id', 'test-client'), ('mail.login', '${LOGIN}'), ('mail.graph', '${GRAPH}'), ('mail.access', '${access}'))]"`);
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
   await item(viewer(page, "/apps"), "Internet").dblclick();
   await item(viewer(page, "/apps/Internet"), "!Mail").dblclick();
@@ -757,6 +758,22 @@ test("Mail signs in by the callback page, lists the inbox, reads a message (mark
   await page.locator('.menu .entry[data-text="Projects"]').hover();
   await page.locator('.menu .entry[data-text="Subproject"]').click();
   await expect.poll(() => fake.moved).toEqual(["M1:Fsub"]);
+});
+
+test("Mail signed in to read mail only asks for no more, and changes nothing", async ({ page }) => {
+  test.setTimeout(180_000);
+  const fake = await fakeMicrosoft(page, { M1: { subject: "Only to read", type: "text", content: "Read me." } });
+  await boot(page);
+  const win = await mailSignedIn(page, "read");
+  expect(fake.authorize?.get("scope")).toBe("offline_access Mail.Read");
+  await expect(status(win)).toContainText("to read mail only");
+  await expect(button(win, "new")).toBeDisabled();
+  await reader(win).locator("a", { hasText: "Only to read" }).click();
+  const message = browser(page).filter({ has: page.locator(".title", { hasText: /^Only to read - Mail$/ }) });
+  await expect(reader(message).locator("body")).toContainText("Read me.", { timeout: 30_000 });
+  await expect(button(message, "pictures")).toHaveCount(1);
+  await expect(button(message, "reply")).toHaveCount(0);
+  expect(fake.patched).toEqual([]);
 });
 
 test("a hostile message in Mail: nothing runs or navigates, and pictures from elsewhere come only with Show pictures", async ({ page }) => {
