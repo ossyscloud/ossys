@@ -1927,8 +1927,15 @@ export class Desktop {
   /** The size of items' large icons the user chose (the option filer.icon-size, pixels), over the theme's --icon-size, and of pictures' thumbnails (filer.thumbnail-size). */
   #itemSize(): void {
     const n = Number(this.#options.get("filer.icon-size") ?? "");
-    if (Number.isInteger(n) && n >= 16 && n <= 128) this.#root.style.setProperty("--item-icon-size", `${n}px`);
-    else this.#root.style.removeProperty("--item-icon-size");
+    // (An item's box follows its icon, in the theme's proportion, so that smaller icons stand closer: never narrower
+    // than the icon and a little about it.)
+    this.#root.style.removeProperty("--item-width");
+    if (Number.isInteger(n) && n >= 16 && n <= 128) {
+      const style = getComputedStyle(this.#root);
+      const width = parseFloat(style.getPropertyValue("--item-width")) || 96, icon = parseFloat(style.getPropertyValue("--icon-size")) || 34;
+      this.#root.style.setProperty("--item-icon-size", `${n}px`);
+      this.#root.style.setProperty("--item-width", `${Math.max(n + 8, Math.round(width * n / icon))}px`);
+    } else this.#root.style.removeProperty("--item-icon-size");
     // (A picture's thumbnail in a viewer of large icons: 128 pixels unless another size is chosen.)
     const t = Number(this.#options.get("filer.thumbnail-size") ?? "");
     if (Number.isInteger(t) && t >= 16 && t <= 512) this.#root.style.setProperty("--thumb-size", `${t}px`);
@@ -1989,6 +1996,7 @@ export class Desktop {
     this.#themeSheet.replaceSync(css);
     // (The bar's size the user chose is worked out against this theme's.)
     this.#barSize();
+    this.#itemSize();
     const root = this.#root;
     root.dataset.theme = theme.name;
     root.dataset.titleAlign = theme.titleAlign === "left" ? "left" : "centre";
