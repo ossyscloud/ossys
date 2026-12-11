@@ -1840,6 +1840,8 @@ export class Desktop {
       case "iconbar.background": this.#barColour(value); return this.#themeChanged();
       // The bar's icon size and height over the theme's ("" each): everything that hangs on --bar-height follows.
       case "iconbar.icon-size": case "iconbar.height": this.#barSize(); return this.#themeChanged();
+      // Large icons in viewers, on the pinboard and in save boxes, over the theme's size ("" is the theme's).
+      case "filer.icon-size": this.#itemSize(); return;
       case BAR_LAYOUT: return this.#arrangeBar();
       case "mouse.submenus": root.classList.toggle("click-submenus", value === "click"); return;
       case "pinboard.iconise-to": this.#iconiseTo = value || "Top right"; return;
@@ -1908,6 +1910,13 @@ export class Desktop {
     root.style.setProperty("--bar-light", `rgb(${lighter(r)}, ${lighter(g)}, ${lighter(b)})`);
     root.style.setProperty("--bar-text", luminance > 0.179 ? "#000000" : "#ffffff");
     root.dataset.barColour = "";
+  }
+
+  /** The size of items' large icons the user chose (the option filer.icon-size, pixels), over the theme's --icon-size. */
+  #itemSize(): void {
+    const n = Number(this.#options.get("filer.icon-size") ?? "");
+    if (Number.isInteger(n) && n >= 16 && n <= 128) this.#root.style.setProperty("--item-icon-size", `${n}px`);
+    else this.#root.style.removeProperty("--item-icon-size");
   }
 
   /**

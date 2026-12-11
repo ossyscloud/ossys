@@ -1,6 +1,22 @@
 #!/bin/sh
 # !Boot for Images.
 # Pictures are shown by Images (Paint edits them: Edit in Paint on its menu; an SVG is Paint's).
-for kind in png jpg jpeg gif webp bmp ico tga pcx pnm ppm pgm pbm qoi xpm lbm xcf tif tiff; do
-  filer type $kind "$APP/!Run"
-done
+filer type png "$APP/!Run"
+filer type jpg "$APP/!Run"
+filer type jpeg "$APP/!Run"
+filer type gif "$APP/!Run"
+filer type webp "$APP/!Run"
+filer type bmp "$APP/!Run"
+filer type ico "$APP/!Run"
+filer type tga "$APP/!Run"
+filer type pcx "$APP/!Run"
+filer type pnm "$APP/!Run"
+filer type ppm "$APP/!Run"
+filer type pgm "$APP/!Run"
+filer type pbm "$APP/!Run"
+filer type qoi "$APP/!Run"
+filer type xpm "$APP/!Run"
+filer type lbm "$APP/!Run"
+filer type xcf "$APP/!Run"
+filer type tif "$APP/!Run"
+filer type tiff "$APP/!Run"

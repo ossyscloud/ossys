@@ -10,6 +10,7 @@
   ],
   "controls": [
     ["radio", "filer.display", "Display", "Large icons", ["Large icons", "Small icons", "Full info"]],
+    ["choice", "filer.icon-size", "Large icon size", "The theme's", [["The theme's", ""], ["24 pixels", "24"], ["32 pixels", "32"], ["34 pixels", "34"], ["40 pixels", "40"], ["48 pixels", "48"], ["56 pixels", "56"], ["64 pixels", "64"]]],
     ["choice", "filer.sort", "Sort by", "Name", ["Name", "Type", "Size", "Date"]],
     ["tick", "filer.reverse", "Reverse order", "off", null],
     ["tick", "filer.hidden", "Show hidden files", "off", null],
