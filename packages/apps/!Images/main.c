@@ -23,6 +23,11 @@
  * menu button has all of these, and Open with a field for a path; a file dropped on the window is
  * opened too. Q quits.
  *
+ * Thumbnails:  images -t <size> <picture> <to> [<picture> <to>]...  writes each picture, made to fit a square
+ * of that many pixels (never larger than it is), as a JPEG file (written beside its name and renamed, so a
+ * file there is whole). No window. The Filer runs it for pictures too large to show as they are; a picture
+ * that cannot be read is left out, and its status is then 1.
+ *
  * Drawing. The picture is kept premultiplied (colour times alpha), so that filters do not bring colour
  * out of clear pixels. Made smaller, it is averaged: halved copies are made as wanted (each pixel the
  * mean of four), and the one nearest above the size wanted is averaged down the rest of the way by the
@@ -952,9 +957,45 @@ static void on_event(const SDL_Event *e)
 	}
 }
 
+/* images -t: the pictures as small JPEG files. */
+static int thumbnails(int size, int n, char **names)
+{
+	int failed = 0;
+	for (int i = 0; i + 1 < n; i += 2)
+	{
+		char part[PATH_MAX];
+		SDL_Surface *to = NULL;
+		if (load(names[i]) || !shown())
+		{
+			failed = 1;
+			continue;
+		}
+		frame_at = 0;
+		density = 1;
+		zoom = fmin(1, (double)size / SDL_max(shown()->w, shown()->h));
+		snprintf(part, sizeof part, "%s.part", names[i + 1]);
+		if ((to = SDL_CreateRGBSurfaceWithFormat(0, drawn_w(), drawn_h(), 32, SDL_PIXELFORMAT_XRGB8888)))
+		{
+			draw_part(to, 0, 0, 0, 0, to->w, to->h);
+			if (IMG_SaveJPG(to, part, 85) != 0 || rename(part, names[i + 1]) != 0)
+			{
+				unlink(part);
+				failed = 1;
+			}
+			SDL_FreeSurface(to);
+		}
+		else
+			failed = 1;
+	}
+	free_frames();
+	return failed;
+}
+
 int main(int argc, char **argv)
 {
 	const char *file = argc > 1 ? argv[1] : NULL;
+	if (argc >= 5 && !strcmp(argv[1], "-t") && atoi(argv[2]) >= 16 && atoi(argv[2]) <= 1024)
+		return thumbnails(atoi(argv[2]), argc - 3, argv + 3);
 	SDL_SetMainReady();
 	if (SDL_Init(SDL_INIT_VIDEO) != 0)
 	{

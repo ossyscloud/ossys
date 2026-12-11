@@ -537,11 +537,16 @@ static uint32_t run_program(const char *const argv[], uint32_t argc, const char 
   return pid;
 }
 
+/* Runs a program the user does not see (it has no window, and the desktop is not told one is starting); 0 if it could
+   not be started. */
+uint32_t start_quietly(const char *const argv[], uint32_t argc, const char *name) { return launch_program(argv, argc, name, HOME, false); }
+
 /* Programs that have ended: a console nothing was printed to goes; otherwise the output stays to be read. */
 void reap(void) {
   ossys_kernel_wait_status_t ended;
   while (ossys_kernel_process_wait_for(procs, -1, OSSYS_KERNEL_WAIT_OPTIONS_NOHANG | OSSYS_KERNEL_WAIT_OPTIONS_EXITED, &ended, NULL) == 0 && ended.pid) {
     boot_ended(ended.pid);
+    view_thumbnails_made(ended.pid);
     for (struct console *c = consoles; c; c = c->next) {
       bool unused = false;
       if (c->pid != ended.pid) continue;

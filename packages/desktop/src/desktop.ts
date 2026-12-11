@@ -271,7 +271,9 @@ function paintLines(ctx: CanvasRenderingContext2D, commands: string, clipped: (b
   }
 }
 
-const spriteOf = (name: string) => `<img class="sprite" data-sprite-name="${name.replace(/[^\w!.-]/g, "")}" src="${spriteUrl(name)}" width="34" height="34" alt="" draggable="false">`;
+/** Whether a sprite name is a picture's thumbnail that has been loaded ("file_png__1a2b"): shown larger in viewers. */
+const isThumb = (name: string) => name.includes("__") && pooled(name) !== undefined;
+const spriteOf = (name: string) => `<img class="sprite${isThumb(name) ? " thumb" : ""}" data-sprite-name="${name.replace(/[^\w!.-]/g, "")}" src="${spriteUrl(name)}" width="34" height="34" alt="" draggable="false">`;
 
 /** The Wimp's words of a suspended session to the page, as unstored options. */
 /** What the page does not keep of a window or icon for a resume: what adds to what is there, or passes. */
@@ -1642,7 +1644,10 @@ export class Desktop {
       into.clear();
     }
     for (const sp of sprites) into.set(sp.name, URL.createObjectURL(new Blob([sp.bytes as BlobPart], { type: sp.type })));
-    for (const img of this.#root.querySelectorAll<HTMLImageElement>("img.sprite")) img.src = spriteUrl(img.dataset.spriteName ?? "");
+    for (const img of this.#root.querySelectorAll<HTMLImageElement>("img.sprite")) {
+      img.src = spriteUrl(img.dataset.spriteName ?? "");
+      img.classList.toggle("thumb", isThumb(img.dataset.spriteName ?? ""));
+    }
     // Window tools are sprites too ("tool_close" and so on): the style sheet draws them from these.
     for (const tool of ["close", "back", "iconise", "toggle", "resize"]) {
       const url = pooled(`tool_${tool}`);
@@ -1841,7 +1846,7 @@ export class Desktop {
       // The bar's icon size and height over the theme's ("" each): everything that hangs on --bar-height follows.
       case "iconbar.icon-size": case "iconbar.height": this.#barSize(); return this.#themeChanged();
       // Large icons in viewers, on the pinboard and in save boxes, over the theme's size ("" is the theme's).
-      case "filer.icon-size": this.#itemSize(); return;
+      case "filer.icon-size": case "filer.thumbnail-size": this.#itemSize(); return;
       case BAR_LAYOUT: return this.#arrangeBar();
       case "mouse.submenus": root.classList.toggle("click-submenus", value === "click"); return;
       case "pinboard.iconise-to": this.#iconiseTo = value || "Top right"; return;
@@ -1912,11 +1917,15 @@ export class Desktop {
     root.dataset.barColour = "";
   }
 
-  /** The size of items' large icons the user chose (the option filer.icon-size, pixels), over the theme's --icon-size. */
+  /** The size of items' large icons the user chose (the option filer.icon-size, pixels), over the theme's --icon-size, and of pictures' thumbnails (filer.thumbnail-size). */
   #itemSize(): void {
     const n = Number(this.#options.get("filer.icon-size") ?? "");
     if (Number.isInteger(n) && n >= 16 && n <= 128) this.#root.style.setProperty("--item-icon-size", `${n}px`);
     else this.#root.style.removeProperty("--item-icon-size");
+    // (A picture's thumbnail in a viewer of large icons: 128 pixels unless another size is chosen.)
+    const t = Number(this.#options.get("filer.thumbnail-size") ?? "");
+    if (Number.isInteger(t) && t >= 16 && t <= 512) this.#root.style.setProperty("--thumb-size", `${t}px`);
+    else this.#root.style.removeProperty("--thumb-size");
   }
 
   /**

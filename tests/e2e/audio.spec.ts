@@ -30,7 +30,7 @@ const probe = <T>(page: Page, fn: (a: Probe) => T): Promise<T> =>
 async function boot(page: Page, click: boolean) {
   await page.goto("/?shell");
   await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 30_000 });
-  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.1(_\d+)? supervisor\n\nuser@ossys:~\$ $/, { timeout: 20_000 });
+  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.5(_\d+)? supervisor\n\nuser@ossys:~\$ $/, { timeout: 20_000 });
   if (click) await page.locator("#console").click();
 }
 

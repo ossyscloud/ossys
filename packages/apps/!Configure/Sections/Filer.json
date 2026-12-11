@@ -20,6 +20,7 @@
     ["tick", "filer.toolbar", "Toolbar", "@style.filer.toolbar", null],
     ["tick", "filer.status", "Status line", "@style.filer.status", null],
     ["tick", "filer.thumbnails", "Thumbnails for pictures", "@style.filer.thumbnails", null],
+    ["choice", "filer.thumbnail-size", "Thumbnail size", "128 pixels", [["48 pixels", "48"], ["64 pixels", "64"], ["96 pixels", "96"], ["128 pixels", ""], ["160 pixels", "160"], ["192 pixels", "192"], ["256 pixels", "256"]]],
     ["tick", "filer.open-icons", "Show open directories as open", "@style.filer.open-icons", null],
     ["tick", "filer.single-click", "A single click opens", "off", null],
     ["heading", "", "File operations", "", null],

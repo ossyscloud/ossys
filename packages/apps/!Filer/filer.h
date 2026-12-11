@@ -173,6 +173,8 @@ void upload(const char *into, bool folder);
 struct sprite { const char *name; const uint8_t *bytes; size_t len; };
 bool add_sprites(const struct sprite *sprites, int n);
 void reap(void);
+uint32_t start_quietly(const char *const argv[], uint32_t argc, const char *name);
+void view_thumbnails_made(uint32_t pid);
 /* True if the event was about something the operations own. */
 bool ops_handle(const event_t *e);
 
