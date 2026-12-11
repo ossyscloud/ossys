@@ -117,6 +117,8 @@ static int idle_ms = IDLE_MS;
 static const char *title_given;
 /* -density: X's pixels to each of the desktop's, or 0 to follow the screen's. */
 static int density_given;
+/* -fill: rooted, top-level windows are kept the screen's size. */
+static Bool fill;
 
 /* ---- Rootless: X's top-level windows, each a desktop window ------------------------------------- */
 
@@ -1010,6 +1012,21 @@ static void present(ScreenPtr pScreen, void *timeout) {
   DamageEmpty(xossys.damage);
 }
 
+/* -fill: each mapped top-level window is kept at the screen's top left and of its size, as a window manager that
+   maximised it would, so that a client whose screen is its window's size (X2Go's agent) follows the desktop's
+   window when the user resizes it. Popups (override-redirect) are left alone. */
+static void fill_block(ScreenPtr pScreen) {
+  WindowPtr w;
+  for (w = pScreen->root ? pScreen->root->firstChild : NULL; w; w = w->nextSib) {
+    XID v[5] = { 0, 0, (XID) pScreen->width, (XID) pScreen->height, 0 };
+    if (!w->mapped || w->overrideRedirect || w->drawable.class != InputOutput)
+      continue;
+    if (w->origin.x != 0 || w->origin.y != 0 || w->drawable.width != pScreen->width ||
+        w->drawable.height != pScreen->height || wBorderWidth(w) != 0)
+      ConfigureWindow(w, CWX | CWY | CWWidth | CWHeight | CWBorderWidth, v, serverClient);
+  }
+}
+
 static void block_handler(ScreenPtr pScreen, void *timeout) {
   pScreen->BlockHandler = xossys.BlockHandler;
   (*pScreen->BlockHandler) (pScreen, timeout);
@@ -1017,8 +1034,11 @@ static void block_handler(ScreenPtr pScreen, void *timeout) {
   pScreen->BlockHandler = block_handler;
   if (rootless)
     rootless_block(pScreen, timeout);
-  else
+  else {
+    if (fill)
+      fill_block(pScreen);
     present(pScreen, timeout);
+  }
   settings_block(pScreen);
   clipboard_block(pScreen, timeout);
 }
@@ -1643,6 +1663,8 @@ void ddxUseMsg(void) {
   ErrorF("-screen WxH            the screen's size: rooted, the window's canvas (by default what fits on the\n");
   ErrorF("                       desktop); rootless, the root's (by default the desktop's, following it)\n");
   ErrorF("-title text            rooted, the window's title (by default \"X display :N\")\n");
+  ErrorF("-fill                 rooted, each top-level window is kept the screen's size (for a client that is a\n");
+  ErrorF("                       whole desktop in one window, to follow the window when it is resized)\n");
   ErrorF("-idle seconds          rootless, end after this long with no window and no client (0: never; %d)\n", IDLE_MS / 1000);
   ErrorF("-density n             X's pixels to each of the desktop's, 1 to 4 (by default XOSSYS_DENSITY's, else the\n");
   ErrorF("                       screen's density rounded to a whole number); -screen sizes are in X's pixels\n");
@@ -1654,6 +1676,10 @@ void ddxUseMsg(void) {
 int ddxProcessArgument(int argc, char **argv, int i) {
   if (!strcmp(argv[i], "-rootless")) {
     rootless = TRUE;
+    return 1;
+  }
+  if (!strcmp(argv[i], "-fill")) {
+    fill = TRUE;
     return 1;
   }
   if (!strcmp(argv[i], "-title") && i + 1 < argc) {

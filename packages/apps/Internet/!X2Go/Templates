@@ -6,7 +6,7 @@
       "title": "New connection",
       "layout": "absolute",
       "width": 434,
-      "height": 362,
+      "height": 394,
       "flags": {
         "closable": true
       },
@@ -198,11 +198,29 @@
           "height": 26
         },
         {
+          "type": "label",
+          "name": "label-dense",
+          "text": "On a dense screen",
+          "x": 0,
+          "y": 323,
+          "width": 200,
+          "height": 22
+        },
+        {
+          "type": "popup",
+          "name": "dense",
+          "help": "Sharp: the session at the screen's own pixels. Enlarged: at the desktop's pixels, for a server whose text comes out small.",
+          "x": 206,
+          "y": 320,
+          "width": 224,
+          "height": 26
+        },
+        {
           "type": "button",
           "name": "cancel",
           "text": "Cancel",
           "x": 238,
-          "y": 330,
+          "y": 362,
           "width": 90,
           "height": 28
         },
@@ -212,7 +230,7 @@
           "text": "Save",
           "value": "default",
           "x": 340,
-          "y": 330,
+          "y": 362,
           "width": 90,
           "height": 28
         }

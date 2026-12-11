@@ -61,6 +61,14 @@ retry 40 sh -c "xdpyinfo | grep -q 'dimensions: *700x520 pixels'" > /dev/null &&
 # Two figures.
 xperf 1 > /tmp/xperf.out 2>&1; grep xperf /tmp/xperf.out
 
+# -fill: a top-level window is kept the screen's size at its top left (X2Go's agent in its one window).
+Xossys :3 -screen 400x300 -fill > /tmp/fill.log 2>&1 &
+fill=$!
+retry 120 xdpyinfo -display :3 > /dev/null
+xev -display :3 -geometry 100x80+20+30 > /dev/null 2>&1 &
+retry 40 sh -c "xwininfo -display :3 -name 'Event Tester' | grep -q -- '-geometry 400x300+0+0'" > /dev/null && ok "-fill: a window asked for at 100x80+20+30 fills the screen" || fail "-fill: $(xwininfo -display :3 -name 'Event Tester' | grep geometry; tail -3 /tmp/fill.log)"
+kill $fill
+
 # Closing the window ends the server, and its clients with it.
 step 6 "close"
 for i in $(seq 100); do [ -e /proc/$server/status ] || break; sleep 0.1; done

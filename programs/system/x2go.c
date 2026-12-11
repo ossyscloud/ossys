@@ -23,10 +23,11 @@
  *
  * In one window (-w, for start and resume): a rooted X server of its own (X2GO_XSERVER, or Xossys) on
  * the first free display from :10, its screen -g's size, holds the session; a command is run as a
- * desktop session (type D), so its windows are inside that one too. With -F the server's agent is told
- * the geometry "fullscreen" (X2Go's own full-screen mode), so that its screen is the window's and
- * follows it when the window is resized; without it the session keeps -g's size. (A resume is told -g's
- * size itself, which x2goserver 4.1.0.6 needs: see resume().) When the connection is
+ * desktop session (type D), so its windows are inside that one too. With -F the X server is told -fill: it
+ * keeps the agent's window the size of its screen, as a window manager would a maximised one, and the agent
+ * (which x2goserver starts able to be resized) makes the session's screen the size of its window, so the
+ * session follows the desktop's window when it is resized, started or resumed; without it the session keeps
+ * -g's size. When the connection is
  * up, x2go prints "connected <session>" on standard output and from then on ignores a hang-up (its
  * terminal may go). Closing the window (the X server ends), or SIGINT or SIGTERM, suspends the session
  * on the server (x2gosuspend-session, as -s) and ends nxproxy, ssh and the X server; if the session or
@@ -513,10 +514,16 @@ static int start_xserver(void) {
       snprintf(density, sizeof density, "%d", opt.density);
       /* (At 1 the server is held to it, whatever the screen's density: the session's size is then its pixels, as asked.) */
       if (opt.density <= 1) setenv("XOSSYS_DENSITY", "1", 1);
-      if (opt.density > 1)
-        execlp(opt.xserver, opt.xserver, display, "-screen", opt.geometry, "-displayfd", fd, "-noreset", "-title", title, "-density", density, (char *)NULL);
-      else
-        execlp(opt.xserver, opt.xserver, display, "-screen", opt.geometry, "-displayfd", fd, "-noreset", "-title", title, (char *)NULL);
+      /* (-F: the server keeps the agent's window the size of its screen, the desktop's window, as a window manager
+       * would a maximised one; the agent sizes the session's screen by its window.) */
+      char *args[16];
+      int n = 0;
+      args[n++] = (char *)opt.xserver; args[n++] = display; args[n++] = "-screen"; args[n++] = (char *)opt.geometry;
+      args[n++] = "-displayfd"; args[n++] = fd; args[n++] = "-noreset"; args[n++] = "-title"; args[n++] = title;
+      if (opt.density > 1) { args[n++] = "-density"; args[n++] = density; }
+      if (opt.follow) args[n++] = "-fill";
+      args[n] = NULL;
+      execvp(opt.xserver, args);
       dprintf(2, "x2go: cannot run %s: %s\n", opt.xserver, strerror(errno));
       _exit(127);
     }
@@ -669,12 +676,6 @@ static int attach(const struct session *s, int start_program) {
 
 /* ---- Commands ---- */
 
-/* The session's screen as the server is told it: -g's, or with -w -F X2Go's own "fullscreen", the agent's
- * screen then being the whole of its X server's (the window's), and following it. */
-static const char *agent_geometry(void) {
-  return opt.window && opt.follow ? "fullscreen" : opt.geometry;
-}
-
 static int start(const char *command) {
   struct session s = {0};
   s.type = opt.desktop || opt.window ? 'D' : 'R';
@@ -685,7 +686,7 @@ static int start(const char *command) {
    * command, which the server's login shell takes as the command's environment.) */
   char dpi[32];
   snprintf(dpi, sizeof dpi, "X2GODPI=%d", 96 * opt.density);
-  const char *words[] = {dpi, "x2gostartagent", agent_geometry(), opt.link, opt.pack, "unix-kde-depth_24", opt.layout, kbtype, "1",
+  const char *words[] = {dpi, "x2gostartagent", opt.geometry, opt.link, opt.pack, "unix-kde-depth_24", opt.layout, kbtype, "1",
                          type, cmd, "none", NULL};
   int status;
   char *out = remote(opt.density > 1 ? words : words + 1, &status);
@@ -713,8 +714,7 @@ static int resume(const char *id) {
   if (state == 'R') note("session %s is running elsewhere: resuming it here", id);
   char kbtype[64];
   snprintf(kbtype, sizeof kbtype, "pc105/%s", opt.layout);
-  /* (The size itself, never "fullscreen": x2goserver 4.1.0.6's x2goresume-session fails on that word, at its
-   * printf '-geometry', which bash takes for an option, and the agent's options are then left wrong. And "0", the
+  /* ("0", the
    * keyboard not set by the script: told to set it, it ends by running setxkbmap on the agent's display, which waits
    * for the session to be connected, as this program waits for the script before it connects: neither moved until
    * the agent gave up. The agent takes the layout from its options, kbtype, all the same.) */

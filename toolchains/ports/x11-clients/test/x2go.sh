@@ -95,10 +95,11 @@ expect "every ssh ($n) shared one connection: ControlMaster=auto, ControlPath=/t
 fresh
 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -F -N 'Work desk' -d XFCE user@server > /tmp/w2.out 2> /tmp/w2.err; st=$?
 expect "when the session's connection ends by itself, x2go -w ends cleanly" [ $st -eq 0 ]
-expect "-N: the window's title has the connection's name" grep -qE ' -title X2Go: Work desk$' "$FAKE/xserver"
+expect "-N: the window's title has the connection's name" grep -qE ' -title X2Go: Work desk( |$)' "$FAKE/xserver"
 expect "and ends its X server (the window closes), suspending nothing" sh -c "grep -qx ended $FAKE/xserver && ! grep -q x2gosuspend-session $FAKE/calls"
-same "-F: the agent is told X2Go's full-screen geometry, to follow the window" "$FAKE/args.x2gostartagent" \
-  "$(printf '%s\n' x2gostartagent fullscreen adsl 16m-jpeg-9 unix-kde-depth_24 us pc105/us 1 D XFCE none)"
+expect "-F: its X server is told to keep the agent's window the screen's size (-fill)" grep -qE '^args :10 .* -fill$' "$FAKE/xserver"
+same "-F: the agent is given the size itself, as a window that can be resized" "$FAKE/args.x2gostartagent" \
+  "$(printf '%s\n' x2gostartagent 1024x768 adsl 16m-jpeg-9 unix-kde-depth_24 us pc105/us 1 D XFCE none)"
 expect "at density 1 the agent is given no resolution" [ ! -e "$FAKE/env" ]
 fresh
 FAKE_STAY=1 FAKE_XCLOSE=1 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -D 2 -g 800x600 user@server > /tmp/w4.out 2> /tmp/w4.err; st=$?

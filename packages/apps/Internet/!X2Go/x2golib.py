@@ -5,7 +5,7 @@ A connection is a dict: name, host, user, port, type (a label of SESSION_TYPES),
 `check` makes one from what was typed, or says what is wrong; `load` and `save` keep them in
 ~/.x2go/connections.json. The `*_argv` functions give /bin/x2go's argument lists: they are run
 as lists, never through a shell; `in_window` makes a start or resume one in a window of its own
-(-w: a rooted X server x2go starts for it; -F when the size is "fit", so that it follows the window; -D n on a
+(-w: a rooted X server x2go starts for it; -F, so that it follows the window; -D n on a
 dense screen, `density`, so that the server draws n of its pixels to each of the desktop's and the session is told
 96 n dots to the inch). What comes from a server (session lists) is untrusted text: `parse_list` takes only rows of
 the expected shape, `describe` says what a row is in plain words (shown as plain text), and `esc`
@@ -38,12 +38,18 @@ SESSION_TYPES = (
 )
 CUSTOM = "Custom command"
 TYPE_LABELS = [t[0] for t in SESSION_TYPES]
-# The session's screen: "fit" is the desktop's own size (less a window's frame), worked out when connecting.
+# The session's screen as it starts (it follows its window after): "fit" is the desktop's own size (less a
+# window's frame), worked out when connecting.
 SIZES = ("fit", "800x600", "1024x768", "1280x720", "1280x800", "1366x768", "1600x900", "1920x1080")
 FIT_LABEL = "Fit the desktop"
 LINKS = ("modem", "isdn", "adsl", "wan", "lan")
+# On a dense screen: "sharp" is the session at the screen's own pixels (its desktop told the resolution, to size its
+# text by); "enlarged" is the session at the desktop's pixels, enlarged by the screen, for a server whose desktop
+# keeps its text small.
+DENSE = ("sharp", "enlarged")
+DENSE_LABELS = ["Sharp", "Enlarged"]
 DEFAULTS = {"name": "", "host": "", "user": "", "port": 22, "type": TYPE_LABELS[0], "command": "", "size": "fit",
-            "layout": "us", "link": "adsl", "key": ""}
+            "layout": "us", "link": "adsl", "key": "", "dense": "sharp"}
 STATES = {"R": "Running", "S": "Suspended"}
 # A session's name says its type and command: user-<display>-<time>_st<type><command>_dp<depth>.
 _KIND = re.compile(r"_st([A-Z])(.*)_dp\d+$")
@@ -123,6 +129,10 @@ def check(fields, others=()):
             wrong.append("The desktop size is 'Fit the desktop' or a width and height such as 1024x768.")
     if not _LAYOUT.fullmatch(c["layout"]):
         wrong.append("The keyboard layout is a short name such as us, gb or de.")
+    if c["dense"] in DENSE_LABELS:
+        c["dense"] = DENSE[DENSE_LABELS.index(c["dense"])]
+    if c["dense"] not in DENSE:
+        wrong.append("On a dense screen, the session is Sharp or Enlarged.")
     if c["link"] not in LINKS:
         wrong.append(f"The link speed is one of {', '.join(LINKS)}.")
     if c["key"] and (not c["key"].startswith("/") or len(c["key"]) > 1024 or _CONTROL.search(c["key"])):
@@ -199,10 +209,11 @@ def density(screen, forced=None):
 
 
 def in_window(c, argv, n=1):
-    """A start or resume (connect_argv, resume_argv) as a session in one window of its own: x2go -w, and with
-    "fit" -F, the session's screen following the window's size; -N the connection's name, for the window's title;
-    at a density `n` above 1, -D n (the session's size stays in the desktop's pixels)."""
-    return argv[:1] + ["-w"] + (["-F"] if c["size"] == "fit" else []) + (["-D", str(n)] if n > 1 else []) + \
+    """A start or resume (connect_argv, resume_argv) as a session in one window of its own: x2go -w -F, the
+    session's screen following the window's size from the size it starts at; -N the connection's name, for the
+    window's title; at a density `n` above 1, unless the connection is to be enlarged, -D n (the session's size
+    stays in the desktop's pixels)."""
+    return argv[:1] + ["-w", "-F"] + (["-D", str(n)] if n > 1 and c.get("dense") != "enlarged" else []) + \
         (["-N", c["name"]] if c["name"] else []) + argv[1:]
 
 

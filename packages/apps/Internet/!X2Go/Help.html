@@ -10,9 +10,13 @@ shown inside that window. It runs <code>/bin/x2go</code>, which talks to the ser
 <li><b>Session type</b>: Terminal (xterm), or a desktop (XFCE, MATE, LXDE, KDE: the server must have it installed), or
 Custom command, a program of your choosing (give it in <b>Command</b>). Either way the session is one window; an
 xterm's or a command's windows are inside it, where there is no window manager to move them;</li>
-<li><b>Desktop size</b> (Fit the desktop: the session takes its window's size, and follows it when you resize the
-window; or a fixed size, which stays as it is), <b>Keyboard layout</b> (us, gb, de, ...) and <b>Link
-speed</b> (modem to lan: slower links compress more);</li>
+<li><b>Desktop size</b>: the size the session's window opens at (Fit the desktop: as large as the desktop has room
+for; or a size of your choosing). Either way the session follows its window when you resize it;</li>
+<li><b>Keyboard layout</b> (us, gb, de, ...) and <b>Link speed</b> (modem to lan: slower links compress more);</li>
+<li><b>On a dense screen</b>: Sharp draws the session at the screen's own pixels and tells its desktop the resolution,
+so that it sizes its text to match; a desktop that takes no notice, and a session started before and resumed, has
+small text. Enlarged draws the session at the desktop's pixels and lets the screen enlarge it: everything is its
+usual size, and less sharp. The choice is taken when a session is started or resumed;</li>
 <li><b>ssh key file</b>, optional: an OpenSSH private key (<code>ssh-keygen -t ed25519</code> makes
 <code>~/.ssh/id_ed25519</code>). Without one, ssh uses your keys in <code>~/.ssh</code>, ssh-agent and
 <code>~/.ssh/config</code>, or asks for your password.</li>

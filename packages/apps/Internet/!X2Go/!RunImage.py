@@ -550,9 +550,11 @@ class X2Go:
             return False
         values = {k: was[k] for k in ("name", "host", "user", "port", "type", "command", "layout", "link", "key")}
         values["size"] = x.size_label(was["size"])
+        values["dense"] = x.DENSE_LABELS[x.DENSE.index(was.get("dense", "sharp"))]
         sizes = [x.size_label(s) for s in x.SIZES] + ([] if was["size"] in x.SIZES else [was["size"]])
         form = self.tb.create("connection", title="Edit connection" if c else "New connection", values=values,
-                                     options={"type": x.TYPE_LABELS, "size": sizes, "link": list(x.LINKS)})
+                                     options={"type": x.TYPE_LABELS, "size": sizes, "link": list(x.LINKS),
+                                              "dense": x.DENSE_LABELS})
         Dialog(self, form, done)
 
     def delete(self, c):
