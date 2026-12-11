@@ -22,7 +22,9 @@ from ossys import net
 LOGIN = "https://login.microsoftonline.com"
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = "openid profile offline_access User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite"
-# What a sign-in to read mail only asks for: for an organisation that lets its people consent to no more.
+# What a sign-in asks for where an organisation lets its people consent to less: mail without the calendar,
+# or mail to read only.
+MAIL_SCOPES = "openid profile offline_access User.Read Mail.ReadWrite Mail.Send"
 READ_SCOPES = "offline_access Mail.Read"
 PAGE = 25
 # Graph's limits on attachments: under 3 MB, one request with the bytes in it;

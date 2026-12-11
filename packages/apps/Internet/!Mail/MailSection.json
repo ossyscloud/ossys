@@ -7,8 +7,8 @@
   "controls": [
     ["field", "mail.client-id", "Application (client) ID", "", null],
     ["field", "mail.tenant", "Tenant (\"common\", \"organizations\", or your directory's ID or domain)", "common", null],
-    ["choice", "mail.access", "Access", "full", [["Mail and calendars", "full"], ["Read mail only", "read"]]],
-    ["label", "", "Read mail only is for an organisation that lets its people consent to no more: Mail then asks for Mail.Read and offline_access alone, and can read, search and save attachments, but not send, change or move messages, and has no calendar. It takes effect at the next sign-in.", "", null],
+    ["choice", "mail.access", "Access", "full", [["Mail and calendars", "full"], ["Mail only", "mail"], ["Read mail only", "read"]]],
+    ["label", "", "The last two are for an organisation that lets its people consent to less. Mail only leaves out Calendars.ReadWrite: everything of mail, and no calendar. Read mail only asks for Mail.Read and offline_access alone: Mail can read, search and save attachments, but not send, change or move messages, and has no calendar. Either takes effect at the next sign-in.", "", null],
     ["label", "", "Mail reads and sends Microsoft 365 and Outlook.com mail, and keeps their calendars (Calendar), through Microsoft Graph, with no relay helper. One registration serves every account Mail signs in to. It needs an application registered in Microsoft Entra (Azure): platform Single-page application, redirect URI this OSSys's address followed by /oauth/callback.html, delegated permissions Mail.ReadWrite, Mail.Send, Calendars.ReadWrite, User.Read and offline_access. Its Application (client) ID goes here.", "", null]
   ]
 }

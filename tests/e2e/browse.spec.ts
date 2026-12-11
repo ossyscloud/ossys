@@ -774,6 +774,15 @@ test("Mail signed in to read mail only asks for no more, and changes nothing", a
   await expect(button(message, "pictures")).toHaveCount(1);
   await expect(button(message, "reply")).toHaveCount(0);
   expect(fake.patched).toEqual([]);
+  // Signed in again for mail without the calendar: everything of mail, and the calendar refused.
+  await sh(page, `python -c "from ossys import wimp; wimp.set_option('mail.access', 'mail')"`);
+  await win.dispatchEvent("pointerdown");
+  const popup = page.waitForEvent("popup");
+  await button(win, "signin").click();
+  await (await popup).waitForEvent("close", { timeout: 30_000 });
+  await expect(status(win)).toContainText("for mail only", { timeout: 30_000 });
+  expect(fake.authorize?.get("scope")).toBe("openid profile offline_access User.Read Mail.ReadWrite Mail.Send");
+  await expect(button(win, "new")).toBeEnabled();
 });
 
 test("a hostile message in Mail: nothing runs or navigates, and pictures from elsewhere come only with Show pictures", async ({ page }) => {

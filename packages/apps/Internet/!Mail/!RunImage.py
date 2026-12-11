@@ -92,16 +92,17 @@ def midnight(seconds, days=0):
 class Account:
     """One signed-in account: its tokens (in memory only), and what the mailbox shows of it."""
 
-    def __init__(self, tokens, graph, user, write=True):
-        # (write: False for an account signed in to read mail only, which may change nothing and has no calendar.)
-        self.tokens, self.graph, self.user, self.write = tokens, graph, user, write
+    def __init__(self, tokens, graph, user, write=True, calendar=True):
+        # (write: False for an account signed in to read mail only, which may change nothing; calendar: False for
+        # that one, and for one signed in for mail alone.)
+        self.tokens, self.graph, self.user, self.write, self.calendar = tokens, graph, user, write, calendar
         self.top, self.below, self.parent, self.by_id, self.known = [], {}, {}, {}, {}
         self.folder, self.open = "", []
         self.pages, self.page_at, self.next_page, self.messages = [], 0, "", []
         self.search, self.search_all = "", False
 
     def signed_in(self):
-        return f"Signed in as {self.user}." if self.write else f"Signed in as {self.user}, to read mail only."
+        return f"Signed in as {self.user}" + ("." if self.calendar else ", for mail only." if self.write else ", to read mail only.")
 
     def folder_is(self, well_known, fid=None):
         if well_known not in self.known:
@@ -601,7 +602,7 @@ class Calendar(Document):
         if self.acct not in a.accounts:
             self.acct = a.current
         self.events = []
-        if not self.acct or not self.acct.write:
+        if not self.acct or not self.acct.calendar:
             return
         first, after = self.range()
         if self.view == "Month":
@@ -955,8 +956,8 @@ class Mail:
         return True
 
     def show_calendar(self):
-        if not self.may_write(self.current):
-            return
+        if self.current and not self.current.calendar:
+            return self.say("This account is signed in without its calendar (Access, in Configure > Mail).")
         if self.calendar is None:
             self.calendar = Calendar(self)
             self.tell_setup()
@@ -986,7 +987,7 @@ class Mail:
         uri = self.redirect_uri()
         if not uri:
             return self.say("This OSSys has no page for a sign-in to come back to (it is not running in a browser).")
-        scopes = m.READ_SCOPES if self.option("mail.access") == "read" else m.SCOPES
+        scopes = {"read": m.READ_SCOPES, "mail": m.MAIL_SCOPES}.get(self.option("mail.access"), m.SCOPES)
         self.pending = m.SignIn(self.option("mail.login", m.LOGIN), self.option("mail.tenant", "common") or "common", self.client_id(), uri, scopes)
         try:
             wimp.open_url(self.pending.address())
@@ -1020,7 +1021,7 @@ class Mail:
         try:
             tokens = p.finish(query)
             graph = m.Graph(self.option("mail.graph", m.GRAPH), tokens)
-            write = p.scopes != m.READ_SCOPES
+            write, calendar = p.scopes != m.READ_SCOPES, p.scopes == m.SCOPES
             if write:
                 me = graph.me()
                 user = m.show(me.get("mail") or me.get("userPrincipalName") or me.get("displayName") or "")
@@ -1033,9 +1034,9 @@ class Mail:
             # (Signed in again as an account already here: its new tokens, the same windows.)
             acct = next((x for x in self.accounts if x.user.lower() == user.lower()), None)
             if acct:
-                acct.tokens, acct.graph, acct.write = tokens, graph, write
+                acct.tokens, acct.graph, acct.write, acct.calendar = tokens, graph, write, calendar
             else:
-                acct = Account(tokens, graph, user, write)
+                acct = Account(tokens, graph, user, write, calendar)
                 self.accounts.append(acct)
             self.current = acct
             self.note = acct.signed_in()
@@ -1534,7 +1535,7 @@ class Mail:
         """The icon's menu as things stand (before the Toolbox or we show it)."""
         tb = self.tb
         tb.entry("icon-menu", "new", greyed=not self.current or not self.current.write)
-        tb.entry("icon-menu", "calendar", greyed=bool(self.current) and not self.current.write)
+        tb.entry("icon-menu", "calendar", greyed=bool(self.current) and not self.current.calendar)
         tb.entry("icon-menu", "sign-in", text="Add account" if self.accounts else "Sign in", greyed=bool(self.pending))
         tb.entry("icon-menu", "sign-out", text=f"Sign out of {self.current.user}"[:60] if self.current else "Sign out", greyed=not self.current)
 
