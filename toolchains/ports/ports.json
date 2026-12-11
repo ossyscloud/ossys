@@ -28,6 +28,7 @@
     "ffmpeg",
     "icu",
     "scrapyard",
+    "images",
     "mechanism",
     "qpdf",
     "llvm/package.sh",

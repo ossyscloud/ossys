@@ -33,6 +33,8 @@ async function openTerminal(page: Page): Promise<Locator> {
 
 /** Types a command in the window that has the keyboard and returns what it printed. */
 const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 30_000);
+// Pictures double-clicked are shown by Images: for these tests they are Paint's to open, as an SVG is.
+const PAINT_OPENS = "for k in png gif; do filer type $k /apps/!Paint/!Run; done";
 
 /** Starts Paint from the Apps directory and asks for a new picture of a size. */
 async function newPicture(page: Page, width: number, height: number): Promise<Locator> {
@@ -203,6 +205,7 @@ test("!Paint: a new picture of 16 by 48 is drawn in, zoomed, and saved as a PNG 
 
   // The file is a 16 by 48 PNG with red at pixels 2 to 7 of row 12 and nothing anywhere else.
   const term = await openTerminal(page);
+  await sh(page, term, PAINT_OPENS);
   const read = "import zlib,struct;d=open('/home/tall.png','rb').read();r=zlib.decompress(d[41:-16]);red=bytes.fromhex('dd0000ff');"
     + "print(d[12:16],struct.unpack('>IIBB',d[16:26]),len(r),r.count(red),r[12*65+9:12*65+33]==red*6,r.count(0))";
   expect(await sh(page, term, `python -c "${read}"`)).toBe("b'IHDR' (16, 48, 8, 6) 3120 6 True 3108\n");
@@ -220,6 +223,7 @@ test("!Paint opens PNGs of other sizes and kinds, a 256 by 256 one in good time;
   test.setTimeout(300_000);
   await boot(page);
   const term = await openTerminal(page);
+  await sh(page, term, PAINT_OPENS);
   // A picture with no two neighbours alike, as a photograph has; a grey one with alpha; one too wide.
   const photo = (x: number, y: number) => [(x + y) >> 1, (x * 3 + y) & 255, x ^ y];
   await putFile(page, term, "photo.png", png(256, 256, 2, photo));
@@ -355,7 +359,10 @@ test("!Paint opens SVGs as pixels (a large one drawn smaller), saves SVG that gi
   expect(await pixelOf(canvas, 277, 100)).not.toBe("0,68,221");
   await closePaint();
 
-  // A GIF is drawn by the screen; it would be saved as a PNG.
+  // A GIF is drawn by the screen; it would be saved as a PNG. (Paint is made its opener only now: see above.)
+  const late = await openTerminal(page);
+  await sh(page, late, PAINT_OPENS);
+  await late.locator(".close").click();
   await expect(item(home, "dot.gif")).toHaveAttribute("data-sprite", "file_gif");
   await item(home, "dot.gif").dblclick();
   canvas = canvasOf(page, /^\/home\/dot\.gif$/);
@@ -478,6 +485,7 @@ test("!Paint: a picture of 3000 by 2000 is made, drawn on at 1:8, cleared and ba
   await page.locator('.window[data-kind="canvas"] .close').click();
   await expect(page.locator('.window[data-kind="canvas"]')).toHaveCount(0);
   const term = await openTerminal(page);
+  await sh(page, term, PAINT_OPENS);
   const read = "import zlib,struct;d=open('/home/large.png','rb').read();n=struct.unpack('>II',d[16:24]);"
     + "L=lambda i:[] if i>=len(d) else [(d[i+4:i+8],d[i+8:i+8+int.from_bytes(d[i:i+4],'big')])]+L(i+12+int.from_bytes(d[i:i+4],'big'));"
     + "r=zlib.decompress(b''.join(v for k,v in L(8) if k==b'IDAT'));"

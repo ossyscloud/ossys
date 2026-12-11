@@ -2325,11 +2325,33 @@ test("!Paint draws pixels and saves a PNG that it, and the Filer, know as a pict
   await expect(canvasOf(page, /^\/home\/dot\.png$/)).toHaveCount(1);
   await canvasOf(page, /^\/home\/dot\.png$/).locator(".close").click();
   await expect(page.locator('.window[data-kind="canvas"]')).toHaveCount(0);
-  // The Filer shows it as a picture, and a double-click opens it in Paint again.
+  // The Filer shows it as a picture, and a double-click shows it in Images: the whole picture as large as its
+  // window allows (160 high: five times), the red line there, and the clear part on a chequered ground.
   await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
   const home = viewer(page, "/home");
   await expect(item(home, "dot.png")).toHaveAttribute("data-sprite", "file_png");
   await item(home, "dot.png").dblclick();
+  const shown = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: /^dot\.png - 32 x 32 / }) });
+  await expect(shown.locator(".title")).toHaveText("dot.png - 32 x 32 (500%)", { timeout: 60_000 });
+  const count = (rgb: string) => shown.locator("canvas").evaluate((c, want) => {
+    const d = (c as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, (c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (`${d[i]},${d[i + 1]},${d[i + 2]}` === want) n++;
+    return n;
+  }, rgb);
+  await expect.poll(() => count("221,0,0")).toBeGreaterThan(5);
+  expect([await count("255,255,255"), await count("204,204,204")].every((n) => n > 1000)).toBe(true);
+  // 1 is its actual size, and the wheel zooms in from there; F fits it again.
+  await shown.locator("canvas").click({ position: { x: 120, y: 80 } });
+  await page.keyboard.press("1");
+  await expect(shown.locator(".title")).toHaveText("dot.png - 32 x 32 (100%)");
+  await page.mouse.wheel(0, -100);
+  await expect(shown.locator(".title")).toHaveText("dot.png - 32 x 32 (125%)");
+  await page.keyboard.press("f");
+  await expect(shown.locator(".title")).toHaveText("dot.png - 32 x 32 (500%)");
+  // Edit in Paint, on its menu, opens it in Paint again.
+  await shown.locator("canvas").click({ button: "right", position: { x: 120, y: 80 } });
+  await page.locator('.menu .entry[data-text="Edit in Paint"]').click();
   const again = canvasOf(page, /^\/home\/dot\.png$/);
   await expect(again).toHaveCount(1, { timeout: 60_000 });
   await expect.poll(() => pixelOf(again.locator("canvas"), 57, 53)).toBe("221,0,0");

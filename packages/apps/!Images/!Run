@@ -1,0 +1,4 @@
+#!/bin/sh
+# Images, the picture viewer (its program is built from main.c beside this by toolchains/ports/images).
+# Of the plain form.
+exec "$APP/!RunImage" "$@"
