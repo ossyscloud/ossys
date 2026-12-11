@@ -78,7 +78,7 @@ test("Modern: the Filer has a toolbar of picture buttons, and a status line", as
   // One item selected: the status line says so.
   await item(home, "a.txt").click();
   await expect(home.locator(".status")).toHaveText(/^1 item selected/);
-  await home.locator(".content").click({ position: { x: 5, y: 150 } });
+  await home.locator(".content").click({ position: { x: 5, y: 220 } });
   await expect(home.locator(".status")).toHaveText("3 items (3 hidden)");
 });
 

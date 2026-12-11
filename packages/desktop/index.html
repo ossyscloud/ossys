@@ -343,12 +343,13 @@
       /* Icons are as large as the theme says: items (viewers, the pinboard, save boxes) and the icon bar; items, as large as
          the user chose if they did (--item-icon-size, the option filer.icon-size). */
       .item img.sprite { width: var(--item-icon-size, var(--icon-size)); height: var(--item-icon-size, var(--icon-size)); }
-      /* A picture's thumbnail, in a viewer of large icons: larger than an icon (128 pixels, or the size chosen). */
-      .window .content:not([data-layout="small"]):not([data-layout="full"]) .item img.sprite.thumb { width: var(--thumb-size, 128px); height: var(--thumb-size, 128px); }
-      .window .content:not([data-layout="small"]):not([data-layout="full"]) .item:has(> img.sprite.thumb) { width: max(var(--item-width), calc(var(--thumb-size, 128px) + 12px)); }
-      /* (An icon beside a thumbnail keeps its own height: the space under it is the viewer's, for a click.) */
-      .window[data-kind="icons"] .content:not([data-layout="small"]):not([data-layout="full"]):has(img.sprite.thumb) { align-items: flex-start; }
-      .window .content:not([data-layout="small"]):not([data-layout="full"]) .item:has(> img.sprite.thumb) span { max-width: calc(100% - 4px); }
+      /* A picture's thumbnail, in a viewer of large icons: larger than an icon (128 pixels, or the size chosen). In a viewer
+         that shows one, every item's box is as wide as a thumbnail's, so that the columns line up, and the items of a row
+         stand on its bottom edge (an icon keeps its own height: the space over it is the viewer's, for a click). */
+      .window[data-kind="icons"] .content:not([data-layout="small"]):not([data-layout="full"]) .item img.sprite.thumb { width: var(--thumb-size, 128px); height: var(--thumb-size, 128px); }
+      .window[data-kind="icons"] .content:not([data-layout="small"]):not([data-layout="full"]):has(img.sprite.thumb) { align-items: flex-end; }
+      .window[data-kind="icons"] .content:not([data-layout="small"]):not([data-layout="full"]):has(img.sprite.thumb) .item { width: max(var(--item-width), calc(var(--thumb-size, 128px) + 12px)); }
+      .window[data-kind="icons"] .content:not([data-layout="small"]):not([data-layout="full"]):has(img.sprite.thumb) .item span { max-width: calc(100% - 4px); }
       /* A symbolic link: a small boxed arrow on the top left of its icon. */
       .window .item.cut { opacity: 0.5; }
       .window .item.link { position: relative; }
