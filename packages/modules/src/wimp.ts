@@ -67,6 +67,8 @@ const STARTING_MOST_MS = 30_000;
 const WINDOWS_ID = "ossys:desktop/windows@0.1.0";
 /** Ending the session: also granted, not for every process. */
 const SESSION_ID = "ossys:desktop/session@0.6.0";
+/** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
+const QUIET_EVENTS = new Set(["pointer", "theme-values", "rasterised", "time-zone", "system", "options", "applet-size", "starting-over", "update-ready", "frame-state", "window-tasks"]);
 /** Where suspended sessions are kept; each session's frozen processes are `processes` in its directory, sealed. */
 const SNAPSHOTS = "/home/!Boot/snapshots";
 /** How long a Terminal's processes have to come to a wait when a session is suspended. */
@@ -97,7 +99,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.36.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.36.3", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.32.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -799,6 +801,8 @@ export default {
 
     if (display) {
       display.onEvent = (e) => {
+        // (What the user did, counted: a checkpoint is made only if this has moved since the last.)
+        if (!QUIET_EVENTS.has(e.type)) activity++;
         if (e.type === "bar-edit") {
           for (const editor of barEditors) post(editor.owner, event("bar-edit", 0, { text: e.layout }));
           // With nobody editing the bar, applications dropped on it are the pinboard's owner's (the Filer's) to put on
@@ -1370,12 +1374,106 @@ export default {
       await root.value.dropAsync().catch(() => {});
     };
 
+    /** How many things the user has done (events of the page's that are theirs). */
+    let activity = 0;
+    /** Whether a session is being kept now (a suspend, or a checkpoint): one at a time. */
+    let keeping = false;
     /** A suspend under way: told the next word of the page, then of the Filer (or "failed", if none comes in `ms`). */
     let suspendHeard: ((word: string) => void) | null = null;
     const heard = (ms: number) => new Promise<string>((resolve) => {
       const timer = setTimeout(() => { suspendHeard = null; resolve("failed nothing answered"); }, ms);
       suspendHeard = (word) => { clearTimeout(timer); suspendHeard = null; resolve(word); };
     });
+
+    /**
+     * Keeps the session as `name`. `ends`: a suspend, which asks the programs first, says how it goes over the
+     * desktop and ends everything once it is stored. Otherwise a checkpoint: nobody is asked, nothing is shown,
+     * the frozen processes carry on as soon as they are written (the Filer keeps the files after), and the
+     * session goes on. One at a time.
+     */
+    const keepSession = async (name: string, ends: boolean): Promise<Result<boolean, DesktopError>> => {
+      if (keeping) return ok(false);
+      keeping = true;
+      try { return await keepingSession(name, ends); } finally { keeping = false; }
+    };
+    const keepingSession = async (name: string, ends: boolean): Promise<Result<boolean, DesktopError>> => {
+      if (!display) return err("no-display");
+      const state = (value: string) => { if (ends) display?.send({ type: "option", name: "system.suspend-state", value }); else if (value.startsWith("failed")) ctx.log(`checkpoint: ${value}`); };
+      // (A leaf name of /home/!Boot/snapshots, where sessions are kept: only while /home is the user's storage, connected.)
+      name = name.trim();
+      if (!SESSION_NAME.test(name) || !/^(?!memory )\S+ online/.test(home.get(HOME_OPTION) ?? "")) return err("invalid");
+      // What is to come back, and which window was whose, before any of them goes; the page adds the layout, the
+      // Filer keeps the snapshot and says when it is safely stored (or why not: the page shows it, nothing ends).
+      // (The desktop programs to be frozen exactly are not asked before closing: they keep what they hold.)
+      const looked = await suspendPlan();
+      const api = looked.programs.size || looked.shells.size ? await checkpoint() : "";
+      const plan = typeof api === "string" ? looked : await suspendPlan(api);
+      // (Nor what runs in a Terminal's shell that is to be frozen: an X server there, asked, would end with its clients.)
+      // (Nor a service frozen with the programs connected to it: the X server's windows are its clients'.)
+      if (ends && !(await askQuit(new Set([...plan.programs, ...plan.inShells, ...[...plan.servers.values()].flatMap((v) => v.pids)])))) return ok(false);
+      // (The page says so over the desktop from here on, while the programs are frozen and the snapshot is kept.)
+      state(`starting ${name}`);
+      // The Terminal windows' shells and the desktop programs, frozen exactly where they can be and held at rest until
+      // the snapshot is kept; the page gives each shell's screen, and what it has of each program's
+      // windows, which go into the sealed snapshot, not session.json.
+      const frozen = await freezeShells(plan.shells, plan.programs, plan.servers);
+      const exact = frozen && "held" in frozen ? frozen : null;
+      if (frozen && "why" in frozen) ctx.log(`suspend: the Terminal windows' shells and the desktop programs will be started again: ${frozen.why}`);
+      const trees = exact ? exact.held.exact.map((t) => ({ pid: t.root, window: plan.shells.get(t.root)?.number ?? 0 })) : [];
+      // (Every frozen process's windows, a Terminal's shell's tree's too: an X server run there has its windows kept.)
+      const still = new Set(exact ? exact.held.exact.flatMap((t) => t.pids) : []);
+      // (A pointer grab of a frozen program's is let go: the page tells no one, as its owner is at rest.)
+      if (grabbing && still.has(grabbing.owner)) { display.send({ type: "pointer-grab", id: grabbing.number, on: false }); grabbing = null; }
+      const programs = [...windows.values(), ...icons.values()].filter((w) => still.has(w.owner)).map((w) => w.number);
+      const laid = heard(10_000);
+      display.send({ type: "option", name: "system.suspend", value: JSON.stringify({ name, resume: plan.resume, windows: plan.windows, exact: trees, programs, top: exact?.held.top ?? 0, system: OSSYS_VERSION }) });
+      let snapshot = await laid;
+      let released = false;
+      if (snapshot.startsWith("failed")) { exact?.held.release(true); state(snapshot); return ok(false); }
+      if (exact) {
+        const page = JSON.parse(snapshot) as { screens?: Record<string, string>; records?: Record<string, unknown>; exact?: unknown[] };
+        Object.assign(exact.screens, page.screens ?? {});
+        delete page.screens;
+        pages.clear();
+        for (const [n, record] of Object.entries(page.records ?? {})) pages.set(Number(n), record);
+        delete page.records;
+        // (A seal for this name left by a rename that stopped is not the session's any more.)
+        await unlink(`${SNAPSHOTS}/${name}/processes.renamed`);
+        try {
+          await exact.held.write(exact.api.sealed(`${SNAPSHOTS}/${name}/processes`, exact.key, `${name}/processes`));
+        } catch (e) {
+          // Not kept: the shells carry on, and are started again at a resume from their command lines.
+          ctx.log(`suspend: the frozen processes could not be kept: ${e instanceof Error ? e.message : String(e)}`);
+          exact.held.release(true);
+          released = true;
+          page.exact = [];
+        }
+        snapshot = JSON.stringify(page);
+        // (A checkpoint's processes carry on from here: they are written.)
+        if (!ends && !released) exact.held.release(true);
+      }
+      // (What the page had of the windows goes only into the sealed snapshot, never into session.json.)
+      else { const page = JSON.parse(snapshot) as { screens?: unknown; records?: unknown }; delete page.screens; delete page.records; snapshot = JSON.stringify(page); }
+      if (!exact || !(JSON.parse(snapshot) as { exact?: unknown[] }).exact?.length) { await unlink(`${SNAPSHOTS}/${name}/processes`); await unlink(`${SNAPSHOTS}/${name}/processes.renamed`); }
+      options.set("system.suspend", snapshot);
+      optionSet("system.suspend");
+      // (The Filer says "writing" every few seconds while it writes, and "uploading" once it waits for the upload.)
+      let word = await heard(60_000);
+      for (; word === "writing" || word === "uploading"; word = await heard(word === "uploading" ? 30 * 60_000 : 60_000)) {
+        if (word === "uploading") state(word);
+      }
+      options.delete("system.suspend");
+      if (word !== "done") {
+        if (ends) exact?.held.release(true);
+        state(word);
+        return ok(false);
+      }
+      if (!ends) return ok(true);
+      for (const t of await procs.listAsync()) await procs.killAsync(t.pid, 9).catch(() => {});
+      display.send({ type: "option", name: "system.suspended", value: name });
+      display.send({ type: "power", restart: false });
+      return ok(true);
+    };
 
     /** The Wimp's part of a snapshot, once loaded; and what the page gave of each frozen program's windows and icons. */
     let part: CheckpointPart | undefined;
@@ -1675,6 +1773,7 @@ export default {
             : name === "desktop.workspaces" || name === "windows.iconise-to" || name === BAR_LAYOUT ? preset(name)
             : name === BAR_EDITING ? (barEditors.size > 0 ? "on" : "")
             : name.startsWith("theme.") ? themeValues.get(name.slice(6)) ?? ""
+            : name === "system.activity" ? String(activity)
             : name === "system.browser" ? browser()
             // (Connecting a folder of the computer: Chromium's showDirectoryPicker. Not Firefox's or Safari's.)
             : name === "system.host-folders" ? (/^(Chrome|Edge) /.test(browser()) ? "on" : "off")
@@ -1730,6 +1829,9 @@ export default {
             }
             // (And the layout of the session it resumes, for the page to place the windows as they come.)
             if (name === "system.resume-layout") return display?.send({ type: "option", name, value });
+            // (And a checkpoint asked for, by the Filer when one is due: the session kept under this name, and carrying
+            // on. Not kept as an option. Anyone may ask: nothing ends, and one is made at a time.)
+            if (name === "system.checkpoint") { void keepSession(value, false).catch(() => {}); return; }
             // (And Leave chosen where the page asked about being left: its own word back, for it to go.)
             if (name === "system.leave") return display?.send({ type: "option", name, value });
             // (And the sessions kept, for the page's chooser, and how the resume chosen there goes.)
@@ -1934,78 +2036,7 @@ export default {
             const api = await checkpoint();
             return ok((await suspendPlan(typeof api === "string" ? undefined : api)).report);
           },
-          async suspend(name) {
-            if (!display) return err("no-display");
-            // (A leaf name of /home/!Boot/snapshots, where sessions are kept: only while /home is the user's storage, connected.)
-            name = name.trim();
-            if (!SESSION_NAME.test(name) || !/^(?!memory )\S+ online/.test(home.get(HOME_OPTION) ?? "")) return err("invalid");
-            // What is to come back, and which window was whose, before any of them goes; the page adds the layout, the
-            // Filer keeps the snapshot and says when it is safely stored (or why not: the page shows it, nothing ends).
-            // (The desktop programs to be frozen exactly are not asked before closing: they keep what they hold.)
-            const looked = await suspendPlan();
-            const api = looked.programs.size || looked.shells.size ? await checkpoint() : "";
-            const plan = typeof api === "string" ? looked : await suspendPlan(api);
-            // (Nor what runs in a Terminal's shell that is to be frozen: an X server there, asked, would end with its clients.)
-            // (Nor a service frozen with the programs connected to it: the X server's windows are its clients'.)
-            if (!(await askQuit(new Set([...plan.programs, ...plan.inShells, ...[...plan.servers.values()].flatMap((v) => v.pids)])))) return ok(false);
-            // (The page says so over the desktop from here on, while the programs are frozen and the snapshot is kept.)
-            display.send({ type: "option", name: "system.suspend-state", value: `starting ${name}` });
-            // The Terminal windows' shells and the desktop programs, frozen exactly where they can be and held at rest until
-            // the snapshot is kept; the page gives each shell's screen, and what it has of each program's
-            // windows, which go into the sealed snapshot, not session.json.
-            const frozen = await freezeShells(plan.shells, plan.programs, plan.servers);
-            const exact = frozen && "held" in frozen ? frozen : null;
-            if (frozen && "why" in frozen) ctx.log(`suspend: the Terminal windows' shells and the desktop programs will be started again: ${frozen.why}`);
-            const trees = exact ? exact.held.exact.map((t) => ({ pid: t.root, window: plan.shells.get(t.root)?.number ?? 0 })) : [];
-            // (Every frozen process's windows, a Terminal's shell's tree's too: an X server run there has its windows kept.)
-            const still = new Set(exact ? exact.held.exact.flatMap((t) => t.pids) : []);
-            // (A pointer grab of a frozen program's is let go: the page tells no one, as its owner is at rest.)
-            if (grabbing && still.has(grabbing.owner)) { display.send({ type: "pointer-grab", id: grabbing.number, on: false }); grabbing = null; }
-            const programs = [...windows.values(), ...icons.values()].filter((w) => still.has(w.owner)).map((w) => w.number);
-            const laid = heard(10_000);
-            display.send({ type: "option", name: "system.suspend", value: JSON.stringify({ name, resume: plan.resume, windows: plan.windows, exact: trees, programs, top: exact?.held.top ?? 0, system: OSSYS_VERSION }) });
-            let snapshot = await laid;
-            if (snapshot.startsWith("failed")) { exact?.held.release(true); display.send({ type: "option", name: "system.suspend-state", value: snapshot }); return ok(false); }
-            if (exact) {
-              const page = JSON.parse(snapshot) as { screens?: Record<string, string>; records?: Record<string, unknown>; exact?: unknown[] };
-              Object.assign(exact.screens, page.screens ?? {});
-              delete page.screens;
-              pages.clear();
-              for (const [n, record] of Object.entries(page.records ?? {})) pages.set(Number(n), record);
-              delete page.records;
-              // (A seal for this name left by a rename that stopped is not the session's any more.)
-              await unlink(`${SNAPSHOTS}/${name}/processes.renamed`);
-              try {
-                await exact.held.write(exact.api.sealed(`${SNAPSHOTS}/${name}/processes`, exact.key, `${name}/processes`));
-              } catch (e) {
-                // Not kept: the shells carry on, and are started again at a resume from their command lines.
-                ctx.log(`suspend: the frozen processes could not be kept: ${e instanceof Error ? e.message : String(e)}`);
-                exact.held.release(true);
-                page.exact = [];
-              }
-              snapshot = JSON.stringify(page);
-            }
-            // (What the page had of the windows goes only into the sealed snapshot, never into session.json.)
-            else { const page = JSON.parse(snapshot) as { screens?: unknown; records?: unknown }; delete page.screens; delete page.records; snapshot = JSON.stringify(page); }
-            if (!exact || !(JSON.parse(snapshot) as { exact?: unknown[] }).exact?.length) { await unlink(`${SNAPSHOTS}/${name}/processes`); await unlink(`${SNAPSHOTS}/${name}/processes.renamed`); }
-            options.set("system.suspend", snapshot);
-            optionSet("system.suspend");
-            // (The Filer says "writing" every few seconds while it writes, and "uploading" once it waits for the upload.)
-            let word = await heard(60_000);
-            for (; word === "writing" || word === "uploading"; word = await heard(word === "uploading" ? 30 * 60_000 : 60_000)) {
-              if (word === "uploading") display.send({ type: "option", name: "system.suspend-state", value: word });
-            }
-            options.delete("system.suspend");
-            if (word !== "done") {
-              exact?.held.release(true);
-              display.send({ type: "option", name: "system.suspend-state", value: word });
-              return ok(false);
-            }
-            for (const t of await procs.listAsync()) await procs.killAsync(t.pid, 9).catch(() => {});
-            display.send({ type: "option", name: "system.suspended", value: name });
-            display.send({ type: "power", restart: false });
-            return ok(true);
-          },
+          suspend: (name) => keepSession(name, true),
           async resumeTerminals(name, caller) {
             if (!display) return err("no-display");
             if (!SESSION_NAME.test(name)) return err("invalid");

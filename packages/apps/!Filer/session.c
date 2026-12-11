@@ -197,7 +197,7 @@ static void progress(bool force) {
   if (w.win) ossys_desktop_window_set_controls(w.win, (ossys_desktop_control_list_t){ c, 1 });
   else {
     char title[160];
-    snprintf(title, sizeof title, "Suspending '%s'", w.name);
+    snprintf(title, sizeof title, "Keeping the session '%s'", w.name);
     if (ossys_desktop_wimp_create_form(ossys_wimp(), title, (ossys_desktop_control_list_t){ c, 1 }, &w.win, NULL) != 0) w.win = 0;
   }
 }
@@ -577,6 +577,8 @@ void session_suspend(void) {
     const char *why = keep_snapshot(page);
     if (why) say("the session was not suspended: %s", why);
     set_option("system.suspend-state", why ? text("failed %s", why) : "done");
+    /* (The next checkpoint is timed from the end of this keeping.) */
+    session_every();
   }
   free(page);
 }
@@ -912,6 +914,8 @@ static void resumed(void) {
 }
 
 void session_booted(void) {
+  /* (Checkpoints, if they are chosen, are timed from here.) */
+  session_every();
   if (!based) { config_now(&base); based = true; }
   if (!resuming.json) return;
   const char *config = member(resuming.json, "config");
@@ -943,11 +947,51 @@ void session_booted(void) {
 }
 
 /* Resuming uses the session up: deleted once the resumed session has been up ten seconds (unless sessions are kept). */
+/* Checkpoints: with a number of minutes chosen (the stored option sessions.checkpoint; Configure's Checkpointing),
+   the session is kept as "Automatic" that long after the last one finished, and only if the user has done something
+   since (the Wimp's count, "system.activity"). The Wimp is asked (the unstored option "system.checkpoint"), and hands
+   the snapshot over as for a suspend; the session carries on. Not while /home is not the user's storage, nor while
+   a session is being resumed. */
+#define EVERY_OPTION "sessions.checkpoint"
+#define CHECKPOINT_NAME "Automatic"
+static struct { double due; char seen[24]; } checkpoints;
+static double every_ms(void) {
+  int minutes = atoi(option(EVERY_OPTION));
+  return minutes > 0 && minutes <= 1440 ? minutes * 60000.0 : 0;
+}
+/* The interval changed, or a snapshot has just been kept: the next is timed from now. */
+void session_every(void) {
+  double every = every_ms();
+  checkpoints.due = every > 0 ? now_ms() + every : 0;
+}
+/* Asks for a checkpoint under `name` if the user has done something since the last: NULL, or why none was asked for. */
+static const char *checkpoint(const char *name) {
+  char now[sizeof checkpoints.seen];
+  snprintf(now, sizeof now, "%s", option("system.activity"));
+  session_every();
+  if (!home_provider()) return "/home is not connected";
+  if (resuming.thaw_until > 0) return "a session is being resumed";
+  if (!strcmp(now, checkpoints.seen)) return "nothing has been done since the last";
+  memcpy(checkpoints.seen, now, sizeof now);
+  set_option("system.checkpoint", name);
+  return NULL;
+}
+static void checkpoint_due(void) { checkpoint(CHECKPOINT_NAME); }
+/* `filer session checkpoint [<name>]`: the same, asked for by hand or by a scheduled task. */
+const char *session_checkpoint(const char *name) {
+  if (name && (!*name || *name == '.' || strchr(name, '/') || strlen(name) > 100)) return "a session's name has no '/', does not start with '.', and is at most 100 bytes";
+  /* (Nothing done since the last is no failure: a scheduled task asks every time.) */
+  const char *why = checkpoint(name ? name : CHECKPOINT_NAME);
+  return why && !strncmp(why, "nothing", 7) ? NULL : why;
+}
 double session_due(void) {
   if (resuming.thaw_until > 0) return resuming.look_at;
-  return resuming.delete_at > 0 ? resuming.delete_at : -1;
+  double due = resuming.delete_at > 0 ? resuming.delete_at : -1;
+  if (checkpoints.due > 0 && (due < 0 || checkpoints.due < due)) due = checkpoints.due;
+  return due;
 }
 void session_tick(void) {
+  if (checkpoints.due > 0 && checkpoints.due <= now_ms() && resuming.thaw_until <= 0) { checkpoint_due(); return; }
   if (resuming.thaw_until > 0) {
     if (strcmp(option("system.resumed-terminals"), resuming.before) || now_ms() >= resuming.thaw_until) resumed();
     else resuming.look_at = now_ms() + RESUME_POLL_MS;

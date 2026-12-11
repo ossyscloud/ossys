@@ -28,6 +28,9 @@ import filer
 HOME_OPTION = "system.home"
 SNAPSHOTS = "/home/!Boot/snapshots"
 KEEP_OPTION = "sessions.keep"
+# Minutes between checkpoints made while the session runs ("": none); the task manager makes them.
+EVERY_OPTION = "sessions.checkpoint"
+EVERY = [("Never", ""), ("1 minute", "1"), ("2 minutes", "2"), ("5 minutes", "5"), ("10 minutes", "10")]
 # A session's name, as Suspend takes it (SESSION_NAME in packages/modules/src/wimp.ts), and at most 100 bytes.
 NAME = re.compile(r"[^/.\x00-\x1f][^/\x00-\x1f]{0,99}")
 
@@ -110,6 +113,10 @@ class Form:
              "in /home/!Boot/snapshots, wherever /home is kept. The next start offers each, before the desktop is shown."},
             {"kind": "tick", "name": "keep", "label": "Keep a session after it is resumed (else resuming one uses it up)",
              "value": "on" if wimp.get_option(KEEP_OPTION) == "on" else "off"},
+            {"kind": "choice", "name": "every", "label": "Checkpoint every",
+             "value": dict((v, k) for k, v in EVERY).get(wimp.get_option(EVERY_OPTION), "Never"), "options": [k for k, _ in EVERY]},
+            {"kind": "label", "label": "A checkpoint keeps the session as 'Automatic' while it carries on, so that a tab closed or lost can be resumed. "
+             "One is made only if you have done something since the last, the time counted from when the last finished."},
         ]
         if not home_kept():
             self.kept = []
@@ -160,6 +167,9 @@ class Form:
             return False
         if kind == "form-changed" and event["text"] == "keep":
             wimp.set_option(KEEP_OPTION, dict(self.pane.get_values()).get("keep", "off"))
+            return True
+        if kind == "form-changed" and event["text"] == "every":
+            wimp.set_option(EVERY_OPTION, dict(EVERY).get(dict(self.pane.get_values()).get("every", "Never"), ""))
             return True
         if kind == "form-changed" and event["text"] == "session":
             self.selected = dict(self.pane.get_values()).get("session", self.selected)

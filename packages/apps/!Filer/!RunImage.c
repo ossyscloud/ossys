@@ -74,6 +74,8 @@ static void dispatch(const event_t *got) {
     if (!strcmp(e.text, "system.home")) desk_home_changed();
     /* (A session being suspended: its snapshot, to keep. session.c) */
     else if (!strcmp(e.text, "system.suspend")) session_suspend();
+    /* (Checkpoints timed, or not, as Configure's Checkpointing now says.) */
+    else if (!strcmp(e.text, "sessions.checkpoint")) session_every();
     /* (The page's answer to the sessions it was offered: session.c.) */
     else if (!strcmp(e.text, "system.session-chosen")) session_choice();
     else if (!strcmp(e.text, "iconbar.layout")) keep_bar();
