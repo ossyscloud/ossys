@@ -37,7 +37,7 @@
   --window-bg: #eef2f4;
   --window-shadow: 0 6px 22px rgb(0 0 0 / 30%), 0 1px 3px rgb(0 0 0 / 25%);
   --window-radius: 8px 8px 0 0;
-  --title-height: 26px;
+  --title-height: 22px;
   /* (The title bar's colours as applets and the Wimp are told them: opaque. The bar itself is glass, below.) */
   --title-bg: #d3dde3;
   --title-image: none;
@@ -47,8 +47,8 @@
   --title-focus-colour: #0c1720;
   --title-weight: normal;
   --title-edge: none;
-  --tool-size: 24px;
-  --tool-sprite-size: 24px;
+  --tool-size: 20px;
+  --tool-sprite-size: 20px;
   --tool-bg: transparent;
   --tool-hover-bg: transparent;
   --tool-radius: 4px;
