@@ -1845,6 +1845,13 @@ export class Desktop {
       case "iconbar.background": this.#barColour(value); return this.#themeChanged();
       // The bar's icon size and height over the theme's ("" each): everything that hangs on --bar-height follows.
       case "iconbar.icon-size": case "iconbar.height": this.#barSize(); return this.#themeChanged();
+      // The space about each icon of the bar, pixels ("": as the page and the theme have it).
+      case "iconbar.spacing": {
+        const n = value === "" ? NaN : Number(value);
+        if (Number.isInteger(n) && n >= 0 && n <= 32) { root.dataset.barPad = String(n); root.style.setProperty("--bar-pad", `${n}px`); }
+        else { delete root.dataset.barPad; root.style.removeProperty("--bar-pad"); }
+        return this.#themeChanged();
+      }
       // Large icons in viewers, on the pinboard and in save boxes, over the theme's size ("" is the theme's).
       case "filer.icon-size": case "filer.thumbnail-size": this.#itemSize(); return;
       case BAR_LAYOUT: return this.#arrangeBar();

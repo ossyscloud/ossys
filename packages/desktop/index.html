@@ -358,6 +358,9 @@
       /* The icon bar without names (iconbar.names): icons alone, as large as the bar's height allows. */
       #desktop.no-bar-names { --bar-icon-size: calc(var(--bar-height) - 14px); }
       #desktop.no-bar-names #iconbar .icon { min-width: 0; padding: 0 6px; }
+      /* The space about each icon of the bar the user chose (iconbar.spacing): inside its box, and half of it again between boxes. */
+      #desktop[data-bar-pad] #iconbar .icon { min-width: 0; padding: min(4px, var(--bar-pad)) var(--bar-pad); }
+      #desktop[data-bar-pad] #iconbar-left, #desktop[data-bar-pad] #iconbar-right, #desktop[data-bar-pad] #iconbar-system { gap: min(4px, calc(var(--bar-pad) / 2)); }
       #desktop.no-bar-names #iconbar .icon > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
       .window[data-kind="icons"] .content { position: relative; }
       .rubber-band { position: absolute; border: 1px dashed var(--edge-colour); background: rgb(0 0 0 / 8%); pointer-events: none; }
