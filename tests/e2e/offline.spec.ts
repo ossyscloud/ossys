@@ -9,7 +9,7 @@ const consoleText = (page: Page) => page.locator("#console-text");
 
 async function bootToBash(page: Page) {
   await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 20_000 });
-  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.5(_\d+)? supervisor\n\nuser@ossys:~\$ $/, { timeout: 20_000 });
+  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.6(_\d+)? supervisor\n\nuser@ossys:~\$ $/, { timeout: 20_000 });
   await page.locator("#console").click();
 }
 
@@ -128,7 +128,7 @@ test("a new version waits while programs run, and is taken at the next start and
   // (Check for updates asks the service worker at once: nothing newer yet.)
   await page.locator('.menu .entry[data-text="Check for updates"]').click();
   const box = page.locator('.window[data-kind="box"]');
-  await expect(box.locator("p")).toHaveText(/^OSSys 1\.2\.5(_\d+)? is up to date\.$/, { timeout: 20_000 });
+  await expect(box.locator("p")).toHaveText(/^OSSys 1\.2\.6(_\d+)? is up to date\.$/, { timeout: 20_000 });
   await box.locator("button", { hasText: "OK" }).click();
   await generation(2);
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));

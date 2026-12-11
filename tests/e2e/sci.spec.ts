@@ -13,7 +13,7 @@ const PROMPT = "user@ossys:~$ ";
 async function boot(page: Page) {
   await page.goto("/?shell");
   await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 30_000 });
-  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.5(_\d+)? supervisor\n\nuser@ossys:~\$ $/, { timeout: 20_000 });
+  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.6(_\d+)? supervisor\n\nuser@ossys:~\$ $/, { timeout: 20_000 });
   await page.locator("#console").click();
 }
 
