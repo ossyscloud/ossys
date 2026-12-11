@@ -486,6 +486,8 @@
       /* A colour of the user's for the bar (iconbar.background): flat, with names that read on it. */
       #desktop[data-bar-colour] #iconbar { background-color: var(--bar-bg); background-image: none; }
       #desktop[data-bar-colour] #iconbar .icon { color: var(--bar-text); }
+      /* The bar seen through (the option iconbar.transparency): its colour mixed with nothing, its picture and edge light gone. */
+      #desktop[data-bar-through] #iconbar { background-color: color-mix(in srgb, var(--bar-bg) var(--bar-opacity), transparent); background-image: none; box-shadow: none; }
       .menu-title, .menu-panel, .menu-info, .window[data-kind="box"] .content, .window[data-kind="form"] .content, .window[data-kind="save"] .content { background-image: var(--texture); }
       .window { box-shadow: var(--window-shadow); }
       .window:not(.focused) .titlebar .title { color: var(--title-colour); }

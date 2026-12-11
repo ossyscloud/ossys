@@ -179,6 +179,7 @@
 #iconbar .icon { border-radius: 6px; text-shadow: var(--glass-glow); }
 /* (A colour the user chose for the bar, iconbar.background: flat and opaque, its names without the glow.) */
 [data-bar-colour] #iconbar { background: var(--bar-bg); backdrop-filter: none; }
+[data-bar-through] #iconbar { background: color-mix(in srgb, var(--bar-bg) var(--bar-opacity), transparent); }
 [data-bar-colour] #iconbar .icon { text-shadow: none; }
 #iconbar .icon:hover { background: rgb(255 255 255 / 35%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 60%), 0 0 8px rgb(255 255 255 / 35%); }
 

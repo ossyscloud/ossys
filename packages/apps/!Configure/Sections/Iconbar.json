@@ -17,6 +17,8 @@
       null
     ],
     ["choice", "iconbar.background", "Bar colour", "The theme's", [["The theme's", ""], ["White", "#ffffff"], ["Cream", "#f4eed8"], ["Light grey", "#dcdcdc"], ["Grey", "#a0a0a0"], ["Dark grey", "#404040"], ["Black", "#000000"], ["Navy", "#203060"], ["Blue", "#3070c0"], ["Light blue", "#bcd8ff"], ["Teal", "#2f7f7f"], ["Green", "#3a8a3a"], ["Light green", "#c8f0c0"], ["Red", "#b03030"], ["Amber", "#ffb000"], ["Purple", "#6040a0"]]],
+    ["field", "iconbar.background-custom", "Or a colour of your own (#rrggbb)", "", null],
+    ["choice", "iconbar.transparency", "Transparency", "None", [["None", ""], ["10%", "10"], ["20%", "20"], ["30%", "30"], ["40%", "40"], ["50%", "50"], ["60%", "60"], ["70%", "70"], ["80%", "80"], ["90%", "90"], ["100%", "100"]]],
     ["choice", "iconbar.icon-size", "Icon size", "The theme's", [["The theme's", ""], ["24 pixels", "24"], ["32 pixels", "32"], ["34 pixels", "34"], ["40 pixels", "40"], ["48 pixels", "48"], ["56 pixels", "56"], ["64 pixels", "64"]]],
     ["choice", "iconbar.height", "Bar height", "The theme's", [["The theme's", ""], ["Fit the icons", "fit"], ["40 pixels", "40"], ["48 pixels", "48"], ["56 pixels", "56"], ["64 pixels", "64"], ["72 pixels", "72"], ["80 pixels", "80"], ["96 pixels", "96"], ["112 pixels", "112"], ["128 pixels", "128"]]],
     ["choice", "iconbar.spacing", "Space about icons", "The theme's", [["The theme's", ""], ["None", "0"], ["1 pixel", "1"], ["2 pixels", "2"], ["3 pixels", "3"], ["4 pixels", "4"], ["6 pixels", "6"], ["8 pixels", "8"], ["12 pixels", "12"]]]

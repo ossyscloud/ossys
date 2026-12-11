@@ -1876,7 +1876,9 @@ export class Desktop {
       // (Without names the icons take the room the names had: applets hear the new size.)
       case "iconbar.names": root.classList.toggle("no-bar-names", value === "off"); this.#barSize(); this.#themeChanged(); return;
       // The bar's own colour over the theme's (texture and gradient too), its names and edge light following it; "" is the theme's.
-      case "iconbar.background": this.#barColour(value); return this.#themeChanged();
+      // (A colour of the user's own, "#rrggbb", wins over the one chosen from the list; and how much of the bar is
+      // seen through, a percentage, whichever colour it has.)
+      case "iconbar.background": case "iconbar.background-custom": case "iconbar.transparency": this.#barColour(); return this.#themeChanged();
       // The bar's icon size and height over the theme's ("" each): everything that hangs on --bar-height follows.
       case "iconbar.icon-size": case "iconbar.height": this.#barSize(); return this.#themeChanged();
       // The space about each icon of the bar, pixels ("": as the page and the theme have it).
@@ -1938,9 +1940,14 @@ export class Desktop {
    * its light edge a lighter shade of it and its names black or white, whichever reads better on it. Applets hear
    * these as theme.bar-bg, theme.bar-light and theme.bar-text.
    */
-  #barColour(value: string): void {
+  #barColour(): void {
     const root = this.#root;
-    const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(value.trim()) ? value.trim().slice(1) : "";
+    const hexOf = (name: string) => { const v = (this.#options.get(name) ?? "").trim().replace(/^(?=[0-9a-f]{3}$|[0-9a-f]{6}$)/i, "#"); return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) ? v.slice(1) : ""; };
+    const hex = hexOf("iconbar.background-custom") || hexOf("iconbar.background");
+    // (Seen through: the bar's colour, the theme's or the user's, mixed with nothing, and no picture over it.)
+    const through = Number(this.#options.get("iconbar.transparency") ?? "");
+    if (Number.isInteger(through) && through > 0 && through <= 100) { root.dataset.barThrough = ""; root.style.setProperty("--bar-opacity", `${100 - through}%`); }
+    else { delete root.dataset.barThrough; root.style.removeProperty("--bar-opacity"); }
     if (!hex) {
       for (const property of ["--bar-bg", "--bar-light", "--bar-text"]) root.style.removeProperty(property);
       delete root.dataset.barColour;
