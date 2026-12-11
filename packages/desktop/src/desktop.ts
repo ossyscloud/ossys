@@ -477,6 +477,9 @@ export class Desktop {
   tell(title: string, message: string): void { this.#openBox(this.#nextLocal--, title, message, null, ["OK"]); }
   /** Called with every option stored (Storage hands the further folders to CloudFS again when their list changes). */
   onOptionsStored: ((options: [string, string][]) => void) | null = null;
+  /** What was last asked about leaving the page ("reload 1765…": how, and when), and whether Leave was then chosen. */
+  #leaving = "";
+  #leaveNow = false;
   /** A new version of OSSys waits for the next start (boot.ts, noticeUpdates): the Wimp says so as "system.update", and the task manager offers Restart. */
   updateReady(): void { this.#send({ type: "update-ready" }); }
   /** Asked by the Wimp (an unstored option: "system.graphics" "probe", "system.update" "check"); boot.ts finds out and answers with `tellSystem`. */
@@ -950,6 +953,30 @@ export class Desktop {
     });
     // A real press of a button or a key: what lets a program open a browser tab without asking first.
     for (const type of ["pointerdown", "keydown"]) root.addEventListener(type, (event) => { if (event.isTrusted) this.#gestureAt = performance.now(); }, true);
+    // Ask before leaving (the option desktop.ask-leaving). A page cannot put a box of its own before a tab that is
+    // closing: the browser's own question is all there can be, and only if the user stays does the page hear of it
+    // (the timer set here runs then), when whoever owns the system's icon offers Suspend. The keys that reload, if no
+    // window took them, and Back (an entry of the page's own put under the history once the user has pressed
+    // something: browsers pass over one put there before) are asked about with no question of the browser's.
+    const guarded = () => this.#options.get("desktop.ask-leaving") === "on" && !this.#leaveNow && document.body.dataset.view === "desktop";
+    const leaving = (how: string) => { this.#leaving = `${how} ${Date.now()}`; this.#send({ type: "hotkey", name: `leaving ${this.#leaving}` }); };
+    window.addEventListener("beforeunload", (event) => { if (guarded()) { event.preventDefault(); setTimeout(() => leaving("close"), 300); } });
+    window.addEventListener("keydown", (event) => {
+      if (!guarded() || event.defaultPrevented || event.altKey) return;
+      if (event.key === "F5" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r")) { event.preventDefault(); leaving("reload"); }
+    });
+    let trapped = false;
+    for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, (event) => {
+      if (!event.isTrusted || trapped || !guarded()) return;
+      trapped = true;
+      try { history.pushState({ ossys: "stay" }, ""); } catch { trapped = false; }
+    }, true);
+    window.addEventListener("popstate", () => {
+      if (!trapped) return;
+      if (!guarded()) { trapped = false; return; }
+      try { history.pushState({ ossys: "stay" }, ""); } catch { trapped = false; }
+      leaving("back");
+    });
     // A click on the bare desktop takes the typing away from every window.
     this.#windows.addEventListener("pointerdown", (event) => { if (event.target === this.#windows) this.#focus(null); });
     // Applets are told the room windows have (a pager draws it to scale).
@@ -1269,6 +1296,13 @@ export class Desktop {
         if (command.name === STARTING) return this.#starting(command.value === "on");
         // (Nor these: questions for the page, answered as "system" events.)
         if (command.name === "system.graphics" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
+        // (Nor this: Leave chosen where leaving was asked about. The page's own word of that asking, back again.)
+        if (command.name === "system.leave") {
+          if (command.value !== this.#leaving || !command.value) return;
+          this.#leaveNow = true;
+          if (command.value.startsWith("back")) history.go(-2); else location.reload();
+          return;
+        }
         if (SESSION_WORDS.includes(command.name)) { try { this.#session(command.name, command.value); } catch { /* not what was expected */ } return; }
         // (Nor this: the Filer has written these names to the Choices files as they are stored now.)
         if (command.name === SAVED_OPTION) {

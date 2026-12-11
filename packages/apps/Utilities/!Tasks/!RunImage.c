@@ -85,6 +85,7 @@ static bool asked_logout;            /* whether the box that is up is the log ou
 static bool asked_checking;          /* whether it is the "Checking for updates" box (Cancel forgets the check) */
 static bool checking;                /* Check for updates asked, its answer not yet shown */
 static char asked_kill[64];          /* the module the box that is up asks about killing, or "" */
+static char asked_leaving[48];       /* how the page was being left when the box that is up asked (the page's own word for it), or "" */
 static char asked_replace[101];      /* the session the box that is up asks about replacing, or "" */
 static double due;
 static char version[32] = "?";
@@ -455,7 +456,7 @@ static void ask(const char *message, const char **choices, uint32_t n) {
   ossys_string_list_t buttons = { choices, n };
   if (ossys_desktop_wimp_create_box(ossys_wimp(), TITLE, message, (ossys_string_option_t){ false, NULL }, buttons, &asked, NULL) || ossys_desktop_window_id(asked, &asked_id)) asked = 0;
   asked_shutdown = asked_restart = asked_logout = asked_checking = false;
-  asked_kill[0] = asked_replace[0] = 0;
+  asked_kill[0] = asked_replace[0] = asked_leaving[0] = 0;
 }
 
 static void box(const char *message, bool shutdown) {
@@ -919,6 +920,17 @@ static void handle(const ossys_desktop_event_t *e) {
       break;
     case OSSYS_DESKTOP_EVENT_KIND_HOTKEY:
       if (!strcmp(e->text, "shutdown")) shutdown_asked();
+      /* The user is leaving the page (a reload, Back, or the tab closed and then kept: "leaving <how> <mark>"), with
+         Ask before leaving on: Suspend... is offered, and Leave where the page can still go on its way. */
+      else if (!strncmp(e->text, "leaving ", 8)) {
+        static const char *stay[] = { "Cancel", "Suspend..." }, *go[] = { "Cancel", "Suspend...", "Leave" };
+        bool closing = !strncmp(e->text + 8, "close", 5);
+        char how[sizeof asked_leaving];
+        snprintf(how, sizeof how, "%s", e->text + 8);
+        if (closing) ask("OSSys is still running: leaving the page ends every program. Suspend keeps the session, to be resumed at the next visit.", stay, 2);
+        else ask("Leave OSSys? Every program is ended. Suspend keeps the session, to be resumed at the next visit.", go, 3);
+        if (asked) memcpy(asked_leaving, how, sizeof how);
+      }
       break;
     case OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE:
     case OSSYS_DESKTOP_EVENT_KIND_WINDOW_CLOSED:
@@ -929,6 +941,15 @@ static void handle(const ossys_desktop_event_t *e) {
         if (e->kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE && asked_restart && e->index == 1) power(true);
         if (e->kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE && asked_logout && e->index == 1) log_out();
         if (asked_checking) checking = false;
+        if (asked_leaving[0]) {
+          char how[sizeof asked_leaving];
+          memcpy(how, asked_leaving, sizeof how);
+          asked_leaving[0] = 0;
+          if (e->kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE && e->index == 1) suspend_asked();
+          /* (The page goes on its way when it hears its own word back.) */
+          if (e->kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE && e->index == 2) ossys_desktop_wimp_set_option(ossys_wimp(), "system.leave", how);
+          break;
+        }
         if (e->kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE && asked_replace[0] && e->index == 1) {
           char name[101];
           snprintf(name, sizeof name, "%s", asked_replace);
