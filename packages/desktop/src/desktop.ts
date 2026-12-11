@@ -272,7 +272,7 @@ function paintLines(ctx: CanvasRenderingContext2D, commands: string, clipped: (b
 }
 
 /** Whether a sprite name is a picture's thumbnail that has been loaded ("file_png__1a2b"): shown larger in viewers. */
-const isThumb = (name: string) => name.includes("__") && pooled(name) !== undefined;
+const isThumb = (name: string) => /^file_[a-z0-9]+__/.test(name) && pooled(name) !== undefined;
 const spriteOf = (name: string) => `<img class="sprite${isThumb(name) ? " thumb" : ""}" data-sprite-name="${name.replace(/[^\w!.-]/g, "")}" src="${spriteUrl(name)}" width="34" height="34" alt="" draggable="false">`;
 
 /** The Wimp's words of a suspended session to the page, as unstored options. */
