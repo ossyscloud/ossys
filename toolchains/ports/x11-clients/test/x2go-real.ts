@@ -1,6 +1,6 @@
 // x2go against a real X2Go server, inside OSSys on the whole stack in Node: the real /bin/x2go, OpenSSH's ssh,
 // nxproxy and Xossys, reaching the server through a relay in this process. Not part of `pnpm check`: it needs an
-// X2Go server with XFCE whose user `tester` takes the key X2GO_REAL_KEY (a throwaway Debian container with
+// X2Go server with XFCE (or LXDE) whose user `tester` takes the key X2GO_REAL_KEY (a throwaway Debian container with
 // x2goserver, x2goserver-xsession, XFCE, x11-utils and sshd does), on a network this process reaches by name. In
 // the build environment, after `pnpm image`:
 //
@@ -9,11 +9,13 @@
 // It plays the page and the user as Xossys's test does: takes each present from the session window's surface,
 // resizes the window when x2go-real-in.sh asks, closes it to suspend, and writes a PNG of the window at each
 // measurement (into X2GO_REAL_SHOTS, if set). It then prints the table of sizes: the window, Xossys's screen, the
-// agent's window on it and the session's screen on the server, which must all agree but the screen.
+// agent's window on it and the session's screen on the server, which must all agree but the screen, and the agent's
+// full-screen flag, which must be 0.
 //
 // Environment: X2GO_REAL_HOST (the server's name, x2gorig), X2GO_REAL_KEY (the private key, a file), X2GO_REAL_DENSITY
 // (1 or 2), X2GO_REAL_DESKTOP (the desktop's size, desktop pixels: 1600x936), X2GO_REAL_GEOM / _GEOM2 (x2go -g at the
-// start and the resume, desktop pixels), X2GO_REAL_SIZES (the sizes the window is made, desktop pixels), X_TIMEOUT.
+// start and the resume, desktop pixels), X2GO_REAL_SIZES (the sizes the window is made, desktop pixels), X2GO_REAL_SESSION
+// (XFCE or LXDE), X_TIMEOUT (seconds, 900).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { crc32, deflateSync } from "node:zlib";
 import { bootStack, install, NodeRelay, root, SURFACE, SURFACE_STATE, surfaceOf, type DisplayCommand, type Stack } from "@ossys/test-kit";
@@ -26,6 +28,13 @@ const [dw, dh] = (env.X2GO_REAL_DESKTOP ?? "1600x936").split("x").map(Number) as
 const sizes = (env.X2GO_REAL_SIZES ?? "900x600 1400x850 700x500 1500x900").split(" ");
 const geom = env.X2GO_REAL_GEOM ?? "1200x760", geom2 = env.X2GO_REAL_GEOM2 ?? "1000x640";
 const shots = env.X2GO_REAL_SHOTS;
+// (The plan x2go-real-in.sh follows: by default a session started, resized, suspended, resumed and resized again; with
+// X2GO_REAL_LEGACY=1 started on an X server with no window manager, as OSSys before 1.2.7 showed every session, so that
+// its agent is in its full-screen mode, which the resume must bring it out of. X2GO_REAL_PLAN gives another plan, and
+// X2GO_REAL_SID the session it resumes when it starts none: x2go-real-in.sh says what the words are.)
+const plan = env.X2GO_REAL_LEGACY === "1"
+  ? "start legacy measure spoilt log spoilt close resume measure resumed log resumed resizes resumed close end"
+  : "start measure start log start resizes started close resume measure resumed log resumed resizes resumed close end";
 if (shots) mkdirSync(shots, { recursive: true });
 
 const ports = new URL(".cache/ports/", root);
@@ -57,7 +66,7 @@ const { lstatSync, readdirSync } = await import("node:fs");
 const etc = new URL("packages/image/root/etc/", root);
 for (const f of readdirSync(etc)) if (lstatSync(new URL(f, etc)).isFile()) await install(s, `etc/${f}`, readFileSync(new URL(f, etc)), 0o644);
 const coreutils = readFileSync(new URL("coreutils", outBin));
-for (const name of ["sleep", "mkdir", "cat", "rm", "head", "tail", "seq", "tr", "true", "echo", "env", "cut", "kill", "id"]) await install(s, `bin/${name}`, coreutils);
+for (const name of ["sleep", "mkdir", "cat", "rm", "head", "tail", "seq", "tr", "true", "echo", "env", "cut", "kill", "id", "chmod"]) await install(s, `bin/${name}`, coreutils);
 for (const name of ["bash", "sh", "grep", "sed", "ssh"]) await install(s, `bin/${name}`, readFileSync(new URL(name, outBin)));
 await install(s, "bin/x2go", readFileSync(new URL(".cache/programs/system/x2go.wasm", root)));
 await tree(new URL("x11/root/usr/", ports), "usr");
@@ -66,7 +75,8 @@ await install(s, "home/.ssh/config", Buffer.from(`Host ${host}\n  StrictHostKeyC
 const x = (wh: string) => wh.split("x").map((v) => String(Number(v) * n)).join("x");
 await install(s, "tmp/real.env", Buffer.from([
   `HOST=${host}`, `USER_AT=tester@${host}`, "KEY=/home/.ssh/rig", `GEOM=${geom}`, `GEOM2=${geom2}`, `DENSITY=${n}`,
-  `SIZES="${sizes.map(x).join(" ")}"`, `SETTLE=${env.X2GO_REAL_SETTLE ?? 6}`, `LEGACY=${env.X2GO_REAL_LEGACY ?? 0}`, `KEYS=${env.X2GO_REAL_KEYS ?? 0}`, "",
+  `SIZES="${sizes.map(x).join(" ")}"`, `SETTLE=${env.X2GO_REAL_SETTLE ?? 6}`, `DESKTOP=${env.X2GO_REAL_SESSION ?? "XFCE"}`,
+  `PLAN="${env.X2GO_REAL_PLAN ?? plan}"`, ...(env.X2GO_REAL_SID ? [`SID=${env.X2GO_REAL_SID}`] : []), "",
 ].join("\n")), 0o644);
 await install(s, "tmp/x2go-real-in.sh", readFileSync(new URL("x2go-real-in.sh", here)), 0o644);
 const loaded = await s.kernel.load("wimp");
@@ -159,17 +169,19 @@ while (!finished && Date.now() - began < timeout) {
     } else if (what === "resize") {
       s.host.user({ type: "window-resized", id: win, width: Number(words[0]), height: Number(words[1]) });
     } else if (what === "keys") {
-      // (Ctrl+Alt+F, the agent's switch_all_screens keystroke, typed into the window.)
+      // (A keystroke typed into the window, as "ctrl+alt+f": the modifiers pressed in turn, the key, then all let go.)
       const key = (type: "key-down" | "key-up", code: string, k: string, mods: number) =>
         s.host.user({ type: "input", id: win, kind: type, x: 0, y: 0, button: 0, buttons: 0, clicks: 0, code, key: k, location: 0, mods, repeat: false, dx: 0, dy: 0, time: 0, text: "" });
       s.host.user({ type: "input", id: win, kind: "focus-in", x: 0, y: 0, button: 0, buttons: 0, clicks: 0, code: "", key: "", location: 0, mods: 0, repeat: false, dx: 0, dy: 0, time: 0, text: "" });
       await pause(200);
-      key("key-down", "ControlLeft", "Control", 2); await pause(50);
-      key("key-down", "AltLeft", "Alt", 6); await pause(50);
-      key("key-down", "KeyF", "f", 6); await pause(50);
-      key("key-up", "KeyF", "f", 6); await pause(50);
-      key("key-up", "AltLeft", "Alt", 2); await pause(50);
-      key("key-up", "ControlLeft", "Control", 0);
+      const parts = (words[0] ?? "ctrl+alt+f").split("+");
+      const letter = parts.pop()!;
+      const known: Record<string, [string, string, number]> = { shift: ["ShiftLeft", "Shift", 1], ctrl: ["ControlLeft", "Control", 2], alt: ["AltLeft", "Alt", 4] };
+      let mods = 0;
+      for (const p of parts) { const [code, k, bit] = known[p]!; mods |= bit; key("key-down", code, k, mods); await pause(50); }
+      key("key-down", `Key${letter.toUpperCase()}`, letter, mods); await pause(50);
+      key("key-up", `Key${letter.toUpperCase()}`, letter, mods); await pause(50);
+      for (const p of parts.reverse()) { const [code, k, bit] = known[p]!; mods &= ~bit; key("key-up", code, k, mods); await pause(50); }
     } else if (what === "close") {
       s.host.user({ type: "window-closed", id: win });
     } else if (what === "shot") {
@@ -193,7 +205,7 @@ const text = raw.replaceAll("\r\n", "\n").trimEnd();
 // ---- The table: one row a measurement.
 const table = new Map<string, Record<string, string>>();
 for (const line of [...rows, ...text.split("\n")]) {
-  const m = /^M (\S+) (window|outer|agent|session) (.*)$/.exec(line);
+  const m = /^M (\S+) (window|outer|agent|session|mode) (.*)$/.exec(line);
   if (!m) continue;
   const row = table.get(m[1]!) ?? {};
   // (The agent's own window: it is named after the session; its other windows on the screen are 1 by 1, or popups.)
@@ -206,12 +218,14 @@ for (const line of [...rows, ...text.split("\n")]) {
 }
 let bad = 0;
 console.log(`\ndensity ${n}, desktop ${dw}x${dh}`);
-console.log(`${"step".padEnd(24)} ${"window".padEnd(11)} ${"outer".padEnd(11)} ${"agent window".padEnd(24)} session`);
+console.log(`${"step".padEnd(24)} ${"window".padEnd(11)} ${"outer".padEnd(11)} ${"agent window".padEnd(24)} ${"session".padEnd(11)} full-screen`);
 for (const [label, r] of table) {
   const agentSize = /^(\d+x\d+)/.exec(r.agent ?? "")?.[1];
-  const ok = r.window && r.window === r.session && r.window === agentSize;
+  // (The agent in its window mode, its log's full-screen flag 0 (or none given yet, as at a start): in full-screen mode it would not follow the window. A
+  // session spoilt on purpose, on an X server with no window manager, must be in its full-screen mode, as it was then.)
+  const ok = label.startsWith("spoilt") ? r.mode === "1" : r.window && r.window === r.session && r.window === agentSize && (r.mode === "0" || r.mode === "none");
   if (!ok) bad++;
-  console.log(`${label.padEnd(24)} ${(r.window ?? "-").padEnd(11)} ${(r.outer ?? "-").padEnd(11)} ${(r.agent ?? "-").padEnd(24)} ${r.session ?? "-"}${ok ? "" : "   <- differs"}`);
+  console.log(`${label.padEnd(24)} ${(r.window ?? "-").padEnd(11)} ${(r.outer ?? "-").padEnd(11)} ${(r.agent ?? "-").padEnd(24)} ${(r.session ?? "-").padEnd(11)} ${r.mode ?? "-"}${ok ? "" : "   <- differs"}`);
 }
 const passed = /x2go-real-in\.sh: finished/.test(text) && bad === 0 && table.size > 0 && !/^FAIL /m.test(text);
 console.log(passed ? "PASS" : "FAIL");

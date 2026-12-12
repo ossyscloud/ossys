@@ -13,7 +13,7 @@
  * -k <layout> (keyboard layout, us), -L <link> (modem, isdn, adsl, wan or lan; adsl), -P <pack> (the
  * NX pack method, 16m-jpeg-9), -p <port> and -i <key file> (for ssh), -v (nxproxy's and ssh's own
  * messages on standard error; otherwise they go to ~/.x2go/<session>.log), -w (the session in one window:
- * below), -F (with -w: the session's screen follows the window's size), -N name (with -w: the window's title is
+ * below), -F (accepted, and the same as -w alone: the session's screen follows the window), -N name (with -w: the window's title is
  * "X2Go: name", else "X2Go: user@host"), -D n (the screen's density, a whole number: the session is told a
  * resolution of 96 n dots to the inch, so that its desktop sizes its text for a screen of n times the pixels;
  * with -w the X server is told -density n and the session's size, -g's, is in the desktop's pixels, n times as
@@ -23,11 +23,16 @@
  *
  * In one window (-w, for start and resume): a rooted X server of its own (X2GO_XSERVER, or Xossys) on
  * the first free display from :10, its screen -g's size, holds the session; a command is run as a
- * desktop session (type D), so its windows are inside that one too. With -F the X server is told -fill: it
- * keeps the agent's window the size of its screen, as a window manager would a maximised one, and the agent
- * (which x2goserver starts able to be resized) makes the session's screen the size of its window, so the
- * session follows the desktop's window when it is resized, started or resumed; without it the session keeps
- * -g's size. When the connection is
+ * desktop session (type D), so its windows are inside that one too. The X server is told -fill: it stands
+ * as a window manager (one the agent finds), keeps the agent's window the size of the desktop's window, as a
+ * window manager would a maximised one, and the agent (which x2goserver starts able to be resized) makes the
+ * session's screen the size of its window, so the session follows the desktop's window when it is resized,
+ * started or resumed. An agent in its full-screen mode does not follow its window, and keeps that mode from one
+ * connection to the next: it takes it when it connects to an X server with no window manager (as every
+ * session OSSys showed before 1.2.7 did, and spoilt it for other clients too), or when asked. So once the
+ * session is up x2go reads the agent's log, and if it says full-screen it gives the agent's window its own
+ * keystroke for leaving that mode (as the log names it: Ctrl+Shift+Alt+F unless the server changed it), as a
+ * user of X2Go's own client would type it, and waits for the log to say the window mode. When the connection is
  * up, x2go prints "connected <session>" on standard output and from then on ignores a hang-up (its
  * terminal may go). Closing the window (the X server ends), or SIGINT or SIGTERM, suspends the session
  * on the server (x2gosuspend-session, as -s) and ends nxproxy, ssh and the X server; if the session or
@@ -49,7 +54,8 @@
  * port, then the same socket pair. When the connection ends (the window closed, this program
  * interrupted, the network gone) the server's agent keeps the session, suspended.
  *
- * Environment: X2GO_SSH names the ssh program (ssh: OpenSSH's, which reads ~/.ssh/config and uses the
+ * Environment: X2GO_REPAIR=0 leaves the agent's modes alone (as x2go did before 12 Dec 2026: for tests that
+ * reproduce what that did). X2GO_SSH names the ssh program (ssh: OpenSSH's, which reads ~/.ssh/config and uses the
  * user's keys and ssh-agent; dbclient, Dropbear's, may be named instead), X2GO_NXPROXY the proxy (nxproxy),
  * looked for on PATH. */
 #define _GNU_SOURCE
@@ -64,6 +70,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -76,7 +83,7 @@
 static struct {
   const char *target, *ssh, *nxproxy, *port, *key;
   const char *geometry, *link, *pack, *layout, *desktop, *xserver, *name;
-  int verbose, window, follow, share, density;
+  int verbose, window, share, density;
 } opt = {.density = 1, .geometry = "1024x768", .link = "adsl", .pack = "16m-jpeg-9", .layout = "us"};
 
 static volatile sig_atomic_t stopping;
@@ -514,14 +521,15 @@ static int start_xserver(void) {
       snprintf(density, sizeof density, "%d", opt.density);
       /* (At 1 the server is held to it, whatever the screen's density: the session's size is then its pixels, as asked.) */
       if (opt.density <= 1) setenv("XOSSYS_DENSITY", "1", 1);
-      /* (-F: the server keeps the agent's window the size of its screen, the desktop's window, as a window manager
-       * would a maximised one; the agent sizes the session's screen by its window.) */
+      /* (-fill: the server stands as a window manager the agent finds, and keeps the agent's window the size of
+       * the desktop's window, as a window manager would a maximised one; the agent sizes the session's screen by
+       * its window.) */
       char *args[16];
       int n = 0;
       args[n++] = (char *)opt.xserver; args[n++] = display; args[n++] = "-screen"; args[n++] = (char *)opt.geometry;
       args[n++] = "-displayfd"; args[n++] = fd; args[n++] = "-noreset"; args[n++] = "-title"; args[n++] = title;
       if (opt.density > 1) { args[n++] = "-density"; args[n++] = density; }
-      if (opt.follow) args[n++] = "-fill";
+      args[n++] = "-fill";
       args[n] = NULL;
       execvp(opt.xserver, args);
       dprintf(2, "x2go: cannot run %s: %s\n", opt.xserver, strerror(errno));
@@ -558,15 +566,346 @@ static int start_xserver(void) {
   return -1;
 }
 
+/* ---- Out of the agent's full-screen mode (-w) ---- */
+
+/* A few requests of the X protocol, on the session's own X server (DISPLAY): enough to find the agent's window and give
+ * it a key as a user would type it. Little-endian, no authorisation (the server is this program's, started without). */
+static int xfd = -1;
+static unsigned char xbuf[1 << 16];
+
+static int x_write(const void *p, size_t n) {
+  const unsigned char *b = p;
+  while (n) {
+    ssize_t w = write(xfd, b, n);
+    if (w < 0 && errno == EINTR) continue;
+    if (w <= 0) return -1;
+    b += w;
+    n -= w;
+  }
+  return 0;
+}
+
+static int x_read(void *p, size_t n) {
+  unsigned char *b = p;
+  while (n) {
+    ssize_t r = read(xfd, b, n);
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) return -1;
+    b += r;
+    n -= r;
+  }
+  return 0;
+}
+
+static unsigned u16(const unsigned char *p) { return p[0] | p[1] << 8; }
+static unsigned u32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (unsigned)p[3] << 24; }
+static void put16(unsigned char *p, unsigned v) { p[0] = v; p[1] = v >> 8; }
+static void put32(unsigned char *p, unsigned v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+
+/* One request (its length in it already) and, with `reply`, its reply into xbuf: returns the reply's whole length, or -1
+ * (an error, or no connection). Events, which nothing here asks for, are passed over. */
+static int x_call(const unsigned char *req, size_t len, int reply) {
+  if (x_write(req, len) < 0) return -1;
+  if (!reply) return 0;
+  for (;;) {
+    if (x_read(xbuf, 32) < 0) return -1;
+    if (xbuf[0] == 0) return -1;
+    if (xbuf[0] != 1) continue;
+    size_t more = (size_t)u32(xbuf + 4) * 4;
+    if (32 + more > sizeof xbuf) return -1;
+    if (more && x_read(xbuf + 32, more) < 0) return -1;
+    return (int)(32 + more);
+  }
+}
+
+static unsigned x_root, x_min_key, x_max_key;
+
+static int x_open(void) {
+  const char *d = getenv("DISPLAY");
+  int n;
+  if (!d || sscanf(d, ":%d", &n) != 1) return -1;
+  struct sockaddr_un a = {.sun_family = AF_UNIX};
+  snprintf(a.sun_path, sizeof a.sun_path, "/tmp/.X11-unix/X%d", n);
+  if ((xfd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0) return -1;
+  unsigned char hello[12] = {'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  if (connect(xfd, (struct sockaddr *)&a, sizeof a) < 0 || x_write(hello, sizeof hello) < 0 || x_read(xbuf, 8) < 0 || xbuf[0] != 1) return -1;
+  size_t more = (size_t)u16(xbuf + 6) * 4;
+  if (8 + more > sizeof xbuf || x_read(xbuf + 8, more) < 0) return -1;
+  /* (The setup: vendor's length at 24, formats at 29, keycodes at 34 and 35, then the vendor, the formats, the first screen's root.) */
+  unsigned vendor = u16(xbuf + 24), formats = xbuf[29];
+  x_min_key = xbuf[34];
+  x_max_key = xbuf[35];
+  size_t at = 40 + ((vendor + 3) & ~3u) + formats * 8;
+  if (at + 4 > 8 + more) return -1;
+  x_root = u32(xbuf + at);
+  return 0;
+}
+
+/* A keysym's keycode on the server (as the agent reads it, the first of the key's keysyms), or 0. */
+static unsigned x_keycode(unsigned keysym) {
+  unsigned char req[8] = {101, 0, 2, 0, x_min_key, x_max_key - x_min_key + 1, 0, 0};
+  int len = x_call(req, sizeof req, 1);
+  if (len < 32) return 0;
+  unsigned per = xbuf[1];
+  for (unsigned k = 0; per && 32 + (k + 1) * per * 4 <= (unsigned)len; k++)
+    if (u32(xbuf + 32 + k * per * 4) == keysym) return x_min_key + k;
+  return 0;
+}
+
+/* The modifier mask holding a keycode (Mod1 for Alt on most servers), or 0. */
+static unsigned x_modifier_of(unsigned keycode) {
+  unsigned char req[4] = {119, 0, 1, 0};
+  int len = x_call(req, sizeof req, 1);
+  if (len < 32 || !keycode) return 0;
+  unsigned per = xbuf[1];
+  for (unsigned m = 0; m < 8; m++)
+    for (unsigned i = 0; i < per && 32 + m * per + i < (unsigned)len; i++)
+      if (xbuf[32 + m * per + i] == keycode) return 1u << m;
+  return 0;
+}
+
+/* The agent's window: the viewable child of the root named "X2GO-<session>" with the most pixels (its icon has the name too). */
+static unsigned x_agent_window(const char *id) {
+  unsigned char req[24];
+  req[0] = 15; req[1] = 0; put16(req + 2, 2); put32(req + 4, x_root);
+  int len = x_call(req, 8, 1);
+  if (len < 32) return 0;
+  unsigned count = u16(xbuf + 16), kids[512], best = 0;
+  long most = 0;
+  if (count > 512) count = 512;
+  for (unsigned i = 0; i < count && 32 + i * 4 + 4 <= (unsigned)len; i++) kids[i] = u32(xbuf + 32 + i * 4);
+  char want[300];
+  snprintf(want, sizeof want, "X2GO-%s", id);
+  for (unsigned i = 0; i < count; i++) {
+    /* (WM_NAME, of any type.) */
+    req[0] = 20; req[1] = 0; put16(req + 2, 6); put32(req + 4, kids[i]); put32(req + 8, 39); put32(req + 12, 0); put32(req + 16, 0); put32(req + 20, 75);
+    len = x_call(req, 24, 1);
+    unsigned vlen = len >= 32 ? u32(xbuf + 16) : 0;
+    if (len < 32 || xbuf[1] != 8 || vlen != strlen(want) || 32 + vlen > (unsigned)len || memcmp(xbuf + 32, want, vlen) != 0) continue;
+    req[0] = 3; req[1] = 0; put16(req + 2, 2); put32(req + 4, kids[i]);
+    if (x_call(req, 8, 1) < 32 || xbuf[26] != 2) continue;
+    req[0] = 14; req[1] = 0; put16(req + 2, 2); put32(req + 4, kids[i]);
+    if (x_call(req, 8, 1) < 32) continue;
+    long px = (long)u16(xbuf + 16) * u16(xbuf + 18);
+    if (px > most) { most = px; best = kids[i]; }
+  }
+  return best;
+}
+
+/* A key pressed and released on a window, with modifiers held (as the state says), sent as the server would send it. */
+static int x_type(unsigned window, unsigned keycode, unsigned state) {
+  for (int release = 0; release < 2; release++) {
+    unsigned char req[44] = {25, 0};
+    put16(req + 2, 11);
+    put32(req + 4, window);
+    put32(req + 8, release ? 2 : 1); /* KeyReleaseMask, KeyPressMask */
+    unsigned char *e = req + 12;
+    e[0] = release ? 3 : 2; /* KeyRelease, KeyPress */
+    e[1] = keycode;
+    put32(e + 8, x_root);
+    put32(e + 12, window);
+    put16(e + 28, state);
+    e[30] = 1; /* same screen */
+    if (x_call(req, sizeof req, 0) < 0) return -1;
+  }
+  unsigned char sync[4] = {43, 0, 1, 0}; /* GetInputFocus: the events have been sent once it answers */
+  return x_call(sync, sizeof sync, 1) < 0 ? -1 : 0;
+}
+
+/* The keystroke the agent's log gives for "fullscreen" ("Ctrl+Shift+Alt+f"): its keysym and modifiers. Alt is any
+ * modifier holding Alt_L (alt). Returns 0, or -1 for one this program cannot type (a key named other than by one
+ * letter or digit, or F1 to F35). */
+static int keystroke(const char *text, unsigned *keysym, unsigned *mods, int *alt) {
+  char words[8][24];
+  int n = 0;
+  *mods = 0;
+  *alt = 0;
+  for (const char *p = text; *p && n < 8;) {
+    size_t l = strcspn(p, "+");
+    if (l == 0 || l >= sizeof words[0]) return -1;
+    memcpy(words[n], p, l);
+    words[n++][l] = '\0';
+    p += l;
+    if (*p == '+') p++;
+  }
+  if (!n) return -1;
+  for (int i = 0; i < n - 1; i++) {
+    if (!strcmp(words[i], "Ctrl")) *mods |= 4;
+    else if (!strcmp(words[i], "Shift")) *mods |= 1;
+    else if (!strcmp(words[i], "Alt")) *alt = 1;
+    else if (!strncmp(words[i], "Mod", 3) && words[i][3] >= '1' && words[i][3] <= '5' && !words[i][4]) *mods |= 8u << (words[i][3] - '1');
+    else return -1;
+  }
+  const char *k = words[n - 1];
+  unsigned f;
+  if (strlen(k) == 1 && isalnum((unsigned char)*k)) *keysym = (unsigned char)tolower((unsigned char)*k);
+  else if (k[0] == 'F' && sscanf(k + 1, "%u", &f) == 1 && f >= 1 && f <= 35) *keysym = 0xffbe + f - 1;
+  else return -1;
+  return 0;
+}
+
+/* What the agent's log says now. The mode and size are as it last gave the session's size (it gives them when the
+ * size changes, and the full-screen mode lasts from one connection to the next); resizing as it last said it was
+ * switched (it turns resizing off without saying so, below). */
+struct agent_log {
+  int up;             /* the latest connection is complete */
+  int sizes;          /* how many sizes it has given */
+  int fresh;          /* one since the latest connection began */
+  int full;           /* its full-screen mode: 1, 0, or -1 if it never said */
+  unsigned w, h;      /* the session's size as it last gave it (0 if never) */
+  int resizing;       /* 1 or 0 as its resize keystroke last switched it, -1 if never */
+  char full_key[64];  /* its keystrokes for leaving full-screen mode and switching resizing */
+  char resize_key[64];
+};
+
+static void read_agent_log(const char *id, struct agent_log *a) {
+  /* (The session's directory is ~/.x2go/C-<session>, a link to /tmp/.x2go-<user>/C-<session> that x2gostartagent
+   * sometimes fails to make, the directory being there already: so either.) */
+  const char *words[] = {"sh", "-c",
+                         "f=\"$HOME/.x2go/C-$0/session.log\"; [ -r \"$f\" ] || f=\"/tmp/.x2go-$(id -un)/C-$0/session.log\"; "
+                         "[ -r \"$f\" ] && grep -aoE 'Session: (Starting|Resuming) session|Session: Session (started|resumed)|"
+                         "resized to geometry \\[[0-9]+x[0-9]+\\] fullscreen \\[[01]\\]|(Enabled|Disabled) desktop resize mode|"
+                         "^  (fullscreen|resize) +: [A-Za-z0-9_+]+' \"$f\" | tail -n 300",
+                         id, NULL};
+  int status;
+  char *out = remote(words, &status), *l[512];
+  int n = lines_of(out, l, 512);
+  a->up = a->sizes = a->fresh = 0;
+  a->full = a->resizing = -1;
+  a->w = a->h = 0;
+  for (int i = 0; i < n; i++) {
+    const char *p = l[i];
+    unsigned w, h;
+    int f;
+    if (!strncmp(p, "Session: Starting", 17) || !strncmp(p, "Session: Resuming", 17)) a->up = a->fresh = 0;
+    else if (!strncmp(p, "Session: Session", 16)) a->up = 1;
+    else if (sscanf(p, "resized to geometry [%ux%u] fullscreen [%d]", &w, &h, &f) == 3) {
+      a->w = w; a->h = h; a->full = f == 1; a->sizes++; a->fresh = 1;
+    }
+    else if (!strncmp(p, "Enabled desktop", 15)) a->resizing = 1;
+    else if (!strncmp(p, "Disabled desktop", 16)) a->resizing = 0;
+    else if (strstr(p, "fullscreen") && (p = strstr(p, ": "))) snprintf(a->full_key, sizeof a->full_key, "%s", p + 2);
+    else if (strstr(p, "resize") && (p = strstr(p, ": "))) snprintf(a->resize_key, sizeof a->resize_key, "%s", p + 2);
+  }
+  free(out);
+}
+
+/* Types one of the agent's keystrokes into its window: 0, or why not. */
+static const char *type_keystroke(unsigned window, const char *key) {
+  unsigned keysym, mods, keycode;
+  int alt;
+  if (keystroke(key, &keysym, &mods, &alt) < 0) return "its keystroke is not one x2go can type";
+  if (!(keycode = x_keycode(keysym))) return "the session's X server has no key for its keystroke";
+  if (alt) {
+    /* (Alt as the agent reads it: the modifier the server's Alt_L is on.) */
+    unsigned m = x_modifier_of(x_keycode(0xffe9));
+    mods |= m ? m : 8;
+  }
+  return x_type(window, keycode, mods) < 0 ? "the session's X server did not take the keystroke" : NULL;
+}
+
+/* The agent's window's size on the session's X server (its window's, which -fill keeps it), or 0. */
+static int x_size(unsigned window, unsigned *w, unsigned *h) {
+  unsigned char req[8] = {14, 0, 2, 0};
+  put32(req + 4, window);
+  if (x_call(req, sizeof req, 1) < 32) return -1;
+  *w = u16(xbuf + 16);
+  *h = u16(xbuf + 18);
+  return 0;
+}
+
+/* Waits a few seconds for the agent to give a size after `base` sizes: returns whether it did. */
+static int new_size(const char *id, struct agent_log *a, int base) {
+  for (int i = 0; i < 12; i++) {
+    pause_ms(500);
+    read_agent_log(id, a);
+    if (a->sizes > base) return 1;
+  }
+  return 0;
+}
+
+/* Run in a child once the session is up: makes sure the agent fills its window and follows it, as it does in its window
+ * mode with resizing on. Two things stop it, both lasting from one connection to the next. Its full-screen mode, which
+ * it takes when it connects to an X server with no window manager (as on OSSys before 1.2.7): left by its "fullscreen"
+ * keystroke. And resizing turned off, which it does without saying so when a program in the session asks for another
+ * screen size while it is in its full-screen mode (XFCE's settings service does): switched by its "resize" keystroke,
+ * which says in the log which way it switched it, and then shows a notice of it, which on an X2Go server suspends the
+ * session (the agent's notices run x2gosuspend-agent): so this returns RESUME_AGAIN once it has typed it, and the
+ * session is resumed into the same window, resizing on, as the agent then keeps it. The log's mode is to be trusted
+ * only when it gave it since the connection began or since a keystroke: the agent may change its mode without giving a
+ * size (it leaves full-screen mode by itself at a connection when resizing is off and the X server's screen has
+ * another size). Each keystroke as its log names it, typed into its window as a user of X2Go's own client would type
+ * it. Notes what it did on standard error; prints "full-screen <session> <keystroke>" on standard output if the
+ * session still does not fill its window (which should not happen). `resizes` is how many times it has typed the
+ * resize keystroke for this session already. */
+enum { RESUME_AGAIN = 3 };
+static int window_mode(const char *id, int resizes) {
+  struct agent_log a = {.full_key = "Ctrl+Shift+Alt+f", .resize_key = "Ctrl+Alt+r"};
+  /* (The agent gives the session's size, with its mode, as the connection completes: waited for, a few seconds at most
+   * once it is complete, since a connection at the size the session had gives none.) */
+  for (int i = 0, settled = 0; i < 60 && settled < 6; i++) {
+    read_agent_log(id, &a);
+    if (a.up && a.fresh) break;
+    if (a.up) settled++;
+    pause_ms(500);
+  }
+  /* (A session that has never given a size has been in its window mode since it started here, with a window manager.) */
+  if (!a.up || a.full < 0) return 0;
+  unsigned window = 0, w = 0, h = 0;
+  const char *why = NULL;
+  if (x_open() < 0) why = "the session's X server did not answer";
+  else if (!(window = x_agent_window(id)) || x_size(window, &w, &h) < 0) why = "the agent's window was not found";
+  /* (Not in full-screen mode, and nothing to compare with: left as it is.) */
+  if (why && a.full != 1) return 0;
+  int known = a.fresh, typed_full = 0;
+  for (int round = 0; !why && round < 3; round++) {
+    /* (A size the agent has yet to follow, as when the window is being resized, is given a few seconds.) */
+    for (int i = 0; i < 6 && a.full == 0 && !(a.w == w && a.h == h); i++) {
+      pause_ms(500);
+      read_agent_log(id, &a);
+      x_size(window, &w, &h);
+    }
+    if (a.full == 0 && a.w == w && a.h == h) {
+      if (typed_full || resizes) note("the session's agent is in its window mode, at its window's size (%ux%u), and follows it", w, h);
+      return 0;
+    }
+    if (known && a.full == 1 && !typed_full) {
+      note("the session's agent is in its full-screen mode (in which it does not follow its window): leaving it, as %s does", a.full_key);
+      if ((why = type_keystroke(window, a.full_key))) break;
+      typed_full = 1;
+      int base = a.sizes;
+      known = new_size(id, &a, base);
+      x_size(window, &w, &h);
+    } else if (resizes < 2) {
+      /* (Typed again only if the first switched resizing off, as the log says.) */
+      if (resizes && a.resizing != 0) break;
+      note("the session's agent does not follow its window (the session %ux%u%s, the window %ux%u): switching its resizing %s, "
+           "as %s does, which suspends the session to show a notice of it; it is resumed here", a.w, a.h,
+           a.full == 1 ? (known ? ", full-screen" : ", full-screen as it last said") : "", w, h, resizes ? "back on" : "on", a.resize_key);
+      if ((why = type_keystroke(window, a.resize_key))) break;
+      return RESUME_AGAIN;
+    } else break;
+  }
+  const char *key = a.full == 1 ? a.full_key : a.resize_key;
+  note("the session does not fill its window (%s): type %s in its window", why ? why : "its agent did not answer", key);
+  printf("full-screen %s %s\n", id, key);
+  fflush(stdout);
+  return 0;
+}
+
 enum { STARTING, CONNECTED, RUNNING };
 
-/* Connects the session's graphics to the X server and stays until the connection ends. */
 static int simple(const char *what, const char *id);
 
+/* How many times the agent's resize keystroke has been typed for the session shown, each followed by a resumption. */
+static int resizes_typed;
+
+/* Connects the session's graphics to the X server and stays until the connection ends. */
 static int attach(const struct session *s, int start_program) {
   if (!opt.window && !getenv("DISPLAY")) die("no DISPLAY: start an X server first");
   open_log(s);
-  if (opt.window && start_xserver() < 0) {
+  /* (Resumed again after the agent suspended it: in the window it had.) */
+  if (opt.window && !xserver && start_xserver() < 0) {
     /* (The session is there on the server, not yet shown: it is left suspended, as a closed window leaves it.) */
     simple("x2gosuspend-session", s->id);
     stop_sharing();
@@ -583,11 +922,11 @@ static int attach(const struct session *s, int start_program) {
    * the next ssh takes over the same end. ssh reads nothing from it before its channel opens (OpenSSH's
    * stdio forward, as Dropbear's -B). */
   int tunnel_end = sp[1], tries = 1, state = STARTING, proxy_status = 0;
-  pid_t tunnel = start_tunnel(s, tunnel_end), command = 0;
+  pid_t tunnel = start_tunnel(s, tunnel_end), command = 0, moder = 0;
   double began = now(), retry_at = 0;
   char buf[4096];
   size_t have = 0;
-  int err_open = 1, closed = 0;
+  int err_open = 1, closed = 0, again = 0;
   while (proxy > 0) {
     if (stopping) { note(opt.window ? "stopping: suspending the session" : "stopping (the session stays on the server, suspended)"); break; }
     if (opt.window && ended(&xserver, NULL)) { closed = 1; note("the session's window was closed: suspending the session"); break; }
@@ -611,6 +950,15 @@ static int attach(const struct session *s, int start_program) {
             tunnel_end = -1;
             if (start_program) command = start_command(s);
             if (opt.window) {
+              /* (The agent out of its full-screen mode, if it is in it: in a child, as it waits on the server.) */
+              const char *repair = getenv("X2GO_REPAIR");
+              fflush(stdout);
+              if (!(repair && !strcmp(repair, "0")) && (moder = fork()) == 0) {
+                signal(SIGHUP, SIG_IGN);
+                signal(SIGINT, SIG_DFL);
+                signal(SIGTERM, SIG_DFL);
+                _exit(window_mode(s->id, resizes_typed));
+              }
               /* (The terminal x2go was started on may go now: what it hears of that is not a reason to stop.) */
               signal(SIGHUP, SIG_IGN);
               printf("connected %s\n", s->id);
@@ -644,6 +992,8 @@ static int attach(const struct session *s, int start_program) {
     if (state == STARTING && now() - began > CONNECT_LIMIT_S) { note("timed out connecting to the session"); break; }
     int cstatus;
     if (ended(&command, &cstatus) && cstatus != 0) note("x2goruncommand could not be started (status %d)", cstatus);
+    int mstatus;
+    if (ended(&moder, &mstatus) && mstatus == RESUME_AGAIN) again = 1;
     if (ended(&proxy, &proxy_status) && opt.window) {
       /* (Closing the window ends the X server, and nxproxy with it: which went first is a matter of chance.) */
       for (int i = 0; i < 6 && !closed; i++) {
@@ -658,7 +1008,14 @@ static int attach(const struct session *s, int start_program) {
   if (tunnel_end >= 0) close(tunnel_end);
   end_child(&tunnel);
   end_child(&command);
+  end_child(&moder);
   close(err[0]);
+  if (again && !suspend && proxy_status == 0 && xserver > 0) {
+    /* (Suspended by the agent, as the resize keystroke has it do: resumed into the same window.) */
+    resizes_typed++;
+    note("the session was suspended by its agent, as its resize keystroke has it do: resuming it");
+    return RESUME_AGAIN;
+  }
   /* (The window goes with its server: closed by the user, or now, as the session's connection has ended.) */
   end_child(&xserver);
   if (suspend && simple("x2gosuspend-session", s->id) == 0) note("session %s suspended", s->id);
@@ -675,6 +1032,9 @@ static int attach(const struct session *s, int start_program) {
 }
 
 /* ---- Commands ---- */
+
+static int resume(const char *id);
+static int resume_once(const char *id);
 
 static int start(const char *command) {
   struct session s = {0};
@@ -698,29 +1058,30 @@ static int start(const char *command) {
   free(copy); free(out); free(cmd);
   printf("session %s on display %s\n", s.id, s.display);
   fflush(stdout);
-  return attach(&s, 1);
-}
-
-/* A session whose agent is in its full-screen mode: its size (WxH) in `size`, or 0 if it is not. The agent keeps the
- * mode it started in for the session's whole life (a resume's fullscreen= is ignored), and in it never follows its
- * window: it took it when it started with no window manager on the X server it drew on (OSSys before 1.2.7), or was
- * asked. Its log's last "Info: Screen [0] resized to geometry [WxH] fullscreen [n]." says. */
-static int fixed_size(const char *id, char *size, size_t len) {
-  const char *words[] = {"sh", "-c", "grep -h 'resized to geometry' \"$HOME/.x2go/C-$0/session.log\" 2>/dev/null | tail -n 1", id, NULL};
-  int status;
-  char *out = remote(words, &status);
-  unsigned w, h;
-  int full = 0;
-  const char *at = strstr(out, "resized to geometry [");
-  if (at && sscanf(at, "resized to geometry [%ux%u] fullscreen [%d]", &w, &h, &full) == 3 && full && w >= 64 && h >= 64 && w <= 16384 && h <= 16384)
-    snprintf(size, len, "%ux%u", w, h);
-  else
-    full = 0;
-  free(out);
-  return full;
+  int r = attach(&s, 1);
+  return r == RESUME_AGAIN ? resume(s.id) : r;
 }
 
 static int resume(const char *id) {
+  for (;;) {
+    int r = resume_once(id);
+    if (r != RESUME_AGAIN) return r;
+    /* (The agent suspends the session as it shows its notice: waited for, as x2golistsessions gives it, a few seconds.) */
+    for (int i = 0; i < 20; i++) {
+      const char *list[] = {"x2golistsessions", NULL};
+      int status;
+      struct session t = {0};
+      snprintf(t.id, sizeof t.id, "%s", id);
+      char *out = remote(list, &status);
+      int state = find_listed(out, &t);
+      free(out);
+      if (state != 'R') break;
+      pause_ms(500);
+    }
+  }
+}
+
+static int resume_once(const char *id) {
   struct session s = {0};
   if (strlen(id) >= sizeof s.id) die("session name too long");
   strcpy(s.id, id);
@@ -731,16 +1092,6 @@ static int resume(const char *id) {
   free(out);
   if (state < 0) die("no session %s on the server", id);
   if (state == 'R') note("session %s is running elsewhere: resuming it here", id);
-  /* (-F: a session in the agent's full-screen mode cannot follow its window, so its window is made the session's own
-   * size, on a screen of that size, so that nothing is cut off and there is no margin; the user is told why.) */
-  static char size[32];
-  if (opt.window && opt.follow && fixed_size(id, size, sizeof size)) {
-    note("session %s is in the agent's full-screen mode (it was started so, as by OSSys before 1.2.7), which it keeps: it stays %s and does not follow its window; end it and start a new session for one that does", id, size);
-    printf("fixed-size %s %s\n", id, size);
-    fflush(stdout);
-    opt.geometry = size;
-    opt.follow = 0;
-  }
   char kbtype[64];
   snprintf(kbtype, sizeof kbtype, "pc105/%s", opt.layout);
   /* ("0", the
@@ -799,7 +1150,7 @@ int main(int argc, char **argv) {
       case 'v': opt.verbose = 1; break;
       case 'w': opt.window = 1; break;
       case 'N': opt.name = optarg; break;
-      case 'F': opt.follow = 1; break;
+      case 'F': break; /* (what -w does now; kept for those who give it) */
       case 'D': opt.density = atoi(optarg); break;
       default: usage();
     }

@@ -216,27 +216,28 @@ class Session(Run):
     ignores it from then on. When x2go ends, the session's window has gone."""
 
     def __init__(self, app, c, argv):
-        self.c, self.sid, self.up = c, None, False
+        self.c, self.sid, self.up, self.told = c, None, False, False
         self.out = tempfile.mktemp(prefix="x2go-session-", dir="/tmp")
         super().__init__(app, f"X2Go: {x.show(c['name'])}", argv, self.ended, self.out)
 
     def check(self):
-        if self.pid and not self.up:
+        if self.pid and not self.told:
             try:
                 with open(self.out, "rb") as f:
                     said = f.read(1 << 16)
-                sid, size = x.connected(said), x.fixed_size(said)
+                sid, key = x.connected(said), x.full_screen(said)
             except OSError:
-                sid = size = None
-            if sid:
+                sid = key = None
+            if sid and not self.up:
                 self.up, self.sid = True, sid
                 self.release()
-                if size:
-                    self.app.say(
-                        f"This session was started in X2Go's full-screen mode (as OSSys before 1.2.7 started every session), "
-                        f"which X2Go keeps for a session's whole life: it stays {size}, whatever the size of its window. "
-                        "For a session that follows its window, end this one (Sessions..., Terminate) and start a new one.",
-                        f"X2Go: {x.show(self.c['name'])}")
+            if key:
+                # (x2go brings a session out of X2Go's full-screen mode itself: this is for when it could not.)
+                self.told = True
+                self.app.say(
+                    "This session is in X2Go's full-screen mode, in which it does not follow its window, and X2Go "
+                    f"could not bring it out. Click in its window and type {x.show(key.replace('+', ' + '))} to leave that mode.",
+                    f"X2Go: {x.show(self.c['name'])}")
         return super().check()
 
     def release(self):

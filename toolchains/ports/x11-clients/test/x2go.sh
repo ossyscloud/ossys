@@ -76,12 +76,13 @@ x2go -r user-99-0_stRx_dp24 user@server > /tmp/missing.out 2>&1; st=$?
 expect "resuming a session the server does not list fails, saying so" sh -c "[ $st -ne 0 ] && grep -q 'no session user-99-0_stRx_dp24' /tmp/missing.out"
 
 echo "--- in one window (-w), and one ssh login shared"
-calls_in_order() { sed -nE 's/^exec [^ ]+ (setsid )?([^ ]+).*/\2/p; s/^control ([^ ]+).*/control \1/p' "$FAKE/calls" > /tmp/order; }
+# (Leaving out the reads of the agent's log, "sh", which x2go -w makes while the session is up.)
+calls_in_order() { sed -nE 's/^exec [^ ]+ (setsid )?([^ ]+).*/\2/p; s/^control ([^ ]+).*/control \1/p' "$FAKE/calls" | grep -vx sh > /tmp/order; }
 fresh
 FAKE_STAY=1 FAKE_XCLOSE=1 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -g 800x600 user@server > /tmp/w.out 2> /tmp/w.err; st=$?
 cat /tmp/w.out; sed 's/^/  stderr: /' /tmp/w.err
 expect "x2go -w ended cleanly when its window was closed" [ $st -eq 0 ]
-expect "its own X server: display :10, the session's size, ready on -displayfd, titled with user@host" grep -qE '^args :10 -screen 800x600 -displayfd [0-9]+ -noreset -title X2Go: user@server$' "$FAKE/xserver"
+expect "its own X server: display :10, the session's size, ready on -displayfd, titled with user@host, standing as a window manager (-fill)" grep -qE '^args :10 -screen 800x600 -displayfd [0-9]+ -noreset -title X2Go: user@server -fill$' "$FAKE/xserver"
 expect "nxproxy was given that display" grep -qx 'DISPLAY=:10' "$FAKE/nxproxy"
 same "an xterm runs as a desktop session (D), so that its windows are in the one window" "$FAKE/args.x2gostartagent" \
   "$(printf '%s\n' x2gostartagent 800x600 adsl 16m-jpeg-9 unix-kde-depth_24 us pc105/us 1 D xterm none)"
@@ -97,14 +98,14 @@ X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy 
 expect "when the session's connection ends by itself, x2go -w ends cleanly" [ $st -eq 0 ]
 expect "-N: the window's title has the connection's name" grep -qE ' -title X2Go: Work desk( |$)' "$FAKE/xserver"
 expect "and ends its X server (the window closes), suspending nothing" sh -c "grep -qx ended $FAKE/xserver && ! grep -q x2gosuspend-session $FAKE/calls"
-expect "-F: its X server is told to keep the agent's window the screen's size (-fill)" grep -qE '^args :10 .* -fill$' "$FAKE/xserver"
-same "-F: the agent is given the size itself, as a window that can be resized" "$FAKE/args.x2gostartagent" \
+expect "-F (the same as -w alone): its X server is told -fill" grep -qE '^args :10 .* -fill$' "$FAKE/xserver"
+same "the agent is given the size itself, as X2Go's own client gives a window's size (never fullscreen)" "$FAKE/args.x2gostartagent" \
   "$(printf '%s\n' x2gostartagent 1024x768 adsl 16m-jpeg-9 unix-kde-depth_24 us pc105/us 1 D XFCE none)"
 expect "at density 1 the agent is given no resolution" [ ! -e "$FAKE/env" ]
 fresh
 FAKE_STAY=1 FAKE_XCLOSE=1 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -D 2 -g 800x600 user@server > /tmp/w4.out 2> /tmp/w4.err; st=$?
 expect "-D 2: x2go -w ended cleanly" [ $st -eq 0 ]
-expect "-D 2: its X server has twice the session's size each way, at density 2" grep -qE '^args :10 -screen 1600x1200 -displayfd [0-9]+ -noreset -title X2Go: user@server -density 2$' "$FAKE/xserver"
+expect "-D 2: its X server has twice the session's size each way, at density 2" grep -qE '^args :10 -screen 1600x1200 -displayfd [0-9]+ -noreset -title X2Go: user@server -density 2 -fill$' "$FAKE/xserver"
 same "-D 2: the agent is told 96 x 2 dots to the inch (X2GODPI), and the screen's size in its own pixels" "$FAKE/env" "X2GODPI=192"
 same "-D 2: ... with the rest as before" "$FAKE/args.x2gostartagent" \
   "$(printf '%s\n' x2gostartagent 1600x1200 adsl 16m-jpeg-9 unix-kde-depth_24 us pc105/us 1 D xterm none)"
@@ -116,15 +117,20 @@ calls_in_order
 expect "x2go -w -r, ended by SIGTERM (as when X2Go quits): resumed, then suspended, the window closed, ended cleanly" sh -c \
   "[ $st -eq 0 ] && grep -qx ended $FAKE/xserver && [ \"\$(tr '\n' ' ' < /tmp/order)\" = 'x2golistsessions x2goresume-session x2gosuspend-session control stop ' ]"
 fresh
-# (A session in the agent's full-screen mode, as one started by OSSys before 1.2.7: it cannot follow its window.)
-echo "Info: Screen [0] resized to geometry [1600x1000] fullscreen [1]." > "$FAKE/agent-log"
-FAKE_RESUME=1 FAKE_STAY=1 FAKE_XCLOSE=1 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -F -g 800x600 -r $id user@server > /tmp/w5.out 2> /tmp/w5.err; st=$?
-expect "-F -r, a session in full-screen mode: x2go says so, with its size" sh -c "[ $st -eq 0 ] && grep -qx 'fixed-size $id 1600x1000' /tmp/w5.out && grep -q 'full-screen mode' /tmp/w5.err"
-expect "... and its window is the session's size, with no -fill" grep -qE '^args :10 -screen 1600x1000 -displayfd [0-9]+ -noreset -title X2Go: user@server$' "$FAKE/xserver"
+# (A session in the agent's full-screen mode, as every session OSSys showed before 1.2.7 left it: x2go reads the agent's
+# log once the session is up, and gives the agent's window the keystroke the log names (and its resize keystroke if it
+# then does not follow its window). The stand-in X server takes no clients, so here it cannot, and x2go says so: as it
+# never should with Xossys.)
+printf '%s\n' 'Session: Starting session' '  fullscreen            : Ctrl+Shift+Alt+f' 'Session: Session started' \
+  'resized to geometry [1600x1000] fullscreen [0]' 'Session: Resuming session' 'Session: Session resumed' 'resized to geometry [1600x1000] fullscreen [1]' > "$FAKE/agent-log"
+FAKE_RESUME=1 FAKE_STAY=1 FAKE_XCLOSE=4 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -g 800x600 -r $id user@server > /tmp/w5.out 2> /tmp/w5.err; st=$?
+sed 's/^/  stderr: /' /tmp/w5.err
+expect "-w -r, a session in full-screen mode: resumed at -g's size with -fill, never at the session's own" sh -c "[ $st -eq 0 ] && grep -qE '^args :10 -screen 800x600 .* -fill$' $FAKE/xserver"
+expect "... x2go read the agent's log and, the X server taking no keystroke, said to type the one the log names" sh -c "grep -qx 'full-screen $id Ctrl+Shift+Alt+f' /tmp/w5.out && grep -q 'does not fill its window.*type Ctrl+Shift+Alt+f in its window' /tmp/w5.err"
 fresh
-echo "Info: Screen [0] resized to geometry [1600x1000] fullscreen [0]." > "$FAKE/agent-log"
-FAKE_RESUME=1 FAKE_STAY=1 FAKE_XCLOSE=1 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -F -g 800x600 -r $id user@server > /tmp/w6.out 2> /tmp/w6.err; st=$?
-expect "-F -r, a session in window mode: resumed at -g's size, following its window (-fill)" sh -c "[ $st -eq 0 ] && ! grep -q fixed-size /tmp/w6.out && grep -qE '^args :10 -screen 800x600 .* -fill$' $FAKE/xserver"
+printf '%s\n' 'Session: Resuming session' 'Session: Session resumed' 'resized to geometry [800x600] fullscreen [0]' > "$FAKE/agent-log"
+FAKE_RESUME=1 FAKE_STAY=1 FAKE_XCLOSE=3 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -g 800x600 -r $id user@server > /tmp/w6.out 2> /tmp/w6.err; st=$?
+expect "-w -r, a session in window mode: resumed following its window, nothing typed" sh -c "[ $st -eq 0 ] && grep -q '^args :10 -screen 800x600 .* -fill$' $FAKE/xserver && ! grep -q full-screen /tmp/w6.out /tmp/w6.err"
 fresh
 X2GO_SHARE=0 x2go -s $id user@server > /dev/null 2>&1
 expect "X2GO_SHARE=0: no shared connection" [ ! -e "$FAKE/ssh-options" ]

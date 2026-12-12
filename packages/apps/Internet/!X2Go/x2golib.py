@@ -5,7 +5,7 @@ A connection is a dict: name, host, user, port, type (a label of SESSION_TYPES),
 `check` makes one from what was typed, or says what is wrong; `load` and `save` keep them in
 ~/.x2go/connections.json. The `*_argv` functions give /bin/x2go's argument lists: they are run
 as lists, never through a shell; `in_window` makes a start or resume one in a window of its own
-(-w: a rooted X server x2go starts for it; -F, so that it follows the window; -D n on a
+(-w: a rooted X server x2go starts for it, which the session follows; -D n on a
 dense screen, `density`, so that the server draws n of its pixels to each of the desktop's and the session is told
 96 n dots to the inch). What comes from a server (session lists) is untrusted text: `parse_list` takes only rows of
 the expected shape, `describe` says what a row is in plain words (shown as plain text), and `esc`
@@ -209,8 +209,9 @@ def density(screen, forced=None):
 
 
 def in_window(c, argv, n=1):
-    """A start or resume (connect_argv, resume_argv) as a session in one window of its own: x2go -w -F, the
-    session's screen following the window's size from the size it starts at; -N the connection's name, for the
+    """A start or resume (connect_argv, resume_argv) as a session in one window of its own: x2go -w (-F, which says the
+    same, for an older x2go), the session's screen following the window's size from the size it starts at,
+    and a session x2go finds in X2Go's full-screen mode brought out of it; -N the connection's name, for the
     window's title; at a density `n` above 1, unless the connection is to be enlarged, -D n (the session's size
     stays in the desktop's pixels)."""
     return argv[:1] + ["-w", "-F"] + (["-D", str(n)] if n > 1 and c.get("dense") != "enlarged" else []) + \
@@ -301,14 +302,15 @@ def connected(text):
     return None
 
 
-def fixed_size(text):
-    """The size of a session x2go -w -F said cannot follow its window ("fixed-size <session> <W>x<H>" on its output: the
-    agent is in its full-screen mode, which it keeps for the session's life), as "WxH", or None."""
+def full_screen(text):
+    """The keystroke x2go -w said to type, when it could not bring a session out of X2Go's full-screen mode itself
+    ("full-screen <session> <keystroke>" on its output; the keystroke as the server's agent names it, Ctrl+Shift+Alt+f
+    unless the server changed it), or None. Only a keystroke of the expected shape is taken."""
     if isinstance(text, bytes):
         text = text.decode("utf-8", "replace")
     for line in text.splitlines():
         words = line.split()
-        if len(words) == 3 and words[0] == "fixed-size" and valid_session(words[1]) and re.fullmatch(r"[1-9][0-9]{1,4}x[1-9][0-9]{1,4}", words[2]):
+        if len(words) == 3 and words[0] == "full-screen" and valid_session(words[1]) and re.fullmatch(r"[A-Za-z0-9]{1,8}(\+[A-Za-z0-9_]{1,12}){0,6}", words[2]):
             return words[2]
     return None
 

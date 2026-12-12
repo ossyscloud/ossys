@@ -100,7 +100,7 @@ case "$1" in
   x2gosuspend-session) state "$2" S; echo "$1 $2: done" ;;
   x2goterminate-session) state "$2" gone; echo "$1 $2: done" ;;
   x2goruncommand) [ -n "$background" ] && echo "ran in the background" >> "$FAKE/calls" ;;
-  # (x2go -w -F -r reads the agent's log for its last screen line: $FAKE/agent-log is that line, if any.)
+  # (x2go -w reads the agent's log for its sessions, sizes and keystroke: $FAKE/agent-log is what it finds, if any.)
   sh) [ -f "$FAKE/agent-log" ] && cat "$FAKE/agent-log" ;;
   *) echo "stand-in server: $1: command not found" >&2; exit 127 ;;
 esac

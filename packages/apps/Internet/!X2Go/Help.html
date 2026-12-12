@@ -11,7 +11,10 @@ shown inside that window. It runs <code>/bin/x2go</code>, which talks to the ser
 Custom command, a program of your choosing (give it in <b>Command</b>). Either way the session is one window; an
 xterm's or a command's windows are inside it, where there is no window manager to move them;</li>
 <li><b>Desktop size</b>: the size the session's window opens at (Fit the desktop: as large as the desktop has room
-for; or a size of your choosing). Either way the session follows its window when you resize it;</li>
+for; or a size of your choosing). Either way the session fills its window and follows it when you resize it. A
+session in X2Go's full-screen mode (one shown by OSSys before 1.2.7, or put in it by a keystroke) is brought back to
+its window mode when it is resumed, which also leaves it right for X2Go's other clients (for some, an XFCE desktop
+among them, it is suspended and resumed in the same window as that is done, which takes a few seconds);</li>
 <li><b>Keyboard layout</b> (us, gb, de, ...) and <b>Link speed</b> (modem to lan: slower links compress more);</li>
 <li><b>On a dense screen</b>: Sharp draws the session at the screen's own pixels and tells its desktop the resolution,
 so that it sizes its text to match; a desktop that takes no notice, and a session started before and resumed, has
