@@ -215,6 +215,15 @@ static void waiting(void) {
     memset(&si, 0, sizeof si);
     CHECK("waitid(WNOWAIT) reports the exit", waitid(P_PID, pid, &si, WEXITED | WNOWAIT) == 0 && si.si_pid == pid && si.si_code == CLD_EXITED && si.si_status == 3);
     CHECK("... and leaves the child to be reaped", waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 3);
+    {
+      struct rusage ru;
+      pid = fork();
+      if (pid == 0) { volatile unsigned long x = 0; for (unsigned long i = 0; i < 20000000; i++) x += i; _exit(5); }
+      memset(&ru, 0xff, sizeof ru);
+      CHECK("wait4 reaps the child and fills the rusage (what is not known zero)", wait4(pid, &st, 0, &ru) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 5
+            && ru.ru_utime.tv_sec >= 0 && ru.ru_utime.tv_usec >= 0 && ru.ru_utime.tv_usec < 1000000 && ru.ru_stime.tv_usec < 1000000 && ru.ru_maxrss == 0 && ru.ru_nvcsw == 0);
+      CHECK("wait3 with no child left says ECHILD", wait3(&st, WNOHANG, &ru) == -1 && errno == ECHILD);
+    }
 
     struct sigaction sa = {0}, old;
     sa.sa_sigaction = on_info; sa.sa_flags = SA_SIGINFO;

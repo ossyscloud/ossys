@@ -26,6 +26,15 @@ describe.skipIf(!existsSync(new URL("manifest.json", DEFAULT_IMAGE)))("ossys run
     expect((await ossys(["run", "/bin/nothing-here"])).code).toBe(127);
   });
 
+  it("ends quietly when its output's reader has gone: the program's write fails as for any pipe (yes | head -1)", async () => {
+    const child = spawn("node", [MAIN, "run", "yes"], { env: { ...process.env, XDG_CACHE_HOME: cache }, stdio: ["ignore", "pipe", "pipe"] });
+    let err = "";
+    child.stderr.on("data", (b: Buffer) => { err += b; });
+    await new Promise<void>((got) => child.stdout.once("data", () => { child.stdout.destroy(); got(); }));
+    const code = await new Promise<number | null>((done) => child.on("exit", (c) => done(c)));
+    expect({ code, err }).toEqual({ code: 141, err: "" });
+  });
+
   it("ends for SIGTERM with status 143, killing a program that ignores it after a grace period", async () => {
     const child = spawn("node", [MAIN, "run", "sh", "-c", "trap '' TERM; echo up; sleep 1000"], { env: { ...process.env, XDG_CACHE_HOME: cache }, stdio: ["ignore", "pipe", "inherit"] });
     await new Promise<void>((up) => child.stdout.on("data", (b: Buffer) => { if (String(b).includes("up")) up(); }));

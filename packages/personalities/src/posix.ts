@@ -2073,7 +2073,12 @@ export class Posix {
     return result;
   }
 
-  #waitid(idtype: number, id: number, info: number, options: number): number {
+  /**
+   * waitid, and with its fifth argument wait4 and wait3 (musl's wait4 is waitid with the address the kernel's rusage goes
+   * to): a child reaped here has its processor time added to the kernel's total for children, so the difference over the
+   * wait is that child's. The rest of the rusage (memory size, faults, switches) is zero.
+   */
+  #waitid(idtype: number, id: number, info: number, options: number, rusage = 0): number {
     const P_ALL = 0, P_PID = 1, P_PGID = 2, P_PIDFD = 3, WNOHANG = 1, WSTOPPED = 2, WEXITED = 4, WCONTINUED = 8, WNOWAIT = 0x1000000;
     if (idtype === P_PIDFD) {
       const pid = this.#fds.get(id)?.file.pidfd;
@@ -2084,9 +2089,18 @@ export class Posix {
     if (options & ~(WNOHANG | WSTOPPED | WEXITED | WCONTINUED | WNOWAIT | 0xe0000000) || !(options & (WSTOPPED | WEXITED | WCONTINUED))) return -E.INVAL;
     const pid = idtype === P_PID ? id : idtype === P_PGID ? (id ? -id : 0) : -1;
     const W = KernelWaitOptions;
+    const before = rusage ? this.#o.process.times() : null;
     const r = this.#o.process.waitFor(pid, (options & WNOHANG ? W.nohang : 0) | (options & WEXITED ? W.exited : 0) | (options & WSTOPPED ? W.stopped : 0)
       | (options & WCONTINUED ? W.continued : 0) | (options & WNOWAIT ? W.nowait : 0));
     if (!r.ok) return r.error === "interrupted" ? -E.INTR : r.error === "invalid" ? -E.INVAL : -E.CHILD;
+    if (rusage) {
+      this.#bytes(rusage, 72).fill(0);
+      if (before && r.value.pid !== 0) {
+        const t = this.#o.process.times();
+        const user = Number(t.childrenUser - before.childrenUser), system = Number(t.childrenSystem - before.childrenSystem);
+        [Math.floor(user / 1e6), user % 1e6, Math.floor(system / 1e6), system % 1e6].forEach((n, i) => this.#view().setInt32(rusage + i * 4, n, true));
+      }
+    }
     if (info) {
       this.#bytes(info, 128).fill(0);
       if (r.value.pid !== 0) this.#childInfo(info, r.value);
@@ -6751,7 +6765,7 @@ export class Posix {
         return this.#leave(a & 0xff);
       case SYS.exit_group: return this.#leave(a & 0xff);
       case SYS.execve: return this.#execve(a, b, c);
-      case SYS.waitid: return this.#waitid(a, b, c, d);
+      case SYS.waitid: return this.#waitid(a, b, c, d, e);
       case SYS.pipe2: return this.#pipe(a, b);
       case SYS.set_tid_address:
         // (Kept for a program with threads: the word cleared and woken when the thread ends.)

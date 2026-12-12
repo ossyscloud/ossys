@@ -129,10 +129,24 @@ export interface RunOptions {
 /** How long a program has to end for a signal sent to this command before it is killed (milliseconds). */
 const GRACE = 3000;
 
-/** Writes to a Node stream, waiting while it is full. */
-function put(stream: NodeJS.WriteStream, bytes: Uint8Array): Promise<void> {
-  return new Promise((done) => { if (stream.write(bytes)) done(); else stream.once("drain", done); });
+/**
+ * Writes to a Node stream, waiting while it is full; false if the stream is closed (a reader that has gone, as for
+ * `ossys run ... | head -1`), when nothing more can be written.
+ */
+function put(stream: NodeJS.WriteStream, bytes: Uint8Array): Promise<boolean> {
+  return new Promise((done) => {
+    if (stream.destroyed || stream.writableEnded) return done(false);
+    const finish = (ok: boolean) => { stream.off("drain", drained); stream.off("error", failed); stream.off("close", failed); done(ok); };
+    const drained = () => finish(true);
+    const failed = () => finish(false);
+    stream.on("error", failed);
+    stream.on("close", failed);
+    if (stream.write(bytes, (e) => { if (e) finish(false); })) finish(true); else stream.on("drain", drained);
+  });
 }
+
+/** Keeps a write error on a standard stream (EPIPE) from being an unhandled event: `put` and the next write see it. */
+const ignoreErrors = () => {};
 
 /**
  * Runs a program on the system and returns its exit status as a shell gives it (128 + a signal that ended it). Its
@@ -156,6 +170,8 @@ export async function run(system: System, options: RunOptions): Promise<number> 
     term?.on("resize", () => { host.console.rows = term.rows; host.console.cols = term.columns; host.console.onResize?.(); });
   }
 
+  // (A closed output is the program's to learn of by its write failing, as a pipe whose reader has gone: see the pumps.)
+  for (const out of [stdio.stdout, stdio.stderr]) out.on("error", ignoreErrors);
   const pumps: Promise<void>[] = [];
   let feed: FsDescriptor | null = null;
   const descriptors: FsDescriptor[] = [];
@@ -169,7 +185,8 @@ export async function run(system: System, options: RunOptions): Promise<number> 
       for (;;) {
         const r = await read.readAsync(65536);
         if (!r.ok || r.value.length === 0) break;
-        await put(out, r.value);
+        // (Nobody to read it: the pipe's read end is dropped below, so the program's next write is EPIPE and SIGPIPE.)
+        if (!await put(out, r.value)) break;
       }
       await read.dropAsync();
     })());
