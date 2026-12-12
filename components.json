@@ -11,7 +11,7 @@
   },
   "webdog": {
     "repository": "https://github.com/ossyscloud/webdog",
-    "commit": "e4b7fd3d5e1b14bb0c2ef539f3bf08965a06867e",
+    "commit": "2e6bd1706bc7a43028af8fb9b5fc9450a4c6b78b",
     "licence": "GPL-2.0-only",
     "required": false,
     "needs": [
@@ -21,7 +21,7 @@
   },
   "ossys-lgpl": {
     "repository": "https://github.com/ossyscloud/ossys-lgpl",
-    "commit": "c56c1945a4dfa5396cb50b91c91873999b4dd87e",
+    "commit": "a0a203841a6dbb971037d836d172e89aec8fa044",
     "licence": "LGPL-2.1-or-later",
     "required": false,
     "needs": [
