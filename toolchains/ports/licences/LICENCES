@@ -124,6 +124,8 @@ Libraries for pictures, sound and text
   DejaVu fonts 2.37                                Bitstream-Vera                       /usr/share/fonts/dejavu/LICENSE
   Liberation fonts 2.1.5                           OFL-1.1                              /usr/share/doc/fonts-liberation/
   Carlito, Caladea fonts                           OFL-1.1                              /usr/share/doc/fonts-carlito/, fonts-caladea/
+  Noto Sans CJK 2.004 (regular, simplified), Noto   OFL-1.1                              /usr/share/fonts/noto/OFL-*.txt
+    Color Emoji (Unicode 18)
 
 Documents, graphics and media
   Ghostscript 10.08.0, with its fonts              AGPL-3.0-or-later                    /usr/share/doc/ghostscript/

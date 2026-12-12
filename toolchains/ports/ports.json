@@ -20,6 +20,7 @@
     "python-sci",
     "xossys/build-all.sh",
     "xcursor-theme",
+    "fonts-noto",
     "libjpeg",
     "libpng",
     "gles",
