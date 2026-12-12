@@ -1889,7 +1889,7 @@ export class Desktop {
         return this.#themeChanged();
       }
       // Large icons in viewers, on the pinboard and in save boxes, over the theme's size ("" is the theme's).
-      case "filer.icon-size": case "filer.thumbnail-size": this.#itemSize(); return;
+      case "filer.icon-size": case "filer.small-icon-size": case "filer.thumbnail-size": this.#itemSize(); return;
       case BAR_LAYOUT: return this.#arrangeBar();
       case "mouse.submenus": root.classList.toggle("click-submenus", value === "click"); return;
       case "pinboard.iconise-to": this.#iconiseTo = value || "Top right"; return;
@@ -1965,7 +1965,7 @@ export class Desktop {
     root.dataset.barColour = "";
   }
 
-  /** The size of items' large icons the user chose (the option filer.icon-size, pixels), over the theme's --icon-size, and of pictures' thumbnails (filer.thumbnail-size). */
+  /** The size of items' large icons the user chose (the option filer.icon-size, pixels), over the theme's --icon-size, of their small icons (filer.small-icon-size) and of pictures' thumbnails (filer.thumbnail-size). */
   #itemSize(): void {
     const n = Number(this.#options.get("filer.icon-size") ?? "");
     // (An item's box follows its icon, in the theme's proportion, so that smaller icons stand closer: never narrower
@@ -1977,6 +1977,10 @@ export class Desktop {
       this.#root.style.setProperty("--item-icon-size", `${n}px`);
       this.#root.style.setProperty("--item-width", `${Math.max(n + 8, Math.round(width * n / icon))}px`);
     } else this.#root.style.removeProperty("--item-icon-size");
+    // (Small icons, and those of full info: the option filer.small-icon-size, over the theme's --small-icon-size.)
+    const small = Number(this.#options.get("filer.small-icon-size") ?? "");
+    if (Number.isInteger(small) && small >= 12 && small <= 64) this.#root.style.setProperty("--item-small-icon-size", `${small}px`);
+    else this.#root.style.removeProperty("--item-small-icon-size");
     // (A picture's thumbnail in a viewer of large icons: 128 pixels unless another size is chosen.)
     const t = Number(this.#options.get("filer.thumbnail-size") ?? "");
     if (Number.isInteger(t) && t >= 16 && t <= 512) this.#root.style.setProperty("--thumb-size", `${t}px`);
