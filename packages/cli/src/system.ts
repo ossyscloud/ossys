@@ -126,6 +126,9 @@ export interface RunOptions {
   stdio: Stdio;
 }
 
+/** How long a program has to end for a signal sent to this command before it is killed (milliseconds). */
+const GRACE = 3000;
+
 /** Writes to a Node stream, waiting while it is full. */
 function put(stream: NodeJS.WriteStream, bytes: Uint8Array): Promise<void> {
   return new Promise((done) => { if (stream.write(bytes)) done(); else stream.once("drain", done); });
@@ -217,15 +220,33 @@ export async function run(system: System, options: RunOptions): Promise<number> 
     stdio.stdin.on("end", () => { void into.dropAsync(); });
     stdio.stdin.resume();
   }
-  // Signals sent to this command go to the program's group (with a terminal, Ctrl-C is the console's to send).
-  const forward = (signal: number) => () => { void procs.killAsync(-pid, signal); };
+  // Signals sent to this command go to the program's group (with a terminal, Ctrl-C is the console's to send). A program
+  // that does not end for it (it catches the signal, or is stuck where none is looked for) is killed after a grace
+  // period, or at once by a second signal; the status is then the first signal's, as if it had ended the program.
+  let first = 0;
+  let killed = false;
+  let grace: NodeJS.Timeout | undefined;
+  let forced!: () => void;
+  const gone = new Promise<null>((done) => { forced = () => done(null); });
+  const kill = () => {
+    killed = true;
+    void procs.killAsync(-pid, 9);
+    // (Nothing more can be done for one that will not die: the command ends anyway.)
+    setTimeout(forced, 2000).unref();
+  };
+  const forward = (signal: number) => () => {
+    void procs.killAsync(-pid, signal);
+    if (!first) { first = signal; grace = setTimeout(kill, GRACE).unref(); } else if (!killed) { clearTimeout(grace); kill(); } else forced();
+  };
   const handlers = [["SIGINT", 2], ["SIGTERM", 15], ["SIGHUP", 1]] as const;
   const installed = handlers.map(([name, n]) => { const f = forward(n); process.on(name, f); return [name, f] as const; });
 
-  const status = await child.waitAsync();
+  const status = await Promise.race([child.waitAsync(), gone]);
+  clearTimeout(grace);
   for (const [name, f] of installed) process.off(name, f);
   if (stdio.tty[0]) { stdio.stdin.setRawMode(false); }
   stdio.stdin.pause();
   await Promise.all(pumps);
-  return status.signal !== 0 ? 128 + status.signal : status.code;
+  if (!status) return 128 + first;
+  return killed && first && status.signal === 9 ? 128 + first : status.signal !== 0 ? 128 + status.signal : status.code;
 }

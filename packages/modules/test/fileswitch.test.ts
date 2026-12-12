@@ -99,6 +99,12 @@ describe("FileSwitch", () => {
     expect(await sys.value.statAtAsync("../notes.txt")).toEqual({ ok: false, error: "perm" });
     expect(await sys.value.statAtAsync("/notes.txt")).toEqual({ ok: false, error: "perm" });
     expect(await sys.value.readAsync(1)).toEqual({ ok: false, error: "isdir" });
+
+    // A directory that exists only for a mount beneath it is no link (EINVAL, as realpath's readlink of each part needs), while a name with nothing there is ENOENT.
+    expect(await fsw.mountAsync("/a/b/c", "fixed", false)).toEqual({ ok: true, value: undefined });
+    for (const dir of ["a", "a/b"]) expect(await root.readLinkAtAsync(dir), dir).toEqual({ ok: false, error: "inval" });
+    expect(await root.readLinkAtAsync("a/b/c/motd")).toEqual({ ok: false, error: "inval" });
+    expect(await root.readLinkAtAsync("a/x")).toEqual({ ok: false, error: "noent" });
   });
 
   it("enforces read-only mounts without asking the filing system", async () => {

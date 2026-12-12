@@ -487,7 +487,12 @@ class TreeDir implements FsDescriptorImpl {
   async readLinkAt(path: string, caller?: Caller): Promise<Result<FsLinkFound, FsErrno>> {
     const comps = this.#comps(path);
     if (!comps.ok) return comps;
-    const found = await this.#walk(comps.value, caller, async (p) => (p.at ? this.#readLink(p) : err("noent")), (r, p) => (r.ok && r.value.at < p.names.length ? r.value : null));
+    // (A directory that exists only because something is mounted beneath it is not a link: EINVAL, not ENOENT, so a realpath
+    // that reads each component's link finds it.)
+    const found = await this.#walk(comps.value, caller, async (p) => {
+      const r = p.at ? await this.#readLink(p) : err("noent" as FsErrno);
+      return !r.ok && r.error === "noent" && this.#fsw.mountNamesIn(p.abs).length > 0 ? err("inval" as FsErrno) : r;
+    }, (r, p) => (r.ok && r.value.at < p.names.length ? r.value : null));
     return found.r;
   }
 
@@ -626,7 +631,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.5.2", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.5.3", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.5.0", "ossys:fs/locks@0.5.0"], imports: [],
     commands: [
       { name: "mounts", syntax: "*mounts", help: "Lists what is mounted where." },

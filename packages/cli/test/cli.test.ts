@@ -1,6 +1,6 @@
 // The `ossys` command, run as the user runs it: a Node process of its own, booting OSSys from the image `pnpm image`
 // built (the tests are skipped without one).
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync, mkdirSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,14 @@ describe.skipIf(!existsSync(new URL("manifest.json", DEFAULT_IMAGE)))("ossys run
     expect((await ossys(["run", "/bin/nothing-here"])).code).toBe(127);
   });
 
+  it("ends for SIGTERM with status 143, killing a program that ignores it after a grace period", async () => {
+    const child = spawn("node", [MAIN, "run", "sh", "-c", "trap '' TERM; echo up; sleep 1000"], { env: { ...process.env, XDG_CACHE_HOME: cache }, stdio: ["ignore", "pipe", "inherit"] });
+    await new Promise<void>((up) => child.stdout.on("data", (b: Buffer) => { if (String(b).includes("up")) up(); }));
+    const ended = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
+    child.kill("SIGTERM");
+    expect(await ended).toBe(143);
+  });
+
   it("mounts a directory of the computer, read and write, or read-only", async () => {
     const dir = join(here, "mounted");
     mkdirSync(join(dir, "sub"), { recursive: true });
@@ -39,6 +47,8 @@ describe.skipIf(!existsSync(new URL("manifest.json", DEFAULT_IMAGE)))("ossys run
     expect(ro.stdout).toBe("from the host\n");
     expect(ro.stderr).toMatch(/Read-only file system/);
     expect(existsSync(join(dir, "z"))).toBe(false);
+    // Under a mount point of several levels, realpath finds each part (the parts above are only directories made for it).
+    expect(await ossys(["run", "--mount", `${dir}:/a/b/c`, "realpath", "/a/b/c/a.txt", "/a/b"])).toMatchObject({ code: 0, stdout: "/a/b/c/a.txt\n/a/b\n" });
     // Run from inside a mounted directory, the program starts in the same place in OSSys.
     expect(await ossys(["run", "--mount", `${here}:/w`, "--mount", `${dir}:/work`, "pwd"], "", join(dir, "sub"))).toMatchObject({ code: 0, stdout: "/work/sub\n" });
   });
