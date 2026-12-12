@@ -604,6 +604,15 @@ const char *run_file(const char *dir) {
     const char *path = join(dir, RUN_FILES[i]);
     if (access(path, F_OK) == 0) return path;
   }
+  /* The run file a personality's manifest names for its applications first (RISC OS's !Run,feb), whatever order the
+     directory lists its names in: a host folder may list !RunImage,ff8 before it, which the personality also runs. */
+  int np;
+  const struct personality *ps = personalities_desk(&np);
+  for (int i = 0; i < np; i++) {
+    if (!*ps[i].app) continue;
+    const char *path = join(dir, ps[i].app);
+    if (access(path, F_OK) == 0 && personality_runs(path)) return path;
+  }
   DIR *d = opendir(dir);
   const char *found = NULL;
   for (struct dirent *e; d && !found && (e = readdir(d));) {
