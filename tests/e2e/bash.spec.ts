@@ -13,7 +13,7 @@ async function boot(page: Page) {
   // ?shell boots into bash on the system console, without the desktop.
   await page.goto("/?shell");
   await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 30_000 });
-  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.6(_\d+)? supervisor\n\nuser@ossys:~\$ $/, { timeout: 20_000 });
+  await expect(consoleText(page)).toHaveText(/^OSSys v1\.2\.7(_\d+)? supervisor\n\nuser@ossys:~\$ $/, { timeout: 20_000 });
   await page.locator("#console").click();
 }
 
@@ -66,7 +66,7 @@ test("ls / | grep sys", async ({ page }) => {
   await boot(page);
   expect(await sh(page, "ls / | grep sys")).toBe("sys\n");
   expect(await sh(page, "ls /")).toBe("apps  bin  dev  etc  home  host  proc  sys  tmp  usr\n");
-  expect(await sh(page, "cat /sys/version")).toMatch(/^OSSys 1\.2\.6(_\d+)?\n$/);
+  expect(await sh(page, "cat /sys/version")).toMatch(/^OSSys 1\.2\.7(_\d+)?\n$/);
 });
 
 test("command substitution and pipelines work in bash", async ({ page }) => {
@@ -271,7 +271,7 @@ test("the Python shell mixes Python, *commands and programs", async ({ page }) =
 
 test("supervisor gives a Supervisor prompt from bash, and exit returns to bash", async ({ page }) => {
   await boot(page);
-  expect(await sh(page, "supervisor", "*")).toMatch(/^OSSys v1\.2\.6(_\d+)? supervisor\n\n$/);
+  expect(await sh(page, "supervisor", "*")).toMatch(/^OSSys v1\.2\.7(_\d+)? supervisor\n\n$/);
   expect(await sh(page, "rmkill DevFS", "*")).toBe("");
   expect(await sh(page, "modules", "*")).toMatch(/DevFS +[\d.]+ +Unplugged/);
   expect(await sh(page, "rmload devfs", "*")).toBe("");
@@ -282,7 +282,7 @@ test("supervisor gives a Supervisor prompt from bash, and exit returns to bash",
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
   await expect(consoleText(page)).toHaveText(/Back in the supervisor\.[^\n]*\n\*$/);
-  expect(await sh(page, "exit", "*")).toMatch(/^\nOSSys v1\.2\.6(_\d+)? supervisor\n\n$/);
+  expect(await sh(page, "exit", "*")).toMatch(/^\nOSSys v1\.2\.7(_\d+)? supervisor\n\n$/);
 });
 
 test("df, stat -f and the mount table report the image, /home and /tmp as they are", async ({ page }) => {

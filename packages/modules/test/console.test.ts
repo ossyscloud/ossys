@@ -134,7 +134,7 @@ describe("Supervisor", () => {
     const host = createTestHost({ fileswitch, memfs, console: consoleModule, env, supervisor, devfs });
     const kernel = new Kernel(host);
     await kernel.boot([["fileswitch", "/=memfs"], "memfs", "console", "env", "supervisor"]);
-    await host.waitFor("OSSys v1.2.6 supervisor\n\n*");
+    await host.waitFor("OSSys v1.2.7 supervisor\n\n*");
 
     host.type("*modules\r");
     await host.waitFor("Supervisor");
