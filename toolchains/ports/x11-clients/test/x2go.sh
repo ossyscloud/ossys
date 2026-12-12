@@ -116,6 +116,16 @@ calls_in_order
 expect "x2go -w -r, ended by SIGTERM (as when X2Go quits): resumed, then suspended, the window closed, ended cleanly" sh -c \
   "[ $st -eq 0 ] && grep -qx ended $FAKE/xserver && [ \"\$(tr '\n' ' ' < /tmp/order)\" = 'x2golistsessions x2goresume-session x2gosuspend-session control stop ' ]"
 fresh
+# (A session in the agent's full-screen mode, as one started by OSSys before 1.2.7: it cannot follow its window.)
+echo "Info: Screen [0] resized to geometry [1600x1000] fullscreen [1]." > "$FAKE/agent-log"
+FAKE_RESUME=1 FAKE_STAY=1 FAKE_XCLOSE=1 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -F -g 800x600 -r $id user@server > /tmp/w5.out 2> /tmp/w5.err; st=$?
+expect "-F -r, a session in full-screen mode: x2go says so, with its size" sh -c "[ $st -eq 0 ] && grep -qx 'fixed-size $id 1600x1000' /tmp/w5.out && grep -q 'full-screen mode' /tmp/w5.err"
+expect "... and its window is the session's size, with no -fill" grep -qE '^args :10 -screen 1600x1000 -displayfd [0-9]+ -noreset -title X2Go: user@server$' "$FAKE/xserver"
+fresh
+echo "Info: Screen [0] resized to geometry [1600x1000] fullscreen [0]." > "$FAKE/agent-log"
+FAKE_RESUME=1 FAKE_STAY=1 FAKE_XCLOSE=1 X2GO_XSERVER=/usr/bin/x2go-fake-xserver X2GO_NXPROXY=/usr/bin/x2go-fake-nxproxy x2go -w -F -g 800x600 -r $id user@server > /tmp/w6.out 2> /tmp/w6.err; st=$?
+expect "-F -r, a session in window mode: resumed at -g's size, following its window (-fill)" sh -c "[ $st -eq 0 ] && ! grep -q fixed-size /tmp/w6.out && grep -qE '^args :10 -screen 800x600 .* -fill$' $FAKE/xserver"
+fresh
 X2GO_SHARE=0 x2go -s $id user@server > /dev/null 2>&1
 expect "X2GO_SHARE=0: no shared connection" [ ! -e "$FAKE/ssh-options" ]
 

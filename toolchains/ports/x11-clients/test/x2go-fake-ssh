@@ -3,7 +3,8 @@
 # Every call is noted in $FAKE/calls; -o options in $FAKE/ssh-options, one a line; -O (a shared connection's
 # master told something) as "control <what> <host>" in $FAKE/calls. A command (the last argument, as the server's
 # shell would read it) is answered from canned text: x2gostartagent, x2goresume-session, x2golistsessions,
-# x2gosuspend-session, x2goterminate-session, and x2goruncommand (run in the background, as x2go asks).
+# x2gosuspend-session, x2goterminate-session, x2goruncommand (run in the background, as x2go asks), and sh (the
+# agent's log read, answered from $FAKE/agent-log).
 # The server's sessions are two canned ones, unless $FAKE/sessions exists: then it is the list (x2golistsessions'
 # lines), and starting, resuming, suspending and ending a session change it as a server would.
 # With -W host:port (OpenSSH's; -B, Dropbear's, too) it is the forwarded connection instead: the first $FAKE_REFUSE (2) tries fail as an
@@ -99,6 +100,8 @@ case "$1" in
   x2gosuspend-session) state "$2" S; echo "$1 $2: done" ;;
   x2goterminate-session) state "$2" gone; echo "$1 $2: done" ;;
   x2goruncommand) [ -n "$background" ] && echo "ran in the background" >> "$FAKE/calls" ;;
+  # (x2go -w -F -r reads the agent's log for its last screen line: $FAKE/agent-log is that line, if any.)
+  sh) [ -f "$FAKE/agent-log" ] && cat "$FAKE/agent-log" ;;
   *) echo "stand-in server: $1: command not found" >&2; exit 127 ;;
 esac
 exit 0

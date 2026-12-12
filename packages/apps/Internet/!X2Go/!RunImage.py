@@ -224,12 +224,19 @@ class Session(Run):
         if self.pid and not self.up:
             try:
                 with open(self.out, "rb") as f:
-                    sid = x.connected(f.read(1 << 16))
+                    said = f.read(1 << 16)
+                sid, size = x.connected(said), x.fixed_size(said)
             except OSError:
-                sid = None
+                sid = size = None
             if sid:
                 self.up, self.sid = True, sid
                 self.release()
+                if size:
+                    self.app.say(
+                        f"This session was started in X2Go's full-screen mode (as OSSys before 1.2.7 started every session), "
+                        f"which X2Go keeps for a session's whole life: it stays {size}, whatever the size of its window. "
+                        "For a session that follows its window, end this one (Sessions..., Terminate) and start a new one.",
+                        f"X2Go: {x.show(self.c['name'])}")
         return super().check()
 
     def release(self):

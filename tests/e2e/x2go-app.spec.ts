@@ -213,13 +213,14 @@ test("X2Go keeps connections, says what is missing, and runs x2go on a terminal 
   await asked("x2goruncommand", 2);
   await quit();
   await expect(session).toHaveCount(0);
-  // What the stand-in server was asked, in order (x2go -r lists the sessions itself, to find the one it resumes).
+  // What the stand-in server was asked, in order (x2go -r lists the sessions itself, to find the one it resumes, and
+  // reads its agent's log, "sh", for whether it is in the agent's full-screen mode).
   // (One a line, as a Terminal window would wrap a long one; less any line of bash's about its jobs.)
   const order = (await sh(page, "sed -nE 's/^exec [^ ]+ (setsid )?([^ ]+).*/\\2/p; s/^control ([^ ]+).*/control \\1/p' /tmp/x2go-fake/calls"))
     .split("\n").filter((line) => line && !line.startsWith("["));
   expect(order.join(" ")).toBe(
     "x2golistsessions x2gostartagent x2goruncommand x2gosuspend-session control stop " +
-    "x2golistsessions x2golistsessions x2goresume-session x2gosuspend-session control stop " +
+    "x2golistsessions x2golistsessions sh x2goresume-session x2gosuspend-session control stop " +
     "x2golistsessions x2golistsessions x2goterminate-session x2golistsessions x2gostartagent x2goruncommand x2gosuspend-session control stop");
   // Every ssh shared one connection (one login).
   expect(await first("sort -u /tmp/x2go-fake/ssh-options | grep -c Control")).toBe("3");

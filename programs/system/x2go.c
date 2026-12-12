@@ -701,6 +701,25 @@ static int start(const char *command) {
   return attach(&s, 1);
 }
 
+/* A session whose agent is in its full-screen mode: its size (WxH) in `size`, or 0 if it is not. The agent keeps the
+ * mode it started in for the session's whole life (a resume's fullscreen= is ignored), and in it never follows its
+ * window: it took it when it started with no window manager on the X server it drew on (OSSys before 1.2.7), or was
+ * asked. Its log's last "Info: Screen [0] resized to geometry [WxH] fullscreen [n]." says. */
+static int fixed_size(const char *id, char *size, size_t len) {
+  const char *words[] = {"sh", "-c", "grep -h 'resized to geometry' \"$HOME/.x2go/C-$0/session.log\" 2>/dev/null | tail -n 1", id, NULL};
+  int status;
+  char *out = remote(words, &status);
+  unsigned w, h;
+  int full = 0;
+  const char *at = strstr(out, "resized to geometry [");
+  if (at && sscanf(at, "resized to geometry [%ux%u] fullscreen [%d]", &w, &h, &full) == 3 && full && w >= 64 && h >= 64 && w <= 16384 && h <= 16384)
+    snprintf(size, len, "%ux%u", w, h);
+  else
+    full = 0;
+  free(out);
+  return full;
+}
+
 static int resume(const char *id) {
   struct session s = {0};
   if (strlen(id) >= sizeof s.id) die("session name too long");
@@ -712,6 +731,16 @@ static int resume(const char *id) {
   free(out);
   if (state < 0) die("no session %s on the server", id);
   if (state == 'R') note("session %s is running elsewhere: resuming it here", id);
+  /* (-F: a session in the agent's full-screen mode cannot follow its window, so its window is made the session's own
+   * size, on a screen of that size, so that nothing is cut off and there is no margin; the user is told why.) */
+  static char size[32];
+  if (opt.window && opt.follow && fixed_size(id, size, sizeof size)) {
+    note("session %s is in the agent's full-screen mode (it was started so, as by OSSys before 1.2.7), which it keeps: it stays %s and does not follow its window; end it and start a new session for one that does", id, size);
+    printf("fixed-size %s %s\n", id, size);
+    fflush(stdout);
+    opt.geometry = size;
+    opt.follow = 0;
+  }
   char kbtype[64];
   snprintf(kbtype, sizeof kbtype, "pc105/%s", opt.layout);
   /* ("0", the

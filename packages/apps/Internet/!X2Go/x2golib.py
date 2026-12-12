@@ -301,6 +301,18 @@ def connected(text):
     return None
 
 
+def fixed_size(text):
+    """The size of a session x2go -w -F said cannot follow its window ("fixed-size <session> <W>x<H>" on its output: the
+    agent is in its full-screen mode, which it keeps for the session's life), as "WxH", or None."""
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "replace")
+    for line in text.splitlines():
+        words = line.split()
+        if len(words) == 3 and words[0] == "fixed-size" and valid_session(words[1]) and re.fullmatch(r"[1-9][0-9]{1,4}x[1-9][0-9]{1,4}", words[2]):
+            return words[2]
+    return None
+
+
 # ---- What a connection needs before it can be tried ----
 
 def missing(c, action, relay, exists=os.path.exists, which=shutil.which, environ=None):
