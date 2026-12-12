@@ -117,8 +117,11 @@ static int idle_ms = IDLE_MS;
 static const char *title_given;
 /* -density: X's pixels to each of the desktop's, or 0 to follow the screen's. */
 static int density_given;
-/* -fill: rooted, top-level windows are kept the screen's size. */
+/* -fill: rooted, top-level windows are kept the window's size. The screen is then larger than the window
+   (the desktop's size, if that is more) and does not change with it: the window shows its top left, view_w
+   by view_h (0 without -fill). */
 static Bool fill;
+static int view_w, view_h;
 
 /* ---- Rootless: X's top-level windows, each a desktop window ------------------------------------- */
 
@@ -1008,21 +1011,45 @@ static void present(ScreenPtr pScreen, void *timeout) {
     rects[i * 4 + 2] = box[i].x2 - box[i].x1;
     rects[i * 4 + 3] = box[i].y2 - box[i].y1;
   }
+  if (view_w) {
+    /* (Only what the window shows of the screen.) */
+    int m = 0;
+    for (i = 0; i < n; i++) {
+      int x = rects[i * 4], y = rects[i * 4 + 1], w = rects[i * 4 + 2], h = rects[i * 4 + 3];
+      if (x + w > view_w) w = view_w - x;
+      if (y + h > view_h) h = view_h - y;
+      if (w <= 0 || h <= 0) continue;
+      rects[m * 4] = x; rects[m * 4 + 1] = y; rects[m * 4 + 2] = w; rects[m * 4 + 3] = h;
+      m++;
+    }
+    n = m;
+    if (!n) {
+      DamageEmpty(xossys.damage);
+      return;
+    }
+  }
   host_window_present(screen_window, screen->fb.frameBuffer, screen->fb.byteStride, rects, n);
   DamageEmpty(xossys.damage);
 }
 
-/* -fill: each mapped top-level window is kept at the screen's top left and of its size, as a window manager that
-   maximised it would, so that a client whose screen is its window's size (X2Go's agent) follows the desktop's
-   window when the user resizes it. Popups (override-redirect) are left alone. */
+/* -fill: each mapped top-level window is kept at the screen's top left and of the desktop window's size, as a
+   window manager that maximised it would, so that a client whose screen is its window's size (X2Go's agent)
+   follows the desktop's window when the user resizes it. Popups (override-redirect) are left alone.
+   The agent follows its window only where it finds a window manager (without one it takes the whole screen
+   and keeps to it) and a screen larger than its window (the screen's size as it was when the agent connected
+   is the most it will ever follow to). So the server holds the root's redirection itself: a client that
+   tries to find a window manager by selecting it is refused, as if there were one, and nothing is
+   redirected, since the server is sent no events. */
 static void fill_block(ScreenPtr pScreen) {
   WindowPtr w;
+  if (pScreen->root && !(pScreen->root->eventMask & SubstructureRedirectMask))
+    (void) EventSelectForWindow(pScreen->root, serverClient, pScreen->root->eventMask | SubstructureRedirectMask);
   for (w = pScreen->root ? pScreen->root->firstChild : NULL; w; w = w->nextSib) {
-    XID v[5] = { 0, 0, (XID) pScreen->width, (XID) pScreen->height, 0 };
+    XID v[5] = { 0, 0, (XID) view_w, (XID) view_h, 0 };
     if (!w->mapped || w->overrideRedirect || w->drawable.class != InputOutput)
       continue;
-    if (w->origin.x != 0 || w->origin.y != 0 || w->drawable.width != pScreen->width ||
-        w->drawable.height != pScreen->height || wBorderWidth(w) != 0)
+    if (w->origin.x != 0 || w->origin.y != 0 || w->drawable.width != view_w ||
+        w->drawable.height != view_h || wBorderWidth(w) != 0)
       ConfigureWindow(w, CWX | CWY | CWWidth | CWHeight | CWBorderWidth, v, serverClient);
   }
 }
@@ -1035,7 +1062,7 @@ static void block_handler(ScreenPtr pScreen, void *timeout) {
   if (rootless)
     rootless_block(pScreen, timeout);
   else {
-    if (fill)
+    if (view_w)
       fill_block(pScreen);
     present(pScreen, timeout);
   }
@@ -1069,6 +1096,9 @@ static Bool resize_screen(ScreenPtr pScreen, int width, int height, Bool from_wi
   /* (Rootless, the screen is the desktop: no client changes its size.) */
   if (rootless && !from_window)
     return FALSE;
+  /* (Nor with -fill: the screen is larger than the window on purpose.) */
+  if (view_w && !from_window)
+    return FALSE;
   if (width < MIN_SIDE || height < MIN_SIDE || width > MAX_SIDE || height > MAX_SIDE)
     return FALSE;
   if (width == screen->width && height == screen->height)
@@ -1078,11 +1108,11 @@ static Bool resize_screen(ScreenPtr pScreen, int width, int height, Bool from_wi
   unset_damage();
   screen->width = width;
   screen->height = height;
-  if (!map_framebuffer(screen) || (!rootless && host_window_surface(screen_window, width, height) != 0)) {
+  if (!map_framebuffer(screen) || (!rootless && host_window_surface(screen_window, view_w ? view_w : width, view_h ? view_h : height) != 0)) {
     screen->width = old_width;
     screen->height = old_height;
     (void) map_framebuffer(screen);
-    if (!rootless) (void) host_window_surface(screen_window, old_width, old_height);
+    if (!rootless) (void) host_window_surface(screen_window, view_w ? view_w : old_width, view_h ? view_h : old_height);
     set_damage(pScreen);
     if (enabled)
       KdEnableScreen(pScreen);
@@ -1114,6 +1144,26 @@ static void window_resized(int width, int height) {
   ScreenPtr pScreen = screenInfo.screens[0];
   RROutputPtr output;
 
+  if (pScreen && view_w) {
+    /* -fill: the window shows more or less of a screen that stays as it is. (A window larger than the
+       screen, as when the browser's own window has grown since: the screen grows to it.) */
+    if (width < MIN_SIDE || height < MIN_SIDE || (width == view_w && height == view_h))
+      return;
+    view_w = width;
+    view_h = height;
+    if (width <= pScreen->width && height <= pScreen->height) {
+      RegionRec all;
+      BoxRec box = { 0, 0, width, height };
+      if (host_window_surface(screen_window, width, height) != 0)
+        return;
+      RegionInit(&all, &box, 1);
+      DamageDamageRegion(&(*pScreen->GetScreenPixmap) (pScreen)->drawable, &all);
+      RegionUninit(&all);
+      return;
+    }
+    if (width < pScreen->width) width = pScreen->width;
+    if (height < pScreen->height) height = pScreen->height;
+  }
   if (!pScreen || !resize_screen(pScreen, width, height, TRUE))
     return;
   /* (Forget the sizes registered before: randr_get_info registers the one there is now.) */
@@ -1143,6 +1193,17 @@ static Bool screen_initialize(KdScreenInfo *screen) {
   }
   if (screen->width < MIN_SIDE || screen->height < MIN_SIDE || screen->width > MAX_SIDE || screen->height > MAX_SIDE)
     FatalError("Xossys: a screen is %d to %d pixels each way\n", MIN_SIDE, MAX_SIDE);
+  if (fill && !rootless) {
+    /* The window is the size asked for, and the screen the desktop's where that is more. */
+    int w, h;
+    if (!view_w) {
+      view_w = screen->width;
+      view_h = screen->height;
+    }
+    host_default_size(&w, &h, TRUE);
+    if (w > screen->width && w <= MAX_SIDE) screen->width = w;
+    if (h > screen->height && h <= MAX_SIDE) screen->height = h;
+  }
   if (screen->fb.depth && screen->fb.depth != 24)
     ErrorF("Xossys: only depth 24 is shown; using it\n");
   screen->fb.depth = 24;
@@ -1164,11 +1225,11 @@ static Bool screen_initialize(KdScreenInfo *screen) {
   else snprintf(title, sizeof title, "X display :%s", display);
   memset(&spec, 0, sizeof spec);
   spec.title = title;
-  spec.width = screen->width;
-  spec.height = screen->height;
+  spec.width = view_w ? view_w : screen->width;
+  spec.height = view_h ? view_h : screen->height;
   if (!screen_window && (screen_window = host_window_open(&spec, why, sizeof why)) < 0)
     FatalError("Xossys: %s\n", why);
-  if (host_window_surface(screen_window, screen->width, screen->height) != 0)
+  if (host_window_surface(screen_window, spec.width, spec.height) != 0)
     FatalError("Xossys: cannot show pixels in the window\n");
   return TRUE;
 }
@@ -1663,7 +1724,8 @@ void ddxUseMsg(void) {
   ErrorF("-screen WxH            the screen's size: rooted, the window's canvas (by default what fits on the\n");
   ErrorF("                       desktop); rootless, the root's (by default the desktop's, following it)\n");
   ErrorF("-title text            rooted, the window's title (by default \"X display :N\")\n");
-  ErrorF("-fill                 rooted, each top-level window is kept the screen's size (for a client that is a\n");
+  ErrorF("-fill                 rooted, each top-level window is kept the window's size, on a screen the\n");
+  ErrorF("                       desktop's size that seems to have a window manager (for a client that is a\n");
   ErrorF("                       whole desktop in one window, to follow the window when it is resized)\n");
   ErrorF("-idle seconds          rootless, end after this long with no window and no client (0: never; %d)\n", IDLE_MS / 1000);
   ErrorF("-density n             X's pixels to each of the desktop's, 1 to 4 (by default XOSSYS_DENSITY's, else the\n");

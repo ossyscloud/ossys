@@ -61,12 +61,17 @@ retry 40 sh -c "xdpyinfo | grep -q 'dimensions: *700x520 pixels'" > /dev/null &&
 # Two figures.
 xperf 1 > /tmp/xperf.out 2>&1; grep xperf /tmp/xperf.out
 
-# -fill: a top-level window is kept the screen's size at its top left (X2Go's agent in its one window).
+# -fill: a top-level window is kept the window's size at the screen's top left (X2Go's agent in its one window).
 Xossys :3 -screen 400x300 -fill > /tmp/fill.log 2>&1 &
 fill=$!
 retry 120 xdpyinfo -display :3 > /dev/null
 xev -display :3 -geometry 100x80+20+30 > /dev/null 2>&1 &
 retry 40 sh -c "xwininfo -display :3 -name 'Event Tester' | grep -q -- '-geometry 400x300+0+0'" > /dev/null && ok "-fill: a window asked for at 100x80+20+30 fills the screen" || fail "-fill: $(xwininfo -display :3 -name 'Event Tester' | grep geometry; tail -3 /tmp/fill.log)"
+# (And what X2Go's agent needs before it will follow its window: a screen larger than the window, and a window manager found.)
+twm -display :3 > /tmp/fill-twm.out 2>&1 &
+fillwm=$!
+xdpyinfo -display :3 | grep dimensions | grep -qv ' 400x300 ' && retry 40 grep -qi 'another window manager' /tmp/fill-twm.out > /dev/null && ok "-fill: the screen is larger than the window, and a window manager is refused" || fail "-fill: $(xdpyinfo -display :3 | grep dimensions; head -2 /tmp/fill-twm.out)"
+kill $fillwm 2>/dev/null
 kill $fill
 
 # Closing the window ends the server, and its clients with it.
