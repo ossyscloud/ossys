@@ -1,0 +1,72 @@
+diff --git a/blink/linux.h b/blink/linux.h
+--- a/blink/linux.h
++++ b/blink/linux.h
+@@ -238,6 +238,7 @@
+ #define FUTEX_WAIT_LINUX           0
+ #define FUTEX_WAKE_LINUX           1
+ #define FUTEX_WAIT_BITSET_LINUX    9
++#define FUTEX_WAKE_BITSET_LINUX    10
+ #define FUTEX_PRIVATE_FLAG_LINUX   128
+ #define FUTEX_CLOCK_REALTIME_LINUX 256
+ 
+diff --git a/blink/syscall.c b/blink/syscall.c
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -686,7 +686,8 @@ static int SysFutexWait(struct Machine *
+                         i64 uaddr,          //
+                         i32 op,             //
+                         u32 expect,         //
+-                        i64 timeout_addr) {
++                        i64 timeout_addr,   //
++                        int clock) {
+   int rc;
+   u8 *mem;
+   struct Futex *f;
+@@ -703,6 +704,15 @@ static int SysFutexWait(struct Machine *
+     if (!(0 <= timeout.tv_nsec && timeout.tv_nsec < 1000000000)) {
+       return einval();
+     }
++    if (clock != -1) {
++      // a time on the guest's clock (FUTEX_WAIT_BITSET): what is left of it,
++      // counted from now on the host's clock, which the wait below uses
++      struct timespec on;
++      if (timeout.tv_sec < 0) return einval();
++      unassert(!clock_gettime(clock, &on));
++      timeout = CompareTime(timeout, on) > 0 ? SubtractTime(timeout, on)
++                                             : GetZeroTime();
++    }
+     deadline = AddTime(now, timeout);
+   } else {
+     deadline = GetMaxTime();
+@@ -789,18 +799,24 @@ static int SysFutex(struct Machine *m,
+   op &= ~FUTEX_PRIVATE_FLAG_LINUX;
+   switch (op) {
+     case FUTEX_WAIT_LINUX:
+-      return SysFutexWait(m, uaddr, op, val, timeout_addr);
++      return SysFutexWait(m, uaddr, op, val, timeout_addr, -1);
+     case FUTEX_WAKE_LINUX:
+       return SysFutexWake(m, uaddr, val);
++    // The bitsets are not kept: a wake of any bitset wakes the waiters it
++    // would wake without one. A waiter woken so returns 0 and its caller looks
++    // at its word again, as callers of a futex must allow for in any case.
+     case FUTEX_WAIT_BITSET_LINUX:
+     case FUTEX_WAIT_BITSET_LINUX | FUTEX_CLOCK_REALTIME_LINUX:
+-      // will be supported soon
+-      // avoid logging when cosmo feature checks this
+-      if (!m->system->iscosmo)
+-        goto DefaultCase;
+-      return einval();
++      if (!val3)
++        return einval();
++      return SysFutexWait(m, uaddr, op, val, timeout_addr,
++                          op & FUTEX_CLOCK_REALTIME_LINUX ? CLOCK_REALTIME
++                                                          : CLOCK_MONOTONIC);
++    case FUTEX_WAKE_BITSET_LINUX:
++      if (!val3)
++        return einval();
++      return SysFutexWake(m, uaddr, val);
+     default:
+-    DefaultCase:
+       LOGF("unsupported %s op %#x", "futex", op);
+       return einval();
+   }

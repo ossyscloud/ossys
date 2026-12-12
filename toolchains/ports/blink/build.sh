@@ -18,6 +18,9 @@
 #   madvise-dontneed     madvise(MADV_DONTNEED) was ignored: a private page now reads as zeros again, or as the file
 #                        (Bun's allocators count on it: Claude Code faulted at start on stale memory, also natively)
 #   eventfd              eventfd and eventfd2 emulated with a pipe (OSSys has none; Bun needs them)
+#   futex-bitset         FUTEX_WAIT_BITSET (an absolute time on CLOCK_MONOTONIC, or CLOCK_REALTIME) and
+#                        FUTEX_WAKE_BITSET, bitsets taken as matching any: glibc waits with it (pthread_join spun,
+#                        logging a line a try)
 #   siginfo              Blink's handler takes three arguments: installed with SA_SIGINFO (a call through a pointer
 #                        of the wrong type traps in WebAssembly: SIGINT or SIGTERM ended blink with a trap)
 #   wasm-64bit-atomics   64-bit guest accesses without the bus lock, as on 64-bit hosts (a locked instruction that
