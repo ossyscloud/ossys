@@ -2,7 +2,7 @@ diff --git a/blink/memory.c b/blink/memory.c
 index 972d3ce..4e2c8ff 100644
 --- a/blink/memory.c
 +++ b/blink/memory.c
-@@ -68,7 +68,9 @@ u8 *GetPageAddress(struct System *s, u64 entry, bool is_cr3) {
+@@ -68,7 +68,9 @@ u8 *GetPageAddress(struct System *s, u64
    }
  }
  
@@ -13,7 +13,7 @@ index 972d3ce..4e2c8ff 100644
    u64 x, page;
    unassert(entry & PAGE_RSRV);
    unassert(!HasLinearMapping());
-@@ -99,6 +101,7 @@ u64 HandlePageFault(struct Machine *m, u8 *pslot, u64 entry) {
+@@ -99,6 +101,7 @@ u64 HandlePageFault(struct Machine *m, u
          entry = 0;
          break;
        }
@@ -21,7 +21,17 @@ index 972d3ce..4e2c8ff 100644
        x = (page & (PAGE_TA | PAGE_HOST)) | (entry & ~(PAGE_TA | PAGE_RSRV));
        if (CasPte(pslot, entry, x)) {
          atomic_fetch_add_explicit(&m->system->memstat.committed, 1,
-@@ -233,7 +236,7 @@ TryAgain:
+@@ -107,6 +110,9 @@ u64 HandlePageFault(struct Machine *m, u
+                                   memory_order_relaxed);
+         entry = x;
+       } else {
++        // another thread mapped it first: free pages must be zero (a page
++        // table is taken from them as it is), and LazyFill wrote this one
++        memset(FindHostPage(page), 0, 4096);
+         FreeAnonymousPage(m->system, FindHostPage(page));
+         entry = LoadPte(pslot);
+         m->system->rss -= 1;
+@@ -233,7 +239,7 @@ TryAgain:
        break;
      }
    } while ((level -= 9) >= 12);

@@ -1172,7 +1172,7 @@ export class Posix {
     if (!f.sock || !o.wrapSocket) return { ...this.#restore(f.handle < 0 ? (f.epoll ? EPOLL_DESC : UNBOUND) : o.wrap(f.handle), f), refs: 0 };
     const s = o.wrapSocket(f.handle);
     const [family, type, protocol] = f.sock;
-    return { ...this.#open(s as unknown as FsDescriptor, f.flags, null, null), refs: 0, sock: { s, family, type, protocol, recvTtl: false, kept: new Map() } };
+    return { ...this.#open(s as unknown as FsDescriptor, f.flags, "socket", null), refs: 0, sock: { s, family, type, protocol, recvTtl: false, kept: new Map() } };
   }
 
   #open(desc: FsDescriptor, flags: number, kind: FsFileType | null, path: string | null): OpenFile {
@@ -4687,7 +4687,7 @@ export class Posix {
     if (typeof r === "number") return r;
     // An ICMP socket refused is EACCES, as Linux says when ping sockets are not allowed.
     if (!r.ok) return kind === "icmp" ? -E.ACCES : netFail(r.error);
-    const file = this.#open(r.value as unknown as FsDescriptor, O.RDWR | (type & O.NONBLOCK), null, null);
+    const file = this.#open(r.value as unknown as FsDescriptor, O.RDWR | (type & O.NONBLOCK), "socket", null);
     file.sock = { s: r.value, family: domain, type: base, protocol: protocol || (base === SOCK_STREAM ? IPPROTO_TCP : 17), recvTtl: false, kept: new Map() };
     const fd = this.#lowestFd();
     this.#fds.set(fd, { file, cloexec: (type & O.CLOEXEC) !== 0 });

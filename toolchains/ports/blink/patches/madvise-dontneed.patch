@@ -1,0 +1,67 @@
+diff --git a/blink/machine.h b/blink/machine.h
+--- a/blink/machine.h
++++ b/blink/machine.h
+@@ -542,6 +542,7 @@ void UnlockRobustFutexes(struct Machine
+ void *AddToFreeList(struct Machine *, void *);
+ 
+ bool IsValidAddrSize(i64, i64) pureconst;
++int DontNeedVirtual(struct System *, i64, i64);
+ char **CopyStrList(struct Machine *, i64);
+ char *CopyStr(struct Machine *, i64);
+ char *LoadStr(struct Machine *, i64);
+diff --git a/blink/memorymalloc.c b/blink/memorymalloc.c
+--- a/blink/memorymalloc.c
++++ b/blink/memorymalloc.c
+@@ -633,6 +633,38 @@ bool IsValidAddrSize(i64 virt, i64 size)
+          virt + size <= 0x800000000000;
+ }
+ 
++// madvise(MADV_DONTNEED): on Linux the pages of a private mapping read
++// afterwards as they were first mapped, zeros for anonymous memory and the
++// file's contents for a file (allocators count on getting zeros back);
++// shared pages keep their contents. Pages not yet touched already read so.
++int DontNeedVirtual(struct System *s, i64 virt, i64 size) {
++  i64 end;
++  u64 i, pt;
++  u8 *pp, *host;
++  bool exec = false;
++  if (!IsValidAddrSize(virt, size)) return einval();
++  LOCK(&s->mmap_lock);
++  for (end = virt + size; virt < end; virt += 4096) {
++    for (pt = s->cr3, i = 39;; i -= 9) {
++      pp = GetPageAddress(s, pt, i == 39) + ((virt >> i) & 511) * 8;
++      pt = LoadPte(pp);
++      if (!(pt & PAGE_V)) break;
++      if (i > 12 && !(pt & PAGE_PS)) continue;
++      if (i == 12 && !(pt & PAGE_RSRV) &&
++          (pt & (PAGE_HOST | PAGE_MAP | PAGE_MUG)) == PAGE_HOST) {
++        host = FindHostPage(pt);
++        memset(host, 0, 4096);
++        if (!HasLinearMapping()) LazyFill(s, virt, host);
++        if (!(pt & PAGE_XD)) exec = true;
++      }
++      break;
++    }
++  }
++  UNLOCK(&s->mmap_lock);
++  if (exec) InvalidateSystem(s, false, true);
++  return 0;
++}
++
+ void InvalidateSystem(struct System *s, bool tlb, bool icache) {
+   struct Dll *e;
+   struct Machine *m;
+diff --git a/blink/syscall.c b/blink/syscall.c
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -1146,8 +1146,9 @@ static int SysMadvise(struct Machine *m,
+     case MADV_RANDOM_LINUX:
+     case MADV_SEQUENTIAL_LINUX:
+     case MADV_WILLNEED_LINUX:
+-    case MADV_DONTNEED_LINUX:
+       return 0;
++    case MADV_DONTNEED_LINUX:
++      return DontNeedVirtual(m->system, addr, len);
+     default:
+       return einval();
+   };

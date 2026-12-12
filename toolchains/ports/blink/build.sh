@@ -12,7 +12,11 @@
 # time; config.h is the answer it gave under OSSys (12 Dec 2026), written here. Our patches (patches/, in order):
 #   lazy-file-mappings   without the linear mapping a private file mapping was one host mmap a 4 KiB page, made at
 #                        once: reserved now, and each page read from the file when first touched (a 300 MB program
-#                        passed Linux's mapping limit natively, and OSSys's mmap of a file is a copy)
+#                        passed Linux's mapping limit natively, and OSSys's mmap of a file is a copy); a page read by
+#                        a thread that lost the race to map it is cleared before it is freed, as free pages must be
+#                        zero (one handed out later as a page table made a threaded program's mmap wait for ever)
+#   madvise-dontneed     madvise(MADV_DONTNEED) was ignored: a private page now reads as zeros again, or as the file
+#                        (Bun's allocators count on it: Claude Code faulted at start on stale memory, also natively)
 #   eventfd              eventfd and eventfd2 emulated with a pipe (OSSys has none; Bun needs them)
 #   siginfo              Blink's handler takes three arguments: installed with SA_SIGINFO (a call through a pointer
 #                        of the wrong type traps in WebAssembly: SIGINT or SIGTERM ended blink with a trap)

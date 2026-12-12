@@ -149,10 +149,15 @@ static int loopback_tests(void) {
     close(s);
 
     /* Another process connects, and the connection outlives a fork of the listener's. */
+    int fresh = socket(AF_INET, SOCK_STREAM, 0), fe = epoll_create1(0);
+    struct epoll_event fev = { .events = EPOLLOUT, .data.fd = fresh };
+    int fadded = epoll_ctl(fe, EPOLL_CTL_ADD, fresh, &fev) == 0;
     pid_t child = fork();
     if (child == 0) {
-        int k = socket(AF_INET, SOCK_STREAM, 0);
+        int k = socket(AF_INET, SOCK_STREAM, 0), e = epoll_create1(0);
         struct sockaddr_in t = loopback(port);
+        struct epoll_event le = { .events = EPOLLOUT, .data.fd = fresh };
+        if (epoll_ctl(e, EPOLL_CTL_ADD, fresh, &le) != 0) _exit(2);
         _exit(connect(k, (struct sockaddr *)&t, sizeof t) == 0 && write(k, "from child", 10) == 10 ? 0 : 1);
     }
     p.events = POLLIN;
@@ -161,7 +166,9 @@ static int loopback_tests(void) {
     n = s >= 0 ? read(s, buf, sizeof buf) : -1;
     int status = -1;
     waitpid(child, &status, 0);
-    CHECK("a connection from another process", n == 10 && memcmp(buf, "from child", 10) == 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    close(fresh);
+    close(fe);
+    CHECK("a connection from another process (epoll takes a socket made, and one handed on)", fadded && n == 10 && memcmp(buf, "from child", 10) == 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     close(s);
     close(l);
     c = socket(AF_INET, SOCK_STREAM, 0);
