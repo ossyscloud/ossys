@@ -1,0 +1,122 @@
+diff --git a/blink/machine.c b/blink/machine.c
+index ea331b1..bac2510 100644
+--- a/blink/machine.c
++++ b/blink/machine.c
+@@ -17,6 +17,7 @@
+ │ PERFORMANCE OF THIS SOFTWARE.                                                │
+ ╚─────────────────────────────────────────────────────────────────────────────*/
+ #include "blink/machine.h"
++#include "blink/wasmjit.h"
+ #include <errno.h>
+ #include <limits.h>
+ #include <stdio.h>
+@@ -2421,6 +2422,8 @@ void ExecuteInstruction(struct Machine *m) {
+   } else {
+     JitlessDispatch(DISPATCH_NOTHING);
+   }
++#elif defined(WASMJIT)
++  WasmJitExecute(m);
+ #else
+   JitlessDispatch(DISPATCH_NOTHING);
+ #endif
+diff --git a/blink/memory.c b/blink/memory.c
+index 4e2c8ff..ab0d532 100644
+--- a/blink/memory.c
++++ b/blink/memory.c
+@@ -32,6 +32,7 @@
+ #include "blink/linux.h"
+ #include "blink/log.h"
+ #include "blink/machine.h"
++#include "blink/wasmjit.h"
+ #include "blink/macros.h"
+ #include "blink/pml4t.h"
+ #include "blink/stats.h"
+@@ -200,6 +201,9 @@ u64 FindPageTableEntry(struct Machine *m, u64 page) {
+   if (LIKELY(m->tlb[tlbkey].page == page &&
+              ((entry = m->tlb[tlbkey].entry) & PAGE_V))) {
+     STATISTIC(++tlb_hits);
++#ifdef WASMJIT
++    WasmJitFill(m, page, entry);
++#endif
+     return entry;
+   }
+   STATISTIC(++tlb_misses);
+@@ -264,6 +268,9 @@ TryAgain:
+   }
+   m->tlb[tlbkey].page = page;
+   m->tlb[tlbkey].entry = entry;
++#ifdef WASMJIT
++  WasmJitFill(m, page, entry);
++#endif
+   return entry;
+ MapError:
+   m->segvcode = SEGV_MAPERR_LINUX;
+diff --git a/blink/memorymalloc.c b/blink/memorymalloc.c
+index f375bc8..1da572a 100644
+--- a/blink/memorymalloc.c
++++ b/blink/memorymalloc.c
+@@ -34,6 +34,7 @@
+ #include "blink/linux.h"
+ #include "blink/log.h"
+ #include "blink/machine.h"
++#include "blink/wasmjit.h"
+ #include "blink/macros.h"
+ #include "blink/map.h"
+ #include "blink/pml4t.h"
+@@ -479,6 +480,10 @@ void RemoveOtherThreads(struct System *s) {
+ 
+ void FreeSystem(struct System *s) {
+   THR_LOGF("pid=%d FreeSystem", s->pid);
++#ifdef WASMJIT
++  // a new System may be given this one's address: its translations go
++  WasmJitInvalidate();
++#endif
+   unassert(dll_is_empty(s->machines));  // Use KillOtherThreads & FreeMachine
+   FreeHostPages(s);
+   unassert(!pthread_mutex_destroy(&s->machines_lock));
+@@ -636,6 +641,10 @@ bool IsValidAddrSize(i64 virt, i64 size) {
+ void InvalidateSystem(struct System *s, bool tlb, bool icache) {
+   struct Dll *e;
+   struct Machine *m;
++#ifdef WASMJIT
++  // code translated to WebAssembly may be out of date: every thread drops its own
++  if (icache) WasmJitInvalidate();
++#endif
+   if (tlb || icache) {
+     LOCK(&s->machines_lock);
+     for (e = dll_first(s->machines); e; e = dll_next(s->machines, e)) {
+@@ -1436,8 +1445,10 @@ int ProtectVirtual(struct System *s, i64 virt, i64 size, int prot,
+               goto MemoryDisappeared;
+             }
+           }
+-          // check for exec -> non-exec
+-          if (!(pt & PAGE_XD) && (pt2 & PAGE_XD) && !(pt & PAGE_RSRV)) {
++          // check for exec -> non-exec (and, for translated code, for
++          // executable code made writable)
++          if (!(pt & PAGE_XD) && !(pt & PAGE_RSRV) &&
++              ((pt2 & PAGE_XD) || ((pt2 & PAGE_RW) && !(pt & PAGE_RW)))) {
+             executable_code_was_made_non_executable = true;
+ #ifdef HAVE_JIT
+             if (!IsJitDisabled(&s->jit)) {
+diff --git a/blink/reset.c b/blink/reset.c
+index 46d57a7..85e329f 100644
+--- a/blink/reset.c
++++ b/blink/reset.c
+@@ -20,6 +20,7 @@
+ #include <string.h>
+ #include "blink/flags.h"
+ #include "blink/machine.h"
++#include "blink/wasmjit.h"
+ #include "blink/stats.h"
+ 
+ #define LDBL 3
+@@ -101,6 +102,9 @@ void ResetCpu(struct Machine *m) {
+ void ResetTlb(struct Machine *m) {
+   STATISTIC(++tlb_resets);
+   memset(m->tlb, 0, sizeof(m->tlb));
++#ifdef WASMJIT
++  WasmJitResetTlb(m);
++#endif
+   m->opcache->codevirt = 0;
+   m->opcache->codehost = 0;
+ }

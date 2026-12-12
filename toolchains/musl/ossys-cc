@@ -37,6 +37,12 @@ sjlj="${OSSYS_CC_SJLJ:-}"
 [ "$sjlj" = 0 ] && sjlj=""
 for arg in "$@"; do [ "$arg" = -ossys-sjlj ] && sjlj=1; done
 for arg in "$@"; do [ "$arg" = -dynamic ] && dynamic=1; done
+# -ossys-jit (or OSSYS_CC_JIT=1): a program that generates WebAssembly while it runs and loads it into
+# itself (ossys/code.h): its function table can grow, and where it has Asyncify it exports the state's
+# global, which loaded code reads to leave at once while a longjmp passes. Nothing else changes.
+jit="${OSSYS_CC_JIT:-}"
+[ "$jit" = 0 ] && jit=""
+for arg in "$@"; do [ "$arg" = -ossys-jit ] && jit=1; done
 if [ -n "$dynamic" ]; then for arg in "$@"; do [ "$arg" = -shared ] && library=1; done; fi
 # The stack: 1 MiB unless OSSYS_CC_STACK=<bytes> or the caller's own -Wl,-z,stack-size=<bytes> says
 # otherwise (the caller's flag wins over both).
@@ -47,7 +53,7 @@ for arg in "$@"; do
   case "$arg" in
     -pthread|-pthreads) threads=1 ;;
     -Wl,-z,stack-size=*) stack="${arg#-Wl,-z,stack-size=}" ;;
-    -dynamic|-ossys-sjlj) ;;
+    -dynamic|-ossys-sjlj|-ossys-jit) ;;
     -shared) [ -n "$library" ] || args+=("$arg") ;;
     # (A library takes the C library from the program that loads it: it must not carry a copy.)
     -lc) [ -n "$library" ] || args+=("$arg") ;;
@@ -138,6 +144,8 @@ shared=()
 dyn=()
 [ -n "$dynamic" ] && [ -z "$library" ] && dyn=(-Wl,--whole-archive -lossys_dl -lc -Wl,--no-whole-archive
   -Wl,--export-dynamic -Wl,@"$sysroot/lib/libc.exports" -Wl,--growable-table)
+grow=()
+[ -n "$jit" ] && [ -z "$dynamic" ] && grow=(-Wl,--growable-table)
 if [ -n "$library" ]; then
   # A library: position-independent, its memory and table the program's, its visible symbols
   # exported (what dlsym finds), what it does not define imported, and what the loader calls.
@@ -154,7 +162,7 @@ if [ -z "$sjlj" ]; then
 "$WASI_SDK_PATH/bin/clang" "${common[@]}" -nostdlib "$sysroot/lib/crt1.o" "$@" \
   -L"$sysroot/lib" ${dyn[@]+"${dyn[@]}"} -lc -lclang_rt.builtins \
   -Wl,--export=__stack_pointer -Wl,--export=__heap_base -Wl,--export-table \
-  -Wl,-z,stack-size="$stack" -Wl,--stack-first ${shared[@]+"${shared[@]}"} ${eh[@]+"${eh[@]}"}
+  -Wl,-z,stack-size="$stack" -Wl,--stack-first ${shared[@]+"${shared[@]}"} ${eh[@]+"${eh[@]}"} ${grow[@]+"${grow[@]}"}
 else
   # (wasm-ld says which file defines _Fork, the C library's fork, when one is linked: fork, vfork,
   # daemon and forkpty call it, posix_spawn does not.)
@@ -164,7 +172,7 @@ else
   if ! "$WASI_SDK_PATH/bin/clang" "${common[@]}" -nostdlib "$sysroot/lib/crt1.o" "$@" \
     -L"$sysroot/lib" -lossys_sjlj -lc -lclang_rt.builtins \
     -Wl,--export=__stack_pointer -Wl,--export=__heap_base -Wl,--export-table \
-    -Wl,-z,stack-size="$stack" -Wl,--stack-first ${shared[@]+"${shared[@]}"} ${eh[@]+"${eh[@]}"} \
+    -Wl,-z,stack-size="$stack" -Wl,--stack-first ${shared[@]+"${shared[@]}"} ${eh[@]+"${eh[@]}"} ${grow[@]+"${grow[@]}"} \
     -Wl,--trace-symbol=_Fork > "$out.trace"; then
     grep -v ': [a-z ]*\(definition of\|reference to\) _Fork$' "$out.trace" || true
     rm -f "$out.trace"; exit 1
@@ -229,7 +237,7 @@ if [ -n "$library" ]; then
   passes="$passes --asyncify --pass-arg=asyncify-relocatable"
 elif [ -z "${OSSYS_CC_NOASYNCIFY:-}" ] && [ -z "$sjlj" ] && grep -q -a -e "$(printf '\005ossys\004fork')" -e "$(printf '\005ossys\006setjmp')" -e "$(printf '\005ossys\007longjmp')" "$out"; then
   passes="$passes --asyncify --pass-arg=asyncify-imports@ossys.fork,ossys.setjmp,ossys.longjmp"
-  [ -n "$dynamic" ] && passes="$passes --pass-arg=asyncify-export-globals"
+  [ -n "$dynamic$jit" ] && passes="$passes --pass-arg=asyncify-export-globals"
 fi
 
 if [ -n "$freeze_list" ] && [ "$link" = 1 ]; then

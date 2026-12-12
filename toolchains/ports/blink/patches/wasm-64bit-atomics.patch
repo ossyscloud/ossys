@@ -1,0 +1,16 @@
+diff --git a/blink/builtin.h b/blink/builtin.h
+index 70cf32f..7fbc15c 100644
+--- a/blink/builtin.h
++++ b/blink/builtin.h
+@@ -238,6 +238,11 @@
+ 
+ #ifdef __x86_64__
+ #define CAN_64BIT 1
++#elif defined(__wasm__)
++// WebAssembly has lock-free 64-bit atomics on a 32-bit host. Without this
++// every 64-bit guest access takes a bus mutex, and a locked instruction that
++// holds it and then stores through Store64 deadlocks.
++#define CAN_64BIT 1
+ #elif LONG_BIT >= 64
+ #define CAN_64BIT 1
+ #else

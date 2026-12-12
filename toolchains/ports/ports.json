@@ -45,7 +45,8 @@
     "zip",
     "unzip",
     "alpine",
-    "npm"
+    "npm",
+    "blink"
   ],
   "last": [
     "licences"

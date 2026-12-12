@@ -1,0 +1,14 @@
+diff --git a/blink/blink.c b/blink/blink.c
+index 2626ca2..6031f46 100644
+--- a/blink/blink.c
++++ b/blink/blink.c
+@@ -355,6 +355,9 @@ static void HandleSigs(void) {
+   sa.sa_handler = OnSigSys;
+   unassert(!sigaction(SIGSYS, &sa, 0));
+ #endif
++  // OnSignal takes three arguments, so it is installed with SA_SIGINFO: on
++  // WebAssembly a call through a pointer of the wrong type traps.
++  sa.sa_flags = SA_SIGINFO;
+   sa.sa_sigaction = OnSignal;
+   unassert(!sigaction(SIGINT, &sa, 0));
+   unassert(!sigaction(SIGQUIT, &sa, 0));

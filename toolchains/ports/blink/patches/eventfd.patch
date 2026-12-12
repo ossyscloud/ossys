@@ -1,0 +1,170 @@
+diff --git a/blink/eventfd.c b/blink/eventfd.c
+new file mode 100644
+index 0000000..beadc05
+--- /dev/null
++++ b/blink/eventfd.c
+@@ -0,0 +1,141 @@
++// Linux eventfd2/eventfd emulated with a pipe, for
++// hosts without eventfd (OSSys refuses it with ENOSYS). The guest's descriptor
++// is the pipe's read end, opened O_RDWR as far as the guest can tell; what is
++// written to it goes to the write end, which only Blink holds. Each write puts
++// its 8-byte value in the pipe; a read takes every value there and returns the
++// sum (EFD_SEMAPHORE: returns 1 and puts the rest back). poll/epoll see the
++// read end, readable while the counter is not zero. Not done: dup() of an
++// eventfd (the copy cannot be written to), a counter overflow, and writes that
++// would block when 8192 values are waiting.
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <string.h>
++#include <sys/uio.h>
++#include <unistd.h>
++#include "blink/errno.h"
++#include "blink/fds.h"
++#include "blink/linux.h"
++#include "blink/log.h"
++#include "blink/machine.h"
++#include "blink/syscall.h"
++#include "blink/thread.h"
++#include "blink/vfs.h"
++
++#define EFD_SEMAPHORE_LINUX 1
++#define kEvMax 4096
++
++static struct {
++  int wfd;  // write end + 1 (0 means not an eventfd)
++  bool sem;
++} g_ev[kEvMax];
++
++extern const struct FdCb kFdCbHost;
++static struct FdCb g_evcb;
++
++static size_t IovGather(const struct iovec *iov, int n, u8 *buf, size_t max) {
++  size_t got = 0, k;
++  int i;
++  for (i = 0; i < n && got < max; ++i) {
++    k = iov[i].iov_len < max - got ? iov[i].iov_len : max - got;
++    memcpy(buf + got, iov[i].iov_base, k);
++    got += k;
++  }
++  return got;
++}
++
++static void IovScatter(const struct iovec *iov, int n, const u8 *buf, size_t len) {
++  size_t put = 0, k;
++  int i;
++  for (i = 0; i < n && put < len; ++i) {
++    k = iov[i].iov_len < len - put ? iov[i].iov_len : len - put;
++    memcpy(iov[i].iov_base, buf + put, k);
++    put += k;
++  }
++}
++
++static ssize_t EvWritev(int fd, const struct iovec *iov, int n) {
++  u8 buf[8];
++  uint64_t v;
++  if (fd < 0 || fd >= kEvMax || !g_ev[fd].wfd) return kFdCbHost.writev(fd, iov, n);
++  if (IovGather(iov, n, buf, 8) < 8) return einval();
++  memcpy(&v, buf, 8);
++  if (v == UINT64_MAX) return einval();
++  if (!v) return 8;
++  if (write(g_ev[fd].wfd - 1, &v, 8) != 8) return -1;
++  return 8;
++}
++
++static ssize_t EvReadv(int fd, const struct iovec *iov, int n) {
++  uint64_t v, sum = 0;
++  ssize_t got;
++  size_t room = 0;
++  int i;
++  struct pollfd p;
++  if (fd < 0 || fd >= kEvMax || !g_ev[fd].wfd) return kFdCbHost.readv(fd, iov, n);
++  for (i = 0; i < n; ++i) room += iov[i].iov_len;
++  if (room < 8) return einval();
++  // the first value: blocks, or EAGAIN, as the descriptor's mode says
++  if ((got = read(fd, &v, 8)) != 8) return got < 0 ? -1 : eagain();
++  sum = v;
++  if (!g_ev[fd].sem) {
++    for (;;) {
++      p.fd = fd;
++      p.events = POLLIN;
++      p.revents = 0;
++      if (poll(&p, 1, 0) != 1 || !(p.revents & POLLIN)) break;
++      if (read(fd, &v, 8) != 8) break;
++      sum += v;
++    }
++  } else if (sum > 1) {
++    v = sum - 1;
++    sum = 1;
++    if (write(g_ev[fd].wfd - 1, &v, 8) != 8) LOGF("eventfd: lost a count");
++  }
++  IovScatter(iov, n, (u8 *)&sum, 8);
++  return 8;
++}
++
++static int EvClose(int fd) {
++  if (fd >= 0 && fd < kEvMax && g_ev[fd].wfd) {
++    close(g_ev[fd].wfd - 1);
++    g_ev[fd].wfd = 0;
++  }
++  return kFdCbHost.close(fd);
++}
++
++int SysEventfd2(struct Machine *m, u32 initval, i32 flags) {
++  int fds[2], oflags = 0, lim;
++  uint64_t v = initval;
++  struct Fd *fd;
++  if (flags & ~(O_CLOEXEC_LINUX | O_NDELAY_LINUX | EFD_SEMAPHORE_LINUX)) return einval();
++  if (!(lim = GetFileDescriptorLimit(m->system))) return emfile();
++  if (pipe(fds) == -1) return -1;
++  // the write end is Blink's, out of the guest's way
++  if (fds[1] < kMinBlinkFd) {
++    int hi = fcntl(fds[1], F_DUPFD_CLOEXEC, kMinBlinkFd);
++    close(fds[1]);
++    if (hi == -1) { close(fds[0]); return -1; }
++    fds[1] = hi;
++  } else {
++    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
++  }
++  fcntl(fds[1], F_SETFL, O_NONBLOCK);
++  if (fds[0] >= lim || fds[0] >= kEvMax) { close(fds[0]); close(fds[1]); return emfile(); }
++  if (flags & O_CLOEXEC_LINUX) { oflags |= O_CLOEXEC; fcntl(fds[0], F_SETFD, FD_CLOEXEC); }
++  if (flags & O_NDELAY_LINUX) { oflags |= O_NONBLOCK; fcntl(fds[0], F_SETFL, O_NONBLOCK); }
++  g_ev[fds[0]].wfd = fds[1] + 1;
++  g_ev[fds[0]].sem = !!(flags & EFD_SEMAPHORE_LINUX);
++  if (v) write(fds[1], &v, 8);
++  if (!g_evcb.close) {
++    g_evcb = kFdCbHost;
++    g_evcb.close = EvClose;
++    g_evcb.readv = EvReadv;
++    g_evcb.writev = EvWritev;
++  }
++  LOCK(&m->system->fds.lock);
++  fd = AddFd(&m->system->fds, fds[0], O_RDWR | oflags);
++  if (fd) fd->cb = &g_evcb;
++  UNLOCK(&m->system->fds.lock);
++  return fds[0];
++}
+diff --git a/blink/syscall.c b/blink/syscall.c
+index f2a1060..fcc15aa 100644
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -1374,6 +1374,9 @@ static i64 SysMmap(struct Machine *m, i64 virt, u64 size, int prot, int flags,
+   return res;
+ }
+ 
++int SysEventfd2(struct Machine *, u32, i32);
++static int SysEventfd(struct Machine *m, u32 v) { return SysEventfd2(m, v, 0); }
++
+ static i64 SysMremap(struct Machine *m, i64 old_address, u64 old_size,
+                      u64 new_size, int flags, i64 new_address) {
+   // would be nice to have
+@@ -6344,6 +6347,8 @@ void OpSyscall(P) {
+     SYSCALL(1, 0x016, "pipe", SysPipe, STRACE_PIPE);
+ #ifndef DISABLE_NONPOSIX
+     SYSCALL(2, 0x125, "pipe2", SysPipe2, STRACE_PIPE2);
++    SYSCALL(2, 0x122, "eventfd2", SysEventfd2, STRACE_2);
++    SYSCALL(1, 0x11C, "eventfd", SysEventfd, STRACE_1);
+ #endif
+     SYSCALL(6, 0x038, "clone", SysClone, STRACE_CLONE);
+     SYSCALL(2, 0x0C8, "tkill", SysTkill, STRACE_TKILL);

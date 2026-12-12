@@ -1,0 +1,171 @@
+diff --git a/blink/memory.c b/blink/memory.c
+index 972d3ce..4e2c8ff 100644
+--- a/blink/memory.c
++++ b/blink/memory.c
+@@ -68,7 +68,9 @@ u8 *GetPageAddress(struct System *s, u64 entry, bool is_cr3) {
+   }
+ }
+ 
+-u64 HandlePageFault(struct Machine *m, u8 *pslot, u64 entry) {
++void LazyFill(struct System *, i64, u8 *);
++
++u64 HandlePageFault(struct Machine *m, u8 *pslot, u64 entry, u64 vpage) {
+   u64 x, page;
+   unassert(entry & PAGE_RSRV);
+   unassert(!HasLinearMapping());
+@@ -99,6 +101,7 @@ u64 HandlePageFault(struct Machine *m, u8 *pslot, u64 entry) {
+         entry = 0;
+         break;
+       }
++      LazyFill(m->system, vpage, FindHostPage(page));
+       x = (page & (PAGE_TA | PAGE_HOST)) | (entry & ~(PAGE_TA | PAGE_RSRV));
+       if (CasPte(pslot, entry, x)) {
+         atomic_fetch_add_explicit(&m->system->memstat.committed, 1,
+@@ -233,7 +236,7 @@ TryAgain:
+       break;
+     }
+   } while ((level -= 9) >= 12);
+-  if ((entry & PAGE_RSRV) && !(entry = HandlePageFault(m, pslot, entry))) {
++  if ((entry & PAGE_RSRV) && !(entry = HandlePageFault(m, pslot, entry, page))) {
+     return 0;
+   }
+   // system calls lock the pages they access
+diff --git a/blink/memorymalloc.c b/blink/memorymalloc.c
+index 00b2cfe..f375bc8 100644
+--- a/blink/memorymalloc.c
++++ b/blink/memorymalloc.c
+@@ -20,6 +20,8 @@
+ #include <string.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
++#include <fcntl.h>
++#include "blink/tunables.h"
+ #include "blink/assert.h"
+ #include "blink/atomic.h"
+ #include "blink/bitscan.h"
+@@ -50,6 +52,98 @@ struct Allocator {
+ };
+ 
+ struct Machine g_bssmachine;
++
++// Without the linear mapping, a private file
++// mapping used to be one host mmap() per 4096-byte page, made at once
++// (PAGE_MUG). A large program (300 MB) then passes Linux's limit of 65530
++// mappings, and a host whose mmap() of a file is a copy (OSSys) pays a
++// system call a page. Instead the pages are reserved as anonymous memory and
++// filled with pread() from a duplicate of the descriptor when first touched.
++struct LazyFile {
++  struct System *s;  // ranges are per System: an in-process execve frees the old one after loading the new
++  i64 virt, end, offset;
++  int fd;
++};
++static struct {
++  pthread_mutex_t_ lock;
++  struct LazyFile *p;
++  long n, cap;
++} g_lazy = {PTHREAD_MUTEX_INITIALIZER_};
++
++static void LazyTrimLocked(struct System *s, i64 virt, i64 end) {
++  long i;
++  struct LazyFile *f;
++  for (i = 0; i < g_lazy.n; ++i) {
++    f = g_lazy.p + i;
++    if (f->s != s || f->end <= virt || end <= f->virt) continue;
++    if (virt <= f->virt && f->end <= end) {
++      close(f->fd);
++      g_lazy.p[i--] = g_lazy.p[--g_lazy.n];
++    } else if (f->virt < virt && end < f->end) {
++      struct LazyFile tail = *f;
++      tail.offset += end - f->virt;
++      tail.virt = end;
++      tail.fd = fcntl(f->fd, F_DUPFD_CLOEXEC, kMinBlinkFd);
++      f->end = virt;
++      if (tail.fd != -1) {
++        if (g_lazy.n == g_lazy.cap) {
++          g_lazy.cap = g_lazy.cap * 2 + 8;
++          g_lazy.p = (struct LazyFile *)realloc(g_lazy.p, g_lazy.cap * sizeof(*g_lazy.p));
++        }
++        g_lazy.p[g_lazy.n++] = tail;
++      }
++    } else if (f->virt < virt) {
++      f->end = virt;
++    } else {
++      f->offset += end - f->virt;
++      f->virt = end;
++    }
++  }
++}
++
++void LazyTrim(struct System *s, i64 virt, i64 end) {
++  LOCK(&g_lazy.lock);
++  LazyTrimLocked(s, virt, end);
++  UNLOCK(&g_lazy.lock);
++}
++
++static bool LazyAdd(struct System *s, i64 virt, i64 end, int fd, i64 offset) {
++  int dup;
++  if ((dup = fcntl(fd, F_DUPFD_CLOEXEC, kMinBlinkFd)) == -1) return false;
++  LOCK(&g_lazy.lock);
++  LazyTrimLocked(s, virt, end);
++  if (g_lazy.n == g_lazy.cap) {
++    g_lazy.cap = g_lazy.cap * 2 + 8;
++    g_lazy.p = (struct LazyFile *)realloc(g_lazy.p, g_lazy.cap * sizeof(*g_lazy.p));
++  }
++  g_lazy.p[g_lazy.n].s = s;
++  g_lazy.p[g_lazy.n].virt = virt;
++  g_lazy.p[g_lazy.n].end = end;
++  g_lazy.p[g_lazy.n].offset = offset;
++  g_lazy.p[g_lazy.n].fd = dup;
++  ++g_lazy.n;
++  UNLOCK(&g_lazy.lock);
++  return true;
++}
++
++long g_lazyfills;
++
++void LazyFill(struct System *s, i64 page, u8 *host) {
++  long i;
++  ssize_t got;
++  LOCK(&g_lazy.lock);
++  for (i = 0; i < g_lazy.n; ++i) {
++    if (g_lazy.p[i].s == s && g_lazy.p[i].virt <= page && page < g_lazy.p[i].end) {
++      got = pread(g_lazy.p[i].fd, host, 4096,
++                  g_lazy.p[i].offset + (page - g_lazy.p[i].virt));
++      if (got < 0) got = 0;
++      if (got < 4096) memset(host + got, 0, 4096 - got);
++      ++g_lazyfills;
++      break;
++    }
++  }
++  UNLOCK(&g_lazy.lock);
++}
+ struct HostPages g_hostpages;
+ pthread_mutex_t_ g_hostpages_lock = PTHREAD_MUTEX_INITIALIZER_;
+ 
+@@ -908,6 +1002,7 @@ i64 ReserveVirtual(struct System *s, i64 virt, i64 size, u64 flags, int fd,
+     }
+   }
+ 
++  if (!HasLinearMapping()) LazyTrim(s, virt, virt + size);
+   // remove existing mapping
+   vss_delta = 0;
+   rss_delta = 0;
+@@ -992,6 +1087,10 @@ i64 ReserveVirtual(struct System *s, i64 virt, i64 size, u64 flags, int fd,
+     flags |= PAGE_HOST | PAGE_MAP;
+     vss_delta += pages;
+     rss_delta += pages;
++  } else if (fd != -1 && !shared && LazyAdd(s, virt, virt + size, fd, offset)) {
++    flags |= PAGE_RSRV;
++    vss_delta += pages;
++    s->memstat.reserved += pages;
+   } else if (fd != -1 || shared) {
+     vss_delta += pages;
+     s->memstat.reserved += pages;
+@@ -1141,6 +1240,7 @@ int FreeVirtual(struct System *s, i64 virt, i64 size) {
+   }
+   vss_delta = 0;
+   rss_delta = 0;
++  if (!HasLinearMapping()) LazyTrim(s, virt, virt + size);
+   memset(&ranges, 0, sizeof(ranges));
+   executable_code_was_made_non_executable = false;
+   RemoveVirtual(s, virt, size, &ranges,

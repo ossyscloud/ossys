@@ -387,6 +387,16 @@ describe("setjmp and longjmp on WebAssembly's exceptions (ossys-cc -ossys-sjlj: 
   }, 60_000);
 });
 
+describe("WebAssembly a program generates and loads into itself (ossys/code.h, ossys-cc -ossys-jit)", () => {
+  it("calls the program's functions and reads its memory, in a forked child too; a longjmp passes through it; slots are used again; what it may not import is refused", async () => {
+    const f = await s.root.openAtAsync("bin/codetest", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(readFileSync(new URL("../../../.cache/programs/posix/codetest.wasm", import.meta.url)));
+    await f.value.dropAsync();
+    expect(await s.run("/bin/codetest", 30_000)).toBe("f=41 g=7\nchild f=2 g=7\nchild ended 0\nunload=0 again=-1 EINVAL=1 reused=1\nh=99\nlongjmp through loaded code: 5\nbad import=-1 said why\ngarbage=-1 said why\nloaded as fn=-1\n");
+  }, 30_000);
+});
+
 describe("nxproxy, the X2Go proxy (components/ossys-gnu/ports/nx-libs: C++; /usr/bin/nxproxy in the image)", () => {
   const nxproxy = new URL("../../../.cache/ports/dev/bin/nxproxy", import.meta.url);
   it.skipIf(!existsSync(nxproxy))("starts, parses a session's options and fails cleanly with nothing to connect to", async () => {

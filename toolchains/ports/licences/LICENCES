@@ -69,6 +69,7 @@ Shells and tools
   libedit 20260512-3.1                             BSD-3-Clause                         /usr/share/doc/libedit/COPYING
   zlib 1.4                                         Zlib                                 /usr/share/doc/zlib/LICENSE
   git 2.56.1                                       GPL-2.0-only                         /usr/share/doc/git/
+  Blink (x86-64 Linux emulator), commit 4dfd616    ISC; its zlib: Zlib                  /usr/share/doc/blink/
 
 Network and security
   OpenSSL 3.5.9 (/bin/openssl; libssl and          Apache-2.0                           /usr/share/doc/openssl/LICENSE.txt

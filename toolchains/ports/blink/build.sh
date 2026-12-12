@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Blink (ISC), Justine Tunney's x86-64 Linux emulator: /usr/bin/blink runs a Linux x86-64 program (static, or
+# dynamic with its loader and libraries under a root the user gives with BLINK_OVERLAYS), also when the program is
+# started by its own path (the personality linux-x86_64, personality.json here). Licence: ISC, as OSSys's
+# own may be (in the base); the zlib it builds from its own tree (third_party/libz) is under zlib's licence. Both
+# texts, our patches and SOURCE are in /usr/share/doc/blink. Pinned at a commit (the 1.1.0 release is two years
+# and 66 commits older).
+#
+# Built with threads (a guest's threads are Blink's) and with Asyncify (a guest's fork is Blink's fork), without the
+# linear mapping (a guest's addresses are 64-bit, OSSys's 32: -DNOLINEAR, as if -m were always given, and the
+# linear mapping's code is left out). Configure is not run: it runs the programs it probes with, which would need OSSys at build
+# time; config.h is the answer it gave under OSSys (12 Dec 2026), written here. Our patches (patches/, in order):
+#   lazy-file-mappings   without the linear mapping a private file mapping was one host mmap a 4 KiB page, made at
+#                        once: reserved now, and each page read from the file when first touched (a 300 MB program
+#                        passed Linux's mapping limit natively, and OSSys's mmap of a file is a copy)
+#   eventfd              eventfd and eventfd2 emulated with a pipe (OSSys has none; Bun needs them)
+#   siginfo              Blink's handler takes three arguments: installed with SA_SIGINFO (a call through a pointer
+#                        of the wrong type traps in WebAssembly: SIGINT or SIGTERM ended blink with a trap)
+#   wasm-64bit-atomics   64-bit guest accesses without the bus lock, as on 64-bit hosts (a locked instruction that
+#                        stored through it deadlocked)
+#   wasmjit              the hooks of our translator to WebAssembly (src/wasmjit.c, ours, ISC as Blink): it runs
+#                        each instruction; its page table follows Blink's TLB; translations are dropped where Blink
+#                        would drop its own code cache, and when executable code is made writable
+#
+# Blink's own JIT writes x86-64 or Arm64 machine code, so here it is off; src/wasmjit.c (compiled in with -DWASMJIT,
+# linked with ossys-cc -ossys-jit, ossys/code.h) translates hot runs of instructions to WebAssembly instead.
+source "$(dirname "$0")/../lib.sh"
+here="$(port blink)"
+up_to_date blink "$repo/.cache/sysroot-threads/.built-from" "$here"/patches/*.patch "$here"/src/* "$repo/packages/c/include/ossys/code.h" "$here/personality.json" && [ -x "$out/usr/bin/blink" ] && exit 0
+
+commit=4dfd6160ee6f668dc0b86efe5f70f799e384603e
+src="$(fetch https://github.com/jart/blink/archive/$commit.tar.gz ca3d723eed4bee7f0349c3dda0cb2a8d9941f888b117a75b2fb4964239a45d65)"
+cd "$src"
+cp "$here"/src/wasmjit.c "$here"/src/wasmjit.h blink/
+for p in "$here"/patches/*.patch; do patch -p1 -s < "$p"; done
+
+cat > config.h <<'EOF'
+#ifndef BLINK_CONFIG_H_
+#define BLINK_CONFIG_H_
+#define DISABLE_JIT
+#define DISABLE_VFS
+#define DISABLE_NANFIX
+#define HAVE_FORK
+#define HAVE_SYNC
+#define HAVE_DUP3
+#define HAVE_PIPE2
+#define HAVE_WAIT4
+#define HAVE_PREADV
+#define HAVE_MKFIFO
+#define HAVE_WCWIDTH
+#define HAVE_SYSINFO
+#define HAVE_FEXECVE
+#define HAVE_SCHED_H
+#define HAVE_MEMCCPY
+#define HAVE_SEEKDIR
+#define HAVE_MKFIFOAT
+#define HAVE_REALPATH
+#define HAVE_SETREUID
+#define HAVE_FDATASYNC
+#define HAVE_STRCHRNUL
+#define HAVE_VASPRINTF
+#define HAVE_SETRESUID
+#define HAVE_GETRANDOM
+#define HAVE_SETGROUPS
+#define HAVE_GETENTROPY
+#define HAVE_SENDTO_ZERO
+#define HAVE_F_GETOWN_EX
+#define HAVE_DEV_URANDOM
+#define HAVE_SCHED_YIELD
+#define HAVE_EPOLL_PWAIT1
+#define HAVE_GETDOMAINNAME
+#define HAVE_MAP_ANONYMOUS
+#define HAVE_CLOCK_SETTIME
+#define HAVE_SYS_GETRANDOM
+#define HAVE_SCM_CREDENTIALS
+#define HAVE_STRUCT_TIMEZONE
+#define HAVE_SCHED_GETAFFINITY
+#define HAVE_SYS_MOUNT_H
+#define HAVE_PTHREAD_SETCANCELSTATE
+#endif
+EOF
+cat > config.mk <<EOF
+CC = $CC
+AR = $AR
+MODE ?=
+TMPDIR = $src/o/tmp
+PREFIX = /usr
+CFLAGS = -fno-common -pthread -O2
+CPPFLAGS = -DNOLINEAR -DWASMJIT -I$repo/packages/c/include -D_FILE_OFFSET_BITS=64 -D_DEFAULT_SOURCE -D_BSD_SOURCE -D_GNU_SOURCE
+UOPFLAGS = -fno-stack-protector -fno-sanitize=all -O2
+TARGET_ARCH =
+LDFLAGS = -pthread -ossys-jit
+LDLIBS = -lrt -lm
+HOST_OS = OSSys
+HOST_ARCH = wasm32
+HOST_SYSTEM = Linux
+CONFIG_HOSTNAME = $(hostname)
+CONFIG_COMMAND = true
+CONFIG_ARGUMENTS = -DCONFIG_ARGUMENTS="\"--disable-jit\""
+BLINK_UNAME_V = -DBLINK_UNAME_V="\"OSSys\""
+ZLIB = o/\$(MODE)/third_party/libz/zlib.a
+EOF
+mkdir -p o/tmp
+quietly build.log make -j"$(nproc)" BUILD_TIMESTAMP= BLINK_COMMITS= BLINK_GITSHA=-DBLINK_GITSHA='"\"'$commit'\""' o//blink/blink
+install -D -m 755 o//blink/blink "$out/usr/bin/blink"
+# The personality linux-x86_64: a 64-bit x86-64 ELF file started by path (./prog, execve, posix_spawn) is started as
+# blink <path> <arguments>. Not confined: blink is not marked so, as a Linux program needs the POSIX world.
+install -D -m 644 "$here/personality.json" "$out/usr/lib/personalities/linux-x86_64.json"
+
+doc="$out/usr/share/doc/blink"
+rm -rf "$doc" && mkdir -p "$doc/ossys/patches" "$doc/ossys/src"
+install -m 644 LICENSE "$doc/LICENSE"
+install -m 644 third_party/libz/LICENSE "$doc/zlib-LICENSE"
+install -m 644 "$here/build.sh" "$doc/ossys/build.sh"
+install -m 644 "$here"/patches/*.patch "$doc/ossys/patches/"
+install -m 644 "$here"/src/* "$doc/ossys/src/"
+cat > "$doc/SOURCE" <<EOT
+Blink, the x86-64 Linux emulator: https://github.com/jart/blink at commit $commit
+(https://github.com/jart/blink/archive/$commit.tar.gz, SHA-256
+ca3d723eed4bee7f0349c3dda0cb2a8d9941f888b117a75b2fb4964239a45d65). ISC licence (LICENSE); its bundled zlib under
+zlib's licence. Built for OSSys by ossys/build.sh with threads, with the changes in ossys/patches (each says why)
+and our translator to WebAssembly, ossys/src (ISC licence, as Blink),
+linked with musl (/usr/share/doc/musl); Asyncify and a loop check for signals added after linking (ossys-cc).
+EOT
+mark_built blink
+echo "port: blink: $(( $(stat -c %s "$out/usr/bin/blink") / 1024 )) KiB"

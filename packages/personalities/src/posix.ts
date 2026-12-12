@@ -12,6 +12,7 @@ import { ALL_SECTIONS, futexWait, SECTION, ThreadGroup, type SavedGroup, type Th
 import type { Linker, SavedLinker } from "./dylink.ts";
 import type { SavedSurface, Surfaces, SurfaceHost } from "./surfaces.ts";
 import { SharedRegions } from "./shared.ts";
+import { LoadedCode, type SavedCode } from "./code.ts";
 import { caughtCalls, freezeFunction, freezeList, inCatch, stackWhy, wasmFrames, wideParams } from "./freeze.ts";
 import type { Gl } from "./gl.ts";
 
@@ -580,6 +581,8 @@ interface SavedState {
   regions?: [handle: number, id: number, at: number, size: number][];
   /** Fork only: the libraries loaded, which the child loads again at the same places. */
   dl?: SavedLinker;
+  /** Fork only: the code the forking thread generated and loaded (code.ts), which the child loads again at the same table indices. */
+  code?: SavedCode;
   /** A freeze only: what fork leaves out, for the same process carrying on in a new worker. */
   frozen?: Frozen;
 }
@@ -879,6 +882,7 @@ export class Posix {
   #linker: Linker | null = null;
   #ossys: Record<string, unknown> = {};
   #dlSaved: SavedLinker | null = null;
+  #codeSaved: SavedCode | null = null;
   /** The user and group every process runs as: the session's, so constant. Nobody is root. */
   readonly #userId: number;
   readonly #groupId: number;
@@ -932,6 +936,7 @@ export class Posix {
     this.#heapEnd = saved.heapEnd ?? 0;
     for (const [id, env, sp, stack] of saved.jumps ?? []) { this.#jumps.set(id, { env, sp, stack, depth: 0 }); this.#jumpId = Math.max(this.#jumpId, id); }
     this.#dlSaved = saved.dl ?? null;
+    this.#codeSaved = saved.code ?? null;
     for (const [sig, handler, flags, mask] of saved.actions ?? []) this.#actions.set(sig, { handler, flags, mask, maskHigh: 0 });
     if (options.fork) this.#noChildWait = ((this.#actions.get(SIGCHLD)?.flags ?? 0) & SA_NOCLDWAIT) !== 0;
     this.#blocked = saved.blocked ?? 0;
@@ -1268,6 +1273,9 @@ export class Posix {
         ...this.#surfaces?.imports(),
         // Shared regions (packages/c/include/ossys/shared.h): reading, writing and atomics, no kernel call.
         ...this.#regions.imports(),
+        // Code the program generates and loads (packages/c/include/ossys/code.h; code.ts).
+        ...this.#code.imports(),
+        code_error: (buf: number, len: number) => this.#putString(this.#code.error, buf, len),
         // How many parameters the function at a table index takes (-1: none there), for the scientific Python's call
         // trampoline: extension modules built by Emscripten declare methods with fewer than Python passes.
         // A call through OSSys's libffi (ctypes in the scientific Python: toolchains/ports/python-sci/ffi).
@@ -1609,6 +1617,8 @@ export class Posix {
       // (Libraries the parent had loaded, at the same places, before anything of theirs on the stack resumes.)
       if (this.#dlSaved) this.#dl().restore(this.#dlSaved, "fork");
       this.#dlSaved = null;
+      if (this.#codeSaved) this.#code.restore(this.#codeSaved);
+      this.#codeSaved = null;
       this.#asyncify = image.asyncify;
       this.#resume = { value: 0 };
       // A thaw: the rewind comes back to the freeze function in table entry 0, which stops it there.
@@ -1689,6 +1699,7 @@ export class Posix {
             state = this.#save(false);
             if (this.#o.thread) state.entry = "thread";
             if (this.#linker?.loaded) state.dl = this.#linker.save();
+            if (this.#code.live) state.code = this.#code.save();
             if (why.why === "freeze") {
               // (The same process: its record locks stay its own.)
               state.close = [];
@@ -2252,7 +2263,7 @@ export class Posix {
           // (A wait-path program: only where its list covers the whole stack. If not, the kernel is told, and gives the freeze up.)
           // (And not with an OpenGL ES surface: its textures, buffers and shaders are the GPU's.)
           // (Not in a recording run, whose freeze function only notes the stack: every wait is to be seen.)
-          const why = this.#surfaces?.framed() ? "it draws with OpenGL ES, whose textures, buffers and shaders are the GPU's" : this.#record ? "" : this.#stackWhy(n >= 0 && r !== -E.INTR);
+          const why = this.#surfaces?.framed() ? "it draws with OpenGL ES, whose textures, buffers and shaders are the GPU's" : this.#code.live ? "it runs code it generated (ossys/code.h), which is not kept" : this.#record ? "" : this.#stackWhy(n >= 0 && r !== -E.INTR);
           if (why === LATER) return outcome;
           if (why) { this.#o.sendImage({ refused: why } as ForkImage); return outcome; }
           this.#group?.wakeForFreeze(new Int32Array(this.#memory.buffer), this.#slot);
@@ -3344,6 +3355,11 @@ export class Posix {
   /** The regions of the shared buffer this process holds. */
   readonly #regions = new SharedRegions(() => this.#o.sharedBuffer, () => this.#memory.buffer, () => { if (this.#group) this.#fresh(); });
   #bytes(ptr: number, len: number): Uint8Array { return new Uint8Array(this.#memory.buffer, ptr >>> 0, len); }
+  /** The code this thread generated and loaded. */
+  readonly #code = new LoadedCode({
+    table: () => this.#exports.__indirect_function_table as WebAssembly.Table, memory: () => this.#memory,
+    exports: () => this.#exports, bytes: (at, len) => this.#bytes(at, len),
+  });
   #cstring(ptr: number): string {
     const mem = new Uint8Array(this.#memory.buffer);
     let end = ptr >>> 0;
