@@ -1,10 +1,15 @@
 """Configure ▸ System's Personalities: the ways OSSys runs programs of different kinds, as two lists:
 those enabled, with Disable, and those disabled, with Enable.
 
-The list is the Personalities module's (every manifest in /usr/lib/personalities). A personality disabled is named in
+The list is the Personalities module's (every manifest in /usr/lib/personalities), less those for a group the user is
+not in (a manifest's "group": RISC OS's and Linux's, whose system files are their groups'). A personality disabled is named in
 the stored option personalities.off (comma-separated, kept in Boot.json): a program of its kind started from then on only
 says it is turned off; one running carries on. POSIX is shown, and cannot be turned off: the system is built on it.
 """
+
+import grp
+import json
+import os
 
 import ossys
 from ossys import wimp
@@ -17,9 +22,22 @@ def known():
     """The personalities as the module lists them: dicts of name, title, version, kind, on, may_be_off, recognises. [] if it is not there."""
     try:
         with ossys.lookup(INTERFACE) as p:
-            return p.list()
+            return [q for q in p.list() if _mine(q["name"])]
     except (LookupError, ossys.Error, ossys.CallError, OSError):
         return []
+
+
+def _mine(name):
+    """Whether a personality is this user's to see: one whose manifest names a group (its system files are that
+    group's, in /usr/systems) is listed only for the group's members."""
+    try:
+        with open(f"/usr/lib/personalities/{name}.json", encoding="utf-8") as f:
+            group = json.load(f).get("group")
+        return not group or grp.getgrnam(str(group)).gr_gid in os.getgroups()
+    except KeyError:
+        return False
+    except (OSError, ValueError, AttributeError):
+        return True
 
 
 # What the pane shows before Set: the names turned off, and the row chosen in each list.

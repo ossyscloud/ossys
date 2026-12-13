@@ -3,6 +3,7 @@
   "title": "Linux x86-64 programs",
   "version": "system",
   "kind": "confined",
+  "group": "linux",
   "program": "/usr/bin/blink",
   "launch": ["/usr/bin/blink"],
   "recognise": [
