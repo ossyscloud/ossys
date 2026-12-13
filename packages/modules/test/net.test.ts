@@ -822,7 +822,9 @@ describe("programs' WebSockets", () => {
 });
 
 describe("ServedFS", () => {
-  it("mounts a tree a program serves over its socket at /tmp/served/<name>, reads it, and unmounts it when the program goes", async () => {
+  /** ServedFS loaded in its worker, and a program that serves a tree over "@<socket>" as the protocol says: its files
+   * (a directory is a path ending in "/"), the questions it was asked, and its end of the connection. */
+  async function served(socket: string, command: string) {
     host = createTestHost({ fileswitch, memfs, net, servedfs });
     const workers = moduleWorkers(host.logs, () => host.net);
     host.startModule = (start, onCrash) => workers(start, onCrash);
@@ -835,16 +837,13 @@ describe("ServedFS", () => {
     });
     const root = await (await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
     if (!root.ok) throw new Error("no root");
-    const fs = root.value;
-    // The program: a tree of a file and a directory holding one, which it answers for as the protocol says.
-    const files: Record<string, string> = { "a.txt": "hello from the tree\n", "d/run,feb": "Echo hi\n" };
+    const files = new Map<string, string>([["a.txt", "hello from the tree\n"], ["d/", ""], ["d/run,feb", "Echo hi\n"]]);
     const asked: string[] = [];
     // It listens, and asks for its tree to be mounted.
-    const listening = await (await client.lookupAsync<NetLocal>("ossys:net/local@0.2")).listenAsync("@test-tree", utf8.encode("\0test-tree"), 1, 4);
+    const listening = await (await client.lookupAsync<NetLocal>("ossys:net/local@0.2")).listenAsync(`@${socket}`, utf8.encode(`\0${socket}`), 1, 4);
     if (!listening.ok) throw new Error(listening.error);
     let said = "";
-    expect(await kernel.runCommand('servefs @test-tree "arc/hive"', { write: async (t) => { said += t; } })).toEqual({ ok: true, value: 0 });
-    expect(said).toBe("/tmp/served/arc_hive\n");
+    expect(await kernel.runCommand(command, { write: async (t) => { said += t; } })).toEqual({ ok: true, value: 0 });
     const conn = await listening.value.acceptAsync(false);
     if (!conn.ok) throw new Error(conn.error);
     const end = conn.value.end;
@@ -862,22 +861,35 @@ describe("ServedFS", () => {
       }
     };
     const entry = (name: string, kind: number, size: number) => { const b = new Uint8Array(19 + name.length); const v = new DataView(b.buffer); b[0] = kind; v.setBigUint64(1, BigInt(size), true); v.setBigUint64(9, 1_700_000_000_000n, true); v.setUint16(17, name.length, true); b.set(utf8.encode(name), 19); return b; };
+    const isDir = (p: string) => p === "" || files.has(`${p}/`);
     void (async () => {
       for (let q; (q = await next());) {
-        const op = String.fromCharCode(q[0]!), path = text.decode(q.subarray(op === "R" ? 13 : 1));
+        const op = String.fromCharCode(q[0]!), v = new DataView(q.buffer, q.byteOffset + 1);
+        const fixed = op === "R" ? 12 : op === "T" ? 8 : op === "W" ? 12 + v.getUint32(8, true) : op === "N" ? 4 + v.getUint32(0, true) : 0;
+        const path = text.decode(q.subarray(op === "W" ? 13 : 1 + fixed, op === "W" ? 1 + fixed : undefined));
         asked.push(`${op} ${path}`);
-        const dir = path === "" ? ["a.txt", "d"] : path === "d" ? ["run,feb"] : null;
-        let reply: Uint8Array;
-        if (op === "L") reply = dir ? Uint8Array.of(0, ...dir.flatMap((n) => [...entry(n, files[n] === undefined && !files[`${path}/${n}`] ? 2 : 1, (files[n] ?? files[`${path}/${n}`] ?? "").length)])) : Uint8Array.of(1);
-        else if (op === "S") reply = dir ? Uint8Array.of(0, ...entry("", 2, 0).subarray(0, 17)) : files[path] !== undefined ? Uint8Array.of(0, ...entry("", 1, files[path]!.length).subarray(0, 17)) : Uint8Array.of(1);
-        else {
-          const v = new DataView(q.buffer, q.byteOffset + 1);
+        let reply: Uint8Array = Uint8Array.of(0);
+        if (op === "L") {
+          const inside = [...files.keys()].filter((k) => k !== `${path}/` && k.startsWith(path ? `${path}/` : "") && !k.slice(path ? path.length + 1 : 0).replace(/\/$/, "").includes("/"));
+          reply = isDir(path) ? Uint8Array.of(0, ...inside.flatMap((k) => [...entry(k.slice(path ? path.length + 1 : 0).replace(/\/$/, ""), k.endsWith("/") ? 2 : 1, files.get(k)!.length)])) : Uint8Array.of(1);
+        } else if (op === "S") reply = isDir(path) ? Uint8Array.of(0, ...entry("", 2, 0).subarray(0, 17)) : files.has(path) ? Uint8Array.of(0, ...entry("", 1, files.get(path)!.length).subarray(0, 17)) : Uint8Array.of(1);
+        else if (op === "R") {
           const off = Number(v.getBigUint64(0, true)), len = v.getUint32(8, true);
-          reply = files[path] !== undefined ? Uint8Array.of(0, ...utf8.encode(files[path]!).subarray(off, off + len)) : Uint8Array.of(1);
-        }
+          reply = files.has(path) ? Uint8Array.of(0, ...utf8.encode(files.get(path)!).subarray(off, off + len)) : Uint8Array.of(1);
+        } else if (op === "W") files.set(path, text.decode(q.subarray(1 + fixed)));
+        else if (op === "M") files.set(`${path}/`, "");
+        else if (op === "D") files.delete(files.has(path) ? path : `${path}/`);
+        else if (op === "N") { const from = text.decode(q.subarray(5, 1 + fixed)); asked.push(`  from ${from}`); files.set(path, files.get(from)!); files.delete(from); }
+        else if (op === "T") asked.push(`  at ${v.getBigUint64(0, true)}`);
         await end.writeAsync(message(reply));
       }
     })();
+    return { fs: root.value, said, asked, files, end };
+  }
+
+  it("mounts a tree a program serves over its socket at /tmp/served/<name>, reads it, and unmounts it when the program goes", async () => {
+    const { fs, said, asked, end } = await served("test-tree", 'servefs @test-tree "arc/hive"');
+    expect(said).toBe("/tmp/served/arc_hive\n");
     const read = async (path: string) => {
       const f = await fs.openAtAsync(path, FsOpenFlags.read, 0);
       if (!f.ok) return f.error;
@@ -897,6 +909,40 @@ describe("ServedFS", () => {
     // The program goes: so does its tree.
     await end.dropAsync();
     await expect.poll(async () => (await fs.statAtAsync("tmp/served/arc_hive")).ok, { timeout: 5000 }).toBe(false);
-    await kernel.kill("ServedFS");
+    await kernel!.kill("ServedFS");
+  });
+
+  it("with -rw, gives the program a file written whole when it is closed, and asks it to make, rename, delete and date", async () => {
+    const { fs, asked, files } = await served("rw-tree", "servefs @rw-tree box -rw");
+    const at = "tmp/served/box";
+    expect(await fs.statAtAsync(at)).toMatchObject({ ok: true, value: { mode: 0o755 } });
+    // A new file: listed while it is open, given whole once it is closed, and only then.
+    const f = await fs.openAtAsync(`${at}/d/new.txt`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(utf8.encode("one, "));
+    await f.value.writeAsync(utf8.encode("two"));
+    expect(await fs.statAtAsync(`${at}/d/new.txt`)).toMatchObject({ ok: true, value: { kind: "regular", size: 8n } });
+    expect(asked.filter((a) => a.startsWith("W"))).toEqual([]);
+    await f.value.dropAsync();
+    await expect.poll(() => files.get("d/new.txt"), { timeout: 5000 }).toBe("one, two");
+    expect(asked.filter((a) => a.startsWith("W"))).toEqual(["W d/new.txt"]);
+    // Appending to a file reads it first, and gives it back whole.
+    const g = await fs.openAtAsync(`${at}/a.txt`, FsOpenFlags.write | FsOpenFlags.append, 0);
+    if (!g.ok) throw new Error(g.error);
+    await g.value.writeAsync(utf8.encode("more\n"));
+    await g.value.dropAsync();
+    await expect.poll(() => files.get("a.txt"), { timeout: 5000 }).toBe("hello from the tree\nmore\n");
+    // A directory, a rename into it, a time, a delete; a directory with something in it is not removed.
+    expect(await fs.createDirAtAsync(`${at}/e`, 0o755)).toEqual({ ok: true, value: undefined });
+    expect(await fs.renameAtAsync(`${at}/a.txt`, `${at}/e/b.txt`)).toEqual({ ok: true, value: undefined });
+    expect(await fs.setTimeAtAsync(`${at}/e/b.txt`, 1_800_000_000_000_000_000n)).toEqual({ ok: true, value: undefined });
+    expect(await fs.removeDirAtAsync(`${at}/e`)).toEqual({ ok: false, error: "notempty" });
+    expect(await fs.unlinkAtAsync(`${at}/e/b.txt`)).toEqual({ ok: true, value: undefined });
+    expect(await fs.removeDirAtAsync(`${at}/e`)).toEqual({ ok: true, value: undefined });
+    expect(asked.filter((a) => !/^[SLR] /.test(a))).toEqual(["W d/new.txt", "W a.txt", "M e", "N e/b.txt", "  from a.txt", "T e/b.txt", "  at 1800000000000", "D e/b.txt", "D e"]);
+    expect([...files.keys()].sort()).toEqual(["d/", "d/new.txt", "d/run,feb"]);
+    // Names stay within the tree.
+    expect((await fs.renameAtAsync(`${at}/d/new.txt`, "tmp/elsewhere")).ok).toBe(false);
+    await kernel!.kill("ServedFS");
   });
 });
