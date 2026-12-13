@@ -29,8 +29,14 @@ const PRINT_KEEP_MS = 10 * 60_000;
 const sizeOf = (blob: Blob) => blob.size < 1024 ? `${blob.size} bytes` : blob.size < 1024 ** 2 ? `${(blob.size / 1024).toFixed(1)} KB` : `${(blob.size / 1024 ** 2).toFixed(1)} MB`;
 const activeNow = () => (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive ?? true;
 
-/** Everything under a dropped or pasted item, as entries of a set: walked here (Firefox has no handles to hand over), but only names and File references. */
-async function walk(entry: FileSystemEntry, into: HostEntry[], at = ""): Promise<void> {
+/**
+ * Everything under a dropped or pasted item, as entries of a set: walked here (Firefox has no handles to hand over), but
+ * only names and File references. `unnamed` takes the folders holding something the browser gives no name for (a name
+ * that is not UTF-8, on the computer): left out, since its entry stands for the folder it is in, and a walk into it
+ * would never end.
+ */
+async function walk(entry: FileSystemEntry, into: HostEntry[], unnamed: string[], at = ""): Promise<void> {
+  if (entry.name === "" && at) { unnamed.push(at); return; }
   const path = at ? `${at}/${entry.name}` : entry.name;
   if (entry.isFile) {
     const file = await new Promise<File>((done, fail) => (entry as FileSystemFileEntry).file(done, fail)).catch(() => null);
@@ -42,7 +48,7 @@ async function walk(entry: FileSystemEntry, into: HostEntry[], at = ""): Promise
   for (;;) {
     const some = await new Promise<FileSystemEntry[]>((done, fail) => reader.readEntries(done, fail)).catch(() => []);
     if (some.length === 0) break;
-    for (const e of some) await walk(e, into, path);
+    for (const e of some) await walk(e, into, unnamed, path);
   }
 }
 
@@ -93,8 +99,13 @@ export class HostFiles {
     const files = [...data.files];
     return (async () => {
       const out: HostEntry[] = [];
-      if (entries.length > 0 && entries.every((e) => e)) for (const e of entries) await walk(e!, out);
+      const unnamed: string[] = [];
+      if (entries.length > 0 && entries.every((e) => e)) for (const e of entries) await walk(e!, out, unnamed);
       else for (const f of files) out.push({ path: f.name, file: f });
+      if (unnamed.length) {
+        const where = [...new Set(unnamed)];
+        this.#ui.say(`${unnamed.length === 1 ? "One item was" : `${unnamed.length} items were`} left out: the browser cannot read ${unnamed.length === 1 ? "its name" : "their names"}, which ${unnamed.length === 1 ? "is" : "are"} not UTF-8 on your computer. In: ${where.slice(0, 5).join(", ")}${where.length > 5 ? ` and ${where.length - 5} more` : ""}`);
+      }
       return out;
     })();
   }
