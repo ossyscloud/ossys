@@ -322,7 +322,7 @@ describe("HTTPFS module", () => {
     const { default: fileswitch } = await import("../src/fileswitch.ts");
     const { default: httpfs } = await import("../src/httpfs.ts");
     const { buildImage } = await import("../../image/src/build.ts");
-    const { groupImageDev, NO_GROUP, userBits } = await import("@ossys/abi");
+    const { groupImageDev, NO_GROUP, parseGroups, userBits } = await import("@ossys/abi");
     const { mkdtempSync, readFileSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
@@ -369,6 +369,9 @@ describe("HTTPFS module", () => {
       expect(await other.read("g/research/notes")).toBe("access");
       expect(fetched.filter((p) => p.includes(built.pieces["g/research"]!.hash))).toEqual([]);
       expect(userBits(0o550, groupImageDev(NO_GROUP), "directory", undefined, [])).toBe(0);
+      // allusers is not counted among the 32 a user may be in, wherever the cookie puts it.
+      const many = Array.from({ length: 33 }, (_, i) => `g${i}.${5001 + i}`).join("+");
+      expect(parseGroups(`${many}+allusers.100`).map((g) => g.name)).toEqual([...Array.from({ length: 32 }, (_, i) => `g${i}`), "allusers"]);
     } finally {
       vi.unstubAllGlobals();
     }

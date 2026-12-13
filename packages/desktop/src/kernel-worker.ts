@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 // The kernel worker: the kernel core plus what it needs from the browser. A dedicated
 // worker owned by the page, so it has SharedArrayBuffer and can spawn process workers.
-import { AUDIO_STATUS, formatGroups, parseGroups, sharedRegionsBuffer, SurfaceTable } from "@ossys/abi";
+import { ALL_USERS, AUDIO_STATUS, formatGroups, parseGroups, sharedRegionsBuffer, SurfaceTable } from "@ossys/abi";
 import { Kernel, KERNEL_VERSION, probeCaps, type AudioPort, type ConsolePort, type DisplayPort, type ForkImage, type KernelHost, type WebSocketLike } from "@ossys/kernel";
 import { keySource, loadCoreModule } from "@ossys/modules";
 import type { AudioCommand, BootMarks, FromKernel, ToKernel } from "./protocol.ts";
@@ -166,7 +166,8 @@ const host: KernelHost = {
 /**
  * Who is using OSSys, as the page said in its hello: `<name>:<uid>:<gid>` for FileSwitch
  * (/etc/passwd and /etc/group), the Env module (USER) and ProcFS, and handed to every process at its start.
- * "" (the page said nothing, or something that is not a POSIX name and ids): OSSys's own `user`, 1000.
+ * The page said nothing (no gate), or something that is not a POSIX name and ids: OSSys's own `user`, 1000, in
+ * `allusers`, as every signed-in user is behind a gate.
  */
 let user = "";
 function checkedUser(u: { name?: unknown; uid?: unknown; gid?: unknown } | undefined): string {
@@ -288,7 +289,7 @@ self.onmessage = async (event: MessageEvent<ToKernel>) => {
   const message = event.data;
   if (message?.type === "hello") {
     try {
-      if (!booted) { displayPort.options = message.options ?? []; if (message.tz) displayPort.tz = message.tz; user = checkedUser(message.user); if (user) { groups = checkedGroups(message.user?.groups); processUser = { uid: Number(user.split(":")[1]), gid: Number(user.split(":")[2]), ...(groups ? { groups: parseGroups(groups).map((g) => g.gid) } : {}) }; } }
+      if (!booted) { displayPort.options = message.options ?? []; if (message.tz) displayPort.tz = message.tz; user = checkedUser(message.user); if (user) groups = checkedGroups(message.user?.groups); else { user = "user:1000:1000"; groups = formatGroups([ALL_USERS]); } processUser = { uid: Number(user.split(":")[1]), gid: Number(user.split(":")[2]), ...(groups ? { groups: parseGroups(groups).map((g) => g.gid) } : {}) }; }
       await (booted ??= boot(message.safe === true ? "safe" : message.boot ? `boot=${message.boot}` : ""));
       send({ type: "kernel-up", version: KERNEL_VERSION, caps: probeCaps(), modules: kernel.enumerate().map((m) => m.title), marks: bootMarks() });
     } catch (e) {

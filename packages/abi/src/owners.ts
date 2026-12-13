@@ -51,20 +51,33 @@ export function userBits(mode: number, dev: bigint, kind: FsFileType, rdev?: big
   return gid !== null && groups?.includes(gid) ? (mode >> 3) & 7 : mode & 7;
 }
 
-/** The most groups (besides their own) a user may be in: the gate refuses more, and OSSys reads no more. */
+/** The most groups (besides their own and `allusers`) a user may be in: the gate refuses more, and OSSys reads no more. */
 export const MAX_GROUPS = 32;
 
 /**
+ * The group every signed-in user is in, given by the gate (never a guest), and the user's without a gate. Its gid
+ * is apart from all OSSys makes up (0, 1000, the guest's 60000, `nogroup`) and all a gate gives (users from 1001,
+ * groups from 5000); a gate keeps the name for it.
+ */
+export const ALL_USERS = { name: "allusers", gid: 100 } as const;
+
+/**
  * A user's groups as the gate's cookie and the boot arguments carry them:
- * `<name>.<gid>` joined by `+`, e.g. `research.5001+art.5002`. Anything malformed is left out.
+ * `<name>.<gid>` joined by `+`, e.g. `allusers.100+research.5001+art.5002`. Anything malformed is left out, and
+ * any group past the MAX_GROUPS-th but `allusers`.
  */
 export function parseGroups(text: string): { name: string; gid: number }[] {
   const out: { name: string; gid: number }[] = [];
+  let counted = 0;
   for (const part of text.split("+")) {
     const m = /^([a-z][a-z0-9_-]{0,31})\.(\d{1,10})$/.exec(part);
     const gid = m ? Number(m[2]) : 0;
-    if (m && gid > 0 && gid < 2 ** 31 && gid !== NO_GROUP && !out.some((g) => g.name === m[1] || g.gid === gid)) out.push({ name: m[1]!, gid });
-    if (out.length === MAX_GROUPS) break;
+    if (!m || gid <= 0 || gid >= 2 ** 31 || gid === NO_GROUP || out.some((g) => g.name === m[1] || g.gid === gid)) continue;
+    // (`allusers` is not counted: MAX_GROUPS others with it.)
+    const all = m[1] === ALL_USERS.name && gid === ALL_USERS.gid;
+    if (!all && counted === MAX_GROUPS) continue;
+    out.push({ name: m[1]!, gid });
+    if (!all) counted++;
   }
   return out;
 }

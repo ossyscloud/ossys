@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { KernelStartOptions, type Client, type FsDescriptor, type IoConsole, type KernelChild, type KernelProcess, type SystemEnv } from "@ossys/abi";
+import { ALL_USERS, formatGroups, KernelStartOptions, type Client, type FsDescriptor, type IoConsole, type KernelChild, type KernelProcess, type SystemEnv } from "@ossys/abi";
 import type { Kernel } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import { NodeRelay } from "@ossys/modules/node";
@@ -75,21 +75,24 @@ export async function boot(options: SystemOptions = {}): Promise<System> {
   const token = crypto.randomUUID();
   const relay = new NodeRelay({ system: true, token });
   const mounts = options.mounts ?? [];
+  // (Who uses it: OSSys's own `user`, 1000, in `allusers`, as the page's is without a gate.)
+  const who = `user=user:1000:1000 groups=${formatGroups([ALL_USERS])}`;
   const { kernel, workers } = nodeKernel(host, {
+    user: { uid: 1000, gid: 1000, groups: [ALL_USERS.gid] },
     net: relay.port(),
     options: [["network.mode", "Relay only"], ["network.relay", "ws://127.0.0.1/ossys-cli"], ["network.token", token]],
     modules: { nodefs: nodeFs(mounts) },
   });
   const image = imageUrl(options.image);
   const failed = await kernel.boot([
-    ["fileswitch", ["/=httpfs,ro /home=ramfs /tmp=tmpfs /dev=devfs /proc=procfs", ...mounts.map((m, i) => `${m.at}=node${i}${m.readOnly ? ",ro" : ""}`)].join(" ")],
-    ["httpfs", image.href],
+    ["fileswitch", ["/=httpfs,ro /home=ramfs /tmp=tmpfs /dev=devfs /proc=procfs", ...mounts.map((m, i) => `${m.at}=node${i}${m.readOnly ? ",ro" : ""}`), who].join(" ")],
+    ["httpfs", `${image.href} groups=${formatGroups([ALL_USERS])}`],
     ["memfs", "ramfs=1g tmpfs=256m"],
     "console",
     "devfs",
-    "procfs",
+    ["procfs", who],
     ...(mounts.length ? ["nodefs"] : []),
-    "env",
+    ["env", who],
     "sync",
     "personalities",
     "net",
