@@ -28,7 +28,7 @@
 //              (programs it may start), `commands` (*commands it may run), and `network`, `clipboard`, `print`.
 //   fixed      true for POSIX: it cannot be turned off
 //   note       a line for Configure
-import { err, FsOpenFlags, ok, type FsDescriptor, type FsFileswitch, type SystemConfinement, type SystemPersonality, type SystemPersonalitiesImpl } from "@ossys/abi";
+import { err, FsOpenFlags, ok, parseGroups, type FsDescriptor, type FsFileswitch, type SystemConfinement, type SystemPersonality, type SystemPersonalitiesImpl } from "@ossys/abi";
 import { OSSYS_BASE_VERSION, type ModuleDefinition } from "@ossys/kernel";
 
 /** The stored option that names the personalities turned off. */
@@ -41,6 +41,8 @@ export interface Rule { suffix?: string[]; extensions?: string[]; magic?: string
 export interface Manifest {
   name: string; title: string; version: string; kind: "in-worker" | "confined";
   imports?: string; program?: string; launch?: string[]; recognise?: Rule[]; fixed?: boolean; note?: string;
+  /** The group whose members alone have this personality (its system files are that group's): for anyone else it is not there. */
+  group?: string;
   reach?: { interfaces?: string[]; files?: Record<string, "ro" | "rw">; starts?: string[]; commands?: string[]; network?: boolean; clipboard?: boolean; print?: boolean };
 }
 
@@ -82,6 +84,7 @@ export function parseManifest(text: string, file: string): Manifest | string {
   try { m = JSON.parse(text) as Manifest; } catch (e) { return `${file}: not JSON (${String(e)})`; }
   if (!m || typeof m !== "object" || typeof m.name !== "string" || `${m.name}.json` !== file || !/^[a-z0-9_-]+$/.test(m.name)) return `${file}: its name must be its file's, in lower case`;
   if (typeof m.title !== "string" || typeof m.version !== "string") return `${file}: a title and a version are needed`;
+  if (m.group !== undefined && (typeof m.group !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(m.group) || m.fixed)) return `${file}: its group is a group's name, and not for one fixed on`;
   if (m.kind === "in-worker") return typeof m.imports === "string" ? m : `${file}: an in-worker personality names its programs' import module`;
   if (m.kind !== "confined") return `${file}: kind is "in-worker" or "confined"`;
   if (m.fixed) return `${file}: only an in-worker personality may be fixed on`;
@@ -117,6 +120,15 @@ export function matches(rule: Rule, name: string, head: Uint8Array): boolean {
 /** The names a value of `personalities.off` turns off. */
 export const offIn = (value: string) => new Set(value.split(",").map((s) => s.trim()).filter(Boolean));
 
+/**
+ * Whether a personality is the user's: one for a group only if the user is in it. `groups` null: nobody said who the
+ * user is (a system put together without a user), and every personality is theirs.
+ */
+export const memberOf = (m: Manifest, groups: Set<string> | null) => !m.group || !groups || groups.has(m.group);
+
+/** What a personality for a group says to someone outside it. */
+export const notMember = (m: Manifest) => `${m.title} are for members of the group ${m.group}`;
+
 /** What a personality turned off says. */
 export const refusal = (m: Manifest) => `${m.title} are turned off (${WHERE})`;
 
@@ -128,11 +140,16 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.2.0", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    title: "Personalities", version: "0.2.1", kind: "js", entry: "modules/personalities", isolation: "kernel",
     exports: ["ossys:system/personalities@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },
-  init(ctx) {
+  init(ctx, args = "") {
+    // Who the user is, as the other modules are told (user=... groups=name.gid+...): a personality for a group is
+    // there only for its members, from the start. Listed, described and confined only for them; a file of its kind
+    // started by anyone else says whose it is.
+    const groups = /(?:^|\s)user=/.test(args) ? new Set(parseGroups(/(?:^|\s)groups=(\S+)/.exec(args)?.[1] ?? "").map((g) => g.name)) : null;
+    const mine = (m: Manifest) => memberOf(m, groups);
     // Read once, at the first question (nothing at boot). The system's are /usr/lib/personalities's.
     let known: Promise<Manifest[]> | null = null;
     const manifests = () => (known ??= (async () => {
@@ -184,23 +201,24 @@ export default {
     })().catch((e: unknown) => { ctx.log(`personalities: ${m.name}'s reach: ${String(e)}`, 3); reaches.delete(m.name); return null; })).get(m.name)!;
 
     const api: SystemPersonalitiesImpl = {
-      async list() { const now = off(); return (await manifests()).map((m) => shown(m, now)); },
+      async list() { const now = off(); return (await manifests()).filter(mine).map((m) => shown(m, now)); },
       async recognise(name, head) {
         const now = off();
         for (const m of await manifests()) {
           if (m.kind !== "confined" || !m.recognise!.some((r) => matches(r, name, head))) continue;
           // Off: what starts says so and fails, as a refused in-worker program does (the file's path comes after as $0).
-          return ok(isOff(m, now) ? ["/bin/sh", "-c", `echo "$0: ${refusal(m)}" >&2; exit 126`] : m.launch!);
+          const no = !mine(m) ? notMember(m) : isOff(m, now) ? refusal(m) : null;
+          return ok(no ? ["/bin/sh", "-c", `echo "$0: ${no}" >&2; exit 126`] : m.launch!);
         }
         return err("not-found");
       },
       async refused(name) {
         const m = (await manifests()).find((p) => p.name === name);
         // (An in-worker personality without a manifest is never refused: the kernel knows it, so it was built in.)
-        return m && isOff(m) ? refusal(m) : undefined;
+        return m && !mine(m) ? notMember(m) : m && isOff(m) ? refusal(m) : undefined;
       },
       async confinement(name) {
-        const m = (await manifests()).find((p) => p.name === name && p.kind === "confined");
+        const m = (await manifests()).find((p) => p.name === name && p.kind === "confined" && mine(p));
         const c = m ? await confinement(m) : null;
         return c ? ok(c) : err("not-found");
       },
@@ -210,7 +228,7 @@ export default {
       async command(_name, tail, out) {
         const which = tail.trim();
         const now = off();
-        const all = await manifests();
+        const all = (await manifests()).filter(mine);
         if (!which) {
           if (!all.length) { await out.write(`No personalities are described (/${MANIFESTS}).\n`); return 0; }
           for (const m of all) {

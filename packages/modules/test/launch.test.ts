@@ -4,7 +4,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { applicationOf, plainRun, runImagesOf } from "../src/launch.ts";
-import { matches, offIn, parseManifest, refusal, type Manifest } from "../src/personalities.ts";
+import { matches, memberOf, notMember, offIn, parseManifest, refusal, type Manifest } from "../src/personalities.ts";
 
 interface Case { name: string; script: string; path?: string; app?: string; expect: { argv: string[]; rest: boolean; set: [string, string][] } | null }
 const { cases } = JSON.parse(readFileSync(new URL("./fixtures/plain-run.json", import.meta.url), "utf8")) as { cases: Case[] };
@@ -34,6 +34,10 @@ describe("the personalities' manifests and recognition table", () => {
     const text = new TextEncoder().encode("PRINT 1\n");
     expect(["prog,ab1", "!Run,AB2", "x.emu"].map((n) => emu.recognise!.some((r) => matches(r, n, text)))).toEqual([true, true, true]);
     expect(["prog,ab3", "prog", "ab1"].map((n) => emu.recognise!.some((r) => matches(r, n, text)))).toEqual([false, false, false]);
+    // One for a group: the user's only as a member (nobody said who the user is: everyone's).
+    const grouped = { ...emu, group: "emus" };
+    expect([memberOf(grouped, new Set(["allusers"])), memberOf(grouped, new Set(["emus"])), memberOf(grouped, null), memberOf(emu, new Set())]).toEqual([false, true, true, true]);
+    expect(notMember(grouped)).toBe("Emulated programs are for members of the group emus");
     expect(refusal(emu)).toBe("Emulated programs are turned off (Configure ▸ System ▸ Personalities)");
     // Magic at an offset under a mask; WebAssembly and "#!" are never claimed, whatever a rule says.
     const st = { magic: "601a", offset: 1, mask: "ffff" };

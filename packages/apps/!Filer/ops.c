@@ -59,6 +59,16 @@ bool is_app(const struct entry *e) { return e->directory && e->name[0] == '!' &&
 static struct personality *desks;
 static int desks_len = -1;
 
+/* Whether the user is in a group, by its name ("": everyone is). */
+static bool in_group(const char *name) {
+  if (!*name) return true;
+  const struct group *g = getgrnam(name);
+  gid_t mine[64];
+  int n = g ? getgroups(64, mine) : 0;
+  for (int i = 0; i < n; i++) if (mine[i] == g->gr_gid) return true;
+  return g && g->gr_gid == getegid();
+}
+
 static int by_text(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 const struct personality *personalities_desk(int *n) {
@@ -79,7 +89,8 @@ const struct personality *personalities_desk(int *n) {
       jnode *m = body ? jparse(body, NULL) : NULL;
       const jnode *desk = jget(m, "desktop"), *boot = jget(desk, "boot"), *types = jget(desk, "types");
       const char *name = jstr(m, "name", NULL), *typed_ = jstr(desk, "typed", "");
-      if (name && desk && desk->type == J_OBJ) {
+      /* (One for a group is the desktop's only for the group's members: for anyone else it is not there.) */
+      if (name && desk && desk->type == J_OBJ && in_group(jstr(m, "group", ""))) {
         struct personality p = { .name = keep(name), .app = keep(jstr(desk, "app", "")), .sprites = keep(jstr(desk, "sprites", "")) };
         /* The form of a name that carries a type: its text, then an x for each hexadecimal digit. */
         size_t len = strlen(typed_);

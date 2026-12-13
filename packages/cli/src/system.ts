@@ -97,7 +97,7 @@ export async function boot(options: SystemOptions = {}): Promise<System> {
     ...(mounts.length ? ["nodefs"] : []),
     ["env", who],
     "sync",
-    "personalities",
+    ["personalities", who],
     "net",
     ...(options.services ? [["services", "headless"] as [string, string]] : []),
   ]);

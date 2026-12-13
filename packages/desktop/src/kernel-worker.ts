@@ -218,7 +218,7 @@ async function boot(supervisor: string): Promise<void> {
     // Named semaphores. Nothing at boot needs them; its code comes with the catalogue, so loading it fetches nothing.
     "sync",
     // The personalities: asked only for a start that is not a POSIX program's; it reads nothing until then.
-    "personalities",
+    ["personalities", userArg().trim()],
     // Sound: before the desktop, so that it works without one.
     "audio",
     // Sockets and names. Before the desktop, so that it works without one.
