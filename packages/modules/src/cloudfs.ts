@@ -14,8 +14,10 @@
 //     Each upload is conditional on the revision the change was made from; if the file changed elsewhere in the
 //     meantime, what was written here is saved beside it as "name (conflict <date>).ext" and both are shown.
 //     The page shows "Saving…" while anything waits, holds a reload or a shutdown until it is saved (`flush`),
-//     and warns before the tab closes. Deleting, renaming and moving go to Dropbox at once (a lock file never
-//     saved is renamed here alone).
+//     and warns before the tab closes. Renaming and moving go to Dropbox at once (a lock file never saved is
+//     renamed here alone). Deleting is done here at once and in Dropbox behind, as saving is: a folder removed
+//     with all it held goes as one delete, loose files together in batches, and a file only if Dropbox still has
+//     the revision removed here (one changed elsewhere meanwhile stays, and is shown again).
 //   - While connected and online, a request waits at Dropbox for any change (`list_folder/longpoll`); when one
 //     comes the changes are fetched at once and told to the watches, so open viewers show what changed elsewhere
 //     without waiting for their next use. `fsync` on a file waits for its save (fs 0.5.0's `sync`).
@@ -29,7 +31,7 @@
 // The page holds the tokens and hands this module an access token when asked (packages/abi/src/cloud-files.ts);
 // no token reaches a program.
 import {
-  Dropbox, DropboxError, err, folderPathProblem, FOLDERS_STATE_OPTION, FsChangeKinds as K, FsOpenFlags as F, HOME_OFFERS_OPTION, HOME_OPTION, HOME_PROVIDERS, homeOffers, ok,
+  Dropbox, DROPBOX_BATCH, DropboxError, err, folderPathProblem, FOLDERS_STATE_OPTION, FsChangeKinds as K, FsOpenFlags as F, HOME_OFFERS_OPTION, HOME_OPTION, HOME_PROVIDERS, homeOffers, ok,
   type Caller, type CloudFilesPort, type DesktopWimp, type DropboxEndpoints, type DropboxEntry, type DropboxSpace, type Fetch, type FromCloudFs, type FsDescriptorImpl,
   type FsDirEntry, type FsErrno, type FsFsStat, type FsStat, type HandedFolder, type Result, type ToCloudFs,
 } from "@ossys/abi";
@@ -46,6 +48,8 @@ export const FRESH_MS = 2000;
 export const QUIET_MS = 300;
 /** Uploads at once. */
 const PARALLEL = 4;
+/** Deletes go this long after the last removal (so that a whole tree removed goes as one delete of its folder). */
+export const DELETE_QUIET_MS = 1000;
 /** Files up to this size are read whole (and kept by hash); larger ones are read in pieces of RANGE. */
 const WHOLE_MOST = 64 * 1024 * 1024;
 const RANGE = 4 * 1024 * 1024;
@@ -55,6 +59,8 @@ const HELD_MOST = 256 * 1024 * 1024;
 const OFFLINE_RETRY_MS = 10_000;
 /** How long a request for changes waits at Dropbox (it adds up to 90 s of its own). */
 const LONGPOLL_S = 120;
+/** While saving, a change the longpoll tells of is fetched this long after (most are the saves themselves). */
+const ECHO_MS = 1000;
 /** After a request for changes fails other than by being offline, none is made for this long. */
 const LONGPOLL_RETRY_MS = 60_000;
 /** The listing is kept in the browser this long after the last change to it. */
@@ -80,15 +86,28 @@ interface FileNode extends Common {
   saved: number; lost?: boolean;
   writers: number; opens: number; uploading: Promise<void> | null; loading: Promise<FsErrno | null> | null;
 }
-/** A directory; `remote`: Dropbox has it (one made here is made there when it is saved, or by a file saved in it). */
-interface DirNode extends Common { kind: "directory"; children: Map<string, Node>; remote: boolean }
+/** A directory; `remote`: Dropbox has it (one made here is made there when it is saved, or by a file saved in it). `making`: being made there. */
+interface DirNode extends Common { kind: "directory"; children: Map<string, Node>; remote: boolean; making?: Promise<void> | null }
 type Node = FileNode | DirNode;
 
 const key = (name: string) => name.toLowerCase();
 const nsOf = (ms: number) => BigInt(Math.round(ms)) * 1_000_000n;
 
-/** What the browser keeps for an account between visits: the listing as Dropbox last gave it (and its cursor), and contents by hash. */
-export interface SavedTree { cursor: string; entries: [path: string, tag: "file" | "folder", rev?: string, hash?: string, size?: number, modified?: number][] }
+/**
+ * What the browser keeps for an account between visits: the listing as Dropbox last gave it (and its cursor), what was
+ * removed here and is still to be deleted there, and contents by hash.
+ */
+export interface SavedTree {
+  cursor: string;
+  entries: [path: string, tag: "file" | "folder", rev?: string, hash?: string, size?: number, modified?: number][];
+  deletes?: [path: string, tag: "file" | "folder", rev?: string][];
+}
+
+/**
+ * A delete waiting to go to Dropbox: something removed here, as Dropbox had it (`rev`: a file's revision then, sent as
+ * the condition, so a newer one made elsewhere is not deleted). `sending`: on its way.
+ */
+interface Del { path: string; tag: "file" | "folder"; rev: string | null; sending: boolean }
 export interface CloudCache {
   loadTree(account: string): Promise<SavedTree | null>;
   saveTree(account: string, tree: SavedTree): Promise<void>;
@@ -233,6 +252,17 @@ export class CloudTree {
   #timer: ReturnType<typeof setTimeout> | null = null;
   #urgent = false;
   readonly #flushes: ((left: number) => void)[] = [];
+  /** What was removed here and waits to be deleted in Dropbox, by `key` of its path; the send under way; when the last was removed. */
+  readonly #deletes = new Map<string, Del>();
+  #deleting: Promise<void> | null = null;
+  #deletedAt = 0;
+  /** Dropbox asked for a pause (too many writes): no delete goes before this. */
+  #deleteRetryAt = 0;
+  /** While a page of changes is taken in (with deletes waiting): each path's last entry in it. */
+  #pageLast: Map<string, DropboxEntry> | null = null;
+  /** Deletes wanted now (a rename waits for them), and who waits. */
+  #deletesNow = false;
+  readonly #afterDeletes: (() => void)[] = [];
   /** What could not be saved, since it was last taken (the Storage icon shows it). */
   #failed: string[] = [];
   #reported = "";
@@ -354,6 +384,9 @@ export class CloudTree {
       if (saved) {
         for (const [path, tag, rev, hash, size, modified] of saved.entries) this.#apply({ tag, path, name: path.slice(path.lastIndexOf("/") + 1), ...(rev ? { rev } : {}), ...(hash ? { hash } : {}), ...(size !== undefined ? { size } : {}), ...(modified !== undefined ? { modified } : {}) });
         this.#cursor = saved.cursor;
+        // (What was removed here and not yet deleted there goes on its way again.)
+        for (const [path, tag, rev] of saved.deletes ?? []) this.#deletes.set(key(path), { path, tag, rev: rev ?? null, sending: false });
+        if (this.#deletes.size) { this.#report(); this.#kick(0); }
       }
       return null;
     })();
@@ -382,7 +415,7 @@ export class CloudTree {
           try {
             for (let more = true; more;) {
               const page = await dbx.listMore(this.#cursor);
-              for (const e of page.entries) this.#apply(e);
+              this.#applyPage(page.entries);
               this.#cursor = page.cursor;
               more = page.more;
             }
@@ -395,7 +428,7 @@ export class CloudTree {
           const seen = new Set<Node>([this.root]);
           let page = await dbx.listAll();
           for (;;) {
-            for (const e of page.entries) this.#apply(e, seen);
+            this.#applyPage(page.entries, seen);
             if (!page.more) break;
             page = await dbx.listMore(page.cursor);
           }
@@ -429,7 +462,13 @@ export class CloudTree {
         while (!stop.signal.aborted && this.state === "online" && this.#cursor) {
           const r = await dbx.longpoll(this.#cursor, LONGPOLL_S, stop.signal);
           if (stop.signal.aborted) break;
-          if (r.changes) { this.#synced = 0; await this.#sync(); }
+          if (r.changes) {
+            // (Mostly this tree's own saves told back while it saves: a moment's wait gathers them into one look. Uses do
+            // not wait for the look, the listing being no older than FRESH_MS; changes do, as for any look.)
+            if (this.pending > 0) await (this.#o.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))))(ECHO_MS);
+            if (stop.signal.aborted) break;
+            await this.#sync();
+          }
           if (r.backoff) await (this.#o.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))))(r.backoff * 1000);
         }
       } catch (e) {
@@ -477,6 +516,17 @@ export class CloudTree {
     return n;
   }
 
+  /** A page of Dropbox's listing or changes, taken into the tree. */
+  #applyPage(entries: DropboxEntry[], seen?: Set<Node>): void {
+    if (this.#deletes.size) {
+      // (A path may come more than once, as it was and as it is: where something removed here waits to be deleted, only
+      // the last decides whether it changed elsewhere since.)
+      this.#pageLast = new Map();
+      for (const e of entries) this.#pageLast.set(key(e.path), e);
+    }
+    try { for (const e of entries) this.#apply(e, seen); } finally { this.#pageLast = null; }
+  }
+
   /** One entry of Dropbox's listing or changes, taken into the tree (`seen` collects what a whole listing names). */
   #apply(e: DropboxEntry, seen?: Set<Node>): void {
     const parts = e.path.split("/").filter(Boolean);
@@ -486,6 +536,7 @@ export class CloudTree {
       if (n) this.#removeRemote(n);
       return;
     }
+    if (this.#deletes.size && this.#removedHere(e)) return;
     let dir = this.root;
     for (const part of parts.slice(0, -1)) {
       let next = dir.children.get(key(part));
@@ -535,6 +586,8 @@ export class CloudTree {
       this.#detach(n);
       return;
     }
+    // (A directory made here and not yet in Dropbox is not the one deleted there: removed, then made again.)
+    if (!n.remote && (this.#queue.has(n) || n.making)) return;
     n.remote = false;
     for (const c of [...n.children.values()]) this.#removeRemote(c);
     if (n.children.size === 0) this.#detach(n);
@@ -576,7 +629,8 @@ export class CloudTree {
         }
       };
       walk(this.root);
-      void this.#o.cache?.saveTree(this.#account, { cursor: this.#cursor!, entries });
+      const deletes = [...this.#deletes.values()].map((d): [string, "file" | "folder", string?] => d.rev ? [d.path, d.tag, d.rev] : [d.path, d.tag]);
+      void this.#o.cache?.saveTree(this.#account, { cursor: this.#cursor!, entries, ...(deletes.length ? { deletes } : {}) });
     }, SAVE_TREE_MS);
   }
 
@@ -676,18 +730,40 @@ export class CloudTree {
   #pump(): void {
     if (this.state !== "online") {
       // (Offline: Dropbox is asked again now and then, and the saving goes on when it answers. Without a token: when the page has one.)
-      if (this.state === "offline" && this.#queue.size > 0) {
+      if (this.state === "offline" && this.#queue.size + this.#deletes.size > 0) {
         this.#kick(OFFLINE_RETRY_MS);
         if (this.#dbx && this.#now() - this.#tried >= OFFLINE_RETRY_MS) void this.#sync().then(() => { if (this.state === "online") this.#pump(); });
       }
+      for (const done of this.#afterDeletes.splice(0)) done();
       this.#flushed();
       return;
     }
     const now = this.#now();
     let later = Infinity;
-    for (const n of [...this.#queue]) {
+    // Deletes first, a send at a time, and never beside other writes: Dropbox takes a lock for each write, and refuses
+    // writes made together as too many. While deletes are due, nothing more is started; they go once nothing is on its way.
+    let holding = this.#deleting !== null;
+    if (!holding && this.#deletes.size > 0) {
+      const wait = Math.max(this.#urgent || this.#deletesNow ? 0 : this.#deletedAt + DELETE_QUIET_MS, this.#deleteRetryAt) - now;
+      if (wait > 0) later = wait;
+      else {
+        holding = true;
+        if (this.#inflight === 0) {
+          this.#deletesNow = false;
+          this.#deleting = this.#sendDeletes().finally(() => {
+            this.#deleting = null;
+            for (const done of this.#afterDeletes.splice(0)) done();
+            this.#saveSoon();
+            this.#pump();
+          });
+        }
+      }
+    }
+    for (const n of holding ? [] : [...this.#queue]) {
       if (this.#inflight >= PARALLEL) break;
       if (n.gone) { this.#queue.delete(n); continue; }
+      // (Not while a delete waits at its name, above it or below it: that goes first.)
+      if (this.#deletes.size && this.#deleteAround(n)) continue;
       if (n.kind === "regular") {
         if (n.writers > 0 || !n.dirty) { this.#queue.delete(n); continue; }
         if (n.uploading) continue;
@@ -778,6 +854,8 @@ export class CloudTree {
 
   async #makeFolder(d: DirNode): Promise<void> {
     this.#inflight += 1;
+    let done!: () => void;
+    d.making = new Promise<void>((r) => { done = r; });
     try {
       await this.#mutate(() => this.#dbx!.createFolder(this.pathOf(d))).catch((e: unknown) => { if (!conflicted(e)) throw e; });
       for (let n: DirNode | null = d; n; n = n.parent) n.remote = true;
@@ -785,14 +863,172 @@ export class CloudTree {
       if (e instanceof DropboxError && (e.kind === "offline" || e.kind === "auth" || e.kind === "busy")) { this.#failedWith(e, "making a folder"); if (!d.gone) this.#queue.add(d); }
       else this.#o.log(`${this.pathOf(d)}: the folder could not be made in Dropbox: ${e instanceof Error ? e.message : String(e)}`, 3);
     } finally {
+      d.making = null;
+      done();
       this.#inflight -= 1;
       this.#saveSoon();
       this.#pump();
     }
   }
 
-  /** How many changes wait to be saved. */
-  get pending(): number { return this.#queue.size + this.#inflight; }
+  /** How many changes wait to be saved (deletes among them). */
+  get pending(): number { return this.#queue.size + this.#inflight + this.#deletes.size; }
+
+  // --- Deleting, behind ---------------------------------------------------------------------------------
+
+  /** Something removed here that Dropbox has: its delete waits (DELETE_QUIET_MS after the last removal) with the others. */
+  #queueDelete(path: string, tag: Del["tag"], rev: string | null): void {
+    this.#deletes.set(key(path), { path, tag, rev, sending: false });
+    this.#deletedAt = this.#now();
+    if (!this.#timer) this.#kick(DELETE_QUIET_MS);
+    this.#report();
+    this.#saveSoon();
+  }
+
+  /** The deletes waiting at `path` and at the folders above it, nearest last. */
+  #deletesOver(path: string): Del[] {
+    const parts = key(path).split("/").filter(Boolean), out: Del[] = [];
+    for (let i = 1; i <= parts.length; i++) { const d = this.#deletes.get(`/${parts.slice(0, i).join("/")}`); if (d) out.push(d); }
+    return out;
+  }
+  #deletesUnder(path: string): boolean {
+    const at = `${key(path)}/`;
+    for (const k of this.#deletes.keys()) if (k.startsWith(at)) return true;
+    return false;
+  }
+  /** A delete waits at the node's name, above it or below it. */
+  #deleteAround(n: Node): boolean {
+    const path = this.pathOf(n);
+    return this.#deletesOver(path).length > 0 || this.#deletesUnder(path);
+  }
+
+  /** Forgets the deletes at `path` (and under it, with `under`), but one on its way. */
+  #dropDeletes(path: string, under: boolean): void {
+    const at = key(path);
+    for (const [k, d] of [...this.#deletes]) if (!d.sending && (k === at || (under && k.startsWith(`${at}/`)))) this.#deletes.delete(k);
+    this.#report();
+  }
+
+  /**
+   * An entry from Dropbox at a path removed here whose delete has not gone yet. As Dropbox had it when removed (the same
+   * revision of a file, or the folder): passed over (true), and still deleted. Newer, or new under a folder removed
+   * here: changed elsewhere meanwhile, so it stays: its delete, and those of the folders holding it, are given up, and
+   * it is shown again (false). (What else those folders held keeps its own delete.)
+   */
+  #removedHere(e: DropboxEntry): boolean {
+    const over = this.#deletesOver(e.path);
+    if (over.length === 0) return false;
+    const last = this.#pageLast?.get(key(e.path));
+    if (last && last !== e) return true;
+    const self = over.at(-1)!;
+    if (key(self.path) === key(e.path) && self.tag === e.tag && (e.tag === "folder" || self.rev === (e.rev ?? null))) return true;
+    for (const d of over) if (!d.sending) this.#deletes.delete(key(d.path));
+    this.#o.log(`${e.path} changed in Dropbox since it was deleted here: it is kept, and shown again`, 4);
+    this.#report();
+    return false;
+  }
+
+  /**
+   * A file made here at a name whose delete has not gone (removed, then made again): the delete is given up, and the new
+   * file is saved over Dropbox's as an update of the revision removed, so one changed elsewhere meanwhile still conflicts
+   * and is kept. Not under a folder whose delete waits: that one goes first.
+   */
+  #reuse(f: FileNode): void {
+    const path = this.pathOf(f), d = this.#deletes.get(key(path));
+    if (!d || d.sending || d.tag !== "file" || this.#deletesOver(path).length !== 1) return;
+    this.#deletes.delete(key(path));
+    f.rev = d.rev;
+    this.#report();
+  }
+
+  /** Sends the deletes waiting at, above or below these paths now, and waits for them (a rename needs them gone first). */
+  async #deletesFirst(...paths: string[]): Promise<void> {
+    const around = () => paths.some((p) => this.#deletesOver(p).length > 0 || this.#deletesUnder(p));
+    for (let tries = 0; this.#deletes.size && around() && this.state === "online" && tries < 3; tries++) {
+      this.#deletesNow = true;
+      const after = new Promise<void>((done) => this.#afterDeletes.push(done));
+      this.#pump();
+      await after;
+    }
+  }
+
+  /**
+   * The deletes waiting, in as few calls as can be: what a folder deleted with it covers is not sent; one goes alone
+   * (delete_v2), more in batches (delete_batch). A file goes on condition that Dropbox still has the revision removed
+   * here. A folder cannot be: the listing is brought up to date first, and a folder that gained or changed anything
+   * elsewhere since is kept (#removedHere).
+   */
+  async #sendDeletes(): Promise<void> {
+    const stale = () => this.#now() - this.#synced >= FRESH_MS;
+    if (stale() && [...this.#deletes.values()].some((d) => d.tag === "folder")) await this.#sync();
+    if (this.state !== "online" || !this.#dbx) return;
+    const tops = [...this.#deletes.values()].filter((d) => this.#deletesOver(d.path).length === 1);
+    let again = false, deleted = false;
+    for (let i = 0; i < tops.length && this.state === "online"; i += DROPBOX_BATCH) {
+      const some = tops.slice(i, i + DROPBOX_BATCH);
+      for (const d of some) d.sending = true;
+      let answers: (string | null)[];
+      try {
+        answers = await this.#mutate(async () => {
+          if (some.length > 1) return this.#dbx!.removeBatch(some.map((d) => ({ path: d.path, rev: d.tag === "file" ? d.rev : null })));
+          const d = some[0]!;
+          try { await this.#dbx!.remove(d.path, d.tag === "file" ? d.rev : null); return [null]; } catch (e) {
+            if (e instanceof DropboxError && e.kind === "call") return [e.summary];
+            throw e;
+          }
+        });
+      } catch (e) {
+        // (Offline, no token, busy: they stay, and are sent again as uploads are.)
+        for (const d of some) d.sending = false;
+        this.#failedWith(e, "deleting in Dropbox");
+        if (e instanceof DropboxError && e.kind === "busy") again = true;
+        else if (!(e instanceof DropboxError && (e.kind === "offline" || e.kind === "auth"))) await this.#refused(some.map((d) => [d, e instanceof DropboxError ? e.summary : String(e)]));
+        break;
+      }
+      const refused: [Del, string][] = [];
+      some.forEach((d, n) => {
+        d.sending = false;
+        const why = answers[n] ?? null;
+        if (why === null || /not_found/.test(why)) {
+          // (Deleted, or not there to delete: either way gone, with whatever a folder held.)
+          deleted = true;
+          if (this.#deletes.get(key(d.path)) === d) this.#deletes.delete(key(d.path));
+          if (d.tag === "folder") this.#dropDeletes(d.path, true);
+        } else if (/too_many_write_operations/.test(why)) again = true;
+        else refused.push([d, why]);
+      });
+      if (refused.length) await this.#refused(refused);
+    }
+    if (deleted) { this.#spaceTried = -Infinity; if (this.#space) this.#space.at = -Infinity; }
+    if (again) this.#deleteRetryAt = this.#now() + 5000;
+    this.#report();
+  }
+
+  /**
+   * Deletes Dropbox refused (other than as not found, or busy): given up, said as a failed save is, and what Dropbox has
+   * there shown again (a folder's contents too, but what else was removed in it, which is still deleted alone).
+   */
+  async #refused(ds: [Del, string][]): Promise<void> {
+    for (const [d, why] of ds) {
+      if (this.#deletes.get(key(d.path)) === d) this.#deletes.delete(key(d.path));
+      this.#failed.push(`${d.path}: not deleted in Dropbox (${why}); it is shown again`);
+      this.#o.log(`${d.path} could not be deleted in Dropbox (${why}): it is shown again`, 3);
+    }
+    await this.#mutate(async () => {
+      for (const [d] of ds) {
+        try {
+          const now = await this.#dbx!.metadata(d.path);
+          if (!now) continue;
+          this.#apply(now);
+          if (now.tag === "folder") for (let page = await this.#dbx!.listAll(now.path); ; page = await this.#dbx!.listMore(page.cursor)) {
+            this.#applyPage(page.entries);
+            if (!page.more) break;
+          }
+        } catch { this.#synced = 0; }
+      }
+    }).catch(() => {});
+    this.#report();
+  }
 
   /** Tells the page how many wait (and what failed), when that changes. */
   #report(): void {
@@ -834,6 +1070,9 @@ export class CloudTree {
     for (let tries = 0; f.saved < want && f.dirty && !f.gone && !f.lost;) {
       if (f.uploading) { await f.uploading; continue; }
       if (this.state !== "online" || tries++ >= 3) return "io";
+      // (A delete waiting at its name, or of a folder holding it, goes first, or it would take this save with it.)
+      if (this.#deletes.size) { await this.#deletesFirst(this.pathOf(f)); if (this.#deleteAround(f)) continue; }
+      if (f.uploading) continue;
       this.#queue.delete(f);
       await this.#upload(f);
     }
@@ -905,6 +1144,7 @@ export class CloudTree {
       f.mode = mode & 0o777 || 0o644;
       w.value.parent.children.set(key(f.name), f);
       w.value.parent.mtimeMs = this.#now();
+      if (this.#deletes.size) this.#reuse(f);
       told(f, K.create);
       node = f;
     } else if ((flags & F.create) && (flags & F.exclusive)) return err("exist");
@@ -958,14 +1198,15 @@ export class CloudTree {
     if (!n || n === this.root || w.value.name === "") return err(n ? "busy" : "noent");
     if (directory !== (n.kind === "directory")) return err(directory ? "notdir" : "isdir");
     if (n.kind === "directory" && n.children.size > 0) return err("notempty");
+    // (An upload, or the making of a folder, under way ends first: what reached Dropbox is what is deleted.)
     await this.#settle(n);
-    const remote = n.kind === "regular" ? n.rev !== null : n.remote;
-    if (remote) {
-      try { await this.#mutate(() => this.#dbx!.remove(this.pathOf(n))); } catch (e) {
-        if (!missing(e)) { this.#failedWith(e, `deleting ${this.pathOf(n)}`); return err(errnoOf(e)); }
-      }
-    }
+    if (n.kind === "directory") while (n.making) await n.making;
+    if (n.gone) return err("noent");
+    // Gone here at once; in Dropbox behind, with the others (a file or folder never saved there needs nothing).
+    const at = this.pathOf(n), rev = n.kind === "regular" ? n.rev : null;
+    const remote = n.kind === "regular" ? rev !== null : n.remote;
     this.#detach(n);
+    if (remote) this.#queueDelete(at, n.kind === "regular" ? "file" : "folder", rev);
     this.#saveSoon();
     this.#report();
     return ok(undefined);
@@ -994,6 +1235,8 @@ export class CloudTree {
     await this.#settle(src);
     if (target && target !== src) await this.#settle(target);
     const toPath = `${this.pathOf(dir)}/${name}`;
+    // (A delete waiting at either name, above it or below it goes first: a move would carry what it is to delete, or meet it.)
+    if (this.#deletes.size) await this.#deletesFirst(this.pathOf(src), toPath);
     const there = target && target !== src ? (target.kind === "regular" ? target.rev !== null : target.remote) : false;
     const here = src.kind === "regular" ? src.rev !== null : src.remote;
     try {
@@ -1028,6 +1271,7 @@ export class CloudTree {
     tell(dir, K.movedTo, name, src.kind === "directory", cookie);
     tell(src, K.moveSelf);
     // (A file waiting to be saved is saved under its new name.)
+    if (src.kind === "regular" && src.rev === null && this.#deletes.size) this.#reuse(src);
     if (src.kind === "regular" && src.dirty && src.writers === 0) this.#want(src);
     this.#saveSoon();
     return ok(undefined);
@@ -1276,7 +1520,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.4.2", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.5.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     exports: ["ossys:fs/cloud@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {

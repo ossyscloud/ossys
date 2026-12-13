@@ -99,6 +99,8 @@ export type DropboxWriteMode = { update: string } | "add" | "overwrite";
 
 /** Uploads larger than this go up in pieces of this size (an upload session); one call takes at most 150 MB. */
 export const DROPBOX_PIECE = 8 * 1024 * 1024;
+/** The most entries one batch call takes. */
+export const DROPBOX_BATCH = 1000;
 /** How many times a call is tried again when Dropbox asks to wait (429, 503), the wait doubling from a second unless Dropbox names one. */
 const TRIES = 5;
 /** How long a call may wait for Dropbox's answer to begin (more for what it sends: see #call). */
@@ -114,6 +116,17 @@ function entry(raw: Raw): DropboxEntry {
     ...(raw.content_hash ? { hash: raw.content_hash } : {}),
     ...(raw.client_modified ? { modified: Date.parse(raw.client_modified) } : {}),
   };
+}
+
+/** A union's tags, outermost first, as Dropbox writes an error summary: {".tag": "path_lookup", "path_lookup": {".tag": "not_found"}} is "path_lookup/not_found". */
+export function tagsOf(x: unknown): string {
+  const out: string[] = [];
+  for (let at = x as Record<string, unknown> | undefined; at && typeof at === "object" && typeof at[".tag"] === "string" && out.length < 8;) {
+    const tag = at[".tag"] as string;
+    out.push(tag);
+    at = at[tag] as Record<string, unknown> | undefined;
+  }
+  return out.join("/");
 }
 
 /** A content call's argument, for its header: JSON with nothing past ASCII (Dropbox's rule for Dropbox-API-Arg). */
@@ -195,9 +208,9 @@ export class Dropbox {
     });
   }
 
-  /** Everything under the app folder, a page at a time (then `listMore` with the cursor until `more` is false). */
-  async listAll(): Promise<DropboxPage> {
-    const r = await this.#rpc<{ entries: Raw[]; cursor: string; has_more: boolean }>("files/list_folder", { path: "", recursive: true, include_deleted: false, limit: 2000 });
+  /** Everything under the app folder (or under `path` in it), a page at a time (then `listMore` with the cursor until `more` is false). */
+  async listAll(path = ""): Promise<DropboxPage> {
+    const r = await this.#rpc<{ entries: Raw[]; cursor: string; has_more: boolean }>("files/list_folder", { path, recursive: true, include_deleted: false, limit: 2000 });
     return { entries: r.entries.map(entry), cursor: r.cursor, more: r.has_more };
   }
 
@@ -259,7 +272,27 @@ export class Dropbox {
     }
   }
 
-  async remove(path: string): Promise<void> { await this.#rpc("files/delete_v2", { path }); }
+  /** Deletes a file or a folder with everything in it; a file only if it is still revision `rev`, when given (Dropbox takes none for a folder). */
+  async remove(path: string, rev?: string | null): Promise<void> { await this.#rpc("files/delete_v2", { path, ...(rev ? { parent_rev: rev } : {}) }); }
+
+  /**
+   * Deletes several at once (at most DROPBOX_BATCH; files only if still at `rev`): `files/delete_batch`, a job Dropbox
+   * runs behind, asked after with `delete_batch/check`. For each, in order, null once deleted, or why not as Dropbox
+   * says it ("path_lookup/not_found", "too_many_write_operations"). The whole job refused is `busy` for too many writes
+   * at once, else `call`.
+   */
+  async removeBatch(entries: { path: string; rev?: string | null }[]): Promise<(string | null)[]> {
+    type Status = { ".tag"?: string; async_job_id?: string; entries?: { ".tag"?: string; failure?: unknown }[] };
+    let s = await this.#rpc<Status>("files/delete_batch", { entries: entries.map((e) => ({ path: e.path, ...(e.rev ? { parent_rev: e.rev } : {}) })) });
+    const job = s.async_job_id;
+    for (let wait = 100; job && (s[".tag"] === "async_job_id" || s[".tag"] === "in_progress"); wait = Math.min(wait * 2, 2000)) {
+      await this.#sleep(wait);
+      s = await this.#rpc<Status>("files/delete_batch/check", { async_job_id: job });
+    }
+    if (s[".tag"] === "complete") return entries.map((_, i) => { const r = s.entries?.[i]; return r?.[".tag"] === "success" ? null : tagsOf(r?.failure) || "unknown"; });
+    const why = tagsOf(s) || "the batch was not done";
+    throw new DropboxError(/too_many_write_operations/.test(why) ? "busy" : "call", why);
+  }
 
   async move(from: string, to: string): Promise<DropboxEntry> {
     return entry((await this.#rpc<{ metadata: Raw }>("files/move_v2", { from_path: from, to_path: to, autorename: false, allow_ownership_transfer: false })).metadata);

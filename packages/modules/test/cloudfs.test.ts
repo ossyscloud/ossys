@@ -1,7 +1,8 @@
 // CloudFS against a stand-in for Dropbox: /home as the app folder, brought up to date before use,
 // saved behind on close, conflicts kept beside, offline read-only from the copy kept here, a token renewed when
 // Dropbox refuses it, a second visit that asks only for what changed, fsync waiting for the save, changes made
-// elsewhere told as they happen (longpoll), and Disconnect forgetting what the browser kept.
+// elsewhere told as they happen (longpoll), Disconnect forgetting what the browser kept, and deletes made here at once
+// and in Dropbox behind, combined, never losing or bringing back a file.
 import { DROPBOX, spaceOf, FsChangeKinds as K, FsOpenFlags as F, type Caller, type FromCloudFs, type FsChange, type FsDescriptorImpl, type FsFsStat } from "@ossys/abi";
 import { afterEach, describe, expect, it } from "vitest";
 import { CloudDir, CloudTree, FRESH_MS, SPACE_FRESH_MS, type CloudCache, type SavedTree } from "../src/cloudfs.ts";
@@ -48,7 +49,10 @@ function setUp(dropbox: FakeDropbox, cache: CloudCache | null = null) {
   };
   const names = async (path = ".") => (await value<{ name: string }[]>((await value<FsDescriptorImpl>(root.openAt(path, F.read | F.directory, 0, caller))).readDir(caller))).map((e) => e.name).sort();
   const later = () => { clock.t += FRESH_MS + 1; };
-  return { tree, root, clock, said, write, read, names, later };
+  const rm = (path: string) => value(root.unlinkAt(path, caller));
+  const rmdir = (path: string) => value(root.removeDirAt(path, caller));
+  const deletes = () => dropbox.calls.filter((c) => c.startsWith("files/delete"));
+  return { tree, root, clock, said, write, read, names, later, rm, rmdir, deletes };
 }
 
 /** A cache in memory, as OPFS keeps one. */
@@ -247,5 +251,179 @@ describe("CloudFS", () => {
     const u = setUp(down);
     await u.names().catch(() => {});
     expect((await value<FsFsStat>(u.root.statFs!(caller))).blocks).toBe(0n);
+  });
+});
+
+
+describe("CloudFS's deletes, made here at once and in Dropbox behind", () => {
+  const tree3 = (dropbox: FakeDropbox) => { for (const d of ["d0", "d1"]) for (const f of ["a", "b"]) dropbox.touch(`/t/${d}/${f}.txt`, f); };
+
+  it("combines them: a folder removed with all it held is one delete, loose files one batch; nothing for what Dropbox never had", async () => {
+    const dropbox = new FakeDropbox();
+    tree3(dropbox);
+    for (const f of ["a", "b", "c"]) dropbox.touch(`/loose/${f}.txt`, f);
+    const { tree, root, write, names, rm, rmdir, deletes } = setUp(dropbox);
+    const watch = await value<FsDescriptorImpl>(root.watchAt!("loose", K.delete, caller));
+    await write("t/d0/new.txt", "never saved");
+    for (const d of ["d0", "d1"]) { for (const f of ["a", "b"]) await rm(`T/${d.toUpperCase()}/${f.toUpperCase()}.TXT`); }
+    await rm("t/d0/new.txt");
+    for (const d of ["d0", "d1"]) await rmdir(`t/${d}`);
+    await rmdir("t");
+    await rm("loose/a.txt");
+    await rm("loose/b.txt");
+    // Gone here at once (and told), still in Dropbox, and waiting.
+    expect(await names()).toEqual(["loose"]);
+    expect((await value<FsChange[]>(watch.takeChanges!(4096, false, caller))).map((c) => c.name)).toEqual(["a.txt", "b.txt"]);
+    expect(dropbox.files.size).toBe(7);
+    expect(tree.pending).toBeGreaterThan(0);
+    expect(await tree.flush()).toBe(0);
+    // One batch of three (the folder /t, a.txt, b.txt), asked after once; the never-saved file cost nothing.
+    expect(deletes()).toEqual(["files/delete_batch", "files/delete_batch/check"]);
+    expect([...dropbox.files.keys()]).toEqual(["/loose/c.txt"]);
+    expect([...dropbox.folders.keys()]).toEqual(["/loose"]);
+    // One alone goes by delete_v2.
+    await rm("loose/c.txt");
+    await tree.flush();
+    expect(deletes().slice(2)).toEqual(["files/delete_v2"]);
+    expect(dropbox.files.size).toBe(0);
+  });
+
+  it("a reload while they wait neither brings the files back nor forgets their deletes", async () => {
+    const dropbox = new FakeDropbox();
+    tree3(dropbox);
+    const cache = memoryCache();
+    const first = setUp(dropbox, cache);
+    await first.rm("t/d0/a.txt");
+    await first.rm("t/d0/b.txt");
+    await first.rmdir("t/d0");
+    await new Promise((done) => setTimeout(done, 2100)); // (the listing is kept two seconds after it changes)
+    first.tree.close();
+    expect(dropbox.files.size).toBe(4);
+    // (A cursor Dropbox no longer knows: the whole listing again, which still names what was removed.)
+    cache.trees.get("dbid:fake")!.cursor = "999";
+    const second = setUp(dropbox, cache);
+    expect(await second.names("t")).toEqual(["d1"]);
+    expect(second.tree.pending).toBe(3); // (the folder and its two files: one delete when sent)
+    expect(await second.tree.flush()).toBe(0);
+    expect(dropbox.folders.has("/t/d0") || dropbox.files.has("/t/d0/a.txt")).toBe(false);
+    expect(dropbox.files.size).toBe(2);
+  });
+
+  it("removed, then made again at the same name: a file replaces the file; otherwise the delete goes first", async () => {
+    const dropbox = new FakeDropbox();
+    for (const f of ["f", "g", "d/x"]) dropbox.touch(`/${f}`, "old");
+    const { tree, root, write, rm, rmdir, deletes, names, later } = setUp(dropbox);
+    await value(root.createDirAt("h", 0o755, caller));
+    await tree.flush();
+    await rm("f");
+    await write("f", "new"); // file → file: the delete is given up; an update of the revision removed
+    await rm("g");
+    await value(root.createDirAt("g", 0o755, caller)); // file → directory
+    await rmdir("h");
+    await write("h", "now a file"); // directory → file
+    await rm("d/x");
+    await rmdir("d");
+    await value(root.createDirAt("d", 0o755, caller)); // a directory made again, with a new file
+    await write("d/y", "y");
+    expect(await tree.flush()).toBe(0);
+    expect(deletes()).toEqual(["files/delete_batch", "files/delete_batch/check"]); // (g, h and d: f's was given up)
+    expect(dropbox.text("/f")).toBe("new");
+    expect(dropbox.folders.has("/g") && !dropbox.files.has("/g")).toBe(true);
+    expect(dropbox.text("/h")).toBe("now a file");
+    expect(dropbox.text("/d/y")).toBe("y");
+    expect(dropbox.files.has("/d/x")).toBe(false);
+    // fsync of a file in a directory made again: the old directory's delete goes first, not after.
+    await rm("d/y");
+    await rmdir("d");
+    await value(root.createDirAt("d", 0o755, caller));
+    const log = await value<FsDescriptorImpl>(root.openAt("d/log", F.write | F.create, 0o644, caller));
+    await value(log.write(utf8.encode("kept"), caller));
+    await value(log.sync!(false, caller));
+    await log.drop?.();
+    expect(await tree.flush()).toBe(0);
+    expect(dropbox.text("/d/log")).toBe("kept");
+
+
+    expect([...dropbox.files.values()].some((f) => f.path.includes("conflict"))).toBe(false);
+    // A directory made again after its delete went, then told of that delete: the new one stays, and is made.
+    tree.close(); // (no longpoll to hear of the delete before the directory is made again)
+    await rmdir("g");
+    await tree.flush();
+    await value(root.createDirAt("G", 0o755, caller));
+    later();
+    expect(await names()).toContain("G");
+    await tree.flush();
+    expect(dropbox.folders.has("/g")).toBe(true);
+  });
+
+  it("a rename waits for the deletes at its names: onto a name removed, and a folder some of whose files were removed", async () => {
+    const dropbox = new FakeDropbox();
+    for (const f of ["a", "b", "D/x", "D/y"]) dropbox.touch(`/${f}`, f);
+    const { tree, root, rm, names } = setUp(dropbox);
+    await rm("a");
+    await value(root.renameAt("b", "a", caller));
+    await rm("D/x");
+    await value(root.renameAt("D", "E", caller));
+    expect(await tree.flush()).toBe(0);
+    expect(dropbox.text("/a")).toBe("b");
+    expect([...dropbox.files.keys()].sort()).toEqual(["/a", "/e/y"]);
+    expect(await names("E")).toEqual(["y"]);
+  });
+
+  it("what changed elsewhere since it was removed here is kept, and shown again", async () => {
+    const dropbox = new FakeDropbox();
+    for (const f of ["f", "g", "D/x"]) dropbox.touch(`/${f}`, "old");
+    const { tree, rm, rmdir, names, later } = setUp(dropbox);
+    await rm("f");
+    await rm("D/x");
+    await rmdir("D");
+    // Heard of before the delete goes: f's delete, and the folder's, are given up (D/x's own still goes).
+    dropbox.touch("/f", "theirs");
+    dropbox.touch("/D/new", "theirs");
+    later();
+    expect(await names()).toEqual(["D", "f", "g"]);
+    expect(await names("D")).toEqual(["new"]);
+    await tree.flush();
+    expect(dropbox.text("/f")).toBe("theirs");
+    expect([...dropbox.files.keys()].sort()).toEqual(["/d/new", "/f", "/g"]);
+    // Not heard of before it goes: the delete is on condition of the revision removed, so Dropbox refuses it.
+    tree.close(); // (no longpoll to hear of it first)
+    await rm("g");
+    dropbox.touch("/g", "theirs");
+    await tree.flush();
+    expect(dropbox.text("/g")).toBe("theirs");
+    expect(tree.takeFailures()).toEqual([expect.stringMatching(/^\/g: not deleted in Dropbox .*shown again/)]);
+    expect(await names()).toEqual(["D", "f", "g"]);
+  });
+
+  it("refused: said, and shown again; offline: kept until Dropbox answers; already gone: done; an upload under way ends first", async () => {
+    const dropbox = new FakeDropbox();
+    for (const f of ["keep", "a", "b", "c"]) dropbox.touch(`/${f}`, f);
+    const { tree, clock, write, rm, names } = setUp(dropbox);
+    dropbox.refuse.set("/keep", "path_write/disallowed_name");
+    await rm("keep");
+    await rm("c");
+    dropbox.removeElsewhere("/c");
+    expect(await tree.flush()).toBe(0);
+    expect(tree.takeFailures()).toEqual([expect.stringMatching(/^\/keep: not deleted in Dropbox \(path_write\/disallowed_name\)/)]);
+    expect(await names()).toEqual(["a", "b", "keep"]);
+    // Offline: the delete waits, counted, and goes when Dropbox answers again.
+    await rm("a");
+    dropbox.down = true;
+    expect(await tree.flush()).toBe(1);
+    expect(tree.state).toBe("offline");
+    dropbox.down = false;
+    clock.t += 10_001;
+    expect(await names()).toEqual(["b", "keep"]);
+    expect(await tree.flush()).toBe(0);
+    expect(dropbox.files.has("/a")).toBe(false);
+    // Removed while its upload is under way: what reached Dropbox is deleted, nothing brought back.
+    await write("up", "up");
+    const flushing = tree.flush();
+    await rm("up");
+    await flushing;
+    await tree.flush();
+    expect(dropbox.files.has("/up")).toBe(false);
+    expect([...dropbox.files.keys()].sort()).toEqual(["/b", "/keep"]);
   });
 });

@@ -1,7 +1,7 @@
 // A stand-in for Dropbox, as much of its HTTP API as CloudFS and the page use, written to Dropbox's
 // documentation: an app folder held in memory, a cursor over its changes, conditional uploads (with conflicts),
-// upload sessions, moves, deletes, the space, a longpoll that answers when anything changes (with `backoff` if set),
-// and OAuth's token endpoint (any code gives tokens; any refresh token
+// upload sessions, moves, deletes (one, or a batch run as a job, conditional on a file's revision), the space, a
+// longpoll that answers when anything changes (with `backoff` if set), and OAuth's token endpoint (any code gives tokens; any refresh token
 // it gave out gives a new access token). `handle` answers a Request; `listen` serves it over HTTP with CORS, for
 // the browser test. `touch` changes a file as another computer would.
 import { createHash } from "node:crypto";
@@ -38,6 +38,12 @@ export class FakeDropbox {
   down = false;
   /** What get_space_usage says of the allocation (an individual account of 2 GiB unless a test sets another, such as a team's). */
   allocation: Record<string, unknown> = { ".tag": "individual", allocated: 2 ** 31 };
+  /** Milliseconds every call waits before it is answered (the longpoll aside), as the network and Dropbox would take. */
+  latency = 0;
+  /** Deletes of these paths (lower case) refused, with this summary ("path_write/disallowed_name"). */
+  readonly refuse = new Map<string, string>();
+  /** The batch jobs launched, by id: what each entry's delete answered. */
+  readonly #jobs = new Map<string, unknown[]>();
   /** Who is connected, as get_current_account says. */
   who = { name: "Ann Example", email: "ann@example.test" };
 
@@ -110,6 +116,7 @@ export class FakeDropbox {
       return this.#longpoll(Number(arg.cursor), arg.timeout ?? 30, req.signal, json);
     }
     this.calls.push(name);
+    if (this.latency && name !== "oauth2/token") await new Promise((done) => setTimeout(done, this.latency));
     if (name === "oauth2/token") {
       const form = new URLSearchParams(await req.text());
       if (form.get("grant_type") === "refresh_token" && !this.#refresh.has(form.get("refresh_token") ?? "")) return json({ error: "invalid_grant", error_description: "refresh token is invalid or revoked" }, 400);
@@ -135,7 +142,11 @@ export class FakeDropbox {
     switch (name) {
       case "users/get_space_usage": return json({ used: [...this.files.values()].reduce((n, f) => n + f.data.length, 0), allocation: this.allocation });
       case "users/get_current_account": return json({ account_id: "dbid:fake", name: { display_name: this.who.name }, email: this.who.email });
-      case "files/list_folder": return json(this.#listing(0));
+      case "files/list_folder": {
+        const listing = this.#listing(0), at = p("path").toLowerCase();
+        if (at) listing.entries = listing.entries.filter((e) => e.path_lower === at || e.path_lower.startsWith(`${at}/`));
+        return json(listing);
+      }
       case "files/get_metadata": {
         const lower = p("path").toLowerCase();
         if (!this.files.has(lower) && !this.folders.has(lower)) return fail("path/not_found");
@@ -176,11 +187,23 @@ export class FakeDropbox {
         return json({ metadata: { name: p("path").slice(p("path").lastIndexOf("/") + 1), path_display: p("path"), path_lower: p("path").toLowerCase() } });
       }
       case "files/delete_v2": {
-        const lower = p("path").toLowerCase();
-        if (!this.files.has(lower) && !this.folders.has(lower)) return fail("path_lookup/not_found");
-        for (const k of [...this.files.keys()]) if (k === lower || k.startsWith(`${lower}/`)) { this.files.delete(k); this.#change({ lower: k, tag: "deleted" }); }
-        for (const k of [...this.folders.keys()]) if (k === lower || k.startsWith(`${lower}/`)) { this.folders.delete(k); this.#change({ lower: k, tag: "deleted" }); }
-        return json({ metadata: {} });
+        const why = this.#delete(p("path"), arg.parent_rev as string | undefined);
+        return why ? fail(why) : json({ metadata: {} });
+      }
+      case "files/delete_batch": {
+        // (Run as a job: its answers are asked for with delete_batch/check, as Dropbox mostly does.)
+        const id = `job${++this.#rev}`;
+        this.#jobs.set(id, (arg.entries as { path: string; parent_rev?: string }[]).map((e) => {
+          const why = this.#delete(e.path, e.parent_rev);
+          if (!why) return { ".tag": "success", metadata: {} };
+          const [a, b] = why.split("/");
+          return { ".tag": "failure", failure: b ? { ".tag": a, [a!]: { ".tag": b } } : { ".tag": a } };
+        }));
+        return json({ ".tag": "async_job_id", async_job_id: id });
+      }
+      case "files/delete_batch/check": {
+        const entries = this.#jobs.get(p("async_job_id"));
+        return entries ? json({ ".tag": "complete", entries }) : fail("invalid_async_job_id");
       }
       case "files/move_v2": {
         const from = p("from_path"), to = p("to_path"), lower = from.toLowerCase();
@@ -205,6 +228,19 @@ export class FakeDropbox {
 
   /** `fetch`, answered here. */
   readonly fetch = (url: string, init?: RequestInit): Promise<Response> => this.handle(new Request(url, init));
+
+  /** A delete, as delete_v2 and each entry of a batch do it: null, or why not. */
+  #delete(path: string, parentRev?: string): string | null {
+    const lower = path.toLowerCase();
+    const refused = this.refuse.get(lower);
+    if (refused) return refused;
+    if (!this.files.has(lower) && !this.folders.has(lower)) return "path_lookup/not_found";
+    // (Only a file takes parent_rev: deleted only if it is still that revision.)
+    if (parentRev !== undefined && this.files.get(lower)?.rev !== parentRev) return "path_write/conflict";
+    for (const k of [...this.files.keys()]) if (k === lower || k.startsWith(`${lower}/`)) { this.files.delete(k); this.#change({ lower: k, tag: "deleted" }); }
+    for (const k of [...this.folders.keys()]) if (k === lower || k.startsWith(`${lower}/`)) { this.folders.delete(k); this.#change({ lower: k, tag: "deleted" }); }
+    return null;
+  }
 
   /** Serves the API over HTTP (all of it on one port: authorize, api and content alike), for a browser. */
   listen(port: number, host = "0.0.0.0"): Promise<Server> {
