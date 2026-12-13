@@ -242,9 +242,16 @@ export class Dropbox {
 
   /** A file's bytes, or those from `start` to `end` (exclusive). */
   async download(path: string, start?: number, end?: number): Promise<Uint8Array> {
+    return (await this.downloadWith(path, start, end)).data;
+  }
+
+  /** A file's bytes (or a range of them) and what Dropbox says of the revision they are (null where it does not say). */
+  async downloadWith(path: string, start?: number, end?: number): Promise<{ data: Uint8Array; entry: DropboxEntry | null }> {
     const range: Record<string, string> = start !== undefined ? { Range: `bytes=${start}-${end !== undefined ? end - 1 : ""}` } : {};
     const res = await this.#content("files/download", { path }, undefined, range);
-    return new Uint8Array(await res.arrayBuffer());
+    let meta: DropboxEntry | null = null;
+    try { const said = res.headers.get("Dropbox-API-Result"); if (said) meta = entry({ ...JSON.parse(said) as Raw, ".tag": "file" }); } catch { /* not said */ }
+    return { data: new Uint8Array(await res.arrayBuffer()), entry: meta };
   }
 
   /** Writes a file as `mode` allows (a conflict is `call` with "path/conflict/..."); in pieces if it is large. */

@@ -92,6 +92,7 @@ describe("CloudFS", () => {
   it("is brought up to date before use, and renames a file never saved without saving it twice", async () => {
     const dropbox = new FakeDropbox();
     const { tree, write, read, names, later } = setUp(dropbox);
+    tree.close(); // (no longpoll: the look every FRESH_MS is what brings changes)
     await write("index", "one");
     await tree.flush();
     // A lock file written and put in place at once (as git does) goes up once, over the old file.
@@ -373,14 +374,14 @@ describe("CloudFS's deletes, made here at once and in Dropbox behind", () => {
   it("what changed elsewhere since it was removed here is kept, and shown again", async () => {
     const dropbox = new FakeDropbox();
     for (const f of ["f", "g", "D/x"]) dropbox.touch(`/${f}`, "old");
-    const { tree, rm, rmdir, names, later } = setUp(dropbox);
+    const { tree, rm, rmdir, names } = setUp(dropbox);
     await rm("f");
     await rm("D/x");
     await rmdir("D");
     // Heard of before the delete goes: f's delete, and the folder's, are given up (D/x's own still goes).
     dropbox.touch("/f", "theirs");
     dropbox.touch("/D/new", "theirs");
-    later();
+    await new Promise((done) => setTimeout(done, 30)); // (the longpoll hears of them)
     expect(await names()).toEqual(["D", "f", "g"]);
     expect(await names("D")).toEqual(["new"]);
     await tree.flush();
@@ -425,6 +426,48 @@ describe("CloudFS's deletes, made here at once and in Dropbox behind", () => {
     await tree.flush();
     expect(dropbox.files.has("/up")).toBe(false);
     expect([...dropbox.files.keys()].sort()).toEqual(["/b", "/keep"]);
+  });
+});
+
+describe("CloudFS trusting the longpoll", () => {
+  it("makes no look before use while a longpoll is out; with none, one every 2 s; a change told late still conflicts", async () => {
+    const dropbox = new FakeDropbox();
+    dropbox.touch("/doc.txt", "base");
+    const { tree, write, read, names, later } = setUp(dropbox);
+    const looks = () => dropbox.calls.filter((c) => c === "files/list_folder/continue").length;
+    const settle = () => new Promise((done) => setTimeout(done, 30));
+    expect(await names()).toEqual(["doc.txt"]);
+    await settle(); // (the longpoll is made after the first listing)
+    dropbox.calls.length = 0;
+    later();
+    expect(await names()).toEqual(["doc.txt"]);
+    expect(looks()).toBe(0);
+    // A change elsewhere is still seen at once: the longpoll answers and the changes are fetched.
+    dropbox.touch("/new.txt", "new");
+    await settle();
+    expect(await names()).toEqual(["doc.txt", "new.txt"]);
+    expect(looks()).toBe(1);
+    // Told late (the longpoll has not answered yet): a write here is still conditional on the revision, and conflicts.
+    dropbox.late = true;
+    dropbox.touch("/doc.txt", "theirs");
+    later();
+    await write("doc.txt", "mine");
+    await tree.flush();
+    expect(dropbox.text("/doc.txt")).toBe("theirs");
+    expect([...dropbox.files.values()].some((f) => f.path.includes("(conflict ") && new TextDecoder().decode(f.data) === "mine")).toBe(true);
+    // A file read before the longpoll tells of its change is read whole as Dropbox has it now, not cut to the old size.
+    dropbox.touch("/new.txt", "newer still");
+    expect(await read("new.txt")).toBe("newer still");
+    dropbox.tell();
+    await settle();
+    // With no longpoll (stopped, failed, backing off), the look every 2 s holds.
+    tree.close();
+    dropbox.calls.length = 0;
+    await names();
+    expect(looks()).toBe(0);
+    later();
+    await names();
+    expect(looks()).toBe(1);
   });
 });
 

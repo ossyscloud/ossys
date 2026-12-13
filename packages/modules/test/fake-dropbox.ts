@@ -29,6 +29,9 @@ export class FakeDropbox {
   readonly #waiting = new Set<() => void>();
   /** Seconds a longpoll's answer asks the caller to wait before the next (0: none). */
   backoff = 0;
+  /** Set to have longpolls not told of changes (Dropbox telling late); `tell` wakes them. */
+  late = false;
+  tell(): void { this.late = false; for (const wake of [...this.#waiting]) wake(); }
   /** Longpolls answered, for tests to count (not in `calls`). */
   polls = 0;
   #sessions = new Map<string, Uint8Array[]>();
@@ -57,7 +60,7 @@ export class FakeDropbox {
 
   #change(c: Change): void {
     this.changes.push(c);
-    for (const wake of [...this.#waiting]) wake();
+    if (!this.late) for (const wake of [...this.#waiting]) wake();
   }
 
   /** files/list_folder/longpoll: at once if something changed after the cursor, else when something does (or at the timeout). */

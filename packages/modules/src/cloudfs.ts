@@ -3,8 +3,8 @@
 // Dropbox is where the files are. What is here is a view of it, brought up to date before it is used:
 //   - The tree of names (with each file's revision and content hash) is listed from Dropbox at the first use,
 //     and afterwards brought up to date with Dropbox's list of changes since the last look (its cursor)
-//     whenever it is used and the last look is more than FRESH_MS old. Nothing is served from a listing older
-//     than that while Dropbox can be reached.
+//     whenever it is used and the last look is more than FRESH_MS old, unless a longpoll (below) is out at
+//     Dropbox, which answers as soon as anything changes: then the listing stands until it answers.
 //   - A file's bytes are fetched when it is first read, and held in memory (to HELD_MOST for the session).
 //     Files of up to WHOLE_MOST are also kept in the browser's private storage (OPFS) by content hash, as a
 //     cache for speed: a kept copy is used only when the listing names that very hash, so it is never stale.
@@ -71,6 +71,11 @@ const OFFLINE_RETRY_MS = 10_000;
 const LONGPOLL_S = 120;
 /** While saving, a change the longpoll tells of is fetched this long after (most are the saves themselves). */
 const ECHO_MS = 1000;
+/**
+ * A request for changes out at Dropbox for less than this (its own time, the 90 s Dropbox may add, and a margin) stands
+ * for the listing being up to date: Dropbox answers it as soon as anything changes after its cursor.
+ */
+const LONGPOLL_LIVE_MS = (LONGPOLL_S + 90 + 30) * 1000;
 /** After a request for changes fails other than by being offline, none is made for this long. */
 const LONGPOLL_RETRY_MS = 60_000;
 /** The listing is kept in the browser this long after the last change to it. */
@@ -287,6 +292,8 @@ export class CloudTree {
   /** The request waiting at Dropbox for changes, if one is. */
   #poll: AbortController | null = null;
   #pollFailed = -Infinity;
+  /** When the request for changes now out at Dropbox was made (-Infinity: none is out: answered, backing off, stopped). */
+  #pollOut = -Infinity;
   /** Disconnected: nothing more is fetched or kept. */
   #closed = false;
   /**
@@ -322,6 +329,7 @@ export class CloudTree {
     this.#closed = true;
     this.#poll?.abort();
     this.#poll = null;
+    this.#pollOut = -Infinity;
     for (const t of [this.#timer, this.#saveTimer]) if (t) clearTimeout(t);
     this.#timer = this.#saveTimer = null;
   }
@@ -418,10 +426,19 @@ export class CloudTree {
     if (why) return why;
     if (this.state === "reconnect") return "access";
     const now = this.#now();
-    if (now - this.#synced < FRESH_MS) return null;
+    if (now - this.#synced < FRESH_MS || this.#heard(now)) return null;
     if (this.state === "offline" && now - this.#tried < OFFLINE_RETRY_MS) return null;
     await this.#sync();
     return (this.state as State) === "reconnect" ? "access" : null;
+  }
+
+  /**
+   * The listing is up to date by the longpoll's word: a request for changes after a cursor the tree has caught up with is
+   * out at Dropbox, made within its time, and has not answered. (Not before the first is made, after one fails, while
+   * backing off, or once one has answered until the changes are fetched and the next is made: then the FRESH_MS look.)
+   */
+  #heard(now: number): boolean {
+    return this.#poll !== null && this.state === "online" && now - this.#pollOut < LONGPOLL_LIVE_MS;
   }
 
   /** Brings the tree up to date with Dropbox's changes (or its whole listing, the first time): never while a change of ours is under way. */
@@ -480,7 +497,9 @@ export class CloudTree {
     void (async () => {
       try {
         while (!stop.signal.aborted && this.state === "online" && this.#cursor) {
-          const r = await dbx.longpoll(this.#cursor, LONGPOLL_S, stop.signal);
+          this.#pollOut = this.#now();
+          let r: Awaited<ReturnType<Dropbox["longpoll"]>>;
+          try { r = await dbx.longpoll(this.#cursor, LONGPOLL_S, stop.signal); } finally { if (this.#poll === stop) this.#pollOut = -Infinity; }
           if (stop.signal.aborted) break;
           if (r.changes) {
             // (Mostly this tree's own saves told back while it saves: a moment's wait gathers them into one look. Uses do
@@ -740,11 +759,21 @@ export class CloudTree {
       if (f.data) return null;
       try {
         const rev = f.rev;
-        const data = await this.#dbx!.download(this.pathOf(f));
+        const { data, entry } = await this.#dbx!.downloadWith(this.pathOf(f));
         if (f.data) return null;
         if (f.rev !== rev) return "again";
+        if (entry?.rev && entry.rev !== f.rev) {
+          // (Changed in Dropbox since the listing named it, and not yet heard of: what came is that newer revision, taken
+          // whole, as a look would have, rather than cut to the old size.)
+          if (this.#busy(f)) return "again";
+          f.rev = entry.rev;
+          f.hash = entry.hash ?? null;
+          f.size = f.rsize = entry.size ?? data.length;
+          f.mtimeMs = f.rmtime = entry.modified ?? this.#now();
+          told(f, K.modify);
+        }
         this.#hold(f, data);
-        if (hash && hash === f.hash) this.#keepBlob(hash, data);
+        if (f.hash && (f.hash === hash || entry?.hash === f.hash)) this.#keepBlob(f.hash, data);
         return null;
       } catch (e) {
         this.#failedWith(e, `reading ${this.pathOf(f)}`);
@@ -1589,7 +1618,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.5.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.5.2", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     exports: ["ossys:fs/cloud@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {
