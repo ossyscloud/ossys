@@ -427,3 +427,28 @@ describe("CloudFS's deletes, made here at once and in Dropbox behind", () => {
     expect([...dropbox.files.keys()].sort()).toEqual(["/b", "/keep"]);
   });
 });
+
+describe("CloudFS reading ahead", () => {
+  it("fetches the next small files of a directory being read through, each once; two files read fetch two more at most", async () => {
+    const dropbox = new FakeDropbox();
+    for (let i = 0; i < 20; i++) dropbox.touch(`/t/f${String(i).padStart(2, "0")}`, `file ${i}`);
+    dropbox.touch("/t/big", "x".repeat(2 * 1024 * 1024)); // (larger than is fetched ahead)
+    const downloads = () => dropbox.calls.filter((c) => c === "files/download").length;
+    const settle = () => new Promise((done) => setTimeout(done, 30));
+    const cache = memoryCache();
+    const { read, tree } = setUp(dropbox, cache);
+    for (let i = 0; i < 2; i++) expect(await read(`t/f0${i}`)).toBe(`file ${i}`);
+    await settle();
+    expect(downloads()).toBe(4); // (the reader stopping here wastes two)
+    for (let i = 2; i < 20; i++) expect(await read(`t/f${String(i).padStart(2, "0")}`)).toBe(`file ${i}`);
+    await settle();
+    expect(downloads()).toBe(20); // (each once, the big one never)
+    tree.close();
+    // What was fetched ahead is kept as what is read is: a second visit reads it all with no download.
+    await new Promise((done) => setTimeout(done, 2100));
+    dropbox.calls.length = 0;
+    const again = setUp(dropbox, cache);
+    for (let i = 0; i < 20; i++) await again.read(`t/f${String(i).padStart(2, "0")}`);
+    expect(downloads()).toBe(0);
+  });
+});

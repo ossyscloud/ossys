@@ -55,6 +55,16 @@ const WHOLE_MOST = 64 * 1024 * 1024;
 const RANGE = 4 * 1024 * 1024;
 /** Clean contents held in memory, at most (the least recently used, of files nobody has open, are let go). */
 const HELD_MOST = 256 * 1024 * 1024;
+/**
+ * Reading ahead, for a program reading through a directory's files (grep -r, a build): only files up to AHEAD_SIZE_MOST,
+ * at most AHEAD_FILES and AHEAD_BYTES fetched and not yet read, AHEAD_PARALLEL downloads at once; after a refusal or
+ * Dropbox asking to wait, none for AHEAD_PAUSE_MS.
+ */
+const AHEAD_SIZE_MOST = 1024 * 1024;
+const AHEAD_FILES = 16;
+const AHEAD_BYTES = 8 * 1024 * 1024;
+const AHEAD_PARALLEL = 4;
+const AHEAD_PAUSE_MS = 30_000;
 /** Offline, Dropbox is asked again no more often than this. */
 const OFFLINE_RETRY_MS = 10_000;
 /** How long a request for changes waits at Dropbox (it adds up to 90 s of its own). */
@@ -279,6 +289,16 @@ export class CloudTree {
   #pollFailed = -Infinity;
   /** Disconnected: nothing more is fetched or kept. */
   #closed = false;
+  /**
+   * Reading ahead: the directory being read through (its files in order, and where each is), the last file read, and how
+   * many of its next files to have fetched (0: none; doubled by each read that follows the pattern, halved going into
+   * another directory, back to 0 when the pattern stops); those fetched ahead and not yet read, and their bytes.
+   */
+  #scan: { dir: DirNode; files: FileNode[]; at: Map<FileNode, number>; last: FileNode; window: number } | null = null;
+  readonly #ahead = new Map<FileNode, number>();
+  #aheadBytes = 0;
+  #aheadLoading = 0;
+  #aheadPausedUntil = -Infinity;
 
   constructor(o: CloudOptions) {
     this.#o = o;
@@ -635,6 +655,52 @@ export class CloudTree {
   }
 
   // --- Contents -----------------------------------------------------------------------------------------
+
+  /**
+   * A program has begun reading `f` (once for each open descriptor). Reads that go through a directory's files one after
+   * another (each the next file's sibling, or a file fetched ahead) fetch the next small files before they are asked for.
+   */
+  noteRead(f: FileNode): void {
+    const dir = f.parent, bytes = this.#ahead.get(f);
+    if (bytes !== undefined) { this.#ahead.delete(f); this.#aheadBytes -= bytes; }
+    if (!dir) return;
+    const s = this.#scan;
+    if (s?.last === f) return;
+    let window: number;
+    if (s && (bytes !== undefined || s.dir === dir)) window = Math.min(AHEAD_FILES, Math.max(2, s.window * 2));
+    else if (s && s.window >= 2) window = s.window >> 1;
+    else {
+      window = 0;
+      // (The pattern stopped: what was fetched ahead stays held, but no longer counts.)
+      this.#ahead.clear();
+      this.#aheadBytes = 0;
+    }
+    if (!s || s.dir !== dir) {
+      this.#ahead.clear();
+      this.#aheadBytes = 0;
+      const files = [...dir.children.values()].filter((c): c is FileNode => c.kind === "regular");
+      this.#scan = { dir, files, at: new Map(files.map((c, i) => [c, i])), last: f, window };
+    } else Object.assign(s, { last: f, window });
+    this.#readAhead();
+  }
+
+  /** Fetches the scan's next small files, within the bounds; never while offline, deleting, or saving at full width. */
+  #readAhead(): void {
+    const s = this.#scan;
+    if (!s || s.window < 1 || this.state !== "online" || this.#closed || !this.#dbx || this.#deleting || this.#inflight >= PARALLEL) return;
+    if (this.#now() < this.#aheadPausedUntil) return;
+    for (let i = (s.at.get(s.last) ?? -1) + 1; i < s.files.length; i++) {
+      if (this.#ahead.size >= s.window || this.#aheadLoading >= AHEAD_PARALLEL || this.#aheadBytes >= AHEAD_BYTES) return;
+      const c = s.files[i]!;
+      if (c.gone || c.data || c.loading || c.dirty || c.rev === null || c.size > AHEAD_SIZE_MOST || this.#ahead.has(c)) continue;
+      this.#ahead.set(c, c.size);
+      this.#aheadBytes += c.size;
+      this.#aheadLoading += 1;
+      void this.load(c).then((why) => {
+        if (why && why !== "noent") { this.#aheadPausedUntil = this.#now() + AHEAD_PAUSE_MS; if (this.#ahead.delete(c)) this.#aheadBytes -= c.size; }
+      }).finally(() => { this.#aheadLoading -= 1; this.#readAhead(); });
+    }
+  }
 
   /** Contents held: counted, the least recently used of files nobody has open let go past HELD_MOST. */
   #hold(f: FileNode, data: Uint8Array): void {
@@ -1410,6 +1476,8 @@ export class CloudPrefixDir implements FsDescriptorImpl {
 /** An open file of /home: its contents are the file's here (every holder sees the others' writes, as on a disc). */
 export class CloudFile implements FsDescriptorImpl {
   #pos = 0;
+  /** Whether this descriptor has read yet (the tree is told of its first read, for reading ahead). */
+  #reading = false;
   readonly tree: CloudTree;
   readonly node: FileNode;
   readonly flags: number;
@@ -1420,6 +1488,7 @@ export class CloudFile implements FsDescriptorImpl {
   async read(len: number): Promise<Result<Uint8Array, FsErrno>> {
     if (!(this.flags & F.read)) return err("badf");
     const f = this.node;
+    if (!this.#reading) { this.#reading = true; this.tree.noteRead(f); }
     if (this.#pos >= f.size) return ok(new Uint8Array(0));
     if (this.tree.inPieces(f)) {
       const at = Math.floor(this.#pos / RANGE) * RANGE;
@@ -1520,7 +1589,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.5.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.5.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     exports: ["ossys:fs/cloud@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {
