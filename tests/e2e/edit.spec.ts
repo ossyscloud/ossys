@@ -2,7 +2,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { boot, openTerminal, sh } from "../../packages/test-kit/src/e2e.ts";
 
 // !Edit's Find and replace: the Find text window (F4, or Edit > Find on the menu) and the Text
-// found window it leads to; its display, printing, and BBC BASIC programs kept tokenised. The rest
+// found window it leads to; its display, printing, BBC BASIC programs kept tokenised, and files that are
+// not UTF-8 or whose lines end in CR LF. The rest
 // of Edit is tested in desktop.spec.ts.
 
 const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
@@ -432,4 +433,61 @@ test("BBC BASIC: a tokenised program is listed, saved unchanged byte for byte, a
   await expect(fresh.locator(".title")).toHaveText("/tmp/new,ffb");
   await term.locator(".title").click();
   expect(await bytes("/tmp/new,ffb")).toBe(program([10, "f1 20 22 48 69 22"], [11, "e5 20 8d 54 4a 40"]).toString("hex"));
+});
+
+test("Latin-1 and CR LF: a file that is not UTF-8 is read a byte a character and saved so, its lines keeping their ends", async ({ page }) => {
+  test.setTimeout(180_000);
+  await boot(page);
+  await openTerminal(page);
+  const term = page.locator('.window[data-kind="terminal"]');
+  const title = (await term.locator(".title").boundingBox())!;
+  await page.mouse.move(title.x + 20, title.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 700, title.y + 300, { steps: 4 });
+  await page.mouse.up();
+  // (Marked: the shell may say a job is done in the same output.)
+  const bytes = async (path: string) => Buffer.from(/B64:(\S*)/.exec(await sh(page, term, `echo B64:$(base64 -w0 ${path})`))?.[1] ?? "", "base64").toString("latin1");
+  const open = async (path: string, content: string) => {
+    await sh(page, term, `echo ${Buffer.from(content, "latin1").toString("base64")} | base64 -d > ${path} && /bin/edit ${path} & echo started`);
+    const win = editor(page).filter({ hasText: path });
+    await expect(win.locator(".title")).toHaveText(path, { timeout: 60_000 });
+    const area = win.locator("textarea");
+    const save = async () => {
+      await area.click({ button: "right", position: { x: 300, y: 200 } });
+      await page.locator('.menu > .entry[data-text="Save"]').click();
+    };
+    // (Replaces the first `old` in the text with `typed`, as typed.)
+    const change = async (old: string, typed: string) => {
+      const at = (await area.inputValue()).indexOf(old);
+      await area.evaluate((a, range) => { const t = a as HTMLTextAreaElement; t.focus(); t.setSelectionRange(range.from, range.to); }, { from: at, to: at + old.length });
+      await page.keyboard.insertText(typed);
+    };
+    return { win, area, save, change };
+  };
+  // Latin-1 (&80 is the euro, as Windows-1252 has it): saved unchanged, the same bytes; another line changed, only it.
+  const latin = "Caf\xe9 \xa9 2026\nprice \x80 5\nlast\n";
+  const a = await open("/tmp/latin.txt", latin);
+  await expect(a.area).toHaveValue("Café © 2026\nprice € 5\nlast\n");
+  await a.save();
+  await term.locator(".title").click();
+  expect(await bytes("/tmp/latin.txt")).toBe(latin);
+  await a.change("last", "über");
+  await a.save();
+  await expect(a.win.locator(".title")).toHaveText("/tmp/latin.txt");
+  await term.locator(".title").click();
+  expect(await bytes("/tmp/latin.txt")).toBe("Caf\xe9 \xa9 2026\nprice \x80 5\n\xfcber\n");
+  // A character Latin-1 has none for: Edit says where, and writes nothing.
+  await a.change("über", "→");
+  await a.save();
+  await told(page, `Could not save '/tmp/latin.txt': line 3 has "→" (U+2192), which Latin-1 cannot hold.`);
+  await term.locator(".title").click();
+  expect(await bytes("/tmp/latin.txt")).toBe("Caf\xe9 \xa9 2026\nprice \x80 5\n\xfcber\n");
+  // Lines ending in CR LF keep them.
+  const c = await open("/tmp/crlf.txt", "one\r\ntwo\r\nthree\r\n");
+  await expect(c.area).toHaveValue("one\ntwo\nthree\n");
+  await c.change("two", "2");
+  await c.save();
+  await expect(c.win.locator(".title")).toHaveText("/tmp/crlf.txt");
+  await term.locator(".title").click();
+  expect(await bytes("/tmp/crlf.txt")).toBe("one\r\n2\r\nthree\r\n");
 });

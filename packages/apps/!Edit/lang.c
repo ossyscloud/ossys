@@ -1,7 +1,10 @@
 /* Languages: what a document's text is coloured as. The desktop colours it (Wimp's set-text-view);
    Edit says which language, from the file's name or its #! line, unless the user chose one. */
+#include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 #include "edit.h"
 
 const struct language LANGUAGES[] = {
@@ -76,6 +79,25 @@ static bool riscos_type(const char *name, const char *type) {
 }
 
 bool basic_named(const char *path) { return path && riscos_type(path, "ffb"); }
+
+bool riscos_file(const char *path) {
+  size_t n = path ? strlen(path) : 0;
+  if (n > 4 && path[n - 4] == ',' && isxdigit((unsigned char)path[n - 3]) && isxdigit((unsigned char)path[n - 2]) && isxdigit((unsigned char)path[n - 1])) return true;
+  /* (Looked for only for a file that is not UTF-8: a look at each directory on the way named !Something.) */
+  char *dir = keep(path);
+  bool found = false;
+  for (char *slash; !found && (slash = strrchr(dir, '/'));) {
+    *slash = 0;
+    const char *last = strrchr(dir, '/');
+    last = last ? last + 1 : dir;
+    if (last[0] != '!') continue;
+    char *run = keepf("%s/!Run,feb", dir);
+    found = access(run, F_OK) == 0;
+    free(run);
+  }
+  free(dir);
+  return found;
+}
 
 const char *language_of(const char *path, const char *text) {
   const char *slash = path ? strrchr(path, '/') : NULL, *name = slash ? slash + 1 : path ? path : "";

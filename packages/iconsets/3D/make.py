@@ -329,6 +329,7 @@ SIMPLE = {
     "file_js": ("JS", "#f0c81c", p_code, "#2a3340"),
     "file_json": ("{ }", "#5f6f80", p_code, "#fff"),
     "file_py": ("PY", "#3572a5", p_code, "#ffd84a"),
+    "file_ffb": ("BAS", "#b03a2e", p_code, "#fff"),
     "file_svg": ("SVG", "#e07a1f", p_bezier, "#fff"),
     "file_wasm": ("WASM", "#654ff0", None, "#fff"),
     "file_binary": ("BIN", "#56606c", None, "#fff"),

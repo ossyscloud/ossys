@@ -6,7 +6,8 @@
      doc.c        documents: a text window each, opened from a file and saved to one, the save box,
                   closing, and what the document's menu does
      find.c       Find text and Text found: searching, with magic characters, and replacing
-     text.c       text: growing buffers, UTF-8 read as the window counts it (UTF-16 units)
+     text.c       text: growing buffers, UTF-8 read as the window counts it (UTF-16 units), and a
+                  file's bytes as text and back (its encoding and line ending)
      lang.c       languages: what a document is coloured as, from its name or its #! line
      basic.c      BBC BASIC programs kept tokenised: listed to be edited, and tokenised again when saved
    The text itself lives in the Wimp's text window (the page's), so this is mostly glue. What an
@@ -48,9 +49,23 @@ uint32_t units(uint32_t c);
 uint32_t units_of(const char *s);
 /* Where in `s` (in bytes) the position `at` is; its end if it is past it. */
 size_t byte_at(const char *s, uint32_t at);
-/* A file's bytes as text: UTF-8, anything that is not replaced by U+FFFD (a zero byte too), and
-   every line ending (\r\n, \r) a \n, as Python's open() reads text. The caller's to free. */
-char *text_of(const uint8_t *bytes, size_t n);
+/* How a file holds its text: its encoding (UTF-8, or one of a byte a character: Latin-1 as Windows-1252 has it,
+   or RISC OS's Latin-1), and the ending its lines have. */
+enum encoding { UTF8, LATIN1, RISCOS_LATIN1 };
+enum ending { LF, CRLF, CR };
+/* (cr_shown: the file's lines end in \n, and it has \r as well, each shown by its picture, U+240D.) */
+struct form { enum encoding encoding; enum ending ending; bool cr_shown; };
+/* The encoding's name, as menus show it. */
+const char *encoding_name(enum encoding e);
+/* A file's bytes as text, and how they hold it (into *form). UTF-8 if they are that (a zero byte becoming
+   U+FFFD), else a byte a character: RISC OS's Latin-1 for a RISC OS file (riscos_file), Latin-1 for any
+   other. Its lines end in \r if it has no \n, in \r\n if every \r and \n are that, else in \n (any \r then shown
+   by its picture, U+240D); each becomes \n. The caller's to free. */
+char *text_of(const uint8_t *bytes, size_t n, const char *path, struct form *form);
+/* Text as the bytes of a file of that form: the text itself if it is UTF-8 ending lines in \n, else bytes made
+   (into *made, the caller's to free). NULL, with *why (the caller's to free) saying which line has a character
+   the encoding has none for, if there is one. */
+const uint8_t *bytes_in(const char *text, struct form form, size_t *n, uint8_t **made, char **why);
 
 /* ---- doc.c ----------------------------------------------------------------------------------------- */
 
@@ -75,6 +90,8 @@ struct doc {
   /* For a BBC BASIC program kept tokenised (RISC OS's type &FFB): what it was when opened or last saved, each
      line's listing and bytes, so that it is saved tokenised and a line not changed keeps its bytes. NULL: text. */
   struct basic_program *basic;
+  /* How its file holds the text (as read, kept when saved). */
+  struct form held;
   const char *font;
   uint32_t size;
   struct search *search;
@@ -144,6 +161,9 @@ extern const size_t LANGUAGE_COUNT;
 const char *language_of(const char *path, const char *text);
 /* Whether a name ends in RISC OS's type for BBC BASIC kept tokenised, ",ffb" (in any case). */
 bool basic_named(const char *path);
+/* Whether a file is RISC OS's: its name carries a RISC OS type (",xxx", three hexadecimal digits), or it is
+   inside a RISC OS application (a directory named !Something that holds !Run,feb). */
+bool riscos_file(const char *path);
 /* The language BBC BASIC is known by. */
 #define BBC_BASIC "bbcbasic"
 /* The menu's name for a language ("None" for ""). */

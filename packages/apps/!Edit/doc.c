@@ -52,9 +52,11 @@ const char *doc_name(const struct doc *d) {
   return slash ? slash + 1 : d->path;
 }
 
-static const char *sprite_for(const char *name) {
+/* The type a document is shown as (its sprite is file_ and the type): BASIC's for a program kept tokenised, else by its name. */
+static const char *sprite_type(const struct doc *d) {
+  const char *name = doc_name(d);
   size_t n = strlen(name);
-  return n >= 3 && !strcmp(name + n - 3, ".py") ? "file_py" : "file_txt";
+  return d->basic ? "ffb" : n >= 3 && !strcmp(name + n - 3, ".py") ? "py" : "txt";
 }
 
 /* The window's text ("" if it cannot be had). */
@@ -65,9 +67,11 @@ static const char *text_now(struct doc *d) {
 }
 
 /* A file's bytes as a document's text: a BBC BASIC program kept tokenised as its listing (and what it was, into
-   *basic), anything else as text_of reads it. Or NULL and why not. (The one look at other files is at their first byte.) */
-static char *text_from(const uint8_t *bytes, size_t n, const char *path, struct basic_program **basic, const char **why) {
+   *basic), anything else as text_of reads it (and how the file holds it, into *form). Or NULL and why not. (The one
+   look at other files is at their first byte.) */
+static char *text_from(const uint8_t *bytes, size_t n, const char *path, struct basic_program **basic, struct form *form, const char **why) {
   *basic = NULL;
+  *form = (struct form){ UTF8, LF, false };
   if (basic_is_program(bytes, n)) {
     char *text = basic_open(bytes, n, basic);
     if (strlen(text) <= LARGEST) return text;
@@ -81,14 +85,15 @@ static char *text_from(const uint8_t *bytes, size_t n, const char *path, struct 
   }
   /* (An empty file of BASIC's type is a program of no lines.) */
   if (!n && basic_named(path)) { *basic = basic_empty(); return keep(""); }
-  return text_of(bytes, n);
+  return text_of(bytes, n, path, form);
 }
 
 /* Reads a file for a document: its text, or NULL and why not. A file that is not there is a new document of that name
    (a program kept tokenised, if its name says so). */
-static char *read_text(const char *path, const char **why, struct basic_program **basic) {
+static char *read_text(const char *path, const char **why, struct basic_program **basic, struct form *form) {
   struct stat st;
   *basic = NULL;
+  *form = (struct form){ UTF8, LF, false };
   if (!*path || stat(path, &st) != 0) { if (basic_named(path)) *basic = basic_empty(); return keep(""); }
   if (S_ISDIR(st.st_mode)) { *why = "it is a directory"; return NULL; }
   if (st.st_size > LARGEST) {
@@ -108,25 +113,28 @@ static char *read_text(const char *path, const char **why, struct basic_program 
   int why_ = errno;
   fclose(f);
   if (failed) { free(b.data); *why = strerror(why_); return NULL; }
-  char *text = text_from((const uint8_t *)(b.data ? b.data : ""), b.len, path, basic, why);
+  char *text = text_from((const uint8_t *)(b.data ? b.data : ""), b.len, path, basic, form, why);
   free(b.data);
   return text;
 }
 
-static struct doc *doc_with(const char *path, char *text, uint32_t tab_of, struct basic_program *basic);
+static struct doc *doc_with(const char *path, char *text, uint32_t tab_of, struct basic_program *basic, struct form form);
 
 struct doc *doc_open(const char *path, uint32_t tab_of) {
   const char *why = NULL;
   struct basic_program *basic;
-  char *text = read_text(path, &why, &basic);
+  struct form form;
+  char *text = read_text(path, &why, &basic, &form);
   if (!text) { say("Could not open '%s': %s.", path, why); return NULL; }
-  return doc_with(path, text, tab_of, basic);
+  return doc_with(path, text, tab_of, basic, form);
 }
 
-/* A document of `text` (which it frees), from `path` ("" for none); a program kept tokenised if `basic` (which it keeps). */
-static struct doc *doc_with(const char *path, char *text, uint32_t tab_of, struct basic_program *basic) {
+/* A document of `text` (which it frees), from `path` ("" for none), held as `form` says; a program kept tokenised if
+   `basic` (which it keeps). */
+static struct doc *doc_with(const char *path, char *text, uint32_t tab_of, struct basic_program *basic, struct form form) {
   struct doc *d = grab(sizeof *d);
   d->basic = basic;
+  d->held = form;
   d->path = *path ? keep(path) : NULL;
   d->font = "monospace";
   d->size = 14;
@@ -169,13 +177,12 @@ void doc_check(struct doc *d) {
   if (modified != d->modified) set_modified(d, modified);
 }
 
-/* The bytes a document is saved as: its text, or for a program kept tokenised, the program (into *made, the caller's to
-   free, with what it is into *saved). NULL, with *why (the caller's to free) saying which line cannot be saved, if not. */
+/* The bytes a document is saved as: its text in its file's encoding and line ending (the text itself for UTF-8 and \n),
+   or for a program kept tokenised, the program (with what it is into *saved); what is made, into *made, the caller's to
+   free. NULL, with *why (the caller's to free) saying which line cannot be saved, if not. */
 static const uint8_t *bytes_of(struct doc *d, const char *text, size_t *n, uint8_t **made, struct basic_program **saved, char **why) {
-  *made = NULL;
   *saved = NULL;
-  *n = strlen(text);
-  if (!d->basic) return (const uint8_t *)text;
+  if (!d->basic) return bytes_in(text, d->held, n, made, why);
   return *made = basic_save(text, d->basic, n, saved, why);
 }
 
@@ -219,13 +226,11 @@ static bool save(struct doc *d, const char *path_) {
   return true;
 }
 
-static const char *sprite_type(const char *name) { return !strcmp(sprite_for(name), "file_py") ? "py" : "txt"; }
-
 /* The save box (the Res file's SaveAs) for this document: the name it offers, and where a name alone goes. */
 static void save_as_for(struct doc *d) {
   ossys_toolbox_set(tb, "saveas", "file", d->path ? d->path : doc_name(d));
   ossys_toolbox_set(tb, "saveas", "path", d->path ? d->path : "");
-  ossys_toolbox_set(tb, "saveas", "type", sprite_type(doc_name(d)));
+  ossys_toolbox_set(tb, "saveas", "type", sprite_type(d));
 }
 
 /* Opens the save box. It shows where the document lives, if anywhere, so OK saves it back there; the icon
@@ -271,10 +276,11 @@ void doc_received(uint32_t number) {
   if (b.len > LARGEST) { free(b.data); say("What was saved into Edit is too large to edit (the most is %dK).", LARGEST / 1024); return; }
   const char *why = NULL;
   struct basic_program *basic;
-  char *text = text_from((const uint8_t *)(b.data ? b.data : ""), b.len, "", &basic, &why);
+  struct form form;
+  char *text = text_from((const uint8_t *)(b.data ? b.data : ""), b.len, "", &basic, &form, &why);
   free(b.data);
   if (!text) { say("What was saved into Edit could not be opened: %s.", why); return; }
-  struct doc *d = doc_with("", text, 0, basic);
+  struct doc *d = doc_with("", text, 0, basic, form);
   /* (It is saved nowhere yet: unsaved work, as RISC OS's Edit has data that came by RAM transfer.) */
   if (d) { d->saved_len = (size_t)-1; doc_changed(d); }
 }
@@ -450,7 +456,17 @@ void doc_menu(struct doc *d) {
   ossys_toolbox_set(tb, "fileinfo", "file", d->path ? d->path : "<untitled>");
   ossys_toolbox_set(tb, "fileinfo", "modified", on(d->modified));
   ossys_toolbox_set(tb, "fileinfo", "size", size);
-  ossys_toolbox_set(tb, "fileinfo", "type", d->basic ? "BASIC (tokenised)" : "Text");
+  /* (With how the file holds it, where that is not UTF-8 with \n ending its lines.) */
+  char sprite[16];
+  snprintf(sprite, sizeof sprite, "file_%s", sprite_type(d));
+  ossys_toolbox_set(tb, "fileinfo", "sprite", sprite);
+  static const char *const ENDINGS[] = { "", "CR LF", "CR" };
+  const char *encoding = d->held.encoding == UTF8 ? "" : encoding_name(d->held.encoding);
+  const char *ending = d->held.cr_shown ? "LF, its CRs shown" : ENDINGS[d->held.ending];
+  char *type = d->basic ? keep("BASIC (tokenised)") : !*encoding && !*ending ? keep("Text")
+    : keepf("Text (%s%s%s)", encoding, *encoding && *ending ? ", " : "", ending);
+  ossys_toolbox_set(tb, "fileinfo", "type", type);
+  free(type);
   /* Misc has New tab only where the desktop has tabs: the Res file has it both ways. */
   ossys_toolbox_entry(tb, "menu", "misc", "submenu", tabs_on() ? "misc-tabs" : "misc");
   ossys_toolbox_entry(tb, "misc", "wrap", "ticked", on(d->wrap));
@@ -469,8 +485,10 @@ void doc_menu(struct doc *d) {
   ossys_toolbox_entry(tb, "display", "syntax", "ticked", on(syntax_colouring));
   /* Language: Auto (what the file's name or #! line says, shown in brackets), None, or one of them. */
   ossys_toolbox_entry(tb, "display", "language", "greyed", on(!syntax_colouring));
-  /* (A program kept tokenised says so: it is listed here, and tokenised again when saved.) */
-  char *automatic = keepf("Auto (%s%s)", language_name(d->language), d->basic ? ", tokenised" : "");
+  /* (A program kept tokenised says so: it is listed here, and tokenised again when saved; so does text whose file is not
+     UTF-8.) */
+  char *automatic = keepf("Auto (%s%s%s)", language_name(d->language), d->basic ? ", tokenised" : d->held.encoding != UTF8 ? ", " : "",
+                          d->basic || d->held.encoding == UTF8 ? "" : encoding_name(d->held.encoding));
   ossys_toolbox_entry(tb, "language", "auto", "text", automatic);
   free(automatic);
   ossys_toolbox_entry(tb, "language", "auto", "ticked", on(!d->chosen));
