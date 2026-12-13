@@ -496,7 +496,7 @@ export class Desktop {
       this.#open.get(id)?.el.classList.add("ask-open", "ask-host");
     },
     chosen: (owner, paths) => this.#send({ type: "host-chosen", owner, paths }),
-    say: (message) => this.#openBox(this.#nextLocal--, "Message from the desktop", message, null, ["OK"]),
+    say: (message) => this.#openBox(this.#nextLocal--, "Message from the desktop", message, null, ["OK"], () => {}),
     mountFolder: (writable) => this.onMountFolder?.(writable) ?? Promise.resolve(null),
     allowFolders: () => this.onAllowFolders?.(),
   });
@@ -514,7 +514,7 @@ export class Desktop {
     this.#open.get(id)?.el.classList.add("ask-open");
   }
   /** A box that only says something (the page's own: what could not be saved to the user's storage). */
-  tell(title: string, message: string): void { this.#openBox(this.#nextLocal--, title, message, null, ["OK"]); }
+  tell(title: string, message: string): void { this.#openBox(this.#nextLocal--, title, message, null, ["OK"], () => {}); }
   /** Called with every option stored (Storage hands the further folders to CloudFS again when their list changes). */
   onOptionsStored: ((options: [string, string][]) => void) | null = null;
   /** What was last asked about leaving the page ("reload 1765…": how, and when), and whether Leave was then chosen. */

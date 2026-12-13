@@ -104,7 +104,8 @@ export class HostFiles {
       else for (const f of files) out.push({ path: f.name, file: f });
       if (unnamed.length) {
         const where = [...new Set(unnamed)];
-        this.#ui.say(`${unnamed.length === 1 ? "One item was" : `${unnamed.length} items were`} left out: the browser cannot read ${unnamed.length === 1 ? "its name" : "their names"}, which ${unnamed.length === 1 ? "is" : "are"} not UTF-8 on your computer. In: ${where.slice(0, 5).join(", ")}${where.length > 5 ? ` and ${where.length - 5} more` : ""}`);
+        const one = unnamed.length === 1;
+        this.#ui.say(`${one ? "One item was" : `${unnamed.length} items were`} left out. The browser cannot read ${one ? "its name, which is" : "their names, which are"} not UTF-8 on your computer, so ${one ? "it" : "they"} cannot be named here. ${one ? "It is in the folder" : "They are in the folders"}:\n\n${where.slice(0, 8).join("\n")}${where.length > 8 ? `\nand ${where.length - 8} more` : ""}`);
       }
       return out;
     })();
