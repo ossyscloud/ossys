@@ -177,7 +177,7 @@ export interface PieceRules {
  * directory (a name starting with "!": the Filer reads its !Boot, !Run and !Sprites at every boot)
  * or a directory above one, nor what `kept` names, inside it or above it.
  */
-function choosePieces(paths: readonly string[], bundles: readonly string[], kept: readonly string[], rules: PieceRules, forced: ReadonlySet<string> = new Set()): string[] {
+function choosePieces(paths: readonly string[], bundles: readonly string[], kept: readonly string[], rules: PieceRules, forced: ReadonlySet<string> = new Set(), groupDirs: ReadonlySet<string> = new Set()): string[] {
   const from = rules.from ?? PIECE_FROM;
   const upTo = rules.upTo ?? PIECE_UP_TO;
   const subdirs = new Map<string, Set<string>>();
@@ -196,7 +196,9 @@ function choosePieces(paths: readonly string[], bundles: readonly string[], kept
   const whole = new Map<string, number>();
   const count = (dir: string): number => {
     let n = direct.get(dir) ?? 0;
-    for (const sub of subdirs.get(dir) ?? []) n += 1 + count(sub);
+    // (A group's directory counts as one entry in those around it: it is a piece of its own whatever, and hidden from
+    // those outside the group, who would otherwise find the piece above it, made only for it, empty.)
+    for (const sub of subdirs.get(dir) ?? []) { const inside = count(sub); n += 1 + (groupDirs.has(sub) ? 0 : inside); }
     whole.set(dir, n);
     return n;
   };
@@ -210,7 +212,9 @@ function choosePieces(paths: readonly string[], bundles: readonly string[], kept
   const pieces: string[] = [];
   const visit = (dir: string): number => {
     const all = whole.get(dir)!;
-    if ((may(dir) && all >= from || forced.has(dir)) && (all <= upTo || bundles.includes(dir))) { pieces.push(dir); return 0; }
+    // (Not whole, though, around a directory that must be a piece of its own.)
+    const holdsForced = [...forced].some((d) => d !== dir && (dir === "" || d.startsWith(`${dir}/`)));
+    if ((may(dir) && all >= from || forced.has(dir)) && (all <= upTo || bundles.includes(dir)) && !holdsForced) { pieces.push(dir); return 0; }
     let n = direct.get(dir) ?? 0;
     for (const sub of [...(subdirs.get(dir) ?? [])].sort()) n += 1 + visit(sub);
     if (may(dir) && n >= from || forced.has(dir)) { pieces.push(dir); return 0; }
@@ -273,7 +277,7 @@ export function buildImage(inputs: ImageInput[], outDir: string, bundles: readon
   // The pieces, the deepest first: each list is written once the pieces below it have their hashes.
   const all = [...Object.keys(files), ...Object.keys(links)];
   checkGroups(groups, all, Object.keys(bundled), kept);
-  const pieceDirs = choosePieces(all, Object.keys(bundled), kept, rules, new Set([...Object.keys(groups), ...(rules.alone ?? [])]));
+  const pieceDirs = choosePieces(all, Object.keys(bundled), kept, rules, new Set([...Object.keys(groups), ...(rules.alone ?? [])]), new Set(Object.keys(groups)));
   const pieces: Record<string, ImagePiece> = {};
   const innermost = (path: string) => { let best = ""; for (const dir of pieceDirs) if (path.startsWith(`${dir}/`) && dir.length > best.length) best = dir; return best; };
   const lists = new Map<string, ImageList>([["", { files: {}, links: {}, bundles: {}, pieces: {} }], ...pieceDirs.map((d) => [d, { files: {}, links: {}, bundles: {}, pieces: {} }] as [string, ImageList])]);
@@ -319,6 +323,7 @@ function checkGroups(groups: Readonly<Record<string, ImageGroup>>, paths: readon
   for (const [dir, g] of Object.entries(groups)) {
     const why = !/^[a-z][a-z0-9_-]{0,31}$/.test(g.group) ? `'${g.group}' is not a group's name`
       : g.mode !== undefined && (!Number.isInteger(g.mode) || g.mode < 0 || g.mode > 0o7777) ? "its mode is not one"
+      : (dir === "usr/systems" || under(dir, "usr/systems")) && dir !== `usr/systems/${g.group}` ? `/usr/systems holds one directory a group, named as it (usr/systems/${g.group})`
       : !paths.some((p) => under(p, dir)) ? "it is not a directory of the image, or is empty"
       : dir.split("/").some((p) => p.startsWith("!")) || kept.some((k) => dir === k || under(dir, k) || under(k, dir)) ? "boot reads there (an application's directory, or one boot keeps)"
       : bundles.some((b) => under(dir, b) || b === dir) ? "it is inside a bundle's directory (or is one), whose blob is not the group's"

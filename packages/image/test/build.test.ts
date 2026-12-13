@@ -124,6 +124,15 @@ describe("image builder", () => {
     expect(() => buildImage([...inputs, f("apps/!A/g/x")], out, [], [], {}, { "apps/!A/g": { group: "research" } })).toThrow(/boot reads/);
     expect(() => buildImage(inputs, out, [], [], {}, { "groups/art": { group: "art" } })).toThrow(/not a directory/);
     expect(() => buildImage(inputs, out, [], [], {}, { "groups/research": { group: "Research" } })).toThrow(/name/);
+    // /usr/systems/<name> is the group <name>'s, and nothing deeper or otherwise named.
+    const sys = [...inputs, f("usr/systems/riscos/Modules/Index"), f("usr/systems/dos/x/y")];
+    expect(buildImage(sys, out, [], [], {}, { "usr/systems/riscos": { group: "riscos" } }).pieces["usr/systems/riscos"]).toMatchObject({ group: "riscos" });
+    expect(() => buildImage(sys, out, [], [], {}, { "usr/systems/riscos": { group: "research" } })).toThrow(/usr\/systems/);
+    expect(() => buildImage(sys, out, [], [], {}, { "usr/systems/dos/x": { group: "dos" } })).toThrow(/usr\/systems/);
+    // A directory holding only a group's directory is not made a piece for it (a non-member would find it empty), nor
+    // is a small one around it taken whole, which would leave the group's directory inside a piece of another's.
+    const three = ["a", "b", "c"].map((n) => f(`usr/systems/riscos/${n}`));
+    expect(Object.keys(buildImage([f("etc/motd"), ...three], out, [], [], { from: 2, upTo: 8 }, { "usr/systems/riscos": { group: "riscos" } }).pieces)).toEqual(["usr", "usr/systems/riscos"]);
   });
 
   it("rejects bad and duplicate paths", () => {

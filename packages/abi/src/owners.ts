@@ -84,3 +84,21 @@ export function parseGroups(text: string): { name: string; gid: number }[] {
 
 /** The same, written. */
 export function formatGroups(groups: readonly { name: string; gid: number }[]): string { return groups.map((g) => `${g.name}.${g.gid}`).join("+"); }
+
+/** The first gid given to a group of the image's when there is no gate (the dev server, the `ossys` command). */
+const FIRST_LOCAL_GID = 5000;
+
+/**
+ * The groups of OSSys's own user where no gate decides: `allusers`, and every group a directory of the image is for,
+ * read from the image builder's access map (`{format, blobs: {<hash>: [groups]}}`, its text), each given a gid from
+ * 5000 in the order of their names. Nothing refuses a group's files there, so the user may as well see them.
+ */
+export function groupsWithoutGate(accessMap: string): { name: string; gid: number }[] {
+  let names: string[] = [];
+  try {
+    const blobs = (JSON.parse(accessMap) as { blobs?: Record<string, unknown> }).blobs ?? {};
+    names = [...new Set(Object.values(blobs).flatMap((g) => (Array.isArray(g) ? g.filter((n): n is string => typeof n === "string") : [])))];
+  } catch { /* no map: no groups but allusers */ }
+  const others = names.filter((n) => n !== ALL_USERS.name && /^[a-z][a-z0-9_-]{0,31}$/.test(n)).sort().slice(0, MAX_GROUPS);
+  return [{ ...ALL_USERS }, ...others.map((name, i) => ({ name, gid: FIRST_LOCAL_GID + i }))];
+}

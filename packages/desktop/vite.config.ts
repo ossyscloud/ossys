@@ -8,6 +8,7 @@ import { SANDBOX_DIST, sandboxOrigin, sandboxVersion } from "../sandbox/build-en
 import { noticesPlugins } from "../sandbox/notices.ts";
 // (The build number OSSys's version carries as `_<n>`, computed where the image builder computes it.)
 import { buildNumber } from "../image/src/version.ts";
+import { formatGroups, groupsWithoutGate } from "../abi/src/owners.ts";
 
 // Every response must carry these, or SharedArrayBuffer is unavailable.
 // In production the site's web server must send the same (public/_headers lists them for hosts that read one).
@@ -54,6 +55,19 @@ function image(): Plugin {
           res.setHeader("Cache-Control", name.endsWith(".json") ? "no-cache" : "public, max-age=31536000, immutable");
           res.end(bytes);
         }, () => next());
+      });
+      // No gate here, so the dev server says who uses OSSys as a gate's cookie would: OSSys's own `user`, 1000, in
+      // `allusers` and in every group a directory of the image is for (the access map the image builder wrote beside
+      // it, read at each page load), so that a developer sees and uses them. A gate's cookie (`pnpm gate:dev` in front)
+      // names another user and is left alone.
+      server.middlewares.use((req, res, next) => {
+        const page = req.headers["sec-fetch-dest"] === "document" || /^\/(?:index\.html)?(?:\?|$)/.test(req.url ?? "");
+        const who = /(?:^|;\s*)ossys-who=([^;]*)/.exec(req.headers.cookie ?? "")?.[1];
+        if (!page || (who !== undefined && !who.startsWith("user:1000:1000"))) return next();
+        readFile(join(imageDir, "../img-access.json"), "utf8").catch(() => "").then((map) => {
+          res.setHeader("Set-Cookie", `ossys-who=user:1000:1000:${formatGroups(groupsWithoutGate(map))}; Path=/; SameSite=Strict`);
+          next();
+        }, next);
       });
     },
     generateBundle() {

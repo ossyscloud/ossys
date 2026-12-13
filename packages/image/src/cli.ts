@@ -212,14 +212,26 @@ const kept = ["bin", "etc", "sys", "usr/themes"];
 //   { "groups/research": { "group": "research", "from": "/srv/build/research", "mode": "0750" } }
 // (`from` relative to that file). Each is a piece of its own; the gate gives it only to the group's members, by the
 // map written beside the image, .cache/img-access.json, which goes to the gate, never under /img.
+// A component declares its own in its component.json's `image-groups` (`from` relative to .cache/ports, where its recipe
+// staged them outside out/, which is packed whole): such as /usr/systems/<name>, the system files of one personality or
+// emulator, for the group of that name. One its recipe staged nothing for this time is left out.
 const groupsFile = process.env.OSSYS_IMAGE_GROUPS ?? join(repo, ".cache/image-groups.json");
 const groups: Record<string, ImageGroup> = {};
+const addGroup = (dir: string, d: { group: string; mode?: string | number }, from: string) => {
+  if (groups[dir]) throw new Error(`image: the group directory '${dir}' is declared twice`);
+  const mode = typeof d.mode === "string" ? parseInt(d.mode, 8) : d.mode;
+  groups[dir] = { group: d.group, ...(mode === undefined ? {} : { mode }) };
+  inputs.push(...collect(from, dir));
+};
 if (existsSync(groupsFile)) {
   const declared = JSON.parse(readFileSync(groupsFile, "utf8")) as Record<string, { group: string; from: string; mode?: string | number }>;
-  for (const [dir, d] of Object.entries(declared)) {
-    const mode = typeof d.mode === "string" ? parseInt(d.mode, 8) : d.mode;
-    groups[dir] = { group: d.group, ...(mode === undefined ? {} : { mode }) };
-    inputs.push(...collect(resolve(dirname(groupsFile), d.from), dir));
+  for (const [dir, d] of Object.entries(declared)) addGroup(dir, d, resolve(dirname(groupsFile), d.from));
+}
+for (const c of components) {
+  for (const [dir, d] of Object.entries(c.manifest!.imageGroups)) {
+    const staged = join(repo, ".cache/ports"), from = resolve(staged, d.from);
+    if (!from.startsWith(`${staged}/`) || from === ports || from.startsWith(`${ports}/`)) throw new Error(`image: ${c.name}'s group directory '${dir}' is staged in '${d.from}', not a directory of .cache/ports outside out/`);
+    if (existsSync(from) && readdirSync(from).length) addGroup(dir, d, from);
   }
 }
 const manifest = buildImage(inputs, out, bundles, kept, { alone: iconsetNames.map((n) => `usr/iconsets/${n}`) }, groups);

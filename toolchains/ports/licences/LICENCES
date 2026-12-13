@@ -20,7 +20,7 @@ OSSys itself
     personality, themes, icon sets but Elementary,
     the Xcursor theme, Mechanism, Scrapyard)
   Elementary icon set                              GPL-3.0                              /usr/share/doc/iconset-elementary/
-  RISC OS personality's modules, when the image    their own                            /usr/lib/riscos/LICENCE
+  RISC OS personality's modules, when the image    their own                            /usr/systems/riscos/LICENCE
     carries them
 
 The C library, compilers and runtimes

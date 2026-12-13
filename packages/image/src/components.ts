@@ -38,10 +38,23 @@ export interface ComponentManifest {
   /** Icon sets: directories <name>/ holding !Sprites (and doc/), as /usr/iconsets/<name>. */
   iconsets: string[];
   /**
+   * Directories of the image that are a group's (as OSSYS_IMAGE_GROUPS declares them), by their path in the image:
+   * the group, where a recipe staged their files (`from`, relative to .cache/ports, never under its out/), and their
+   * mode. One whose `from` is absent or empty is left out of the image: its recipe staged nothing this time.
+   */
+  imageGroups: Record<string, ComponentImageGroup>;
+  /**
    * Its tests, relative to its directory: its own (tests/*.test.ts, tests/*.spec.ts) and its recipes' (ports/<name>/test/run.ts).
    * (The file may also hold `tested-with`, the base commit they last passed against: `pnpm components check <name> --record`.)
    */
   tests: string[];
+}
+
+/** A component's directory of the image for a group. */
+export interface ComponentImageGroup {
+  group: string; from: string; mode?: string;
+  /** Paths in it (a directory's ending in "/") whose contents may be anyone's, such as licence texts the rest of the image carries too: a release does not require them to be the group's alone. */
+  public?: string[];
 }
 
 export interface Component {
@@ -127,7 +140,7 @@ export function readComponents(repo: string, env: NodeJS.ProcessEnv = process.en
 
 export function readManifest(dir: string): ComponentManifest {
   const m = JSON.parse(readFileSync(join(dir, "component.json"), "utf8")) as Partial<ComponentManifest>;
-  return { name: m.name ?? "", licence: m.licence ?? "", required: m.required ?? false, needs: m.needs ?? [], ports: m.ports ?? [], apps: m.apps ?? [], bundles: m.bundles ?? [], iconsets: m.iconsets ?? [], tests: m.tests ?? [] };
+  return { name: m.name ?? "", licence: m.licence ?? "", required: m.required ?? false, needs: m.needs ?? [], ports: m.ports ?? [], apps: m.apps ?? [], bundles: m.bundles ?? [], iconsets: m.iconsets ?? [], imageGroups: (m as { "image-groups"?: Record<string, ComponentImageGroup> })["image-groups"] ?? {}, tests: m.tests ?? [] };
 }
 
 export function readBasePorts(repo: string): BasePorts {
