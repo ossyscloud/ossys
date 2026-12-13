@@ -460,13 +460,24 @@ export class Gl {
       || a.samples - b.samples || a.depth - b.depth || a.stencil - b.stencil || a.id - b.id);
   }
 
+  #saidNoGl = false;
+  #noGl(): null {
+    if (!this.#saidNoGl) this.#host.warn("This program draws with OpenGL, which this browser does not give OSSys here (no WebGL 2; System info says \"Graphics: software (no OpenGL)\"). Hardware acceleration may be turned off in the browser's settings, or the graphics driver refused.");
+    this.#saidNoGl = true;
+    return null;
+  }
+
   #createContext(config: Config, version: number): Ctx | null {
-    const canvas = new OffscreenCanvas(1, 1);
-    const gl = canvas.getContext("webgl2", {
-      alpha: config.alpha > 0, depth: config.depth > 0, stencil: config.stencil > 0, antialias: config.samples > 0,
-      premultipliedAlpha: true, preserveDrawingBuffer: false, failIfMajorPerformanceCaveat: false,
-    }) as GL | null;
-    if (!gl) return null;
+    // (A browser with no WebGL 2 gives programs no OpenGL: said once in words, as a program's own message rarely is.)
+    let canvas: OffscreenCanvas, gl: GL | null;
+    try {
+      canvas = new OffscreenCanvas(1, 1);
+      gl = canvas.getContext("webgl2", {
+        alpha: config.alpha > 0, depth: config.depth > 0, stencil: config.stencil > 0, antialias: config.samples > 0,
+        premultipliedAlpha: true, preserveDrawingBuffer: false, failIfMajorPerformanceCaveat: false,
+      }) as GL | null;
+    } catch { return this.#noGl(); }
+    if (!gl) return this.#noGl();
     const extensions: string[] = [];
     for (const [name, gles] of EXTENSION_NAMES) if (gl.getExtension(name)) extensions.push(...gles);
     if (version < 3) extensions.push(...ES2_EXTENSIONS);
