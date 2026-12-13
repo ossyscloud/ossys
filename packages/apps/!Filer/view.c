@@ -205,6 +205,7 @@ const char *view_open_sprite(const char *path, const char *sprite) {
 }
 
 static void send_items(struct viewer *v, const struct settings *s, bool collect);
+static void chrome(struct viewer *v, const struct settings *s);
 
 /* Whether a viewer holds the directory `path` as an item that is drawn open or shut (with NULL, any such directory that is open). */
 static bool holds_open(const struct viewer *v, const char *path) {
@@ -235,6 +236,19 @@ static void moved(const char *was, const char *now) {
     for (struct viewer *v = viewers; v; v = v->next) n += !strcmp(v->path, now);
     if (n == 1) open_changed(now);
   }
+  /* (A tree a program serves: its program is told when its first viewer opens or its last closes.) */
+  if (served_any()) served_counted();
+}
+
+int view_count_under(const char *dir) {
+  size_t len = strlen(dir);
+  int n = 0;
+  for (struct viewer *v = viewers; v; v = v->next) n += !strncmp(v->path, dir, len) && (v->path[len] == 0 || v->path[len] == '/');
+  return n;
+}
+
+void view_retitle(void) {
+  for (struct viewer *v = viewers; v; v = v->next) chrome(v, &v->seen);
 }
 
 void view_option_changed(const char *name) {
@@ -248,7 +262,11 @@ void view_option_changed(const char *name) {
   pins_open_changed(NULL);
 }
 
-static const char *title_for(const struct viewer *v, const struct settings *s) { return s->thumbnails ? text("%s (Thumbs)", v->path) : v->path; }
+/* A viewer's title: its path, or in a tree a program serves what the tree is (an archive's own path). */
+static const char *title_for(const struct viewer *v, const struct settings *s) {
+  const char *served = served_any() ? served_title(v->path) : NULL, *path = served ? served : v->path;
+  return s->thumbnails ? text("%s (Thumbs)", path) : path;
+}
 
 static void replace_text(char **kept, const char *now) {
   free(*kept);

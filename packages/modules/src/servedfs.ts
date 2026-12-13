@@ -511,7 +511,7 @@ export function mountName(asked: string): string {
 export default {
   manifest: {
     // In a worker of its own: on no other filing system's path, and waiting on programs that may be slow to answer.
-    title: "ServedFS", version: "0.2.0", kind: "js", entry: "modules/servedfs", isolation: "worker",
+    title: "ServedFS", version: "0.2.1", kind: "js", entry: "modules/servedfs", isolation: "worker",
     exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:net/local@0.2"],
     commands: [
       { name: "servefs", syntax: "*servefs <@socket> <name> [-rw] [-open [<path>]]  or  *servefs -open <directory in /tmp/served>", help: "Mounts at /tmp/served/<name> the tree the program listening on the abstract socket serves, for as long as it keeps the connection: read-only, or with -rw taking changes, which the program makes; with -open, shows it (or a directory in it) in a viewer. -open alone shows a directory of a tree mounted already." },
@@ -557,7 +557,7 @@ export default {
       const tree = new Tree(end, number, name, writable, (line) => ctx.log(line));
       const offered = await fileswitch.registerAsync(registered, new ServedDir(tree, "") as never);
       let mounted = offered.ok ? await fileswitch.mountAsync(`${ROOT}/${name}`, registered, !writable) : offered;
-      // (A name a tree that has gone still holds, through a viewer left open on it: the next one.)
+      // (A name another tree holds: the next one.)
       while (offered.ok && !mounted.ok && mounted.error === "busy" && n < 20) { next(); mounted = await fileswitch.mountAsync(`${ROOT}/${name}`, registered, !writable); }
       tree.name = name;
       const path = `${ROOT}/${name}`;
@@ -568,8 +568,10 @@ export default {
       }
       trees.set(name, tree);
       ctx.log(`${path}: served by process ${c.value.peerPid}`);
+      // (Its mount goes with it, so that the name is free for the next.)
       void tree.answers().then(async () => {
         trees.delete(name);
+        await fileswitch.unmountAsync(path).catch(() => {});
         await fileswitch.unregisterAsync(registered).catch(() => {});
       });
       return { path };
@@ -600,7 +602,7 @@ export default {
         return 0;
       },
       async final() {
-        for (const name of [...trees.keys()]) trees.delete(name);
+        for (const name of [...trees.keys()]) { trees.delete(name); await fileswitch.unmountAsync(`${ROOT}/${name}`).catch(() => {}); }
         for (let n = 1; n <= count; n++) await fileswitch.unregisterAsync(`served-${n}`).catch(() => {});
       },
     };

@@ -42,6 +42,7 @@
     "lua",
     "column",
     "xz-utils",
+    "libarchive",
     "zip",
     "unzip",
     "alpine",

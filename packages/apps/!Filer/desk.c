@@ -65,6 +65,8 @@
 
 #define SOCKET "ossys-filer"
 #define LINE_MOST 4096
+/* Where ServedFS mounts the trees programs serve. */
+#define SERVED "/tmp/served"
 #define CLIENTS_MOST 8
 
 /* ---- The tables ------------------------------------------------------------------------------------ */
@@ -144,6 +146,78 @@ static void section_unset(const char *name) {
   }
 }
 
+/* ---- Trees programs serve -------------------------------------------------------------------------- */
+
+/* A tree a program serves under /tmp/served (an archive opened as a directory), as the program said with `filer
+   served`: viewers in it are titled by what it is (the archive's own path), and the program is told on its socket
+   when the first viewer in the tree opens ("viewed") and when the last closes ("unviewed"), so that it may end. None
+   until such a program says so: until then nothing here is done. */
+struct served { char *mount, *title, *socket; int viewers; };
+static struct served *serveds;
+static int serveds_len;
+
+bool served_any(void) { return serveds_len > 0; }
+
+static struct served *served_at(const char *mount) {
+  for (int i = 0; i < serveds_len; i++) if (!strcmp(serveds[i].mount, mount)) return &serveds[i];
+  return NULL;
+}
+
+static void served_forget(struct served *s) {
+  free(s->mount); free(s->title); free(s->socket);
+  *s = serveds[--serveds_len];
+}
+
+const char *served_title(const char *path) {
+  for (int i = 0; i < serveds_len; i++) {
+    size_t n = strlen(serveds[i].mount);
+    if (!strncmp(path, serveds[i].mount, n) && (path[n] == 0 || path[n] == '/')) return text("%s%s", serveds[i].title, path + n);
+  }
+  return NULL;
+}
+
+/* A word to the program, on its abstract socket, without waiting: false if nobody listens there now. */
+static bool served_tell(const struct served *s, const char *word) {
+  struct sockaddr_un name = { .sun_family = AF_UNIX };
+  size_t n = strlen(s->socket + 1);
+  memcpy(name.sun_path + 1, s->socket + 1, n);
+  /* (A local connection to a program listening is made at once.) */
+  int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) return true;
+  bool there = connect(fd, (struct sockaddr *)&name, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n)) == 0;
+  /* (A few bytes into a socket just made: they go at once.) */
+  if (there) there = write(fd, word, strlen(word)) >= 0;
+  else there = errno != ECONNREFUSED && errno != ENOENT;
+  close(fd);
+  return there;
+}
+
+void served_counted(void) {
+  for (int i = serveds_len - 1; i >= 0; i--) {
+    struct served *s = &serveds[i];
+    int n = view_count_under(s->mount);
+    if ((n > 0) != (s->viewers > 0) && !served_tell(s, n > 0 ? "viewed\n" : "unviewed\n")) { served_forget(s); continue; }
+    s->viewers = n;
+  }
+}
+
+/* `filer served <mount> <title> <@socket>` and `filer unserved <mount>`. */
+static const char *served_command(char *const words[], int n) {
+  const char *mount = words[1];
+  if (strncmp(mount, SERVED "/", strlen(SERVED) + 1) || !mount[strlen(SERVED) + 1] || strchr(mount + strlen(SERVED) + 1, '/') || strpbrk(mount, "\t\n"))
+    return text("'%s' is not a tree in %s", mount, SERVED);
+  struct served *s = served_at(mount);
+  if (n == 2) { if (s) served_forget(s); view_retitle(); return NULL; }
+  const char *title = words[2], *socket_ = words[3];
+  if (*title != '/' || strpbrk(title, "\t\n")) return "a served tree's title is a whole path";
+  if (*socket_ != '@' || strlen(socket_) < 2 || strlen(socket_) > 100 || strpbrk(socket_, " \t\n")) return "a served tree's program is named by its abstract socket, @<name>";
+  if (s) served_forget(s);
+  serveds = regrab(serveds, (size_t)(serveds_len + 1) * sizeof *serveds);
+  serveds[serveds_len++] = (struct served){ keep(mount), keep(title), keep(socket_), view_count_under(mount) };
+  view_retitle();
+  return NULL;
+}
+
 /* ---- The commands ---------------------------------------------------------------------------------- */
 
 static const char HELP[] =
@@ -173,6 +247,10 @@ static const char HELP[] =
   "  filer pin <path> [<x> <y>]          pin a file, directory or application on the pinboard (at x, y)\n"
   "  filer unpin <path>                  take its pins off the pinboard\n"
   "  filer pins                          list the pins: x, y and path, a tab between\n"
+  "  filer served <mount> <title> <@socket>\n"
+  "                                      a tree a program serves in /tmp/served: its viewers titled <title>, and the\n"
+  "                                      program told on its socket when its first viewer opens and its last closes\n"
+  "  filer unserved <mount>              forget it\n"
   "  filer session rename <name> <new>   rename a suspended session (in /home/!Boot/snapshots)\n"
   "  filer session checkpoint [<name>]   keep the session now and carry on (as Automatic), if anything was done since the last\n"
   "An application's !Boot is a shell script of these, with $APP for its directory.\n"
@@ -257,6 +335,7 @@ const char *filer_do(char *const words[], int n, const char *real, const char *a
   }
   if (!strcmp(verb, "unpin") && n == 2) return unpin_command(words[1]);
   if (!strcmp(verb, "pins") && n == 1) { pins_list(out); return NULL; }
+  if ((!strcmp(verb, "served") && n == 4) || (!strcmp(verb, "unserved") && n == 2)) return served_command(words, n);
   if (!strcmp(verb, "--help") || !strcmp(verb, "help") || !strcmp(verb, "-h")) { buf_add(out, HELP); return NULL; }
   return text("'%s' is not something filer does, or not with %d argument%s: see filer --help", verb, n > 0 ? n - 1 : 0, n == 2 ? "" : "s");
 }

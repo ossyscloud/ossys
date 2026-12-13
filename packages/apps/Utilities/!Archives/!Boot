@@ -1,0 +1,18 @@
+#!/bin/sh
+# !Boot for Archives: an archive double-clicked opens as a directory, served by /bin/archivefs at
+# /tmp/served/<its name> for as long as a viewer shows it; what is saved, copied, renamed or deleted
+# there goes into the archive (zip and the tars; the others are read-only).
+# A user's own application may claim any of these in its !Boot instead, as for any type.
+filer type zip /bin/archivefs
+filer type tar /bin/archivefs
+filer type tgz /bin/archivefs
+filer type gz /bin/archivefs
+filer type tbz /bin/archivefs
+filer type tbz2 /bin/archivefs
+filer type bz2 /bin/archivefs
+filer type txz /bin/archivefs
+filer type xz /bin/archivefs
+filer type 7z /bin/archivefs
+filer type iso /bin/archivefs
+filer type cpio /bin/archivefs
+filer type rar /bin/archivefs

@@ -200,6 +200,11 @@ int desk_waits(ossys_handle out[], int most);
 /* Does one `filer` command (words: the verb and its arguments; `real` the trusted application's real path or NULL, `app` the !Boot's
    application or NULL): NULL, or what was wrong. What it prints is added to `out`. */
 const char *filer_do(char *const words[], int n, const char *real, const char *app, struct buf *out);
+/* Trees programs serve (`filer served`): whether any is known; a viewer's title for a path in one (NULL: none); the
+   viewers of each counted again, and its program told when the first opens or the last closes. */
+bool served_any(void);
+const char *served_title(const char *path);
+void served_counted(void);
 
 /* ---- home.c ---------------------------------------------------------------------------------------- */
 
@@ -287,6 +292,9 @@ double view_due(void);
 void view_show_due(void);
 /* An item's sprite, "directory_open" in place of "directory" for a directory shown in a viewer (filer.open-icons). */
 const char *view_open_sprite(const char *path, const char *sprite);
+/* How many viewers show a directory at or below `dir`; every viewer's title brought up to date. */
+int view_count_under(const char *dir);
+void view_retitle(void);
 /* A stored option changed: the open directories drawn again if filer.open-icons (or the style that presets it) did. */
 void view_option_changed(const char *name);
 /* Thumbnails still to be made: view_work makes a few. */

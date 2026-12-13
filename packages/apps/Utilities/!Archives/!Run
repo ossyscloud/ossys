@@ -1,0 +1,3 @@
+#!/bin/sh
+# Archives: opens an archive given to it as a directory (/bin/archivefs); with none, says how.
+exec /bin/archivefs "$@"

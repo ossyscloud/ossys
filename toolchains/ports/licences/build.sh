@@ -4,7 +4,8 @@
 #
 #   /usr/share/doc/<name>/        the licence of a component whose own recipe ships none: OpenSSL, musl, Mbed TLS,
 #                                 curl, libedit, CPython, QuickJS-ng, Dropbear, LLVM, the X programs and libraries,
-#                                 onetrueawk, dash, libjpeg, zlib, FreeType, libpng, libogg, libvorbis, SQLite.
+#                                 onetrueawk, dash, libjpeg, zlib, libarchive, FreeType, libpng, libogg, libvorbis,
+#                                 SQLite.
 #                                 Each text is taken from the release tarball the owning recipe pins (the tarball
 #                                 must be in the cache and have the SHA-256 that recipe names, or this fails), with
 #                                 a SOURCE note naming the release and the recipe. A directory a recipe has made
@@ -199,6 +200,9 @@ xplanet, AbiWord, nxproxy and others). Its terms are under LEGAL ISSUES in READM
 this software is based in part on the work of the Independent JPEG Group."
 stage zlib ports/zlib/build.sh zlib- LICENSE
 note zlib "zlib, unmodified, linked into most programs that compress. Licence: Zlib (LICENSE)."
+stage libarchive ports/libarchive/build.sh libarchive- COPYING
+note libarchive "libarchive, unmodified, linked into /bin/archivefs, which opens archives as directories. Licence:
+BSD-2-Clause, with the files COPYING names under other permissive terms (COPYING)."
 stage freetype ports/freetype/build.sh freetype- LICENSE.TXT docs/FTL.TXT
 note freetype "FreeType, unmodified, linked into the programs that draw text from fonts. Licence: the FreeType
 Licence (FTL.TXT) or GPL-2.0-or-later, at the user's choice (LICENSE.TXT); OSSys's programs under the GPL take it

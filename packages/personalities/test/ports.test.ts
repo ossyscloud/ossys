@@ -308,6 +308,42 @@ describe("an application's own programs are given its directory as APP", () => {
   }, 60_000);
 });
 
+describe("archivefs: an archive served as a directory (programs/system/archivefs.c, through ServedFS)", () => {
+  it("lists, reads, writes, renames and deletes in a zip and a tar.gz, writes the archive again, and shows no name out of the tree", async () => {
+    const a = await bootStack({
+      ...files, "bin/archivefs": new URL("../../../.cache/programs/system/archivefs.wasm", import.meta.url),
+      "usr/bin/zip": new URL("usr/bin/zip", out), "usr/bin/unzip": new URL("usr/bin/unzip", out),
+    });
+    expect((await a.kernel.load("servedfs")).ok).toBe(true);
+    const f = await a.root.openAtAsync("tmp/ar.sh", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(new TextEncoder().encode([
+      "cd /tmp && mkdir -p ar/src/d && cd ar && echo hello > src/a.txt && echo deep > src/d/b.txt && head -c 300000 /dev/zero > src/zeros && echo secret > src/s.txt",
+      "(cd src && /usr/bin/zip -qr ../t.zip a.txt d zeros && /usr/bin/zip -q -P pw ../t.zip s.txt) && rm src/s.txt && tar -czf t.tgz -C src .",
+      // (Served until -u, its mount said: what a script does; the Filer shows one with no -n.)
+      "serve() { archivefs -n $1 > m & while [ ! -s m ]; do sleep 0.1; done; m=$(cat m); rm m; }",
+      "for f in t.zip t.tgz; do serve $f; echo $m; ls $m | tr '\\n' ' '; cat $m/a.txt $m/d/b.txt; wc -c < $m/zeros; cat $m/s.txt 2>&1 | sed 's/.*: //'",
+      "  echo new > $m/new.txt && rm $m/a.txt && mkdir $m/e && mv $m/d/b.txt $m/e/c.txt && ls $m | tr '\\n' ' '; ls $m/d | wc -l; archivefs -u $f; wait; done",
+      "/usr/bin/unzip -Z1 t.zip | sort | tr '\\n' ' '; /usr/bin/unzip -p t.zip new.txt e/c.txt; /usr/bin/unzip -v t.zip zeros | grep -c Defl",
+      "tar -tzf t.tgz | sort | tr '\\n' ' '; tar -xzOf t.tgz ./e/c.txt",
+      // (Served again under the same name, and as written.)
+      "serve t.zip; echo $m; cat $m/new.txt; archivefs -u t.zip; wait",
+      "printf x > up && tar -cPf bad.tar /tmp/ar/up ../ar/up 2>/dev/null; serve bad.tar; find $m | sort | tr '\\n' ' '; echo; archivefs -u bad.tar; wait; cd /; rm -rf /tmp/ar",
+    ].join("\n")));
+    await f.value.dropAsync();
+    expect(await a.run("/bin/bash /tmp/ar.sh", 60_000)).toBe([
+      "/tmp/served/t.zip", "a.txt d s.txt zeros hello", "deep", "300000", "Permission denied",
+      "d e new.txt s.txt zeros 0",
+      "/tmp/served/t.tgz", "a.txt d zeros hello", "deep", "300000", "No such file or directory",
+      "d e new.txt zeros 0",
+      "d/ e/ e/c.txt new.txt s.txt zeros deep", "new", "1",
+      "./ ./d/ ./e/ ./e/c.txt ./new.txt ./zeros deep",
+      "/tmp/served/t.zip", "new",
+      "/tmp/served/bad.tar /tmp/served/bad.tar/tmp /tmp/served/bad.tar/tmp/ar /tmp/served/bad.tar/tmp/ar/up ", "",
+    ].join("\n"));
+  }, 90_000);
+});
+
 describe("C++: the programs of toolchains/ports/libcxx/test", () => {
   const tests = new URL("../../../toolchains/ports/libcxx/test/", import.meta.url);
   it.each(["hello", "stl", "except", "threads", "threads-eh", "sjlj", "sjlj-threads"])("%s prints what it should", async (name) => {

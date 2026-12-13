@@ -68,6 +68,7 @@ Shells and tools
   SQLite 3.54.1 (sqlite3, and in Python)           public domain                        /usr/share/doc/sqlite/NOTICE
   libedit 20260512-3.1                             BSD-3-Clause                         /usr/share/doc/libedit/COPYING
   zlib 1.4                                         Zlib                                 /usr/share/doc/zlib/LICENSE
+  libarchive 3.8.11 (in /bin/archivefs)           BSD-2-Clause                         /usr/share/doc/libarchive/COPYING
   git 2.56.1                                       GPL-2.0-only                         /usr/share/doc/git/
   Blink (x86-64 Linux emulator), commit 4dfd616    ISC; its zlib: Zlib                  /usr/share/doc/blink/
 
