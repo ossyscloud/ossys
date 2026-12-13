@@ -229,6 +229,8 @@ int main(int argc, char **argv) {
      applets it lists started, a launcher for each application no service speaks for. */
   ossys_desktop_wimp_watch_options(ossys_wimp(), (ossys_string_list_t){ watched, 1 }, &layout, NULL);
   keep_bar();
+  /* What each personality does at the desktop's start (RISC OS's file-type sprites), before the user's own !Boot, which may override it. */
+  personalities_start();
   desk_home_changed();
   /* Started by hand for a directory (the service having been asked to start with it). */
   if (argc > 1 && *argv[1] == '/') view_open(argv[1]);

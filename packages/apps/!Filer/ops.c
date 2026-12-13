@@ -91,7 +91,7 @@ const struct personality *personalities_desk(int *n) {
       const char *name = jstr(m, "name", NULL), *typed_ = jstr(desk, "typed", "");
       /* (One for a group is the desktop's only for the group's members: for anyone else it is not there.) */
       if (name && desk && desk->type == J_OBJ && in_group(jstr(m, "group", ""))) {
-        struct personality p = { .name = keep(name), .app = keep(jstr(desk, "app", "")), .sprites = keep(jstr(desk, "sprites", "")) };
+        struct personality p = { .name = keep(name), .app = keep(jstr(desk, "app", "")), .sprites = keep(jstr(desk, "sprites", "")), .start = keep(jstr(desk, "start", "")) };
         /* The form of a name that carries a type: its text, then an x for each hexadecimal digit. */
         size_t len = strlen(typed_);
         while (p.digits < len && typed_[len - 1 - p.digits] == 'x') p.digits++;

@@ -616,6 +616,17 @@ void boot_app(const char *dir) {
   boot_apps_in(parent(dir), &(struct entries){ &one, 1 });
 }
 
+void personalities_start(void) {
+  int np;
+  const struct personality *ps = personalities_desk(&np);
+  for (int i = 0; i < np; i++) {
+    /* (Only a whole path: the manifest is the image's, and what it names is read as an application's !Boot of the plain form
+       is, which needs no trust: the `filer` lines of any !Boot are acted on, and anything more is not run.) */
+    if (*ps[i].start != '/' || *leaf(ps[i].start) != '!' || personality_off(ps[i].name)) continue;
+    boot_app(ps[i].start);
+  }
+}
+
 /* An application's !Boot acted on because the user asked (a double-click on the file): by the same
    rules as when the application is first seen, whether or not it has been already. */
 void boot_again(const char *dir) {

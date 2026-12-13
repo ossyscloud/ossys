@@ -104,8 +104,9 @@ const char *sprite_at(const char *path, const struct entry *e);
    file that marks an application directory as its own, and `boot`, the words that read such an application's !Boot
    for the Filer (desk.c); `sprites`, the prefix of the sprites it supplies; `lead` and `digits`, the form of a name
    that carries a type of its own (",xxx": ",", then 3 hexadecimal digits), and `types`, the extensions some of
-   those types are here. */
-struct personality { char *name, *app, *sprites, *lead, **boot, *(*types)[2]; int nboot, ntypes; size_t digits; };
+   those types are here; `start`, the application directory (whose !Boot is of the plain form, as an application's is) that is
+   this personality's own part of the desktop's start-up ("" if it has none). */
+struct personality { char *name, *app, *sprites, *start, *lead, **boot, *(*types)[2]; int nboot, ntypes; size_t digits; };
 #define MANIFESTS "/usr/lib/personalities"
 /* Every manifest's, read when first asked for (ops.c). */
 const struct personality *personalities_desk(int *n);
@@ -182,6 +183,9 @@ bool ops_handle(const event_t *e);
 
 /* Runs the !Boot of an application, or of every application in a directory, that has not had it run. */
 void boot_app(const char *dir);
+/* The start-up of each personality that declares one (its manifest's `start`), for the groups the user is in and the ones turned on:
+   acted on as an application's !Boot is, before /home/!Boot, so that the user's own can override it. Nothing waits; a missing one is nothing. */
+void personalities_start(void);
 void boot_again(const char *dir);
 void boot_apps_in(const char *dir, const struct entries *entries);
 /* A process has ended: if it was a !Boot run as a script, its token is no longer good. */
