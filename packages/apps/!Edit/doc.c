@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "basic.h"
 #include "edit.h"
 
 struct doc *docs;
@@ -63,10 +64,32 @@ static const char *text_now(struct doc *d) {
   return text;
 }
 
-/* Reads a file for a document: its text, or NULL and why not. A file that is not there is a new document of that name. */
-static char *read_text(const char *path, const char **why) {
+/* A file's bytes as a document's text: a BBC BASIC program kept tokenised as its listing (and what it was, into
+   *basic), anything else as text_of reads it. Or NULL and why not. (The one look at other files is at their first byte.) */
+static char *text_from(const uint8_t *bytes, size_t n, const char *path, struct basic_program **basic, const char **why) {
+  *basic = NULL;
+  if (basic_is_program(bytes, n)) {
+    char *text = basic_open(bytes, n, basic);
+    if (strlen(text) <= LARGEST) return text;
+    static char said[100];
+    snprintf(said, sizeof said, "listed, the program is too large to edit (%zuK; the most is %dK)", strlen(text) / 1024, LARGEST / 1024);
+    *why = said;
+    free(text);
+    basic_free(*basic);
+    *basic = NULL;
+    return NULL;
+  }
+  /* (An empty file of BASIC's type is a program of no lines.) */
+  if (!n && basic_named(path)) { *basic = basic_empty(); return keep(""); }
+  return text_of(bytes, n);
+}
+
+/* Reads a file for a document: its text, or NULL and why not. A file that is not there is a new document of that name
+   (a program kept tokenised, if its name says so). */
+static char *read_text(const char *path, const char **why, struct basic_program **basic) {
   struct stat st;
-  if (!*path || stat(path, &st) != 0) return keep("");
+  *basic = NULL;
+  if (!*path || stat(path, &st) != 0) { if (basic_named(path)) *basic = basic_empty(); return keep(""); }
   if (S_ISDIR(st.st_mode)) { *why = "it is a directory"; return NULL; }
   if (st.st_size > LARGEST) {
     static char said[100];
@@ -85,29 +108,32 @@ static char *read_text(const char *path, const char **why) {
   int why_ = errno;
   fclose(f);
   if (failed) { free(b.data); *why = strerror(why_); return NULL; }
-  char *text = text_of((const uint8_t *)(b.data ? b.data : ""), b.len);
+  char *text = text_from((const uint8_t *)(b.data ? b.data : ""), b.len, path, basic, why);
   free(b.data);
   return text;
 }
 
-static struct doc *doc_with(const char *path, char *text, uint32_t tab_of);
+static struct doc *doc_with(const char *path, char *text, uint32_t tab_of, struct basic_program *basic);
 
 struct doc *doc_open(const char *path, uint32_t tab_of) {
   const char *why = NULL;
-  char *text = read_text(path, &why);
+  struct basic_program *basic;
+  char *text = read_text(path, &why, &basic);
   if (!text) { say("Could not open '%s': %s.", path, why); return NULL; }
-  return doc_with(path, text, tab_of);
+  return doc_with(path, text, tab_of, basic);
 }
 
-/* A document of `text` (which it frees), from `path` ("" for none). */
-static struct doc *doc_with(const char *path, char *text, uint32_t tab_of) {
+/* A document of `text` (which it frees), from `path` ("" for none); a program kept tokenised if `basic` (which it keeps). */
+static struct doc *doc_with(const char *path, char *text, uint32_t tab_of, struct basic_program *basic) {
   struct doc *d = grab(sizeof *d);
+  d->basic = basic;
   d->path = *path ? keep(path) : NULL;
   d->font = "monospace";
   d->size = 14;
   if (ossys_desktop_wimp_create_text(ossys_wimp(), d->path ? d->path : "Untitled", &d->win, NULL) != 0) {
     say("Could not open '%s': %s.", path, ossys_error());
     free(text);
+    basic_free(d->basic);
     free(d->path);
     free(d);
     return NULL;
@@ -118,7 +144,7 @@ static struct doc *doc_with(const char *path, char *text, uint32_t tab_of) {
   if (tab_of) ossys_desktop_window_group_with(d->win, tab_of, NULL);
   ossys_desktop_window_set_text(d->win, text);
   mark_saved(d, text);
-  d->language = language_of(d->path, text);
+  d->language = d->basic ? BBC_BASIC : language_of(d->path, text);
   free(text);
   doc_show_view(d);
   /* Edit is asked before a document's window closes, so unsaved work is not lost. */
@@ -143,28 +169,52 @@ void doc_check(struct doc *d) {
   if (modified != d->modified) set_modified(d, modified);
 }
 
-/* Writes the text to `path`. False (with a box saying why) if that fails. */
+/* The bytes a document is saved as: its text, or for a program kept tokenised, the program (into *made, the caller's to
+   free, with what it is into *saved). NULL, with *why (the caller's to free) saying which line cannot be saved, if not. */
+static const uint8_t *bytes_of(struct doc *d, const char *text, size_t *n, uint8_t **made, struct basic_program **saved, char **why) {
+  *made = NULL;
+  *saved = NULL;
+  *n = strlen(text);
+  if (!d->basic) return (const uint8_t *)text;
+  return *made = basic_save(text, d->basic, n, saved, why);
+}
+
+/* Writes the text to `path`. False (with a box saying why) if that fails. A program kept tokenised is written
+   tokenised, and not at all if a line cannot be. */
 static bool save(struct doc *d, const char *path_) {
-  char *path = keep(path_);
+  char *path = keep(path_), *refused = NULL;
   const char *text = text_now(d);
-  size_t n = strlen(text);
-  FILE *f = fopen(path, "w");
-  int why = errno;
-  bool ok = f && fwrite(text, 1, n, f) == n;
-  if (f && !ok) why = errno;
-  if (f && fclose(f) != 0 && ok) { ok = false; why = errno; }
-  if (!ok) {
-    say("Could not save '%s': %s.", path, strerror(why));
+  size_t n;
+  uint8_t *made;
+  struct basic_program *saved;
+  const uint8_t *bytes = bytes_of(d, text, &n, &made, &saved, &refused);
+  if (!bytes) {
+    say("Could not save '%s': %s.", path, refused);
+    free(refused);
     free(path);
     return false;
   }
+  FILE *f = fopen(path, "w");
+  int why = errno;
+  bool ok = f && fwrite(bytes, 1, n, f) == n;
+  if (f && !ok) why = errno;
+  if (f && fclose(f) != 0 && ok) { ok = false; why = errno; }
+  free(made);
+  if (!ok) {
+    say("Could not save '%s': %s.", path, strerror(why));
+    basic_free(saved);
+    free(path);
+    return false;
+  }
+  /* (What was written is what lines not changed keep from now on.) */
+  if (saved) { basic_free(d->basic); d->basic = saved; }
   free(d->path);
   d->path = path;
   mark_saved(d, text);
   show_title(d);
   set_modified(d, false);
-  /* Saved under another name, it may be in another language. */
-  const char *language = language_of(path, text_now(d));
+  /* Saved under another name, it may be in another language (a program kept tokenised stays BBC BASIC). */
+  const char *language = d->basic ? BBC_BASIC : language_of(path, text_now(d));
   if (strcmp(language, d->language)) { d->language = language; doc_show_view(d); }
   return true;
 }
@@ -188,14 +238,20 @@ void doc_save_as(struct doc *d, bool close_after) {
 }
 
 bool doc_sent(struct doc *d, uint32_t number) {
-  const char *text = text_now(d);
-  size_t n = strlen(text);
+  /* (A program that cannot be tokenised goes the other way, to be refused there, saying why.) */
+  size_t n;
+  uint8_t *made;
+  struct basic_program *saved;
+  char *refused = NULL;
+  const uint8_t *bytes = bytes_of(d, text_now(d), &n, &made, &saved, &refused);
+  free(refused);
+  basic_free(saved);
   ossys_handle pipe;
-  if (n > TRANSFER_MOST || ossys_desktop_wimp_take_transfer(ossys_wimp(), number, &pipe, NULL) != 0) return false;
-  char *copy = keep(text);
+  if (!bytes || n > TRANSFER_MOST || ossys_desktop_wimp_take_transfer(ossys_wimp(), number, &pipe, NULL) != 0) { free(made); return false; }
+  uint8_t *copy = made ? made : (uint8_t *)keep((const char *)bytes);
   for (size_t at = 0; at < n;) {
     uint32_t wrote = 0;
-    if (ossys_fs_descriptor_write(pipe, (ossys_bytes){ (const uint8_t *)copy + at, (uint32_t)(n - at) }, &wrote, NULL) != 0 || !wrote) break;
+    if (ossys_fs_descriptor_write(pipe, (ossys_bytes){ copy + at, (uint32_t)(n - at) }, &wrote, NULL) != 0 || !wrote) break;
     at += wrote;
   }
   free(copy);
@@ -213,8 +269,12 @@ void doc_received(uint32_t number) {
   while (b.len <= LARGEST && ossys_fs_descriptor_read(pipe, 65536, &got, NULL) == 0 && got.len) buf_addn(&b, (const char *)got.data, got.len);
   ossys_drop(pipe);
   if (b.len > LARGEST) { free(b.data); say("What was saved into Edit is too large to edit (the most is %dK).", LARGEST / 1024); return; }
-  struct doc *d = doc_with("", text_of((const uint8_t *)(b.data ? b.data : ""), b.len), 0);
+  const char *why = NULL;
+  struct basic_program *basic;
+  char *text = text_from((const uint8_t *)(b.data ? b.data : ""), b.len, "", &basic, &why);
   free(b.data);
+  if (!text) { say("What was saved into Edit could not be opened: %s.", why); return; }
+  struct doc *d = doc_with("", text, 0, basic);
   /* (It is saved nowhere yet: unsaved work, as RISC OS's Edit has data that came by RAM transfer.) */
   if (d) { d->saved_len = (size_t)-1; doc_changed(d); }
 }
@@ -248,6 +308,7 @@ void doc_free(struct doc *d) {
   ossys_toolbox_set_modified(tb, d->win, false, NULL);
   ossys_drop(d->win);
   search_free(d->search);
+  basic_free(d->basic);
   free(d->path);
   free(d);
 }
@@ -389,6 +450,7 @@ void doc_menu(struct doc *d) {
   ossys_toolbox_set(tb, "fileinfo", "file", d->path ? d->path : "<untitled>");
   ossys_toolbox_set(tb, "fileinfo", "modified", on(d->modified));
   ossys_toolbox_set(tb, "fileinfo", "size", size);
+  ossys_toolbox_set(tb, "fileinfo", "type", d->basic ? "BASIC (tokenised)" : "Text");
   /* Misc has New tab only where the desktop has tabs: the Res file has it both ways. */
   ossys_toolbox_entry(tb, "menu", "misc", "submenu", tabs_on() ? "misc-tabs" : "misc");
   ossys_toolbox_entry(tb, "misc", "wrap", "ticked", on(d->wrap));
@@ -407,7 +469,8 @@ void doc_menu(struct doc *d) {
   ossys_toolbox_entry(tb, "display", "syntax", "ticked", on(syntax_colouring));
   /* Language: Auto (what the file's name or #! line says, shown in brackets), None, or one of them. */
   ossys_toolbox_entry(tb, "display", "language", "greyed", on(!syntax_colouring));
-  char *automatic = keepf("Auto (%s)", language_name(d->language));
+  /* (A program kept tokenised says so: it is listed here, and tokenised again when saved.) */
+  char *automatic = keepf("Auto (%s%s)", language_name(d->language), d->basic ? ", tokenised" : "");
   ossys_toolbox_entry(tb, "language", "auto", "text", automatic);
   free(automatic);
   ossys_toolbox_entry(tb, "language", "auto", "ticked", on(!d->chosen));

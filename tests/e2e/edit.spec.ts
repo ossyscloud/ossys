@@ -1,7 +1,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { boot, openTerminal, sh } from "../../packages/test-kit/src/e2e.ts";
 
 // !Edit's Find and replace: the Find text window (F4, or Edit > Find on the menu) and the Text
-// found window it leads to. The rest of Edit is tested in desktop.spec.ts.
+// found window it leads to; its display, printing, and BBC BASIC programs kept tokenised. The rest
+// of Edit is tested in desktop.spec.ts.
 
 const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name}$`) }) });
@@ -338,4 +340,96 @@ test("Misc ▸ Print hands the text to lpr, and the page prints it at once (the 
   await page.locator('.menu .entry[data-text="Print"]').click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __printed: string[] }).__printed), { timeout: 30_000 }).toEqual(["Untitled.txt.pdf %PDF-"]);
   await expect(page.locator(".window.ask-open")).toHaveCount(0);
+});
+
+test("Scroll bars only when needed: a text wider than its window, given by Edit, has a bar to the adjust size icon", async ({ page }) => {
+  test.setTimeout(120_000);
+  await boot(page);
+  await openTerminal(page);
+  // (By its kind: the test kit's locator is by position among the windows, which Edit's change.)
+  const term = page.locator('.window[data-kind="terminal"]');
+  await sh(page, term, `python -c "from ossys import wimp; wimp.set_option('windows.auto-scrollbars', 'on')"`);
+  await sh(page, term, `printf '%0200d\\nshort\\n' 0 > /tmp/wide.txt && /bin/edit /tmp/wide.txt & echo started`);
+  const win = editor(page);
+  await expect(win.locator(".title")).toHaveText("/tmp/wide.txt", { timeout: 60_000 });
+  // No vertical bar: the horizontal one runs to the adjust size icon, which ends where the window does (the contents
+  // spanning both columns once shared their width between them, leaving the bar short and blank beyond the icon).
+  await expect(win).toHaveClass(/no-vbar/);
+  await expect(win).not.toHaveClass(/no-hbar/);
+  const box = async (sel: string) => (await win.locator(sel).boundingBox())!;
+  const [bar, icon, content] = [await box(".hbar"), await box(".resize"), await box(".content")];
+  expect(Math.abs(bar.x + bar.width - icon.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(icon.x + icon.width - (content.x + content.width))).toBeLessThanOrEqual(1);
+  // The slider was measured with its bar showing (and with the text Edit set): shorter than its trough, not the least size.
+  const [slider, trough] = [await box(".hbar .slider"), await box(".hbar .trough")];
+  expect(slider.width).toBeGreaterThan(14);
+  expect(slider.width).toBeLessThan(trough.width);
+});
+
+// BBC BASIC programs kept tokenised (basic.c). The bytes are programs of our own, set out as BASIC V saves them.
+const program = (...lines: [number, string][]) =>
+  Buffer.concat([...lines.map(([n, hex]) => { const body = Buffer.from(hex.replace(/ /g, ""), "hex"); return Buffer.concat([Buffer.from([13, n >> 8, n & 255, body.length + 4]), body]); }), Buffer.from([13, 255])]);
+
+test("BBC BASIC: a tokenised program is listed, saved unchanged byte for byte, and edited lines tokenised as BASIC does", async ({ page }) => {
+  test.setTimeout(180_000);
+  await boot(page);
+  await openTerminal(page);
+  // (By its kind: the test kit's locator is by position among the windows, which Edit's change. Moved to the right,
+  // off where Edit's windows open.)
+  const term = page.locator('.window[data-kind="terminal"]');
+  const title = (await term.locator(".title").boundingBox())!;
+  await page.mouse.move(title.x + 20, title.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(title.x + 700, title.y + 300, { steps: 4 });
+  await page.mouse.up();
+  // A line run together as a cruncher leaves it (which BASIC would not tokenise so again), an empty line, a line out of
+  // order, Latin-1 in a string, and a line BASIC typed in would make.
+  const original = program([10, "dd f2 6c 61 f2 46 75"], [20, ""], [15, "20 f1 20 22 a9 22"], [30, "20 e0"]);
+  const listing = `   10DEFPROClaPROCFu\n   20\n   15 PRINT "©"\n   30 END\n`;
+  const bytes = async (path: string) => Buffer.from((await sh(page, term, `base64 -w0 ${path}; echo`)).trim(), "base64").toString("hex");
+  await sh(page, term, `echo ${original.toString("base64")} | base64 -d > /tmp/prog,ffb && /bin/edit /tmp/prog,ffb & echo started`);
+  const win = editor(page).filter({ hasText: "/tmp/prog,ffb" });
+  await expect(win.locator(".title")).toHaveText("/tmp/prog,ffb", { timeout: 60_000 });
+  const area = win.locator("textarea");
+  await expect(area).toHaveValue(listing);
+  await expect(win.locator(".text-layer .sx-keyword")).toHaveText(["DEF", "PRINT", "END"]);
+  await expect(win.locator(".text-layer .sx-function")).toHaveText(["PROClaPROCFu"]);
+  const save = async () => {
+    await area.click({ button: "right", position: { x: 300, y: 200 } });
+    await page.locator('.menu > .entry[data-text="Save"]').click();
+  };
+  // Saved unchanged: the same bytes.
+  await save();
+  await term.locator(".title").click();
+  expect(await bytes("/tmp/prog,ffb")).toBe(original.toString("hex"));
+  // One line changed and one added: only they are tokenised (TIMER a name, TOTAL as TO and TAL, TIME after = the
+  // function, 10 after GOTO a line number), the rest keep their bytes.
+  const end = listing.indexOf("END");
+  await area.evaluate((a, at) => { const t = a as HTMLTextAreaElement; t.focus(); t.setSelectionRange(at, at + 3); }, end);
+  await page.keyboard.insertText("TIMER=TIME:TOTAL=1:END");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("   40 GOTO 10\n");
+  await save();
+  await expect(win.locator(".title")).toHaveText("/tmp/prog,ffb");
+  await term.locator(".title").click();
+  const edited = program([10, "dd f2 6c 61 f2 46 75"], [20, ""], [15, "20 f1 20 22 a9 22"], [30, "20 54 49 4d 45 52 3d 91 3a b8 54 41 4c 3d 31 3a e0"], [40, "20 e5 20 8d 54 4a 40"]);
+  expect(await bytes("/tmp/prog,ffb")).toBe(edited.toString("hex"));
+  // A line with no number among numbered ones cannot be saved: Edit says which, and writes nothing.
+  await area.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("PRINT\n");
+  await save();
+  await told(page, "Could not save '/tmp/prog,ffb': line 6 of the text has no line number (some lines have one, so every line needs one).");
+  await term.locator(".title").click();
+  expect(await bytes("/tmp/prog,ffb")).toBe(edited.toString("hex"));
+  // A new file of the type, its lines unnumbered: numbered from 10 as TEXTLOAD numbers them.
+  await sh(page, term, "/bin/edit /tmp/new,ffb & echo started");
+  const fresh = editor(page).filter({ hasText: "/tmp/new,ffb" });
+  await expect(fresh.locator(".title")).toHaveText("/tmp/new,ffb", { timeout: 30_000 });
+  await fresh.locator("textarea").fill('PRINT "Hi"\nGOTO 10\n');
+  await fresh.locator("textarea").click({ button: "right", position: { x: 300, y: 200 } });
+  await page.locator('.menu > .entry[data-text="Save"]').click();
+  await expect(fresh.locator(".title")).toHaveText("/tmp/new,ffb");
+  await term.locator(".title").click();
+  expect(await bytes("/tmp/new,ffb")).toBe(program([10, "f1 20 22 48 69 22"], [11, "e5 20 8d 54 4a 40"]).toString("hex"));
 });

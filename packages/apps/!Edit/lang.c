@@ -9,7 +9,7 @@ const struct language LANGUAGES[] = {
   { "shell", "Shell" }, { "html", "HTML" }, { "css", "CSS" }, { "json", "JSON" }, { "markdown", "Markdown" },
   { "makefile", "Makefile" }, { "fortran", "Fortran" }, { "rust", "Rust" }, { "go", "Go" }, { "java", "Java" },
   { "sql", "SQL" }, { "yaml", "YAML" }, { "toml", "TOML" }, { "ini", "INI" }, { "lua", "Lua" }, { "perl", "Perl" },
-  { "ruby", "Ruby" }, { "asm", "Assembly" },
+  { "ruby", "Ruby" }, { "asm", "Assembly" }, { BBC_BASIC, "BBC BASIC" },
 };
 const size_t LANGUAGE_COUNT = COUNT(LANGUAGES);
 
@@ -25,7 +25,7 @@ static const char *const BY_EXTENSION[][2] = {
   { "f95", "fortran" }, { "f03", "fortran" }, { "f08", "fortran" }, { "rs", "rust" }, { "go", "go" }, { "java", "java" },
   { "sql", "sql" }, { "yaml", "yaml" }, { "yml", "yaml" }, { "toml", "toml" }, { "ini", "ini" }, { "cfg", "ini" },
   { "conf", "ini" }, { "lua", "lua" }, { "pl", "perl" }, { "pm", "perl" }, { "rb", "ruby" }, { "s", "asm" }, { "asm", "asm" },
-  { "wat", "asm" },
+  { "wat", "asm" }, { "bas", BBC_BASIC }, { "bbc", BBC_BASIC },
 };
 /* Whole names. */
 static const char *const BY_NAME[][2] = {
@@ -69,9 +69,18 @@ static const char *by_interpreter(const char *text) {
   return "";
 }
 
+/* RISC OS's types for BBC BASIC, a ",xxx" at the end of a name: kept tokenised, and kept as text. */
+static bool riscos_type(const char *name, const char *type) {
+  size_t n = strlen(name);
+  return n > 4 && name[n - 4] == ',' && !strcasecmp(name + n - 3, type);
+}
+
+bool basic_named(const char *path) { return path && riscos_type(path, "ffb"); }
+
 const char *language_of(const char *path, const char *text) {
   const char *slash = path ? strrchr(path, '/') : NULL, *name = slash ? slash + 1 : path ? path : "";
   for (size_t i = 0; i < COUNT(BY_NAME); i++) if (!strcmp(name, BY_NAME[i][0])) return BY_NAME[i][1];
+  if (riscos_type(name, "ffb") || riscos_type(name, "fd1")) return BBC_BASIC;
   const char *dot = strrchr(name, '.');
   if (dot && dot != name) {
     for (size_t i = 0; i < COUNT(BY_EXTENSION); i++) if (!strcasecmp(dot + 1, BY_EXTENSION[i][0])) return BY_EXTENSION[i][1];

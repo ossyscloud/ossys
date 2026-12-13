@@ -298,6 +298,11 @@
          contents take its place; with neither, the adjust size icon sits over the corner as in a window without bars. */
       #desktop[data-auto-bars] .window.barred.no-vbar > .vbar, #desktop[data-auto-bars] .window.barred.no-hbar > .hbar { display: none; }
       #desktop[data-auto-bars] .window.barred.no-vbar > .content { grid-column: 1 / 3; }
+      /* (The contents, spanning both columns, would otherwise share their width between them: the second must stay as
+         narrow as the adjust size icon, so that the horizontal bar runs to it and nothing is left blank beyond it.) */
+      #desktop[data-auto-bars] .window.barred.no-vbar { grid-template-columns: minmax(0, 1fr) auto; }
+      /* (So too the vertical bar ends at the icon, its down arrow not under it.) */
+      #desktop[data-auto-bars] .window.barred.no-hbar:not(.no-vbar) > .vbar { margin-bottom: var(--scroll-width); }
       #desktop[data-auto-bars] .window.barred.no-hbar > .content, #desktop[data-auto-bars] .window.barred.no-hbar > .vbar { grid-row-end: span 2; }
       #desktop[data-auto-bars] .window.barred.no-vbar:not(.no-hbar) > .hbar { grid-column: 1; }
       #desktop[data-auto-bars] .window.barred.no-vbar.no-hbar > .resize { position: absolute; grid-column: auto; grid-row: auto; width: 17px; height: 17px; z-index: 1; }

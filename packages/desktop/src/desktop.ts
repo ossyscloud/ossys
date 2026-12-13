@@ -313,8 +313,9 @@ interface Win {
   selected?: Set<number>;
   /** For a document window: its frames, and how it is to be shown. */
   doc?: DocumentState;
-  /** For a text window: its line numbers and colouring. */
+  /** For a text window: its line numbers and colouring, and its scroll bars made to agree with text it was given. */
   layer?: TextLayer;
+  bars?: () => void;
   /** The group it is a tab of, if it shares a frame with other windows. */
   group?: Group;
   /** For a form: its edit mode, once asked for. */
@@ -1044,6 +1045,7 @@ export class Desktop {
     if (area && p.text !== undefined) {
       area.value = p.text;
       win.layer?.update();
+      win.bars?.();
       if (p.selection) area.setSelectionRange(p.selection[0], p.selection[1]);
       if (p.focused) area.focus({ preventScroll: true });
     }
@@ -1404,6 +1406,7 @@ export class Desktop {
         const area = this.#open.get(command.id)?.content.querySelector("textarea");
         if (area) area.value = command.text;
         this.#open.get(command.id)?.layer?.update();
+        this.#open.get(command.id)?.bars?.();
         return;
       }
       case "window-items": return this.#setItems(command.id, command.items);
@@ -2665,16 +2668,18 @@ export class Desktop {
       at: () => (vertical ? lines?.at() ?? scroller.scrollTop : scroller.scrollLeft), to: (v: number) => { if (!vertical) scroller.scrollLeft = v; else if (lines) lines.to(v); else scroller.scrollTop = v; },
     }));
     const update = () => {
-      for (const s of sides) {
+      // (For "Scroll bars only when needed": a bar with everything in view. Not a terminal's or a document's, whose
+      // bars are laid out their own way, and whose width a terminal's lines are counted from.) Which bars show is
+      // settled first: a slider is measured against its trough as laid out with them, not as it was, hidden or not.
+      const alls = sides.map((s) => s.size() <= s.view() + 1);
+      sides.forEach((s, i) => el.classList.toggle(s.vertical ? "no-vbar" : "no-hbar", alls[i]! && el.dataset.kind !== "terminal" && el.dataset.kind !== "document"));
+      sides.forEach((s) => {
         const room = s.vertical ? s.trough.clientHeight : s.trough.clientWidth;
         const all = s.size() <= s.view() + 1;
         const length = all ? room : Math.max(14, Math.round((room * s.view()) / s.size()));
         const start = all ? 0 : Math.round(((room - length) * s.at()) / (s.size() - s.view()));
         Object.assign(s.slider.style, s.vertical ? { height: `${length}px`, top: `${start}px` } : { width: `${length}px`, left: `${start}px` });
-        // (For "Scroll bars only when needed": a bar with everything in view. Not a terminal's or a document's, whose
-        // bars are laid out their own way, and whose width a terminal's lines are counted from.)
-        el.classList.toggle(s.vertical ? "no-vbar" : "no-hbar", all && el.dataset.kind !== "terminal" && el.dataset.kind !== "document");
-      }
+      });
     };
     for (const s of sides) {
       // An arrow moves a little, and goes on moving while it is held.
@@ -3511,8 +3516,8 @@ export class Desktop {
     area.spellcheck = false;
     area.setAttribute("aria-label", title);
     content.append(area);
-    this.#open.set(id, { el, content, terminal: null, data: [], layer: new TextLayer(area, content) });
-    this.#bars(el, area);
+    // (Text set by its owner is no event and no change to the page's tree: the bars are told of it.)
+    this.#open.set(id, { el, content, terminal: null, data: [], layer: new TextLayer(area, content), bars: this.#bars(el, area) });
     area.addEventListener("input", () => this.#send({ type: "text-changed", id, text: area.value }));
     // The owner is kept told where the selection (or the caret) is.
     let last = "";

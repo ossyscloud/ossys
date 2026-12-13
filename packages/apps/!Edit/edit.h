@@ -8,6 +8,7 @@
      find.c       Find text and Text found: searching, with magic characters, and replacing
      text.c       text: growing buffers, UTF-8 read as the window counts it (UTF-16 units)
      lang.c       languages: what a document is coloured as, from its name or its #! line
+     basic.c      BBC BASIC programs kept tokenised: listed to be edited, and tokenised again when saved
    The text itself lives in the Wimp's text window (the page's), so this is mostly glue. What an
    interface call returns lasts until the next poll (ossys_release): what must outlive a turn of the
    loop is copied. */
@@ -54,6 +55,7 @@ char *text_of(const uint8_t *bytes, size_t n);
 /* ---- doc.c ----------------------------------------------------------------------------------------- */
 
 struct search;
+struct basic_program;
 /* A document: its window, where it lives (NULL: nowhere yet), how it is shown, and its Find text or
    Text found window (if one is up), with what was looked for and the match Text found is about. */
 struct doc {
@@ -70,6 +72,9 @@ struct doc {
   bool checking;
   /* The language its text is coloured as, by its name or #! line, and the one the user chose (NULL: none chosen). */
   const char *language, *chosen;
+  /* For a BBC BASIC program kept tokenised (RISC OS's type &FFB): what it was when opened or last saved, each
+     line's listing and bytes, so that it is saved tokenised and a line not changed keeps its bytes. NULL: text. */
+  struct basic_program *basic;
   const char *font;
   uint32_t size;
   struct search *search;
@@ -137,6 +142,10 @@ extern const struct language LANGUAGES[];
 extern const size_t LANGUAGE_COUNT;
 /* The language of a file by its name, else by its text's #! line ("" for none). */
 const char *language_of(const char *path, const char *text);
+/* Whether a name ends in RISC OS's type for BBC BASIC kept tokenised, ",ffb" (in any case). */
+bool basic_named(const char *path);
+/* The language BBC BASIC is known by. */
+#define BBC_BASIC "bbcbasic"
 /* The menu's name for a language ("None" for ""). */
 const char *language_name(const char *id);
 

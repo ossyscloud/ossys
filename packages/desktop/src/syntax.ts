@@ -22,7 +22,7 @@ export const LANGUAGES: Record<string, string> = {
   c: "C", cpp: "C++", python: "Python", javascript: "JavaScript", typescript: "TypeScript", shell: "Shell",
   html: "HTML", css: "CSS", json: "JSON", markdown: "Markdown", makefile: "Makefile", fortran: "Fortran",
   rust: "Rust", go: "Go", java: "Java", sql: "SQL", yaml: "YAML", toml: "TOML", ini: "INI", lua: "Lua",
-  perl: "Perl", ruby: "Ruby", asm: "Assembly",
+  perl: "Perl", ruby: "Ruby", asm: "Assembly", bbcbasic: "BBC BASIC",
 };
 
 /** A rule: what it matches (no capturing groups), its kind ("word": a name, classified by the word lists), and the state after it. */
@@ -403,6 +403,35 @@ const SPECS: Record<string, Spec> = {
       ],
       block: BLOCK,
     },
+  },
+};
+
+// ---- BBC BASIC V ----
+
+/**
+ * Its keywords in the order BASIC tries them (the first that matches is the one), "!" marking those that are
+ * no keyword before a letter, digit, _ or ` ("TIMER" is a name, "TOTAL" is TO and TAL). As Edit's basic.c tokenises.
+ */
+const BASIC_KEYWORDS = "AND ABS ACS ADVAL ASC ASN ATN AUTO APPEND BGET! BPUT! BEATS BEAT COLOUR CALL CASE CHAIN CHR$ CLEAR! CLOSE! CLG! CLS! COS COUNT! CIRCLE CRUNCH COLOR DATA DEG DEF DELETE DIV DIM DRAW ENDPROC! EDIT ENDWHILE! ENDCASE! ENDIF! END! ENVELOPE ELSE EVAL ERL! ERROR EOF! EOR ERR! EXP EXT! ELLIPSE FOR FALSE! FILL FN GOTO GET$ GET GOSUB GCOL HIMEM! HELP! INPUT IF INKEY$ INKEY INT INSTR( INSTALL LIST LINE LOAD LOMEM! LOCAL LEFT$( LEN LET LOG LN LIBRARY LVAR! MID$( MODE MOD MOVE MOUSE NEXT NEW! NOT OLD! ON OFF OF ORIGIN OR OPENIN OPENOUT OPENUP OSCLI OTHERWISE OVERLAY PRINT PAGE! PTR! PI! PLOT POINT( POINT PROC POS! QUIT RETURN! REPEAT REPORT! READ REM RUN! RAD RESTORE RIGHT$( RND! RECTANGLE RENUMBER STEP SAVE SGN SIN SQR SOUND SPC STR$ STRING$( STOP! STEREO SUM SWAP SYS TAN TAB( TEMPO TEXTLOAD TEXTSAVE THEN TIME! TINT TO TRACE TRUE! TWINO TWIN! UNTIL USR VDU VAL VPOS! VOICES VOICE WHILE WHEN WAIT! WIDTH"
+  .split(" ").map((w) => w.replace("!", "").replace(/[$(]/g, (c) => `\\${c}`) + (w.endsWith("!") ? "(?![A-Za-z0-9_`])" : "")).join("|");
+const BASIC_NAME = "[A-Za-z0-9_`]";
+
+SPECS.bbcbasic = {
+  states: {
+    main: [
+      // A line's number; a command for the operating system, from * at the start of a statement to the line's end.
+      [String.raw`(?<=^\s*)\d+`, "meta"],
+      [String.raw`(?<=(?:^\s*\d*|:|THEN|ELSE) *)\*.*`, "type"],
+      [String.raw`REM.*`, "comment"],
+      // DATA's items are kept as they are written.
+      [String.raw`(?<=(?<!${BASIC_NAME})DATA).+`, "string"],
+      [String.raw`"(?:[^"]|"")*"?`, "string"],
+      [String.raw`(?:PROC|FN)${BASIC_NAME}*`, "function"],
+      [String.raw`&[\dA-Fa-f]+|%[01]+|(?:\d+(?:\.\d*)?|\.\d+)(?:E[-+]?\d+)?`, "number"],
+      // Keywords are found where a name starts, and a name that begins with one is that keyword and the rest, as BASIC has it.
+      [`(?:${BASIC_KEYWORDS})`, "keyword"],
+      [`${BASIC_NAME}+[%$]?`, ""],
+    ],
   },
 };
 
