@@ -605,4 +605,40 @@ describe("CloudFS copying in Dropbox", () => {
     expect(dropbox.text("/full")).toBe("something");
     expect(dropbox.calls.filter((c) => c.includes("copy"))).toEqual(["files/copy_v2"]); // (refused, at "taken")
   });
+
+  it("a remove or rename of the folder a copy goes in waits for Dropbox's copy, which then goes with the folder", async () => {
+    const dropbox = new FakeDropbox();
+    const big = "b".repeat(2 * 1024 * 1024);
+    dropbox.touch("/big", big);
+    const { tree, root, rm, rmdir, names } = setUp(dropbox);
+    await names();
+    for (const d of ["m", "r", "n"]) await value(root.createDirAt(d, 0o755, caller));
+    dropbox.latency = 30;
+    const soon = () => new Promise((done) => setTimeout(done, 5));
+    // Renamed while Dropbox copies into it: the copy is in the folder as renamed, here and there.
+    const copied = errorOf(root.copyAt!("big", "m/c", caller));
+    await soon();
+    expect(await errorOf(root.renameAt("m", "m2", caller))).toBe("ok");
+    expect(await copied).toBe("ok");
+    expect(await names("m2")).toEqual(["c"]);
+    // Removed with what is in it (rm -r: the empty file cp made, then the folder): both wait, and go.
+    const out = await value<FsDescriptorImpl>(root.openAt("r/c", F.write | F.create | F.truncate, 0o644, caller));
+    const into = errorOf(root.copyAt!("big", "r/c", caller));
+    await soon();
+    await rm("r/c");
+    await rmdir("r");
+    expect(await into).toBe("ok");
+    await out.drop?.();
+    // A folder that looked empty when the copy began is not empty once it is done.
+    const late = errorOf(root.copyAt!("big", "n/c", caller));
+    await soon();
+    expect(await errorOf(root.removeDirAt("n", caller))).toBe("notempty");
+    expect(await late).toBe("ok");
+    expect(await tree.flush()).toBe(0);
+    expect(dropbox.text("/m2/c")).toBe(big);
+    expect(dropbox.files.has("/m/c")).toBe(false);
+    expect(dropbox.folders.has("/r") || dropbox.files.has("/r/c")).toBe(false);
+    expect(dropbox.text("/n/c")).toBe(big);
+    expect(await names()).toEqual(["big", "m2", "n"]);
+  });
 });

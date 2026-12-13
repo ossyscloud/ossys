@@ -281,6 +281,10 @@ export class CloudTree {
   readonly #flushes: ((left: number) => void)[] = [];
   /** What was removed here and waits to be deleted in Dropbox, by `key` of its path; the send under way; when the last was removed. */
   readonly #deletes = new Map<string, Del>();
+  /** Copies Dropbox is making: the folder each goes in, and when it is done. */
+  readonly #copies = new Set<{ dir: DirNode; done: Promise<void> }>();
+  /** When the last copy Dropbox made was answered. */
+  #copiedAt = -Infinity;
   #deleting: Promise<void> | null = null;
   #deletedAt = 0;
   /** Dropbox asked for a pause (too many writes): no delete goes before this. */
@@ -518,9 +522,9 @@ export class CloudTree {
           try { r = await dbx.longpoll(this.#cursor, LONGPOLL_S, stop.signal); } finally { if (this.#poll === stop) this.#pollOut = -Infinity; }
           if (stop.signal.aborted) break;
           if (r.changes) {
-            // (Mostly this tree's own saves told back while it saves: a moment's wait gathers them into one look. Uses do
+            // (Mostly this tree's own saves and copies told back while it makes them: a moment's wait gathers them into one look. Uses do
             // not wait for the look, the listing being no older than FRESH_MS; changes do, as for any look.)
-            if (this.pending > 0) await (this.#o.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))))(ECHO_MS);
+            if (this.pending > 0 || this.#copies.size > 0 || this.#now() - this.#copiedAt < ECHO_MS) await (this.#o.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms))))(ECHO_MS);
             if (stop.signal.aborted) break;
             await this.#sync();
           }
@@ -1269,6 +1273,7 @@ export class CloudTree {
   /** Waits for whatever of `n` is on its way to Dropbox. */
   async #settle(n: Node): Promise<void> {
     if (n.kind === "regular") { while (n.uploading) await n.uploading; return; }
+    for (const c of [...this.#copies]) for (let d: DirNode | null = c.dir; d; d = d.parent) if (d === n) { await c.done; break; }
     for (const c of [...n.children.values()]) await this.#settle(c);
   }
 
@@ -1388,6 +1393,8 @@ export class CloudTree {
     await this.#settle(n);
     if (n.kind === "directory") while (n.making) await n.making;
     if (n.gone) return err("noent");
+    // (A copy Dropbox was making in it has put its file there meanwhile.)
+    if (n.kind === "directory" && n.children.size > 0) return err("notempty");
     // Gone here at once; in Dropbox behind, with the others (a file or folder never saved there needs nothing).
     const at = this.pathOf(n), rev = n.kind === "regular" ? n.rev : null;
     const remote = n.kind === "regular" ? rev !== null : n.remote;
@@ -1491,12 +1498,24 @@ export class CloudTree {
     if (this.#deletes.size) await this.#deletesFirst(toPath);
     for (let d: DirNode | null = dir; d; d = d.parent) while (d.making) await d.making;
     const rev = src.rev;
+    // (Waited for, as an upload is, by a remove or rename of the target or of a folder above it: what Dropbox makes
+    // is then where it was asked for, and goes with the folder.)
+    let finish!: () => void;
+    const copying = { dir, done: new Promise<void>((resolve) => { finish = resolve; }) };
+    const held = target?.kind === "regular" ? target : undefined;
+    this.#copies.add(copying);
+    if (held) held.uploading = copying.done;
     let made: DropboxEntry;
     try {
       made = await this.#mutate(() => this.#dbx!.copy(this.pathOf(src), toPath));
     } catch (e) {
       this.#o.log(`copying ${this.pathOf(src)} in Dropbox: ${e instanceof Error ? e.message : String(e)}`, 4);
       return err("notsup");
+    } finally {
+      this.#copies.delete(copying);
+      this.#copiedAt = this.#now();
+      if (held && held.uploading === copying.done) held.uploading = null;
+      finish();
     }
     // Here, as Dropbox made it: at the name as it is now (an empty file made there meanwhile filled, as asked).
     const now = this.#walk(base, to);
@@ -1777,7 +1796,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.5.4", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.5.5", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     exports: ["ossys:fs/cloud@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {

@@ -1231,8 +1231,16 @@ static int copy_tree(const char *from, const char *to, struct action *a) {
   /* (What came from the user's computer is read-only there; the copy is the user's to change.) */
   int target = open(to, O_WRONLY | O_CREAT | O_TRUNC, (st.st_mode & 0777) | (strncmp(from, HOST "/", strlen(HOST) + 1) ? 0 : 0600));
   if (target < 0) { int why = errno; close(source); return why; }
-  /* A copy the filing system makes itself where it can (Dropbox copies a file there, nothing sent from here). */
-  if (ioctl(target, FICLONE, source) == 0) { close(source); close(target); return 0; }
+  /* A copy the filing system makes itself where it can (Dropbox copies a file there, nothing sent from here): asked
+     only of a file over 1 MiB, never again of a device whose filing system said it never does (EOPNOTSUPP). */
+  static dev_t never[16];
+  static int nevers;
+  bool asked = st.st_size > (1 << 20);
+  for (int i = 0; asked && i < nevers; i++) asked = never[i] != st.st_dev;
+  if (asked) {
+    if (ioctl(target, FICLONE, source) == 0) { close(source); close(target); return 0; }
+    if (errno == EOPNOTSUPP && nevers < 16) never[nevers++] = st.st_dev;
+  }
   char *piece = grab(1 << 16);
   int failed = 0;
   for (;;) {

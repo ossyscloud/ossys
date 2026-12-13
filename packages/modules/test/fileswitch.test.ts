@@ -342,7 +342,7 @@ describe("links", () => {
     expect(await root.removeDirAtAsync("home/etc")).toEqual({ ok: false, error: "notdir" });
   });
 
-  it("has a filing system make a copy itself only within one mount; one that makes none, notsup", async () => {
+  it("has a filing system make a copy itself only within one mount; one that makes none, nosys", async () => {
     const asked: string[] = [];
     const copier = (name: string): ModuleDefinition => ({
       manifest: { title: name, version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
@@ -360,7 +360,7 @@ describe("links", () => {
     }
     expect(await root.copyAtAsync("home/cpa/x", "home/cpa/y")).toEqual({ ok: true, value: undefined });
     expect(await root.copyAtAsync("home/cpa/x", "home/cpb/y")).toEqual({ ok: false, error: "xdev" });
-    expect(await root.copyAtAsync("home/d/f", "home/g")).toEqual({ ok: false, error: "notsup" });
+    expect(await root.copyAtAsync("home/d/f", "home/g")).toEqual({ ok: false, error: "nosys" });
     expect(asked).toEqual(["cpa x y"]);
   });
 

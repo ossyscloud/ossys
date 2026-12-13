@@ -523,6 +523,30 @@ describe("cp on a /home kept in a Dropbox", () => {
     expect(dropbox.text("/big2")).toBe(dropbox.text("/big"));
     expect(dropbox.text("/small2")).toBe("small");
   }, 120_000);
+
+  it("FICLONE answers as Linux does: EOPNOTSUPP where the filing system never copies, EXDEV across two, EINVAL for a small file", async () => {
+    const dropbox = new FakeDropbox();
+    dropbox.touch("/big", "x".repeat(2_000_000));
+    dropbox.touch("/small", "small");
+    const unmount = await cloudHome(dropbox, "clonecloud");
+    try {
+      expect(await python(`
+import errno, fcntl, os
+FICLONE = 0x40049409
+def clone(src, dst):
+    with open(src, "rb") as a, open(dst, "wb") as b:
+        os.fstat(a.fileno()); os.fstat(b.fileno())
+        try:
+            fcntl.ioctl(b.fileno(), FICLONE, a.fileno())
+            return "ok"
+        except OSError as e:
+            return errno.errorcode[e.errno]
+with open("/tmp/big", "wb") as f: f.write(b"y" * 2_000_000)
+print(clone("/tmp/big", "/tmp/big2"), clone("/tmp/big", "/tmp/big3"), clone("/home/small", "/home/s2"), clone("/home/big", "/tmp/b"), clone("/home/big", "/home/b2"))
+`)).toBe("ENOTSUP ENOTSUP EINVAL EXDEV ok\n"); // (ENOTSUP is EOPNOTSUPP)
+    } finally { await unmount(); }
+    expect(dropbox.calls.filter((c) => c.includes("copy"))).toEqual(["files/copy_v2"]);
+  }, 120_000);
 });
 
 describe("the Python shell", () => {

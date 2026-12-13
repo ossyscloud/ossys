@@ -351,6 +351,8 @@ const OFF_MAX = (1n << 63n) - 1n;
 const FIONREAD = 0x541b, FIONBIO = 0x5421, FIONCLEX = 0x5450, FIOCLEX = 0x5451;
 /** ioctl(dest, FICLONE, src): the destination made a copy of the source by its filing system (cp tries it first). */
 const FICLONE = 0x40049409;
+/** The least size of a file FICLONE asks the filing system to copy: smaller ones are as quick through the program (fs 0.6.0's copy-at). */
+const CLONE_LEAST = 1024 * 1024;
 /** What a pipe holds before a writer has to wait (the kernel's pipes: packages/kernel/src/pipe.ts), and what is written in one piece. */
 const PIPE_SIZE = 65536, PIPE_BUF = 4096;
 /**
@@ -441,6 +443,8 @@ interface OpenFile {
   noPoll?: boolean;
   /** Set once the object has answered that it has no `sync`: its filing system writes at once (all but CloudFS). */
   noSync?: boolean;
+  /** What its last fstat said of it (device, inode, size): FICLONE's checks read it rather than ask again. */
+  seen?: { dev: bigint; ino: bigint; size: bigint };
   /** Made up by this personality (the directory /proc/self/fd): no handle, and nothing to pass on to a child. */
   virtual?: boolean;
   /** F_SETOWN and F_SETSIG: kept and reported (no SIGIO is ever sent). */
@@ -824,6 +828,8 @@ export class Posix {
   #anonymous = 0;
   /** A buffer in the program's memory for sendfile and its kin, once one is needed. */
   #copyBuffer = 0;
+  /** Devices whose filing system has no copy-at (FICLONE answers EOPNOTSUPP there at once). */
+  readonly #noClone = new Set<bigint>();
   /** Whether a handler ran while the system call now being made was waiting, and what it asked for. */
   #during: "none" | "restart" | "interrupt" = "none";
   /** Memory for the siginfo and context a three-argument handler is given. */
@@ -3152,20 +3158,40 @@ export class Posix {
 
   /**
    * FICLONE: the destination's contents made the source's, whole, by the filing system itself where it can (FileSwitch's
-   * copy-at, within one mount: Dropbox copies a file there). EOPNOTSUPP otherwise, and the program copies the bytes.
+   * copy-at, within one mount: Dropbox copies a file there). As Linux answers: EOPNOTSUPP from a filing system that
+   * never does (learnt once for its device, then answered with no call), EXDEV across two, EINVAL for these files
+   * (one of 1 MiB or less is never asked for: the program copies it as quickly). The program then copies the bytes.
+   * What the program's own fstat said of each is used, so cp's copy of a small file costs no call.
    */
   #clone(outFd: number, inFd: number): number {
     const dst = this.#fds.get(outFd), src = this.#fds.get(inFd);
     if (!dst || !src || (src.file.flags & 3) === O.WRONLY || (dst.file.flags & 3) === 0) return -E.BADF;
     const files = [src.file, dst.file];
-    if (files.some((f) => f.sock || f.dsp || f.virtual || f.listing || f.path === null || this.#kind(f) !== "regular")) return -E.OPNOTSUPP;
+    if (files.some((f) => f.sock || f.dsp || f.virtual || f.listing || f.path === null || (f.kind !== null && f.kind !== "regular"))) return -E.INVAL;
+    const seen = (f: OpenFile) => {
+      if (!f.seen) {
+        const st = f.desc.stat();
+        if (!st.ok) return null;
+        f.seen = { dev: st.value.dev, ino: st.value.ino, size: st.value.size };
+        f.kind ??= st.value.kind;
+      }
+      return f.seen;
+    };
+    const a = seen(src.file), b = seen(dst.file);
+    if (!a || !b || src.file.kind !== "regular" || dst.file.kind !== "regular") return -E.INVAL;
+    if (a.dev !== b.dev) return -E.XDEV;
+    if (this.#noClone.has(b.dev)) return -E.OPNOTSUPP;
+    if (a.size <= BigInt(CLONE_LEAST)) return -E.INVAL;
     // (The copy is made by name: each name must still be its descriptor's file.)
-    for (const f of files) {
-      const there = this.#o.root.statAt(f.path!.slice(1) || "."), here = f.desc.stat();
-      if (!there.ok || !here.ok || there.value.ino !== here.value.ino || there.value.dev !== here.value.dev) return -E.OPNOTSUPP;
+    for (const [f, at] of [[src.file, a], [dst.file, b]] as const) {
+      const there = this.#o.root.statAt(f.path!.slice(1) || ".");
+      if (!there.ok || there.value.ino !== at.ino || there.value.dev !== at.dev) return -E.INVAL;
     }
-    const r = optionalCall(() => this.#o.root.copyAt(src.file.path!.slice(1), dst.file.path!.slice(1)), () => err("notsup" as FsErrno));
-    return r.ok ? 0 : r.error === "xdev" ? -E.XDEV : -E.OPNOTSUPP;
+    const r = optionalCall(() => this.#o.root.copyAt(src.file.path!.slice(1), dst.file.path!.slice(1)), () => err("nosys" as FsErrno));
+    dst.file.seen = undefined;
+    if (r.ok) return 0;
+    if (r.error === "nosys") { this.#noClone.add(b.dev); return -E.OPNOTSUPP; }
+    return r.error === "xdev" ? -E.XDEV : -E.INVAL;
   }
 
   #terminal(fd: number, request: number, arg: number): number {
@@ -4170,7 +4196,10 @@ export class Posix {
         return 0;
       }
       if (entry.file.dsp) s = ok({ kind: "character-device", size: 0n, mtimeNs: BigInt(Date.now()) * 1_000_000n, mode: 0o666, ino: 9n, dev: 3n, nlink: 1 });
-      else s = entry.file.desc.stat();
+      else {
+        s = entry.file.desc.stat();
+        if (s.ok) { entry.file.seen = { dev: s.value.dev, ino: s.value.ino, size: s.value.size }; entry.file.kind ??= s.value.kind; }
+      }
       rdev = () => this.#deviceNumber(fd);
     }
     if (!s!.ok) return fail(s!.error);

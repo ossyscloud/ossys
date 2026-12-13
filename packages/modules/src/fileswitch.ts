@@ -618,9 +618,9 @@ class TreeDir implements FsDescriptorImpl {
   linkAt(oldPath: string, newPath: string, caller?: Caller) {
     return this.#two(oldPath, newPath, caller, (root, from, to) => optional(() => root.linkAtAsync(from, to), () => err("perm")));
   }
-  /** A copy the filing system makes itself: only within one mount (`xdev` across two); `notsup` from one that makes none. */
+  /** A copy the filing system makes itself: only within one mount (`xdev` across two); `nosys` from one that never makes any. */
   copyAt(oldPath: string, newPath: string, caller?: Caller) {
-    return this.#two(oldPath, newPath, caller, (root, from, to) => optional(() => root.copyAtAsync(from, to), () => err("notsup")));
+    return this.#two(oldPath, newPath, caller, (root, from, to) => optional(() => root.copyAtAsync(from, to), () => err("nosys")));
   }
 
   read() { return err("isdir" as const); }
@@ -634,7 +634,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.6.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.6.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.6.0", "ossys:fs/locks@0.6.0"], imports: [],
     commands: [
       { name: "mounts", syntax: "*mounts", help: "Lists what is mounted where." },
