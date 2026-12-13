@@ -259,13 +259,15 @@ export class Dropbox {
   }
 
   /** Writes a file as `mode` allows (a conflict is `call` with "path/conflict/..."); in pieces if it is large. */
-  async upload(path: string, data: Uint8Array, mode: DropboxWriteMode, modified: number, autorename = false): Promise<DropboxEntry> {
+  async upload(path: string, data: Uint8Array, mode: DropboxWriteMode, modified: number, autorename = false, sent?: (bytes: number) => void): Promise<DropboxEntry> {
     const commit = commitOf(path, mode, modified, autorename);
     if (data.length <= DROPBOX_PIECE) return entry(await (await this.#content("files/upload", commit, data)).json() as Raw);
     const first = await (await this.#content("files/upload_session/start", { close: false }, data.subarray(0, DROPBOX_PIECE))).json() as { session_id: string };
     let offset = DROPBOX_PIECE;
+    sent?.(offset);
     for (; offset + DROPBOX_PIECE < data.length; offset += DROPBOX_PIECE) {
       await this.#content("files/upload_session/append_v2", { cursor: { session_id: first.session_id, offset }, close: false }, data.subarray(offset, offset + DROPBOX_PIECE));
+      sent?.(offset + DROPBOX_PIECE);
     }
     const done = await this.#content("files/upload_session/finish", { cursor: { session_id: first.session_id, offset }, commit }, data.subarray(offset));
     return entry(await done.json() as Raw);

@@ -81,6 +81,8 @@ const OFFLINE_RETRY_MS = 10_000;
 const LONGPOLL_S = 120;
 /** While saving, a change the longpoll tells of is fetched this long after (most are the saves themselves). */
 const ECHO_MS = 1000;
+/** The bytes still to send are counted again no sooner than this after the last count. */
+const BYTES_MS = 250;
 /**
  * A request for changes out at Dropbox for less than this (its own time, the 90 s Dropbox may add, and a margin) stands
  * for the listing being up to date: Dropbox answers it as soon as anything changes after its cursor.
@@ -112,7 +114,7 @@ interface FileNode extends Common {
   writers: number; opens: number; uploading: Promise<void> | null; loading: Promise<FsErrno | null> | null;
 }
 /** An upload under way: the file, the version, path, bytes and revision sent, its time; `end` ends it (once). */
-interface Sending { f: FileNode; version: number; path: string; data: Uint8Array; base: string | null; modified: number; end: () => void }
+interface Sending { f: FileNode; version: number; path: string; data: Uint8Array; base: string | null; modified: number; sent: number; end: () => void }
 /** A directory; `remote`: Dropbox has it (one made here is made there when it is saved, or by a file saved in it). `making`: being made there. */
 interface DirNode extends Common { kind: "directory"; children: Map<string, Node>; remote: boolean; making?: Promise<void> | null }
 type Node = FileNode | DirNode;
@@ -301,6 +303,10 @@ export class CloudTree {
   /** What could not be saved, since it was last taken (the Storage icon shows it). */
   #failed: string[] = [];
   #reported = "";
+  /** The uploads on their way, and the bytes still to send as last counted (and when: counted at most every BYTES_MS). */
+  readonly #sending = new Set<Sending>();
+  #bytes = 0;
+  #bytesAt = -Infinity;
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #held = new Map<FileNode, number>();
   #heldBytes = 0;
@@ -415,6 +421,7 @@ export class CloudTree {
     if (this.state === state) return;
     this.state = state;
     this.#o.post({ op: "state", state });
+    this.#report();
     if (state === "offline") this.#o.log("Dropbox cannot be reached: /home is the copy kept in this browser, read-only, until it can", 4);
     if (state === "reconnect") this.#o.log("Dropbox refuses the token: connect again (the bar at the top of the page)", 4);
     if (state === "online") this.#o.log("Dropbox is reachable: /home is writable");
@@ -923,10 +930,11 @@ export class CloudTree {
   /** A file's upload, begun: what is sent (as it is now) and what it was made from; `end` ends its `uploading`. */
   #begin(f: FileNode): Sending {
     this.#inflight += 1;
-    const it: Sending = { f, version: f.version, path: this.pathOf(f), data: f.data!.slice(0, f.size), base: f.rev, modified: f.mtimeMs, end: () => {} };
+    const it: Sending = { f, version: f.version, path: this.pathOf(f), data: f.data!.slice(0, f.size), base: f.rev, modified: f.mtimeMs, sent: 0, end: () => {} };
     let done!: () => void;
     f.uploading = new Promise<void>((r) => { done = r; });
-    it.end = () => { if (f.uploading) { f.uploading = null; done(); this.#inflight -= 1; } };
+    this.#sending.add(it);
+    it.end = () => { this.#sending.delete(it); if (f.uploading) { f.uploading = null; done(); this.#inflight -= 1; } };
     return it;
   }
 
@@ -934,7 +942,7 @@ export class CloudTree {
     const it = this.#begin(f);
     try {
       const entry = await this.#mutate(async () => {
-        try { return await this.#dbx!.upload(it.path, it.data, it.base ? { update: it.base } : "add", it.modified); } catch (e) {
+        try { return await this.#dbx!.upload(it.path, it.data, it.base ? { update: it.base } : "add", it.modified, false, (n) => { it.sent = n; this.#report(); }); } catch (e) {
           if (!conflicted(e)) throw e;
           return null;
         }
@@ -964,7 +972,7 @@ export class CloudTree {
       await Promise.all(Array.from({ length: Math.min(BATCH_SESSIONS, items.length) }, async () => {
         while (stop === null && next < items.length) {
           const it = items[next++]!;
-          try { sessions.set(it, await this.#dbx!.session(it.data)); } catch (e) {
+          try { sessions.set(it, await this.#dbx!.session(it.data)); it.sent = it.data.length; this.#report(); } catch (e) {
             if (e instanceof DropboxError && e.kind === "call") { this.#notSaved(it, e); it.end(); } else stop ??= e;
           }
         }
@@ -1222,10 +1230,20 @@ export class CloudTree {
 
   /** Tells the page how many wait (and what failed), when that changes. */
   #report(): void {
-    const word = String(this.pending);
+    const pending = this.pending, now = this.#now();
+    if (pending === 0) this.#bytes = 0;
+    else if (now - this.#bytesAt >= BYTES_MS || this.#bytes === 0) {
+      let bytes = 0;
+      for (const n of this.#queue) if (n.kind === "regular" && n.dirty && !n.gone) bytes += n.size;
+      for (const it of this.#sending) bytes += it.data.length - it.sent;
+      this.#bytes = bytes;
+      this.#bytesAt = now;
+    }
+    const waiting = pending > 0 && this.state !== "online";
+    const word = `${pending} ${this.#bytes} ${waiting}`;
     if (word === this.#reported) return;
     this.#reported = word;
-    this.#o.post({ op: "saving", pending: this.pending, failed: [] });
+    this.#o.post({ op: "saving", pending, bytes: this.#bytes, waiting, failed: [] });
   }
 
   /** What could not be saved since this was last asked. */
@@ -1796,7 +1814,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.5.5", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.5.6", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     exports: ["ossys:fs/cloud@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {

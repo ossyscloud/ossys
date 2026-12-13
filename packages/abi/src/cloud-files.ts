@@ -48,8 +48,11 @@ export type FromCloudFs =
   | { op: "disconnect"; provider: string }
   /** A token is wanted: `stale`, if given, is one Dropbox refused, so a new one is needed. */
   | { op: "token-please"; stale?: string }
-  /** How many files and folders are still to be saved; `failed`, what could not be (path and why), since the last word. */
-  | { op: "saving"; pending: number; failed: string[] }
+  /**
+   * How many files and folders are still to be saved, and how many bytes of files; `waiting`: nothing can be sent now
+   * (offline, or no token); `failed`, what could not be saved (path and why), since the last word.
+   */
+  | { op: "saving"; pending: number; bytes: number; waiting: boolean; failed: string[] }
   /** Whether Dropbox is reachable: `offline` makes /home read-only (the copy kept here), `reconnect` refuses it. */
   | { op: "state"; state: "online" | "offline" | "reconnect" }
   /** The flush asked for is done, `left` changes not saved (offline, or no token). */

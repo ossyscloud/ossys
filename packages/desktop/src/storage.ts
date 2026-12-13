@@ -158,6 +158,10 @@ interface Connector {
   disconnect(): Promise<void>;
 }
 
+const MB = 1024 * 1024;
+/** Megabytes for the saving notice: a decimal place under ten. */
+const megabytes = (bytes: number): string => (bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0);
+
 export class Storage {
   readonly #ui: StorageUi;
   readonly #base: BaseStore;
@@ -174,6 +178,10 @@ export class Storage {
   /** The folder of the computer that is /home (or is remembered for it, not yet allowed again). */
   #folder: KeptFolder | null = null;
   #pending = 0;
+  /** Since the notice last appeared: what is left and what there has been to save, in items and in bytes of files. */
+  #left = { items: 0, bytes: 0 };
+  #all = { items: 0, bytes: 0 };
+  #waiting = false;
   /** Whether this browser remembered a connection at the start (null until CloudFS has asked), and whether the user was asked to connect the gate's provider. */
   #remembered: boolean | null = null;
   #offered = false;
@@ -285,18 +293,39 @@ export class Storage {
     }
     if (m.op === "saving") {
       this.#pending = m.pending;
+      // (What is added while saving goes on raises the total; all saved, the next notice counts from nothing.)
+      if (m.pending === 0) this.#all = { items: 0, bytes: 0 };
+      else {
+        this.#all.items += Math.max(0, m.pending - this.#left.items);
+        this.#all.bytes += Math.max(0, m.bytes - this.#left.bytes);
+      }
+      this.#left = { items: m.pending, bytes: m.bytes };
+      this.#waiting = m.waiting;
       if (m.failed.length) this.#ui.tell("Storage", `These could not be saved to ${nameOf(this.#provider)}:\n\n${m.failed.join("\n")}`);
       return this.#show();
     }
     if (m.op === "flushed") { this.#flushes.get(m.id)?.(); this.#flushes.delete(m.id); }
   }
 
-  /** "Saving to <provider>…" while anything waits (shown after a moment, so a quick save shows nothing). */
+  /**
+   * "Saving to <provider>…" while anything waits, with how far it has got: items once there are several, bytes once
+   * there is a megabyte, and a bar along its foot. "Waiting to save" while nothing can be sent.
+   */
   #show(): void {
     const busy = this.#pending > 0;
-    if (!this.#indicator) return;
-    if (busy) this.#indicator.textContent = `Saving to ${nameOf(this.#provider || "dropbox")}…`;
-    this.#indicator.hidden = !busy;
+    const el = this.#indicator;
+    if (!el) return;
+    if (busy) {
+      const { items, bytes } = this.#all;
+      const parts: string[] = [];
+      if (items > 1) parts.push(`${items - this.#left.items} of ${items}`);
+      if (bytes >= MB) parts.push(`${megabytes(bytes - this.#left.bytes)} of ${megabytes(bytes)} MB`);
+      const text = `${this.#waiting ? "Waiting to save" : "Saving"} to ${nameOf(this.#provider || "dropbox")}…${parts.length ? ` ${parts.join(" · ")}` : ""}`;
+      if (el.textContent !== text) el.textContent = text;
+      const done = bytes >= MB ? 1 - this.#left.bytes / bytes : items > 1 ? 1 - this.#left.items / items : 0;
+      el.style.setProperty("--done", `${Math.round(done * 100)}%`);
+    }
+    el.hidden = !busy;
   }
 
   /** Connected (the Filer reads the user's Choices from /home/!Boot once CloudFS says /home is online). */
