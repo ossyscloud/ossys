@@ -107,8 +107,9 @@ export class Remote {
       this.#unheard = () => display.optionListeners?.delete(heard);
     }
     if (hooks.includes("event")) instance.event = async (topic, payload) => (await ask(SERVED.EVENT, { topic, payload: [...payload] })) === true;
-    if (hooks.includes("command")) instance.command = async (name, tail, out) => {
-      const r = (await ask(SERVED.COMMAND, { name, tail })) as { code: number; text: string } | null;
+    // (With the confined personality of the program that ran it, as an in-kernel module is told.)
+    if (hooks.includes("command")) instance.command = async (name, tail, out, confined) => {
+      const r = (await ask(SERVED.COMMAND, { name, tail, confined })) as { code: number; text: string } | null;
       if (!r) throw new Error("its module has gone");
       await out.write(r.text);
       return r.code;

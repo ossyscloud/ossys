@@ -264,6 +264,8 @@ const LATE_MODULES: [name: string, args: string][] = [
   ["hostfs", ""],
   // The user's storage: mounted at /home when the Storage icon connects it, in place of the memory volume.
   ["cloudfs", ""],
+  // Trees that programs serve, mounted in /tmp/served while they do (an archive a RISC OS program opens).
+  ["servedfs", ""],
 ];
 let late = false;
 function afterBoot(): void {

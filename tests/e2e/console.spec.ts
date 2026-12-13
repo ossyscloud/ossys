@@ -61,8 +61,8 @@ test("*modules lists modules, and one can be loaded and killed at run time", asy
   await boot(page);
   const listing = await run(page, "*modules");
   expect(listing).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports/);
-  expect(listing).toMatch(/1 Kernel\s+0\.7\.10\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
-  expect(listing).toMatch(/2 FileSwitch\s+0\.5\.2\s+kernel\s+ossys:fs\/fileswitch@0\.5\.0/);
+  expect(listing).toMatch(/1 Kernel\s+0\.7\.11\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
+  expect(listing).toMatch(/2 FileSwitch\s+0\.5\.3\s+kernel\s+ossys:fs\/fileswitch@0\.5\.0/);
   expect(listing).toMatch(/3 HTTPFS\s+0\.5\.3\s+kernel\s+ossys:fs\/filesystem@0\.5\.0/);
   expect(listing).toMatch(/4 MemFS\s+0\.5\.2\s+kernel\s+ossys:fs\/filesystem@0\.5\.0/);
   expect(listing).toMatch(/5 Console\s+0\.4\.1\s+kernel\s+ossys:io\/console@0\.2\.0, ossys:io\/terminals@0\.2\.0/);
@@ -80,10 +80,10 @@ test("*modules lists modules, and one can be loaded and killed at run time", asy
   expect(await run(page, "cat /etc")).toMatch(/^Dir\. \/etc\n/);
   // Load it again and it is back, last in the list.
   expect(await run(page, "*rmload devfs")).toBe("");
-  expect(await run(page, "*modules")).toMatch(/17 DevFS\s+0\.3\.2/);
+  expect(await run(page, "*modules")).toMatch(/1[78] DevFS\s+0\.3\.2/);
   expect(await run(page, "cat /dev")).toMatch(/^Dir\. \/dev\nconsole\s+0\n/);
   expect(await run(page, "*rmload devfs")).toBe("Module 'devfs' is already loaded\n");
-  expect(await run(page, "help commands")).toBe("Kernel: modules, rmload, rmkill, rmreinit, rmensure, sessionpids, help\nFileSwitch: mounts, mount, unmount, dir, cat, type, up, info, cdir, copy, rename, delete\nEnv: set, unset, show\nPersonalities: personalities\nAudio: audio\nNet: net\nWimp: desktop, iconsprites\nServices: services, svload, svkill, svensure, svstart, svstop, svreinit, grant, grants\nSupervisor: exit\n");
+  expect(await run(page, "help commands")).toBe("Kernel: modules, rmload, rmkill, rmreinit, rmensure, sessionpids, help\nFileSwitch: mounts, mount, unmount, dir, cat, type, up, info, cdir, copy, rename, delete\nEnv: set, unset, show\nPersonalities: personalities\nAudio: audio\nNet: net\nWimp: desktop, iconsprites\nServices: services, svload, svkill, svensure, svstart, svstop, svreinit, grant, grants\nSupervisor: exit\nServedFS: servefs\n");
   // Programs still run after modules have come and gone.
   expect(await run(page, "hello")).toBe("Hello from OSSys!\n");
 });

@@ -2,10 +2,13 @@ import { spawn } from "node:child_process";
 import { createServer, type Server, type Socket as TcpSocket } from "node:net";
 import { createSocket } from "node:dgram";
 import { afterEach, describe, expect, it } from "vitest";
-import { FsReadiness, NetReadiness, type Client, type FsDescriptor, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub } from "@ossys/abi";
+import { FsOpenFlags, FsReadiness, NetReadiness, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub } from "@ossys/abi";
 import { Kernel, type NetPort, type WebSocketLike } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
+import fileswitch from "../src/fileswitch.ts";
+import memfs from "../src/memfs.ts";
 import net, { checkRelayAddress, shownAddress } from "../src/net.ts";
+import servedfs from "../src/servedfs.ts";
 import { buildQuery, parseQuery } from "../src/net-dns.ts";
 import { formatIp, parseIp } from "../src/net-types.ts";
 import { NodeRelay as FakeRelay, WINDOW } from "../src/node/relay.ts";
@@ -815,5 +818,85 @@ describe("programs' WebSockets", () => {
     const again = await opened("/echo");
     await again.sendAsync(utf8.encode("back"), false, false, -1);
     expect((await message(again))?.data.toString()).toBe("back");
+  });
+});
+
+describe("ServedFS", () => {
+  it("mounts a tree a program serves over its socket at /tmp/served/<name>, reads it, and unmounts it when the program goes", async () => {
+    host = createTestHost({ fileswitch, memfs, net, servedfs });
+    const workers = moduleWorkers(host.logs, () => host.net);
+    host.startModule = (start, onCrash) => workers(start, onCrash);
+    kernel = new Kernel(host);
+    for (const [name, args] of [["fileswitch", "/=memfs"], ["memfs", ""], ["net", ""]] as const) expect((await kernel.load(name, args)).ok).toBe(true);
+    expect(await kernel.load("servedfs")).toMatchObject({ ok: true, value: { isolation: "worker" } });
+    await kernel.install({
+      manifest: { title: "Program", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:net/local@0.2"] },
+      init: (ctx) => { client = ctx.client; return {}; },
+    });
+    const root = await (await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+    if (!root.ok) throw new Error("no root");
+    const fs = root.value;
+    // The program: a tree of a file and a directory holding one, which it answers for as the protocol says.
+    const files: Record<string, string> = { "a.txt": "hello from the tree\n", "d/run,feb": "Echo hi\n" };
+    const asked: string[] = [];
+    // It listens, and asks for its tree to be mounted.
+    const listening = await (await client.lookupAsync<NetLocal>("ossys:net/local@0.2")).listenAsync("@test-tree", utf8.encode("\0test-tree"), 1, 4);
+    if (!listening.ok) throw new Error(listening.error);
+    let said = "";
+    expect(await kernel.runCommand('servefs @test-tree "arc/hive"', { write: async (t) => { said += t; } })).toEqual({ ok: true, value: 0 });
+    expect(said).toBe("/tmp/served/arc_hive\n");
+    const conn = await listening.value.acceptAsync(false);
+    if (!conn.ok) throw new Error(conn.error);
+    const end = conn.value.end;
+    const message = (bytes: Uint8Array) => { const out = new Uint8Array(4 + bytes.length); new DataView(out.buffer).setUint32(0, bytes.length, true); out.set(bytes, 4); return out; };
+    let buf = new Uint8Array(0);
+    const next = async (): Promise<Uint8Array | null> => {
+      for (;;) {
+        if (buf.length >= 4) {
+          const n = new DataView(buf.buffer, buf.byteOffset).getUint32(0, true);
+          if (buf.length >= 4 + n) { const body = buf.slice(4, 4 + n); buf = buf.slice(4 + n); return body; }
+        }
+        const r = await end.readAsync(65536);
+        if (!r.ok || r.value.length === 0) return null;
+        buf = new Uint8Array([...buf, ...r.value]);
+      }
+    };
+    const entry = (name: string, kind: number, size: number) => { const b = new Uint8Array(19 + name.length); const v = new DataView(b.buffer); b[0] = kind; v.setBigUint64(1, BigInt(size), true); v.setBigUint64(9, 1_700_000_000_000n, true); v.setUint16(17, name.length, true); b.set(utf8.encode(name), 19); return b; };
+    void (async () => {
+      for (let q; (q = await next());) {
+        const op = String.fromCharCode(q[0]!), path = text.decode(q.subarray(op === "R" ? 13 : 1));
+        asked.push(`${op} ${path}`);
+        const dir = path === "" ? ["a.txt", "d"] : path === "d" ? ["run,feb"] : null;
+        let reply: Uint8Array;
+        if (op === "L") reply = dir ? Uint8Array.of(0, ...dir.flatMap((n) => [...entry(n, files[n] === undefined && !files[`${path}/${n}`] ? 2 : 1, (files[n] ?? files[`${path}/${n}`] ?? "").length)])) : Uint8Array.of(1);
+        else if (op === "S") reply = dir ? Uint8Array.of(0, ...entry("", 2, 0).subarray(0, 17)) : files[path] !== undefined ? Uint8Array.of(0, ...entry("", 1, files[path]!.length).subarray(0, 17)) : Uint8Array.of(1);
+        else {
+          const v = new DataView(q.buffer, q.byteOffset + 1);
+          const off = Number(v.getBigUint64(0, true)), len = v.getUint32(8, true);
+          reply = files[path] !== undefined ? Uint8Array.of(0, ...utf8.encode(files[path]!).subarray(off, off + len)) : Uint8Array.of(1);
+        }
+        await end.writeAsync(message(reply));
+      }
+    })();
+    const read = async (path: string) => {
+      const f = await fs.openAtAsync(path, FsOpenFlags.read, 0);
+      if (!f.ok) return f.error;
+      const r = await f.value.readAsync(4096);
+      await f.value.dropAsync();
+      return r.ok ? text.decode(r.value) : r.error;
+    };
+    const dir = await fs.openAtAsync("tmp/served/arc_hive", FsOpenFlags.read | FsOpenFlags.directory, 0);
+    expect(dir.ok && (await dir.value.readDirAsync())).toMatchObject({ ok: true, value: [{ name: "a.txt", kind: "regular" }, { name: "d", kind: "directory" }] });
+    // What a listing named is not asked again: its stat comes with it.
+    expect(await fs.statAtAsync("tmp/served/arc_hive/a.txt")).toMatchObject({ ok: true, value: { kind: "regular", size: 20n, mtimeNs: 1_700_000_000_000_000_000n, mode: 0o444 } });
+    expect(await read("tmp/served/arc_hive/a.txt")).toBe("hello from the tree\n");
+    expect(await read("tmp/served/arc_hive/d/run,feb")).toBe("Echo hi\n");
+    expect(await read("tmp/served/arc_hive/none")).toBe("noent");
+    expect((await fs.openAtAsync("tmp/served/arc_hive/new", FsOpenFlags.write | FsOpenFlags.create, 0o644)).ok).toBe(false);
+    expect(asked).not.toContain("S a.txt");
+    // The program goes: so does its tree.
+    await end.dropAsync();
+    await expect.poll(async () => (await fs.statAtAsync("tmp/served/arc_hive")).ok, { timeout: 5000 }).toBe(false);
+    await kernel.kill("ServedFS");
   });
 });

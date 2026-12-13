@@ -19,6 +19,7 @@ const catalogue: Record<string, () => Promise<{ default: ModuleDefinition }>> = 
   procfs: () => import("./procfs.ts"),
   hostfs: () => import("./hostfs.ts"),
   cloudfs: () => import("./cloudfs.ts"),
+  servedfs: () => import("./servedfs.ts"),
   env: () => import("./env.ts"),
   sync: () => Promise.resolve({ default: sync }),
   personalities: () => Promise.resolve({ default: personalities }),

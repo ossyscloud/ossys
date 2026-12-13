@@ -77,7 +77,7 @@ export function readCaller(r: Reader, onInterrupt: Caller["onInterrupt"]): Calle
 interface Served {
   exports?: Record<string, object | undefined>;
   final?(): MaybePromise<void>;
-  command?(name: string, tail: string, out: { write(text: string): Promise<void> }): MaybePromise<number>;
+  command?(name: string, tail: string, out: { write(text: string): Promise<void> }, confined?: string): MaybePromise<number>;
   areas?(): MaybePromise<{ name: string; bytes: number }[]>;
   event?(topic: string, payload: Uint8Array): MaybePromise<boolean | void>;
 }
@@ -139,13 +139,13 @@ export async function serveModule(def: Servable | null, start: ModuleStart, log:
   let instance: Served = {};
   /** Told of each stored option the Wimp changes, as `display.optionListeners` is in the kernel's worker. */
   const optionListeners = new Set<(name: string, value: string) => void>();
-  const itself = async (method: number, a: { name: string; tail: string; topic: string; payload: number[]; value: string }): Promise<unknown> => {
+  const itself = async (method: number, a: { name: string; tail: string; confined?: string; topic: string; payload: number[]; value: string }): Promise<unknown> => {
     if (method === SERVED.OPTION) { for (const heard of [...optionListeners]) heard(a.name, a.value); return null; }
     if (method === SERVED.FINAL) return instance.final?.();
     if (method === SERVED.AREAS) return instance.areas?.();
     if (method === SERVED.EVENT) return instance.event?.(a.topic, Uint8Array.from(a.payload));
     let shown = "";
-    const code = await instance.command?.(a.name, a.tail, { write: async (t) => { shown += t; } });
+    const code = await instance.command?.(a.name, a.tail, { write: async (t) => { shown += t; } }, a.confined);
     return { code, text: shown };
   };
   new Endpoint(start.served, async (method, object, args) => {
