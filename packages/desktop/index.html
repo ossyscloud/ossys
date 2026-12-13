@@ -580,6 +580,8 @@
       #desktop .window.has-status.barred > .resize { position: absolute; grid-column: auto; grid-row: auto; align-self: auto; width: 17px; height: 17px; z-index: 1; border: 0; background: none; }
       #desktop .window.has-status.barred > .hbar { grid-column: 1 / 3; }
       #desktop .window.has-status[data-kind="terminal"] > .vbar, #desktop .window.has-status[data-kind="document"] > .vbar { margin-bottom: 0; }
+      /* (Nor does a vertical bar alone leave room under it for the icon, which is in the status line.) */
+      #desktop[data-auto-bars] .window.has-status.barred.no-hbar:not(.no-vbar) > .vbar { margin-bottom: 0; }
       .tabstrip .tab, .tab-ghost { flex: 0 1 var(--tab-width); min-width: 56px; height: calc(var(--tab-strip-height) - 4px); margin-bottom: 1px; box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 2px 0 8px;
         background: var(--tab-bg) var(--texture); color: var(--tab-colour); border: 1px solid var(--tab-line); border-bottom: 0; border-radius: var(--tab-radius); box-shadow: var(--tab-shadow);
         font: var(--small-font-size)/1 var(--font, var(--desktop-font)), sans-serif; white-space: nowrap; }
