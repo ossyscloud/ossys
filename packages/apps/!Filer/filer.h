@@ -298,6 +298,8 @@ double view_due(void);
 void view_show_due(void);
 /* An item's sprite, "directory_open" in place of "directory" for a directory shown in a viewer (filer.open-icons). */
 const char *view_open_sprite(const char *path, const char *sprite);
+/* The user's storage mounts are read again when next asked (system.home or system.folders changed). */
+void view_mounts_changed(void);
 /* How many viewers show a directory at or below `dir`; every viewer's title brought up to date. */
 int view_count_under(const char *dir);
 void view_retitle(void);

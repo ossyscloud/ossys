@@ -200,8 +200,46 @@ static bool open_icons_on(void) {
   return open_icons > 0;
 }
 
+/* The user's storage mounted at a directory: /home when it is kept in Dropbox or a host folder, and each further
+   folder of Configure's Storage that is mounted now (system.folders: "<path>\t<state>\t<why>"). Read from the options
+   when first asked and after either changes. Such a directory's sprite is "directory_mount" (open: "directory_mount_open"). */
+static char **mounts;
+static int mounts_len = -1;
+
+void view_mounts_changed(void) {
+  for (int i = 0; i < mounts_len; i++) free(mounts[i]);
+  mounts_len = -1;
+}
+
+static bool mounted_at(const char *path) {
+  if (mounts_len < 0) {
+    char provider[32] = "memory", state[32] = "";
+    mounts_len = 0;
+    sscanf(option("system.home"), "%31s %31s", provider, state);
+    char *lines = strdup(option("system.folders"));
+    int most = 2;
+    for (const char *c = lines ? lines : ""; *c; c++) most += *c == '\n';
+    mounts = regrab(mounts, (size_t)most * sizeof *mounts);
+    if (strcmp(provider, "memory") && strcmp(state, "none")) mounts[mounts_len++] = keep(HOME);
+    for (char *line = lines, *next; line && *line; line = next) {
+      next = strchr(line, '\n');
+      if (next) *next++ = 0;
+      char *state_ = strchr(line, '\t');
+      if (!state_) continue;
+      *state_++ = 0;
+      if (!strncmp(state_, "mounted", 7) && (state_[7] == '\t' || !state_[7])) mounts[mounts_len++] = keep(line);
+    }
+    free(lines);
+  }
+  for (int i = 0; i < mounts_len; i++) if (!strcmp(mounts[i], path)) return true;
+  return false;
+}
+
 const char *view_open_sprite(const char *path, const char *sprite) {
-  return !strcmp(sprite, "directory") && viewers && open_icons_on() && shown_somewhere(path) ? "directory_open" : sprite;
+  if (strcmp(sprite, "directory")) return sprite;
+  bool open = viewers && open_icons_on() && shown_somewhere(path);
+  if (mounted_at(path)) return open ? "directory_mount_open" : "directory_mount";
+  return open ? "directory_open" : sprite;
 }
 
 static void send_items(struct viewer *v, const struct settings *s, bool collect);

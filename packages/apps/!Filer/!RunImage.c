@@ -71,6 +71,7 @@ static void dispatch(const event_t *got) {
   e.text = words;
   if (e.kind == EVENT(OPTION_CHANGED)) {
     /* (Every option is watched, for the user's Choices: home.c.) */
+    if (!strcmp(e.text, "system.home") || !strcmp(e.text, "system.folders")) view_mounts_changed();
     if (!strcmp(e.text, "system.home")) desk_home_changed();
     /* (A session being suspended: its snapshot, to keep. session.c) */
     else if (!strcmp(e.text, "system.suspend")) session_suspend();
