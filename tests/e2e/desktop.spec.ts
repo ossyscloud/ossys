@@ -2129,13 +2129,13 @@ test("Apps holds the standard applications, each with its own sprite", async ({ 
   await boot(page);
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
   // (The optional components' applications may be there or not: Player is ossys-lgpl's, and Office holds only components'.)
-  await expect(viewer(page, "/apps").locator(".window-text")).toHaveText(listing(["!Alarm", "!Chars", "!Clock", "!Configure", "!Draw", "!Edit", "!Filer", "!Help", "!Paint", "!Player", "!SciCalc", "!Scribble", "!Terminal", "Games", "Internet", "Office", "Programming", "Utilities"], ["!Player", "Office"]));
+  await expect(viewer(page, "/apps").locator(".window-text")).toHaveText(listing(["!Alarm", "!Chars", "!Clock", "!Configure", "!Draw", "!Edit", "!Filer", "!Help", "!Images", "!Paint", "!Player", "!SciCalc", "!Scribble", "!Terminal", "Games", "Internet", "Office", "Programming", "Utilities"], ["!Player", "Office"]));
   for (const name of ["!alarm", "!chars", "!clock", "!configure", "!draw", "!edit", "!help", "!paint", "!scicalc", "!scribble"]) {
     await expect.poll(() => page.locator(`img.sprite[data-sprite-name="${name}"]`).first().evaluate((i) => (i as HTMLImageElement).src.startsWith("blob:"))).toBe(true);
   }
   // Utilities, a plain directory of Apps, holds the system's own: Apps, the task manager, the applets and Storage.
   await item(viewer(page, "/apps"), "Utilities").dblclick();
-  await expect(viewer(page, "/apps/Utilities").locator(".window-text")).toHaveText("!Apps\n!CPU\n!Pager\n!Storage\n!TaskList\n!Tasks\n!Volume");
+  await expect(viewer(page, "/apps/Utilities").locator(".window-text")).toHaveText("!Apps\n!Archives\n!CPU\n!Pager\n!Storage\n!TaskList\n!Tasks\n!Volume");
   for (const name of ["!apps", "!pager", "!tasklist", "!tasks"]) {
     await expect.poll(() => page.locator(`img.sprite[data-sprite-name="${name}"]`).first().evaluate((i) => (i as HTMLImageElement).src.startsWith("blob:"))).toBe(true);
   }

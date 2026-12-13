@@ -143,23 +143,62 @@ const lookPool = new Map<string, string>();
 const abovePool = new Map<string, string>();
 /** The picture applied last for a sprite name, if any. */
 const pooled = (name: string) => abovePool.get(name) ?? lookPool.get(name) ?? beneathLook.get(name) ?? systemPool.get(name);
-/** The picture for a sprite name, falling back by kind: an application or a file type nobody drew. */
-function spriteUrl(name: string): string {
+/**
+ * The name a sprite name is drawn from: itself, its kind's (a thumbnail's type), a personality's file type's own, or the
+ * generic one for its kind (an application or a file type nobody drew); undefined if nothing is, and a plain box shows.
+ */
+function spriteKey(name: string): string | undefined {
   // ("file_png__1a2b" is a thumbnail of a PNG: the type's own picture shows until it is loaded.)
   const kind = name.replace(/__.*$/, "");
-  const found = pooled(name) ?? pooled(kind);
-  if (found) return found;
+  if (pooled(name) !== undefined) return name;
+  if (pooled(kind) !== undefined) return kind;
   // ("x_!help" and "x_file_123" are a personality's, under the prefix its manifest gives (a word and "_"), kept apart
   // from OSSys's sprites: one not supplied falls back to a file type's own sprite, then by kind, never to an OSSys
   // application's of the same name.)
   const base = kind.replace(/^[a-z0-9]+_(?=!|file_)/, "");
-  return (base !== kind && base.startsWith("file_") ? pooled(base) : undefined) ?? pooled(base.startsWith("!") ? "application" : base.startsWith("file_") ? "file_xxx" : "") ?? BLANK;
+  if (base !== kind && base.startsWith("file_") && pooled(base) !== undefined) return base;
+  const generic = base.startsWith("!") ? "application" : base.startsWith("file_") ? "file_xxx" : "";
+  return pooled(generic) !== undefined ? generic : undefined;
+}
+/** The picture for a sprite name, falling back by kind: an application or a file type nobody drew. */
+function spriteUrl(name: string): string {
+  const key = spriteKey(name);
+  return key === undefined ? BLANK : pooled(key)!;
+}
+
+/**
+ * A sprite may have a companion at twice the pixels, a PNG named as it with "@2x" ("riscos_file_ae9@2x"), in the same set.
+ * Where one is there, an image of the sprite offers both to the browser as a set by width ("34w" and "68w") with
+ * `sizes="auto"`, which makes the browser choose by the size actually drawn, in device pixels: a 34 pixel icon on an
+ * ordinary screen shows the plain picture pixel for pixel, a 48 pixel one, a larger `filer.icon-size` or a screen at twice
+ * the pixels the companion, and a change of size or of screen is followed by the browser. (`sizes="auto"` goes with lazy
+ * loading.) A sprite with no companion is an image as before. A set that supplies a sprite without a companion hides a
+ * lower set's companion of that name (an empty entry).
+ */
+const COMPANION = "@2x";
+/** A companion's picture's width in pixels (its PNG's header), by its address. */
+const companionWidth = new Map<string, number>();
+/** A sprite's picture and its companion as a set by width, or undefined if it has no companion. */
+function spriteSrcset(name: string): string | undefined {
+  const key = spriteKey(name), big = key === undefined ? undefined : pooled(key + COMPANION), w = big ? companionWidth.get(big) : undefined;
+  return big && w ? `${pooled(key!)} ${w / 2}w, ${big} ${w}w` : undefined;
+}
+/** The attributes of an image of a sprite that has a companion; none otherwise. */
+const spriteSet = (name: string): string => { const set = spriteSrcset(name); return set ? ` srcset="${set}" sizes="auto" loading="lazy"` : ""; };
+/** Sets an image to show a sprite: its picture, and its companion if it has one. */
+function setSprite(img: HTMLImageElement, name: string): void {
+  const set = spriteSrcset(name);
+  img.src = spriteUrl(name);
+  if (set) { img.srcset = set; img.sizes = "auto"; img.loading = "lazy"; }
+  else if (img.hasAttribute("srcset")) { img.removeAttribute("srcset"); img.removeAttribute("sizes"); img.removeAttribute("loading"); }
 }
 
 /** Sprites as pictures a canvas can draw, by where they come from. */
 const images = new Map<string, HTMLImageElement>();
-function spriteImage(name: string): HTMLImageElement {
-  const url = spriteUrl(name);
+function spriteImage(name: string, pixels = 0): HTMLImageElement {
+  // (Drawn `pixels` wide on a screen with the page's pixel ratio: the companion if that is more than the picture has.)
+  const key = spriteKey(name), big = key === undefined || !pixels ? undefined : pooled(key + COMPANION), w = big ? companionWidth.get(big) : undefined;
+  const url = big && w && pixels * devicePixelRatio > w / 2 ? big : spriteUrl(name);
   let img = images.get(url);
   if (!img) {
     img = new Image();
@@ -253,8 +292,8 @@ function paintLines(ctx: CanvasRenderingContext2D, commands: string, clipped: (b
         break;
       }
       case "sprite": {
-        const img = spriteImage(rest[0] ?? "");
         const [x, y, w, h] = [n[1] ?? 0, n[2] ?? 0, n[3] || 34, n[4] || n[3] || 34];
+        const img = spriteImage(rest[0] ?? "", Math.max(w, h));
         if (img.complete && img.naturalWidth > 0) ctx.drawImage(img, x, y, w, h);
         else img.addEventListener("load", () => ctx.drawImage(img, x, y, w, h), { once: true });
         break;
@@ -273,7 +312,7 @@ function paintLines(ctx: CanvasRenderingContext2D, commands: string, clipped: (b
 
 /** Whether a sprite name is a picture's thumbnail that has been loaded ("file_png__1a2b"): shown larger in viewers. */
 const isThumb = (name: string) => /^file_[a-z0-9]+__/.test(name) && pooled(name) !== undefined;
-const spriteOf = (name: string) => `<img class="sprite${isThumb(name) ? " thumb" : ""}" data-sprite-name="${name.replace(/[^\w!.-]/g, "")}" src="${spriteUrl(name)}" width="34" height="34" alt="" draggable="false">`;
+const spriteOf = (name: string) => `<img class="sprite${isThumb(name) ? " thumb" : ""}" data-sprite-name="${name.replace(/[^\w!.-]/g, "")}" src="${spriteUrl(name)}"${spriteSet(name)} width="34" height="34" alt="" draggable="false">`;
 
 /** The Wimp's words of a suspended session to the page, as unstored options. */
 /** What the page does not keep of a window or icon for a resume: what adds to what is there, or passes. */
@@ -1680,9 +1719,17 @@ export class Desktop {
       into = lookPool;
       into.clear();
     }
-    for (const sp of sprites) into.set(sp.name, URL.createObjectURL(new Blob([sp.bytes as BlobPart], { type: sp.type })));
+    const companions = new Set(sprites.filter((sp) => sp.name.endsWith(COMPANION)).map((sp) => sp.name));
+    for (const sp of sprites) {
+      const url = URL.createObjectURL(new Blob([sp.bytes as BlobPart], { type: sp.type }));
+      into.set(sp.name, url);
+      // (A companion is a PNG: its width is in its header. One set puts up a sprite and its companion together; a sprite put up
+      // without one hides the companion of a set beneath.)
+      if (sp.name.endsWith(COMPANION)) { if (sp.bytes.length > 24) companionWidth.set(url, new DataView(sp.bytes.buffer, sp.bytes.byteOffset).getUint32(16)); }
+      else if (!companions.has(sp.name + COMPANION) && pooled(sp.name + COMPANION)) into.set(sp.name + COMPANION, "");
+    }
     for (const img of this.#root.querySelectorAll<HTMLImageElement>("img.sprite")) {
-      img.src = spriteUrl(img.dataset.spriteName ?? "");
+      setSprite(img, img.dataset.spriteName ?? "");
       img.classList.toggle("thumb", isThumb(img.dataset.spriteName ?? ""));
     }
     // Window tools are sprites too ("tool_close" and so on): the style sheet draws them from these.
@@ -2297,7 +2344,7 @@ export class Desktop {
       const img = document.createElement("img");
       img.className = "sprite";
       img.dataset.spriteName = c.value.replace(/[^\w!.-]/g, "");
-      img.src = spriteUrl(c.value);
+      setSprite(img, c.value);
       img.alt = c.label;
       img.draggable = false;
       return img;
@@ -2351,7 +2398,7 @@ export class Desktop {
         b.title = c.label;
         b.setAttribute("aria-label", c.label);
         b.classList.add("bar-sprite");
-        b.insertAdjacentHTML("afterbegin", `<img class="sprite" data-sprite-name="${c.options[0].replace(/[^\w!.-]/g, "")}" src="${spriteUrl(c.options[0])}" width="22" height="22" alt="" draggable="false">`);
+        b.insertAdjacentHTML("afterbegin", `<img class="sprite" data-sprite-name="${c.options[0].replace(/[^\w!.-]/g, "")}" src="${spriteUrl(c.options[0])}"${spriteSet(c.options[0])} width="22" height="22" alt="" draggable="false">`);
         if (c.options[1] === "on") { b.classList.add("on"); b.setAttribute("aria-pressed", "true"); }
       }
       b.disabled = c.value === "disabled";
