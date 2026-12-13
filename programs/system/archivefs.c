@@ -7,6 +7,9 @@
    archivefs [-n] [-v] ARCHIVE    serve it, and show it in a viewer of the Filer (with -n: say where it is mounted,
                                   and show nothing; it is then served until `archivefs -u`)
    archivefs -u ARCHIVE           the archive's changes written and its serving ended
+   archivefs -x [-o] ARCHIVE [DIR]  everything in it extracted, without serving it: into DIR, or a new directory
+                                  beside it named as the archive without its extension ("x (2)" if that is taken;
+                                  a single compressed file, the one file beside it); with -o, shown in a viewer
 
    The Filer runs it for a double-click on an archive (/apps/Utilities/!Archives). An archive served already is shown
    again, by the program serving it (each archive has its own, found by an abstract socket named from its real path),
@@ -18,6 +21,12 @@
    continuing where the last read ended. Names that climb out of the tree ("..") are not shown; a name from the root
    is shown inside it; a symbolic link is a file holding the path it names, never followed. An encrypted entry is
    listed, and reading it fails (EACCES).
+
+   Extracting (the Filer's Extract) streams each file out a piece at a time, in the archive's order, keeping modes
+   (less setuid, setgid and sticky) and times. What it will not make is said on standard error and the exit status
+   is 1, the rest made all the same: a name that climbs out, an encrypted entry, a device, and a symbolic link
+   unless its target is relative and stays inside (".." only at its start, no further up than the link's own
+   directory). Nothing is made through a link. An archive served with changes not yet written has them written first.
 
    Changes are made in memory and written 300 ms after the last: a new archive beside the old, synced, then renamed
    over it, so that a failure leaves the old archive whole. A zip is written here: every entry not changed is copied
@@ -54,8 +63,9 @@
 enum { ST_OK, ST_NOENT, ST_NOTDIR, ST_ISDIR, ST_IO, ST_ACCESS, ST_INVAL, ST_EXIST, ST_NOTEMPTY, ST_ROFS };
 enum { K_FILE = 1, K_DIR = 2 };
 /* An entry's flags: not shown (a name out of the tree, or one later in the archive has its name); encrypted; what it
-   holds is in memory (written, or taken in); renamed or its time set since the archive was read; a tar's hard link. */
-enum { F_HIDDEN = 1, F_ENCRYPTED = 2, F_MEM = 4, F_RENAMED = 8, F_RETIMED = 16, F_LINKED = 32 };
+   holds is in memory (written, or taken in); renamed or its time set since the archive was read; a tar's hard link;
+   a name that climbs out of the tree. */
+enum { F_HIDDEN = 1, F_ENCRYPTED = 2, F_MEM = 4, F_RENAMED = 8, F_RETIMED = 16, F_LINKED = 32, F_CLIMBS = 64 };
 #define FILER "ossys-filer"
 #define IDLE_MS 5000
 #define SETTLE_MS 300
@@ -156,7 +166,7 @@ static char *tree_path(const char *name) {
 static Entry *add(char *path, int kind, uint64_t size, uint64_t mtime, uint32_t mode) {
   Entry *e = grab(sizeof *e);
   *e = (Entry){ .path = path ? path : keep(""), .kind = kind, .size = size, .mtime = mtime, .mode = mode, .ord = -1 };
-  if (!path || !*path) e->flags |= F_HIDDEN;
+  if (!path || !*path) e->flags |= F_HIDDEN | (path ? 0 : F_CLIMBS);
   if (A.n == A.cap) { A.cap = A.cap ? A.cap * 2 : 64; A.e = realloc(A.e, (size_t)A.cap * sizeof *A.e); if (!A.e) exit(1); }
   A.e[A.n++] = e;
   return e;
@@ -1148,41 +1158,8 @@ static int ask_running(const char *word, int open, int quiet) {
   return 0;
 }
 
-int main(int argc, char **argv) {
-  int noview = 0, end = 0, opt;
-  while ((opt = getopt(argc, argv, "nuv")) != -1) {
-    if (opt == 'n') noview = 1; else if (opt == 'u') end = 1; else if (opt == 'v') A.verbose = 1;
-    else { fprintf(stderr, "usage: archivefs [-n] [-v] ARCHIVE | archivefs -u ARCHIVE\n"); return 2; }
-  }
-  /* (Names are UTF-8, as OSSys's are.) */
-  setlocale(LC_CTYPE, "C.UTF-8");
-  if (optind != argc - 1) {
-    printf("archivefs: opens an archive (zip, tar, tar.gz, tar.bz2, tar.xz, 7z, iso, cpio...) as a directory.\n"
-           "Double-click one in the Filer to open it; what is changed there goes into the archive.\n"
-           "  archivefs [-n] [-v] ARCHIVE    serve it and show it (-n: say where it is, show nothing)\n"
-           "  archivefs -u ARCHIVE           write its changes and stop serving it\n");
-    return optind == argc ? 0 : 2;
-  }
-  if (!realpath(argv[optind], A.path)) { fprintf(stderr, "archivefs: %s: %s\n", argv[optind], strerror(errno)); return 1; }
-  const char *slash = strrchr(A.path, '/');
-  snprintf(A.leaf, sizeof A.leaf, "%s", slash + 1);
-  snprintf(A.dir, sizeof A.dir, "%.*s", (int)(slash > A.path ? slash - A.path : 1), A.path);
-  /* The archive's program is found by an abstract socket named from its real path. */
-  uint64_t h = 0xcbf29ce484222325ull;
-  for (const char *c = A.path; *c; c++) h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
-  snprintf(A.sock, sizeof A.sock, "archivefs-%016llx", (unsigned long long)h);
-  if (end) return ask_running("end", 0, 0);
-
-  int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  struct sockaddr_un addr;
-  socklen_t alen;
-  abstract_name(&addr, &alen, A.sock);
-  if (listener < 0 || bind(listener, (struct sockaddr *)&addr, alen) || listen(listener, 8)) {
-    if (errno == EADDRINUSE) return ask_running("where", !noview, 0);
-    fprintf(stderr, "archivefs: no socket (%s)\n", strerror(errno));
-    return 1;
-  }
-
+/* The archive opened and its list read (no file's data): 0, or 1 having said why not. */
+static int load(void) {
   struct stat st;
   A.fd = open(A.path, O_RDONLY | O_CLOEXEC);
   if (A.fd < 0 || fstat(A.fd, &st)) { fprintf(stderr, "archivefs: %s: %s\n", A.path, strerror(errno)); return 1; }
@@ -1196,6 +1173,224 @@ int main(int argc, char **argv) {
   int z = looks || named ? zip_index() : 0;
   if (z < 0) { fprintf(stderr, "archivefs: %s: its zip directory is damaged\n", A.leaf); return 1; }
   if (!z && lib_index()) return 1;
+  return 0;
+}
+
+/* ---- Extracting ------------------------------------------------------------------------------------------- */
+
+static int x_bad;
+static void x_say(const char *path, const char *why) { fprintf(stderr, "archivefs: %s: %s: %s\n", A.leaf, path, why); x_bad = 1; }
+
+/* A path in `dir` not taken: `base`, else "base (2)", "base (3)"... */
+static int x_free_name(char *out, size_t size, const char *dir, const char *base) {
+  struct stat st;
+  const char *d = strcmp(dir, "/") ? dir : "";
+  for (int n = 1; n < 10000; n++) {
+    if (n == 1) snprintf(out, size, "%s/%s", d, base); else snprintf(out, size, "%s/%s (%d)", d, base, n);
+    if (lstat(out, &st) && errno == ENOENT) return 0;
+  }
+  return -1;
+}
+
+/* The directories leading to a path in the destination made (the last too, with `all`); none may be a link or
+   anything but a directory. 0, or -1 having said why. */
+static int x_dirs(const char *dest, const char *path, int all) {
+  char full[PATH_MAX];
+  struct stat st;
+  size_t dl = strlen(dest);
+  if (dl + 1 + strlen(path) >= sizeof full) { x_say(path, "its name is too long"); return -1; }
+  memcpy(full, dest, dl);
+  for (const char *p = path; *p;) {
+    size_t k = strcspn(p, "/");
+    if (!p[k] && !all) break;
+    full[dl] = '/';
+    memcpy(full + dl + 1, p, k);
+    dl += 1 + k;
+    full[dl] = 0;
+    if (lstat(full, &st)) {
+      if (errno != ENOENT || mkdir(full, 0755)) { x_say(path, strerror(errno)); return -1; }
+    } else if (S_ISLNK(st.st_mode)) { x_say(path, "it would be made through a link: skipped"); return -1; }
+    else if (!S_ISDIR(st.st_mode)) { x_say(path, "something that is not a directory is in its way: skipped"); return -1; }
+    p += k + (p[k] == '/');
+  }
+  return 0;
+}
+
+/* A symbolic link's target kept inside: relative, ".." only at its start and no higher than the link's directory. */
+static int x_link_inside(const char *path, const char *target) {
+  if (!*target || *target == '/') return 0;
+  int depth = 0, names = 0;
+  for (const char *c = path; *c; c++) depth += *c == '/';
+  for (const char *p = target; *p;) {
+    size_t k = strcspn(p, "/");
+    if (k == 2 && p[0] == '.' && p[1] == '.') { if (names || --depth < 0) return 0; }
+    else if (k && !(k == 1 && p[0] == '.')) names++;
+    p += k + (p[k] == '/');
+  }
+  return 1;
+}
+
+static void x_times(const char *full, uint64_t ms, int nofollow) {
+  if (!ms) return;
+  struct timespec ts[2] = { { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000 }, { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000 } };
+  utimensat(AT_FDCWD, full, ts, nofollow ? AT_SYMLINK_NOFOLLOW : 0);
+}
+
+/* One file's data streamed out. */
+static void x_file(const char *dest, const char *name, Entry *e) {
+  static uint8_t *buf;
+  if (!buf) buf = grab(PIECE);
+  char full[PATH_MAX];
+  snprintf(full, sizeof full, "%s/%s", dest, name);
+  int fd = open(full, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (fd < 0) { x_say(e->path, errno == EEXIST ? "something of its name is there already: left as it is" : strerror(errno)); return; }
+  uint64_t off = 0;
+  for (;;) {
+    long k = read_entry(e, off, PIECE, buf);
+    if (k < 0) { x_say(e->path, k == -ST_ACCESS ? "encrypted: skipped" : "cannot be read: what was read of it is there"); break; }
+    if (!k) break;
+    if (write_all(fd, buf, (size_t)k)) { x_say(e->path, strerror(errno)); break; }
+    off += (uint64_t)k;
+  }
+  fchmod(fd, e->mode & 0777);
+  close(fd);
+  x_times(full, e->mtime ? e->mtime : A.when, 0);
+}
+
+static int x_extract(const char *given, int show) {
+  /* (A program serving the archive writes what it has not yet written first.) */
+  int s = connect_to(A.sock);
+  if (s >= 0) {
+    char line[64];
+    int k = write_all(s, "write\n", 6) ? -1 : read_line(s, line, sizeof line, 60000);
+    close(s);
+    if (k < 0) { fprintf(stderr, "archivefs: the program serving %s did not answer\n", A.path); return 1; }
+    if (strcmp(line, "ok")) { fprintf(stderr, "archivefs: %s: the changes made in it could not be written; extracted as it is\n", A.leaf); x_bad = 1; }
+  }
+  if (load()) return 1;
+  int raw = !A.zip && A.format == ARCHIVE_FORMAT_RAW;
+  char dest[PATH_MAX], shown[PATH_MAX];
+  if (given) {
+    if (mkdir(given, 0755) && errno != EEXIST) { fprintf(stderr, "archivefs: %s: %s\n", given, strerror(errno)); return 1; }
+    if (!realpath(given, dest)) { fprintf(stderr, "archivefs: %s: %s\n", given, strerror(errno)); return 1; }
+  } else snprintf(dest, sizeof dest, "%s", A.dir);
+  snprintf(shown, sizeof shown, "%s", dest);
+  if (raw) {
+    /* A single compressed file: the one file, beside the archive (or in DIR). */
+    Entry *e = A.n ? A.e[0] : NULL;
+    char out[PATH_MAX];
+    if (!e) return 1;
+    if (given) snprintf(out, sizeof out, "%s/%s", dest, e->path);
+    else if (x_free_name(out, sizeof out, dest, e->path)) { fprintf(stderr, "archivefs: %s: no name is free for it\n", A.leaf); return 1; }
+    const char *slash = strrchr(out, '/');
+    char d[PATH_MAX];
+    snprintf(d, sizeof d, "%.*s", (int)(slash - out), out);
+    x_file(*d ? d : "/", slash + 1, e);
+    if (A.verbose || !show) printf("%s\n", out);
+  } else {
+    if (!given) {
+      /* Named as the archive without its extension (both of ".tar.gz" and the like). */
+      char base[NAME_MAX + 1];
+      snprintf(base, sizeof base, "%s", A.leaf);
+      char *dot = strrchr(base, '.');
+      if (dot && dot != base) {
+        *dot = 0;
+        char *tar = strrchr(base, '.');
+        if (tar && tar != base && !strcasecmp(tar, ".tar")) *tar = 0;
+      }
+      if (x_free_name(dest, sizeof dest, A.dir, base) || mkdir(dest, 0755)) { fprintf(stderr, "archivefs: %s: no directory can be made for it (%s)\n", A.leaf, strerror(errno)); return 1; }
+      snprintf(shown, sizeof shown, "%s", dest);
+    }
+    long *links = grab((size_t)(A.n ? A.n : 1) * sizeof *links), *dirs = grab((size_t)(A.n ? A.n : 1) * sizeof *dirs);
+    long nl = 0, nd = 0;
+    for (long i = 0; i < A.n; i++) {
+      Entry *e = A.e[i];
+      if (e->flags & F_CLIMBS) { fprintf(stderr, "archivefs: %s: a name that climbs out of it: skipped\n", A.leaf); x_bad = 1; continue; }
+      if (e->flags & F_HIDDEN) continue;
+      mode_t type = e->ae ? archive_entry_filetype(e->ae) : 0;
+      if (e->kind == K_DIR) { if (!x_dirs(dest, e->path, 1)) dirs[nd++] = i; continue; }
+      if (e->flags & F_ENCRYPTED) { x_say(e->path, "encrypted: skipped"); continue; }
+      if (e->text || (e->z && (e->mode & S_IFMT) == S_IFLNK)) { links[nl++] = i; continue; }
+      if (type && type != AE_IFREG && !(e->flags & F_LINKED)) { x_say(e->path, "not a file, a directory or a link: skipped"); continue; }
+      if (x_dirs(dest, e->path, 0)) continue;
+      x_file(dest, e->path, e);
+    }
+    /* Links last, so that nothing is made through one. */
+    for (long j = 0; j < nl; j++) {
+      Entry *e = A.e[links[j]];
+      char target[PATH_MAX], full[PATH_MAX];
+      if (e->text) snprintf(target, sizeof target, "%s", e->text);
+      else {
+        long k = e->size < sizeof target ? read_entry(e, 0, (uint32_t)e->size, (uint8_t *)target) : -1;
+        if (k < 0) { x_say(e->path, "its link cannot be read: skipped"); continue; }
+        target[k] = 0;
+      }
+      if (!x_link_inside(e->path, target)) { x_say(e->path, "a link to somewhere outside: skipped"); continue; }
+      if (x_dirs(dest, e->path, 0)) continue;
+      snprintf(full, sizeof full, "%s/%s", dest, e->path);
+      if (symlink(target, full)) { x_say(e->path, errno == EEXIST ? "something of its name is there already: left as it is" : strerror(errno)); continue; }
+      x_times(full, e->mtime, 1);
+    }
+    /* Directories' modes and times last, the deepest first. */
+    for (long j = nd - 1; j >= 0; j--) {
+      Entry *e = A.e[dirs[j]];
+      char full[PATH_MAX];
+      snprintf(full, sizeof full, "%s/%s", dest, e->path);
+      chmod(full, (e->mode & 0777) | 0700);
+      x_times(full, e->mtime, 0);
+    }
+    free(links); free(dirs);
+    if (A.verbose || !show) printf("%s\n", dest);
+  }
+  if (show) {
+    char line[PATH_MAX + 16];
+    snprintf(line, sizeof line, "-\topen\t%s\n", shown);
+    const char *why = filer(line, 1, NULL);
+    if (why) fprintf(stderr, "archivefs: %s cannot be shown: %s\n", shown, why);
+  }
+  return x_bad;
+}
+
+int main(int argc, char **argv) {
+  int noview = 0, end = 0, extract = 0, show = 0, opt;
+  while ((opt = getopt(argc, argv, "nuvxo")) != -1) {
+    if (opt == 'n') noview = 1; else if (opt == 'u') end = 1; else if (opt == 'v') A.verbose = 1;
+    else if (opt == 'x') extract = 1; else if (opt == 'o') show = 1;
+    else { fprintf(stderr, "usage: archivefs [-n] [-v] ARCHIVE | archivefs -u ARCHIVE | archivefs -x [-o] ARCHIVE [DIR]\n"); return 2; }
+  }
+  /* (Names are UTF-8, as OSSys's are.) */
+  setlocale(LC_CTYPE, "C.UTF-8");
+  if (optind != argc - 1 && !(extract && optind == argc - 2)) {
+    printf("archivefs: opens an archive (zip, tar, tar.gz, tar.bz2, tar.xz, 7z, iso, cpio...) as a directory.\n"
+           "Double-click one in the Filer to open it; what is changed there goes into the archive.\n"
+           "  archivefs [-n] [-v] ARCHIVE    serve it and show it (-n: say where it is, show nothing)\n"
+           "  archivefs -u ARCHIVE           write its changes and stop serving it\n"
+           "  archivefs -x [-o] ARCHIVE [DIR]  extract it: into DIR, or a new directory beside it named as it\n"
+           "                                 without its extension (-o: show that in a viewer)\n");
+    return optind == argc ? 0 : 2;
+  }
+  if (!realpath(argv[optind], A.path)) { fprintf(stderr, "archivefs: %s: %s\n", argv[optind], strerror(errno)); return 1; }
+  const char *slash = strrchr(A.path, '/');
+  snprintf(A.leaf, sizeof A.leaf, "%s", slash + 1);
+  snprintf(A.dir, sizeof A.dir, "%.*s", (int)(slash > A.path ? slash - A.path : 1), A.path);
+  /* The archive's program is found by an abstract socket named from its real path. */
+  uint64_t h = 0xcbf29ce484222325ull;
+  for (const char *c = A.path; *c; c++) h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
+  snprintf(A.sock, sizeof A.sock, "archivefs-%016llx", (unsigned long long)h);
+  if (end) return ask_running("end", 0, 0);
+  if (extract) return x_extract(optind == argc - 2 ? argv[optind + 1] : NULL, show);
+
+  int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  struct sockaddr_un addr;
+  socklen_t alen;
+  abstract_name(&addr, &alen, A.sock);
+  if (listener < 0 || bind(listener, (struct sockaddr *)&addr, alen) || listen(listener, 8)) {
+    if (errno == EADDRINUSE) return ask_running("where", !noview, 0);
+    fprintf(stderr, "archivefs: no socket (%s)\n", strerror(errno));
+    return 1;
+  }
+
+  if (load()) return 1;
   A.writable = !A.readonly && !access(A.path, W_OK) && !access(A.dir, W_OK);
   if (A.verbose) fprintf(stderr, "archivefs: %s: %ld entries, %s\n", A.leaf, A.n, A.writable ? "writable" : A.readonly ? A.readonly : "the file cannot be written");
 
@@ -1270,6 +1465,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(word, "viewed")) viewed = 1;
         else if (!strcmp(word, "unviewed")) { viewed = 0; asked = t; }
         else if (!strcmp(word, "end")) { commit(); write_all(c, "ok\n", 3); stop = 1; }
+        /* (Before the archive is read by another program, as -x does.) */
+        else if (!strcmp(word, "write")) { commit(); write_all(c, A.failed ? "failed\n" : "ok\n", A.failed ? 7 : 3); asked = t; }
       }
       if (c >= 0) close(c);
     }

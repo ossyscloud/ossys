@@ -1562,6 +1562,24 @@ static uint32_t access_of(enum what what, int a, uint32_t mode) {
   return was ? mode & ~mask : mode | mask;
 }
 
+/* Every one chosen an archive: a file whose type's run action is /bin/archivefs (whichever application set it). */
+static const char ARCHIVES[] = "/bin/archivefs";
+static bool is_archive(const struct entry *e) {
+  int n = 0;
+  char **action = e->directory ? NULL : type_action(type_of(e->name, 0), &n);
+  return action && n > 0 && !strcmp(action[0], ARCHIVES);
+}
+static bool all_archives(const struct entries *chosen) {
+  for (int i = 0; i < chosen->len; i++) if (!is_archive(&chosen->items[i])) return false;
+  return chosen->len > 0;
+}
+
+/* An archive extracted beside itself by its program, which shows the result (and any error, in a console). */
+static void extract(const char *dir, const char *name) {
+  const char *argv[] = { ARCHIVES, "-x", "-o", join(dir, name) };
+  start(argv, 4, dir);
+}
+
 void item_menu(int under, struct menu_for *subject) {
   bool several = subject->chosen.len > 1;
   struct stat st;
@@ -1604,7 +1622,12 @@ void item_menu(int under, struct menu_for *subject) {
   menu_add(under, "Count", COUNT_ALL, 0, NULL);
   /* To the user's own computer, as a download (a directory as a zip). */
   menu_add(under, "Download", DOWNLOAD, 0, NULL);
-  if (several) { menu_add(under, "Stamp", STAMP, 0, NULL); return; }
+  bool archives = several ? all_archives(&subject->chosen) : is_archive(&subject->entry);
+  if (several) {
+    if (archives) menu_add(under, "Extract", EXTRACT, 0, NULL);
+    menu_add(under, "Stamp", STAMP, 0, NULL);
+    return;
+  }
   bool have = stat(path, &st) == 0;
   const char *type = type_of(entry->name, mode);
   const char *kind = entry->directory ? (is_app(entry) ? "Application" : "Directory") : !strcmp(type, "py") ? "Python program" : node_type(type) ? "JavaScript program" : !strcmp(type, "txt") ? "Text" : !strcmp(type, "binary") ? "Binary" : "File";
@@ -1654,6 +1677,7 @@ void item_menu(int under, struct menu_for *subject) {
     if (!strcmp(type_of(entry->name, 0), "py") || node_type(type_of(entry->name, 0))) menu_add(under, "Run", RUN_PYTHON, 0, path);
     if (!strcmp(type, "binary")) menu_add(under, "Run", RUN_FILE, 0, path);
     menu_add(under, "Edit as text", EDIT_TEXT, 0, path);
+    if (archives) menu_add(under, "Extract", EXTRACT, 0, NULL);
   }
 }
 
@@ -1754,6 +1778,10 @@ static void choose(int index, const char *typed_) {
       } else remove_now(dir, &subject.chosen);
       break;
     case DOWNLOAD: download(dir, &subject.chosen); break;
+    case EXTRACT:
+      if (subject.chosen.len > 1) for (int i = 0; i < subject.chosen.len; i++) extract(dir, subject.chosen.items[i].name);
+      else if (subject.has_entry) extract(dir, entry->name);
+      break;
     case COUNT_ALL: {
       struct action *a = action_begin("Counting");
       uint64_t files = 0, bytes = 0;

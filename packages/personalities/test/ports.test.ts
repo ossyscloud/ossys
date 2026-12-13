@@ -328,7 +328,11 @@ describe("archivefs: an archive served as a directory (programs/system/archivefs
       "tar -tzf t.tgz | sort | tr '\\n' ' '; tar -xzOf t.tgz ./e/c.txt",
       // (Served again under the same name, and as written.)
       "serve t.zip; echo $m; cat $m/new.txt; archivefs -u t.zip; wait",
-      "printf x > up && tar -cPf bad.tar /tmp/ar/up ../ar/up 2>/dev/null; serve bad.tar; find $m | sort | tr '\\n' ' '; echo; archivefs -u bad.tar; wait; cd /; rm -rf /tmp/ar",
+      // (-x: beside it, named as it without its extension, the next name when that is taken; changes not yet written, written first.)
+      "archivefs -x t.zip; archivefs -x t.zip > /dev/null; archivefs -x t.tgz; echo t*/; cat 't (2)/e/c.txt' 't (3)/new.txt'",
+      "serve t.zip; echo late > $m/late.txt; archivefs -x t.zip y; cat y/late.txt; archivefs -u t.zip; wait",
+      "printf x > up && tar -cPf bad.tar /tmp/ar/up ../ar/up 2>/dev/null; serve bad.tar; find $m | sort | tr '\\n' ' '; echo; archivefs -u bad.tar; wait",
+      "archivefs -x bad.tar; echo $?; find bad | sort | tr '\\n' ' '; echo; cd /; rm -rf /tmp/ar",
     ].join("\n")));
     await f.value.dropAsync();
     expect(await a.run("/bin/bash /tmp/ar.sh", 60_000)).toBe([
@@ -339,7 +343,11 @@ describe("archivefs: an archive served as a directory (programs/system/archivefs
       "d/ e/ e/c.txt new.txt s.txt zeros deep", "new", "1",
       "./ ./d/ ./e/ ./e/c.txt ./new.txt ./zeros deep",
       "/tmp/served/t.zip", "new",
-      "/tmp/served/bad.tar /tmp/served/bad.tar/tmp /tmp/served/bad.tar/tmp/ar /tmp/served/bad.tar/tmp/ar/up ", "",
+      "archivefs: t.zip: s.txt: encrypted: skipped", "/tmp/ar/t", "archivefs: t.zip: s.txt: encrypted: skipped", "/tmp/ar/t (3)",
+      "t (2)/ t (3)/ t/", "deep", "new",
+      "archivefs: t.zip: s.txt: encrypted: skipped", "/tmp/ar/y", "late",
+      "/tmp/served/bad.tar /tmp/served/bad.tar/tmp /tmp/served/bad.tar/tmp/ar /tmp/served/bad.tar/tmp/ar/up ",
+      "archivefs: bad.tar: a name that climbs out of it: skipped", "/tmp/ar/bad", "1", "bad bad/tmp bad/tmp/ar bad/tmp/ar/up ", "",
     ].join("\n"));
   }, 90_000);
 });
