@@ -471,6 +471,63 @@ describe("CloudFS trusting the longpoll", () => {
   });
 });
 
+describe("CloudFS saving small files as a batch", () => {
+  const conflicts = (dropbox: FakeDropbox) => [...dropbox.files.values()].filter((f) => f.path.includes("(conflict "));
+
+  it("sends each as a closed session and commits them at once; each entry fares alone; deletes go first", async () => {
+    const dropbox = new FakeDropbox();
+    dropbox.touch("/a.txt", "base");
+    dropbox.touch("/q", "a file, to become a directory");
+    const { tree, root, write, rm, names } = setUp(dropbox);
+    await names();
+    for (const d of ["x", "y"]) { await value(root.createDirAt(d, 0o755, caller)); for (let i = 0; i < 10; i++) await write(`${d}/${i}.txt`, `${d}${i}`); }
+    await value(root.createDirAt("empty", 0o755, caller));
+    // One changed elsewhere meanwhile, one Dropbox refuses, one behind a delete.
+    dropbox.touch("/a.txt", "theirs");
+    await write("a.txt", "mine");
+    dropbox.refuse.set("/x/9.txt", "path/disallowed_name");
+    await rm("q");
+    await value(root.createDirAt("q", 0o755, caller));
+    await write("q/in.txt", "in");
+    dropbox.calls.length = 0;
+    expect(await tree.flush()).toBe(0);
+    const count = (c: string) => dropbox.calls.filter((x) => x === c).length;
+    expect(dropbox.calls.indexOf("files/delete_v2")).toBeLessThan(dropbox.calls.indexOf("files/upload_session/start")); // (q's delete first)
+    expect(count("files/upload_session/finish_batch_v2")).toBe(1);
+    expect(count("files/upload_session/start")).toBe(22);
+    expect(count("files/upload")).toBe(1); // (the conflict copy)
+    expect(dropbox.text("/x/0.txt")).toBe("x0");
+    expect(dropbox.text("/y/9.txt")).toBe("y9");
+    expect(dropbox.text("/q/in.txt")).toBe("in");
+    expect(dropbox.folders.has("/empty")).toBe(true);
+    expect(dropbox.text("/a.txt")).toBe("theirs");
+    expect(conflicts(dropbox).map((f) => new TextDecoder().decode(f.data))).toEqual(["mine"]);
+    expect(dropbox.files.has("/x/9.txt")).toBe(false);
+    expect(tree.takeFailures().join("\n")).toMatch(/\/x\/9\.txt: path\/disallowed_name[^]*\/a\.txt: changed elsewhere|\/a\.txt: changed elsewhere[^]*\/x\/9\.txt: path\/disallowed_name/);
+  });
+
+  it("offline, waits and goes once when Dropbox answers; with the namespace's lock, no write is refused", async () => {
+    const dropbox = new FakeDropbox();
+    const { tree, clock, write, names } = setUp(dropbox);
+    await names();
+    for (let i = 0; i < 3; i++) await write(`o${i}`, `o${i}`);
+    dropbox.down = true;
+    expect(await tree.flush()).toBe(3);
+    dropbox.down = false;
+    clock.t += 10_001;
+    await names();
+    expect(await tree.flush()).toBe(0);
+    expect([...dropbox.files.keys()].sort()).toEqual(["/o0", "/o1", "/o2"]);
+    // Writes one at a time at Dropbox, each held a while, and refused past a short wait: a batch is one write.
+    Object.assign(dropbox, { latency: 5, lockMs: 20, lockWaitMs: 30 });
+    for (let i = 0; i < 40; i++) await write(`l${i}`, `l${i}`);
+    expect(await tree.flush()).toBe(0);
+    expect(dropbox.refusedWrites).toBe(0);
+    expect(dropbox.files.size).toBe(43);
+    expect(conflicts(dropbox)).toEqual([]);
+  });
+});
+
 describe("CloudFS reading ahead", () => {
   it("fetches the next small files of a directory being read through, each once; two files read fetch two more at most", async () => {
     const dropbox = new FakeDropbox();

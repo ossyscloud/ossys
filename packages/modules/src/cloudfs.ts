@@ -31,7 +31,7 @@
 // The page holds the tokens and hands this module an access token when asked (packages/abi/src/cloud-files.ts);
 // no token reaches a program.
 import {
-  Dropbox, DROPBOX_BATCH, DropboxError, err, folderPathProblem, FOLDERS_STATE_OPTION, FsChangeKinds as K, FsOpenFlags as F, HOME_OFFERS_OPTION, HOME_OPTION, HOME_PROVIDERS, homeOffers, ok,
+  Dropbox, DROPBOX_BATCH, DROPBOX_PIECE, DropboxError, err, folderPathProblem, FOLDERS_STATE_OPTION, FsChangeKinds as K, FsOpenFlags as F, HOME_OFFERS_OPTION, HOME_OPTION, HOME_PROVIDERS, homeOffers, ok,
   type Caller, type CloudFilesPort, type DesktopWimp, type DropboxEndpoints, type DropboxEntry, type DropboxSpace, type Fetch, type FromCloudFs, type FsDescriptorImpl,
   type FsDirEntry, type FsErrno, type FsFsStat, type FsStat, type HandedFolder, type Result, type ToCloudFs,
 } from "@ossys/abi";
@@ -48,6 +48,14 @@ export const FRESH_MS = 2000;
 export const QUIET_MS = 300;
 /** Uploads at once. */
 const PARALLEL = 4;
+/**
+ * Small files ready together go as a batch: each its own upload session, closed with its data (BATCH_SESSIONS at once,
+ * which takes no lock at Dropbox), then one commit of them all; at most DROPBOX_BATCH files and BATCH_BYTES a batch.
+ */
+const BATCH_SESSIONS = 8;
+const BATCH_BYTES = 64 * 1024 * 1024;
+/** A folder left empty is made by itself only once nothing has been put in it for this long (a file saved in it makes it). */
+const FOLDER_QUIET_MS = 2000;
 /** Deletes go this long after the last removal (so that a whole tree removed goes as one delete of its folder). */
 export const DELETE_QUIET_MS = 1000;
 /** Files up to this size are read whole (and kept by hash); larger ones are read in pieces of RANGE. */
@@ -101,6 +109,8 @@ interface FileNode extends Common {
   saved: number; lost?: boolean;
   writers: number; opens: number; uploading: Promise<void> | null; loading: Promise<FsErrno | null> | null;
 }
+/** An upload under way: the file, the version, path, bytes and revision sent, its time; `end` ends it (once). */
+interface Sending { f: FileNode; version: number; path: string; data: Uint8Array; base: string | null; modified: number; end: () => void }
 /** A directory; `remote`: Dropbox has it (one made here is made there when it is saved, or by a file saved in it). `making`: being made there. */
 interface DirNode extends Common { kind: "directory"; children: Map<string, Node>; remote: boolean; making?: Promise<void> | null }
 type Node = FileNode | DirNode;
@@ -273,6 +283,10 @@ export class CloudTree {
   #deletedAt = 0;
   /** Dropbox asked for a pause (too many writes): no delete goes before this. */
   #deleteRetryAt = 0;
+  /** A batch of uploads is on its way (nothing else is started meanwhile). */
+  #batching = false;
+  /** Batches are not made before this (after one refused as a whole). */
+  #batchOff = -Infinity;
   /** While a page of changes is taken in (with deletes waiting): each path's last entry in it. */
   #pageLast: Map<string, DropboxEntry> | null = null;
   /** Deletes wanted now (a rename waits for them), and who waits. */
@@ -854,8 +868,10 @@ export class CloudTree {
         }
       }
     }
-    for (const n of holding ? [] : [...this.#queue]) {
-      if (this.#inflight >= PARALLEL) break;
+    // (Small files ready together are gathered into a batch; while one is on its way, nothing else starts.)
+    const batch: FileNode[] = [];
+    let batchBytes = 0;
+    for (const n of holding || this.#batching ? [] : [...this.#queue]) {
       if (n.gone) { this.#queue.delete(n); continue; }
       // (Not while a delete waits at its name, above it or below it: that goes first.)
       if (this.#deletes.size && this.#deleteAround(n)) continue;
@@ -864,15 +880,27 @@ export class CloudTree {
         if (n.uploading) continue;
         const wait = n.changedAt + QUIET_MS - now;
         if (wait > 0 && !this.#urgent) { later = Math.min(later, wait); continue; }
+        if (now >= this.#batchOff && n.size <= DROPBOX_PIECE && batch.length < DROPBOX_BATCH && batchBytes + n.size <= BATCH_BYTES) { batch.push(n); batchBytes += n.size; continue; }
+        if (this.#inflight >= PARALLEL) continue;
         this.#queue.delete(n);
         void this.#upload(n);
       } else {
         if (n.remote) { this.#queue.delete(n); continue; }
-        // (A file saved in it makes it at Dropbox: only one left empty is made by itself.)
+        // (A file saved in it makes it at Dropbox: only one left empty, and left alone a while, is made by itself.)
         if (this.#holdsWaiting(n)) continue;
+        const wait = n.mtimeMs + FOLDER_QUIET_MS - now;
+        if (wait > 0 && !this.#urgent) { later = Math.min(later, wait); continue; }
+        if (this.#inflight >= PARALLEL) continue;
         this.#queue.delete(n);
         void this.#makeFolder(n);
       }
+    }
+    if (batch.length > 1 && this.#inflight === 0) {
+      for (const f of batch) this.#queue.delete(f);
+      void this.#uploadBatch(batch);
+    } else if (batch.length === 1 && this.#inflight < PARALLEL) {
+      this.#queue.delete(batch[0]!);
+      void this.#upload(batch[0]!);
     }
     if (later !== Infinity) this.#kick(later);
     this.#report();
@@ -886,64 +914,125 @@ export class CloudTree {
     return false;
   }
 
-  async #upload(f: FileNode): Promise<void> {
+  /** A file's upload, begun: what is sent (as it is now) and what it was made from; `end` ends its `uploading`. */
+  #begin(f: FileNode): Sending {
     this.#inflight += 1;
-    const version = f.version, path = this.pathOf(f), data = f.data!.slice(0, f.size), base = f.rev;
+    const it: Sending = { f, version: f.version, path: this.pathOf(f), data: f.data!.slice(0, f.size), base: f.rev, modified: f.mtimeMs, end: () => {} };
     let done!: () => void;
     f.uploading = new Promise<void>((r) => { done = r; });
+    it.end = () => { if (f.uploading) { f.uploading = null; done(); this.#inflight -= 1; } };
+    return it;
+  }
+
+  async #upload(f: FileNode): Promise<void> {
+    const it = this.#begin(f);
     try {
-      const saved = await this.#mutate(async () => {
-        try {
-          return { entry: await this.#dbx!.upload(path, data, base ? { update: base } : "add", f.mtimeMs), copy: null };
-        } catch (e) {
+      const entry = await this.#mutate(async () => {
+        try { return await this.#dbx!.upload(it.path, it.data, it.base ? { update: it.base } : "add", it.modified); } catch (e) {
           if (!conflicted(e)) throw e;
-          // Changed elsewhere since: what was written here goes beside it, and both are shown.
-          return { entry: await this.#dbx!.upload(conflictName(path, this.#now()), data, "add", f.mtimeMs, true), copy: path };
+          return null;
         }
       });
-      if (saved.copy) {
-        this.#failed.push(`${saved.copy}: changed elsewhere meanwhile; what was written here is saved as ${saved.entry.path}`);
-        this.#o.log(`${saved.copy} changed in Dropbox meanwhile: saved as ${saved.entry.path}`, 4);
-        f.saved = Math.max(f.saved, version);
-        if (f.version === version && !f.gone) {
-          // (Shown as Dropbox has it now: a look made meanwhile may already have passed over its change.)
-          this.#detach(f);
-          const now = await this.#dbx!.metadata(path).catch(() => null);
-          if (now) this.#apply(now);
-        } else f.rev = null;
-        this.#synced = 0;
-      } else {
-        f.rev = saved.entry.rev ?? null;
-        f.hash = saved.entry.hash ?? null;
-        f.rsize = saved.entry.size ?? data.length;
-        f.rmtime = f.mtimeMs;
-        for (let d = f.parent; d; d = d.parent) d.remote = true;
-        f.saved = Math.max(f.saved, version);
-        if (f.version === version) {
-          f.dirty = false;
-          if (f.data && !f.gone) this.#hold(f, f.data);
-          if (f.hash) this.#keepBlob(f.hash, data);
-        }
-      }
+      if (entry) this.#savedAs(it, entry);
+      else await this.#besideIt(it);
     } catch (e) {
-      if (e instanceof DropboxError && (e.kind === "offline" || e.kind === "auth" || e.kind === "busy")) {
-        this.#failedWith(e, `saving ${path}`);
-        if (!f.gone) this.#queue.add(f);
-        if (e.kind === "busy") this.#kick(5000);
-      } else {
-        // (Not to be tried again: Dropbox refuses it. It stays here, unsaved, for the session; the next fsync says so.)
-        f.dirty = false;
-        f.lost = true;
-        const why = e instanceof DropboxError ? e.summary : String(e);
-        this.#failed.push(`${path}: ${why}`);
-        this.#o.log(`${path} could not be saved to Dropbox: ${why}`, 3);
-      }
+      this.#notSaved(it, e);
     } finally {
-      f.uploading = null;
-      done();
-      this.#inflight -= 1;
+      it.end();
       this.#saveSoon();
       this.#pump();
+    }
+  }
+
+  /**
+   * Small files as one batch: each an upload session holding all its data, closed (BATCH_SESSIONS at once), then one
+   * commit of them all (finish_batch_v2), each entry on the condition of its own revision as a single upload is. Each
+   * entry fares alone: saved, kept beside a change made elsewhere, tried again, or reported.
+   */
+  async #uploadBatch(files: FileNode[]): Promise<void> {
+    this.#batching = true;
+    const items = files.map((f) => this.#begin(f));
+    try {
+      const sessions = new Map<Sending, string>();
+      let stop: unknown = null, next = 0;
+      await Promise.all(Array.from({ length: Math.min(BATCH_SESSIONS, items.length) }, async () => {
+        while (stop === null && next < items.length) {
+          const it = items[next++]!;
+          try { sessions.set(it, await this.#dbx!.session(it.data)); } catch (e) {
+            if (e instanceof DropboxError && e.kind === "call") { this.#notSaved(it, e); it.end(); } else stop ??= e;
+          }
+        }
+      }));
+      if (stop !== null) throw stop;
+      const ready = items.filter((it) => sessions.has(it));
+      if (ready.length === 0) return;
+      const answers = await this.#mutate(() => this.#dbx!.commitBatch(ready.map((it) => ({ session: sessions.get(it)!, size: it.data.length, path: it.path, mode: it.base ? { update: it.base } : "add", modified: it.modified }))));
+      for (const [i, it] of ready.entries()) {
+        const a = answers[i]!;
+        if (typeof a !== "string") this.#savedAs(it, a);
+        else if (/^path\/conflict/.test(a)) await this.#besideIt(it).catch((e: unknown) => this.#notSaved(it, e));
+        else if (/too_many_write_operations|lookup_failed/.test(a)) this.#notSaved(it, new DropboxError("busy", a));
+        else this.#notSaved(it, new DropboxError("call", a));
+        it.end();
+      }
+    } catch (e) {
+      // (The commit refused as a whole: each goes again alone, for a while, so that one refused is told apart.)
+      if (e instanceof DropboxError && e.kind === "call") { this.#batchOff = this.#now() + 60_000; this.#o.log(`a batch of saves refused: ${e.summary}`, 4); }
+      for (const it of items) if (it.f.uploading) this.#notSaved(it, e instanceof DropboxError && e.kind === "call" ? new DropboxError("busy", e.summary) : e);
+    } finally {
+      for (const it of items) it.end();
+      this.#batching = false;
+      this.#saveSoon();
+      this.#pump();
+    }
+  }
+
+  /** Saved as sent: Dropbox's revision is the file's now, and it is clean if nothing was written meanwhile. */
+  #savedAs(it: Sending, entry: DropboxEntry): void {
+    const f = it.f;
+    f.rev = entry.rev ?? null;
+    f.hash = entry.hash ?? null;
+    f.rsize = entry.size ?? it.data.length;
+    f.rmtime = it.modified;
+    for (let d = f.parent; d; d = d.parent) d.remote = true;
+    f.saved = Math.max(f.saved, it.version);
+    if (f.version === it.version) {
+      f.dirty = false;
+      if (f.data && !f.gone) this.#hold(f, f.data);
+      if (f.hash) this.#keepBlob(f.hash, it.data);
+    }
+  }
+
+  /** Changed elsewhere since: what was written here goes beside it, and both are shown. */
+  async #besideIt(it: Sending): Promise<void> {
+    const f = it.f;
+    const entry = await this.#mutate(() => this.#dbx!.upload(conflictName(it.path, this.#now()), it.data, "add", it.modified, true));
+    this.#failed.push(`${it.path}: changed elsewhere meanwhile; what was written here is saved as ${entry.path}`);
+    this.#o.log(`${it.path} changed in Dropbox meanwhile: saved as ${entry.path}`, 4);
+    f.saved = Math.max(f.saved, it.version);
+    if (f.version === it.version && !f.gone) {
+      // (Shown as Dropbox has it now: a look made meanwhile may already have passed over its change.)
+      this.#detach(f);
+      const now = await this.#dbx!.metadata(it.path).catch(() => null);
+      if (now) this.#apply(now);
+    } else f.rev = null;
+    this.#synced = 0;
+  }
+
+  /** Not saved: tried again later (offline, no token, busy), or, refused, kept here unsaved for the session and reported. */
+  #notSaved(it: Sending, e: unknown): void {
+    const f = it.f;
+    if (e instanceof DropboxError && (e.kind === "offline" || e.kind === "auth" || e.kind === "busy")) {
+      this.#failedWith(e, `saving ${it.path}`);
+      if (!f.gone) this.#queue.add(f);
+      if (e.kind === "busy") this.#kick(5000);
+    } else {
+      // (Not to be tried again: Dropbox refuses it. It stays here, unsaved, for the session; the next fsync says so.)
+      f.dirty = false;
+      f.lost = true;
+      const why = e instanceof DropboxError ? e.summary : String(e);
+      this.#failed.push(`${it.path}: ${why}`);
+      this.#o.log(`${it.path} could not be saved to Dropbox: ${why}`, 3);
     }
   }
 
@@ -1618,7 +1707,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.5.2", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.5.3", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     exports: ["ossys:fs/cloud@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {

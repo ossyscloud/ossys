@@ -1,6 +1,8 @@
 // A stand-in for Dropbox, as much of its HTTP API as CloudFS and the page use, written to Dropbox's
 // documentation: an app folder held in memory, a cursor over its changes, conditional uploads (with conflicts),
-// upload sessions, moves, deletes (one, or a batch run as a job, conditional on a file's revision), the space, a
+// upload sessions (closed at their start or last append, committed one by one or many at once by finish_batch_v2),
+// a lock on the namespace that writes take one at a time (`lockMs`), moves, deletes (one, or a batch run as a job,
+// conditional on a file's revision), the space, a
 // longpoll that answers when anything changes (with `backoff` if set), and OAuth's token endpoint (any code gives tokens; any refresh token
 // it gave out gives a new access token). `handle` answers a Request; `listen` serves it over HTTP with CORS, for
 // the browser test. `touch` changes a file as another computer would.
@@ -8,6 +10,9 @@ import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 
 interface File { path: string; data: Uint8Array; rev: string; modified: string }
+type Commit = { path: string; mode: string | { ".tag": string; update?: string }; autorename?: boolean; client_modified?: string };
+/** The calls that write, and so take the namespace's lock. */
+const WRITES = new Set(["files/upload", "files/upload_session/finish", "files/upload_session/finish_batch_v2", "files/create_folder_v2", "files/create_folder_batch", "files/delete_v2", "files/delete_batch", "files/move_v2", "files/copy_v2", "files/copy_batch_v2"]);
 type Change = { lower: string; tag: "file" | "folder" | "deleted" };
 
 const CORS = {
@@ -34,7 +39,19 @@ export class FakeDropbox {
   tell(): void { this.late = false; for (const wake of [...this.#waiting]) wake(); }
   /** Longpolls answered, for tests to count (not in `calls`). */
   polls = 0;
-  #sessions = new Map<string, Uint8Array[]>();
+  #sessions = new Map<string, { parts: Uint8Array[]; closed: boolean }>();
+  /**
+   * The namespace's lock, as Dropbox describes it: each write takes it for as long as it commits (`lockMs`, and
+   * `lockPerEntryMs` more for each entry of a batch), one at a time; a write that would wait for it longer than
+   * `lockWaitMs` is refused (429 too_many_write_operations, Retry-After 1). Uploading a session's data takes no lock.
+   * 0: no lock. (How long Dropbox holds it, and how long a write may wait, are not documented: these are a model.)
+   */
+  lockMs = 0;
+  lockPerEntryMs = 1;
+  lockWaitMs = 1000;
+  /** Writes refused for the lock, for tests to count. */
+  refusedWrites = 0;
+  #lockFree = 0;
   #tokens = new Set<string>(["good-token"]);
   #refresh = new Set<string>();
   /** Set to make every call fail as if the network were down. */
@@ -91,11 +108,11 @@ export class FakeDropbox {
     this.folders.set(path.toLowerCase(), path);
     this.#change({ lower: path.toLowerCase(), tag: "folder" });
   }
-  #meta(f: File) {
+  meta(f: File) {
     return { ".tag": "file", name: f.path.slice(f.path.lastIndexOf("/") + 1), path_display: f.path, path_lower: f.path.toLowerCase(), id: `id:${f.path}`, rev: f.rev, size: f.data.length, client_modified: f.modified, server_modified: f.modified, content_hash: createHash("sha256").update(f.data).digest("hex") };
   }
   #entry(lower: string, tag: Change["tag"]) {
-    if (tag === "file" && this.files.has(lower)) return this.#meta(this.files.get(lower)!);
+    if (tag === "file" && this.files.has(lower)) return this.meta(this.files.get(lower)!);
     if (tag === "folder" && this.folders.has(lower)) { const p = this.folders.get(lower)!; return { ".tag": "folder", name: p.slice(p.lastIndexOf("/") + 1), path_display: p, path_lower: lower }; }
     return { ".tag": "deleted", name: lower.slice(lower.lastIndexOf("/") + 1), path_lower: lower, path_display: lower };
   }
@@ -142,6 +159,15 @@ export class FakeDropbox {
     const arg = (headerArg ? JSON.parse(headerArg) : await req.json()) as Record<string, unknown>;
     const body = headerArg ? new Uint8Array(await req.arrayBuffer()) : new Uint8Array();
     const p = (k: string) => String(arg[k] ?? "");
+    if (this.lockMs && WRITES.has(name)) {
+      const entries = Array.isArray(arg.entries) ? arg.entries.length : 1, now = Date.now(), from = Math.max(now, this.#lockFree);
+      if (from - now > this.lockWaitMs) {
+        this.refusedWrites += 1;
+        return new Response(JSON.stringify({ error_summary: "too_many_write_operations/..", error: { reason: { ".tag": "too_many_write_operations" }, retry_after: 1 } }), { status: 429, headers: { ...CORS, "Content-Type": "application/json", "Retry-After": "1" } });
+      }
+      this.#lockFree = from + this.lockMs + (entries > 1 ? entries * this.lockPerEntryMs : 0);
+      await new Promise((done) => setTimeout(done, this.#lockFree - now));
+    }
     switch (name) {
       case "users/get_space_usage": return json({ used: [...this.files.values()].reduce((n, f) => n + f.data.length, 0), allocation: this.allocation });
       case "users/get_current_account": return json({ account_id: "dbid:fake", name: { display_name: this.who.name }, email: this.who.email });
@@ -165,24 +191,30 @@ export class FakeDropbox {
         if (!f) return fail("path/not_found");
         const range = /bytes=(\d+)-(\d*)/.exec(req.headers.get("Range") ?? "");
         const data = range ? f.data.slice(Number(range[1]), range[2] ? Number(range[2]) + 1 : undefined) : f.data;
-        return new Response(data as Uint8Array<ArrayBuffer>, { status: range ? 206 : 200, headers: { ...CORS, "Content-Type": "application/octet-stream", "Dropbox-API-Result": JSON.stringify(this.#meta(f)) } });
+        return new Response(data as Uint8Array<ArrayBuffer>, { status: range ? 206 : 200, headers: { ...CORS, "Content-Type": "application/octet-stream", "Dropbox-API-Result": JSON.stringify(this.meta(f)) } });
       }
-      case "files/upload_session/start": { const id = `s${++this.#rev}`; this.#sessions.set(id, [body]); return json({ session_id: id }); }
-      case "files/upload_session/append_v2": this.#sessions.get((arg.cursor as { session_id: string }).session_id)!.push(body); return json(null);
+      case "files/upload_session/start": { const id = `s${++this.#rev}`; this.#sessions.set(id, { parts: [body], closed: arg.close === true }); return json({ session_id: id }); }
+      case "files/upload_session/append_v2": { const s = this.#sessions.get((arg.cursor as { session_id: string }).session_id)!; s.parts.push(body); s.closed = arg.close === true; return json(null); }
       case "files/upload_session/finish":
       case "files/upload": {
-        const commit = (name === "files/upload" ? arg : arg.commit) as { path: string; mode: string | { ".tag": string; update?: string }; autorename?: boolean; client_modified?: string };
-        const data = name === "files/upload" ? body : (() => { const parts = [...this.#sessions.get((arg.cursor as { session_id: string }).session_id)!, body]; const out = new Uint8Array(parts.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of parts) { out.set(x, at); at += x.length; } return out; })();
-        let path = commit.path;
-        const now = this.files.get(path.toLowerCase());
-        const mode = typeof commit.mode === "string" ? commit.mode : commit.mode[".tag"];
-        const clash = mode === "add" ? !!now : mode === "update" ? now?.rev !== (commit.mode as { update: string }).update : false;
-        if (clash || this.folders.has(path.toLowerCase())) {
-          if (!commit.autorename) return fail("path/conflict/file");
-          const dot = path.lastIndexOf(".");
-          for (let i = 1; this.files.has(path.toLowerCase()); i++) path = dot > path.lastIndexOf("/") ? `${commit.path.slice(0, dot)} (${i})${commit.path.slice(dot)}` : `${commit.path} (${i})`;
-        }
-        return json(this.#meta(this.#put(path, data, commit.client_modified ?? new Date().toISOString())));
+        const data = name === "files/upload" ? body : (() => { const parts = [...this.#sessions.get((arg.cursor as { session_id: string }).session_id)!.parts, body]; const out = new Uint8Array(parts.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of parts) { out.set(x, at); at += x.length; } return out; })();
+        const made = this.#commit((name === "files/upload" ? arg : arg.commit) as Commit, data);
+        return typeof made === "string" ? fail(made) : json(made);
+      }
+      case "files/upload_session/finish_batch_v2": {
+        // (At once, each entry answered in its place: a session not found or not closed, a conflict, or the file.)
+        const entries = (arg.entries as { cursor: { session_id: string; offset: number }; commit: Commit }[]).map((e) => {
+          const s = this.#sessions.get(e.cursor.session_id);
+          if (!s) return { ".tag": "failure", failure: { ".tag": "lookup_failed", lookup_failed: { ".tag": "not_found" } } };
+          if (!s.closed) return { ".tag": "failure", failure: { ".tag": "lookup_failed", lookup_failed: { ".tag": "not_closed" } } };
+          const out = new Uint8Array(s.parts.reduce((n, x) => n + x.length, 0)); let at = 0; for (const x of s.parts) { out.set(x, at); at += x.length; }
+          const refused = this.refuse.get(e.commit.path.toLowerCase());
+          const made = refused ?? this.#commit(e.commit, out);
+          if (typeof made !== "string") { this.#sessions.delete(e.cursor.session_id); return { ...made, ".tag": "success" }; }
+          const [a, b, c] = made.split("/");
+          return { ".tag": "failure", failure: { ".tag": a, [a!]: b ? { ".tag": b, ...(c ? { [b]: { ".tag": c } } : {}) } : undefined } };
+        });
+        return json({ entries });
       }
       case "files/create_folder_v2": {
         if (this.folders.has(p("path").toLowerCase()) || this.files.has(p("path").toLowerCase())) return fail("path/conflict/folder");
@@ -218,7 +250,7 @@ export class FakeDropbox {
           const moved = { ...f, path: to };
           this.files.set(to.toLowerCase(), moved);
           this.#change({ lower: to.toLowerCase(), tag: "file" });
-          return json({ metadata: this.#meta(moved) });
+          return json({ metadata: this.meta(moved) });
         }
         if (!this.folders.has(lower)) return fail("from_lookup/not_found");
         for (const [k, v] of [...this.folders]) if (k === lower || k.startsWith(`${lower}/`)) { this.folders.delete(k); this.#change({ lower: k, tag: "deleted" }); this.#folder(to + v.slice(from.length)); }
@@ -231,6 +263,20 @@ export class FakeDropbox {
 
   /** `fetch`, answered here. */
   readonly fetch = (url: string, init?: RequestInit): Promise<Response> => this.handle(new Request(url, init));
+
+  /** A file written as a commit asks (its mode, autorename): its metadata, or why not ("path/conflict/file"). */
+  #commit(commit: Commit, data: Uint8Array): ReturnType<FakeDropbox["meta"]> | string {
+    let path = commit.path;
+    const now = this.files.get(path.toLowerCase());
+    const mode = typeof commit.mode === "string" ? commit.mode : commit.mode[".tag"];
+    const clash = mode === "add" ? !!now : mode === "update" ? now?.rev !== (commit.mode as { update: string }).update : false;
+    if (clash || this.folders.has(path.toLowerCase())) {
+      if (!commit.autorename) return "path/conflict/file";
+      const dot = path.lastIndexOf(".");
+      for (let i = 1; this.files.has(path.toLowerCase()); i++) path = dot > path.lastIndexOf("/") ? `${commit.path.slice(0, dot)} (${i})${commit.path.slice(dot)}` : `${commit.path} (${i})`;
+    }
+    return this.meta(this.#put(path, data, commit.client_modified ?? new Date().toISOString()));
+  }
 
   /** A delete, as delete_v2 and each entry of a batch do it: null, or why not. */
   #delete(path: string, parentRev?: string): string | null {

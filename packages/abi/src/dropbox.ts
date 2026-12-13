@@ -137,6 +137,10 @@ export function headerArg(arg: unknown): string {
 /** A time as Dropbox takes it: to the second, in UTC. */
 const dropboxTime = (ms: number) => new Date(Math.floor(Math.max(0, ms) / 1000) * 1000).toISOString().replace(".000Z", "Z");
 
+/** What a write commits: the path, how it may replace what is there, the time, and whether to rename on a conflict. */
+const commitOf = (path: string, mode: DropboxWriteMode, modified: number, autorename: boolean) =>
+  ({ path, mode: typeof mode === "string" ? mode : { ".tag": "update", update: mode.update }, autorename, client_modified: dropboxTime(modified), mute: true, strict_conflict: false });
+
 /**
  * The API, with a token from `token`: asked again (with the one that failed) when Dropbox says it has
  * expired. Network failures are `offline`; 429 and 503 are waited out (`sleep`) a few times.
@@ -256,7 +260,7 @@ export class Dropbox {
 
   /** Writes a file as `mode` allows (a conflict is `call` with "path/conflict/..."); in pieces if it is large. */
   async upload(path: string, data: Uint8Array, mode: DropboxWriteMode, modified: number, autorename = false): Promise<DropboxEntry> {
-    const commit = { path, mode: typeof mode === "string" ? mode : { ".tag": "update", update: mode.update }, autorename, client_modified: dropboxTime(modified), mute: true, strict_conflict: false };
+    const commit = commitOf(path, mode, modified, autorename);
     if (data.length <= DROPBOX_PIECE) return entry(await (await this.#content("files/upload", commit, data)).json() as Raw);
     const first = await (await this.#content("files/upload_session/start", { close: false }, data.subarray(0, DROPBOX_PIECE))).json() as { session_id: string };
     let offset = DROPBOX_PIECE;
@@ -265,6 +269,29 @@ export class Dropbox {
     }
     const done = await this.#content("files/upload_session/finish", { cursor: { session_id: first.session_id, offset }, commit }, data.subarray(offset));
     return entry(await done.json() as Raw);
+  }
+
+  /**
+   * An upload session holding all of `data` (at most DROPBOX_PIECE), closed at once, for `commitBatch`: its id. Sending a
+   * session's data takes no lock at Dropbox; only the commit writes.
+   */
+  async session(data: Uint8Array): Promise<string> {
+    return (await (await this.#content("files/upload_session/start", { close: true }, data)).json() as { session_id: string }).session_id;
+  }
+
+  /**
+   * Commits closed sessions as files, at most DROPBOX_BATCH at once, in one write (`upload_session/finish_batch_v2`,
+   * answered at once): for each, in order, the file as saved, or why not as Dropbox says it ("path/conflict/file",
+   * "too_many_write_operations", "lookup_failed/not_found").
+   */
+  async commitBatch(entries: { session: string; size: number; path: string; mode: DropboxWriteMode; modified: number }[]): Promise<(DropboxEntry | string)[]> {
+    const r = await this.#rpc<{ entries?: ({ ".tag"?: string; failure?: unknown } & Raw)[] }>("files/upload_session/finish_batch_v2", {
+      entries: entries.map((e) => ({ cursor: { session_id: e.session, offset: e.size }, commit: commitOf(e.path, e.mode, e.modified, false) })),
+    });
+    return entries.map((_, i) => {
+      const x = r.entries?.[i];
+      return x?.[".tag"] === "success" ? entry({ ...x, ".tag": "file" }) : tagsOf(x?.failure) || "unknown";
+    });
   }
 
   async createFolder(path: string): Promise<DropboxEntry> {
