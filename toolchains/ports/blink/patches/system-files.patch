@@ -27,28 +27,60 @@ diff --git a/blink/loader.c b/blink/loader.c
 diff --git a/blink/overlays.c b/blink/overlays.c
 --- a/blink/overlays.c
 +++ b/blink/overlays.c
-@@ -40,6 +40,20 @@
+@@ -40,6 +40,52 @@
  
  static char **g_overlays;
  
-+// Whether the overlays are the default ones, and whether their second root,
-+// Linux's system files, was found absent: it is then not looked for again (it
-+// can appear only in a new session).
++// Whether the overlays are the default ones: OSSys's own tree, then the
++// user's root of Linux packages (USER_ROOT under $HOME, where OSSys's apt
++// installs them) if HOME names one, then Linux's system files (LINUX_ROOT).
++// A root of these found absent is not looked for again (one can appear only
++// in a new session, or for a program started after apt has made it).
 +bool g_overlays_default;
-+static bool g_linux_root_absent;
++static size_t g_linux_root;
++static bool g_root_absent[3];
 +
-+static bool IsLinuxRoot(size_t i) {
-+  return g_overlays_default && i == 1;
++static bool IsDefaultRoot(size_t i) {
++  return g_overlays_default && i >= 1 && i <= 2;
 +}
 +
 +bool LinuxRootAbsent(void) {
-+  return g_linux_root_absent;
++  return g_root_absent[g_linux_root];
++}
++
++// The default roots, as SetOverlays keeps them: "", then $HOME/.linux where
++// HOME is an absolute path that is not / (a ':' in it would split it), then
++// LINUX_ROOT. Nothing is looked up.
++static char **DefaultOverlays(void) {
++  size_t n = 0;
++  char **paths, *user;
++  const char *home = getenv("HOME");
++  if (!(paths = (char **)calloc(4, sizeof(*paths))) ||
++      !(paths[n++] = strdup(""))) {
++    free(paths);
++    return 0;
++  }
++  if (home && home[0] == '/' && home[1] && !strchr(home, ':') &&
++      strlen(home) + sizeof(USER_ROOT) <= PATH_MAX &&
++      (user = (char *)malloc(strlen(home) + sizeof(USER_ROOT)))) {
++    strcpy(user, home);
++    strcat(user, USER_ROOT);
++    paths[n++] = user;
++  }
++  g_linux_root = n;
++  if (!(paths[n] = strdup(LINUX_ROOT))) {
++    while (n)
++      free(paths[--n]);
++    free(paths);
++    return 0;
++  }
++  return paths;
 +}
 +
  static void FreeStrings(char **ss) {
    size_t i;
    if (!ss)
-@@ -94,6 +108,19 @@
+@@ -94,6 +140,25 @@
    if (!(paths = SplitString(config, ':'))) {
      return -1;
    }
@@ -57,6 +89,12 @@ diff --git a/blink/overlays.c b/blink/overlays.c
 +    // Taken as they are, not looked up: a program's start pays nothing for a
 +    // root it may never need, and one that is absent is noted when first
 +    // looked in.
++    FreeStrings(paths);
++    if (!(paths = DefaultOverlays())) {
++      g_overlays_default = false;
++      return -1;
++    }
++    memset(g_root_absent, 0, sizeof(g_root_absent));
 +    if (!once) {
 +      atexit(FreeOverlays);
 +      once = 1;
@@ -68,24 +106,24 @@ diff --git a/blink/overlays.c b/blink/overlays.c
    // normalize absolute paths at startup and
    // remove non-existent paths
    has_real_root = false;
-@@ -153,6 +180,26 @@
+@@ -153,6 +218,26 @@
    return errno == EINTR || errno == EMFILE || errno == ENFILE;
  }
  
 +// Opens overlay i, a directory: -1 if it is to be passed over, -2 if the call
-+// must fail. Linux's system files absent (or unreadable) are passed over
-+// quietly, and noted.
++// must fail. A default root absent (or unreadable) is passed over quietly, and
++// noted.
 +static int OpenOverlay(size_t i) {
 +  int fd;
-+  if (IsLinuxRoot(i) && g_linux_root_absent)
++  if (IsDefaultRoot(i) && g_root_absent[i])
 +    return -1;
 +  if ((fd = open(g_overlays[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0)) != -1)
 +    return fd;
 +  if (IsUnrecoverableErrno())
 +    return -2;
-+  if (IsLinuxRoot(i) &&
++  if (IsDefaultRoot(i) &&
 +      (errno == ENOENT || errno == EACCES || errno == ENOTDIR)) {
-+    g_linux_root_absent = true;
++    g_root_absent[i] = true;
 +  } else {
 +    LOGF("bad overlay %s: %s", g_overlays[i], DescribeHostErrno(errno));
 +  }
@@ -95,7 +133,7 @@ diff --git a/blink/overlays.c b/blink/overlays.c
  char *OverlaysGetcwd(char *output, size_t size) {
    size_t n, m;
    char *cwd, buf[PATH_MAX];
-@@ -233,14 +280,10 @@
+@@ -233,14 +318,10 @@
          err = errno;
        }
      } else {
@@ -114,7 +152,7 @@ diff --git a/blink/overlays.c b/blink/overlays.c
        }
        if ((fd = openat(dirfd, !path[1] ? "." : path + 1, flags, mode)) != -1) {
          unassert(dup2(fd, dirfd) == dirfd);
-@@ -289,14 +332,10 @@
+@@ -289,14 +370,10 @@
          return -1;
        }
      } else {
@@ -133,7 +171,7 @@ diff --git a/blink/overlays.c b/blink/overlays.c
        }
        if ((rc = fgenericat(dirfd, !path[1] ? "." : path + 1, args)) != -1) {
          unassert(!close(dirfd));
-@@ -511,15 +550,11 @@
+@@ -511,15 +588,11 @@
        sp = srcpath;
      } else {
        sp = !srcpath[1] ? "." : srcpath + 1;
@@ -154,7 +192,7 @@ diff --git a/blink/overlays.c b/blink/overlays.c
        }
      }
      for (i = 0; i >= 0 && g_overlays[i]; ++i) {
-@@ -533,17 +568,13 @@
+@@ -533,17 +606,13 @@
          dp = dstpath;
        } else {
          dp = !dstpath[1] ? "." : dstpath + 1;
@@ -182,16 +220,20 @@ diff --git a/blink/overlays.c b/blink/overlays.c
 diff --git a/blink/overlays.h b/blink/overlays.h
 --- a/blink/overlays.h
 +++ b/blink/overlays.h
-@@ -5,7 +5,14 @@
+@@ -5,7 +5,18 @@
  #include <sys/types.h>
  #include <unistd.h>
  
 -#define DEFAULT_OVERLAYS ":o"
-+// OSSys: with no BLINK_OVERLAYS, OSSys's own tree first, then Linux's system
-+// files in the image, where a dynamic program finds its loader and libraries
-+// (a directory of the group linux: absent for anyone not in it, and in an image
-+// built without it). Blink's own default, ":o", looked for ./o at every start.
++// OSSys: with no BLINK_OVERLAYS, OSSys's own tree first, then the user's own
++// root of Linux packages ($HOME/.linux, where OSSys's apt installs them), then
++// Linux's system files in the image, where a dynamic program finds its loader
++// and libraries (a directory of the group linux: absent for anyone not in it,
++// and in an image built without it). Blink's own default, ":o", looked for ./o
++// at every start. DEFAULT_OVERLAYS names the default; SetOverlays puts the
++// user's root in.
 +#define LINUX_ROOT       "/usr/systems/linux"
++#define USER_ROOT        "/.linux"
 +#define DEFAULT_OVERLAYS ":" LINUX_ROOT
 +extern bool g_overlays_default;
 +bool LinuxRootAbsent(void);
