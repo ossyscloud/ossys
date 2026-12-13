@@ -331,6 +331,7 @@ describe("archivefs: an archive served as a directory (programs/system/archivefs
       // (-x: beside it, named as it without its extension, the next name when that is taken; changes not yet written, written first.)
       "archivefs -x t.zip; archivefs -x t.zip > /dev/null; archivefs -x t.tgz; echo t*/; cat 't (2)/e/c.txt' 't (3)/new.txt'",
       "serve t.zip; echo late > $m/late.txt; archivefs -x t.zip y; cat y/late.txt; archivefs -u t.zip; wait",
+      "archivefs -x -N t.tgz q > /dev/null; archivefs -x -N t.tgz q; cat 'q (2)/new.txt'",
       "printf x > up && tar -cPf bad.tar /tmp/ar/up ../ar/up 2>/dev/null; serve bad.tar; find $m | sort | tr '\\n' ' '; echo; archivefs -u bad.tar; wait",
       "archivefs -x bad.tar; echo $?; find bad | sort | tr '\\n' ' '; echo; cd /; rm -rf /tmp/ar",
     ].join("\n")));
@@ -345,7 +346,7 @@ describe("archivefs: an archive served as a directory (programs/system/archivefs
       "/tmp/served/t.zip", "new",
       "archivefs: t.zip: s.txt: encrypted: skipped", "/tmp/ar/t", "archivefs: t.zip: s.txt: encrypted: skipped", "/tmp/ar/t (3)",
       "t (2)/ t (3)/ t/", "deep", "new",
-      "archivefs: t.zip: s.txt: encrypted: skipped", "/tmp/ar/y", "late",
+      "archivefs: t.zip: s.txt: encrypted: skipped", "/tmp/ar/y", "late", "/tmp/ar/q (2)", "new",
       "/tmp/served/bad.tar /tmp/served/bad.tar/tmp /tmp/served/bad.tar/tmp/ar /tmp/served/bad.tar/tmp/ar/up ",
       "archivefs: bad.tar: a name that climbs out of it: skipped", "/tmp/ar/bad", "1", "bad bad/tmp bad/tmp/ar bad/tmp/ar/up ", "",
     ].join("\n"));

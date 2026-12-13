@@ -1574,10 +1574,26 @@ static bool all_archives(const struct entries *chosen) {
   return chosen->len > 0;
 }
 
-/* An archive extracted beside itself by its program, which shows the result (and any error, in a console). */
-static void extract(const char *dir, const char *name) {
-  const char *argv[] = { ARCHIVES, "-x", "-o", join(dir, name) };
-  start(argv, 4, dir);
+/* An archive extracted by its program, which shows the result (and any error, in a console): beside itself, or
+   (`to`) as that new path, the next name free there if it is taken. */
+static void extract(const char *dir, const char *name, const char *to) {
+  const char *argv[] = { ARCHIVES, "-x", "-o", join(dir, name), NULL, NULL };
+  if (to) { argv[2] = "-N"; argv[3] = "-o"; argv[4] = join(dir, name); argv[5] = to; }
+  start(argv, to ? 6 : 4, dir);
+}
+
+/* What an archive extracts to, as archivefs names it: its name without its extension (both of ".tar.gz" and the
+   like); a single compressed file (".gz", ".bz2", ".xz" and the like, not a tar's) is one file, not a directory. */
+static const char *extracts_to(const char *name, bool *single) {
+  char *base = text("%s", name), *dot = strrchr(base, '.');
+  *single = false;
+  if (!dot || dot == base) return base;
+  static const char *const ONE[] = { "gz", "bz2", "xz", "lzma", "lz", "z" };
+  for (size_t i = 0; i < sizeof ONE / sizeof *ONE; i++) if (!strcasecmp(dot + 1, ONE[i])) *single = true;
+  *dot = 0;
+  char *tar = strrchr(base, '.');
+  if (tar && tar != base && !strcasecmp(tar, ".tar")) { *tar = 0; *single = false; }
+  return base;
 }
 
 void item_menu(int under, struct menu_for *subject) {
@@ -1677,7 +1693,12 @@ void item_menu(int under, struct menu_for *subject) {
     if (!strcmp(type_of(entry->name, 0), "py") || node_type(type_of(entry->name, 0))) menu_add(under, "Run", RUN_PYTHON, 0, path);
     if (!strcmp(type, "binary")) menu_add(under, "Run", RUN_FILE, 0, path);
     menu_add(under, "Edit as text", EDIT_TEXT, 0, path);
-    if (archives) menu_add(under, "Extract", EXTRACT, 0, NULL);
+    /* As Copy: a box whose icon, dragged to a directory, extracts there, and whose field's Return extracts beside it. */
+    if (archives) {
+      bool single;
+      const char *to = extracts_to(entry->name, &single);
+      menu_field(under, "Extract", to, text("Extract as\t%s", sprite_for(&(struct entry){ .name = (char *)to, .directory = !single })), EXTRACT_AS);
+    }
   }
 }
 
@@ -1779,8 +1800,14 @@ static void choose(int index, const char *typed_) {
       break;
     case DOWNLOAD: download(dir, &subject.chosen); break;
     case EXTRACT:
-      if (subject.chosen.len > 1) for (int i = 0; i < subject.chosen.len; i++) extract(dir, subject.chosen.items[i].name);
-      else if (subject.has_entry) extract(dir, entry->name);
+      if (subject.chosen.len > 1) for (int i = 0; i < subject.chosen.len; i++) extract(dir, subject.chosen.items[i].name, NULL);
+      else if (subject.has_entry) extract(dir, entry->name, NULL);
+      break;
+    case EXTRACT_AS:
+      if (!path) break;
+      if (!*typed || typed[strlen(typed) - 1] == '/') { message(text("'%s' is not a name a file can have.", typed)); break; }
+      /* (A name alone: beside the archive. A path, the icon dragged to a directory: there.) */
+      extract(dir, entry->name, *typed == '/' ? typed : join(dir, typed));
       break;
     case COUNT_ALL: {
       struct action *a = action_begin("Counting");

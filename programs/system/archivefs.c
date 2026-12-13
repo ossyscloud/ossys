@@ -9,7 +9,10 @@
    archivefs -u ARCHIVE           the archive's changes written and its serving ended
    archivefs -x [-o] ARCHIVE [DIR]  everything in it extracted, without serving it: into DIR, or a new directory
                                   beside it named as the archive without its extension ("x (2)" if that is taken;
-                                  a single compressed file, the one file beside it); with -o, shown in a viewer
+                                  a single compressed file, the one file beside it); with -o, the new directory
+                                  shown in a viewer
+   archivefs -x -N [-o] ARCHIVE PATH  the same into a new directory PATH (a single compressed file: the file PATH),
+                                  "PATH (2)" if that is taken (what the Filer's Extract box does)
 
    The Filer runs it for a double-click on an archive (/apps/Utilities/!Archives). An archive served already is shown
    again, by the program serving it (each archive has its own, found by an abstract socket named from its real path),
@@ -1257,7 +1260,7 @@ static void x_file(const char *dest, const char *name, Entry *e) {
   x_times(full, e->mtime ? e->mtime : A.when, 0);
 }
 
-static int x_extract(const char *given, int show) {
+static int x_extract(const char *given, int fresh, int show) {
   /* (A program serving the archive writes what it has not yet written first.) */
   int s = connect_to(A.sock);
   if (s >= 0) {
@@ -1269,8 +1272,19 @@ static int x_extract(const char *given, int show) {
   }
   if (load()) return 1;
   int raw = !A.zip && A.format == ARCHIVE_FORMAT_RAW;
-  char dest[PATH_MAX], shown[PATH_MAX];
-  if (given) {
+  char dest[PATH_MAX], shown[PATH_MAX], made[PATH_MAX] = "";
+  if (given && fresh) {
+    /* (-N: the path itself made, under the next name free in its directory.) */
+    char *g = keep(given), *slash, in[PATH_MAX];
+    for (size_t l = strlen(g); l > 1 && g[l - 1] == '/'; l--) g[l - 1] = 0;
+    slash = strrchr(g, '/');
+    const char *leaf = slash ? slash + 1 : g;
+    if (slash == g) snprintf(in, sizeof in, "/"); else if (slash) snprintf(in, sizeof in, "%.*s", (int)(slash - g), g); else snprintf(in, sizeof in, ".");
+    if (!*leaf || !strcmp(leaf, ".") || !strcmp(leaf, "..")) { fprintf(stderr, "archivefs: %s: not a name to extract to\n", given); return 1; }
+    if (!realpath(in, dest)) { fprintf(stderr, "archivefs: %s: %s\n", in, strerror(errno)); return 1; }
+    if (x_free_name(made, sizeof made, dest, leaf)) { fprintf(stderr, "archivefs: %s: no name is free for it\n", given); return 1; }
+    free(g);
+  } else if (given) {
     if (mkdir(given, 0755) && errno != EEXIST) { fprintf(stderr, "archivefs: %s: %s\n", given, strerror(errno)); return 1; }
     if (!realpath(given, dest)) { fprintf(stderr, "archivefs: %s: %s\n", given, strerror(errno)); return 1; }
   } else snprintf(dest, sizeof dest, "%s", A.dir);
@@ -1280,15 +1294,22 @@ static int x_extract(const char *given, int show) {
     Entry *e = A.n ? A.e[0] : NULL;
     char out[PATH_MAX];
     if (!e) return 1;
-    if (given) snprintf(out, sizeof out, "%s/%s", dest, e->path);
+    if (*made) snprintf(out, sizeof out, "%s", made);
+    else if (given) snprintf(out, sizeof out, "%s/%s", dest, e->path);
     else if (x_free_name(out, sizeof out, dest, e->path)) { fprintf(stderr, "archivefs: %s: no name is free for it\n", A.leaf); return 1; }
     const char *slash = strrchr(out, '/');
     char d[PATH_MAX];
     snprintf(d, sizeof d, "%.*s", (int)(slash - out), out);
     x_file(*d ? d : "/", slash + 1, e);
     if (A.verbose || !show) printf("%s\n", out);
+    /* (Nothing to show: the file is in a directory that is shown already, or not wanted.) */
+    show = 0;
   } else {
-    if (!given) {
+    if (*made) {
+      if (mkdir(made, 0755)) { fprintf(stderr, "archivefs: %s: %s\n", made, strerror(errno)); return 1; }
+      snprintf(dest, sizeof dest, "%s", made);
+      snprintf(shown, sizeof shown, "%s", dest);
+    } else if (!given) {
       /* Named as the archive without its extension (both of ".tar.gz" and the like). */
       char base[NAME_MAX + 1];
       snprintf(base, sizeof base, "%s", A.leaf);
@@ -1352,21 +1373,22 @@ static int x_extract(const char *given, int show) {
 }
 
 int main(int argc, char **argv) {
-  int noview = 0, end = 0, extract = 0, show = 0, opt;
-  while ((opt = getopt(argc, argv, "nuvxo")) != -1) {
+  int noview = 0, end = 0, extract = 0, show = 0, fresh = 0, opt;
+  while ((opt = getopt(argc, argv, "nuvxoN")) != -1) {
     if (opt == 'n') noview = 1; else if (opt == 'u') end = 1; else if (opt == 'v') A.verbose = 1;
-    else if (opt == 'x') extract = 1; else if (opt == 'o') show = 1;
-    else { fprintf(stderr, "usage: archivefs [-n] [-v] ARCHIVE | archivefs -u ARCHIVE | archivefs -x [-o] ARCHIVE [DIR]\n"); return 2; }
+    else if (opt == 'x') extract = 1; else if (opt == 'o') show = 1; else if (opt == 'N') fresh = 1;
+    else { fprintf(stderr, "usage: archivefs [-n] [-v] ARCHIVE | archivefs -u ARCHIVE | archivefs -x [-o] [-N] ARCHIVE [DIR]\n"); return 2; }
   }
   /* (Names are UTF-8, as OSSys's are.) */
   setlocale(LC_CTYPE, "C.UTF-8");
-  if (optind != argc - 1 && !(extract && optind == argc - 2)) {
+  if ((optind != argc - 1 && !(extract && optind == argc - 2)) || (fresh && optind != argc - 2)) {
     printf("archivefs: opens an archive (zip, tar, tar.gz, tar.bz2, tar.xz, 7z, iso, cpio...) as a directory.\n"
            "Double-click one in the Filer to open it; what is changed there goes into the archive.\n"
            "  archivefs [-n] [-v] ARCHIVE    serve it and show it (-n: say where it is, show nothing)\n"
            "  archivefs -u ARCHIVE           write its changes and stop serving it\n"
            "  archivefs -x [-o] ARCHIVE [DIR]  extract it: into DIR, or a new directory beside it named as it\n"
-           "                                 without its extension (-o: show that in a viewer)\n");
+           "                                 without its extension (-o: show that in a viewer)\n"
+           "  archivefs -x -N [-o] ARCHIVE PATH  extract it to the new directory PATH (\"PATH (2)\" if taken)\n");
     return optind == argc ? 0 : 2;
   }
   if (!realpath(argv[optind], A.path)) { fprintf(stderr, "archivefs: %s: %s\n", argv[optind], strerror(errno)); return 1; }
@@ -1378,7 +1400,7 @@ int main(int argc, char **argv) {
   for (const char *c = A.path; *c; c++) h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
   snprintf(A.sock, sizeof A.sock, "archivefs-%016llx", (unsigned long long)h);
   if (end) return ask_running("end", 0, 0);
-  if (extract) return x_extract(optind == argc - 2 ? argv[optind + 1] : NULL, show);
+  if (extract) return x_extract(optind == argc - 2 ? argv[optind + 1] : NULL, fresh, show);
 
   int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   struct sockaddr_un addr;
