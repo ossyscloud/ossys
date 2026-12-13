@@ -1,0 +1,86 @@
+diff --git a/blink/linux.h b/blink/linux.h
+--- a/blink/linux.h
++++ b/blink/linux.h
+@@ -235,6 +235,8 @@
+ #define CLONE_NEWNET_LINUX         0x40000000
+ #define CLONE_IO_LINUX             0x80000000
+ 
++#define RWF_NOWAIT_LINUX 8
++
+ #define FUTEX_WAIT_LINUX           0
+ #define FUTEX_WAKE_LINUX           1
+ #define FUTEX_REQUEUE_LINUX        3
+diff --git a/blink/strace.h b/blink/strace.h
+--- a/blink/strace.h
++++ b/blink/strace.h
+@@ -132,12 +132,12 @@
+ #define STRACE_READV        BLOCKY  SSIZE_ FD         O_IOVEC    BUFSZ     UN        UN       UN
+ #define STRACE_PREAD        BLOCKY  SSIZE_ FD         O_BUF      BUFSZ     OFF       UN       UN
+ #define STRACE_PREADV       BLOCKY  SSIZE_ FD         O_IOVEC    BUFSZ     OFF       UN       UN
+-#define STRACE_PREADV2      BLOCKY  SSIZE_ FD         O_IOVEC    BUFSZ     OFF       I32      UN
++#define STRACE_PREADV2      BLOCKY  SSIZE_ FD         O_IOVEC    BUFSZ     OFF       HEX      I32
+ #define STRACE_WRITE        CANCPT  SSIZE_ FD         I_BUF      BUFSZ     UN        UN       UN
+ #define STRACE_WRITEV       CANCPT  SSIZE_ FD         I_IOVEC    BUFSZ     UN        UN       UN
+ #define STRACE_PWRITE       CANCPT  SSIZE_ FD         I_BUF      BUFSZ     OFF       UN       UN
+ #define STRACE_PWRITEV      CANCPT  SSIZE_ FD         I_IOVEC    BUFSZ     OFF       UN       UN
+-#define STRACE_PWRITEV2     CANCPT  SSIZE_ FD         I_IOVEC    BUFSZ     OFF       I32      UN
++#define STRACE_PWRITEV2     CANCPT  SSIZE_ FD         I_IOVEC    BUFSZ     OFF       HEX      I32
+ #define STRACE_OPEN         CANCPT  I32    PATH       OFLAGS     MODE      UN        UN       UN
+ #define STRACE_OPENAT       CANCPT  I32    DIRFD      STR        OFLAGS    MODE      UN       UN
+ #define STRACE_CREAT        CANCPT  I32    PATH       MODE       UN        UN        UN       UN
+diff --git a/blink/syscall.c b/blink/syscall.c
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -2978,6 +2978,10 @@
+   struct Fd *fd;
+   struct Iovs iv;
+   ssize_t (*readv_impl)(int, const struct iovec *, int);
++  if (flags & RWF_NOWAIT_LINUX) {
++    // as Linux for a file that cannot honour it: the caller reads as usual
++    return eopnotsupp();
++  }
+   if (flags) {
+     LOGF("%s flags not supported yet: %#" PRIx32, "preadv2", flags);
+     return einval();
+@@ -3029,6 +3033,9 @@
+   struct Fd *fd;
+   struct Iovs iv;
+   ssize_t (*writev_impl)(int, const struct iovec *, int);
++  if (flags & RWF_NOWAIT_LINUX) {
++    return eopnotsupp();
++  }
+   if (flags) {
+     LOGF("%s flags not supported yet: %#" PRIx32, "pwritev2", flags);
+     return einval();
+@@ -3074,6 +3081,20 @@
+   return rc;
+ }
+ 
++// preadv2 and pwritev2 as Linux takes them on x86-64: the offset in two
++// words, low then high (the high one unused on a 64-bit system), and the
++// flags sixth (Blink took the high word for the flags, so an offset of -1
++// made every call EINVAL)
++static i64 SysPreadv2Linux(struct Machine *m, i32 fildes, i64 iovaddr,
++                           u32 iovlen, i64 pos_l, i64 pos_h, i32 flags) {
++  return SysPreadv2(m, fildes, iovaddr, iovlen, pos_l, flags);
++}
++
++static i64 SysPwritev2Linux(struct Machine *m, i32 fildes, i64 iovaddr,
++                            u32 iovlen, i64 pos_l, i64 pos_h, i32 flags) {
++  return SysPwritev2(m, fildes, iovaddr, iovlen, pos_l, flags);
++}
++
+ static i64 SysReadv(struct Machine *m, i32 fildes, i64 iovaddr, u32 iovlen) {
+   return SysPreadv2(m, fildes, iovaddr, iovlen, -1, 0);
+ }
+@@ -6565,8 +6586,8 @@
+     SYSCALL(5, 0x10F, "ppoll", SysPpoll, STRACE_5);
+     SYSCALL(5, 0x13C, "renameat2", SysRenameat2, STRACE_RENAMEAT2);
+     SYSCALL(3, 0x13E, "getrandom", SysGetrandom, STRACE_GETRANDOM);
+-    SYSCALL(5, 0x147, "preadv2", SysPreadv2, STRACE_PREADV2);
+-    SYSCALL(5, 0x148, "pwritev2", SysPwritev2, STRACE_PWRITEV2);
++    SYSCALL(6, 0x147, "preadv2", SysPreadv2Linux, STRACE_PREADV2);
++    SYSCALL(6, 0x148, "pwritev2", SysPwritev2Linux, STRACE_PWRITEV2);
+     SYSCALL(3, 0x1B4, "close_range", SysCloseRange, STRACE_3);
+ #ifdef HAVE_EPOLL_PWAIT1
+     SYSCALL(1, 0x0D5, "epoll_create", SysEpollCreate, STRACE_1);

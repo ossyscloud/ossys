@@ -1,0 +1,45 @@
+--- a/blink/ioctl.c
++++ b/blink/ioctl.c
+@@ -212,11 +212,31 @@
+ 
+ #endif /* HAVE_SIOCGIFCONF */
+ 
+-static int IoctlFionbio(struct Machine *m, int fildes) {
++// FIONBIO sets non-blocking mode if the int at addr is not zero and clears
++// it if it is (Blink set it whatever the value: OpenSSL's s_client, making
++// its socket blocking so, had its connect fail with EINPROGRESS)
++static int IoctlFionbio(struct Machine *m, int fildes, i64 addr) {
+   int oflags;
++  struct Fd *fd;
++  const u8 *on;
++  if (!(on = (const u8 *)SchlepR(m, addr, 4)))
++    return -1;
+   if ((oflags = GetOflags(m, fildes)) == -1)
+     return -1;
+-  return VfsFcntl(fildes, F_SETFL, (oflags & SETFL_FLAGS) | O_NDELAY);
++  oflags &= SETFL_FLAGS;
++  if (Read32(on)) {
++    oflags |= O_NDELAY;
++  } else {
++    oflags &= ~O_NDELAY;
++  }
++  if (VfsFcntl(fildes, F_SETFL, oflags) == -1)
++    return -1;
++  LOCK(&m->system->fds.lock);
++  if ((fd = GetFd(&m->system->fds, fildes))) {
++    fd->oflags = (fd->oflags & ~SETFL_FLAGS) | oflags;
++  }
++  UNLOCK(&m->system->fds.lock);
++  return 0;
+ }
+ 
+ static int IoctlFioclex(struct Machine *m, int fildes) {
+@@ -358,7 +378,7 @@
+       return IoctlTiocspgrp(m, fildes, addr);
+ #ifndef DISABLE_NONPOSIX
+     case FIONBIO_LINUX:
+-      return IoctlFionbio(m, fildes);
++      return IoctlFionbio(m, fildes, addr);
+     case FIOCLEX_LINUX:
+       return IoctlFioclex(m, fildes);
+     case FIONCLEX_LINUX:

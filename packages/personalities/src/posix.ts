@@ -4194,9 +4194,11 @@ export class Posix {
 
   /**
    * Whether a regular file the user may read, with no execute bit, may still be run: one that begins "#!" or
-   * "\0asm" (a script, a program) on a filing system that keeps no modes from one session to the next (a Dropbox,
+   * "\0asm" (a script, a program), or one a personality recognises (an emulator's program: what the personalities'
+   * table says, as a start would ask), on a filing system that keeps no modes from one session to the next (a Dropbox,
    * a host folder: CloudFS, HostFS), where what was made runnable in an earlier session (a venv's bin/pip, a
-   * script in ~/bin) reads 0644 now. Asked only when the bits refuse, so it costs nothing elsewhere.
+   * script in ~/bin, a program apt installed) reads 0644 now. Asked only when the bits refuse, so it costs nothing
+   * elsewhere. (A personality not the user's, or turned off, still recognises its files: the start then says why not.)
    */
   #runsUnmarked(st: FsStat, where: { dir: FsDescriptor; rel: string }): boolean {
     if (st.kind !== "regular" || !(userBits(st.mode, st.dev, st.kind, undefined, this.#groups) & 4) || this.#modeless.get(st.dev) === false) return false;
@@ -4211,10 +4213,10 @@ export class Posix {
         this.#modeless.set(st.dev, modeless);
       }
       if (!modeless) return false;
-      const head = opened.value.read(4);
+      const head = opened.value.read(256);
       if (!head.ok) return false;
       const h = head.value;
-      return (h[0] === 0x23 && h[1] === 0x21) || (h.length === 4 && h[0] === 0 && h[1] === 0x61 && h[2] === 0x73 && h[3] === 0x6d);
+      return (h[0] === 0x23 && h[1] === 0x21) || (h.length >= 4 && h[0] === 0 && h[1] === 0x61 && h[2] === 0x73 && h[3] === 0x6d) || this.#recognised(where.rel, h) !== null;
     } finally { opened.value.drop(); }
   }
 

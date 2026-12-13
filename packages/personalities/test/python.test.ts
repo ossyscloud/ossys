@@ -21,7 +21,37 @@ beforeAll(async () => {
     "bin/uname": new URL("bin/coreutils", out),
   };
   s = await bootStack(pythonFiles(files));
+  // A confined personality, for programs beginning "\x7fTST" (read at the first question, so written before any).
+  await s.root.createDirAtAsync("usr/lib/personalities", 0o755);
+  const f = await s.root.openAtAsync("usr/lib/personalities/tst.json", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+  if (!f.ok) throw new Error(f.error);
+  await f.value.writeAsync(new TextEncoder().encode(JSON.stringify({
+    name: "tst", title: "Test programs", version: "0.1.0", kind: "confined", launch: ["/bin/bash", "-c", "echo emulated \"$0\" \"$@\""], recognise: [{ magic: "7f545354" }],
+  })));
+  await f.value.dropAsync();
 }, 120_000);
+
+let mounter: FsFileswitch | null = null;
+/** /home as CloudFS would mount it, on the Dropbox's state as it stands (a fresh tree: a page loaded again); gives what unmounts it. */
+async function cloudHome(dropbox: FakeDropbox, name: string): Promise<() => Promise<void>> {
+  if (!mounter) {
+    let client!: Client;
+    await s.kernel.install({
+      manifest: { title: "Mounter", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+      init: (ctx) => { client = ctx.client; return {}; },
+    });
+    mounter = await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3");
+  }
+  const fsw = mounter;
+  const endpoints = { ...DROPBOX, api: "https://api.test", content: "https://content.test" };
+  const tree: CloudTree = new CloudTree({
+    fetch: dropbox.fetch, cache: null, log: () => {},
+    post: (m) => { if (m.op === "token-please") queueMicrotask(() => tree.receive({ op: "token", token: "good-token", account: "dbid:fake", name: "Ann", endpoints })); },
+  });
+  expect((await fsw.registerAsync(name, new CloudDir(tree, tree.root) as never)).ok).toBe(true);
+  expect((await fsw.mountAsync("/home", name, false)).ok).toBe(true);
+  return async () => { await tree.flush(); tree.close(); await fsw.unmountAsync("/home"); await fsw.unregisterAsync(name); };
+}
 
 /** Runs a Python script from the Supervisor and returns what it printed. */
 async function python(script: string): Promise<string> {
@@ -423,24 +453,8 @@ except AttributeError as e:
 
 describe("a venv on a /home kept in a Dropbox (CloudFS: no links, modes for the session only)", () => {
   it("is made with launchers for its pythons, takes a wheel by pip, and runs, scripts and all, after a reload", async () => {
-    let client!: Client;
-    await s.kernel.install({
-      manifest: { title: "Mounter", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
-      init: (ctx) => { client = ctx.client; return {}; },
-    });
-    const fsw = await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3");
     const dropbox = new FakeDropbox();
-    /** /home as CloudFS would mount it, on the Dropbox's state as it stands (a fresh tree: a page loaded again). */
-    const mount = async () => {
-      const endpoints = { ...DROPBOX, api: "https://api.test", content: "https://content.test" };
-      const tree: CloudTree = new CloudTree({
-        fetch: dropbox.fetch, cache: null, log: () => {},
-        post: (m) => { if (m.op === "token-please") queueMicrotask(() => tree.receive({ op: "token", token: "good-token", account: "dbid:fake", name: "Ann", endpoints })); },
-      });
-      expect((await fsw.registerAsync("venvcloud", new CloudDir(tree, tree.root) as never)).ok).toBe(true);
-      expect((await fsw.mountAsync("/home", "venvcloud", false)).ok).toBe(true);
-      return async () => { await tree.flush(); tree.close(); await fsw.unmountAsync("/home"); await fsw.unregisterAsync("venvcloud"); };
-    };
+    const mount = () => cloudHome(dropbox, "venvcloud");
     // A wheel of one module with a console script; and what is run in the environment.
     expect(await python(`
 import zipfile
@@ -472,6 +486,25 @@ open("/tmp/venv.sh", "w").write("""
     expect(await s.run("/bin/bash /tmp/venv.sh", 60_000)).toBe("/home/venv /usr /home/venv/bin/python 42\ntiny says 42\ntiny says 42\n/home/venv/bin/python\n");
     await unmount();
   }, 300_000);
+});
+
+describe("a program a personality recognises, on a /home kept in a Dropbox", () => {
+  it("runs with no execute bit, by path and by name, as a script does; what none recognises is still refused", async () => {
+    const unmount = await cloudHome(new FakeDropbox(), "progcloud");
+    try {
+      // Made in this session with no execute bit, as every file reads after a reload.
+      expect(await python(`
+import os
+os.mkdir("/home/bin")
+for name, head in (("prog", b"\\x7fTST"), ("other", b"\\x7fXYZ")):
+    with open(f"/home/bin/{name}", "wb") as f: f.write(head)
+    print(oct(os.stat(f"/home/bin/{name}").st_mode))
+`)).toBe("0o100644\n0o100644\n");
+      expect(await s.run(`/bin/bash -c "test -x /home/bin/prog && echo runs; test -x /home/bin/other || echo refused"`)).toBe("runs\nrefused\n");
+      expect(await s.run(`/bin/bash -c "/home/bin/prog a b; PATH=/home/bin:/bin prog c"`)).toBe("emulated /home/bin/prog a b\nemulated /home/bin/prog c\n");
+      expect(await s.run(`/bin/bash -c "/home/bin/other 2>&1; echo status=$?"`)).toBe("/bin/bash: line 1: /home/bin/other: Permission denied\nstatus=126\n");
+    } finally { await unmount(); }
+  }, 120_000);
 });
 
 describe("the Python shell", () => {

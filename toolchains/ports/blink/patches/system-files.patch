@@ -48,7 +48,7 @@ diff --git a/blink/overlays.c b/blink/overlays.c
 +  return g_root_absent[g_linux_root];
 +}
 +
-+// The default roots, as SetOverlays keeps them: "", then $HOME/.linux where
++// The default roots, as SetOverlays keeps them: "", then $HOME/linux where
 +// HOME is an absolute path that is not / (a ':' in it would split it), then
 +// LINUX_ROOT. Nothing is looked up.
 +static char **DefaultOverlays(void) {
@@ -226,14 +226,14 @@ diff --git a/blink/overlays.h b/blink/overlays.h
  
 -#define DEFAULT_OVERLAYS ":o"
 +// OSSys: with no BLINK_OVERLAYS, OSSys's own tree first, then the user's own
-+// root of Linux packages ($HOME/.linux, where OSSys's apt installs them), then
++// root of Linux packages ($HOME/linux, where OSSys's apt installs them), then
 +// Linux's system files in the image, where a dynamic program finds its loader
 +// and libraries (a directory of the group linux: absent for anyone not in it,
 +// and in an image built without it). Blink's own default, ":o", looked for ./o
 +// at every start. DEFAULT_OVERLAYS names the default; SetOverlays puts the
 +// user's root in.
 +#define LINUX_ROOT       "/usr/systems/linux"
-+#define USER_ROOT        "/.linux"
++#define USER_ROOT        "/linux"
 +#define DEFAULT_OVERLAYS ":" LINUX_ROOT
 +extern bool g_overlays_default;
 +bool LinuxRootAbsent(void);

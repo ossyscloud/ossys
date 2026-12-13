@@ -1,0 +1,17 @@
+diff --git a/blink/loader.c b/blink/loader.c
+--- a/blink/loader.c
++++ b/blink/loader.c
+@@ -575,8 +575,12 @@
+     errno = EACCES;
+     return -1;
+   }
++  // OSSys: with no execute bit, the system is asked (access, X_OK), only then: a
++  // Dropbox or a host folder keeps no modes from one session to the next, and
++  // OSSys still runs there a program that was runnable, as its own start does.
+   if (!IsWindows() && !(st->st_mode & 0111) && !IsBinFile(prog) &&
+-      m->mode.genmode != XED_GEN_MODE_REAL) {
++      m->mode.genmode != XED_GEN_MODE_REAL &&
++      VfsAccess(AT_FDCWD, prog, X_OK, 0) == -1) {
+     LOGF("execve needs chmod +x");
+     errno = EACCES;
+     return -1;

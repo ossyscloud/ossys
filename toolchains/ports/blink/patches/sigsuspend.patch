@@ -1,0 +1,27 @@
+diff --git a/blink/syscall.c b/blink/syscall.c
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -4819,14 +4819,21 @@
+ static int SigsuspendActual(struct Machine *m, u64 mask) {
+   int rc;
+   u64 oldmask;
+-  sigset_t block_host, oldmask_host;
++  sigset_t block_host, oldmask_host, wait_host;
+   oldmask = m->sigmask;
+   unassert(!sigfillset(&block_host));
+   unassert(!pthread_sigmask(SIG_BLOCK, &block_host, &oldmask_host));
+   m->sigmask = mask;
+   SIG_LOGF("sigmask push %" PRIx64, m->sigmask);
+   m->issigsuspend = true;
+-  NORESTART(rc, sigsuspend(&oldmask_host));
++  // Wait with the host mask the guest's mask makes (as rt_sigprocmask keeps
++  // it), not the one in force: a handler run from inside a call that blocks
++  // every host signal (epoll_pwait, say) would otherwise wait with them all
++  // blocked, and the SIGSYS by which tkill wakes a thread would never come.
++  XlatLinuxToSigset(&wait_host, mask & ((u64)1 << (SIGTSTP_LINUX - 1) |
++                                        (u64)1 << (SIGTTIN_LINUX - 1) |
++                                        (u64)1 << (SIGTTOU_LINUX - 1)));
++  NORESTART(rc, sigsuspend(&wait_host));
+   m->issigsuspend = false;
+   unassert(!pthread_sigmask(SIG_SETMASK, &oldmask_host, 0));
+   m->sigmask = oldmask;
