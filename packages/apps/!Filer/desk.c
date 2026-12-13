@@ -555,6 +555,12 @@ void boot_apps_in(const char *dir, const struct entries *entries) {
     }
   }
   ossys_together_end();
+  /* (An application with neither, under the names as written: its marker may be there in another case, !RUN,feb, from
+     a system that takes no notice of case. Its directory is listed, once; not the system's own under /apps.) */
+  for (int i = 0; i < n; i++) {
+    if (whose[i] || files[i] || !strncmp(dirs[i], "/apps/", 6)) continue;
+    for (int j = 0; j < np && !whose[i]; j++) if (*ps[j].app && ps[j].nboot && named_any_case(dirs[i], ps[j].app)) whose[i] = &ps[j];
+  }
   for (int i = 0; i < n; i++) if (whose[i] && !files[i]) foreign_boot(dirs[i], whose[i]);
   free(whose);
   /* Each is read to its end, all of them a piece at a time. */

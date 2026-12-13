@@ -614,6 +614,18 @@ bool personality_off(const char *name) {
 /* What runs the application in a directory: its !Run.py, its !Run.js, or its !Run (the first there is; a script or a
    program: run_program tells them apart); else a run file of another system's that a personality recognises (one of its
    own applications'), looked for only then. */
+/* A name in a directory, as it is spelt there: itself if it is there, else the one that differs only in case (a
+   system that takes no notice of case wrote !RUN for !Run); NULL if neither. The directory is listed only then. */
+const char *named_any_case(const char *dir, const char *name) {
+  const char *path = join(dir, name);
+  if (access(path, F_OK) == 0) return path;
+  DIR *d = opendir(dir);
+  const char *found = NULL;
+  for (struct dirent *e; d && !found && (e = readdir(d));) if (!strcasecmp(e->d_name, name)) found = join(dir, e->d_name);
+  if (d) closedir(d);
+  return found;
+}
+
 const char *run_file(const char *dir) {
   for (size_t i = 0; i < COUNT(RUN_FILES); i++) {
     const char *path = join(dir, RUN_FILES[i]);
@@ -625,13 +637,13 @@ const char *run_file(const char *dir) {
   const struct personality *ps = personalities_desk(&np);
   for (int i = 0; i < np; i++) {
     if (!*ps[i].app) continue;
-    const char *path = join(dir, ps[i].app);
-    if (access(path, F_OK) == 0 && personality_runs(path)) return path;
+    const char *path = named_any_case(dir, ps[i].app);
+    if (path && personality_runs(path)) return path;
   }
   DIR *d = opendir(dir);
   const char *found = NULL;
   for (struct dirent *e; d && !found && (e = readdir(d));) {
-    if (!strncmp(e->d_name, "!Run", 4) && personality_runs(join(dir, e->d_name))) found = join(dir, e->d_name);
+    if (!strncasecmp(e->d_name, "!Run", 4) && personality_runs(join(dir, e->d_name))) found = join(dir, e->d_name);
   }
   if (d) closedir(d);
   return found;

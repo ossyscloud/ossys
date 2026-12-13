@@ -110,6 +110,8 @@ struct personality { char *name, *app, *sprites, *start, *lead, **boot, *(*types
 #define MANIFESTS "/usr/lib/personalities"
 /* Every manifest's, read when first asked for (ops.c). */
 const struct personality *personalities_desk(int *n);
+/* A name in a directory as it is spelt there, whatever its case (ops.c), or NULL. */
+const char *named_any_case(const char *dir, const char *name);
 /* The sprite prefix of the personality whose application `path` is, if the Filer has seen it as one (desk.c), or NULL. */
 const char *foreign_app(const char *path);
 /* A name as a viewer shows it: without a personality's type form (",xxx"), which its sprite shows instead. */
