@@ -60,3 +60,5 @@ that is absent is left out, with its applications. `OSSYS_COMPONENT_<NAME>=<dir>
 of one in place of its pin. Not every component is there for its licence: `ossys-riscos`, the RISC OS personality,
 is BSD-3-Clause like the base, and is a component to show that a personality is pluggable. A personality is a
 program and its manifest in `/usr/lib/personalities`, both put in the image by the component's recipe.
+`ossys-linux` is BSD-3-Clause too: its recipe fetches Debian's libraries, under their own licences, from a dated
+snapshot of Debian's archive into the image's `/usr/systems/linux`, where x86-64 programs run by Blink find them.

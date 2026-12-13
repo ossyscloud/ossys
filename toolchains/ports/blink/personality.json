@@ -8,5 +8,5 @@
   "recognise": [
     { "magic": "7f454c4602010000000000000000000000003e00", "mask": "ffffffffffff000000000000000000000000ffff", "offset": 0 }
   ],
-  "note": "64-bit ELF programs for x86-64 Linux, run by Blink (static ones as they are; dynamic ones find their loader and libraries under the root named by BLINK_OVERLAYS). Blink is an ordinary POSIX program, not confined."
+  "note": "64-bit ELF programs for x86-64 Linux, run by Blink (static ones as they are; dynamic ones find their loader and libraries in /usr/systems/linux, Linux's system files for the members of the group linux, or under the root named by BLINK_OVERLAYS). Blink is an ordinary POSIX program, not confined."
 }

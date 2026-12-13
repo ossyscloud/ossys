@@ -11,7 +11,8 @@ components/<name>
     with its repository and pinned commit in components.json (ossys-gnu,
     webdog, ossys-lgpl, ossys-gtk-apps, ossys-games, ossys-agpl and
     ossys-iconsets, under other licences; ossys-riscos, the RISC OS
-    personality, under OSSys's own BSD 3-Clause licence). In a checkout of
+    personality, and ossys-linux, whose recipe fetches Debian's libraries
+    for x86-64 programs, under OSSys's own BSD 3-Clause licence). In a checkout of
     the base a component is at components/<name>, or fetched into
     .cache/components/<name>. Each has its own LICENSE and a NOTICE saying
     which of its files are under which licence: its recipes, scripts,

@@ -1,0 +1,200 @@
+diff --git a/blink/loader.c b/blink/loader.c
+--- a/blink/loader.c
++++ b/blink/loader.c
+@@ -449,6 +449,22 @@
+                                      MAP_PRIVATE, fd, 0, "loader")) ==
+             MAP_FAILED ||
+         !IsSupportedExecutable(elf->interpreter, ehdri, st.st_size)) {
++#ifndef DISABLE_OVERLAYS
++      if (fd == -1 && g_overlays_default &&
++          (errno == ENOENT || errno == ENOTDIR)) {
++        // OSSys: one plain line, not the loader's "No such file".
++        WriteErrorString(elf->prog);
++        if (LinuxRootAbsent()) {
++          WriteErrorString(": needs Linux's system files, which are in " LINUX_ROOT
++                           " for members of the group linux\n");
++        } else {
++          WriteErrorString(": needs ");
++          WriteErrorString(elf->interpreter);
++          WriteErrorString(", which is not among Linux's system files in " LINUX_ROOT "\n");
++        }
++        exit(EXIT_FAILURE_EXEC_FAILED);
++      }
++#endif
+       WriteErrorString(elf->interpreter);
+       WriteErrorString(": failed to load interpreter (errno ");
+       FormatInt64(ibuf, errno);
+diff --git a/blink/overlays.c b/blink/overlays.c
+--- a/blink/overlays.c
++++ b/blink/overlays.c
+@@ -40,6 +40,20 @@
+ 
+ static char **g_overlays;
+ 
++// Whether the overlays are the default ones, and whether their second root,
++// Linux's system files, was found absent: it is then not looked for again (it
++// can appear only in a new session).
++bool g_overlays_default;
++static bool g_linux_root_absent;
++
++static bool IsLinuxRoot(size_t i) {
++  return g_overlays_default && i == 1;
++}
++
++bool LinuxRootAbsent(void) {
++  return g_linux_root_absent;
++}
++
+ static void FreeStrings(char **ss) {
+   size_t i;
+   if (!ss)
+@@ -94,6 +108,19 @@
+   if (!(paths = SplitString(config, ':'))) {
+     return -1;
+   }
++  g_overlays_default = !strcmp(config, DEFAULT_OVERLAYS);
++  if (g_overlays_default) {
++    // Taken as they are, not looked up: a program's start pays nothing for a
++    // root it may never need, and one that is absent is noted when first
++    // looked in.
++    if (!once) {
++      atexit(FreeOverlays);
++      once = 1;
++    }
++    FreeOverlays();
++    g_overlays = paths;
++    return 0;
++  }
+   // normalize absolute paths at startup and
+   // remove non-existent paths
+   has_real_root = false;
+@@ -153,6 +180,26 @@
+   return errno == EINTR || errno == EMFILE || errno == ENFILE;
+ }
+ 
++// Opens overlay i, a directory: -1 if it is to be passed over, -2 if the call
++// must fail. Linux's system files absent (or unreadable) are passed over
++// quietly, and noted.
++static int OpenOverlay(size_t i) {
++  int fd;
++  if (IsLinuxRoot(i) && g_linux_root_absent)
++    return -1;
++  if ((fd = open(g_overlays[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0)) != -1)
++    return fd;
++  if (IsUnrecoverableErrno())
++    return -2;
++  if (IsLinuxRoot(i) &&
++      (errno == ENOENT || errno == EACCES || errno == ENOTDIR)) {
++    g_linux_root_absent = true;
++  } else {
++    LOGF("bad overlay %s: %s", g_overlays[i], DescribeHostErrno(errno));
++  }
++  return -1;
++}
++
+ char *OverlaysGetcwd(char *output, size_t size) {
+   size_t n, m;
+   char *cwd, buf[PATH_MAX];
+@@ -233,14 +280,10 @@
+         err = errno;
+       }
+     } else {
+-      dirfd = open(g_overlays[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+-      if (dirfd == -1) {
+-        if (IsUnrecoverableErrno()) {
+-          return -1;
+-        } else {
+-          LOGF("bad overlay %s: %s", g_overlays[i], DescribeHostErrno(errno));
+-          continue;
+-        }
++      if ((dirfd = OpenOverlay(i)) == -2) {
++        return -1;
++      } else if (dirfd == -1) {
++        continue;
+       }
+       if ((fd = openat(dirfd, !path[1] ? "." : path + 1, flags, mode)) != -1) {
+         unassert(dup2(fd, dirfd) == dirfd);
+@@ -289,14 +332,10 @@
+         return -1;
+       }
+     } else {
+-      dirfd = open(g_overlays[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+-      if (dirfd == -1) {
+-        if (IsUnrecoverableErrno()) {
+-          return -1;
+-        } else {
+-          LOGF("bad overlay %s: %s", g_overlays[i], DescribeHostErrno(errno));
+-          continue;
+-        }
++      if ((dirfd = OpenOverlay(i)) == -2) {
++        return -1;
++      } else if (dirfd == -1) {
++        continue;
+       }
+       if ((rc = fgenericat(dirfd, !path[1] ? "." : path + 1, args)) != -1) {
+         unassert(!close(dirfd));
+@@ -511,15 +550,11 @@
+       sp = srcpath;
+     } else {
+       sp = !srcpath[1] ? "." : srcpath + 1;
+-      srccloseme = srcdirfd =
+-          open(g_overlays[j], O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+-      if (srcdirfd == -1) {
+-        if (IsUnrecoverableErrno()) {
+-          return -1;
+-        } else {
+-          LOGF("bad overlay %s: %s", g_overlays[j], DescribeHostErrno(errno));
+-          continue;
+-        }
++      srccloseme = srcdirfd = OpenOverlay(j);
++      if (srcdirfd == -2) {
++        return -1;
++      } else if (srcdirfd == -1) {
++        continue;
+       }
+     }
+     for (i = 0; i >= 0 && g_overlays[i]; ++i) {
+@@ -533,17 +568,13 @@
+         dp = dstpath;
+       } else {
+         dp = !dstpath[1] ? "." : dstpath + 1;
+-        dstcloseme = dstdirfd =
+-            open(g_overlays[i], O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+-        if (dstdirfd == -1) {
+-          if (IsUnrecoverableErrno()) {
+-            if (srccloseme != -1)
+-              close(srccloseme);
+-            return -1;
+-          } else {
+-            LOGF("bad overlay %s: %s", g_overlays[i], DescribeHostErrno(errno));
+-            continue;
+-          }
++        dstcloseme = dstdirfd = OpenOverlay(i);
++        if (dstdirfd == -2) {
++          if (srccloseme != -1)
++            close(srccloseme);
++          return -1;
++        } else if (dstdirfd == -1) {
++          continue;
+         }
+       }
+       if ((rc = fgenericat(srcdirfd, sp, dstdirfd, dp, args)) != -1) {
+diff --git a/blink/overlays.h b/blink/overlays.h
+--- a/blink/overlays.h
++++ b/blink/overlays.h
+@@ -5,7 +5,14 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ 
+-#define DEFAULT_OVERLAYS ":o"
++// OSSys: with no BLINK_OVERLAYS, OSSys's own tree first, then Linux's system
++// files in the image, where a dynamic program finds its loader and libraries
++// (a directory of the group linux: absent for anyone not in it, and in an image
++// built without it). Blink's own default, ":o", looked for ./o at every start.
++#define LINUX_ROOT       "/usr/systems/linux"
++#define DEFAULT_OVERLAYS ":" LINUX_ROOT
++extern bool g_overlays_default;
++bool LinuxRootAbsent(void);
+ 
+ int OverlaysChdir(const char *);
+ int SetOverlays(const char *, bool);

@@ -75,5 +75,14 @@
     "needs": [
       "ossys"
     ]
+  },
+  "ossys-linux": {
+    "repository": "https://github.com/ossyscloud/ossys-linux",
+    "commit": "a4140b6ea2bbc3e6593bf5bb1d839d25f7705664",
+    "licence": "BSD-3-Clause",
+    "required": false,
+    "needs": [
+      "ossys"
+    ]
   }
 }

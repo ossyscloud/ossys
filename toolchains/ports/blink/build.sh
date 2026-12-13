@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Blink (ISC), Justine Tunney's x86-64 Linux emulator: /usr/bin/blink runs a Linux x86-64 program (static, or
-# dynamic with its loader and libraries under a root the user gives with BLINK_OVERLAYS), also when the program is
+# dynamic with its loader and libraries from /usr/systems/linux, or under a root the user gives with BLINK_OVERLAYS), also when the program is
 # started by its own path (the personality linux-x86_64, personality.json here). Licence: ISC, as OSSys's
 # own may be (in the base); the zlib it builds from its own tree (third_party/libz) is under zlib's licence. Both
 # texts, our patches and SOURCE are in /usr/share/doc/blink. Pinned at a commit (the 1.1.0 release is two years
@@ -23,6 +23,11 @@
 #                        logging a line a try)
 #   siginfo              Blink's handler takes three arguments: installed with SA_SIGINFO (a call through a pointer
 #                        of the wrong type traps in WebAssembly: SIGINT or SIGTERM ended blink with a trap)
+#   system-files         with no BLINK_OVERLAYS, OSSys's own tree first and then /usr/systems/linux (Linux's system
+#                        files in the image, the group linux's: a dynamic program's loader and libraries; component
+#                        ossys-linux), taken as given rather than looked up at start (Blink's default, ":o", looked
+#                        for ./o at every start), and passed over quietly, once found absent, for the rest of the
+#                        run; a dynamic program whose loader is not found then says so in one plain line
 #   wasm-64bit-atomics   64-bit guest accesses without the bus lock, as on 64-bit hosts (a locked instruction that
 #                        stored through it deadlocked)
 #   wasmjit              the hooks of our translator to WebAssembly (src/wasmjit.c, ours, ISC as Blink): it runs
