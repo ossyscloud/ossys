@@ -1,4 +1,4 @@
-package ossys:fs@0.5.0;
+package ossys:fs@0.6.0;
 
 interface types {
   enum errno {
@@ -311,6 +311,13 @@ interface types {
     /// `new-path`, on the same filing system: `xdev` if it is another, `perm` for a directory,
     /// `exist` if the name is taken. Elsewhere FileSwitch answers `perm`.
     link-at: func(old-path: string, new-path: string) -> result<_, errno>;
+    /// Optional: for directories (fs 0.6.0). Makes `new-path` a copy of the regular file at `old-path` (links at either end followed),
+    /// made by the filing system itself where that saves sending the contents (Dropbox copies the file there). An
+    /// empty file already at `new-path` is filled in place, so a descriptor open on it reads the copy. `xdev` if the
+    /// paths are on different filing systems; `notsup` where the filing system will not (a directory, a file not yet
+    /// saved, one small enough to be as quick to copy through the caller, a file of contents at `new-path`): the
+    /// caller then copies the bytes itself. Elsewhere FileSwitch answers `notsup`.
+    copy-at: func(old-path: string, new-path: string) -> result<_, errno>;
     /// Optional: as `set-time-at`, but a symbolic link at the end of the path is not followed:
     /// its own time is set.
     set-link-time-at: func(path: string, mtime-ns: u64) -> result<_, errno>;

@@ -968,7 +968,7 @@ export interface DesktopWimpImpl {
   show(desktop: boolean, caller: Caller): MaybePromise<Result<void, DesktopError>>;
 }
 
-// ---- ossys:fs/types@0.5.0 ------------------------------------------------------------
+// ---- ossys:fs/types@0.6.0 ------------------------------------------------------------
 
 export type FsErrno = "access" | "again" | "badf" | "busy" | "exist" | "intr" | "inval" | "io" | "isdir" | "noent" | "nospc" | "nosys" | "notdir" | "notempty" | "notsup" | "notty" | "perm" | "pipe" | "rofs" | "spipe" | "xdev" | "nxio" | "loop" | "link";
 const T_fs_types_errno: TypeDesc = { k: "enum", cases: ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"], name: "errno" };
@@ -1057,7 +1057,7 @@ export interface FsConnection {
   peerPid: number;
   peerName: Uint8Array;
 }
-const T_fs_types_connection: TypeDesc = { k: "record", fields: [["end", { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }], ["peerPid", "u32"], ["peerName", { k: "list", t: "u8" }]], name: "connection" };
+const T_fs_types_connection: TypeDesc = { k: "record", fields: [["end", { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }], ["peerPid", "u32"], ["peerName", { k: "list", t: "u8" }]], name: "connection" };
 
 /** What a socket pair carries besides bytes: handles (SCM_RIGHTS), and the sender's notes on them, which the kernel passes on untouched. */
 export interface FsMessage {
@@ -1065,7 +1065,7 @@ export interface FsMessage {
   handles: FsDescriptor[];
   notes: Uint8Array;
 }
-const T_fs_types_message: TypeDesc = { k: "record", fields: [["data", { k: "list", t: "u8" }], ["handles", { k: "list", t: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" } }], ["notes", { k: "list", t: "u8" }]], name: "message" };
+const T_fs_types_message: TypeDesc = { k: "record", fields: [["data", { k: "list", t: "u8" }], ["handles", { k: "list", t: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" } }], ["notes", { k: "list", t: "u8" }]], name: "message" };
 
 /** What a watch reports (`watch-at`, `add-watch`, `take-changes`). The order is that of Linux's inotify bits, so a set of them is the same number as Linux's mask. */
 export type FsChangeKinds = number;
@@ -1174,6 +1174,9 @@ export interface FsDescriptor extends Handle {
   /** Optional: gives the object at `old-path` (not following a link there) a second name, `new-path`, on the same filing system: `xdev` if it is another, `perm` for a directory, `exist` if the name is taken. Elsewhere FileSwitch answers `perm`. */
   linkAt(oldPath: string, newPath: string): Result<void, FsErrno>;
   linkAtAsync(oldPath: string, newPath: string): Promise<Result<void, FsErrno>>;
+  /** Optional: for directories (fs 0.6.0). Makes `new-path` a copy of the regular file at `old-path` (links at either end followed), made by the filing system itself where that saves sending the contents (Dropbox copies the file there). An empty file already at `new-path` is filled in place, so a descriptor open on it reads the copy. `xdev` if the paths are on different filing systems; `notsup` where the filing system will not (a directory, a file not yet saved, one small enough to be as quick to copy through the caller, a file of contents at `new-path`): the caller then copies the bytes itself. Elsewhere FileSwitch answers `notsup`. */
+  copyAt(oldPath: string, newPath: string): Result<void, FsErrno>;
+  copyAtAsync(oldPath: string, newPath: string): Promise<Result<void, FsErrno>>;
   /** Optional: as `set-time-at`, but a symbolic link at the end of the path is not followed: its own time is set. */
   setLinkTimeAt(path: string, mtimeNs: bigint): Result<void, FsErrno>;
   setLinkTimeAtAsync(path: string, mtimeNs: bigint): Promise<Result<void, FsErrno>>;
@@ -1260,6 +1263,8 @@ export interface FsDescriptorImpl {
   symlinkAt?(target: string, path: string, caller: Caller): MaybePromise<Result<void, FsErrno>>;
   /** Optional: gives the object at `old-path` (not following a link there) a second name, `new-path`, on the same filing system: `xdev` if it is another, `perm` for a directory, `exist` if the name is taken. Elsewhere FileSwitch answers `perm`. */
   linkAt?(oldPath: string, newPath: string, caller: Caller): MaybePromise<Result<void, FsErrno>>;
+  /** Optional: for directories (fs 0.6.0). Makes `new-path` a copy of the regular file at `old-path` (links at either end followed), made by the filing system itself where that saves sending the contents (Dropbox copies the file there). An empty file already at `new-path` is filled in place, so a descriptor open on it reads the copy. `xdev` if the paths are on different filing systems; `notsup` where the filing system will not (a directory, a file not yet saved, one small enough to be as quick to copy through the caller, a file of contents at `new-path`): the caller then copies the bytes itself. Elsewhere FileSwitch answers `notsup`. */
+  copyAt?(oldPath: string, newPath: string, caller: Caller): MaybePromise<Result<void, FsErrno>>;
   /** Optional: as `set-time-at`, but a symbolic link at the end of the path is not followed: its own time is set. */
   setLinkTimeAt?(path: string, mtimeNs: bigint, caller: Caller): MaybePromise<Result<void, FsErrno>>;
   /** Optional: sets the access time and the modification time (either left as it is if none; fs 0.2.9), following a symbolic link at the end unless `follow` is false. An empty path is this object itself, as for `set-time-at`. Where it is missing, FileSwitch sets the modification time alone. */
@@ -1291,7 +1296,7 @@ export interface FsTypesImpl {
 
 }
 
-// ---- ossys:fs/fileswitch@0.5.0 -------------------------------------------------------
+// ---- ossys:fs/fileswitch@0.6.0 -------------------------------------------------------
 
 export interface FsMountInfo {
   path: string;
@@ -1347,7 +1352,7 @@ export interface FsFileswitchImpl {
   watcher(caller: Caller): MaybePromise<FsDescriptorImpl | FsDescriptor>;
 }
 
-// ---- ossys:fs/locks@0.5.0 ------------------------------------------------------------
+// ---- ossys:fs/locks@0.6.0 ------------------------------------------------------------
 
 export type FsLockError = "again" | "deadlock" | "intr" | "invalid";
 const T_fs_locks_lock_error: TypeDesc = { k: "enum", cases: ["again", "deadlock", "intr", "invalid"], name: "lock-error" };
@@ -1403,7 +1408,7 @@ export interface FsLocksImpl {
   newOwner(process: boolean, caller: Caller): MaybePromise<FsLockOwnerImpl | FsLockOwner>;
 }
 
-// ---- ossys:fs/filesystem@0.5.0 -------------------------------------------------------
+// ---- ossys:fs/filesystem@0.6.0 -------------------------------------------------------
 
 /** What a filing system module exports. */
 export interface FsFilesystem extends Handle {
@@ -1546,7 +1551,7 @@ export interface KernelPreopen {
   name: string;
   dir: FsDescriptor;
 }
-const T_kernel_process_preopen: TypeDesc = { k: "record", fields: [["name", "string"], ["dir", { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }]], name: "preopen" };
+const T_kernel_process_preopen: TypeDesc = { k: "record", fields: [["name", "string"], ["dir", { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }]], name: "preopen" };
 
 /** `signal` is 0 if the process exited by itself. */
 export interface KernelExitStatus {
@@ -2738,7 +2743,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "claim-files", js: "claimFiles", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
       { name: "offer-file", js: "offerFile", params: ["string", "string"], result: "bool", names: ["path", "file-type"] },
       { name: "use-transfers", js: "useTransfers", params: ["bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#transfers" }, err: T_desktop_wimp_error }, names: ["send", "receive"] },
-      { name: "take-transfer", js: "takeTransfer", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_desktop_wimp_error }, names: ["number"] },
+      { name: "take-transfer", js: "takeTransfer", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, err: T_desktop_wimp_error }, names: ["number"] },
       { name: "create-terminal", js: "createTerminal", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
       { name: "create-icons", js: "createIcons", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
       { name: "create-text", js: "createText", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.32.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
@@ -2757,7 +2762,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       "window": { key: "ossys:desktop/wimp@0.32.0#window", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "set-title", js: "setTitle", params: ["string"], result: null, names: ["title"] },
-        { name: "terminal", js: "terminal", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_desktop_wimp_error }, names: [] },
+        { name: "terminal", js: "terminal", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, err: T_desktop_wimp_error }, names: [] },
         { name: "set-terminal-style", js: "setTerminalStyle", params: [T_desktop_wimp_terminal_style], result: null, names: ["style"] },
         { name: "selected-text", js: "selectedText", params: [], result: "string", names: [] },
         { name: "paste", js: "paste", params: ["string"], result: null, names: ["text"] },
@@ -2834,11 +2839,11 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       "transfers": { key: "ossys:desktop/wimp@0.32.0#transfers", methods: [] },
     },
   },
-  "ossys:fs/types@0.5.0": {
-    id: "ossys:fs/types@0.5.0",
+  "ossys:fs/types@0.6.0": {
+    id: "ossys:fs/types@0.6.0",
     funcs: [],
     resources: {
-      "descriptor": { key: "ossys:fs/types@0.5.0#descriptor", methods: [
+      "descriptor": { key: "ossys:fs/types@0.6.0#descriptor", methods: [
         { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_fs_types_errno }, names: ["len"] },
         { name: "write", js: "write", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: ["data"] },
         { name: "seek", js: "seek", params: ["s64", T_fs_types_whence], result: { k: "result", ok: "u64", err: T_fs_types_errno }, names: ["offset", "whence"] },
@@ -2846,7 +2851,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "stat-fs", js: "statFs", params: [], result: { k: "result", ok: T_fs_types_fs_stat, err: T_fs_types_errno }, names: [] },
         { name: "set-size", js: "setSize", params: ["u64"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["size"] },
         { name: "read-dir", js: "readDir", params: [], result: { k: "result", ok: { k: "list", t: T_fs_types_dir_entry }, err: T_fs_types_errno }, names: [] },
-        { name: "open-at", js: "openAt", params: ["string", T_fs_types_open_flags, "u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_fs_types_errno }, names: ["path", "flags", "mode"] },
+        { name: "open-at", js: "openAt", params: ["string", T_fs_types_open_flags, "u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, err: T_fs_types_errno }, names: ["path", "flags", "mode"] },
         { name: "stat-at", js: "statAt", params: ["string"], result: { k: "result", ok: T_fs_types_stat, err: T_fs_types_errno }, names: ["path"] },
         { name: "create-dir-at", js: "createDirAt", params: ["string", "u32"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path", "mode"] },
         { name: "unlink-at", js: "unlinkAt", params: ["string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path"] },
@@ -2863,17 +2868,18 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "make-node-at", js: "makeNodeAt", params: ["string", T_fs_types_file_type, "u32"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path", "kind", "mode"] },
         { name: "accept", js: "accept", params: ["bool"], result: { k: "result", ok: T_fs_types_connection, err: T_fs_types_errno }, names: ["wait"] },
         { name: "control", js: "control", params: ["u32", "u32"], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: ["request", "arg"] },
-        { name: "send-with", js: "sendWith", params: [{ k: "list", t: "u8" }, { k: "list", t: { k: "borrow", res: "ossys:fs/types@0.5.0#descriptor" } }, { k: "list", t: "u8" }], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: ["data", "handles", "notes"] },
+        { name: "send-with", js: "sendWith", params: [{ k: "list", t: "u8" }, { k: "list", t: { k: "borrow", res: "ossys:fs/types@0.6.0#descriptor" } }, { k: "list", t: "u8" }], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: ["data", "handles", "notes"] },
         { name: "receive-with", js: "receiveWith", params: ["u32"], result: { k: "result", ok: T_fs_types_message, err: T_fs_types_errno }, names: ["len"] },
         { name: "peek", js: "peek", params: ["u32", "bool"], result: { k: "result", ok: T_fs_types_message, err: T_fs_types_errno }, names: ["len", "wait"] },
         { name: "lstat-at", js: "lstatAt", params: ["string"], result: { k: "result", ok: T_fs_types_stat, err: T_fs_types_errno }, names: ["path"] },
         { name: "read-link-at", js: "readLinkAt", params: ["string"], result: { k: "result", ok: T_fs_types_link_found, err: T_fs_types_errno }, names: ["path"] },
         { name: "symlink-at", js: "symlinkAt", params: ["string", "string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["target", "path"] },
         { name: "link-at", js: "linkAt", params: ["string", "string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["old-path", "new-path"] },
+        { name: "copy-at", js: "copyAt", params: ["string", "string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["old-path", "new-path"] },
         { name: "set-link-time-at", js: "setLinkTimeAt", params: ["string", "u64"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path", "mtime-ns"] },
         { name: "set-times-at", js: "setTimesAt", params: ["string", { k: "option", t: "u64" }, { k: "option", t: "u64" }, "bool"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path", "atime-ns", "mtime-ns", "follow"] },
         { name: "real-path-at", js: "realPathAt", params: ["string"], result: { k: "result", ok: "string", err: T_fs_types_errno }, names: ["path"] },
-        { name: "watch-at", js: "watchAt", params: ["string", T_fs_types_change_kinds], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_fs_types_errno }, names: ["path", "kinds"] },
+        { name: "watch-at", js: "watchAt", params: ["string", T_fs_types_change_kinds], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, err: T_fs_types_errno }, names: ["path", "kinds"] },
         { name: "take-changes", js: "takeChanges", params: ["u32", "bool"], result: { k: "result", ok: { k: "list", t: T_fs_types_change }, err: T_fs_types_errno }, names: ["room", "wait"] },
         { name: "add-watch", js: "addWatch", params: ["string", T_fs_types_change_kinds, T_fs_types_watch_options], result: { k: "result", ok: "s32", err: T_fs_types_errno }, names: ["path", "kinds", "options"] },
         { name: "remove-watch", js: "removeWatch", params: ["s32"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["watch"] },
@@ -2883,40 +2889,40 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:fs/fileswitch@0.5.0": {
-    id: "ossys:fs/fileswitch@0.5.0",
+  "ossys:fs/fileswitch@0.6.0": {
+    id: "ossys:fs/fileswitch@0.6.0",
     funcs: [
-      { name: "root", js: "root", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_fs_types_errno }, names: [] },
-      { name: "register", js: "register", params: ["string", { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["name", "root"] },
+      { name: "root", js: "root", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, err: T_fs_types_errno }, names: [] },
+      { name: "register", js: "register", params: ["string", { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["name", "root"] },
       { name: "unregister", js: "unregister", params: ["string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["name"] },
       { name: "mount", js: "mount", params: ["string", "string", "bool"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path", "filesystem", "read-only"] },
       { name: "unmount", js: "unmount", params: ["string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path"] },
       { name: "mounts", js: "mounts", params: [], result: { k: "list", t: T_fs_fileswitch_mount_info }, names: [] },
       { name: "get-dir", js: "getDir", params: [], result: "string", names: [] },
       { name: "set-dir", js: "setDir", params: ["string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path"] },
-      { name: "watcher", js: "watcher", params: [], result: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, names: [] },
+      { name: "watcher", js: "watcher", params: [], result: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, names: [] },
     ],
     resources: {
     },
   },
-  "ossys:fs/locks@0.5.0": {
-    id: "ossys:fs/locks@0.5.0",
+  "ossys:fs/locks@0.6.0": {
+    id: "ossys:fs/locks@0.6.0",
     funcs: [
-      { name: "new-owner", js: "newOwner", params: ["bool"], result: { k: "own", res: "ossys:fs/locks@0.5.0#lock-owner" }, names: ["process"] },
+      { name: "new-owner", js: "newOwner", params: ["bool"], result: { k: "own", res: "ossys:fs/locks@0.6.0#lock-owner" }, names: ["process"] },
     ],
     resources: {
-      "lock-owner": { key: "ossys:fs/locks@0.5.0#lock-owner", methods: [
-        { name: "flock", js: "flock", params: [{ k: "borrow", res: "ossys:fs/types@0.5.0#descriptor" }, T_fs_locks_lock_type, "s32"], result: { k: "result", ok: null, err: T_fs_locks_lock_error }, names: ["file", "type", "timeout-ms"] },
-        { name: "lock", js: "lock", params: [{ k: "borrow", res: "ossys:fs/types@0.5.0#descriptor" }, T_fs_locks_lock_type, "u64", "u64", "s32"], result: { k: "result", ok: "u32", err: T_fs_locks_lock_error }, names: ["file", "type", "start", "len", "timeout-ms"] },
-        { name: "test", js: "test", params: [{ k: "borrow", res: "ossys:fs/types@0.5.0#descriptor" }, T_fs_locks_lock_type, "u64", "u64"], result: { k: "result", ok: { k: "option", t: T_fs_locks_lock_holder }, err: T_fs_locks_lock_error }, names: ["file", "type", "start", "len"] },
-        { name: "release", js: "release", params: [{ k: "borrow", res: "ossys:fs/types@0.5.0#descriptor" }], result: { k: "result", ok: "u32", err: T_fs_locks_lock_error }, names: ["file"] },
+      "lock-owner": { key: "ossys:fs/locks@0.6.0#lock-owner", methods: [
+        { name: "flock", js: "flock", params: [{ k: "borrow", res: "ossys:fs/types@0.6.0#descriptor" }, T_fs_locks_lock_type, "s32"], result: { k: "result", ok: null, err: T_fs_locks_lock_error }, names: ["file", "type", "timeout-ms"] },
+        { name: "lock", js: "lock", params: [{ k: "borrow", res: "ossys:fs/types@0.6.0#descriptor" }, T_fs_locks_lock_type, "u64", "u64", "s32"], result: { k: "result", ok: "u32", err: T_fs_locks_lock_error }, names: ["file", "type", "start", "len", "timeout-ms"] },
+        { name: "test", js: "test", params: [{ k: "borrow", res: "ossys:fs/types@0.6.0#descriptor" }, T_fs_locks_lock_type, "u64", "u64"], result: { k: "result", ok: { k: "option", t: T_fs_locks_lock_holder }, err: T_fs_locks_lock_error }, names: ["file", "type", "start", "len"] },
+        { name: "release", js: "release", params: [{ k: "borrow", res: "ossys:fs/types@0.6.0#descriptor" }], result: { k: "result", ok: "u32", err: T_fs_locks_lock_error }, names: ["file"] },
       ] },
     },
   },
-  "ossys:fs/filesystem@0.5.0": {
-    id: "ossys:fs/filesystem@0.5.0",
+  "ossys:fs/filesystem@0.6.0": {
+    id: "ossys:fs/filesystem@0.6.0",
     funcs: [
-      { name: "root", js: "root", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_fs_types_errno }, names: [] },
+      { name: "root", js: "root", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, err: T_fs_types_errno }, names: [] },
     ],
     resources: {
     },
@@ -2933,7 +2939,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
   "ossys:io/console@0.2.0": {
     id: "ossys:io/console@0.2.0",
     funcs: [
-      { name: "open", js: "open", params: [], result: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, names: [] },
+      { name: "open", js: "open", params: [], result: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, names: [] },
     ],
     resources: {
     },
@@ -2970,7 +2976,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "start-thread", js: "startThread", params: [], result: { k: "result", ok: "u32", err: T_kernel_core_error }, names: [] },
       { name: "end-thread", js: "endThread", params: ["u32"], result: null, names: ["tid"] },
       { name: "wake", js: "wake", params: [], result: null, names: [] },
-      { name: "exec", js: "exec", params: [{ k: "borrow", res: "ossys:fs/types@0.5.0#descriptor" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: "u32" }, { k: "list", t: { k: "tuple", ts: ["string", "u32"] } }, { k: "list", t: "u8" }], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["exe", "args", "env", "stdio", "preopens", "state"] },
+      { name: "exec", js: "exec", params: [{ k: "borrow", res: "ossys:fs/types@0.6.0#descriptor" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: "u32" }, { k: "list", t: { k: "tuple", ts: ["string", "u32"] } }, { k: "list", t: "u8" }], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["exe", "args", "env", "stdio", "preopens", "state"] },
       { name: "wait", js: "wait", params: ["s32", "bool", "bool"], result: { k: "result", ok: T_kernel_process_wait_status, err: T_kernel_core_error }, names: ["pid", "nohang", "stopped"] },
       { name: "wait-for", js: "waitFor", params: ["s32", T_kernel_process_wait_options], result: { k: "result", ok: T_kernel_process_wait_status, err: T_kernel_core_error }, names: ["pid", "options"] },
       { name: "kill", js: "kill", params: ["s32", "u8"], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["pid", "signal"] },
@@ -2986,12 +2992,12 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "set-group", js: "setGroup", params: ["u32", "u32"], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["pid", "group"] },
       { name: "get-session", js: "getSession", params: ["u32"], result: { k: "result", ok: "u32", err: T_kernel_core_error }, names: ["pid"] },
       { name: "new-session", js: "newSession", params: [], result: { k: "result", ok: "u32", err: T_kernel_core_error }, names: [] },
-      { name: "watch", js: "watch", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_kernel_core_error }, names: ["pid"] },
-      { name: "pipe", js: "pipe", params: [], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }] }, names: [] },
-      { name: "socket-pair", js: "socketPair", params: ["bool"], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }] }, names: ["datagram"] },
-      { name: "spawn", js: "spawn", params: [{ k: "list", t: "u8" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" } }, { k: "list", t: T_kernel_process_preopen }], result: { k: "result", ok: { k: "own", res: "ossys:kernel/process@0.7.0#child" }, err: T_kernel_core_error }, names: ["image", "args", "env", "stdio", "preopens"] },
-      { name: "start", js: "start", params: ["string", { k: "list", t: "string" }, { k: "option", t: { k: "list", t: { k: "tuple", ts: ["string", "string"] } } }, "string", { k: "list", t: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" } }, { k: "list", t: T_kernel_process_preopen }, T_kernel_process_start_options], result: { k: "result", ok: { k: "own", res: "ossys:kernel/process@0.7.0#child" }, err: T_kernel_core_error }, names: ["path", "args", "env", "cwd", "stdio", "preopens", "options"] },
-      { name: "start-child", js: "startChild", params: [{ k: "borrow", res: "ossys:fs/types@0.5.0#descriptor" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: "u32" }, { k: "list", t: { k: "tuple", ts: ["string", "u32"] } }, { k: "list", t: "u32" }, { k: "list", t: "u8" }, T_kernel_process_start_options], result: { k: "result", ok: "u32", err: T_kernel_core_error }, names: ["exe", "args", "env", "stdio", "preopens", "handles", "state", "options"] },
+      { name: "watch", js: "watch", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, err: T_kernel_core_error }, names: ["pid"] },
+      { name: "pipe", js: "pipe", params: [], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }] }, names: [] },
+      { name: "socket-pair", js: "socketPair", params: ["bool"], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }] }, names: ["datagram"] },
+      { name: "spawn", js: "spawn", params: [{ k: "list", t: "u8" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" } }, { k: "list", t: T_kernel_process_preopen }], result: { k: "result", ok: { k: "own", res: "ossys:kernel/process@0.7.0#child" }, err: T_kernel_core_error }, names: ["image", "args", "env", "stdio", "preopens"] },
+      { name: "start", js: "start", params: ["string", { k: "list", t: "string" }, { k: "option", t: { k: "list", t: { k: "tuple", ts: ["string", "string"] } } }, "string", { k: "list", t: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" } }, { k: "list", t: T_kernel_process_preopen }, T_kernel_process_start_options], result: { k: "result", ok: { k: "own", res: "ossys:kernel/process@0.7.0#child" }, err: T_kernel_core_error }, names: ["path", "args", "env", "cwd", "stdio", "preopens", "options"] },
+      { name: "start-child", js: "startChild", params: [{ k: "borrow", res: "ossys:fs/types@0.6.0#descriptor" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: "u32" }, { k: "list", t: { k: "tuple", ts: ["string", "u32"] } }, { k: "list", t: "u32" }, { k: "list", t: "u8" }, T_kernel_process_start_options], result: { k: "result", ok: "u32", err: T_kernel_core_error }, names: ["exe", "args", "env", "stdio", "preopens", "handles", "state", "options"] },
       { name: "list-threads", js: "listThreads", params: ["u32"], result: { k: "list", t: T_kernel_process_thread_info }, names: ["pid"] },
       { name: "name-thread", js: "nameThread", params: ["u32", "string"], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["tid", "name"] },
     ],
@@ -3012,7 +3018,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "ensure", js: "ensure", params: ["string", "string"], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["title", "version"] },
       { name: "areas", js: "areas", params: [], result: { k: "list", t: T_kernel_modules_area }, names: [] },
       { name: "enumerate", js: "enumerate", params: [], result: { k: "list", t: T_kernel_modules_module_info }, names: [] },
-      { name: "run-command", js: "runCommand", params: ["string", { k: "borrow", res: "ossys:fs/types@0.5.0#descriptor" }], result: { k: "result", ok: "s32", err: T_kernel_core_error }, names: ["line", "out"] },
+      { name: "run-command", js: "runCommand", params: ["string", { k: "borrow", res: "ossys:fs/types@0.6.0#descriptor" }], result: { k: "result", ok: "s32", err: T_kernel_core_error }, names: ["line", "out"] },
       { name: "unplugged", js: "unplugged", params: [], result: { k: "list", t: T_kernel_modules_module_info }, names: [] },
       { name: "describe", js: "describe", params: ["string"], result: { k: "result", ok: { k: "list", t: "string" }, err: T_kernel_core_error }, names: ["id"] },
       { name: "messages", js: "messages", params: ["u64"], result: { k: "list", t: T_kernel_modules_log_entry }, names: ["after"] },
@@ -3077,9 +3083,9 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
   "ossys:net/local@0.5.0": {
     id: "ossys:net/local@0.5.0",
     funcs: [
-      { name: "listen", js: "listen", params: ["string", { k: "list", t: "u8" }, "u8", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_net_network_error }, names: ["key", "name", "kind", "backlog"] },
+      { name: "listen", js: "listen", params: ["string", { k: "list", t: "u8" }, "u8", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, err: T_net_network_error }, names: ["key", "name", "kind", "backlog"] },
       { name: "connect", js: "connect", params: ["string", { k: "list", t: "u8" }, "u8", "bool"], result: { k: "result", ok: T_fs_types_connection, err: T_net_network_error }, names: ["key", "name", "kind", "wait"] },
-      { name: "bind-datagram", js: "bindDatagram", params: ["string", { k: "list", t: "u8" }], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, err: T_net_network_error }, names: ["key", "name"] },
+      { name: "bind-datagram", js: "bindDatagram", params: ["string", { k: "list", t: "u8" }], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, err: T_net_network_error }, names: ["key", "name"] },
       { name: "send-datagram", js: "sendDatagram", params: ["string", { k: "list", t: "u8" }, { k: "list", t: "u8" }, "bool"], result: { k: "result", ok: "u32", err: T_net_network_error }, names: ["key", "data", "name", "wait"] },
     ],
     resources: {
@@ -3100,7 +3106,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     id: "ossys:system/services@0.4.0",
     funcs: [
       { name: "list", js: "list", params: [], result: { k: "list", t: T_system_services_service_info }, names: [] },
-      { name: "watch", js: "watch", params: [], result: { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, names: [] },
+      { name: "watch", js: "watch", params: [], result: { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, names: [] },
       { name: "output", js: "output", params: ["string"], result: { k: "result", ok: { k: "list", t: "string" }, err: T_system_services_error }, names: ["name"] },
     ],
     resources: {
@@ -3116,7 +3122,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "stop", js: "stop", params: ["string"], result: { k: "result", ok: null, err: T_system_services_error }, names: ["name"] },
       { name: "restart", js: "restart", params: ["string"], result: { k: "result", ok: null, err: T_system_services_error }, names: ["name"] },
       { name: "adopt", js: "adopt", params: ["string", "u32"], result: { k: "result", ok: null, err: T_system_services_error }, names: ["name", "pid"] },
-      { name: "output-for", js: "outputFor", params: ["u32"], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.5.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.5.0#descriptor" }] }, names: ["pid"] },
+      { name: "output-for", js: "outputFor", params: ["u32"], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.6.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.6.0#descriptor" }] }, names: ["pid"] },
     ],
     resources: {
     },
@@ -3177,7 +3183,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
   "ossys:system/supervisor@1.1.0": {
     id: "ossys:system/supervisor@1.1.0",
     funcs: [
-      { name: "run", js: "run", params: [{ k: "borrow", res: "ossys:fs/types@0.5.0#descriptor" }], result: "s32", names: ["terminal"] },
+      { name: "run", js: "run", params: [{ k: "borrow", res: "ossys:fs/types@0.6.0#descriptor" }], result: "s32", names: ["terminal"] },
     ],
     resources: {
     },
@@ -3246,34 +3252,38 @@ export interface InterfaceMap {
   "ossys:desktop/wimp@0.30": DesktopWimp;
   "ossys:desktop/wimp@0.31": DesktopWimp;
   "ossys:desktop/wimp@0.32": DesktopWimp;
-  "ossys:fs/types@0.5.0": FsTypes;
+  "ossys:fs/types@0.6.0": FsTypes;
   "ossys:fs/types@0.0": FsTypes;
   "ossys:fs/types@0.1": FsTypes;
   "ossys:fs/types@0.2": FsTypes;
   "ossys:fs/types@0.3": FsTypes;
   "ossys:fs/types@0.4": FsTypes;
   "ossys:fs/types@0.5": FsTypes;
-  "ossys:fs/fileswitch@0.5.0": FsFileswitch;
+  "ossys:fs/types@0.6": FsTypes;
+  "ossys:fs/fileswitch@0.6.0": FsFileswitch;
   "ossys:fs/fileswitch@0.0": FsFileswitch;
   "ossys:fs/fileswitch@0.1": FsFileswitch;
   "ossys:fs/fileswitch@0.2": FsFileswitch;
   "ossys:fs/fileswitch@0.3": FsFileswitch;
   "ossys:fs/fileswitch@0.4": FsFileswitch;
   "ossys:fs/fileswitch@0.5": FsFileswitch;
-  "ossys:fs/locks@0.5.0": FsLocks;
+  "ossys:fs/fileswitch@0.6": FsFileswitch;
+  "ossys:fs/locks@0.6.0": FsLocks;
   "ossys:fs/locks@0.0": FsLocks;
   "ossys:fs/locks@0.1": FsLocks;
   "ossys:fs/locks@0.2": FsLocks;
   "ossys:fs/locks@0.3": FsLocks;
   "ossys:fs/locks@0.4": FsLocks;
   "ossys:fs/locks@0.5": FsLocks;
-  "ossys:fs/filesystem@0.5.0": FsFilesystem;
+  "ossys:fs/locks@0.6": FsLocks;
+  "ossys:fs/filesystem@0.6.0": FsFilesystem;
   "ossys:fs/filesystem@0.0": FsFilesystem;
   "ossys:fs/filesystem@0.1": FsFilesystem;
   "ossys:fs/filesystem@0.2": FsFilesystem;
   "ossys:fs/filesystem@0.3": FsFilesystem;
   "ossys:fs/filesystem@0.4": FsFilesystem;
   "ossys:fs/filesystem@0.5": FsFilesystem;
+  "ossys:fs/filesystem@0.6": FsFilesystem;
   "ossys:fs/host@0.1.0": FsHost;
   "ossys:fs/host@0.0": FsHost;
   "ossys:fs/host@0.1": FsHost;
@@ -3381,10 +3391,10 @@ export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.1.0": FsCloudImpl;
   "ossys:desktop/wimp@0.32.0": DesktopWimpImpl;
-  "ossys:fs/types@0.5.0": FsTypesImpl;
-  "ossys:fs/fileswitch@0.5.0": FsFileswitchImpl;
-  "ossys:fs/locks@0.5.0": FsLocksImpl;
-  "ossys:fs/filesystem@0.5.0": FsFilesystemImpl;
+  "ossys:fs/types@0.6.0": FsTypesImpl;
+  "ossys:fs/fileswitch@0.6.0": FsFileswitchImpl;
+  "ossys:fs/locks@0.6.0": FsLocksImpl;
+  "ossys:fs/filesystem@0.6.0": FsFilesystemImpl;
   "ossys:fs/host@0.1.0": FsHostImpl;
   "ossys:io/console@0.2.0": IoConsoleImpl;
   "ossys:io/terminals@0.2.0": IoTerminalsImpl;

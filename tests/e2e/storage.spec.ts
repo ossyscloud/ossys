@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
+import { item, viewer } from "../../packages/test-kit/src/e2e.ts";
 import { pickFrom, typeCommand } from "./shell";
 
 // The user's storage from Configure's Storage section, on the dev server, with no gate: Dropbox
@@ -55,6 +56,22 @@ test("Dropbox connected from Configure's Storage section is /home, and is there 
     const free = page.locator('.window[data-kind="table"]').filter({ has: page.locator(".title", { hasText: /^Free space$/ }) });
     await expect(free.locator(".window-text")).toHaveText(/Home \(Dropbox\)\nFree {2}2048\.0M\nUsed {2}\d+K\nSize {2}2048\.0M\n/, { timeout: 20_000 });
     await free.locator(".close").click();
+    // A large file copied within /home is copied by Dropbox itself, nothing sent from here: by cp, and by the Filer
+    // (pasted beside it).
+    await sh("head -c 2000000 /dev/urandom > /home/big");
+    await expect.poll(() => dropbox.files.get("/big")?.data.length ?? 0, { timeout: 20_000 }).toBe(2_000_000);
+    dropbox.calls.length = 0;
+    expect(await sh("cp /home/big /home/big2 && cmp /home/big /home/big2 && echo same")).toBe("same\n");
+    await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
+    const home = viewer(page, "/home");
+    await item(home, "big").click();
+    await page.keyboard.press("Control+c");
+    await page.keyboard.press("Control+v");
+    await expect(home.locator(".window-text")).toContainText("big (copy)", { timeout: 20_000 });
+    await home.locator(".close").click();
+    await expect.poll(() => dropbox.files.get("/big (copy)")?.data.length ?? 0, { timeout: 20_000 }).toBe(2_000_000);
+    expect(dropbox.text("/big2") === dropbox.text("/big")).toBe(true);
+    expect(dropbox.calls.filter((c) => /copy|upload|download/.test(c))).toEqual(["files/copy_v2", "files/copy_v2"]);
     // (The Choices went up too, made from this browser's: the Filer writes them in /home/!Boot.)
     await expect.poll(() => dropbox.text("/!Boot/Choices/Desktop.json") ?? null, { timeout: 20_000 }).toMatch(/^\{/);
     expect(dropbox.text("/!Boot/!Boot")).toContain('export CHOICES="$APP/Choices"');

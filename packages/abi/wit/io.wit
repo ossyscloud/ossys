@@ -1,7 +1,7 @@
 package ossys:io@0.2.0;
 
 interface console {
-  use ossys:fs/types@0.5.0.{descriptor};
+  use ossys:fs/types@0.6.0.{descriptor};
 
   /// Opens the system console as a terminal: reads return whole lines, writes appear on screen.
   open: func() -> descriptor;

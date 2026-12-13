@@ -332,6 +332,11 @@ export class Dropbox {
     return entry((await this.#rpc<{ metadata: Raw }>("files/move_v2", { from_path: from, to_path: to, autorename: false, allow_ownership_transfer: false })).metadata);
   }
 
+  /** A copy made in Dropbox (`files/copy_v2`): a `to/conflict` error if anything is at `to`. */
+  async copy(from: string, to: string): Promise<DropboxEntry> {
+    return entry((await this.#rpc<{ metadata: Raw }>("files/copy_v2", { from_path: from, to_path: to, autorename: false })).metadata);
+  }
+
   /** The account's space (`users/get_space_usage`, which the scope account_info.read allows): see `spaceOf`. */
   async space(): Promise<DropboxSpace> {
     return spaceOf(await this.#rpc<RawSpace>("users/get_space_usage", null));

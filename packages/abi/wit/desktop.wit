@@ -6,7 +6,7 @@ package ossys:desktop@0.32.0;
 /// and closes windows itself and tells the owner afterwards, through the owner's event queue.
 /// A program that stops collecting its events holds up nobody else.
 interface wimp {
-  use ossys:fs/types@0.5.0.{descriptor};
+  use ossys:fs/types@0.6.0.{descriptor};
 
   enum error {
     /// There is no screen to put a desktop on.

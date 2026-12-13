@@ -14,7 +14,7 @@ interface env {
 /// The Supervisor's "*" prompt, for a program that wants to hand its terminal over to it
 /// (the `supervisor` command does).
 interface supervisor {
-  use ossys:fs/types@0.5.0.{descriptor};
+  use ossys:fs/types@0.6.0.{descriptor};
 
   /// Runs a Supervisor prompt on `terminal` (the caller's own terminal: its standard input)
   /// until the user types `exit`. The caller should be that terminal's foreground program.

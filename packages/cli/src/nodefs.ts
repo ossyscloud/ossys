@@ -294,7 +294,7 @@ export function nodeFs(mounts: readonly NodeMount[]): ModuleDefinition {
   return {
     manifest: {
       title: "NodeFS", version: "0.1.0", kind: "js", entry: "", isolation: "kernel",
-      exports: ["ossys:fs/filesystem@0.5.0"], imports: ["ossys:fs/fileswitch@0.3"],
+      exports: ["ossys:fs/filesystem@0.6.0"], imports: ["ossys:fs/fileswitch@0.3"],
     },
     async init(ctx) {
       const fileswitch = await ctx.lookup("ossys:fs/fileswitch@0.3");
@@ -304,7 +304,7 @@ export function nodeFs(mounts: readonly NodeMount[]): ModuleDefinition {
         if (!offered.ok) throw new Error(`FileSwitch refused node${i} (${offered.error})`);
       }
       return {
-        exports: { "ossys:fs/filesystem@0.5.0": { root: () => (trees[0] ? ok(new NodeDir(trees[0], [])) : err("noent" as const)) } },
+        exports: { "ossys:fs/filesystem@0.6.0": { root: () => (trees[0] ? ok(new NodeDir(trees[0], [])) : err("noent" as const)) } },
         async final() { for (const i of trees.keys()) await fileswitch.unregisterAsync(`node${i}`); },
       };
     },

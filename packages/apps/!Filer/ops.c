@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
@@ -26,6 +27,9 @@
 
 ossys_handle fs, fs_root, procs, modules, env, services, admin;
 
+#ifndef FICLONE
+#define FICLONE _IOW(0x94, 9, int)
+#endif
 #define PYTHON "/bin/python"
 #define NODE "/usr/bin/node"
 /* What runs an application, in the order looked for: a Python program, a TypeScript one (as JavaScript, on /bin/qjs), and !Run,
@@ -1227,6 +1231,8 @@ static int copy_tree(const char *from, const char *to, struct action *a) {
   /* (What came from the user's computer is read-only there; the copy is the user's to change.) */
   int target = open(to, O_WRONLY | O_CREAT | O_TRUNC, (st.st_mode & 0777) | (strncmp(from, HOST "/", strlen(HOST) + 1) ? 0 : 0600));
   if (target < 0) { int why = errno; close(source); return why; }
+  /* A copy the filing system makes itself where it can (Dropbox copies a file there, nothing sent from here). */
+  if (ioctl(target, FICLONE, source) == 0) { close(source); close(target); return 0; }
   char *piece = grab(1 << 16);
   int failed = 0;
   for (;;) {

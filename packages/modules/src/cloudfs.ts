@@ -73,6 +73,8 @@ const AHEAD_FILES = 16;
 const AHEAD_BYTES = 8 * 1024 * 1024;
 const AHEAD_PARALLEL = 4;
 const AHEAD_PAUSE_MS = 30_000;
+/** The least size of a file Dropbox is asked to copy itself: smaller ones go as quickly through the caller, read ahead and saved in a batch. */
+const COPY_SIZE_LEAST = AHEAD_SIZE_MOST;
 /** Offline, Dropbox is asked again no more often than this. */
 const OFFLINE_RETRY_MS = 10_000;
 /** How long a request for changes waits at Dropbox (it adds up to 90 s of its own). */
@@ -1461,6 +1463,72 @@ export class CloudTree {
     return ok(undefined);
   }
 
+  /**
+   * A copy Dropbox makes (`copy_v2`), for a file it has as it is here and large enough that sending it through the
+   * caller would cost more than a request: answered once Dropbox has made it, so the copy has its revision and a
+   * failure is the caller's to see. The rest, and any refusal, is `notsup`: the caller copies the bytes itself.
+   */
+  async copy(base: DirNode, from: string, to: string): Promise<Result<void, FsErrno>> {
+    const why = await this.#fresh() ?? this.#writable();
+    if (why) return err(why);
+    const a = this.#walk(base, from), b = this.#walk(base, to);
+    if (!a.ok) return a;
+    if (!b.ok) return b;
+    const src = a.value.node, dir = b.value.parent, name = b.value.name;
+    let target = b.value.node;
+    if (!src) return err("noent");
+    if (src.kind !== "regular") return err("notsup");
+    if (target === src) return err("inval");
+    if (target?.kind === "directory") return err("isdir");
+    const no = this.#nameRefused(name);
+    if (no) return err(no);
+    // (What Dropbox has must be what is here; and what is at the new name, if anything, an empty file never saved,
+    // as a program makes before it copies into it: Dropbox's copy replaces nothing.)
+    const usable = (t: FileNode | undefined) => !t || (t.rev === null && t.size === 0 && !t.uploading);
+    if (src.rev === null || src.dirty || src.uploading || src.size <= COPY_SIZE_LEAST || !usable(target) || this.state !== "online") return err("notsup");
+    const toPath = `${this.pathOf(dir)}/${name}`;
+    // (A delete waiting at the new name, or above it, goes first: the copy would meet what it deletes.)
+    if (this.#deletes.size) await this.#deletesFirst(toPath);
+    for (let d: DirNode | null = dir; d; d = d.parent) while (d.making) await d.making;
+    const rev = src.rev;
+    let made: DropboxEntry;
+    try {
+      made = await this.#mutate(() => this.#dbx!.copy(this.pathOf(src), toPath));
+    } catch (e) {
+      this.#o.log(`copying ${this.pathOf(src)} in Dropbox: ${e instanceof Error ? e.message : String(e)}`, 4);
+      return err("notsup");
+    }
+    // Here, as Dropbox made it: at the name as it is now (an empty file made there meanwhile filled, as asked).
+    const now = this.#walk(base, to);
+    target = now.ok ? now.value.node : undefined;
+    if (target?.kind === "directory" || (target && !usable(target))) { this.#synced = 0; return err("io"); }
+    const parent = now.ok ? now.value.parent : dir;
+    let f = target;
+    if (!f) {
+      f = this.#file(name, parent, made);
+      f.mode = src.mode;
+      parent.children.set(key(name), f);
+      parent.mtimeMs = this.#now();
+      told(f, K.create);
+    }
+    this.#queue.delete(f);
+    this.#letGo(f);
+    f.data = null;
+    f.rev = made.rev ?? null;
+    f.hash = made.hash ?? null;
+    f.size = f.rsize = made.size ?? src.size;
+    f.mtimeMs = f.rmtime = made.modified ?? this.#now();
+    f.dirty = false;
+    f.saved = f.version;
+    for (let d: DirNode | null = parent; d; d = d.parent) { d.remote = true; this.#queue.delete(d); }
+    told(f, K.modify);
+    // (A source changed in Dropbox and not yet heard of was copied as it is there: the copy says so, and a look follows.)
+    if (src.rev !== rev || (made.hash && src.hash && made.hash !== src.hash)) this.#synced = 0;
+    this.#saveSoon();
+    this.#report();
+    return ok(undefined);
+  }
+
   async setTime(base: DirNode, path: string, mtimeNs: bigint): Promise<Result<void, FsErrno>> {
     const why = await this.#fresh();
     if (why) return err(why);
@@ -1540,6 +1608,7 @@ export class CloudDir implements FsDescriptorImpl {
   unlinkAt(path: string) { return this.tree.remove(this.node, path, false); }
   removeDirAt(path: string) { return this.tree.remove(this.node, path, true); }
   renameAt(from: string, to: string) { return this.tree.rename(this.node, from, to); }
+  copyAt(from: string, to: string) { return this.tree.copy(this.node, from, to); }
   setTimeAt(path: string, mtimeNs: bigint) { return this.tree.setTime(this.node, path, mtimeNs); }
   setModeAt(path: string, mode: number) { return this.tree.setMode(this.node, path, mode); }
   watchAt(path: string, kinds: number) { return this.tree.watch(this.node, path, kinds); }
@@ -1577,6 +1646,7 @@ export class CloudPrefixDir implements FsDescriptorImpl {
   unlinkAt(path: string) { const [t, r] = this.#root(); return t.remove(r, this.#at(path), false); }
   removeDirAt(path: string) { const [t, r] = this.#root(); return t.remove(r, this.#at(path), true); }
   renameAt(from: string, to: string) { const [t, r] = this.#root(); return t.rename(r, this.#at(from), this.#at(to)); }
+  copyAt(from: string, to: string) { const [t, r] = this.#root(); return t.copy(r, this.#at(from), this.#at(to)); }
   setTimeAt(path: string, mtimeNs: bigint) { const [t, r] = this.#root(); return t.setTime(r, this.#at(path), mtimeNs); }
   setModeAt(path: string, mode: number) { const [t, r] = this.#root(); return t.setMode(r, this.#at(path), mode); }
   watchAt(path: string, kinds: number) { const [t, r] = this.#root(); return t.watch(r, this.#at(path), kinds); }
@@ -1707,7 +1777,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.5.3", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.5.4", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     exports: ["ossys:fs/cloud@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {

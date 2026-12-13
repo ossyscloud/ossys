@@ -8,7 +8,7 @@ import { KernelLog } from "../src/klog.ts";
 import { createPipe } from "../src/pipe.ts";
 import { createTestHost } from "../src/testing.ts";
 
-const FS = "ossys:fs/filesystem@0.5.0";
+const FS = "ossys:fs/filesystem@0.6.0";
 const CON = "ossys:io/console@0.2.0";
 
 /** A descriptor that records what happens to it. */
@@ -73,7 +73,7 @@ describe("call dispatch", () => {
     const before = Probe.dropped;
     await root.value.dropAsync();
     expect(Probe.dropped).toBe(before + 1);
-    await expect(client.invokeAsync(await client.bindAsync("ossys:fs/types@0.5.0|descriptor.stat"), root.value.handle, { name: "stat", js: "stat", params: [], result: null }, []))
+    await expect(client.invokeAsync(await client.bindAsync("ossys:fs/types@0.6.0|descriptor.stat"), root.value.handle, { name: "stat", js: "stat", params: [], result: null }, []))
       .rejects.toMatchObject({ status: "bad-handle" });
   });
 
@@ -145,19 +145,19 @@ describe("interface registry", () => {
     const { client, made } = await setup();
     const core = client.core<KernelCore>();
     const fs = await client.lookupAsync<FsFilesystem>("ossys:fs/filesystem@0.2");
-    // A program built against 0.2.0 asks for its methods by that version, and gets 0.5.0's.
+    // A program built against 0.2.0 asks for its methods by that version, and gets 0.6.0's.
     const old = await core.bindAsync("ossys:fs/filesystem@0.2.0", "root");
     expect(old).toEqual({ ok: true, value: await client.bindAsync(`${FS}|root`) });
     const root = await client.invokeAsync(old.ok ? old.value : 0, fs.handle, interfaces[FS]!.funcs.find((f) => f.name === "root")!, []) as { ok: boolean; value: Stub };
     expect(root.ok).toBe(true);
     const write = await core.bindAsync("ossys:fs/types@0.2.1", "descriptor.write");
     expect(write.ok).toBe(true);
-    const writeDesc = interfaces["ossys:fs/types@0.5.0"]!.resources.descriptor!.methods.find((f) => f.name === "write")!;
+    const writeDesc = interfaces["ossys:fs/types@0.6.0"]!.resources.descriptor!.methods.find((f) => f.name === "write")!;
     expect(await client.invokeAsync(write.ok ? write.value : 0, root.value.handle, writeDesc, [new TextEncoder().encode("old")])).toEqual({ ok: true, value: 3 });
     expect(made[0]!.written).toEqual(["old"]);
     // Built for a newer minor than is here, or another major: refused, as its lookup is.
-    expect(await core.bindAsync("ossys:fs/filesystem@0.6.0", "root")).toEqual({ ok: false, error: "not-found" });
-    expect(await core.lookupAsync("ossys:fs/filesystem@0.6.0")).toEqual({ ok: false, error: "not-found" });
+    expect(await core.bindAsync("ossys:fs/filesystem@0.7.0", "root")).toEqual({ ok: false, error: "not-found" });
+    expect(await core.lookupAsync("ossys:fs/filesystem@0.7.0")).toEqual({ ok: false, error: "not-found" });
     expect(await core.bindAsync("ossys:fs/filesystem@1.0.0", "root")).toEqual({ ok: false, error: "not-found" });
     // An older version still names only methods that exist.
     expect(await core.bindAsync("ossys:fs/filesystem@0.2.0", "nope")).toEqual({ ok: false, error: "not-found" });
@@ -165,7 +165,7 @@ describe("interface registry", () => {
 
   it("fails lookups for incompatible versions and unknown names", async () => {
     const { client } = await setup();
-    await expect(client.lookupAsync("ossys:fs/filesystem@0.6")).rejects.toBeInstanceOf(CallError);
+    await expect(client.lookupAsync("ossys:fs/filesystem@0.7")).rejects.toBeInstanceOf(CallError);
     const core = client.core<KernelCore>();
     expect(await core.lookupAsync("ossys:fs/filesystem@1")).toEqual({ ok: false, error: "not-found" });
     expect(await core.lookupAsync("rubbish")).toEqual({ ok: false, error: "denied" });
@@ -247,7 +247,7 @@ describe("module manager", () => {
     // The lent handle is still the caller's afterwards.
     expect(await modules.runCommandAsync("modules", out.value)).toEqual({ ok: true, value: 0 });
     expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.11\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
-    expect(written()).toMatch(/\d TestFS\s+0\.1\.0\s+kernel\s+ossys:fs\/filesystem@0\.5\.0/);
+    expect(written()).toMatch(/\d TestFS\s+0\.1\.0\s+kernel\s+ossys:fs\/filesystem@0\.6\.0/);
     expect(written()).toMatch(/\d Echo\s+0\.1\.0\s+kernel\s+-\n/);
 
     // Module by module, leaving out modules (TestFS, User) that provide no commands.
@@ -356,7 +356,7 @@ describe("processes", () => {
 
     // Drive the process's end of the call buffer from here, using the async form.
     const proc = new Client(new RingConn(init.sab), interfaces);
-    const stdout = proc.wrap("ossys:fs/types@0.5.0#descriptor", init.stdio[1]!) as unknown as FsDescriptor;
+    const stdout = proc.wrap("ossys:fs/types@0.6.0#descriptor", init.stdio[1]!) as unknown as FsDescriptor;
     expect(await stdout.writeAsync(new TextEncoder().encode("from the process"))).toEqual({ ok: true, value: 16 });
     expect(made[1]!.written).toEqual(["from the process"]);
     // A process may look interfaces up (until per-app grants exist), getting its own handle.
@@ -569,8 +569,8 @@ describe("processes", () => {
     };
     const tree = { openAt: (path: string) => (files[path] ? { ok: true, value: open(path) } : { ok: false, error: "noent" }) };
     expect((await kernel.install({
-      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.5.0"], imports: [] },
-      init: () => ({ exports: { "ossys:fs/fileswitch@0.5.0": { root: () => ({ ok: true, value: tree }) } as never } }),
+      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.6.0"], imports: [] },
+      init: () => ({ exports: { "ossys:fs/fileswitch@0.6.0": { root: () => ({ ok: true, value: tree }) } as never } }),
     })).ok).toBe(true);
     const fs = await client.lookupAsync<FsFilesystem>("ossys:fs/filesystem@0.3");
     const three = async () => { const out: FsDescriptor[] = []; for (let i = 0; i < 3; i++) { const r = await fs.rootAsync(); if (r.ok) out.push(r.value); } return out; };
@@ -609,8 +609,8 @@ describe("processes", () => {
       };
     };
     await kernel.install({
-      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.5.0"], imports: [] },
-      init: () => ({ exports: { "ossys:fs/fileswitch@0.5.0": { root: () => ({ ok: true, value: { openAt: (p: string) => (files[p] ? { ok: true, value: open(p) } : { ok: false, error: "noent" }) } }) } as never } }),
+      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.6.0"], imports: [] },
+      init: () => ({ exports: { "ossys:fs/fileswitch@0.6.0": { root: () => ({ ok: true, value: { openAt: (p: string) => (files[p] ? { ok: true, value: open(p) } : { ok: false, error: "noent" }) } }) } as never } }),
     });
     const off = new Set<string>(), asked: string[] = [];
     expect((await kernel.install({
@@ -647,8 +647,8 @@ describe("processes", () => {
     const files: Record<string, Uint8Array> = { "bin/allowed": WASI_BINARY, "bin/other": WASI_BINARY };
     const ino = (path: string) => BigInt(Object.keys(files).indexOf(path) + 1);
     await kernel.install({
-      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.5.0"], imports: [] },
-      init: () => ({ exports: { "ossys:fs/fileswitch@0.5.0": { root: () => ok({ openAt: (p: string) => {
+      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.6.0"], imports: [] },
+      init: () => ({ exports: { "ossys:fs/fileswitch@0.6.0": { root: () => ok({ openAt: (p: string) => {
         let left: Uint8Array | undefined = files[p];
         return left ? ok({ stat: () => ok({ kind: "regular", size: 0n, mtimeNs: 0n, mode: 0o755, ino: ino(p), dev: 2n, nlink: 1 }), statFs: () => ok({ fsType: "t", label: "t", dev: 2n, blockSize: 1, blocks: 0n, free: 0n, available: 0n, files: 0n, filesFree: 0n, nameMax: 255, readOnly: false }), read: () => { const now = left ?? new Uint8Array(); left = undefined; return ok(now); } }) : err("noent");
       } }) } as never } }),
@@ -683,7 +683,7 @@ describe("processes", () => {
     expect(await mine.killAsync(free.pid, 0)).toEqual({ ok: false, error: "not-found" });
     expect(await mine.getGroupAsync(free.pid)).toEqual({ ok: false, error: "not-found" });
     expect(await mine.killAsync(held.pid, 0)).toEqual({ ok: true, value: undefined });
-    const own = (n: number) => held.proc.wrap("ossys:fs/types@0.5.0#descriptor", n) as unknown as FsDescriptor;
+    const own = (n: number) => held.proc.wrap("ossys:fs/types@0.6.0#descriptor", n) as unknown as FsDescriptor;
     expect(await mine.startAsync("/bin/other", ["other"], [], "/home", [], [], 0)).toEqual({ ok: false, error: "denied" });
     expect(await mine.startAsync("/bin/allowed", ["allowed"], [], "/home", [own(1), own(2), own(3)], [], 0)).toMatchObject({ ok: true });
     const child = new Client(new RingConn(host.started.at(-1)!.init.sab), interfaces);
@@ -791,8 +791,8 @@ describe("lookup grants", () => {
     // granted directory to a program elsewhere.
     const links: Record<string, string> = { "home/link.py": "/apps/Utilities/!TaskList/!Run.py", "apps/Utilities/!TaskList/evil.py": "/home/evil.py" };
     const fileswitch: ModuleDefinition = {
-      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.5.0"], imports: [] },
-      init: () => ({ exports: { "ossys:fs/fileswitch@0.5.0": { root: () => ({ ok: true, value: { realPathAt: (path: string) => ({ ok: true, value: links[path] ?? `/${path}` }) } }) } as never } }),
+      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.6.0"], imports: [] },
+      init: () => ({ exports: { "ossys:fs/fileswitch@0.6.0": { root: () => ({ ok: true, value: { realPathAt: (path: string) => ({ ok: true, value: links[path] ?? `/${path}` }) } }) } as never } }),
     };
     for (const [args, granted] of [[["/bin/python", "/home/link.py"], true], [["/bin/python", "/apps/Utilities/!TaskList/evil.py"], false], [["/bin/python", "/apps/Utilities/!TaskList/!Run.py"], true]] as const) {
       const app = await processRunning([...args]);
@@ -831,7 +831,7 @@ describe("trusted commands", () => {
     const started = s.host.started.at(-1)!.init;
     const proc = new Client(new RingConn(started.sab), interfaces);
     const modules = await proc.lookupAsync<KernelModules>("ossys:kernel/modules@0.2");
-    const out = proc.wrap("ossys:fs/types@0.5.0#descriptor", started.stdio[1]!) as unknown as FsDescriptor;
+    const out = proc.wrap("ossys:fs/types@0.6.0#descriptor", started.stdio[1]!) as unknown as FsDescriptor;
     // A plain program: the trusted command, and the module manager's own powers, are refused; the rest runs.
     expect(await modules.runCommandAsync("power", out)).toEqual({ ok: false, error: "denied" });
     expect(await modules.runCommandAsync("rmkill TestFS", out)).toEqual({ ok: false, error: "denied" });
@@ -895,7 +895,7 @@ describe("waiting on several things: core.first and core.all", () => {
     const root = await (await proc.lookupAsync<FsFilesystem>("ossys:fs/filesystem@0.3")).rootAsync();
     if (!root.ok) throw new Error("no root");
     // (prepare binds the method with a blocking call the first time: bound here first, as this thread is the kernel's.)
-    await proc.bindAsync("ossys:fs/types@0.5.0|descriptor.poll");
+    await proc.bindAsync("ossys:fs/types@0.6.0|descriptor.poll");
     const poll = (d: FsDescriptor, timeoutMs = -1) => proc.prepare(d as unknown as Stub, "poll", [FsReadiness.readable, timeoutMs]);
     const core = proc.core<KernelCore>();
     const first = (ds: FsDescriptor[], timeoutMs: number) => core.firstAsync(ds.map((d) => poll(d).call), timeoutMs);

@@ -9,7 +9,7 @@ import { CloudDir, CloudTree, FRESH_MS, SPACE_FRESH_MS, type CloudCache, type Sa
 import { FakeDropbox } from "./fake-dropbox.ts";
 
 const caller: Caller = { id: 7, kind: "process", name: "sh", onInterrupt: () => () => {} };
-const utf8 = new TextEncoder(), text = new TextDecoder();
+const utf8 = new TextEncoder();
 const value = async <T>(r: unknown): Promise<T> => { const x = await (r as Promise<{ ok: boolean; value?: T; error?: string }>); if (!x.ok) throw new Error(x.error); return x.value as T; };
 const errorOf = async (r: unknown) => { const x = await (r as Promise<{ ok: boolean; error?: string }>); return x.ok ? "ok" : x.error; };
 
@@ -42,10 +42,11 @@ function setUp(dropbox: FakeDropbox, cache: CloudCache | null = null) {
   };
   const read = async (path: string) => {
     const f = await value<FsDescriptorImpl>(root.openAt(path, F.read, 0, caller));
-    const out: number[] = [];
-    for (;;) { const piece = await value<Uint8Array>(f.read(1 << 20, caller)); if (!piece.length) break; out.push(...piece); }
+    const pieces = new TextDecoder();
+    let out = "";
+    for (;;) { const piece = await value<Uint8Array>(f.read(1 << 20, caller)); if (!piece.length) break; out += pieces.decode(piece, { stream: true }); }
     await f.drop?.();
-    return text.decode(new Uint8Array(out));
+    return out + pieces.decode();
   };
   const names = async (path = ".") => (await value<{ name: string }[]>((await value<FsDescriptorImpl>(root.openAt(path, F.read | F.directory, 0, caller))).readDir(caller))).map((e) => e.name).sort();
   const later = () => { clock.t += FRESH_MS + 1; };
@@ -550,5 +551,58 @@ describe("CloudFS reading ahead", () => {
     const again = setUp(dropbox, cache);
     for (let i = 0; i < 20; i++) await again.read(`t/f${String(i).padStart(2, "0")}`);
     expect(downloads()).toBe(0);
+  });
+});
+
+describe("CloudFS copying in Dropbox", () => {
+  it("copies a saved large file there, into the empty file made for it; anything else is the caller's to copy", async () => {
+    const dropbox = new FakeDropbox();
+    const big = "b".repeat(2 * 1024 * 1024);
+    dropbox.touch("/big", big);
+    dropbox.touch("/small", "small");
+    dropbox.touch("/d/old", "old");
+    const { tree, root, write, read, rm, rmdir, names } = setUp(dropbox);
+    await names();
+    const copy = (from: string, to: string) => errorOf(root.copyAt!(from, to, caller));
+    const transfers = () => dropbox.calls.filter((c) => /download|upload/.test(c));
+    // Into an empty file a program has open, as cp does: filled in place, nothing sent from here; and to a new name.
+    const out = await value<FsDescriptorImpl>(root.openAt("copy", F.write | F.create | F.truncate, 0o644, caller));
+    dropbox.calls.length = 0;
+    expect(await copy("big", "copy")).toBe("ok");
+    expect(dropbox.calls.filter((c) => !c.includes("list_folder"))).toEqual(["files/copy_v2"]);
+    expect(await value<{ size: bigint }>(out.stat(caller))).toMatchObject({ size: BigInt(big.length) });
+    await out.drop?.();
+    expect(await copy("big", "new")).toBe("ok");
+    expect(await tree.flush()).toBe(0);
+    expect(transfers()).toEqual([]);
+    expect(dropbox.text("/copy")).toBe(big);
+    expect(await read("new")).toBe(big);
+    // A target behind a queued delete: the delete goes first.
+    await rm("d/old");
+    await rmdir("d");
+    await value(root.createDirAt("d", 0o755, caller));
+    dropbox.calls.length = 0;
+    expect(await copy("big", "d/c")).toBe("ok");
+    expect(dropbox.calls.indexOf("files/delete_v2")).toBeLessThan(dropbox.calls.indexOf("files/copy_v2"));
+    expect(dropbox.files.has("/d/old")).toBe(false);
+    expect(dropbox.text("/d/c")).toBe(big);
+    // Left to the caller: a small file, one changed here and not yet saved, a target of contents, a directory, and a
+    // name taken in Dropbox and not yet seen here.
+    expect(await copy("small", "s2")).toBe("notsup");
+    await write("big", "changed here");
+    expect(await copy("big", "c2")).toBe("notsup");
+    expect(await tree.flush()).toBe(0);
+    dropbox.touch("/big", big);
+    await write("full", "something");
+    dropbox.calls.length = 0;
+    await names();
+    expect(await copy("big", "full")).toBe("notsup");
+    expect(await copy("d", "d2")).toBe("notsup");
+    dropbox.touch("/taken", "theirs");
+    expect(await copy("copy", "taken")).toBe("notsup");
+    expect(await tree.flush()).toBe(0);
+    expect(dropbox.text("/taken")).toBe("theirs");
+    expect(dropbox.text("/full")).toBe("something");
+    expect(dropbox.calls.filter((c) => c.includes("copy"))).toEqual(["files/copy_v2"]); // (refused, at "taken")
   });
 });

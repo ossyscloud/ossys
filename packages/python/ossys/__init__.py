@@ -196,4 +196,4 @@ def handle_of(file):
     an interface method that takes a descriptor. The file keeps ownership: pass it where the
     interface borrows, and do not close() the result."""
     fd = file if isinstance(file, int) else file.fileno()
-    return Handle("ossys:fs/types@0.5.0#descriptor", _ossys.fd_handle(fd))
+    return Handle("ossys:fs/types@0.6.0#descriptor", _ossys.fd_handle(fd))

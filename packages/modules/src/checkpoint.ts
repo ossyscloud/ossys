@@ -22,7 +22,7 @@ const FORMAT = 2;
 const PAGE = 4096;
 /** The open flags the POSIX personality keeps (O_ACCMODE, O_APPEND): how a file is opened again. */
 const O_WRONLY = 1, O_RDWR = 2, O_APPEND = 0o2000;
-const DESCRIPTOR = "ossys:fs/types@0.5.0#descriptor";
+const DESCRIPTOR = "ossys:fs/types@0.6.0#descriptor";
 const CONSOLE = deviceNumber(5, 1);
 const SIGWINCH = 28;
 /** The devices that hold nothing, which a thaw opens again by their paths. */

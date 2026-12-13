@@ -19,6 +19,7 @@ beforeAll(async () => {
     "bin/bash": new URL("bin/bash", out),
     "bin/sh": new URL("bin/sh", out),
     "bin/uname": new URL("bin/coreutils", out),
+    "bin/cp": new URL("bin/coreutils", out),
   };
   s = await bootStack(pythonFiles(files));
   // A confined personality, for programs beginning "\x7fTST" (read at the first question, so written before any).
@@ -504,6 +505,23 @@ for name, head in (("prog", b"\\x7fTST"), ("other", b"\\x7fXYZ")):
       expect(await s.run(`/bin/bash -c "/home/bin/prog a b; PATH=/home/bin:/bin prog c"`)).toBe("emulated /home/bin/prog a b\nemulated /home/bin/prog c\n");
       expect(await s.run(`/bin/bash -c "/home/bin/other 2>&1; echo status=$?"`)).toBe("/bin/bash: line 1: /home/bin/other: Permission denied\nstatus=126\n");
     } finally { await unmount(); }
+  }, 120_000);
+});
+
+describe("cp on a /home kept in a Dropbox", () => {
+  it("has Dropbox copy a large file itself (FICLONE), nothing sent from here; a small one is copied through the program", async () => {
+    const dropbox = new FakeDropbox();
+    dropbox.touch("/big", "x".repeat(2_000_000));
+    dropbox.touch("/small", "small");
+    const unmount = await cloudHome(dropbox, "cpcloud");
+    try {
+      expect(await s.run(`/bin/bash -c "echo /home/*"`)).toBe("/home/big /home/small\n");
+      dropbox.calls.length = 0;
+      expect(await s.run(`/bin/bash -c "cp /home/big /home/big2 && cp /home/small /home/small2 && echo done"`, 60_000)).toBe("done\n");
+    } finally { await unmount(); }
+    expect(dropbox.calls.filter((c) => /copy|upload|download/.test(c))).toEqual(["files/copy_v2", "files/download", "files/upload"]);
+    expect(dropbox.text("/big2")).toBe(dropbox.text("/big"));
+    expect(dropbox.text("/small2")).toBe("small");
   }, 120_000);
 });
 

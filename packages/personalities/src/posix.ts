@@ -349,6 +349,8 @@ const EDEADLK = 35, EOVERFLOW = 75;
 /** The largest file offset (off_t's), where a lock's range must end. */
 const OFF_MAX = (1n << 63n) - 1n;
 const FIONREAD = 0x541b, FIONBIO = 0x5421, FIONCLEX = 0x5450, FIOCLEX = 0x5451;
+/** ioctl(dest, FICLONE, src): the destination made a copy of the source by its filing system (cp tries it first). */
+const FICLONE = 0x40049409;
 /** What a pipe holds before a writer has to wait (the kernel's pipes: packages/kernel/src/pipe.ts), and what is written in one piece. */
 const PIPE_SIZE = 65536, PIPE_BUF = 4096;
 /**
@@ -3148,6 +3150,24 @@ export class Posix {
     }
   }
 
+  /**
+   * FICLONE: the destination's contents made the source's, whole, by the filing system itself where it can (FileSwitch's
+   * copy-at, within one mount: Dropbox copies a file there). EOPNOTSUPP otherwise, and the program copies the bytes.
+   */
+  #clone(outFd: number, inFd: number): number {
+    const dst = this.#fds.get(outFd), src = this.#fds.get(inFd);
+    if (!dst || !src || (src.file.flags & 3) === O.WRONLY || (dst.file.flags & 3) === 0) return -E.BADF;
+    const files = [src.file, dst.file];
+    if (files.some((f) => f.sock || f.dsp || f.virtual || f.listing || f.path === null || this.#kind(f) !== "regular")) return -E.OPNOTSUPP;
+    // (The copy is made by name: each name must still be its descriptor's file.)
+    for (const f of files) {
+      const there = this.#o.root.statAt(f.path!.slice(1) || "."), here = f.desc.stat();
+      if (!there.ok || !here.ok || there.value.ino !== here.value.ino || there.value.dev !== here.value.dev) return -E.OPNOTSUPP;
+    }
+    const r = optionalCall(() => this.#o.root.copyAt(src.file.path!.slice(1), dst.file.path!.slice(1)), () => err("notsup" as FsErrno));
+    return r.ok ? 0 : r.error === "xdev" ? -E.XDEV : -E.OPNOTSUPP;
+  }
+
   #terminal(fd: number, request: number, arg: number): number {
     const entry = this.#fds.get(fd);
     if (!entry) return -E.BADF;
@@ -3157,6 +3177,7 @@ export class Posix {
       return 0;
     }
     if (request === FIOCLEX || request === FIONCLEX) { entry.cloexec = request === FIOCLEX; return 0; }
+    if (request === FICLONE) return this.#clone(fd, arg);
     if (entry.file.dsp) return this.#dspIoctl(entry.file, request, arg);
     if (entry.file.sock) {
       if (request !== FIONREAD) return -E.NOTTY;

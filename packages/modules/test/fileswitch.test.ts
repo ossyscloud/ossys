@@ -342,6 +342,28 @@ describe("links", () => {
     expect(await root.removeDirAtAsync("home/etc")).toEqual({ ok: false, error: "notdir" });
   });
 
+  it("has a filing system make a copy itself only within one mount; one that makes none, notsup", async () => {
+    const asked: string[] = [];
+    const copier = (name: string): ModuleDefinition => ({
+      manifest: { title: name, version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+      async init(ctx) {
+        const dir = { kind: "directory" as const, size: 0n, mtimeNs: 0n, mode: 0o755, ino: 1n, dev: 11n, nlink: 1 };
+        const top: Partial<FsDescriptorImpl> = { statAt: () => ok(dir), copyAt: (from, to) => { asked.push(`${name} ${from} ${to}`); return ok(undefined); } };
+        await (await ctx.lookup("ossys:fs/fileswitch@0.3")).registerAsync(name, top as never);
+        return {};
+      },
+    });
+    for (const name of ["cpa", "cpb"]) {
+      expect((await kernel.install(copier(name))).ok).toBe(true);
+      await root.createDirAtAsync(`home/${name}`, 0o755);
+      expect(await fsw.mountAsync(`/home/${name}`, name, false)).toEqual({ ok: true, value: undefined });
+    }
+    expect(await root.copyAtAsync("home/cpa/x", "home/cpa/y")).toEqual({ ok: true, value: undefined });
+    expect(await root.copyAtAsync("home/cpa/x", "home/cpb/y")).toEqual({ ok: false, error: "xdev" });
+    expect(await root.copyAtAsync("home/d/f", "home/g")).toEqual({ ok: false, error: "notsup" });
+    expect(asked).toEqual(["cpa x y"]);
+  });
+
   it("keeps hard links on one volume, with a true link count", async () => {
     expect(await root.linkAtAsync("home/d/f", "home/hard")).toEqual({ ok: true, value: undefined });
     expect(await root.statAtAsync("home/d/f")).toMatchObject({ value: { nlink: 2 } });

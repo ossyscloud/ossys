@@ -343,8 +343,8 @@ class OpfsDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "OPFSFS", version: "0.5.0", kind: "js", entry: "modules/opfsfs", isolation: "kernel",
-    exports: ["ossys:fs/filesystem@0.5.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "OPFSFS", version: "0.6.0", kind: "js", entry: "modules/opfsfs", isolation: "kernel",
+    exports: ["ossys:fs/filesystem@0.6.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx) {
     const storage = (globalThis as { navigator?: { storage?: { getDirectory?: () => Promise<FileSystemDirectoryHandle> } } }).navigator?.storage;
@@ -355,7 +355,7 @@ export default {
     const offered = await fileswitch.registerAsync("opfsfs", new OpfsDir(fs, [home], []) as never);
     if (!offered.ok) throw new Error(`FileSwitch refused the registration (${offered.error})`);
     return {
-      exports: { "ossys:fs/filesystem@0.5.0": { root: () => ok(new OpfsDir(fs, [home], [])) } },
+      exports: { "ossys:fs/filesystem@0.6.0": { root: () => ok(new OpfsDir(fs, [home], [])) } },
       async final() {
         await fileswitch.unregisterAsync("opfsfs");
         fs.closeAll();

@@ -56,7 +56,7 @@ export function reachOf(caller: Caller | undefined, abs: readonly string[]): "rw
 }
 
 /** A file opened for reading where a confined caller may not change things, on a filing system that may: it refuses every change, fchmod's too. */
-const READ_ONLY = new Set(["write", "setSize", "setModeAt", "setTimeAt", "setTimesAt", "setLinkTimeAt", "createDirAt", "unlinkAt", "removeDirAt", "renameAt", "linkAt", "symlinkAt", "makeNodeAt"]);
+const READ_ONLY = new Set(["write", "setSize", "setModeAt", "setTimeAt", "setTimesAt", "setLinkTimeAt", "createDirAt", "unlinkAt", "removeDirAt", "renameAt", "linkAt", "copyAt", "symlinkAt", "makeNodeAt"]);
 function readOnlyFile(file: FsDescriptor): object {
   return new Proxy({}, { get: (_, k) => (typeof k !== "string" ? undefined : READ_ONLY.has(k) ? () => err("rofs")
     : k === "drop" ? () => file.dropAsync() : (...a: unknown[]) => (file as unknown as Record<string, (...b: unknown[]) => unknown>)[`${k}Async`]?.(...a.slice(0, -1))) });
@@ -618,6 +618,10 @@ class TreeDir implements FsDescriptorImpl {
   linkAt(oldPath: string, newPath: string, caller?: Caller) {
     return this.#two(oldPath, newPath, caller, (root, from, to) => optional(() => root.linkAtAsync(from, to), () => err("perm")));
   }
+  /** A copy the filing system makes itself: only within one mount (`xdev` across two); `notsup` from one that makes none. */
+  copyAt(oldPath: string, newPath: string, caller?: Caller) {
+    return this.#two(oldPath, newPath, caller, (root, from, to) => optional(() => root.copyAtAsync(from, to), () => err("notsup")));
+  }
 
   read() { return err("isdir" as const); }
   write() { return err("isdir" as const); }
@@ -630,8 +634,8 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.5.3", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
-    exports: ["ossys:fs/fileswitch@0.5.0", "ossys:fs/locks@0.5.0"], imports: [],
+    title: "FileSwitch", version: "0.6.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    exports: ["ossys:fs/fileswitch@0.6.0", "ossys:fs/locks@0.6.0"], imports: [],
     commands: [
       { name: "mounts", syntax: "*mounts", help: "Lists what is mounted where." },
       { name: "mount", syntax: "*mount <path> <filing system> [ro]", help: "Mounts a filing system at a path.", trusted: true },
@@ -694,7 +698,7 @@ export default {
 
     return {
       exports: {
-        "ossys:fs/fileswitch@0.5.0": {
+        "ossys:fs/fileswitch@0.6.0": {
           root: () => ok(new TreeDir(fsw, [])),
           register(name, root, caller) {
             if (!/^[a-z][a-z0-9-]*$/.test(name)) return err("inval");
@@ -725,7 +729,7 @@ export default {
           watcher: () => new Watcher((path, follow, caller) => tree.resolveWatch(path, follow, caller)) as never,
         },
         // Advisory locks, for every filing system, by file identity.
-        "ossys:fs/locks@0.5.0": createLocks(),
+        "ossys:fs/locks@0.6.0": createLocks(),
       },
       async command(name, tail, out) {
         const [a = "", b = "", c = ""] = tail.split(/\s+/);

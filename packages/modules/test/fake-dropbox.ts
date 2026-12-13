@@ -240,6 +240,14 @@ export class FakeDropbox {
         const entries = this.#jobs.get(p("async_job_id"));
         return entries ? json({ ".tag": "complete", entries }) : fail("invalid_async_job_id");
       }
+      case "files/copy_v2": {
+        // (Files only: what OSSys asks of it.)
+        const from = p("from_path"), to = p("to_path");
+        if (this.files.has(to.toLowerCase()) || this.folders.has(to.toLowerCase())) return fail("to/conflict/file");
+        const f = this.files.get(from.toLowerCase());
+        if (!f) return fail("from_lookup/not_found");
+        return json({ metadata: this.meta(this.#put(to, f.data, f.modified)) });
+      }
       case "files/move_v2": {
         const from = p("from_path"), to = p("to_path"), lower = from.toLowerCase();
         if (this.files.has(to.toLowerCase()) || this.folders.has(to.toLowerCase())) return fail("to/conflict/file");
