@@ -2668,7 +2668,7 @@ test("the OSSys menu has System info; a message box shows whose message it is", 
   await expect(entry.locator(".menu-info")).toContainText(/Browser: (Chrome|Firefox) \d+/);
   await expect(entry.locator(".menu-info")).toContainText(/Time zone: \S+/);
   // (Headless Chromium has SwiftShader; headless Firefox here has llvmpipe through the container's X display, or none.)
-  await expect(entry.locator(".menu-info")).toContainText(/Graphics: (OpenGL ES 3\.0 on WebGL 2( \(.+\))?|none \(no WebGL 2\))/);
+  await expect(entry.locator(".menu-info")).toContainText(/Graphics: (OpenGL ES 3\.0 on WebGL 2( \(.+\))?|software \(no WebGL 2\))/);
   // Check for updates: the dev server has no service worker, and the box says so plainly.
   await page.locator('.menu .entry[data-text="Check for updates"]').click();
   await expect(box(page).locator("p")).toHaveText("Could not check for updates: this page has no service worker to update (as under the development server).");

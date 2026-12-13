@@ -189,7 +189,7 @@ function rendererName(text: string): string {
  * have it here have it in workers too.)
  */
 function graphicsOfThisBrowser(): string {
-  const none = "none (no WebGL 2)";
+  const none = "software (no WebGL 2)";
   try {
     if (typeof OffscreenCanvas === "undefined") return none;
     const gl = new OffscreenCanvas(1, 1).getContext("webgl2");
