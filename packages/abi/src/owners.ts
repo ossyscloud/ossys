@@ -13,7 +13,7 @@ const VIRTUAL_DEV = 1n, IMAGE_DEV = 2n, DEVFS_DEV = 3n;
 
 /** The major device number of a group's directory of the image; its minor is the group's gid. */
 export const GROUP_IMAGE_MAJOR = 2n;
-/** The gid a group's directory reports to one who is not in it (whose gid OSSys is not told): `nogroup`. */
+/** `nogroup`'s gid, which /etc/group lists and no group of a gate's may have. */
 export const NO_GROUP = 65534;
 
 /** The device number of a group's directory of the image. */

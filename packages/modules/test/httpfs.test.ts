@@ -329,7 +329,7 @@ describe("HTTPFS module", () => {
     const { vi } = await import("vitest");
     const out = mkdtempSync(join(tmpdir(), "img-"));
     const f = (path: string) => ({ path, data: enc(path), mode: 0o644 });
-    const built = buildImage([f("etc/motd"), f("g/research/notes"), f("g/research/sub/x")], out, [], ["etc"], {}, { "g/research": { group: "research" } });
+    const built = buildImage([f("etc/motd"), f("g/open"), f("g/research/notes"), f("g/research/sub/x"), f("h/only/y")], out, [], ["etc"], {}, { "g/research": { group: "research" }, "h/only": { group: "research" } });
     const fetched: string[] = [];
     vi.stubGlobal("fetch", async (url: URL) => {
       const path = new URL(url).pathname.replace("/img/", "");
@@ -352,7 +352,11 @@ describe("HTTPFS module", () => {
           const o = await root.value.openAtAsync(path, FsOpenFlags.read, 0);
           return o.ok ? new TextDecoder().decode(((await o.value.readAsync(100)) as { value: Uint8Array }).value) : o.error;
         };
-        return { stat: (path: string) => root.value.statAtAsync(path), read, root: root.value };
+        const list = async (path: string) => {
+          const d = await root.value.openAtAsync(path, FsOpenFlags.read | FsOpenFlags.directory, 0);
+          return d.ok ? ((await d.value.readDirAsync()) as { value: { name: string }[] }).value.map((e) => e.name).sort() : d.error;
+        };
+        return { stat: (path: string) => root.value.statAtAsync(path), read, list, root: root.value };
       };
       const member = await as("groups=research.5000");
       expect(await member.stat("g/research")).toMatchObject({ value: { kind: "directory", mode: 0o550, dev: groupImageDev(5000) } });
@@ -362,11 +366,14 @@ describe("HTTPFS module", () => {
       // /etc/group names the user's groups.
       const group = await member.root.openAtAsync("etc/group", FsOpenFlags.read, 0);
       expect(new TextDecoder().decode(((await (group as { value: import("@ossys/abi").FsDescriptor }).value.readAsync(200)) as { value: Uint8Array }).value)).toBe("root:x:0:\nann:x:1001:\nresearch:x:5000:ann\nnogroup:x:65534:\n");
-      // Not a member: the name is seen, as nogroup's, and nothing in it is asked of the server.
+      expect(await member.list("g")).toEqual(["open", "research"]);
+      // Not a member: the directory is not there at all (nor one made only to hold it), and nothing of it is asked of the server.
       fetched.length = 0;
-      const other = await as("");
-      expect(await other.stat("g/research")).toMatchObject({ value: { mode: 0o550, dev: groupImageDev(NO_GROUP) } });
-      expect(await other.read("g/research/notes")).toBe("access");
+      const other = await as("groups=art.5001");
+      expect(await other.list("g")).toEqual(["open"]);
+      expect([await member.list(""), await other.list("")]).toEqual([["etc", "g", "h"], ["etc", "g"]]);
+      for (const path of ["g/research", "g/research/notes", "g/research/sub/x", "h", "h/only"]) expect(await other.stat(path), path).toEqual({ ok: false, error: "noent" });
+      expect(await other.read("g/research/notes")).toBe("noent");
       expect(fetched.filter((p) => p.includes(built.pieces["g/research"]!.hash))).toEqual([]);
       expect(userBits(0o550, groupImageDev(NO_GROUP), "directory", undefined, [])).toBe(0);
       // allusers is not counted among the 32 a user may be in, wherever the cookie puts it.

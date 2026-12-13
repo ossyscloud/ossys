@@ -339,7 +339,6 @@ class TreeDir implements FsDescriptorImpl {
     const name = abs[1]!, u = this.#fsw.user ?? { name: "user", uid: 1000, gid: 1000 };
     const gecos = u.name === "guest" ? "OSSys guest" : u.name;
     const text = name === "passwd" ? `root:x:0:0:root:/:/bin/bash\n${u.name}:x:${u.uid}:${u.gid}:${gecos}:/home:/bin/bash\n`
-      // (A group's directory of the image shows `nogroup` to one not in its group.)
       : name === "group" ? `root:x:0:\n${u.name}:x:${u.gid}:\n${this.#fsw.groups.map((g) => `${g.name}:x:${g.gid}:${u.name}\n`).join("")}nogroup:x:${NO_GROUP}:\n`
       : await this.#mtab();
     return new MadeFile(text, MADE.get(name)!);

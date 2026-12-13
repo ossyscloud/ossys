@@ -10,7 +10,7 @@
 // Its argument is the URL of the image directory (holding manifest.json and blobs/); with no network, a production
 // build's page names the manifest it was built with (`image=`), and only that one is used (ImageOptions). The
 // reading and keeping of the manifest and blobs is shared with the page (packages/abi/src/image.ts).
-import { err, FsOpenFlags, groupImageDev, ImageStore, NO_GROUP, ok, openBlobCache, parseGroups, SignedOutError, type BlobCache, type FsDescriptorImpl, type FsDirEntry, type FsFsStat, type FsErrno, type FsLinkFound, type FsStat, type ImageOptions, type Manifest, type ManifestFile, type ManifestPiece, type MaybePromise, type Result } from "@ossys/abi";
+import { err, FsOpenFlags, groupImageDev, ImageStore, ok, openBlobCache, parseGroups, SignedOutError, type BlobCache, type FsDescriptorImpl, type FsDirEntry, type FsFsStat, type FsErrno, type FsLinkFound, type FsStat, type ImageOptions, type Manifest, type ManifestFile, type ManifestPiece, type MaybePromise, type Result } from "@ossys/abi";
 import type { ModuleDefinition } from "@ossys/kernel";
 export type { BlobCache };
 
@@ -18,10 +18,9 @@ export type { BlobCache };
 interface FileNode { kind: "regular"; ino: bigint; file: ManifestFile; dev?: bigint }
 /**
  * `piece`: what is in it is listed in that piece of the list (format 5), not yet read. `mode`: a group's
- * directory's own, from its piece's entry; `closed`: that group is not one of the user's, so the piece is
- * not read (the gate would refuse it) and nothing in it can be reached.
+ * directory's own, from its piece's entry.
  */
-interface DirNode { kind: "directory"; ino: bigint; entries: Map<string, Node>; piece?: string; dev?: bigint; mode?: number; closed?: boolean }
+interface DirNode { kind: "directory"; ino: bigint; entries: Map<string, Node>; piece?: string; dev?: bigint; mode?: number }
 interface LinkNode { kind: "symlink"; ino: bigint; target: string; dev?: bigint }
 type Node = FileNode | DirNode | LinkNode;
 
@@ -129,10 +128,13 @@ export class HttpFs extends ImageStore {
     for (const [path, file] of Object.entries(list.files)) place(path, (ino) => ({ kind: "regular", ino, file, ...own }));
     for (const [path, target] of Object.entries(list.links ?? {})) place(path, (ino) => ({ kind: "symlink", ino, target, ...own }));
     for (const [dir, ref] of Object.entries(list.pieces ?? {})) {
-      // A group's directory: root's, in that group (`nogroup` to one not in it), its mode as declared
-      // (read-only). Its name is seen by all; what is in it only by the group's members.
+      // A group's directory: root's, in that group, its mode as declared (read-only), and there only for
+      // the group's members. To anyone else it is not in the tree at all: not listed, "no such file" when
+      // named, and its piece never asked for (the gate would refuse it). A directory made only to hold
+      // it is left out with it.
       const gid = ref.group === undefined ? undefined : this.#groups.get(ref.group);
-      const group = ref.group === undefined ? own : { dev: groupImageDev(gid ?? NO_GROUP), mode: (ref.mode ?? 0o750) & 0o7555, ...(gid === undefined ? { closed: true } : {}) };
+      if (ref.group !== undefined && gid === undefined) continue;
+      const group = gid === undefined ? own : { dev: groupImageDev(gid), mode: (ref.mode ?? 0o750) & 0o7555 };
       place(dir, (ino) => ({ kind: "directory", ino, entries: new Map(), piece: dir, ...group }), dir);
     }
   }
@@ -148,7 +150,6 @@ export class HttpFs extends ImageStore {
   /** Reads the piece of the list `dir` is waiting for: ok, or why it could not be had. */
   async open(dir: DirNode): Promise<Result<true, FsErrno>> {
     if (dir.piece === undefined) return ok(true);
-    if (dir.closed) return err("access");
     try {
       await this.reach(dir.piece);
       this.readSucceeded();
@@ -272,7 +273,7 @@ class ImageDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "HTTPFS", version: "0.5.3", kind: "js", entry: "modules/httpfs", isolation: "kernel",
+    title: "HTTPFS", version: "0.5.4", kind: "js", entry: "modules/httpfs", isolation: "kernel",
     exports: ["ossys:fs/filesystem@0.5.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {
