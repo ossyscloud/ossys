@@ -37,7 +37,7 @@ test("boots to the desktop, with the Terminal app on the icon bar", async ({ pag
   await expect(windows(page)).toHaveCount(0);
   await expect(page.locator('#iconbar .icon[data-icon-name="OSSys"]')).toBeVisible();
   // The Supervisor started the desktop and is waiting at its prompt behind it.
-  await expect(page.locator("#console-text")).toHaveText(/^OSSys v1\.2\.7(_\d+)? supervisor\n\n\*$/);
+  await expect(page.locator("#console-text")).toHaveText(/^OSSys v1\.3\.0(_\d+)? supervisor\n\n\*$/);
 });
 
 test("a click on Terminal opens a window with a shell; each window has its own", async ({ page }) => {
@@ -638,7 +638,7 @@ test("the OSSys menu: Info shows the version, Shutdown stops everything, Restart
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeHidden();
   await page.locator('.menu .entry[data-text="Info"]').hover();
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeVisible();
-  await expect(page.locator('.menu .entry[data-text="Info"] .menu-info p')).toHaveText(["About this program", "Name: OSSys", "Purpose: A lightweight operating system in the browser", "Licence: BSD-3-Clause", "Others' notices: /THIRD-PARTY-NOTICES.txt (the page), /usr/share/doc/LICENCES (programs)", /^Version: 1\.2\.7(_\d+)?$/]);
+  await expect(page.locator('.menu .entry[data-text="Info"] .menu-info p')).toHaveText(["About this program", "Name: OSSys", "Purpose: A lightweight operating system in the browser", "Licence: BSD-3-Clause", "Others' notices: /THIRD-PARTY-NOTICES.txt (the page), /usr/share/doc/LICENCES (programs)", /^Version: 1\.3\.0(_\d+)?$/]);
   // Sessions are kept in /home: with /home in memory only, Suspend... says so instead of asking for a name.
   await page.locator('.menu .entry[data-text="Suspend..."]').click();
   await expect(box(page)).toContainText("while /home is in memory only");
@@ -1360,7 +1360,7 @@ test("supervisor in a Terminal window gives the * prompt in that window, not on 
   const before = (await page.locator("#console-text").textContent()) ?? "";
   await page.keyboard.type("supervisor");
   await page.keyboard.press("Enter");
-  await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.2\.7(_\d+)? supervisor\n\n\*$/);
+  await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.3\.0(_\d+)? supervisor\n\n\*$/);
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
   await expect(textOf(term)).toHaveText(/\/home {2}ramfs {10}MemFS\n[^]*\*$/);
@@ -1909,6 +1909,31 @@ test("the Filer's and Task Manager's applications: run by hand they ask the runn
   await bar.locator('.icon[data-icon-name="Home"]').click();
   await expect(viewer(page, "/tmp")).toHaveCount(1);
   await expect.poll(() => page.evaluate(() => Object.values(localStorage).join("\n"))).toContain("/apps/!Filer:Home=/tmp");
+});
+
+test("the Filer answers a click made as the desktop shows at once, while it sets up the applications, and its viewer shows their sprites once they are set up", async ({ page }) => {
+  test.setTimeout(120_000);
+  // Files opens /apps/Games, whose games bring their own sprites in their !Boot; it is clicked the moment the desktop shows.
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("set")) { localStorage.setItem("ossys-options", JSON.stringify([["iconbar.layout", "/apps/!Filer:Files=/apps/Games\n/apps/!Filer:Apps\n/apps/!Terminal\n|"]])); sessionStorage.setItem("set", "1"); }
+    const w = window as unknown as { __early?: { srcs: string[] } };
+    let clicked = false;
+    new MutationObserver(() => {
+      const icon = document.querySelector<HTMLElement>('#iconbar .icon[data-icon-name="Files"]');
+      if (!clicked && document.body?.dataset.view === "desktop" && icon) { clicked = true; icon.click(); }
+      const games = [...document.querySelectorAll<HTMLElement>('.window[data-kind="icons"] .item')].filter((el) => /^!(Mechanism|Patience|Puzzle|Scrapyard)$/.test(el.querySelector("span")?.textContent ?? ""));
+      if (!w.__early && games.length === 4) w.__early = { srcs: games.map((el) => el.querySelector("img")!.src) };
+    }).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  await page.goto("/");
+  const games = viewer(page, "/apps/Games");
+  await expect(games).toHaveCount(1, { timeout: 60_000 });
+  const early = await (await page.waitForFunction(() => (window as unknown as { __early?: { srcs: string[] } }).__early)).jsonValue() as { srcs: string[] };
+  // Shown before the Games directory was set up: each game still has the plain application sprite.
+  expect(new Set(early.srcs).size).toBe(1);
+  // Then the set-up reaches them, and the viewer shows each game's own.
+  const now = () => games.locator(".item img").evaluateAll((els, names) => els.filter((el) => names.includes(el.parentElement?.querySelector("span")?.textContent ?? "")).map((el) => (el as HTMLImageElement).src), ["!Mechanism", "!Patience", "!Puzzle", "!Scrapyard"]);
+  await expect.poll(async () => { const srcs = await now(); return srcs.length === 4 && srcs.every((src) => src !== early.srcs[0]) && new Set(srcs).size === 4; }, { timeout: 30_000 }).toBe(true);
 });
 
 test("Apps is an application of its own: a bar stored with the Filer's old Apps entry still shows it, a click opens /apps, and filer barname names an application on the bar", async ({ page }) => {
@@ -3120,7 +3145,7 @@ test("Configure ▸ System lists the personalities, POSIX always on; one turned 
   // Two lists: those enabled, with Disable greyed until a row that may be disabled is chosen (never POSIX's), and those disabled.
   const row = (list: string, text: RegExp) => pane.locator(`input[data-name="${list}"]`).and(pane.locator("label", { hasText: text }).locator("input"));
   const disable = pane.locator('button[data-name="pers-disable"]');
-  await expect(row("pers-on", /^POSIX programs \(1\.2\.7\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
+  await expect(row("pers-on", /^POSIX programs \(1\.3\.0\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
   await expect(pane.locator('input[data-name="pers-off"]')).toHaveCount(0);
   await expect(disable).toBeDisabled();
   // (The Terminal may lie over the pane: its controls are worked where they are.)
