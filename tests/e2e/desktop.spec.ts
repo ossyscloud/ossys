@@ -865,7 +865,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(question).toContainText("Delete the session 'Old build'?");
     await question.locator("button", { hasText: "Delete" }).click();
     await expect(listed).toHaveCount(1, { timeout: 20_000 });
-    expect(dropbox.text("/!Boot/snapshots/Old build/session.json") ?? null).toBeNull();
+    // (Deleted in Dropbox behind, a moment after it is gone from the list.)
+    await expect.poll(() => dropbox.text("/!Boot/snapshots/Old build/session.json") ?? null, { timeout: 30_000 }).toBeNull();
     // New session: the desktop afresh, the session kept. Renamed there (as Configure's Checkpointing does, by the Filer),
     // its frozen programs sealed again for the new name; and kept after it is resumed (sessions.keep, Checkpointing's option).
     await chooser.locator('.buttons button[data-do="new"]').click();
@@ -1797,7 +1798,8 @@ test("a window made narrow keeps its controls inside: toolbar rows wrap, the wor
     const grip = (await win.locator(".resize").boundingBox())!;
     await page.mouse.move(grip.x + 8, grip.y + 8);
     await page.mouse.down();
-    await page.mouse.move(grip.x + 8 + dx, grip.y + 8 + dy, { steps: 6 });
+    // (Not past the page's edge: Firefox then gives the next press a stale position.)
+    await page.mouse.move(Math.max(1, grip.x + 8 + dx), Math.max(1, grip.y + 8 + dy), { steps: 6 });
     await page.mouse.up();
   };
   // Configure's Icon bar section: a viewer whose toolbar holds its choices and buttons.
@@ -3127,6 +3129,8 @@ test("Configure ▸ System lists the personalities, POSIX always on; one turned 
   // (A list scrolled down stays where it is when a row is clicked and the form's controls are made again.)
   await page.addStyleTag({ content: ".form-body .side-by-side > fieldset.control.radio { max-height: 2.5em !important; min-height: 0 !important; }" });
   const enabled = pane.locator("fieldset.control.radio").first();
+  // (Laid out, and overflowing the small height, before it is scrolled.)
+  await expect.poll(() => enabled.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(12);
   await enabled.evaluate((el) => { el.scrollTop = 12; });
   await row("pers-on", /^Node\.js programs/).dispatchEvent("click");
   await expect(disable).toBeEnabled();
