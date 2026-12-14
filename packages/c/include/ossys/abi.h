@@ -3565,7 +3565,7 @@ static inline int ossys_net_local_send_datagram(ossys_handle self, const char *k
 
 /* ---- ossys:system/personalities@0.2.0 ------------------------------------------------ */
 
-/* The personalities: the ways OSSys runs programs of different kinds, each described by a manifest in /usr/lib/personalities and turned on or off in Configure ▸ System (the stored option `personalities.off`, names comma-separated). An in-worker personality is a shim of the system's that answers a program's imports in its worker (POSIX, WASI, Node); a confined one is an ordinary program started for the files it recognises (an emulator, say). Turning one off refuses new starts only: what runs carries on. The Personalities module exports it; the kernel asks it only for a start that is not a POSIX program's, and (0.2.0) for a confined personality's reach. */
+/* The personalities: the ways OSSys runs programs of different kinds, each described by a manifest in /usr/lib/personalities and turned on or off in Configure > System (the stored option `personalities.off`, names comma-separated). An in-worker personality is a shim of the system's that answers a program's imports in its worker (POSIX, WASI, Node); a confined one is an ordinary program started for the files it recognises (an emulator, say). Turning one off refuses new starts only: what runs carries on. The Personalities module exports it; the kernel asks it only for a start that is not a POSIX program's, and (0.2.0) for a confined personality's reach. */
 #define OSSYS_SYSTEM_PERSONALITIES "ossys:system/personalities@0.2"
 
 /* Every personality whose manifest there is, the system's first. */
@@ -3589,7 +3589,7 @@ static inline int ossys_system_personalities_recognise(ossys_handle self, const 
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure ▸ System ▸ Personalities)"); none if it may. */
+/* Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure > System > Personalities)"); none if it may. */
 static inline int ossys_system_personalities_refused(ossys_handle self, const char *name, ossys_string_option_t *out) {
   static uint32_t method_;
   if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.2.0", "refused"))) return -1;

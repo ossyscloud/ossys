@@ -1262,13 +1262,13 @@ export interface SystemConfinement {
   commands: string[];
 }
 
-/** The personalities: the ways OSSys runs programs of different kinds, each described by a manifest in /usr/lib/personalities and turned on or off in Configure ▸ System (the stored option `personalities.off`, names comma-separated). An in-worker personality is a shim of the system's that answers a program's imports in its worker (POSIX, WASI, Node); a confined one is an ordinary program started for the files it recognises (an emulator, say). Turning one off refuses new starts only: what runs carries on. The Personalities module exports it; the kernel asks it only for a start that is not a POSIX program's, and (0.2.0) for a confined personality's reach. */
+/** The personalities: the ways OSSys runs programs of different kinds, each described by a manifest in /usr/lib/personalities and turned on or off in Configure > System (the stored option `personalities.off`, names comma-separated). An in-worker personality is a shim of the system's that answers a program's imports in its worker (POSIX, WASI, Node); a confined one is an ordinary program started for the files it recognises (an emulator, say). Turning one off refuses new starts only: what runs carries on. The Personalities module exports it; the kernel asks it only for a start that is not a POSIX program's, and (0.2.0) for a confined personality's reach. */
 export interface SystemPersonalities extends Handle {
   /** Every personality whose manifest there is, the system's first. */
   list(): SystemPersonality[];
   /** The words a file is started with, as a "#!" line's (the file's path and its arguments follow them), if a personality recognises it by its name (`name`, its leaf) and its first bytes (`head`, at most 256): its program, or, while it is turned off, a command that says so and fails. `not-found` if none does. Never asked of WebAssembly or a "#!" script. */
   recognise(name: string, head: Uint8Array): string[];
-  /** Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure ▸ System ▸ Personalities)"); none if it may. */
+  /** Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure > System > Personalities)"); none if it may. */
   refused(name: string): string | undefined;
   /** What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name. */
   confinement(name: string): SystemConfinement;

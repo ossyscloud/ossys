@@ -1,7 +1,7 @@
 package ossys:system@0.2.0;
 
 /// The personalities: the ways OSSys runs programs of different kinds, each described by a manifest in
-/// /usr/lib/personalities and turned on or off in Configure ▸ System (the stored option `personalities.off`, names
+/// /usr/lib/personalities and turned on or off in Configure > System (the stored option `personalities.off`, names
 /// comma-separated). An in-worker personality is a shim of the system's that answers a program's imports in its
 /// worker (POSIX, WASI, Node); a confined one is an ordinary program started for the files it recognises (an emulator,
 /// say). Turning one off refuses new starts only: what runs carries on. The Personalities module exports it; the kernel
@@ -48,8 +48,8 @@ interface personalities {
   /// or, while it is turned off, a command that says so and fails. `not-found` if none does. Never asked of
   /// WebAssembly or a "#!" script.
   recognise: func(name: string, head: list<u8>) -> result<list<string>, personality-error>;
-  /// Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure ▸
-  /// System ▸ Personalities)"); none if it may.
+  /// Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure >
+  /// System > Personalities)"); none if it may.
   refused: func(name: string) -> option<string>;
   /// What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as
   /// its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds

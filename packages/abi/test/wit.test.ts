@@ -57,6 +57,10 @@ describe("bindings generator", () => {
   const sources = readdirSync(dir).filter((f) => f.endsWith(".wit")).sort()
     .map((f) => ({ file: `wit/${f}`, text: readFileSync(new URL(f, dir), "utf8") }));
 
+  it("generates ASCII only: one other character makes the whole source two-byte for every process that loads it", () => {
+    expect(generate(sources)).not.toMatch(/[^\t\n -~]/);
+  });
+
   it("matches the checked-in generated/abi.ts", () => {
     expect(generate(sources)).toBe(readFileSync(new URL("../generated/abi.ts", import.meta.url), "utf8"));
   });
