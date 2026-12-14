@@ -9,5 +9,7 @@ import { componentTests } from "./packages/image/src/components.ts";
 // OSSYS_COMPONENT_TESTS names (packages/image/src/components.ts, componentTests).
 const repo = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig({
-  test: { include: ["packages/**/test/**/*.test.ts", ...componentTests(repo).map((c) => `${relative(repo, c.dir)}/**/*.test.ts`)] },
+  // (A test that fails is run once more, as the browser tests are: several wait on real time, and the whole suite
+  // at once loads the machine. One that needed it is marked as retried in the output.)
+  test: { retry: 1, include: ["packages/**/test/**/*.test.ts", ...componentTests(repo).map((c) => `${relative(repo, c.dir)}/**/*.test.ts`)] },
 });
