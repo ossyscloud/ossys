@@ -61,7 +61,7 @@ test("*modules lists modules, and one can be loaded and killed at run time", asy
   await boot(page);
   const listing = await run(page, "*modules");
   expect(listing).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports/);
-  expect(listing).toMatch(/1 Kernel\s+0\.7\.11\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
+  expect(listing).toMatch(/1 Kernel\s+0\.7\.12\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
   expect(listing).toMatch(/2 FileSwitch\s+0\.6\.1\s+kernel\s+ossys:fs\/fileswitch@0\.6\.0/);
   expect(listing).toMatch(/3 HTTPFS\s+0\.6\.0\s+kernel\s+ossys:fs\/filesystem@0\.6\.0/);
   expect(listing).toMatch(/4 MemFS\s+0\.6\.0\s+kernel\s+ossys:fs\/filesystem@0\.6\.0/);

@@ -150,7 +150,8 @@ interface Proc {
   resume: (() => void)[];
   /** Memory images sent by its worker ahead of a fork call. */
   images: ForkImage[];
-  imageWaiter: (() => void) | null;
+  /** Fork calls waiting for an image (with threads, each of a freeze's threads makes one). */
+  imageWaiters: (() => void)[];
   /** When it began, in milliseconds since 1970. */
   started: number;
   /** Processor time in microseconds, as read from word 6 of its call buffer, with the wraps counted. */
@@ -183,7 +184,8 @@ interface Threads {
   memory?: WebAssembly.Memory;
   /** What the process's workers have handed over for threads not yet started (by message, ahead of `start-thread`). */
   starts: unknown[];
-  waiter: (() => void) | null;
+  /** start-thread calls waiting for what they start (several threads may each be starting one). */
+  waiters: (() => void)[];
   /** The first thread (whose worker is `Proc.worker`) has ended, by pthread_exit: the process goes on. */
   firstEnded: boolean;
   /** Processor time of threads that have ended, in microseconds, and the first thread's if it has. */
@@ -1350,7 +1352,7 @@ export class Kernel {
     const proc: Proc = {
       pid, ppid, name: principal.name, principal, status: null, program,
       worker: { terminate() {} }, endpoint: undefined as unknown as Endpoint,
-      waiters: [], childWaiters: [], detached: false, images: [], imageWaiter: null,
+      waiters: [], childWaiters: [], detached: false, images: [], imageWaiters: [],
       pgid: pid, sid: pid, caught: RT_WAITING, ignored: 0, blocked: 0, caughtHigh: 0, ignoredHigh: 0, blockedHigh: 0, noChildWait: false, origins: new Map(), signals: undefined as unknown as Int32Array,
       stopped: false, stopSignal: 0, stopReported: false, continuedUnreported: false, resume: [],
       started: Date.now(), cpu: 0, cpuWord: 0, cpuShown: 0, childUser: 0, childSystem: 0, threads: null,
@@ -1466,17 +1468,17 @@ export class Kernel {
     // (Not an image: why the process's personality will not take a freeze where it is: it is given up.)
     if (image.refused !== undefined) { proc.freezing?.refuse?.(image.refused); return; }
     proc.images.push(image);
-    proc.imageWaiter?.();
+    for (const wake of proc.imageWaiters.splice(0)) wake();
   }
 
   /** Called by the host when a process's worker hands over what a new thread needs (a { type: "thread" } message), just before it calls `start-thread`. */
   threadImage(pid: number, image: unknown): void {
     const proc = this.#procs.get(pid);
     if (!proc || proc.status) return;
-    proc.threads ??= { live: new Map(), starts: [], waiter: null, firstEnded: false, endedCpu: 0, firstCpu: 0 };
+    proc.threads ??= { live: new Map(), starts: [], waiters: [], firstEnded: false, endedCpu: 0, firstCpu: 0 };
     proc.threads.starts.push(image);
     proc.threads.memory ??= (image as { memory?: WebAssembly.Memory } | null)?.memory;
-    proc.threads.waiter?.();
+    for (const wake of proc.threads.waiters.splice(0)) wake();
   }
 
   /**
@@ -1608,11 +1610,10 @@ export class Kernel {
 
   /** Starts a thread of `proc`: a worker of its own on the same program, with a call buffer that calls as the process. */
   async #startThread(proc: Proc): Promise<Result<number, KernelError>> {
-    const threads = proc.threads ??= { live: new Map(), starts: [], waiter: null, firstEnded: false, endedCpu: 0, firstCpu: 0 };
+    const threads: Threads = proc.threads ??= { live: new Map(), starts: [], waiters: [], firstEnded: false, endedCpu: 0, firstCpu: 0 };
     // The memory comes by message and the call by ring, so either may arrive first.
     while (threads.starts.length === 0) {
-      await new Promise<void>((resolve) => { threads.waiter = resolve; });
-      threads.waiter = null;
+      await new Promise<void>((resolve) => threads.waiters.push(resolve));
       if (proc.status) return err("failed");
     }
     const image = threads.starts.shift();
@@ -1669,7 +1670,7 @@ export class Kernel {
       t.endpoint.stop();
     }
     threads.live.clear();
-    threads.waiter?.();
+    for (const wake of threads.waiters.splice(0)) wake();
   }
 
   /** Whether any of the process's threads is running its program now. */
@@ -1684,8 +1685,7 @@ export class Kernel {
   async #fork(parent: Proc): Promise<Result<number, KernelError>> {
     // The image comes by message and the call by ring, so either may arrive first.
     while (parent.images.length === 0) {
-      await new Promise<void>((resolve) => { parent.imageWaiter = resolve; });
-      parent.imageWaiter = null;
+      await new Promise<void>((resolve) => parent.imageWaiters.push(resolve));
       if (parent.status) return err("failed");
     }
     const image = parent.images.shift()!;
@@ -1968,7 +1968,7 @@ export class Kernel {
     // Whatever it was waiting for in a call is abandoned.
     proc.principal.interrupt();
     proc.principal.closeAll();
-    proc.imageWaiter?.();
+    for (const wake of proc.imageWaiters.splice(0)) wake();
     proc.freezing?.done(null);
     for (const go of proc.resume.splice(0)) go();
     for (const wake of proc.waiters.splice(0)) wake(status);

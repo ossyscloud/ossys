@@ -8,9 +8,10 @@
 //   [1]       the lock for the signal masks (held only to read them all, briefly)
 //   [2..4]    each section's generation: bumped whenever a thread writes it
 //   [5]       how many slots are in use
-//   [6]       a freeze under way: set by the first thread to take it, cleared when they carry on
+//   [6]       a freeze under way: a number of its own, set by a thread that takes it, cleared when they carry on
 //   [7]       spare (a word to sleep on briefly)
 //   [8..13]   each section's length in bytes (two words each: length, spare)
+//   [14]      the freezes' numbers, counted
 //   [64..]    the slots, 8 words each: thread id (0: free), blocked signals (two words), pending
 //             thread-directed signals (two words), the futex word it waits on (address + 1; 0
 //             none), spare
@@ -29,7 +30,7 @@ const SECTION_BYTES = [3 << 20, 1 << 20, 1 << 20];
 /** Threads a process may have at once, its first included. */
 export const MAX_THREADS = 256;
 
-const LOCK = 0, MASK_LOCK = 1, GEN = 2, USED = 5, FREEZE = 6, NAP = 7, LENGTH = 8, SLOTS = 64, SLOT_WORDS = 8;
+const LOCK = 0, MASK_LOCK = 1, GEN = 2, USED = 5, FREEZE = 6, NAP = 7, LENGTH = 8, FREEZES = 14, SLOTS = 64, SLOT_WORDS = 8;
 const S = { TID: 0, BLOCKED: 1, BLOCKED_HIGH: 2, PENDING: 3, PENDING_HIGH: 4, PARKED: 5 } as const;
 const QUEUED = SLOTS + MAX_THREADS * SLOT_WORDS;
 const HEADER_BYTES = (QUEUED + MAX_THREADS * 32) * 4;
@@ -234,26 +235,34 @@ export class ThreadGroup {
   /** Whether a freeze is under way: a thread parked on a futex looks only when woken, never by polling. */
   freezing(): boolean { return Atomics.load(this.#w, FREEZE) !== 0; }
 
+  /** The mark of the freeze under way, 0 if none: for `thawed`. */
+  mark(): number { return Atomics.load(this.#w, FREEZE); }
+
   /**
-   * A freeze has been taken by thread `self`: marks it, and wakes every other thread parked on a futex so that it
-   * looks. (A wake can come just before a thread begins to wait, so a thread still parked is woken again, a few
-   * times, 2 ms apart; one that stays parked cannot take the freeze, which then gives up in time.)
+   * A freeze has been taken by thread `self`: marks it with a new number, which it returns for `thawed`, and wakes
+   * every other thread parked on a futex so that it looks. (A wake can come just before a thread begins to wait, so a
+   * thread still parked is woken again, a few times, 2 ms apart; one that stays parked cannot take the freeze, which
+   * then gives up in time.)
    */
-  wakeForFreeze(memory: Int32Array, self: number): void {
-    Atomics.store(this.#w, FREEZE, 1);
+  wakeForFreeze(memory: Int32Array, self: number): number {
+    // (A number of its own: a thread still coming back from the freeze before clears only that one's mark.)
+    let mark: number;
+    do mark = (Atomics.add(this.#w, FREEZES, 1) + 1) | 0; while (mark === 0);
+    Atomics.store(this.#w, FREEZE, mark);
     for (let round = 0; round < 5; round++) {
       let any = false;
       for (let i = 0; i < MAX_THREADS; i++) {
         const a = i === self ? 0 : Atomics.load(this.#w, this.#slot(i, S.PARKED));
         if (a) { any = true; Atomics.notify(memory, (a - 1) >>> 2); }
       }
-      if (!any) return;
+      if (!any) break;
       Atomics.wait(this.#w, NAP, 0, 2);
     }
+    return mark;
   }
 
-  /** The threads carry on (the freeze was given up, or the snapshot kept with the process running). */
-  thawed(): void { Atomics.store(this.#w, FREEZE, 0); }
+  /** The threads carry on (the freeze was given up, or the snapshot kept with the process running): the mark `mark` goes, unless a later freeze has set its own. */
+  thawed(mark: number): void { Atomics.compareExchange(this.#w, FREEZE, mark, 0); }
 }
 
 /** A thread group's block as a freeze keeps it. */

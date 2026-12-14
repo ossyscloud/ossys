@@ -820,6 +820,8 @@ export class Posix {
   /** While a system call made with that is under way: #deliver sets one handler aside (#queued) instead of running it. */
   #deferring = false;
   #queued: Queued | null = null;
+  /** The thread group's mark of the freeze this thread took (threads.ts, `wakeForFreeze`), cleared as it carries on. */
+  #freezeMark = 0;
   /** Whether each filing system (by device number) is read-only, as far as access(W_OK) has asked. */
   #readOnly = new Map<bigint, boolean>();
   /** Whether each filing system (by device number) keeps no modes from one session to the next, as far as `#runsUnmarked` has asked. */
@@ -1723,7 +1725,7 @@ export class Posix {
             asyncify: buf, state, ...(why.why === "freeze" ? { freeze: true as const } : {}),
           });
           const r = this.#o.process.fork();
-          if (why.why === "freeze") this.#group?.thawed();
+          if (why.why === "freeze") this.#group?.thawed(this.#freezeMark);
           this.#resume = { value: why.why === "freeze" ? 0 : r.ok ? r.value : -E.AGAIN };
         } else {
           this.#jumped(why, 0);
@@ -2260,9 +2262,11 @@ export class Posix {
       let origin: Origin | undefined;
       if (sig === QUEUED) {
         // (Bit 31: real-time signals wait in the kernel's queue. One that this thread blocks is left there.)
+        const mark = this.#group?.mark() ?? 0;
         const q = this.#o.process.takeHighSignal(~this.#blockedHigh >>> 0);
-        // (No freeze is due: a mark left by one is cleared, so that no parked thread looks again for nothing.)
-        if (!q) { this.#group?.thawed(); return outcome; }
+        // (No freeze is due: a mark left by one is cleared, so that no parked thread looks again for nothing; read
+        // before asking, it cannot be the mark of a freeze begun after.)
+        if (!q) { if (mark) this.#group?.thawed(mark); return outcome; }
         // A freeze: taken only at a call whose handlers the program runs itself, with nothing but its
         // own frames on the stack, and left for the next such call otherwise. The call is made again after it.
         if (q.signal === 0) {
@@ -2274,7 +2278,7 @@ export class Posix {
           const why = this.#surfaces?.framed() ? "it draws with OpenGL ES, whose textures, buffers and shaders are the GPU's" : this.#code.live ? "it runs code it generated (ossys/code.h), which is not kept" : this.#record ? "" : this.#stackWhy(n >= 0 && r !== -E.INTR);
           if (why === LATER) return outcome;
           if (why) { this.#o.sendImage({ refused: why } as ForkImage); return outcome; }
-          this.#group?.wakeForFreeze(new Int32Array(this.#memory.buffer), this.#slot);
+          if (this.#group) this.#freezeMark = this.#group.wakeForFreeze(new Int32Array(this.#memory.buffer), this.#slot);
           this.#queued = { sig: 0, action: { handler: 0, flags: 0, mask: 0, maskHigh: 0 }, origin: undefined, mask: this.#blocked, call: [], result: 0, ran: "none" };
           return "restart";
         }
