@@ -29,7 +29,7 @@ DIVIDER = "|"
 MOST = 64
 RUNS = ("!Run.py", "!Run.js", "!Run")
 FILER = "/apps/!Filer"
-HINT = "Drag a row to move it, or an application here to add it. The menu button removes."
+HINT = "Drag a row to move it, or an application here to add it. The menu button removes it or moves it up or down."
 
 
 def key(entry):
@@ -229,8 +229,11 @@ class Pane:
             self.menu = [lambda: self.move([entry], "left", None), lambda: self.move([entry], "right", None)]
             wimp.show_menu("Icon bar", [{"text": "Add to the left"}, {"text": "Add to the right"}])
         else:
-            self.menu = [lambda: self.move([entry], "off", None)]
-            wimp.show_menu("Icon bar", [{"text": "Remove"}])
+            # Up and Down move it one place within its side, as a drag to that place does.
+            side = self.layout()[0 if kind == "left" else 1]
+            at = side.index(entry) if entry in side else -1
+            self.menu = [lambda: self.move([entry], "off", None), lambda: self.move([entry], kind, side[at - 1]), lambda: self.move([entry], kind, side[at + 2] if at + 2 < len(side) else None)]
+            wimp.show_menu("Icon bar", [{"text": "Remove"}, {"text": "Up", "disabled": at <= 0}, {"text": "Down", "disabled": at < 0 or at >= len(side) - 1}])
 
     def handle(self, event):
         """Takes an event if it is this window's. True if it was."""

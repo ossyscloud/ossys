@@ -109,6 +109,23 @@ test("Modern: the task list has a button for each window; a click focuses, iconi
   await expect(term).toBeVisible();
 });
 
+test("Modern: with the windows of an application combined, one button reaches each window", async ({ page }) => {
+  await boot(page, [["desktop.style", "Modern"], ["tasklist.combine", "on"]]);
+  await expect(taskList(page)).toBeVisible({ timeout: 60_000 });
+  const first = await openTerminal(page);
+  const second = await openTerminal(page);
+  await expect(buttons(page)).toHaveText(["Terminal (2)"]);
+  await expect(second).toHaveClass(/focused/);
+  // A click moves on from the window that has the keyboard, and round again; the menu lists the windows first.
+  await press(page, button(page, "Terminal (2)"));
+  await expect(first).toHaveClass(/focused/);
+  await press(page, button(page, "Terminal (2)"));
+  await expect(second).toHaveClass(/focused/);
+  await press(page, button(page, "Terminal (2)"), "right");
+  await expect(page.locator('.menu .entry[data-text="Terminal"]')).toHaveCount(2);
+  await page.keyboard.press("Escape");
+});
+
 test("Modern: a button's menu closes a window; a window with unsaved work asks first, and stays on Cancel; a frame of tabs is one button", async ({ page }) => {
   await bootModern(page);
   await openHome(page);

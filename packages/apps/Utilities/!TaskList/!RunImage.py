@@ -9,6 +9,13 @@ gives that window's menu (Bring to front, Iconise or Restore, Move to workspace,
 its task has other windows, Bring all of the task's windows to front), and
 the applet's own entries (Show windows from all workspaces, Quit).
 
+Configure's Icon bar section sets how the buttons look (the options tasklist.flat, tasklist.icons-only,
+tasklist.grey-iconised, tasklist.max-width and tasklist.gap) and whether the windows of one task share a
+button (tasklist.combine). A combined button with several windows brings forward the task's window in
+front of the others, and each click after that on the one that has the keyboard moves on to the next;
+its menu begins with a list of the task's windows, and choosing one brings it forward. They are read
+when they change, not at each drawing.
+
 The applet takes the room the icon bar has left, and its buttons share it. It shows iconised
 windows itself, so that where windows.iconise-to says "task list" (as the Modern style does)
 an iconised window leaves the screen with no pinboard icon. It needs the window list, which
@@ -19,20 +26,38 @@ from ossys import wimp, windows
 
 GAP = 4            # between buttons
 WIDEST = 220       # a button's most width
+LIMITS = {"max-width": (40, 600, WIDEST), "gap": (0, 32, GAP)}
+
+
+def number(name):
+    """A numeric option of the task list, kept within its limits; its usual value if unset or not a number."""
+    low, high, usual = LIMITS[name]
+    try:
+        return max(low, min(high, int(wimp.get_option("tasklist." + name))))
+    except ValueError:
+        return usual
 
 
 class TaskList:
     def __init__(self):
         self.watch = windows.watch()
         self.presenter = windows.present_iconised()
-        self.options = wimp.watch_options(["theme."])
+        self.options = wimp.watch_options(["theme.", "tasklist."])
         self.applet = wimp.create_applet("the task list", 0, "left")
         self.width = self.height = 0
         self.everywhere = wimp.get_option("tasklist.all") == "on"
+        self.read_options()
         self.buttons = []       # (x, width, window) as last drawn
         self.menu = []          # what each entry of the menu that is up does
         self.widths = {}        # text widths measured, by (text, size)
         self.dirty = False
+
+    def read_options(self):
+        """The task list's options, as held until one changes."""
+        on = lambda name: wimp.get_option("tasklist." + name) == "on"
+        self.flat, self.combine, self.icons_only = on("flat"), on("combine"), on("icons-only")
+        self.grey = wimp.get_option("tasklist.grey-iconised") != "off"
+        self.widest, self.gap = number("max-width"), number("gap")
 
     def shown(self):
         """The windows to show, a frame of tabs as one (its tab in front), in the order they opened."""
@@ -44,6 +69,26 @@ class TaskList:
                 tabs[w["group"]] = tabs.get(w["group"], 0) + 1
         out = [dict(w, tabs=tabs.get(w["group"], 1)) for w in listed
                if w["front"] and (self.everywhere or w["workspace"] in (here, -1))]
+        out.sort(key=lambda w: w["id"])
+        if self.combine:
+            out = self.combined(out)
+        return out
+
+    def combined(self, windows_):
+        """One button for each task: its windows (`members`, in the order they opened), standing for the one in front
+        (an iconised one only if all are), titled with the task's name and how many windows it has."""
+        tasks = {}
+        for w in windows_:
+            tasks.setdefault(w["task"], []).append(w)
+        out = []
+        for task, members in tasks.items():
+            if len(members) == 1:
+                out.append(members[0])
+                continue
+            open_ = [m for m in members if not m["iconised"]] or members
+            stand = max(open_, key=lambda m: (m["focused"], m["z"]))
+            out.append(dict(stand, members=members, title=task, tabs=len(members), iconised=len(open_) == len(members) and stand["iconised"],
+                            focused=any(m["focused"] for m in members)))
         return sorted(out, key=lambda w: w["id"])
 
     def measure(self, text, size):
@@ -68,17 +113,26 @@ class TaskList:
         shown = self.shown()
         high = min(self.height - 12, 36)
         top = (self.height - high) // 2
-        each = min(WIDEST, (self.width - GAP * max(0, len(shown) - 1)) // max(1, len(shown)))
+        gap = self.gap
+        each = min(self.widest, (self.width - gap * max(0, len(shown) - 1)) // max(1, len(shown)))
         sprite = min(24, high - 8)
+        if self.icons_only:
+            each = min(each, sprite + 12)
         p = wimp.Picture().font(size, t("font"))
         self.buttons = []
         for i, w in enumerate(shown):
-            x = i * (each + GAP)
+            x = i * (each + gap)
             self.buttons.append((x, each, w))
             pressed = w["focused"] and not w["iconised"]
             p.colour(t("button-pressed-bg" if pressed else "button-bg")).rect(x, top, each, high)
-            p.colour(t("edge" if pressed else "bar-light")).line(x + 1, top + 1, x + each - 2, top + 1).line(x + 1, top + 1, x + 1, top + high - 2)
-            p.colour(t("edge")).box(x, top, each - 1, high - 1)
+            if not self.flat:
+                p.colour(t("edge" if pressed else "bar-light")).line(x + 1, top + 1, x + each - 2, top + 1).line(x + 1, top + 1, x + 1, top + high - 2)
+                p.colour(t("edge")).box(x, top, each - 1, high - 1)
+            if self.icons_only:
+                p.sprite(w["sprite"], x + (each - sprite) // 2, top + (high - sprite) // 2, sprite, sprite)
+                if w["iconised"] and self.grey:
+                    p.colour("rgba(128,128,128,0.6)").rect(x, top, each, high)
+                continue
             if each > sprite + 12:
                 p.sprite(w["sprite"], x + 6, top + (high - sprite) // 2, sprite, sprite)
             title = w["title"] + (f" ({w['tabs']})" if w["tabs"] > 1 else "")
@@ -86,13 +140,20 @@ class TaskList:
                 title = f"[{title}]"
             room = each - sprite - 18
             if room > 8:
-                p.colour(t("disabled" if w["iconised"] else "bar-text")).text(x + sprite + 12, top + high // 2 + size // 2 - 1, self.fit(title, room, size))
+                p.colour(t("disabled" if w["iconised"] and self.grey else "bar-text")).text(x + sprite + 12, top + high // 2 + size // 2 - 1, self.fit(title, room, size))
         self.applet.draw(str(p))
 
     def window_at(self, x):
         return next((w for bx, bw, w in self.buttons if bx <= x < bx + bw), None)
 
     def click(self, w):
+        members = w.get("members")
+        if members:
+            # Several windows share the button: the one in front, then on from the one that has the keyboard.
+            if w["focused"] and not w["iconised"]:
+                i = next((i for i, m in enumerate(members) if m["focused"]), -1)
+                return windows.raise_window(members[(i + 1) % len(members)]["id"])
+            return windows.raise_window(w["id"])
         if w["iconised"]:
             windows.raise_window(w["id"])
         elif w["focused"]:
@@ -110,6 +171,11 @@ class TaskList:
 
         if w:
             wid = w["id"]
+            for m in w.get("members", ()):
+                mid = m["id"]
+                add({"text": ("[%s]" if m["iconised"] else "%s") % m["title"][:40], "ticked": m["focused"]}, lambda mid=mid: windows.raise_window(mid))
+            if "members" in w:
+                entries[-1]["separator"] = True
             add("Bring to front", lambda: windows.raise_window(wid))
             task = w["task"]
             if sum(1 for x in windows.list() if x["front"] and x["task"] == task) > 1:
@@ -158,6 +224,8 @@ class TaskList:
             # (Where a window is on the screen does not change its button.)
             self.dirty = self.dirty or e["text"] != "moved"
         elif kind in ("workspace-changed", "option-changed"):
+            if kind == "option-changed" and e["text"].startswith("tasklist."):
+                self.read_options()
             self.widths.clear()
             self.dirty = True
         elif kind == "pointer-down":
