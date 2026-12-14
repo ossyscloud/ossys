@@ -22,6 +22,7 @@ KINDS is the section's half of the one table of kinds of storage (STORAGE_KINDS 
 adding one is a line here, beside its entry there, its way of connecting on the page and its filing system.
 """
 
+import os
 import subprocess
 
 import ossys
@@ -178,6 +179,9 @@ class Adder:
             return f"{path} is in the list already"
         if path in mount_points():
             return f"something is already mounted at {path}"
+        # (A folder is mounted at a new name: over a directory that is there, what it holds would be hidden.)
+        if os.path.lexists(path):
+            return f"{path} is there already: a folder is mounted at a name not yet used"
         self.done(folder)
         return ""
 

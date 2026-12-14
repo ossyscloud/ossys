@@ -188,12 +188,16 @@ test("further folders added in Configure's Storage section are mounted where the
   await sh("mkdir -p /home/scratch && filer open /home");
   const scratch = page.locator('.window[data-kind="icons"] .item').filter({ hasText: "scratch" });
   await expect(scratch).toHaveAttribute("data-sprite", "directory", { timeout: 30_000 });
+  // (Not over a directory that is there: refused in the window, and mounted once the name is free.)
   await pane.locator('button[data-name="add"]').dispatchEvent("click");
   await adder.locator('input[data-name="path"]').fill("/usr/mine");
   await adder.locator('button[data-name="add"]').click();
   await expect(adder).toContainText("Not added: /usr is the system's.");
   await adder.locator('input[data-name="path"]').fill("/home/scratch");
   await adder.locator('button[data-name="add"]').click();
+  await expect(adder).toContainText("Not added: /home/scratch is there already: a folder is mounted at a name not yet used.");
+  await sh("rmdir /home/scratch");
+  await adder.locator('button[data-name="add"]').dispatchEvent("click");
   await expect(pane).toContainText("/home/scratch: a memory volume of 256m (mounted).", { timeout: 30_000 });
   await expect(scratch).toHaveAttribute("data-sprite", "directory_mount", { timeout: 30_000 });
   await expect(scratch).toHaveAttribute("data-mount", "memory");
