@@ -17,7 +17,9 @@
          filer type txt "$APP/!Run"
      When a directory is opened, the !Boot of every application in it is acted on before the
      window appears; those of the applications in /apps, and in its plain directories (Games,
-     Internet, Office, Programming, Utilities), when the Filer starts.
+     Internet, Office, Programming, Utilities), when the Filer starts, a directory at a time
+     between events: a window asked for meanwhile appears at once, and is shown again when
+     they are all set up (setup_next).
    - A double-click on a file runs it by type: the file's extension picks the run action in the
      Filer's own table, a program to run with the file as its argument. A program that
      is already running and has claimed the type is handed the file instead. A Python program
@@ -152,11 +154,65 @@ static bool ask_open(const char *dir, const char *menu) {
   return ok;
 }
 
+/* The set-up at the start, a step at a time between events (setup_next), so that a viewer asked for meanwhile is shown
+   at once; anything that needs the set-up done calls setup_finish. The steps are in the order the set-up was always
+   done in: the bundled applications, then the icon bar, the personalities and the user's /home/!Boot. */
+static struct entries setup_apps;
+static int setup_step, setup_pass, setup_at;
+static bool setup_done, setup_busy;
+
+bool setup_pending(void) { return !setup_done; }
+
+/* One step: true if there is more to do. */
+static bool setup_next(void) {
+  setup_busy = true;
+  if (setup_step == 0) {
+    /* The bundled applications are set up at the start, as RISC OS booted those in ROM. */
+    if (!list_shown(APPS, &setup_apps)) setup_apps = (struct entries){ NULL, 0 };
+    else boot_apps_in(APPS, &setup_apps);
+    setup_step = 1;
+  } else if (setup_step == 1) {
+    /* And those in the plain directories of Apps (Games, Internet, Office, Programming, Utilities), so that their
+       file types, sprites and services are there from the start too, as if they were in Apps itself. Only one level
+       down, a directory a step. Utilities first: it holds the system's own (Apps, the task manager, the applets), which
+       were at the top of Apps until 5 Dec 2026. */
+    bool did = false;
+    while (!did && setup_pass < 2) {
+      if (setup_at >= setup_apps.len) { setup_pass++; setup_at = 0; continue; }
+      const struct entry *in = &setup_apps.items[setup_at++];
+      struct entries inner;
+      if (!in->directory || in->name[0] == '!' || (strcmp(in->name, "Utilities") == 0) != (setup_pass == 0)) continue;
+      char *sub = keep(join(APPS, in->name));
+      if (list_shown(sub, &inner)) { boot_apps_in(sub, &inner); entries_free(&inner); }
+      free(sub);
+      did = true;
+    }
+    if (!did) { entries_free(&setup_apps); setup_step = 2; }
+  } else {
+    /* What the icon bar's layout asks of a program, now and whenever the layout changes: the
+       applets it lists started, a launcher for each application no service speaks for. (Every option
+       is watched: how /home stands is acted on, and any stored option is kept in the user's Choices, home.c.) */
+    static const char *watched[] = { "*" };
+    ossys_handle layout;
+    ossys_desktop_wimp_watch_options(ossys_wimp(), (ossys_string_list_t){ watched, 1 }, &layout, NULL);
+    keep_bar();
+    /* What each personality does at the desktop's start (RISC OS's file-type sprites), before the user's own !Boot, which may override it. */
+    personalities_start();
+    desk_home_changed();
+    setup_done = true;
+  }
+  setup_busy = false;
+  if (setup_done) view_set_up();
+  return !setup_done;
+}
+
+void setup_finish(void) {
+  if (setup_busy) return;
+  while (!setup_done && setup_next()) {}
+}
+
 int main(int argc, char **argv) {
-  /* Every option: the icon bar's layout and how /home stands are acted on, and any stored option is kept in the user's Choices (home.c). */
-  static const char *watched[] = { "*" };
   ossys_handle_list_t icons = { NULL, 0 };
-  ossys_handle layout;
   if (ossys_lookup(OSSYS_SYSTEM_SERVICE_ADMIN, &admin) != 0) { say("not granted the services administration interface (%s)", ossys_error()); return 1; }
   /* The icon, Files, which the system has shown since the first screen and now hands over (the
      answer waits for the handing over, if the system has promised it: icon.promise). Run as
@@ -209,31 +265,8 @@ int main(int argc, char **argv) {
   start_pinboard();
   /* The `filer` command is listened for (desk.c). */
   desk_listen();
-  /* The bundled applications are set up at the start, as RISC OS booted those in ROM. */
-  struct entries apps;
-  if (list_shown(APPS, &apps)) {
-    boot_apps_in(APPS, &apps);
-    /* And those in the plain directories of Apps (Games, Internet, Office, Programming, Utilities), so that their
-       file types, sprites and services are there from the start too, as if they were in Apps itself. Only one level
-       down. Utilities first: it holds the system's own (Apps, the task manager, the applets), which were at the top
-       of Apps until 5 Dec 2026. */
-    for (int pass = 0; pass < 2; pass++) for (int i = 0; i < apps.len; i++) {
-      struct entries inner;
-      if (!apps.items[i].directory || apps.items[i].name[0] == '!' || (strcmp(apps.items[i].name, "Utilities") == 0) != (pass == 0)) continue;
-      char *sub = keep(join(APPS, apps.items[i].name));
-      if (list_shown(sub, &inner)) { boot_apps_in(sub, &inner); entries_free(&inner); }
-      free(sub);
-    }
-    entries_free(&apps);
-  }
-  /* What the icon bar's layout asks of a program, now and whenever the layout changes: the
-     applets it lists started, a launcher for each application no service speaks for. */
-  ossys_desktop_wimp_watch_options(ossys_wimp(), (ossys_string_list_t){ watched, 1 }, &layout, NULL);
-  keep_bar();
-  /* What each personality does at the desktop's start (RISC OS's file-type sprites), before the user's own !Boot, which may override it. */
-  personalities_start();
-  desk_home_changed();
-  /* Started by hand for a directory (the service having been asked to start with it). */
+  keep_bar_places();
+  /* Started by hand for a directory (the service having been asked to start with it): shown at once, as the set-up goes on. */
   if (argc > 1 && *argv[1] == '/') view_open(argv[1]);
 
   for (;;) {
@@ -252,8 +285,8 @@ int main(int argc, char **argv) {
     }
     if (next >= 0 && next <= now) { view_show_due(); continue; }
     if (child_ended) { child_ended = 0; reap(); continue; }
-    /* With thumbnails to make, events are looked for and not waited for. */
-    bool work = view_has_work();
+    /* With thumbnails to make, or the set-up not yet done, events are looked for and not waited for. */
+    bool work = !setup_done || view_has_work();
     int32_t wait = next < 0 ? -1 : (int32_t)(next - now) + 1;
     /* Beside events: the watcher on what viewers show, and whoever is speaking to the `filer` command's socket. */
     ossys_handle others[12];
@@ -266,6 +299,7 @@ int main(int argc, char **argv) {
     if (which == 1 && watching) view_changes();
     else if (which > 0) desk_serve();
     if (e.kind != EVENT(NONE)) dispatch(&e);
+    else if (!setup_done) setup_next();
     else if (work) view_work();
   }
 }

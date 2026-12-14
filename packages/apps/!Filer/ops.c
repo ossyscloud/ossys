@@ -824,14 +824,27 @@ void place_menu(const char *name, const char *dir) {
   menu_show(name, NULL);
 }
 
+/* The layout's entries, from `listed` (which they point into) and read as what stands for each now. (An entry stored
+   earlier is read so: bar_renamed. One of an application that is gone, Host since 5 Dec 2026, as nothing: BAR_GONE in
+   packages/abi/src/bar.ts.) */
+static int bar_entries(char *listed, char *entries[]) {
+  char *rest;
+  int wanted = 0;
+  for (char *line = strtok_r(listed, "\r\n", &rest); line && wanted < BAR_MOST; line = strtok_r(NULL, "\r\n", &rest)) if (*line == '/' && strcmp(line, APPS "/!Host")) entries[wanted++] = (char *)bar_renamed(line);
+  return wanted;
+}
+
+void keep_bar_places(void) {
+  char *listed = keep(option(BAR_LAYOUT)), *entries[BAR_MOST];
+  keep_places(entries, bar_entries(listed, entries));
+  free(listed);
+}
+
 void keep_bar(void) {
-  char *listed = keep(option(BAR_LAYOUT)), *entries[BAR_MOST], *rest;
+  char *listed = keep(option(BAR_LAYOUT)), *entries[BAR_MOST];
   char *starts[BAR_MOST], *stops[BAR_MOST];
   bool spoken[BAR_MOST] = { false };
-  int wanted = 0, starting = 0, stopping = 0;
-  /* (An entry stored earlier is read as what stands for it now: bar_renamed. One of an application that is gone,
-     Host since 5 Dec 2026, as nothing: BAR_GONE in packages/abi/src/bar.ts.) */
-  for (char *line = strtok_r(listed, "\r\n", &rest); line && wanted < BAR_MOST; line = strtok_r(NULL, "\r\n", &rest)) if (*line == '/' && strcmp(line, APPS "/!Host")) entries[wanted++] = (char *)bar_renamed(line);
+  int wanted = bar_entries(listed, entries), starting = 0, stopping = 0;
   /* (What the lists hold lasts only until the next call: what is to be done is noted first.) */
   ossys_system_service_info_list_t declared = { NULL, 0 };
   ossys_kernel_process_info_list_t running = { NULL, 0 };
@@ -1055,6 +1068,8 @@ void open_file(const char *path, bool as_text) {
     struct entry in = { .name = (char *)leaf(app), .directory = true };
     if (is_app(&in)) { boot_again(app); return; }
   }
+  /* (A file run by its type waits for the start's set-up: the !Boot that says what runs it may not have been acted on yet.) */
+  if (!as_text) setup_finish();
   const char *type = as_text ? "txt" : type_of(leaf(path), have ? st.st_mode : 0);
   if (!strcmp(type, "py") || node_type(type)) { run_python(path); return; }
   /* A binary runs, with a console that appears if it has anything to say. */

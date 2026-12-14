@@ -599,6 +599,9 @@ static int in_order(const void *a, const void *b) {
   return backwards ? -by : by;
 }
 
+/* Whether a viewer has been shown while the start's set-up went on, without its applications set up. */
+static bool shown_early;
+
 /* Shows a viewer's directory again (with `listed`, what it holds, if that has just been read).
    A directory that has gone closes its viewer. */
 static void show(struct viewer *v, struct entries *listed) {
@@ -620,8 +623,10 @@ static void show(struct viewer *v, struct entries *listed) {
     else all.items[shown++] = all.items[i];
   }
   all.len = shown;
-  /* Applications are set up before they are seen: their icons are right when the window shows them. */
-  boot_apps_in(v->path, &all);
+  /* Applications are set up before they are seen: their icons are right when the window shows them. (While the start's
+     set-up goes on, not yet, which would change the order they are set up in: view_set_up shows the viewer again.) */
+  if (setup_pending()) shown_early = true;
+  else boot_apps_in(v->path, &all);
   use_zone();
   /* Set out as Configure's Filer pane says. */
   options(names, 2, set);
@@ -797,6 +802,16 @@ void view_work(void) {
   for (int i = 0; i < n; i++) free(made[i].data);
 }
 
+/* Viewers were shown while the start's set-up went on: shown again now, their applications set up. */
+void view_set_up(void) {
+  if (!shown_early) return;
+  shown_early = false;
+  for (struct viewer *v = viewers, *next; v; v = next) {
+    next = v->next;
+    show(v, NULL);
+  }
+}
+
 /* Shows a directory again, in every viewer open on it. */
 void view_changed(const char *path_) {
   char *path = keep(path_);
@@ -813,8 +828,9 @@ void view_changed(const char *path_) {
 static void open_window(const char *path, const struct viewer *tab_of) {
   struct entries all;
   if (!list_all(path, &all, true)) return;
-  /* (Before the window appears, so that its icons are right when it does.) */
-  boot_apps_in(path, &all);
+  /* (Before the window appears, so that its icons are right when it does; or once the start's set-up is done, as in show.) */
+  if (setup_pending()) shown_early = true;
+  else boot_apps_in(path, &all);
   struct settings s = settings();
   struct viewer *v = grab(sizeof *v);
   memset(v, 0, sizeof *v);

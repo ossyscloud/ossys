@@ -618,6 +618,8 @@ static void boot_apply(struct line *lines, int count_) {
 }
 
 void boot_app(const char *dir) {
+  /* (The start's set-up first, so that the applications are set up in the order they always are.) */
+  setup_finish();
   struct entry one = { .name = (char *)leaf(dir), .directory = true };
   boot_apps_in(parent(dir), &(struct entries){ &one, 1 });
 }
@@ -698,6 +700,8 @@ static void answer(int fd, char *line) {
   }
   for (struct script *s = scripts; s; s = s->next) if (*s->token && !strcmp(s->token, token)) real = s->real;
   struct stat st;
+  /* (Anyone but a !Boot being run asks after the start's set-up is done: what it asks may need the tables it fills.) */
+  if (!real && !(n >= 2 && (!strcmp(words[0], "open") || !strcmp(words[0], "menu")))) setup_finish();
   /* (Showing a directory, or the menu of an icon that opens one, is done only for whoever asks over
      the socket, as a hand-run !Filer does: a !Boot acted on here is acted on while a directory is
      being shown.) */

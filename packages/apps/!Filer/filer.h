@@ -143,6 +143,9 @@ void open_file(const char *path, bool as_text);
 void open_path(const char *path, bool directory, bool shift, uint32_t from);
 /* The icon bar's layout, acted on: applets started and stopped, launchers made and taken away. */
 void keep_bar(void);
+/* Only the Filer's own icons and the directories they open, as the layout lists them: at the start, so that a click
+   on one before the rest of keep_bar has been done (after the applications' set-up) opens what it should. */
+void keep_bar_places(void);
 /* The service's icon, Files (its id), which opens a directory as the layout says. */
 void bar_places(uint32_t files);
 /* A menu to open a directory, for an icon of another application's (asked over the socket: `filer menu`). */
@@ -308,6 +311,8 @@ void view_option_changed(const char *name);
 /* Thumbnails still to be made: view_work makes a few. */
 bool view_has_work(void);
 void view_work(void);
+/* The start's set-up is done: viewers shown while it went on are shown again, their applications now set up. */
+void view_set_up(void);
 
 /* ---- !RunImage.c ------------------------------------------------------------------------------------ */
 
@@ -317,5 +322,9 @@ void pump(void);
 void pump_wait(int32_t ms);
 /* Shows a directory again, wherever it is shown, some milliseconds from now. */
 void refresh_later(const char *path, int ms);
+/* The start's set-up (the bundled applications' !Boot, the icon bar, the personalities, /home/!Boot) is done a step at a time
+   between events. True while some of it is still to do; setup_finish does the rest now, for whatever needs it done first. */
+bool setup_pending(void);
+void setup_finish(void);
 
 #endif
