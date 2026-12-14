@@ -477,7 +477,7 @@ function startKernel(): Worker {
     if (reply.type === "display") {
       if (reply.command.type === "power") {
         // Restart starts everything afresh; Shutdown stops, and says so; Log out signs this browser out of the site's gate,
-        // which ends the sign-in and shows its sign-in page. (What waits to be saved to the user's storage goes first.)
+        // which ends the sign-in and says so on a page that leads back to signing in. (What waits to be saved to the user's storage goes first.)
         const { restart, logOut } = reply.command;
         void storage.flush().then(() => {
           if (logOut) {
