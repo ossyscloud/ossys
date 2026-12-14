@@ -11,7 +11,7 @@
   },
   "webdog": {
     "repository": "https://github.com/ossyscloud/webdog",
-    "commit": "1fd826240dfe983e51fcd61d0ccb76b5d18bf0fe",
+    "commit": "811077e9b555cce210a3695baf33711c91df1544",
     "licence": "GPL-2.0-only",
     "required": false,
     "needs": [
@@ -21,7 +21,7 @@
   },
   "ossys-lgpl": {
     "repository": "https://github.com/ossyscloud/ossys-lgpl",
-    "commit": "a0a203841a6dbb971037d836d172e89aec8fa044",
+    "commit": "a6446948cc189211a2c270dd8e38022b40c58f2e",
     "licence": "LGPL-2.1-or-later",
     "required": false,
     "needs": [
@@ -60,7 +60,7 @@
   },
   "ossys-iconsets": {
     "repository": "https://github.com/ossyscloud/ossys-iconsets",
-    "commit": "0ae031b2235bad1a094819ee6387a155a00b6838",
+    "commit": "0a346822728bdd57da66da13308e513ef46b69e5",
     "licence": "GPL-3.0-only",
     "required": false,
     "needs": [
@@ -69,7 +69,7 @@
   },
   "ossys-riscos": {
     "repository": "https://github.com/ossyscloud/ossys-riscos",
-    "commit": "3530b484788f902aaff0caca63d07062328c676e",
+    "commit": "23d4df2cf6519515ba328a2b124aa01e27e53bf3",
     "licence": "BSD-3-Clause",
     "required": false,
     "needs": [
@@ -78,7 +78,7 @@
   },
   "ossys-linux": {
     "repository": "https://github.com/ossyscloud/ossys-linux",
-    "commit": "cfd7024546baeb8523c2598d247a0ee4ec24cdfd",
+    "commit": "07ff0288bd9dc043ad7e6e9ebd2d248c240d096f",
     "licence": "BSD-3-Clause",
     "required": false,
     "needs": [
