@@ -99,7 +99,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.36.3", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.36.4", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.32.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -431,14 +431,27 @@ export default {
         this.shut(true);
         return true;
       }
+      /**
+       * A form's controls as its owner sets them out again, but keeping what the user has changed that the owner has not
+       * yet been told of (its form-changed still waits in the queue): the owner set them out without knowing of that
+       * change, which is still to come to it, and must not be undone before it arrives.
+       */
+      untold(controls: DesktopControl[]): DesktopControl[] {
+        const waiting = new Set(queue(this.owner).events.filter((e) => e.kind === "form-changed" && e.target === this.number).map((e) => e.text));
+        if (waiting.size === 0) return controls;
+        return controls.map((c) => (waiting.has(c.name) && !UNVALUED.has(c.kind) && this.values.has(c.name) ? { ...c, value: this.values.get(c.name)! } : c));
+      }
       setControls(controls: DesktopControl[]) {
         if (!this.open || this.kind !== "form") return;
+        controls = this.untold(controls);
         this.values = valuesOf(controls);
         display?.send({ type: "window-controls", id: this.number, controls: plainControls(controls) });
       }
       /** A form of placed controls (create-form-with): replaced whole; in edit mode the page keeps the selection. */
       setForm(controls: DesktopPlacedControl[], options: DesktopFormOptions) {
         if (!this.open || this.kind !== "form") return;
+        const kept = this.untold(controls.map((p) => p.control));
+        controls = controls.map((p, i) => (kept[i] === p.control ? p : { ...p, control: kept[i]! }));
         this.values = valuesOf(controls.map((p) => p.control));
         this.groups = groupsOf(controls, this.values);
         display?.send({ type: "window-controls", id: this.number, controls: placedControls(controls, options), layout: formLayout(options) });

@@ -777,6 +777,14 @@ describe("Wimp", () => {
     expect((await wimp.pollAsync(0) as { value: unknown }).value).toMatchObject({ kind: "form-changed", target: formId, text: "colour" });
     expect((await wimp.pollAsync(0) as { value: unknown }).value).toMatchObject({ kind: "none" });
     expect(await form.value.getValuesAsync()).toEqual([["colour", "red"]]);
+    // Set out again by its owner before it has heard of a change: the user's change stays, and is still to be heard of.
+    host.user({ type: "form-changed", id: formId, name: "colour", value: "blue" });
+    await form.value.setControlsAsync([{ kind: "field", name: "colour", label: "Colour", value: "red", options: [] }]);
+    expect(host.displayed.at(-1)).toMatchObject({ type: "window-controls", id: formId, controls: [{ name: "colour", value: "blue" }] });
+    expect((await wimp.pollAsync(0) as { value: unknown }).value).toMatchObject({ kind: "form-changed", target: formId, text: "colour" });
+    expect(await form.value.getValuesAsync()).toEqual([["colour", "blue"]]);
+    await form.value.setControlsAsync([{ kind: "field", name: "colour", label: "Colour", value: "green", options: [] }]);
+    expect(await form.value.getValuesAsync()).toEqual([["colour", "green"]]);
     // A picture file becomes pixels: the screen draws it and answers.
     const drawn = wimp.rasteriseAsync(new TextEncoder().encode("<svg/>"), "image/svg+xml", 2, 1);
     await expect.poll(() => host.displayed.at(-1)?.type).toBe("rasterise");
