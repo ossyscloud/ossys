@@ -16,7 +16,7 @@
 #                        a thread that lost the race to map it is cleared before it is freed, as free pages must be
 #                        zero (one handed out later as a page table made a threaded program's mmap wait for ever)
 #   madvise-dontneed     madvise(MADV_DONTNEED) was ignored: a private page now reads as zeros again, or as the file
-#                        (Bun's allocators count on it: Claude Code faulted at start on stale memory, also natively)
+#                        (Bun's allocators count on it: a Bun program faulted at start on stale memory, also natively)
 #   eventfd              eventfd and eventfd2 emulated with a pipe (OSSys has none; Bun needs them)
 #   fionbio              FIONBIO sets non-blocking mode or clears it as its argument says (it always set it:
 #                        OpenSSL's s_client, clearing it, had its connect fail with EINPROGRESS)
@@ -30,13 +30,13 @@
 #   preadv2              preadv2 and pwritev2 take Linux's six arguments (the offset in two words, the flags
 #                        sixth: the offset's high word was taken for the flags, so an offset of -1 was EINVAL),
 #                        and RWF_NOWAIT is EOPNOTSUPP, as Linux for a file that cannot honour it (Bun reads its
-#                        terminal so, and on EINVAL stopped reading it: Claude Code took no key)
+#                        terminal so, and on EINVAL stopped reading it: a Bun program took no key)
 #   siginfo              Blink's handler takes three arguments: installed with SA_SIGINFO (a call through a pointer
 #                        of the wrong type traps in WebAssembly: SIGINT or SIGTERM ended blink with a trap)
 #   sigsuspend           sigsuspend waits with the host mask the guest's mask makes, not the one in force: a handler
 #                        run from inside a call that blocks every host signal (epoll_pwait) waited with all of them
 #                        blocked, never woken by tkill (JavaScriptCore stops and restarts a thread with a signal
-#                        and sigsuspend: Claude Code's main thread, idle in epoll_pwait, stopped for good)
+#                        and sigsuspend: a Bun program's main thread, idle in epoll_pwait, stopped for good)
 #   system-files         with no BLINK_OVERLAYS, OSSys's own tree first, then the user's $HOME/linux (where apt
 #                        installs Debian's packages), then /usr/systems/linux (Linux's system files in the image,
 #                        the group linux's: a dynamic program's loader and libraries; component ossys-linux), each

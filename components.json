@@ -69,7 +69,7 @@
   },
   "ossys-riscos": {
     "repository": "https://github.com/ossyscloud/ossys-riscos",
-    "commit": "a9e9f75322b19031ec94a3ceba1043a9558c0861",
+    "commit": "3530b484788f902aaff0caca63d07062328c676e",
     "licence": "BSD-3-Clause",
     "required": false,
     "needs": [

@@ -4,7 +4,7 @@
    target's handler posts it and waits in sigsuspend for a second SIGPWR, whose handler returns at once, then posts
    again; meanwhile the target computes, sits in futex waits with a time, or sits in epoll_wait (where blink's
    sigsuspend once waited for ever). And preadv2 at the current position (an offset of -1, which glibc passes in
-   two words), both of which Bun (Claude Code) asks for. And FIONBIO, which sets non-blocking mode or clears it as
+   two words), both of which a Bun program asks for. And FIONBIO, which sets non-blocking mode or clears it as
    its argument says (OpenSSL's s_client clears it so). Each line says ok or where it stuck. */
 #define _GNU_SOURCE
 #include <errno.h>
