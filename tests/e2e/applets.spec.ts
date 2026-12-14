@@ -116,13 +116,16 @@ test("Modern: with the windows of an application combined, one button reaches ea
   const second = await openTerminal(page);
   await expect(buttons(page)).toHaveText(["Terminal (2)"]);
   await expect(second).toHaveClass(/focused/);
-  // A click moves on from the window that has the keyboard, and round again; the menu lists the windows first.
+  // A click lists the windows in a menu above the bar; the one chosen comes forward. The menu button's menu lists them first.
   await press(page, button(page, "Terminal (2)"));
+  const entries = page.locator('.menu .entry[data-text="Terminal"]');
+  await expect(entries).toHaveCount(2);
+  const bar = (await taskList(page).boundingBox())!, menu = (await page.locator(".menu").boundingBox())!;
+  expect(menu.y + menu.height).toBeLessThanOrEqual(bar.y);
+  await entries.first().click();
   await expect(first).toHaveClass(/focused/);
-  await press(page, button(page, "Terminal (2)"));
-  await expect(second).toHaveClass(/focused/);
   await press(page, button(page, "Terminal (2)"), "right");
-  await expect(page.locator('.menu .entry[data-text="Terminal"]')).toHaveCount(2);
+  await expect(entries).toHaveCount(2);
   await page.keyboard.press("Escape");
 });
 

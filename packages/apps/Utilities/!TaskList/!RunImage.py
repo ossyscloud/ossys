@@ -11,9 +11,8 @@ the applet's own entries (Show windows from all workspaces, Quit).
 
 Configure's Icon bar section sets how the buttons look (the options tasklist.flat, tasklist.icons-only,
 tasklist.grey-iconised, tasklist.max-width and tasklist.gap) and whether the windows of one task share a
-button (tasklist.combine). A combined button with several windows brings forward the task's window in
-front of the others, and each click after that on the one that has the keyboard moves on to the next;
-its menu begins with a list of the task's windows, and choosing one brings it forward. They are read
+button (tasklist.combine). A click on a combined button with several windows gives a menu of them, and
+choosing one brings it forward; the menu button's menu begins with the same list. They are read
 when they change, not at each drawing.
 
 The applet takes the room the icon bar has left, and its buttons share it. It shows iconised
@@ -146,14 +145,16 @@ class TaskList:
     def window_at(self, x):
         return next((w for bx, bw, w in self.buttons if bx <= x < bx + bw), None)
 
+    @staticmethod
+    def member_entry(m):
+        return {"text": ("[%s]" if m["iconised"] else "%s") % m["title"][:40], "ticked": m["focused"]}
+
     def click(self, w):
         members = w.get("members")
         if members:
-            # Several windows share the button: the one in front, then on from the one that has the keyboard.
-            if w["focused"] and not w["iconised"]:
-                i = next((i for i, m in enumerate(members) if m["focused"]), -1)
-                return windows.raise_window(members[(i + 1) % len(members)]["id"])
-            return windows.raise_window(w["id"])
+            # Several windows share the button: a menu of them, and the one chosen comes forward.
+            self.menu = [lambda mid=m["id"]: windows.raise_window(mid) for m in members]
+            return wimp.show_menu(w["title"][:40], [self.member_entry(m) for m in members])
         if w["iconised"]:
             windows.raise_window(w["id"])
         elif w["focused"]:
@@ -172,8 +173,7 @@ class TaskList:
         if w:
             wid = w["id"]
             for m in w.get("members", ()):
-                mid = m["id"]
-                add({"text": ("[%s]" if m["iconised"] else "%s") % m["title"][:40], "ticked": m["focused"]}, lambda mid=mid: windows.raise_window(mid))
+                add(self.member_entry(m), lambda mid=m["id"]: windows.raise_window(mid))
             if "members" in w:
                 entries[-1]["separator"] = True
             add("Bring to front", lambda: windows.raise_window(wid))

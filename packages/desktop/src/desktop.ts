@@ -4998,8 +4998,9 @@ export class Desktop {
       const again = event.timeStamp - last.time < 400 && Math.hypot(event.clientX - last.x, event.clientY - last.y) < 6 && last.button === held;
       clicks = again ? clicks + 1 : 1;
       last = { time: event.timeStamp, x: event.clientX, y: event.clientY, button: held };
-      // (A menu shown in answer sits above the bar.)
-      if (held === 2) { this.#menuAt = this.#at(event); this.#barMenuOn(el); }
+      // (A menu shown in answer sits above the bar, whichever button it answers.)
+      this.#menuAt = this.#at(event);
+      if (held === 2) this.#barMenuOn(el);
       canvas.setPointerCapture(event.pointerId);
       pointer("down", event);
     });
