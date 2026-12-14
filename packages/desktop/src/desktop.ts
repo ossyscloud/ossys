@@ -949,6 +949,11 @@ export class Desktop {
     this.#appIcons = root.querySelector<HTMLElement>("#iconbar-right")!;
     this.#systemIcons = root.querySelector<HTMLElement>("#iconbar-system")!;
     this.#barEvents(root.querySelector<HTMLElement>("#iconbar")!);
+    // An icon whose picture is much wider than tall (a program's own clock) keeps its shape at the bar's icon height.
+    root.querySelector<HTMLElement>("#iconbar")!.addEventListener("load", (e) => {
+      const img = e.target;
+      if (img instanceof HTMLImageElement && img.classList.contains("sprite")) img.classList.toggle("wide", img.naturalWidth > img.naturalHeight * 1.5);
+    }, true);
     for (const [name, value] of this.#options) this.#applyOption(name, value);
     // Remember where the user types, so that text can be typed there for them (!Chars).
     root.addEventListener("focusin", (event) => {
