@@ -1720,8 +1720,11 @@ export class Desktop {
       into.clear();
     }
     const companions = new Set(sprites.filter((sp) => sp.name.endsWith(COMPANION)).map((sp) => sp.name));
+    const replaced: string[] = [];
     for (const sp of sprites) {
       const url = URL.createObjectURL(new Blob([sp.bytes as BlobPart], { type: sp.type }));
+      const old = into.get(sp.name);
+      if (old) replaced.push(old);
       into.set(sp.name, url);
       // (A companion is a PNG: its width is in its header. One set puts up a sprite and its companion together; a sprite put up
       // without one hides the companion of a set beneath.)
@@ -1738,6 +1741,11 @@ export class Desktop {
       if (url) this.#root.style.setProperty(`--tool-${tool}`, `url("${url}")`);
     }
     this.#root.classList.toggle("tools", pooled("tool_close") !== undefined);
+    // A picture replaced and held by no pool is let go (a program that redraws its icon, a clock, puts one up a second).
+    if (replaced.length) {
+      const held = new Set([systemPool, beneathLook, lookPool, abovePool].flatMap((m) => [...m.values()]));
+      for (const url of replaced) if (url.startsWith("blob:") && !held.has(url)) { URL.revokeObjectURL(url); companionWidth.delete(url); }
+    }
     performance.mark("ossys:page sprites done");
   }
 

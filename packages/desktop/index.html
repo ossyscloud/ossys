@@ -181,7 +181,7 @@
       .window.off-workspace, .item.iconised.off-workspace { display: none; }
       .window[hidden] { display: none; }
       .window[data-kind="box"] .content { background: var(--dialogue-bg); padding: 14px 18px; display: grid; gap: 10px; min-width: 260px; max-width: 460px; font: var(--font-size)/1.4 var(--font, var(--desktop-font)), sans-serif; }
-      .window[data-kind="box"] p { margin: 0; white-space: pre-wrap; }
+      .window[data-kind="box"] p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
       .window[data-kind="box"] .content.with-sprite { grid-template-columns: 34px 1fr; align-items: start; }
       .window[data-kind="box"] .content.with-sprite > :not(.sprite):not(p) { grid-column: 1 / -1; }
       .window[data-kind="box"] input { font: inherit; padding: 2px 4px; border: 1px solid var(--edge-colour); }

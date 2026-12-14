@@ -16,7 +16,7 @@
 // (1 or 2), X2GO_REAL_DESKTOP (the desktop's size, desktop pixels: 1600x936), X2GO_REAL_GEOM / _GEOM2 (x2go -g at the
 // start and the resume, desktop pixels), X2GO_REAL_SIZES (the sizes the window is made, desktop pixels), X2GO_REAL_SESSION
 // (XFCE or LXDE), X_TIMEOUT (seconds, 900).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { crc32, deflateSync } from "node:zlib";
 import { bootStack, install, NodeRelay, root, SURFACE, SURFACE_STATE, surfaceOf, type DisplayCommand, type Stack } from "@ossys/test-kit";
 
