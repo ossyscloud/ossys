@@ -2,11 +2,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // The browser half of the performance baseline: boot to the desktop in
-// Classic and Modern, a Terminal to its prompt, a key to its echo, a viewer of 1,000 files,
+// Classic and Modern (the release build, as a site serves it: the dev server hands out every source file on its
+// own, so there boot grew with the count of files, which no user meets), a Terminal to its prompt, a key to its echo, a viewer of 1,000 files,
 // dragging a window while a program computes, and a compute check. Several runs of each; the
 // medians and spread go to .cache/bench/browser-<browser>.json.
 //   pnpm bench browser          (both browsers, one after the other)
 const RUNS = Number(process.env.BENCH_RUNS ?? 5);
+/** Where the release build is served (scripts/bench.sh builds it; the configuration starts the server). */
+const RELEASE = "http://localhost:4173";
 const figures: { name: string; unit: string; values: number[]; note?: string }[] = [];
 const add = (name: string, unit: string, values: number[], note?: string) => figures.push({ name, unit, values, note });
 
@@ -79,12 +82,12 @@ test("boot to the desktop, Classic and Modern", async ({ browser }) => {
   for (const style of [undefined, "Modern"] as const) {
     const desktop: number[] = [], ok: number[] = [];
     for (let i = 0; i < RUNS; i++) {
-      const page = await (await browser.newContext()).newPage();
+      const page = await (await browser.newContext({ baseURL: RELEASE })).newPage();
       const t = await boot(page, style);
       desktop.push(t.desktop); ok.push(t.ok);
       await page.context().close();
     }
-    add(`boot.${style ?? "Classic"}.to-desktop`, "ms", desktop, "navigation to the icon bar showing; a fresh browser context each time (no page cache), against the local dev server");
+    add(`boot.${style ?? "Classic"}.to-desktop`, "ms", desktop, "navigation to the icon bar showing; a fresh browser context each time (no page cache), against the release build served locally");
     add(`boot.${style ?? "Classic"}.to-boot-ok`, "ms", ok);
   }
 });
