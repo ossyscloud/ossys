@@ -197,6 +197,8 @@ test("further folders added in Configure's Storage section are mounted where the
   await adder.locator('button[data-name="add"]').click();
   await expect(adder).toContainText("Not added: /home/scratch is there already: a folder is mounted at a name not yet used.");
   await sh("rmdir /home/scratch");
+  // (Gone from the viewer first: the folder mounted at the new name must then appear in it by itself.)
+  await expect(scratch).toHaveCount(0, { timeout: 30_000 });
   await adder.locator('button[data-name="add"]').dispatchEvent("click");
   await expect(pane).toContainText("/home/scratch: a memory volume of 256m (mounted).", { timeout: 30_000 });
   await expect(scratch).toHaveAttribute("data-sprite", "directory_mount", { timeout: 30_000 });

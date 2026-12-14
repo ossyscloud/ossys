@@ -78,6 +78,8 @@ test("command substitution and pipelines work in bash", async ({ page }) => {
 });
 
 test("bash starts in an empty home that lasts only until the page is reloaded", async ({ page }) => {
+  // (Two boots: each may take up to its waits, 50 s, on a loaded machine.)
+  test.setTimeout(90_000);
   await boot(page);
   expect(await sh(page, "pwd; ls -A | wc -l")).toMatch(/^\/home\n\s*0\n$/);
   expect(await sh(page, "mkdir -p notes && echo kept-for-now > notes/today.txt && cat notes/today.txt")).toBe("kept-for-now\n");
@@ -386,6 +388,8 @@ test("a C++ program with exceptions runs: thrown and caught across frames, destr
 });
 
 test("posix_spawn is the kernel's: system and popen from awk, and uname says the kernel's version", async ({ page }) => {
+  // (A boot and three commands, one of them starting Python: more than the default on a loaded machine.)
+  test.setTimeout(90_000);
   await boot(page);
   // awk's system() and its pipes are libc's system and popen, which stand on posix_spawn.
   expect(await sh(page, `awk 'BEGIN { system("echo from system"); "echo from a pipe" | getline x; print x; print "to a pipe" | "cat" }'`)).toBe("from system\nfrom a pipe\nto a pipe\n");

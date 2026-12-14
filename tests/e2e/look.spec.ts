@@ -25,7 +25,8 @@ test("windows have scroll bars whose sliders show how much is in view, and the a
   await boot(page);
   await bar(page, "Apps").click();
   const apps = titled(page, "icons", /^\/apps$/);
-  await expect(item(apps, "!Edit")).toBeVisible();
+  // (A click as soon as the desktop shows is answered once the Filer has started, which sets up every application first.)
+  await expect(item(apps, "!Edit")).toBeVisible({ timeout: 20_000 });
   // (Toggle size: as large as it takes to show every application, which no longer fit its first size.)
   await apps.locator(".titlebar .toggle").click();
   // Everything is in view: each slider fills its trough.
@@ -43,7 +44,8 @@ test("windows have scroll bars whose sliders show how much is in view, and the a
   // The task list is longer than its window: a shorter slider, and the arrow and the slider scroll it.
   await bar(page, "OSSys").click();
   const tasks = titled(page, "table", /^Tasks$/);
-  await expect(tasks.locator(".row").first()).toBeVisible();
+  // (The task manager is a service the click starts.)
+  await expect(tasks.locator(".row").first()).toBeVisible({ timeout: 20_000 });
   await tasks.locator(".resize").hover();
   const grip = (await tasks.locator(".resize").boundingBox())!;
   await page.mouse.move(grip.x + 8, grip.y + 8);

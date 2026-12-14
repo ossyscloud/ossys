@@ -46,7 +46,8 @@ async function makeFiles(page: Page): Promise<void> {
 async function openHome(page: Page): Promise<Locator> {
   await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
   const home = viewer(page, "/home");
-  await expect(home).toHaveCount(1);
+  // (A click as soon as the desktop shows is answered once the Filer has started, which sets up every application first.)
+  await expect(home).toHaveCount(1, { timeout: 20_000 });
   return home;
 }
 

@@ -270,6 +270,13 @@ const char *view_open_sprite(const char *path, const char *sprite) {
 
 static void send_items(struct viewer *v, const struct settings *s, bool collect);
 static void chrome(struct viewer *v, const struct settings *s);
+static void show(struct viewer *v, struct entries *listed);
+
+/* Whether a list of mounts holds `path` as `kind`. */
+static bool mount_listed(char **paths, char **kinds, int len, const char *path, const char *kind) {
+  for (int i = 0; i < len; i++) if (!strcmp(paths[i], path) && !strcmp(kinds[i], kind)) return true;
+  return false;
+}
 
 /* Whether a viewer holds the directory `path` as an item that is drawn open or shut (with NULL, any such directory that is open). */
 static bool holds_open(const struct viewer *v, const char *path) {
@@ -306,15 +313,16 @@ void view_mounts_changed(void) {
   bool same = was_len == mounts_len;
   for (int i = 0; same && i < was_len; i++) same = !strcmp(was[i], mounts[i]) && !strcmp(kinds[i], mount_kinds[i]);
   if (!same) {
-    for (struct viewer *v = viewers; v; v = v->next) {
-      for (int i = 0; i < v->entries.len; i++) {
-        const struct entry *e = &v->entries.items[i];
-        if (!e->directory) continue;
-        const char *path = join(v->path, e->name);
-        bool touched = mounted_at(path);
-        for (int m = 0; m < was_len && !touched; m++) touched = !strcmp(was[m], path);
-        if (touched) { send_items(v, &v->seen, false); break; }
-      }
+    /* (Listed again, not only drawn: a folder is mounted at a name its parent did not hold, so it is not among the
+       items, and its directory change comes from no watch; one taken away may leave nothing at its name.) */
+    for (struct viewer *v = viewers, *next; v; v = next) {
+      next = v->next;
+      bool touched = false;
+      for (int m = 0; m < was_len && !touched; m++)
+        touched = !strcmp(parent(was[m]), v->path) && !mount_listed(mounts, mount_kinds, mounts_len, was[m], kinds[m]);
+      for (int m = 0; m < mounts_len && !touched; m++)
+        touched = !strcmp(parent(mounts[m]), v->path) && !mount_listed(was, kinds, was_len, mounts[m], mount_kinds[m]);
+      if (touched) show(v, NULL);
     }
     pins_open_changed(NULL);
   }
