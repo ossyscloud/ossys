@@ -883,6 +883,8 @@ export class Posix {
   #holding = false;
   #holdMask = 0;
   #holdDepth = 0;
+  /** A call to the kernel made under the group's mask lock: it keeps the group's lock too (see #reportSignals). */
+  #underMaskLock = false;
   #uids = 0;
   /**
    * Dynamic linking: this thread's loader, made at the first
@@ -2197,11 +2199,16 @@ export class Posix {
     // blocking of all signals around fork and the like is not that), so others make no more calls.
     const b = this.#blockedHigh >>> 0;
     const high = this.#highUsed || (caughtHigh | ignoredHigh) !== 0 || (b !== 0 && b !== 0xffffffff && b !== 0xfffffffc);
-    // (With threads, the kernel is told what every thread blocks: a signal for the process waits only if none takes it.)
+    // (With threads, the kernel is told what every thread blocks: a signal for the process waits only if none takes it.
+    // The calls are made under the mask lock without letting go of the group's lock, if this thread holds it: let go
+    // and taken again, a thread waiting here for the mask lock while holding the group's would wait for ever.)
     if (this.#group) {
       this.#group.setMask(this.#slot, this.#blocked, this.#blockedHigh, (all, allHigh) => {
-        this.#o.process.setSignals(caught >>> 0, ignored >>> 0, all);
-        if (high || this.#highSent[0] !== 0) { this.#highSent[0] = high ? 1 : 0; this.#o.process.setHighSignals(caughtHigh >>> 0, ignoredHigh >>> 0, allHigh); }
+        this.#underMaskLock = true;
+        try {
+          this.#o.process.setSignals(caught >>> 0, ignored >>> 0, all);
+          if (high || this.#highSent[0] !== 0) { this.#highSent[0] = high ? 1 : 0; this.#o.process.setHighSignals(caughtHigh >>> 0, ignoredHigh >>> 0, allHigh); }
+        } finally { this.#underMaskLock = false; }
       });
     } else {
       this.#o.process.setSignals(caught >>> 0, ignored >>> 0, this.#blocked >>> 0);
@@ -6205,7 +6212,7 @@ export class Posix {
 
   /** For the worker's ring: a call to the kernel is made outside the thread group's lock (see #outside). */
   aroundCall<T>(call: () => T): T {
-    return this.#holding ? this.#outside(call) : call();
+    return this.#holding && !this.#underMaskLock ? this.#outside(call) : call();
   }
 
   /** Runs `wait` without the group's lock, which this call holds: what it has changed is written back first, and what others change meanwhile is read after. */
