@@ -2139,6 +2139,10 @@ export class Desktop {
     const item = el.closest<HTMLElement>(".item");
     // (A !Sprites is an icon set.)
     if (item?.dataset.sprite === "directory_open") return `This is '${item.querySelector("span")?.textContent ?? ""}', a directory open in a viewer. Double-click to open it again; drag it to another directory to copy it (with Shift, to move it); press the menu button for more.`;
+    if (item?.dataset.mount) {
+      const where = item.dataset.mount === "dropbox" ? "a folder in Dropbox" : item.dataset.mount === "memory" ? "a folder in memory, emptied by a reload" : "a folder on this computer (a host folder)";
+      return `This is '${item.querySelector("span")?.textContent ?? ""}'${item.dataset.sprite === "directory_mount_open" ? ", open in a viewer" : ""}, a directory kept elsewhere: ${where}. Double-click to open it${item.dataset.sprite === "directory_mount_open" ? " again" : ""}; drag it to another directory to copy it (with Shift, to move it); press the menu button for more. Configure's Storage changes where.`;
+    }
     if (item?.dataset.sprite === "directory_sprites") return `This is '${item.querySelector("span")?.textContent ?? ""}', an icon set: its pictures are icons, named as the icons they replace. Double-click to use it until the next start (each replaces the icon of its name, the rest stay); Shift-double-click to open it. Configure's Look and feel chooses an icon set to keep.`;
     if (item) return `This is '${item.querySelector("span")?.textContent ?? ""}'. Double-click to open or run it; drag it to another directory to copy it (with Shift, to move it); press the menu button for more.`;
     // What the window's owner says about it (or one of its form's controls), or what such windows are.
@@ -3900,6 +3904,9 @@ export class Desktop {
         el.innerHTML = `${spriteOf(sprite)}<span></span><small></small>`;
       }
       el.classList.toggle("link", emblems.includes("link"));
+      // ("mount:<kind>": a directory where the user's storage is mounted, for interactive help.)
+      const mount = emblems.find((e) => e.startsWith("mount:"));
+      if (mount) el.dataset.mount = mount.slice(6); else delete el.dataset.mount;
       // ("cut": cut to the clipboard and waiting to be pasted, shown dimmed.)
       el.classList.toggle("cut", emblems.includes("cut"));
       const name = el.querySelector("span")!, detail = el.querySelector("small")!;

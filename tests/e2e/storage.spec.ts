@@ -184,6 +184,10 @@ test("further folders added in Configure's Storage section are mounted where the
   expect(await inFolder("note.txt")).toBe("in the host folder\n");
   // A memory volume at /home/scratch; and a system path, refused in the window. (The Terminal is over the pane now: its
   // button is pressed where it is.)
+  // (A viewer of /home that holds the directory already draws it as a mount once it is one, and says so in its help.)
+  await sh("mkdir -p /home/scratch && filer open /home");
+  const scratch = page.locator('.window[data-kind="icons"] .item').filter({ hasText: "scratch" });
+  await expect(scratch).toHaveAttribute("data-sprite", "directory", { timeout: 30_000 });
   await pane.locator('button[data-name="add"]').dispatchEvent("click");
   await adder.locator('input[data-name="path"]').fill("/usr/mine");
   await adder.locator('button[data-name="add"]').click();
@@ -191,6 +195,8 @@ test("further folders added in Configure's Storage section are mounted where the
   await adder.locator('input[data-name="path"]').fill("/home/scratch");
   await adder.locator('button[data-name="add"]').click();
   await expect(pane).toContainText("/home/scratch: a memory volume of 256m (mounted).", { timeout: 30_000 });
+  await expect(scratch).toHaveAttribute("data-sprite", "directory_mount", { timeout: 30_000 });
+  await expect(scratch).toHaveAttribute("data-mount", "memory");
   expect(await sh("echo kept > /home/scratch/a && cat /home/scratch/a && stat -f -c %T /home/scratch")).toBe("kept\ntmpfs\n");
   // After a reload both are there again by themselves: the host folder with its file, the memory volume empty.
   await page.reload();

@@ -203,36 +203,62 @@ static bool open_icons_on(void) {
 /* The user's storage mounted at a directory: /home when it is kept in Dropbox or a host folder, and each further
    folder of Configure's Storage that is mounted now (system.folders: "<path>\t<state>\t<why>"). Read from the options
    when first asked and after either changes. Such a directory's sprite is "directory_mount" (open: "directory_mount_open"). */
-static char **mounts;
+static char **mounts, **mount_kinds;
 static int mounts_len = -1;
 
-void view_mounts_changed(void) {
-  for (int i = 0; i < mounts_len; i++) free(mounts[i]);
-  mounts_len = -1;
+/* The kind of storage a stored folder is ("dropbox", "folder" or "memory"): the second field of its line in
+   storage.folders ("<path>\t<kind>\t..."). */
+static const char *folder_kind(const char *lines, const char *path) {
+  size_t len = strlen(path);
+  for (const char *c = lines; *c; c = strchr(c, '\n') ? strchr(c, '\n') + 1 : c + strlen(c)) {
+    if (strncmp(c, path, len) || c[len] != '\t') continue;
+    const char *k = c + len + 1;
+    size_t n = strcspn(k, "\t\n");
+    return !strncmp(k, "dropbox", n) && n == 7 ? "dropbox" : !strncmp(k, "memory", n) && n == 6 ? "memory" : "folder";
+  }
+  return "folder";
 }
 
-static bool mounted_at(const char *path) {
-  if (mounts_len < 0) {
-    char provider[32] = "memory", state[32] = "";
-    mounts_len = 0;
-    sscanf(option("system.home"), "%31s %31s", provider, state);
-    char *lines = strdup(option("system.folders"));
-    int most = 2;
-    for (const char *c = lines ? lines : ""; *c; c++) most += *c == '\n';
-    mounts = regrab(mounts, (size_t)most * sizeof *mounts);
-    if (strcmp(provider, "memory") && strcmp(state, "none")) mounts[mounts_len++] = keep(HOME);
-    for (char *line = lines, *next; line && *line; line = next) {
-      next = strchr(line, '\n');
-      if (next) *next++ = 0;
-      char *state_ = strchr(line, '\t');
-      if (!state_) continue;
-      *state_++ = 0;
-      if (!strncmp(state_, "mounted", 7) && (state_[7] == '\t' || !state_[7])) mounts[mounts_len++] = keep(line);
-    }
-    free(lines);
+static void mounts_read(void) {
+  char provider[32] = "memory", state[32] = "";
+  mounts_len = 0;
+  sscanf(option("system.home"), "%31s %31s", provider, state);
+  char *lines = strdup(option("system.folders")), *stored = strdup(option("storage.folders"));
+  int most = 2;
+  for (const char *c = lines ? lines : ""; *c; c++) most += *c == '\n';
+  mounts = regrab(mounts, (size_t)most * sizeof *mounts);
+  mount_kinds = regrab(mount_kinds, (size_t)most * sizeof *mount_kinds);
+  if (strcmp(provider, "memory") && strcmp(state, "none")) {
+    mount_kinds[mounts_len] = keep(!strcmp(provider, "dropbox") ? "dropbox" : "folder");
+    mounts[mounts_len++] = keep(HOME);
   }
-  for (int i = 0; i < mounts_len; i++) if (!strcmp(mounts[i], path)) return true;
-  return false;
+  for (char *line = lines, *next; line && *line; line = next) {
+    next = strchr(line, '\n');
+    if (next) *next++ = 0;
+    char *state_ = strchr(line, '\t');
+    if (!state_) continue;
+    *state_++ = 0;
+    if (!strncmp(state_, "mounted", 7) && (state_[7] == '\t' || !state_[7])) {
+      mount_kinds[mounts_len] = keep(folder_kind(stored ? stored : "", line));
+      mounts[mounts_len++] = keep(line);
+    }
+  }
+  free(lines);
+  free(stored);
+}
+
+static int mount_index(const char *path) {
+  if (mounts_len < 0) mounts_read();
+  for (int i = 0; i < mounts_len; i++) if (!strcmp(mounts[i], path)) return i;
+  return -1;
+}
+
+static bool mounted_at(const char *path) { return mount_index(path) >= 0; }
+
+/* The kind of storage mounted at the directory, or NULL. */
+static const char *mount_of(const char *path) {
+  int at = mount_index(path);
+  return at < 0 ? NULL : mount_kinds[at];
 }
 
 const char *view_open_sprite(const char *path, const char *sprite) {
@@ -264,6 +290,37 @@ static void open_changed(const char *path_) {
   for (struct viewer *v = viewers; v; v = v->next) if (holds_open(v, path)) send_items(v, &v->seen, false);
   pins_open_changed(path);
   free(path);
+}
+
+/* What is mounted at a directory has changed (system.home or system.folders): the directories that were mounts or now
+   are are drawn again in the viewers holding them, and on the pinboard. Nothing has been drawn if the mounts were
+   never read. */
+void view_mounts_changed(void) {
+  if (mounts_len < 0) return;
+  char **was = mounts, **kinds = mount_kinds;
+  int was_len = mounts_len;
+  mounts = NULL;
+  mount_kinds = NULL;
+  mounts_len = -1;
+  mounts_read();
+  bool same = was_len == mounts_len;
+  for (int i = 0; same && i < was_len; i++) same = !strcmp(was[i], mounts[i]) && !strcmp(kinds[i], mount_kinds[i]);
+  if (!same) {
+    for (struct viewer *v = viewers; v; v = v->next) {
+      for (int i = 0; i < v->entries.len; i++) {
+        const struct entry *e = &v->entries.items[i];
+        if (!e->directory) continue;
+        const char *path = join(v->path, e->name);
+        bool touched = mounted_at(path);
+        for (int m = 0; m < was_len && !touched; m++) touched = !strcmp(was[m], path);
+        if (touched) { send_items(v, &v->seen, false); break; }
+      }
+    }
+    pins_open_changed(NULL);
+  }
+  for (int i = 0; i < was_len; i++) { free(was[i]); free(kinds[i]); }
+  free(was);
+  free(kinds);
 }
 
 /* A viewer's path has changed (from `was`, to `now`; either may be NULL), the list of viewers already as it is now. */
@@ -605,7 +662,9 @@ static void send_items(struct viewer *v, const struct settings *s, bool collect)
     /* (A link is marked: the sprite's name, a tab, and the emblem the screen is to put on it.) */
     /* (A cut item is dimmed: the emblem "cut".) */
     bool cut = clip_cut_of(v->path, path);
-    if (e->link || cut) sprite = text("%s%s%s", sprite, e->link ? "\tlink" : "", cut ? "\tcut" : "");
+    /* (A directory where storage is mounted says of which kind, for interactive help.) */
+    const char *mount = e->directory ? mount_of(path) : NULL;
+    if (e->link || cut || mount) sprite = text("%s%s%s%s%s", sprite, e->link ? "\tlink" : "", cut ? "\tcut" : "", mount ? "\tmount:" : "", mount ? mount : "");
     items[i] = (ossys_desktop_item_t){ shown_name(e->name), sprite, path, describe(e), 0, 0 };
   }
   ossys_desktop_window_set_items(v->win, (ossys_desktop_item_list_t){ items, (uint32_t)v->entries.len });
