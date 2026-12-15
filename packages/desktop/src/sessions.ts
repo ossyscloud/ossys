@@ -198,7 +198,7 @@ export function showSuspended(name: string, gated: boolean): void {
 export interface ChooserHost {
   /**
    * The answer, for the Filer (the Wimp's `system.session-chosen`): "new", "resume\t<name>", "resume-anyway\t<name>"
-   * (either with "\tfiles": Resume as files and windows only), "delete\t<name>".
+   * "delete\t<name>".
    */
   tell(word: string): void;
   /** Whether sessions are kept, as the Filer found them: the note in this browser that has the next start wait for them. */
@@ -239,8 +239,6 @@ const chooser = {
   timer: undefined as ReturnType<typeof setTimeout> | undefined,
   /** What on the desktop last asked for the keyboard while the card had it (a resumed window's): given it when the card goes. */
   wanted: null as HTMLElement | null,
-  /** "\tfiles" while the resume asked for is as files and windows only (a taken session's question keeps it), else "". */
-  how: "",
   /** Whether the Filer has said the resume began ("resuming"): until then the page's own Resuming card may still go back to the list. */
   confirmed: false,
 };
@@ -278,7 +276,7 @@ export function sessionsKept(value: string, host: ChooserHost): void {
       const since = chooser.sessions.find((k) => k.name === ask)?.taken;
       chooser.question = {
         text: `This session has been marked as being resumed${since ? ` since ${since}` : ""}, in another browser or by a resume that did not finish. Resume it here anyway?`, yes: "Resume", no: "Cancel",
-        then: () => resumeNow(ask, `resume-anyway\t${ask}${chooser.how}`), otherwise: () => {},
+        then: () => resumeNow(ask, `resume-anyway\t${ask}`), otherwise: () => {},
       };
     }
     draw();
@@ -439,9 +437,7 @@ function draw(): void {
   } else if (chooser.phase === "resuming") {
     title.textContent = `Resuming session '${chooser.selected}'`;
     title.append(dots());
-    card.append(el("div", "details", chooser.how
-      ? "Putting back its files, settings and windows, its programs started afresh. Please leave this page open."
-      : "Putting back its files, settings, windows and programs. Please leave this page open."));
+    card.append(el("div", "details", "Putting back its files, settings, windows and programs. Please leave this page open."));
   } else {
     const busy = chooser.phase === "busy";
     title.textContent = "Suspended sessions";
@@ -475,11 +471,7 @@ function draw(): void {
     }
     if (q) card.append(question());
     const row = el("div", "buttons");
-    // (Resume as files and windows only: shown only for a session with programs that Resume would carry on.)
-    const files = button("Resume as files and windows only", "resume-files", busy || !!q);
-    files.title = "Its programs are started afresh, not carried on as they were";
-    files.hidden = !selectedSession()?.exact;
-    row.append(button("Delete", "delete", busy || !!q), el("span", "gap"), button("New session", "new", busy), files, button("Resume", "resume", busy || !!q));
+    row.append(button("Delete", "delete", busy || !!q), el("span", "gap"), button("New session", "new", busy), button("Resume", "resume", busy || !!q));
     card.append(row);
   }
   root.replaceChildren(card);
@@ -511,17 +503,16 @@ function act(what: string): void {
   if (chooser.phase !== "offer" || q) return;
   const k = selectedSession();
   if (!k) return;
-  if (what === "resume" || what === "resume-files") {
-    chooser.how = what === "resume-files" && k.exact ? "\tfiles" : "";
+  if (what === "resume") {
     // (One marked taken, as the list said: asked about at once, here; the Filer looks again, and asks if it has been since.)
     if (k.taken) {
-      const word = `resume-anyway\t${k.name}${chooser.how}`;
+      const word = `resume-anyway\t${k.name}`;
       chooser.question = {
         text: `This session has been marked as being resumed since ${k.taken}, in another browser or by a resume that did not finish. Resume it here anyway?`, yes: "Resume", no: "Cancel",
         then: () => resumeNow(k.name, word), otherwise: () => {},
       };
       draw();
-    } else resumeNow(k.name, `resume\t${k.name}${chooser.how}`);
+    } else resumeNow(k.name, `resume\t${k.name}`);
   }
   else if (what === "delete") {
     chooser.question = {
@@ -550,8 +541,6 @@ function select(index: number): void {
     item.setAttribute("aria-selected", String(on));
     if (on) { list.setAttribute("aria-activedescendant", item.id); item.scrollIntoView({ block: "nearest" }); }
   }
-  const files = chooser.root?.querySelector<HTMLButtonElement>('button[data-do="resume-files"]');
-  if (files) files.hidden = !k.exact;
   list.focus();
 }
 

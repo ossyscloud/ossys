@@ -853,19 +853,15 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(session("Test session")).toContainText("Suspended ");
     // Its size is all that its directory keeps, the frozen programs among it (Configure's Checkpointing shows the same).
     await expect(session("Test session").locator(".about")).toHaveText(new RegExp(`, ${sizeText(keptBytes(dropbox, "Test session"))}\\.$`));
-    // (Each entry its name and that line alone; what was running is in session.json, which Configure's Checkpointing shows.
-    // Which carry on as they were: Resume as files and windows only, below, is offered for the exact one alone.)
+    // (Each entry its name and that line alone; what was running is in session.json, which Configure's Checkpointing shows.)
     expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).toMatch(/"Edit: \/tmp\/proj\/notes\.txt"[^]*Terminal in \/tmp\/proj/);
-    // The newest first, marked so, and chosen; the arrow keys move the choice; Resume as files and windows only is offered
-    // only for one with programs that carry on; Delete asks on the card first, and Delete there deletes it.
+    // The newest first, marked so, and chosen; the arrow keys move the choice; Delete asks on the card first, and Delete there deletes it.
     await expect(session("Test session")).toHaveAttribute("aria-selected", "true");
     await expect(listed.locator(".recent-label")).toHaveCount(1);
     await expect(session("Test session").locator(".recent-label")).toHaveText("Most recent");
-    const filesOnly = chooser.locator('.buttons button[data-do="resume-files"]');
-    await expect(filesOnly).toBeVisible();
+    await expect(chooser.locator(".buttons button")).toHaveText(["Delete", "New session", "Resume"]);
     await page.keyboard.press("ArrowDown");
     await expect(session("Old build")).toHaveAttribute("aria-selected", "true");
-    await expect(filesOnly).toBeHidden();
     await page.keyboard.press("Delete");
     const question = chooser.locator(".question");
     await expect(question).toContainText("Delete the session 'Old build'?");
@@ -1003,6 +999,57 @@ test("a session chosen as the start's is resumed without the chooser, kept after
     await expect(chooser.locator(".list li")).toHaveCount(1, { timeout: 60_000 });
     await expect(chooser.locator(".error")).toHaveText("The session 'Gone', which the start resumes, was not resumed: it is no longer kept.");
     await expect(chooser.locator(".list li .about")).toHaveText(new RegExp(`^Suspended \\S+ \\d+ Dec \\d\\d:\\d\\d, ${sizeText(keptBytes(dropbox, "Mine"))}\\.$`));
+  } finally {
+    server.close();
+  }
+});
+
+// A checkpoint (asked for at the Supervisor's prompt, no part of the session) the same as the last under its name
+// writes nothing to /home; one after a file is written in /tmp, or after the session was deleted, is written.
+test("a checkpoint the same as the last writes nothing; one after a change in /tmp, or after the session was deleted, is written", async ({ page }) => {
+  test.setTimeout(180_000);
+  const dropbox = new FakeDropbox();
+  const server = await dropbox.listen(4197);
+  try {
+    const at = "http://localhost:4197";
+    await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
+    await boot(page);
+    const connect = page.locator(".window.ask-open");
+    await expect(connect).toContainText("Connect this browser to it?", { timeout: 30_000 });
+    const popup = page.waitForEvent("popup");
+    await connect.locator("button", { hasText: "Connect" }).click();
+    await popup;
+    await expect.poll(() => dropbox.text("/!Boot/Choices/Desktop.json") ?? null, { timeout: 30_000 }).toMatch(/^\{/);
+    const term = await openTerminal(page);
+    await sh(page, term, "echo one > /tmp/one");
+    const revs = () => ["processes", "files", "session.json"].map((f) => dropbox.files.get(`/!boot/snapshots/t/${f}`)?.rev ?? "");
+    const con = page.locator("#console-text");
+    const supervisor = async (line: string) => { await page.keyboard.type(line); await page.keyboard.press("Enter"); };
+    // (Each asked for from the console, after a click on the backdrop: something done since the last.)
+    const checkpoint = async () => {
+      await page.mouse.click(760, 340);
+      await page.keyboard.press("F12");
+      await expect(page.locator("body")).toHaveAttribute("data-view", "console");
+      await supervisor("filer session checkpoint T");
+    };
+    const desktop = async () => { await page.keyboard.press("F12"); await expect(page.locator("body")).toHaveAttribute("data-view", "desktop"); };
+    await checkpoint();
+    await expect.poll(() => revs().every(Boolean), { timeout: 60_000 }).toBe(true);
+    const first = revs();
+    await desktop();
+    await checkpoint();
+    await expect(async () => { await supervisor("services Filer"); await expect(con).toContainText("the checkpoint 'T' is as it was last kept", { timeout: 1000 }); }).toPass({ timeout: 60_000 });
+    expect(revs()).toEqual(first);
+    await desktop();
+    await sh(page, term, "echo two > /tmp/two");
+    await checkpoint();
+    await expect.poll(() => revs()[1], { timeout: 60_000 }).not.toBe(first[1]);
+    await expect.poll(() => revs()[2], { timeout: 60_000 }).not.toBe(first[2]);
+    await supervisor("filer session delete T");
+    await expect.poll(() => revs().some(Boolean), { timeout: 30_000 }).toBe(false);
+    await desktop();
+    await checkpoint();
+    await expect.poll(() => revs().every(Boolean), { timeout: 60_000 }).toBe(true);
   } finally {
     server.close();
   }
