@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
+import { FakeGDrive, FakeOneDrive } from "../../packages/modules/test/fake-clouds.ts";
 import { item, viewer } from "../../packages/test-kit/src/e2e.ts";
 import { pickFrom, typeCommand } from "./shell";
 
@@ -84,6 +85,43 @@ test("Dropbox connected from Configure's Storage section is /home, and is there 
     server.close();
   }
 });
+
+// Google Drive and OneDrive, as Dropbox above, against stand-ins served here: connected from Configure's Storage section
+// (the provider's page in a window, back to /oauth/callback.html), /home is its folder (made at the first use); a file
+// written there is there, the space is the provider's quota, and after a reload the browser connects again by itself.
+for (const [provider, name, port, fake, settings] of [
+  ["gdrive", "Google Drive", 4192, () => new FakeGDrive(), (at: string) => ({ clientId: "test-client", authorize: `${at}/auth`, api: at, token: `${at}/token` })],
+  ["onedrive", "OneDrive", 4193, () => new FakeOneDrive(), (at: string) => ({ clientId: "test-client", authorize: `${at}/{tenant}/oauth2/v2.0/authorize`, api: `${at}/v1.0`, token: `${at}/{tenant}/oauth2/v2.0/token` })],
+] as const) {
+  test(`${name} connected from Configure's Storage section is /home, and is there again after a reload`, async ({ page }) => {
+    test.setTimeout(150_000);
+    const cloud = fake();
+    const server = await cloud.listen(port);
+    try {
+      const at = `http://localhost:${port}`;
+      await page.addInitScript(([p, s]) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ [p]: s })), [provider, settings(at)] as const);
+      await page.goto("http://localhost:5173/");
+      let { sh, pane, open } = await storageDesk(page);
+      await open();
+      await expect(pane.locator('select[data-name="provider"] option', { hasText: name })).toHaveCount(1, { timeout: 30_000 });
+      await pickFrom(pane.locator('select[data-name="provider"]'), name);
+      const popup = page.waitForEvent("popup");
+      await pane.locator('button[data-name="connect"]').click();
+      await popup;
+      await expect(pane).toContainText(new RegExp(`Now: ${name}.*connected`), { timeout: 30_000 });
+      await sh(`echo kept in ${provider} > /home/note.txt`);
+      await expect.poll(() => cloud.text("/note.txt"), { timeout: 20_000 }).toBe(`kept in ${provider}\n`);
+      expect(await sh("df -k --output=size /home | tail -1")).toMatch(/^ *2097152\n$/);
+      await page.reload();
+      ({ sh, pane, open } = await storageDesk(page));
+      await open();
+      await expect(pane).toContainText(new RegExp(`Now: ${name}.*connected`), { timeout: 30_000 });
+      expect(await sh("cat /home/note.txt")).toBe(`kept in ${provider}\n`);
+    } finally {
+      server.close();
+    }
+  });
+}
 
 // A host folder as /home (Chromium's showDirectoryPicker, read and write). Playwright cannot answer the
 // browser's folder chooser, so a development build is told to give a folder of the page's own private storage (OPFS)

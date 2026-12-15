@@ -1,10 +1,10 @@
 """The Storage section's pane: what is mounted where.
 
-Two parts. Home: where /home is kept, in memory (lost on reload), in the user's Dropbox (its folder Apps/OSSys), or in
-a host folder (Chromium only: other browsers cannot keep a folder between visits), with Connect, Disconnect and
+Two parts. Home: where /home is kept, in memory (lost on reload), in the user's Dropbox (its folder Apps/OSSys), Google
+Drive (its folder OSSys) or OneDrive (its folder Apps/OSSys), or in a host folder (Chromium only: other browsers cannot keep a folder between visits), with Connect, Disconnect and
 Reconnect (when a token or the browser's permission has lapsed). Switching from one provider to another is
 Disconnect, then Connect. Folders: further folders mounted at paths of the user's, each a memory volume of its own, a
-folder of the Dropbox that holds /home, or a host folder (read only, or read and write), with Add..., Remove and Allow
+folder of the cloud provider that holds /home, or a host folder (read only, or read and write), with Add..., Remove and Allow
 again (for host folders the browser wants allowed again after a reload).
 
 Home's files are CloudFS's, asked through ossys:fs/cloud: `connect` (the page then does the connecting: the provider's
@@ -37,17 +37,25 @@ KINDS = {
     "dropbox": ("Dropbox", "/home is the folder Apps/OSSys in your Dropbox, the same in every browser you connect. "
                 "Connecting opens Dropbox's own page in a new window.",
                 "Dropbox: this OSSys is not set up for it, or your account keeps its files elsewhere.", "Dropbox folder"),
+    "gdrive": ("Google Drive", "/home is the folder OSSys at the top of your Google Drive, the same in every browser you connect. "
+               "OSSys sees only the files it made there. Connecting opens Google's own page in a new window.",
+               "Google Drive: this OSSys is not set up for it, or your account keeps its files elsewhere.", "Google Drive folder"),
+    "onedrive": ("OneDrive", "/home is the folder Apps/OSSys in your OneDrive (Microsoft 365, or a personal account), the same in "
+                 "every browser you connect. Connecting opens Microsoft's own page in a new window.",
+                 "OneDrive: this OSSys is not set up for it, or your account keeps its files elsewhere.", "OneDrive folder"),
     "folder": ("A host folder", "/home is a host folder that you choose, read and written there. "
                "At the next visit the browser may ask you to allow it again.",
                "A host folder: only Chrome, Edge and other Chromium browsers can keep one between visits.", "Host folder"),
 }
 PROVIDERS = KINDS
+# The cloud providers: connected by their own pages; a folder of one may be mounted while it holds /home.
+CLOUDS = ("dropbox", "gdrive", "onedrive")
 CONNECTED = ("online", "offline", "connecting", "reconnect")
 # Top-level names that are the system's (SYSTEM_TOPS in packages/abi/src/cloud-files.ts).
 SYSTEM_TOPS = {"apps", "bin", "boot", "dev", "etc", "host", "lib", "lib64", "opt", "proc", "root", "run", "sbin", "srv", "sys", "tmp", "usr", "var"}
 # What the Add window offers, as (shown, kind, writable).
 ADD_KINDS = [("Memory", "memory", True), ("Host folder, read and write", "folder", True), ("Host folder, read only", "folder", False),
-             ("Dropbox folder", "dropbox", True)]
+             ("Dropbox folder", "dropbox", True), ("Google Drive folder", "gdrive", True), ("OneDrive folder", "onedrive", True)]
 
 
 def name_of(provider):
@@ -98,7 +106,7 @@ def mount_points():
 
 
 class Adder:
-    """The Add a folder window: the kind, its source (a size, a Dropbox folder, or a host folder chosen by the browser's
+    """The Add a folder window: the kind, its source (a size, a folder of the cloud provider that holds /home, or a host folder chosen by the browser's
     chooser), and where it goes. `done(folder)` is told what to add."""
 
     def __init__(self, kinds, taken, done):
@@ -122,7 +130,7 @@ class Adder:
         shown, kind, _ = self.kinds[self.kind]
         if kind == "folder":
             return f"/home/{self.chosen[1]}" if self.chosen else ""
-        if kind == "dropbox":
+        if kind in CLOUDS:
             inside = [p for p in self.values().get("within", "").split("/") if p] if self.win is not None else []
             return f"/home/{inside[-1]}" if inside else ""
         return "/home/Memory"
@@ -134,9 +142,9 @@ class Adder:
         if kind == "memory":
             out.append({"kind": "field", "name": "size", "label": "Size (k, m or g)", "value": keep.get("size", "256m")})
             out.append({"kind": "label", "name": "about", "label": "A volume in memory of its own: what is in it is lost when the page is reloaded."})
-        elif kind == "dropbox":
-            out.append({"kind": "field", "name": "within", "label": "Folder in Dropbox", "value": keep.get("within", "")})
-            out.append({"kind": "label", "name": "about", "label": "A folder in Apps/OSSys, made there if it is not; also seen in /home."})
+        elif kind in CLOUDS:
+            out.append({"kind": "field", "name": "within", "label": f"Folder in {name_of(kind)}", "value": keep.get("within", "")})
+            out.append({"kind": "label", "name": "about", "label": "A folder in the one that is /home, made there if it is not; also seen in /home."})
         else:
             said = f"Chosen: '{self.chosen[1]}'" if self.chosen else "Choose... opens the browser's folder chooser."
             out.append({"kind": "label", "name": "chosen", "label": said})
@@ -163,10 +171,10 @@ class Adder:
             if not size.rstrip("kmg").isdigit():
                 return "a size such as 256m or 1g, please"
             folder["source"] = size
-        elif kind == "dropbox":
+        elif kind in CLOUDS:
             inside = "/".join(p for p in v.get("within", "").split("/") if p and p not in (".", ".."))
             if not inside:
-                return "the folder in Dropbox, please"
+                return f"the folder in {name_of(kind)}, please"
             folder["source"] = "/" + inside
         else:
             if not self.chosen:
@@ -261,7 +269,7 @@ class Form:
         if s is None:
             return "Now: not known yet (storage is starting)."
         state, provider, account, pending = s["state"], s["provider"], s["account"], s["pending"]
-        who = f"Dropbox{', ' + account if account else ''}" if provider == "dropbox" else f"the host folder '{account}'"
+        who = f"{name_of(provider)}{', ' + account if account else ''}" if provider in CLOUDS else f"the host folder '{account}'"
         if state == "guest":
             return "Now: in memory. A guest has no storage of their own."
         if state == "unavailable":
@@ -294,13 +302,13 @@ class Form:
     def described(self, f, state):
         if f["kind"] == "memory":
             what = f"a memory volume of {f['source'] or '256m'}"
-        elif f["kind"] == "dropbox":
-            what = f"the Dropbox folder {f['source']}"
+        elif f["kind"] in CLOUDS:
+            what = f"the {name_of(f['kind'])} folder {f['source']}"
         else:
             what = f"the host folder '{f['name']}'" + ("" if f["writable"] else ", read only")
         st, why = state or ("", "")
         how = {"mounted": "mounted", "allow": "waits to be allowed again: Allow again", "missing": "not in this browser: add it again here",
-               "waiting": "waits for Dropbox to hold Home", "refused": f"not mounted: {why}"}.get(st, "starting")
+               "waiting": f"waits for {name_of(f['kind'])} to hold Home", "refused": f"not mounted: {why}"}.get(st, "starting")
         return f"{f['path']}: {what} ({how})."
 
     def controls(self):
@@ -367,11 +375,11 @@ class Form:
     # --- What it does ---------------------------------------------------------------------------------------
 
     def kinds_to_add(self):
-        """What may be added here: memory always; host folders where the browser keeps them; a Dropbox folder while Dropbox holds /home."""
+        """What may be added here: memory always; host folders where the browser keeps them; a folder of the cloud provider that holds /home."""
         s = self.status()
         offers = self.offers()
-        dropbox = s is not None and s["provider"] == "dropbox" and s["state"] in ("online", "offline")
-        return [k for k in ADD_KINDS if k[1] == "memory" or (k[1] == "folder" and "folder" in offers) or (k[1] == "dropbox" and dropbox)]
+        cloud = s["provider"] if s is not None and s["provider"] in CLOUDS and s["state"] in ("online", "offline") else None
+        return [k for k in ADD_KINDS if k[1] == "memory" or (k[1] == "folder" and "folder" in offers) or k[1] == cloud]
 
     def added(self, folder):
         folders = [f for f in self.folders() if f["path"] != folder["path"]] + [folder]

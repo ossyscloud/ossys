@@ -10,50 +10,24 @@
 // where every character past ASCII must be written as \uXXXX. Errors are a status and, for 409 (the call's
 // own error), JSON with an `error_summary` such as "path/not_found/..". 429 and 503 ask to try again later.
 
+import { CloudError, type CloudEntry, type CloudOAuth, type CloudPage, type CloudProvider, type CloudSpace, type CloudTokens, type CloudWriteMode, type Fetch } from "./cloud-provider.ts";
+
 /** Where Dropbox is (a test's stand-in is somewhere else). `notify` answers `list_folder/longpoll`; where absent, `api` does. */
 export interface DropboxEndpoints { authorize: string; api: string; content: string; notify?: string }
 export const DROPBOX: DropboxEndpoints = { authorize: "https://www.dropbox.com/oauth2/authorize", api: "https://api.dropboxapi.com", content: "https://content.dropboxapi.com", notify: "https://notify.dropboxapi.com" };
 
-export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
-
 /**
- * Why a call failed. `auth`: the token is no good and a new one did not help (the user must connect again);
- * `offline`: Dropbox could not be reached; `call`: Dropbox refused this call (`summary` says why, as Dropbox
- * put it: "path/not_found/..", "path/conflict/file/..", "path/insufficient_space/.."); `busy`: still refused
- * after waiting as asked (429, 503).
+ * Why a call failed (CloudError, which every provider's calls throw): `auth`, `offline`, `call` (`summary` says why, as
+ * Dropbox put it: "path/not_found/..", "path/conflict/file/..", "path/insufficient_space/.."), `busy`.
  */
-export class DropboxError extends Error {
-  readonly kind: "auth" | "offline" | "call" | "busy";
-  readonly summary: string;
-  readonly status: number;
-  constructor(kind: DropboxError["kind"], summary: string, status = 0) {
-    super(`Dropbox: ${summary}`);
-    this.name = "DropboxError";
-    this.kind = kind;
-    this.summary = summary;
-    this.status = status;
-  }
-}
+export const DropboxError = CloudError;
+export type DropboxError = CloudError;
 
-/** A file or folder as Dropbox lists it (or one that was deleted, in a list of changes). `path` is as the user named it. */
-export interface DropboxEntry {
-  tag: "file" | "folder" | "deleted";
-  path: string;
-  name: string;
-  rev?: string;
-  size?: number;
-  /** Dropbox's content_hash: SHA-256 over the SHA-256 of each 4 MiB block. */
-  hash?: string;
-  /** client_modified, in ms since 1970. */
-  modified?: number;
-}
+/** A file or folder as Dropbox lists it (`hash`: Dropbox's content_hash, SHA-256 over the SHA-256 of each 4 MiB block). */
+export type DropboxEntry = CloudEntry;
 
-/**
- * How much the account may still put in Dropbox. `used`: what the user's own files take; `free`: what they may add;
- * `total` = used + free (0, with `free` 0: not known, as for an allocation Dropbox names "other"). `team`: the space is
- * a team's, shared with its other members.
- */
-export interface DropboxSpace { used: number; free: number; total: number; team: boolean }
+/** How much the account may still put in Dropbox (a team's space is shared with its other members). */
+export type DropboxSpace = CloudSpace;
 
 /** users/get_space_usage's answer. */
 export type RawSpace = {
@@ -91,11 +65,8 @@ export function spaceOf(r: RawSpace): DropboxSpace {
   return { used, free: 0, total: 0, team: false };
 }
 
-/** A page of a folder's listing, or of the changes since a cursor. */
-export interface DropboxPage { entries: DropboxEntry[]; cursor: string; more: boolean }
-
-/** How an upload may replace what is there: only that revision (`update`), nothing (`add`), or anything (`overwrite`). */
-export type DropboxWriteMode = { update: string } | "add" | "overwrite";
+export type DropboxPage = CloudPage;
+export type DropboxWriteMode = CloudWriteMode;
 
 /** Uploads larger than this go up in pieces of this size (an upload session); one call takes at most 150 MB. */
 export const DROPBOX_PIECE = 8 * 1024 * 1024;
@@ -145,7 +116,11 @@ const commitOf = (path: string, mode: DropboxWriteMode, modified: number, autore
  * The API, with a token from `token`: asked again (with the one that failed) when Dropbox says it has
  * expired. Network failures are `offline`; 429 and 503 are waited out (`sleep`) a few times.
  */
-export class Dropbox {
+export class Dropbox implements CloudProvider {
+  readonly name = "Dropbox";
+  readonly can = { longpoll: true, batch: true, copy: true };
+  /** Names Dropbox will not take (it ignores them). */
+  readonly ignored: ReadonlySet<string> = new Set(["desktop.ini", "thumbs.db", ".ds_store", "icon\r", ".dropbox", ".dropbox.attr"]);
   readonly #fetch: Fetch;
   readonly endpoints: DropboxEndpoints;
   readonly #token: (stale?: string) => Promise<string>;
@@ -363,7 +338,7 @@ export class Dropbox {
 // --- Connecting: OAuth 2 with PKCE, in the page --------------------------------------------------------------
 
 /** What connecting gives: an access token and when it expires, the refresh token (only from a code), and whose account it is. */
-export interface DropboxTokens { access: string; expires: number; refresh?: string; account: string }
+export type DropboxTokens = CloudTokens;
 
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -410,3 +385,18 @@ export function refreshTokens(fetch: Fetch, endpoints: DropboxEndpoints, appKey:
 export async function revokeToken(fetch: Fetch, endpoints: DropboxEndpoints, access: string): Promise<void> {
   await fetch(`${endpoints.api}/2/auth/token/revoke`, { method: "POST", headers: { Authorization: `Bearer ${access}` } }).catch(() => {});
 }
+
+/** Connecting Dropbox, as the page does it (the table every provider of the user's storage fills: CloudOAuth). */
+export const dropboxOAuth: CloudOAuth = {
+  authorizeUrl: (e, client, redirect, challenge, state) => authorizeUrl(e as DropboxEndpoints, client.id, redirect, challenge, state),
+  exchange: (fetch, e, client, code, verifier, redirect) => exchangeCode(fetch, e as DropboxEndpoints, client.id, code, verifier, redirect),
+  refresh: (fetch, e, client, refresh) => refreshTokens(fetch, e as DropboxEndpoints, client.id, refresh),
+  revoke: (fetch, e, _client, tokens) => revokeToken(fetch, e as DropboxEndpoints, tokens.access),
+  async whoIs(fetch, e, access) {
+    try {
+      const r = await fetch(`${e.api}/2/users/get_current_account`, { method: "POST", headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" }, body: "null" });
+      const who = await r.json() as { account_id?: string; name?: { display_name?: string }; email?: string };
+      return { account: who.account_id ?? "", name: [who.name?.display_name, who.email ? `<${who.email}>` : ""].filter(Boolean).join(" ") };
+    } catch { return { account: "", name: "" }; }
+  },
+};

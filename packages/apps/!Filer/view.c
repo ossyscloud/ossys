@@ -200,21 +200,26 @@ static bool open_icons_on(void) {
   return open_icons > 0;
 }
 
-/* The user's storage mounted at a directory: /home when it is kept in Dropbox or a host folder, and each further
+/* The user's storage mounted at a directory: /home when it is kept in a cloud provider or a host folder, and each further
    folder of Configure's Storage that is mounted now (system.folders: "<path>\t<state>\t<why>"). Read from the options
    when first asked and after either changes. Such a directory's sprite is "directory_mount" (open: "directory_mount_open"). */
 static char **mounts, **mount_kinds;
 static int mounts_len = -1;
 
-/* The kind of storage a stored folder is ("dropbox", "folder" or "memory"): the second field of its line in
-   storage.folders ("<path>\t<kind>\t..."). */
+/* Whether a kind is a cloud provider's (Dropbox, Google Drive, OneDrive). */
+static bool cloud_kind(const char *k, size_t n) {
+  return (n == 7 && !strncmp(k, "dropbox", n)) || (n == 6 && !strncmp(k, "gdrive", n)) || (n == 8 && !strncmp(k, "onedrive", n));
+}
+
+/* The kind of storage a stored folder is ("dropbox", "gdrive", "onedrive", "folder" or "memory"): the second field of
+   its line in storage.folders ("<path>\t<kind>\t..."). */
 static const char *folder_kind(const char *lines, const char *path) {
   size_t len = strlen(path);
   for (const char *c = lines; *c; c = strchr(c, '\n') ? strchr(c, '\n') + 1 : c + strlen(c)) {
     if (strncmp(c, path, len) || c[len] != '\t') continue;
     const char *k = c + len + 1;
     size_t n = strcspn(k, "\t\n");
-    return !strncmp(k, "dropbox", n) && n == 7 ? "dropbox" : !strncmp(k, "memory", n) && n == 6 ? "memory" : "folder";
+    return cloud_kind(k, n) ? (k[0] == 'd' ? "dropbox" : k[0] == 'g' ? "gdrive" : "onedrive") : !strncmp(k, "memory", n) && n == 6 ? "memory" : "folder";
   }
   return "folder";
 }
@@ -229,7 +234,7 @@ static void mounts_read(void) {
   mounts = regrab(mounts, (size_t)most * sizeof *mounts);
   mount_kinds = regrab(mount_kinds, (size_t)most * sizeof *mount_kinds);
   if (strcmp(provider, "memory") && strcmp(state, "none")) {
-    mount_kinds[mounts_len] = keep(!strcmp(provider, "dropbox") ? "dropbox" : "folder");
+    mount_kinds[mounts_len] = keep(cloud_kind(provider, strlen(provider)) ? provider : "folder");
     mounts[mounts_len++] = keep(HOME);
   }
   for (char *line = lines, *next; line && *line; line = next) {

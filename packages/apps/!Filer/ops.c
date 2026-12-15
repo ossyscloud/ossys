@@ -2152,8 +2152,8 @@ const char *backdrop_command(char *const words[], int n, struct buf *out) {
 
 /* ---- Free space ---------------------------------------------------------------------------------------------- */
 
-/* The Free space display, as RISC OS's filing system icons gave: where /home is kept and how full it is (Dropbox's
-   own figures, which CloudFS asks it for), the further folders of Configure's Storage section, how much each RAM disc
+/* The Free space display, as RISC OS's filing system icons gave: where /home is kept and how full it is (the cloud
+   provider's own figures, which CloudFS asks it for), the further folders of Configure's Storage section, how much each RAM disc
    holds, and how much of the browser's storage (where the system image is kept) is used. */
 static ossys_handle free_win;
 static uint32_t free_id;
@@ -2172,6 +2172,10 @@ static bool space_of(const char *path, uint64_t *used, uint64_t *left, uint64_t 
 static int32_t percent(uint64_t part, uint64_t whole) { return whole ? (int32_t)((double)part / (double)whole * 100 + 0.5) : -1; }
 /* What a size not known is called: a host folder's cannot be known at all; a cloud's is unknown until it says. */
 static const char *unknown_for(const char *kind) { return !strcmp(kind, "folder") ? "not known" : "unknown"; }
+/* A cloud provider's name, as the user sees it (NULL: not a cloud provider's). */
+static const char *cloud_name(const char *kind) {
+  return !strcmp(kind, "dropbox") ? "Dropbox" : !strcmp(kind, "gdrive") ? "Google Drive" : !strcmp(kind, "onedrive") ? "OneDrive" : NULL;
+}
 
 void free_space(void) {
   ossys_kernel_area_list_t areas = { NULL, 0 };
@@ -2194,8 +2198,8 @@ void free_space(void) {
   /* Home, with its provider (system.home: "<provider> <state> <pending>"). */
   char provider[32] = "memory", state[32] = "";
   sscanf(option("system.home"), "%31s %31s", provider, state);
-  const char *named = !strcmp(provider, "dropbox") ? "Dropbox" : !strcmp(provider, "folder") ? "a host folder" : "in memory, emptied by a reload";
-  bool offline = !strcmp(provider, "dropbox") && strcmp(state, "online");
+  const char *named = cloud_name(provider) ? cloud_name(provider) : !strcmp(provider, "folder") ? "a host folder" : "in memory, emptied by a reload";
+  bool offline = cloud_name(provider) && strcmp(state, "online");
   rows[n++] = ossys_heading(text("Home (%s%s)", named, offline ? "; offline: as last known" : ""), "");
   uint64_t u, l, t;
   if (space_of("/home", &u, &l, &t) && t > 0) {
@@ -2219,7 +2223,7 @@ void free_space(void) {
     }
     if (!up) continue;
     if (!headed) { rows[n++] = ossys_heading("Folders", ""); headed = true; }
-    const char *what = !strcmp(kind, "dropbox") ? "Dropbox folder" : !strcmp(kind, "folder") ? "host folder" : "memory, emptied by a reload";
+    const char *what = cloud_name(kind) ? text("%s folder", cloud_name(kind)) : !strcmp(kind, "folder") ? "host folder" : "memory, emptied by a reload";
     const char *label = text("%s (%s)", path, what);
     if (space_of(path, &u, &l, &t) && t > 0) rows[n++] = ossys_row(label, text("%s free of %s", size_text(l), size_text(t)), percent(u, t), "");
     else rows[n++] = ossys_row(label, text("free space %s", unknown_for(kind)), -1, "");

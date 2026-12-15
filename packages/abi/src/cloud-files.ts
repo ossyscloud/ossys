@@ -5,7 +5,7 @@
 // when there is none to be had. CloudFS says how many changes are still to be saved, so the page can show
 // "Saving…" and hold a reload or a shutdown until they are; and it saves at once when the page asks.
 // Nothing here is on the call path: programs reach CloudFS through FileSwitch.
-import type { DropboxEndpoints } from "./dropbox.ts";
+import type { CloudEndpoints } from "./cloud-provider.ts";
 
 /** From the page to CloudFS. */
 export type ToCloudFs =
@@ -18,13 +18,16 @@ export type ToCloudFs =
   | { op: "hello"; suggested: string; ready: string[]; guest: boolean }
   /** A host folder for /home (the provider "folder"): its handle, allowed for reading and writing, and its name. */
   | { op: "folder"; handle: unknown; name: string }
-  /** An access token for the account `account` (`name`: who, as the provider says); the endpoints are Dropbox's own unless a test says otherwise. */
-  | { op: "token"; token: string; account: string; name: string; endpoints: DropboxEndpoints }
+  /**
+   * An access token for the account `account` (`name`: who, as the provider says) of `provider` (Dropbox when not
+   * said); the endpoints are the provider's own unless a test says otherwise.
+   */
+  | { op: "token"; token: string; account: string; name: string; endpoints: CloudEndpoints; provider?: string }
   /**
    * No token: the user must connect again (`reconnect`), Dropbox cannot be reached (`offline`), this browser remembers no
    * connection (`none`, for a connect with `remembered`), or the user did not allow it (`cancelled`). `account`: whose, if known.
    */
-  | { op: "no-token"; why: "reconnect" | "offline" | "none" | "cancelled"; account: string; endpoints: DropboxEndpoints; provider?: string; name?: string }
+  | { op: "no-token"; why: "reconnect" | "offline" | "none" | "cancelled"; account: string; endpoints: CloudEndpoints; provider?: string; name?: string }
   /** Save everything now (a reload or a shutdown is waiting): answered by `flushed`. */
   | { op: "flush"; id: number }
   /**
@@ -48,18 +51,18 @@ export type FromCloudFs =
   | { op: "connect"; provider: string; remembered: boolean }
   /** Disconnected: the page forgets the tokens (and tells the provider), or the folder handle. */
   | { op: "disconnect"; provider: string }
-  /** A token is wanted: `stale`, if given, is one Dropbox refused, so a new one is needed. */
+  /** A token is wanted: `stale`, if given, is one the provider refused, so a new one is needed. */
   | { op: "token-please"; stale?: string }
   /**
    * How many files and folders are still to be saved, and how many bytes of files; `waiting`: nothing can be sent now
    * (offline, or no token); `failed`, what could not be saved (path and why), since the last word.
    */
   | { op: "saving"; pending: number; bytes: number; waiting: boolean; failed: string[] }
-  /** Whether Dropbox is reachable: `offline` makes /home read-only (the copy kept here), `reconnect` refuses it. */
+  /** Whether the provider is reachable: `offline` makes /home read-only (the copy kept here), `reconnect` refuses it. */
   | { op: "state"; state: "online" | "offline" | "reconnect" }
   /** The flush asked for is done, `left` changes not saved (offline, or no token). */
   | { op: "flushed"; id: number; left: number }
-  /** Bytes of whole files fetched from Dropbox since the page asked (`fetching`): at most ten times a second. */
+  /** Bytes of whole files fetched from the provider since the page asked (`fetching`): at most ten times a second. */
   | { op: "fetched"; bytes: number };
 
 /** CloudFS's end of the port, as its worker gives it (`ctx.host` has it as `cloud`). */
@@ -89,6 +92,8 @@ export interface StorageKind {
   connects: "none" | "oauth" | "folder";
   /** The filing system mounted at /home while it is connected (the memory volume otherwise). */
   fs: string;
+  /** What /home is while it holds it, as the log says it ("the Dropbox folder Apps/OSSys"). */
+  where: string;
   /** What it needs besides an account (no guest has storage): this OSSys set up for it (an app key), or a browser that keeps folder handles (Chromium). */
   needs: "nothing" | "app-key" | "folder-handles";
   /** A cloud provider, offered only where the gate's word names it (or there is no gate). */
@@ -97,19 +102,23 @@ export interface StorageKind {
   home: boolean;
   folders: boolean;
   /**
-   * How a folder of it is chosen: by its size (a memory volume of its own), by a folder within it (Dropbox's, while
-   * Dropbox holds /home), or by the browser's folder chooser (a host folder: its handle kept by the page).
+   * How a folder of it is chosen: by its size (a memory volume of its own), by a folder within it (a cloud provider's,
+   * while that provider holds /home), or by the browser's folder chooser (a host folder: its handle kept by the page).
    */
   source: "size" | "within" | "chooser";
 }
 
 export const STORAGE_KINDS: readonly StorageKind[] = [
-  { id: "memory", name: "Memory only", folderName: "Memory", connects: "none", fs: "ramfs", needs: "nothing", cloud: false, home: true, folders: true, source: "size" },
-  { id: "dropbox", name: "Dropbox", folderName: "Dropbox folder", connects: "oauth", fs: "cloudfs", needs: "app-key", cloud: true, home: true, folders: true, source: "within" },
-  { id: "folder", name: "A host folder", folderName: "Host folder", connects: "folder", fs: "homefolder", needs: "folder-handles", cloud: false, home: true, folders: true, source: "chooser" },
+  { id: "memory", name: "Memory only", folderName: "Memory", connects: "none", fs: "ramfs", where: "the memory volume", needs: "nothing", cloud: false, home: true, folders: true, source: "size" },
+  { id: "dropbox", name: "Dropbox", folderName: "Dropbox folder", connects: "oauth", fs: "cloudfs", where: "the Dropbox folder Apps/OSSys", needs: "app-key", cloud: true, home: true, folders: true, source: "within" },
+  { id: "gdrive", name: "Google Drive", folderName: "Google Drive folder", connects: "oauth", fs: "cloudfs", where: "the folder OSSys in Google Drive", needs: "app-key", cloud: true, home: true, folders: true, source: "within" },
+  { id: "onedrive", name: "OneDrive", folderName: "OneDrive folder", connects: "oauth", fs: "cloudfs", where: "the folder Apps/OSSys in OneDrive", needs: "app-key", cloud: true, home: true, folders: true, source: "within" },
+  { id: "folder", name: "A host folder", folderName: "Host folder", connects: "folder", fs: "homefolder", where: "a host folder", needs: "folder-handles", cloud: false, home: true, folders: true, source: "chooser" },
 ];
 /** Those that may hold /home. */
 export const HOME_PROVIDERS: readonly StorageKind[] = STORAGE_KINDS.filter((k) => k.home);
+/** Whether a kind is a cloud provider's (connected by OAuth, its files in CloudFS's tree). */
+export const isCloudKind = (id: string): boolean => STORAGE_KINDS.some((k) => k.id === id && k.connects === "oauth");
 /** (The name it had while only /home was kept so.) */
 export type HomeProvider = StorageKind;
 
@@ -125,11 +134,11 @@ export const HOME_OPTION = "system.home", HOME_OFFERS_OPTION = "system.home-offe
 /**
  * The further folders: a stored option, one folder to a line,
  * `<path>\t<kind>\t<source>\t<rw|ro>\t<name>`. The source is a memory volume's size ("256m"), a Dropbox folder's path
- * within the app folder ("/Photos"), or a host folder's number, by which the page keeps its handle in this browser
+ * within the provider's folder that holds /home ("/Photos"), or a host folder's number, by which the page keeps its handle in this browser
  * (`name` is then the folder's own name). Configure ▸ Storage changes it; the page reads it and hands CloudFS the list,
  * with the handles; CloudFS mounts them and says how each stands in FOLDERS_STATE_OPTION, one to a line,
  * `<path>\t<state>\t<why>`: `mounted`, `allow` (the browser wants the host folder allowed again), `missing` (this
- * browser has no such host folder: it was added in another), `waiting` (for Dropbox to hold /home), `refused` (`why`).
+ * browser has no such host folder: it was added in another), `waiting` (for that provider to hold /home), `refused` (`why`).
  */
 export const FOLDERS_OPTION = "storage.folders", FOLDERS_STATE_OPTION = "system.folders";
 

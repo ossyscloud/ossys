@@ -2,11 +2,13 @@
 // Configure's Storage section, which asks CloudFS; CloudFS asks the page, which does the connecting.
 //
 // Providers are listed once (`HOME_PROVIDERS` in packages/abi/src/cloud-files.ts); how each is connected here is
-// its entry in CONNECTORS below. Two so far:
+// its entry in the connectors below: the cloud providers alike (CLOUDS), and a host folder.
 //
-// Dropbox. The page is Dropbox's OAuth client (a public client with PKCE: no secret). Connecting opens Dropbox's
-// own page in a window of the browser's, at once if the user has just acted (their click in Configure), otherwise
-// after asking; Dropbox sends that window back to /oauth/callback.html, which hands the code to this page on the
+// Dropbox, Google Drive and OneDrive. The page is the provider's OAuth client (a public client with PKCE; Google also
+// asks for its web client's secret, where configuration gives one, or the code is taken to a token exchange of the
+// site's own). Connecting opens the provider's own page in a window of the browser's, at once if the user has just
+// acted (their click in Configure), otherwise after asking; the provider sends that window back to
+// /oauth/callback.html, which hands the code to this page on the
 // channel `ossys-oauth-redirect` (shared with the Net module's sign-ins) and closes. The page
 // exchanges it for tokens. The refresh token is remembered in this browser ("remember this device", by
 // design), in IndexedDB, encrypted under a key that cannot be read out (a non-extractable WebCrypto key in the
@@ -34,8 +36,8 @@
 // holds Restart and Shutdown until it is saved (`flush`, ten seconds at most).
 import type { BaseStore } from "./base.ts";
 import {
-  authorizeUrl, DROPBOX, DropboxError, exchangeCode, FOLDERS_OPTION, HOME_PROVIDERS, parseFolders, pkce, refreshTokens, revokeToken,
-  type DropboxEndpoints, type DropboxTokens, type FromCloudFs, type HandedFolder, type StorageFolder, type ToCloudFs,
+  CloudError, DROPBOX, dropboxOAuth, FOLDERS_OPTION, GDRIVE, GDRIVE_SCOPES, gdriveOAuth, HOME_PROVIDERS, ONEDRIVE, onedriveOAuth, parseFolders, pkce,
+  type CloudClient, type CloudEndpoints, type CloudOAuth, type CloudTokens, type DropboxEndpoints, type FromCloudFs, type HandedFolder, type StorageFolder, type ToCloudFs,
 } from "@ossys/abi";
 
 /** What the page needs of the desktop. */
@@ -60,20 +62,49 @@ const CONNECT_MS = 10 * 60_000;
 /** A shutdown waits this long at most for what is being saved. */
 const FLUSH_MS = 10_000;
 
-/** What development builds may be told by a test (`localStorage["ossys-storage-dev"]`): a stand-in for Dropbox, and a folder of OPFS for a host folder. */
-interface DevSettings extends Partial<DropboxEndpoints> { appKey?: string; folder?: string }
+/** A stand-in for a provider that names its client and its endpoints (Google Drive's or OneDrive's, in development). */
+interface DevCloud extends Partial<CloudEndpoints> { clientId?: string }
+/**
+ * What development builds may be told by a test (`localStorage["ossys-storage-dev"]`): a stand-in for Dropbox (its
+ * endpoints and `appKey` at the top), for Google Drive (`gdrive`) and OneDrive (`onedrive`), and a folder of OPFS for a host folder.
+ */
+interface DevSettings extends Partial<DropboxEndpoints> { appKey?: string; folder?: string; gdrive?: DevCloud; onedrive?: DevCloud }
 function dev(): DevSettings | null {
   if (!import.meta.env.DEV) return null;
   try { return JSON.parse(localStorage.getItem("ossys-storage-dev") ?? "null") as DevSettings | null; } catch { return null; }
 }
 
-/** The app key (configuration: VITE_OSSYS_DROPBOX_APP_KEY at build time), and where Dropbox is. In development a test may name a stand-in. */
-function settings(): { appKey: string; endpoints: DropboxEndpoints } | null {
-  const d = dev();
-  if (d?.appKey) return { appKey: d.appKey, endpoints: { ...DROPBOX, notify: d.api ?? DROPBOX.notify, ...d } as DropboxEndpoints };
-  const key = (import.meta.env as Record<string, string | undefined>).VITE_OSSYS_DROPBOX_APP_KEY;
-  return key ? { appKey: key, endpoints: DROPBOX } : null;
-}
+/** A cloud provider as this page connects it: its OAuth, this OSSys's registration, where it is, and what Connect's box says. */
+interface Cloud { oauth: CloudOAuth; client: CloudClient; endpoints: CloudEndpoints; asks: string }
+const env = (name: string) => (import.meta.env as Record<string, string | undefined>)[name] || undefined;
+
+/**
+ * Each cloud provider's settings, from configuration at build time (VITE_OSSYS_DROPBOX_APP_KEY; VITE_OSSYS_GDRIVE_CLIENT_ID,
+ * with VITE_OSSYS_GDRIVE_CLIENT_SECRET or VITE_OSSYS_GDRIVE_TOKEN_URL, and VITE_OSSYS_GDRIVE_SCOPE; VITE_OSSYS_ONEDRIVE_CLIENT_ID
+ * and VITE_OSSYS_ONEDRIVE_TENANT); null where this OSSys is not set up for it. In development a test may name a stand-in.
+ */
+const CLOUDS: Record<string, () => Cloud | null> = {
+  dropbox() {
+    const d = dev(), asks = "OSSys asks to connect your Dropbox: its own page opens in a new window, where you allow OSSys its folder, Apps/OSSys. That folder is then /home.";
+    if (d?.appKey) return { oauth: dropboxOAuth, client: { id: d.appKey }, endpoints: { ...DROPBOX, notify: d.api ?? DROPBOX.notify, ...d } as DropboxEndpoints, asks };
+    const key = env("VITE_OSSYS_DROPBOX_APP_KEY");
+    return key ? { oauth: dropboxOAuth, client: { id: key }, endpoints: DROPBOX, asks } : null;
+  },
+  gdrive() {
+    const d = dev()?.gdrive, scope = env("VITE_OSSYS_GDRIVE_SCOPE") === "drive" ? GDRIVE_SCOPES.drive : GDRIVE_SCOPES.file;
+    const asks = "OSSys asks to connect your Google Drive: Google's own page opens in a new window, where you allow OSSys the files it makes there. Its folder OSSys, at the top of your My Drive, is then /home.";
+    if (d?.clientId) return { oauth: gdriveOAuth, client: { id: d.clientId, scope }, endpoints: { ...GDRIVE, ...d } as CloudEndpoints, asks };
+    const id = env("VITE_OSSYS_GDRIVE_CLIENT_ID"), secret = env("VITE_OSSYS_GDRIVE_CLIENT_SECRET"), token = env("VITE_OSSYS_GDRIVE_TOKEN_URL");
+    return id ? { oauth: gdriveOAuth, client: { id, scope, ...(secret ? { secret } : {}) }, endpoints: { ...GDRIVE, ...(token ? { token } : {}) }, asks } : null;
+  },
+  onedrive() {
+    const d = dev()?.onedrive;
+    const asks = "OSSys asks to connect your OneDrive: Microsoft's own page opens in a new window, where you allow OSSys your files. Its folder Apps/OSSys in your OneDrive is then /home.";
+    if (d?.clientId) return { oauth: onedriveOAuth, client: { id: d.clientId }, endpoints: { ...ONEDRIVE, ...d } as CloudEndpoints, asks };
+    const id = env("VITE_OSSYS_ONEDRIVE_CLIENT_ID"), tenant = env("VITE_OSSYS_ONEDRIVE_TENANT");
+    return id ? { oauth: onedriveOAuth, client: { id, ...(tenant ? { tenant } : {}) }, endpoints: ONEDRIVE, asks } : null;
+  },
+};
 
 /** The minimal part of Chromium's directory handles used here (as HostFS's). */
 interface DirHandle {
@@ -108,20 +139,20 @@ function store<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBReque
   });
 }
 
-/** What is remembered of a Dropbox connection: whose, and the refresh token, sealed. */
+/** What is remembered of a cloud provider's connection (under its word): whose, and the refresh token, sealed. */
 interface Remembered { account: string; name: string; key: CryptoKey; iv: Uint8Array; sealed: ArrayBuffer }
 /** What is remembered of a folder: its handle and name. */
 interface KeptFolder { handle: DirHandle; name: string }
 
-async function remember(tokens: DropboxTokens, name: string): Promise<void> {
+async function remember(provider: string, tokens: CloudTokens, name: string): Promise<void> {
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(tokens.refresh ?? ""));
-  await store("readwrite", (s) => s.put({ account: tokens.account, name, key, iv, sealed } satisfies Remembered, "dropbox"));
+  await store("readwrite", (s) => s.put({ account: tokens.account, name, key, iv, sealed } satisfies Remembered, provider));
 }
-async function remembered(): Promise<{ account: string; name: string; refresh: string } | null> {
+async function remembered(provider: string): Promise<{ account: string; name: string; refresh: string } | null> {
   try {
-    const r = await store("readonly", (s) => s.get("dropbox")) as Remembered | undefined;
+    const r = await store("readonly", (s) => s.get(provider)) as Remembered | undefined;
     if (!r) return null;
     const refresh = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: r.iv as Uint8Array<ArrayBuffer> }, r.key, r.sealed));
     return refresh ? { account: r.account, name: r.name, refresh } : null;
@@ -167,9 +198,10 @@ export class Storage {
   readonly #base: BaseStore;
   #port: MessagePort | null = null;
   #suggested = "";
-  /** The provider connected on this page ("" none). */
+  /** The provider connected on this page ("" none); the cloud provider whose tokens are held (or being had). */
   #provider = "";
-  #access: DropboxTokens | null = null;
+  #cloud = "";
+  #access: CloudTokens | null = null;
   #refresh: string | null = null;
   #name = "";
   /** Whose connection this browser remembers (for the copy kept here, offline). */
@@ -205,12 +237,12 @@ export class Storage {
     // (Closing the tab while something is still to be saved: the browser asks the user.)
     window.addEventListener("beforeunload", (e) => { if (this.#pending > 0) e.preventDefault(); });
     this.#connectors = {
-      dropbox: {
-        ready: () => settings() !== null,
-        resume: () => this.#resumeDropbox(),
-        connect: () => this.#connectDropbox(),
-        disconnect: () => this.#disconnectDropbox(),
-      },
+      ...Object.fromEntries(Object.entries(CLOUDS).map(([id, cloud]): [string, Connector] => [id, {
+        ready: () => cloud() !== null,
+        resume: () => this.#resumeCloud(id),
+        connect: () => this.#connectCloud(id),
+        disconnect: () => this.#disconnectCloud(id),
+      }])),
       folder: {
         ready: () => picker() !== null,
         resume: () => this.#resumeFolder(),
@@ -226,7 +258,7 @@ export class Storage {
     this.#port = port;
     port.onmessage = (e: MessageEvent<FromCloudFs>) => void this.#heard(e.data);
     // (A CloudFS started afresh while connected is handed the connection again; it then does not resume by itself.)
-    if (this.#access) this.#post({ op: "token", token: this.#access.access, account: this.#access.account, name: this.#name, endpoints: settings()!.endpoints });
+    if (this.#access) this.#sendToken(this.#access);
     else if (this.#provider === "folder" && this.#folder) this.#post({ op: "folder", handle: this.#folder.handle, name: this.#folder.name });
     this.#hello();
     this.#foldersText = null;
@@ -277,8 +309,8 @@ export class Storage {
   }
   #post(m: ToCloudFs): void { this.#port?.postMessage(m); }
   /** (`asking`: a question about it follows at once, or after a moment, as a host folder's to allow again.) */
-  #none(why: "reconnect" | "offline" | "none" | "cancelled", provider = "dropbox", name?: string, asking = false): void {
-    this.#post({ op: "no-token", why, account: this.#access?.account ?? this.#kept, endpoints: settings()?.endpoints ?? DROPBOX, provider, ...(name ? { name } : {}) });
+  #none(why: "reconnect" | "offline" | "none" | "cancelled", provider = this.#cloud || "dropbox", name?: string, asking = false): void {
+    this.#post({ op: "no-token", why, account: this.#access?.account ?? this.#kept, endpoints: CLOUDS[provider]?.()?.endpoints ?? DROPBOX, provider, ...(name ? { name } : {}) });
     if (!asking) this.#ui.homeless?.(why === "none");
   }
 
@@ -331,7 +363,7 @@ export class Storage {
       const parts: string[] = [];
       if (items > 1) parts.push(`${items - this.#left.items} of ${items}`);
       if (bytes >= MB) parts.push(`${megabytes(bytes - this.#left.bytes)} of ${megabytes(bytes)} MB`);
-      const text = `${this.#waiting ? "Waiting to save" : "Saving"} to ${nameOf(this.#provider || "dropbox")}…${parts.length ? ` ${parts.join(" · ")}` : ""}`;
+      const text = `${this.#waiting ? "Waiting to save" : "Saving"} to ${nameOf(this.#provider || this.#cloud || "dropbox")}…${parts.length ? ` ${parts.join(" · ")}` : ""}`;
       if (el.textContent !== text) el.textContent = text;
       const done = bytes >= MB ? 1 - this.#left.bytes / bytes : items > 1 ? 1 - this.#left.items / items : 0;
       el.style.setProperty("--done", `${Math.round(done * 100)}%`);
@@ -344,13 +376,13 @@ export class Storage {
     this.#provider = provider;
   }
 
-  // --- Dropbox ------------------------------------------------------------------------------------------
+  // --- The cloud providers ------------------------------------------------------------------------------
 
-  /** At start-up: connected again by what this browser remembers, if anything. */
-  async #resumeDropbox(): Promise<boolean> {
-    const s = settings();
-    const kept = s ? await remembered() : null;
-    if (!s || !kept) return false;
+  /** At start-up: connected again by what this browser remembers of `id`, if anything. */
+  async #resumeCloud(id: string): Promise<boolean> {
+    const kept = CLOUDS[id]?.() ? await remembered(id) : null;
+    if (!kept) return false;
+    this.#cloud = id;
     this.#refresh = kept.refresh;
     this.#name = kept.name;
     this.#kept = kept.account;
@@ -358,83 +390,88 @@ export class Storage {
     return true;
   }
 
+  #sendToken(t: CloudTokens): void {
+    this.#post({ op: "token", token: t.access, account: t.account, name: this.#name, endpoints: CLOUDS[this.#cloud]!()!.endpoints, ...(this.#cloud !== "dropbox" ? { provider: this.#cloud } : {}) });
+  }
+
   /** A new access token from the refresh token, to CloudFS (or why there is none). */
   #renew(stale?: string): Promise<void> {
     if (this.#access && this.#access.access !== stale && this.#access.expires > Date.now() + 60_000) {
-      this.#post({ op: "token", token: this.#access.access, account: this.#access.account, name: this.#name, endpoints: settings()!.endpoints });
+      this.#sendToken(this.#access);
       return Promise.resolve();
     }
     return this.#renewing ??= (async () => {
-      const s = settings();
-      if (!s || !this.#refresh) return this.#none("reconnect", "dropbox", this.#name);
+      const id = this.#cloud, c = CLOUDS[id]?.();
+      if (!c || !this.#refresh) return this.#none("reconnect", id || "dropbox", this.#name);
       try {
-        const t = await refreshTokens(fetch, s.endpoints, s.appKey, this.#refresh);
+        const t = await c.oauth.refresh(fetch, c.endpoints, c.client, this.#refresh);
+        t.account ||= this.#kept;
+        // (A provider that gives a new refresh token with each renewal, as Microsoft's does: that one is remembered.)
+        if (t.refresh && t.refresh !== this.#refresh) { this.#refresh = t.refresh; await remember(id, t, this.#name).catch(() => {}); }
         this.#took(t);
       } catch (e) {
-        this.#none(e instanceof DropboxError && e.kind === "auth" ? "reconnect" : "offline", "dropbox", this.#name);
+        this.#none(e instanceof CloudError && e.kind === "auth" ? "reconnect" : "offline", id, this.#name);
       }
     })().finally(() => { this.#renewing = null; });
   }
 
-  #took(t: DropboxTokens): void {
+  #took(t: CloudTokens): void {
     this.#access = t;
-    this.#post({ op: "token", token: t.access, account: t.account, name: this.#name, endpoints: settings()!.endpoints });
-    this.#connected("dropbox");
+    this.#kept = t.account;
+    this.#sendToken(t);
+    this.#connected(this.#cloud);
   }
 
-  /** Connecting: Dropbox's own page, in a window of the browser's; its answer comes back by the callback page. */
-  async #connectDropbox(): Promise<void> {
-    const s = settings();
-    if (!s) return this.#none("cancelled");
+  /** Connecting: the provider's own page, in a window of the browser's; its answer comes back by the callback page. */
+  async #connectCloud(id: string): Promise<void> {
+    const c = CLOUDS[id]?.();
+    if (!c) return this.#none("cancelled", id);
     const { verifier, challenge } = await pkce();
     const state = `ossys-storage-${crypto.randomUUID()}`;
     const redirect = new URL(CALLBACK, location.href).href;
-    const url = authorizeUrl(s.endpoints, s.appKey, redirect, challenge, state);
+    const url = c.oauth.authorizeUrl(c.endpoints, c.client, redirect, challenge, state);
     const channel = new BroadcastChannel(CHANNEL);
     let ended = false;
-    const end = (why?: "cancelled") => { if (ended) return; ended = true; channel.close(); clearTimeout(timer); if (why) this.#none(why); };
+    const end = (why?: "cancelled") => { if (ended) return; ended = true; channel.close(); clearTimeout(timer); if (why) this.#none(why, id); };
     const timer = setTimeout(() => end("cancelled"), CONNECT_MS);
     channel.onmessage = (e: MessageEvent<{ state?: string; query?: string }>) => {
       if (e.data?.state !== state) return;
       end();
       const q = new URLSearchParams(e.data.query ?? "");
       const code = q.get("code");
-      if (!code) return this.#none("cancelled");
+      if (!code) return this.#none("cancelled", id);
       void (async () => {
         try {
-          const t = await exchangeCode(fetch, s.endpoints, s.appKey, code, verifier, redirect);
+          const t = await c.oauth.exchange(fetch, c.endpoints, c.client, code, verifier, redirect);
+          const who = await c.oauth.whoIs(fetch, c.endpoints, t.access);
+          t.account ||= who.account;
+          this.#cloud = id;
           this.#refresh = t.refresh ?? null;
-          this.#name = await this.#whoIs(s.endpoints, t.access);
-          if (t.refresh) await remember(t, this.#name).catch(() => {});
+          this.#name = who.name;
+          if (t.refresh) await remember(id, t, this.#name).catch(() => {});
           this.#took(t);
         } catch {
-          this.#none("cancelled");
+          this.#none("cancelled", id);
         }
       })();
     };
     const go = () => { if (!window.open(url, "ossys-storage", "popup,width=640,height=760")) end("cancelled"); };
     // (At once within the user's click in Configure; otherwise the page asks first, and that button is the gesture.)
     if (activeNow()) go();
-    else this.#ui.ask("Connect Dropbox", "OSSys asks to connect your Dropbox: its own page opens in a new window, where you allow OSSys its folder, Apps/OSSys. That folder is then /home.", "Connect...", go);
+    else this.#ui.ask(`Connect ${nameOf(id)}`, c.asks, "Connect...", go);
   }
 
-  /** Who is connected, as Dropbox says: "Name <address>". */
-  async #whoIs(endpoints: DropboxEndpoints, token: string): Promise<string> {
-    try {
-      const r = await fetch(`${endpoints.api}/2/users/get_current_account`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: "null" });
-      const who = await r.json() as { name?: { display_name?: string }; email?: string };
-      return [who.name?.display_name, who.email ? `<${who.email}>` : ""].filter(Boolean).join(" ");
-    } catch { return ""; }
-  }
-
-  async #disconnectDropbox(): Promise<void> {
-    const s = settings();
-    if (this.#access && s) await revokeToken(fetch, s.endpoints, this.#access.access);
-    this.#access = null;
-    this.#refresh = null;
-    this.#name = "";
-    this.#kept = "";
-    await forget("dropbox");
+  async #disconnectCloud(id: string): Promise<void> {
+    const c = CLOUDS[id]?.();
+    if (this.#access && c && this.#cloud === id) await c.oauth.revoke(fetch, c.endpoints, c.client, { ...this.#access, ...(this.#refresh ? { refresh: this.#refresh } : {}) });
+    if (this.#cloud === id) {
+      this.#access = null;
+      this.#refresh = null;
+      this.#name = "";
+      this.#kept = "";
+      this.#cloud = "";
+    }
+    await forget(id);
   }
 
   // --- A host folder as /home ---------------------------------------------------------------------------

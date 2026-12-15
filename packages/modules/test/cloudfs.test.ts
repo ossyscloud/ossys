@@ -5,8 +5,10 @@
 // and in Dropbox behind, combined, never losing or bringing back a file.
 import { DROPBOX, spaceOf, FsChangeKinds as K, FsOpenFlags as F, type Caller, type FromCloudFs, type FsChange, type FsDescriptorImpl, type FsFsStat } from "@ossys/abi";
 import { afterEach, describe, expect, it } from "vitest";
-import { CloudDir, CloudTree, FRESH_MS, SPACE_FRESH_MS, type CloudCache, type SavedTree } from "../src/cloudfs.ts";
+import { CloudDir, CloudTree, FRESH_MS, POLL_MS, SPACE_FRESH_MS, type CloudCache, type SavedTree } from "../src/cloudfs.ts";
 import { FakeDropbox } from "./fake-dropbox.ts";
+import { FakeGDrive, FakeOneDrive } from "./fake-clouds.ts";
+import { IdIndex } from "@ossys/abi";
 
 const caller: Caller = { id: 7, kind: "process", name: "sh", onInterrupt: () => () => {} };
 const utf8 = new TextEncoder();
@@ -16,20 +18,24 @@ const errorOf = async (r: unknown) => { const x = await (r as Promise<{ ok: bool
 const made: CloudTree[] = [];
 afterEach(() => { for (const t of made.splice(0)) t.close(); });
 
-/** A tree on `dropbox`, with a clock the test moves, a page that hands out tokens, and (optionally) a cache in memory. */
-function setUp(dropbox: FakeDropbox, cache: CloudCache | null = null) {
+/**
+ * A tree on `dropbox` (or a stand-in for another provider: `provider`, its endpoints), with a clock the test moves, a
+ * page that hands out tokens, and (optionally) a cache in memory.
+ */
+function setUp(dropbox: { fetch: FakeDropbox["fetch"] }, cache: CloudCache | null = null, provider?: string, pollMs?: number) {
   const clock = { t: 1_000_000 };
   const said: FromCloudFs[] = [];
   let token = "good-token";
-  const endpoints = { ...DROPBOX, api: "https://api.test", content: "https://content.test" };
+  const endpoints = provider ? { authorize: "https://cloud.test/authorize", api: provider === "onedrive" ? "https://cloud.test/v1.0" : "https://cloud.test", token: "https://cloud.test/token" }
+    : { ...DROPBOX, api: "https://api.test", content: "https://content.test" };
   const tree: CloudTree = new CloudTree({
-    fetch: dropbox.fetch, cache, log: () => {}, now: () => clock.t, sleep: async () => {},
+    fetch: dropbox.fetch, cache, log: () => {}, now: () => clock.t, sleep: async () => {}, ...(pollMs ? { pollMs } : {}),
     post: (m) => {
       said.push(m);
       // The page: a token when asked (a fresh one if the last was refused).
       if (m.op === "token-please") queueMicrotask(async () => {
-        if (m.stale) token = (await (await dropbox.fetch(`${endpoints.api}/oauth2/token`, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", code: "x" }) })).json() as { access_token: string }).access_token;
-        tree.receive({ op: "token", token, account: "dbid:fake", name: "Ann", endpoints });
+        if (m.stale) token = (await (await dropbox.fetch(provider ? endpoints.token! : `${endpoints.api}/oauth2/token`, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", code: "x" }) })).json() as { access_token: string }).access_token;
+        tree.receive({ op: "token", token, account: "dbid:fake", name: "Ann", endpoints, ...(provider ? { provider } : {}) });
       });
     },
   });
@@ -52,7 +58,7 @@ function setUp(dropbox: FakeDropbox, cache: CloudCache | null = null) {
   const later = () => { clock.t += FRESH_MS + 1; };
   const rm = (path: string) => value(root.unlinkAt(path, caller));
   const rmdir = (path: string) => value(root.removeDirAt(path, caller));
-  const deletes = () => dropbox.calls.filter((c) => c.startsWith("files/delete"));
+  const deletes = () => (dropbox as FakeDropbox).calls.filter((c) => c.startsWith("files/delete"));
   return { tree, root, clock, said, write, read, names, later, rm, rmdir, deletes };
 }
 
@@ -640,5 +646,100 @@ describe("CloudFS copying in Dropbox", () => {
     expect(dropbox.folders.has("/r") || dropbox.files.has("/r/c")).toBe(false);
     expect(dropbox.text("/n/c")).toBe(big);
     expect(await names()).toEqual(["big", "m2", "n"]);
+  });
+});
+
+// The same tree on Google Drive and on OneDrive (stand-ins written to their documentation): files by id under /home's
+// folder (made at the first use), changes by id told as paths, writes on a revision's condition, folders made for the
+// files saved in them, renames and deletes, a copy made there, the space from the quota, a second visit that takes its
+// ids back and asks only for what changed, and a change elsewhere heard without a use.
+describe.each([["gdrive", () => new FakeGDrive()], ["onedrive", () => new FakeOneDrive()]] as const)("CloudFS on %s", (provider, fake) => {
+  it("lists, reads, saves behind, renames, deletes, copies and keeps a conflict beside, as on Dropbox", async () => {
+    const cloud = fake();
+    cloud.touch("/Notes/plan.txt", "from elsewhere");
+    const cache = memoryCache();
+    const { tree, root, write, read, names, later, rm, clock } = setUp(cloud, cache, provider);
+    expect(await names()).toEqual(["Notes"]);
+    expect(await read("notes/PLAN.txt")).toBe("from elsewhere");
+    // A file in a folder not yet there: the folder is made for it, once, though two files go at once.
+    await value(root.createDirAt("New", 0o755, caller));
+    await write("New/a.txt", "a");
+    await write("New/b.txt", "b");
+    expect(cloud.text("/New/a.txt")).toBeUndefined();
+    expect(await tree.flush()).toBe(0);
+    expect([cloud.text("/New/a.txt"), cloud.text("/New/b.txt")]).toEqual(["a", "b"]);
+    expect(cloud.kids(cloud.at("")!.id).filter((i) => i.name === "New")).toHaveLength(1);
+    // Larger than one request takes: in pieces.
+    const big = "x".repeat(11 * 1024 * 1024);
+    await write("big.bin", big);
+    await tree.flush();
+    expect(cloud.at("/big.bin")?.data.length).toBe(big.length);
+    // Renamed and moved there; deleted (into the bin), a folder with what it held as one.
+    await value(root.renameAt("New/a.txt", "Notes/moved.txt", caller));
+    expect(cloud.text("/Notes/moved.txt")).toBe("a");
+    await rm("New/b.txt");
+    await value(root.removeDirAt("New", caller));
+    await tree.flush();
+    expect(cloud.at("/New")).toBeNull();
+    // A copy made there: nothing sent from here.
+    const before = cloud.calls.length;
+    await value((root as CloudDir).copyAt("big.bin", "big2.bin"));
+    expect(cloud.at("/big2.bin")?.data.length).toBe(big.length);
+    expect(cloud.calls.slice(before).some((c) => /upload|content|session/.test(c))).toBe(false);
+    // Changed elsewhere meanwhile: what is written here goes beside it.
+    later();
+    expect(await read("Notes/plan.txt")).toBe("from elsewhere");
+    cloud.touch("/Notes/plan.txt", "theirs");
+    await write("Notes/plan.txt", "mine");
+    await tree.flush();
+    expect(cloud.text("/Notes/plan.txt")).toBe("theirs");
+    expect(cloud.kids(cloud.at("/Notes")!.id).some((i) => i.name.includes("(conflict ") && new TextDecoder().decode(i.data) === "mine")).toBe(true);
+    // Changes made elsewhere are seen at the next look: a new file, one removed, a folder renamed.
+    cloud.touch("/other.txt", "new");
+    cloud.removeElsewhere("/big2.bin");
+    Object.assign(cloud.at("/Notes")!, { name: "Papers" });
+    cloud.put(cloud.at("/Papers")!);
+    later();
+    expect(await names()).toEqual(["Papers", "big.bin", "other.txt"]);
+    expect(await read("Papers/moved.txt")).toBe("a");
+    // The space: the quota's.
+    const s = await value<FsFsStat>(root.statFs!(caller));
+    expect([s.blocks * 4096n, s.free * 4096n]).toEqual([2n ** 31n, BigInt(Math.floor((2 ** 31 - cloud.used()) / 4096)) * 4096n]);
+    // A second visit: from what was kept here (the ids too), asking only for what changed.
+    await new Promise((done) => setTimeout(done, 2100));
+    tree.close();
+    cloud.touch("/later.txt", "later");
+    cloud.calls.length = 0;
+    clock.t += 1;
+    const second = setUp(cloud, cache, provider);
+    expect(await second.names()).toEqual(["Papers", "big.bin", "later.txt", "other.txt"]);
+    expect(await second.read("Papers/moved.txt")).toBe("a");
+    expect(cloud.calls.filter((c) => !/token/.test(c))).toEqual(provider === "gdrive" ? ["GET /drive/v3/changes"] : ["GET /me/drive/root/delta"]);
+  });
+
+  it("hears of a change made elsewhere without a use, every POLL_MS", async () => {
+    expect(POLL_MS).toBe(30_000);
+    const cloud = fake();
+    const { root, names } = setUp(cloud, null, provider, 50);
+    expect(await names()).toEqual([]);
+    const watch = await value<FsDescriptorImpl>(root.watchAt!("", K.create, caller));
+    cloud.touch("/from-phone.txt", "hello");
+    // (No call from here, and the test's clock has not moved: only the poll can have brought it.)
+    const changes = await Promise.race([value<FsChange[]>(watch.takeChanges!(4096, true, caller)), new Promise<FsChange[]>((done) => setTimeout(() => done([]), 3000))]);
+    expect(changes.map((c) => c.name)).toContain("from-phone.txt");
+  });
+});
+
+describe("IdIndex (the paths of a provider that names files by id)", () => {
+  it("tells apart two of one name in a folder, and turns changes by id into paths", () => {
+    const ids = new IdIndex();
+    ids.reset("R");
+    ids.set({ id: "d1", parent: "R", name: "Docs", folder: true });
+    ids.set({ id: "f1", parent: "d1", name: "a.txt", folder: false, rev: "1" });
+    ids.set({ id: "f2abcdef", parent: "d1", name: "A.txt", folder: false, rev: "1" });
+    expect([ids.pathOf("f1"), ids.pathOf("f2abcdef"), ids.idOf("/docs/A (abcdef).TXT")]).toEqual(["/Docs/a.txt", "/Docs/A (abcdef).txt", "f2abcdef"]);
+    // A folder renamed: what it held is deleted at the old paths and told at the new; one moved out is gone.
+    const { entries } = ids.apply([{ id: "d1", parent: "R", name: "Papers", folder: true }, { id: "f1", parent: "elsewhere", name: "a.txt", folder: false }]);
+    expect(entries.map((e) => `${e.tag} ${e.path}`)).toEqual(["deleted /Docs", "deleted /Docs/a.txt", "deleted /Docs/A (abcdef).txt", "folder /Papers", "file /Papers/A (abcdef).txt"]);
   });
 });
