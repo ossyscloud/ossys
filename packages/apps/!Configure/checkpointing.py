@@ -171,7 +171,7 @@ def controls(defaults=False):
     for s in kept:
         taken = " A resume of it has begun elsewhere (or did not finish)." if s["taken"] else ""
         running = ("Running: " + ", ".join(s["tasks"]) + ".") if s["tasks"] else "Nothing to start again."
-        exact = " Its programs carry on exactly." if s["exact"] else ""
+        exact = " Its programs carry on exactly where they can." if s["exact"] else ""
         out.append({"kind": "label", "label": f"{s['name']}: suspended {s['when']}, {s['size']}. {running}{taken}{exact}"})
     names = [s["name"] for s in kept]
     if state["selected"] not in names:
