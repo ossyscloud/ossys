@@ -107,6 +107,9 @@ test("Modern: the task list has a button for each window; a click focuses, iconi
   await expect(pinned(page)).toHaveCount(0);
   await press(page, button(page, "[Terminal]"));
   await expect(term).toBeVisible();
+  // A new window's button goes at the end, whatever program's it is.
+  await openTerminal(page);
+  await expect(buttons(page)).toHaveText(["Terminal", /^\/home/, "Terminal"]);
 });
 
 test("Modern: with the windows of an application combined, one button reaches each window", async ({ page }) => {

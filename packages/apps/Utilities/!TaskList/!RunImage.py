@@ -53,6 +53,7 @@ class TaskList:
         self.widths = {}        # text widths measured, by (text, size)
         self.dirty = False
         self.started = []       # Configure, as started from the menu
+        self.order, self.born = {}, 0   # when each window was first seen, by its number
 
     def read_options(self):
         """The task list's options, as held until one changes."""
@@ -80,7 +81,18 @@ class TaskList:
                 tabs[w["group"]] = tabs.get(w["group"], 0) + 1
         out = [dict(w, tabs=tabs.get(w["group"], 1)) for w in listed
                if w["front"] and (self.everywhere or w["workspace"] in (here, -1))]
-        out.sort(key=lambda w: w["id"])
+        # (A window's number says whose it is, not when it came: the order is kept here, as each is first seen,
+        # a frame of tabs by its earliest tab.)
+        for w in sorted(listed, key=lambda w: w["id"]):
+            if w["id"] not in self.order:
+                self.order[w["id"]] = self.born = self.born + 1
+        for gone in self.order.keys() - {w["id"] for w in listed}:
+            del self.order[gone]
+        first = {}
+        for w in listed:
+            key = w["group"] or -w["id"]
+            first[key] = min(first.get(key, self.born), self.order[w["id"]])
+        out.sort(key=lambda w: first[w["group"] or -w["id"]])
         if self.combine:
             out = self.combined(out)
         return out
@@ -100,7 +112,7 @@ class TaskList:
             stand = max(open_, key=lambda m: (m["focused"], m["z"]))
             out.append(dict(stand, members=members, title=task, tabs=len(members), iconised=len(open_) == len(members) and stand["iconised"],
                             focused=any(m["focused"] for m in members)))
-        return sorted(out, key=lambda w: w["id"])
+        return out      # (in the order of each task's earliest window)
 
     def measure(self, text, size):
         if (text, size) not in self.widths:
