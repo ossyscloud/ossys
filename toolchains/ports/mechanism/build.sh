@@ -20,6 +20,8 @@
 # list mechanism.freeze beside this file (ossys-cc gives no list to a program with threads, -ossys-sjlj or
 # exceptions). The list is recorded again with packages/cli/src/freeze-list.ts on the linked program, as its header
 # says; that needs no rebuild of the port.
+# It is recorded as !Run starts it (OSSYS_LOG_TO=syslog:Mechanism), so that the thread logto.c starts, parked in
+# read, is on the list: left off, every freeze of the game as the desktop runs it is refused.
 source "$(dirname "$0")/../lib.sh"
 app="$repo/packages/apps/Games/!Mechanism"
 "$(port sdl2)/build.sh"
