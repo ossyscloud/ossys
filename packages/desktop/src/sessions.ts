@@ -296,12 +296,16 @@ export function saving(pending: number, bytes: number): void {
 /** Once a suspend is done, how long its full bar stays before the screen that follows. */
 const SUSPENDED_LINGER_MS = 300;
 
-/** The screen after a suspend: the session's name, Start again (the session is offered once /home is connected), and (behind the gate) Log out. */
-export function showSuspended(name: string, gated: boolean): void {
+/**
+ * The screen after a suspend: the session's name, which programs were not kept as they were (`lost`, the Wimp's words:
+ * none if all came through as was expected), Start again (the session is offered once /home is connected), and (behind
+ * the gate) Log out.
+ */
+export function showSuspended(name: string, gated: boolean, lost: string[] = []): void {
   if (suspendBar) {
     suspendBar.full();
     suspendBar = null;
-    setTimeout(() => showSuspended(name, gated), SUSPENDED_LINGER_MS);
+    setTimeout(() => showSuspended(name, gated, lost), SUSPENDED_LINGER_MS);
     return;
   }
   document.getElementById("suspend-wait")?.remove();
@@ -312,6 +316,7 @@ export function showSuspended(name: string, gated: boolean): void {
   root.innerHTML = `<div class="card"><h1></h1><div class="details">It is kept in /home/!Boot/snapshots, wherever your home is kept: the next start offers it once your home is connected, in this browser or another.</div>
     <div class="buttons">${gated ? `<button type="button" data-do="logout">Log out</button>` : ""}<button type="button" data-do="start">Start again</button></div></div>`;
   root.querySelector("h1")!.textContent = `Session '${name}' suspended`;
+  if (lost.length) root.querySelector(".details")!.after(el("div", "details lost", `Not kept as ${lost.length === 1 ? "it was" : "they were"}: ${lost.join(", ")}.`));
   document.body.append(root);
   root.addEventListener("click", (e) => {
     const what = (e.target as HTMLElement).closest("button")?.dataset.do;

@@ -3,8 +3,7 @@
      session.json  format 2 (1 is read too): what the page said of it (name, time, uid, the kernel's version, the build,
                    the image, "system": the version and build of OSSys, what was running in words, the "resume" lines,
                    the windows' layout and terminals' text, "exact": the Terminal windows' shells frozen exactly, "top":
-                   the highest pid among them, "notBack": the Wimp's words for each task that will not come back as it
-                   was, said in the box after a resume), with "config" (what of the system differed from the system as boot and
+                   the highest pid among them), with "config" (what of the system differed from the system as boot and
                    /home/!Boot left it), "volumes" (the memory volumes kept) and "left" (what in them was left out);
      files         the memory volumes' files (the MemFS volumes mounted: /tmp, and /home's own while it was moved to
                    /home/.unsaved), in the archive described below;
@@ -1137,16 +1136,6 @@ void session_booted(void) {
   if (!resuming.json) return;
   const char *config = member(resuming.json, "config");
   if (config) config_apply(config, &resuming.not);
-  /* (What the Wimp said at the suspend would not come back as it was: said once, with the rest.) */
-  struct list lost = { 0 };
-  strings_of(member(resuming.json, "notBack"), &lost);
-  if (lost.n) {
-    struct buf b = { 0 };
-    for (int i = 0; i < lost.n; i++) buf_addf(&b, "%s%s", i ? ", " : "", lost.items[i]);
-    list_add(&resuming.not, text("these programs did not come back as they were: %s", b.data));
-    free(b.data);
-  }
-  list_free(&lost);
   const char *layout = member(resuming.json, "layout"), *end = json_skip(layout);
   if (layout && end) set_option("system.resume-layout", text("%.*s", (int)(end - layout), layout));
   tell_progress("programs", 0, 0);

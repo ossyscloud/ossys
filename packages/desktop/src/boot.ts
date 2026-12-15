@@ -275,6 +275,8 @@ let shutDown: (() => void) | null = null;
  */
 let kernelVersion = "";
 let suspendedName = "";
+/** What of it was not kept as it was (the Wimp's words, a program each), said on the screen that follows. */
+let suspendedLost: string[] = [];
 desktop.onSuspend = (name, resume, layout, exact) => {
   if (exact.trees.length > 0) desktop.onExactSessions?.(true);
   noteSessions(true);
@@ -283,8 +285,8 @@ desktop.onSuspend = (name, resume, layout, exact) => {
 // While sessions with exact parts are kept (the Filer says at each start), a waiting update is not taken
 // at a start: their processes resume only on the build that froze them. A note in this browser, read by takeUpdate.
 desktop.onExactSessions = (some) => { try { if (some) localStorage.setItem(EXACT_SESSIONS, "1"); else localStorage.removeItem(EXACT_SESSIONS); } catch { /* no storage */ } };
-desktop.onSuspendState = (word, name) => {
-  if (name !== undefined) suspendedName = name;
+desktop.onSuspendState = (word, name, lost) => {
+  if (name !== undefined) { suspendedName = name; suspendedLost = lost ?? []; }
   else void loadChooser().then((m) => m.waiting(word, { provider: storage.provider, unsaved: storage.unsavedBytes }));
 };
 // (What the storage says of saving and fetching: for a suspend's or a resume's card, which ignores it while none is up.)
@@ -587,7 +589,7 @@ async function runWhileHolding(): Promise<void> {
       const name = suspendedName;
       suspendedName = "";
       setState("off", `Session '${name}' suspended.`);
-      void loadChooser().then((m) => m.showSuspended(name, !!accountSummary));
+      void loadChooser().then((m) => m.showSuspended(name, !!accountSummary, suspendedLost));
     } else if (off) setState("off", "OSSys has shut down.");
   }
 }

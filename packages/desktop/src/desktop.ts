@@ -1123,8 +1123,8 @@ export class Desktop {
   onSuspend: ((name: string, resume: string[], layout: LaidOut[], exact: Exact) => void) | null = null;
   /** Whether sessions with exact parts are kept (the Filer says at each start): the page holds a waiting update back while they are. */
   onExactSessions: ((some: boolean) => void) | null = null;
-  /** How keeping it goes ("uploading", "failed <why>"), or (`name`) that it is kept and the session is ending. */
-  onSuspendState: ((word: string, name?: string) => void) | null = null;
+  /** How keeping it goes ("uploading", "failed <why>"), or (`name`) that it is kept and the session is ending, and (`lost`) which programs were not kept as they were. */
+  onSuspendState: ((word: string, name?: string, lost?: string[]) => void) | null = null;
   /** The sessions kept, which the Filer offers at a start, and how a resume chosen goes: for the page's chooser. */
   onSessionsKept: ((value: string) => void) | null = null;
 
@@ -1143,7 +1143,8 @@ export class Desktop {
       });
     } else if (name === "system.exact-sessions") this.onExactSessions?.(value === "some");
     else if (name === "system.suspend-state") this.onSuspendState?.(value);
-    else if (name === "system.suspended") this.onSuspendState?.("", value);
+    // (Its name, then a line for each program not kept as it was.)
+    else if (name === "system.suspended") { const [kept = "", ...lost] = value.split("\n"); this.onSuspendState?.("", kept, lost); }
     else if (name === "system.sessions-kept") this.onSessionsKept?.(value);
     // (A resumed session's layout, which the Filer read from its snapshot: windows are placed as they come.)
     else this.resumeLayout(JSON.parse(value) as LaidOut[]);

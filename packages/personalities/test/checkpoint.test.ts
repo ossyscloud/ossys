@@ -31,6 +31,7 @@ beforeAll(async () => {
   for (const name of ["bash", "sh"]) files[`bin/${name}`] = new URL(`bin/${name}`, out);
   files["bin/freezetest"] = new URL("../../../.cache/programs/posix/freezetest.wasm", import.meta.url);
   files["bin/threadfreeze"] = new URL("../../../.cache/programs/posix/threadfreeze.wasm", import.meta.url);
+  files["bin/standin"] = new URL("../../../.cache/programs/system/standin.wasm", import.meta.url);
   for (const name of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", out);
   a = await bootStack(files);
   if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
@@ -182,6 +183,28 @@ describe("a bash tree frozen and thawed in a new system", () => {
     expect(b.host.output().slice(at)).toContain("got [hello]");
     expect(b.host.output().slice(at)).toContain("/dev/pts/0");
     await wait(() => b.host.output().endsWith("\n*"), "no prompt after the thawed tree", b);
+  }, 120_000);
+
+  it("a child that cannot be frozen, of a parent with threads alone (python): left out all the same, and subprocess sees it end by SIGHUP", async () => {
+    await write(a.root, "tmp/plaincat", await readFile(new URL("../../../.cache/programs/posix/cat.wasm", import.meta.url)));
+    const at = await start(`chmod +x /tmp/plaincat; exec /bin/python -c 'import subprocess, threading, time
+p = subprocess.Popen(["/tmp/plaincat"], stdin=subprocess.PIPE)
+threading.Thread(target=time.sleep, args=(100,), daemon=True).start()
+print("ready", p.pid, flush=True)
+input()
+print("rc", p.wait(), flush=True)'`, "ready ");
+    await wait(() => /ready \d+\n/.test(a.host.output().slice(at)), "no pid", a);
+    const cat = Number(/ready (\d+)\n/.exec(a.host.output().slice(at))![1]);
+    const { b, frozen, thawed, pids } = await freezeAndThaw();
+    a.kernel.signal(cat, 9);
+    expect(frozen).toContain(`Left out: pid ${cat}: pid ${cat}: its program cannot be frozen`);
+    expect(frozen).not.toContain("Will be started again");
+    expect(thawed).toContain(`Hung up: ${cat}`);
+    expect(tree(b)).toEqual(pids.filter((p) => p !== cat));
+    const bt = b.host.output().length;
+    b.host.type("\r");
+    await wait(() => b.host.output().endsWith("\n*"), "the thawed python did not finish", b, 20_000);
+    expect(b.host.output().slice(bt)).toContain("rc -1\n");
   }, 120_000);
 
   it("a sealed snapshot opens with the account's key only, and only under its own name", async () => {
