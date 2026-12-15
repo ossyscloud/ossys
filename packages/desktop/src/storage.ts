@@ -233,6 +233,15 @@ export class Storage {
     void this.#sendFolders();
   }
 
+  /** The provider connected on this page ("" none), and the bytes of files still to save to it. */
+  get provider(): string { return this.#provider; }
+  get unsavedBytes(): number { return this.#pending > 0 ? this.#left.bytes : 0; }
+  /** For a suspend's or a resume's card, while one is up: how many wait to be saved and their bytes; bytes fetched. */
+  onSaving: ((pending: number, bytes: number) => void) | null = null;
+  onFetched: ((bytes: number) => void) | null = null;
+  /** A resume's card is up (or has gone): CloudFS tells the bytes it fetches meanwhile. */
+  watchFetching(on: boolean): void { this.#post({ op: "fetching", on }); }
+
   /** The first screen is up: the base record is asked which provider this user's is (the gate's word; none without a gate). */
   shown(): void {
     void this.#base.refresh().then((base) => { if (base) { this.#suggested = base.home; this.#hello(); this.#offerHome(); } });
@@ -302,9 +311,11 @@ export class Storage {
       this.#left = { items: m.pending, bytes: m.bytes };
       this.#waiting = m.waiting;
       if (m.failed.length) this.#ui.tell("Storage", `These could not be saved to ${nameOf(this.#provider)}:\n\n${m.failed.join("\n")}`);
+      this.onSaving?.(m.pending, m.bytes);
       return this.#show();
     }
     if (m.op === "flushed") { this.#flushes.get(m.id)?.(); this.#flushes.delete(m.id); }
+    if (m.op === "fetched") this.onFetched?.(m.bytes);
   }
 
   /**

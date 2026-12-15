@@ -101,7 +101,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.36.8", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.36.9", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.32.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1418,6 +1418,12 @@ export default {
     let keeping = false;
     /** A suspend under way: told the next word of the page, then of the Filer (or "failed", if none comes in `ms`). */
     let suspendHeard: ((word: string) => void) | null = null;
+    /** How a resume's thaw goes (processes made of the snapshot's), for the page's card: the latest, at most ten times a second. */
+    const thawing = (tag: string) => {
+      let at = 0, word = "", timer: ReturnType<typeof setTimeout> | undefined;
+      const send = () => { at = Date.now(); timer = undefined; display?.send({ type: "option", name: "system.sessions-kept", value: word }); };
+      return (done: number, all: number) => { word = JSON.stringify({ state: "thawing", tag, done, all }); timer ??= setTimeout(send, Math.max(0, at + 100 - Date.now())); };
+    };
     const heard = (ms: number) => new Promise<string>((resolve) => {
       const timer = setTimeout(() => { suspendHeard = null; resolve("failed nothing answered"); }, ms);
       suspendHeard = (word) => { clearTimeout(timer); suspendHeard = null; resolve(word); };
@@ -1497,10 +1503,11 @@ export default {
       if (!ends) snapshot = JSON.stringify({ ...JSON.parse(snapshot) as object, checkpoint: true });
       options.set("system.suspend", snapshot);
       optionSet("system.suspend");
-      // (The Filer says "writing" every few seconds while it writes, and "uploading" once it waits for the upload.)
+      // (The Filer says "writing" every few seconds while it writes, "writing <done> <total>" for a suspend's card, and
+      // "uploading" once it waits for the upload.)
       let word = await heard(60_000);
-      for (; word === "writing" || word === "uploading"; word = await heard(word === "uploading" ? 30 * 60_000 : 60_000)) {
-        if (word === "uploading") state(word);
+      for (; word.startsWith("writing") || word === "uploading"; word = await heard(word === "uploading" ? 30 * 60_000 : 60_000)) {
+        if (word !== "writing") state(word);
       }
       options.delete("system.suspend");
       if (word !== "done") {
@@ -2090,7 +2097,7 @@ export default {
             let thawed;
             try {
               thawed = await api.thaw(processesOf(api, name, key), {
-                ...(caller.kind === "process" ? { parent: caller.id } : {}), tag: "",
+                ...(caller.kind === "process" ? { parent: caller.id } : {}), tag: "", progress: thawing("terminal"),
                 terminal: async (_rdev, described) => {
                   const d = described as { number: number; was: number; title: string; cols: number; rows: number; shell: number; screen: string } | null;
                   if (!d) return null;
@@ -2146,7 +2153,7 @@ export default {
             try {
               // Their windows, icons and events first, made by the Wimp's part as each process's objects are; then the processes.
               const thawed = await api.thaw(processesOf(api, name, key), {
-                ...(caller.kind === "process" ? { parent: caller.id } : {}), tag: "program",
+                ...(caller.kind === "process" ? { parent: caller.id } : {}), tag: "program", progress: thawing("program"),
                 // (The console a program the Filer started had: the caller's again, shown only if it was.)
                 terminal: async (_rdev, described) => {
                   const d = described as { number: number; was: number; title: string; cols: number; rows: number; screen: string; lazy?: boolean } | null;

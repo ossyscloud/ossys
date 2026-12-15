@@ -677,6 +677,24 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
     // (Tabs on, for a tab group that comes back as it was.)
     await page.addInitScript(() => { if (!localStorage.getItem("ossys-options")) localStorage.setItem("ossys-options", JSON.stringify([["windows.tabs", "on"]])); });
+    // (Each value the suspend's and the resume's progress bars take, with the stage they name: they only rise, and are
+    // full before the card goes.)
+    type Seen = { value: number; text: string; at: number }[];
+    await page.addInitScript(() => {
+      const seen: { value: number; text: string; at: number }[] = (window as unknown as { bars: typeof seen }).bars = [];
+      new MutationObserver(() => {
+        const bar = document.querySelector('.card [role="progressbar"]');
+        const text = bar?.getAttribute("aria-valuetext") ?? "";
+        if (bar && seen.at(-1)?.text !== text) seen.push({ value: Number(bar.getAttribute("aria-valuenow")), text, at: Math.round(performance.now()) });
+      }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-valuenow", "aria-valuetext"] });
+    });
+    const rose = async (stages: RegExp[]) => {
+      const seen = await page.evaluate(() => (window as unknown as { bars: Seen }).bars);
+      const values = seen.map((s) => s.value);
+      expect(values).toEqual([...values].sort((a, b) => a - b));
+      expect(values.at(-1)).toBe(100);
+      for (const stage of stages) expect(seen.some((s) => stage.test(s.text))).toBe(true);
+    };
     await boot(page);
     const connect = page.locator(".window.ask-open");
     await expect(connect).toContainText("Connect this browser to it?", { timeout: 30_000 });
@@ -820,8 +838,12 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(form).toContainText("resumes as it is");
     await expect(form).toContainText("Kept in /home/!Boot/snapshots");
     await form.locator("input").first().fill("Test session");
+    // (Each request to the stand-in for Dropbox a moment long, so that the upload is seen to go.)
+    dropbox.latency = 150;
     await form.locator("button", { hasText: "Suspend" }).click();
     await expect(page.locator("#status")).toHaveText("Session 'Test session' suspended.", { timeout: 60_000 });
+    dropbox.latency = 0;
+    await rose([/^Freezing the programs/, /^Saving the programs to Dropbox/, /^Saving the files to Dropbox/]);
     await expect(page.locator("#sessions h1")).toHaveText("Session 'Test session' suspended");
     expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).toContain('"name":"Test session"');
     expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).toMatch(/"modules": \["OPFSFS [\d.]+"\]/);
@@ -888,11 +910,14 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(question).toHaveCount(0);
     await chooser.locator('.buttons button[data-do="resume"]').click();
     await expect(question).toContainText("Resume it here anyway?", { timeout: 10_000 });
+    dropbox.latency = 150;
     await question.locator("button", { hasText: "Resume" }).click();
     await expect(chooser).toContainText("Resuming session 'Renamed'", { timeout: 10_000 });
     await expect.poll(() => dropbox.text("/!Boot/snapshots/Renamed/taken") ?? "", { timeout: 20_000 }).toMatch(/^\d+ [0-9a-f]{32}\n$/);
     // The card stays until the session's windows are back.
     await expect(chooser).toHaveCount(0, { timeout: 90_000 });
+    dropbox.latency = 0;
+    await rose([/^Fetching the session/, /^Bringing back its programs/]);
     // The files are back; Edit is as it was, the same process, its two windows where they were with the unsaved text and
     // the caret, and it carries on (an undo is its own); the Terminal window is as it was, where it was, its script still
     // waiting on `read`: given a line, it finishes as the same process, and the shell it ran in carries on.

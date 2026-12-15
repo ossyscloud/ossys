@@ -31,7 +31,9 @@ export type ToCloudFs =
    * The further folders (FOLDERS_OPTION), the whole list, at the start and whenever it or a permission changes: each
    * host folder with its handle (none: this browser has no such folder) and whether the browser allows it now.
    */
-  | { op: "folders"; list: HandedFolder[] };
+  | { op: "folders"; list: HandedFolder[] }
+  /** A resume's card is up (`on`) or has gone: while it is, CloudFS tells the bytes of whole files it fetches (`fetched`). */
+  | { op: "fetching"; on: boolean };
 
 /** A further folder as the page hands it to CloudFS. */
 export interface HandedFolder extends StorageFolder { handle?: unknown; allowed: boolean }
@@ -56,7 +58,9 @@ export type FromCloudFs =
   /** Whether Dropbox is reachable: `offline` makes /home read-only (the copy kept here), `reconnect` refuses it. */
   | { op: "state"; state: "online" | "offline" | "reconnect" }
   /** The flush asked for is done, `left` changes not saved (offline, or no token). */
-  | { op: "flushed"; id: number; left: number };
+  | { op: "flushed"; id: number; left: number }
+  /** Bytes of whole files fetched from Dropbox since the page asked (`fetching`): at most ten times a second. */
+  | { op: "fetched"; bytes: number };
 
 /** CloudFS's end of the port, as its worker gives it (`ctx.host` has it as `cloud`). */
 export interface CloudFilesPort {

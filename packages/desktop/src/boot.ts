@@ -285,8 +285,11 @@ desktop.onSuspend = (name, resume, layout, exact) => {
 desktop.onExactSessions = (some) => { try { if (some) localStorage.setItem(EXACT_SESSIONS, "1"); else localStorage.removeItem(EXACT_SESSIONS); } catch { /* no storage */ } };
 desktop.onSuspendState = (word, name) => {
   if (name !== undefined) suspendedName = name;
-  else void import("./sessions.ts").then((m) => m.waiting(word));
+  else void loadChooser().then((m) => m.waiting(word, { provider: storage.provider, unsaved: storage.unsavedBytes }));
 };
+// (What the storage says of saving and fetching: for a suspend's or a resume's card, which ignores it while none is up.)
+storage.onSaving = (pending, bytes) => chooserPage?.saving(pending, bytes);
+storage.onFetched = (bytes) => chooserPage?.fetched(bytes);
 
 /**
  * The chooser of suspended sessions, drawn by the page, which sessions.ts holds: the
@@ -315,6 +318,7 @@ const chooserLoading = sessionsNoted ? loadChooser() : null;
 const chooserHost = {
   tell: (word: string) => desktop.tellSystem("system.session-chosen", word),
   kept: noteSessions,
+  fetching: (on: boolean) => storage.watchFetching(on),
   ended: () => { if (document.body.dataset.view === "desktop") desktop.refocus(); },
 };
 desktop.onSessionsKept = (value) => {
@@ -583,7 +587,7 @@ async function runWhileHolding(): Promise<void> {
       const name = suspendedName;
       suspendedName = "";
       setState("off", `Session '${name}' suspended.`);
-      void import("./sessions.ts").then((m) => m.showSuspended(name, !!accountSummary));
+      void loadChooser().then((m) => m.showSuspended(name, !!accountSummary));
     } else if (off) setState("off", "OSSys has shut down.");
   }
 }

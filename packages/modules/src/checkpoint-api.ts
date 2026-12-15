@@ -51,9 +51,10 @@ export interface CheckpointApi {
    * Makes the trees of a snapshot again. Their roots become `parent`'s children (the Terminal that asked), if given.
    * A Terminal window's terminal is made again by `terminal` (given its device number and what was described), which
    * answers the device number it has now (null: it could not be: that tree is not made again). `tag`: only the trees
-   * of that tag ("": those of none); all of them if it is not given.
+   * of that tag ("": those of none); all of them if it is not given. `progress`: told after each process is made, how
+   * many have been in this thaw, and how many the snapshot has (of every tag).
    */
-  thaw(store: SnapshotStore, how: { parent?: number; terminal?(rdev: bigint, described: unknown): Promise<bigint | null>; tag?: string }): Promise<Thawed>;
+  thaw(store: SnapshotStore, how: { parent?: number; terminal?(rdev: bigint, described: unknown): Promise<bigint | null>; tag?: string; progress?(done: number, all: number): void }): Promise<Thawed>;
   /** A file of the snapshot, sealed with AES-256-GCM under `key`: a fresh nonce for each write, `label` as associated data. */
   sealed(path: string, key: Uint8Array, label: string): SnapshotStore;
 }

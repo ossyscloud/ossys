@@ -93,7 +93,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.8.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.8.1", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -t: how long each has to come to a wait.", trusted: true },
@@ -536,8 +536,9 @@ function droppedRep(o: Extract<Saved, { kind: "dropped" }>): object {
 }
 
 /** Makes the trees of the snapshot in `store` again, each whole or not at all. */
-export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStore, how: { parent?: number; terminal?(rdev: bigint, described: unknown): Promise<bigint | null>; tag?: string }): Promise<Thawed> {
+export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStore, how: { parent?: number; terminal?(rdev: bigint, described: unknown): Promise<bigint | null>; tag?: string; progress?(done: number, all: number): void }): Promise<Thawed> {
   const snap = await decode(await store.read());
+  const all = snap.processes.length;
   // (Only the trees of the tag asked for: a tree without one is a Terminal window's shell's.)
   if (how.tag !== undefined) {
     const tagged = new Set(snap.trees.filter((t) => (t.tag ?? "") === how.tag).flatMap((t) => t.pids));
@@ -667,6 +668,7 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
       }
       thawed.push(p.state.pid);
       report.push(`Thawed: ${p.state.pid} (${p.program})`);
+      how.progress?.(report.length, all);
     }
     if (ok.has(t.root)) for (const pid of thawed) back.add(pid);
   }

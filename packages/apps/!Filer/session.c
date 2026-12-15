@@ -8,13 +8,15 @@
      files         the memory volumes' files (the MemFS volumes mounted: /tmp, and /home's own while it was moved to
                    /home/.unsaved), in the archive described below;
      processes     the Terminal windows' shells and what ran in them, frozen, sealed under the account's
-                   key: written by the Wimp, read by it when the Terminal asks (resume-terminals), never by this program.
+                   key: written by the Wimp, read by it when the Terminal asks (resume-terminals), never by this program
+                   (but for one byte at a resume, which has it fetched from the user's storage first).
    Every read and write of a snapshot's files but `processes` is in this file.
 
    Suspending: the Wimp asks the programs, the page lays out the windows, and the Wimp hands this program the snapshot
-   as the unstored option "system.suspend" (session_suspend). The files are written, then waited for until they are
-   stored (fsync: with Dropbox, until uploaded, the page showing that meanwhile: "system.suspend-state" "uploading"), and
-   the Wimp is told "done", or "failed <why>", in which case nothing ends.
+   as the unstored option "system.suspend" (session_suspend). The files are written (the page told how far, "writing
+   <done> <total>"), then waited for until they are stored (fsync: with Dropbox, until uploaded, the page showing that
+   meanwhile: "system.suspend-state" "uploading"), and the Wimp is told "done", or "failed <why>", in which case nothing
+   ends.
 
    Starting: once /home is connected and its !Boot has been acted on (home.c), and before its !Run, the sessions kept are
    told to the page, which offers them on a card of its own, over the desktop before it is first shown where it knew
@@ -242,17 +244,28 @@ static struct {
   size_t root_len;
   struct linked *links;
   int nlinks;
-  uint64_t done, total;
+  uint64_t done, total, told_done;
   unsigned left, unread;
-  double began, shown;
+  double began, shown, told;
+  /* (A suspend's: the page's card shows how far the files are.) */
+  bool tell;
   ossys_handle win;
   const char *name;
 } w;
+
+/* Whether what is being kept is a suspend's, whose card shows how far it is (a checkpoint shows nothing). */
+static bool telling;
 
 static void progress(bool force) {
   double now = now_ms();
   /* (The Wimp waits a minute for a word at most: "writing" every ten seconds.) */
   static double said;
+  /* A suspend's card is told "writing <done> <total>": at most ten times a second, once the bytes have moved by a hundredth. */
+  if (w.tell && (force || (now - w.told >= 100 && (w.done - w.told_done) * 100 >= w.total))) {
+    w.told = said = now;
+    w.told_done = w.done;
+    set_option("system.suspend-state", text("writing %llu %llu", (unsigned long long)w.done, (unsigned long long)w.total));
+  }
   if (now - said >= 10000) { said = now; set_option("system.suspend-state", "writing"); }
   if (!force && now - w.shown < 250) return;
   w.shown = now;
@@ -339,6 +352,7 @@ static const char *write_files(FILE *out, const char *name, struct list *kept) {
   struct list vols = { 0 };
   memory_volumes(&vols);
   memset(&w, 0, sizeof w);
+  w.tell = telling;
   w.out = out;
   w.began = now_ms();
   w.name = name;
@@ -371,10 +385,27 @@ static char *get_bytes(FILE *in, size_t n) {
   return s;
 }
 
+static void tell_progress(const char *stage, uint64_t done, uint64_t total);
+
+/* How far putting the files back has got, by the archive read, for the page's card: at most ten times a second, once
+   it has moved by a hundredth. */
+static void restoring(FILE *in, uint64_t size) {
+  static double told;
+  static uint64_t at_told;
+  long at = ftell(in);
+  double now = now_ms();
+  if (at < 0 || now - told < 100 || ((uint64_t)at - at_told) * 100 < size) return;
+  told = now;
+  at_told = (uint64_t)at;
+  tell_progress("files", (uint64_t)at, size);
+}
+
 /* Puts the archive back, merged. False if it is not an archive this reads. */
 static bool read_files(FILE *in, struct restored *r) {
   static char block[BLOCK];
   char line[256];
+  struct stat whole;
+  uint64_t size = fstat(fileno(in), &whole) == 0 ? (uint64_t)whole.st_size : 0;
   struct list memory = { 0 };
   struct made_dir *dirs = NULL;
   int ndirs = 0;
@@ -382,6 +413,7 @@ static bool read_files(FILE *in, struct restored *r) {
   bool here = false, good = fgets(line, sizeof line, in) && !strcmp(line, MAGIC);
   memory_volumes(&memory);
   while (good && fgets(line, sizeof line, in)) {
+    restoring(in, size);
     if (line[0] == 'e') break;
     if (line[0] == 'v') {
       size_t n = 0;
@@ -430,6 +462,7 @@ static bool read_files(FILE *in, struct restored *r) {
         while (len > 0) {
           size_t piece = len < BLOCK ? len : BLOCK;
           if (fread(block, 1, piece, in) != piece) { good = false; break; }
+          restoring(in, size);
           if (fd >= 0 && pwrite(fd, block, piece, (off_t)off) != (ssize_t)piece) wrote = false;
           off += piece;
           len -= piece;
@@ -629,6 +662,7 @@ static const char *keep_snapshot(const char *page) {
   const char *provider = home_provider(), *why = NULL, *flag = member(page, "checkpoint");
   if (!name || !*name || *name == '.' || strchr(name, '/')) { free(name); return "it has no name a directory may have"; }
   if (!provider) { free(name); return "/home is not connected"; }
+  telling = !flag || strncmp(flag, "true", 4);
   char *dir = keepf("%s/%s", SNAPSHOTS, name), *files = keepf("%s/files", dir), *json = keepf("%s/session.json", dir);
   mkdir(HOME "/!Boot", 0755);
   mkdir(SNAPSHOTS, 0755);
@@ -675,6 +709,7 @@ static const char *keep_snapshot(const char *page) {
     }
     free(b.data);
   }
+  telling = false;
   /* (What is kept now, for the next checkpoint; nothing, if it could not all be kept.) */
   forget_kept();
   if (!why && stat(files, &last.fst) == 0 && stat(json, &last.jst) == 0) {
@@ -709,7 +744,7 @@ void session_suspend(void) {
    "offer" (with "sessions", each its name, "about", "running" and "notes", the lines the chooser shows; "update"; and
    at times "ask", a session marked taken that Resume was pressed on, or "error"), "none" (none kept, or none left),
    "skipped" (the page said New session before they were known), "resuming" or "resumed" ("name": the session's windows
-   and programs are back as far as they will be, and the cover may go). The page answers in CHOSEN_OPTION: "new",
+   and programs are back as far as they will be, and the cover may go); and between them "progress" (tell_progress). The page answers in CHOSEN_OPTION: "new",
    "resume\t<name>", "resume-anyway\t<name>" (asked about and confirmed), either with "\tfiles" (Resume as files and
    windows only: what was frozen is started again), "delete\t<name>" (confirmed on the card). */
 #define KEPT_OPTION "system.sessions-kept"
@@ -856,6 +891,29 @@ static void tell_kept(const char *ask, const char *error) {
   free(b.data);
 }
 
+/* How a resume goes, for the page's card: the stage ("fetch", "files", "settings", "programs") and, where it is
+   measured, how far (done of total; a total of 0: not measured here). */
+static void tell_progress(const char *stage, uint64_t done, uint64_t total) {
+  set_option(KEPT_OPTION, text("{\"state\": \"progress\", \"stage\": \"%s\", \"done\": %llu, \"total\": %llu}", stage, (unsigned long long)done, (unsigned long long)total));
+}
+
+/* Each file of a session's directory brought here from the user's storage before anything is read: one byte of each
+   read (never more: `processes` is the Wimp's to open), which has Dropbox's whole file fetched, so that the page can
+   show the bytes come in (CloudFS counts them) as one stage, the session's size known. */
+static void fetch_session(const char *name) {
+  char *dir = keepf("%s/%s", SNAPSHOTS, name);
+  tell_progress("fetch", 0, kept_size(dir));
+  DIR *d = opendir(dir);
+  for (struct dirent *e; d && (e = readdir(d));) {
+    if (e->d_name[0] == '.' || !strcmp(e->d_name, TAKEN)) continue;
+    char byte;
+    int fd = open(text("%s/%s", dir, e->d_name), O_RDONLY);
+    if (fd >= 0) { if (read(fd, &byte, 1) < 0) {} close(fd); }
+  }
+  if (d) closedir(d);
+  free(dir);
+}
+
 static void tell_state(const char *state, const char *name) {
   struct buf b = { 0 };
   buf_addf(&b, "{\"state\": \"%s\", \"name\": ", state);
@@ -925,6 +983,7 @@ static void untake(const char *name) {
 
 /* The files back at once (before !Run); the rest once !Run has been acted on (session_booted). */
 static void resume(const char *name) {
+  fetch_session(name);
   char *path = keepf("%s/%s/session.json", SNAPSHOTS, name), *json = read_whole(path, JSON_MOST);
   free(path);
   const char *format = json ? member(json, "format") : NULL;
@@ -939,6 +998,7 @@ static void resume(const char *name) {
   struct restored r = { 0 };
   bool read = in && read_files(in, &r);
   if (in) fclose(in);
+  tell_progress("settings", 0, 0);
   say("session '%s': %u files put back%s%s", name, r.files, r.skipped ? text(", %u left as they were", r.skipped) : "", read ? "" : " (its files could not all be read)");
   resuming.name = keep(name);
   resuming.json = json;
@@ -1078,6 +1138,7 @@ void session_booted(void) {
   if (config) config_apply(config, &resuming.not);
   const char *layout = member(resuming.json, "layout"), *end = json_skip(layout);
   if (layout && end) set_option("system.resume-layout", text("%.*s", (int)(end - layout), layout));
+  tell_progress("programs", 0, 0);
   strings_of(member(resuming.json, "resume"), &resuming.lines);
   /* The Terminal windows' shells first, made again as they were: the Terminal is handed the frozen
      processes and asks the Wimp, which says what came back. Then the rest (session_tick). */

@@ -383,6 +383,8 @@ export class CloudTree {
   /** Takes what the page says. */
   receive(m: ToCloudFs): void {
     if (m.op === "hello" || m.op === "folder" || m.op === "folders") return;
+    // (A resume's card is up: the bytes of whole files fetched are told from now until it goes.)
+    if (m.op === "fetching") { this.#watched = m.on ? 0 : -1; return; }
     if (m.op === "flush") {
       const id = m.id;
       void this.flush().then((left) => this.#o.post({ op: "flushed", id, left }));
@@ -786,7 +788,8 @@ export class CloudTree {
       if (f.data) return null;
       try {
         const rev = f.rev;
-        const { data, entry } = await this.#dbx!.downloadWith(this.pathOf(f));
+        const { data, entry } = await this.#dbx!.downloadWith(this.pathOf(f), undefined, undefined, this.#watched < 0 ? undefined : (n) => this.#fetched(n));
+        if (this.#watched >= 0) { this.#watchedAt = 0; this.#fetched(0); }
         if (f.data) return null;
         if (f.rev !== rev) return "again";
         if (entry?.rev && entry.rev !== f.rev) {
@@ -934,6 +937,8 @@ export class CloudTree {
     let done!: () => void;
     f.uploading = new Promise<void>((r) => { done = r; });
     this.#sending.add(it);
+    // (Said at once, for an fsync's upload too, which does not pass through the queue: a suspend's card shows it.)
+    this.#report();
     it.end = () => { this.#sending.delete(it); if (f.uploading) { f.uploading = null; done(); this.#inflight -= 1; } };
     return it;
   }
@@ -1226,6 +1231,17 @@ export class CloudTree {
       }
     }).catch(() => {});
     this.#report();
+  }
+
+  /** Bytes fetched since the page asked (-1: not asked), and when it was last told: at most ten times a second. */
+  #watched = -1;
+  #watchedAt = 0;
+  #fetched(n: number): void {
+    if (this.#watched < 0) return;
+    this.#watched += n;
+    if (this.#now() - this.#watchedAt < 100) return;
+    this.#watchedAt = this.#now();
+    this.#o.post({ op: "fetched", bytes: this.#watched });
   }
 
   /** Tells the page how many wait (and what failed), when that changes. */
@@ -1814,7 +1830,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.5.6", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.5.7", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     exports: ["ossys:fs/cloud@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {

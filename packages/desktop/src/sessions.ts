@@ -91,6 +91,13 @@ const STYLE = `
 .card .busy-dots span:nth-child(3) { --unlit: #c2e6cc; }
 @keyframes card-dot { 0% { background: var(--lit); } 33.4% { background: var(--unlit); } }
 #suspend-wait button { display: block; margin: 14px 0 0 auto; font: inherit; padding: 3px 12px; }
+/* A suspend's or a resume's bar: how far it has got, the stage under way named beneath it. */
+.card .progress { margin-top: 14px; }
+.card .progress .track { height: 10px; border: 1px solid #0a3d8f; background: #e6ebf5; }
+.card .progress .fill { height: 100%; width: 0; background: #0a3d8f; transition: width .25s linear; }
+.card .progress .stage { margin-top: 6px; font-size: 12px; color: #3c4558; }
+@media (prefers-reduced-motion: reduce) { html:not([data-reduced-motion="off"]) .card .progress .fill { transition: none; } }
+html[data-reduced-motion="on"] .card .progress .fill { transition: none; }
 #sessions { position: fixed; inset: 0; z-index: 100001; display: grid; place-content: center; background: #777; font: 13px/1.45 system-ui, "Segoe UI", Helvetica, Arial, sans-serif; color: #0d1628; }
 #sessions .card { position: relative; background: #fff; padding: 28px 34px 26px 38px; box-shadow: 3px 3px 0 rgba(0,0,0,.35); min-width: 26rem; max-width: 40rem; }
 #sessions .card::before { content: ""; position: absolute; left: 14px; top: 14px; bottom: 14px; width: 3px; background: #0a3d8f; }
@@ -125,16 +132,102 @@ function styled(): void {
   document.head.append(style);
 }
 
+/** A stage of a long wait: its id, its word under the bar, and its share of the bar where every stage comes. */
+type Stage = readonly [id: string, word: string, share: number];
+
+/**
+ * A bar that says how far a suspend or a resume has got, a stage at a time: each stage has its share of what is left of
+ * the bar when it begins (a stage that does not come is left out, those after it sharing its room), and within a stage
+ * the bar moves only by what was measured (a stage that cannot be measured is named, the bar standing still). It never
+ * goes back, and is full only once all is done: the last stage is never measured.
+ */
+class Bar {
+  readonly #stages: readonly Stage[];
+  #at = -1;
+  #from = 0;
+  #span = 0;
+  #value = 0;
+  #shown = -1;
+  readonly el = el("div", "progress");
+  readonly #track = el("div", "track");
+  readonly #fill = el("div", "fill");
+  readonly #word = el("div", "stage");
+  constructor(stages: readonly Stage[], label: string) {
+    this.#stages = stages;
+    this.#track.setAttribute("role", "progressbar");
+    this.#track.setAttribute("aria-label", label);
+    this.#track.setAttribute("aria-valuemin", "0");
+    this.#track.setAttribute("aria-valuemax", "100");
+    this.#track.append(this.#fill);
+    this.el.append(this.#track, this.#word);
+  }
+  /** The stage under way ("" before the first). */
+  get stage(): string { return this.#stages[this.#at]?.[0] ?? ""; }
+  /** Stage `id` begins: only one after the stage under way. */
+  enter(id: string): void {
+    const i = this.#stages.findIndex((s) => s[0] === id);
+    if (i <= this.#at) return;
+    const left = this.#stages.slice(i).reduce((n, s) => n + s[2], 0);
+    this.#at = i;
+    this.#from = this.#value;
+    this.#span = (1 - this.#value) * (this.#stages[i]![2] / left);
+    this.#show();
+  }
+  /** How much of the stage under way is done, as measured (0 to 1). */
+  part(done: number): void {
+    if (this.#at < 0 || !(done >= 0)) return;
+    const value = this.#from + this.#span * Math.min(1, done);
+    if (value > this.#value) { this.#value = value; this.#show(); }
+  }
+  /** All done. */
+  full(): void { this.#value = 1; this.#show(); }
+  #show(): void {
+    const percent = Math.floor(this.#value * 100), word = this.#value === 1 ? "Done" : this.#stages[this.#at]?.[1] ?? "";
+    if (percent === this.#shown && this.#word.textContent === word) return;
+    this.#shown = percent;
+    this.#fill.style.width = `${(this.#value * 100).toFixed(1)}%`;
+    this.#track.setAttribute("aria-valuenow", String(percent));
+    this.#track.setAttribute("aria-valuetext", `${word}, ${percent}%`);
+    this.#word.textContent = word;
+  }
+}
+
+/**
+ * A suspend's stages, by where /home is kept. Shares by the time each typically takes:
+ * freezing, compressing and sealing the programs (not measured); with Dropbox, their upload (bytes sent of those to
+ * send); the memory volumes' files written (bytes of the Filer's); their upload (bytes); and session.json (not measured).
+ */
+const SUSPEND_DROPBOX: readonly Stage[] = [
+  ["freeze", "Freezing the programs", 0.2], ["programs", "Saving the programs to Dropbox", 0.45],
+  ["files", "Keeping the files", 0.05], ["upload", "Saving the files to Dropbox", 0.15], ["finish", "Finishing", 0.15],
+];
+const SUSPEND_HERE: readonly Stage[] = [["freeze", "Freezing and keeping the programs", 0.5], ["files", "Keeping the files", 0.35], ["finish", "Finishing", 0.15]];
+/**
+ * A resume's: the session marked as taken (not measured), fetched (bytes of the session's size, as CloudFS fetches
+ * them; not measured from a host folder), its files put back (bytes of the archive read), the desktop's start and the
+ * settings (not measured), the programs (processes thawed of those frozen); then what is started again (not measured).
+ */
+const RESUME: readonly Stage[] = [
+  ["prepare", "Marking it as being resumed", 0.1], ["fetch", "Fetching the session", 0.2], ["files", "Putting back its files", 0.05],
+  ["settings", "Putting back its settings", 0.1], ["programs", "Bringing back its programs", 0.5], ["finish", "Starting its other programs", 0.05],
+];
+
 /**
  * How keeping the session goes, said over the whole desktop on a card like the one that follows the suspend (the desktop
  * dimmed behind it, and taking no clicks meanwhile): "starting <name>" from the moment the programs are frozen,
- * "uploading" while the Filer waits for the snapshot's upload, its dots lit as the busy dots are;
+ * "writing <done> <total>" as the Filer writes the files, "uploading" while it waits for the snapshot's upload, the bar
+ * saying how far (`home`: where /home is kept, and the bytes it had still to save then);
  * "failed <why>" puts the reason in its place, with OK: the session carries on.
  */
 let waitingFor = "";
-export function waiting(word: string): void {
+let suspendBar: Bar | null = null;
+let suspendHome = "";
+/** Bytes saved to the storage since the card came, still to save, and saved when the stage under way began. */
+const saved = { sent: 0, left: 0, from: 0 };
+const uploaded = (): number => { const sent = saved.sent - saved.from; return sent + saved.left > 0 ? sent / (sent + saved.left) : 0; };
+export function waiting(word: string, home?: { provider: string; unsaved: number }): void {
   styled();
-  if (word.startsWith("starting")) waitingFor = word.slice(9);
+  if (word.startsWith("starting")) { waitingFor = word.slice(9); suspendBar = null; }
   let box = document.getElementById("suspend-wait");
   if (!box) {
     box = document.createElement("div");
@@ -143,22 +236,37 @@ export function waiting(word: string): void {
     box.setAttribute("aria-live", "assertive");
     document.body.append(box);
   }
+  if (word.startsWith("starting") || word.startsWith("writing ") || word === "uploading") {
+    if (!suspendBar || !box.contains(suspendBar.el)) {
+      suspendHome = home?.provider ?? "";
+      Object.assign(saved, { sent: 0, left: home?.unsaved ?? 0, from: 0 });
+      suspendBar = new Bar(suspendHome === "dropbox" ? SUSPEND_DROPBOX : SUSPEND_HERE, "Suspending the session");
+      const card = el("div", "card");
+      card.append(el("h1", "", waitingFor ? `Suspending session '${waitingFor}'` : "Suspending the session"), el("div", "details", "Keeping its programs and windows. Please leave this page open."), suspendBar.el);
+      box.replaceChildren(card);
+      suspendBar.enter("freeze");
+    }
+    const bar = suspendBar;
+    if (word.startsWith("writing ")) {
+      const [done = 0, total = 0] = word.split(" ").slice(1).map(Number);
+      bar.enter("files");
+      bar.part(total > 0 ? done / total : 1);
+      if (done >= total && suspendHome !== "dropbox") bar.enter("finish");
+    } else if (word === "uploading") {
+      box.querySelector(".details")!.textContent = "Waiting for your home to finish uploading. Please leave this page open.";
+      saved.from = saved.sent;
+      bar.enter("upload");
+      bar.part(uploaded());
+    }
+    return;
+  }
+  suspendBar = null;
   const card = document.createElement("div");
   card.className = "card";
   const title = document.createElement("h1");
   const details = document.createElement("div");
   card.append(title, details);
   box.replaceChildren(card);
-  if (word.startsWith("starting") || word === "uploading") {
-    title.textContent = waitingFor ? `Suspending session '${waitingFor}'` : "Suspending the session";
-    details.textContent = word === "uploading" ? "Waiting for your home to finish uploading. Please leave this page open." : "Keeping its programs and windows. Please leave this page open.";
-    const dots = document.createElement("span");
-    dots.className = "busy-dots";
-    dots.setAttribute("aria-hidden", "true");
-    for (let i = 0; i < 3; i++) dots.append(document.createElement("span"));
-    title.append(dots);
-    return;
-  }
   title.textContent = "The session was not suspended";
   details.textContent = `${(word.replace(/^failed\s*/, "") || "it could not be kept").replace(/^./, (c) => c.toUpperCase())}. Your session carries on.`;
   const ok = document.createElement("button");
@@ -169,8 +277,33 @@ export function waiting(word: string): void {
   ok.focus();
 }
 
+/**
+ * What the storage says as it saves: how many wait, and their bytes. While a suspend's card is up, with Dropbox, the
+ * programs' upload is the bytes saved once some are to be (only the frozen programs are written while they are
+ * frozen), and the files' upload from the Filer's "uploading" until nothing waits.
+ */
+export function saving(pending: number, bytes: number): void {
+  const bar = suspendBar;
+  if (!bar) return;
+  if (pending === 0) bytes = 0;
+  if (bytes < saved.left) saved.sent += saved.left - bytes;
+  saved.left = bytes;
+  if (bar.stage === "freeze" && bytes > 0 && suspendHome === "dropbox") { saved.from = saved.sent; bar.enter("programs"); }
+  if (bar.stage === "programs" || bar.stage === "upload") bar.part(uploaded());
+  if (bar.stage === "upload" && pending === 0) bar.enter("finish");
+}
+
+/** Once a suspend is done, how long its full bar stays before the screen that follows. */
+const SUSPENDED_LINGER_MS = 300;
+
 /** The screen after a suspend: the session's name, Start again (the session is offered once /home is connected), and (behind the gate) Log out. */
 export function showSuspended(name: string, gated: boolean): void {
+  if (suspendBar) {
+    suspendBar.full();
+    suspendBar = null;
+    setTimeout(() => showSuspended(name, gated), SUSPENDED_LINGER_MS);
+    return;
+  }
   document.getElementById("suspend-wait")?.remove();
   styled();
   const root = document.createElement("div");
@@ -205,12 +338,18 @@ export interface ChooserHost {
   kept(some: boolean): void;
   /** The card has gone: the desktop has the keyboard again. */
   ended(): void;
+  /** A resume's card is up (or has gone): the storage tells the bytes it fetches meanwhile (`fetched`). */
+  fetching(on: boolean): void;
 }
 
 /** A session as the Filer offers it: its name and the lines it has said of it (text from the snapshot's session.json, shown as text). */
 interface Kept { name: string; about: string; exact: boolean; taken: string }
 /** The Filer's word (the Wimp's `system.sessions-kept`; `session_offer` in `!Filer/session.c`). */
-interface KeptWord { state?: string; sessions?: Kept[]; update?: boolean; ask?: string; error?: string; name?: string }
+interface KeptWord {
+  state?: string; sessions?: Kept[]; update?: boolean; ask?: string; error?: string; name?: string;
+  /** How a resume goes: the Filer's stage ("progress"), how far, and the Wimp's processes thawed ("thawing", by tag). */
+  stage?: string; done?: number; total?: number; tag?: string; all?: number;
+}
 
 /** Once a resume's windows are back, how long the cover stays (those started again are on their way); and the most it waits for that. */
 const RESUMED_LINGER_MS = 600;
@@ -241,7 +380,28 @@ const chooser = {
   wanted: null as HTMLElement | null,
   /** Whether the Filer has said the resume began ("resuming"): until then the page's own Resuming card may still go back to the list. */
   confirmed: false,
+  /** A resume's bar; the bytes fetched as the storage last said and when fetching began, and the session's size; processes thawed, by tag. */
+  bar: null as Bar | null,
+  fetched: 0,
+  fetchedFrom: 0,
+  size: 0,
+  thawed: new Map<string, number>(),
 };
+
+/** A resume's bar begins (the storage told to say what it fetches), or goes. */
+function resumeBar(on: boolean): void {
+  if (on === (chooser.bar !== null)) return;
+  chooser.bar = on ? new Bar(RESUME, "Resuming the session") : null;
+  chooser.bar?.enter("prepare");
+  chooser.thawed.clear();
+  chooser.host?.fetching(on);
+}
+
+/** The bytes the storage has fetched since the resume's card asked. */
+export function fetched(bytes: number): void {
+  chooser.fetched = bytes;
+  if (chooser.bar?.stage === "fetch" && chooser.size > 0) chooser.bar.part((bytes - chooser.fetchedFrom) / chooser.size);
+}
 
 /** The desktop is about to be shown, and sessions may be kept: it is covered, the card waiting for /home. */
 export function cover(host: ChooserHost): void {
@@ -260,6 +420,7 @@ export function sessionsKept(value: string, host: ChooserHost): void {
     host.kept(word.sessions.length > 0);
     // (A resume the page showed at once, refused or failed by the Filer: back to the list, with why or its question.)
     if (chooser.phase === "done" || (chooser.phase === "resuming" && chooser.confirmed)) return;
+    resumeBar(false);
     clearTimeout(chooser.timer);
     chooser.sessions = word.sessions.filter((k) => typeof k?.name === "string").map((k) => ({
       name: k.name, about: String(k.about ?? ""), exact: k.exact === true, taken: typeof k.taken === "string" ? k.taken : "",
@@ -289,10 +450,24 @@ export function sessionsKept(value: string, host: ChooserHost): void {
     chooser.confirmed = true;
     chooser.selected = String(word.name ?? chooser.selected);
     chooser.question = null;
+    resumeBar(true);
     if (!shown) draw();
     clearTimeout(chooser.timer);
     chooser.timer = setTimeout(end, RESUMING_MOST_MS);
+  } else if (word.state === "progress" && chooser.phase === "resuming" && chooser.bar) {
+    // (The Filer's stage, and how far where it measures it.)
+    const bar = chooser.bar, stage = String(word.stage ?? ""), done = Number(word.done ?? 0), total = Number(word.total ?? 0);
+    bar.enter(stage);
+    if (stage === "fetch") { chooser.size = total; chooser.fetchedFrom = chooser.fetched; }
+    else if (total > 0) bar.part(done / total);
+  } else if (word.state === "thawing" && chooser.phase === "resuming" && chooser.bar) {
+    // (The Wimp's: processes made again, the desktop programs' and then the Terminal windows', of all those frozen.)
+    chooser.thawed.set(String(word.tag ?? ""), Number(word.done ?? 0));
+    chooser.bar.enter("programs");
+    const all = Number(word.all ?? 0);
+    if (all > 0) chooser.bar.part([...chooser.thawed.values()].reduce((n, d) => n + d, 0) / all);
   } else if (word.state === "resumed" && chooser.phase === "resuming") {
+    chooser.bar?.full();
     clearTimeout(chooser.timer);
     chooser.timer = setTimeout(end, RESUMED_LINGER_MS);
   }
@@ -323,6 +498,7 @@ export function homeless(): void {
 function resumeNow(name: string, word: string): void {
   chooser.phase = "resuming";
   chooser.confirmed = false;
+  resumeBar(true);
   chooser.selected = name;
   chooser.question = null;
   chooser.error = "";
@@ -343,6 +519,7 @@ function answer(word: string): void {
 
 function end(): void {
   clearTimeout(chooser.timer);
+  resumeBar(false);
   const was = chooser.root;
   chooser.phase = "done";
   chooser.root = null;
@@ -436,8 +613,8 @@ function draw(): void {
     card.append(row);
   } else if (chooser.phase === "resuming") {
     title.textContent = `Resuming session '${chooser.selected}'`;
-    title.append(dots());
     card.append(el("div", "details", "Putting back its files, settings, windows and programs. Please leave this page open."));
+    if (chooser.bar) card.append(chooser.bar.el);
   } else {
     const busy = chooser.phase === "busy";
     title.textContent = "Suspended sessions";
