@@ -6,6 +6,13 @@
 export interface SnapshotStore {
   write(bytes: Uint8Array): Promise<void>;
   read(): Promise<Uint8Array>;
+  /**
+   * A store that is a file (the Checkpoint module's own, sealed or not): which (its path, and the label it is sealed
+   * under), and how the file stands now (its inode, size and time; null if it is not there), so that what was written
+   * to it can be known to be still there as written.
+   */
+  id?: string;
+  stamp?(): Promise<string | null>;
 }
 
 /** Trees frozen and held at rest (none of their processes runs) until `release`. */
@@ -19,8 +26,11 @@ export interface Held {
   /**
    * Writes the snapshot (each terminal described as the freeze's `terminal` says now); returns its size. `captured` is
    * called once all of it has been taken, before it is compressed and stored: the processes may carry on from then.
+   * `unchanged` (a checkpoint's): nothing is written, and 0 answered, if the snapshot is the same as the last this module
+   * wrote to the same file and that file is still as it was written. The same: every byte but the time it was taken
+   * and each process's processor time.
    */
-  write(store: SnapshotStore, captured?: () => void): Promise<number>;
+  write(store: SnapshotStore, captured?: () => void, unchanged?: boolean): Promise<number>;
   /** The processes carry on (`carryOn`), or are ended. */
   release(carryOn: boolean): void;
 }

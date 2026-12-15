@@ -47,7 +47,14 @@
    the volume and the target (a link's text; a hard link's first path), and for a file its pieces, each
    "@<offset> <length>\n<bytes>", ended by "@-\n": blocks of zeros are not written, so a sparse file stays sparse.
    Kinds: d directory, f file, l symbolic link, h a further name of a file. Sockets, named pipes and devices are left
-   out and counted. Putting back merges: what is already there (made since boot) stays. */
+   out and counted. Putting back merges: what is already there (made since boot) stays.
+
+   Unchanged: a checkpoint (the Wimp says "checkpoint": true; never a suspend) under the name this program last kept a
+   session as, whose files are still as it kept them, writes nothing that is the same: `files` only if the archive
+   differs by a byte, session.json only then or if it differs other than in its time; the Wimp does the same for
+   `processes`. What was kept is known only while this program runs: the first after a start, a resume or a rename
+   writes everything. */
+#define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -167,6 +174,64 @@ static void memory_volumes(struct list *out) {
   while (mtab && fscanf(mtab, "%255s %1023s %63s %*[^\n]", label, at, type) == 3)
     if (!strcmp(type, "memfs") && (!strcmp(label, "ramfs") || !strcmp(label, "tmpfs"))) list_add(out, at);
   if (mtab) fclose(mtab);
+}
+
+/* ---- SHA-256 ------------------------------------------------------------------------------------------------- */
+
+struct sha { uint32_t h[8]; uint8_t buf[64]; uint64_t len; };
+#define ROR(x, n) ((x) >> (n) | (x) << (32 - (n)))
+static void sha_block(struct sha *s, const uint8_t *p) {
+  static const uint32_t K[64] = {
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  };
+  uint32_t w[64], v[8];
+  for (int i = 0; i < 16; i++) w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
+  for (int i = 16; i < 64; i++)
+    w[i] = w[i - 16] + (ROR(w[i - 15], 7) ^ ROR(w[i - 15], 18) ^ (w[i - 15] >> 3)) + w[i - 7] + (ROR(w[i - 2], 17) ^ ROR(w[i - 2], 19) ^ (w[i - 2] >> 10));
+  memcpy(v, s->h, sizeof v);
+  for (int i = 0; i < 64; i++) {
+    uint32_t t1 = v[7] + (ROR(v[4], 6) ^ ROR(v[4], 11) ^ ROR(v[4], 25)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + K[i] + w[i];
+    uint32_t t2 = (ROR(v[0], 2) ^ ROR(v[0], 13) ^ ROR(v[0], 22)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+    memmove(v + 1, v, 7 * sizeof *v);
+    v[4] += t1;
+    v[0] = t1 + t2;
+  }
+  for (int i = 0; i < 8; i++) s->h[i] += v[i];
+}
+static void sha_init(struct sha *s) {
+  static const uint32_t H[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
+  memcpy(s->h, H, sizeof H);
+  s->len = 0;
+}
+static void sha_add(struct sha *s, const void *data, size_t n) {
+  const uint8_t *p = data;
+  while (n) {
+    size_t at = (size_t)(s->len % 64), take = 64 - at < n ? 64 - at : n;
+    if (!at && n >= 64) { sha_block(s, p); take = 64; }
+    else { memcpy(s->buf + at, p, take); if (at + take == 64) sha_block(s, s->buf); }
+    s->len += take;
+    p += take;
+    n -= take;
+  }
+}
+static void sha_end(struct sha *s, uint8_t out[32]) {
+  uint64_t bits = s->len * 8;
+  uint8_t pad[72] = { 0x80 };
+  size_t n = (size_t)((s->len % 64) < 56 ? 56 - s->len % 64 : 120 - s->len % 64);
+  for (int i = 0; i < 8; i++) pad[n + i] = (uint8_t)(bits >> (56 - 8 * i));
+  sha_add(s, pad, n + 8);
+  for (int i = 0; i < 32; i++) out[i] = (uint8_t)(s->h[i / 4] >> (24 - 8 * (i % 4)));
+}
+
+/* A stream that adds what is written to a digest, and passes it on to `to` (if not NULL). */
+struct tee { FILE *to; struct sha sha; };
+static ssize_t tee_write(void *cookie, const char *data, size_t n) {
+  struct tee *t = cookie;
+  sha_add(&t->sha, data, n);
+  return t->to && fwrite(data, 1, n, t->to) != n ? -1 : (ssize_t)n;
 }
 
 /* ---- Writing the archive ---------------------------------------------------------------------------------- */
@@ -524,25 +589,66 @@ static void config_apply(const char *config, struct list *not) {
 
 /* ---- Suspending ------------------------------------------------------------------------------------------- */
 
+/* The archive of the memory volumes written to `to` (NULL: nowhere, for its digest alone) and its digest: NULL, or why not. */
+static const char *files_to(FILE *to, const char *name, struct list *kept, uint8_t sum[32]) {
+  struct tee t = { .to = to };
+  sha_init(&t.sha);
+  FILE *out = fopencookie(&t, "w", (cookie_io_functions_t){ .write = tee_write });
+  if (!out) return strerror(errno);
+  setvbuf(out, NULL, _IOFBF, 1 << 16);
+  const char *wrong = write_files(out, name, kept);
+  if (fclose(out) != 0 && !wrong) wrong = strerror(errno);
+  sha_end(&t.sha, sum);
+  return wrong;
+}
+
+/* session.json's digest, less the time it says it was taken. */
+static void json_sum(const char *text, uint8_t sum[32]) {
+  struct sha s;
+  sha_init(&s);
+  const char *time = member(text, "time"), *after = time ? json_skip(time) : NULL;
+  if (after) { sha_add(&s, text, (size_t)(time - text)); sha_add(&s, after, strlen(after)); }
+  else sha_add(&s, text, strlen(text));
+  sha_end(&s, sum);
+}
+
+/* What this program last kept as a session: its name, the digests of its files and session.json, and how each file
+   stood once kept (by these it is known that what is there now is still what was kept). Only in memory. */
+static struct { char *name; uint8_t files[32], json[32]; struct stat fst, jst; } last;
+static void forget_kept(void) { free(last.name); last.name = NULL; }
+static bool stands(const struct stat *was, const char *path) {
+  struct stat st;
+  return stat(path, &st) == 0 && st.st_dev == was->st_dev && st.st_ino == was->st_ino && st.st_size == was->st_size &&
+         st.st_mtim.tv_sec == was->st_mtim.tv_sec && st.st_mtim.tv_nsec == was->st_mtim.tv_nsec;
+}
+
 /* Keeps the snapshot the Wimp handed over in /home/!Boot/snapshots/<name>: NULL once it is safely stored, or why not. */
 static const char *keep_snapshot(const char *page) {
   char *name = NULL;
   json_string(member(page, "name"), &name);
-  const char *provider = home_provider(), *why = NULL;
+  const char *provider = home_provider(), *why = NULL, *flag = member(page, "checkpoint");
   if (!name || !*name || *name == '.' || strchr(name, '/')) { free(name); return "it has no name a directory may have"; }
   if (!provider) { free(name); return "/home is not connected"; }
   char *dir = keepf("%s/%s", SNAPSHOTS, name), *files = keepf("%s/files", dir), *json = keepf("%s/session.json", dir);
   mkdir(HOME "/!Boot", 0755);
   mkdir(SNAPSHOTS, 0755);
   if (mkdir(dir, 0755) != 0 && errno != EEXIST) why = text("%s could not be made (%s)", dir, strerror(errno));
-  /* (Without session.json it is not offered: a replaced one is incomplete until the end.) */
-  if (!why) { unlink(json); unlink(text("%s/" TAKEN, dir)); }
-  FILE *out = why ? NULL : fopen(files, "w");
-  if (!why && !out) why = text("%s could not be written (%s)", files, strerror(errno));
+  /* A checkpoint under the name last kept, still as it was kept (and not being resumed): its files are not written if
+     the archive is the same byte for byte, and then nor is session.json if it is the same but for its time. */
   struct list kept = { 0 };
+  uint8_t fsum[32], jsum[32];
+  struct stat st;
+  bool known = !why && flag && !strncmp(flag, "true", 4) && last.name && !strcmp(last.name, name) && stands(&last.fst, files) &&
+               stands(&last.jst, json) && lstat(text("%s/" TAKEN, dir), &st) != 0;
+  bool same = known && !files_to(NULL, name, &kept, fsum) && !memcmp(fsum, last.files, sizeof fsum);
+  if (!same) list_free(&kept);
+  /* (Without session.json it is not offered: a replaced one is incomplete until the end.) */
+  if (!why && !same) { unlink(json); unlink(text("%s/" TAKEN, dir)); }
+  FILE *out = why || same ? NULL : fopen(files, "w");
+  if (!why && !same && !out) why = text("%s could not be written (%s)", files, strerror(errno));
   if (out) {
     setvbuf(out, NULL, _IOFBF, 1 << 20);
-    const char *wrong = write_files(out, name, &kept);
+    const char *wrong = files_to(out, name, &kept, fsum);
     if (!wrong && fflush(out) != 0) wrong = strerror(errno);
     /* Stored: with Dropbox, once uploaded (the page shows that it waits). */
     if (!wrong && strcmp(provider, "folder")) set_option("system.suspend-state", "uploading");
@@ -559,11 +665,22 @@ static const char *keep_snapshot(const char *page) {
     config_json(&b);
     json_list(&b, "volumes", &kept);
     buf_addf(&b, ",\n \"left\": %u, \"unread\": %u\n}\n", w.left, w.unread);
-    int fd = open(json, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    bool ok = fd >= 0 && write(fd, b.data, b.len) == (ssize_t)b.len && fsync(fd) == 0;
-    if (fd >= 0 && close(fd) != 0) ok = false;
-    if (!ok) why = text("%s could not be written (%s)", json, strerror(errno));
+    json_sum(b.data, jsum);
+    if (same && !memcmp(jsum, last.json, sizeof jsum)) say("the checkpoint '%s' is as it was last kept: its files and session.json are not written again", name);
+    else {
+      int fd = open(json, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+      bool ok = fd >= 0 && write(fd, b.data, b.len) == (ssize_t)b.len && fsync(fd) == 0;
+      if (fd >= 0 && close(fd) != 0) ok = false;
+      if (!ok) why = text("%s could not be written (%s)", json, strerror(errno));
+    }
     free(b.data);
+  }
+  /* (What is kept now, for the next checkpoint; nothing, if it could not all be kept.) */
+  forget_kept();
+  if (!why && stat(files, &last.fst) == 0 && stat(json, &last.jst) == 0) {
+    last.name = keep(name);
+    memcpy(last.files, fsum, sizeof fsum);
+    memcpy(last.json, jsum, sizeof jsum);
   }
   list_free(&kept);
   free(dir);
@@ -752,7 +869,7 @@ static int remove_one(const char *path, const struct stat *st, int kind, struct 
   (void)st; (void)at;
   return (kind == FTW_DP ? rmdir(path) : unlink(path)) == 0 ? 0 : 1;
 }
-static bool remove_session(const char *name) { return nftw(text("%s/%s", SNAPSHOTS, name), remove_one, 16, FTW_DEPTH | FTW_PHYS) == 0; }
+static bool remove_session(const char *name) { forget_kept(); return nftw(text("%s/%s", SNAPSHOTS, name), remove_one, 16, FTW_DEPTH | FTW_PHYS) == 0; }
 /* A session deleted by the user: the start's default no longer names it. */
 static void forget_default(const char *name) {
   const char *was = default_session();
@@ -993,7 +1110,7 @@ void session_booted(void) {
    a session is being resumed. */
 #define EVERY_OPTION "sessions.checkpoint"
 #define CHECKPOINT_NAME "Automatic"
-static struct { double due; char seen[24]; } checkpoints;
+static struct { double due; char seen[24], name[104]; } checkpoints;
 static double every_ms(void) {
   int minutes = atoi(option(EVERY_OPTION));
   return minutes > 0 && minutes <= 1440 ? minutes * 60000.0 : 0;
@@ -1003,15 +1120,17 @@ void session_every(void) {
   double every = every_ms();
   checkpoints.due = every > 0 ? now_ms() + every : 0;
 }
-/* Asks for a checkpoint under `name` if the user has done something since the last: NULL, or why none was asked for. */
+/* Asks for a checkpoint under `name` if the user has done something since the last, or it is under another name: NULL,
+   or why none was asked for. */
 static const char *checkpoint(const char *name) {
   char now[sizeof checkpoints.seen];
   snprintf(now, sizeof now, "%s", option("system.activity"));
   session_every();
   if (!home_provider()) return "/home is not connected";
   if (resuming.thaw_until > 0) return "a session is being resumed";
-  if (!strcmp(now, checkpoints.seen)) return "nothing has been done since the last";
+  if (!strcmp(now, checkpoints.seen) && !strcmp(name, checkpoints.name)) return "nothing has been done since the last";
   memcpy(checkpoints.seen, now, sizeof now);
+  snprintf(checkpoints.name, sizeof checkpoints.name, "%s", name);
   set_option("system.checkpoint", name);
   return NULL;
 }
@@ -1255,6 +1374,7 @@ const char *session_rename(const char *from, const char *to) {
   if (used) return text("a session named '%s' is already kept", to);
   if (lstat(text("%s/%s/" TAKEN, SNAPSHOTS, from), &st) == 0) return "it is being resumed, here or in another browser (or a resume of it did not finish)";
   char *a = keepf("%s/%s", SNAPSHOTS, from), *b = keepf("%s/%s", SNAPSHOTS, to);
+  forget_kept();
   bool sealed = lstat(text("%s/" PROCESSES, a), &st) == 0;
   const char *why = NULL;
   if (sealed) {

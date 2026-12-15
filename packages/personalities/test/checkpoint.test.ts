@@ -781,6 +781,46 @@ describe("each frozen memory comes back byte for byte", () => {
     expect(two.kernel.processes().find((p) => p.pid === pids.at(-1))?.running).toBe(true);
   }, 240_000);
 
+  it("a checkpoint the same as the last written to its file is not written again; a change, or the file deleted or replaced, has it written", async () => {
+    stacks.push(one);
+    await write(one.root, "tmp/vars.py", "import sys\nprint('ready', flush=True)\nfor line in sys.stdin:\n    exec(line)\n    print('done', flush=True)\n");
+    const at = one.host.output().length;
+    one.host.type("/bin/python /tmp/vars.py\r");
+    await wait(() => one.host.output().slice(at).includes("ready\n"), "not ready", one, 60_000);
+    await new Promise((r) => setTimeout(r, 1000));
+    const api = checkpointOf(one.host)!, root = tree(one)[0]!, key = new Uint8Array(32).fill(5);
+    const stood = async () => { const s = await one.root.statAtAsync("tmp/kept"); return s.ok ? `${s.value.ino} ${s.value.mtimeNs}` : "none"; };
+    // (As a checkpoint is: the processes carry on as soon as all is taken, whether it is then written or not.)
+    const checkpoint = async () => {
+      const held = await api.freeze([root], { ms: 4000 });
+      expect(held.again).toEqual([]);
+      let carried = false;
+      const size = await held.write(api.sealed("/tmp/kept", key, "T/processes"), () => { carried = true; held.release(true); }, true);
+      expect(carried).toBe(true);
+      return size;
+    };
+    const typed = async (line: string) => { const n = one.host.output().length; one.host.type(`${line}\r`); await wait(() => one.host.output().slice(n).includes("done\n"), `${line}: not done`, one); };
+    expect(await checkpoint()).toBeGreaterThan(0);
+    const first = await read(one.root, "tmp/kept"), was = await stood();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await checkpoint()).toBe(0);
+    expect(await stood()).toBe(was);
+    expect(Buffer.compare(await read(one.root, "tmp/kept"), first)).toBe(0);
+    // A variable set in the running Python: written, and then not again.
+    await typed("x = 42");
+    expect(await checkpoint()).toBeGreaterThan(0);
+    expect(await stood()).not.toBe(was);
+    expect(await checkpoint()).toBe(0);
+    // The file deleted, or replaced (as by another browser): written whole again, though nothing changed.
+    await one.root.unlinkAtAsync("tmp/kept");
+    expect(await checkpoint()).toBeGreaterThan(0);
+    await write(one.root, "tmp/kept", "another browser's");
+    expect(await checkpoint()).toBeGreaterThan(0);
+    expect(await checkpoint()).toBe(0);
+    one.host.type("raise SystemExit\r");
+    await wait(() => one.host.output().endsWith("\n*"), "the script did not end", one);
+  }, 120_000);
+
   it("a snapshot made by an earlier OSSys is refused, saying so, and nothing is made", async () => {
     // (Formats 1 and 2: a 32-bit length, then the mark and the JSON, then the memory's pages uncompressed.)
     const json = new TextEncoder().encode('OSSYS-SNAPSHOT\n{"format":2,"trees":[],"processes":[]}');

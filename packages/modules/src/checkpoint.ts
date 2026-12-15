@@ -9,7 +9,7 @@
 import { err, FsOpenFlags, NetReadiness, ok, type AudioOutput, type AudioSampleFormat, type AudioStream, type FsDescriptor, type FsFileswitch, type IoConsole, type KernelModules, type KernelProcess, type NetAddress, type NetLocal, type NetSocket, type NetWebsocket, type NetWebsocketInfo, type Stub, type SystemServiceAdmin } from "@ossys/abi";
 import { KERNEL_VERSION, OSSYS_VERSION, pairContents, pipeContents, type CheckpointHooks, type FrozenProcess, type ModuleDefinition, type ProcessState } from "@ossys/kernel";
 import { offerCheckpoint, type CheckpointApi, type Held, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
-import { gunzip, gzip, keep, reference, unmatched, whole, type KeptMemory, type Reference } from "./checkpoint-memory.ts";
+import { digestOf, gunzip, gzip, keep, reference, unmatched, whole, type KeptMemory, type Reference } from "./checkpoint-memory.ts";
 import { ptyOfMaster, ptysOf, type PtySaved } from "./pty.ts";
 import { deviceNumber, terminalOf, terminalsOf, type TerminalSaved } from "./tty.ts";
 
@@ -93,7 +93,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.7.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.8.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -t: how long each has to come to a wait.", trusted: true },
@@ -105,8 +105,11 @@ export default {
     if (!hooks) throw new Error("the kernel gave no checkpoint hooks");
     const files = async () => ctx.lookup("ossys:fs/fileswitch@0.3");
     const fileStore = (path: string): SnapshotStore => ({
-      write: async (bytes) => { await writeFile(await root(await files()), path, bytes); },
+      // (Written by anything but a snapshot's own write, the file is no longer known: a rename's new seal, say.)
+      write: async (bytes) => { forgetWritten(path); await writeFile(await root(await files()), path, bytes); },
       read: async () => readFile(await root(await files()), path),
+      id: path,
+      stamp: async () => stampOf(await root(await files()), path),
     });
     const api: CheckpointApi = {
       check: (pids) => check(ctx, hooks, pids),
@@ -298,7 +301,7 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
     again: snap.again,
     top: Math.max(0, ...frozen, ...snap.processes.flatMap((p) => p.tids ?? [])),
     release,
-    async write(store, captured) {
+    async write(store, captured, unchanged) {
       // The terminals as they are now (what was typed meanwhile is input not yet read), and what the caller says of each.
       snap.terminals = [];
       for (const rdev of terminals) {
@@ -321,8 +324,16 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
       // on (a checkpoint's), while their memories are kept against their programs' own data and the whole compressed.
       const taken = take(snap);
       captured?.();
-      const bytes = await pack(taken, await ctx.lookup("ossys:fs/fileswitch@0.3") as FsFileswitch);
+      const parts = await kept(taken, await ctx.lookup("ossys:fs/fileswitch@0.3") as FsFileswitch);
+      // A checkpoint the same as the last written to this file, which is still as it was written, is not written again.
+      const id = store.id && store.stamp ? store.id : null;
+      const same = id ? await digestOf([reduced(taken.json), ...parts.slice(2)]) : "";
+      const last = id ? written.get(id) : undefined;
+      if (unchanged && last && last.digest === same && last.stamp === await store.stamp!()) return 0;
+      const bytes = await pack(parts);
       await store.write(bytes);
+      const stamp = id ? await store.stamp!() : null;
+      if (id && stamp) written.set(id, { digest: same, stamp });
       return bytes.length;
     },
   };
@@ -816,6 +827,7 @@ export function sealed(store: SnapshotStore, key: Uint8Array, label: string): Sn
   const data = new TextEncoder().encode(label);
   const imported = () => crypto.subtle.importKey("raw", key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt", "decrypt"]);
   return {
+    ...(store.id && store.stamp ? { id: `${store.id}\n${label}`, stamp: () => store.stamp!() } : {}),
     async write(bytes) {
       if (key.length !== 32) throw new Error("the key is not 256 bits");
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -856,8 +868,8 @@ function take(snap: Snapshot): Taken {
   return { json, blobs, memories };
 }
 
-/** A taken snapshot's bytes: each memory kept against its program's own data, and the whole compressed. */
-async function pack(t: Taken, fs: FsFileswitch): Promise<Uint8Array> {
+/** A taken snapshot's parts, uncompressed: each memory kept against its program's own data. */
+async function kept(t: Taken, fs: FsFileswitch): Promise<Uint8Array[]> {
   const used = new Set<string>();
   const kept: KeptMemory[] = [];
   const dir = t.memories.length ? await root(fs) : null;
@@ -874,11 +886,44 @@ async function pack(t: Taken, fs: FsFileswitch): Promise<Uint8Array> {
   const main = enc.encode(t.json), memories = enc.encode(JSON.stringify(kept, (_k, v: unknown) => (v instanceof Uint8Array ? { $b: blobs.push(v) - 1 } : v)));
   const parts: Uint8Array[] = [u32(main.length), main, u32(memories.length), memories];
   for (const b of blobs) parts.push(u32(b.length), b);
-  const head = enc.encode(MAGIC), body = await gzip(parts);
+  return parts;
+}
+
+/** A snapshot's bytes: its parts compressed. */
+async function pack(parts: Uint8Array[]): Promise<Uint8Array> {
+  const head = new TextEncoder().encode(MAGIC), body = await gzip(parts);
   const out = new Uint8Array(head.length + body.length);
   out.set(head);
   out.set(body, head.length);
   return out;
+}
+
+/**
+ * The snapshot's JSON as two snapshots of a session nobody touched have it alike: without the time it was taken
+ * (a thaw sets the monotonic clocks forward to it: from an older snapshot, the programs see the time since then as
+ * time they were at rest, and none of them has kept a later reading, or its memory would differ) and each process's
+ * processor time (which the freeze itself adds to: from an older snapshot, it is what it was then, and no program has
+ * kept a later reading of it either).
+ */
+function reduced(json: string): Uint8Array {
+  const snap = JSON.parse(json) as { time?: unknown; processes: { state: { cpu?: unknown } }[] };
+  delete snap.time;
+  for (const p of snap.processes) delete p.state.cpu;
+  return new TextEncoder().encode(JSON.stringify(snap));
+}
+
+/** What this module last wrote to each file (`SnapshotStore.id`): its digest (`reduced`), and the file's stamp after. */
+const written = new Map<string, { digest: string; stamp: string }>();
+
+function forgetWritten(path: string): void {
+  for (const id of written.keys()) if (id === path || id.startsWith(`${path}\n`)) written.delete(id);
+}
+
+async function stampOf(dir: FsDescriptor, path: string): Promise<string | null> {
+  try {
+    const s = await dir.statAtAsync(path.replace(/^\/+/, ""));
+    return s.ok ? `${s.value.ino} ${s.value.size} ${s.value.mtimeNs}` : null;
+  } finally { await dir.dropAsync().catch(() => {}); }
 }
 
 const u32 = (n: number): Uint8Array => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };

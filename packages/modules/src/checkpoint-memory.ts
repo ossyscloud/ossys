@@ -248,3 +248,28 @@ async function through(stream: CompressionStream | DecompressionStream, parts: U
   for (const c of chunks) { out.set(c, at); at += c.length; }
   return out;
 }
+
+/** How much of a part one digest takes: a piece of work short enough that the worker answers calls between. */
+const DIGEST_STEP = 1 << 20;
+
+/**
+ * A SHA-256 of `parts`, taken piece by piece with a turn of the event loop between: the digest of each part's length
+ * and of the digests of its pieces in turn, so the same parts always give the same answer.
+ */
+export async function digestOf(parts: Uint8Array[]): Promise<string> {
+  const list: Uint8Array[] = [];
+  for (const part of parts) {
+    const n = new Uint8Array(4);
+    new DataView(n.buffer).setUint32(0, part.length, true);
+    list.push(n);
+    for (let at = 0; at < part.length || at === 0; at += DIGEST_STEP) {
+      const piece = part.subarray(at, at + DIGEST_STEP);
+      list.push(new Uint8Array(await crypto.subtle.digest("SHA-256", piece.buffer instanceof ArrayBuffer ? piece as Uint8Array<ArrayBuffer> : piece.slice())));
+      await breathe();
+    }
+  }
+  const all = new Uint8Array(list.reduce((s, b) => s + b.length, 0));
+  let at = 0;
+  for (const b of list) { all.set(b, at); at += b.length; }
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", all))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

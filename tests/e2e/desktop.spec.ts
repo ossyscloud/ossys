@@ -1041,6 +1041,7 @@ test("a checkpoint the same as the last writes nothing; one after a change in /t
     await expect(async () => { await supervisor("services Filer"); await expect(con).toContainText("the checkpoint 'T' is as it was last kept", { timeout: 1000 }); }).toPass({ timeout: 60_000 });
     expect(revs()).toEqual(first);
     await desktop();
+    await term.locator(".content").click();
     await sh(page, term, "echo two > /tmp/two");
     await checkpoint();
     await expect.poll(() => revs()[1], { timeout: 60_000 }).not.toBe(first[1]);
