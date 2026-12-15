@@ -30,22 +30,43 @@ PyDoc_STRVAR(call_doc,
 #define SIGNALLED 8
 static _Thread_local unsigned timed;
 
-__attribute__((noinline, cold, export_name("__ossys_call_signalled"))) void
-__ossys_call_signalled(unsigned char *args, unsigned len, unsigned from_end)
+/* (In a frame of its own, ended before the freeze, and the reply wiped once read: a freeze that changed nothing
+   leaves no trace of how long the call had waited, and the process's memory is as it was before.) */
+__attribute__((noinline)) static void
+shorten(unsigned char *args, unsigned len, unsigned from_end)
 {
     /* (The reply: how long it had waited, then the method's own answer, which is not wanted here.) */
+    unsigned char small[64];
     unsigned waited = 0, size = __ossys_reply_size();
-    unsigned char *said = size >= 4 ? malloc(size) : NULL;
+    unsigned char *said = size < 4 ? NULL : size <= sizeof small ? small : malloc(size);
     if (said) {
         __ossys_reply_read(said);
         memcpy(&waited, said, 4);
-        free(said);
+        explicit_bzero(said, size);
+        if (said != small)
+            free(said);
     }
     if (args && from_end >= 4 && from_end <= len) {
         int t;
         memcpy(&t, args + len - from_end, 4);
         if (t > 0) { t = (unsigned)t > waited ? t - (int)waited : 0; memcpy(args + len - from_end, &t, 4); }
     }
+}
+
+/* Whether a call has a timeout to shorten: a positive one where ossys.timed said it is. */
+static int
+timeout(const void *args, unsigned len, unsigned from_end)
+{
+    int t = 0;
+    if (from_end >= 4 && from_end <= len)
+        memcpy(&t, (const unsigned char *)args + len - from_end, 4);
+    return t > 0;
+}
+
+__attribute__((noinline, cold, export_name("__ossys_call_signalled"))) void
+__ossys_call_signalled(unsigned char *args, unsigned len, unsigned from_end)
+{
+    shorten(args, len, from_end);
     sched_yield();
 }
 
@@ -86,8 +107,9 @@ ossys_call(PyObject *self, PyObject *args)
         status = __ossys_call(method, handle, made, (unsigned)buf.len);
         if (status != SIGNALLED)
             break;
-        /* (A timeout to shorten is changed in a copy: the caller's bytes stay as they were.) */
-        if (!copy && from_end && (copy = malloc(buf.len ? buf.len : 1))) {
+        /* (A timeout to shorten is changed in a copy: the caller's bytes stay as they were. Only a timeout to
+           shorten: a call without one is made again exactly as at the first freeze, and memory is as it was then.) */
+        if (!copy && timeout(buf.buf, (unsigned)buf.len, from_end) && (copy = malloc(buf.len ? buf.len : 1))) {
             memcpy(copy, buf.buf, buf.len);
             made = copy;
         }

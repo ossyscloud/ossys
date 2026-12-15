@@ -1728,6 +1728,12 @@ export class Posix {
           });
           const r = this.#o.process.fork();
           if (why.why === "freeze") this.#group?.thawed(this.#freezeMark);
+          // (Carrying on: the mark a freeze left in the signal word goes, unless a real-time signal is waiting, so
+          // that the next wait in an interface call is not cut short at once for nothing.)
+          if (why.why === "freeze" && !this.#group) {
+            Atomics.and(this.#o.signals, SIGNAL_WORD, ~RT_WAITING);
+            if (this.#o.process.highPending() & ~this.#blockedHigh) Atomics.or(this.#o.signals, SIGNAL_WORD, RT_WAITING);
+          }
           this.#resume = { value: why.why === "freeze" ? 0 : r.ok ? r.value : -E.AGAIN };
         } else {
           this.#jumped(why, 0);

@@ -734,7 +734,7 @@ describe("each frozen memory comes back byte for byte", () => {
     if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
     const version = pythonLib.replace(/^usr\/lib\/python/, ""), ext = `spam.cpython-${version.replace(".", "")}.so`;
     if (!existsSync(new URL(ext, spam))) throw new Error("The extension module is not built: run dl.test.ts first");
-    sys = pythonFiles({ ...files, "apps/!Edit/!RunImage": new URL("!RunImage", edit), "apps/!Edit/Res": new URL("Res", editRes), [`${pythonLib}/site-packages/${ext}`]: new URL(ext, spam) });
+    sys = pythonFiles({ ...files, "bin/qjs": new URL("bin/qjs", out), "apps/!Edit/!RunImage": new URL("!RunImage", edit), "apps/!Edit/Res": new URL("Res", editRes), [`${pythonLib}/site-packages/${ext}`]: new URL(ext, spam) });
     [one, two] = await Promise.all([bootStack(sys), bootStack(sys)]);
     for (const s of [one, two]) {
       for (const m of ["checkpoint", "wimp"]) if (!(await s.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
@@ -819,6 +819,35 @@ describe("each frozen memory comes back byte for byte", () => {
     expect(await checkpoint()).toBe(0);
     one.host.type("raise SystemExit\r");
     await wait(() => one.host.output().endsWith("\n*"), "the script did not end", one);
+  }, 120_000);
+
+  it("a Python program and a QuickJS program waiting in the Wimp's poll are unchanged by a freeze: the poll cut short is made again, and nothing of it is left in memory", async () => {
+    stacks.push(one);
+    await write(one.root, "tmp/idle.py", "from ossys import wimp\nicon = wimp.create_icon('Idle', '!edit')\nprint('ready', flush=True)\nwhile True:\n    print('woke', wimp.poll()['kind'], flush=True)\n");
+    await write(one.root, "tmp/idle.js", 'import * as wimp from "ossys/wimp";\nconst icon = wimp.createIcon("Idle", "!edit");\nconsole.log("ready");\nfor (;;) console.log(`woke ${wimp.poll().kind}`);\n');
+    const api = checkpointOf(one.host)!, key = new Uint8Array(32).fill(6);
+    for (const line of ["/bin/python /tmp/idle.py", "/bin/qjs /tmp/idle.js"]) {
+      const at = one.host.output().length;
+      one.host.type(`${line}\r`);
+      await wait(() => one.host.output().slice(at).includes("ready\n"), `${line}: not ready`, one, 60_000);
+      await new Promise((r) => setTimeout(r, 1000));
+      const root = tree(one)[0]!;
+      const checkpoint = async () => {
+        const held = await api.freeze([root], { ms: 4000 });
+        expect(held.again, line).toEqual([]);
+        return held.write(api.sealed("/tmp/idle-kept", key, "I/processes"), () => held.release(true), true);
+      };
+      expect(await checkpoint(), line).toBeGreaterThan(0);
+      for (let i = 0; i < 2; i++) {
+        await new Promise((r) => setTimeout(r, 300));
+        expect(await checkpoint(), `${line}: checkpoint ${i + 2}`).toBe(0);
+      }
+      // (Its poll never answered: it was made again after each freeze.)
+      expect(one.host.output().slice(at), line).not.toContain("woke");
+      one.kernel.signal(root, 9);
+      await wait(() => one.host.output().endsWith("\n*"), `${line}: no prompt after it`, one);
+      await one.root.unlinkAtAsync("tmp/idle-kept");
+    }
   }, 120_000);
 
   it("a snapshot made by an earlier OSSys is refused, saying so, and nothing is made", async () => {

@@ -32,16 +32,35 @@ int __ossys_fd_handle(int fd);
 #define SIGNALLED 8
 static uint32_t timed;
 
-__attribute__((noinline, cold, export_name("__ossys_call_signalled"))) void __ossys_call_signalled(uint8_t *args, size_t len, uint32_t from_end) {
+/* (In a frame of its own, ended before the freeze, and the reply wiped once read: a freeze that changed nothing
+   leaves no trace of how long the call had waited, and the process's memory is as it was before.) */
+__attribute__((noinline)) static void shorten(uint8_t *args, size_t len, uint32_t from_end) {
   /* (The reply: how long it had waited, then the method's own answer, which is not wanted here.) */
+  uint8_t small[64];
   uint32_t waited = 0, size = __ossys_reply_size();
-  uint8_t *said = size >= 4 ? malloc(size) : NULL;
-  if (said) { __ossys_reply_read(said); memcpy(&waited, said, 4); free(said); }
+  uint8_t *said = size < 4 ? NULL : size <= sizeof small ? small : malloc(size);
+  if (said) {
+    __ossys_reply_read(said);
+    memcpy(&waited, said, 4);
+    explicit_bzero(said, size);
+    if (said != small) free(said);
+  }
   if (args && from_end >= 4 && from_end <= len) {
     int32_t t;
     memcpy(&t, args + len - from_end, 4);
     if (t > 0) { t = (uint32_t)t > waited ? t - (int32_t)waited : 0; memcpy(args + len - from_end, &t, 4); }
   }
+}
+
+/* Whether a call has a timeout to shorten: a positive one where timed() said it is. */
+static int timeout(const uint8_t *args, size_t len, uint32_t from_end) {
+  int32_t t = 0;
+  if (from_end >= 4 && from_end <= len) memcpy(&t, args + len - from_end, 4);
+  return t > 0;
+}
+
+__attribute__((noinline, cold, export_name("__ossys_call_signalled"))) void __ossys_call_signalled(uint8_t *args, size_t len, uint32_t from_end) {
+  shorten(args, len, from_end);
   sched_yield();
 }
 
@@ -67,8 +86,9 @@ static JSValue native_call(JSContext *ctx, JSValueConst this_val, int argc, JSVa
   for (;;) {
     status = __ossys_call(method, handle, made, (unsigned)len);
     if (status != SIGNALLED) break;
-    /* (A timeout to shorten is changed in a copy: the caller's bytes stay as they were.) */
-    if (!copy && from_end && (copy = malloc(len ? len : 1))) { memcpy(copy, args, len); made = copy; }
+    /* (A timeout to shorten is changed in a copy: the caller's bytes stay as they were. Only a timeout to shorten: a
+       call without one is made again exactly as at the first freeze, and memory is as it was then.) */
+    if (!copy && timeout(args, len, from_end) && (copy = malloc(len ? len : 1))) { memcpy(copy, args, len); made = copy; }
     __ossys_call_signalled(copy, len, from_end);
   }
   free(copy);
