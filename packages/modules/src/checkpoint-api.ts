@@ -16,8 +16,11 @@ export interface Held {
   again: { pid: number; args: string[]; why: string }[];
   /** The highest pid frozen (0: none). */
   top: number;
-  /** Writes the snapshot (each terminal described as the freeze's `terminal` says now); returns its size. */
-  write(store: SnapshotStore): Promise<number>;
+  /**
+   * Writes the snapshot (each terminal described as the freeze's `terminal` says now); returns its size. `captured` is
+   * called once all of it has been taken, before it is compressed and stored: the processes may carry on from then.
+   */
+  write(store: SnapshotStore, captured?: () => void): Promise<number>;
   /** The processes carry on (`carryOn`), or are ended. */
   release(carryOn: boolean): void;
 }

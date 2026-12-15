@@ -829,6 +829,10 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     // The frozen processes, sealed under the account's key (the development server's own here); the screens only there.
     expect(dropbox.text("/!Boot/snapshots/Test session/processes")).toMatch(/^OSSYS-SEALED 1\n/);
     expect(dropbox.text("/!Boot/snapshots/Test session/processes")).not.toContain("count-3");
+    // (Compressed in the kernel's worker before it was sealed: opened with the development server's key, a snapshot of format 3.)
+    const sealed = dropbox.files.get("/!boot/snapshots/test session/processes")!.data, devKey = Buffer.from("b3NzeXMtZGV2ZWxvcG1lbnQta2V5LW5vdC1zZWNyZXQ", "base64url");
+    const opened = await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.slice(15, 27), additionalData: new TextEncoder().encode("Test session/processes") }, await crypto.subtle.importKey("raw", devKey, "AES-GCM", false, ["decrypt"]), sealed.slice(27));
+    expect(new TextDecoder().decode(new Uint8Array(opened, 0, 17))).toBe("OSSYS-SNAPSHOT 3\n");
     expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).not.toContain("count-3");
     expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).not.toContain("unsaved");
     // A session suspended by another build (a copy, older): offered as files and windows only.

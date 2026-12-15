@@ -101,7 +101,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.36.6", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.36.7", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.32.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1478,7 +1478,7 @@ export default {
         // (A seal for this name left by a rename that stopped is not the session's any more.)
         await unlink(`${SNAPSHOTS}/${name}/processes.renamed`);
         try {
-          await exact.held.write(exact.api.sealed(`${SNAPSHOTS}/${name}/processes`, exact.key, `${name}/processes`));
+          await exact.held.write(exact.api.sealed(`${SNAPSHOTS}/${name}/processes`, exact.key, `${name}/processes`), ends ? undefined : () => exact.held.release(true));
         } catch (e) {
           // Not kept: the shells carry on, and are started again at a resume from their command lines.
           ctx.log(`suspend: the frozen processes could not be kept: ${e instanceof Error ? e.message : String(e)}`);
@@ -1487,7 +1487,7 @@ export default {
           page.exact = [];
         }
         snapshot = JSON.stringify(page);
-        // (A checkpoint's processes carry on from here: they are written.)
+        // (A checkpoint's processes carried on once all was taken, before it was compressed and stored; here at the latest.)
         if (!ends && !released) exact.held.release(true);
       }
       // (What the page had of the windows goes only into the sealed snapshot, never into session.json.)

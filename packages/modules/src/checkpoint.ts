@@ -9,6 +9,7 @@
 import { err, FsOpenFlags, NetReadiness, ok, type AudioOutput, type AudioSampleFormat, type AudioStream, type FsDescriptor, type FsFileswitch, type IoConsole, type KernelModules, type KernelProcess, type NetAddress, type NetLocal, type NetSocket, type NetWebsocket, type NetWebsocketInfo, type Stub, type SystemServiceAdmin } from "@ossys/abi";
 import { KERNEL_VERSION, OSSYS_VERSION, pairContents, pipeContents, type CheckpointHooks, type FrozenProcess, type ModuleDefinition, type ProcessState } from "@ossys/kernel";
 import { offerCheckpoint, type CheckpointApi, type Held, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
+import { gunzip, gzip, keep, reference, unmatched, whole, type KeptMemory, type Reference } from "./checkpoint-memory.ts";
 import { ptyOfMaster, ptysOf, type PtySaved } from "./pty.ts";
 import { deviceNumber, terminalOf, terminalsOf, type TerminalSaved } from "./tty.ts";
 
@@ -16,10 +17,12 @@ export type { SnapshotStore } from "./checkpoint-api.ts";
 
 /** How long a process has to come to a wait, by default. */
 const WAIT_MS = 500;
-const MAGIC = "OSSYS-SNAPSHOT\n";
 const SEALED = "OSSYS-SEALED 1\n";
-const FORMAT = 2;
-const PAGE = 4096;
+const FORMAT = 3;
+/** What a snapshot begins with, uncompressed: its format's number, then the rest gzipped. */
+const MAGIC = `OSSYS-SNAPSHOT ${FORMAT}\n`;
+/** What a snapshot of format 1 or 2 began with, after a 32-bit length: those kept memory uncompressed, as its pages not all zero. */
+const EARLIER = "OSSYS-SNAPSHOT\n";
 /** The open flags the POSIX personality keeps (O_ACCMODE, O_APPEND): how a file is opened again. */
 const O_WRONLY = 1, O_RDWR = 2, O_APPEND = 0o2000;
 const DESCRIPTOR = "ossys:fs/types@0.6.0#descriptor";
@@ -57,7 +60,12 @@ type Saved =
    */
   | { kind: "audio"; type: string; rate: number; channels: number; format: AudioSampleFormat };
 
-interface Image { memory: { size: number; pages: number[]; bytes: Uint8Array }; globals: Record<string, number>; asyncify: number; state: { exe?: string; files: { handle: number; flags: number; path: string | null }[] } }
+/** A frozen process's memory as it was handed over, to be kept (`keep`) once the snapshot is written. */
+class Raw {
+  readonly buffer: ArrayBufferLike; readonly hash: string; readonly program: string; readonly carried?: Uint8Array;
+  constructor(buffer: ArrayBufferLike, hash: string, program: string, carried?: Uint8Array) { this.buffer = buffer; this.hash = hash; this.program = program; if (carried) this.carried = carried; }
+}
+interface Image { memory: Raw | KeptMemory; globals: Record<string, number>; asyncify: number; state: { exe?: string; files: { handle: number; flags: number; path: string | null }[] } }
 interface Snapshot {
   format: typeof FORMAT;
   /** The system that made it: a thaw needs the same, and when, on both clocks. */
@@ -85,7 +93,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.6.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.7.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -t: how long each has to come to a wait.", trusted: true },
@@ -290,7 +298,7 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
     again: snap.again,
     top: Math.max(0, ...frozen, ...snap.processes.flatMap((p) => p.tids ?? [])),
     release,
-    async write(store) {
+    async write(store, captured) {
       // The terminals as they are now (what was typed meanwhile is input not yet read), and what the caller says of each.
       snap.terminals = [];
       for (const rdev of terminals) {
@@ -309,7 +317,11 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
           if (data !== null && data !== undefined) snap.modules.push([m.title, data]);
         }
       }
-      const bytes = encode(snap);
+      // Everything taken as it is now (the modules' parts may be their live objects): from here the processes may carry
+      // on (a checkpoint's), while their memories are kept against their programs' own data and the whole compressed.
+      const taken = take(snap);
+      captured?.();
+      const bytes = await pack(taken, await ctx.lookup("ossys:fs/fileswitch@0.3") as FsFileswitch);
       await store.write(bytes);
       return bytes.length;
     },
@@ -343,7 +355,7 @@ async function describe(ctx: Ctx, hooks: CheckpointHooks, f: FrozenProcess, snap
   if (!program.startsWith("/")) throw new Error(`pid ${f.state.pid}: where its program is, is not known`);
   const { image, tids } = threaded(f);
   // A program from a memory volume (or one deleted since) goes with the snapshot: the kernel kept its bytes.
-  return { state: f.state, program, ...(f.program ? { bytes: f.program } : {}), image: { ...image, memory: pagesOf(image.memory) } as Image, handles, ...(tids.length ? { tids } : {}) };
+  return { state: f.state, program, ...(f.program ? { bytes: f.program } : {}), image: { ...image, memory: new Raw(image.memory, f.state.hash, program, f.program) } as Image, handles, ...(tids.length ? { tids } : {}) };
 }
 
 type ThreadFrozen = { thread: { tid: number }; group?: { header: Uint8Array } };
@@ -514,7 +526,7 @@ function droppedRep(o: Extract<Saved, { kind: "dropped" }>): object {
 
 /** Makes the trees of the snapshot in `store` again, each whole or not at all. */
 export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStore, how: { parent?: number; terminal?(rdev: bigint, described: unknown): Promise<bigint | null>; tag?: string }): Promise<Thawed> {
-  const snap = decode(await store.read());
+  const snap = await decode(await store.read());
   // (Only the trees of the tag asked for: a tree without one is a Terminal window's shell's.)
   if (how.tag !== undefined) {
     const tagged = new Set(snap.trees.filter((t) => (t.tag ?? "") === how.tag).flatMap((t) => t.pids));
@@ -531,6 +543,7 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
   // Before anything is made, tree by tree: every pid free, every program there as it was (or carried).
   const used = new Set((await procs.listAsync()).map((p) => p.pid));
   const programs = new Map<number, Uint8Array>();
+  const refs = new Map<number, Reference>();
   const ok = new Set<number>();
   for (const t of snap.trees) {
     let why = other;
@@ -540,7 +553,14 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
       const bytes = p.bytes ?? await readFile(dir, p.program).catch(() => null);
       if (!bytes) why = `${p.program} is not there`;
       else if (await sha256(bytes) !== p.state.hash) why = `${p.program} has changed since the snapshot`;
-      else programs.set(p.state.pid, bytes);
+      else {
+        // (Its memory's pages that were the program's own data are taken from it again: they must be those it was kept against.)
+        const kept = p.image.memory as KeptMemory;
+        const ref = kept.program === undefined ? null : referenceOf(p.state.hash, bytes);
+        const not = await unmatched(kept, ref);
+        if (not) why = `pid ${p.state.pid}: ${not}`;
+        else { programs.set(p.state.pid, bytes); if (ref) refs.set(p.state.pid, ref); }
+      }
     }
     trees.push({ root: t.root, why });
     if (!why) ok.add(t.root);
@@ -623,7 +643,7 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
     const thawed: number[] = [];
     // Children before their parents (the tree is kept root first): a parent that goes on at once must find its children there to wait for.
     for (const p of snap.processes.filter((x) => t.pids.includes(x.state.pid)).reverse()) {
-      const image = { ...p.image, memory: memoryOf(p.image.memory) };
+      const image = { ...p.image, memory: whole(p.image.memory as KeptMemory, refs.get(p.state.pid) ?? null) };
       // The tree's root becomes the child of whoever asked for it (the Terminal that will look after its window).
       const state = how.parent !== undefined && roots.has(p.state.pid) ? { ...p.state, ppid: how.parent } : p.state;
       const r = await hooks.thaw({ state, image, program: programs.get(p.state.pid)!, handles: p.handles.flatMap(([n, o]) => (objects.has(o) ? [[n, objects.get(o)!.handle] as [number, number]] : [])), ...(p.bytes ? { carried: true } : {}), ...(p.tids ? { tids: p.tids } : {}) });
@@ -649,6 +669,7 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
   // The processes hold their own handles now; ends of pipes nobody held are closed.
   for (const s of made) await s.dropAsync().catch(() => {});
   await dir.dropAsync().catch(() => {});
+  forget(new Set(snap.processes.filter((p) => refs.has(p.state.pid)).map((p) => p.state.hash)));
   for (const t of trees) if (t.why) report.push(`Not thawed: pid ${t.root}: ${t.why}`);
   for (const a of snap.again) report.push(`To be started again: ${a.args.join(" ")} (${a.why})`);
   return { trees, report };
@@ -819,64 +840,113 @@ export function sealed(store: SnapshotStore, key: Uint8Array, label: string): Sn
 }
 
 // ---- The snapshot's format ------------------------------------------------------------------------------------
-// MAGIC, a 32-bit length, the snapshot as JSON with every byte array replaced by {"$b": n}, then the arrays one after
-// another, each a 32-bit length and its bytes. A process's memory is kept as its pages that are not all zero.
+// MAGIC ("OSSYS-SNAPSHOT 3\n"), then the rest gzipped: a 32-bit length and the snapshot as JSON, with every byte array
+// replaced by {"$b": n} and every process's memory by {"$m": n}; a 32-bit length and the memories as JSON (each a
+// `KeptMemory`, its arrays {"$b": n} too); then the arrays one after another, each a 32-bit length and its bytes.
 
-function encode(snap: Snapshot): Uint8Array {
-  const blobs: Uint8Array[] = [];
-  const json = new TextEncoder().encode(MAGIC + JSON.stringify(snap, (_k, v: unknown) => (v instanceof Uint8Array ? { $b: blobs.push(v) - 1 } : v)));
-  const out = new Uint8Array(4 + json.length + blobs.reduce((n, b) => n + 4 + b.length, 0));
-  const view = new DataView(out.buffer);
-  view.setUint32(0, json.length, true);
-  out.set(json, 4);
-  let at = 4 + json.length;
-  for (const b of blobs) { view.setUint32(at, b.length, true); out.set(b, at + 4); at += 4 + b.length; }
+const EARLIER_WHY = "it was made by an earlier OSSys and cannot be resumed";
+
+/** A snapshot taken as it is at one moment: its JSON, and the arrays and memories it names, to be kept after. */
+interface Taken { json: string; blobs: Uint8Array[]; memories: Raw[] }
+
+function take(snap: Snapshot): Taken {
+  const blobs: Uint8Array[] = [], memories: Raw[] = [];
+  // (Arrays copied: a module's part may hand over its own, which go on changing once the processes carry on.)
+  const json = JSON.stringify(snap, (_k, v: unknown) => (v instanceof Uint8Array ? { $b: blobs.push(v.slice()) - 1 } : v instanceof Raw ? { $m: memories.push(v) - 1 } : v));
+  return { json, blobs, memories };
+}
+
+/** A taken snapshot's bytes: each memory kept against its program's own data, and the whole compressed. */
+async function pack(t: Taken, fs: FsFileswitch): Promise<Uint8Array> {
+  const used = new Set<string>();
+  const kept: KeptMemory[] = [];
+  const dir = t.memories.length ? await root(fs) : null;
+  try {
+    for (const raw of t.memories) {
+      const ref = await referenceAt(dir!, raw);
+      if (ref) used.add(raw.hash);
+      kept.push(await keep(raw.buffer, ref));
+    }
+  } finally { await dir?.dropAsync().catch(() => {}); }
+  forget(used);
+  const blobs = [...t.blobs];
+  const enc = new TextEncoder();
+  const main = enc.encode(t.json), memories = enc.encode(JSON.stringify(kept, (_k, v: unknown) => (v instanceof Uint8Array ? { $b: blobs.push(v) - 1 } : v)));
+  const parts: Uint8Array[] = [u32(main.length), main, u32(memories.length), memories];
+  for (const b of blobs) parts.push(u32(b.length), b);
+  const head = enc.encode(MAGIC), body = await gzip(parts);
+  const out = new Uint8Array(head.length + body.length);
+  out.set(head);
+  out.set(body, head.length);
   return out;
 }
 
-function decode(bytes: Uint8Array): Snapshot {
+const u32 = (n: number): Uint8Array => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
+
+async function decode(bytes: Uint8Array): Promise<Snapshot> {
   // (A snapshot cut short, as one written to a volume that was full, is refused whole: never thawed in part.)
   const short = () => new Error(`it is not whole (${bytes.length} bytes; cut short, as by a full volume)`);
-  if (bytes.length < 4) throw new Error("not a snapshot");
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const len = view.getUint32(0, true);
-  const text = new TextDecoder().decode(bytes.subarray(4, 4 + len));
-  if (!text.startsWith(MAGIC)) throw new Error("not a snapshot");
-  if (4 + len > bytes.length) throw short();
-  const blobs: Uint8Array[] = [];
-  for (let at = 4 + len; at < bytes.length;) {
-    if (at + 4 > bytes.length) throw short();
-    const n = view.getUint32(at, true);
-    if (at + 4 + n > bytes.length) throw short();
-    blobs.push(bytes.slice(at + 4, at + 4 + n));
-    at += 4 + n;
+  const text = new TextDecoder();
+  const head = /^OSSYS-SNAPSHOT (\d+)\n/.exec(text.decode(bytes.subarray(0, 32)));
+  if (!head) {
+    // (Formats 1 and 2 began with a length, then their mark, and kept memory another way.)
+    if (bytes.length >= 4 + EARLIER.length && text.decode(bytes.subarray(4, 4 + EARLIER.length)) === EARLIER) throw new Error(EARLIER_WHY);
+    throw new Error("not a snapshot");
   }
-  const snap = JSON.parse(text.slice(MAGIC.length), (_k, v: unknown) => {
-    if (!(v && typeof v === "object" && "$b" in v)) return v;
-    const blob = blobs[(v as { $b: number }).$b];
-    if (!blob) throw short();
-    return blob;
+  const format = Number(head[1]);
+  if (format !== FORMAT) throw new Error(format < FORMAT ? EARLIER_WHY : "it was made by a later OSSys and cannot be resumed by this one");
+  let all: Uint8Array;
+  try { all = await gunzip(bytes.subarray(head[0].length)); } catch { throw short(); }
+  const view = new DataView(all.buffer, all.byteOffset, all.byteLength);
+  let at = 0;
+  const piece = (): Uint8Array => {
+    if (at + 4 > all.length) throw short();
+    const n = view.getUint32(at, true);
+    if (at + 4 + n > all.length) throw short();
+    // (A copy: a program's bytes among them are handed to the kernel, which may keep them.)
+    const b = all.slice(at + 4, at + 4 + n);
+    at += 4 + n;
+    return b;
+  };
+  const main = text.decode(piece()), mem = text.decode(piece());
+  const blobs: Uint8Array[] = [];
+  while (at < all.length) blobs.push(piece());
+  const blob = (v: { $b: number }) => { const b = blobs[v.$b]; if (!b) throw short(); return b; };
+  const memories = JSON.parse(mem, (_k, v: unknown) => (v && typeof v === "object" && "$b" in v ? blob(v as { $b: number }) : v)) as KeptMemory[];
+  const snap = JSON.parse(main, (_k, v: unknown) => {
+    if (!(v && typeof v === "object")) return v;
+    if ("$b" in v) return blob(v as { $b: number });
+    if ("$m" in v) { const m = memories[(v as { $m: number }).$m]; if (!m) throw short(); return m; }
+    return v;
   }) as Snapshot;
-  if (snap.format !== FORMAT) throw new Error(`a snapshot of format ${String(snap.format)}`);
+  if (snap.format !== FORMAT) throw new Error(EARLIER_WHY);
   return snap;
 }
 
-/** A memory as its pages that are not all zero. */
-function pagesOf(memory: ArrayBuffer): Image["memory"] {
-  const all = new Uint8Array(memory), words = new BigUint64Array(memory, 0, memory.byteLength >>> 3);
-  const pages: number[] = [];
-  for (let p = 0; p * PAGE < all.length; p++) {
-    for (let i = (p * PAGE) >>> 3, end = i + PAGE / 8; i < end; i++) if (words[i]) { pages.push(p); break; }
-  }
-  const bytes = new Uint8Array(pages.length * PAGE);
-  pages.forEach((p, i) => bytes.set(all.subarray(p * PAGE, (p + 1) * PAGE), i * PAGE));
-  return { size: all.length, pages, bytes };
+// ---- A program's own data -------------------------------------------------------------------------------------
+// Worked out from its bytes once and kept by its hash while it is in use: a checkpoint every few minutes reads each
+// program once, not each time. Only from bytes whose hash is the process's.
+
+const references = new Map<string, Reference>();
+
+function referenceOf(hash: string, bytes: Uint8Array): Reference {
+  let r = references.get(hash);
+  if (!r) references.set(hash, (r = reference(bytes)));
+  return r;
 }
 
-function memoryOf(m: Image["memory"]): ArrayBuffer {
-  const all = new Uint8Array(m.size);
-  m.pages.forEach((p, i) => all.set(m.bytes.subarray(i * PAGE, (i + 1) * PAGE), p * PAGE));
-  return all.buffer;
+/** A frozen process's program's own data: from the bytes it carried, or its file, if that is still what it ran (else null: its pages are stored). */
+async function referenceAt(dir: FsDescriptor, raw: Raw): Promise<Reference | null> {
+  const have = references.get(raw.hash);
+  if (have) return have;
+  const bytes = raw.carried ?? await readFile(dir, raw.program).catch(() => null);
+  if (!bytes || await sha256(bytes) !== raw.hash) return null;
+  return referenceOf(raw.hash, bytes);
+}
+
+/** Lets go of the programs' data not used by the last snapshot written or read. */
+function forget(used: Set<string>): void {
+  for (const hash of references.keys()) if (!used.has(hash)) references.delete(hash);
 }
 
 // ---- Files ----------------------------------------------------------------------------------------------------

@@ -5,10 +5,13 @@ import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { SystemServiceAdmin } from "@ossys/abi";
 import { checkpointOf } from "@ossys/modules";
+import type { ModuleDefinition } from "@ossys/kernel";
+import { freeze, thaw } from "../../modules/src/checkpoint.ts";
+import { keep, PROGRAM, reference, ZERO } from "../../modules/src/checkpoint-memory.ts";
 import { install } from "../conformance/harness.ts";
 import { NodeRelay as FakeRelay } from "@ossys/modules/node";
 import { ETC, loopbackServers } from "./net-helpers.ts";
-import { pythonBuilt, pythonFiles } from "./python-port.ts";
+import { pythonBuilt, pythonFiles, pythonLib } from "./python-port.ts";
 import { bootStack, type Stack } from "./stack.ts";
 import { FakeAudio } from "../../modules/test/fake-audio.ts";
 import { caughtCalls, inCatch } from "../src/freeze.ts";
@@ -670,4 +673,121 @@ describe("plain programs that stay open, with a wait-path list", () => {
     ["lua", "/usr/bin/lua", /> /, "print(f(2))\r", /\b42\b/, ["x = 40\rfunction f(a) return a + x end\rprint(f(1))\r", /\b41\b/]],
   ];
   for (const [name, line, ready, type, after, before] of programs) carriesOnAtTerminal(name, line, ready, type, after, before);
+});
+
+// A process's memory kept as one byte a page (zero, as its program's own data, or stored) and the snapshot gzipped:
+// each memory a thaw gives the personality must be, byte for byte, what the freeze handed over. A module of the test's
+// own, given the kernel's hooks, watches both and freezes and thaws through the Checkpoint module's own code.
+describe("each frozen memory comes back byte for byte", () => {
+  type Hooks = NonNullable<Parameters<ModuleDefinition["init"]>[0]["checkpoint"]>;
+  type Ctx = Parameters<ModuleDefinition["init"]>[0];
+  /** A module of the test's that has the hooks, wrapped to keep a copy of each memory handed over, by pid. */
+  async function watcher(s: Stack): Promise<{ ctx: Ctx; hooks: Hooks; memories: Map<number, Uint8Array> }> {
+    let got!: { ctx: Ctx; hooks: Hooks };
+    const memories = new Map<number, Uint8Array>();
+    const r = await s.kernel.install({
+      manifest: { title: "Watcher", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", checkpoint: true, exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"] },
+      init: (ctx) => { got = { ctx, hooks: ctx.checkpoint! }; return {}; },
+    });
+    if (!r.ok) throw new Error(`could not install the watcher: ${r.error}`);
+    const hooks: Hooks = {
+      ...got.hooks,
+      freeze: async (pid, ms) => {
+        const f = await got.hooks.freeze(pid, ms);
+        if (f.ok) memories.set(pid, new Uint8Array(f.value.image.memory.slice(0)));
+        // (Its program is read by its path at the thaw, as the image's are, rather than carried: both systems have it.)
+        if (f.ok) delete f.value.program;
+        return f;
+      },
+      thaw: (p) => { memories.set(p.state.pid, new Uint8Array(p.image.memory.slice(0))); return got.hooks.thaw(p); },
+    };
+    return { ctx: got.ctx, hooks, memories };
+  }
+  const edit = new URL("../../../.cache/apps/!Edit/", import.meta.url), editRes = new URL("../../apps/!Edit/", import.meta.url);
+  const spam = new URL("../../../.cache/programs/posix/lib/", import.meta.url);
+  /** Each: what it is, the program (in `files`) for the sizes, the command, what it shows once ready, what is typed after the thaw and what that shows. */
+  const cases: [name: string, program: string, line: string, ready: RegExp, type: string, after: RegExp][] = [
+    ["bash at a prompt", "bin/bash", "/bin/bash --norc -i", /\$ $/, "echo $((6 * 7))\r", /\n42\r?\n/],
+    ["Python with imports and live objects", "bin/python", "/bin/python /tmp/live.py", /ready\n/, "go\r", /live 3 \['a', 'b'\] 1234567891011121314151617181920 \{"k": \[1, 2\]\}/],
+    ["a program with threads", "bin/threadfreeze", "/bin/threadfreeze 0", /ready \d+/, "hello\r", /reader \d+ read \[hello\]/],
+    // (Its memory only: a library loaded by dlopen is not loaded again at a thaw yet, so the thawed program cannot go on.)
+    ["a dynamically linked program (Python with an extension module loaded)", "bin/python", "/bin/python /tmp/dl.py", /ready 42\n/, "", /^/],
+    ["a desktop program (Edit)", "apps/!Edit/!RunImage", "/apps/!Edit/!RunImage /tmp/e.txt", /^/, "", /^/],
+    ["a program whose memory has grown well past its start", "bin/python", "/bin/python /tmp/grown.py", /grown\n/, "go\r", /sum 7999998000000/],
+  ];
+  const scripts: Record<string, string> = {
+    "tmp/live.py": [
+      "import collections, decimal, json, re",
+      "q = collections.deque(['a', 'b']); n = decimal.Decimal(''.join(str(i) for i in range(1, 21))); d = json.loads('{\"k\": [1, 2]}')",
+      "pat = re.compile(r'(\\d+)')",
+      "print('ready', flush=True)",
+      "input()",
+      "print('live', len(pat.findall('1 2 3')), list(q), n, json.dumps(d), flush=True)",
+    ].join("\n") + "\n",
+    "tmp/dl.py": "import spam\nprint('ready', spam.answer, flush=True)\ninput()\nprint('dl', spam.add(2, 3), flush=True)\n",
+    "tmp/grown.py": "big = list(range(4_000_000))\nprint('grown', flush=True)\ninput()\nprint('sum', sum(big), flush=True)\n",
+    "tmp/e.txt": "Some text for Edit\n",
+  };
+  // (Two systems for them all, the second given what the first had: as a session's memory volumes are.)
+  let one: Stack, two: Stack, w1: Awaited<ReturnType<typeof watcher>>, w2: Awaited<ReturnType<typeof watcher>>, sys: Record<string, URL>;
+  beforeAll(async () => {
+    if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
+    const version = pythonLib.replace(/^usr\/lib\/python/, ""), ext = `spam.cpython-${version.replace(".", "")}.so`;
+    if (!existsSync(new URL(ext, spam))) throw new Error("The extension module is not built: run dl.test.ts first");
+    sys = pythonFiles({ ...files, "apps/!Edit/!RunImage": new URL("!RunImage", edit), "apps/!Edit/Res": new URL("Res", editRes), [`${pythonLib}/site-packages/${ext}`]: new URL(ext, spam) });
+    [one, two] = await Promise.all([bootStack(sys), bootStack(sys)]);
+    for (const s of [one, two]) {
+      for (const m of ["checkpoint", "wimp"]) if (!(await s.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
+      for (const [path, text] of Object.entries(scripts)) await write(s.root, path, text);
+    }
+    [w1, w2] = [await watcher(one), await watcher(two)];
+  }, 120_000);
+  it.each(cases)("%s", async (name, program, line, ready, type, after) => {
+    stacks.push(one, two);
+    const at = one.host.output().length, shown = one.host.displayed.length;
+    one.host.type(`${line}\r`);
+    if (name.includes("Edit")) await wait(() => one.host.displayed.slice(shown).some((c) => c.type === "window-open"), "Edit's window did not open", one, 30_000);
+    else await wait(() => ready.test(one.host.output().slice(at)), `${name}: not ready`, one, 60_000);
+    await new Promise((r) => setTimeout(r, 1000));
+    const pids = tree(one);
+    w1.memories.clear();
+    w2.memories.clear();
+    const held = await freeze(w1.ctx, w1.hooks, [pids[0]!], { ms: 4000 });
+    expect(held.again, name).toEqual([]);
+    const snap: { bytes: Uint8Array } = { bytes: new Uint8Array() };
+    const size = await held.write({ write: async (b) => { snap.bytes = b; }, read: async () => snap.bytes });
+    held.release(false);
+    await wait(() => one.host.output().endsWith("\n*"), "the first system's prompt did not come back", one);
+    const frozen = new Map(w1.memories);
+    const thawedFrom = two.host.displayed.length;
+    const done = await thaw(w2.ctx, w2.hooks, { write: async () => {}, read: async () => snap.bytes }, {});
+    expect(done.trees.map((t) => t.why), name).toEqual([""]);
+    // Every memory as it was handed over at the freeze, byte for byte.
+    expect([...w2.memories.keys()].sort()).toEqual([...frozen.keys()].sort());
+    for (const [pid, m] of frozen) expect(Buffer.compare(Buffer.from(w2.memories.get(pid)!), Buffer.from(m)), `${name}: pid ${pid}'s memory`).toBe(0);
+    // (What was kept, for the record: the memory, its pages not all zero (as before), those as the program's own data, and the snapshot's size.)
+    const main = frozen.get(pids.at(-1)!)!;
+    const kept = await keep(main.buffer, reference(readFileSync(sys[program]!)));
+    const nonzero = kept.kinds.filter((k) => k !== ZERO).length, own = kept.kinds.filter((k) => k === PROGRAM).length;
+    console.log(`${name}: memory ${main.length} bytes, ${nonzero} pages not zero, ${own} as the program's own data, snapshot ${size} bytes`);
+    if (program === "bin/python") expect(own, `${name}: no page was the program's own data`).toBeGreaterThan(0);
+    if (name.includes("grown")) expect(main.length).toBeGreaterThan(64 << 20);
+    if (name.includes("Edit")) expect(two.host.displayed.slice(thawedFrom)).toContainEqual(expect.objectContaining({ type: "window-thawed" }));
+    if (name.startsWith("a dynamically")) return;
+    // And it carries on.
+    const bt = two.host.output().length;
+    if (type) two.host.type(type);
+    await wait(() => after.test(two.host.output().slice(bt)), `${name}: the thawed program did not go on`, two, 30_000);
+    expect(two.kernel.processes().find((p) => p.pid === pids.at(-1))?.running).toBe(true);
+  }, 240_000);
+
+  it("a snapshot made by an earlier OSSys is refused, saying so, and nothing is made", async () => {
+    // (Formats 1 and 2: a 32-bit length, then the mark and the JSON, then the memory's pages uncompressed.)
+    const json = new TextEncoder().encode('OSSYS-SNAPSHOT\n{"format":2,"trees":[],"processes":[]}');
+    const old = new Uint8Array(4 + json.length);
+    new DataView(old.buffer).setUint32(0, json.length, true);
+    old.set(json, 4);
+    await write(a.root, "tmp/old", old);
+    expect(await command(a, "thaw /tmp/old")).toBe("Not thawed: /tmp/old: it was made by an earlier OSSys and cannot be resumed\n");
+  }, 30_000);
 });
