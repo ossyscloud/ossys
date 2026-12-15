@@ -49,11 +49,17 @@ A section file holds:
             Filer's table of what runs each type of file). The pane is
             then an icons window whose contents the module keeps (its Pane class: handle(event),
             close()), with the section's controls along the top as its toolbar;
-  personalities (optional) true: the pane ends with the personalities, enabled and disabled (personalities: the System
-            section's), stored at Set as the option personalities.off;
+  part      (optional) a part of the pane that controls alone cannot give: the name of a Python module beside this
+            program, whose controls follow the section's, before Default, Cancel and Set (personalities: the System
+            section's personalities, enabled and disabled; checkpointing: the suspended sessions and which the start
+            resumes). The module has reset() (the pane opened), controls(defaults) (its part, as it stands or as OSSys
+            starts), handle(kind, name, values) (a control of its own changed or pressed, or an option it watches
+            changed: True if the pane is to be set out again), apply(values) (Set: what it shows stored) and close()
+            (the pane gone). Like the section's own controls, its settings are stored only at Set; a button of its
+            that does something (Checkpointing's Delete and Rename) does it at once;
   form      (optional) a pane that is a form of a module's own, for a section whose buttons do
             things rather than set options: the name of a Python module beside this program
-            (storage: where /home is kept; cron: the scheduled tasks; checkpointing: the suspended sessions). Its Form class gives the controls (controls()), is
+            (storage: where /home is kept; cron: the scheduled tasks). Its Form class gives the controls (controls()), is
             told the window (attach(pane)), takes what comes for it (handle(event): True if it
             did, option changes and files offered of a type it claimed included), shows things again (refresh()) and is told when the
             pane closes (close()). Such a pane has no Default, Cancel or Set: its buttons act at once;
@@ -93,7 +99,6 @@ import importlib
 import filer
 import json
 import os
-import personalities
 import re
 import sys
 import zlib
@@ -128,14 +133,15 @@ def read_section(path):
         style = raw.get("style", "both")
         window = str(raw.get("window") or "")
         form = str(raw.get("form") or "")
-        if not isinstance(raw["title"], str) or not raw["title"] or style not in STYLES or not re.fullmatch("[a-z]*", window) or not re.fullmatch("[a-z]*", form):
+        part = str(raw.get("part") or "")
+        if not isinstance(raw["title"], str) or not raw["title"] or style not in STYLES or not all(re.fullmatch("[a-z]*", n) for n in (window, form, part)):
             raise ValueError("title, style or window")
         return {"title": raw["title"], "sprite": str(raw.get("sprite") or "configure"), "tile": str(raw.get("tile") or ""),
                 "colour": colour if re.fullmatch("#[0-9a-fA-F]{6}", colour := str(raw.get("colour") or "")) else "", "order": float(raw.get("order", 500)),
                 "style": style, "live": bool(raw.get("live")), "notify": str(raw.get("notify") or ""),
                 "status": str(raw.get("status") or ""), "controls": controls, "path": path,
                 "at_set": {str(n) for n in raw.get("at-set", [])},
-                "window": window, "form": form, "needs": str(raw.get("needs") or ""), "personalities": raw.get("personalities") is True, "options": [(str(n), str(d)) for n, d in raw.get("options", [])],
+                "window": window, "form": form, "needs": str(raw.get("needs") or ""), "part": part, "options": [(str(n), str(d)) for n, d in raw.get("options", [])],
                 "follows": [[str(x) for x in f] for f in raw.get("follows", []) if 4 <= len(f) <= 5]}
     except Exception as e:  # (a broken section is left out, not the end of Configure)
         print(f"Configure: {path} is not a section ({e})", file=sys.stderr)
@@ -503,11 +509,16 @@ def controls(section, defaults=False, over=None):
         # The user's own !Boot: opened as a directory, made first if need be.
         out += [{"kind": "label", "label": line} for line in boot_status()] + [{"kind": "button", "name": "open-boot", "label": "Open !Boot"}]
         # (The suspended sessions are the Checkpointing section's: checkpointing.py.)
-    if section["personalities"]:
-        out += personalities.controls(defaults)
+    if section["part"]:
+        out += part_of(section).controls(defaults)
     out += [{"kind": "button", "name": "default", "label": "Default"}, {"kind": "button", "name": "cancel", "label": "Cancel"},
             {"kind": "button", "name": "set", "label": "Set"}]
     return out
+
+
+def part_of(section):
+    """The module that gives a section's part of its pane (its "part"), or None."""
+    return importlib.import_module(section["part"]) if section["part"] else None
 
 
 def choose(name, value, follow=True):
@@ -641,8 +652,8 @@ def main(argv):
         section = sections[title]
         if any(s["title"] == title for s, _ in panes.values()):
             return
-        if section["personalities"]:
-            personalities.reset()
+        if section["part"]:
+            part_of(section).reset()
         if section["form"]:
             # A form of the section's own: its module gives the controls and does what its buttons say.
             keeper = importlib.import_module(section["form"]).Form()
@@ -674,6 +685,8 @@ def main(argv):
         (wimp.set_toolbar if target in own else wimp.set_controls)(pane, controls(section, defaults))
 
     def shut(target):
+        if target in panes and panes[target][0]["part"]:
+            part_of(panes[target][0]).close()
         if target in own:
             own.pop(target).close()
         if target in forms:
@@ -725,8 +738,8 @@ def main(argv):
             if target == main_id:
                 claim.close()
                 return
-            panes.pop(target, None)
             shut(target)
+            panes.pop(target, None)
             revert(target)
             # (A section's own form may have windows of its own: Storage's Add a folder.)
             for keeper in list(forms.values()):
@@ -748,8 +761,9 @@ def main(argv):
                 load_into(target, name, path)
         elif kind == "item-open" and target == main_id and event["button"] == 1 and 0 <= event["index"] < len(names):
             open_pane(names[event["index"]])
-        elif kind in ("form-changed", "form-button") and target in panes and panes[target][0]["personalities"] and personalities.handle(kind, event["text"], panes[target][1].get_values()):
-            # (The personalities' two lists: a row chosen, or one moved across. Stored at Set, as the rest is.)
+        elif kind in ("form-changed", "form-button") and target in panes and panes[target][0]["part"] and part_of(panes[target][0]).handle(kind, event["text"], panes[target][1].get_values()):
+            # (A section's part: the personalities' two lists, a row chosen or one moved across; Checkpointing's sessions.
+            # Stored at Set, as the rest is; what the section's own controls show is kept.)
             section, pane = panes[target]
             wimp.set_controls(pane, controls(section, over=dict(pane.get_values())))
         elif kind == "form-changed" and target in panes and (target in before or panes[target][0]["follows"]):
@@ -804,19 +818,23 @@ def main(argv):
                 continue
             if event["text"] == "set":
                 apply(section, pane.get_values())
-                if section["personalities"]:
-                    personalities.apply(pane.get_values())
+                if section["part"]:
+                    part_of(section).apply(pane.get_values())
                 # (Where /home is kept, the settings go to /home/!Boot: made here if it is not there yet.)
                 make_boot()
                 before.pop(target, None)
                 restyle()
             else:
                 revert(target)
-            del panes[target]
             shut(target)
+            del panes[target]
             pane.close()
         else:
-            # Whatever else comes is for a section's own window, if one takes it.
+            # Whatever else comes is for a section's own window, if one takes it; an option a part watches, for its pane.
+            if kind == "option-changed":
+                for section, pane in list(panes.values()):
+                    if section["part"] and part_of(section).handle(kind, event["text"], pane.get_values()):
+                        wimp.set_controls(pane, controls(section, over=dict(pane.get_values())))
             any(keeper.handle(event) for keeper in list(own.values()) + list(forms.values()))
 
 

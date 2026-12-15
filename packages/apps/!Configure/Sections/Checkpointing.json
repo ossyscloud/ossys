@@ -4,6 +4,12 @@
   "order": 108,
   "style": "both",
   "live": false,
-  "form": "checkpointing",
-  "controls": []
+  "part": "checkpointing",
+  "controls": [
+    ["heading", "", "Suspended sessions", "", null],
+    ["label", "", "Suspend... on the OSSys menu keeps the session (the files in memory, the windows, and the programs that can be frozen) in /home/!Boot/snapshots, wherever /home is kept.", "", null],
+    ["tick", "sessions.keep", "Keep a session after it is resumed (else resuming one uses it up)", "off", null],
+    ["choice", "sessions.checkpoint", "Checkpoint every", "Never", [["Never", ""], ["1 minute", "1"], ["2 minutes", "2"], ["5 minutes", "5"], ["10 minutes", "10"]]],
+    ["label", "", "A checkpoint keeps the session as 'Automatic' while it carries on, so that a tab closed or lost can be resumed. One is made only if you have done something since the last, the time counted from when the last finished.", "", null]
+  ]
 }

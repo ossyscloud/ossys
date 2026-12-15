@@ -1,24 +1,28 @@
-"""The Checkpointing section's pane: the suspended sessions kept, deleted here.
+"""The Checkpointing section's part of its pane: which session the start resumes, and the suspended sessions kept.
 
 Suspend... on the OSSys menu keeps a session in /home/!Boot/snapshots/<name> (session.json, the memory volumes' files,
-and the programs frozen exactly, sealed), wherever /home is kept; the next start offers them on the page's card before
-the desktop is shown, where they are resumed (the Filer's, !Filer/session.c). This pane lists them, what each was
-running and whether a resume of it has begun somewhere (the marker "taken"), deletes one, asking first on the pane
-itself, and renames one (Rename left the start's card for here). It resumes nothing.
-While it is open it watches system.home, so it shows the sessions once /home is connected.
+and the programs frozen exactly, sealed), wherever /home is kept; a start offers them on the page's card before the
+desktop is shown, where they are resumed (the Filer's, !Filer/session.c). The section's own controls (Checkpointing.json:
+sessions.keep, sessions.checkpoint) and this part's "At the start" (the option sessions.start) are stored at Set, as any
+section's are, Cancel leaving them as they were and Default showing what OSSys starts with: "" offers the sessions kept
+(Ask), "new" offers none (a new session starts), "resume <name>" resumes that one without the chooser (if it is no longer
+kept, cannot be read or is being resumed elsewhere, the chooser is offered saying why; ?sessions in the address offers
+the chooser whatever this says). All three are in Boot.json, so the start knows them before the desktop is drawn.
 
-A rename is the Filer's (`filer session rename <old> <new>`, asked over its socket as the rest of Configure asks it,
-!Filer/session.c): it takes a name as Suspend does, refuses one already kept and a session being resumed (it has the
-marker "taken"), has the programs that carry on exactly sealed again for the new name by the Wimp (session.reseal,
-which only the Filer is granted: the account's key reaches no program), then renames the directory.
-
-Its one option, sessions.keep (stored as Configure's other choices are), keeps a session after it is resumed, to be
-resumed again; off, a resumed session is deleted ten seconds after it is up, as before.
+The list shows each session, what it was running, its size (every file of its directory, as the chooser shows it)
+and whether a resume of it has begun somewhere (the marker "taken"). Delete (asked on the pane first) and Rename act at
+once, as a button that does something does, not at Set: both are the Filer's (`filer session delete <name>`, `filer
+session rename <old> <new>`, asked over its socket as the rest of Configure asks it), which also makes the start's
+default follow a rename, and clears it when its session is deleted. A rename takes a name as Suspend does, refuses one
+already kept and a session being resumed, and has the programs that carry on exactly sealed again for the new name by
+the Wimp (session.reseal, which only the Filer is granted: the account's key reaches no program). It resumes nothing.
+While the pane is open it watches system.home, so it shows the sessions once /home is connected.
 """
 
 import json
 import os
 import re
+import stat
 import time
 
 from ossys import wimp
@@ -27,10 +31,8 @@ import filer
 
 HOME_OPTION = "system.home"
 SNAPSHOTS = "/home/!Boot/snapshots"
-KEEP_OPTION = "sessions.keep"
-# Minutes between checkpoints made while the session runs ("": none); the task manager makes them.
-EVERY_OPTION = "sessions.checkpoint"
-EVERY = [("Never", ""), ("1 minute", "1"), ("2 minutes", "2"), ("5 minutes", "5"), ("10 minutes", "10")]
+START_OPTION = "sessions.start"
+ASK, NEW = "Ask which to resume", "Start a new session"
 # A session's name, as Suspend takes it (SESSION_NAME in packages/modules/src/wimp.ts), and at most 100 bytes.
 NAME = re.compile(r"[^/.\x00-\x1f][^/\x00-\x1f]{0,99}")
 
@@ -42,7 +44,30 @@ def home_kept():
 
 
 def size_text(n):
-    return f"{n / 1048576:.1f} MB" if n >= 10 << 20 else f"{max(1, round(n / 1024))} KB"
+    """A size as the Filer says it (size_text in !Filer/util.c), so that the chooser and this pane show the same."""
+    if n >= 10 << 30:
+        return f"{n / (1 << 30):.1f}G"
+    if n >= 10 << 20:
+        return f"{n / (1 << 20):.1f}M"
+    return f"{(n + 1023) // 1024}K"
+
+
+def kept_size(where):
+    """What a session keeps on storage: every file of its directory (nothing is shared between sessions), from the
+    directory as listed (kept_size in !Filer/session.c)."""
+    total = 0
+    try:
+        names = os.listdir(where)
+    except OSError:
+        return 0
+    for n in names:
+        path = os.path.join(where, n)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        total += kept_size(path) if stat.S_ISDIR(st.st_mode) else st.st_size if stat.S_ISREG(st.st_mode) else 0
+    return total
 
 
 def sessions():
@@ -59,26 +84,14 @@ def sessions():
         try:
             with open(os.path.join(where, "session.json"), encoding="utf-8") as f:
                 kept = json.load(f)
-            size = sum(os.path.getsize(os.path.join(where, n)) for n in os.listdir(where))
             made = int(kept.get("time", 0))
             tasks = [str(t) for t in kept.get("tasks", []) if isinstance(t, str)]
         except (OSError, ValueError, TypeError, AttributeError):
             continue
         out.append({"name": name, "time": made, "when": time.strftime("%a %d %b %H:%M", time.localtime(made / 1000)) if made else "at a time not known",
-                    "size": size_text(size), "tasks": tasks, "taken": os.path.exists(os.path.join(where, "taken")),
+                    "size": size_text(kept_size(where)), "tasks": tasks, "taken": os.path.exists(os.path.join(where, "taken")),
                     "exact": os.path.exists(os.path.join(where, "processes"))})
     return sorted(out, key=lambda s: s["time"], reverse=True)
-
-
-def delete(name):
-    """Deletes a session's directory, whatever it holds (the files in it, then it)."""
-    where = os.path.join(SNAPSHOTS, name)
-    for top, dirs, files in os.walk(where, topdown=False):
-        for n in files:
-            os.unlink(os.path.join(top, n))
-        for n in dirs:
-            os.rmdir(os.path.join(top, n))
-    os.rmdir(where)
 
 
 def rename(old, new):
@@ -95,119 +108,132 @@ def rename(old, new):
     return None
 
 
-class Form:
-    """The pane: `controls()`, `attach(pane)`, `handle(event)` (True if it took it), `refresh()`, `close()`."""
+def delete(name):
+    """Deletes a session (the Filer does it, and the start no longer resumes it): None, or why not."""
+    try:
+        filer.ask("session", "delete", name)
+    except OSError as e:
+        return str(e) or "the Filer did not answer"
+    return None
 
-    def __init__(self):
-        self.pane = None
-        self.selected = None
-        self.asking = None        # the session whose deletion is being asked about
-        self.said = ""            # why the last deletion failed
-        self.kept = []
-        self.watch = wimp.watch_options([HOME_OPTION])
 
-    def made(self):
-        out = [
-            {"kind": "heading", "label": "Suspended sessions"},
-            {"kind": "label", "label": "Suspend... on the OSSys menu keeps the session (the files in memory, the windows, and the programs that can be frozen) "
-             "in /home/!Boot/snapshots, wherever /home is kept. The next start offers each, before the desktop is shown."},
-            {"kind": "tick", "name": "keep", "label": "Keep a session after it is resumed (else resuming one uses it up)",
-             "value": "on" if wimp.get_option(KEEP_OPTION) == "on" else "off"},
-            {"kind": "choice", "name": "every", "label": "Checkpoint every",
-             "value": dict((v, k) for k, v in EVERY).get(wimp.get_option(EVERY_OPTION), "Never"), "options": [k for k, _ in EVERY]},
-            {"kind": "label", "label": "A checkpoint keeps the session as 'Automatic' while it carries on, so that a tab closed or lost can be resumed. "
-             "One is made only if you have done something since the last, the time counted from when the last finished."},
-        ]
-        if not home_kept():
-            self.kept = []
-            out.append({"kind": "label", "label": "/home is in memory now (or not connected): sessions are kept only in your storage (the Storage section)."})
-            return out
-        self.kept = sessions()
-        if not self.kept:
-            out.append({"kind": "label", "label": "None kept."})
-            return out
-        for s in self.kept:
-            taken = " A resume of it has begun elsewhere (or did not finish)." if s["taken"] else ""
-            running = ("Running: " + ", ".join(s["tasks"]) + ".") if s["tasks"] else "Nothing to start again."
-            exact = " Its programs carry on exactly." if s["exact"] else ""
-            out.append({"kind": "label", "label": f"{s['name']}: suspended {s['when']}, {s['size']}. {running}{taken}{exact}"})
-        names = [s["name"] for s in self.kept]
-        if self.selected not in names:
-            self.selected = names[0]
-        out.append({"kind": "choice", "name": "session", "label": "Session", "value": self.selected, "options": names})
-        if self.said:
-            out.append({"kind": "label", "label": self.said})
-        if self.asking in names:
-            out += [{"kind": "label", "label": f"Delete the session '{self.asking}'? Its files, and the programs kept with it, are deleted: it cannot be resumed afterwards."},
-                    {"kind": "button", "name": "cancel-delete", "label": "Cancel"},
-                    {"kind": "button", "name": "confirm-delete", "label": "Delete it"}]
-        else:
-            self.asking = None
-            out += [{"kind": "field", "name": "new-name", "label": "New name", "value": ""},
-                    {"kind": "button", "name": "delete", "label": "Delete"},
-                    {"kind": "button", "name": "rename", "label": "Rename"}]
-        return out
+# What the pane shows before Set: the start's choice as stored ("", "new", "resume <name>"), the session chosen in the
+# list, the one whose deletion is being asked about, why the last Delete or Rename failed; and the watch on system.home.
+state = {"start": None, "selected": None, "asking": None, "said": "", "watch": None}
 
-    def controls(self):
-        return self.made()
 
-    def attach(self, pane):
-        self.pane = pane
+def reset():
+    """The pane is opened: it shows what is stored, and watches for /home."""
+    close()
+    state["watch"] = wimp.watch_options([HOME_OPTION])
 
-    def refresh(self):
-        if self.pane is not None:
-            wimp.set_controls(self.pane, self.made())
 
-    def handle(self, event):
-        kind, target = event["kind"], event["target"]
-        if kind == "option-changed" and event["text"] == HOME_OPTION:
-            self.refresh()
-            return True
-        if self.pane is None or target != self.pane.id():
-            return False
-        if kind == "form-changed" and event["text"] == "keep":
-            wimp.set_option(KEEP_OPTION, dict(self.pane.get_values()).get("keep", "off"))
-            return True
-        if kind == "form-changed" and event["text"] == "every":
-            wimp.set_option(EVERY_OPTION, dict(EVERY).get(dict(self.pane.get_values()).get("every", "Never"), ""))
-            return True
-        if kind == "form-changed" and event["text"] == "session":
-            self.selected = dict(self.pane.get_values()).get("session", self.selected)
-            self.asking = None
-            self.refresh()
-            return True
-        if kind == "form-button":
-            what = event["text"]
-            self.selected = dict(self.pane.get_values()).get("session", self.selected)
-            self.said = ""
-            if what == "delete":
-                self.asking = self.selected
-            elif what == "rename" and self.selected in [s["name"] for s in sessions()]:
-                new = dict(self.pane.get_values()).get("new-name", "")
-                try:
-                    why = rename(self.selected, new)
-                except OSError as e:
-                    why = e.strerror
-                if why:
-                    self.said = f"The session '{self.selected}' was not renamed: {why}."
-                else:
-                    self.selected = new.strip()
-                self.asking = None
-            elif what == "confirm-delete" and self.asking in [s["name"] for s in sessions()]:
-                try:
-                    delete(self.asking)
-                except OSError as e:
-                    self.said = f"The session '{self.asking}' could not be deleted: {e.strerror}."
-                self.asking = None
-            else:
-                self.asking = None
-            self.refresh()
-            return True
-        return False
-
-    def close(self):
+def close():
+    """The pane is gone, or its settings stored or given up."""
+    if state["watch"] is not None:
         try:
-            self.watch.close()
+            state["watch"].close()
         except Exception:
             pass
-        self.pane = None
+    state.update({"start": None, "selected": None, "asking": None, "said": "", "watch": None})
+
+
+def start_choices(kept):
+    """The start's choices as (shown, stored): Ask, a new session, and each session kept (and the one stored, if it is not)."""
+    out = [(ASK, ""), (NEW, "new")] + [(f"Resume '{s['name']}'", "resume " + s["name"]) for s in kept]
+    if state["start"] and state["start"] not in [v for _, v in out]:
+        out.append((f"Resume '{state['start'][7:]}'" + (" (no longer kept)" if home_kept() else ""), state["start"]))
+    return out
+
+
+def controls(defaults=False):
+    """The part: At the start, then the sessions kept with Delete and Rename."""
+    if defaults:
+        state["start"] = ""
+    if state["start"] is None:
+        stored = wimp.get_option(START_OPTION)
+        state["start"] = stored if stored == "new" or stored.startswith("resume ") else ""
+    kept = sessions() if home_kept() else []
+    choices = start_choices(kept)
+    out = [{"kind": "heading", "label": "Starting"},
+           {"kind": "choice", "name": "start", "label": "At the start", "value": next(s for s, v in choices if v == state["start"]),
+            "options": [s for s, _ in choices]},
+           {"kind": "label", "label": "Ask shows the sessions kept before the desktop. A session chosen here is resumed without asking, and kept "
+            "after it is resumed; if it cannot be, the sessions are shown, saying why. To be shown them whatever this says, end the "
+            "page's address with ?\u2060sessions."},
+           {"kind": "heading", "label": "Sessions kept"}]
+    if not home_kept():
+        out.append({"kind": "label", "label": "/home is in memory now (or not connected): sessions are kept only in your storage (the Storage section)."})
+        return out
+    if not kept:
+        out.append({"kind": "label", "label": "None kept."})
+        return out
+    for s in kept:
+        taken = " A resume of it has begun elsewhere (or did not finish)." if s["taken"] else ""
+        running = ("Running: " + ", ".join(s["tasks"]) + ".") if s["tasks"] else "Nothing to start again."
+        exact = " Its programs carry on exactly." if s["exact"] else ""
+        out.append({"kind": "label", "label": f"{s['name']}: suspended {s['when']}, {s['size']}. {running}{taken}{exact}"})
+    names = [s["name"] for s in kept]
+    if state["selected"] not in names:
+        state["selected"] = names[0]
+    out.append({"kind": "choice", "name": "session", "label": "Session", "value": state["selected"], "options": names})
+    if state["said"]:
+        out.append({"kind": "label", "label": state["said"]})
+    if state["asking"] in names:
+        out += [{"kind": "label", "label": f"Delete the session '{state['asking']}'? Its files, and the programs kept with it, are deleted: it cannot be resumed afterwards."},
+                {"kind": "button", "name": "session-keep", "label": "Cancel", "options": ["here"]},
+                {"kind": "button", "name": "session-delete-now", "label": "Delete it", "options": ["here"]}]
+    else:
+        state["asking"] = None
+        out += [{"kind": "field", "name": "new-name", "label": "New name", "value": ""},
+                {"kind": "button", "name": "session-delete", "label": "Delete", "options": ["here"]},
+                {"kind": "button", "name": "session-rename", "label": "Rename", "options": ["here"]}]
+    return out
+
+
+def handle(kind, what, values):
+    """A control of the part changed or pressed, or /home connected: True if the pane is to be set out again."""
+    values = dict(values)
+    if kind == "option-changed":
+        return what == HOME_OPTION and state["watch"] is not None
+    if kind == "form-changed" and what == "start":
+        state["start"] = dict((s, v) for s, v in start_choices(sessions() if home_kept() else [])).get(values.get("start"), state["start"])
+        return False
+    if kind == "form-changed" and what == "session":
+        state["selected"] = values.get("session", state["selected"])
+        state["asking"] = None
+        return True
+    if kind != "form-button" or what not in ("session-delete", "session-keep", "session-delete-now", "session-rename"):
+        return False
+    state["selected"] = values.get("session", state["selected"])
+    state["said"] = ""
+    known = [s["name"] for s in sessions()]
+    if what == "session-delete":
+        state["asking"] = state["selected"]
+    elif what == "session-rename" and state["selected"] in known:
+        new = values.get("new-name", "").strip()
+        why = rename(state["selected"], new)
+        if why:
+            state["said"] = f"The session '{state['selected']}' was not renamed: {why}."
+        else:
+            # (The stored default follows it, the Filer's doing; so does the one shown, not yet Set.)
+            if state["start"] == "resume " + state["selected"]:
+                state["start"] = "resume " + new
+            state["selected"] = new
+        state["asking"] = None
+    elif what == "session-delete-now" and state["asking"] in known:
+        why = delete(state["asking"])
+        if why:
+            state["said"] = f"The session '{state['asking']}' could not be deleted: {why}."
+        elif state["start"] == "resume " + state["asking"]:
+            state["start"] = ""
+        state["asking"] = None
+    else:
+        state["asking"] = None
+    return True
+
+
+def apply(values=None):
+    """Set: the start's choice stored (only if it changed)."""
+    if state["start"] is not None and wimp.get_option(START_OPTION) != state["start"]:
+        wimp.set_option(START_OPTION, state["start"])

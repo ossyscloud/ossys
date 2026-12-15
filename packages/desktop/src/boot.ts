@@ -290,7 +290,8 @@ desktop.onSuspendState = (word, name) => {
 
 /**
  * The chooser of suspended sessions, drawn by the page, which sessions.ts holds: the
- * Filer lists, deletes and resumes. Where this browser has noted that sessions are kept (or exact ones),
+ * Filer lists, deletes and resumes (or resumes the one Configure's Checkpointing chose, the card saying so). Where this
+ * browser has noted that sessions are kept (or exact ones, or the address has ?sessions),
  * and the start is an ordinary one (not ?safe, ?shell or ?noboot), sessions.ts is fetched at once and the desktop is
  * covered by its card from the moment it would first be shown, until the Filer, once /home is connected, says what is
  * kept. Anywhere else nothing of it is loaded, and the desktop shows as it comes: the Filer's word that none are kept
@@ -302,6 +303,7 @@ function noteSessions(some: boolean): void {
 const sessionsNoted = (() => {
   const start = new URLSearchParams(location.search);
   if (start.has("safe") || start.has("shell") || start.has("noboot")) return false;
+  if (start.has("sessions")) return true;
   try { return localStorage.getItem(SESSIONS_KEPT) !== null || localStorage.getItem(EXACT_SESSIONS) !== null; } catch { return false; }
 })();
 let chooserPage: typeof import("./sessions.ts") | null = null;
@@ -537,7 +539,9 @@ function startKernel(): Worker {
 
   // ?safe in the address boots to the Supervisor's recovery prompt and starts nothing else;
   // ?shell boots into bash on the system console, with no desktop; ?noboot leaves the user's own /home/!Boot alone for
-  // the session (its scripts not run, its Choices neither read nor written: the read-only option system.noboot).
+  // the session (its scripts not run, its Choices neither read nor written: the read-only option system.noboot);
+  // ?sessions offers the suspended sessions kept on the chooser, whatever Configure's Checkpointing says the start does
+  // (the read-only option system.sessions-ask): the way back from a session the start resumes that is broken or unwanted.
   const query = new URLSearchParams(location.search);
   const user = whoIsUsing();
   // (What the worker made at the page's start said before anyone listened, in order.)
@@ -546,7 +550,7 @@ function startKernel(): Worker {
   // (Beside the start, never before it.)
   checkAccount();
   // (Under ?shell and ?noboot the Filer offers no suspended sessions.)
-  worker.postMessage({ type: "hello", safe: query.has("safe"), ...(query.has("shell") ? { boot: "/bin/bash" } : {}), options: [...desktop.storedOptions(), desktop.unsavedOption(), ...(query.has("noboot") ? [["system.noboot", "on"] as [string, string]] : []), ...(query.has("shell") ? [["system.shell", "on"] as [string, string]] : [])], tz: desktop.timeZone(), ...(user ? { user } : {}) } satisfies ToKernel);
+  worker.postMessage({ type: "hello", safe: query.has("safe"), ...(query.has("shell") ? { boot: "/bin/bash" } : {}), options: [...desktop.storedOptions(), desktop.unsavedOption(), ...(query.has("noboot") ? [["system.noboot", "on"] as [string, string]] : []), ...(query.has("sessions") ? [["system.sessions-ask", "on"] as [string, string]] : []), ...(query.has("shell") ? [["system.shell", "on"] as [string, string]] : [])], tz: desktop.timeZone(), ...(user ? { user } : {}) } satisfies ToKernel);
   return worker;
 }
 

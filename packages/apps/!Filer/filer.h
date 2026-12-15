@@ -245,6 +245,8 @@ bool session_offer(void);
 void session_choice(void);
 /* Renames a suspended session, its frozen processes sealed again for the new name: NULL, or why not. */
 const char *session_rename(const char *from, const char *to);
+/* Deletes a suspended session (and the start's default, if it names it): NULL, or why not. */
+const char *session_delete(const char *name);
 void session_pids(void);
 void session_booted(void);
 void session_suspend(void);

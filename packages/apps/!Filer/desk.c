@@ -32,6 +32,7 @@
        filer unpin <path>                 every pin of it taken off
        filer pins                         "<x>\t<y>\t<path>" to a line
        filer session rename <name> <new> a suspended session renamed, its frozen programs sealed again (session.c)
+       filer session delete <name>       a suspended session deleted (and no longer the one the start resumes)
        filer session checkpoint [<name>] the session kept now, carrying on, if anything was done since the last
    which reach this program in two ways:
      - An application's !Boot is a shell script of them, with $APP standing for the application's
@@ -252,6 +253,7 @@ static const char HELP[] =
   "                                      program told on its socket when its first viewer opens and its last closes\n"
   "  filer unserved <mount>              forget it\n"
   "  filer session rename <name> <new>   rename a suspended session (in /home/!Boot/snapshots)\n"
+  "  filer session delete <name>         delete a suspended session\n"
   "  filer session checkpoint [<name>]   keep the session now and carry on (as Automatic), if anything was done since the last\n"
   "An application's !Boot is a shell script of these, with $APP for its directory.\n"
   "Types, sections and names set here are not kept when the Filer ends (the !Boot files are read again);\n"
@@ -324,6 +326,7 @@ const char *filer_do(char *const words[], int n, const char *real, const char *a
   if (!strcmp(verb, "home") && n == 2 && !strcmp(words[1], "make")) return home_make();
   /* (A suspended session renamed: Configure's Checkpointing asks. session.c) */
   if (!strcmp(verb, "session") && n == 4 && !strcmp(words[1], "rename")) return session_rename(words[2], words[3]);
+  if (!strcmp(verb, "session") && n == 3 && !strcmp(words[1], "delete")) return session_delete(words[2]);
   /* (A checkpoint now, if anything has been done since the last: by hand, or from a scheduled task.) */
   if (!strcmp(verb, "session") && (n == 2 || n == 3) && !strcmp(words[1], "checkpoint")) return session_checkpoint(n == 3 ? words[2] : NULL);
   if (!strcmp(verb, "backdrop")) return backdrop_command(words + 1, n - 1, out);

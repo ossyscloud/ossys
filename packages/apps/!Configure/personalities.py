@@ -49,6 +49,11 @@ def reset():
     state.update({"off": None, "on-row": "", "off-row": ""})
 
 
+def close():
+    """The pane is gone."""
+    reset()
+
+
 def _row(p):
     return f"{p['title']} ({p['version']}): {p['recognises']}" + ("" if p["may_be_off"] else " (always on)")
 
@@ -77,7 +82,8 @@ def controls(defaults=False):
 
 
 def handle(kind, what, values):
-    """A row chosen or a button of the two lists pressed. True if it was one of these (the pane is then set out again)."""
+    """A row chosen or a button of the two lists pressed. True if it was one of these (the pane is then set out again).
+    (It watches no option.)"""
     values = dict(values)
     if kind == "form-changed" and what in ("pers-on", "pers-off"):
         state["on-row" if what == "pers-on" else "off-row"] = values.get(what, "")

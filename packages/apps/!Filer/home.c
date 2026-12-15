@@ -4,7 +4,7 @@
                `filer` lines. Configure (or the first connection) makes one holding export CHOICES="$APP/Choices".
      !Run      the same, run as the desktop's settings are applied.
      Choices/  ($CHOICES) Boot.json, the options the system needs without a desktop (time.*, network.*,
-               storage.*), applied once !Boot has run; Desktop.json, every other, applied once !Run has run;
+               storage.*, personalities.*, sessions.*), applied once !Boot has run; Desktop.json, every other, applied once !Run has run;
                and whatever applications keep there ($CHOICES/<App>.json or $CHOICES/<App>/).
    A script of the plain form (plain.h, plain_boot) is acted on here with nothing started: its `filer` lines as an
    application's !Boot's are, its variables through the Env module, so every program started afterwards has them.

@@ -31,9 +31,9 @@ export function savedOf(unsaved: Iterable<string>, written: string, now: (name: 
   return [...unsaved].filter((name) => held(name) === now(name));
 }
 
-/** Options kept in Boot.json: the time zone, the network's settings, the further folders, the personalities turned off.
- * Every other goes to Desktop.json. */
-export const BOOT_PREFIXES = ["time.", "network.", "storage.", "personalities."] as const;
+/** Options kept in Boot.json: the time zone, the network's settings, the further folders, the personalities turned off,
+ * the suspended sessions' (what a start offers is decided before Desktop.json is read). Every other goes to Desktop.json. */
+export const BOOT_PREFIXES = ["time.", "network.", "storage.", "personalities.", "sessions."] as const;
 
 /** Names that are never stored, and that no program may set (the Wimp refuses them): what modules and the page say
  * (system.*, theme.*), what reads differently (style.*, stored.*), and what the Wimp keeps for the moment. */

@@ -20,8 +20,10 @@
    told to the page, which offers them on a card of its own, over the desktop before it is first shown where it knew
    sessions might be kept (session_offer): Resume, Delete, New session. With none
    kept the cost is reading one directory. Never under ?noboot (home.c does not get here), ?shell, nor a second time in a session (a Filer started
-   again). Resume puts the files back at once; once !Run has been acted on (session_booted) the configuration is put
-   back as far as it can be, the page is given the layout, and the programs are started again; what could not be put
+   again). The stored option START_OPTION (Configure's Checkpointing, kept in Boot.json, so known here in any browser)
+   may instead name a session to resume without the chooser, or say that none is offered (see session_offer).
+   Resume puts the files back at once; once !Run has been acted on (session_booted) the configuration is put back
+   as far as it can be, the page is given the layout, and the programs are started again; what could not be put
    back is said in a box. The snapshot is deleted ten seconds later (a resume that fails before then leaves it).
 
    Exactly: a session whose `processes` was made by this version and build of OSSys has its Terminal
@@ -597,8 +599,13 @@ void session_suspend(void) {
 #define CHOSEN_OPTION "system.session-chosen"
 /* Whether a resumed session is kept to be resumed again (Configure's Checkpointing: off, used up, unless set). */
 #define KEEP_OPTION "sessions.keep"
+/* What a start does with the sessions kept (Configure's Checkpointing): "" offers them on the chooser; "new" offers
+   none, a new session starting; "resume <name>" resumes that one without the chooser, if it can be (else the chooser,
+   saying why). The read-only option ASK_OPTION (the page's ?sessions) has the chooser offered whatever it says. */
+#define START_OPTION "sessions.start"
+#define ASK_OPTION "system.sessions-ask"
 
-struct kept { char *name, *about, *running, *notes[2], *taken; int nnotes; double time; bool exact; };
+struct kept { char *name, *about, *running, *notes[2], *taken; int nnotes; double time; bool exact, readable; };
 static struct { struct kept *items; int n; bool exact, open; } chooser;
 
 static int newest_first(const void *a, const void *b) {
@@ -617,6 +624,28 @@ static void kept_free(void) {
   chooser.n = 0;
 }
 
+/* What a session keeps on storage: every file of its directory (all of a snapshot is there: nothing is shared between
+   sessions), from the directory as listed: no file is read. */
+static uint64_t kept_size(const char *dir) {
+  uint64_t total = 0;
+  DIR *d = opendir(dir);
+  struct stat st;
+  for (struct dirent *e; d && (e = readdir(d));) {
+    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    char *path = keepf("%s/%s", dir, e->d_name);
+    if (lstat(path, &st) == 0) total += S_ISDIR(st.st_mode) ? kept_size(path) : S_ISREG(st.st_mode) ? (uint64_t)st.st_size : 0;
+    free(path);
+  }
+  if (d) closedir(d);
+  return total;
+}
+
+/* The session the start resumes without the chooser ("resume <name>"), or NULL. */
+static const char *default_session(void) {
+  const char *start = option(START_OPTION);
+  return !strncmp(start, "resume ", 7) && start[7] ? start + 7 : NULL;
+}
+
 /* The sessions in /home/!Boot/snapshots (those with a session.json), newest first. */
 static void list_kept(void) {
   kept_free();
@@ -629,7 +658,10 @@ static void list_kept(void) {
     if (!json) continue;
     struct kept k = { .name = keep(e->d_name) };
     struct stat st;
-    uint64_t size = strlen(json) + (stat(text("%s/%s/files", SNAPSHOTS, e->d_name), &st) == 0 ? (uint64_t)st.st_size : 0);
+    uint64_t size = kept_size(text("%s/%s", SNAPSHOTS, e->d_name));
+    const char *format = member(json, "format");
+    long fmt = format ? strtol(format, NULL, 10) : 0;
+    k.readable = fmt == 1 || fmt == 2;
     const char *t = member(json, "time");
     k.time = t ? strtod(t, NULL) : 0;
     struct list tasks = { 0 };
@@ -721,6 +753,13 @@ static int remove_one(const char *path, const struct stat *st, int kind, struct 
   return (kind == FTW_DP ? rmdir(path) : unlink(path)) == 0 ? 0 : 1;
 }
 static bool remove_session(const char *name) { return nftw(text("%s/%s", SNAPSHOTS, name), remove_one, 16, FTW_DEPTH | FTW_PHYS) == 0; }
+/* A session deleted by the user: the start's default no longer names it. */
+static void forget_default(const char *name) {
+  const char *was = default_session();
+  if (!was || strcmp(was, name)) return;
+  set_option(START_OPTION, "");
+  say("the session '%s' was deleted: the start offers the sessions kept again", name);
+}
 
 /* ---- Resuming -------------------------------------------------------------------------------------------- */
 
@@ -1001,7 +1040,10 @@ void session_tick(void) {
   resuming.delete_at = 0;
   /* Kept (Configure's Checkpointing, the stored option sessions.keep): it stays, to be resumed again; only this
      resume's marker goes, so "taken" still means a resume under way (or one that did not finish). */
-  if (option_on(KEEP_OPTION)) { untake(resuming.name); return; }
+  /* (The start's default too: it is resumed at every start until another is chosen.) */
+  bool kept = option_on(KEEP_OPTION);
+  const char *start = default_session();
+  if (kept || (start && !strcmp(start, resuming.name))) { untake(resuming.name); return; }
   if (!remove_session(resuming.name)) say("the resumed session '%s' could not be deleted from %s", resuming.name, SNAPSHOTS);
 }
 
@@ -1016,24 +1058,49 @@ void session_pids(void) {
 
 /* ---- The offer ------------------------------------------------------------------------------------------- */
 
+static void chosen(const char *resume_name, bool files_only);
+
+/* The session the start resumes without the chooser: marked taken and resumed (true), unless it is no longer kept, cannot
+   be read, is marked taken already (a resume under way elsewhere, or one that did not finish) or cannot be marked; then
+   the chooser is offered, saying why (false). */
+static bool resume_default(const char *name) {
+  struct kept *k = NULL;
+  for (int i = 0; i < chooser.n && !k; i++) if (!strcmp(chooser.items[i].name, name)) k = &chooser.items[i];
+  const char *why = !k ? "it is no longer kept" : !k->readable ? "its session.json cannot be read"
+                  : k->taken ? text("it has been marked as being resumed since %s, in another browser or by a resume that did not finish", k->taken)
+                  : take(name);
+  if (!why) { chosen(name, false); return true; }
+  char *error = keep(text("The session '%s', which the start resumes, was not resumed: %s.", name, why));
+  say("%s", error);
+  tell_kept(NULL, error);
+  free(error);
+  return false;
+}
+
 /* Once /home is connected and its !Boot acted on: the sessions kept are told to the page, which shows its chooser (true:
-   !Run waits for the choice, which calls home_carry_on). With none kept, the page is told so (it then forgets its note
-   that some may be) and the cost is reading one directory. */
+   !Run waits for the choice, which calls home_carry_on); or the session the start resumes is resumed at once, the page
+   told only that it is being resumed. With none kept, the page is told so (it then forgets its note that some may be)
+   and the cost is reading one directory. */
 bool session_offer(void) {
   if (option_on("system.shell") || option_on("system.sessions-offered") || !home_provider()) return false;
   set_option("system.sessions-offered", "on");
   list_kept();
   /* (The page takes no update while sessions keep processes frozen by this version.) */
   set_option("system.exact-sessions", chooser.exact ? "some" : "none");
-  /* (New session was chosen on the page's card before they were known: none offered, all kept.) */
-  bool skipped = !strcmp(option(CHOSEN_OPTION), "new");
-  if (chooser.n == 0 || skipped) {
-    tell_state(chooser.n ? "skipped" : "none", NULL);
+  /* (New session was chosen on the page's card before they were known: none offered, all kept. Configure's "new": none
+     offered at any start, which the page is told as "none", so that it no longer covers the desktop waiting for them.) */
+  bool skipped = !strcmp(option(CHOSEN_OPTION), "new"), ask = option_on(ASK_OPTION);
+  bool fresh = !ask && !strcmp(option(START_OPTION), "new");
+  if (chooser.n == 0 || skipped || fresh) {
+    tell_state(chooser.n && !fresh ? "skipped" : "none", NULL);
     kept_free();
     return false;
   }
   chooser.open = true;
-  tell_kept(NULL, NULL);
+  char *name = ask || !default_session() ? NULL : keep(default_session());
+  bool resumed_now = name && resume_default(name);
+  free(name);
+  if (!resumed_now && !name) tell_kept(NULL, NULL);
   return true;
 }
 
@@ -1083,6 +1150,7 @@ void session_choice(void) {
   else if (!name || !listed(name)) {}
   else if (!strcmp(said, "resume") || !strcmp(said, "resume-anyway")) resume_chosen(name, !strcmp(said, "resume-anyway"), how && !strcmp(how, "files"));
   else if (!strcmp(said, "delete")) {
+    forget_default(name);
     char *error = remove_session(name) ? NULL : keep(text("The session '%s' could not be deleted.", name));
     list_kept();
     if (chooser.n == 0) { if (error) message(error); tell_state("none", NULL); chosen(NULL, false); }
@@ -1205,11 +1273,24 @@ const char *session_rename(const char *from, const char *to) {
   }
   if (!why) {
     rename_json(to);
-    /* (The session running now, resumed from it, is suspended under its new name by default.) */
+    /* (The session running now, resumed from it, is suspended under its new name by default; the start's default follows it.) */
     if (!strcmp(option("system.session-name"), from)) set_option("system.session-name", to);
+    const char *start = default_session();
+    if (start && !strcmp(start, from)) set_option(START_OPTION, text("resume %s", to));
     say("session '%s' renamed '%s'", from, to);
   }
   free(a);
   free(b);
   return why;
+}
+
+/* Deletes a suspended session (Configure's Checkpointing asks: `filer session delete <name>`), whatever it holds; the
+   start's default, if it named it, goes back to offering the sessions kept. */
+const char *session_delete(const char *name) {
+  if (!home_provider()) return "/home is not connected";
+  if (!name_ok(name)) return "a session's name has no '/' or control characters, does not start with '.', and is at most 100 bytes";
+  struct stat st;
+  if (lstat(text("%s/%s", SNAPSHOTS, name), &st) != 0 || !S_ISDIR(st.st_mode)) return text("no session '%s' is kept", name);
+  forget_default(name);
+  return remove_session(name) ? NULL : text("%s/%s could not all be deleted (%s)", SNAPSHOTS, name, strerror(errno));
 }

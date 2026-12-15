@@ -847,6 +847,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(chooser).toBeVisible();
     const session = (name: string) => listed.filter({ has: page.locator(".name", { hasText: new RegExp(`^${name}$`) }) });
     await expect(session("Test session")).toContainText("Suspended ");
+    // Its size is all that its directory keeps, the frozen programs among it (Configure's Checkpointing shows the same).
+    await expect(session("Test session").locator(".about")).toHaveText(new RegExp(`, ${sizeText(keptBytes(dropbox, "Test session"))}\\.$`));
     // (Each entry its name and that line alone; what was running is in session.json, which Configure's Checkpointing shows.
     // Which carry on as they were: Resume as files and windows only, below, is offered for the exact one alone.)
     expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).toMatch(/"Edit: \/tmp\/proj\/notes\.txt"[^]*Terminal in \/tmp\/proj/);
@@ -948,6 +950,55 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await page.locator('.menu .entry[data-text="Suspend..."]').click();
     await expect(form.locator("input").first()).toHaveValue("Renamed", { timeout: 20_000 });
     await form.locator("button", { hasText: "Cancel" }).click();
+  } finally {
+    server.close();
+  }
+});
+
+/** What a suspended session keeps in the stand-in for Dropbox: every file of its directory. */
+const keptBytes = (dropbox: FakeDropbox, name: string) =>
+  [...dropbox.files].filter(([path]) => path.startsWith(`/!boot/snapshots/${name.toLowerCase()}/`)).reduce((n, [, f]) => n + f.data.length, 0);
+/** A size as the Filer says it. */
+const sizeText = (n: number) => (n >= 10 << 20 ? `${(n / (1 << 20)).toFixed(1)}M` : `${Math.ceil(n / 1024)}K`);
+
+// The session the start resumes (Configure's Checkpointing, the stored option sessions.start, kept in Boot.json so that
+// any browser knows it before the desktop): resumed without the chooser being shown; one no longer kept falls back to it.
+test("a session chosen as the start's is resumed without the chooser, kept afterwards; one gone falls back to the chooser, saying why", async ({ page }) => {
+  test.setTimeout(180_000);
+  const dropbox = new FakeDropbox();
+  const server = await dropbox.listen(4196);
+  try {
+    const at = "http://localhost:4196";
+    await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
+    // (Whether the chooser's list was ever shown.)
+    await page.addInitScript(() => new MutationObserver(() => { if (document.querySelector("#sessions .list")) (window as unknown as { listed: boolean }).listed = true; }).observe(document, { subtree: true, childList: true }));
+    // A session kept (its files: /tmp/marker), and a browser's Choices that chose it.
+    dropbox.touch("/!Boot/snapshots/Mine/session.json", JSON.stringify({ format: 2, name: "Mine", time: Date.UTC(2026, 11, 14, 9, 30), tasks: [], resume: [] }));
+    dropbox.touch("/!Boot/snapshots/Mine/files", "OSSYS-FILES 1\nv 4\n/tmpf 644 0 0 6 6 0\nmarker@0 6\nhello\n@-\ne\n");
+    dropbox.touch("/!Boot/snapshots/Mine/processes", "x".repeat(40_000));
+    dropbox.touch("/!Boot/Choices/Boot.json", JSON.stringify({ "sessions.start": "resume Mine" }));
+    await boot(page);
+    const connect = page.locator(".window.ask-open");
+    await expect(connect).toContainText("Connect this browser to it?", { timeout: 30_000 });
+    const popup = page.waitForEvent("popup");
+    await connect.locator("button", { hasText: "Connect" }).click();
+    await popup;
+    await expect.poll(() => dropbox.text("/!Boot/snapshots/Mine/taken") ?? "", { timeout: 30_000 }).toMatch(/^\d+ [0-9a-f]{32}\n$/);
+    const chooser = page.locator("#sessions.chooser");
+    await expect(chooser).toHaveCount(0, { timeout: 60_000 });
+    const term = await openTerminal(page);
+    expect(await sh(page, term, "cat /tmp/marker; python -c \"from ossys import wimp; print(wimp.get_option('system.session-name'))\"")).toBe("hello\nMine\n");
+    expect(await page.evaluate(() => (window as unknown as { listed?: boolean }).listed ?? false)).toBe(false);
+    // Kept after it is resumed (only the resume's marker goes), though sessions.keep is off.
+    await expect.poll(() => dropbox.text("/!Boot/snapshots/Mine/taken") ?? null, { timeout: 30_000 }).toBeNull();
+    expect(dropbox.text("/!Boot/snapshots/Mine/session.json")).toContain('"name":"Mine"');
+    // A start whose session has gone: the chooser, saying why, with the sessions kept, each its whole size.
+    await sh(page, term, "python -c \"from ossys import wimp; wimp.set_option('sessions.start', 'resume Gone')\"");
+    await expect.poll(() => dropbox.text("/!Boot/Choices/Boot.json") ?? "", { timeout: 30_000 }).toContain('"sessions.start": "resume Gone"');
+    await page.reload();
+    await expect(chooser.locator(".list li")).toHaveCount(1, { timeout: 60_000 });
+    await expect(chooser.locator(".error")).toHaveText("The session 'Gone', which the start resumes, was not resumed: it is no longer kept.");
+    await expect(chooser.locator(".list li .about")).toHaveText(new RegExp(`^Suspended \\S+ \\d+ Dec \\d\\d:\\d\\d, ${sizeText(keptBytes(dropbox, "Mine"))}\\.$`));
   } finally {
     server.close();
   }
