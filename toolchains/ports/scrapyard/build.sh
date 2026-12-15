@@ -13,6 +13,8 @@
 # names ($build/scrapyard), and packages/cli/src/freeze-build.ts makes !RunImage of it with the wait-path list
 # scrapyard.freeze beside this file (ossys-cc gives no list to a program with threads). The list is recorded again
 # with packages/cli/src/freeze-list.ts on $build/scrapyard, as its header says; that needs no rebuild of the port.
+# It is recorded as !Run starts it (OSSYS_LOG_TO=syslog:Scrapyard), so that the thread logto.c starts, parked in
+# read, is on the list: left off, every freeze of the game as the desktop runs it is refused.
 source "$(dirname "$0")/../lib.sh"
 app="$repo/packages/apps/Games/!Scrapyard"
 "$(port sdl2)/build.sh"

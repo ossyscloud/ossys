@@ -1,5 +1,5 @@
 # The wait-path list of scrapyard: the functions on its stack at its waits, recorded by
-# node packages/cli/src/freeze-list.ts .cache/ports/scrapyard-build/scrapyard --busy --list toolchains/ports/scrapyard/scrapyard.freeze --as /tmp/bin/scrapyard -- /tmp/bin/scrapyard. Only these are instrumented with Asyncify.
+# node packages/cli/src/freeze-list.ts .cache/ports/scrapyard-build/scrapyard --busy --seconds 10 --list toolchains/ports/scrapyard/scrapyard.freeze --as /tmp/bin/scrapyard -- /bin/sh -c 'OSSYS_LOG_TO=syslog:Scrapyard exec /tmp/bin/scrapyard'. Only these are instrumented with Asyncify.
 DSP_PlayDevice
 OSSYS_PumpEvents
 RunThread
@@ -15,25 +15,39 @@ SDL_RunThread
 SDL_SemWait
 SDL_WaitEventTimeout
 __clock_gettime
+__fwritex
 __libc_start_main
 __main_void
 __ossys_call_signalled
 __ossys_signalled
 __ossys_thread_entry
+__stdio_write
 __syscall_cp
 __timedwait_cp
+__vsyslog
 _start
+connect
+getpid
 libc_start_main_stage2
 main
 open_audio_device
 ossys_call
 ossys_desktop_wimp_poll_input
+printf
+printf_core
+read
 sccp
 sched_yield
 sem_timedwait
 sem_wait
+send
+sendto
 sound_init
 start
 start_main
+syslog
+time
+to_syslog
+vfprintf
 wimp_events_poll
 write
