@@ -107,11 +107,15 @@ test("a new version waits while programs run, and is taken at the next start and
   // The next start takes it before making any worker, the old version's cache goes, and everything runs. (Chromium
   // itself activates it as the only page of the old version unloads; Firefox leaves it to the page. Either way the page
   // loads once: it never waited in vain for the new version and loaded again.)
+  // (A page of the sign-in gate left open in another tab, an admin page say, does not hold it back.)
+  const gate = await context.newPage();
+  await gate.goto("/admin").catch(() => {});
   let loads = 0;
   page.on("load", () => loads++);
   await page.reload();
   await bootToBash(page);
   expect(loads).toBe(1);
+  await gate.close();
   expect(await workerState(page)).toEqual({ waiting: null, caches: ["1"], controlled: true });
   expect(await sh(page, "for i in 1 2 3 4 5 6; do /bin/true; done; ls / | grep sys")).toBe("sys\n");
 

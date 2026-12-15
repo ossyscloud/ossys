@@ -103,7 +103,7 @@ function image(): Plugin {
 //   - That moment is a page's start, before it has made any worker (boot.ts, takeUpdate; Restart is a reload,
 //     so it is one too). The page asks the waiting version (a "take-update" message naming the built files the
 //     page uses), which takes over (skipWaiting) only when the page is its own build (every file it names is in
-//     its cache) and is the only window of the origin: another window may be running a session, or may start
+//     its cache) and is the only window of the origin but for the gate's own pages: another window may be running a session, or may start
 //     one from files the old version kept. Activation then deletes the old caches: nothing is left to need them.
 //   - The first version takes the page that registered it (clients.claim()), without making activation wait
 //     for the claim: in Firefox a claim does not settle while any dedicated worker of the page is held in
@@ -170,7 +170,9 @@ self.addEventListener("message", (event) => {
         const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
         // (Not once the page has stopped waiting for the answer: boot.ts gives it 5 s.)
         const inTime = typeof event.data.at === "number" && Date.now() - event.data.at < 3000;
-        if (inTime && windows.every((client) => client.id === asker)) { await self.skipWaiting(); taken = true; }
+        // (The sign-in gate's own pages, an account or admin page left open, are no session and use nothing kept here.)
+        const others = windows.filter((client) => client.id !== asker && !GATE.test(new URL(client.url).pathname));
+        if (inTime && others.length === 0) { await self.skipWaiting(); taken = true; }
       }
     } finally {
       reply.postMessage({ taken });
