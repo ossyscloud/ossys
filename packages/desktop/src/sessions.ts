@@ -91,6 +91,10 @@ const STYLE = `
 .card .busy-dots span:nth-child(3) { --unlit: #c2e6cc; }
 @keyframes card-dot { 0% { background: var(--lit); } 33.4% { background: var(--unlit); } }
 #suspend-wait button { display: block; margin: 14px 0 0 auto; font: inherit; padding: 3px 12px; }
+/* OSSys's logo, its line beneath it, in the top right corner of a suspend's and a resume's cards: small, in the room
+   the card's padding and its heading's line already leave, so the card is the size it was. */
+.card .card-logo { position: absolute; top: 14px; right: 16px; width: 84px; height: auto; display: block; }
+.card .card-logo + h1 { padding-right: 92px; }
 /* A suspend's or a resume's bar: how far it has got, the stage under way named beneath it. */
 .card .progress { margin-top: 14px; }
 .card .progress .track { height: 10px; border: 1px solid #0a3d8f; background: #e6ebf5; }
@@ -242,7 +246,7 @@ export function waiting(word: string, home?: { provider: string; unsaved: number
       Object.assign(saved, { sent: 0, left: home?.unsaved ?? 0, from: 0 });
       suspendBar = new Bar(suspendHome === "dropbox" ? SUSPEND_DROPBOX : SUSPEND_HERE, "Suspending the session");
       const card = el("div", "card");
-      card.append(el("h1", "", waitingFor ? `Suspending session '${waitingFor}'` : "Suspending the session"), el("div", "details", "Keeping its programs and windows. Please leave this page open."), suspendBar.el);
+      card.append(logo(), el("h1", "", waitingFor ? `Suspending session '${waitingFor}'` : "Suspending the session"), el("div", "details", "Keeping its programs and windows. Please leave this page open."), suspendBar.el);
       box.replaceChildren(card);
       suspendBar.enter("freeze");
     }
@@ -316,6 +320,7 @@ export function showSuspended(name: string, gated: boolean, lost: string[] = [])
   root.innerHTML = `<div class="card"><h1></h1><div class="details">It is kept in /home/!Boot/snapshots, wherever your home is kept: the next start offers it once your home is connected, in this browser or another.</div>
     <div class="buttons">${gated ? `<button type="button" data-do="logout">Log out</button>` : ""}<button type="button" data-do="start">Start again</button></div></div>`;
   root.querySelector("h1")!.textContent = `Session '${name}' suspended`;
+  root.querySelector("h1")!.before(logo());
   if (lost.length) root.querySelector(".details")!.after(el("div", "details lost", `Not kept as ${lost.length === 1 ? "it was" : "they were"}: ${lost.join(", ")}.`));
   document.body.append(root);
   root.addEventListener("click", (e) => {
@@ -552,6 +557,20 @@ function focusCard(): void {
   (root?.querySelector<HTMLElement>(".question button[data-do=\"no\"], .list, button[data-do=\"new\"]") ?? root)?.focus();
 }
 
+/** OSSys's logo for a card's corner: the page's own drawing of it (the splash's), with the line the splash has beneath it. */
+function logo(): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "card-logo");
+  svg.setAttribute("viewBox", "0 0 3130 1116");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "#ossys-logo");
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+  for (const [name, value] of [["x", "0"], ["y", "1022"], ["width", "3130"], ["height", "94"], ["rx", "47"], ["fill", "#FFBB00"]] as const) line.setAttribute(name, value);
+  svg.append(use, line);
+  return svg;
+}
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = ""): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (className) e.className = className;
@@ -609,8 +628,9 @@ function draw(): void {
     return box;
   };
   if (chooser.phase === "waiting") {
-    title.textContent = "Suspended sessions";
+    title.textContent = "Waiting for home";
     title.append(dots());
+    title.before(logo());
     card.append(el("div", "details", "Waiting for your home to be connected: your suspended sessions are kept there, in /home/!Boot/snapshots. The desktop is shown once you have chosen whether to resume one."));
     if (q) card.append(question());
     const row = el("div", "buttons");
@@ -618,6 +638,7 @@ function draw(): void {
     card.append(row);
   } else if (chooser.phase === "resuming") {
     title.textContent = `Resuming session '${chooser.selected}'`;
+    title.before(logo());
     card.append(el("div", "details", "Putting back its files, settings, windows and programs. Please leave this page open."));
     if (chooser.bar) card.append(chooser.bar.el);
   } else {

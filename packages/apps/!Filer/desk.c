@@ -254,7 +254,7 @@ static const char HELP[] =
   "  filer unserved <mount>              forget it\n"
   "  filer session rename <name> <new>   rename a suspended session (in /home/!Boot/snapshots)\n"
   "  filer session delete <name>         delete a suspended session\n"
-  "  filer session checkpoint [<name>]   keep the session now and carry on (as Automatic), if anything was done since the last\n"
+  "  filer session checkpoint [<name>]   keep the session now and carry on (as the session resumed, else Automatic), if anything was done since the last\n"
   "An application's !Boot is a shell script of these, with $APP for its directory.\n"
   "Types, sections and names set here are not kept when the Filer ends (the !Boot files are read again);\n"
   "the backdrop and the pins are kept, as the desktop's other settings are.\n";

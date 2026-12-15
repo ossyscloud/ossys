@@ -1019,6 +1019,12 @@ test("a session chosen as the start's is resumed without the chooser, kept after
     // Kept after it is resumed (only the resume's marker goes), though sessions.keep is off.
     await expect.poll(() => dropbox.text("/!Boot/snapshots/Mine/taken") ?? null, { timeout: 30_000 }).toBeNull();
     expect(dropbox.text("/!Boot/snapshots/Mine/session.json")).toContain('"name":"Mine"');
+    // A checkpoint given no name brings the session resumed up to date, and makes no "Automatic".
+    const rev = () => dropbox.files.get("/!boot/snapshots/mine/session.json")?.rev;
+    const was = rev();
+    await sh(page, term, "filer session checkpoint");
+    await expect.poll(rev, { timeout: 60_000 }).not.toBe(was);
+    expect([...dropbox.files.keys()].some((path) => path.startsWith("/!boot/snapshots/automatic/"))).toBe(false);
     // A start whose session has gone: the chooser, saying why, with the sessions kept, each its whole size.
     await sh(page, term, "python -c \"from ossys import wimp; wimp.set_option('sessions.start', 'resume Gone')\"");
     await expect.poll(() => dropbox.text("/!Boot/Choices/Boot.json") ?? "", { timeout: 30_000 }).toContain('"sessions.start": "resume Gone"');
@@ -2292,7 +2298,9 @@ test("Apps holds the standard applications, each with its own sprite", async ({ 
   }
   // Utilities, a plain directory of Apps, holds the system's own: Apps, the task manager, the applets and Storage.
   await item(viewer(page, "/apps"), "Utilities").dblclick();
-  await expect(viewer(page, "/apps/Utilities").locator(".window-text")).toHaveText("!Apps\n!Archives\n!CPU\n!Pager\n!Storage\n!TaskList\n!Tasks\n!Volume");
+  // (A component may add its own beside them.)
+  const own = ["!Apps", "!Archives", "!CPU", "!Pager", "!Storage", "!TaskList", "!Tasks", "!Volume"];
+  await expect.poll(async () => ((await viewer(page, "/apps/Utilities").locator(".window-text").textContent()) ?? "").split("\n").filter((name) => own.includes(name))).toEqual(own);
   for (const name of ["!apps", "!pager", "!tasklist", "!tasks"]) {
     await expect.poll(() => page.locator(`img.sprite[data-sprite-name="${name}"]`).first().evaluate((i) => (i as HTMLImageElement).src.startsWith("blob:"))).toBe(true);
   }

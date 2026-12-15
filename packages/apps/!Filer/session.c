@@ -1165,7 +1165,8 @@ void session_booted(void) {
 
 /* Resuming uses the session up: deleted once the resumed session has been up ten seconds (unless sessions are kept). */
 /* Checkpoints: with a number of minutes chosen (the stored option sessions.checkpoint; Configure's Checkpointing),
-   the session is kept as "Automatic" that long after the last one finished, and only if the user has done something
+   the session is kept that long after the last one finished (under the name of the session it was resumed from, so
+   that one is brought up to date; as "Automatic" if it was started new), and only if the user has done something
    since (the Wimp's count, "system.activity"). The Wimp is asked (the unstored option "system.checkpoint"), and hands
    the snapshot over as for a suspend; the session carries on. Not while /home is not the user's storage, nor while
    a session is being resumed. */
@@ -1195,12 +1196,17 @@ static const char *checkpoint(const char *name) {
   set_option("system.checkpoint", name);
   return NULL;
 }
-static void checkpoint_due(void) { checkpoint(CHECKPOINT_NAME); }
+/* The name a checkpoint takes when none is given: the resumed session's own, else "Automatic". */
+static const char *checkpoint_name(void) {
+  const char *mine = option("system.session-name");
+  return *mine ? mine : CHECKPOINT_NAME;
+}
+static void checkpoint_due(void) { checkpoint(checkpoint_name()); }
 /* `filer session checkpoint [<name>]`: the same, asked for by hand or by a scheduled task. */
 const char *session_checkpoint(const char *name) {
   if (name && (!*name || *name == '.' || strchr(name, '/') || strlen(name) > 100)) return "a session's name has no '/', does not start with '.', and is at most 100 bytes";
   /* (Nothing done since the last is no failure: a scheduled task asks every time.) */
-  const char *why = checkpoint(name ? name : CHECKPOINT_NAME);
+  const char *why = checkpoint(name ? name : checkpoint_name());
   return why && !strncmp(why, "nothing", 7) ? NULL : why;
 }
 double session_due(void) {
