@@ -1,0 +1,15 @@
+{
+  "title": "Task list",
+  "sprite": "!tasklist",
+  "order": 131,
+  "style": "both",
+  "live": true,
+  "controls": [
+    ["tick", "tasklist.flat", "Flat buttons", "off", null],
+    ["tick", "tasklist.combine", "One button for each application's windows", "off", null],
+    ["tick", "tasklist.icons-only", "Icons only", "off", null],
+    ["tick", "tasklist.grey-iconised", "Grey a minimised window's button", "on", null],
+    ["number", "tasklist.max-width", "Widest button (pixels)", "220", ["40", "600"]],
+    ["number", "tasklist.gap", "Space between buttons (pixels)", "4", ["0", "32"]]
+  ]
+}

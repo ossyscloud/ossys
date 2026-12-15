@@ -1536,6 +1536,7 @@ export class Desktop {
       case "icon-add": {
         const el = this.#icon(command.name, command.sprite, (button, ctrl) => this.#send({ type: "icon-click", id: command.id, button, ...(ctrl ? { ctrl } : {}) }));
         el.dataset.icon = String(command.id);
+        if (command.kept) el.dataset.kept = "1";
         // What is always there on the left, running tasks on the right, the system at the far right.
         (command.side === "left" ? this.#icons : command.side === "right" ? this.#appIcons : this.#systemIcons).append(el);
         return this.#placeOnBar(el, command.side, command);
@@ -1937,6 +1938,7 @@ export class Desktop {
       case "windows.iconise": root.classList.toggle("no-iconise", value === "off"); return;
       case "mouse.pointer": root.classList.toggle("system-pointer", value === "system"); return;
       // (Without names the icons take the room the names had: applets hear the new size.)
+      case "apps.resident": return this.#arrangeBar();
       case "iconbar.names": root.classList.toggle("no-bar-names", value === "off"); this.#barSize(); this.#themeChanged(); return;
       // The bar's own colour over the theme's (texture and gradient too), its names and edge light following it; "" is the theme's.
       // (A colour of the user's own, "#rrggbb", wins over the one chosen from the list; and how much of the bar is
@@ -4886,7 +4888,8 @@ export class Desktop {
       if (placed.has(el)) continue;
       delete el.dataset.placed;
       el.classList.remove("placed");
-      el.hidden = el.dataset.entry !== undefined;
+      // (Where applications are not kept resident, apps.resident "off", their icons are left off the bar. A personality's stay.)
+      el.hidden = el.dataset.entry !== undefined || (el.dataset.side === "right" && !el.dataset.kept && this.#options.get("apps.resident") === "off");
       if (el.dataset.side === "left") want.get(this.#icons)!.push(el);
       else newcomers.push(el);
     }

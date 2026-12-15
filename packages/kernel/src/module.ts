@@ -147,11 +147,11 @@ export type DisplayCommand =
   | { type: "clipboard"; text: string }
   | { type: "window-close"; id: number }
   /** On the icon bar: for the layout entry `entry` (shown only where the layout lists it), or made by the task `task` (placed where the layout lists its application). */
-  | { type: "icon-add"; id: number; name: string; sprite: string; side: "left" | "right" | "far-right"; entry?: string; task?: string }
+  | { type: "icon-add"; id: number; name: string; sprite: string; side: "left" | "right" | "far-right"; entry?: string; task?: string; kept?: boolean }
   | { type: "icon-remove"; id: number }
   | { type: "icon-name"; id: number; name: string }
   /** An applet on the icon bar: a drawing area `width` pixels wide (0: the room left), as high as the bar. */
-  | { type: "applet-add"; id: number; name: string; width: number; side: "left" | "right" | "far-right"; entry?: string; task?: string }
+  | { type: "applet-add"; id: number; name: string; width: number; side: "left" | "right" | "far-right"; entry?: string; task?: string; kept?: boolean }
   | { type: "applet-width"; id: number; width: number }
   | { type: "applet-wheel"; id: number; on: boolean }
   | { type: "window-wheel"; id: number; on: boolean }

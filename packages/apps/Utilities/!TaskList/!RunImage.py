@@ -6,10 +6,10 @@ how many tabs there are). The window with the keyboard has its button pressed in
 one is dimmed and in brackets. A click brings a window to the front with the keyboard; on the
 one that has it, iconises it; on an iconised one, brings it back. The menu button on a button
 gives that window's menu (Bring to front, Iconise or Restore, Move to workspace, Close; and, when
-its task has other windows, Bring all of the task's windows to front), and
-the applet's own entries (Show windows from all workspaces, Quit).
+its task has other windows, Bring all of the task's windows to front); on the
+list where there is no button, the applet's own (Show windows from all workspaces, Settings..., Quit).
 
-Configure's Icon bar section sets how the buttons look (the options tasklist.flat, tasklist.icons-only,
+Configure's Task list section (Settings... on the applet's menu opens it) sets how the buttons look (the options tasklist.flat, tasklist.icons-only,
 tasklist.grey-iconised, tasklist.max-width and tasklist.gap) and whether the windows of one task share a
 button (tasklist.combine). A click on a combined button with several windows gives a menu of them, and
 choosing one brings it forward; the menu button's menu begins with the same list. They are read
@@ -25,6 +25,7 @@ from ossys import wimp, windows
 
 GAP = 4            # between buttons
 WIDEST = 220       # a button's most width
+SECTION = "/apps/Utilities/!TaskList/Settings.json"
 LIMITS = {"max-width": (40, 600, WIDEST), "gap": (0, 32, GAP)}
 
 
@@ -50,6 +51,7 @@ class TaskList:
         self.menu = []          # what each entry of the menu that is up does
         self.widths = {}        # text widths measured, by (text, size)
         self.dirty = False
+        self.started = []       # Configure, as started from the menu
 
     def read_options(self):
         """The task list's options, as held until one changes."""
@@ -189,9 +191,11 @@ class TaskList:
                 parent = add("Move to workspace")
                 for n in range(count):
                     add({"text": str(n + 1), "parent": parent, "ticked": w["workspace"] == n}, lambda n=n: windows.move_to_workspace(wid, n))
-            add({"text": "Close", "separator": True}, lambda: windows.close(wid))
-        add({"text": "Show windows from all workspaces", "ticked": self.everywhere}, self.toggle_everywhere)
-        add("Quit", self.quit)
+            add("Close", lambda: windows.close(wid))
+        else:
+            add({"text": "Show windows from all workspaces", "ticked": self.everywhere}, self.toggle_everywhere)
+            add("Settings...", self.settings)
+            add("Quit", self.quit)
         wimp.show_menu(w["title"][:40] if w else "Task list", entries)
 
     def task_to_front(self, task):
@@ -211,6 +215,17 @@ class TaskList:
         self.everywhere = not self.everywhere
         wimp.set_option("tasklist.all", "on" if self.everywhere else "off")
         self.dirty = True
+
+    def settings(self):
+        """Configure on the task list's section alone (started if it is not running)."""
+        if wimp.offer_file(SECTION, "configure"):
+            return
+        import subprocess
+        for p in self.started[:]:
+            if p.poll() is not None:
+                self.started.remove(p)
+        self.started.append(subprocess.Popen(["/bin/python", "/apps/!Configure/!RunImage.py", SECTION], cwd="/home", stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
 
     def quit(self):
         raise SystemExit(0)

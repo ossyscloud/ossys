@@ -31,6 +31,8 @@ def valid(when):
 def main():
     shown = now()
     icon = wimp.create_icon(shown, "!alarm")
+    # (Alarm stays for its alarms where applications are not kept resident: watching the option says so.)
+    resident = wimp.watch_options(["apps.resident"])  # noqa: F841
     alarms = []          # (time, message), not yet gone off
     form = None          # the "Set alarm" window while it is open
     boxes = []           # kept until answered

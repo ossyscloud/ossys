@@ -556,3 +556,20 @@ test("the Clock applet, once on the bar, shows the time: seconds, 12 hours and t
   await choose(page, ["Quit"]);
   await expect(win).toHaveCount(0, { timeout: 20_000 });
 });
+
+test("applications not kept resident: one with an icon ends with its last window, its icon never shown; one that watches the option stays", async ({ page }) => {
+  await boot(page, [["desktop.style", "Modern"], ["apps.resident", "off"]]);
+  await expect(taskList(page)).toBeVisible({ timeout: 60_000 });
+  const term = await openTerminal(page);
+  await typeCommand(page, term, "/apps/!Edit/!Run & /apps/!Alarm/!Run &");
+  await expect(page.locator(".window .titlebar .title", { hasText: "Untitled" })).toBeVisible({ timeout: 60_000 });
+  const icon = page.locator('#iconbar-right .icon[data-icon-name="Edit"]');
+  await expect(icon).toHaveCount(1);
+  await expect(icon).toBeHidden();
+  await page.locator(".window:has(.titlebar .title:text('Untitled')) .titlebar .close").click();
+  await expect(icon).toHaveCount(0, { timeout: 15_000 });
+  await term.locator(".titlebar .title").click();
+  const ps = await typeCommand(page, term, "ps");
+  expect(ps).toMatch(/Alarm/);
+  expect(ps).not.toMatch(/ Edit\n/);
+});

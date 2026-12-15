@@ -46,6 +46,8 @@ interface Queue { events: Queued[]; wake: (() => void) | null }
 const GROUPABLE = new Set(["terminal", "icons", "text", "table", "canvas", "document"]);
 /** The kinds of window the window list lists: the same, applications' windows. */
 const LISTED = GROUPABLE;
+/** How long after its last window goes a program that is not kept resident is ended. */
+const LAST_WINDOW_MS = 500;
 /** Windows a program cannot place (set-position) nor open a form beside: the desktop puts these itself. */
 const UNPLACED = new Set(["box", "save", "pinboard"]);
 /** Windows that come and go with what the user is doing: always shown on the workspace in use. */
@@ -99,7 +101,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.36.4", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.36.5", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.32.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -494,6 +496,7 @@ export default {
         clearTimeout(this.closing);
         windows.delete(this.number);
         if (listed) announce(this, "closed", true);
+        if (!this.popup) lastWindow(this.owner);
         // (A grab goes with its window: the screen lets go of it as the window goes.)
         if (grabbing === this) grabbing = null;
         // (Asked before the hang-up, which may end the foreground group at once.)
@@ -532,6 +535,8 @@ export default {
       side = "right";
       /** An applet: a drawing area on the bar (create-applet). */
       applet = false;
+      /** A confined personality's program's: it stays on the bar, and its program running, whatever apps.resident says. */
+      kept = false;
       /** Handed to a process (hand-to): who it goes back to, and whether that process has yet to take it. */
       giver: number | null = null;
       untaken = false;
@@ -797,13 +802,33 @@ export default {
     const barEditors = new Set<{ owner: number }>();
     let barMenuAt = -Infinity;
     /** Puts an icon on the bar: for a layout entry if `entry` is given, else on a side, known by the task that made it. */
+    /**
+     * Where applications are not kept resident (the option apps.resident is "off"), a program that has a running
+     * task's icon and whose last window has just gone is ended, as it would stay only for that icon, which is not
+     * shown. Shortly after, since a program may close one window as it opens the next. One that never had a window,
+     * a personality's, the system's own modules, and a program that watches the option itself (it has work to do
+     * with no window: an alarm to sound) are left alone.
+     */
+    const lastWindow = (owner: number) => {
+      if (owner < 0 || options.get("apps.resident") !== "off") return;
+      const has = () => [...icons.values()].some((i) => i.owner === owner && i.side === "right" && !i.applet && !i.kept && i.giver === null);
+      if (!has() || [...optionWatches].some((w) => w.owner === owner && w.names.includes("apps.resident"))) return;
+      setTimeout(() => {
+        // (A console of its own that has shown nothing is no window.)
+        const window = [...windows.values()].some((w) => w.owner === owner && w.open && !w.popup && (w.shown || w.kind !== "terminal"));
+        if (!window && has() && options.get("apps.resident") === "off") void procs.killAsync(owner, 15).catch(() => {});
+      }, LAST_WINDOW_MS);
+    };
     const addIcon = async (name: string, sprite: string, side: "left" | "right" | "far-right", caller: Caller, entry?: string) => {
       const place: BarPlace = entry ? { entry } : await taskOf(caller);
       const icon = new Icon(who(caller));
       icon.side = side;
       icons.set(icon.number, icon);
       appeared(icon.owner);
-      display!.send({ type: "icon-add", id: icon.number, name, sprite, side, ...place });
+      // (`kept`: a confined personality's program's icon, which may be the only way to its windows, stays on the bar
+      // where applications are not kept resident.)
+      icon.kept = !!caller.confined;
+      display!.send({ type: "icon-add", id: icon.number, name, sprite, side, ...place, ...(icon.kept ? { kept: true } : {}) });
       return ok(icon);
     };
     /** The task a process is (Edit, for !Edit's program), by which the page finds its application in the bar's layout. */

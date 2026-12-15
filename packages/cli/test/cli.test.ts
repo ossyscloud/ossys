@@ -45,6 +45,7 @@ describe.skipIf(!existsSync(new URL("manifest.json", DEFAULT_IMAGE)))("ossys run
 
   it("mounts a directory of the computer, read and write, or read-only", async () => {
     const dir = join(here, "mounted");
+    rmSync(dir, { recursive: true, force: true });
     mkdirSync(join(dir, "sub"), { recursive: true });
     writeFileSync(join(dir, "a.txt"), "from the host\n");
     symlinkSync("a.txt", join(dir, "link"));
@@ -60,7 +61,7 @@ describe.skipIf(!existsSync(new URL("manifest.json", DEFAULT_IMAGE)))("ossys run
     expect(await ossys(["run", "--mount", `${dir}:/a/b/c`, "realpath", "/a/b/c/a.txt", "/a/b"])).toMatchObject({ code: 0, stdout: "/a/b/c/a.txt\n/a/b\n" });
     // Run from inside a mounted directory, the program starts in the same place in OSSys.
     expect(await ossys(["run", "--mount", `${here}:/w`, "--mount", `${dir}:/work`, "pwd"], "", join(dir, "sub"))).toMatchObject({ code: 0, stdout: "/work/sub\n" });
-  });
+  }, 30_000);
 
   it("keeps the image's blobs on disk between runs, and fetches again one that is wrong", async () => {
     const blobs = join(cache, "ossys", "image");

@@ -26,8 +26,8 @@ async function openApps(page: Page) {
   // The first Apps of a session waits for the Filer (a program, started once the desktop is shown) and the !Boot files of /apps: long under a loaded Firefox.
   await expect(item(apps(page), "!Edit")).toBeVisible({ timeout: 20_000 });
 }
-const CLASSIC_SECTIONS = ["Look and feel", "Filer", "File types", "Windows", "Sound", "Icon bar", "Pinboard", "Network", "Storage", "Scheduled tasks", "Checkpointing", "System", "Terminal", "CPU load", "Clock", "Mail"];
-const MODERN_SECTIONS = ["Look and feel", "Filer", "File types", "Windows", "Sound", "Icon bar", "Pinboard", "Network", "Storage", "Scheduled tasks", "Checkpointing", "System", "Terminal", "CPU load", "Clock", "Mail"];
+const CLASSIC_SECTIONS = ["Look and feel", "Filer", "File types", "Windows", "Sound", "Icon bar", "Pinboard", "Network", "Storage", "Scheduled tasks", "Checkpointing", "System", "Terminal", "CPU load", "Task list", "Clock", "Mail"];
+const MODERN_SECTIONS = ["Look and feel", "Filer", "File types", "Windows", "Sound", "Icon bar", "Pinboard", "Network", "Storage", "Scheduled tasks", "Checkpointing", "System", "Terminal", "CPU load", "Task list", "Clock", "Mail"];
 
 /** Starts Configure and opens the Look and feel section (the theme's). */
 async function desktopPane(page: Page): Promise<{ config: Locator; pane: Locator }> {
