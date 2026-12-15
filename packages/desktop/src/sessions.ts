@@ -645,7 +645,7 @@ function draw(): void {
       list.append(item);
     });
     card.append(list);
-    if (chooser.update) card.append(el("div", "details small", "An update of OSSys is waiting. It is taken at a start once no session kept here has Terminal windows to carry on: resume them, or delete them."));
+    if (chooser.update) card.append(el("div", "details small", "An update of OSSys is waiting. It is taken at a start when this is the only window of OSSys open."));
     if (chooser.error) {
       const error = el("div", "error", chooser.error);
       error.setAttribute("role", "alert");

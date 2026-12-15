@@ -34,7 +34,7 @@
    "system.resumed-terminals", at most RESUME_WAIT_MS), then starts again only the shells that did not come back, saying
    why. One made by another version or build resumes as files and windows only, the chooser saying so. Every session
    starts its programs at pid 1000 at least (*sessionpids), and a resumed one above the pids it froze, so that those are
-   free. While sessions with `processes` are kept, the page is told ("system.exact-sessions"), and takes no update.
+   free. While sessions with `processes` are kept, the page is told ("system.exact-sessions").
 
    Taken: /home may be in Dropbox, seen by two browsers at once. Resume first writes the marker "taken" in the snapshot's
    directory ("<seconds since the epoch> <a random token of this resume>\n"), stored as session.json is (fsync), and

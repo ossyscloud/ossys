@@ -54,8 +54,9 @@ const TAKE_OVER_WAIT_MS = 5000;
 async function takeUpdate(): Promise<void> {
   const container = "serviceWorker" in navigator ? navigator.serviceWorker : null;
   if (!import.meta.env.PROD || !container?.controller) return;
-  // (Not while suspended sessions keep processes frozen by this build: the chooser says an update waits.)
-  try { if (localStorage.getItem(EXACT_SESSIONS) !== null) return; } catch { /* no storage: go on */ }
+  // (Taken whatever sessions are kept: the page is fetched fresh and is the new build already, so a session an
+  // earlier build froze is offered as that build's whether the update is taken or not, and one that checkpoints
+  // itself is always kept.)
   const registration = await container.getRegistration().catch(() => undefined);
   if (!registration) return;
   let next: ServiceWorker | null = null;
