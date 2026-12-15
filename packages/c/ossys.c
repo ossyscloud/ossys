@@ -98,6 +98,8 @@ void ossys_timed(uint32_t from_end) { timed = from_end; }
 __attribute__((noinline, cold, export_name("__ossys_call_signalled"))) void __ossys_call_signalled(void) {
   uint32_t waited = 0;
   if (size >= 4) memcpy(&waited, reply, 4);
+  /* (Nothing of the cut-short call is left in memory: a program at rest is then the same at each freeze.) */
+  memset(reply, 0, size);
   if (timed >= 4 && timed <= used) {
     int32_t t;
     memcpy(&t, out + used - timed, 4);
