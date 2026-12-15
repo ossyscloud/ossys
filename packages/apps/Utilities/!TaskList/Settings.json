@@ -9,6 +9,8 @@
     ["tick", "tasklist.combine", "One button for each application's windows", "off", null],
     ["tick", "tasklist.icons-only", "Icons only", "off", null],
     ["tick", "tasklist.grey-iconised", "Grey a minimised window's button", "on", null],
+    ["choice", "tasklist.colour", "Button colour", "The theme's", [["The theme's", ""], ["The icon bar's", "bar"], ["White", "#ffffff"], ["Cream", "#f4eed8"], ["Light grey", "#dcdcdc"], ["Grey", "#a0a0a0"], ["Dark grey", "#404040"], ["Black", "#000000"], ["Navy", "#203060"], ["Blue", "#3070c0"], ["Light blue", "#bcd8ff"], ["Teal", "#2f7f7f"], ["Green", "#3a8a3a"], ["Light green", "#c8f0c0"], ["Red", "#b03030"], ["Amber", "#ffb000"], ["Purple", "#6040a0"]]],
+    ["field", "tasklist.colour-custom", "Or a colour of your own (#rrggbb)", "", null],
     ["number", "tasklist.max-width", "Widest button (pixels)", "220", ["40", "600"]],
     ["number", "tasklist.gap", "Space between buttons (pixels)", "4", ["0", "32"]]
   ]

@@ -10,7 +10,8 @@ its task has other windows, Bring all of the task's windows to front); on the
 list where there is no button, the applet's own (Show windows from all workspaces, Settings..., Quit).
 
 Configure's Task list section (Settings... on the applet's menu opens it) sets how the buttons look (the options tasklist.flat, tasklist.icons-only,
-tasklist.grey-iconised, tasklist.max-width and tasklist.gap) and whether the windows of one task share a
+tasklist.grey-iconised, tasklist.max-width, tasklist.gap, and the buttons' colour, tasklist.colour and
+tasklist.colour-custom: the theme's, the icon bar's or one chosen) and whether the windows of one task share a
 button (tasklist.combine). A click on a combined button with several windows gives a menu of them, and
 choosing one brings it forward; the menu button's menu begins with the same list. They are read
 when they change, not at each drawing.
@@ -59,6 +60,15 @@ class TaskList:
         self.flat, self.combine, self.icons_only = on("flat"), on("combine"), on("icons-only")
         self.grey = wimp.get_option("tasklist.grey-iconised") != "off"
         self.widest, self.gap = number("max-width"), number("gap")
+        # The buttons' colour: "" the theme's, "bar" none of their own (the icon bar shows), or "#rrggbb", with
+        # its text in black or white, whichever shows on it. A colour typed by the user wins.
+        own, chosen = wimp.get_option("tasklist.colour-custom").strip(), wimp.get_option("tasklist.colour")
+        colour = lambda c: len(c) == 7 and c[0] == "#" and all(d in "0123456789abcdefABCDEF" for d in c[1:])
+        self.fill = own if colour(own) else chosen if chosen == "bar" or colour(chosen) else ""
+        self.ink = ""
+        if self.fill.startswith("#"):
+            r, g, b = (int(self.fill[i:i + 2], 16) for i in (1, 3, 5))
+            self.ink = "#000000" if 299 * r + 587 * g + 114 * b > 140000 else "#ffffff"
 
     def shown(self):
         """The windows to show, a frame of tabs as one (its tab in front), in the order they opened."""
@@ -125,7 +135,8 @@ class TaskList:
             x = i * (each + gap)
             self.buttons.append((x, each, w))
             pressed = w["focused"] and not w["iconised"]
-            p.colour(t("button-pressed-bg" if pressed else "button-bg")).rect(x, top, each, high)
+            if pressed or self.fill != "bar":
+                p.colour(t("button-pressed-bg") if pressed else self.fill or t("button-bg")).rect(x, top, each, high)
             if not self.flat:
                 p.colour(t("edge" if pressed else "bar-light")).line(x + 1, top + 1, x + each - 2, top + 1).line(x + 1, top + 1, x + 1, top + high - 2)
                 p.colour(t("edge")).box(x, top, each - 1, high - 1)
@@ -141,7 +152,7 @@ class TaskList:
                 title = f"[{title}]"
             room = each - sprite - 18
             if room > 8:
-                p.colour(t("disabled" if w["iconised"] and self.grey else "bar-text")).text(x + sprite + 12, top + high // 2 + size // 2 - 1, self.fit(title, room, size))
+                p.colour(t("disabled") if w["iconised"] and self.grey else t("bar-text") if pressed or not self.ink else self.ink).text(x + sprite + 12, top + high // 2 + size // 2 - 1, self.fit(title, room, size))
         self.applet.draw(str(p))
 
     def window_at(self, x):
