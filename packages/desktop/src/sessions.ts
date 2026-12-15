@@ -407,6 +407,10 @@ function draw(): void {
     root.addEventListener("click", clicked);
     root.addEventListener("dblclick", doubleClicked);
     root.addEventListener("keydown", keyed);
+    // (What had the keyboard on the desktop when the card came over it, a window already there, has it again when the
+    // card goes, unless something asked for it meanwhile.)
+    const had = document.activeElement;
+    if (had instanceof HTMLElement && had !== document.body && !chooser.wanted) chooser.wanted = had;
     document.body.append(root);
     document.body.dataset.covered = "";
     document.addEventListener("focusin", keepFocus, true);

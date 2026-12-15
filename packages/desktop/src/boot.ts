@@ -307,7 +307,10 @@ const sessionsNoted = (() => {
   try { return localStorage.getItem(SESSIONS_KEPT) !== null || localStorage.getItem(EXACT_SESSIONS) !== null; } catch { return false; }
 })();
 let chooserPage: typeof import("./sessions.ts") | null = null;
-const loadChooser = () => import("./sessions.ts").then((m) => (chooserPage = m));
+// (One load, whatever asks for it: the Filer's words are handed on in the order they came, each after the one before.
+// Two loads at once could finish in either order, and "resumed" taken before "resuming" left the card up.)
+let chooserLoad: Promise<typeof import("./sessions.ts")> | null = null;
+const loadChooser = () => (chooserLoad ??= import("./sessions.ts").then((m) => (chooserPage = m), (e: unknown) => { chooserLoad = null; throw e; }));
 const chooserLoading = sessionsNoted ? loadChooser() : null;
 const chooserHost = {
   tell: (word: string) => desktop.tellSystem("system.session-chosen", word),
@@ -318,7 +321,7 @@ desktop.onSessionsKept = (value) => {
   // (None kept, or none offered: only the note, unless the card is already here.)
   const quiet = /^\{"state": "(none|skipped)"/.exec(value);
   if (!chooserPage && quiet) { if (quiet[1] === "none") noteSessions(false); return; }
-  void (chooserPage ? Promise.resolve(chooserPage) : loadChooser()).then((m) => m.sessionsKept(value, chooserHost));
+  void loadChooser().then((m) => m.sessionsKept(value, chooserHost));
 };
 document.getElementById("off")!.addEventListener("click", () => location.reload());
 
