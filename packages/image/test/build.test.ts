@@ -100,6 +100,15 @@ describe("image builder", () => {
     expect(piece("inc").bundles).toEqual({ inc: manifest.bundles["inc"] });
   });
 
+  it("lets a directory holding applications below one of `viewed` be a piece, never an application's own", () => {
+    const f = (path: string) => ({ path, data: enc(path), mode: 0o644 });
+    const many = (dir: string, n: number) => Array.from({ length: n }, (_, i) => f(`${dir}/f${i}`));
+    const inputs = [...many("sys/!Boot", 2), ...many("sys/Cat/!A", 3), ...many("sys/Cat/!B", 3), ...many("sys/Cat/!B/Res", 5), ...many("other/Cat/!C", 9)];
+    const rules = { from: 4, upTo: 8 };
+    expect(Object.keys(buildImage(inputs, mkdtempSync(join(tmpdir(), "img-")), [], [], rules).pieces)).toEqual(["sys/Cat/!B/Res"]);
+    expect(Object.keys(buildImage(inputs, mkdtempSync(join(tmpdir(), "img-")), [], [], { ...rules, viewed: ["sys"] }).pieces)).toEqual(["sys/Cat", "sys/Cat/!B/Res"]);
+  });
+
   it("makes a group's directory a piece of its own, and maps the blobs only it names to the group", () => {
     const out = mkdtempSync(join(tmpdir(), "img-"));
     const f = (path: string, text = path) => ({ path, data: enc(text), mode: 0o644 });

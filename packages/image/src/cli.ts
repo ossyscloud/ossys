@@ -234,7 +234,7 @@ for (const c of components) {
     if (existsSync(from) && readdirSync(from).length) addGroup(dir, d, from);
   }
 }
-const manifest = buildImage(inputs, out, bundles, kept, { alone: iconsetNames.map((n) => `usr/iconsets/${n}`) }, groups);
+const manifest = buildImage(inputs, out, bundles, kept, { alone: iconsetNames.map((n) => `usr/iconsets/${n}`), viewed: components.flatMap((c) => c.manifest!.viewed) }, groups);
 writeFileSync(join(out, "../img-access.json"), `${JSON.stringify(manifest.groupMap)}\n`);
 if (Object.keys(groups).length) console.log(`image: ${Object.keys(groups).length} group directories, ${Object.keys(manifest.groupMap.blobs).length} blobs for their members alone (map: ${join(out, "../img-access.json")})`);
 // Identical files share a blob, so sizes are counted once per distinct content.

@@ -510,6 +510,17 @@ static void foreign_booted(struct foreign_boot *b) {
   free(got.data);
 }
 
+/* What the build read of a directory's personality applications: a file in the directory, a block of plain `filer` lines
+   for each application under a line "# <its name>". */
+#define PREPARED ".filer-boot"
+static const char *prepared_block(const char *text, const char *name) {
+  size_t len = strlen(name);
+  for (const char *line = text; line && *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL) {
+    if (line[0] == '#' && line[1] == ' ' && !strncmp(line + 2, name, len) && (line[2 + len] == '\n' || !line[2 + len])) return line[2 + len] ? line + 3 + len : line + 2 + len;
+  }
+  return NULL;
+}
+
 /* Applications are set up before they are seen: every application in a directory whose !Boot has
    not been run has it run now. The files are read together (a fetch each on a first visit), and
    so are the applications' sprites: every `filer sprites` line of the directory is done in one
@@ -564,7 +575,30 @@ void boot_apps_in(const char *dir, const struct entries *entries) {
     if (whose[i] || files[i] || !strncmp(dirs[i], "/apps/", 6)) continue;
     for (int j = 0; j < np && !whose[i]; j++) if (*ps[j].app && ps[j].nboot && named_any_case(dirs[i], ps[j].app)) whose[i] = &ps[j];
   }
-  for (int i = 0; i < n; i++) if (whose[i] && !files[i]) foreign_boot(dirs[i], whose[i]);
+  /* (A personality's applications may have been read when the image was built: the directory's .filer-boot holds what
+     each one's boot gives, a block for each, under "# <its name>". Those are set up from it, read once, plain lines as
+     any !Boot's; the rest have their personality's boot started.) */
+  struct buf prepared = { 0 };
+  bool read_prepared = false;
+  for (int i = 0; i < n; i++) {
+    if (!whose[i] || files[i] || personality_off(whose[i]->name)) continue;
+    if (!read_prepared) {
+      read_prepared = true;
+      FILE *f = fopen(join(dir, PREPARED), "r");
+      char chunk_[4096];
+      for (size_t r; f && (r = fread(chunk_, 1, sizeof chunk_, f)) > 0;) buf_addn(&prepared, chunk_, r);
+      if (f) fclose(f);
+    }
+    const char *block = prepared.data ? prepared_block(prepared.data, leaf(dirs[i])) : NULL;
+    if (!block) { foreign_boot(dirs[i], whose[i]); continue; }
+    if (!foreign_app(dirs[i])) {
+      foreign_apps = regrab(foreign_apps, (size_t)(foreign_apps_len + 1) * sizeof *foreign_apps);
+      foreign_apps[foreign_apps_len++] = (struct foreign){ keep(dirs[i]), whose[i] };
+    }
+    const char *end = block[0] == '#' && block[1] == ' ' ? block - 1 : strstr(block, "\n# ");
+    buf_addn(&texts[i], block, end ? (size_t)(end + 1 - block) : strlen(block));
+  }
+  free(prepared.data);
   free(whose);
   /* Each is read to its end, all of them a piece at a time. */
   for (int open_ = 1; open_ > 0;) {

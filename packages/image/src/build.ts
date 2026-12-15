@@ -168,6 +168,11 @@ export interface PieceRules {
   upTo?: number;
   /** Directories that are each a piece of their own whatever their size or what they hold (an icon set: its !Sprites is read only when it is chosen). */
   alone?: readonly string[];
+  /**
+   * Directories whose applications nothing reads until a viewer shows them (a personality's, which the Filer sets up
+   * when it first lists their directory): a directory below one may be a piece although it holds applications.
+   */
+  viewed?: readonly string[];
 }
 
 /**
@@ -175,7 +180,8 @@ export interface PieceRules {
  * (counting each piece below as one directory) is one, whole if it is no more than `upTo`. Never
  * the root, a directory inside a bundle's (a bundle is read from one list), an application's
  * directory (a name starting with "!": the Filer reads its !Boot, !Run and !Sprites at every boot)
- * or a directory above one, nor what `kept` names, inside it or above it.
+ * or a directory above one (below a directory `rules.viewed` names, only the application's own), nor what `kept`
+ * names, inside it or above it.
  */
 function choosePieces(paths: readonly string[], bundles: readonly string[], kept: readonly string[], rules: PieceRules, forced: ReadonlySet<string> = new Set(), groupDirs: ReadonlySet<string> = new Set()): string[] {
   const from = rules.from ?? PIECE_FROM;
@@ -205,7 +211,12 @@ function choosePieces(paths: readonly string[], bundles: readonly string[], kept
   count("");
   const stays = new Set<string>([""]);
   const above = (dir: string) => { const parts = dir.split("/"); for (let i = 0; i <= parts.length; i++) stays.add(parts.slice(0, i).join("/")); };
-  for (const dir of subdirs.keys()) for (const sub of subdirs.get(dir)!) if (sub.slice(sub.lastIndexOf("/") + 1).startsWith("!") || kept.some((k) => sub === k || sub.startsWith(`${k}/`))) above(sub);
+  // (Below a directory of `viewed`, an application stays in the list it is in, but the directories above it may be pieces.)
+  const viewedRoot = (dir: string) => rules.viewed?.find((v) => dir.startsWith(`${v}/`));
+  for (const dir of subdirs.keys()) for (const sub of subdirs.get(dir)!) {
+    if (kept.some((k) => sub === k || sub.startsWith(`${k}/`))) above(sub);
+    else if (sub.slice(sub.lastIndexOf("/") + 1).startsWith("!")) { const root = viewedRoot(sub); if (root === undefined) above(sub); else { stays.add(sub); above(root); } }
+  }
   for (const k of kept) above(k);
   const may = (dir: string) => !stays.has(dir) && !bundles.some((b) => dir.startsWith(`${b}/`));
   // (A group's directory is a piece whatever its size; buildImage has checked it may be one.)

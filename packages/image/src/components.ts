@@ -37,6 +37,8 @@ export interface ComponentManifest {
   bundles: string[];
   /** Icon sets: directories <name>/ holding !Sprites (and doc/), as /usr/iconsets/<name>. */
   iconsets: string[];
+  /** Directories of the image whose applications the Filer sets up only when a viewer shows them (the directories in them may be pieces). */
+  viewed: string[];
   /**
    * Directories of the image that are a group's (as OSSYS_IMAGE_GROUPS declares them), by their path in the image:
    * the group, where a recipe staged their files (`from`, relative to .cache/ports, never under its out/), and their
@@ -140,7 +142,7 @@ export function readComponents(repo: string, env: NodeJS.ProcessEnv = process.en
 
 export function readManifest(dir: string): ComponentManifest {
   const m = JSON.parse(readFileSync(join(dir, "component.json"), "utf8")) as Partial<ComponentManifest>;
-  return { name: m.name ?? "", licence: m.licence ?? "", required: m.required ?? false, needs: m.needs ?? [], ports: m.ports ?? [], apps: m.apps ?? [], bundles: m.bundles ?? [], iconsets: m.iconsets ?? [], imageGroups: (m as { "image-groups"?: Record<string, ComponentImageGroup> })["image-groups"] ?? {}, tests: m.tests ?? [] };
+  return { name: m.name ?? "", licence: m.licence ?? "", required: m.required ?? false, needs: m.needs ?? [], ports: m.ports ?? [], apps: m.apps ?? [], bundles: m.bundles ?? [], iconsets: m.iconsets ?? [], viewed: m.viewed ?? [], imageGroups: (m as { "image-groups"?: Record<string, ComponentImageGroup> })["image-groups"] ?? {}, tests: m.tests ?? [] };
 }
 
 export function readBasePorts(repo: string): BasePorts {
