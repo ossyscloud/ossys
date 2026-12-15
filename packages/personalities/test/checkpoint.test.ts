@@ -2,6 +2,7 @@
 // freshly booted, carrying on where they were. The second stack is given the files the first had (what the page's
 // archive of the memory volumes does in the browser), then the snapshot.
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { SystemServiceAdmin } from "@ossys/abi";
 import { checkpointOf } from "@ossys/modules";
@@ -141,6 +142,27 @@ describe("a bash tree frozen and thawed in a new system", () => {
     expect(await command(a, `freeze -t 2000 /tmp/snap ${pids[0]}`)).toContain("cannot be put back (fifo)");
     a.host.type("\r");
     await wait(() => a.host.output().endsWith("\n*"), "the script did not go on", a);
+  }, 60_000);
+
+  it("a child that cannot be frozen is left out: the shell comes back with its variables and its other job, and sees that child end by SIGHUP", async () => {
+    // (A cat built with neither Asyncify nor a list cannot be frozen: it reads a pipe that the shell and a sleep that can be also hold; another sleep can.)
+    await write(a.root, "tmp/plaincat", await readFile(new URL("../../../.cache/programs/posix/cat.wasm", import.meta.url)));
+    const at = await start('v=kept; chmod +x /tmp/plaincat; exec 3< <(sleep 100); /tmp/plaincat <&3 & spin=$!; sleep 100 & nap=$!; echo "ready $spin"; read x; echo "v=$v"; wait $spin; echo "spin=$?"; kill $nap; wait $nap; echo "nap=$?"', "ready ");
+    await wait(() => /ready \d+\n/.test(a.host.output().slice(at)), "no pid", a);
+    const spin = Number(/ready (\d+)\n/.exec(a.host.output().slice(at))![1]);
+    await wait(() => a.kernel.processes().some((p) => p.pid === spin && /plaincat/.test(p.name)), "plaincat did not start", a);
+    // (The dry run for a suspend's form says the same.)
+    expect(await checkpointOf(a.host)!.apart(tree(a))).toEqual([[spin, `pid ${spin}: ${"its program cannot be frozen (it is built with neither Asyncify nor a wait-path list, with the C library of 4 Dec 2026 or later)"}`]]);
+    const { b, frozen, thawed, pids } = await freezeAndThaw();
+    a.kernel.signal(spin, 9);
+    expect(frozen).toContain(`Left out: pid ${spin}: pid ${spin}: its program cannot be frozen`);
+    expect(thawed).toContain(`Hung up: ${spin}`);
+    expect(tree(b)).toEqual(pids.filter((p) => p !== spin));
+    const bt = b.host.output().length;
+    b.host.type("\r");
+    await wait(() => b.host.output().endsWith("\n*"), "the thawed script did not finish", b);
+    // (bash says so as of any job hung up, and `wait` gives 128 + SIGHUP.)
+    expect(b.host.output().slice(bt)).toMatch(new RegExp(`v=kept\n.*line 1: +${spin} Hangup +/tmp/plaincat.*\nspin=129\nnap=143\n`));
   }, 60_000);
 
   it("a pseudo-terminal's tree (python's pty.spawn running bash) carries on, its pseudo-terminal under its own number", async () => {
@@ -859,4 +881,43 @@ describe("each frozen memory comes back byte for byte", () => {
     await write(a.root, "tmp/old", old);
     expect(await command(a, "thaw /tmp/old")).toBe("Not thawed: /tmp/old: it was made by an earlier OSSys and cannot be resumed\n");
   }, 30_000);
+});
+
+// The desktop's own C programs (Clock, CPU load, Volume, Tasks, Storage) have wait-path lists (`!RunImage.freeze`
+// beside each): a shell they were started from is frozen whole, and each carries on after a thaw.
+describe("the desktop's C programs with a wait-path list, started from a shell", () => {
+  it("a shell with the Clock and the CPU load as children is frozen whole and thawed with its variable; each window draws again, and closing the Clock ends it", async () => {
+    const apps = new URL("../../../.cache/apps/", import.meta.url);
+    const sys = { ...files, "apps/!Clock/!RunImage": new URL("!Clock/!RunImage", apps), "apps/!Clock/Res": new URL("../../packages/apps/!Clock/Res", apps), "apps/Utilities/!CPU/!RunImage": new URL("Utilities/!CPU/!RunImage", apps) };
+    const one = await bootStack(sys);
+    stacks.push(one);
+    for (const m of ["checkpoint", "wimp"]) if (!(await one.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
+    await write(one.root, "tmp/s.sh", "KEPT=held-by-the-shell\n/apps/!Clock/!RunImage &\nCLOCK=$!\n/apps/Utilities/!CPU/!RunImage &\nsleep 2\necho ready\nwait $CLOCK\necho after $KEPT\nwait\necho finished\n");
+    const at = one.host.output().length;
+    one.host.type("/bin/bash /tmp/s.sh\r");
+    await wait(() => one.host.output().slice(at).includes("ready"), "no ready", one, 30_000);
+    const windows = one.host.displayed.filter((c) => c.type === "window-open").map((c) => (c as { id: number }).id);
+    expect(windows.length).toBe(2);
+    const drew = (s: Stack, from: number) => new Set(s.host.displayed.slice(from).filter((c) => c.type === "window-draw").map((c) => (c as { id: number }).id));
+    await wait(() => windows.every((w) => drew(one, 0).has(w)), "the windows did not draw", one);
+    const pids = tree(one);
+    expect(pids.length).toBeGreaterThanOrEqual(3);
+    const frozen = await command(one, `freeze -t 4000 /tmp/snap ${pids[0]}`);
+    expect(frozen).toMatch(/^Frozen: /);
+    expect(frozen).not.toMatch(/Left out|Will be started again/);
+    const two = await bootStack(sys);
+    stacks.push(two);
+    for (const m of ["checkpoint", "wimp"]) if (!(await two.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
+    for (const path of ["tmp/s.sh", "tmp/snap"]) await write(two.root, path, await read(one.root, path));
+    expect(await command(two, "thaw /tmp/snap")).toContain(`Thawed: ${pids[0]}`);
+    // Both windows are made again and drawn on as the clock ticks.
+    const from = two.host.displayed.length;
+    await wait(() => windows.every((w) => drew(two, from).has(w)), "the thawed programs did not draw on", two, 20_000);
+    // Closing the Clock's window ends the Clock: the shell, waiting for it, goes on with its variable.
+    const mark = two.host.output().length;
+    for (const w of windows) two.host.user({ type: "window-closed", id: w });
+    await wait(() => two.host.output().slice(mark).includes("after held-by-the-shell"), "the shell did not go on with its variable", two, 20_000);
+    for (const p of tree(two).slice(1)) two.kernel.signal(p, 9);
+    await wait(() => two.host.output().slice(mark).includes("finished"), "the shell did not finish", two, 20_000);
+  }, 120_000);
 });

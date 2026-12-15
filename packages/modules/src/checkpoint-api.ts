@@ -17,8 +17,11 @@ export interface SnapshotStore {
 
 /** Trees frozen and held at rest (none of their processes runs) until `release`. */
 export interface Held {
-  /** The trees frozen whole: their root and every pid. */
-  exact: { root: number; pids: number[] }[];
+  /**
+   * The trees frozen: their root and every pid; `lost`, the members left out (each that could not be frozen, with all
+   * below it), which carry on unfrozen: at a thaw, the parent of each sees it end by SIGHUP.
+   */
+  exact: { root: number; pids: number[]; lost: { pid: number; why: string }[] }[];
   /** The trees that could not be: their root, and why. They carry on, and are to be started again. */
   again: { pid: number; args: string[]; why: string }[];
   /** The highest pid frozen (0: none). */
@@ -41,8 +44,10 @@ export interface Thawed { trees: { root: number; why: string }[]; report: string
 export interface CheckpointApi {
   /** Why one of these processes could not be frozen ("pid N: why"), or "" if each could, by a dry run: what they hold is looked at, nothing is frozen. */
   check(pids: number[]): Promise<string>;
+  /** Which members of the tree `pids` (its root first) a freeze would leave out, by the same dry run, each with why; none if the tree would be frozen whole or not at all. */
+  apart(pids: number[]): Promise<[pid: number, why: string][]>;
   /**
-   * Freezes each root's tree (a tree whole or not at all) within `ms`. A terminal other than the console's is kept only
+   * Freezes each root's tree within `ms` (without the members that cannot be, if what is left can stand without them; else not at all). A terminal other than the console's is kept only
    * where `terminal` describes it (the Wimp: a Terminal window's, its screen and size); a pseudo-terminal always.
    * `tags` names roots' trees ("program", a desktop program's), for a thaw to ask for those alone.
    */

@@ -918,6 +918,13 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(chooser).toHaveCount(0, { timeout: 90_000 });
     dropbox.latency = 0;
     await rose([/^Fetching the session/, /^Bringing back its programs/]);
+    // What did not come back as it was is said once, in the Filer's box: here the program with no windows, started again
+    // (and Scrapyard, when the freeze finds it at a wait its list does not name).
+    const notBack = page.locator('.window[data-kind="box"]').filter({ hasText: "did not come back as they were" });
+    await expect(notBack).toContainText(/these programs did not come back as they were: (Scrapyard \(started again\), )?Wait \(started again\)\./, { timeout: 30_000 });
+    // (A program started again may open its window over it.)
+    await notBack.locator("button", { hasText: "OK" }).dispatchEvent("click");
+    await expect(notBack).toHaveCount(0);
     // The files are back; Edit is as it was, the same process, its two windows where they were with the unsaved text and
     // the caret, and it carries on (an undo is its own); the Terminal window is as it was, where it was, its script still
     // waiting on `read`: given a line, it finishes as the same process, and the shell it ran in carries on.

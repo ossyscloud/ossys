@@ -101,7 +101,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.36.9", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.36.10", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.32.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1279,7 +1279,10 @@ export default {
         for (let i = 0; i < pids.length; i++) for (const t of tasks) if (t.ppid === pids[i] && !pids.includes(t.pid)) pids.push(t.pid);
         return pids;
       };
-      const unfrozen = new Map(await Promise.all([...shells.keys()].map(async (pid) => [pid, exact ? await exact.check(tree(pid)) : "it was not looked at"] as const)));
+      // (Less the members a freeze would leave out, which will not resume: their parents see them end.)
+      const lost = new Map<number, string>();
+      const keptOf = async (root: number) => { const all = tree(root); for (const [pid, why] of await exact!.apart(all)) lost.set(pid, why); return all.filter((p) => !lost.has(p)); };
+      const unfrozen = new Map(await Promise.all([...shells.keys()].map(async (pid) => [pid, exact ? await exact.check(await keptOf(pid)) : "it was not looked at"] as const)));
       // The desktop programs the Filer started, each frozen exactly where it can be: the rest started again.
       const programs = new Set<number>(), inShells = new Set<number>();
       /** The services' processes frozen with the programs connected to them (the X server): by root, its service's name and its tree. */
@@ -1288,17 +1291,18 @@ export default {
       const services = await serviceList();
       for (const t of tasks) {
         if (shells.has(t.session)) {
-          const leader = t.pid === t.session, why = unfrozen.get(t.session)!;
+          const leader = t.pid === t.session && !lost.has(t.pid), why = lost.get(t.pid) ?? unfrozen.get(t.session)!;
           if (!why) inShells.add(t.pid);
           report.push(!why ? { pid: t.pid, name: t.name, resumes: true, why: "resumes as it is" }
             : { pid: t.pid, name: t.name, resumes: leader, why: leader ? `started again: a new shell in its directory (${why})` : `will not resume (it ran in a Terminal's shell: ${why})` });
         } else if (filer && t.ppid === filer && t.args.length > 0 && !t.args.some((a) => a.endsWith("/!Boot")) && !services.some((v) => v.pid === t.pid)) {
           // (What the Wimp's part does not keep, said here rather than found at the freeze.)
           const mine = [...windows.values()].filter((w) => w.open && w.owner === t.pid);
+          let keep = tree(t.pid);
           let why = !mine.some((w) => !w.tty) ? "it has no windows" : NODE.test(t.args[0] ?? "") ? "it is a Node program, whose state is the browser's"
             : mine.some((w) => w.tty) ? "it has a terminal window of its own"
             : [...icons.values()].some((i) => i.owner === t.pid && i.giver !== null) ? "it holds an icon another program handed it"
-            : exact ? await exact.check(tree(t.pid)) : "it was not looked at";
+            : exact ? await exact.check(keep = await keptOf(t.pid)) : "it was not looked at";
           // (An X program connected to the X service: frozen with the server's tree, if that can be.
           // Its windows are the server's, so it has none of its own.)
           const X = /^pid \d+: it is connected to the X server \(pid (\d+)\)/;
@@ -1307,11 +1311,12 @@ export default {
           const service = x ? services.find((v) => v.pid === Number(x[1])) : undefined;
           if (exact && x && service) {
             const server = Number(x[1]);
-            why = await exact.check([...tree(t.pid), ...tree(server)]);
+            why = await exact.check([...keep, ...tree(server)]);
             if (!why) servers.set(server, { name: service.name, pids: tree(server) });
           }
           if (!why) programs.add(t.pid);
           report.push({ pid: t.pid, name: t.name, resumes: true, why: why ? `started again (${why})` : "resumes as it is" });
+          if (!why) for (const p of tasks) if (lost.has(p.pid) && tree(t.pid).includes(p.pid)) report.push({ pid: p.pid, name: p.name, resumes: false, why: `will not resume (it ran under ${t.name}: ${lost.get(p.pid)})` });
           resume.push(["program", String(t.pid), ...t.args].join("\t"));
         }
       }
@@ -1393,6 +1398,7 @@ export default {
       const held = await api.freeze([...servers.keys(), ...shells.keys(), ...programs], { ms: FREEZE_MS, terminal: (rdev) => describeTerminal(rdev, screens, shells), tags });
       if (held.exact.length === 0) { held.release(true); return { why: held.again[0]?.why ?? "nothing could be frozen" }; }
       for (const a of held.again) ctx.log(`suspend: ${programs.has(a.pid) ? "the program" : servers.has(a.pid) ? "the service's process" : "the shell"} ${a.pid} will be started again: ${a.why}`);
+      for (const l of held.exact.flatMap((t) => t.lost)) ctx.log(`suspend: pid ${l.pid} is left out, and will not resume: ${l.why}`);
       return { api, held, key, screens };
     };
     /**
@@ -1501,6 +1507,11 @@ export default {
       if (!exact || !(JSON.parse(snapshot) as { exact?: unknown[] }).exact?.length) { await unlink(`${SNAPSHOTS}/${name}/processes`); await unlink(`${SNAPSHOTS}/${name}/processes.renamed`); }
       // (A checkpoint's, said so: the Filer writes none of it that is the same as it last wrote there.)
       if (!ends) snapshot = JSON.stringify({ ...JSON.parse(snapshot) as object, checkpoint: true });
+      // What will not come back as it was, for the Filer to say once the session is resumed: each task not frozen.
+      const thawable = new Set((JSON.parse(snapshot) as { exact?: unknown[] }).exact?.length ? still : []);
+      const again = new Set([...plan.shells.keys(), ...plan.resume.flatMap((l) => (l.startsWith("program\t") ? [Number(l.split("\t")[1])] : []))]);
+      const notBack = plan.report.filter((t) => !thawable.has(t.pid)).map((t) => `${t.name} (${again.has(t.pid) ? "started again" : "not resumed"})`);
+      if (notBack.length) snapshot = JSON.stringify({ ...JSON.parse(snapshot) as object, notBack });
       options.set("system.suspend", snapshot);
       optionSet("system.suspend");
       // (The Filer says "writing" every few seconds while it writes, "writing <done> <total>" for a suspend's card, and

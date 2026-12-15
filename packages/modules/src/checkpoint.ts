@@ -3,8 +3,9 @@
 // takes each one's image and the kernel's state for it through the kernel's hooks, describes every object their
 // handles lead to so that it can be made again (by path, by its bytes, as an interface, a terminal with its state),
 // and asks each module for its part; a thaw, in a freshly booted system, makes the objects again through the system's
-// own interfaces, the processes under their own pids, and gives each module its part back. A tree that cannot be
-// frozen whole is reported, with the reason, as one to start again: never half frozen; one that cannot be thawed whole
+// own interfaces, the processes under their own pids, and gives each module its part back. A member that cannot be
+// frozen is left out with what is below it, and its parent sees it end by SIGHUP at the thaw; a tree whose root cannot be
+// is reported, with the reason, as one to start again: never half frozen; one that cannot be thawed whole
 // (a pid taken, its program changed) is not made at all, and is reported so.
 import { err, FsOpenFlags, NetReadiness, ok, type AudioOutput, type AudioSampleFormat, type AudioStream, type FsDescriptor, type FsFileswitch, type IoConsole, type KernelModules, type KernelProcess, type NetAddress, type NetLocal, type NetSocket, type NetWebsocket, type NetWebsocketInfo, type Stub, type SystemServiceAdmin } from "@ossys/abi";
 import { KERNEL_VERSION, OSSYS_VERSION, pairContents, pipeContents, type CheckpointHooks, type FrozenProcess, type ModuleDefinition, type ProcessState } from "@ossys/kernel";
@@ -15,6 +16,8 @@ import { deviceNumber, terminalOf, terminalsOf, type TerminalSaved } from "./tty
 
 export type { SnapshotStore } from "./checkpoint-api.ts";
 
+/** An X server, by its program's name. */
+const X_SERVER = /(^|\/)X(ossys|vfb)$/;
 /** How long a process has to come to a wait, by default. */
 const WAIT_MS = 500;
 const SEALED = "OSSYS-SEALED 1\n";
@@ -60,6 +63,8 @@ type Saved =
    */
   | { kind: "audio"; type: string; rate: number; channels: number; format: AudioSampleFormat };
 
+type Lost = { pid: number; ppid: number; pgid: number; sid: number; args: string[]; donor: number };
+
 /** A frozen process's memory as it was handed over, to be kept (`keep`) once the snapshot is written. */
 class Raw {
   readonly buffer: ArrayBufferLike; readonly hash: string; readonly program: string; readonly carried?: Uint8Array;
@@ -71,8 +76,12 @@ interface Snapshot {
   /** The system that made it: a thaw needs the same, and when, on both clocks. */
   build: { ossys: string; kernel: string };
   time: { wall: number; uptime: number };
-  /** Each tree frozen: its root and its pids, and what the caller called it (a thaw may ask for those of one tag). */
-  trees: { root: number; pids: number[]; tag?: string }[];
+  /**
+   * Each tree frozen: its root and its pids, and what the caller called it (a thaw may ask for those of one tag).
+   * `lost`: each member left out whose parent was kept, made again at the thaw as a stand-in (`donor`'s program and
+   * memory, stopped, holding nothing) and hung up at once, so that its parent sees it end as by SIGHUP.
+   */
+  trees: { root: number; pids: number[]; tag?: string; lost?: Lost[] }[];
   /** `bytes`: its program, where it was read from a filing system that can be written (a memory volume's), or was deleted. */
   processes: { state: ProcessState; program: string; bytes?: Uint8Array; image: Image; handles: [n: number, object: number][]; /** Its other threads' ids (each thread's own is in the first's image). */ tids?: number[] }[];
   objects: Saved[];
@@ -93,7 +102,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.8.1", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.9.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -t: how long each has to come to a wait.", trusted: true },
@@ -113,6 +122,7 @@ export default {
     });
     const api: CheckpointApi = {
       check: (pids) => check(ctx, hooks, pids),
+      apart: (pids) => apart(ctx, hooks, pids),
       freeze: (roots, how) => freeze(ctx, hooks, roots, how),
       thaw: (store, how) => thaw(ctx, hooks, store, how),
       sealed: (path, key, label) => sealed(fileStore(path), key, label),
@@ -141,6 +151,7 @@ export default {
         const report = [
           ...held.again.map((a) => `Will be started again: pid ${a.pid} (${a.args[0] ?? "?"}): ${a.why}`),
           ...held.exact.map((t) => `Frozen: ${t.pids.join(" ")}`),
+          ...held.exact.flatMap((t) => t.lost.map((l) => `Left out: pid ${l.pid}: ${l.why}`)),
         ];
         try {
           const size = await held.write(fileStore(file));
@@ -170,7 +181,7 @@ async function check(ctx: Ctx, hooks: CheckpointHooks, pids: number[]): Promise<
   const held = pids.map((pid) => ({ pid, handles: hooks.holds(pid) }));
   try {
     const x = await apartFromX(ctx, hooks, pids, held.flatMap((p) => p.handles.map((h) => ({ pid: p.pid, rep: h.rep }))));
-    if (x) return x;
+    if (x) return `pid ${x.pid}: ${x.why}`;
     const masters = new Set(held.flatMap((p) => p.handles.flatMap((h) => { const m = ptyOfMaster(h.rep); return m ? [m.n] : []; })));
     for (const { pid, handles } of held) {
       for (const h of handles) {
@@ -189,23 +200,62 @@ async function check(ctx: Ctx, hooks: CheckpointHooks, pids: number[]): Promise<
  * reset at the thaw, which ends an X client, so it is started again instead. Only X servers are looked at (by name):
  * a connection to another process outside the snapshot is reset as a dropped network would be.
  */
-async function apartFromX(ctx: Ctx, hooks: CheckpointHooks, pids: number[], held: { pid: number; rep: object }[]): Promise<string> {
+async function apartFromX(ctx: Ctx, hooks: CheckpointHooks, pids: number[], held: { pid: number; rep: object }[]): Promise<{ pid: number; why: string } | null> {
   const mine = new Map(held.flatMap(({ pid, rep }) => { const p = pairContents(rep); return p?.peerOpen ? [[p.pair, pid] as const] : []; }));
-  if (mine.size === 0) return "";
-  const servers = (await (await ctx.lookup("ossys:kernel/process@0.2")).listAsync()).filter((p) => !pids.includes(p.pid) && /(^|\/)X(ossys|vfb)$/.test(p.args[0] ?? p.name));
+  if (mine.size === 0) return null;
+  const servers = (await (await ctx.lookup("ossys:kernel/process@0.2")).listAsync()).filter((p) => !pids.includes(p.pid) && X_SERVER.test(p.args[0] ?? p.name));
   for (const server of servers) {
     const handles = hooks.holds(server.pid);
     try {
       for (const h of handles) {
         const p = pairContents(h.rep);
         const pid = p ? mine.get(p.pair) : undefined;
-        if (pid !== undefined) return `pid ${pid}: it is connected to the X server (pid ${server.pid}), which is not frozen with it`;
+        if (pid !== undefined) return { pid, why: `it is connected to the X server (pid ${server.pid}), which is not frozen with it` };
       }
     } finally {
       for (const h of handles) void ctx.client.wrap(h.type, h.handle).dropAsync().catch(() => {});
     }
   }
-  return "";
+  return null;
+}
+
+/**
+ * The members of a tree (`tree`, its root first, parents before children) to leave out of its freeze, by pid, each
+ * saying why: every member `bad` names, with everything below it. None (the tree is then frozen whole or not at all) if
+ * the root is bad, if a bad one has ended (its parent would have to see it end as it did), or if no member kept is a
+ * process without threads, whose image can stand in for a lost one at the thaw (`single`).
+ */
+function leaveOut(tree: number[], list: { pid: number; ppid: number }[], bad: Map<number, string>, single: (pid: number) => boolean): Map<number, string> {
+  const out = new Map<number, string>();
+  if (bad.size === 0 || bad.has(tree[0]!)) return out;
+  for (const pid of tree) {
+    const why = bad.get(pid);
+    if (!why || out.has(pid)) continue;
+    if (/^it (has )?ended$/.test(why)) return new Map();
+    const below = [pid];
+    for (let i = 0; i < below.length; i++) for (const p of list) if (p.ppid === below[i] && !below.includes(p.pid)) below.push(p.pid);
+    for (const p of below) out.set(p, `pid ${pid}: ${why}`);
+  }
+  return tree.some((p) => !out.has(p) && single(p)) ? out : new Map();
+}
+
+/** The dry run of `leaveOut` for a suspend's form: by the kernel's rules, and the X server's connections, without freezing. */
+async function apart(ctx: Ctx, hooks: CheckpointHooks, pids: number[]): Promise<[number, string][]> {
+  const list = await (await ctx.lookup("ossys:kernel/process@0.2")).listAsync();
+  const bad = new Map(pids.slice(1).flatMap((pid) => { const why = hooks.freezable(pid); return why ? [[pid, why] as const] : []; }));
+  // (What each holds is looked at only while an X server runs apart from the tree.)
+  const x11 = list.some((p) => !pids.includes(p.pid) && X_SERVER.test(p.args[0] ?? p.name));
+  for (;;) {
+    const lost = leaveOut(pids, list, bad, (pid) => list.find((p) => p.pid === pid)?.threads === 1);
+    if (bad.size && !lost.size) return [];
+    if (!x11) return [...lost];
+    const kept = pids.filter((p) => !lost.has(p));
+    const held = kept.flatMap((pid) => hooks.holds(pid).map((h) => ({ pid, h })));
+    let x;
+    try { x = await apartFromX(ctx, hooks, kept, held.map(({ pid, h }) => ({ pid, rep: h.rep }))); } finally { for (const { h } of held) void ctx.client.wrap(h.type, h.handle).dropAsync().catch(() => {}); }
+    if (!x || x.pid === pids[0] || bad.has(x.pid)) return [...lost];
+    bad.set(x.pid, x.why);
+  }
 }
 
 /** Why one object a process holds could not be put back, or "": `object`'s rules, without what the process's personality says of it. */
@@ -244,6 +294,7 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
   // (The services' processes: their standard output and error are the Services module's, given again at the thaw.)
   const services = new Set(await ctx.lookup("ossys:system/services@0.3").then(async (s) => (await s.listAsync()).map((x) => x.pid).filter((pid) => pid > 0), () => []));
   const objects = new Map<object, number>(), pipes = new Map<object, number>(), pairs = new Map<object, number>(), terminals = new Set<bigint>(), ptys = new Set<number>();
+  const gone = new Map<number, { pid: number; why: string }[]>();
   for (const root of roots) {
     const tree = [root];
     for (let i = 0; i < tree.length; i++) for (const p of list) if (p.ppid === tree[i] && !tree.includes(p.pid)) tree.push(p.pid);
@@ -257,13 +308,29 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
       more = [];
       for (let i = 0; i < tree.length; i++) for (const p of list) if (p.ppid === tree[i] && !tree.includes(p.pid)) { tree.push(p.pid); more.push(p.pid); }
     }
-    const done = got.flatMap((g) => (g.r.ok ? [g.r.value] : []));
-    for (const f of done) for (const h of f.handles) if (!lent.some((s) => s.handle === h.handle)) lent.push(ctx.client.wrap(h.type, h.handle));
+    let done = got.flatMap((g) => (g.r.ok ? [g.r.value] : []));
+    // Members that could not be frozen are left out, with all below them, where what is left can stand without them.
+    const bad = new Map(got.flatMap((g) => (g.r.ok ? [] : [[g.pid, g.r.error] as const])));
+    const single = (pid: number) => done.some((f) => f.state.pid === pid && !f.threads?.length);
+    let lost = leaveOut(tree, list, bad, single);
     const failed = got.find((g) => !g.r.ok);
-    let why = failed && !failed.r.ok ? `pid ${failed.pid}: ${failed.r.error}` : "";
-    const before = { objects: snap.objects.length, pipes: snap.pipes.length, pairs: snap.pairs!.length, processes: snap.processes.length, terminals: new Set(terminals), ptys: new Set(ptys) };
+    let why = bad.size && !lost.size && failed && !failed.r.ok ? `pid ${failed.pid}: ${failed.r.error}` : "";
     // (An X server frozen already in this freeze, a tree before this one, is frozen with it: the X service's.)
-    if (!why) why = await apartFromX(ctx, hooks, [...tree, ...frozen], done.flatMap((f) => f.handles.map((h) => ({ pid: f.state.pid, rep: h.rep }))));
+    while (!why) {
+      const x = await apartFromX(ctx, hooks, [...tree.filter((p) => !lost.has(p)), ...frozen], done.flatMap((f) => (lost.has(f.state.pid) ? [] : f.handles.map((h) => ({ pid: f.state.pid, rep: h.rep })))));
+      if (!x) break;
+      if (x.pid === root || bad.has(x.pid)) { why = `pid ${x.pid}: ${x.why}`; break; }
+      bad.set(x.pid, x.why);
+      lost = leaveOut(tree, list, bad, single);
+      if (!lost.size) why = `pid ${x.pid}: ${x.why}`;
+    }
+    if (!why && lost.size) {
+      // (Those left out carry on, frozen or not, and nothing of theirs is lent.)
+      for (const f of done) if (lost.has(f.state.pid)) { hooks.release(f.state.pid, true); for (const h of f.handles) void ctx.client.wrap(h.type, h.handle).dropAsync().catch(() => {}); }
+      done = done.filter((f) => !lost.has(f.state.pid));
+    }
+    for (const f of done) for (const h of f.handles) if (!lent.some((s) => s.handle === h.handle)) lent.push(ctx.client.wrap(h.type, h.handle));
+    const before = { objects: snap.objects.length, pipes: snap.pipes.length, pairs: snap.pairs!.length, processes: snap.processes.length, terminals: new Set(terminals), ptys: new Set(ptys) };
     if (!why) {
       try {
         for (const f of done) snap.processes.push(await describe(ctx, hooks, f, snap, objects, { pipes, pairs }, terminals, ptys, !!how.terminal, services.has(f.state.pid)));
@@ -286,8 +353,13 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
       snap.again.push({ pid: root, args, why });
       continue;
     }
-    frozen.push(...tree);
-    snap.trees.push({ root, pids: tree, ...(how.tags?.has(root) ? { tag: how.tags.get(root)! } : {}) });
+    const pids = tree.filter((p) => !lost.has(p));
+    frozen.push(...pids);
+    // (A stand-in for each left out whose parent is kept: its pid, place among the groups, and a kept process's image.)
+    const donor = pids.find(single)!;
+    const stand = list.flatMap((p) => (lost.has(p.pid) && pids.includes(p.ppid) ? [{ pid: p.pid, ppid: p.ppid, pgid: p.group, sid: p.session, args: p.args, donor }] : []));
+    snap.trees.push({ root, pids, ...(how.tags?.has(root) ? { tag: how.tags.get(root)! } : {}), ...(stand.length ? { lost: stand } : {}) });
+    gone.set(root, [...lost].map(([pid, why]) => ({ pid, why })));
   }
   let released = false;
   const release = (carryOn: boolean) => {
@@ -297,7 +369,7 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
     for (const pid of frozen) hooks.release(pid, carryOn);
   };
   return {
-    exact: snap.trees.map((t) => ({ root: t.root, pids: [...t.pids] })),
+    exact: snap.trees.map((t) => ({ root: t.root, pids: [...t.pids], lost: gone.get(t.root) ?? [] })),
     again: snap.again,
     top: Math.max(0, ...frozen, ...snap.processes.flatMap((p) => p.tids ?? [])),
     release,
@@ -559,6 +631,8 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
   const ok = new Set<number>();
   for (const t of snap.trees) {
     let why = other;
+    const taken = t.lost?.find((l) => used.has(l.pid));
+    if (taken && !why) why = `pid ${taken.pid} is in use`;
     for (const p of snap.processes.filter((x) => t.pids.includes(x.state.pid))) {
       if (why) break;
       if ([p.state.pid, ...p.tids ?? []].some((n) => used.has(n))) { why = `pid ${p.state.pid} is in use`; break; }
@@ -650,27 +724,45 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
   for (const n of ptyNumbers) ptysOf(ctx.host)?.settle(n);
   const roots = new Set(snap.trees.map((t) => t.root));
   const back = new Set<number>();
+  let count = 0;
   for (const t of snap.trees) {
     if (!ok.has(t.root)) continue;
     const thawed: number[] = [];
+    // Those left out first, as stand-ins that do nothing (stopped, holding nothing, their stop already told), so that
+    // each parent finds its child there; hung up once the tree is made, the parent hears of it as of any child's end.
+    for (const l of t.lost ?? []) {
+      const d = snap.processes.find((x) => x.state.pid === l.donor)!;
+      const state: ProcessState = {
+        ...d.state, pid: l.pid, ppid: l.ppid, pgid: l.pgid, sid: l.sid, name: l.args[0] ?? d.state.name, args: l.args, detached: false,
+        caught: 0, ignored: 0, blocked: 0, caughtHigh: 0, ignoredHigh: 0, blockedHigh: 0, pending: 0, origins: [], queue: [],
+        stopped: true, stopSignal: 19, stopReported: true, continuedUnreported: false, cpu: 0, childUser: 0, childSystem: 0,
+      };
+      const r = await hooks.thaw({ state, image: { ...d.image, memory: whole(d.image.memory as KeptMemory, refs.get(d.state.pid) ?? null) }, program: programs.get(d.state.pid)!, handles: [], ...(d.bytes ? { carried: true } : {}) });
+      if (!r.ok) { ok.delete(t.root); trees.find((x) => x.root === t.root)!.why = `pid ${l.pid}: ${r.error}`; break; }
+      thawed.push(l.pid);
+    }
     // Children before their parents (the tree is kept root first): a parent that goes on at once must find its children there to wait for.
-    for (const p of snap.processes.filter((x) => t.pids.includes(x.state.pid)).reverse()) {
+    for (const p of ok.has(t.root) ? snap.processes.filter((x) => t.pids.includes(x.state.pid)).reverse() : []) {
       const image = { ...p.image, memory: whole(p.image.memory as KeptMemory, refs.get(p.state.pid) ?? null) };
       // The tree's root becomes the child of whoever asked for it (the Terminal that will look after its window).
       const state = how.parent !== undefined && roots.has(p.state.pid) ? { ...p.state, ppid: how.parent } : p.state;
       const r = await hooks.thaw({ state, image, program: programs.get(p.state.pid)!, handles: p.handles.flatMap(([n, o]) => (objects.has(o) ? [[n, objects.get(o)!.handle] as [number, number]] : [])), ...(p.bytes ? { carried: true } : {}), ...(p.tids ? { tids: p.tids } : {}) });
       if (!r.ok) {
-        // Never half thawed: what was made of the tree goes again.
-        for (const pid of thawed) await procs.killAsync(pid, 9).catch(() => {});
+        // Never half thawed: what was made of the tree goes again (below).
         ok.delete(t.root);
         trees.find((x) => x.root === t.root)!.why = `pid ${p.state.pid}: ${r.error}`;
         break;
       }
       thawed.push(p.state.pid);
       report.push(`Thawed: ${p.state.pid} (${p.program})`);
-      how.progress?.(report.length, all);
+      how.progress?.(++count, all);
     }
-    if (ok.has(t.root)) for (const pid of thawed) back.add(pid);
+    if (!ok.has(t.root)) { for (const pid of thawed) await procs.killAsync(pid, 9).catch(() => {}); continue; }
+    for (const l of t.lost ?? []) {
+      await procs.killAsync(l.pid, 1).catch(() => {});
+      report.push(`Hung up: ${l.pid} (${l.args[0] ?? "?"}), left out of the snapshot`);
+    }
+    for (const pid of thawed) if (!t.lost?.some((l) => l.pid === pid)) back.add(pid);
   }
   if (back.size) for (const [title, data] of snap.modules) await (await part(title))?.restore(data, hooks, back);
   // A terminal whose screen is not the size it was: its foreground hears of it, as on a resize.
