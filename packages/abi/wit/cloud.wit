@@ -1,4 +1,4 @@
-package ossys:fs@0.1.0;
+package ossys:fs@0.2.0;
 
 /// The user's storage as /home: the CloudFS module. Connecting is done by the page
 /// (the provider's own sign-in page, its tokens kept by the page, never by a program); once connected,
@@ -36,4 +36,9 @@ interface cloud {
   /// Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this
   /// browser forget the connection. False if none was connected.
   disconnect: func() -> bool;
+  /// Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are
+  /// listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it
+  /// asks first if the user did not just act). /home stays where it is. Answers at once, false for a
+  /// provider that cannot be offered here; how each folder stands is the option system.folders.
+  connect-folders: func(provider: string) -> bool;
 }

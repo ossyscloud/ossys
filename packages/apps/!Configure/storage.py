@@ -4,14 +4,16 @@ Two parts. Home: where /home is kept, in memory (lost on reload), in the user's 
 Drive (its folder OSSys) or OneDrive (its folder Apps/OSSys), or in a host folder (Chromium only: other browsers cannot keep a folder between visits), with Connect, Disconnect and
 Reconnect (when a token or the browser's permission has lapsed). Switching from one provider to another is
 Disconnect, then Connect. Folders: further folders mounted at paths of the user's, each a memory volume of its own, a
-folder of the cloud provider that holds /home, or a host folder (read only, or read and write), with Add..., Remove and Allow
-again (for host folders the browser wants allowed again after a reload).
+folder of a cloud provider (whichever holds /home, if any: a Google Drive folder at /home/abc while /home is in Dropbox),
+or a host folder (read only, or read and write), with Add..., Remove, Allow again (for host folders the browser wants
+allowed again after a reload) and Connect <provider> (for a cloud provider of a folder that this browser has not
+connected, or that wants connecting again: `connect-folders`, its own page in a window; /home stays as it is).
 
 Home's files are CloudFS's, asked through ossys:fs/cloud: `connect` (the page then does the connecting: the provider's
 own page in a window of the browser's, or the browser's folder chooser), `disconnect` (what waits is saved first, then
 /home is the memory volume again) and `status`. CloudFS keeps the read-only options system.home ("<provider> <state>
-<pending>") and system.home-offers (what may be offered here: the gate's word for the user, the app keys set, the
-browser) up to date, and the pane watches them, so it shows each change.
+<pending>") and system.home-offers (what may be offered here for /home: the gate's word for the user, the app keys set,
+the browser; then `+<id>` for each cloud provider a folder may be of) up to date, and the pane watches them, so it shows each change.
 
 The further folders are the stored option storage.folders, one to a line (FOLDERS_OPTION in
 packages/abi/src/cloud-files.ts): this pane changes it; the page hands the list to CloudFS, which mounts each and says
@@ -48,7 +50,7 @@ KINDS = {
                "A host folder: only Chrome, Edge and other Chromium browsers can keep one between visits.", "Host folder"),
 }
 PROVIDERS = KINDS
-# The cloud providers: connected by their own pages; a folder of one may be mounted while it holds /home.
+# The cloud providers: connected by their own pages; a folder of one may be mounted whatever holds /home.
 CLOUDS = ("dropbox", "gdrive", "onedrive")
 CONNECTED = ("online", "offline", "connecting", "reconnect")
 # Top-level names that are the system's (SYSTEM_TOPS in packages/abi/src/cloud-files.ts).
@@ -106,7 +108,7 @@ def mount_points():
 
 
 class Adder:
-    """The Add a folder window: the kind, its source (a size, a folder of the cloud provider that holds /home, or a host folder chosen by the browser's
+    """The Add a folder window: the kind, its source (a size, a folder of a cloud provider's, or a host folder chosen by the browser's
     chooser), and where it goes. `done(folder)` is told what to add."""
 
     def __init__(self, kinds, taken, done):
@@ -144,7 +146,8 @@ class Adder:
             out.append({"kind": "label", "name": "about", "label": "A volume in memory of its own: what is in it is lost when the page is reloaded."})
         elif kind in CLOUDS:
             out.append({"kind": "field", "name": "within", "label": f"Folder in {name_of(kind)}", "value": keep.get("within", "")})
-            out.append({"kind": "label", "name": "about", "label": "A folder in the one that is /home, made there if it is not; also seen in /home."})
+            out.append({"kind": "label", "name": "about", "label": f"A folder in OSSys's folder in your {name_of(kind)}, made there if it is not. "
+                        f"If {name_of(kind)} is not connected here, Connect {name_of(kind)} follows in the Storage section; /home stays where it is."})
         else:
             said = f"Chosen: '{self.chosen[1]}'" if self.chosen else "Choose... opens the browser's folder chooser."
             out.append({"kind": "label", "name": "chosen", "label": said})
@@ -255,7 +258,7 @@ class Form:
         """CloudFS's status, or None while it is not there (it is loaded just after the first screen)."""
         try:
             if self.cloud is None:
-                self.cloud = ossys.lookup("ossys:fs/cloud@0.1")
+                self.cloud = ossys.lookup("ossys:fs/cloud@0.2")
             return self.cloud.status()
         except Exception:  # (not loaded yet, or gone and loaded again: looked up afresh next time)
             self.cloud = None
@@ -263,6 +266,10 @@ class Form:
 
     def offers(self):
         return [p for p in wimp.get_option(OFFERS).split() if p in KINDS] or ["memory"]
+
+    def folder_offers(self):
+        """The cloud providers a further folder may be of here ("+<id>" in the offers)."""
+        return [w[1:] for w in wimp.get_option(OFFERS).split() if w.startswith("+") and w[1:] in CLOUDS]
 
     def now(self, s):
         """How /home stands, in a sentence."""
@@ -308,7 +315,8 @@ class Form:
             what = f"the host folder '{f['name']}'" + ("" if f["writable"] else ", read only")
         st, why = state or ("", "")
         how = {"mounted": "mounted", "allow": "waits to be allowed again: Allow again", "missing": "not in this browser: add it again here",
-               "waiting": f"waits for {name_of(f['kind'])} to hold Home", "refused": f"not mounted: {why}"}.get(st, "starting")
+               "connecting": f"connecting {name_of(f['kind'])}...", "connect": f"{why}: Connect {name_of(f['kind'])}",
+               "refused": f"not mounted: {why}"}.get(st, "starting")
         return f"{f['path']}: {what} ({how})."
 
     def controls(self):
@@ -348,6 +356,10 @@ class Form:
             out.append({"kind": "button", "name": "remove", "label": "Remove"})
         if any(states.get(f["path"], ("",))[0] == "allow" for f in folders) or state == "reconnect" and current == "folder":
             out.append({"kind": "button", "name": "allow", "label": "Allow again"})
+        # A cloud provider of a folder that is not connected here, or wants connecting again: its own Connect.
+        for kind in CLOUDS:
+            if any(f["kind"] == kind and states.get(f["path"], ("",))[0] == "connect" for f in folders):
+                out.append({"kind": "button", "name": f"connect-{kind}", "label": f"Connect {name_of(kind)}"})
         out.append({"kind": "button", "name": "add", "label": "Add..."})
         can_connect = self.chosen != "memory" and s is not None and not (self.chosen == current and connected)
         out.append({"kind": "button", "name": "disconnect", "label": "Disconnect", "value": "" if connected else "disabled"})
@@ -375,11 +387,9 @@ class Form:
     # --- What it does ---------------------------------------------------------------------------------------
 
     def kinds_to_add(self):
-        """What may be added here: memory always; host folders where the browser keeps them; a folder of the cloud provider that holds /home."""
-        s = self.status()
-        offers = self.offers()
-        cloud = s["provider"] if s is not None and s["provider"] in CLOUDS and s["state"] in ("online", "offline") else None
-        return [k for k in ADD_KINDS if k[1] == "memory" or (k[1] == "folder" and "folder" in offers) or k[1] == cloud]
+        """What may be added here: memory always; host folders where the browser keeps them; a folder of each cloud provider this OSSys can connect."""
+        offers, clouds = self.offers(), self.folder_offers()
+        return [k for k in ADD_KINDS if k[1] == "memory" or (k[1] == "folder" and "folder" in offers) or k[1] in clouds]
 
     def added(self, folder):
         folders = [f for f in self.folders() if f["path"] != folder["path"]] + [folder]
@@ -404,6 +414,11 @@ class Form:
             return
         s = self.status()
         if s is None or self.cloud is None:
+            return
+        if what.startswith("connect-") and what[8:] in CLOUDS:
+            # (Its own page, within this click; /home stays as it is.)
+            if not self.cloud.connect_folders(what[8:]):
+                wimp.create_box("Message from Configure", f"{name_of(what[8:])} cannot be connected here.")
             return
         current = s["provider"] if s["state"] in CONNECTED else ""
         if what == "disconnect" or (what == "connect" and self.chosen == "memory"):

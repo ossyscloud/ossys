@@ -53,7 +53,7 @@ export type CloudWriteMode = { update: string } | "add" | "overwrite";
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 
 /** Where a provider is (a test's stand-in is somewhere else). Each provider's own fields. */
-export type CloudEndpoints = { authorize: string; api: string; content?: string; notify?: string; token?: string };
+export type CloudEndpoints = { authorize: string; api: string; content?: string; notify?: string; token?: string; revoke?: string };
 
 export interface CloudProvider {
   /** As the user sees it, in messages ("Dropbox"). */

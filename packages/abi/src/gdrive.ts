@@ -16,7 +16,7 @@
 import { callApi, CloudError, tokenCall, bodyOf, type CallContext, type CloudEndpoints, type CloudEntry, type CloudOAuth, type CloudPage, type CloudProvider, type CloudSpace, type CloudWriteMode, type Fetch } from "./cloud-provider.ts";
 import { dirOf, IdIndex, type IdChange, type IdItem } from "./cloud-ids.ts";
 
-export const GDRIVE: CloudEndpoints = { authorize: "https://accounts.google.com/o/oauth2/v2/auth", api: "https://www.googleapis.com", token: "https://oauth2.googleapis.com/token" };
+export const GDRIVE: CloudEndpoints = { authorize: "https://accounts.google.com/o/oauth2/v2/auth", api: "https://www.googleapis.com", token: "https://oauth2.googleapis.com/token", revoke: "https://oauth2.googleapis.com/revoke" };
 /** The scopes: OSSys's own files only (the default), or the whole Drive. */
 export const GDRIVE_SCOPES = { file: "https://www.googleapis.com/auth/drive.file", drive: "https://www.googleapis.com/auth/drive" } as const;
 /** /home's folder, at the top of My Drive. */
@@ -362,7 +362,10 @@ export class GoogleDrive implements CloudProvider {
   restore(state: unknown): void { this.#ids.restore(state); }
 }
 
-/** Connecting Google Drive: Google's own page, a code with PKCE. Google asks a web client for its secret too (configuration), where it has one. */
+/**
+ * Connecting Google Drive: Google's own page, a code with PKCE. Google asks a web client for its secret too: given by
+ * configuration where it is, or added by the token exchange named as `token` (the sign-in gate's, which holds the user's own).
+ */
 export const gdriveOAuth: CloudOAuth = {
   authorizeUrl(e, client, redirect, challenge, state) {
     const q = new URLSearchParams({
@@ -378,7 +381,8 @@ export const gdriveOAuth: CloudOAuth = {
     return tokenCall(fetch, e.token!, { grant_type: "refresh_token", refresh_token: refresh, client_id: client.id, ...(client.secret ? { client_secret: client.secret } : {}) }, "Google Drive");
   },
   async revoke(fetch, e, _client, tokens) {
-    const revoke = e.token!.replace(/\/token$/, "/revoke");
+    // (Google's own address even where the tokens come by an exchange of the site's, which revokes nothing.)
+    const revoke = e.revoke ?? e.token!.replace(/\/token$/, "/revoke");
     await fetch(revoke, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: tokens.refresh ?? tokens.access }).toString() }).catch(() => {});
   },
   async whoIs(fetch, e, access) {

@@ -5,6 +5,7 @@
 // session has ended; and, at a start, the chooser: a card over the desktop, before it
 // is first shown where sessions may be kept, offering those the Filer lists; the Filer deletes and resumes them. This
 // file is loaded only when a session is suspended, or at a start where sessions may be kept or the Filer finds some.
+import { isCloudKind, STORAGE_KINDS } from "@ossys/abi";
 import type { Exact, LaidOut } from "./desktop.ts";
 
 declare const __OSSYS_BUILD__: string | undefined;
@@ -198,13 +199,17 @@ class Bar {
 
 /**
  * A suspend's stages, by where /home is kept. Shares by the time each typically takes:
- * freezing, compressing and sealing the programs (not measured); with Dropbox, their upload (bytes sent of those to
- * send); the memory volumes' files written (bytes of the Filer's); their upload (bytes); and session.json (not measured).
+ * freezing, compressing and sealing the programs (not measured); with a cloud provider (Dropbox, Google Drive, OneDrive),
+ * their upload (bytes sent of those to send); the memory volumes' files written (bytes of the Filer's); their upload
+ * (bytes); and session.json (not measured).
  */
-const SUSPEND_DROPBOX: readonly Stage[] = [
-  ["freeze", "Freezing the programs", 0.2], ["programs", "Saving the programs to Dropbox", 0.45],
-  ["files", "Keeping the files", 0.05], ["upload", "Saving the files to Dropbox", 0.15], ["finish", "Finishing", 0.15],
-];
+const suspendCloud = (provider: string): readonly Stage[] => {
+  const name = STORAGE_KINDS.find((k) => k.id === provider)?.name ?? provider;
+  return [
+    ["freeze", "Freezing the programs", 0.2], ["programs", `Saving the programs to ${name}`, 0.45],
+    ["files", "Keeping the files", 0.05], ["upload", `Saving the files to ${name}`, 0.15], ["finish", "Finishing", 0.15],
+  ];
+};
 const SUSPEND_HERE: readonly Stage[] = [["freeze", "Freezing and keeping the programs", 0.5], ["files", "Keeping the files", 0.35], ["finish", "Finishing", 0.15]];
 /**
  * A resume's: the session marked as taken (not measured), fetched (bytes of the session's size, as CloudFS fetches
@@ -244,7 +249,7 @@ export function waiting(word: string, home?: { provider: string; unsaved: number
     if (!suspendBar || !box.contains(suspendBar.el)) {
       suspendHome = home?.provider ?? "";
       Object.assign(saved, { sent: 0, left: home?.unsaved ?? 0, from: 0 });
-      suspendBar = new Bar(suspendHome === "dropbox" ? SUSPEND_DROPBOX : SUSPEND_HERE, "Suspending the session");
+      suspendBar = new Bar(isCloudKind(suspendHome) ? suspendCloud(suspendHome) : SUSPEND_HERE, "Suspending the session");
       const card = el("div", "card");
       card.append(logo(), el("h1", "", waitingFor ? `Suspending session '${waitingFor}'` : "Suspending the session"), el("div", "details", "Keeping its programs and windows. Please leave this page open."), suspendBar.el);
       box.replaceChildren(card);
@@ -255,7 +260,7 @@ export function waiting(word: string, home?: { provider: string; unsaved: number
       const [done = 0, total = 0] = word.split(" ").slice(1).map(Number);
       bar.enter("files");
       bar.part(total > 0 ? done / total : 1);
-      if (done >= total && suspendHome !== "dropbox") bar.enter("finish");
+      if (done >= total && !isCloudKind(suspendHome)) bar.enter("finish");
     } else if (word === "uploading") {
       box.querySelector(".details")!.textContent = "Waiting for your home to finish uploading. Please leave this page open.";
       saved.from = saved.sent;
@@ -282,7 +287,7 @@ export function waiting(word: string, home?: { provider: string; unsaved: number
 }
 
 /**
- * What the storage says as it saves: how many wait, and their bytes. While a suspend's card is up, with Dropbox, the
+ * What the storage says as it saves: how many wait, and their bytes. While a suspend's card is up, with a cloud provider, the
  * programs' upload is the bytes saved once some are to be (only the frozen programs are written while they are
  * frozen), and the files' upload from the Filer's "uploading" until nothing waits.
  */
@@ -292,7 +297,7 @@ export function saving(pending: number, bytes: number): void {
   if (pending === 0) bytes = 0;
   if (bytes < saved.left) saved.sent += saved.left - bytes;
   saved.left = bytes;
-  if (bar.stage === "freeze" && bytes > 0 && suspendHome === "dropbox") { saved.from = saved.sent; bar.enter("programs"); }
+  if (bar.stage === "freeze" && bytes > 0 && isCloudKind(suspendHome)) { saved.from = saved.sent; bar.enter("programs"); }
   if (bar.stage === "programs" || bar.stage === "upload") bar.part(uploaded());
   if (bar.stage === "upload" && pending === 0) bar.enter("finish");
 }
@@ -502,7 +507,7 @@ export function homeless(): void {
 
 /**
  * Resume chosen: the card says "Resuming session '<name>'" at once, before the Filer is told (which first marks the
- * session taken, a write that waits for the upload to Dropbox), so nothing more can be pressed; the Filer's refusal
+ * session taken, a write that waits for its upload to a cloud provider), so nothing more can be pressed; the Filer's refusal
  * (an offer again, with why or its question) brings the list back.
  */
 function resumeNow(name: string, word: string): void {

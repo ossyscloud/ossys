@@ -5,7 +5,8 @@
 // its entry in the connectors below: the cloud providers alike (CLOUDS), and a host folder.
 //
 // Dropbox, Google Drive and OneDrive. The page is the provider's OAuth client (a public client with PKCE; Google also
-// asks for its web client's secret, where configuration gives one, or the code is taken to a token exchange of the
+// asks for its web client's secret: behind a sign-in gate that holds the user's own Google client, the gate's token
+// exchange adds it, so it never reaches the page; otherwise configuration gives one, or names a token exchange of the
 // site's own). Connecting opens the provider's own page in a window of the browser's, at once if the user has just
 // acted (their click in Configure), otherwise after asking; the provider sends that window back to
 // /oauth/callback.html, which hands the code to this page on the
@@ -13,7 +14,9 @@
 // exchanges it for tokens. The refresh token is remembered in this browser ("remember this device", by
 // design), in IndexedDB, encrypted under a key that cannot be read out (a non-extractable WebCrypto key in the
 // same store): a script of the page can still use it, but its bytes cannot be copied out of the store as text.
-// Access tokens go to CloudFS's worker, and to nothing else: no program sees one.
+// Access tokens go to CloudFS's worker, and to nothing else: no program sees one. Each provider is a connection of its
+// own, its tokens remembered under its word: the one that holds /home, and any connected for further folders only
+// (remembered as such, so never taken for /home at the next start), which CloudFS asks for when a folder of it is wanted.
 //
 // A host folder (Chromium: showDirectoryPicker, read and write). Its handle is remembered in the same store; at the
 // next visit the browser may want it allowed again, which only a click can do: /home then stays in memory, and the
@@ -21,7 +24,7 @@
 // to CloudFS's worker, which mounts it at /home through HostFS's tree; no program sees the handle.
 //
 // Further folders: the stored option storage.folders lists folders to be
-// mounted at paths of the user's: memory volumes, Dropbox folders and host folders. A host folder is chosen by the
+// mounted at paths of the user's: memory volumes, cloud providers' folders and host folders. A host folder is chosen by the
 // browser's chooser (choose-from-host "mount", which a program such as Configure asks for) and kept here by a number,
 // `mount:<number>`; the list, with the handles of those this browser has and whether the browser allows each now,
 // goes to CloudFS whenever it or a permission changes, and CloudFS mounts them. Handles the list no longer names are
@@ -34,7 +37,7 @@
 //
 // While anything waits to be saved the page shows "Saving to <provider>…", warns before the tab is closed, and
 // holds Restart and Shutdown until it is saved (`flush`, ten seconds at most).
-import type { BaseStore } from "./base.ts";
+import { GATE_GDRIVE_TOKEN, type BaseStore } from "./base.ts";
 import {
   CloudError, DROPBOX, dropboxOAuth, FOLDERS_OPTION, GDRIVE, GDRIVE_SCOPES, gdriveOAuth, HOME_PROVIDERS, ONEDRIVE, onedriveOAuth, parseFolders, pkce,
   type CloudClient, type CloudEndpoints, type CloudOAuth, type CloudTokens, type DropboxEndpoints, type FromCloudFs, type HandedFolder, type StorageFolder, type ToCloudFs,
@@ -79,9 +82,16 @@ interface Cloud { oauth: CloudOAuth; client: CloudClient; endpoints: CloudEndpoi
 const env = (name: string) => (import.meta.env as Record<string, string | undefined>)[name] || undefined;
 
 /**
+ * The Google client the sign-in gate holds for this user (its id; the gate adds the secret to every token request, at
+ * GATE_GDRIVE_TOKEN): as the gate last said, or as a connection remembered here was made with ("" none known).
+ */
+let gateGoogle = "";
+
+/**
  * Each cloud provider's settings, from configuration at build time (VITE_OSSYS_DROPBOX_APP_KEY; VITE_OSSYS_GDRIVE_CLIENT_ID,
  * with VITE_OSSYS_GDRIVE_CLIENT_SECRET or VITE_OSSYS_GDRIVE_TOKEN_URL, and VITE_OSSYS_GDRIVE_SCOPE; VITE_OSSYS_ONEDRIVE_CLIENT_ID
- * and VITE_OSSYS_ONEDRIVE_TENANT); null where this OSSys is not set up for it. In development a test may name a stand-in.
+ * and VITE_OSSYS_ONEDRIVE_TENANT); Google's by the gate first, where it holds the user's own client; null where this
+ * OSSys is not set up for it. In development a test may name a stand-in.
  */
 const CLOUDS: Record<string, () => Cloud | null> = {
   dropbox() {
@@ -94,6 +104,7 @@ const CLOUDS: Record<string, () => Cloud | null> = {
     const d = dev()?.gdrive, scope = env("VITE_OSSYS_GDRIVE_SCOPE") === "drive" ? GDRIVE_SCOPES.drive : GDRIVE_SCOPES.file;
     const asks = "OSSys asks to connect your Google Drive: Google's own page opens in a new window, where you allow OSSys the files it makes there. Its folder OSSys, at the top of your My Drive, is then /home.";
     if (d?.clientId) return { oauth: gdriveOAuth, client: { id: d.clientId, scope }, endpoints: { ...GDRIVE, ...d } as CloudEndpoints, asks };
+    if (gateGoogle) return { oauth: gdriveOAuth, client: { id: gateGoogle, scope }, endpoints: { ...GDRIVE, token: GATE_GDRIVE_TOKEN }, asks };
     const id = env("VITE_OSSYS_GDRIVE_CLIENT_ID"), secret = env("VITE_OSSYS_GDRIVE_CLIENT_SECRET"), token = env("VITE_OSSYS_GDRIVE_TOKEN_URL");
     return id ? { oauth: gdriveOAuth, client: { id, scope, ...(secret ? { secret } : {}) }, endpoints: { ...GDRIVE, ...(token ? { token } : {}) }, asks } : null;
   },
@@ -139,23 +150,33 @@ function store<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBReque
   });
 }
 
-/** What is remembered of a cloud provider's connection (under its word): whose, and the refresh token, sealed. */
-interface Remembered { account: string; name: string; key: CryptoKey; iv: Uint8Array; sealed: ArrayBuffer }
+/**
+ * What is remembered of a cloud provider's connection (under its word): whose, and the refresh token, sealed; whether it
+ * holds /home (absent: it does, as every one remembered before folders could be another provider's), and the gate's
+ * Google client it was made with, if it was.
+ */
+interface Remembered { account: string; name: string; key: CryptoKey; iv: Uint8Array; sealed: ArrayBuffer; home?: boolean; gateClient?: string }
+/**
+ * A cloud provider's connection on this page: its access token (null until had), the refresh token, who (`name`, and the
+ * account's id as last known, `kept`), a renewal under way, whether it holds /home, and the gate's Google client it was
+ * made with.
+ */
+interface Conn { access: CloudTokens | null; refresh: string | null; name: string; kept: string; renewing: Promise<void> | null; home: boolean; gateClient?: string }
 /** What is remembered of a folder: its handle and name. */
 interface KeptFolder { handle: DirHandle; name: string }
 
-async function remember(provider: string, tokens: CloudTokens, name: string): Promise<void> {
+async function remember(provider: string, c: { account: string; refresh: string; name: string; home: boolean; gateClient?: string }): Promise<void> {
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(tokens.refresh ?? ""));
-  await store("readwrite", (s) => s.put({ account: tokens.account, name, key, iv, sealed } satisfies Remembered, provider));
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(c.refresh));
+  await store("readwrite", (s) => s.put({ account: c.account, name: c.name, key, iv, sealed, home: c.home, ...(c.gateClient ? { gateClient: c.gateClient } : {}) } satisfies Remembered, provider));
 }
-async function remembered(provider: string): Promise<{ account: string; name: string; refresh: string } | null> {
+async function remembered(provider: string): Promise<{ account: string; name: string; refresh: string; home: boolean; gateClient?: string } | null> {
   try {
     const r = await store("readonly", (s) => s.get(provider)) as Remembered | undefined;
     if (!r) return null;
     const refresh = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: r.iv as Uint8Array<ArrayBuffer> }, r.key, r.sealed));
-    return refresh ? { account: r.account, name: r.name, refresh } : null;
+    return refresh ? { account: r.account, name: r.name, refresh, home: r.home !== false, ...(r.gateClient ? { gateClient: r.gateClient } : {}) } : null;
   } catch { return null; }
 }
 const keptFolder = async (): Promise<KeptFolder | null> => {
@@ -198,15 +219,13 @@ export class Storage {
   readonly #base: BaseStore;
   #port: MessagePort | null = null;
   #suggested = "";
-  /** The provider connected on this page ("" none); the cloud provider whose tokens are held (or being had). */
+  /** The provider connected on this page as /home ("" none); the cloud provider whose connection holds /home (or is being had for it). */
   #provider = "";
   #cloud = "";
-  #access: CloudTokens | null = null;
-  #refresh: string | null = null;
-  #name = "";
-  /** Whose connection this browser remembers (for the copy kept here, offline). */
-  #kept = "";
-  #renewing: Promise<void> | null = null;
+  /** Each cloud provider's connection, by its word: /home's, and those for further folders only. */
+  readonly #conns = new Map<string, Conn>();
+  /** What each provider said it has still to save (only those with something). */
+  readonly #savingBy = new Map<string, { pending: number; bytes: number; waiting: boolean }>();
   /** The folder of the computer that is /home (or is remembered for it, not yet allowed again). */
   #folder: KeptFolder | null = null;
   #pending = 0;
@@ -239,7 +258,7 @@ export class Storage {
     this.#connectors = {
       ...Object.fromEntries(Object.entries(CLOUDS).map(([id, cloud]): [string, Connector] => [id, {
         ready: () => cloud() !== null,
-        resume: () => this.#resumeCloud(id),
+        resume: () => this.#resumeCloud(id, true),
         connect: () => this.#connectCloud(id),
         disconnect: () => this.#disconnectCloud(id),
       }])),
@@ -258,8 +277,8 @@ export class Storage {
     this.#port = port;
     port.onmessage = (e: MessageEvent<FromCloudFs>) => void this.#heard(e.data);
     // (A CloudFS started afresh while connected is handed the connection again; it then does not resume by itself.)
-    if (this.#access) this.#sendToken(this.#access);
-    else if (this.#provider === "folder" && this.#folder) this.#post({ op: "folder", handle: this.#folder.handle, name: this.#folder.name });
+    for (const [id, c] of this.#conns) if (c.access) this.#sendToken(id, c.access);
+    if (this.#provider === "folder" && this.#folder) this.#post({ op: "folder", handle: this.#folder.handle, name: this.#folder.name });
     this.#hello();
     this.#foldersText = null;
     void this.#sendFolders();
@@ -276,7 +295,13 @@ export class Storage {
 
   /** The first screen is up: the base record is asked which provider this user's is (the gate's word; none without a gate). */
   shown(): void {
-    void this.#base.refresh().then((base) => { if (base) { this.#suggested = base.home; this.#hello(); this.#offerHome(); } });
+    void this.#base.refresh().then((base) => {
+      if (!base) return;
+      this.#suggested = base.home;
+      gateGoogle = base.google;
+      this.#hello();
+      this.#offerHome();
+    });
   }
 
   /**
@@ -308,31 +333,56 @@ export class Storage {
     this.#post({ op: "hello", suggested: this.#suggested, ready, guest: guest() });
   }
   #post(m: ToCloudFs): void { this.#port?.postMessage(m); }
-  /** (`asking`: a question about it follows at once, or after a moment, as a host folder's to allow again.) */
-  #none(why: "reconnect" | "offline" | "none" | "cancelled", provider = this.#cloud || "dropbox", name?: string, asking = false): void {
-    this.#post({ op: "no-token", why, account: this.#access?.account ?? this.#kept, endpoints: CLOUDS[provider]?.()?.endpoints ?? DROPBOX, provider, ...(name ? { name } : {}) });
-    if (!asking) this.#ui.homeless?.(why === "none");
+  /**
+   * (`asking`: a question about it follows at once, or after a moment, as a host folder's to allow again. `folders`: said
+   * of a connection for further folders only, which /home does not wait for.)
+   */
+  #none(why: "reconnect" | "offline" | "none" | "cancelled", provider = this.#cloud || "dropbox", name?: string, asking = false, folders = false): void {
+    const c = this.#conns.get(provider);
+    this.#post({ op: "no-token", why, account: c?.access?.account ?? c?.kept ?? "", endpoints: CLOUDS[provider]?.()?.endpoints ?? DROPBOX, provider, ...(name ? { name } : {}), ...(folders ? { folders } : {}) });
+    if (!asking && !folders) this.#ui.homeless?.(why === "none");
   }
 
   async #heard(m: FromCloudFs): Promise<void> {
     if (m.op === "connect") {
-      if (guest()) return this.#none("cancelled", m.provider || "dropbox");
+      if (guest()) return this.#none("cancelled", m.provider || "dropbox", undefined, false, m.folders);
+      if (m.folders) {
+        // (For further folders only: by what this browser remembers of it, or its own page; /home stays as it is.)
+        if (m.remembered) return void (await this.#resumeCloud(m.provider, false) || this.#none("none", m.provider, undefined, false, true));
+        return CLOUDS[m.provider]?.() ? this.#connectCloud(m.provider, false) : this.#none("cancelled", m.provider, undefined, false, true);
+      }
       if (m.remembered) {
-        for (const c of Object.values(this.#connectors)) if (c.ready() && await c.resume()) { this.#remembered = true; return; }
+        // (A cloud provider remembered for folders only is passed over; one made with the gate's Google client is ready before the gate answers.)
+        for (const [id, c] of Object.entries(this.#connectors)) if ((c.ready() || id in CLOUDS) && await c.resume()) { this.#remembered = true; return; }
         this.#remembered = false;
         this.#none("none");
         return this.#offerHome();
       }
+      // (Connected already, for further folders: it now holds /home too, and is remembered so.)
+      const held = this.#conns.get(m.provider);
+      if (held?.access && !held.home) {
+        held.home = true;
+        this.#cloud = m.provider;
+        if (held.refresh) void this.#rememberConn(m.provider, held).catch(() => {});
+        return this.#took(m.provider, held.access);
+      }
       const c = this.#connectors[m.provider];
       return c?.ready() ? c.connect() : this.#none("cancelled", m.provider);
     }
-    if (m.op === "token-please") return this.#renew(m.stale);
+    if (m.op === "token-please") return this.#renew(m.provider ?? "dropbox", m.stale);
     if (m.op === "disconnect") {
-      const c = this.#connectors[m.provider || this.#provider];
-      this.#provider = "";
-      return c?.disconnect();
+      const id = m.provider || this.#provider;
+      if (id === this.#provider) this.#provider = "";
+      this.#savingBy.delete(id);
+      return this.#connectors[id]?.disconnect();
     }
     if (m.op === "saving") {
+      const from = m.provider ?? "dropbox";
+      if (m.pending === 0) this.#savingBy.delete(from);
+      else this.#savingBy.set(from, { pending: m.pending, bytes: m.bytes, waiting: m.waiting });
+      // (Every provider's together: the notice says which.)
+      const all = [...this.#savingBy.values()];
+      m = { ...m, pending: all.reduce((n, x) => n + x.pending, 0), bytes: all.reduce((n, x) => n + x.bytes, 0), waiting: all.some((x) => x.waiting) };
       this.#pending = m.pending;
       // (What is added while saving goes on raises the total; all saved, the next notice counts from nothing.)
       if (m.pending === 0) this.#all = { items: 0, bytes: 0 };
@@ -342,7 +392,7 @@ export class Storage {
       }
       this.#left = { items: m.pending, bytes: m.bytes };
       this.#waiting = m.waiting;
-      if (m.failed.length) this.#ui.tell("Storage", `These could not be saved to ${nameOf(this.#provider)}:\n\n${m.failed.join("\n")}`);
+      if (m.failed.length) this.#ui.tell("Storage", `These could not be saved to ${nameOf(from)}:\n\n${m.failed.join("\n")}`);
       this.onSaving?.(m.pending, m.bytes);
       return this.#show();
     }
@@ -363,7 +413,8 @@ export class Storage {
       const parts: string[] = [];
       if (items > 1) parts.push(`${items - this.#left.items} of ${items}`);
       if (bytes >= MB) parts.push(`${megabytes(bytes - this.#left.bytes)} of ${megabytes(bytes)} MB`);
-      const text = `${this.#waiting ? "Waiting to save" : "Saving"} to ${nameOf(this.#provider || this.#cloud || "dropbox")}…${parts.length ? ` ${parts.join(" · ")}` : ""}`;
+      const to = [...this.#savingBy.keys()].map(nameOf).join(" and ") || nameOf(this.#provider || this.#cloud || "dropbox");
+      const text = `${this.#waiting ? "Waiting to save" : "Saving"} to ${to}…${parts.length ? ` ${parts.join(" · ")}` : ""}`;
       if (el.textContent !== text) el.textContent = text;
       const done = bytes >= MB ? 1 - this.#left.bytes / bytes : items > 1 ? 1 - this.#left.items / items : 0;
       el.style.setProperty("--done", `${Math.round(done * 100)}%`);
@@ -378,99 +429,115 @@ export class Storage {
 
   // --- The cloud providers ------------------------------------------------------------------------------
 
-  /** At start-up: connected again by what this browser remembers of `id`, if anything. */
-  async #resumeCloud(id: string): Promise<boolean> {
-    const kept = CLOUDS[id]?.() ? await remembered(id) : null;
-    if (!kept) return false;
-    this.#cloud = id;
-    this.#refresh = kept.refresh;
-    this.#name = kept.name;
-    this.#kept = kept.account;
-    await this.#renew();
+  /**
+   * Connected again by what this browser remembers of `id`, if anything: as /home (`home`; one remembered for further
+   * folders only is not), or for further folders.
+   */
+  async #resumeCloud(id: string, home: boolean): Promise<boolean> {
+    const kept = await remembered(id);
+    if (!kept || (home && !kept.home)) return false;
+    // (Made with the gate's Google client: that client again, before the gate has answered.)
+    if (id === "gdrive" && kept.gateClient && !gateGoogle) gateGoogle = kept.gateClient;
+    if (!CLOUDS[id]?.()) return false;
+    this.#conns.set(id, { access: null, refresh: kept.refresh, name: kept.name, kept: kept.account, renewing: null, home, ...(kept.gateClient ? { gateClient: kept.gateClient } : {}) });
+    if (home) this.#cloud = id;
+    await this.#renew(id);
     return true;
   }
 
-  #sendToken(t: CloudTokens): void {
-    this.#post({ op: "token", token: t.access, account: t.account, name: this.#name, endpoints: CLOUDS[this.#cloud]!()!.endpoints, ...(this.#cloud !== "dropbox" ? { provider: this.#cloud } : {}) });
+  #rememberConn(id: string, c: Conn): Promise<void> {
+    return remember(id, { account: c.kept, refresh: c.refresh ?? "", name: c.name, home: c.home, ...(c.gateClient ? { gateClient: c.gateClient } : {}) });
   }
 
-  /** A new access token from the refresh token, to CloudFS (or why there is none). */
-  #renew(stale?: string): Promise<void> {
-    if (this.#access && this.#access.access !== stale && this.#access.expires > Date.now() + 60_000) {
-      this.#sendToken(this.#access);
+  #sendToken(id: string, t: CloudTokens): void {
+    const c = this.#conns.get(id);
+    this.#post({ op: "token", token: t.access, account: t.account, name: c?.name ?? "", endpoints: CLOUDS[id]!()!.endpoints, ...(id !== "dropbox" ? { provider: id } : {}), ...(c && !c.home ? { folders: true } : {}) });
+  }
+
+  /** A new access token for `id` from its refresh token, to CloudFS (or why there is none). */
+  #renew(id: string, stale?: string): Promise<void> {
+    const conn = this.#conns.get(id);
+    if (!conn) { this.#none("reconnect", id, undefined, false, id !== this.#cloud); return Promise.resolve(); }
+    if (conn.access && conn.access.access !== stale && conn.access.expires > Date.now() + 60_000) {
+      this.#sendToken(id, conn.access);
       return Promise.resolve();
     }
-    return this.#renewing ??= (async () => {
-      const id = this.#cloud, c = CLOUDS[id]?.();
-      if (!c || !this.#refresh) return this.#none("reconnect", id || "dropbox", this.#name);
+    return conn.renewing ??= (async () => {
+      const c = CLOUDS[id]?.();
+      // (Made with another Google client than the one now in use, the gate's having been replaced or set since: its
+      // refresh token is that client's alone, so it connects again without asking Google in vain.)
+      const otherClient = id === "gdrive" && (conn.gateClient ?? "") !== gateGoogle && !dev()?.gdrive?.clientId;
+      if (!c || !conn.refresh || otherClient) return this.#none("reconnect", id, conn.name, false, !conn.home);
       try {
-        const t = await c.oauth.refresh(fetch, c.endpoints, c.client, this.#refresh);
-        t.account ||= this.#kept;
+        const t = await c.oauth.refresh(fetch, c.endpoints, c.client, conn.refresh);
+        t.account ||= conn.kept;
         // (A provider that gives a new refresh token with each renewal, as Microsoft's does: that one is remembered.)
-        if (t.refresh && t.refresh !== this.#refresh) { this.#refresh = t.refresh; await remember(id, t, this.#name).catch(() => {}); }
-        this.#took(t);
+        if (t.refresh && t.refresh !== conn.refresh) { conn.refresh = t.refresh; await this.#rememberConn(id, conn).catch(() => {}); }
+        this.#took(id, t);
       } catch (e) {
-        this.#none(e instanceof CloudError && e.kind === "auth" ? "reconnect" : "offline", id, this.#name);
+        this.#none(e instanceof CloudError && e.kind === "auth" ? "reconnect" : "offline", id, conn.name, false, !conn.home);
       }
-    })().finally(() => { this.#renewing = null; });
+    })().finally(() => { conn.renewing = null; });
   }
 
-  #took(t: CloudTokens): void {
-    this.#access = t;
-    this.#kept = t.account;
-    this.#sendToken(t);
-    this.#connected(this.#cloud);
+  #took(id: string, t: CloudTokens): void {
+    const conn = this.#conns.get(id);
+    if (!conn) return;
+    conn.access = t;
+    conn.kept = t.account;
+    this.#sendToken(id, t);
+    if (conn.home) this.#connected(id);
   }
 
-  /** Connecting: the provider's own page, in a window of the browser's; its answer comes back by the callback page. */
-  async #connectCloud(id: string): Promise<void> {
+  /**
+   * Connecting: the provider's own page, in a window of the browser's; its answer comes back by the callback page. For
+   * /home (`home`), or for further folders only.
+   */
+  async #connectCloud(id: string, home = true): Promise<void> {
     const c = CLOUDS[id]?.();
-    if (!c) return this.#none("cancelled", id);
+    if (!c) return this.#none("cancelled", id, undefined, false, !home);
     const { verifier, challenge } = await pkce();
     const state = `ossys-storage-${crypto.randomUUID()}`;
     const redirect = new URL(CALLBACK, location.href).href;
     const url = c.oauth.authorizeUrl(c.endpoints, c.client, redirect, challenge, state);
     const channel = new BroadcastChannel(CHANNEL);
     let ended = false;
-    const end = (why?: "cancelled") => { if (ended) return; ended = true; channel.close(); clearTimeout(timer); if (why) this.#none(why, id); };
+    const end = (why?: "cancelled") => { if (ended) return; ended = true; channel.close(); clearTimeout(timer); if (why) this.#none(why, id, undefined, false, !home); };
     const timer = setTimeout(() => end("cancelled"), CONNECT_MS);
     channel.onmessage = (e: MessageEvent<{ state?: string; query?: string }>) => {
       if (e.data?.state !== state) return;
       end();
       const q = new URLSearchParams(e.data.query ?? "");
       const code = q.get("code");
-      if (!code) return this.#none("cancelled", id);
+      if (!code) return this.#none("cancelled", id, undefined, false, !home);
       void (async () => {
         try {
           const t = await c.oauth.exchange(fetch, c.endpoints, c.client, code, verifier, redirect);
           const who = await c.oauth.whoIs(fetch, c.endpoints, t.access);
           t.account ||= who.account;
-          this.#cloud = id;
-          this.#refresh = t.refresh ?? null;
-          this.#name = who.name;
-          if (t.refresh) await remember(id, t, this.#name).catch(() => {});
-          this.#took(t);
+          // (Through the gate's token exchange: its client is remembered with the connection.)
+          const gateClient = id === "gdrive" && c.endpoints.token === GATE_GDRIVE_TOKEN ? c.client.id : undefined;
+          const conn: Conn = { access: null, refresh: t.refresh ?? null, name: who.name, kept: t.account, renewing: null, home: home || (this.#conns.get(id)?.home ?? false), ...(gateClient ? { gateClient } : {}) };
+          this.#conns.set(id, conn);
+          if (conn.home) this.#cloud = id;
+          if (t.refresh) await this.#rememberConn(id, conn).catch(() => {});
+          this.#took(id, t);
         } catch {
-          this.#none("cancelled", id);
+          this.#none("cancelled", id, undefined, false, !home);
         }
       })();
     };
     const go = () => { if (!window.open(url, "ossys-storage", "popup,width=640,height=760")) end("cancelled"); };
     // (At once within the user's click in Configure; otherwise the page asks first, and that button is the gesture.)
     if (activeNow()) go();
-    else this.#ui.ask(`Connect ${nameOf(id)}`, c.asks, "Connect...", go);
+    else this.#ui.ask(`Connect ${nameOf(id)}`, home ? c.asks : `OSSys asks to connect your ${nameOf(id)}, for the folders of it you mount: its own page opens in a new window. /home stays where it is.`, "Connect...", go);
   }
 
   async #disconnectCloud(id: string): Promise<void> {
-    const c = CLOUDS[id]?.();
-    if (this.#access && c && this.#cloud === id) await c.oauth.revoke(fetch, c.endpoints, c.client, { ...this.#access, ...(this.#refresh ? { refresh: this.#refresh } : {}) });
-    if (this.#cloud === id) {
-      this.#access = null;
-      this.#refresh = null;
-      this.#name = "";
-      this.#kept = "";
-      this.#cloud = "";
-    }
+    const c = CLOUDS[id]?.(), conn = this.#conns.get(id);
+    if (conn?.access && c) await c.oauth.revoke(fetch, c.endpoints, c.client, { ...conn.access, ...(conn.refresh ? { refresh: conn.refresh } : {}) });
+    this.#conns.delete(id);
+    if (this.#cloud === id) this.#cloud = "";
     await forget(id);
   }
 

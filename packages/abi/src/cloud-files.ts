@@ -20,14 +20,16 @@ export type ToCloudFs =
   | { op: "folder"; handle: unknown; name: string }
   /**
    * An access token for the account `account` (`name`: who, as the provider says) of `provider` (Dropbox when not
-   * said); the endpoints are the provider's own unless a test says otherwise.
+   * said); the endpoints are the provider's own unless a test says otherwise. `folders`: the provider is connected for
+   * further folders only (another, or nothing, holds /home).
    */
-  | { op: "token"; token: string; account: string; name: string; endpoints: CloudEndpoints; provider?: string }
+  | { op: "token"; token: string; account: string; name: string; endpoints: CloudEndpoints; provider?: string; folders?: boolean }
   /**
    * No token: the user must connect again (`reconnect`), Dropbox cannot be reached (`offline`), this browser remembers no
    * connection (`none`, for a connect with `remembered`), or the user did not allow it (`cancelled`). `account`: whose, if known.
+   * `folders`: said of a connection for further folders only.
    */
-  | { op: "no-token"; why: "reconnect" | "offline" | "none" | "cancelled"; account: string; endpoints: CloudEndpoints; provider?: string; name?: string }
+  | { op: "no-token"; why: "reconnect" | "offline" | "none" | "cancelled"; account: string; endpoints: CloudEndpoints; provider?: string; name?: string; folders?: boolean }
   /** Save everything now (a reload or a shutdown is waiting): answered by `flushed`. */
   | { op: "flush"; id: number }
   /**
@@ -45,21 +47,22 @@ export interface HandedFolder extends StorageFolder { handle?: unknown; allowed:
 export type FromCloudFs =
   /**
    * Connect `provider`: with `remembered`, only by what this browser remembers (no window; `provider` "" for whichever
-   * it remembers); else by the provider's own page, or for "folder" the browser's folder chooser (or, for a folder
-   * remembered that the browser wants allowed again, its question).
+   * it remembers for /home); else by the provider's own page, or for "folder" the browser's folder chooser (or, for a folder
+   * remembered that the browser wants allowed again, its question). `folders`: a cloud provider for further folders
+   * only, whatever holds /home (its tokens remembered apart, never taken for /home at the next start).
    */
-  | { op: "connect"; provider: string; remembered: boolean }
+  | { op: "connect"; provider: string; remembered: boolean; folders?: boolean }
   /** Disconnected: the page forgets the tokens (and tells the provider), or the folder handle. */
   | { op: "disconnect"; provider: string }
-  /** A token is wanted: `stale`, if given, is one the provider refused, so a new one is needed. */
-  | { op: "token-please"; stale?: string }
+  /** A token is wanted for `provider` (Dropbox when not said): `stale`, if given, is one the provider refused, so a new one is needed. */
+  | { op: "token-please"; stale?: string; provider?: string }
   /**
-   * How many files and folders are still to be saved, and how many bytes of files; `waiting`: nothing can be sent now
-   * (offline, or no token); `failed`, what could not be saved (path and why), since the last word.
+   * How many files and folders are still to be saved to `provider` (Dropbox when not said), and how many bytes of files;
+   * `waiting`: nothing can be sent now (offline, or no token); `failed`, what could not be saved (path and why), since the last word.
    */
-  | { op: "saving"; pending: number; bytes: number; waiting: boolean; failed: string[] }
-  /** Whether the provider is reachable: `offline` makes /home read-only (the copy kept here), `reconnect` refuses it. */
-  | { op: "state"; state: "online" | "offline" | "reconnect" }
+  | { op: "saving"; pending: number; bytes: number; waiting: boolean; failed: string[]; provider?: string }
+  /** Whether the provider is reachable: `offline` makes its files read-only (the copy kept here), `reconnect` refuses them. */
+  | { op: "state"; state: "online" | "offline" | "reconnect"; provider?: string }
   /** The flush asked for is done, `left` changes not saved (offline, or no token). */
   | { op: "flushed"; id: number; left: number }
   /** Bytes of whole files fetched from the provider since the page asked (`fetching`): at most ten times a second. */
@@ -103,7 +106,7 @@ export interface StorageKind {
   folders: boolean;
   /**
    * How a folder of it is chosen: by its size (a memory volume of its own), by a folder within it (a cloud provider's,
-   * while that provider holds /home), or by the browser's folder chooser (a host folder: its handle kept by the page).
+   * whatever holds /home), or by the browser's folder chooser (a host folder: its handle kept by the page).
    */
   source: "size" | "within" | "chooser";
 }
@@ -128,17 +131,29 @@ export function homeOffers(can: { guest: boolean; suggested: string; ready: read
     || (!can.guest && can.ready.includes(p.id) && (!p.cloud || can.suggested === "" || can.suggested === p.id))).map((p) => p.id);
 }
 
-/** The read-only options CloudFS keeps up to date through the Wimp: how /home stands ("<provider> <state> <pending>"), and what may be offered (words). */
+/**
+ * What a page with these means can offer as further folders' providers: the cloud providers this page can connect,
+ * whatever the gate names for /home (none to a guest).
+ */
+export function folderOffers(can: { guest: boolean; ready: readonly string[] }): string[] {
+  return can.guest ? [] : STORAGE_KINDS.filter((k) => k.cloud && k.folders && can.ready.includes(k.id)).map((k) => k.id);
+}
+
+/**
+ * The read-only options CloudFS keeps up to date through the Wimp: how /home stands ("<provider> <state> <pending>"), and
+ * what may be offered (words: those for /home, then `+<id>` for each cloud provider a further folder may be of).
+ */
 export const HOME_OPTION = "system.home", HOME_OFFERS_OPTION = "system.home-offers";
 
 /**
  * The further folders: a stored option, one folder to a line,
- * `<path>\t<kind>\t<source>\t<rw|ro>\t<name>`. The source is a memory volume's size ("256m"), a Dropbox folder's path
- * within the provider's folder that holds /home ("/Photos"), or a host folder's number, by which the page keeps its handle in this browser
+ * `<path>\t<kind>\t<source>\t<rw|ro>\t<name>`. The source is a memory volume's size ("256m"), a cloud provider's folder's path
+ * within that provider's folder (its app folder, or the folder OSSys: "/Photos"), or a host folder's number, by which the page keeps its handle in this browser
  * (`name` is then the folder's own name). Configure ▸ Storage changes it; the page reads it and hands CloudFS the list,
  * with the handles; CloudFS mounts them and says how each stands in FOLDERS_STATE_OPTION, one to a line,
  * `<path>\t<state>\t<why>`: `mounted`, `allow` (the browser wants the host folder allowed again), `missing` (this
- * browser has no such host folder: it was added in another), `waiting` (for that provider to hold /home), `refused` (`why`).
+ * browser has no such host folder: it was added in another), `connecting` (its provider is being connected), `connect`
+ * (its provider is not connected in this browser, or wants connecting again: Connect in Configure), `refused` (`why`).
  */
 export const FOLDERS_OPTION = "storage.folders", FOLDERS_STATE_OPTION = "system.folders";
 

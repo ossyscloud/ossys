@@ -3,9 +3,13 @@
 // Dropbox refuses it, a second visit that asks only for what changed, fsync waiting for the save, changes made
 // elsewhere told as they happen (longpoll), Disconnect forgetting what the browser kept, and deletes made here at once
 // and in Dropbox behind, combined, never losing or bringing back a file.
-import { DROPBOX, spaceOf, FsChangeKinds as K, FsOpenFlags as F, type Caller, type FromCloudFs, type FsChange, type FsDescriptorImpl, type FsFsStat } from "@ossys/abi";
+import { DROPBOX, spaceOf, FsChangeKinds as K, FsOpenFlags as F, type Caller, type Client, type CloudFilesPort, type FromCloudFs, type FsChange, type FsCloud, type FsDescriptorImpl, type FsFileswitch, type FsFsStat, type ToCloudFs } from "@ossys/abi";
+import { Kernel } from "@ossys/kernel";
+import { createTestHost } from "@ossys/kernel/testing";
 import { afterEach, describe, expect, it } from "vitest";
-import { CloudDir, CloudTree, FRESH_MS, POLL_MS, SPACE_FRESH_MS, type CloudCache, type SavedTree } from "../src/cloudfs.ts";
+import cloudfs, { CloudDir, CloudTree, FRESH_MS, POLL_MS, SPACE_FRESH_MS, type CloudCache, type SavedTree } from "../src/cloudfs.ts";
+import fileswitch from "../src/fileswitch.ts";
+import memfs from "../src/memfs.ts";
 import { FakeDropbox } from "./fake-dropbox.ts";
 import { FakeGDrive, FakeOneDrive } from "./fake-clouds.ts";
 import { IdIndex } from "@ossys/abi";
@@ -728,6 +732,80 @@ describe.each([["gdrive", () => new FakeGDrive()], ["onedrive", () => new FakeOn
     const changes = await Promise.race([value<FsChange[]>(watch.takeChanges!(4096, true, caller)), new Promise<FsChange[]>((done) => setTimeout(() => done([]), 3000))]);
     expect(changes.map((c) => c.name)).toContain("from-phone.txt");
   });
+});
+
+describe("CloudFS's providers side by side", () => {
+  it("/home in Dropbox and /home/abc a Google Drive folder: each its own tree, the second connected only when its folder is wanted", async () => {
+    const dropbox = new FakeDropbox(), drive = new FakeGDrive();
+    const ends = {
+      dropbox: { ...DROPBOX, api: "https://api.test", content: "https://content.test" },
+      gdrive: { authorize: "https://cloud.test/auth", api: "https://cloud.test", token: "https://cloud.test/token" },
+    };
+    // The page: Dropbox is remembered for /home; Google Drive is not, until the user connects it for the folder.
+    const heard: FromCloudFs[] = [];
+    const port: CloudFilesPort = { onMessage: null, post: (m) => { heard.push(m); queueMicrotask(() => page(m)); } };
+    const say = (m: ToCloudFs) => port.onMessage!(m);
+    const token = (provider: "dropbox" | "gdrive") => say({ op: "token", token: "good-token", account: `${provider}:ann`, name: "Ann", endpoints: ends[provider], ...(provider === "gdrive" ? { provider, folders: true } : {}) });
+    const page = (m: FromCloudFs) => {
+      if (m.op === "connect" && m.remembered && !m.folders) token("dropbox");
+      else if (m.op === "connect" && m.folders && m.remembered) say({ op: "no-token", why: "none", account: "", endpoints: ends.gdrive, provider: "gdrive", folders: true });
+      else if (m.op === "connect" && m.folders) token("gdrive");
+      else if (m.op === "token-please") token(m.provider === "gdrive" ? "gdrive" : "dropbox");
+    };
+    const host = Object.assign(createTestHost(), { cloud: port, net: { fetch: (url: string, init?: RequestInit) => (new URL(url).hostname === "cloud.test" ? drive : dropbox).fetch(url, init) } });
+    const kernel = new Kernel(host as never);
+    await kernel.install(fileswitch);
+    await kernel.install(memfs);
+    await kernel.install({ ...cloudfs, manifest: { ...cloudfs.manifest, isolation: "kernel" } });
+    let client!: Client;
+    await kernel.install({
+      manifest: { title: "User", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:fs/cloud@0.2"] },
+      init: (ctx) => { client = ctx.client; return {}; },
+    });
+    try {
+      const fs = await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3");
+      const cloud = await client.lookupAsync<FsCloud>("ossys:fs/cloud@0.2");
+      const put = async (path: string, text: string) => {
+        const top = await value<{ openAtAsync(p: string, f: number, m: number): Promise<unknown>; dropAsync(): Promise<void> }>(fs.rootAsync());
+        const f = await value<{ writeAsync(d: Uint8Array): Promise<unknown>; dropAsync(): Promise<void> }>(top.openAtAsync(path, F.write | F.create | F.truncate, 0o644));
+        await value(f.writeAsync(utf8.encode(text)));
+        await f.dropAsync();
+        await top.dropAsync();
+      };
+      const top = await value<{ createDirAtAsync(p: string, m: number): Promise<unknown>; dropAsync(): Promise<void> }>(fs.rootAsync());
+      await top.createDirAtAsync("home", 0o755);
+      await top.dropAsync();
+      say({ op: "hello", suggested: "", ready: ["dropbox", "gdrive"], guest: false });
+      const devOf = async (path: string) => {
+        const t = await value<{ statAtAsync(p: string): Promise<{ ok: boolean; value?: { dev: bigint } }>; dropAsync(): Promise<void> }>(fs.rootAsync());
+        const st = await t.statAtAsync(path);
+        await t.dropAsync();
+        return st.ok ? st.value!.dev : null;
+      };
+      await expect.poll(() => devOf("home/."), { timeout: 5000 }).toBe(7n);
+      await put("home/note.txt", "in dropbox");
+      await expect.poll(() => dropbox.text("/note.txt"), { timeout: 5000 }).toBe("in dropbox");
+      // (Nothing of Google Drive's is asked while no folder wants it.)
+      expect(drive.calls).toEqual([]);
+      say({ op: "folders", list: [{ path: "/home/abc", kind: "gdrive", source: "/abc", writable: true, name: "", allowed: true }] });
+      // Not remembered in this browser: it waits for the user's Connect, which /home does not.
+      await expect.poll(() => heard.some((m) => m.op === "connect" && m.folders && m.remembered), { timeout: 5000 }).toBe(true);
+      expect(await cloud.connectFoldersAsync("gdrive")).toBe(true);
+      // (Its own tree, its own device beside /home's.)
+      await expect.poll(() => devOf("home/abc/."), { timeout: 5000 }).toBe(10n);
+      await put("home/abc/x.txt", "in drive");
+      await put("home/y.txt", "beside");
+      await expect.poll(() => drive.text("/abc/x.txt"), { timeout: 5000 }).toBe("in drive");
+      await expect.poll(() => dropbox.text("/y.txt"), { timeout: 5000 }).toBe("beside");
+      expect([dropbox.text("/abc/x.txt"), (await cloud.statusAsync()).provider]).toEqual([undefined, "dropbox"]);
+      // No folder names it any more: saved, forgotten, and the page told to forget it; /home stays Dropbox.
+      say({ op: "folders", list: [] });
+      await expect.poll(() => heard.some((m) => m.op === "disconnect" && m.provider === "gdrive"), { timeout: 5000 }).toBe(true);
+      expect(heard.some((m) => m.op === "disconnect" && m.provider !== "gdrive")).toBe(false);
+    } finally {
+      await kernel.kill("CloudFS");
+    }
+  }, 30_000);
 });
 
 describe("IdIndex (the paths of a provider that names files by id)", () => {

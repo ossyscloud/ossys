@@ -7,8 +7,14 @@
 // What this browser itself remembers of the connection (the Dropbox token, the folder handle) stays in IndexedDB
 // `ossys-storage` (storage.ts): it is per browser, not the user's.
 
-/** The base record: the provider that holds /home ("" when nothing is said: the user chooses). */
-export interface Base { home: string }
+/**
+ * The base record: the provider that holds /home ("" when nothing is said: the user chooses), and the Google client the
+ * gate holds for this user ("" none), whose token requests go through the gate (GATE_GDRIVE_TOKEN), which adds its secret.
+ */
+export interface Base { home: string; google: string }
+
+/** The gate's token exchange for Google Drive, for a user whose own Google client it holds. */
+export const GATE_GDRIVE_TOKEN = "/gate/api/oauth/gdrive";
 
 export interface BaseStore {
   /** What is known now, with no wait. */
@@ -17,9 +23,12 @@ export interface BaseStore {
   refresh(): Promise<Base | null>;
 }
 
-/** The gate's word: GET /gate/api/storage, one word, `{"provider": ...}`; a 404 where there is no gate. The dev server has none, and is never asked (a test may stand in for it). */
+/**
+ * The gate's word: GET /gate/api/storage, `{"provider": ..., "gdrive"?: {"client": ...}}`; a 404 where there is no gate.
+ * The dev server has none, and is never asked (a test may stand in for it).
+ */
 export function gateBase(): BaseStore {
-  let known: Base = { home: "" };
+  let known: Base = { home: "", google: "" };
   return {
     cached: () => known,
     async refresh() {
@@ -27,15 +36,16 @@ export function gateBase(): BaseStore {
         // (A test may stand in for the gate's word: `home` in localStorage["ossys-storage-dev"].)
         try {
           const home = (JSON.parse(localStorage.getItem("ossys-storage-dev") ?? "null") as { home?: unknown } | null)?.home;
-          return typeof home === "string" ? (known = { home }) : null;
+          return typeof home === "string" ? (known = { home, google: "" }) : null;
         } catch { return null; }
       }
       try {
         const r = await fetch("/gate/api/storage", { credentials: "same-origin" });
         if (!r.ok) return null;
-        const said = await r.json() as { provider?: unknown };
+        const said = await r.json() as { provider?: unknown; gdrive?: { client?: unknown } };
         if (typeof said.provider !== "string") return null;
-        known = { home: said.provider };
+        const google = said.gdrive?.client;
+        known = { home: said.provider, google: typeof google === "string" && /^[\w.-]{1,200}$/.test(google) ? google : "" };
         return known;
       } catch { return null; }
     },

@@ -123,6 +123,57 @@ for (const [provider, name, port, fake, settings] of [
   });
 }
 
+// A folder in another provider than /home's: /home in Dropbox, and a Google Drive folder at /home/abc, each against a
+// stand-in served here. The folder's provider, not yet connected in this browser, waits for its own Connect (Google's page
+// in a window; /home stays as it is); then each file goes to its own provider, and after a reload both connect again by
+// themselves.
+test("a Google Drive folder at /home/abc while /home is in Dropbox: its own Connect, each file in its own provider, both again after a reload", async ({ page }) => {
+  test.setTimeout(150_000);
+  const dropbox = new FakeDropbox(), drive = new FakeGDrive();
+  const servers = [await dropbox.listen(4194), await drive.listen(4195)];
+  try {
+    const at = "http://localhost:4194", gd = "http://localhost:4195";
+    await page.addInitScript(([at, gd]) => localStorage.setItem("ossys-storage-dev", JSON.stringify({
+      appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, gdrive: { clientId: "test-client", authorize: `${gd}/auth`, api: gd, token: `${gd}/token` },
+    })), [at, gd] as const);
+    await page.goto("http://localhost:5173/");
+    let { sh, pane, open } = await storageDesk(page);
+    await open();
+    await expect(pane.locator('select[data-name="provider"] option', { hasText: "Dropbox" })).toHaveCount(1, { timeout: 30_000 });
+    await pickFrom(pane.locator('select[data-name="provider"]'), "Dropbox");
+    let popup = page.waitForEvent("popup");
+    await pane.locator('button[data-name="connect"]').click();
+    await popup;
+    await expect(pane).toContainText(/Now: Dropbox.*connected/, { timeout: 30_000 });
+    const adder = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Add a folder" }) });
+    await pane.locator('button[data-name="add"]').dispatchEvent("click");
+    await pickFrom(adder.locator('select[data-name="kind"]'), "Google Drive folder");
+    await adder.locator('input[data-name="within"]').fill("abc");
+    await adder.locator('input[data-name="path"]').fill("/home/abc");
+    await adder.locator('button[data-name="add"]').click();
+    await expect(adder).toHaveCount(0);
+    await expect(pane).toContainText(/\/home\/abc: the Google Drive folder \/abc \(.*Connect Google Drive\)\./, { timeout: 30_000 });
+    expect(drive.calls).toEqual([]);
+    popup = page.waitForEvent("popup");
+    await pane.locator('button[data-name="connect-gdrive"]').dispatchEvent("click");
+    await popup;
+    await expect(pane).toContainText("/home/abc: the Google Drive folder /abc (mounted).", { timeout: 30_000 });
+    await expect(pane).toContainText(/Now: Dropbox.*connected/);
+    await sh("echo in drive > /home/abc/x.txt && echo in dropbox > /home/y.txt");
+    await expect.poll(() => drive.text("/abc/x.txt"), { timeout: 20_000 }).toBe("in drive\n");
+    await expect.poll(() => dropbox.text("/y.txt"), { timeout: 20_000 }).toBe("in dropbox\n");
+    expect(dropbox.text("/abc/x.txt")).toBeUndefined();
+    await page.reload();
+    ({ sh, pane, open } = await storageDesk(page));
+    await open();
+    await expect(pane).toContainText(/Now: Dropbox.*connected/, { timeout: 30_000 });
+    await expect(pane).toContainText("/home/abc: the Google Drive folder /abc (mounted).", { timeout: 30_000 });
+    expect(await sh("cat /home/abc/x.txt /home/y.txt")).toBe("in drive\nin dropbox\n");
+  } finally {
+    for (const s of servers) s.close();
+  }
+});
+
 // A host folder as /home (Chromium's showDirectoryPicker, read and write). Playwright cannot answer the
 // browser's folder chooser, so a development build is told to give a folder of the page's own private storage (OPFS)
 // in its place (`folder` in localStorage["ossys-storage-dev"]): a handle of the same kind, kept in IndexedDB the same

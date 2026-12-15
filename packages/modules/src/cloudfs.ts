@@ -34,7 +34,7 @@
 // The page holds the tokens and hands this module an access token when asked (packages/abi/src/cloud-files.ts);
 // no token reaches a program.
 import {
-  CloudError, Dropbox, DROPBOX_BATCH, DROPBOX_PIECE, err, GoogleDrive, isCloudKind, OneDrive, STORAGE_KINDS, folderPathProblem, FOLDERS_STATE_OPTION, FsChangeKinds as K, FsOpenFlags as F, HOME_OFFERS_OPTION, HOME_OPTION, HOME_PROVIDERS, homeOffers, ok,
+  CloudError, Dropbox, DROPBOX_BATCH, DROPBOX_PIECE, err, GoogleDrive, isCloudKind, OneDrive, STORAGE_KINDS, folderPathProblem, FOLDERS_STATE_OPTION, FsChangeKinds as K, FsOpenFlags as F, HOME_OFFERS_OPTION, HOME_OPTION, HOME_PROVIDERS, folderOffers, homeOffers, ok,
   type Caller, type CloudEndpoints, type CloudEntry, type CloudFilesPort, type CloudProvider, type CloudSpace, type DesktopWimp, type DropboxEndpoints, type Fetch, type FromCloudFs, type FsDescriptorImpl,
   type FsDirEntry, type FsErrno, type FsFsStat, type FsStat, type HandedFolder, type Result, type ToCloudFs,
 } from "@ossys/abi";
@@ -204,6 +204,11 @@ export interface CloudOptions {
   now?: () => number;
   /** How often a provider with no longpoll is asked for its changes (POLL_MS unless a test says). */
   pollMs?: number;
+  /** The provider's word, where it is known from the start (a tree for further folders only); else the page's first token says. */
+  provider?: string;
+  /** Its device number (DEV, /home's, unless another tree is mounted beside it) and what it is in the log's words ("/home"). */
+  dev?: bigint;
+  what?: string;
 }
 
 /** Dropbox's error as an errno, for a call made for a program. */
@@ -352,11 +357,21 @@ export class CloudTree {
   #aheadLoading = 0;
   #aheadPausedUntil = -Infinity;
 
+  readonly #dev: bigint;
+  readonly #what: string;
+
   constructor(o: CloudOptions) {
     this.#o = o;
     this.#now = o.now ?? Date.now;
+    this.#dev = o.dev ?? DEV;
+    this.#what = o.what ?? "/home";
+    if (o.provider) this.#named(o.provider);
     this.root = this.#dir("", null, true);
   }
+
+  /** The provider's word ("dropbox" until a token names another). */
+  get kind(): string { return this.#kind; }
+  #named(kind: string): void { this.#kind = kind; this.#who = STORAGE_KINDS.find((k) => k.id === kind)?.name ?? kind; }
 
   #dir(name: string, parent: DirNode | null, remote: boolean): DirNode {
     return { kind: "directory", name, parent, ino: this.#ino++, mtimeMs: this.#now(), mode: 0o755, children: new Map(), remote };
@@ -411,7 +426,7 @@ export class CloudTree {
     }
     if (m.account) this.#account = m.account;
     this.#endpoints = m.endpoints;
-    if (!this.#api) { this.#kind = m.provider ?? "dropbox"; this.#who = STORAGE_KINDS.find((k) => k.id === this.#kind)?.name ?? this.#kind; }
+    if (!this.#api) this.#named(m.provider ?? "dropbox");
     if (m.op === "token") {
       this.#token = m.token;
       this.#asking?.resolve(m.token);
@@ -444,9 +459,9 @@ export class CloudTree {
     this.state = state;
     this.#o.post({ op: "state", state });
     this.#report();
-    if (state === "offline") this.#o.log(`${this.#who} cannot be reached: /home is the copy kept in this browser, read-only, until it can`, 4);
+    if (state === "offline") this.#o.log(`${this.#who} cannot be reached: ${this.#what} is the copy kept in this browser, read-only, until it can`, 4);
     if (state === "reconnect") this.#o.log(`${this.#who} refuses the token: connect again (the bar at the top of the page)`, 4);
-    if (state === "online") this.#o.log(`${this.#who} is reachable: /home is writable`);
+    if (state === "online") this.#o.log(`${this.#who} is reachable: ${this.#what} is writable`);
   }
 
   // --- Keeping the tree up to date ----------------------------------------------------------------------
@@ -1365,7 +1380,7 @@ export class CloudTree {
   // --- What the descriptors ask ------------------------------------------------------------------------
 
   stat(n: Node): FsStat {
-    return { kind: n.kind, size: n.kind === "regular" ? BigInt(n.size) : 0n, mtimeNs: nsOf(n.mtimeMs), mode: n.mode, ino: n.ino, dev: DEV, nlink: 1 };
+    return { kind: n.kind, size: n.kind === "regular" ? BigInt(n.size) : 0n, mtimeNs: nsOf(n.mtimeMs), mode: n.mode, ino: n.ino, dev: this.#dev, nlink: 1 };
   }
 
   /** Where `path` leads from `base`: the directory holding its last name, that name, and what it names (if anything). */
@@ -1695,7 +1710,7 @@ export class CloudTree {
     }
     const block = 4096, s = this.#space;
     const blocks = s ? BigInt(Math.floor(s.total / block)) : 0n, free = s ? BigInt(Math.floor(s.free / block)) : 0n;
-    return ok({ fsType: "cloudfs", label: this.#kind, dev: DEV, blockSize: block, blocks, free: free > blocks ? blocks : free, available: free > blocks ? blocks : free, files: 0n, filesFree: 0n, nameMax: 255, readOnly: this.state !== "online" });
+    return ok({ fsType: "cloudfs", label: this.#kind, dev: this.#dev, blockSize: block, blocks, free: free > blocks ? blocks : free, available: free > blocks ? blocks : free, files: 0n, filesFree: 0n, nameMax: 255, readOnly: this.state !== "online" });
   }
 }
 
@@ -1870,6 +1885,8 @@ type Connection = "none" | "connecting" | "mounted";
 
 /** The device of a host folder as /home (HostFS's /host is 6, CloudFS's Dropbox 7). */
 const FOLDER_DEV = 8n;
+/** The devices of cloud providers' trees connected for further folders only, beside /home's (each tree counts its own inodes). */
+const CLOUD_DEVS: Record<string, bigint> = { dropbox: 9n, gdrive: 10n, onedrive: 11n };
 /**
  * The further folders' volumes are numbered from here (a memory volume's device is 15 more, as MemFS's own are: 1016 and
  * up; a host folder's device is the same number, so no two folders share one, nor meet MemFS's own volumes, 16 and up).
@@ -1881,8 +1898,8 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.6.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
-    exports: ["ossys:fs/cloud@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
+    title: "CloudFS", version: "0.7.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    exports: ["ossys:fs/cloud@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {
     const fileswitch = await ctx.lookup("ossys:fs/fileswitch@0.3");
@@ -1900,16 +1917,26 @@ export default {
       keep: async (a, hs) => { await (await kept())?.keep(a, hs); },
       forget: async (a) => { await (await kept())?.forget(a); },
     };
-    const made = () => new CloudTree({
-      fetch: (url, init) => net ? net.fetch(url, init) : fetch(url, init),
-      // (What the tree tells the page: what failed to be saved goes with it, for the page to say; and the desktop hears how /home stands.)
-      post: (m) => {
-        port?.post(m.op === "saving" ? { ...m, failed: tree.takeFailures() } : m);
-        if (m.op === "saving" || m.op === "state") publish();
-      },
-      cache,
-      log: (message, level) => ctx.log(message, level),
-    });
+    const nameOf = (kind: string) => STORAGE_KINDS.find((k) => k.id === kind)?.name ?? kind;
+    /**
+     * A provider's tree: /home's (the provider named by the page's first token), or, given `kind`, one connected for
+     * further folders only (another, or nothing, holds /home), with a device of its own.
+     */
+    const made = (kind?: string): CloudTree => {
+      const t: CloudTree = new CloudTree({
+        fetch: (url, init) => net ? net.fetch(url, init) : fetch(url, init),
+        // (What the tree tells the page, naming its provider: what failed to be saved goes with it, for the page to say;
+        // and the desktop hears how /home stands.)
+        post: (m) => {
+          port?.post(m.op === "saving" ? { ...m, failed: t.takeFailures(), provider: t.kind } : m.op === "token-please" || m.op === "state" ? { ...m, provider: t.kind } : m);
+          if (m.op === "saving" || m.op === "state") publish();
+        },
+        cache,
+        log: (message, level) => ctx.log(message, level),
+        ...(kind ? { provider: kind, dev: CLOUD_DEVS[kind] ?? 12n, what: `the ${nameOf(kind)} folders` } : {}),
+      });
+      return t;
+    };
     let tree = made();
     let connection: Connection = "none";
     /** The provider connected, being connected, or refusing (one whose token or permission has lapsed): "" when none. */
@@ -1917,13 +1944,25 @@ export default {
     let suggested = "", ready: string[] = [], guest = false, refused = false, unsaved = false, account = "", hellos = 0;
     /** A host folder as /home: its tree (HostFS's, rooted at the folder), while one is connected. */
     let folder: HostTree | null = null;
+    let registering: Promise<void> = Promise.resolve();
     const register = async () => {
       const offered = await fileswitch.registerAsync("cloudfs", new CloudDir(tree, tree.root) as never);
       if (!offered.ok) throw new Error(`FileSwitch refused the registration (${offered.error})`);
     };
     await register();
 
+    /**
+     * The cloud providers connected for further folders only (another, or nothing, holds /home): each its own tree, made
+     * when a folder of it is first wanted, never at boot. How each stands: being connected; connected (a token, or the
+     * copy kept here offline); or to be connected by the user (`connect`, with why). Each is asked once a session to
+     * connect again by what this browser remembers, with no window.
+     */
+    const others = new Map<string, CloudTree>();
+    const linked = new Map<string, { state: "connecting" | "connected" | "connect"; why: string }>();
+    const resumed = new Set<string>();
+
     const offers = () => homeOffers({ guest, suggested, ready });
+    const foldersOffered = () => folderOffers({ guest, ready });
     const state = () => guest ? "guest" : offers().length <= 1 ? "unavailable" : connection === "connecting" ? "connecting"
       : connection === "mounted" ? (isCloudKind(provider) ? tree.state : "online") : refused ? "reconnect" : "none";
     const pending = () => (isCloudKind(provider) && connection === "mounted" ? tree.pending : 0);
@@ -1938,13 +1977,14 @@ export default {
       void wimp.then((w) => w?.setOptionAsync(name, value)).catch(() => {});
     };
     function publish(): void {
-      tell(HOME_OFFERS_OPTION, offers().join(" "));
+      tell(HOME_OFFERS_OPTION, [...offers(), ...foldersOffered().map((k) => `+${k}`)].join(" "));
       tell(HOME_OPTION, `${provider || "memory"} ${state()} ${pending()}`);
     }
 
     /** Connected: the provider's filing system takes /home, and what the memory volume held there is kept at /home/.unsaved. */
     const mountHome = async (fs: string, what: string) => {
       connection = "mounted";
+      await registering;
       let held = false;
       const root = await fileswitch.rootAsync();
       if (root.ok) {
@@ -1968,6 +2008,19 @@ export default {
       ctx.log(`/home is the memory volume again: ${why}`);
       void settle(true);
     };
+    /**
+     * /home taken by a provider already connected for further folders: its tree becomes /home's (the same files, kept
+     * and listed once), and the tree made for /home, never used, goes.
+     */
+    const adopt = (kind: string): void => {
+      const t = others.get(kind);
+      if (!t) return;
+      others.delete(kind);
+      linked.delete(kind);
+      tree.close();
+      tree = t;
+      registering = register().catch((e: unknown) => ctx.log(`/home could not be ${nameOf(kind)}'s: ${String(e)}`, 3));
+    };
 
     /** A host folder (read and write) as /home: HostFS's tree, rooted at it, mounted as Dropbox is. */
     const useFolder = async (handle: unknown, name: string) => {
@@ -1987,19 +2040,21 @@ export default {
     //
     // The page hands over the whole list (Configure ▸ Storage keeps it as the option storage.folders); each that can
     // be is a filing system of its own, mounted at its path: a memory volume, a host folder (HostFS's tree, rooted at
-    // its handle), or a Dropbox folder (a view of the tree, while Dropbox holds /home). What cannot be is said in
-    // system.folders, and mounted once it can (allowed again, Dropbox connected). Those under /home are mounted again
-    // whenever /home changes provider, after it.
+    // its handle), or a cloud provider's folder (a view of that provider's tree: /home's when it holds /home, else one
+    // of its own, connected for the folders). What cannot be is said in system.folders, and mounted once it can
+    // (allowed again, its provider connected). Those under /home are mounted again whenever /home changes provider,
+    // after it: FileSwitch hands a path under one to that folder's filing system, whatever /home's is.
     interface Mounted { key: string; fs: string }
     let wanted: HandedFolder[] = [];
     const mounted = new Map<string, Mounted>();
     let folderCount = 0n;
     let settling: Promise<void> = Promise.resolve();
-    /** What a folder's mount depends on: when it changes, the folder is mounted afresh. */
-    const keyOf = (f: HandedFolder) => [f.kind, f.source, f.writable ? "rw" : "ro", isCloudKind(f.kind) ? cloudHome(f.kind) : f.kind === "folder" ? f.handle !== undefined && f.allowed : ""].join("\t");
-    /** A folder of a cloud provider's is mounted while that provider holds /home (a view of the same tree). */
+    /** A folder of a cloud provider's is mounted while it holds /home (a view of the same tree). */
     const cloudHome = (kind: string) => provider === kind && connection === "mounted";
-    const nameOf = (kind: string) => STORAGE_KINDS.find((k) => k.id === kind)?.name ?? kind;
+    /** The tree a cloud provider's folders are a view of, while it can be used: /home's, or its own; null while neither. */
+    const usable = (kind: string): CloudTree | null => cloudHome(kind) ? tree : linked.get(kind)?.state === "connected" ? others.get(kind) ?? null : null;
+    /** What a folder's mount depends on: when it changes, the folder is mounted afresh. */
+    const keyOf = (f: HandedFolder) => [f.kind, f.source, f.writable ? "rw" : "ro", isCloudKind(f.kind) ? usable(f.kind) !== null : f.kind === "folder" ? f.handle !== undefined && f.allowed : ""].join("\t");
     /** Why a folder may not be at `path` here, beyond how it is written: what the system has there. */
     const placeProblem = async (path: string, mounts: { path: string }[]): Promise<string> => {
       const ours = (p: string) => [...mounted.keys()].some((m) => p === m || p.startsWith(`${m}/`));
@@ -2041,12 +2096,14 @@ export default {
         host.receive({ op: "connect", name: "f", handle: f.handle, writable: f.writable, allowed: true });
         root = new HostDir(host, ["f"]);
       } else {
-        const inside = within(f);
+        const inside = within(f), t = usable(f.kind);
         if (!inside) return `the ${nameOf(f.kind)} folder's name, please`;
-        // (Made in Dropbox if it is not there yet.)
-        const made = await tree.mkdir(tree.root, inside, 0o755);
+        if (!t) return `${nameOf(f.kind)} is not connected`;
+        // (Made in the provider if it is not there yet.)
+        const made = await t.mkdir(t.root, inside, 0o755);
         if (!made.ok && made.error !== "exist") return `the ${nameOf(f.kind)} folder could not be made (${made.error})`;
-        root = new CloudPrefixDir(() => tree, inside);
+        const kind = f.kind;
+        root = new CloudPrefixDir(() => usable(kind) ?? t, inside);
       }
       const offered = await fileswitch.registerAsync(fs, root as never);
       if (!offered.ok) return `FileSwitch refused it (${offered.error})`;
@@ -2055,6 +2112,34 @@ export default {
       mounted.set(f.path, { key: keyOf(f), fs });
       ctx.log(`${f.path} is ${f.kind === "memory" ? "a memory volume" : f.kind === "folder" ? `the host folder '${f.name}'` : `the ${nameOf(f.kind)} folder /${within(f)}`}${f.writable ? "" : " (read-only)"}`);
       return "";
+    };
+    /** How a cloud provider's folders stand while they cannot be mounted; asks the page to connect it again by what this browser remembers, once. */
+    const cloudWaits = (kind: string): [string, string] => {
+      if (provider === kind && connection === "connecting") return ["connecting", ""];
+      if (!foldersOffered().includes(kind)) return ["refused", `this OSSys is not set up for ${nameOf(kind)}`];
+      const l = linked.get(kind);
+      if (!l && !resumed.has(kind) && port) {
+        resumed.add(kind);
+        linked.set(kind, { state: "connecting", why: "" });
+        port.post({ op: "connect", provider: kind, remembered: true, folders: true });
+        return ["connecting", ""];
+      }
+      return !l ? ["connect", `${nameOf(kind)} is not connected`] : l.state === "connecting" ? ["connecting", ""] : ["connect", l.why || `${nameOf(kind)} is not connected`];
+    };
+    /**
+     * A provider connected for further folders only that no folder names any more: what waits is saved (a few seconds
+     * at most), and this browser forgets it (its files kept here, and the page its tokens).
+     */
+    const letGo = async (kind: string) => {
+      const t = others.get(kind);
+      others.delete(kind);
+      linked.delete(kind);
+      if (t) {
+        await Promise.race([t.flush(), new Promise((done) => setTimeout(done, 10_000))]);
+        await t.forget();
+      }
+      port?.post({ op: "disconnect", provider: kind });
+      ctx.log(`${nameOf(kind)} was disconnected: no folder names it`);
     };
     /** Mounts what is wanted and can be, unmounts the rest, and says how each stands. `home`: /home changed provider. */
     const settle = (home = false) => (settling = settling.then(async () => {
@@ -2072,7 +2157,7 @@ export default {
         else if (!mounted.has(f.path)) {
           if (f.kind === "folder" && f.handle === undefined) [state, why] = ["missing", "this browser does not have it"];
           else if (f.kind === "folder" && !f.allowed) [state, why] = ["allow", "the browser wants it allowed again"];
-          else if (isCloudKind(f.kind) && !cloudHome(f.kind)) [state, why] = ["waiting", `for ${nameOf(f.kind)} to hold /home`];
+          else if (isCloudKind(f.kind) && !usable(f.kind)) [state, why] = cloudWaits(f.kind);
           else {
             why = await placeProblem(f.path, mounts) || await mountFolder(f).catch((e: unknown) => String(e));
             if (why) state = "refused";
@@ -2082,7 +2167,25 @@ export default {
         states.push([f.path, state, why].join("\t"));
       }
       tell(FOLDERS_STATE_OPTION, states.join("\n"));
+      for (const kind of [...linked.keys()]) if (!wanted.some((f) => f.kind === kind) && linked.get(kind)?.state !== "connecting") await letGo(kind);
     }).catch((e: unknown) => ctx.log(`the folders: ${String(e)}`, 3)));
+
+    /** A token, or its absence, for a provider connected for further folders only. */
+    const forFolders = (m: Extract<ToCloudFs, { op: "token" | "no-token" }>) => {
+      const kind = m.provider ?? "dropbox";
+      // (The provider holds /home meanwhile: its tree takes it.)
+      if (provider === kind && connection !== "none") { tree.receive(m); return; }
+      let t = others.get(kind);
+      if (m.op === "token" || (m.why === "offline" && m.account)) {
+        if (!t) others.set(kind, t = made(kind));
+        t.receive(m);
+        linked.set(kind, { state: "connected", why: "" });
+      } else {
+        t?.receive(m);
+        linked.set(kind, { state: "connect", why: m.why === "reconnect" ? `${nameOf(kind)} wants connecting again` : `${nameOf(kind)} is not connected` });
+      }
+      void settle();
+    };
 
     if (port) port.onMessage = (m) => {
       if (m.op === "folders") {
@@ -2091,6 +2194,7 @@ export default {
         return;
       }
       if (m.op === "hello") {
+        const was = foldersOffered().join(" ");
         suggested = m.suggested;
         ready = m.ready;
         guest = m.guest;
@@ -2101,6 +2205,7 @@ export default {
           port.post({ op: "connect", provider: "", remembered: true });
         }
         publish();
+        if (foldersOffered().join(" ") !== was) void settle();
         return;
       }
       if (m.op === "folder") {
@@ -2108,10 +2213,12 @@ export default {
         void useFolder(m.handle, m.name).catch((e: unknown) => { connection = "none"; ctx.log(`/home could not be the host folder '${m.name}': ${String(e)}`, 3); publish(); });
         return;
       }
+      if ((m.op === "token" || m.op === "no-token") && m.folders) return forFolders(m);
       if (m.op === "token") {
         refused = false;
         provider = m.provider ?? "dropbox";
         account = m.name;
+        if (connection !== "mounted") adopt(provider);
         tree.receive(m);
         if (connection !== "mounted") mounting("cloudfs", STORAGE_KINDS.find((k) => k.id === provider)?.where ?? provider);
         publish();
@@ -2120,6 +2227,7 @@ export default {
       // (Offline, with a connection this browser remembers: /home is the copy kept here, read-only.)
       if (m.op === "no-token" && m.why === "offline" && m.account && connection === "connecting" && isCloudKind(m.provider ?? "dropbox")) {
         provider = m.provider ?? "dropbox";
+        adopt(provider);
         tree.receive(m);
         mounting("cloudfs", `${STORAGE_KINDS.find((k) => k.id === provider)?.where ?? provider}, as kept in this browser (offline)`);
         return;
@@ -2132,13 +2240,20 @@ export default {
         publish();
         return;
       }
+      if (m.op === "flush") {
+        // (Every provider's tree saves what waits; the page hears how many changes are left in all.)
+        const id = m.id, trees = [...(isCloudKind(provider) ? [tree] : []), ...others.values()];
+        void Promise.all(trees.map((t) => t.flush())).then((left) => port.post({ op: "flushed", id, left: left.reduce((a, b) => a + b, 0) }));
+        return;
+      }
+      if (m.op === "fetching") { for (const t of [tree, ...others.values()]) t.receive(m); return; }
+      if (m.op === "no-token" && (m.provider ?? "dropbox") !== provider && others.has(m.provider ?? "dropbox")) return forFolders(m);
       if (isCloudKind(provider)) tree.receive(m);
-      else if (m.op === "flush") port.post({ op: "flushed", id: m.id, left: 0 });
     };
 
     return {
       exports: {
-        "ossys:fs/cloud@0.1.0": {
+        "ossys:fs/cloud@0.2.0": {
           status: () => ({ provider, state: state(), account, pending: pending(), suggested, failed: tree.takeFailures(), unsaved }),
           connect: (to, remembered) => {
             const known = HOME_PROVIDERS.find((p) => p.id === to);
@@ -2149,6 +2264,18 @@ export default {
             if (connection === "none") connection = "connecting";
             port.post({ op: "connect", provider: to, remembered });
             publish();
+            return true;
+          },
+          connectFolders: (to) => {
+            if (!isCloudKind(to) || !port || guest || !foldersOffered().includes(to)) return false;
+            // (/home's provider: connected again as /home, where it refuses.)
+            if (cloudHome(to)) { if (tree.state === "reconnect") port.post({ op: "connect", provider: to, remembered: false }); return true; }
+            if (provider === to && connection === "connecting") return true;
+            if (linked.get(to)?.state === "connected" && others.get(to)?.state !== "reconnect") return true;
+            resumed.add(to);
+            linked.set(to, { state: "connecting", why: "" });
+            port.post({ op: "connect", provider: to, remembered: false, folders: true });
+            void settle();
             return true;
           },
           disconnect: async () => {
@@ -2179,6 +2306,7 @@ export default {
       },
       async final() {
         for (const path of [...mounted.keys()]) await unmountFolder(path);
+        for (const t of [tree, ...others.values()]) t.close();
         await fileswitch.unregisterAsync("cloudfs");
         if (folder) await fileswitch.unregisterAsync("homefolder");
       },
