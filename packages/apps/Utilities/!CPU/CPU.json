@@ -1,6 +1,6 @@
 {
   "name": "CPU",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "program": "/apps/Utilities/!CPU/!Run",
   "provides": ["applet:CPU load"],
   "start": "manual",

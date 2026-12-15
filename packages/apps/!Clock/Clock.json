@@ -1,6 +1,6 @@
 {
   "name": "Clock",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "program": "/apps/!Clock/!Run",
   "provides": ["applet:Clock"],
   "start": "manual",

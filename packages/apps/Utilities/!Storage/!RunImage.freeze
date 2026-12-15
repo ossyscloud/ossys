@@ -1,0 +1,15 @@
+# The wait-path list of packages/apps/Utilities/!Storage: the functions on its stack at its waits, recorded by
+# node packages/cli/src/freeze-list.ts packages/apps/Utilities/!Storage. Only these are instrumented with Asyncify.
+# (its wait in the Wimp's poll is infinite, so it was recorded from a copy that polls every 200 ms (the same functions).)
+__libc_start_main
+__original_main
+__ossys_call_signalled
+__ossys_signalled
+_start
+libc_start_main_stage2
+ossys_call
+ossys_desktop_wimp_poll
+ossys_toolbox_poll
+ossys_wimp_poll
+sched_yield
+start_main

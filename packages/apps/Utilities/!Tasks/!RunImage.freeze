@@ -1,0 +1,15 @@
+# The wait-path list of packages/apps/Utilities/!Tasks: the functions on its stack at its waits, recorded by
+# node packages/cli/src/freeze-list.ts packages/apps/Utilities/!Tasks. Only these are instrumented with Asyncify.
+# (recorded with the program started as the service, its list window open (--list), by node packages/cli/src/freeze-list.ts packages/apps/Utilities/!Tasks -- --list.)
+__libc_start_main
+__main_void
+__ossys_call_signalled
+__ossys_signalled
+_start
+libc_start_main_stage2
+main
+ossys_call
+ossys_desktop_wimp_poll
+ossys_wimp_poll
+sched_yield
+start_main
