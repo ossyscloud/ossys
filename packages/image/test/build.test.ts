@@ -131,6 +131,9 @@ describe("image builder", () => {
     expect(() => buildImage(inputs, out, ["groups"], [], {}, { "groups/research": { group: "research" } })).toThrow(/bundle/);
     expect(() => buildImage(inputs, out, [], ["groups"], {}, { "groups/research": { group: "research" } })).toThrow(/boot reads/);
     expect(() => buildImage([...inputs, f("apps/!A/g/x")], out, [], [], {}, { "apps/!A/g": { group: "research" } })).toThrow(/boot reads/);
+    // An application's directory itself may be one: a piece of its own beside the applications that stay in the list.
+    const app = buildImage([...inputs, f("apps/U/!A/!Run"), f("apps/U/!B/!Boot"), f("apps/U/!B/!Sprites/!b.svg")], out, [], [], {}, { "apps/U/!B": { group: "research" } });
+    expect([Object.keys(app.pieces), app.groupMap.blobs[h("apps/U/!B/!Sprites/!b.svg")]]).toEqual([["apps/U/!B"], ["research"]]);
     expect(() => buildImage(inputs, out, [], [], {}, { "groups/art": { group: "art" } })).toThrow(/not a directory/);
     expect(() => buildImage(inputs, out, [], [], {}, { "groups/research": { group: "Research" } })).toThrow(/name/);
     // /usr/systems/<name> is the group <name>'s, and nothing deeper or otherwise named.

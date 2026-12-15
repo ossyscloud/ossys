@@ -181,7 +181,8 @@ export interface PieceRules {
  * the root, a directory inside a bundle's (a bundle is read from one list), an application's
  * directory (a name starting with "!": the Filer reads its !Boot, !Run and !Sprites at every boot)
  * or a directory above one (below a directory `rules.viewed` names, only the application's own), nor what `kept`
- * names, inside it or above it.
+ * names, inside it or above it. (A group's directory is a piece whatever: an application's own among them, which a
+ * non-member never sees and a member's Filer reads through its piece.)
  */
 function choosePieces(paths: readonly string[], bundles: readonly string[], kept: readonly string[], rules: PieceRules, forced: ReadonlySet<string> = new Set(), groupDirs: ReadonlySet<string> = new Set()): string[] {
   const from = rules.from ?? PIECE_FROM;
@@ -328,7 +329,10 @@ export function buildImage(inputs: ImageInput[], outDir: string, bundles: readon
   return { format: 5, whole, files, links, bundles: bundled, pieces: sortedKeys(pieces), groupMap };
 }
 
-/** A group's directory must be a directory of the image that may be a piece of its own, and none inside another's or a bundle's. */
+/**
+ * A group's directory must be a directory of the image that may be a piece of its own, and none inside another's or a bundle's.
+ * (It may be an application's directory itself, which then only the group's members see and set up, but nothing inside one.)
+ */
 function checkGroups(groups: Readonly<Record<string, ImageGroup>>, paths: readonly string[], bundles: readonly string[], kept: readonly string[]): void {
   const under = (path: string, dir: string) => path.startsWith(`${dir}/`);
   for (const [dir, g] of Object.entries(groups)) {
@@ -336,7 +340,7 @@ function checkGroups(groups: Readonly<Record<string, ImageGroup>>, paths: readon
       : g.mode !== undefined && (!Number.isInteger(g.mode) || g.mode < 0 || g.mode > 0o7777) ? "its mode is not one"
       : (dir === "usr/systems" || under(dir, "usr/systems")) && dir !== `usr/systems/${g.group}` ? `/usr/systems holds one directory a group, named as it (usr/systems/${g.group})`
       : !paths.some((p) => under(p, dir)) ? "it is not a directory of the image, or is empty"
-      : dir.split("/").some((p) => p.startsWith("!")) || kept.some((k) => dir === k || under(dir, k) || under(k, dir)) ? "boot reads there (an application's directory, or one boot keeps)"
+      : dir.split("/").slice(0, -1).some((p) => p.startsWith("!")) || kept.some((k) => dir === k || under(dir, k) || under(k, dir)) ? "boot reads there (inside an application's directory, or one boot keeps)"
       : bundles.some((b) => under(dir, b) || b === dir) ? "it is inside a bundle's directory (or is one), whose blob is not the group's"
       : Object.keys(groups).some((other) => other !== dir && (under(dir, other) || under(other, dir))) ? "another group's directory is inside it or around it"
       : "";
