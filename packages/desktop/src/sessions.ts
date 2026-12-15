@@ -617,7 +617,7 @@ function draw(): void {
   const hadFocus = root.contains(document.activeElement);
   const card = el("div", "card");
   const title = el("h1");
-  card.append(title);
+  card.append(logo(), title);
   const q = chooser.question;
   const question = (): HTMLElement => {
     const box = el("div", "question");
@@ -630,7 +630,6 @@ function draw(): void {
   if (chooser.phase === "waiting") {
     title.textContent = "Waiting for home";
     title.append(dots());
-    title.before(logo());
     card.append(el("div", "details", "Waiting for your home to be connected: your suspended sessions are kept there, in /home/!Boot/snapshots. The desktop is shown once you have chosen whether to resume one."));
     if (q) card.append(question());
     const row = el("div", "buttons");
@@ -638,7 +637,6 @@ function draw(): void {
     card.append(row);
   } else if (chooser.phase === "resuming") {
     title.textContent = `Resuming session '${chooser.selected}'`;
-    title.before(logo());
     card.append(el("div", "details", "Putting back its files, settings, windows and programs. Please leave this page open."));
     if (chooser.bar) card.append(chooser.bar.el);
   } else {
