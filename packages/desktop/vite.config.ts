@@ -19,6 +19,22 @@ const isolation = {
   "Origin-Agent-Cluster": "?1",
 };
 
+/**
+ * What the page and its workers may load and run (Content-Security-Policy; docs/ref/gate-interface.md): scripts of its
+ * own origin alone, none written into a page, and compiled WebAssembly. Connections and frames are wide, since programs
+ * and Browse reach any secure site. A site's web server sends the same; here the dev server and `vite preview` enforce
+ * it, so every test tries it.
+ */
+const policy = [
+  "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "worker-src 'self'", "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:", "font-src 'self' data: blob:", "media-src 'self' data: blob:", "manifest-src 'self'",
+  "connect-src 'self' data: blob: https: wss: ws://localhost:* ws://127.0.0.1:*", "frame-src 'self' blob: https:",
+  "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'",
+].join("; ");
+/** The same with http: a developer's machine serves the sandbox and the tests' sites so (from an https page a browser refuses it anyway). */
+const localPolicy = policy.replace(/(connect-src|frame-src)/g, "$1 http:");
+const csp = { "Content-Security-Policy": localPolicy };
+
 // The system image, built by `pnpm image` into a container volume and served as /img/.
 // Stands in for the site's /img/.
 const imageDir = fileURLToPath(new URL("../../.cache/img", import.meta.url));
@@ -254,7 +270,7 @@ function updatesForTests(): Plugin {
           const manifest = JSON.parse(text) as { files: Record<string, unknown> };
           const some = Object.keys(manifest.files).find((path) => path.startsWith("etc/"));
           if (some) manifest.files[`etc/ossys-test-image-${image}`] = manifest.files[some];
-          for (const [name, value] of Object.entries(isolation)) res.setHeader(name, value);
+          for (const [name, value] of Object.entries({ ...isolation, ...csp })) res.setHeader(name, value);
           res.setHeader("Content-Type", "application/json");
           res.setHeader("Cache-Control", "no-cache");
           res.end(JSON.stringify(manifest));
@@ -264,7 +280,7 @@ function updatesForTests(): Plugin {
         const generation = /(?:^|;\s*)ossys-test-sw-generation=(\d{1,6})(?:;|$)/.exec(req.headers.cookie ?? "")?.[1];
         if (generation === undefined) return next();
         readFile(join(server.config.root, server.config.build.outDir, "sw.js"), "utf8").then((source) => {
-          for (const [name, value] of Object.entries(isolation)) res.setHeader(name, value);
+          for (const [name, value] of Object.entries({ ...isolation, ...csp })) res.setHeader(name, value);
           res.setHeader("Content-Type", "text/javascript");
           res.setHeader("Cache-Control", "no-cache");
           res.end(source.replace(/const CACHE = "(ossys-app-[0-9a-f]+)";/, (_, cache: string) => `const CACHE = "${cache}-${generation}";`));
@@ -318,8 +334,8 @@ export default defineConfig(({ command }) => {
       "import.meta.env.OSSYS_IMAGE": JSON.stringify(command === "build" ? builtImage() : ""), __OSSYS_BUILD__: JSON.stringify(buildNumber()),
       "import.meta.env.OSSYS_SANDBOX": JSON.stringify(sandboxBuilt), "import.meta.env.OSSYS_SANDBOX_ORIGIN": JSON.stringify(sandboxOrigin(command !== "build")),
     },
-    server: { host: "0.0.0.0", port: 5173, strictPort: true, headers: isolation },
-    preview: { host: "0.0.0.0", port: 5173, strictPort: true, headers: isolation },
+    server: { host: "0.0.0.0", port: 5173, strictPort: true, headers: { ...isolation, ...csp } },
+    preview: { host: "0.0.0.0", port: 5173, strictPort: true, headers: { ...isolation, ...csp } },
     worker: { format: "es", plugins: notices.worker },
     build: { target: "es2023" },
     // (Build-time settings come from the repository's own .env: only VITE_ ones reach the page, such as the Dropbox app

@@ -98,7 +98,8 @@ test("line editing works on the console", async ({ page }) => {
 
 test("mounts show the image at / and memory at /tmp", async ({ page }) => {
   await boot(page);
-  expect(await run(page, "mounts")).toBe("Path   Filing system  Module\n/      httpfs         HTTPFS  read-only\n/home  ramfs          MemFS\n/tmp   tmpfs          MemFS\n/dev   devfs          DevFS\n/proc  procfs         ProcFS\n/host  hostfs         HostFS\n");
+  // (HostFS may still be loading at the first prompt.)
+  await expect.poll(() => run(page, "mounts")).toBe("Path   Filing system  Module\n/      httpfs         HTTPFS  read-only\n/home  ramfs          MemFS\n/tmp   tmpfs          MemFS\n/dev   devfs          DevFS\n/proc  procfs         ProcFS\n/host  hostfs         HostFS\n");
 });
 
 test("a second visit boots from the cached image with the image server unreachable", async ({ page, context }) => {
