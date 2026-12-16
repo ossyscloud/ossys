@@ -1898,7 +1898,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.7.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.7.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     exports: ["ossys:fs/cloud@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {

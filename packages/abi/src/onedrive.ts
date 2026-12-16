@@ -163,24 +163,28 @@ export class OneDrive implements CloudProvider {
     return { entries, cursor: next, more: r["@odata.nextLink"] !== undefined };
   }
 
-  /** A file's metadata now, with the address its bytes are at. */
-  async #meta(id: string): Promise<Raw> {
-    return this.#json<Raw>("GET", `/me/drive/items/${id}?$select=${SELECT},@microsoft.graph.downloadUrl`);
+  /**
+   * A file's metadata now, and the address its bytes are at. All its properties are asked for: the address is an
+   * annotation, which a $select can leave out of the answer even where it names it. Should it be missing all the same,
+   * it is asked for by itself, as Graph's documentation has it.
+   */
+  async #meta(id: string): Promise<{ m: Raw; url: string }> {
+    const m = await this.#json<Raw>("GET", `/me/drive/items/${id}`);
+    const url = m["@microsoft.graph.downloadUrl"] ?? (await this.#json<Raw>("GET", `/me/drive/items/${id}?select=id,@microsoft.graph.downloadUrl`))["@microsoft.graph.downloadUrl"];
+    // (Not "not found": the file is there.)
+    if (!url) throw new CloudError("call", "OneDrive gave no address for the file's contents", 0, this.name);
+    return { m, url };
   }
   async #bytes(url: string, start?: number, end?: number, got?: (bytes: number) => void): Promise<Uint8Array> {
     const range: Record<string, string> = start !== undefined ? { Range: `bytes=${start}-${end !== undefined ? end - 1 : ""}` } : {};
     return bodyOf(await callApi(this.#c, url, { method: "GET", headers: range }, why, { bare: true }), got);
   }
   async download(path: string, start?: number, end?: number): Promise<Uint8Array> {
-    const m = await this.#meta(this.#id(path));
-    const url = m["@microsoft.graph.downloadUrl"];
-    if (!url) throw new CloudError("call", "path/not_found", 404, this.name);
+    const { url } = await this.#meta(this.#id(path));
     return this.#bytes(url, start, end);
   }
   async downloadWith(path: string, start?: number, end?: number, got?: (bytes: number) => void): Promise<{ data: Uint8Array; entry: CloudEntry | null }> {
-    const id = this.#id(path), m = await this.#meta(id);
-    const url = m["@microsoft.graph.downloadUrl"];
-    if (!url) throw new CloudError("call", "path/not_found", 404, this.name);
+    const id = this.#id(path), { m, url } = await this.#meta(id);
     const data = await this.#bytes(url, start, end, got);
     const it = this.#item(m, this.#ids.item(id)?.parent);
     if (!it || it.folder) return { data, entry: null };

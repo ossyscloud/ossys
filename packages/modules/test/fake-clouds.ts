@@ -304,7 +304,11 @@ export class FakeOneDrive extends FakeStore {
       return new Response(null, { status: 202, headers: { ...CORS, Location: `${origin}/monitor/${made.id}` } });
     }
     if (!named) return missing();
-    if (req.method === "GET") return this.json(this.meta(named, origin));
+    if (req.method === "GET") {
+      // (The contents' address is left out of a $select, named there or not.)
+      const { "@microsoft.graph.downloadUrl": address, ...rest } = this.meta(named, origin);
+      return this.json(q.has("$select") || !address ? rest : { ...rest, "@microsoft.graph.downloadUrl": address });
+    }
     if (req.method === "DELETE") {
       const ifMatch = req.headers.get("If-Match");
       if (ifMatch && `"{${named.id}},${named.rev}"` !== ifMatch) return this.json({ error: { code: "preconditionFailed" } }, 412);
