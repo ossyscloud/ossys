@@ -358,7 +358,8 @@ const forTenant = (url: string, tenant?: string) => url.replace("{tenant}", enco
 /** Connecting OneDrive: Microsoft's own page, a code with PKCE, as a single-page application (no secret). */
 export const onedriveOAuth: CloudOAuth = {
   authorizeUrl(e, client, redirect, challenge, state) {
-    const q = new URLSearchParams({ client_id: client.id, redirect_uri: redirect, response_type: "code", response_mode: "query", scope: client.scope ?? ONEDRIVE_SCOPE, code_challenge: challenge, code_challenge_method: "S256", state });
+    // (The account is always asked for: a browser signed in to a work account would otherwise use that one, unasked.)
+    const q = new URLSearchParams({ client_id: client.id, redirect_uri: redirect, response_type: "code", response_mode: "query", scope: client.scope ?? ONEDRIVE_SCOPE, code_challenge: challenge, code_challenge_method: "S256", state, prompt: "select_account" });
     return `${forTenant(e.authorize, client.tenant)}?${q}`;
   },
   exchange(fetch, e, client, code, verifier, redirect) {
