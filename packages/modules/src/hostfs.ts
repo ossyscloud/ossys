@@ -485,7 +485,7 @@ export class HostDir implements FsDescriptorImpl {
 export default {
   manifest: {
     // In a worker of its own: the user's files are read there, by the browser, and nothing in it can hold up the kernel.
-    title: "HostFS", version: "0.1.5", kind: "js", entry: "modules/hostfs", isolation: "worker",
+    title: "HostFS", version: "0.1.6", kind: "js", entry: "modules/hostfs", isolation: "worker",
     exports: ["ossys:fs/host@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {
@@ -515,7 +515,8 @@ export default {
           if (!st.ok || st.value.kind !== "regular" || st.value.size > BigInt(most) || (st.value.mode & 0o400) === 0) return null;
           const pieces: Uint8Array[] = [];
           for (let got = 0; got <= most;) {
-            const r = await file.value.readAsync(1 << 20);
+            // (Less than the mebibyte a call's answer may be, its header included.)
+            const r = await file.value.readAsync(1 << 19);
             if (!r.ok) return null;
             if (r.value.length === 0) return new Blob(pieces as BlobPart[], { type: "application/octet-stream" });
             pieces.push(r.value);

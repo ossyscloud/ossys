@@ -166,6 +166,8 @@ test("a Google Drive folder at /home/abc while /home is in Dropbox: its own Conn
     await expect.poll(() => drive.text("/abc/x.txt"), { timeout: 20_000 }).toBe("in drive\n");
     await expect.poll(() => dropbox.text("/y.txt"), { timeout: 20_000 }).toBe("in dropbox\n");
     expect(dropbox.text("/abc/x.txt")).toBeUndefined();
+    // A program of over a mebibyte, more than one answer of a filing system in a worker holds, runs from there.
+    expect(await sh("cp /bin/bash /home/abc/big && test $(stat -c %s /home/abc/big) -gt 1048576 && /home/abc/big -c 'echo ran'; rm /home/abc/big")).toBe("ran\n");
     await page.reload();
     ({ sh, pane, open } = await storageDesk(page));
     await open();

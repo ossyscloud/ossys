@@ -1252,7 +1252,8 @@ export class Kernel {
    * A program from an open file (exec, and a start by path). On a read-only filing system the
    * file stands for its contents, so one compiled before is found without reading it (the
    * image's programs: nothing is read, copied or hashed for a second start). Otherwise it is
-   * read here, a mebibyte at a time, giving way to other callers every few: a large program
+   * read here, half a mebibyte at a time (a filing system in a worker of its own answers through a ring of
+   * DEFAULT_RING_CAPACITY, a mebibyte, which a whole mebibyte and its header do not fit), giving way to other callers every few: a large program
    * (Python is 16 MB) must not stop the kernel while it comes in. A script is returned as the
    * words of its "#!" line when `scripts` allows.
    */
@@ -1266,7 +1267,7 @@ export class Kernel {
     if (known && this.#compiled.has(known)) return this.#cached(known, () => Promise.resolve(err("failed")));
     const chunks: Uint8Array[] = [];
     for (let n = 1; ; n++) {
-      const r = await file.readAsync(1 << 20);
+      const r = await file.readAsync(1 << 19);
       if (!r.ok) return err("failed");
       if (r.value.length === 0) break;
       chunks.push(r.value);
@@ -1279,7 +1280,7 @@ export class Kernel {
         const words = scripts && name ? await (await this.#personalities())?.recogniseAsync(name, r.value.subarray(0, 256)) : undefined;
         return words?.ok ? ok(words.value) : err("invalid");
       }
-      if (n % 4 === 0) await turn();
+      if (n % 8 === 0) await turn();
     }
     const image = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
     let at = 0;
