@@ -370,7 +370,7 @@ export const gdriveOAuth: CloudOAuth = {
   authorizeUrl(e, client, redirect, challenge, state) {
     const q = new URLSearchParams({
       client_id: client.id, redirect_uri: redirect, response_type: "code", scope: client.scope ?? GDRIVE_SCOPES.file, access_type: "offline", prompt: "consent",
-      code_challenge: challenge, code_challenge_method: "S256", state, include_granted_scopes: "true",
+      code_challenge: challenge, code_challenge_method: "S256", state,
     });
     return `${e.authorize}?${q}`;
   },
