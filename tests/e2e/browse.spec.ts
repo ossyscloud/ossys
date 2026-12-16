@@ -858,7 +858,7 @@ test("Mail's folders below the top, search, attachments (a large one by an uploa
   await compose.locator('.toolbar input[data-name="to"]').fill("carol@example.org");
   await compose.locator('.toolbar input[data-name="subject"]').fill("Later");
   await compose.locator("textarea").fill("First thoughts.");
-  await button(compose, "draft").click();
+  await compose.locator("textarea").press("Control+s");
   await expect.poll(() => fake.drafts.D2?.subject).toBe("Later");
   await compose.locator(".titlebar .close").click();
   await expect(compose).toHaveCount(0);

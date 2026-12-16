@@ -9,7 +9,7 @@
    the file, New tab where the desktop has tabs, Wordwrap), Save (saves a document back to its file, or opens the save box for one that has none), Save as (the
    save box), Select
    (Copy, Cut, Paste, Clear), Edit (Find, Goto, Expand tabs, Undo, Redo) and Display (Font, Font
-   size, Invert, Window wrap, Line numbers, Syntax colouring, Language). F3 saves, F4 finds, F5 goes to a line, F8 undoes and F9 redoes. In
+   size, Invert, Window wrap, Line numbers, Syntax colouring, Language). F3 opens the save box, Ctrl-S saves, F4 finds, F5 goes to a line, F8 undoes and F9 redoes. In
    the save box, OK saves to the path shown, or drag the icon to a directory window to save it there.
    A file dropped on the icon or on a document's window is opened. Files opened while Edit is
    running are handed to it, so there is only ever one Edit. (Find and replace: find.c.) A document with
@@ -138,6 +138,7 @@ static void handle(const ossys_desktop_event_t *e) {
     case EVENT(KEY_PRESS):
       if (!d) break;
       if (!strcmp(e->text, "F3")) doc_save_as(d, false);
+      else if (!strcmp(e->text, "Ctrl+s")) doc_save_now(d);
       else if (!strcmp(e->text, "F4")) find_open(d);
       else if (!strcmp(e->text, "F5")) ask_goto(d);
       else if (!strcmp(e->text, "F8")) ossys_desktop_window_undo(d->win, false);

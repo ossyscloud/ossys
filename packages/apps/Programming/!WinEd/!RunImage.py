@@ -15,7 +15,7 @@ most, must be given, message).
 Gadgets is the palette: a click adds a gadget, or drag one to where it goes in the window being edited
 (to the grid, which is shown as dots; in an auto window, at the nearest place in order); Delete deletes
 the selection; Window... opens the window's own properties ("Window <name> - properties": title, layout,
-size, where it opens: X and Y, or empty for where the desktop chooses). Undo and Redo (F8 and F9, or
+size, where it opens: X and Y, or empty for where the desktop chooses). Ctrl-S saves (in the file's window or the window being edited; the save box for a file with none, or one that cannot be written). Undo and Redo (F8 and F9, or
 Ctrl-Z and Ctrl-Shift-Z in the window being edited; also on the file's menu) take back and put back any
 change to the file, a hundred deep; undone back to as it was saved, the file is unchanged. While a gadget is
 selected its properties are shown in a window titled by its name ("label1 - properties"; with several
@@ -48,7 +48,7 @@ CLAIM = "templates"
 # What a file's window offers, on its toolbar and its menu.
 MENU = [("new", "New..."), ("rename", "Rename..."), ("duplicate", "Duplicate"), ("delete", "Delete"), ("open", "Open"),
         ("save", "Save"), ("saveas", "Save as..."), ("undo", "Undo"), ("redo", "Redo")]
-KEYS = {"undo": "F8", "redo": "F9"}
+KEYS = {"save": "^S", "undo": "F8", "redo": "F9"}
 
 
 def blank():
@@ -122,6 +122,14 @@ class Doc(History):
             return self.ed.say(f"Could not save {path}: {e.strerror or e}")
         self.path, self.saved = path, self.serial
         self.window.set_title(self.title())
+
+    def save_now(self):
+        """Ctrl-S: back to the file, or the save box for a file not yet saved or one that cannot be written."""
+        # (A file not there, or no longer, is made.)
+        if self.path and (os.access(self.path, os.W_OK) or not os.path.lexists(self.path)):
+            self.save()
+        else:
+            self.save_as()
 
     def save_as(self):
         box = wimp.create_save("Save as", os.path.basename(self.path or "Templates"), "file_templates")
@@ -258,6 +266,8 @@ class WinEd:
                     self.ask_discard(doc)
                 else:
                     self.close_doc(doc)
+            elif kind == "key-press" and e["text"] == "Ctrl+s":
+                doc.save_now()
             elif kind == "window-closed":
                 self.close_doc(doc, closed=True)
 

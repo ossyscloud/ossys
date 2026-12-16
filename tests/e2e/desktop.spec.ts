@@ -492,11 +492,19 @@ test("open a .py file from the Filer in !Edit, save it by dragging, run it from 
   await page.locator('.menu .entry[data-text="Info"]').hover();
   await expect(page.locator(".menu-info p")).toHaveText(["About this file", "Modified: NO", "Type: Text", "Name: /home/saved.py", "Size: 21 bytes", /^Date: \d\d:\d\d:\d\d /]);
   await edit.locator(".titlebar .title").click();
+  // Ctrl-S saves at once, with no box, and what was just typed is in the file.
+  await edit.locator("textarea").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("# typed last");
+  await page.keyboard.press("Control+s");
+  await expect(edit.locator(".title")).toHaveText("/home/saved.py");
+  await expect(page.locator('.window[data-kind="save"], .menu-save:visible')).toHaveCount(0);
 
   // Run both from the Terminal: the original is untouched, the saved one is the edited text.
   await term.locator(".titlebar .title").click({ position: { x: 20, y: 10 } });
   await expect(term).toHaveClass(/focused/);
   expect(await sh(page, term, "python hello.py; python saved.py")).toBe("42\nsaved twice\n");
+  expect(await sh(page, term, "grep -c typed saved.py")).toBe("1\n");
   // edit is also a command: the file goes to the Edit that is already running.
   expect(await sh(page, term, "edit hello.py")).toBe("");
   // In a task list Edit is Edit, not the Python that runs it. (The new document took the keyboard.)
@@ -2330,7 +2338,7 @@ test("!Edit has RISC OS's menus: Find, Goto, Copy and Paste, Wordwrap", async ({
   };
   // The menu is laid out as RISC OS's was.
   await area.click({ button: "right", position: { x: 300, y: 200 } });
-  await expect(page.locator(".menu > .entry")).toHaveText([/^Misc/, /^Save$/, /^Save asF3/, /^Select/, /^Edit/, /^Display/]);
+  await expect(page.locator(".menu > .entry")).toHaveText([/^Misc/, /^Save\^S$/, /^Save asF3/, /^Select/, /^Edit/, /^Display/]);
   await page.keyboard.press("Escape");
   // F4 opens Find text; Go selects the next match and Continue the one after. (More in edit.spec.ts.)
   await area.focus();
@@ -3102,7 +3110,7 @@ test("window templates: a Templates file double-clicked opens in WinEd; a gadget
   await page.mouse.click(back.x + back.width - 4, back.y + back.height - 4);
   await expect(props).toHaveCount(0);
   await list.dispatchEvent("pointerdown");
-  await list.locator('.toolbar button[data-name="save"]').click();
+  await page.keyboard.press("Control+s");
   await expect(list.locator(".title")).toHaveText("WinEd: /home/Templates");
   // Undone, it is changed; redone back to as it was saved, unchanged.
   await item(list, "main").click({ button: "right" });
@@ -3261,7 +3269,7 @@ test("ResEd: Paint's Res file opened, a Menu added with two entries and a window
     expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y, JSON.stringify([a, b])).toBe(true);
   }
   await list.dispatchEvent("pointerdown");
-  await list.locator('.toolbar button[data-name="save"]').click();
+  await page.keyboard.press("Control+s");
   await expect(list.locator(".title")).toHaveText("ResEd: /home/Res");
   // A program loads it with the Toolbox runtime: 200 is refused now, and the menu's choice comes by name.
   await term.dispatchEvent("pointerdown");

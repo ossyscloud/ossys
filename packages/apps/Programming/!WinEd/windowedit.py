@@ -572,6 +572,8 @@ class WindowEditor:
             self.editing.add(e["text"][4:], (e["x"], e["y"]))
         elif kind == "key-press" and e["text"] in UNDO_KEYS:
             self.editing.doc.undo(UNDO_KEYS[e["text"]])
+        elif kind == "key-press" and e["text"] == "Ctrl+s":
+            self.editing.doc.save_now()
         elif kind == "window-closed":
             self.editing = None
             self.stop()

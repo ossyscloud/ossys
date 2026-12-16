@@ -12,7 +12,7 @@ window of its own: Reply, Reply to all, Forward, Delete, Mark unread, Move to...
 Its attachments are listed: a click opens one as a double-click on a file of its type would; the
 menu button on one saves it (a save box, whose icon is dragged to a directory). A draft opens to be
 written on. New message, and each reply, is a text window with To, Cc and Subject above it, Send,
-Save draft and Attach...; files dropped on it are attached. Closing one not sent offers to save it
+Save draft (also Ctrl-S) and Attach...; files dropped on it are attached. Closing one not sent offers to save it
 as a draft (on the server, in Drafts).
 
 Several accounts may be signed in at once (Add account); the mailbox shows one, chosen above it,
@@ -524,6 +524,10 @@ class Composer(Window):
         line = doing or ("Attached: " + ", ".join(names) + "." if names else "")
         extra = self.note or ("Replies and forwards carry the message they answer below what is written here." if self.how != "new" else "")
         self.window.set_status(" ".join(x for x in (line, extra) if x))
+
+    def key(self, key):
+        if key == "Ctrl+s":
+            self.app.save_draft(self)
 
     def button(self, name):
         if name == "send":

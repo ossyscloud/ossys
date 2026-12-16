@@ -98,6 +98,15 @@ test("!Draw draws objects, moves them, saves a Draw file it opens again, and exp
   await save.locator("input").press("Enter");
   const saved = canvasOf(page, /^\/home\/pic\.draw$/);
   await expect(saved).toHaveCount(1);
+  // A change (undone, then done again), each time saved back to it at once by Ctrl-S, with no box. (The keyboard
+  // came back to the picture when the save box closed.)
+  for (const change of ["F8", "F9"]) {
+    await page.keyboard.press(change);
+    await expect(canvasOf(page, /^\* \/home\/pic\.draw$/)).toHaveCount(1);
+    await page.keyboard.press("Control+s");
+    await expect(saved).toHaveCount(1);
+    await expect(save).toHaveCount(0);
+  }
   // Save as SVG: a copy, beside it.
   await menu(page, canvas, ["Save", "SVG"], true);
   await expect(save.locator("input")).toHaveValue("/home/pic.svg");

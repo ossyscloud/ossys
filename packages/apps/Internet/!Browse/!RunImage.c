@@ -424,7 +424,7 @@ static void button(struct tab *t, const char *name) {
 static void key(struct tab *t, const char *k) {
   if (!strcmp(k, "F4")) tab_open_find(t);
   else if (!strcmp(k, "F5")) tab_reload(t);
-  else if (!strcmp(k, "F3") && t->page) save_as(t, false);
+  else if ((!strcmp(k, "F3") || !strcmp(k, "Ctrl+s")) && t->page) save_as(t, false);
   else if (!strcmp(k, "Ctrl+=") || !strcmp(k, "Ctrl++")) {
     for (size_t i = 0; i < COUNT(SIZES); i++) if (SIZES[i] > t->size) { tab_set_size(t, SIZES[i]); break; }
   } else if (!strcmp(k, "Ctrl+-")) {

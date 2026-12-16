@@ -880,6 +880,13 @@ export class Desktop {
         return this.#send({ type: "hotkey", name: "shutdown" });
       }
       const focused = this.#focused === null ? undefined : this.#open.get(this.#focused);
+      // Ctrl-S is the owner's to save with, and never the browser's "save page": a text window's or a viewer's owner hears it
+      // (a text window's typing has been sent already); a terminal's and raw input's own keys stay theirs.
+      if (event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === "s" && focused?.el.dataset.kind !== "terminal" && !this.#live.get(this.#focused ?? -1)?.raw) {
+        event.preventDefault();
+        if (focused?.el.dataset.kind === "text" || focused?.el.dataset.kind === "icons") this.#send({ type: "key", id: this.#focused!, key: "Ctrl+s" });
+        return;
+      }
       if (focused?.el.dataset.kind === "icons" && !(event.target instanceof HTMLInputElement)) {
         // In a directory viewer: Ctrl-A selects everything, Escape nothing, and F4 (open a terminal here) and F5 (refresh) are the owner's.
         if (this.#typeToFind(event, focused, this.#focused!)) return;
@@ -4666,9 +4673,15 @@ export class Desktop {
     win.terminal?.dispose();
     win.el.remove();
     this.#windows.querySelector(`.iconised[data-iconised="${id}"]`)?.remove();
-    if (this.#focused === id) this.#focused = null;
+    const had = this.#focused === id;
+    if (had) this.#focused = null;
     const recent = this.#recent.indexOf(id);
     if (recent >= 0) this.#recent.splice(recent, 1);
+    // (A save or question box gives the keyboard back to the window that had it before, where that is: the keys go on there.)
+    if (had && ["save", "box"].includes(win.el.dataset.kind ?? "")) {
+      const before = this.#recent[0], to = before === undefined ? undefined : this.#open.get(before);
+      if (to && !to.iconised && to.el.getClientRects().length) this.#focus(before!, false);
+    }
     if (this.#switch?.ids.includes(id)) this.#endSwitch(false);
     this.#dirty.delete(id);
     this.#reported.delete(id);

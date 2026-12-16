@@ -200,6 +200,15 @@ test("!Paint: a new picture of 16 by 48 is drawn in, zoomed, and saved as a PNG 
   await save.locator("input").press("Enter");
   canvas = canvasOf(page, /^\/home\/tall\.png$/);
   await expect(canvas).toHaveCount(1);
+  // A change (undone, then done again), each time saved back to it at once by Ctrl-S, with no box. (The keyboard
+  // came back to the picture when the save box closed.)
+  for (const change of ["F8", "F9"]) {
+    await page.keyboard.press(change);
+    await expect(canvasOf(page, /^\* \/home\/tall\.png$/)).toHaveCount(1);
+    await page.keyboard.press("Control+s");
+    await expect(canvas).toHaveCount(1);
+    await expect(save).toHaveCount(0);
+  }
   await page.locator('.window[data-kind="canvas"] .close').click();
   await expect(page.locator('.window[data-kind="canvas"]')).toHaveCount(0);
 

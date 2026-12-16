@@ -33,7 +33,7 @@ has the name already.
 
 Every change, in any of a file's editors, goes into the file's one history: Undo and Redo (the file's menu, the menu
 editor's buttons, F8/F9 in the window being edited), a hundred deep; undone back to as it was saved, the file is
-unchanged, and its title loses its star. Save writes the file with its keys in the format's order (toolbox.dumps).
+unchanged, and its title loses its star. Ctrl-S saves (the save box for a file with none, or one that cannot be written). Save writes the file with its keys in the format's order (toolbox.dumps).
 ResEd's windows are set out so as not to overlap: the first file's window at the top left, each editor beside it.
 """
 
@@ -55,7 +55,7 @@ NONE = "(none)"
 TOOLBAR = [("open", "Open"), ("save", "Save"), ("saveas", "Save as...")]
 MENU = [("new", "New object"), ("rename", "Rename..."), ("duplicate", "Duplicate"), ("delete", "Delete"), ("auto", "Auto-create"),
         ("open", "Open"), ("save", "Save"), ("saveas", "Save as..."), ("undo", "Undo"), ("redo", "Redo")]
-KEYS = {"undo": "F8", "redo": "F9"}
+KEYS = {"save": "^S", "undo": "F8", "redo": "F9"}
 NEW = {
     "Window": {"class": "Window", "title": "", "layout": "absolute", "width": 320, "height": 200, "flags": {"closable": True}, "gadgets": []},
     "Menu": {"class": "Menu", "title": "", "entries": []},
@@ -264,6 +264,14 @@ class ResDoc(History):
             return self.ed.say(f"Could not save {e.filename or path}: {e.strerror or e}")
         self.path, self.saved = path, self.serial
         self.window.set_title(self.title())
+
+    def save_now(self):
+        """Ctrl-S: back to the file, or the save box for a file not yet saved or one that cannot be written."""
+        # (A file not there, or no longer, is made.)
+        if self.path and (os.access(self.path, os.W_OK) or not os.path.lexists(self.path)):
+            self.save()
+        else:
+            self.save_as()
 
     def save_as(self):
         box = wimp.create_save("Save as", os.path.basename(self.path or "Res"), "file_res")
@@ -850,6 +858,8 @@ class ResEd:
                     self.ask_discard(doc)
                 else:
                     self.close_doc(doc)
+            elif kind == "key-press" and e["text"] == "Ctrl+s":
+                doc.save_now()
             elif kind == "window-closed":
                 self.close_doc(doc, closed=True)
 

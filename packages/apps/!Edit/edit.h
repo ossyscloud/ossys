@@ -116,6 +116,7 @@ void doc_check(struct doc *d);
 #define CHECK_MS 150
 /* Opens the save box; with close_after, the document closes once it is saved. */
 void doc_save_as(struct doc *d, bool close_after);
+void doc_save_now(struct doc *d);
 /* Saves to a whole path (the save box's or the menu's, made whole by the Toolbox). */
 void doc_saved_to(struct doc *d, const char *path);
 /* Saves handed straight between programs through a pipe (desktop 0.30.0). The most a sender writes into

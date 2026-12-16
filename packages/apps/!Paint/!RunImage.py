@@ -951,6 +951,14 @@ class Paint:
         """F3: the save box for the kind of file the picture is (the SaveAs object for it)."""
         return self.tb.show("save-" + self.kind())
 
+    def save_now(self):
+        """Ctrl-S: back to the picture's file, or the save box for one that has none or whose file cannot be written."""
+        # (A file not there, or no longer, is made.)
+        if self.path and (os.access(self.path, os.W_OK) or not os.path.lexists(self.path)):
+            self.save(self.path)
+        else:
+            self.save_as()
+
     def save(self, to, box=None):
         """Saves the picture. Saved from the box that Save in Discard/Cancel/Save (or Quit's) opened, it then goes on
         with what was asked about (closing: False ends run)."""
@@ -1092,6 +1100,8 @@ class Paint:
             across, down = self.seen()
             if key == "F3":
                 self.save_as()
+            elif ctrl and key == "s":
+                self.save_now()
             elif key == "F8" or (ctrl and key == "z"):
                 self.step(False)
             elif key == "F9" or (ctrl and key in ("Z", "y")):

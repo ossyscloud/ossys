@@ -242,6 +242,14 @@ void doc_save_as(struct doc *d, bool close_after) {
   doc_saving = ossys_toolbox_show(tb, "saveas", NULL) == 0 ? d->id : 0;
 }
 
+/* Save (the menu's, and Ctrl-S): a document that has a file is saved back to it; one that has none, or whose
+   file cannot be written, gets the save box. */
+void doc_save_now(struct doc *d) {
+  /* (A file not there, or no longer, is made.) */
+  if (d->path && (access(d->path, W_OK) == 0 || errno == ENOENT)) { save(d, d->path); return; }
+  doc_save_as(d, false);
+}
+
 bool doc_sent(struct doc *d, uint32_t number) {
   /* (A program that cannot be tokenised goes the other way, to be refused there, saying why.) */
   size_t n;
@@ -533,11 +541,7 @@ static void print(struct doc *d) {
 void doc_menu_choice(struct doc *d, const char *event, const char *entry, const char *typed) {
 #define IS(name) (!strcmp(event, name))
   if (IS("new-tab")) doc_open("", d->id);
-  else if (IS("save-now")) {
-    /* Save: a document that has a file is saved back to it; one that has none gets the save box. */
-    if (d->path) save(d, d->path);
-    else doc_save_as(d, false);
-  }
+  else if (IS("save-now")) doc_save_now(d);
   else if (IS("wrap")) doc_set_wrap(d, !d->wrap);
   else if (IS("print")) print(d);
   else if (IS("select-all")) doc_select_all(d);

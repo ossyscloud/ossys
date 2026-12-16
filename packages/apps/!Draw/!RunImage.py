@@ -13,7 +13,7 @@ selected, and a double-click on text edits it. Shift held while drawing keeps a 
 multiples of 45 degrees and makes a rectangle square and an ellipse a circle. The menu has Misc (Info, Undo, Redo), Save (as a Draw
 file or as SVG), Select (Select all, Clear, Delete, To front, To back, Group, Ungroup, Edit
 text), Style (line colour, fill colour, line width and text size, for the selected objects and
-for what is drawn next) and Enter (the tools). F3 saves, F8 undoes, F9 redoes and Delete
+for what is drawn next) and Enter (the tools). F3 opens the save box, Ctrl-S saves, F8 undoes, F9 redoes and Delete
 deletes; the Select menu's entries have RISC OS Draw's keys (Ctrl-A, Ctrl-Z, Ctrl-X and so on).
 A drawing with changes not saved has "* " at the front of its title; undoing back to what was
 saved takes it away. Closing it then asks Discard, Cancel or Save, and Quit asks once for all.
@@ -540,6 +540,14 @@ class Drawing:
         self.app.tb.show("save-" + kind)
         self.app.saving = self
 
+    def save_now(self):
+        """Ctrl-S: back to the drawing's file, or the save box for one that has none or whose file cannot be written."""
+        # (A file not there, or no longer, is made.)
+        if self.path and (os.access(self.path, os.W_OK) or not os.path.lexists(self.path)):
+            self.save(self.path)
+        else:
+            self.save_as()
+
     def saved_to(self, path, kind):
         """`path` (whole) is where to save, from a save box or the menu's save field."""
         if self.save(path, kind) and kind == "draw" and self.close_after_save:
@@ -712,7 +720,7 @@ class Draw:
                 doc.touch()
             elif kind == "key-press" and doc:
                 # The keys are RISC OS Draw's, as the menu shows them.
-                keys = {"F3": doc.save_as, "F8": doc.undo, "F9": lambda: doc.undo(True), "Delete": doc.delete, "Backspace": doc.delete,
+                keys = {"F3": doc.save_as, "Ctrl+s": doc.save_now, "F8": doc.undo, "F9": lambda: doc.undo(True), "Delete": doc.delete, "Backspace": doc.delete,
                         "Ctrl+a": lambda: doc.select(doc.objects), "Ctrl+z": lambda: doc.select([]), "Ctrl+x": doc.delete,
                         "Ctrl+f": lambda: doc.restack(True), "Ctrl+b": lambda: doc.restack(False), "Ctrl+g": doc.group,
                         "Ctrl+u": doc.ungroup, "Ctrl+e": doc.edit_text}
