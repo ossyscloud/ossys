@@ -672,7 +672,15 @@ def main(argv):
             before[pane.id()] = stored(section)
 
     def open_named(what):
-        """A section by its title, or by the path of its file."""
+        """A section by its title, or by the path of its file. ("Storage#mount /home": the section, and what its own form is asked.)"""
+        if "#" in what and not what.startswith("/"):
+            title, _, asked = what.partition("#")
+            if title in sections and sections[title]["form"]:
+                open_pane(title)
+                for target, keeper in forms.items():
+                    if panes[target][0]["title"] == title:
+                        keeper.asked(asked)
+            return
         for title, section in sections.items():
             if what in (title, section["path"]) or os.path.basename(section["path"]) == os.path.basename(what):
                 return open_pane(title)

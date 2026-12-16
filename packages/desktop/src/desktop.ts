@@ -2155,6 +2155,7 @@ export class Desktop {
       return `This is '${item.querySelector("span")?.textContent ?? ""}'${item.dataset.sprite === "directory_mount_open" ? ", open in a viewer" : ""}, a directory kept elsewhere: ${where}. Double-click to open it${item.dataset.sprite === "directory_mount_open" ? " again" : ""}; drag it to another directory to copy it (with Shift, to move it); press the menu button for more. Configure's Storage changes where.`;
     }
     if (item?.dataset.sprite === "directory_sprites") return `This is '${item.querySelector("span")?.textContent ?? ""}', an icon set: its pictures are icons, named as the icons they replace. Double-click to use it until the next start (each replaces the icon of its name, the rest stay); Shift-double-click to open it. Configure's Look and feel chooses an icon set to keep.`;
+    if (item?.parentElement?.matches(".control.drag")) return "Drag this to a directory viewer, or onto a directory in one, to put it there under the name below it.";
     if (item) return `This is '${item.querySelector("span")?.textContent ?? ""}'. Double-click to open or run it; drag it to another directory to copy it (with Shift, to move it); press the menu button for more.`;
     // What the window's owner says about it (or one of its form's controls), or what such windows are.
     const gadget = el.closest<HTMLElement>(".gadget[data-help]");
@@ -2368,6 +2369,20 @@ export class Desktop {
       shown.textContent = c.value;
       return labelled(shown);
     }
+    if (c.kind === "sprite" && c.options[0] === "drag") {
+      // An icon to drag to a directory viewer, as a save box's. Its name is what the field named by the second option
+      // holds when it is let go, else its label. Its owner is told where it went with item-sent, the path the name has there.
+      const holder = document.createElement("div"), item = document.createElement("div");
+      holder.className = "control drag";
+      item.className = "item";
+      item.dataset.index = "0";
+      item.title = "Drag to a directory viewer";
+      item.innerHTML = spriteOf(c.value);
+      holder.append(item);
+      const named = () => this.#open.get(id)?.made?.get(c.options[1] ?? "")?.el.querySelector("input")?.value ?? c.label;
+      this.#dragItems(holder, id, () => `save:${named().trim().split("/").pop()}`);
+      return holder;
+    }
     if (c.kind === "sprite") {
       const img = document.createElement("img");
       img.className = "sprite";
@@ -2412,6 +2427,9 @@ export class Desktop {
       const el = document.createElement(c.kind === "label" ? "p" : "h3");
       el.textContent = c.label;
       if (inline) el.dataset.name = c.name;
+      // (A label with the option "wrap" keeps to a width of its own and flows onto the next line, with room for two
+      // always: a form whose words change stays the size it is.)
+      if (c.kind === "label" && c.options[0] === "wrap") el.className = "wrap";
       return el;
     }
     if (c.kind === "button") {
@@ -2485,6 +2503,14 @@ export class Desktop {
     if (c.place?.allow || c.place?.most) keepTo(input, c.place.allow ?? "", c.place.most ?? 0);
     input.addEventListener("input", () => changed(c.name, input.value));
     if (inline) input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); this.#send({ type: "form-button", id, name: c.name }); } });
+    if (c.kind === "field" && c.options[0] === "centre") {
+      // (A field in the middle of its row, with no label beside it: the name under an icon to drag.)
+      const row = labelled(input);
+      row.classList.add("centred");
+      row.firstElementChild!.remove();
+      input.setAttribute("aria-label", c.label);
+      return row;
+    }
     if (c.kind !== "number") return labelled(input);
     // A number has bump arrows: down, then up.
     input.inputMode = "numeric";

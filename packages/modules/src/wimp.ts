@@ -101,7 +101,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.36.11", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.36.12", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.32.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -743,7 +743,7 @@ export default {
     /** Where something dropped on a viewer goes: into a directory if it was dropped on one's icon, else the viewer's own. */
     const dropDirectory = (win: Window, index: number): string => {
       const onto = index >= 0 ? win.items[index] : undefined;
-      return onto && /^directory(\t|$)/.test(onto.sprite) ? onto.data : win.data;
+      return onto && /^directory(_mount)?(_open)?(\t|$)/.test(onto.sprite) ? onto.data : win.data;
     };
     /** Save boxes whose icon was dropped on another program: who gets the file, once it is saved. */
     const handing = new Map<number, { owner: number; path: string }>();
@@ -988,7 +988,8 @@ export default {
           const owner = e.icon ? icons.get(e.id)?.owner : windows.get(e.id)?.owner;
           // (A drag out of a canvas, desktop 0.28.0, always ends with item-sent: over its owner's own window, or nowhere, with no path.)
           if (from?.kind === "canvas" && (owner === undefined || owner === from.owner)) return post(from.owner, event("item-sent", from.number, { index: owner === undefined || e.icon ? 0 : e.id, x: e.x ?? 0, y: e.y ?? 0 }));
-          if (!from || owner === undefined || owner === from.owner) return;
+          // (A form's icon to drag asks where something goes: there is no file to hand to a program.)
+          if (!from || from.kind === "form" || owner === undefined || owner === from.owner) return;
           const path = `/tmp/${e.name.replace(/[/\\]/g, "") || "Scrap"}`;
           handing.set(from.number, { owner, path });
           // (Both may hand it over through a pipe: the sender is told the transfer's number with the path.)
@@ -1119,7 +1120,8 @@ export default {
           post(win.owner, event("item-drop", e.id, { index: e.index, text: e.data, shift: e.shift === true, x: e.x ?? 0, y: e.y ?? 0 }));
           // The sender hears where it went. From a save box, that makes the path to save to.
           const from = windows.get(e.from);
-          if (from) {
+          // (A form's icon let go on the backdrop, which is no directory, has gone nowhere.)
+          if (from && (from.kind !== "form" || win.data)) {
             const text = e.data.startsWith("save:") ? `${dropDirectory(win, e.index).replace(/\/$/, "")}/${e.data.slice(5)}` : win.data;
             post(from.owner, event("item-sent", from.number, { text }));
           }

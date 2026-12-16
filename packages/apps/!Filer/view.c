@@ -261,7 +261,7 @@ static int mount_index(const char *path) {
 static bool mounted_at(const char *path) { return mount_index(path) >= 0; }
 
 /* The kind of storage mounted at the directory, or NULL. */
-static const char *mount_of(const char *path) {
+const char *mount_of(const char *path) {
   int at = mount_index(path);
   return at < 0 ? NULL : mount_kinds[at];
 }
@@ -271,6 +271,31 @@ const char *view_open_sprite(const char *path, const char *sprite) {
   bool open = viewers && open_icons_on() && shown_somewhere(path);
   if (mounted_at(path)) return open ? "directory_mount_open" : "directory_mount";
   return open ? "directory_open" : sprite;
+}
+
+/* Whether a directory is one of the further folders of Configure's Storage, connected (not /home itself). */
+static bool folder_at(const char *path) { return strcmp(path, HOME) && mounted_at(path); }
+
+/* Disconnects the folder mounted at `path`, as Configure's Storage does: its line in storage.folders,
+   "<path>\t<kind>\t<source>\t<rw|ro>\t<name>", is given "\toff" after it, so it stays in the list to be connected again. */
+void view_disconnect(const char *path) {
+  char *lines = strdup(option("storage.folders"));
+  struct buf now = { 0 };
+  size_t len = strlen(path);
+  for (char *line = lines, *next; line && *line; line = next) {
+    next = strchr(line, '\n');
+    if (next) *next++ = 0;
+    int tabs = 0;
+    for (const char *c = line; *c; c++) tabs += *c == '\t';
+    bool it = !strncmp(line, path, len) && line[len] == '\t' && tabs < 5;
+    buf_addf(&now, "%s%s", now.len ? "\n" : "", line);
+    /* (A line with fields left out is given them empty, so that "off" is the sixth.) */
+    for (; it && tabs < 4; tabs++) buf_add(&now, "\t");
+    if (it) buf_add(&now, "\toff");
+  }
+  if (now.data) set_option("storage.folders", now.data);
+  free(now.data);
+  free(lines);
 }
 
 static void send_items(struct viewer *v, const struct settings *s, bool collect);
@@ -327,6 +352,11 @@ void view_mounts_changed(void) {
         touched = !strcmp(parent(was[m]), v->path) && !mount_listed(mounts, mount_kinds, mounts_len, was[m], kinds[m]);
       for (int m = 0; m < mounts_len && !touched; m++)
         touched = !strcmp(parent(mounts[m]), v->path) && !mount_listed(was, kinds, was_len, mounts[m], mount_kinds[m]);
+      /* (And one of a directory in a folder taken away, which closes if it is gone.) */
+      for (int m = 0; m < was_len && !touched; m++) {
+        size_t n = strlen(was[m]);
+        touched = strcmp(was[m], HOME) && !strncmp(v->path, was[m], n) && (!v->path[n] || v->path[n] == '/') && !mount_listed(mounts, mount_kinds, mounts_len, was[m], kinds[m]);
+      }
       if (touched) show(v, NULL);
     }
     pins_open_changed(NULL);
@@ -932,6 +962,7 @@ static void viewer_menu(struct viewer *v, const struct entry *entry) {
       const char *path = join(v->path, entry->name);
       if (s.open != OPEN_WINDOW) menu_add(under, "Open in new window", SHOW_DIR, HOW_WINDOW, path);
       if (s.tabs) menu_add(under, "Open in new tab", SHOW_DIR, HOW_TAB, path);
+      if (folder_at(path)) menu_add(under, "Disconnect", DISCONNECT, 0, path);
     }
     item_menu(under, &subject);
   }
@@ -966,6 +997,8 @@ static void viewer_menu(struct viewer *v, const struct entry *entry) {
   int upload = menu_last();
   menu_add(upload, "Files...", UPLOAD, 0, v->path);
   menu_add(upload, "Folder...", UPLOAD, 1, v->path);
+  /* Storage of the user's mounted in this directory: Configure's Add a folder window. */
+  menu_add(-1, "Mount...", MOUNT, 0, v->path);
   menu_add(-1, "Open parent", SHOW_DIR, HOW_OPEN, parent(v->path))->disabled = !strcmp(v->path, "/");
   /* The directory under the pointer if it is one, otherwise the one shown (so for a file, the one containing it). */
   menu_add(-1, "Open terminal here", TERMINAL, 0, entry && entry->directory && !several ? join(v->path, entry->name) : v->path)->keys = "F4";
@@ -1015,6 +1048,7 @@ void view_choice(const struct choice *c, const struct menu_for *subject, const c
     case TOGGLE_OPTION: set_option(c->s, option_on(c->s) ? "off" : "on"); break;
     case TOGGLE_HIDDEN: if (v) { v->hidden = !v->hidden; show(v, NULL); } break;
     case REFRESH: view_changed(dir); break;
+    case MOUNT: mount_in(c->s ? c->s : dir); break;
     case UPLOAD: upload(c->s ? c->s : dir, c->a != 0); break;
     case FIND: {
       struct buf found = { 0 };

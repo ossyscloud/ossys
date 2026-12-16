@@ -334,7 +334,12 @@
       .sx-keyword { color: var(--syntax-keyword); } .sx-type { color: var(--syntax-type); } .sx-string { color: var(--syntax-string); } .sx-number { color: var(--syntax-number); }
       .sx-comment { color: var(--syntax-comment); } .sx-meta { color: var(--syntax-meta); } .sx-function { color: var(--syntax-function); }
       .window[data-kind="save"] .content { background: var(--dialogue-bg); padding: 10px 16px; display: grid; justify-items: center; gap: 6px; }
-      .window[data-kind="save"] .item { width: auto; cursor: grab; }
+      .window[data-kind="save"] .item, .control.drag .item { width: auto; cursor: grab; }
+      .form-body:not(.placed) .control.display > span { min-width: 130px; }
+      .form-body:not(.placed) .control.display > .display-field { min-width: 138px; box-sizing: border-box; }
+      .control.drag, .control.centred { justify-content: center; }
+      .control.centred input { text-align: center; }
+      .form-body p.wrap { width: 36em; min-height: 2.6em; line-height: 1.3; }
       .window[data-kind="save"] input { font: var(--font-size) var(--font, var(--desktop-font)), sans-serif; width: 180px; padding: 2px 4px; border: 1px solid var(--edge-colour); }
       .window[data-kind="save"] .resize { display: none; }
       .item { display: grid; justify-items: center; width: var(--item-width); padding: 6px 2px; border: 0; background: none; color: var(--item-name-colour); font: var(--small-font-size)/1.3 var(--font, var(--desktop-font)), sans-serif; cursor: default; touch-action: none; }

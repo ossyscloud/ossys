@@ -420,7 +420,9 @@ def create_form(title, controls):
     """Opens a form of controls. Each is a dict with kind ("heading", "label", "tick", "radio",
     "number", "choice", "field" or "button"), name, and any of label, value and options.
     A button press arrives as form-button with the button's name in text; win.get_values()
-    then gives each control's value."""
+    then gives each control's value. A "sprite" (the sprite's name as its value) with options
+    ["drag", <a field's name>] is an icon to drag to a directory viewer: item-sent then carries
+    the path that what the field holds has there."""
     return _wimp().create_form(title, [_control(c) for c in controls])
 
 

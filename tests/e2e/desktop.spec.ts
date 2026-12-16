@@ -1417,7 +1417,7 @@ test("Filer: select several, delete them, move with Shift, full info, Info, and 
   await expect(item(home, "a.txt").locator("small")).toHaveText(/^ +2B {2}\d{4}-\d\d-\d\d \d\d:\d\d$/);
   // The menu is the RISC OS Filer's: Info leads to a box about the file.
   await item(home, "a.txt").click({ button: "right" });
-  await expect(page.locator(".menu > .entry")).toHaveText([/^Display/, /^File 'a\.txt'/, /^Select all/, /^Clear selection/, /^Copy/, /^Cut/, /^Paste/, /^Options/, /^Find/, /^New file/, /^New directory/, /^Upload/, "Open parent", /^Open terminal here/, /^Refresh/]);
+  await expect(page.locator(".menu > .entry")).toHaveText([/^Display/, /^File 'a\.txt'/, /^Select all/, /^Clear selection/, /^Copy/, /^Cut/, /^Paste/, /^Options/, /^Find/, /^New file/, /^New directory/, /^Upload/, "Mount...", "Open parent", /^Open terminal here/, /^Refresh/]);
   await page.locator(`.menu > .entry[data-text="File 'a.txt'"]`).hover();
   await page.locator('.menu .entry[data-text="Info"]').hover();
   await expect(page.locator(".menu-info p")).toHaveText(["About this object", "Name: a.txt", "Type: Text", "Size: 2 bytes", "Access: unprotected, public", "Permissions: rw-r--r-- (644)", "Owner: user", "Group: user", /^Changed: \d{4}-/]);

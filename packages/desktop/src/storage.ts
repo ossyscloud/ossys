@@ -613,7 +613,8 @@ export class Storage {
     const list = parseFolders(text);
     const handed: HandedFolder[] = [];
     for (const f of list) {
-      if (f.kind !== "folder") { handed.push({ ...f, allowed: true }); continue; }
+      // (One disconnected by the user needs nothing of the browser, so nothing is asked for it.)
+      if (f.kind !== "folder" || f.off) { handed.push({ ...f, allowed: true }); continue; }
       const kept = guest() ? null : await keptMount(f.source);
       if (!kept) { handed.push({ ...f, allowed: false }); continue; }
       const allowed = await allowedNow(kept.handle, f.writable ? "readwrite" : "read") === "granted";
@@ -657,7 +658,7 @@ export class Storage {
     void (async () => {
       if (this.#folder && this.#provider !== "folder") await this.#allowAgain(this.#folder);
       for (const f of this.#folders()) {
-        if (f.kind !== "folder") continue;
+        if (f.kind !== "folder" || f.off) continue;
         const kept = await keptMount(f.source);
         const mode = f.writable ? "readwrite" : "read";
         if (kept && await allowedNow(kept.handle, mode) !== "granted") await allow(kept.handle, mode);

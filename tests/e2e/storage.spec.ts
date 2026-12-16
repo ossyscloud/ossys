@@ -147,7 +147,10 @@ test("a Google Drive folder at /home/abc while /home is in Dropbox: its own Conn
     await expect(pane).toContainText(/Now: Dropbox.*connected/, { timeout: 30_000 });
     const adder = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Add a folder" }) });
     await pane.locator('button[data-name="add"]').dispatchEvent("click");
+    const before = (await adder.boundingBox())!;
     await pickFrom(adder.locator('select[data-name="kind"]'), "Google Drive folder");
+    await expect(adder.locator('input[data-name="within"]')).toBeVisible();
+    expect(await adder.boundingBox()).toMatchObject({ width: before.width, height: before.height });
     await adder.locator('input[data-name="within"]').fill("abc");
     await adder.locator('input[data-name="path"]').fill("/home/abc");
     await adder.locator('button[data-name="add"]').click();
@@ -155,9 +158,9 @@ test("a Google Drive folder at /home/abc while /home is in Dropbox: its own Conn
     await expect(pane).toContainText(/\/home\/abc: the Google Drive folder \/abc \(.*\)\./, { timeout: 30_000 });
     expect(drive.calls).toEqual([]);
     popup = page.waitForEvent("popup");
-    await pane.locator('button[data-name="connect-gdrive"]').dispatchEvent("click");
+    await pane.locator('button[data-name="folder-connect"]').dispatchEvent("click");
     await popup;
-    await expect(pane).toContainText("/home/abc: the Google Drive folder /abc (mounted).", { timeout: 30_000 });
+    await expect(pane).toContainText("/home/abc: the Google Drive folder /abc (connected).", { timeout: 30_000 });
     await expect(pane).toContainText(/Now: Dropbox.*connected/);
     await sh("echo in drive > /home/abc/x.txt && echo in dropbox > /home/y.txt");
     await expect.poll(() => drive.text("/abc/x.txt"), { timeout: 20_000 }).toBe("in drive\n");
@@ -167,7 +170,7 @@ test("a Google Drive folder at /home/abc while /home is in Dropbox: its own Conn
     ({ sh, pane, open } = await storageDesk(page));
     await open();
     await expect(pane).toContainText(/Now: Dropbox.*connected/, { timeout: 30_000 });
-    await expect(pane).toContainText("/home/abc: the Google Drive folder /abc (mounted).", { timeout: 30_000 });
+    await expect(pane).toContainText("/home/abc: the Google Drive folder /abc (connected).", { timeout: 30_000 });
     expect(await sh("cat /home/abc/x.txt /home/y.txt")).toBe("in drive\nin dropbox\n");
   } finally {
     for (const s of servers) s.close();
@@ -263,12 +266,12 @@ test("further folders added in Configure's Storage section are mounted where the
   await expect(adder.locator('select[data-name="kind"] option', { hasText: "Host folder, read and write" })).toHaveCount(1, { timeout: 30_000 });
   await pickFrom(adder.locator('select[data-name="kind"]'), "Host folder, read and write");
   await adder.locator('button[data-name="choose"]').click();
-  await expect(adder).toContainText("Chosen: 'mapped'", { timeout: 30_000 });
+  await expect(adder.locator('[data-name="chosen"]')).toHaveText("mapped", { timeout: 30_000 });
   await expect(adder.locator('input[data-name="path"]')).toHaveValue("/home/mapped");
   await adder.locator('input[data-name="path"]').fill("/data/work");
   await adder.locator('button[data-name="add"]').click();
   await expect(adder).toHaveCount(0);
-  await expect(pane).toContainText("/data/work: the host folder 'mapped' (mounted).", { timeout: 30_000 });
+  await expect(pane).toContainText("/data/work: the host folder 'mapped' (connected).", { timeout: 30_000 });
   await sh("echo in the host folder > /data/work/note.txt");
   expect(await inFolder("note.txt")).toBe("in the host folder\n");
   // A memory volume at /home/scratch; and a system path, refused in the window. (The Terminal is over the pane now: its
@@ -289,7 +292,7 @@ test("further folders added in Configure's Storage section are mounted where the
   // (Gone from the viewer first: the folder mounted at the new name must then appear in it by itself.)
   await expect(scratch).toHaveCount(0, { timeout: 30_000 });
   await adder.locator('button[data-name="add"]').dispatchEvent("click");
-  await expect(pane).toContainText("/home/scratch: a memory volume of 256m (mounted).", { timeout: 30_000 });
+  await expect(pane).toContainText("/home/scratch: a memory volume of 256m (connected).", { timeout: 30_000 });
   await expect(scratch).toHaveAttribute("data-sprite", "directory_mount", { timeout: 30_000 });
   await expect(scratch).toHaveAttribute("data-mount", "memory");
   expect(await sh("echo kept > /home/scratch/a && cat /home/scratch/a && stat -f -c %T /home/scratch")).toBe("kept\ntmpfs\n");
@@ -297,9 +300,88 @@ test("further folders added in Configure's Storage section are mounted where the
   await page.reload();
   ({ sh, pane, open } = await storageDesk(page));
   await open();
-  await expect(pane).toContainText("/data/work: the host folder 'mapped' (mounted).", { timeout: 30_000 });
-  await expect(pane).toContainText("/home/scratch: a memory volume of 256m (mounted).");
+  await expect(pane).toContainText("/data/work: the host folder 'mapped' (connected).", { timeout: 30_000 });
+  await expect(pane).toContainText("/home/scratch: a memory volume of 256m (connected).");
   expect(await sh("cat /data/work/note.txt; ls -A /home/scratch | wc -l")).toBe("in the host folder\n0\n");
+  // Disconnect, from the Filer's menu: gone from the viewer, still in the list, also after a reload, until Connect in the
+  // section. A memory volume has its files still (in the session).
+  await sh("echo still > /home/scratch/b; filer open /home");
+  await expect(scratch).toHaveAttribute("data-sprite", "directory_mount", { timeout: 30_000 });
+  await scratch.dispatchEvent("contextmenu");
+  await page.locator('.menu .entry[data-text^="Dir. "]').hover();
+  await page.locator('.menu .entry[data-text="Info"]').hover();
+  await expect(page.locator(".menu-panel, .menu").filter({ hasText: "About this object" }).last()).toContainText(/Mount type:?\s*In memory/);
+  await page.locator('.menu .entry[data-text="Disconnect"]').click();
+  // (Asked first: nothing is done until the box's own Disconnect.)
+  const sure = page.locator('.window[data-kind="box"]').filter({ hasText: "Are you sure you want to disconnect '/home/scratch'?" });
+  await expect(sure).toBeVisible({ timeout: 30_000 });
+  await expect(scratch).toHaveCount(1);
+  await sure.locator("button", { hasText: "Disconnect" }).click();
+  await expect(scratch).toHaveCount(0, { timeout: 30_000 });
+  await expect(pane).toContainText("/home/scratch: a memory volume of 256m (disconnected).");
+  expect(await sh("test -e /home/scratch && echo there || echo gone")).toBe("gone\n");
+  await pane.locator('input[data-name="folder"][value^="/home/scratch:"]').dispatchEvent("click");
+  await expect(pane).toContainText("Chosen: /home/scratch.");
+  await pane.locator('button[data-name="folder-connect"]').dispatchEvent("click");
+  await expect(pane).toContainText("/home/scratch: a memory volume of 256m (connected).", { timeout: 30_000 });
+  expect(await sh("cat /home/scratch/b")).toBe("still\n");
+  await pane.locator('input[data-name="folder"][value^="/data/work:"]').dispatchEvent("click");
+  await pane.locator('button[data-name="folder-disconnect"]').dispatchEvent("click");
+  await expect(pane).toContainText("/data/work: the host folder 'mapped' (disconnected).", { timeout: 30_000 });
+  await page.reload();
+  ({ sh, pane, open } = await storageDesk(page));
+  await open();
+  await expect(pane).toContainText("/data/work: the host folder 'mapped' (disconnected).", { timeout: 30_000 });
+  await pane.locator('input[data-name="folder"][value^="/data/work:"]').dispatchEvent("click");
+  await pane.locator('button[data-name="folder-connect"]').dispatchEvent("click");
+  await expect(pane).toContainText("/data/work: the host folder 'mapped' (connected).", { timeout: 30_000 });
+  expect(await sh("cat /data/work/note.txt")).toBe("in the host folder\n");
+  // Mount... on the Filer's menu opens the Add window for the directory shown; its icon, dragged to a viewer, adds the
+  // folder there under the icon's name.
+  await sh("mkdir -p /home/in/abc && echo mine > /home/in/abc/mine && filer open /home/in");
+  const inside = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /in$/ }) }).last();
+  await inside.locator(".content").click({ button: "right", position: { x: 200, y: 150 } });
+  await page.locator('.menu .entry[data-text="Mount..."]').click();
+  await expect(adder.locator('input[data-name="path"]')).toHaveValue("/home/in/Memory", { timeout: 30_000 });
+  // The window is the same size whatever the kind; the icon's name and the path's last are one, whichever is typed.
+  const size = async () => { const b = (await adder.boundingBox())!; return [b.width, b.height]; };
+  const asMemory = await size();
+  for (const [kind, control] of [["Host folder, read and write", "chosen"], ["Memory", "size"]] as const) {
+    await pickFrom(adder.locator('select[data-name="kind"]'), kind);
+    await expect(adder.locator(`[data-name="${control}"]`)).toBeVisible();
+    expect(await size()).toEqual(asMemory);
+  }
+  await adder.locator('input[data-name="path"]').fill("/home/in/xyz");
+  await expect(adder.locator('input[data-name="leaf"]')).toHaveValue("xyz");
+  await adder.locator('input[data-name="leaf"]').fill("abc");
+  await expect(adder.locator('input[data-name="path"]')).toHaveValue("/home/in/abc");
+  const icon = adder.locator(".control.drag .item");
+  // (It opened over the viewer: moved aside.)
+  const bar = (await adder.locator(".titlebar .title").boundingBox())!;
+  await page.mouse.move(bar.x + 60, bar.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + 560, bar.y + 10, { steps: 5 });
+  await page.mouse.up();
+  await icon.hover();
+  await page.mouse.down();
+  const onto = (await inside.locator(".content").boundingBox())!;
+  await page.mouse.move(onto.x + 200, onto.y + 150, { steps: 5 });
+  await page.mouse.up();
+  // (Where the name is taken it is refused, in a box, and nothing is mounted over what is there.)
+  const refused = page.locator('.window[data-kind="box"]').filter({ hasText: "Not added: /home/in/abc is there already" });
+  await expect(refused).toBeVisible({ timeout: 30_000 });
+  expect(await sh("cat /home/in/abc/mine")).toBe("mine\n");
+  await refused.locator("button", { hasText: "OK" }).click();
+  await sh("rm -r /home/in/abc");
+  await expect(inside.locator(".item")).toHaveCount(0, { timeout: 30_000 });
+  await inside.locator(".titlebar .title").dispatchEvent("pointerdown", { button: 0 });
+  await icon.hover();
+  await page.mouse.down();
+  await page.mouse.move(onto.x + 200, onto.y + 150, { steps: 5 });
+  await page.mouse.up();
+  await expect(adder).toHaveCount(0, { timeout: 30_000 });
+  await expect(pane).toContainText("/home/in/abc: a memory volume of 256m (connected).", { timeout: 30_000 });
+  await expect(inside.locator(".item").filter({ hasText: "abc" })).toHaveAttribute("data-sprite", "directory_mount", { timeout: 30_000 });
   // Remove: unmounted; the host folder keeps its files.
   await pane.locator('input[data-name="folder"][value^="/data/work:"]').dispatchEvent("click");
   await expect(pane).toContainText("Chosen: /data/work.");

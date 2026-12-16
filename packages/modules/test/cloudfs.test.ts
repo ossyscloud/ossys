@@ -798,6 +798,17 @@ describe("CloudFS's providers side by side", () => {
       await expect.poll(() => drive.text("/abc/x.txt"), { timeout: 5000 }).toBe("in drive");
       await expect.poll(() => dropbox.text("/y.txt"), { timeout: 5000 }).toBe("beside");
       expect([dropbox.text("/abc/x.txt"), (await cloud.statusAsync()).provider]).toEqual([undefined, "dropbox"]);
+      // Disconnected by the user: unmounted, its provider not forgotten, so it is connected again by what is remembered.
+      const abc = { path: "/home/abc", kind: "gdrive", source: "/abc", writable: true, name: "", allowed: true };
+      say({ op: "folders", list: [{ ...abc, off: true }] });
+      await expect.poll(() => devOf("home/abc/."), { timeout: 5000 }).toBe(null);
+      const asked = () => heard.filter((m) => m.op === "connect" && m.folders && m.remembered).length;
+      const before = asked();
+      say({ op: "folders", list: [abc] });
+      await expect.poll(asked, { timeout: 5000 }).toBe(before + 1);
+      token("gdrive");
+      await expect.poll(() => devOf("home/abc/."), { timeout: 5000 }).toBe(10n);
+      expect(heard.some((m) => m.op === "disconnect")).toBe(false);
       // No folder names it any more: saved, forgotten, and the page told to forget it; /home stays Dropbox.
       say({ op: "folders", list: [] });
       await expect.poll(() => heard.some((m) => m.op === "disconnect" && m.provider === "gdrive"), { timeout: 5000 }).toBe(true);

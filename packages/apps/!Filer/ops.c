@@ -1046,6 +1046,15 @@ static void bar_settings(void) {
   start(argv, 2, HOME);
 }
 
+/* Mount...: Configure's Storage section, and its Add a folder window for a folder to go in `dir` (Configure is started if
+   it is not running). */
+void mount_in(const char *dir) {
+  const char *argv[] = { "/apps/!Configure/!Run", text("Storage#mount %s", dir) };
+  bool taken = false;
+  if (ossys_desktop_wimp_offer_file(ossys_wimp(), argv[1], "configure", &taken) == 0 && taken) return;
+  start(argv, 2, HOME);
+}
+
 /* Opens a file by its type, as text if `as_text`. */
 void open_file(const char *path, bool as_text) {
   struct stat st;
@@ -1648,6 +1657,8 @@ static const char *extracts_to(const char *name, bool *single) {
   return base;
 }
 
+static const char *cloud_name(const char *kind);
+
 void item_menu(int under, struct menu_for *subject) {
   bool several = subject->chosen.len > 1;
   struct stat st;
@@ -1704,6 +1715,10 @@ void item_menu(int under, struct menu_for *subject) {
   info[lines++] = "About this object";
   info[lines++] = text("Name: %s", entry->name);
   info[lines++] = text("Type: %s\t%s\tbeside", kind, sprite_at(path, &shown));
+  /* Where storage is mounted, which (/home is a volume in memory until it is kept elsewhere). */
+  const char *mount = entry->directory ? mount_of(path) : NULL;
+  if (!mount && !strcmp(path, HOME)) mount = "memory";
+  if (mount) info[lines++] = text("Mount type: %s", cloud_name(mount) ? cloud_name(mount) : !strcmp(mount, "memory") ? "In memory" : "Host folder");
   /* A link says so in Info, and where it points (it is otherwise shown as what it points to). */
   if (entry->link) {
     char target[PATH_MAX];
@@ -1850,6 +1865,14 @@ static void choose(int index, const char *typed_) {
         box("Message from Filer", text("Delete %s?", what), buttons, 2, true, dir, &subject.chosen);
       } else remove_now(dir, &subject.chosen);
       break;
+    case DISCONNECT: {
+      static const char *const buttons[] = { "Cancel", "Disconnect" };
+      const char *mount = mount_of(c.s);
+      if (!mount) break;
+      box("Message from Filer", text("Are you sure you want to disconnect '%s'? %s Configure's Storage can connect it again.", c.s,
+          strcmp(mount, "memory") ? "Its files stay where they are." : "Its files are kept in memory, until a reload."), buttons, 2, true, c.s, NULL);
+      break;
+    }
     case DOWNLOAD: download(dir, &subject.chosen); break;
     case EXTRACT:
       if (subject.chosen.len > 1) for (int i = 0; i < subject.chosen.len; i++) extract(dir, subject.chosen.items[i].name, NULL);
@@ -2319,7 +2342,8 @@ bool ops_handle(const event_t *e) {
   } else if (e->kind == EVENT(BOX_CHOICE)) {
     struct box *asked = box_taken(e->target);
     if (asked && asked->answer) *asked->answer = e->index;
-    if (asked && asked->confirm && e->index == 1) remove_now(asked->dir, &asked->chosen);
+    /* (With nothing chosen, the question was whether to disconnect the directory.) */
+    if (asked && asked->confirm && e->index == 1) { if (asked->chosen.len > 0) remove_now(asked->dir, &asked->chosen); else view_disconnect(asked->dir); }
     if (asked) box_free(asked);
   } else if (e->kind == EVENT(ITEM_OPEN) && pinboard && e->target == pinboard_id) {
     if (e->index >= 0 && e->index < pins_len) {

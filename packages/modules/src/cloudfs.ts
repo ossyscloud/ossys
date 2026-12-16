@@ -1898,7 +1898,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.7.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.8.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     exports: ["ossys:fs/cloud@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {
@@ -2048,6 +2048,8 @@ export default {
     let wanted: HandedFolder[] = [];
     const mounted = new Map<string, Mounted>();
     let folderCount = 0n;
+    /** The memory folders' volumes, by path, kept while a folder is listed: one disconnected and connected again has its files still. */
+    const volumes = new Map<string, { source: string; volume: MemFs }>();
     let settling: Promise<void> = Promise.resolve();
     /** A folder of a cloud provider's is mounted while it holds /home (a view of the same tree). */
     const cloudHome = (kind: string) => provider === kind && connection === "mounted";
@@ -2089,7 +2091,9 @@ export default {
       if (f.kind === "memory") {
         let size = FOLDER_MEMORY;
         try { if (f.source) size = parseSize(f.source, f.source); } catch { return "a size such as 256m or 1g, please"; }
-        const volume = new MemFs(fs, size, number);
+        const was = volumes.get(f.path);
+        const volume = was?.source === f.source ? was.volume : new MemFs(fs, size, number);
+        volumes.set(f.path, { source: f.source, volume });
         root = new MemDescriptor(volume, volume.root, F.read | F.directory);
       } else if (f.kind === "folder") {
         const host = new HostTree(() => {}, { dev: 15n + number, floor: 1, label: f.name || "host" });
@@ -2128,10 +2132,23 @@ export default {
     };
     /**
      * A provider connected for further folders only that no folder names any more: what waits is saved (a few seconds
-     * at most), and this browser forgets it (its files kept here, and the page its tokens).
+     * at most), and this browser forgets it (its files kept here, and the page its tokens). With `keep`, its folders are
+     * all disconnected but still listed: nothing more is asked of it, and what this browser remembers stays, so that
+     * connecting one again needs no page of the provider's. (Not while something could not be saved: that would be lost.)
      */
-    const letGo = async (kind: string) => {
+    const letGo = async (kind: string, keep = false) => {
       const t = others.get(kind);
+      if (keep) {
+        if (t) {
+          await Promise.race([t.flush(), new Promise((done) => setTimeout(done, 10_000))]);
+          if (t.pending > 0) return;
+          t.close();
+        }
+        others.delete(kind);
+        linked.delete(kind);
+        resumed.delete(kind);
+        return;
+      }
       others.delete(kind);
       linked.delete(kind);
       if (t) {
@@ -2146,14 +2163,16 @@ export default {
       const paths = new Set(wanted.map((f) => f.path));
       for (const [path, m] of [...mounted]) {
         const f = wanted.find((w) => w.path === path);
-        if (!paths.has(path) || !f || keyOf(f) !== m.key || (home && path.startsWith("/home/"))) await unmountFolder(path);
+        if (!paths.has(path) || !f || f.off || keyOf(f) !== m.key || (home && path.startsWith("/home/"))) await unmountFolder(path);
       }
+      for (const [path] of [...volumes]) if (wanted.find((f) => f.path === path)?.kind !== "memory") volumes.delete(path);
       const mounts = await fileswitch.mountsAsync().catch(() => []);
       const states: string[] = [];
       // (Shallower first: a folder inside another is mounted after it.)
       for (const f of [...wanted].sort((a, b) => a.path.split("/").length - b.path.split("/").length)) {
         let state = "mounted", why = folderPathProblem(f.path);
         if (why) state = "refused";
+        else if (f.off) state = "disconnected";
         else if (!mounted.has(f.path)) {
           if (f.kind === "folder" && f.handle === undefined) [state, why] = ["missing", "this browser does not have it"];
           else if (f.kind === "folder" && !f.allowed) [state, why] = ["allow", "the browser wants it allowed again"];
@@ -2167,7 +2186,10 @@ export default {
         states.push([f.path, state, why].join("\t"));
       }
       tell(FOLDERS_STATE_OPTION, states.join("\n"));
-      for (const kind of [...linked.keys()]) if (!wanted.some((f) => f.kind === kind) && linked.get(kind)?.state !== "connecting") await letGo(kind);
+      for (const kind of [...linked.keys()]) {
+        const named = wanted.filter((f) => f.kind === kind);
+        if (named.every((f) => f.off) && linked.get(kind)?.state !== "connecting") await letGo(kind, named.length > 0);
+      }
     }).catch((e: unknown) => ctx.log(`the folders: ${String(e)}`, 3)));
 
     /** A token, or its absence, for a provider connected for further folders only. */

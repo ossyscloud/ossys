@@ -139,6 +139,8 @@ uint32_t run_with(const char *const argv[], uint32_t argc, const char *name, con
 long run_app(const char *dir);
 bool personality_runs(const char *path);
 bool personality_off(const char *name);
+/* Configure's Add a folder window (its Storage section), for a folder to be mounted in `dir`. */
+void mount_in(const char *dir);
 void open_file(const char *path, bool as_text);
 void open_path(const char *path, bool directory, bool shift, uint32_t from);
 /* The icon bar's layout, acted on: applets started and stopped, launchers made and taken away. */
@@ -264,7 +266,7 @@ enum what {
   LAYOUT, SELECT_ALL, CLIP_COPY, CLIP_CUT, CLIP_PASTE, TOGGLE_OPTION, TOGGLE_HIDDEN, FIND, NEW_FILE, NEW_DIRECTORY, TERMINAL, REFRESH,
   /* The item's or the selection's. */
   COPY_AS, LINK_AS, RENAME, DELETE, ACCESS_PROTECTED, ACCESS_PUBLIC, ACCESS_BIT, COUNT_ALL, STAMP, SET_TYPE, RUN_APP, RUN_PYTHON, RUN_FILE, EDIT_TEXT, EXTRACT, EXTRACT_AS, RUN_ACTION,
-  DOWNLOAD, UPLOAD,
+  DOWNLOAD, UPLOAD, MOUNT, DISCONNECT,
 };
 /* `a`, `b` and `s` are whatever the action needs (a layout, a mask, a path). */
 struct choice { enum what what; int a, b; char *s; };
@@ -303,6 +305,10 @@ double view_due(void);
 void view_show_due(void);
 /* An item's sprite, "directory_open" in place of "directory" for a directory shown in a viewer (filer.open-icons). */
 const char *view_open_sprite(const char *path, const char *sprite);
+/* The kind of storage mounted at a directory ("dropbox", "gdrive", "onedrive", "folder" or "memory"), or NULL. */
+const char *mount_of(const char *path);
+/* Disconnects the folder of Configure's Storage mounted at `path`: it stays in the list there. */
+void view_disconnect(const char *path);
 /* The user's storage mounts are read again when next asked (system.home or system.folders changed). */
 void view_mounts_changed(void);
 /* How many viewers show a directory at or below `dir`; every viewer's title brought up to date. */

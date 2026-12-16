@@ -147,29 +147,31 @@ export const HOME_OPTION = "system.home", HOME_OFFERS_OPTION = "system.home-offe
 
 /**
  * The further folders: a stored option, one folder to a line,
- * `<path>\t<kind>\t<source>\t<rw|ro>\t<name>`. The source is a memory volume's size ("256m"), a cloud provider's folder's path
+ * `<path>\t<kind>\t<source>\t<rw|ro>\t<name>`, and `\toff` after it while the user has it disconnected (it stays in the list, and
+ * is not mounted until it is connected again). The source is a memory volume's size ("256m"), a cloud provider's folder's path
  * within that provider's folder (its app folder, or the folder OSSys: "/Photos"), or a host folder's number, by which the page keeps its handle in this browser
  * (`name` is then the folder's own name). Configure ▸ Storage changes it; the page reads it and hands CloudFS the list,
  * with the handles; CloudFS mounts them and says how each stands in FOLDERS_STATE_OPTION, one to a line,
  * `<path>\t<state>\t<why>`: `mounted`, `allow` (the browser wants the host folder allowed again), `missing` (this
  * browser has no such host folder: it was added in another), `connecting` (its provider is being connected), `connect`
- * (its provider is not connected in this browser, or wants connecting again: Connect in Configure), `refused` (`why`).
+ * (its provider is not connected in this browser, or wants connecting again: Connect in Configure), `disconnected` (by
+ * the user), `refused` (`why`).
  */
 export const FOLDERS_OPTION = "storage.folders", FOLDERS_STATE_OPTION = "system.folders";
 
-export interface StorageFolder { path: string; kind: string; source: string; writable: boolean; name: string }
+export interface StorageFolder { path: string; kind: string; source: string; writable: boolean; name: string; /** Disconnected by the user: listed, not mounted. */ off?: boolean }
 
 export function parseFolders(text: string): StorageFolder[] {
   const out: StorageFolder[] = [];
   for (const line of text.split("\n")) {
-    const [path = "", kind = "", source = "", rw = "rw", name = ""] = line.split("\t");
+    const [path = "", kind = "", source = "", rw = "rw", name = "", off = ""] = line.split("\t");
     if (!path || !STORAGE_KINDS.some((k) => k.id === kind && k.folders)) continue;
-    out.push({ path, kind, source, writable: rw !== "ro", name });
+    out.push({ path, kind, source, writable: rw !== "ro", name, ...(off === "off" ? { off: true } : {}) });
   }
   return out;
 }
 export function formatFolders(list: readonly StorageFolder[]): string {
-  return list.map((f) => [f.path, f.kind, f.source, f.writable ? "rw" : "ro", f.name].join("\t")).join("\n");
+  return list.map((f) => [f.path, f.kind, f.source, f.writable ? "rw" : "ro", f.name, ...(f.off ? ["off"] : [])].join("\t")).join("\n");
 }
 
 /** Top-level names that are the system's: no folder is mounted at or under them (nor at / or /home itself). */

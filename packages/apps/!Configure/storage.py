@@ -8,9 +8,11 @@ browser's permission has lapsed). Files made in /home before it was connected ar
 storage, with a button that saves them to it. Other folders: a list of the further folders mounted at paths of the user's, each a memory
 volume of its own, a folder of a cloud provider (whichever holds /home, if any: a Google Drive folder at /home/abc while
 /home is in Dropbox), or a host folder (read only, or read and write); under it the one chosen, with what may be done to
-it: Remove, Allow again (a host folder the browser wants allowed again after a reload) or Connect <provider> (one this
+it: Disconnect (it stays in the list, not mounted, until connected again: also "Disconnect" on its menu in the Filer),
+Connect (one disconnected; a host folder the browser wants allowed again after a reload; or one whose provider this
 browser has not connected, or that wants connecting again: `connect-folders`, its own page in a window; /home stays as it
-is). Add a folder: its one button, which opens a window.
+is) and Remove (disconnected, and out of the list). Add a folder: its one button, which opens a window; the Filer's
+"Mount..." opens it too, for the directory shown (`asked`).
 
 Home's files are CloudFS's, asked through ossys:fs/cloud: `connect` (the page then does the connecting: the provider's
 own page in a window of the browser's, or the browser's folder chooser), `disconnect` (what waits is saved first, then
@@ -71,14 +73,14 @@ def parse_folders(text):
     """The further folders as the option holds them: dicts of path, kind, source, writable, name."""
     out = []
     for line in text.split("\n"):
-        words = (line.split("\t") + ["", "", "", "rw", ""])[:5]
+        words = (line.split("\t") + ["", "", "", "rw", "", ""])[:6]
         if words[0] and words[1] in KINDS:
-            out.append({"path": words[0], "kind": words[1], "source": words[2], "writable": words[3] != "ro", "name": words[4]})
+            out.append({"path": words[0], "kind": words[1], "source": words[2], "writable": words[3] != "ro", "name": words[4], "off": words[5] == "off"})
     return out
 
 
 def format_folders(folders):
-    return "\n".join("\t".join([f["path"], f["kind"], f["source"], "rw" if f["writable"] else "ro", f["name"]]) for f in folders)
+    return "\n".join("\t".join([f["path"], f["kind"], f["source"], "rw" if f["writable"] else "ro", f["name"]] + (["off"] if f.get("off") else [])) for f in folders)
 
 
 def path_problem(path):
@@ -112,12 +114,15 @@ def mount_points():
 
 class Adder:
     """The Add a folder window: the kind, its source (a size, a folder of a cloud provider's, or a host folder chosen by the browser's
-    chooser), and where it goes. `done(folder)` is told what to add."""
+    chooser), and where it goes: the path typed, or the icon under it dragged to a directory viewer, which adds the folder
+    there under the icon's name at once. `inside`: the directory it is to go in (the Filer's Mount...). `done(folder)` is
+    told what to add."""
 
-    def __init__(self, kinds, taken, done):
+    def __init__(self, kinds, taken, done, inside=""):
         self.kinds = kinds          # what may be added here: entries of ADD_KINDS
         self.taken = taken          # paths already in the list
         self.done = done
+        self.inside = inside
         self.kind = 0
         self.chosen = None          # a host folder chosen: (number, name)
         self.path_typed = False
@@ -134,11 +139,21 @@ class Adder:
     def default_path(self):
         shown, kind, _ = self.kinds[self.kind]
         if kind == "folder":
-            return f"/home/{self.chosen[1]}" if self.chosen else ""
-        if kind in CLOUDS:
-            inside = [p for p in self.values().get("within", "").split("/") if p] if self.win is not None else []
-            return f"/home/{inside[-1]}" if inside else ""
-        return "/home/Memory"
+            name = self.chosen[1] if self.chosen else ""
+        elif kind in CLOUDS:
+            name = next((p for p in reversed(self.values().get("within", "").split("/")) if p), "") if self.win is not None else ""
+        else:
+            name = "Memory"
+        # (Nothing to name it by yet: the directory asked for alone, if one was.)
+        return f"{(self.inside or '/home').rstrip('/')}/{name}" if name or self.inside else ""
+
+    def place(self, path):
+        """The controls that say where it goes: the path, or the icon to drag, over its name, the path's last. Either may be
+        typed in, and the other follows."""
+        return [{"kind": "field", "name": "path", "label": "Mounted at", "value": path},
+                {"kind": "label", "name": "or", "label": "or drag this to a directory viewer, to add it there:"},
+                {"kind": "sprite", "name": "drag", "value": "directory_mount", "options": ["drag", "leaf"]},
+                {"kind": "field", "name": "leaf", "label": "Name", "value": path.rsplit("/", 1)[-1], "options": ["centre"]}]
 
     def controls(self, keep=None):
         keep = keep or {}
@@ -146,20 +161,18 @@ class Adder:
         out = [{"kind": "choice", "name": "kind", "label": "Kind", "value": shown, "options": [k[0] for k in self.kinds]}]
         if kind == "memory":
             out.append({"kind": "field", "name": "size", "label": "Size (k, m or g)", "value": keep.get("size", "256m")})
-            out.append({"kind": "label", "name": "about", "label": "A volume in memory of its own: what is in it is lost when the page is reloaded."})
+            out.append({"kind": "label", "name": "about", "options": ["wrap"], "label": "A volume in memory of its own: what is in it is lost when the page is reloaded."})
         elif kind in CLOUDS:
             out.append({"kind": "field", "name": "within", "label": f"Folder in {name_of(kind)}", "value": keep.get("within", "")})
-            out.append({"kind": "label", "name": "about", "label": f"A folder in OSSys's folder in your {name_of(kind)}, made there if it is not. "
-                        f"If {name_of(kind)} is not connected here, choose the folder in the list afterwards and press Connect {name_of(kind)}; /home stays where it is."})
+            out.append({"kind": "label", "name": "about", "options": ["wrap"], "label": f"Within OSSys's folder there, and made if it is not. "
+                        f"If {name_of(kind)} is not connected here yet, press Connect in the list afterwards."})
         else:
-            said = f"Chosen: '{self.chosen[1]}'" if self.chosen else "Choose... opens the browser's folder chooser."
-            out.append({"kind": "label", "name": "chosen", "label": said})
-            out.append({"kind": "label", "name": "about", "label": "Read " + ("and written there." if writable else "only.") + " The browser may ask you to allow it again at a later visit."})
-        out.append({"kind": "field", "name": "path", "label": "Mounted at", "value": keep.get("path", "") if self.path_typed else self.default_path()})
+            out.append({"kind": "display", "name": "chosen", "label": "Host folder", "value": self.chosen[1] if self.chosen else "None chosen"})
+            out.append({"kind": "button", "name": "choose", "label": "Choose...", "options": ["here"]})
+            out.append({"kind": "label", "name": "about", "options": ["wrap"], "label": "Read " + ("and written there." if writable else "only.") + " The browser may ask you to allow it again at a later visit."})
+        out += self.place(keep.get("path", "") if self.path_typed else self.default_path())
         if self.problem:
-            out.append({"kind": "label", "name": "problem", "label": f"Not added: {self.problem}."})
-        if kind == "folder":
-            out.append({"kind": "button", "name": "choose", "label": "Choose..."})
+            out.append({"kind": "label", "name": "problem", "options": ["wrap"], "label": f"Not added: {self.problem}."})
         out.append({"kind": "button", "name": "cancel", "label": "Cancel"})
         out.append({"kind": "button", "name": "add", "label": "Add"})
         return out
@@ -167,10 +180,11 @@ class Adder:
     def redo(self):
         wimp.set_controls(self.win, self.controls(self.values()))
 
-    def add(self):
+    def add(self, dropped=""):
+        """Adds what the window says, at the path typed or where the icon was `dropped`. Why not, or ""."""
         shown, kind, writable = self.kinds[self.kind]
         v = self.values()
-        path = v.get("path", "").strip()
+        path = dropped or v.get("path", "").strip()
         folder = {"path": path, "kind": kind, "source": "", "writable": writable, "name": ""}
         if kind == "memory":
             size = v.get("size", "").strip().lower() or "256m"
@@ -186,6 +200,8 @@ class Adder:
             if not self.chosen:
                 return "a host folder: Choose..."
             folder["source"], folder["name"] = self.chosen
+        if path.endswith("/"):
+            return "the folder's name, please"
         why = path_problem(path)
         if why:
             return why
@@ -218,15 +234,29 @@ class Adder:
             self.problem = ""
             self.redo()
         elif kind == "form-changed" and event["text"] == "path":
+            # (The icon's name is the path's last; the field typed in is left to the typing. And the other way about, below.)
             self.path_typed = True
+            self.win.update_controls([wimp._control(self.place(self.values().get("path", ""))[-1])])
+        elif kind == "form-changed" and event["text"] == "leaf":
+            v = self.values()
+            into = v.get("path", "").rpartition("/")[0] or ("" if v.get("path", "").startswith("/") else (self.inside or "/home").rstrip("/"))
+            self.path_typed = True
+            self.win.update_controls([wimp._control(self.place(f"{into}/{v.get('leaf', '').strip()}")[0])])
         elif kind == "form-changed" and event["text"] == "within" and not self.path_typed:
-            self.redo()
+            self.win.update_controls([wimp._control(c) for c in self.place(self.default_path())])
         elif kind == "form-button" and event["text"] == "choose":
             # The browser's folder chooser, within this click (else the page asks first).
             try:
                 wimp._wimp().choose_from_host("mount-write" if self.kinds[self.kind][2] else "mount")
             except Exception as e:
                 wimp.create_box("Message from Configure", f"A host folder cannot be chosen here: {e}")
+        elif kind == "item-sent" and event["text"]:
+            # The icon dragged to a viewer: the path it would have there. What refuses it is said in a box, since the
+            # user is looking at the viewer, not here; the window stays, to be dragged from again.
+            why = self.add(event["text"])
+            if not why:
+                return "closed"
+            wimp.create_box("Message from Configure", f"Not added: {why}.")
         elif kind == "form-button" and event["text"] == "add":
             self.problem = self.add()
             if not self.problem:
@@ -319,9 +349,9 @@ class Form:
         else:
             what = f"the host folder '{f['name']}'" + ("" if f["writable"] else ", read only")
         st, why = state or ("", "")
-        how = {"mounted": "mounted", "allow": "waits to be allowed again", "missing": "not in this browser: add it again here",
+        how = {"mounted": "connected", "disconnected": "disconnected", "allow": "waits to be allowed again", "missing": "not in this browser: add it again here",
                "connecting": f"connecting {name_of(f['kind'])}...", "connect": why,
-               "refused": f"not mounted: {why}"}.get(st, "starting")
+               "refused": f"not connected: {why}"}.get(st, "starting")
         return f"{f['path']}: {what} ({how})."
 
     def unsaved(self, s, again=False):
@@ -388,14 +418,13 @@ class Form:
             f = self.picked(folders, states)
             rows = {g["path"]: self.described(g, states.get(g["path"])) for g in folders}
             how, kind = states.get(f["path"], ("",))[0], f["kind"]
-            lost = "What is in it is lost." if kind == "memory" else "Its files stay where they are."
+            lost = "What is in it is then lost." if kind == "memory" else "Its files stay where they are."
             out.append({"kind": "radio", "name": "folder", "label": "Choose one to change it", "value": rows[f["path"]], "options": list(rows.values())})
-            out.append({"kind": "label", "name": "chosen-folder", "label": f"Chosen: {f['path']}. Remove takes it out of the list. {lost}"})
+            out.append({"kind": "label", "name": "chosen-folder", "label": f"Chosen: {f['path']}. Disconnect keeps it in the list. Remove takes it out. {lost}"})
+            # (Connect does whatever it waits for: to be mounted again, allowed again, or its provider connected.)
+            out.append({"kind": "button", "name": "folder-disconnect", "label": "Disconnect", "value": "disabled" if f["off"] else "", "options": ["here"]})
+            out.append({"kind": "button", "name": "folder-connect", "label": "Connect", "value": "" if f["off"] or how in ("allow", "connect") else "disabled", "options": ["here"]})
             out.append({"kind": "button", "name": "remove", "label": "Remove", "options": ["here"]})
-            if how == "allow":
-                out.append({"kind": "button", "name": "allow", "label": "Allow again", "options": ["here"]})
-            elif how == "connect" and kind in CLOUDS:
-                out.append({"kind": "button", "name": f"connect-{kind}", "label": f"Connect {name_of(kind)}", "options": ["here"]})
         out.append({"kind": "heading", "name": "add-heading", "label": "Add a folder"})
         out.append({"kind": "label", "name": "add-about", "label": "Another folder beside Home, at a path you choose: from a cloud provider, from this computer, or in memory."})
         out.append({"kind": "button", "name": "add", "label": "Add...", "options": ["here"]})
@@ -434,32 +463,59 @@ class Form:
         self.selected = folder["path"]
         wimp.set_option(FOLDERS, format_folders(folders))
 
-    def act(self, what):
-        if what == "add":
-            if self.adder is not None:
-                self.adder.close()
-            self.adder = Adder(self.kinds_to_add(), {f["path"] for f in self.folders()}, self.added)
-            return
-        if what == "remove":
-            folders = self.folders()
-            if folders:
-                gone, self.selected = self.picked(folders, self.states())["path"], ""
-                wimp.set_option(FOLDERS, format_folders([f for f in folders if f["path"] != gone]))
-            return
-        if what == "allow":
-            # The browser asks for each host folder (/home's too) within this click.
+    def open_adder(self, inside=""):
+        if self.adder is not None:
+            self.adder.close()
+        self.adder = Adder(self.kinds_to_add(), {f["path"] for f in self.folders()}, self.added, inside)
+
+    def asked(self, what):
+        """Another program opened the section with more to say ("Storage#mount <directory>", the Filer's Mount...)."""
+        verb, _, path = what.partition(" ")
+        if verb == "mount":
+            self.open_adder(path)
+
+    def set_off(self, path, off):
+        """Disconnects a folder of the list, or connects it again."""
+        wimp.set_option(FOLDERS, format_folders([{**f, "off": off} if f["path"] == path else f for f in self.folders()]))
+
+    def connect_folder(self, f, how):
+        """Connect, for the folder chosen: what it waits for."""
+        if f["off"]:
+            # (Something made at its name meanwhile would be hidden by it.)
+            if os.path.lexists(f["path"]):
+                wimp.create_box("Message from Configure", f"{f['path']} is there already: rename or delete it, then connect the folder again.")
+                return
+            self.set_off(f["path"], False)
+        if f["kind"] == "folder" and (f["off"] or how == "allow"):
+            # The browser asks for each host folder it wants allowed again (/home's too) within this click.
             try:
                 wimp._wimp().choose_from_host("allow-folders")
             except Exception:
                 pass
+        elif how == "connect" and f["kind"] in CLOUDS and self.status() is not None:
+            # (The provider's own page, within this click; /home stays as it is.)
+            if not self.cloud.connect_folders(f["kind"]):
+                wimp.create_box("Message from Configure", f"{name_of(f['kind'])} cannot be connected here.")
+
+    def act(self, what):
+        if what == "add":
+            self.open_adder()
+            return
+        if what in ("remove", "folder-disconnect", "folder-connect"):
+            folders, states = self.folders(), self.states()
+            if not folders:
+                return
+            f = self.picked(folders, states)
+            self.selected = "" if what == "remove" else f["path"]
+            if what == "remove":
+                wimp.set_option(FOLDERS, format_folders([g for g in folders if g["path"] != f["path"]]))
+            elif what == "folder-disconnect":
+                self.set_off(f["path"], True)
+            else:
+                self.connect_folder(f, states.get(f["path"], ("",))[0])
             return
         s = self.status()
         if s is None or self.cloud is None:
-            return
-        if what.startswith("connect-") and what[8:] in CLOUDS:
-            # (Its own page, within this click; /home stays as it is.)
-            if not self.cloud.connect_folders(what[8:]):
-                wimp.create_box("Message from Configure", f"{name_of(what[8:])} cannot be connected here.")
             return
         current = s["provider"] if s["state"] in CONNECTED else ""
         if what == "disconnect" or (what == "connect" and self.chosen == "memory"):
