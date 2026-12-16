@@ -1,13 +1,16 @@
 """The Storage section's pane: what is mounted where.
 
-Two parts. Home: where /home is kept, in memory (lost on reload), in the user's Dropbox (its folder Apps/OSSys), Google
-Drive (its folder OSSys) or OneDrive (its folder Apps/OSSys), or in a host folder (Chromium only: other browsers cannot keep a folder between visits), with Connect, Disconnect and
-Reconnect (when a token or the browser's permission has lapsed). Switching from one provider to another is
-Disconnect, then Connect. Folders: further folders mounted at paths of the user's, each a memory volume of its own, a
-folder of a cloud provider (whichever holds /home, if any: a Google Drive folder at /home/abc while /home is in Dropbox),
-or a host folder (read only, or read and write), with Add..., Remove, Allow again (for host folders the browser wants
-allowed again after a reload) and Connect <provider> (for a cloud provider of a folder that this browser has not
-connected, or that wants connecting again: `connect-folders`, its own page in a window; /home stays as it is).
+Three parts, each with its own buttons beside what they act on (none at the pane's foot, so Return presses nothing).
+Home: where /home is kept, in memory (lost on reload), in the user's Dropbox (its folder Apps/OSSys), Google Drive (its
+folder OSSys) or OneDrive (its folder Apps/OSSys), or in a host folder (Chromium only: other browsers cannot keep a folder
+between visits), and at the part's end how it stands, with Disconnect, Connect, and Reconnect (when a token or the
+browser's permission has lapsed). Files made in /home before it was connected are told of there while any is not in the
+storage, with a button that saves them to it. Other folders: a list of the further folders mounted at paths of the user's, each a memory
+volume of its own, a folder of a cloud provider (whichever holds /home, if any: a Google Drive folder at /home/abc while
+/home is in Dropbox), or a host folder (read only, or read and write); under it the one chosen, with what may be done to
+it: Remove, Allow again (a host folder the browser wants allowed again after a reload) or Connect <provider> (one this
+browser has not connected, or that wants connecting again: `connect-folders`, its own page in a window; /home stays as it
+is). Add a folder: its one button, which opens a window.
 
 Home's files are CloudFS's, asked through ossys:fs/cloud: `connect` (the page then does the connecting: the provider's
 own page in a window of the browser's, or the browser's folder chooser), `disconnect` (what waits is saved first, then
@@ -35,17 +38,17 @@ FOLDERS, FOLDER_STATES = "storage.folders", "system.folders"
 
 # id: (as the user sees it as Home, what /home is then, why it is not offered when it is not, as a kind of folder)
 KINDS = {
-    "memory": ("Memory only", "/home is kept in memory: what is in it is lost when the page is reloaded.", "", "Memory"),
-    "dropbox": ("Dropbox", "/home is the folder Apps/OSSys in your Dropbox, the same in every browser you connect. "
-                "Connecting opens Dropbox's own page in a new window.",
+    "memory": ("Memory only", "Your files are kept in memory: they are lost when the page is reloaded.", "", "Memory"),
+    "dropbox": ("Dropbox", "Your files are kept in the folder Apps/OSSys in your Dropbox, the same in every browser you connect. "
+                "Connect opens Dropbox's own page in a new window.",
                 "Dropbox: this OSSys is not set up for it, or your account keeps its files elsewhere.", "Dropbox folder"),
-    "gdrive": ("Google Drive", "/home is the folder OSSys at the top of your Google Drive, the same in every browser you connect. "
-               "OSSys sees only the files it made there. Connecting opens Google's own page in a new window.",
+    "gdrive": ("Google Drive", "Your files are kept in the folder OSSys at the top of your Google Drive, the same in every browser you connect. "
+               "OSSys sees only the files it made there. Connect opens Google's own page in a new window.",
                "Google Drive: this OSSys is not set up for it, or your account keeps its files elsewhere.", "Google Drive folder"),
-    "onedrive": ("OneDrive", "/home is the folder Apps/OSSys in your OneDrive (Microsoft 365, or a personal account), the same in "
-                 "every browser you connect. Connecting opens Microsoft's own page in a new window.",
+    "onedrive": ("OneDrive", "Your files are kept in the folder Apps/OSSys in your OneDrive (Microsoft 365, or a personal account), the same in "
+                 "every browser you connect. Microsoft asks for it to be connected again once a day. Connect opens Microsoft's own page in a new window.",
                  "OneDrive: this OSSys is not set up for it, or your account keeps its files elsewhere.", "OneDrive folder"),
-    "folder": ("A host folder", "/home is a host folder that you choose, read and written there. "
+    "folder": ("A host folder", "Your files are kept in a folder on this computer that you choose. "
                "At the next visit the browser may ask you to allow it again.",
                "A host folder: only Chrome, Edge and other Chromium browsers can keep one between visits.", "Host folder"),
 }
@@ -147,7 +150,7 @@ class Adder:
         elif kind in CLOUDS:
             out.append({"kind": "field", "name": "within", "label": f"Folder in {name_of(kind)}", "value": keep.get("within", "")})
             out.append({"kind": "label", "name": "about", "label": f"A folder in OSSys's folder in your {name_of(kind)}, made there if it is not. "
-                        f"If {name_of(kind)} is not connected here, Connect {name_of(kind)} follows in the Storage section; /home stays where it is."})
+                        f"If {name_of(kind)} is not connected here, choose the folder in the list afterwards and press Connect {name_of(kind)}; /home stays where it is."})
         else:
             said = f"Chosen: '{self.chosen[1]}'" if self.chosen else "Choose... opens the browser's folder chooser."
             out.append({"kind": "label", "name": "chosen", "label": said})
@@ -250,6 +253,8 @@ class Form:
         self.chosen = None
         self.shown = []
         self.adder = None
+        self.selected = ""          # the path of the folder chosen in the list
+        self.left = (None, 0)       # files not in the storage yet: for which /home, how many
         self.watch = wimp.watch_options([HOME, OFFERS, FOLDERS, FOLDER_STATES])
 
     # --- How it stands --------------------------------------------------------------------------------------
@@ -292,7 +297,7 @@ class Form:
             return f"Now: in memory. The browser wants the host folder '{account}' allowed again: Reconnect."
         if state == "reconnect":
             return f"Now: {who} refuses the connection: Reconnect."
-        return "Now: in memory, lost when the page is reloaded."
+        return "Now: in memory."
 
     def folders(self):
         return parse_folders(wimp.get_option(FOLDERS))
@@ -314,10 +319,24 @@ class Form:
         else:
             what = f"the host folder '{f['name']}'" + ("" if f["writable"] else ", read only")
         st, why = state or ("", "")
-        how = {"mounted": "mounted", "allow": "waits to be allowed again: Allow again", "missing": "not in this browser: add it again here",
-               "connecting": f"connecting {name_of(f['kind'])}...", "connect": f"{why}: Connect {name_of(f['kind'])}",
+        how = {"mounted": "mounted", "allow": "waits to be allowed again", "missing": "not in this browser: add it again here",
+               "connecting": f"connecting {name_of(f['kind'])}...", "connect": why,
                "refused": f"not mounted: {why}"}.get(st, "starting")
         return f"{f['path']}: {what} ({how})."
+
+    def unsaved(self, s, again=False):
+        """How many files made in /home before it was connected are not in the storage (none over 999 counted)."""
+        if not (s and s["unsaved"] and s["state"] == "online"):
+            return 0
+        which = (s["provider"], s["account"])
+        if again or self.left[0] != which:
+            n, top = 0, "/home/.unsaved"
+            for at, _, files in os.walk(top):
+                n += sum(not os.path.lexists(os.path.join("/home", os.path.relpath(os.path.join(at, f), top))) for f in files)
+                if n > 999:
+                    break
+            self.left = (which, n)
+        return self.left[1]
 
     def controls(self):
         """The form's controls, as they are shown."""
@@ -326,47 +345,66 @@ class Form:
 
     def made(self):
         s = self.status()
+        return self.home_part(s) + self.folders_part()
+
+    def home_part(self, s):
         offers = self.offers()
         state = s["state"] if s else "starting"
         current = s["provider"] if s and s["provider"] and state in CONNECTED else "memory"
         if self.chosen not in offers:
             self.chosen = current if current in offers else "memory"
         connected = state in CONNECTED
+        about = KINDS[self.chosen][1]
+        if connected and self.chosen == current:
+            about = about.split(" Connect opens")[0]
         out = [
             {"kind": "heading", "name": "home-heading", "label": "Home"},
-            {"kind": "choice", "name": "provider", "label": "Home is kept in", "value": name_of(self.chosen), "options": [name_of(p) for p in offers]},
-            {"kind": "label", "name": "about", "label": KINDS[self.chosen][1]},
-            {"kind": "label", "name": "now", "label": self.now(s)},
+            {"kind": "choice", "name": "provider", "label": "Keep Home in", "value": name_of(self.chosen), "options": [name_of(p) for p in offers]},
+            {"kind": "label", "name": "about", "label": about},
         ]
         missing = [KINDS[p][2] for p in KINDS if p not in offers and KINDS[p][2]]
         if missing and state not in ("guest", "starting"):
             out.append({"kind": "label", "name": "missing", "label": "Not offered here: " + " ".join(missing)})
-        if s and s["unsaved"] and connected:
-            out += [{"kind": "label", "name": "unsaved", "label": "What was in /home before is in /home/.unsaved (in memory, not saved)."},
-                    {"kind": "button", "name": "copy", "label": "Copy it in"}]
-        # The further folders.
-        folders, states = self.folders(), self.states()
-        out.append({"kind": "heading", "name": "folders-heading", "label": "Folders"})
-        if not folders:
-            out.append({"kind": "label", "name": "no-folders", "label": "None. Add... mounts a further folder at a path of yours."})
-        for i, f in enumerate(folders):
-            out.append({"kind": "label", "name": f"folder-{i}", "label": self.described(f, states.get(f["path"]))})
-        if folders:
-            out.append({"kind": "choice", "name": "folder", "label": "Folder", "value": folders[0]["path"], "options": [f["path"] for f in folders]})
-            out.append({"kind": "button", "name": "remove", "label": "Remove"})
-        if any(states.get(f["path"], ("",))[0] == "allow" for f in folders) or state == "reconnect" and current == "folder":
-            out.append({"kind": "button", "name": "allow", "label": "Allow again"})
-        # A cloud provider of a folder that is not connected here, or wants connecting again: its own Connect.
-        for kind in CLOUDS:
-            if any(f["kind"] == kind and states.get(f["path"], ("",))[0] == "connect" for f in folders):
-                out.append({"kind": "button", "name": f"connect-{kind}", "label": f"Connect {name_of(kind)}"})
-        out.append({"kind": "button", "name": "add", "label": "Add..."})
+        left = self.unsaved(s)
+        if left:
+            many = "1 file" if left == 1 else f"{left} files" if left <= 999 else "Over 999 files"
+            out += [{"kind": "label", "name": "unsaved", "label": f"{many} from before you connected: in memory only, in /home/.unsaved, and lost when the page is reloaded."},
+                    {"kind": "button", "name": "copy", "label": "Save to " + ("the host folder" if current == "folder" else name_of(current)), "options": ["here"]}]
+        # How it stands, and what may be done about it: the last line of the part.
         can_connect = self.chosen != "memory" and s is not None and not (self.chosen == current and connected)
-        out.append({"kind": "button", "name": "disconnect", "label": "Disconnect", "value": "" if connected else "disabled"})
+        out.append({"kind": "label", "name": "now", "label": self.now(s)})
+        out.append({"kind": "button", "name": "disconnect", "label": "Disconnect", "value": "" if connected else "disabled", "options": ["here"]})
         if state == "reconnect":
-            out.append({"kind": "button", "name": "reconnect", "label": "Reconnect"})
-        out.append({"kind": "button", "name": "connect", "label": "Connect", "value": "" if can_connect else "disabled"})
+            out.append({"kind": "button", "name": "reconnect", "label": "Reconnect", "options": ["here"]})
+        out.append({"kind": "button", "name": "connect", "label": "Connect", "value": "" if can_connect else "disabled", "options": ["here"]})
         return out
+
+    def folders_part(self):
+        folders, states = self.folders(), self.states()
+        out = [{"kind": "heading", "name": "folders-heading", "label": "Other folders"}]
+        if not folders:
+            out.append({"kind": "label", "name": "no-folders", "label": "None yet."})
+        else:
+            f = self.picked(folders, states)
+            rows = {g["path"]: self.described(g, states.get(g["path"])) for g in folders}
+            how, kind = states.get(f["path"], ("",))[0], f["kind"]
+            lost = "What is in it is lost." if kind == "memory" else "Its files stay where they are."
+            out.append({"kind": "radio", "name": "folder", "label": "Choose one to change it", "value": rows[f["path"]], "options": list(rows.values())})
+            out.append({"kind": "label", "name": "chosen-folder", "label": f"Chosen: {f['path']}. Remove takes it out of the list. {lost}"})
+            out.append({"kind": "button", "name": "remove", "label": "Remove", "options": ["here"]})
+            if how == "allow":
+                out.append({"kind": "button", "name": "allow", "label": "Allow again", "options": ["here"]})
+            elif how == "connect" and kind in CLOUDS:
+                out.append({"kind": "button", "name": f"connect-{kind}", "label": f"Connect {name_of(kind)}", "options": ["here"]})
+        out.append({"kind": "heading", "name": "add-heading", "label": "Add a folder"})
+        out.append({"kind": "label", "name": "add-about", "label": "Another folder beside Home, at a path you choose: from a cloud provider, from this computer, or in memory."})
+        out.append({"kind": "button", "name": "add", "label": "Add...", "options": ["here"]})
+        return out
+
+    def picked(self, folders, states):
+        """The folder chosen in the list: the user's choice, else the first that waits for something, else the first."""
+        waits = [f for f in folders if states.get(f["path"], ("",))[0] in ("allow", "connect")]
+        return next((f for f in folders if f["path"] == self.selected), (waits or folders)[0])
 
     def attach(self, pane):
         self.pane = pane
@@ -393,6 +431,7 @@ class Form:
 
     def added(self, folder):
         folders = [f for f in self.folders() if f["path"] != folder["path"]] + [folder]
+        self.selected = folder["path"]
         wimp.set_option(FOLDERS, format_folders(folders))
 
     def act(self, what):
@@ -402,8 +441,10 @@ class Form:
             self.adder = Adder(self.kinds_to_add(), {f["path"] for f in self.folders()}, self.added)
             return
         if what == "remove":
-            gone = dict(self.pane.get_values()).get("folder", "")
-            wimp.set_option(FOLDERS, format_folders([f for f in self.folders() if f["path"] != gone]))
+            folders = self.folders()
+            if folders:
+                gone, self.selected = self.picked(folders, self.states())["path"], ""
+                wimp.set_option(FOLDERS, format_folders([f for f in folders if f["path"] != gone]))
             return
         if what == "allow":
             # The browser asks for each host folder (/home's too) within this click.
@@ -434,6 +475,8 @@ class Form:
         elif what == "copy":
             # (Never replacing what the storage already has.)
             subprocess.run(["/bin/cp", "-a", "-n", "/home/.unsaved/.", "/home/"], check=False)
+            if self.unsaved(s, again=True):
+                wimp.create_box("Message from Configure", "Some files could not be saved. They are still in /home/.unsaved.")
 
     def handle(self, event):
         kind, target = event["kind"], event["target"]
@@ -456,6 +499,11 @@ class Form:
         if kind == "form-changed" and event["text"] == "provider":
             shown = dict(self.pane.get_values()).get("provider", "")
             self.chosen = next((p for p in KINDS if name_of(p) == shown), self.chosen)
+            self.refresh()
+            return True
+        if kind == "form-changed" and event["text"] == "folder":
+            row, states = dict(self.pane.get_values()).get("folder", ""), self.states()
+            self.selected = next((f["path"] for f in self.folders() if self.described(f, states.get(f["path"])) == row), self.selected)
             self.refresh()
             return True
         if kind == "form-button":

@@ -152,7 +152,7 @@ test("a Google Drive folder at /home/abc while /home is in Dropbox: its own Conn
     await adder.locator('input[data-name="path"]').fill("/home/abc");
     await adder.locator('button[data-name="add"]').click();
     await expect(adder).toHaveCount(0);
-    await expect(pane).toContainText(/\/home\/abc: the Google Drive folder \/abc \(.*Connect Google Drive\)\./, { timeout: 30_000 });
+    await expect(pane).toContainText(/\/home\/abc: the Google Drive folder \/abc \(.*\)\./, { timeout: 30_000 });
     expect(drive.calls).toEqual([]);
     popup = page.waitForEvent("popup");
     await pane.locator('button[data-name="connect-gdrive"]').dispatchEvent("click");
@@ -256,7 +256,7 @@ test("further folders added in Configure's Storage section are mounted where the
   await page.goto("http://localhost:5173/");
   let { sh, pane, open } = await storageDesk(page);
   await open();
-  await expect(pane).toContainText("None. Add... mounts a further folder", { timeout: 30_000 });
+  await expect(pane).toContainText("None yet.", { timeout: 30_000 });
   const adder = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Add a folder" }) });
   // A host folder, read and write, at /data/work.
   await pane.locator('button[data-name="add"]').click();
@@ -301,7 +301,8 @@ test("further folders added in Configure's Storage section are mounted where the
   await expect(pane).toContainText("/home/scratch: a memory volume of 256m (mounted).");
   expect(await sh("cat /data/work/note.txt; ls -A /home/scratch | wc -l")).toBe("in the host folder\n0\n");
   // Remove: unmounted; the host folder keeps its files.
-  // (/data/work is the first in the list, so the one chosen.)
+  await pane.locator('input[data-name="folder"][value^="/data/work:"]').dispatchEvent("click");
+  await expect(pane).toContainText("Chosen: /data/work.");
   await pane.locator('button[data-name="remove"]').dispatchEvent("click");
   await expect(pane).not.toContainText("/data/work:", { timeout: 30_000 });
   expect(await sh("test -e /data/work/note.txt && echo there || echo gone")).toBe("gone\n");
