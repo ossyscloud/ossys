@@ -101,8 +101,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.37.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.33.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
+    title: "Wimp", version: "0.38.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.34.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -665,6 +665,9 @@ export default {
     const workspaces = () => Number(preset("desktop.workspaces"));
     /** What each owner is called in a task list: a module's title, or a process's task name (looked up when first wanted). */
     const taskNames = new Map<number, string>();
+    /** What a task said it is called and drawn with (name-task), over its process's name and the sprite that names (a name alone leaves the sprite the process's); by owner. */
+    const namedTasks = new Map<number, { name: string; sprite: string }>();
+    const taskCalled = (owner: number) => namedTasks.get(owner)?.name || (taskNames.get(owner) ?? "?");
     /** Tells the window list's watchers that something about a listed window changed (or, `gone`, that it closed). */
     const announce = (win: Window, what: string, gone = false) => {
       if (!gone && !win.listed) return;
@@ -705,7 +708,7 @@ export default {
       if (caller.kind !== "process") taskNames.set(win.owner, caller.name);
       announce(win, "opened");
     };
-    const sprite = (win: Window, task: string) => (win.kind === "terminal" ? "terminal" : win.kind === "icons" ? "directory" : `!${task.toLowerCase()}`);
+    const sprite = (win: Window, task: string) => (win.kind === "terminal" ? "terminal" : win.kind === "icons" ? "directory" : namedTasks.get(win.owner)?.sprite || `!${(taskNames.get(win.owner) ?? task).toLowerCase()}`);
     /**
      * Programs learn the time zone from TZ. The page works the rule out (the zone chosen in Configure, or the
      * browser's) and says it at the start and whenever the choice changes; `zoneHeard` is who waits for that.
@@ -952,7 +955,7 @@ export default {
           void (async () => {
             const wins = e.ids.map((id) => windows.get(id)).filter((w): w is Window => w !== undefined && w.open);
             if (wins.some((w) => !taskNames.has(w.owner))) for (const p of await procs.listAsync().catch(() => [])) taskNames.set(p.pid, p.name);
-            display?.send({ type: "window-tasks", tasks: wins.map((w) => { const task = taskNames.get(w.owner) ?? "?"; return { id: w.number, task, sprite: sprite(w, task) }; }) });
+            display?.send({ type: "window-tasks", tasks: wins.map((w) => { const task = taskCalled(w.owner); return { id: w.number, task, sprite: sprite(w, task) }; }) });
           })();
           return;
         }
@@ -1589,7 +1592,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.33.0": {
+        "ossys:desktop/wimp@0.34.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -2095,6 +2098,16 @@ export default {
             });
           },
           show,
+          nameTask(name, sprite, caller) {
+            // (A confined personality's program names only a sprite of its own prefix, as *iconsprites takes only those.)
+            if (name.length > 64 || [...name].some((c) => c < " ") || sprite.length > 64 || (sprite && !/^[a-z0-9_!.-]+$/.test(sprite))) return err("invalid");
+            if (sprite && caller.confined && !sprite.startsWith(`${caller.confined.name}_`)) return err("invalid");
+            const owner = who(caller), was = namedTasks.get(owner);
+            const now = { name: name || was?.name || "", sprite: sprite || was?.sprite || "" };
+            namedTasks.set(owner, now);
+            if (now.name !== was?.name || now.sprite !== was?.sprite) for (const w of windows.values()) if (w.owner === owner) announce(w, "task");
+            return ok(undefined);
+          },
         },
         [SESSION_ID]: {
           async suspendReport() {
@@ -2222,7 +2235,7 @@ export default {
               for (const p of await procs.listAsync()) taskNames.set(p.pid, p.name);
             }
             return listed.map((w) => {
-              const task = taskNames.get(w.owner) ?? "?";
+              const task = taskCalled(w.owner);
               return { id: w.number, title: w.title, task, kind: w.kind, sprite: sprite(w, task), workspace: w.workspace, iconised: w.iconised, focused: w.focused, group: w.group, front: w.front, ...w.place };
             });
           },

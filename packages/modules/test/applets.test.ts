@@ -223,6 +223,29 @@ describe("Applets and the window list", () => {
     expect((await list.listAsync()).map((w) => w.id)).toContain(c);
   });
 
+  it("desktop 0.34.0: a task names itself and its sprite for the list (another system's application in a process of its own)", async () => {
+    const named = await (await user("Runner")).lookupAsync<DesktopWimp>("ossys:desktop/wimp@0.34");
+    const win = await named.createTextAsync("Doc"), term = await named.createTerminalAsync("Term", 80, 24);
+    if (!win.ok || !term.ok) throw new Error("not made");
+    const watch = await list.watchAsync();
+    if (!watch.ok) throw new Error(watch.error);
+    expect(await named.nameTaskAsync("Sample Task", "x_!sample")).toEqual({ ok: true, value: undefined });
+    const ids = [await win.value.idAsync(), await term.value.idAsync()];
+    expect((await events(wimp)).map((e) => [e.target, e.text])).toEqual([[ids[0], "task"], [ids[1], "task"]]);
+    expect((await list.listAsync()).filter((w) => ids.includes(w.id)).map((w) => [w.task, w.sprite])).toEqual([["Sample Task", "x_!sample"], ["Sample Task", "terminal"]]);
+    // (Empty keeps what was said; a sprite's name is lower-case letters, digits and _!.- only.)
+    expect((await named.nameTaskAsync("", "")).ok).toBe(true);
+    expect(await named.nameTaskAsync("Other", "Bad Name")).toEqual({ ok: false, error: "invalid" });
+    expect((await list.listAsync()).find((w) => w.id === ids[0])).toMatchObject({ task: "Sample Task", sprite: "x_!sample" });
+    // A name alone leaves the sprite the program's own, never another application's of that name.
+    const plain = await (await user("Plain")).lookupAsync<DesktopWimp>("ossys:desktop/wimp@0.34");
+    const doc = await plain.createTextAsync("Doc");
+    if (!doc.ok) throw new Error(doc.error);
+    await plain.nameTaskAsync("Edit", "");
+    const pid = await doc.value.idAsync();
+    expect((await list.listAsync()).find((w) => w.id === pid)).toMatchObject({ task: "Edit", sprite: "!plain" });
+  });
+
   it("tells a watcher what changes, a drag's moves gathered, and only while it watches", async () => {
     const watch = await list.watchAsync();
     if (!watch.ok) throw new Error(watch.error);

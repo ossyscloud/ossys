@@ -1,4 +1,4 @@
-package ossys:desktop@0.33.0;
+package ossys:desktop@0.34.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -1066,4 +1066,12 @@ interface wimp {
 
   /// Shows the desktop (true) or the system console (false).
   show: func(desktop: bool) -> result<_, error>;
+
+  /// Says what the caller's task is called and drawn with where tasks are shown (the window
+  /// list, and so the task bar and the window switcher): a program that runs another system's
+  /// application in its own process names it for the application. An empty `name` keeps the
+  /// name the task has; an empty `sprite` the sprite. A program confined to a personality may
+  /// name only a sprite of its personality's prefix (its name and "_"); `invalid` otherwise, and
+  /// for a name longer than 64 characters (desktop 0.34.0).
+  name-task: func(name: string, sprite: string) -> result<_, error>;
 }
