@@ -24,6 +24,12 @@
    is closed (as ServedFS gives it), its time set after if one was asked for; a rename replaces what is at the new name
    (OpenSSH's posix-rename where the server has it). Reads ask for up to 32 pieces of 32 KiB at once.
 
+   Run by Configure's Storage (SSHFS_STORAGE set: "connect", or "reconnect" when a connection that had ended is made
+   again), its standard input is a pipe whose other end Storage holds: when that end closes (Storage has ended), this
+   program ends and the mount goes. A password box says which folder and server it is for, and why it asks: ssh passes
+   SSHFS_MOUNT, SSHFS_SERVER, SSHFS_PID and SSHFS_STORAGE, set here, on to ssh-askpass. Cancelled, ssh is ended, so it
+   does not ask again, and "ssh-askpass: no password given" is said on standard error.
+
    Costs: one process (and ssh's) for each mount; ServedFS keeps a listing five seconds, so a change made on the
    server shows within that. Exit status 0, 1 when it cannot connect or mount, 2 for a wrong call. */
 #define _GNU_SOURCE
@@ -69,6 +75,8 @@ enum { FX_OK, FX_EOF, FX_NO_SUCH_FILE, FX_PERMISSION_DENIED, FX_FAILURE, FX_BAD_
 
 static const char *me = "sshfs";
 static int verbose;
+/* Run by Configure's Storage: standard input is the pipe it holds. */
+static int held;
 
 static void *grab(size_t n) { void *p = calloc(1, n ? n : 1); if (!p) { fprintf(stderr, "%s: out of memory\n", me); exit(1); } return p; }
 static void *regrab(void *p, size_t n) { p = realloc(p, n ? n : 1); if (!p) { fprintf(stderr, "%s: out of memory\n", me); exit(1); } return p; }
@@ -702,6 +710,23 @@ static int whole_path(const char *given, char *out, size_t size) {
 
 static volatile sig_atomic_t stop;
 static void on_stop(int sig) { (void)sig; stop = 1; }
+/* (Without SA_RESTART: a wait is cut short, so that the program hears it.) */
+static void stop_on_signals(void) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_handler = on_stop;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGTERM, &sa, NULL);
+  sigaction(SIGINT, &sa, NULL);
+  sigaction(SIGHUP, &sa, NULL);
+}
+
+/* Whether the holder's end of standard input has closed (anything written on it is passed over). */
+static int holder_gone(void) {
+  char b[64];
+  ssize_t k = read(0, b, sizeof b);
+  return k == 0 || (k < 0 && errno != EINTR && errno != EAGAIN);
+}
 
 /* Unmounts what this program mounted at `mount`: asks it to end, and waits for the mount to go. */
 static int unmount(const char *given, int quiet) {
@@ -729,53 +754,111 @@ static int unmount(const char *given, int quiet) {
 
 /* ---- Asking for a password (ssh-askpass) ------------------------------------------------------------------ */
 
-/* ssh runs this program as ssh-askpass when it has no terminal to ask on: the question in a box on the desktop. A
+/* A process's parent, from /proc/<pid>/stat; -1 if it cannot be read. */
+static pid_t parent_of(pid_t pid) {
+  char path[64], buf[512];
+  snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  ssize_t k = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (k <= 0) return -1;
+  buf[k] = 0;
+  /* ("pid (name) state ppid ...": the name may hold anything, so the last ")" ends it.) */
+  char *end = strrchr(buf, ')');
+  char state;
+  int ppid;
+  return end && sscanf(end + 1, " %c %d", &state, &ppid) == 2 ? (pid_t)ppid : -1;
+}
+
+/* ssh runs this program as ssh-askpass when it has no terminal to ask on: the question in a window on the desktop. A
    secret is typed in a field that shows nothing of it; "confirm" (SSH_ASKPASS_PROMPT) is a yes or no; "none" a notice.
-   What is typed goes to standard output, for ssh, and nowhere else. Exit 1 if cancelled, or with no desktop. */
+   Run for sshfs (SSHFS_MOUNT and SSHFS_SERVER set), the window says which folder and server it is for and why it asks.
+   What is typed goes to standard output, for ssh, and nowhere else. The window goes if ssh ends meanwhile. Exit 1 if
+   cancelled, or with no desktop; a password cancelled for sshfs also ends the ssh sshfs started (which would only ask
+   again) and says so on standard error, where sshfs's starter reads it. */
 static int askpass(int argc, char **argv) {
-  const char *prompt = argc > 1 ? argv[1] : "Password:";
+  const char *prompt = argc > 1 && argv[1][0] ? argv[1] : "Password:";
   const char *how = getenv("SSH_ASKPASS_PROMPT");
+  const char *mount = getenv("SSHFS_MOUNT"), *server = getenv("SSHFS_SERVER"), *storage = getenv("SSHFS_STORAGE"), *by = getenv("SSHFS_PID");
   ossys_handle wimp, win;
   if (ossys_lookup(OSSYS_DESKTOP_WIMP, &wimp) != 0) { fprintf(stderr, "ssh-askpass: no desktop to ask on\n"); return 1; }
-  int secret = !how || !*how;
-  if (!secret) {
-    const char *yes[] = { "No", "Yes" }, *ok[] = { "OK" };
-    int confirm = !strcmp(how, "confirm");
-    ossys_string_list_t buttons = { confirm ? yes : ok, confirm ? 2 : 1 };
-    if (ossys_desktop_wimp_create_box(wimp, "SSH", prompt, (ossys_string_option_t){ false, NULL }, buttons, &win, NULL) != 0) return 1;
-    for (;;) {
-      ossys_desktop_event_t e;
-      ossys_wimp_poll(-1, &e);
-      if (e.kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE) { if (confirm && e.index == 1) { printf("yes\n"); return 0; } return confirm; }
-      if (e.kind == OSSYS_DESKTOP_EVENT_KIND_WINDOW_CLOSED) return 1;
-    }
+  int secret = !how || !*how, confirm = how && !strcmp(how, "confirm");
+  int for_sshfs = mount && *mount && server && *server;
+  const char *title = "SSH";
+  char about[PATH_MAX + 768];
+  about[0] = 0;
+  if (for_sshfs && storage && !strcmp(storage, "reconnect")) {
+    title = "SSH folder";
+    snprintf(about, sizeof about, "The connection to %s ended; OSSys is connecting the folder %s again.", server, mount);
+  } else if (for_sshfs && storage && *storage) {
+    title = "SSH folder";
+    snprintf(about, sizeof about, "OSSys is connecting the folder %s to %s.", mount, server);
+  } else if (for_sshfs) {
+    title = "sshfs";
+    snprintf(about, sizeof about, "sshfs is connecting to %s, to mount it at %s.", server, mount);
   }
-  const char *none[] = { NULL }, *masked[] = { "secret" };
-  ossys_desktop_control_t c[] = {
-    { OSSYS_DESKTOP_CONTROL_KIND_LABEL, "prompt", prompt, "", { none, 0 } },
-    { OSSYS_DESKTOP_CONTROL_KIND_FIELD, "secret", "", "", { masked, 1 } },
-    { OSSYS_DESKTOP_CONTROL_KIND_BUTTON, "cancel", "Cancel", "", { none, 0 } },
-    { OSSYS_DESKTOP_CONTROL_KIND_BUTTON, "ok", "OK", "", { none, 0 } },
-  };
-  if (ossys_desktop_wimp_create_form(wimp, "SSH", (ossys_desktop_control_list_t){ c, 4 }, &win, NULL) != 0) return 1;
-  for (;;) {
+  if (about[0] && secret) strncat(about, " What you type goes to ssh alone and is not kept.", sizeof about - strlen(about) - 1);
+
+  /* The window: what it is for, beside a padlock; ssh's own words, a line each; the field; the buttons, the last
+     the default that Return presses. */
+  enum { MOST = 24 };
+  ossys_desktop_control_t c[MOST + 4];
+  const char *none[] = { NULL }, *masked[] = { "secret" }, *beside[] = { "wrap", "padlock" };
+  uint32_t n = 0;
+  if (about[0]) c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_LABEL, "about", about, "", { beside, 2 } };
+  char *words = strdup(prompt);
+  int lines = 0;
+  for (char *save, *line = strtok_r(words, "\r\n", &save); line && lines < MOST; line = strtok_r(NULL, "\r\n", &save), lines++) {
+    static char names[MOST][12];
+    snprintf(names[lines], sizeof names[lines], "prompt%d", lines);
+    c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_LABEL, lines ? names[lines] : "prompt", line, "", { none, 0 } };
+  }
+  if (secret) c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_FIELD, "secret", "", "", { masked, 1 } };
+  if (secret || confirm) c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_BUTTON, "cancel", secret ? "Cancel" : "No", "", { none, 0 } };
+  c[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_BUTTON, "ok", secret ? (for_sshfs ? "Connect" : "OK") : confirm ? "Yes" : "OK", "", { none, 0 } };
+  int made = ossys_desktop_wimp_create_form(wimp, title, (ossys_desktop_control_list_t){ c, n }, &win, NULL);
+  free(words);
+  if (made != 0) return 1;
+
+  pid_t parent = getppid();
+  int answer = -1;
+  while (answer < 0) {
     ossys_desktop_event_t e;
-    ossys_wimp_poll(-1, &e);
-    if (e.kind == OSSYS_DESKTOP_EVENT_KIND_WINDOW_CLOSED) return 1;
-    if (e.kind != OSSYS_DESKTOP_EVENT_KIND_FORM_BUTTON) continue;
-    if (!strcmp(e.text, "cancel")) { ossys_desktop_window_close(win); return 1; }
-    if (strcmp(e.text, "ok") && strcmp(e.text, "secret")) continue;
-    ossys_string_string_tuple_list_t values = { NULL, 0 };
-    if (ossys_desktop_window_get_values(win, &values) != 0) return 1;
-    for (uint32_t i = 0; i < values.len; i++) {
-      if (strcmp(values.items[i].f0, "secret")) continue;
-      printf("%s\n", values.items[i].f1);
-      fflush(stdout);
-      ossys_desktop_window_close(win);
-      return 0;
+    /* (Looked at once a second: the ssh that asked may have ended, and then nobody waits for the answer.) */
+    ossys_wimp_poll(1000, &e);
+    if (e.kind == OSSYS_DESKTOP_EVENT_KIND_NONE) {
+      if (parent > 1 && (getppid() != parent || (kill(parent, 0) && errno == ESRCH))) { ossys_desktop_window_close(win); return 1; }
+      continue;
+    }
+    if (e.kind == OSSYS_DESKTOP_EVENT_KIND_WINDOW_CLOSED) answer = 0;
+    else if (e.kind == OSSYS_DESKTOP_EVENT_KIND_FORM_BUTTON && !strcmp(e.text, "cancel")) answer = 0;
+    else if (e.kind == OSSYS_DESKTOP_EVENT_KIND_FORM_BUTTON && !strcmp(e.text, "ok")) answer = 1;
+  }
+  if (!answer) {
+    ossys_desktop_window_close(win);
+    if (secret && for_sshfs) {
+      /* (ssh would ask again, as for a password refused: the ssh of this sshfs is ended, and nothing else.) */
+      fprintf(stderr, "ssh-askpass: no password given\n");
+      if (by && parent > 1 && parent_of(parent) == (pid_t)atoi(by)) kill(parent, SIGTERM);
     }
     return 1;
   }
+  if (!secret) {
+    ossys_desktop_window_close(win);
+    if (confirm) printf("yes\n");
+    return 0;
+  }
+  ossys_string_string_tuple_list_t values = { NULL, 0 };
+  if (ossys_desktop_window_get_values(win, &values) != 0) return 1;
+  for (uint32_t i = 0; i < values.len; i++) {
+    if (strcmp(values.items[i].f0, "secret")) continue;
+    printf("%s\n", values.items[i].f1);
+    fflush(stdout);
+    ossys_desktop_window_close(win);
+    return 0;
+  }
+  return 1;
 }
 
 /* ---- Connecting ------------------------------------------------------------------------------------------- */
@@ -822,13 +905,28 @@ static int start_ssh(Args *ssh) {
   return 0;
 }
 
-/* SFTP's opening: version 3, and the extensions the server offers. 0, or -1 having said why. */
+/* Waits for ssh's first word, while it connects and perhaps asks a password: 0, or -1 if this program is to stop
+   meanwhile (a signal, or the holder's end closing). */
+static int wait_for_ssh(void) {
+  for (;;) {
+    struct pollfd pf[2] = { { from_ssh, POLLIN, 0 }, { 0, POLLIN, 0 } };
+    int r = poll(pf, held ? 2 : 1, -1);
+    if (stop) return -1;
+    if (r < 0 && errno != EINTR) return 0;
+    if (r <= 0) continue;
+    if (held && pf[1].revents && holder_gone()) return -1;
+    if (pf[0].revents) return 0;
+  }
+}
+
+/* SFTP's opening: version 3, and the extensions the server offers. 0, or -1 having said why (nothing, if stopped). */
 static int sftp_init(const char *host) {
   uint8_t init[9] = { 0, 0, 0, 5, FXP_INIT, 0, 0, 0, 3 };
   uint8_t type;
   uint32_t id;
   Cur body;
-  if (write_all(to_ssh, init, sizeof init) || reply(&type, &id, &body) || type != FXP_VERSION) {
+  if (write_all(to_ssh, init, sizeof init) == 0 && wait_for_ssh()) { if (ssh_pid > 0) kill(ssh_pid, SIGTERM); return -1; }
+  if (reply(&type, &id, &body) || type != FXP_VERSION) {
     fprintf(stderr, "%s: %s: the connection ended (or the server has no SFTP)\n", me, host);
     return -1;
   }
@@ -869,9 +967,7 @@ static int serve(Serving *s) {
   served = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
   if (served < 0) { snprintf(said, sizeof said, "ServedFS did not connect"); goto failed; }
   signal(SIGPIPE, SIG_IGN);
-  signal(SIGTERM, on_stop);
-  signal(SIGINT, on_stop);
-  signal(SIGHUP, on_stop);
+  stop_on_signals();
   if (s->foreground) { printf("%s\n", s->mount); fflush(stdout); }
   if (s->ready >= 0) {
     write_all(s->ready, "ok\n", 3);
@@ -883,13 +979,16 @@ static int serve(Serving *s) {
 
   uint8_t *buf = grab(65536);
   size_t cap = 65536, len = 0;
+  /* (Run by Storage, standard input is watched too: its holder's end closing ends this.) */
+  int watch = held && s->foreground;
   while (!stop && served >= 0 && !lost) {
-    struct pollfd pf[3] = { { served, POLLIN, 0 }, { listener, POLLIN, 0 }, { from_ssh, POLLIN, 0 } };
-    int ready = poll(pf, 3, -1);
+    struct pollfd pf[4] = { { served, POLLIN, 0 }, { listener, POLLIN, 0 }, { from_ssh, POLLIN, 0 }, { 0, POLLIN, 0 } };
+    int ready = poll(pf, watch ? 4 : 3, -1);
     if (ready < 0 && errno != EINTR) break;
     if (ready <= 0) continue;
     /* (Nothing is asked of the server between questions: anything from it now is its end.) */
     if (pf[2].revents) break;
+    if (watch && pf[3].revents && holder_gone()) break;
     if (pf[0].revents) {
       if (len + 65536 > cap) { cap *= 2; buf = regrab(buf, cap); }
       ssize_t k = read(served, buf + len, cap - len);
@@ -987,7 +1086,7 @@ int main(int argc, char **argv) {
     else if (flag == 'F') config = value;
     else if (flag == 'i') identity = value;
     else if (flag == 'h' || !strcmp(a, "--help")) { usage(stdout); return 0; }
-    else if (flag == 'V' || !strcmp(a, "--version")) { printf("sshfs (OSSys) 1.0, SFTP version 3\n"); return 0; }
+    else if (flag == 'V' || !strcmp(a, "--version")) { printf("sshfs (OSSys) 1.1, SFTP version 3\n"); return 0; }
     else if (flag == 'o') {
       char *list = strdup(value);
       for (char *save, *o = strtok_r(list, ",", &save); o; o = strtok_r(NULL, ",", &save)) {
@@ -1029,6 +1128,16 @@ int main(int argc, char **argv) {
   snprintf(s.label, sizeof s.label, "%s:%s", host, dir);
   for (char *c = s.label; *c; c++) if (*c == '"' || *c < 32) *c = '_';
 
+  /* What a password box says (ssh passes its environment to ssh-askpass), and Storage's holder. */
+  const char *storage = getenv("SSHFS_STORAGE");
+  held = storage && *storage && foreground;
+  char pid_text[16];
+  snprintf(pid_text, sizeof pid_text, "%d", (int)getpid());
+  setenv("SSHFS_MOUNT", s.mount, 1);
+  setenv("SSHFS_SERVER", host, 1);
+  setenv("SSHFS_PID", pid_text, 1);
+  stop_on_signals();
+
   Args ssh = { 0 };
   words(&ssh, command && *command ? command : "ssh");
   arg(&ssh, "-x"); arg(&ssh, "-a"); arg(&ssh, "-oClearAllForwardings=yes");
@@ -1050,6 +1159,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (kind_of(&a) != K_DIR) { fprintf(stderr, "%s: %s:%s: Not a directory\n", me, host, dir); close(to_ssh); return 1; }
+  if (stop) { close(to_ssh); kill(ssh_pid, SIGTERM); return 1; }
   if (foreground) return serve(&s);
 
   /* Into the background: a second of this program takes the connection over and serves the tree, and this one says

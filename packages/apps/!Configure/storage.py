@@ -398,6 +398,7 @@ class Form:
         how = {"mounted": "connected", "disconnected": "disconnected", "allow": "waits to be allowed again", "missing": "not in this browser: add it again here",
                "connecting": "connecting..." if f["kind"] == "ssh" else f"connecting {name_of(f['kind'])}...",
                "connect": f"not connected: {why}: Connect tries again" if f["kind"] == "ssh" else why,
+               "reconnecting": f"reconnecting: {why}" if why else "reconnecting...",
                "refused": f"not connected: {why}"}.get(st, "starting")
         return f"{f['path']}: {what} ({how})."
 
@@ -470,7 +471,7 @@ class Form:
             out.append({"kind": "label", "name": "chosen-folder", "label": f"Chosen: {f['path']}. Disconnect keeps it in the list. Remove takes it out. {lost}"})
             # (Connect does whatever it waits for: to be mounted again, allowed again, or its provider connected.)
             out.append({"kind": "button", "name": "folder-disconnect", "label": "Disconnect", "value": "disabled" if f["off"] else "", "options": ["here"]})
-            out.append({"kind": "button", "name": "folder-connect", "label": "Connect", "value": "" if f["off"] or how in ("allow", "connect") else "disabled", "options": ["here"]})
+            out.append({"kind": "button", "name": "folder-connect", "label": "Connect", "value": "" if f["off"] or how in ("allow", "connect", "reconnecting") else "disabled", "options": ["here"]})
             out.append({"kind": "button", "name": "remove", "label": "Remove", "options": ["here"]})
         out.append({"kind": "heading", "name": "add-heading", "label": "Add a folder"})
         out.append({"kind": "label", "name": "add-about", "label": "Another folder beside Home, at a path you choose: from a cloud provider, from this computer, or in memory."})
@@ -479,7 +480,7 @@ class Form:
 
     def picked(self, folders, states):
         """The folder chosen in the list: the user's choice, else the first that waits for something, else the first."""
-        waits = [f for f in folders if states.get(f["path"], ("",))[0] in ("allow", "connect")]
+        waits = [f for f in folders if states.get(f["path"], ("",))[0] in ("allow", "connect", "reconnecting")]
         return next((f for f in folders if f["path"] == self.selected), (waits or folders)[0])
 
     def attach(self, pane):
@@ -539,8 +540,8 @@ class Form:
                 wimp._wimp().choose_from_host("allow-folders")
             except Exception:
                 pass
-        elif how == "connect" and f["kind"] == "ssh" and self.status() is not None:
-            # (sshfs started again for it: a password, if one is needed, is asked in a box.)
+        elif how in ("connect", "reconnecting") and f["kind"] == "ssh" and self.status() is not None:
+            # (sshfs started again for it, at once: a password, if one is needed, is asked in a window.)
             self.cloud.connect_folders("ssh")
         elif how == "connect" and f["kind"] in CLOUDS and self.status() is not None:
             # (The provider's own page, within this click; /home stays as it is.)

@@ -1302,7 +1302,7 @@ export class Desktop {
           }
           this.#focus(command.id);
           // A form with somewhere to type takes the keyboard, with the caret in its first field.
-          el.querySelector<HTMLInputElement>('.form-body input[type="text"]')?.focus();
+          el.querySelector<HTMLInputElement>('.form-body input[type="text"], .form-body input[type="password"]')?.focus();
           return;
         }
         if (command.kind === "canvas") return this.#openCanvas(command.id, command.title, command.width, command.height, command);
@@ -2438,6 +2438,19 @@ export class Desktop {
       // (A label with the option "wrap" keeps to a width of its own and flows onto the next line, with room for two
       // always: a form whose words change stays the size it is.)
       if (c.kind === "label" && c.options[0] === "wrap") el.className = "wrap";
+      // (And in a form that is not placed, a label's second option names a sprite drawn at its left, as a message's
+      // icon: ssh-askpass's padlock.)
+      if (c.kind === "label" && c.options[1] && !c.place && !inline) {
+        const row = document.createElement("div"), img = document.createElement("img");
+        row.className = "with-sprite";
+        img.className = "sprite";
+        img.dataset.spriteName = c.options[1].replace(/[^\w!.-]/g, "");
+        setSprite(img, c.options[1]);
+        img.alt = "";
+        img.draggable = false;
+        row.append(img, el);
+        return row;
+      }
       return el;
     }
     if (c.kind === "button") {

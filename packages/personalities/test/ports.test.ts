@@ -354,7 +354,7 @@ describe("archivefs: an archive served as a directory (programs/system/archivefs
 });
 
 describe("sshfs: a directory of an SSH server mounted (programs/system/sshfs.c, through ServedFS)", () => {
-  it("mounts in the background, lists, reads, writes, renames over, deletes and dates through SFTP, refuses what it should, and unmounts", async () => {
+  it("mounts in the background, lists, reads, writes, renames over, deletes and dates through SFTP, refuses what it should, unmounts, and ends when Storage's end closes", async () => {
     const a = await bootStack({
       ...files, "bin/sshfs": new URL("../../../.cache/programs/system/sshfs.wasm", import.meta.url),
       "bin/fusermount": new URL("../../../.cache/programs/system/sshfs.wasm", import.meta.url),
@@ -374,6 +374,8 @@ describe("sshfs: a directory of an SSH server mounted (programs/system/sshfs.c, 
       "sshfs -u $m; echo unmounted $?; ls $m 2>&1 | sed 's/.*: //'; sshfs -u $m; echo $?",
       "mkdir -p /tmp/full && touch /tmp/full/f; sshfs box:$r /tmp/full; echo $?; sshfs box:$r /bin/x; echo $?",
       "sshfs -o ro box:$r/d $m; touch $m/y 2>&1 | sed 's/.*: //'; ls $m | wc -l; fusermount -u $m",
+      // (Run by Storage, its standard input the pipe Storage holds: the end closing ends it, and the mount goes.)
+      "sleep 4 | SSHFS_STORAGE=connect sshfs -f box:$r $m > /tmp/said & until [ -s /tmp/said ]; do sleep 0.2; done; cat /tmp/said; ls $m | wc -l; wait; for i in $(seq 20); do [ -e $m ] || break; sleep 0.2; done; ls $m 2>&1 | sed 's/.*: //'",
       "SFTPFAKE_FAIL=1 sshfs box: $m; echo $?; sshfs box:$r/x $m; echo $?; sshfs nohost $m; echo $?",
     ].join("\n")));
     await f.value.dropAsync();
@@ -384,6 +386,7 @@ describe("sshfs: a directory of an SSH server mounted (programs/system/sshfs.c, 
       "unmounted 0", "No such file or directory", "sshfs: /tmp/mnt is not mounted by sshfs", "1",
       "sshfs: cannot mount at /tmp/full: /tmp/full is not empty", "1", "sshfs: cannot mount at /bin/x: /bin is the system's", "1",
       "Read-only file system", "0",
+      "/tmp/mnt", "6", "No such file or directory",
       "ssh: connect to host stand-in port 22: Connection refused", "sshfs: box: the connection ended (or the server has no SFTP)", "1",
       "sshfs: box:/tmp/remote/x: Not a directory", "1", "sshfs: nohost: give the server as [user@]host:[dir]", "2", "",
     ].join("\n"));

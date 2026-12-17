@@ -1,7 +1,8 @@
 /* A stand-in for ssh in sshfs's tests: an SFTP version 3 server on standard input and output, serving this system's own
    files. sshfs runs it in place of ssh (SSHFS_SSH=/bin/posix/sftpfake, or -o ssh_command=...); its arguments, ssh's,
    are ignored. It offers no extensions, so a rename that would replace a file fails, as SFTP 3's does. With
-   SFTPFAKE_FAIL set (not empty) it ends at once, saying so on standard error, as an ssh that cannot connect does. */
+   SFTPFAKE_FAIL set (not empty) it ends at once, saying so on standard error, as an ssh that cannot connect does. With
+   SFTPFAKE_ASK set it first asks a password through SSH_ASKPASS as ssh does (up to three times; any answer will do). */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -12,7 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <spawn.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 enum { INIT = 1, VERSION, OPEN, CLOSE, READ, WRITE, LSTAT, FSTAT, SETSTAT, FSETSTAT, OPENDIR, READDIR, REMOVE, MKDIR, RMDIR,
@@ -70,9 +73,37 @@ static void skip_attrs(struct timeval tv[2], int *timed) {
   if (f & 8) { tv[0].tv_sec = get32(); tv[1].tv_sec = get32(); tv[0].tv_usec = tv[1].tv_usec = 0; *timed = 1; }
 }
 
+extern char **environ;
+
+/* A password asked as ssh asks one with no terminal: 0 once one is given. */
+static int ask(const char *askpass) {
+  for (int tries = 0; tries < 3; tries++) {
+    int p[2];
+    if (pipe(p)) return -1;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, p[1], 1);
+    posix_spawn_file_actions_addclose(&fa, p[0]);
+    char *argv[] = { (char *)askpass, "box's password:", NULL };
+    pid_t pid;
+    int r = posix_spawn(&pid, askpass, &fa, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    close(p[1]);
+    char got[256];
+    ssize_t k = r ? -1 : read(p[0], got, sizeof got);
+    close(p[0]);
+    int status = 0;
+    if (!r) waitpid(pid, &status, 0);
+    if (k > 1 && WIFEXITED(status) && WEXITSTATUS(status) == 0) return 0;
+  }
+  fprintf(stderr, "box: Permission denied (password).\n");
+  return -1;
+}
+
 int main(void) {
-  const char *fail = getenv("SFTPFAKE_FAIL");
+  const char *fail = getenv("SFTPFAKE_FAIL"), *asks = getenv("SFTPFAKE_ASK"), *askpass = getenv("SSH_ASKPASS");
   if (fail && *fail) { fprintf(stderr, "ssh: connect to host stand-in port 22: Connection refused\n"); return 255; }
+  if (asks && *asks && askpass && ask(askpass)) return 255;
   for (int i = 0; i < 64; i++) h[i].fd = -1;
   for (;;) {
     uint8_t head[4];

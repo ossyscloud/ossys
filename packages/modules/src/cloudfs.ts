@@ -1899,7 +1899,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.9.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.10.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     // (A process started, and the system's variables, only for an SSH folder's sshfs: looked up when one is first wanted.)
     exports: ["ossys:fs/cloud@0.3.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
   },
@@ -2081,10 +2081,23 @@ export default {
     };
     // An SSH folder is served by sshfs, a program started here for it (`sshfs -f`, which prints the mount point once
     // ServedFS has mounted the tree there, and says on standard error why it could not), and ended (SIGTERM) when the
-    // folder is disconnected, removed or changed: the mount goes with it. One that could not connect, or whose
-    // connection ended, waits for Connect (connect-folders("ssh")), saying why; none is started again by itself.
-    interface Sshfs { key: string; child: KernelChild | null; state: "connecting" | "mounted" | "connect"; why: string; ended: Promise<void> }
+    // folder is disconnected, removed or changed: the mount goes with it. Its standard input is a pipe whose other end
+    // is held here: if this module ends, or its worker dies, the end closes and sshfs ends too. One that could not
+    // connect waits for Connect (connect-folders("ssh")), saying why. One whose connection ended is connected again by
+    // itself, after 2, 5, 15 and 30 seconds and then each minute, until it is, or a try fails for a reason another would
+    // not mend (a password refused or not given, the server's key, the directory), or the folder is disconnected,
+    // removed or changed; Connect tries at once. A password cancelled is said by ssh-askpass on standard error.
+    interface Sshfs {
+      key: string; child: KernelChild | null; holder: FsDescriptor | null; state: "connecting" | "mounted" | "connect" | "reconnecting"; why: string; ended: Promise<void>;
+      /** 0 for a first connect; while connecting again, how many tries this is, and why the last ended. */
+      tries: number; before: string; timer?: ReturnType<typeof setTimeout>; due?: boolean; cancelled?: boolean;
+    }
+    const RETRY_SECONDS = [2, 5, 15, 30, 60];
+    /** Why a try failed, when another would fail the same way. */
+    const LASTING = /no password given|Permission denied|Host key verification failed|REMOTE HOST IDENTIFICATION|No such file or directory|Not a directory|cannot be started|is mounted already|cannot mount at|not a path/i;
     const sshfs = new Map<string, Sshfs>();
+    /** Folders found with something mounted at their path when first wanted, and how often: an sshfs of a CloudFS before this one may be going. */
+    const waitedFor = new Map<string, number>();
     let starter: Promise<{ procs: KernelProcess; vars?: SystemEnv } | null> | null = null;
     const startable = () => (starter ??= (async () => {
       try {
@@ -2106,41 +2119,55 @@ export default {
       if (held) line(held);
       await from.dropAsync().catch(() => {});
     };
-    const startSsh = async (f: HandedFolder, src: { target: string; port: string; dir: string }): Promise<Sshfs> => {
-      const r: Sshfs = { key: keyOf(f), child: null, state: "connecting", why: "", ended: Promise.resolve() };
+    /** sshfs started for a folder: afresh, or (`prev`) to connect again one whose connection ended. */
+    const startSsh = async (f: HandedFolder, src: { target: string; port: string; dir: string }, prev?: Sshfs): Promise<Sshfs> => {
+      const r: Sshfs = { key: keyOf(f), child: null, holder: null, state: "connecting", why: "", ended: Promise.resolve(), tries: prev ? prev.tries + 1 : 0, before: prev?.why ?? "" };
       sshfs.set(f.path, r);
+      const failed = (why: string) => {
+        Object.assign(r, { state: "connect", why });
+        return r;
+      };
       const sys = await startable();
-      if (!sys) return Object.assign(r, { state: "connect", why: "programs cannot be started here" });
-      const root = await fileswitch.rootAsync();
-      const stdin = root.ok ? await root.value.openAtAsync("dev/null", F.read, 0) : root;
-      if (root.ok) await root.value.dropAsync().catch(() => {});
-      if (!stdin.ok) return Object.assign(r, { state: "connect", why: "/dev/null cannot be opened" });
+      if (!sys) return failed("programs cannot be started here");
+      const [inR, inW] = await sys.procs.pipeAsync();
       const [outR, outW] = await sys.procs.pipeAsync();
       const [errR, errW] = await sys.procs.pipeAsync();
       const argv = ["/bin/sshfs", "-f", ...(src.port ? ["-p", src.port] : []), ...(f.writable ? [] : ["-o", "ro"]), `${src.target}:${src.dir}`, f.path];
-      const child = await launch({ fs: fileswitch, ...sys }, argv, "/", [stdin.value, outW, errW]);
+      const child = await launch({ fs: fileswitch, ...sys }, argv, "/", [inR, outW, errW], [], [["SSHFS_STORAGE", prev ? "reconnect" : "connect"]]);
       if (typeof child === "string") {
-        for (const d of [outR, errR]) await d.dropAsync().catch(() => {});
-        return Object.assign(r, { state: "connect", why: child });
+        for (const d of [inW, outR, errR]) await d.dropAsync().catch(() => {});
+        return failed(child);
       }
-      r.child = child;
+      [r.child, r.holder] = [child, inW];
       const current = () => sshfs.get(f.path) === r;
-      void lines(outR, (text) => { if (text === f.path && current()) { r.state = "mounted"; r.why = ""; void settle(); } });
+      void lines(outR, (text) => { if (text === f.path && current()) { r.state = "mounted"; r.why = ""; r.tries = 0; void settle(); } });
       // (Why it could not: ssh's own word where it said one, as "Connection refused", else sshfs's; ssh's warnings are passed over.)
       let said = false;
-      void lines(errR, (text) => {
+      const told = lines(errR, (text) => {
         const t = text.trim(), own = t.startsWith("sshfs: ");
         if (!t || t.startsWith("Warning: ")) return;
         ctx.log(`${f.path}: ${t}`, 4);
-        if (!own) { r.why = t; said = true; } else if (!said) r.why = t.slice(7);
+        if (t === "ssh-askpass: no password given") r.cancelled = true;
+        else if (!own) { r.why = t; said = true; } else if (!said) r.why = t.slice(7);
       });
       r.ended = child.waitAsync().then(async (status) => {
         await child.dropAsync().catch(() => {});
         r.child = null;
+        if (r.holder) { await r.holder.dropAsync().catch(() => {}); r.holder = null; }
+        // (What it said last is heard before it is judged: a password cancelled.)
+        await Promise.race([told, new Promise((done) => setTimeout(done, 1000))]);
         if (!current()) return;
         const was = r.state;
-        r.state = "connect";
         if (!r.why || was === "mounted") r.why = was === "mounted" ? "the connection ended" : `sshfs ended (status ${status.code})`;
+        if (r.cancelled) r.why = "no password given";
+        r.state = "connect";
+        // (Connected again by itself only once it had been mounted, and not for a reason another try would not mend.)
+        if ((was === "mounted" || r.tries > 0) && !LASTING.test(r.why)) {
+          r.state = "reconnecting";
+          const wait = RETRY_SECONDS[Math.min(r.tries, RETRY_SECONDS.length - 1)]! * 1000;
+          ctx.log(`${f.path}: ${r.why}: connecting again in ${wait / 1000} s`);
+          r.timer = setTimeout(() => { r.timer = undefined; if (current()) { r.due = true; void settle(); } }, wait);
+        }
         void settle();
       }, () => { r.child = null; });
       return r;
@@ -2149,23 +2176,36 @@ export default {
       const r = sshfs.get(path);
       if (!r) return;
       sshfs.delete(path);
+      waitedFor.delete(path);
+      if (r.timer) clearTimeout(r.timer);
       if (r.child) {
         await r.child.killAsync(15).catch(() => {});
         await Promise.race([r.ended, new Promise((done) => setTimeout(done, 3000))]);
       }
+      if (r.holder) { await r.holder.dropAsync().catch(() => {}); r.holder = null; }
     };
     /** How an SSH folder stands, sshfs started for it if it is to be. */
     const sshState = async (f: HandedFolder, mounts: { path: string }[]): Promise<[string, string]> => {
       let r = sshfs.get(f.path);
       if (r && r.key !== keyOf(f)) { await stopSsh(f.path); r = undefined; }
-      if (!r) {
+      if (!r || r.due) {
         const src = parseSshSource(f.source);
         if (!src) return ["refused", "a server as [user@]host:port:directory, please"];
         const why = await placeProblem(f.path, mounts);
+        if (why.startsWith("something is already mounted")) {
+          // (The sshfs that was there is going: a CloudFS before this one, ended, whose end of the pipe has closed, or
+          // this folder's own whose connection ended. Its mount goes a moment later: looked at again for a few seconds
+          // before the place is refused.)
+          const n = (waitedFor.get(f.path) ?? 0) + 1;
+          waitedFor.set(f.path, n);
+          if (n <= 5) { setTimeout(() => void settle(), 1000); return r ? ["reconnecting", r.why] : ["connecting", ""]; }
+        }
+        waitedFor.delete(f.path);
         if (why) return ["refused", why];
-        r = await startSsh(f, src);
+        r = await startSsh(f, src, r);
       }
-      return [r.state, r.state === "connect" ? r.why || "it could not connect" : ""];
+      if (r.state === "connecting" && r.tries > 0) return ["reconnecting", r.why || r.before];
+      return [r.state, r.state === "connect" || r.state === "reconnecting" ? r.why || "it could not connect" : ""];
     };
 
     const unmountFolder = async (path: string) => {
@@ -2382,10 +2422,14 @@ export default {
             return true;
           },
           connectFolders: (to) => {
-            // (SSH folders that could not connect, or whose connection ended: sshfs started again for each.)
+            // (SSH folders that could not connect, or whose connection ended: sshfs started again for each, at once.)
             if (to === "ssh") {
               if (!wanted.some((f) => f.kind === "ssh")) return false;
-              for (const [path, r] of [...sshfs]) if (r.state === "connect" && !r.child) sshfs.delete(path);
+              // (And those waiting to connect again: now.)
+              for (const [path, r] of [...sshfs]) {
+                if (r.state === "connect" && !r.child) sshfs.delete(path);
+                else if (r.state === "reconnecting" && !r.child) { if (r.timer) clearTimeout(r.timer); r.timer = undefined; r.due = true; }
+              }
               void settle();
               return true;
             }

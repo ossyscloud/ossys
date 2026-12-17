@@ -178,8 +178,9 @@ export const HOME_OPTION = "system.home", HOME_OFFERS_OPTION = "system.home-offe
  * with the handles; CloudFS mounts them and says how each stands in FOLDERS_STATE_OPTION, one to a line,
  * `<path>\t<state>\t<why>`: `mounted`, `allow` (the browser wants the host folder allowed again), `missing` (this
  * browser has no such host folder: it was added in another), `connecting` (its provider is being connected), `connect`
- * (its provider is not connected in this browser, or wants connecting again: Connect in Configure), `disconnected` (by
- * the user), `refused` (`why`).
+ * (its provider is not connected in this browser, or wants connecting again: Connect in Configure), `reconnecting` (an
+ * SSH folder whose connection ended, connected again by itself after a while; `why` the last reason; Connect tries at
+ * once), `disconnected` (by the user), `refused` (`why`).
  */
 export const FOLDERS_OPTION = "storage.folders", FOLDERS_STATE_OPTION = "system.folders";
 

@@ -398,8 +398,9 @@ test("further folders added in Configure's Storage section are mounted where the
 // Dropbox's page needs, and once /home is connected the Filer goes on as for a returning browser: /home/!Boot's !Boot,
 // then its !Run, and $CHOICES/Desktop.json applied.
 // An SSH folder: sshfs started by CloudFS, with a stand-in for ssh (/bin/posix/sftpfake, an SFTP server of this system's
-// own files) named by the system variable SSHFS_SSH; the host key's question and a password are not asked of it.
-test("an SSH folder added in Configure's Storage section is mounted by sshfs, says why it could not connect, and Connect tries again", async ({ page }) => {
+// own files) named by the system variable SSHFS_SSH; the host key's question is not asked of it, and a password only
+// with SFTPFAKE_ASK.
+test("an SSH folder added in Configure's Storage section is mounted by sshfs, says why it could not connect, Connect tries again, a dropped one connects again, and Cancel stops it", async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto("http://localhost:5173/");
   const { sh, pane, open } = await storageDesk(page);
@@ -422,6 +423,24 @@ test("an SSH folder added in Configure's Storage section is mounted by sshfs, sa
   await expect(pane).toContainText("/data/remote: the SSH folder box:/tmp/remote (connected).", { timeout: 30_000 });
   expect(await sh("cat /data/remote/far.txt; echo near > /data/remote/near.txt; cat /tmp/remote/near.txt; filer open /data")).toBe("far\nnear\n");
   await expect(page.locator('.window[data-kind="icons"] .item').filter({ hasText: "remote" })).toHaveAttribute("data-mount", "ssh", { timeout: 30_000 });
+  // Its connection ended (the stand-in for ssh ended): connected again by itself.
+  const drop = () => sh("for p in /proc/[0-9]*; do grep -qs sftpfake $p/cmdline && kill ${p#/proc/}; done; true");
+  await drop();
+  await expect(pane).toContainText("/data/remote: the SSH folder box:/tmp/remote (reconnecting: the connection ended).", { timeout: 30_000 });
+  await expect(pane).toContainText("/data/remote: the SSH folder box:/tmp/remote (connected).", { timeout: 30_000 });
+  // Ended again, with a password to give: asked in a window saying which folder and why; Cancel stops the tries.
+  await env("SFTPFAKE_ASK", "1");
+  await drop();
+  const asked = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "SSH folder" }) });
+  await expect(asked).toContainText("The connection to box ended; OSSys is connecting the folder /data/remote again.", { timeout: 30_000 });
+  await expect(asked).toContainText("box's password:");
+  await expect(asked.locator(".with-sprite img")).toHaveAttribute("data-sprite-name", "padlock");
+  await expect(asked.locator('input[data-name="secret"]')).toBeFocused();
+  await asked.locator('button[data-name="cancel"]').click();
+  await expect(pane).toContainText("/data/remote: the SSH folder box:/tmp/remote (not connected: no password given: Connect tries again).", { timeout: 30_000 });
+  await page.waitForTimeout(3000);
+  await expect(asked).toHaveCount(0);
+  await env("SFTPFAKE_ASK", "");
   await pane.locator('button[data-name="folder-disconnect"]').dispatchEvent("click");
   await expect(pane).toContainText("/data/remote: the SSH folder box:/tmp/remote (disconnected).", { timeout: 30_000 });
   expect(await sh("test -e /data/remote/far.txt && echo there || echo gone")).toBe("gone\n");
