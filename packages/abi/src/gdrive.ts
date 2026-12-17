@@ -34,12 +34,16 @@ const DELETES_AT_ONCE = 4;
 
 type Raw = { id: string; name: string; mimeType?: string; parents?: string[]; size?: string; md5Checksum?: string; headRevisionId?: string; modifiedTime?: string; trashed?: boolean };
 
+/** A folder Drive will not put in its bin for something in it, or in the bin from it, that OSSys may not touch. */
+const HIDDEN_CHILD = "no_write_permission: it holds, or Drive's bin holds from it, something OSSys may not see; emptying Drive's bin may let it go";
+
 /** Drive's error as Dropbox's words (what CloudFS reads). */
 function why(status: number, body: Record<string, unknown>): string {
   const e = body.error as { message?: string; errors?: { reason?: string }[] } | undefined;
   const reason = e?.errors?.[0]?.reason ?? "";
   if (status === 404) return "path/not_found";
   if (reason === "storageQuotaExceeded" || reason === "quotaExceeded") return "path/insufficient_space";
+  if (reason === "appNotAuthorizedToChild") return HIDDEN_CHILD;
   if (status === 403 && /insufficient|forbidden|cannot/i.test(reason)) return "no_write_permission";
   if (status === 400 && /pageToken|invalid.*token/i.test(`${reason} ${e?.message ?? ""}`)) return "reset";
   return e?.message ? `${reason || status}: ${e.message}` : "";
@@ -303,11 +307,38 @@ export class GoogleDrive implements CloudProvider {
       if (now === null) { this.#ids.delete(id); throw new CloudError("call", "path_lookup/not_found", 404, this.name); }
       if (now !== rev) throw new CloudError("call", "path_write/conflict", 409, this.name);
     }
-    try { await this.#json("PATCH", `/drive/v3/files/${encodeURIComponent(id)}`, { trashed: true }, { fields: "id" }); } catch (e) {
+    const trash = () => this.#json("PATCH", `/drive/v3/files/${encodeURIComponent(id)}`, { trashed: true }, { fields: "id" });
+    try {
+      try { await trash(); } catch (e) {
+        // A folder whose files were deleted first still has them as children in the bin, and Drive may refuse the folder
+        // for them: those of them OSSys can see (its own, deleted already) are deleted for good, and it is asked again.
+        if (!(e instanceof CloudError && e.kind === "call" && e.summary === HIDDEN_CHILD && this.#ids.item(id)?.folder)) throw e;
+        if (!await this.#emptyBinOf(id)) throw e;
+        await trash();
+      }
+    } catch (e) {
       if (e instanceof CloudError && e.kind === "call" && e.status === 404) { this.#ids.delete(id); throw new CloudError("call", "path_lookup/not_found", 404, this.name); }
       throw e;
     }
     this.#ids.delete(id);
+  }
+
+  /** Deletes for good what of a folder's is in Drive's bin and OSSys can see; whether there was any. */
+  async #emptyBinOf(folder: string): Promise<boolean> {
+    const gone: string[] = [];
+    for (let page: string | undefined = ""; page !== undefined;) {
+      const r: { files?: { id: string }[]; nextPageToken?: string } = await this.#json("GET", "/drive/v3/files", undefined, {
+        q: `'${folder}' in parents and trashed = true`, pageSize: "1000", fields: "nextPageToken,files(id)", spaces: "drive", ...(page ? { pageToken: page } : {}),
+      });
+      gone.push(...(r.files ?? []).map((f) => f.id));
+      page = r.nextPageToken;
+    }
+    for (const id of gone) {
+      try { await this.#json("DELETE", `/drive/v3/files/${encodeURIComponent(id)}`); } catch (e) {
+        if (!(e instanceof CloudError && e.kind === "call" && e.status === 404)) throw e;
+      }
+    }
+    return gone.length > 0;
   }
 
   /** (Drive's batches take no condition: each goes alone, a few at once.) */
