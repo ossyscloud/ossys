@@ -52,14 +52,15 @@ export interface Manifest {
  * first argument (a Unix socket's key) taken within the personality's own namespace. An interface not here cannot be
  * named, and nothing not listed is reached: the policy starts from nothing and adds. Left
  * out on purpose: spawn (a program from bytes), terminal-access, watch and list-threads (other processes); the Wimp's
- * options, power, typing, opening URLs, the computer's files, downloads, the icon bar's editing, terminals, file claims.
+ * options but the theme's and the personalities' own (`personalities.<name>.*`, a personality's settings, which
+ * Configure may show in a section its manifest names), power, typing, opening URLs, the computer's files, downloads, the icon bar's editing, terminals, file claims.
  */
 export const CONFINABLE: Record<string, string[]> = {
   "ossys:kernel/process": ["list", "times", "stats", "fork", "start-thread", "end-thread", "wake", "exec", "wait", "wait-for", "kill", "set-signals", "signal-origin",
     "queue-signal", "set-high-signals", "take-high-signal", "high-pending", "set-no-child-wait", "get-group", "set-group", "get-session", "new-session", "pipe",
     "socket-pair", "start", "start-child", "name-thread"],
   "ossys:desktop/wimp": ["create-canvas", "create-canvas-with", "create-box", "create-icon", "show-menu", "show-menu-at", "poll", "poll-input", "use-transfers",
-    "take-transfer", "answer-quit", "measure-text", "get-option=theme."],
+    "take-transfer", "answer-quit", "measure-text", "get-option=theme.|personalities."],
   "ossys:audio/output": ["open-output", "tone", "master-volume", "master-muted", "status"],
   "ossys:net/local": ["listen@", "connect@", "bind-datagram@", "send-datagram@"],
   "ossys:fs/locks": ["new-owner"],
@@ -140,7 +141,7 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.2.1", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    title: "Personalities", version: "0.2.2", kind: "js", entry: "modules/personalities", isolation: "kernel",
     exports: ["ossys:system/personalities@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },

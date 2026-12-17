@@ -13,7 +13,9 @@ Sections are plug-ins: each is one JSON file, found in
   - this application's Sections directory (the desktop's own sections);
   - /sys/configure (sections the system's modules supply: the Terminal's);
   - any file an application has given the Filer, which is the desktop and keeps the list,
-    in its !Boot: `filer section Clock "$APP/Configure.json"`.
+    in its !Boot: `filer section Clock "$APP/Configure.json"`;
+  - any file a personality's manifest names (its "desktop" object's "configure", an absolute path: RISC OS's), listed
+    only while the personality is there, the user's and enabled (Configure ▸ System), so a component may bring one.
 A section file holds:
   title     the name shown, and the pane's title ("<title> configuration");
   sprite    its picture (a bundled application's is in the system's icon set, Classic's; any other
@@ -99,6 +101,7 @@ import importlib
 import filer
 import json
 import os
+import personalities
 import re
 import sys
 import zlib
@@ -157,12 +160,29 @@ def all_sections():
         except OSError:
             pass
     paths += [path for _name, path in sorted(filer.table("sections"))]
+    paths += personality_sections()
     found = {}
     for path in paths:
         section = read_section(path)
         if section and section["title"] not in found:
             found[section["title"]] = section
     return found
+
+
+def personality_sections():
+    """The section files the personalities' manifests name, of those the user has and has enabled."""
+    out = []
+    for p in personalities.known():
+        if not p["on"]:
+            continue
+        try:
+            with open(f"/usr/lib/personalities/{p['name']}.json", encoding="utf-8") as f:
+                path = (json.load(f).get("desktop") or {}).get("configure")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(path, str) and path.startswith("/"):
+            out.append(path)
+    return out
 
 
 def style_now():
@@ -828,6 +848,11 @@ def main(argv):
                 apply(section, pane.get_values())
                 if section["part"]:
                     part_of(section).apply(pane.get_values())
+                if section["part"] == "personalities":
+                    # (A personality enabled or disabled brings or takes away its own section.)
+                    sections = all_sections()
+                    names = shown(sections)
+                    list_sections()
                 # (Where /home is kept, the settings go to /home/!Boot: made here if it is not there yet.)
                 make_boot()
                 before.pop(target, None)

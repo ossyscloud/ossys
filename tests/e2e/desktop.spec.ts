@@ -1783,7 +1783,8 @@ test("!Configure sets the desktop up: panes with Default, Cancel and Set; settin
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
   await item(viewer(page, "/apps"), "!Configure").dblclick();
   const config = viewer(page, "Configuration");
-  await expect(config.locator(".window-text")).toHaveText("Look and feel\nFiler\nFile types\nWindows\nSound\nIcon bar\nPinboard\nNetwork\nStorage\nScheduled tasks\nCheckpointing\nSystem\nTerminal\nCPU load\nTask list\nClock\nMail", { timeout: 60_000 });
+  // (A personality's own section, which a component in the image may bring, comes after System: none is assumed.)
+  await expect(config.locator(".window-text")).toHaveText(/^Look and feel\nFiler\nFile types\nWindows\nSound\nIcon bar\nPinboard\nNetwork\nStorage\nScheduled tasks\nCheckpointing\nSystem\n(?:[^\n]+\n)*?Terminal\nCPU load\nTask list\nClock\nMail$/, { timeout: 60_000 });
   const pane = page.locator('.window[data-kind="form"]');
   const backdrop = () => page.locator("#desktop").evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(await backdrop()).toBe("rgb(138, 138, 138)");

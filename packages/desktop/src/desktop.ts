@@ -1603,6 +1603,11 @@ export class Desktop {
           if (this.#extents.get(command.id)?.on || win.density) return;
           win.el.classList.add("fit");
           win.fit = { w: canvas.width, h: canvas.height };
+          // (A press in a black bar is not the program's, but gives it the keyboard.)
+          if (!win.content.dataset.fitFocus) {
+            win.content.dataset.fitFocus = "1";
+            win.content.addEventListener("pointerdown", (event) => { if (win.fit && event.target === win.content) canvas.focus(); });
+          }
           if (fineOf(canvas) !== 1) unfine(canvas);
           return this.#fitSize(command.id, win, canvas.width, canvas.height);
         }
