@@ -30,7 +30,7 @@
   },
   "ossys-gtk-apps": {
     "repository": "https://github.com/ossyscloud/ossys-gtk-apps",
-    "commit": "9dc460862fd9047b89fb317f75d2ba3fb1dd476c",
+    "commit": "86ecce29c9290d00bbf0fdba1a2bc413463c3527",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -41,7 +41,7 @@
   },
   "ossys-games": {
     "repository": "https://github.com/ossyscloud/ossys-games",
-    "commit": "7b5049c73262bea29eec67eefdffaa156b064ef2",
+    "commit": "820d5ccc9ed5086b6dce788d5c20ef320cdce36e",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -60,7 +60,7 @@
   },
   "ossys-iconsets": {
     "repository": "https://github.com/ossyscloud/ossys-iconsets",
-    "commit": "0a346822728bdd57da66da13308e513ef46b69e5",
+    "commit": "a313e0e7e025a3fb231477002382ed3236404596",
     "licence": "GPL-3.0-only",
     "required": false,
     "needs": [
