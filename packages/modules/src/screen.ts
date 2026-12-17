@@ -13,6 +13,8 @@ export type ScreenCommand =
   | { type: "window-pane"; id: number; parent: number }
   /** A canvas drawn `density` of its own pixels to each of the desktop's (set-density, desktop 0.32.0): shown that much finer. */
   | { type: "window-density"; id: number; density: number }
+  /** A canvas shown scaled to fit its window (set-fit, desktop 0.33.0). */
+  | { type: "window-fit"; id: number; fit: boolean }
   /** The keyboard to a window that a press does not raise (its focus), without bringing it forward. */
   | { type: "window-act"; id: number; act: "keyboard" }
   /** A menu with its top left here, in the desktop's pixels from the top left of the room windows have (show-menu-at). */

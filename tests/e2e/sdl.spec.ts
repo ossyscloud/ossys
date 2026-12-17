@@ -25,7 +25,7 @@ async function openTerminal(page: Page): Promise<Locator> {
 }
 
 const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 20_000);
-const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
+const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"][data-help="${path}"]`);
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name}$`) }) });
 
 test("SDL's helper libraries draw a picture, text and a circle in a window", async ({ page }) => {

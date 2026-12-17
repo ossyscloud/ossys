@@ -89,7 +89,7 @@ const terminalMenu = (page: Page, win: Locator, entry: string) => menu(page, win
 
 async function openApps(page: Page): Promise<Locator> {
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
-  const apps = views(page).filter({ has: page.locator(".title", { hasText: /^\/apps( \(Thumbs\))?$/ }) });
+  const apps = views(page).and(page.locator('[data-help="/apps"]'));
   // The first Apps of a session waits for the Filer to start and run the !Boot files of /apps: long under a loaded Firefox.
   await expect(apps).toHaveCount(1, { timeout: 20_000 });
   await expect(item(apps, "!Edit")).toBeVisible();
@@ -128,10 +128,10 @@ test("Modern: Open in new tab puts a directory in the same frame; a tab comes to
   await expect(shown(page)).toHaveCount(1);
   await expect(strips(page)).toHaveCount(1);
   const frame = shown(page);
-  await expect(tabs(frame)).toHaveText(["/apps (Thumbs)", "/apps/!Edit (Thumbs)"]);
+  await expect(tabs(frame)).toHaveText(["apps (Thumbs)", "!Edit (Thumbs)"]);
   // The new tab is in front, with the keyboard; the frame's title is its title; the frame has not moved.
-  await expect(frame.locator(".tab.active")).toHaveText("/apps/!Edit (Thumbs)");
-  await expect(titleOf(frame)).toHaveText("/apps/!Edit (Thumbs)");
+  await expect(frame.locator(".tab.active")).toHaveText("!Edit (Thumbs)");
+  await expect(titleOf(frame)).toHaveText("!Edit (Thumbs)");
   await expect(item(frame, "!RunImage")).toBeVisible();
   await expect(frame).toHaveClass(/focused/);
   const box = (await frame.boundingBox())!;
@@ -139,25 +139,25 @@ test("Modern: Open in new tab puts a directory in the same frame; a tab comes to
 
   // A click on the other tab shows the other directory, in the same place and size.
   await tabs(frame).first().click();
-  await expect(titleOf(shown(page))).toHaveText("/apps (Thumbs)");
+  await expect(titleOf(shown(page))).toHaveText("apps (Thumbs)");
   await expect(item(shown(page), "!Edit")).toBeVisible();
   await expect(shown(page)).toHaveClass(/focused/);
-  await expect(shown(page).locator(".tab.active")).toHaveText("/apps (Thumbs)");
+  await expect(shown(page).locator(".tab.active")).toHaveText("apps (Thumbs)");
   const again = (await shown(page).boundingBox())!;
   expect(Math.abs(again.x - box.x) + Math.abs(again.y - box.y) + Math.abs(again.width - box.width) + Math.abs(again.height - box.height)).toBeLessThan(2);
 
   // Ctrl-PageDown and Ctrl-PageUp go from tab to tab, round from the last to the first.
   await page.keyboard.press("Control+PageDown");
-  await expect(titleOf(shown(page))).toHaveText("/apps/!Edit (Thumbs)");
+  await expect(titleOf(shown(page))).toHaveText("!Edit (Thumbs)");
   await page.keyboard.press("Control+PageDown");
-  await expect(titleOf(shown(page))).toHaveText("/apps (Thumbs)");
+  await expect(titleOf(shown(page))).toHaveText("apps (Thumbs)");
   await page.keyboard.press("Control+PageUp");
-  await expect(titleOf(shown(page))).toHaveText("/apps/!Edit (Thumbs)");
+  await expect(titleOf(shown(page))).toHaveText("!Edit (Thumbs)");
   // Ctrl-F2 closes the tab in front only; one left is a window like any other.
   await page.keyboard.press("Control+F2");
   await expect(views(page)).toHaveCount(1);
   await expect(strips(page)).toHaveCount(0);
-  await expect(titleOf(shown(page))).toHaveText("/apps (Thumbs)");
+  await expect(titleOf(shown(page))).toHaveText("apps (Thumbs)");
   await expect(shown(page)).not.toHaveClass(/tabbed/);
 
   // A tab's own close icon closes that tab.
@@ -180,7 +180,7 @@ test("Modern with the Classic theme: a dropped file goes to the tab in front; th
   await expect(views(page)).toHaveCount(1);
   const home = views(page).first();
   await menu(page, item(home, "docs"), ["Dir. 'docs'", "Open in new tab"]);
-  await expect(tabs(shown(page))).toHaveText([/^\/home( \(Thumbs\))?$/, /^\/home\/docs( \(Thumbs\))?$/]);
+  await expect(tabs(shown(page))).toHaveText([/^home( \(Thumbs\))?$/, /^docs( \(Thumbs\))?$/]);
   // Another viewer of /home, out of the frame's way; a file dragged from it onto the frame lands in /home/docs.
   await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
   await expect(shown(page)).toHaveCount(2);
@@ -190,7 +190,7 @@ test("Modern with the Classic theme: a dropped file goes to the tab in front; th
   const at = (await shown(page).filter({ has: page.locator(".tabstrip") }).locator(":scope > .content").boundingBox())!;
   await dragTo(page, item(other, "a.txt"), at.x + at.width / 2, at.y + at.height / 2);
   await expect(item(shown(page).filter({ has: page.locator(".tabstrip") }), "a.txt")).toBeVisible();
-  await expect(titleOf(shown(page).filter({ has: page.locator(".tabstrip") }))).toHaveText(/^\/home\/docs/);
+  await expect(titleOf(shown(page).filter({ has: page.locator(".tabstrip") }))).toHaveText(/^docs/);
   await expect(item(other, "a.txt")).toBeVisible();
 
   const grouped = () => shown(page).filter({ has: page.locator(".tabstrip") });
@@ -200,7 +200,7 @@ test("Modern with the Classic theme: a dropped file goes to the tab in front; th
   await expect.poll(async () => (await grouped().boundingBox())!.width).toBeGreaterThan(small.width + 100);
   const large = (await grouped().boundingBox())!;
   await tabs(grouped()).first().click();
-  await expect(titleOf(grouped())).toHaveText(/^\/home( \(Thumbs\))?$/);
+  await expect(titleOf(grouped())).toHaveText(/^home( \(Thumbs\))?$/);
   const switched = (await grouped().boundingBox())!;
   // (As wide; as high, unless that is less than a window's least height: a viewer grows only as far as its icons need.)
   expect(Math.abs(switched.width - large.width)).toBeLessThan(2);
@@ -213,10 +213,10 @@ test("Modern with the Classic theme: a dropped file goes to the tab in front; th
   await expect(shown(page)).toHaveCount(1);
   const icon = page.locator("#windows .iconised");
   await expect(icon).toHaveCount(1);
-  await expect(icon.locator("span")).toHaveText(/^\/home( \(Thumbs\))?$/);
+  await expect(icon.locator("span")).toHaveText(/^home( \(Thumbs\))?$/);
   await icon.dblclick();
   await expect(shown(page)).toHaveCount(2);
-  await expect(tabs(grouped())).toHaveText([/^\/home( \(Thumbs\))?$/, /^\/home\/docs/]);
+  await expect(tabs(grouped())).toHaveText([/^home( \(Thumbs\))?$/, /^docs/]);
   await expect(grouped()).toHaveClass(/focused/);
 
   // Back puts the frame behind: the other viewer has the keyboard.
@@ -329,14 +329,14 @@ test("Modern: tabs are dragged along the strip, onto another window to join it (
   await dragTo(page, tabs(termFrame).nth(1), bar.x + bar.width - 40, bar.y + bar.height / 2);
   await expect(strips(page)).toHaveCount(1);
   const frame = shown(page).filter({ has: page.locator(".tabstrip") });
-  await expect(tabs(frame)).toHaveText(["/apps (Thumbs)", "Terminal"]);
+  await expect(tabs(frame)).toHaveText(["apps (Thumbs)", "Terminal"]);
   await expect(frame).toHaveAttribute("data-kind", "terminal");
   await expect(moving).toBeVisible();
   expect(await sh(page, moving, "echo joined")).toBe("joined\n");
   // Along the strip: the terminal's tab before the viewer's.
   const first = (await tabs(frame).first().boundingBox())!;
   await dragTo(page, tabs(frame).nth(1), first.x + 10, first.y + first.height / 2);
-  await expect(tabs(frame)).toHaveText(["Terminal", "/apps (Thumbs)"]);
+  await expect(tabs(frame)).toHaveText(["Terminal", "apps (Thumbs)"]);
   // The viewer's tab dragged out onto the backdrop: two windows, no tabs.
   await dragTo(page, tabs(frame).nth(1), 300, 520);
   await expect(strips(page)).toHaveCount(0);
@@ -444,7 +444,7 @@ test("switching the style to Classic makes every tab a window again, and Classic
   // No tab entries anywhere.
   await titleOf(second).click();
   expect(await entries(page, second.locator(".content"))).not.toContain("New tab");
-  const viewer = views(page).filter({ has: page.locator(".title", { hasText: /^\/apps( \(Thumbs\))?$/ }) });
+  const viewer = views(page).and(page.locator('[data-help="/apps"]'));
   await titleOf(viewer).click();
   expect(await entries(page, item(viewer, "!Edit"), "App.")).not.toContain("Open in new tab");
   // Back to Modern: the windows stay as they are.
@@ -464,7 +464,7 @@ test("Classic with tabs and the Filer's toolbar turned on has both: a style only
   await menu(page, item(apps, "!Edit"), ["App. '!Edit'", "Open in new tab"]);
   await expect(views(page)).toHaveCount(2);
   await expect(shown(page)).toHaveCount(1);
-  await expect(tabs(shown(page))).toHaveText(["/apps", "/apps/!Edit"]);
+  await expect(tabs(shown(page))).toHaveText(["apps", "!Edit"]);
 });
 
 test("Classic from the start has no tab anywhere: no strip, no tab entries, and a program's request is refused", async ({ page }) => {

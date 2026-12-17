@@ -14,7 +14,7 @@ async function boot(page: Page) {
 }
 
 const textOf = (win: Locator) => win.locator(".window-text");
-const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
+const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"][data-help="${path}"]`);
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(".", "\\.")}$`) }) });
 const canvasOf = (page: Page, title: RegExp) => page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: title }) }).locator("canvas");
 const pixelOf = (canvas: Locator, x: number, y: number) =>

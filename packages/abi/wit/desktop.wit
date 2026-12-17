@@ -1,4 +1,4 @@
-package ossys:desktop@0.32.0;
+package ossys:desktop@0.33.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -639,6 +639,18 @@ interface wimp {
     /// nothing, for a window that is not a canvas or a density out of range; a canvas with a work
     /// area (set-extent) keeps 1, and a canvas with a density other than 1 is given no work area.
     set-density: func(density: f32) -> bool;
+    /// For a canvas window (desktop 0.33.0): whether the canvas is shown scaled to fit the window,
+    /// as a picture whose owner draws a screen of its own size (a pixel surface of a game's mode).
+    /// On, the canvas keeps its size (what set-size last gave, or what it was made at) whatever the
+    /// window's, and is shown that picture scaled, its shape kept, centred in the window with black
+    /// bars where the window's shape differs, with sharp pixels, larger or smaller than itself, and
+    /// no scroll bars. The owner hears no window-resized for the window's size; set-size sets the
+    /// canvas's size (the window is made that size, or the largest of its shape the desktop has
+    /// room for), and the positions of pointer events, raw input (locked movement too) and drops
+    /// are in the canvas's own pixels, mapped back from where the user is; a press in a bar is not
+    /// sent to the owner. Off, as every canvas is at first. False, changing nothing, for a window
+    /// that is not a canvas; one with a work area (set-extent) or a density other than 1 stays as it is.
+    set-fit: func(fit: bool) -> bool;
     /// For a canvas window: raw input on (true) or off. With it the owner hears
     /// key-down and key-up in place of key-press, every movement and button, the wheel, enter
     /// and leave, focus-out and pointer-lock, and reads their details with poll-input; with

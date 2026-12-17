@@ -10,8 +10,8 @@ import { typeCommand } from "./shell";
 const windows = (page: Page) => page.locator(".window:not([hidden])");
 const textOf = (win: Locator) => win.locator(".window-text");
 const views = (page: Page) => page.locator('.window[data-kind="icons"]');
-/** A viewer by its directory. In Modern its title says "(Thumbs)" after it. */
-const viewer = (page: Page, path: string) => views(page).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( \\(Thumbs\\))?( —.*)?$`) }) });
+/** A viewer by its directory (its title is the directory's name; the path is its help). */
+const viewer = (page: Page, path: string) => views(page).and(page.locator(`[data-help="${path}"]`));
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(".", "\\.")}$`) }) });
 const bar = (win: Locator, name: string) => win.locator(`.toolbar button[data-name="${name}"]`);
 
@@ -155,7 +155,7 @@ test("Modern: a picture's icon is the picture", async ({ page }) => {
   const home = await openHome(page);
   const pic = item(home, "pic.svg");
   await expect(pic).toHaveAttribute("data-sprite", /^file_svg__[0-9a-f]{8}$/);
-  await expect(home.locator(".title")).toHaveText("/home (Thumbs)");
+  await expect(home.locator(".title")).toHaveText("home (Thumbs)");
   // Once loaded, its sprite is the thumbnail: a picture that draws the file.
   await expect(async () => {
     const svg = await page.evaluate(async (src) => (await fetch(src)).text(), (await pic.locator("img").getAttribute("src"))!);
@@ -223,7 +223,7 @@ test("Modern: dragging a file to another viewer copies it; an application runs o
   await item(apps, "!Edit").dblclick({ modifiers: ["Shift"] });
   await expect(viewer(page, "/apps/!Edit")).toHaveCount(1);
   await expect(viewer(page, "/apps")).toHaveCount(0);
-  await bar(views(page).filter({ has: page.locator(".title", { hasText: "/apps/!Edit" }) }), "up").click();
+  await bar(views(page).filter({ has: page.locator(".title", { hasText: "!Edit" }) }), "up").click();
   await expect(viewer(page, "/apps")).toHaveCount(1);
   await item(viewer(page, "/apps"), "!Edit").dblclick();
   await expect(page.locator('.window[data-kind="text"]').locator(".title")).toHaveText("Untitled", { timeout: 60_000 });
@@ -259,7 +259,7 @@ test("with no style set the Filer is Classic: no toolbar, a window for each dire
   const home = await openHome(page);
   await expect(home.locator(".toolbar")).toHaveCount(0);
   await expect(home.locator(".status")).toHaveCount(0);
-  await expect(home.locator(".title")).toHaveText("/home");
+  await expect(home.locator(".title")).toHaveText("home");
   await expect(home.locator(".window-text")).toHaveText("docs\na.txt\npic.svg");
   await item(home, "docs").dblclick();
   await expect(views(page)).toHaveCount(2);

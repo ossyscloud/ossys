@@ -101,8 +101,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.36.12", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.32.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
+    title: "Wimp", version: "0.37.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.33.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -275,6 +275,12 @@ export default {
       setDensity(density: number): boolean {
         if (!this.open || this.kind !== "canvas" || !(density >= 1 && density <= 8)) return false;
         screen({ type: "window-density", id: this.number, density });
+        return true;
+      }
+      /** A canvas shown scaled to fit its window (desktop 0.33.0). */
+      setFit(fit: boolean): boolean {
+        if (!this.open || this.kind !== "canvas") return false;
+        screen({ type: "window-fit", id: this.number, fit });
         return true;
       }
       /** A popup stacked with one of its owner's other windows, directly above it (desktop 0.29.0; a RISC OS pane). */
@@ -1583,7 +1589,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.32.0": {
+        "ossys:desktop/wimp@0.33.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)

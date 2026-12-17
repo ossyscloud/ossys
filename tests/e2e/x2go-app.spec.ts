@@ -13,7 +13,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 test.use({ actionTimeout: 20_000 });
 
 const STANDINS = new URL("../../toolchains/ports/x11-clients/test/", import.meta.url);
-const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
+const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"][data-help="${path}"]`);
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(/[.!]/g, "\\$&")}$`) }) });
 const titled = (page: Page, kind: string, title: RegExp) => page.locator(`.window[data-kind="${kind}"]`).filter({ has: page.locator(".title", { hasText: title }) });
 const textOf = (win: Locator) => win.locator(".window-text");

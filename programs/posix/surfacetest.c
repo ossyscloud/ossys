@@ -95,6 +95,7 @@ int main(int argc, char **argv) {
   ossys_desktop_window_id(win, &raw_id);
   ossys_desktop_window_id(plain, &plain_id);
   ossys_desktop_window_set_input(win, true, true);
+  if (getenv("FIT")) { bool fitted; ossys_desktop_window_set_fit(win, true, &fitted); }
   ossys_desktop_window_set_pointer(win, "crosshair");
   show(win);
   for (;;) {

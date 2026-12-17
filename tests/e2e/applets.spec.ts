@@ -12,6 +12,7 @@ test.setTimeout(180_000);
 const windows = (page: Page) => page.locator("#windows > .window:visible");
 /** Terminal windows (not the consoles, out of sight, of the programs the Filer starts). */
 const terminals = (page: Page) => page.locator('.window[data-kind="terminal"]:not([hidden])');
+const viewerOf = (page: Page, path: string) => page.locator(`.window[data-kind="icons"][data-help^="${path}"]`);
 const titled = (page: Page, title: RegExp) => page.locator(".window").filter({ has: page.locator(".titlebar .title", { hasText: title }) });
 const textOf = (win: Locator) => win.locator(".window-text");
 const applet = (page: Page, name: string) => page.locator(`#iconbar .applet[data-applet-name="${name}"]`);
@@ -65,7 +66,7 @@ async function openTerminal(page: Page): Promise<Locator> {
 const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 60_000);
 async function openHome(page: Page): Promise<Locator> {
   await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
-  const viewer = titled(page, /^\/home/);
+  const viewer = viewerOf(page, "/home");
   await expect(viewer).toBeVisible();
   return viewer;
 }
@@ -85,7 +86,7 @@ test("Modern: the task list has a button for each window; a click focuses, iconi
   await expect(buttons(page)).toHaveCount(0);
   const term = await openTerminal(page);
   const viewer = await openHome(page);
-  await expect(buttons(page)).toHaveText(["Terminal", /^\/home( \(Thumbs\))?$/]);
+  await expect(buttons(page)).toHaveText(["Terminal", /^home( \(Thumbs\))?$/]);
   // A click on a window's button brings it to the front with the keyboard.
   await expect(viewer).toHaveClass(/focused/);
   await press(page, button(page, "Terminal"));
@@ -109,7 +110,7 @@ test("Modern: the task list has a button for each window; a click focuses, iconi
   await expect(term).toBeVisible();
   // A new window's button goes at the end, whatever program's it is.
   await openTerminal(page);
-  await expect(buttons(page)).toHaveText(["Terminal", /^\/home/, "Terminal"]);
+  await expect(buttons(page)).toHaveText(["Terminal", /^home/, "Terminal"]);
 });
 
 test("Modern: with the windows of an application combined, one button reaches each window", async ({ page }) => {
@@ -135,13 +136,13 @@ test("Modern: with the windows of an application combined, one button reaches ea
 test("Modern: a button's menu closes a window; a window with unsaved work asks first, and stays on Cancel; a frame of tabs is one button", async ({ page }) => {
   await bootModern(page);
   await openHome(page);
-  await press(page, button(page, "/home (Thumbs)"), "right");
+  await press(page, button(page, "home (Thumbs)"), "right");
   await choose(page, ["Close"]);
-  await expect(titled(page, /^\/home/)).toHaveCount(0);
+  await expect(viewerOf(page, "/home")).toHaveCount(0);
   await expect(buttons(page)).toHaveCount(0);
   // Edit, with text not saved: it is asked, and Cancel keeps it.
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
-  const apps = titled(page, /^\/apps/);
+  const apps = viewerOf(page, "/apps");
   await apps.locator(".item").filter({ has: page.locator("span", { hasText: /^!Edit$/ }) }).dblclick();
   const editor = page.locator('.window[data-kind="text"]');
   await expect(editor).toHaveCount(1, { timeout: 60_000 });
@@ -213,12 +214,12 @@ test("Modern: a window moves to another workspace from its button's menu, and by
   await press(page, button(page, "Terminal"), "right");
   await choose(page, ["Move to workspace", "2"]);
   await expect(term).toBeHidden();
-  await expect(buttons(page)).toHaveText([/^\/home/]);
+  await expect(buttons(page)).toHaveText([/^home/]);
   await press(page, cell(page, 2));
   await expect(term).toBeVisible();
   await expect(viewer).toBeHidden();
   // The viewer's outline, dragged from workspace 1 to workspace 3.
-  const outline = await where(pager(page).locator(".applet-text span", { hasText: /^\/home/ }));
+  const outline = await where(pager(page).locator(".applet-text span", { hasText: /^home/ }));
   const target = await where(cell(page, 3));
   await page.mouse.move(outline.x + 2, outline.y + 2);
   await page.mouse.down();
@@ -237,7 +238,7 @@ test("Modern: a task list that is killed leaves the bar, and the windows iconise
   const viewer = await openHome(page);
   const term = await openTerminal(page);
   await viewer.locator(".titlebar .iconise").click();
-  await expect(button(page, "[/home (Thumbs)]")).toHaveCount(1);
+  await expect(button(page, "[home (Thumbs)]")).toHaveCount(1);
   await expect(pinned(page)).toHaveCount(0);
   await term.locator(".content").click();
   await sh(page, term, 'for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = TaskList ] && kill ${d#/proc/}; done; true');
@@ -553,7 +554,7 @@ test("the Clock applet, once on the bar, shows the time: seconds, 12 hours and t
   await win.locator(".close").click();
   await expect(win).toHaveCount(0);
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
-  await titled(page, /^\/apps$/).locator(".item").filter({ has: page.locator("span", { hasText: /^!Clock$/ }) }).dblclick();
+  await page.locator('.window[data-kind="icons"][data-help="/apps"]').locator(".item").filter({ has: page.locator("span", { hasText: /^!Clock$/ }) }).dblclick();
   await expect(win).toHaveCount(1, { timeout: 30_000 });
   await press(page, time, "right");
   await choose(page, ["Quit"]);

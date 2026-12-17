@@ -184,7 +184,7 @@ test("Configure has a Network pane: mode, relay, token, and what carries traffic
   await page.goto("/");
   await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 20_000 });
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
-  const apps = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^\/apps( —.*)?$/ }) });
+  const apps = page.locator('.window[data-kind="icons"][data-help="/apps"]');
   await apps.locator(".item").filter({ has: page.locator("span", { hasText: /^!Configure$/ }) }).dblclick();
   const config = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^Configuration( —.*)?$/ }) });
   await config.locator(".item").filter({ has: page.locator("span", { hasText: /^Network$/ }) }).dblclick({ timeout: 60_000 });

@@ -31,9 +31,8 @@ export async function openTerminal(page: Page): Promise<Locator> {
 /** A command typed into a Terminal window that has the keyboard, and what it printed. */
 export const sh = (page: Page, win: Locator, line: string, timeout = 20_000): Promise<string> => typeCommand(page, textOf(win), line, timeout);
 
-/** A Filer viewer of a directory, by its path. */
-export const viewer = (page: Page, path: string): Locator =>
-  page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
+/** A Filer viewer of a directory, by its path (the window's help; its title is only the directory's name). */
+export const viewer = (page: Page, path: string): Locator => page.locator(`.window[data-kind="icons"][data-help="${path}"]`);
 /** An item of a viewer, by its name. */
 export const item = (win: Locator, name: string): Locator =>
   win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(/[.$]/g, "\\$&")}$`) }) });

@@ -15,7 +15,7 @@ import { expect, test, type FrameLocator, type Locator, type Page } from "@playw
 test.use({ actionTimeout: 20_000 });
 
 const SHOTS = process.env.BROWSE_SHOTS;
-const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
+const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"][data-help="${path}"]`);
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(/[.!]/g, "\\$&")}$`) }) });
 const browser = (page: Page) => page.locator('.window[data-kind="document"]');
 const textOf = (win: Locator) => win.locator(".window-text");

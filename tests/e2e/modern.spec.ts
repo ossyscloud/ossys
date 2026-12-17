@@ -20,7 +20,7 @@ async function boot(page: Page) {
 const bar = (page: Page, name: string) => page.locator(`#iconbar .icon[data-icon-name="${name}"]`);
 const titled = (page: Page, kind: string, title: RegExp) => page.locator(`.window[data-kind="${kind}"]`).filter({ has: page.locator(".title", { hasText: title }) });
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(/[!$]/g, "\\$&")}$`) }) });
-const apps = (page: Page) => titled(page, "icons", /^\/apps/);
+const apps = (page: Page) => page.locator('.window[data-kind="icons"][data-help^="/apps"]');
 async function openApps(page: Page) {
   if ((await apps(page).count()) === 0) await bar(page, "Apps").click();
   // The first Apps of a session waits for the Filer (a program, started once the desktop is shown) and the !Boot files of /apps: long under a loaded Firefox.
@@ -382,9 +382,9 @@ test("icon sets: the icon applied last is shown, whoever applies it: `filer spri
   await expect.poll(() => svg("Apps")).toContain("mine-apps");
   expect(await svg("Terminal")).toBe(classic.Terminal);
   // A double-click on a !Sprites does the same; Shift-double-click opens it as a directory.
-  const other = titled(page, "icons", /^\/home\/Other$/);
+  const other = page.locator('.window[data-kind="icons"][data-help="/home/Other"]');
   await item(other, "!Sprites").dblclick({ modifiers: ["Shift"] });
-  const opened = titled(page, "icons", /^\/home\/Other\/!Sprites$/);
+  const opened = page.locator('.window[data-kind="icons"][data-help="/home/Other/!Sprites"]');
   await expect(opened).toBeVisible();
   await opened.locator(".titlebar .close").click();
   expect(await svg("Terminal")).toBe(classic.Terminal);
@@ -421,7 +421,7 @@ test("icon sets: the icon applied last is shown, whoever applies it: `filer spri
   await bar(page, "Terminal").click();
   await expect(term.locator(".window-text")).toHaveText(/\$ $/, { timeout: 20_000 });
   await run("filer open '/usr/themes/Classic'");
-  await item(titled(page, "icons", /^\/usr\/themes\/Classic$/), "!Sprites").dblclick();
+  await item(page.locator('.window[data-kind="icons"][data-help="/usr/themes/Classic"]'), "!Sprites").dblclick();
   await expect.poll(() => svg("Files")).toBe(classic.Files);
   await expect.poll(() => itemSvg(apps(page), "!Edit")).toBe(edit);
   // Back to the theme's own: Classic's icons, and nothing kept.

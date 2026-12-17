@@ -184,7 +184,11 @@ test("F12 switches to the Supervisor's console and back; the Terminal, a service
 
 // ---- The Filer ---------------------------------------------------------------------
 
-const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
+/** A Filer viewer by its path (its help); Configure's own windows, which are not paths, by their title. */
+const viewer = (page: Page, path: string) =>
+  path.startsWith("/")
+    ? page.locator(`.window[data-kind="icons"][data-help="${path}"]`)
+    : page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(".", "\\.")}$`) }) });
 
 /**
@@ -1250,6 +1254,39 @@ test.describe("on a dense screen", () => {
   });
 });
 
+test("a surface window scaled to fit keeps its size, shows the picture larger, and maps a click back", async ({ page }) => {
+  test.setTimeout(120_000);
+  await boot(page);
+  const term = await openTerminal(page);
+  await sh(page, term, "FIT=1 /bin/posix/surfacetest > /tmp/fit.log 2>&1 &");
+  const win = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator('.title:text-is("Surface")') });
+  await expect(win).toBeVisible({ timeout: 30_000 });
+  const canvas = win.locator("canvas");
+  await expect(win).toHaveClass(/fit/);
+  const grip = (await win.locator(".resize").boundingBox())!;
+  await page.mouse.move(grip.x + 8, grip.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 168, grip.y + 128, { steps: 4 });
+  await page.mouse.up();
+  // The canvas keeps its 160 by 120; it is shown wider (its shape kept, centred, the bars black).
+  await expect.poll(() => canvas.evaluate((c) => c.clientWidth)).toBeGreaterThan(200);
+  const sizes = await canvas.evaluate((c) => [(c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height, c.clientWidth, c.clientHeight, getComputedStyle(c).imageRendering] as [number, number, number, number, string]);
+  expect(sizes.slice(0, 2)).toEqual([160, 120]);
+  expect(Math.abs(sizes[2] / sizes[3] - 4 / 3)).toBeLessThan(0.02);
+  expect(sizes[4]).toBe("pixelated");
+  // A click in the middle of the picture reaches the program at the middle of the surface.
+  const at = (await canvas.boundingBox())!;
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.click(at.x + at.width / 4, at.y + at.height / 4);
+  await win.locator(".close").click();
+  await term.locator(".titlebar .title").click();
+  let log = "";
+  await expect.poll(async () => (log = await sh(page, term, "cat /tmp/fit.log"))).toContain("raw window-closed");
+  expect(log).not.toContain("raw resized");
+  expect(log).toMatch(/raw pointer-down button=1 clicks=1 x=(79|80|81) y=(59|60|61) /);
+  expect(log).toMatch(/raw pointer-down button=1 clicks=1 x=(39|40|41) y=(29|30|31) /);
+});
+
 test("a program shows pixels in a window and takes raw input; an ordinary canvas hears what it always did", async ({ page }) => {
   test.setTimeout(120_000);
   await boot(page);
@@ -1971,7 +2008,7 @@ test("a window made narrow keeps its controls inside: toolbar rows wrap, the wor
 
   // A Filer viewer under Modern: its toolbar of sprite buttons and the path wraps too.
   await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
-  const home = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^\/home/ }) });
+  const home = page.locator('.window[data-kind="icons"][data-help^="/home"]');
   await expect(home.locator(".toolbar")).toBeVisible({ timeout: 30_000 });
   await narrow(home, -2000);
   const filer = await check(home);
@@ -2624,7 +2661,7 @@ test("file types are the Filer's: !Boot files, the filer command, Set run action
   await expect(pane).toHaveCount(0);
   await item(home, "dir").dblclick();
   await expect(page.locator(".window:has(.tabstrip) .tabstrip .tab")).toHaveCount(2);
-  await expect(page.locator('.window[data-kind="icons"]:not(.tab-hidden) .title', { hasText: /^\/home\/dir/ })).toBeVisible();
+  await expect(page.locator('.window[data-kind="icons"][data-help^="/home/dir"]:not(.tab-hidden)')).toBeVisible();
 });
 
 test("scheduled tasks: Configure's section and crontab keep one file, each showing what the other did", async ({ page }) => {

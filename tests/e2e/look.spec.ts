@@ -15,8 +15,8 @@ const bar = (page: Page, name: string) => page.locator(`#iconbar .icon[data-icon
 const titled = (page: Page, kind: string, title: RegExp) => page.locator(`.window[data-kind="${kind}"]`).filter({ has: page.locator(".title", { hasText: title }) });
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name}$`) }) });
 async function runApp(page: Page, name: string) {
-  if ((await titled(page, "icons", /^\/apps$/).count()) === 0) await bar(page, "Apps").click();
-  await item(titled(page, "icons", /^\/apps$/), name).dblclick();
+  if ((await page.locator('.window[data-kind="icons"][data-help="/apps"]').count()) === 0) await bar(page, "Apps").click();
+  await item(page.locator('.window[data-kind="icons"][data-help="/apps"]'), name).dblclick();
 }
 const pixelOf = (canvas: Locator, x: number, y: number) =>
   canvas.evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(","), { x, y });
@@ -24,7 +24,7 @@ const pixelOf = (canvas: Locator, x: number, y: number) =>
 test("windows have scroll bars whose sliders show how much is in view, and the arrows scroll", async ({ page }) => {
   await boot(page);
   await bar(page, "Apps").click();
-  const apps = titled(page, "icons", /^\/apps$/);
+  const apps = page.locator('.window[data-kind="icons"][data-help="/apps"]');
   // (A click as soon as the desktop shows is answered once the Filer has started, which sets up every application first.)
   await expect(item(apps, "!Edit")).toBeVisible({ timeout: 20_000 });
   // (Toggle size: as large as it takes to show every application, which no longer fit its first size.)
@@ -98,9 +98,9 @@ test("drawing windows use the desktop's own buttons, and a panel of them keeps i
   test.setTimeout(120_000);
   await boot(page);
   // (The games are in the directory Games inside Apps.)
-  if ((await titled(page, "icons", /^\/apps$/).count()) === 0) await bar(page, "Apps").click();
-  await item(titled(page, "icons", /^\/apps$/), "Games").dblclick();
-  await item(titled(page, "icons", /^\/apps\/Games$/), "!Puzzle").dblclick();
+  if ((await page.locator('.window[data-kind="icons"][data-help="/apps"]').count()) === 0) await bar(page, "Apps").click();
+  await item(page.locator('.window[data-kind="icons"][data-help="/apps"]'), "Games").dblclick();
+  await item(page.locator('.window[data-kind="icons"][data-help="/apps/Games"]'), "!Puzzle").dblclick();
   const puzzle = titled(page, "canvas", /^Puzzle/);
   await expect(puzzle).toHaveCount(1, { timeout: 60_000 });
   const canvas = puzzle.locator("canvas");
@@ -217,8 +217,8 @@ test("what is in /bin shows as binaries, not text, and a double-click runs one",
   await boot(page);
   await bar(page, "Files").click({ button: "right" });
   await page.locator('.menu .entry[data-text="Open root"]').click();
-  await item(titled(page, "icons", /^\/$/), "bin").dblclick();
-  const bin = titled(page, "icons", /^\/bin$/);
+  await item(page.locator('.window[data-kind="icons"][data-help="/"]'), "bin").dblclick();
+  const bin = page.locator('.window[data-kind="icons"][data-help="/bin"]');
   // A file with no extension that may be executed is a binary (told by its permissions).
   await expect(item(bin, "ls")).toHaveAttribute("data-sprite", "file_binary");
   await expect(item(bin, "bash")).toHaveAttribute("data-sprite", "file_binary");
@@ -301,7 +301,7 @@ test("a save box's icon dropped on another program's window hands the file over 
   await runApp(page, "!Edit");
   const edit = page.locator('.window[data-kind="text"]');
   await expect(edit.locator(".title")).toHaveText("Untitled", { timeout: 60_000 });
-  await titled(page, "icons", /^\/apps$/).locator(".close").click();
+  await page.locator('.window[data-kind="icons"][data-help="/apps"]').locator(".close").click();
   // Out of the Terminal's way.
   const grab = (await edit.locator(".titlebar .title").boundingBox())!;
   await page.mouse.move(grab.x + 30, grab.y + 10);

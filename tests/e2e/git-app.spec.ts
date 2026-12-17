@@ -435,7 +435,7 @@ test("a long fetch runs in the background with Stop; progress shows on the statu
   await expect(button(win, "fetch")).toBeVisible();
 });
 
-const viewer = (page: Page, path: string) => titled(page, "icons", new RegExp(`^${path}( —.*)?$`));
+const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"][data-help="${path}"]`);
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(/[.!]/g, "\\$&")}$`) }) });
 const bar = (page: Page, name: string) => page.locator(`#iconbar .icon[data-icon-name="${name}"]`);
 /** Drags the middle of an item to a point, with the pointer held for a few moves (as the Filer's own tests do). */

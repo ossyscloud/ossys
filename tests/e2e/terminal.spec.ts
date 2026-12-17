@@ -409,7 +409,7 @@ for (const style of ["Classic", "Modern"] as const) {
     await boot(page);
 
     const views = page.locator('.window[data-kind="icons"]');
-    const viewer = (path: string) => views.filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( \\(Thumbs\\))?( —.*)?$`) }) });
+    const viewer = (path: string) => views.and(page.locator(`[data-help="${path}"]`));
     const item = (win: Locator, name: string) => win.locator(".item").filter({ has: page.locator("span", { hasText: new RegExp(`^${name.replace(".", "\\.")}$`) }) });
     const pick = async (on: Locator, path: string[]) => {
       await on.click({ button: "right" });

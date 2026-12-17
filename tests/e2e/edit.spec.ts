@@ -6,7 +6,7 @@ import { boot, openTerminal, sh } from "../../packages/test-kit/src/e2e.ts";
 // not UTF-8 or whose lines end in CR LF. The rest
 // of Edit is tested in desktop.spec.ts.
 
-const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"]`).filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
+const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"][data-help="${path}"]`);
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name}$`) }) });
 const editor = (page: Page) => page.locator('.window[data-kind="text"]');
 const box = (page: Page) => page.locator('.window[data-kind="box"]');

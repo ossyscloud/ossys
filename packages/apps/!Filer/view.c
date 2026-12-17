@@ -152,7 +152,7 @@ struct viewer {
   const char *sort;
   int *selection, selected;
   /* What the toolbar, status and title last sent were, to send only changes; and the settings it was last shown with. */
-  char *bar, *status, *title;
+  char *bar, *status, *title, *help;
   struct settings seen;
   /* The watch on the directory it shows (-1: none), and when it is next to be shown again for a change (0: it is not). */
   int32_t watch;
@@ -401,10 +401,26 @@ void view_option_changed(const char *name) {
   pins_open_changed(NULL);
 }
 
-/* A viewer's title: its path, or in a tree a program serves what the tree is (an archive's own path). */
+/* The directory's own name: the last part of a path, ignoring trailing slashes ("/" stays "/"). */
+static const char *own_name(const char *path) {
+  size_t end = strlen(path);
+  while (end > 1 && path[end - 1] == '/') end--;
+  size_t start = end;
+  while (start > 0 && path[start - 1] != '/') start--;
+  return end - start ? text("%.*s", (int)(end - start), path + start) : "/";
+}
+
+/* What a viewer is called in full: its path, or in a tree a program serves what that program calls the tree. */
+static const char *full_name(const struct viewer *v) {
+  const char *served = served_any() ? served_title(v->path) : NULL;
+  return served ? served : v->path;
+}
+
+/* A viewer's title: the name of its directory, or in a tree a program serves the name of what the tree is (an
+   archive's own path); the whole path is the window's help. */
 static const char *title_for(const struct viewer *v, const struct settings *s) {
-  const char *served = served_any() ? served_title(v->path) : NULL, *path = served ? served : v->path;
-  return s->thumbnails ? text("%s (Thumbs)", path) : path;
+  const char *name = own_name(full_name(v));
+  return s->thumbnails ? text("%s (Thumbs)", name) : name;
 }
 
 static void replace_text(char **kept, const char *now) {
@@ -468,6 +484,8 @@ static void chrome(struct viewer *v, const struct settings *s) {
   if (strcmp(status, v->status)) { replace_text(&v->status, status); ossys_desktop_window_set_status(v->win, status); }
   const char *title = title_for(v, s);
   if (strcmp(title, v->title)) { replace_text(&v->title, title); ossys_desktop_window_set_title(v->win, title); }
+  const char *help = full_name(v);
+  if (!v->help || strcmp(help, v->help)) { replace_text(&v->help, help); ossys_desktop_window_set_help(v->win, help); }
 }
 
 /* ---- Watching what viewers show ------------------------------------------------------------------------- */
