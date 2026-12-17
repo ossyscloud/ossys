@@ -52,8 +52,8 @@ export interface Manifest {
  * first argument (a Unix socket's key) taken within the personality's own namespace. An interface not here cannot be
  * named, and nothing not listed is reached: the policy starts from nothing and adds. Left
  * out on purpose: spawn (a program from bytes), terminal-access, watch and list-threads (other processes); the Wimp's
- * options but the theme's and the personalities' own (`personalities.<name>.*`, a personality's settings, which
- * Configure may show in a section its manifest names), power, typing, opening URLs, the computer's files, downloads, the icon bar's editing, terminals, file claims.
+ * options but the theme's and the personality's own (`personalities.<name>.*`, its settings, which Configure may show
+ * in a section its manifest names: `personalities.` below is made the personality's own name), power, typing, opening URLs, the computer's files, downloads, the icon bar's editing, terminals, file claims.
  */
 export const CONFINABLE: Record<string, string[]> = {
   "ossys:kernel/process": ["list", "times", "stats", "fork", "start-thread", "end-thread", "wake", "exec", "wait", "wait-for", "kill", "set-signals", "signal-origin",
@@ -141,7 +141,7 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.2.2", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    title: "Personalities", version: "0.2.3", kind: "js", entry: "modules/personalities", isolation: "kernel",
     exports: ["ossys:system/personalities@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },
@@ -184,7 +184,9 @@ export default {
     const reaches = new Map<string, Promise<SystemConfinement | null>>();
     const confinement = (m: Manifest) => reaches.get(m.name) ?? reaches.set(m.name, (async (): Promise<SystemConfinement | null> => {
       const r = m.reach ?? {};
-      const interfaces = (r.interfaces ?? []).map((id): [string, string[]] => [id, [...CONFINABLE[id]!, ...(id === "ossys:desktop/wimp" && r.clipboard ? CLIPBOARD : [])]]);
+      // (The personalities' settings: only its own, personalities.<name>.)
+      const own = (rule: string) => rule.replace(/\|personalities\.$/, `|personalities.${m.name}.`);
+      const interfaces = (r.interfaces ?? []).map((id): [string, string[]] => [id, [...CONFINABLE[id]!.map(own), ...(id === "ossys:desktop/wimp" && r.clipboard ? CLIPBOARD : [])]]);
       if (r.network) interfaces.push(NETWORK);
       const files = new Map<string, boolean>(Object.entries(r.files ?? {}).map(([path, how]) => [path, how === "rw"]));
       for (const path of [...DEVICES, ...(r.interfaces?.includes("ossys:audio/output") ? ["/dev/dsp"] : [])]) if (!files.has(path)) files.set(path, true);
