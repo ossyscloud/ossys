@@ -472,8 +472,8 @@ struct foreign { char *dir; const struct personality *p; };
 static struct foreign *foreign_apps;
 static int foreign_apps_len;
 
-const char *foreign_app(const char *path) {
-  for (int i = 0; i < foreign_apps_len; i++) if (!strcmp(foreign_apps[i].dir, path)) return foreign_apps[i].p->sprites;
+const struct personality *foreign_app(const char *path) {
+  for (int i = 0; i < foreign_apps_len; i++) if (!strcmp(foreign_apps[i].dir, path)) return foreign_apps[i].p;
   return NULL;
 }
 

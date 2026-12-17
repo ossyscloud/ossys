@@ -106,14 +106,16 @@ const char *sprite_at(const char *path, const struct entry *e);
    that carries a type of its own (",xxx": ",", then 3 hexadecimal digits), and `types`, the extensions some of
    those types are here; `start`, the application directory (whose !Boot is of the plain form, as an application's is) that is
    this personality's own part of the desktop's start-up ("" if it has none). */
-struct personality { char *name, *app, *sprites, *start, *lead, **boot, *(*types)[2]; int nboot, ntypes; size_t digits; };
+/* (`sprite_length`: the most characters of an application's sprite name after the prefix, which the personality cuts its
+   names to; 0 for no limit.) */
+struct personality { char *name, *app, *sprites, *start, *lead, **boot, *(*types)[2]; int nboot, ntypes, sprite_length; size_t digits; };
 #define MANIFESTS "/usr/lib/personalities"
 /* Every manifest's, read when first asked for (ops.c). */
 const struct personality *personalities_desk(int *n);
 /* A name in a directory as it is spelt there, whatever its case (ops.c), or NULL. */
 const char *named_any_case(const char *dir, const char *name);
-/* The sprite prefix of the personality whose application `path` is, if the Filer has seen it as one (desk.c), or NULL. */
-const char *foreign_app(const char *path);
+/* The personality whose application `path` is, if the Filer has seen it as one (desk.c), or NULL. */
+const struct personality *foreign_app(const char *path);
 /* A name as a viewer shows it: without a personality's type form (",xxx"), which its sprite shows instead. */
 const char *shown_name(const char *name);
 /* Sets `script` for a file at `path` that has no extension and is small enough to be one. */

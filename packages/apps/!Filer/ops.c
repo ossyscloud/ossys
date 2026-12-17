@@ -95,7 +95,7 @@ const struct personality *personalities_desk(int *n) {
       const char *name = jstr(m, "name", NULL), *typed_ = jstr(desk, "typed", "");
       /* (One for a group is the desktop's only for the group's members: for anyone else it is not there.) */
       if (name && desk && desk->type == J_OBJ && in_group(jstr(m, "group", ""))) {
-        struct personality p = { .name = keep(name), .app = keep(jstr(desk, "app", "")), .sprites = keep(jstr(desk, "sprites", "")), .start = keep(jstr(desk, "start", "")) };
+        struct personality p = { .name = keep(name), .app = keep(jstr(desk, "app", "")), .sprites = keep(jstr(desk, "sprites", "")), .start = keep(jstr(desk, "start", "")), .sprite_length = jint(desk, "sprite-length") };
         /* The form of a name that carries a type: its text, then an x for each hexadecimal digit. */
         size_t len = strlen(typed_);
         while (p.digits < len && typed_[len - 1 - p.digits] == 'x') p.digits++;
@@ -220,8 +220,13 @@ const char *sprite_for(const struct entry *e) {
 
 const char *sprite_at(const char *path, const struct entry *e) {
   const char *sprite = sprite_for(e);
-  const char *prefix = path && is_app(e) ? foreign_app(path) : NULL;
-  return prefix ? text("%s%s", prefix, sprite) : sprite;
+  const struct personality *p = path && is_app(e) ? foreign_app(path) : NULL;
+  /* (A personality's application by its name as that system looks it up: cut to the length of its sprites' names, as
+     RISC OS takes the first 12 characters of "!name". A dot stays: the personality names its sprites' files with the
+     dots of the names it stands for.) */
+  if (!p) return sprite;
+  int most = p->sprite_length > 0 && (size_t)p->sprite_length < strlen(sprite) ? p->sprite_length : (int)strlen(sprite);
+  return text("%s%.*s", p->sprites, most, sprite);
 }
 
 void entries_free(struct entries *e) {
