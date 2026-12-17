@@ -139,6 +139,7 @@ static void handle(const ossys_desktop_event_t *e) {
       if (!d) break;
       if (!strcmp(e->text, "F3")) doc_save_as(d, false);
       else if (!strcmp(e->text, "Ctrl+s")) doc_save_now(d);
+      else if (!strcmp(e->text, "Alt+t")) doc_open("", d->id);
       else if (!strcmp(e->text, "F4")) find_open(d);
       else if (!strcmp(e->text, "F5")) ask_goto(d);
       else if (!strcmp(e->text, "F8")) ossys_desktop_window_undo(d->win, false);

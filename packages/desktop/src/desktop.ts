@@ -887,6 +887,14 @@ export class Desktop {
         if (focused?.el.dataset.kind === "text" || focused?.el.dataset.kind === "icons") this.#send({ type: "key", id: this.#focused!, key: "Ctrl+s" });
         return;
       }
+      // Alt-T is New tab where windows share frames (the browsers keep Ctrl-T and Shift-Ctrl-T): a terminal's or a text
+      // window's owner hears it (Terminal, Edit), and a terminal's program does not have it as Esc t.
+      if (this.#tabs && event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && event.code === "KeyT" && !this.#live.get(this.#focused ?? -1)?.raw
+        && ["terminal", "text"].includes(focused?.el.dataset.kind ?? "")) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return this.#send({ type: "key", id: this.#focused!, key: "Alt+t" });
+      }
       if (focused?.el.dataset.kind === "icons" && !(event.target instanceof HTMLInputElement)) {
         // In a directory viewer: Ctrl-A selects everything, Escape nothing, and F4 (open a terminal here) and F5 (refresh) are the owner's.
         if (this.#typeToFind(event, focused, this.#focused!)) return;

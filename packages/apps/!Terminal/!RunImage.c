@@ -410,7 +410,7 @@ static void window_menu(struct session *s) {
   menu_for = s->id;
   entry(e, "New window", NEW_WINDOW, "");
   /* (A tab only where the desktop has them.) */
-  if (ossys_desktop_wimp_get_option(ossys_wimp(), "windows.tabs", &tabs) == 0 && !strcmp(tabs, "on")) entry(e, "New tab", NEW_TAB, "");
+  if (ossys_desktop_wimp_get_option(ossys_wimp(), "windows.tabs", &tabs) == 0 && !strcmp(tabs, "on")) entry(e, "New tab", NEW_TAB, "Alt-T");
   int32_t name = (int32_t)menu_len;
   entry(e, "Name window", NOTHING, "")->separator = true;
   ossys_desktop_menu_entry_t *field = entry(e, "", NAME, "");
@@ -485,6 +485,7 @@ static void handle(const ossys_desktop_event_t *e) {
       if (!strcmp(e->text, "Ctrl+Shift++")) zoom(s, 1);
       else if (!strcmp(e->text, "Ctrl+Shift+-")) zoom(s, -1);
       else if (!strcmp(e->text, "Ctrl+Shift+0")) zoom(s, 0);
+      else if (!strcmp(e->text, "Alt+t")) open_window(s, HOME);
       break;
     case OSSYS_DESKTOP_EVENT_KIND_FILE_OFFERED:
       /* (The event does not say which type: preferences come as Configure's own file, a directory

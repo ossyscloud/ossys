@@ -128,7 +128,8 @@
         {
           "name": "tab",
           "text": "New tab",
-          "event": "new-tab"
+          "event": "new-tab",
+          "keys": "Alt-T"
         },
         {
           "name": "wrap",
