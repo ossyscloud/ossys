@@ -397,6 +397,47 @@ test("further folders added in Configure's Storage section are mounted where the
 // Dropbox, which this browser has never connected. After the first screen the page asks, once; Connect is the click
 // Dropbox's page needs, and once /home is connected the Filer goes on as for a returning browser: /home/!Boot's !Boot,
 // then its !Run, and $CHOICES/Desktop.json applied.
+// An SSH folder: sshfs started by CloudFS, with a stand-in for ssh (/bin/posix/sftpfake, an SFTP server of this system's
+// own files) named by the system variable SSHFS_SSH; the host key's question and a password are not asked of it.
+test("an SSH folder added in Configure's Storage section is mounted by sshfs, says why it could not connect, and Connect tries again", async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.goto("http://localhost:5173/");
+  const { sh, pane, open } = await storageDesk(page);
+  const env = (name: string, value: string) => sh(`python3 -c "import ossys; ossys.lookup('ossys:system/env@1').set('${name}', '${value}')"`);
+  await env("SSHFS_SSH", "/bin/posix/sftpfake");
+  await env("SFTPFAKE_FAIL", "1");
+  await sh("mkdir -p /tmp/remote && echo far > /tmp/remote/far.txt");
+  await open();
+  const adder = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Add a folder" }) });
+  await pane.locator('button[data-name="add"]').click();
+  await pickFrom(adder.locator('select[data-name="kind"]'), "SSH folder, read and write");
+  await adder.locator('input[data-name="host"]').fill("box");
+  await adder.locator('input[data-name="directory"]').fill("/tmp/remote");
+  await expect(adder.locator('input[data-name="path"]')).toHaveValue("/home/remote");
+  await adder.locator('input[data-name="path"]').fill("/data/remote");
+  await adder.locator('button[data-name="add"]').click();
+  await expect(pane).toContainText("/data/remote: the SSH folder box:/tmp/remote (not connected: ssh: connect to host stand-in port 22: Connection refused: Connect tries again).", { timeout: 30_000 });
+  await env("SFTPFAKE_FAIL", "");
+  await pane.locator('button[data-name="folder-connect"]').dispatchEvent("click");
+  await expect(pane).toContainText("/data/remote: the SSH folder box:/tmp/remote (connected).", { timeout: 30_000 });
+  expect(await sh("cat /data/remote/far.txt; echo near > /data/remote/near.txt; cat /tmp/remote/near.txt; filer open /data")).toBe("far\nnear\n");
+  await expect(page.locator('.window[data-kind="icons"] .item').filter({ hasText: "remote" })).toHaveAttribute("data-mount", "ssh", { timeout: 30_000 });
+  await pane.locator('button[data-name="folder-disconnect"]').dispatchEvent("click");
+  await expect(pane).toContainText("/data/remote: the SSH folder box:/tmp/remote (disconnected).", { timeout: 30_000 });
+  expect(await sh("test -e /data/remote/far.txt && echo there || echo gone")).toBe("gone\n");
+  await pane.locator('button[data-name="remove"]').dispatchEvent("click");
+  await expect(pane).toContainText("None yet.", { timeout: 30_000 });
+  // What ssh asks when there is no terminal (sshfs's ssh-askpass): a box whose field shows nothing of what is typed,
+  // given to standard output alone.
+  await sh("(ssh-askpass 'Password for box:' > /tmp/pw &)");
+  const ask = page.locator('.window[data-kind="form"]').filter({ hasText: "Password for box:" });
+  await expect(ask.locator('input[data-name="secret"]')).toHaveAttribute("type", "password", { timeout: 30_000 });
+  await ask.locator('input[data-name="secret"]').fill("a secret");
+  await ask.locator('button[data-name="ok"]').click();
+  await expect(ask).toHaveCount(0, { timeout: 30_000 });
+  expect(await sh("cat /tmp/pw")).toBe("a secret\n");
+});
+
 test("a new browser asks to connect the home the gate names, then runs /home/!Boot and applies its Choices", async ({ page }) => {
   test.setTimeout(150_000);
   const dropbox = new FakeDropbox();

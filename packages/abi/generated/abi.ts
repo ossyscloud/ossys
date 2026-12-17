@@ -131,7 +131,7 @@ export interface AudioOutputImpl {
   status(caller: Caller): MaybePromise<AudioStatus>;
 }
 
-// ---- ossys:fs/cloud@0.2.0 ------------------------------------------------------------
+// ---- ossys:fs/cloud@0.3.0 ------------------------------------------------------------
 
 /** How the user's storage stands. */
 export interface FsCloudStatus {
@@ -155,7 +155,7 @@ export interface FsCloud extends Handle {
   /** Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this browser forget the connection. False if none was connected. */
   disconnect(): boolean;
   disconnectAsync(): Promise<boolean>;
-  /** Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it asks first if the user did not just act). /home stays where it is. Answers at once, false for a provider that cannot be offered here; how each folder stands is the option system.folders. */
+  /** Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it asks first if the user did not just act). /home stays where it is. Answers at once, false for a provider that cannot be offered here; how each folder stands is the option system.folders. "ssh" (0.3): the SSH folders that could not connect, or whose connection ended, are tried again (false if none is listed). */
   connectFolders(provider: string): boolean;
   connectFoldersAsync(provider: string): Promise<boolean>;
 }
@@ -165,7 +165,7 @@ export interface FsCloudImpl {
   connect(provider: string, remembered: boolean, caller: Caller): MaybePromise<boolean>;
   /** Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this browser forget the connection. False if none was connected. */
   disconnect(caller: Caller): MaybePromise<boolean>;
-  /** Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it asks first if the user did not just act). /home stays where it is. Answers at once, false for a provider that cannot be offered here; how each folder stands is the option system.folders. */
+  /** Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it asks first if the user did not just act). /home stays where it is. Answers at once, false for a provider that cannot be offered here; how each folder stands is the option system.folders. "ssh" (0.3): the SSH folders that could not connect, or whose connection ended, are tried again (false if none is listed). */
   connectFolders(provider: string, caller: Caller): MaybePromise<boolean>;
 }
 
@@ -2703,8 +2703,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:fs/cloud@0.2.0": {
-    id: "ossys:fs/cloud@0.2.0",
+  "ossys:fs/cloud@0.3.0": {
+    id: "ossys:fs/cloud@0.3.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_fs_cloud_cloud_status, names: [] },
       { name: "connect", js: "connect", params: ["string", "bool"], result: "bool", names: ["provider", "remembered"] },
@@ -3221,10 +3221,11 @@ export interface InterfaceMap {
   "ossys:audio/output@0.1.0": AudioOutput;
   "ossys:audio/output@0.0": AudioOutput;
   "ossys:audio/output@0.1": AudioOutput;
-  "ossys:fs/cloud@0.2.0": FsCloud;
+  "ossys:fs/cloud@0.3.0": FsCloud;
   "ossys:fs/cloud@0.0": FsCloud;
   "ossys:fs/cloud@0.1": FsCloud;
   "ossys:fs/cloud@0.2": FsCloud;
+  "ossys:fs/cloud@0.3": FsCloud;
   "ossys:desktop/wimp@0.32.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
@@ -3396,7 +3397,7 @@ export interface InterfaceMap {
 /** Maps full interface ids to the type a module implements to export them. */
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
-  "ossys:fs/cloud@0.2.0": FsCloudImpl;
+  "ossys:fs/cloud@0.3.0": FsCloudImpl;
   "ossys:desktop/wimp@0.32.0": DesktopWimpImpl;
   "ossys:fs/types@0.6.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.6.0": FsFileswitchImpl;

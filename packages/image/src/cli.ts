@@ -119,8 +119,9 @@ if (existsSync(system)) {
   for (const name of readdirSync(system).filter((f) => f.endsWith(".wasm")).sort()) {
     inputs.push({ path: `bin/${basename(name, ".wasm")}`, data: readFileSync(join(system, name)), mode: 0o755 });
   }
-  // One program under several names (identical contents are stored once): lpr is lp and lpstat too.
-  const names: Record<string, string[]> = { lpr: ["lp", "lpstat"] };
+  // One program under several names (identical contents are stored once): lpr is lp and lpstat too; sshfs is
+  // fusermount (for -u) and ssh-askpass (ssh's question in a box on the desktop).
+  const names: Record<string, string[]> = { lpr: ["lp", "lpstat"], sshfs: ["fusermount", "ssh-askpass"] };
   for (const [name, others] of Object.entries(names)) {
     if (!existsSync(join(system, `${name}.wasm`))) continue;
     for (const other of others) inputs.push({ path: `bin/${other}`, data: readFileSync(join(system, `${name}.wasm`)), mode: 0o755 });

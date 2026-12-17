@@ -91,8 +91,11 @@ export interface StorageKind {
   name: string;
   /** As the user sees it, as a kind of folder. */
   folderName: string;
-  /** How it is connected: not at all (memory), by the provider's own page (OAuth: the page keeps the tokens), or by a folder the browser gives. */
-  connects: "none" | "oauth" | "folder";
+  /**
+   * How it is connected: not at all (memory), by the provider's own page (OAuth: the page keeps the tokens), by a folder
+   * the browser gives, or by a program CloudFS starts that serves the folder through ServedFS (an SSH server's, by sshfs).
+   */
+  connects: "none" | "oauth" | "folder" | "program";
   /** The filing system mounted at /home while it is connected (the memory volume otherwise). */
   fs: string;
   /** What /home is while it holds it, as the log says it ("the Dropbox folder Apps/OSSys"). */
@@ -106,9 +109,10 @@ export interface StorageKind {
   folders: boolean;
   /**
    * How a folder of it is chosen: by its size (a memory volume of its own), by a folder within it (a cloud provider's,
-   * whatever holds /home), or by the browser's folder chooser (a host folder: its handle kept by the page).
+   * whatever holds /home), by the browser's folder chooser (a host folder: its handle kept by the page), or by where it
+   * is on a server (`[user@]host:port:dir`, parseSshSource).
    */
-  source: "size" | "within" | "chooser";
+  source: "size" | "within" | "chooser" | "remote";
 }
 
 export const STORAGE_KINDS: readonly StorageKind[] = [
@@ -117,7 +121,26 @@ export const STORAGE_KINDS: readonly StorageKind[] = [
   { id: "gdrive", name: "Google Drive", folderName: "Google Drive folder", connects: "oauth", fs: "cloudfs", where: "the folder OSSys in Google Drive", needs: "app-key", cloud: true, home: true, folders: true, source: "within" },
   { id: "onedrive", name: "OneDrive", folderName: "OneDrive folder", connects: "oauth", fs: "cloudfs", where: "the folder Apps/OSSys in OneDrive", needs: "app-key", cloud: true, home: true, folders: true, source: "within" },
   { id: "folder", name: "A host folder", folderName: "Host folder", connects: "folder", fs: "homefolder", where: "a host folder", needs: "folder-handles", cloud: false, home: true, folders: true, source: "chooser" },
+  { id: "ssh", name: "SSH", folderName: "SSH folder", connects: "program", fs: "served", where: "a directory on an SSH server", needs: "nothing", cloud: false, home: false, folders: true, source: "remote" },
 ];
+
+/**
+ * An SSH folder's source in storage.folders: `[user@]host:port:dir` (the port empty for ssh's own choice, the host in
+ * brackets if it is an IPv6 address; the directory as the server takes it, empty for the user's home there). Its parts,
+ * or null if it is not one.
+ */
+export function parseSshSource(source: string): { target: string; port: string; dir: string } | null {
+  const close = source.startsWith("[") || source.includes("@[") ? source.indexOf("]") : -1;
+  const first = source.indexOf(":", close + 1);
+  const second = first < 0 ? -1 : source.indexOf(":", first + 1);
+  if (first <= 0 || second < 0) return null;
+  const target = source.slice(0, first), port = source.slice(first + 1, second), dir = source.slice(second + 1);
+  // (A user and a host, neither empty, nothing an ssh option or the command line could take otherwise.)
+  const at = target.indexOf("@"), host = target.slice(at + 1);
+  if (!host || at === 0 || target.startsWith("-") || host.includes("@") || /[\s"'\\]/.test(target)) return null;
+  if (port && !/^\d{1,5}$/.test(port)) return null;
+  return { target, port, dir };
+}
 /** Those that may hold /home. */
 export const HOME_PROVIDERS: readonly StorageKind[] = STORAGE_KINDS.filter((k) => k.home);
 /** Whether a kind is a cloud provider's (connected by OAuth, its files in CloudFS's tree). */
@@ -149,8 +172,9 @@ export const HOME_OPTION = "system.home", HOME_OFFERS_OPTION = "system.home-offe
  * The further folders: a stored option, one folder to a line,
  * `<path>\t<kind>\t<source>\t<rw|ro>\t<name>`, and `\toff` after it while the user has it disconnected (it stays in the list, and
  * is not mounted until it is connected again). The source is a memory volume's size ("256m"), a cloud provider's folder's path
- * within that provider's folder (its app folder, or the folder OSSys: "/Photos"), or a host folder's number, by which the page keeps its handle in this browser
- * (`name` is then the folder's own name). Configure ▸ Storage changes it; the page reads it and hands CloudFS the list,
+ * within that provider's folder (its app folder, or the folder OSSys: "/Photos"), a host folder's number, by which the page keeps its handle in this browser
+ * (`name` is then the folder's own name), or an SSH folder's server and directory (`[user@]host:port:dir`, parseSshSource: CloudFS
+ * starts sshfs for it, which ServedFS mounts; `connect` then says why it could not connect, and connect-folders("ssh") tries again). Configure ▸ Storage changes it; the page reads it and hands CloudFS the list,
  * with the handles; CloudFS mounts them and says how each stands in FOLDERS_STATE_OPTION, one to a line,
  * `<path>\t<state>\t<why>`: `mounted`, `allow` (the browser wants the host folder allowed again), `missing` (this
  * browser has no such host folder: it was added in another), `connecting` (its provider is being connected), `connect`

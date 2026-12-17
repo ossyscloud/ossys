@@ -8,7 +8,7 @@ import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import fileswitch from "../src/fileswitch.ts";
 import memfs from "../src/memfs.ts";
 import net, { checkRelayAddress, shownAddress } from "../src/net.ts";
-import servedfs from "../src/servedfs.ts";
+import servedfs, { atProblem } from "../src/servedfs.ts";
 import { buildQuery, parseQuery } from "../src/net-dns.ts";
 import { formatIp, parseIp } from "../src/net-types.ts";
 import { NodeRelay as FakeRelay, WINDOW } from "../src/node/relay.ts";
@@ -943,6 +943,21 @@ describe("ServedFS", () => {
     expect([...files.keys()].sort()).toEqual(["d/", "d/new.txt", "d/run,feb"]);
     // Names stay within the tree.
     expect((await fs.renameAtAsync(`${at}/d/new.txt`, "tmp/elsewhere")).ok).toBe(false);
+    await kernel!.kill("ServedFS");
+  });
+
+  it("with -at, mounts the tree at the program's path, and goes from there when the program does", async () => {
+    const { fs, said, end } = await served("at-tree", 'servefs @at-tree "host:dir" -rw -at "/data/my box"');
+    expect(said).toBe("/data/my box\n");
+    expect(await fs.statAtAsync("data/my box/a.txt")).toMatchObject({ ok: true, value: { kind: "regular", size: 20n, mode: 0o644 } });
+    expect(await fs.statAtAsync("tmp/served/host:dir")).toMatchObject({ ok: false });
+    await end.dropAsync();
+    await expect.poll(async () => (await fs.statAtAsync("data/my box/a.txt")).ok, { timeout: 5000 }).toBe(false);
+    // Where it may not go (what is there already is looked at when asked: sshfs's test).
+    expect(["/home/x", "/tmp/m", "relative", "/", "/home", "/tmp", "/bin/x", "/tmp/served/x", "/home/../etc", "/home//x"].map(atProblem)).toEqual([
+      "", "", "the path must be absolute", "/ is the system's", "/home is the system's", "/tmp is the system's", "/bin is the system's",
+      "/tmp/served is ServedFS's own", "a path of plain names, please", "write it as /home/x",
+    ]);
     await kernel!.kill("ServedFS");
   });
 });

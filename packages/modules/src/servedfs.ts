@@ -1,11 +1,12 @@
-// ServedFS: file trees that programs serve, each mounted at /tmp/served/<name> for as long as its program keeps the
-// connection open, read-only unless the program says it takes changes (-rw). A program listens on an abstract
-// Unix-domain socket and runs the *command
-//   servefs <socket> <name> [-rw] [-open [<path>]]
+// ServedFS: file trees that programs serve, each mounted at /tmp/served/<name> (or, with -at, at a path the program
+// names) for as long as its program keeps the connection open, read-only unless the program says it takes changes
+// (-rw). A program listens on an abstract Unix-domain socket and runs the *command
+//   servefs <socket> <name> [-rw] [-at <path>] [-open [<path>]]
 // ServedFS connects to the socket (for a confined personality's program, within that personality's own names, as its
 // own connects are), mounts the tree, says where, and with -open asks the Filer to show it (or a directory in it) in a
 // viewer, as `filer open` does, without waiting for it (`servefs -open <path>` shows a directory of a tree mounted already: a confined program
-// cannot reach the Filer itself). Then it asks the program what it wants to know of the tree, one question at a time,
+// cannot reach the Filer itself). -at mounts it at a path of the program's (sshfs's mount point) where nothing is yet,
+// or over an empty directory, not over the system's own directories; a confined program may not ask it. Then it asks the program what it wants to know of the tree, one question at a time,
 // until the program closes the connection, when the mount goes. The RISC OS personality serves archives so: a viewer
 // that RISC OS's SparkFS asks for on an archive opens on its mount, every program reads into it there, and what is
 // saved or copied into it goes into the archive.
@@ -27,7 +28,7 @@
 // "W" when it is closed (a program that serves an archive writes a file into it whole in any case); until then it is
 // listed with what it holds. Nothing here is on any other filing system's path: in its own worker, and idle until a
 // program asks.
-import { err, FsOpenFlags, ok, type FsDescriptor, type FsDescriptorImpl, type FsDirEntry, type FsErrno, type FsFsStat, type FsStat, type Result } from "@ossys/abi";
+import { err, FsOpenFlags, ok, SYSTEM_TOPS, type FsDescriptor, type FsDescriptorImpl, type FsDirEntry, type FsErrno, type FsFsStat, type FsStat, type Result } from "@ossys/abi";
 import type { ModuleDefinition } from "@ossys/kernel";
 
 /** Where the trees are mounted, and the Filer's socket (programs/system/filer.c). */
@@ -70,6 +71,20 @@ function inoOf(path: string): bigint {
 function split(path: string): [string, string] {
   const slash = path.lastIndexOf("/");
   return slash < 0 ? ["", path] : [path.slice(0, slash), path.slice(slash + 1)];
+}
+
+/** Why a tree may not be mounted at `path` as written ("" if it may): an absolute path of plain names, not /, /home
+ * itself or the system's top-level directories (but within /tmp). */
+export function atProblem(path: string): string {
+  if (!path.startsWith("/")) return "the path must be absolute";
+  const parts = path.split("/").filter(Boolean);
+  if (parts.some((p) => p === "." || p === ".." || [...p].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))) return "a path of plain names, please";
+  if (path !== `/${parts.join("/")}`) return `write it as /${parts.join("/")}`;
+  if (parts.length === 0 || (parts.length === 1 && (parts[0] === "home" || parts[0] === "tmp"))) return `${path} is the system's`;
+  if (parts[0] !== "tmp" && SYSTEM_TOPS.includes(parts[0]!)) return `/${parts[0]} is the system's`;
+  if (parts[0] === "home" && parts[1] === ".unsaved") return "/home/.unsaved is the system's";
+  if (parts[0] === "tmp" && parts[1] === "served") return "/tmp/served is ServedFS's own";
+  return "";
 }
 
 /** One program's tree: its connection, the questions waiting for answers, what it has listed, and the files open for
@@ -239,13 +254,16 @@ function question(op: string, path: string, fields = new Uint8Array(0)): Uint8Ar
   return out;
 }
 
+/** How much of a message goes in one write: a file written whole may be far larger than a call carries. */
+const WRITE_PIECE = 1 << 16;
+
 /** Writes one message: its length, then it. */
 async function send(end: FsDescriptor, body: Uint8Array): Promise<void> {
   const out = new Uint8Array(4 + body.length);
   new DataView(out.buffer).setUint32(0, body.length, true);
   out.set(body, 4);
   for (let done = 0; done < out.length;) {
-    const r = await end.writeAsync(out.subarray(done));
+    const r = await end.writeAsync(out.subarray(done, done + WRITE_PIECE));
     if (!r.ok || r.value === 0) throw new Error("the program has gone");
     done += r.value;
   }
@@ -511,16 +529,16 @@ export function mountName(asked: string): string {
 export default {
   manifest: {
     // In a worker of its own: on no other filing system's path, and waiting on programs that may be slow to answer.
-    title: "ServedFS", version: "0.2.1", kind: "js", entry: "modules/servedfs", isolation: "worker",
+    title: "ServedFS", version: "0.3.0", kind: "js", entry: "modules/servedfs", isolation: "worker",
     exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:net/local@0.2"],
     commands: [
-      { name: "servefs", syntax: "*servefs <@socket> <name> [-rw] [-open [<path>]]  or  *servefs -open <directory in /tmp/served>", help: "Mounts at /tmp/served/<name> the tree the program listening on the abstract socket serves, for as long as it keeps the connection: read-only, or with -rw taking changes, which the program makes; with -open, shows it (or a directory in it) in a viewer. -open alone shows a directory of a tree mounted already." },
+      { name: "servefs", syntax: "*servefs <@socket> <name> [-rw] [-at <path>] [-open [<path>]]  or  *servefs -open <directory in a served tree>", help: "Mounts at /tmp/served/<name> the tree the program listening on the abstract socket serves, for as long as it keeps the connection: read-only, or with -rw taking changes, which the program makes; with -at, at that path instead, where nothing is or over an empty directory; with -open, shows it (or a directory in it) in a viewer. -open alone shows a directory of a tree mounted already." },
     ],
   },
   async init(ctx) {
     const fileswitch = await ctx.lookup("ossys:fs/fileswitch@0.3");
     const local = await ctx.lookup("ossys:net/local@0.2");
-    /** The trees mounted now, by their names in /tmp/served, and how many there have been. */
+    /** The trees mounted now, by where (their names in /tmp/served, or the paths -at named), and how many there have been. */
     const trees = new Map<string, Tree>();
     let count = 0;
 
@@ -542,8 +560,31 @@ export default {
      * once the command that asked has returned to it. */
     const show = (path: string) => void filerOpen(path).then((why) => { if (why) ctx.log(`cannot show ${path}: ${why}`); });
 
-    /** A program's tree, from its connection to its end; the mount's path, or why not. */
-    const serve = async (socket: string, asked: string, writable: boolean, confined: string | undefined): Promise<{ path: string } | { why: string }> => {
+    /** Why nothing may be mounted at `path` now ("" if it may): something mounted there, a file, or a directory holding anything. */
+    const occupied = async (path: string): Promise<string> => {
+      const mounts = await fileswitch.mountsAsync().catch(() => []);
+      if (mounts.some((m) => m.path === path)) return `something is already mounted at ${path}`;
+      const root = await fileswitch.rootAsync();
+      if (!root.ok) return "";
+      try {
+        const rel = path.slice(1);
+        const st = await root.value.statAtAsync(rel);
+        if (!st.ok) return st.error === "noent" ? "" : `${path} cannot be looked at (${st.error})`;
+        if (st.value.kind !== "directory") return `${path} is not a directory`;
+        const dir = await root.value.openAtAsync(rel, FsOpenFlags.read | FsOpenFlags.directory, 0);
+        if (!dir.ok) return `${path} cannot be read (${dir.error})`;
+        const list = await dir.value.readDirAsync();
+        await dir.value.dropAsync().catch(() => {});
+        return list.ok && list.value.length > 0 ? `${path} is not empty` : "";
+      } finally { await root.value.dropAsync().catch(() => {}); }
+    };
+
+    /** A program's tree, from its connection to its end; the mount's path, or why not. `at`: where the program asked. */
+    const serve = async (socket: string, asked: string, writable: boolean, confined: string | undefined, at: string | null): Promise<{ path: string } | { why: string }> => {
+      if (at !== null) {
+        const why = atProblem(at) || await occupied(at);
+        if (why) return { why: `cannot mount at ${at}: ${why}` };
+      }
       // (A confined program's names are within its personality's own: what it bound "@x" is that.)
       const key = confined ? `${confined}\0${socket}` : socket;
       const c = await local.connectAsync(key, new Uint8Array(0), 1, false);
@@ -551,58 +592,65 @@ export default {
       const end = c.value.end;
       const base = mountName(asked);
       let name = base, n = 2;
-      const next = () => { do name = `${base} (${n++})`; while (trees.has(name)); };
-      if (trees.has(name)) next();
+      const where = () => at ?? `${ROOT}/${name}`;
+      const next = () => { do name = `${base} (${n++})`; while (trees.has(where())); };
+      if (at === null && trees.has(where())) next();
       const number = ++count, registered = `served-${number}`;
       const tree = new Tree(end, number, name, writable, (line) => ctx.log(line));
       const offered = await fileswitch.registerAsync(registered, new ServedDir(tree, "") as never);
-      let mounted = offered.ok ? await fileswitch.mountAsync(`${ROOT}/${name}`, registered, !writable) : offered;
+      let mounted = offered.ok ? await fileswitch.mountAsync(where(), registered, !writable) : offered;
       // (A name another tree holds: the next one.)
-      while (offered.ok && !mounted.ok && mounted.error === "busy" && n < 20) { next(); mounted = await fileswitch.mountAsync(`${ROOT}/${name}`, registered, !writable); }
+      while (at === null && offered.ok && !mounted.ok && mounted.error === "busy" && n < 20) { next(); mounted = await fileswitch.mountAsync(where(), registered, !writable); }
       tree.name = name;
-      const path = `${ROOT}/${name}`;
+      const path = where();
       if (!mounted.ok) {
         if (offered.ok) await fileswitch.unregisterAsync(registered).catch(() => {});
         await end.dropAsync().catch(() => {});
         return { why: `cannot mount ${path} (${mounted.error})` };
       }
-      trees.set(name, tree);
+      trees.set(path, tree);
       ctx.log(`${path}: served by process ${c.value.peerPid}`);
       // (Its mount goes with it, so that the name is free for the next.)
       void tree.answers().then(async () => {
-        trees.delete(name);
+        trees.delete(path);
         await fileswitch.unmountAsync(path).catch(() => {});
         await fileswitch.unregisterAsync(registered).catch(() => {});
       });
       return { path };
     };
 
+    const syntax = "Syntax: *servefs <@socket> <name> [-rw] [-at <path>] [-open [<path>]]  or  *servefs -open <directory in a served tree>\n";
     return {
       async command(_name, tail, out, confined) {
         const w = words(tail);
         // A directory of a tree mounted already, shown again.
         if (w.length === 2 && w[0] === "-open") {
           const at = within("", w[1]!.replace(/^\/+/, ""));
-          if (at === null || !at.startsWith(`${ROOT.slice(1)}/`) || !trees.has(at.split("/")[2]!)) { await out.write(`servefs: ${w[1]} is not in a tree served here\n`); return 1; }
-          show(`/${at}`);
+          const full = `/${at ?? ""}`;
+          if (at === null || ![...trees.keys()].some((m) => full === m || full.startsWith(`${m}/`))) { await out.write(`servefs: ${w[1]} is not in a tree served here\n`); return 1; }
+          show(full);
           return 0;
         }
         const open = w.indexOf("-open");
         const inside = open >= 0 ? w.splice(open, 2)[1] ?? "" : null;
         const rw = w.indexOf("-rw");
         if (rw >= 0) w.splice(rw, 1);
-        if (w.length !== 2 || !w[0]!.startsWith("@") || w[0]!.length < 2) { await out.write("Syntax: *servefs <@socket> <name> [-rw] [-open [<path>]]  or  *servefs -open <directory in /tmp/served>\n"); return 1; }
-        const r = await serve(w[0]!, w[1]!, rw >= 0, confined);
+        const atAt = w.indexOf("-at");
+        const at = atAt >= 0 ? w.splice(atAt, 2)[1] ?? "" : null;
+        if (w.length !== 2 || !w[0]!.startsWith("@") || w[0]!.length < 2 || at === "") { await out.write(syntax); return 1; }
+        // (A confined program serves only into /tmp/served: its personality names no paths outside its reach.)
+        if (at !== null && confined) { await out.write("servefs: -at is not for a confined program\n"); return 1; }
+        const r = await serve(w[0]!, w[1]!, rw >= 0, confined, at);
         if ("why" in r) { await out.write(`servefs: ${r.why}\n`); return 1; }
         await out.write(`${r.path}\n`);
         if (inside === null) return 0;
-        const at = within("", inside);
-        if (at === null) { await out.write(`servefs: ${inside} is not in the tree\n`); return 1; }
-        show(at ? `${r.path}/${at}` : r.path);
+        const rel = within("", inside);
+        if (rel === null) { await out.write(`servefs: ${inside} is not in the tree\n`); return 1; }
+        show(rel ? `${r.path}/${rel}` : r.path);
         return 0;
       },
       async final() {
-        for (const name of [...trees.keys()]) { trees.delete(name); await fileswitch.unmountAsync(`${ROOT}/${name}`).catch(() => {}); }
+        for (const path of [...trees.keys()]) { trees.delete(path); await fileswitch.unmountAsync(path).catch(() => {}); }
         for (let n = 1; n <= count; n++) await fileswitch.unregisterAsync(`served-${n}`).catch(() => {});
       },
     };

@@ -7,11 +7,12 @@ between visits), and at the part's end how it stands, with Disconnect, Connect, 
 browser's permission has lapsed). Files made in /home before it was connected are told of there while any is not in the
 storage, with a button that saves them to it. Other folders: a list of the further folders mounted at paths of the user's, each a memory
 volume of its own, a folder of a cloud provider (whichever holds /home, if any: a Google Drive folder at /home/abc while
-/home is in Dropbox), or a host folder (read only, or read and write); under it the one chosen, with what may be done to
+/home is in Dropbox), a host folder (read only, or read and write), or a directory on an SSH server (served by sshfs,
+which CloudFS starts for it: its server, user, port and directory); under it the one chosen, with what may be done to
 it: Disconnect (it stays in the list, not mounted, until connected again: also "Disconnect" on its menu in the Filer),
 Connect (one disconnected; a host folder the browser wants allowed again after a reload; or one whose provider this
 browser has not connected, or that wants connecting again: `connect-folders`, its own page in a window; /home stays as it
-is) and Remove (disconnected, and out of the list). Add a folder: its one button, which opens a window; the Filer's
+is; an SSH folder that could not connect, or whose connection ended: `connect-folders("ssh")`, sshfs started again) and Remove (disconnected, and out of the list). Add a folder: its one button, which opens a window; the Filer's
 "Mount..." opens it too, for the directory shown (`asked`).
 
 Home's files are CloudFS's, asked through ossys:fs/cloud: `connect` (the page then does the connecting: the provider's
@@ -53,6 +54,8 @@ KINDS = {
     "folder": ("A host folder", "Your files are kept in a folder on this computer that you choose. "
                "At the next visit the browser may ask you to allow it again.",
                "A host folder: only Chrome, Edge and other Chromium browsers can keep one between visits.", "Host folder"),
+    # (Never Home: a folder only, served by sshfs, which CloudFS starts for it.)
+    "ssh": ("SSH", "", "", "SSH folder"),
 }
 PROVIDERS = KINDS
 # The cloud providers: connected by their own pages; a folder of one may be mounted whatever holds /home.
@@ -62,7 +65,8 @@ CONNECTED = ("online", "offline", "connecting", "reconnect")
 SYSTEM_TOPS = {"apps", "bin", "boot", "dev", "etc", "host", "lib", "lib64", "opt", "proc", "root", "run", "sbin", "srv", "sys", "tmp", "usr", "var"}
 # What the Add window offers, as (shown, kind, writable).
 ADD_KINDS = [("Memory", "memory", True), ("Host folder, read and write", "folder", True), ("Host folder, read only", "folder", False),
-             ("Dropbox folder", "dropbox", True), ("Google Drive folder", "gdrive", True), ("OneDrive folder", "onedrive", True)]
+             ("Dropbox folder", "dropbox", True), ("Google Drive folder", "gdrive", True), ("OneDrive folder", "onedrive", True),
+             ("SSH folder, read and write", "ssh", True), ("SSH folder, read only", "ssh", False)]
 
 
 def name_of(provider):
@@ -81,6 +85,32 @@ def parse_folders(text):
 
 def format_folders(folders):
     return "\n".join("\t".join([f["path"], f["kind"], f["source"], "rw" if f["writable"] else "ro", f["name"]] + (["off"] if f.get("off") else [])) for f in folders)
+
+
+def ssh_source(host, user, port, directory):
+    """An SSH folder's source, "[user@]host:port:dir" (parseSshSource in packages/abi/src/cloud-files.ts), and why not ("" if it may be)."""
+    host, user, port, directory = host.strip(), user.strip(), port.strip(), directory.strip()
+    if not host:
+        return "", "the server's name, please"
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    bad = set(" \t\n\"'\\")
+    if host.startswith("-") or user.startswith("-") or "@" in host + user or bad & set(host + user) or ("[" not in host and ":" in host):
+        return "", "a server's name and a user's, plain, please"
+    if port and not (port.isdigit() and 0 < int(port) < 65536):
+        return "", "a port is a number, such as 22"
+    if "\t" in directory or "\n" in directory:
+        return "", "a directory of plain names, please"
+    return f"{user + '@' if user else ''}{host}:{port}:{directory}", ""
+
+
+def ssh_shown(source):
+    """An SSH folder's source as the user writes it: user@host:dir (and the port, if one is given)."""
+    target, _, rest = source.partition("]") if source.startswith("[") or "@[" in source else ("", "", source)
+    head, _, rest = rest.partition(":")
+    port, _, directory = rest.partition(":")
+    where = f"{target}]{head}" if target else head
+    return f"{where}:{directory}" + (f" (port {port})" if port else "")
 
 
 def path_problem(path):
@@ -142,6 +172,9 @@ class Adder:
             name = self.chosen[1] if self.chosen else ""
         elif kind in CLOUDS:
             name = next((p for p in reversed(self.values().get("within", "").split("/")) if p), "") if self.win is not None else ""
+        elif kind == "ssh":
+            v = self.values() if self.win is not None else {}
+            name = next((p for p in reversed(v.get("directory", "").split("/")) if p and p not in (".", "..", "~")), "") or v.get("host", "").strip(" []").replace(":", "_")
         else:
             name = "Memory"
         # (Nothing to name it by yet: the directory asked for alone, if one was.)
@@ -162,6 +195,13 @@ class Adder:
         if kind == "memory":
             out.append({"kind": "field", "name": "size", "label": "Size (k, m or g)", "value": keep.get("size", "256m")})
             out.append({"kind": "label", "name": "about", "options": ["wrap"], "label": "A volume in memory of its own: what is in it is lost when the page is reloaded."})
+        elif kind == "ssh":
+            out.append({"kind": "field", "name": "host", "label": "Server", "value": keep.get("host", "")})
+            out.append({"kind": "field", "name": "user", "label": "User (blank: as ~/.ssh/config says)", "value": keep.get("user", "")})
+            out.append({"kind": "field", "name": "port", "label": "Port (blank: 22)", "value": keep.get("port", "")})
+            out.append({"kind": "field", "name": "directory", "label": "Directory there (blank: home)", "value": keep.get("directory", "")})
+            out.append({"kind": "label", "name": "about", "options": ["wrap"], "label": "Reached by ssh, with your keys in ~/.ssh and ~/.ssh/config; a password "
+                        "is asked in a box each time it connects, and never kept. Read " + ("and written there." if writable else "only.")})
         elif kind in CLOUDS:
             out.append({"kind": "field", "name": "within", "label": f"Folder in {name_of(kind)}", "value": keep.get("within", "")})
             out.append({"kind": "label", "name": "about", "options": ["wrap"], "label": f"Within OSSys's folder there, and made if it is not. "
@@ -196,6 +236,10 @@ class Adder:
             if not inside:
                 return f"the folder in {name_of(kind)}, please"
             folder["source"] = "/" + inside
+        elif kind == "ssh":
+            folder["source"], why = ssh_source(v.get("host", ""), v.get("user", ""), v.get("port", ""), v.get("directory", ""))
+            if why:
+                return why
         else:
             if not self.chosen:
                 return "a host folder: Choose..."
@@ -242,7 +286,7 @@ class Adder:
             into = v.get("path", "").rpartition("/")[0] or ("" if v.get("path", "").startswith("/") else (self.inside or "/home").rstrip("/"))
             self.path_typed = True
             self.win.update_controls([wimp._control(self.place(f"{into}/{v.get('leaf', '').strip()}")[0])])
-        elif kind == "form-changed" and event["text"] == "within" and not self.path_typed:
+        elif kind == "form-changed" and event["text"] in ("within", "host", "directory") and not self.path_typed:
             self.win.update_controls([wimp._control(c) for c in self.place(self.default_path())])
         elif kind == "form-button" and event["text"] == "choose":
             # The browser's folder chooser, within this click (else the page asks first).
@@ -346,11 +390,14 @@ class Form:
             what = f"a memory volume of {f['source'] or '256m'}"
         elif f["kind"] in CLOUDS:
             what = f"the {name_of(f['kind'])} folder {f['source']}"
+        elif f["kind"] == "ssh":
+            what = f"the SSH folder {ssh_shown(f['source'])}" + ("" if f["writable"] else ", read only")
         else:
             what = f"the host folder '{f['name']}'" + ("" if f["writable"] else ", read only")
         st, why = state or ("", "")
         how = {"mounted": "connected", "disconnected": "disconnected", "allow": "waits to be allowed again", "missing": "not in this browser: add it again here",
-               "connecting": f"connecting {name_of(f['kind'])}...", "connect": why,
+               "connecting": "connecting..." if f["kind"] == "ssh" else f"connecting {name_of(f['kind'])}...",
+               "connect": f"not connected: {why}: Connect tries again" if f["kind"] == "ssh" else why,
                "refused": f"not connected: {why}"}.get(st, "starting")
         return f"{f['path']}: {what} ({how})."
 
@@ -454,9 +501,9 @@ class Form:
     # --- What it does ---------------------------------------------------------------------------------------
 
     def kinds_to_add(self):
-        """What may be added here: memory always; host folders where the browser keeps them; a folder of each cloud provider this OSSys can connect."""
+        """What may be added here: memory and SSH folders always; host folders where the browser keeps them; a folder of each cloud provider this OSSys can connect."""
         offers, clouds = self.offers(), self.folder_offers()
-        return [k for k in ADD_KINDS if k[1] == "memory" or (k[1] == "folder" and "folder" in offers) or k[1] in clouds]
+        return [k for k in ADD_KINDS if k[1] in ("memory", "ssh") or (k[1] == "folder" and "folder" in offers) or k[1] in clouds]
 
     def added(self, folder):
         folders = [f for f in self.folders() if f["path"] != folder["path"]] + [folder]
@@ -492,6 +539,9 @@ class Form:
                 wimp._wimp().choose_from_host("allow-folders")
             except Exception:
                 pass
+        elif how == "connect" and f["kind"] == "ssh" and self.status() is not None:
+            # (sshfs started again for it: a password, if one is needed, is asked in a box.)
+            self.cloud.connect_folders("ssh")
         elif how == "connect" and f["kind"] in CLOUDS and self.status() is not None:
             # (The provider's own page, within this click; /home stays as it is.)
             if not self.cloud.connect_folders(f["kind"]):

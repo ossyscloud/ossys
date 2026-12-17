@@ -353,6 +353,43 @@ describe("archivefs: an archive served as a directory (programs/system/archivefs
   }, 90_000);
 });
 
+describe("sshfs: a directory of an SSH server mounted (programs/system/sshfs.c, through ServedFS)", () => {
+  it("mounts in the background, lists, reads, writes, renames over, deletes and dates through SFTP, refuses what it should, and unmounts", async () => {
+    const a = await bootStack({
+      ...files, "bin/sshfs": new URL("../../../.cache/programs/system/sshfs.wasm", import.meta.url),
+      "bin/fusermount": new URL("../../../.cache/programs/system/sshfs.wasm", import.meta.url),
+      "bin/sftpfake": new URL("../../../.cache/programs/posix/sftpfake.wasm", import.meta.url),
+    });
+    expect((await a.kernel.load("servedfs")).ok).toBe(true);
+    const f = await a.root.openAtAsync("tmp/ss.sh", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    // (The stand-in in place of ssh serves this system's own files over SFTP; r is the server's directory, m the mount.)
+    await f.value.writeAsync(new TextEncoder().encode([
+      "export SSHFS_SSH=/bin/sftpfake; r=/tmp/remote m=/tmp/mnt",
+      "mkdir -p $r/d && echo hello > $r/a.txt && echo deep > $r/d/b.txt && head -c 2000000 /dev/urandom > $r/big && ln -s a.txt $r/link && echo old > $r/x",
+      "sshfs box:$r $m; echo mounted $?; ls $m | tr '\\n' ' '; echo; cat $m/a.txt $m/d/b.txt $m/link; [ \"$(md5sum < $r/big)\" = \"$(md5sum < $m/big)\" ] && echo same",
+      "echo new > $m/new.txt && mkdir $m/e && mv $m/d/b.txt $m/e/c.txt && rm $m/a.txt && mv $m/new.txt $m/x && cp $m/big $m/big2 && touch -d @1700000000 $m/e/c.txt",
+      "ls $r $r/e | tr '\\n' ' '; echo; cat $r/x $r/e/c.txt; [ \"$(md5sum < $r/big)\" = \"$(md5sum < $r/big2)\" ] && echo copied; stat -c %Y $r/e/c.txt; rmdir $m/e 2>&1 | sed 's/.*: //'",
+      "sshfs box:$r $m; echo again $?",
+      "sshfs -u $m; echo unmounted $?; ls $m 2>&1 | sed 's/.*: //'; sshfs -u $m; echo $?",
+      "mkdir -p /tmp/full && touch /tmp/full/f; sshfs box:$r /tmp/full; echo $?; sshfs box:$r /bin/x; echo $?",
+      "sshfs -o ro box:$r/d $m; touch $m/y 2>&1 | sed 's/.*: //'; ls $m | wc -l; fusermount -u $m",
+      "SFTPFAKE_FAIL=1 sshfs box: $m; echo $?; sshfs box:$r/x $m; echo $?; sshfs nohost $m; echo $?",
+    ].join("\n")));
+    await f.value.dropAsync();
+    expect(await a.run("/bin/bash /tmp/ss.sh 2>&1", 60_000)).toBe([
+      "mounted 0", "a.txt big d link x ", "hello", "deep", "hello", "same",
+      "/tmp/remote: big big2 d e link x  /tmp/remote/e: c.txt ", "new", "deep", "copied", "1700000000", "Directory not empty",
+      "sshfs: /tmp/mnt is mounted already", "again 1",
+      "unmounted 0", "No such file or directory", "sshfs: /tmp/mnt is not mounted by sshfs", "1",
+      "sshfs: cannot mount at /tmp/full: /tmp/full is not empty", "1", "sshfs: cannot mount at /bin/x: /bin is the system's", "1",
+      "Read-only file system", "0",
+      "ssh: connect to host stand-in port 22: Connection refused", "sshfs: box: the connection ended (or the server has no SFTP)", "1",
+      "sshfs: box:/tmp/remote/x: Not a directory", "1", "sshfs: nohost: give the server as [user@]host:[dir]", "2", "",
+    ].join("\n"));
+  }, 90_000);
+});
+
 describe("C++: the programs of toolchains/ports/libcxx/test", () => {
   const tests = new URL("../../../toolchains/ports/libcxx/test/", import.meta.url);
   it.each(["hello", "stl", "except", "threads", "threads-eh", "sjlj", "sjlj-threads"])("%s prints what it should", async (name) => {

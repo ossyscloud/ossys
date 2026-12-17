@@ -211,15 +211,16 @@ static bool cloud_kind(const char *k, size_t n) {
   return (n == 7 && !strncmp(k, "dropbox", n)) || (n == 6 && !strncmp(k, "gdrive", n)) || (n == 8 && !strncmp(k, "onedrive", n));
 }
 
-/* The kind of storage a stored folder is ("dropbox", "gdrive", "onedrive", "folder" or "memory"): the second field of
-   its line in storage.folders ("<path>\t<kind>\t..."). */
+/* The kind of storage a stored folder is ("dropbox", "gdrive", "onedrive", "folder", "memory" or "ssh"): the second
+   field of its line in storage.folders ("<path>\t<kind>\t..."). */
 static const char *folder_kind(const char *lines, const char *path) {
   size_t len = strlen(path);
   for (const char *c = lines; *c; c = strchr(c, '\n') ? strchr(c, '\n') + 1 : c + strlen(c)) {
     if (strncmp(c, path, len) || c[len] != '\t') continue;
     const char *k = c + len + 1;
     size_t n = strcspn(k, "\t\n");
-    return cloud_kind(k, n) ? (k[0] == 'd' ? "dropbox" : k[0] == 'g' ? "gdrive" : "onedrive") : !strncmp(k, "memory", n) && n == 6 ? "memory" : "folder";
+    return cloud_kind(k, n) ? (k[0] == 'd' ? "dropbox" : k[0] == 'g' ? "gdrive" : "onedrive") : !strncmp(k, "memory", n) && n == 6 ? "memory"
+      : n == 3 && !strncmp(k, "ssh", 3) ? "ssh" : "folder";
   }
   return "folder";
 }

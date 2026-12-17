@@ -2159,7 +2159,7 @@ export class Desktop {
     if (item?.dataset.sprite === "directory_open") return `This is '${item.querySelector("span")?.textContent ?? ""}', a directory open in a viewer. Double-click to open it again; drag it to another directory to copy it (with Shift, to move it); press the menu button for more.`;
     if (item?.dataset.mount) {
       const clouds: Record<string, string> = { dropbox: "Dropbox", gdrive: "Google Drive", onedrive: "OneDrive" };
-      const where = clouds[item.dataset.mount] ? `a folder in ${clouds[item.dataset.mount]}` : item.dataset.mount === "memory" ? "a folder in memory, emptied by a reload" : "a folder on this computer (a host folder)";
+      const where = clouds[item.dataset.mount] ? `a folder in ${clouds[item.dataset.mount]}` : item.dataset.mount === "memory" ? "a folder in memory, emptied by a reload" : item.dataset.mount === "ssh" ? "a directory on an SSH server" : "a folder on this computer (a host folder)";
       return `This is '${item.querySelector("span")?.textContent ?? ""}'${item.dataset.sprite === "directory_mount_open" ? ", open in a viewer" : ""}, a directory kept elsewhere: ${where}. Double-click to open it${item.dataset.sprite === "directory_mount_open" ? " again" : ""}; drag it to another directory to copy it (with Shift, to move it); press the menu button for more. Configure's Storage changes where.`;
     }
     if (item?.dataset.sprite === "directory_sprites") return `This is '${item.querySelector("span")?.textContent ?? ""}', an icon set: its pictures are icons, named as the icons they replace. Double-click to use it until the next start (each replaces the icon of its name, the rest stay); Shift-double-click to open it. Configure's Look and feel chooses an icon set to keep.`;
@@ -2507,6 +2507,8 @@ export class Desktop {
     input.spellcheck = false;
     input.dataset.name = c.name;
     input.value = c.value;
+    // (A field with the option `secret` shows nothing of what is typed: a password, which ssh-askpass asks for.)
+    if (c.kind === "field" && c.options[0] === "secret") { input.type = "password"; input.autocomplete = "off"; }
     // (What may be typed, desktop 0.24.0: kept to before the owner hears of it.)
     if (c.place?.allow || c.place?.most) keepTo(input, c.place.allow ?? "", c.place.most ?? 0);
     input.addEventListener("input", () => changed(c.name, input.value));

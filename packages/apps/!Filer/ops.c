@@ -1718,7 +1718,7 @@ void item_menu(int under, struct menu_for *subject) {
   /* Where storage is mounted, which (/home is a volume in memory until it is kept elsewhere). */
   const char *mount = entry->directory ? mount_of(path) : NULL;
   if (!mount && !strcmp(path, HOME)) mount = "memory";
-  if (mount) info[lines++] = text("Mount type: %s", cloud_name(mount) ? cloud_name(mount) : !strcmp(mount, "memory") ? "In memory" : "Host folder");
+  if (mount) info[lines++] = text("Mount type: %s", cloud_name(mount) ? cloud_name(mount) : !strcmp(mount, "memory") ? "In memory" : !strcmp(mount, "ssh") ? "SSH" : "Host folder");
   /* A link says so in Info, and where it points (it is otherwise shown as what it points to). */
   if (entry->link) {
     char target[PATH_MAX];
@@ -2194,7 +2194,7 @@ static bool space_of(const char *path, uint64_t *used, uint64_t *left, uint64_t 
 }
 static int32_t percent(uint64_t part, uint64_t whole) { return whole ? (int32_t)((double)part / (double)whole * 100 + 0.5) : -1; }
 /* What a size not known is called: a host folder's cannot be known at all; a cloud's is unknown until it says. */
-static const char *unknown_for(const char *kind) { return !strcmp(kind, "folder") ? "not known" : "unknown"; }
+static const char *unknown_for(const char *kind) { return !strcmp(kind, "folder") || !strcmp(kind, "ssh") ? "not known" : "unknown"; }
 /* A cloud provider's name, as the user sees it (NULL: not a cloud provider's). */
 static const char *cloud_name(const char *kind) {
   return !strcmp(kind, "dropbox") ? "Dropbox" : !strcmp(kind, "gdrive") ? "Google Drive" : !strcmp(kind, "onedrive") ? "OneDrive" : NULL;
@@ -2246,7 +2246,7 @@ void free_space(void) {
     }
     if (!up) continue;
     if (!headed) { rows[n++] = ossys_heading("Folders", ""); headed = true; }
-    const char *what = cloud_name(kind) ? text("%s folder", cloud_name(kind)) : !strcmp(kind, "folder") ? "host folder" : "memory, emptied by a reload";
+    const char *what = cloud_name(kind) ? text("%s folder", cloud_name(kind)) : !strcmp(kind, "folder") ? "host folder" : !strcmp(kind, "ssh") ? "SSH folder" : "memory, emptied by a reload";
     const char *label = text("%s (%s)", path, what);
     if (space_of(path, &u, &l, &t) && t > 0) rows[n++] = ossys_row(label, text("%s free of %s", size_text(l), size_text(t)), percent(u, t), "");
     else rows[n++] = ossys_row(label, text("free space %s", unknown_for(kind)), -1, "");

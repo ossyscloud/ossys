@@ -34,12 +34,13 @@
 // The page holds the tokens and hands this module an access token when asked (packages/abi/src/cloud-files.ts);
 // no token reaches a program.
 import {
-  CloudError, Dropbox, DROPBOX_BATCH, DROPBOX_PIECE, err, GoogleDrive, isCloudKind, OneDrive, STORAGE_KINDS, folderPathProblem, FOLDERS_STATE_OPTION, FsChangeKinds as K, FsOpenFlags as F, HOME_OFFERS_OPTION, HOME_OPTION, HOME_PROVIDERS, folderOffers, homeOffers, ok,
+  CloudError, Dropbox, DROPBOX_BATCH, DROPBOX_PIECE, err, GoogleDrive, isCloudKind, OneDrive, parseSshSource, STORAGE_KINDS, folderPathProblem, FOLDERS_STATE_OPTION, FsChangeKinds as K, FsOpenFlags as F, HOME_OFFERS_OPTION, HOME_OPTION, HOME_PROVIDERS, folderOffers, homeOffers, ok,
   type Caller, type CloudEndpoints, type CloudEntry, type CloudFilesPort, type CloudProvider, type CloudSpace, type DesktopWimp, type DropboxEndpoints, type Fetch, type FromCloudFs, type FsDescriptorImpl,
-  type FsDirEntry, type FsErrno, type FsFsStat, type FsStat, type HandedFolder, type Result, type ToCloudFs,
+  type FsDescriptor, type FsDirEntry, type FsErrno, type FsFsStat, type FsStat, type HandedFolder, type KernelChild, type KernelProcess, type Result, type SystemEnv, type ToCloudFs,
 } from "@ossys/abi";
 import type { HostServices, ModuleDefinition } from "@ossys/kernel";
 import { HostDir, HostTree } from "./hostfs.ts";
+import { launch } from "./launch.ts";
 import { MemDescriptor, MemFs, parseSize } from "./memfs.ts";
 import { ChangeQueue, NotAFile } from "./watches.ts";
 
@@ -1898,8 +1899,9 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.8.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
-    exports: ["ossys:fs/cloud@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
+    title: "CloudFS", version: "0.9.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    // (A process started, and the system's variables, only for an SSH folder's sshfs: looked up when one is first wanted.)
+    exports: ["ossys:fs/cloud@0.3.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
   },
   async init(ctx) {
     const fileswitch = await ctx.lookup("ossys:fs/fileswitch@0.3");
@@ -2077,6 +2079,95 @@ export default {
       } finally { await root.value.dropAsync().catch(() => {}); }
       return "";
     };
+    // An SSH folder is served by sshfs, a program started here for it (`sshfs -f`, which prints the mount point once
+    // ServedFS has mounted the tree there, and says on standard error why it could not), and ended (SIGTERM) when the
+    // folder is disconnected, removed or changed: the mount goes with it. One that could not connect, or whose
+    // connection ended, waits for Connect (connect-folders("ssh")), saying why; none is started again by itself.
+    interface Sshfs { key: string; child: KernelChild | null; state: "connecting" | "mounted" | "connect"; why: string; ended: Promise<void> }
+    const sshfs = new Map<string, Sshfs>();
+    let starter: Promise<{ procs: KernelProcess; vars?: SystemEnv } | null> | null = null;
+    const startable = () => (starter ??= (async () => {
+      try {
+        const procs = await ctx.lookup("ossys:kernel/process@0.2");
+        const vars = await ctx.lookup("ossys:system/env@1").catch(() => undefined);
+        return { procs, ...(vars ? { vars } : {}) };
+      } catch { starter = null; return null; }
+    })());
+    /** Lines of a program's output as they come, to `line`; done at its end. */
+    const lines = async (from: FsDescriptor, line: (text: string) => void) => {
+      const dec = new TextDecoder();
+      let held = "";
+      for (;;) {
+        const r = await from.readAsync(4096).catch(() => null);
+        if (!r?.ok || r.value.length === 0) break;
+        held += dec.decode(r.value, { stream: true });
+        for (let nl; (nl = held.indexOf("\n")) >= 0;) { line(held.slice(0, nl)); held = held.slice(nl + 1); }
+      }
+      if (held) line(held);
+      await from.dropAsync().catch(() => {});
+    };
+    const startSsh = async (f: HandedFolder, src: { target: string; port: string; dir: string }): Promise<Sshfs> => {
+      const r: Sshfs = { key: keyOf(f), child: null, state: "connecting", why: "", ended: Promise.resolve() };
+      sshfs.set(f.path, r);
+      const sys = await startable();
+      if (!sys) return Object.assign(r, { state: "connect", why: "programs cannot be started here" });
+      const root = await fileswitch.rootAsync();
+      const stdin = root.ok ? await root.value.openAtAsync("dev/null", F.read, 0) : root;
+      if (root.ok) await root.value.dropAsync().catch(() => {});
+      if (!stdin.ok) return Object.assign(r, { state: "connect", why: "/dev/null cannot be opened" });
+      const [outR, outW] = await sys.procs.pipeAsync();
+      const [errR, errW] = await sys.procs.pipeAsync();
+      const argv = ["/bin/sshfs", "-f", ...(src.port ? ["-p", src.port] : []), ...(f.writable ? [] : ["-o", "ro"]), `${src.target}:${src.dir}`, f.path];
+      const child = await launch({ fs: fileswitch, ...sys }, argv, "/", [stdin.value, outW, errW]);
+      if (typeof child === "string") {
+        for (const d of [outR, errR]) await d.dropAsync().catch(() => {});
+        return Object.assign(r, { state: "connect", why: child });
+      }
+      r.child = child;
+      const current = () => sshfs.get(f.path) === r;
+      void lines(outR, (text) => { if (text === f.path && current()) { r.state = "mounted"; r.why = ""; void settle(); } });
+      // (Why it could not: ssh's own word where it said one, as "Connection refused", else sshfs's; ssh's warnings are passed over.)
+      let said = false;
+      void lines(errR, (text) => {
+        const t = text.trim(), own = t.startsWith("sshfs: ");
+        if (!t || t.startsWith("Warning: ")) return;
+        ctx.log(`${f.path}: ${t}`, 4);
+        if (!own) { r.why = t; said = true; } else if (!said) r.why = t.slice(7);
+      });
+      r.ended = child.waitAsync().then(async (status) => {
+        await child.dropAsync().catch(() => {});
+        r.child = null;
+        if (!current()) return;
+        const was = r.state;
+        r.state = "connect";
+        if (!r.why || was === "mounted") r.why = was === "mounted" ? "the connection ended" : `sshfs ended (status ${status.code})`;
+        void settle();
+      }, () => { r.child = null; });
+      return r;
+    };
+    const stopSsh = async (path: string) => {
+      const r = sshfs.get(path);
+      if (!r) return;
+      sshfs.delete(path);
+      if (r.child) {
+        await r.child.killAsync(15).catch(() => {});
+        await Promise.race([r.ended, new Promise((done) => setTimeout(done, 3000))]);
+      }
+    };
+    /** How an SSH folder stands, sshfs started for it if it is to be. */
+    const sshState = async (f: HandedFolder, mounts: { path: string }[]): Promise<[string, string]> => {
+      let r = sshfs.get(f.path);
+      if (r && r.key !== keyOf(f)) { await stopSsh(f.path); r = undefined; }
+      if (!r) {
+        const src = parseSshSource(f.source);
+        if (!src) return ["refused", "a server as [user@]host:port:directory, please"];
+        const why = await placeProblem(f.path, mounts);
+        if (why) return ["refused", why];
+        r = await startSsh(f, src);
+      }
+      return [r.state, r.state === "connect" ? r.why || "it could not connect" : ""];
+    };
+
     const unmountFolder = async (path: string) => {
       const m = mounted.get(path);
       if (!m) return;
@@ -2166,6 +2257,7 @@ export default {
         if (!paths.has(path) || !f || f.off || keyOf(f) !== m.key || (home && path.startsWith("/home/"))) await unmountFolder(path);
       }
       for (const [path] of [...volumes]) if (wanted.find((f) => f.path === path)?.kind !== "memory") volumes.delete(path);
+      for (const [path] of [...sshfs]) { const f = wanted.find((w) => w.path === path); if (!f || f.off || f.kind !== "ssh") await stopSsh(path); }
       const mounts = await fileswitch.mountsAsync().catch(() => []);
       const states: string[] = [];
       // (Shallower first: a folder inside another is mounted after it.)
@@ -2173,6 +2265,7 @@ export default {
         let state = "mounted", why = folderPathProblem(f.path);
         if (why) state = "refused";
         else if (f.off) state = "disconnected";
+        else if (f.kind === "ssh") [state, why] = await sshState(f, mounts);
         else if (!mounted.has(f.path)) {
           if (f.kind === "folder" && f.handle === undefined) [state, why] = ["missing", "this browser does not have it"];
           else if (f.kind === "folder" && !f.allowed) [state, why] = ["allow", "the browser wants it allowed again"];
@@ -2275,7 +2368,7 @@ export default {
 
     return {
       exports: {
-        "ossys:fs/cloud@0.2.0": {
+        "ossys:fs/cloud@0.3.0": {
           status: () => ({ provider, state: state(), account, pending: pending(), suggested, failed: tree.takeFailures(), unsaved }),
           connect: (to, remembered) => {
             const known = HOME_PROVIDERS.find((p) => p.id === to);
@@ -2289,6 +2382,13 @@ export default {
             return true;
           },
           connectFolders: (to) => {
+            // (SSH folders that could not connect, or whose connection ended: sshfs started again for each.)
+            if (to === "ssh") {
+              if (!wanted.some((f) => f.kind === "ssh")) return false;
+              for (const [path, r] of [...sshfs]) if (r.state === "connect" && !r.child) sshfs.delete(path);
+              void settle();
+              return true;
+            }
             if (!isCloudKind(to) || !port || guest || !foldersOffered().includes(to)) return false;
             // (/home's provider: connected again as /home, where it refuses.)
             if (cloudHome(to)) { if (tree.state === "reconnect") port.post({ op: "connect", provider: to, remembered: false }); return true; }
@@ -2328,6 +2428,7 @@ export default {
       },
       async final() {
         for (const path of [...mounted.keys()]) await unmountFolder(path);
+        for (const path of [...sshfs.keys()]) await stopSsh(path);
         for (const t of [tree, ...others.values()]) t.close();
         await fileswitch.unregisterAsync("cloudfs");
         if (folder) await fileswitch.unregisterAsync("homefolder");

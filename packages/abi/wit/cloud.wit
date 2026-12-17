@@ -1,4 +1,4 @@
-package ossys:fs@0.2.0;
+package ossys:fs@0.3.0;
 
 /// The user's storage as /home: the CloudFS module. Connecting is done by the page
 /// (the provider's own sign-in page, its tokens kept by the page, never by a program); once connected,
@@ -40,5 +40,7 @@ interface cloud {
   /// listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it
   /// asks first if the user did not just act). /home stays where it is. Answers at once, false for a
   /// provider that cannot be offered here; how each folder stands is the option system.folders.
+  /// "ssh" (0.3): the SSH folders that could not connect, or whose connection ended, are tried again
+  /// (false if none is listed).
   connect-folders: func(provider: string) -> bool;
 }

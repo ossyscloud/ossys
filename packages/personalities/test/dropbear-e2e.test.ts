@@ -68,6 +68,8 @@ async function bootWithNetwork(): Promise<Stack> {
   for (const name of ["dbclient", "dropbearkey", "dropbearconvert"]) files[`bin/${name}`] = new URL("bin/dropbearmulti", ports);
   for (const name of ["ssh", "scp", "sftp", "ssh-add", "ssh-agent", "ssh-keygen", "ssh-keyscan", "ssh-copy-id"]) if (existsSync(new URL(`bin/${name}`, ports))) files[`bin/${name}`] = new URL(`bin/${name}`, ports);
   if (x11Ready) files["bin/xfake"] = new URL("xfake.wasm", programs);
+  const sshfs = new URL("../system/sshfs.wasm", programs);
+  if (existsSync(sshfs)) files["bin/sshfs"] = sshfs;
   if (existsSync(xclients)) files["usr/bin/xauth"] = xclients;
   files["etc/passwd"] = new URL("../../image/root/etc/passwd", import.meta.url);
   files["etc/group"] = new URL("../../image/root/etc/group", import.meta.url);
@@ -305,6 +307,21 @@ describe.skipIf(!opensshReady)(`OpenSSH's ssh, scp, sftp and ssh-agent against a
     // (On the server, its own ssh-add lists what the forwarded agent holds.)
     expect(await bash("ssh -A box ssh-add -l | grep -c ossys-test")).toBe("1\n");
     expect(await bash("SSH_AUTH_SOCK= SSH_ASKPASS=/tmp/askpass SSH_ASKPASS_REQUIRE=force ssh -o BatchMode=no box echo direct 2>/dev/null")).toBe("direct\n");
+  }, 180_000);
+
+  it.skipIf(!existsSync(new URL("../system/sshfs.wasm", programs)))("sshfs mounts a directory of the server through its sftp-server, read and written, and unmounts", async () => {
+    expect((await s.kernel.load("servedfs")).ok).toBe(true);
+    mkdirSync(join(dir, "fs/sub"), { recursive: true });
+    writeFileSync(join(dir, "fs/a.txt"), "remote\n");
+    writeFileSync(join(dir, "fs/old.txt"), "old\n");
+    writeFileSync(join(dir, "fs/big"), Buffer.alloc(3 << 20, 7));
+    const out = await bash(`sshfs box:${dir}/fs /tmp/sf; echo $?; ls /tmp/sf | tr '\\n' ' '; echo; cat /tmp/sf/a.txt; wc -c < /tmp/sf/big
+      echo new > /tmp/sf/sub/new.txt && mv /tmp/sf/sub/new.txt /tmp/sf/old.txt && rm /tmp/sf/a.txt && mkdir /tmp/sf/made && cp /tmp/sf/big /tmp/sf/made/big2
+      sshfs -u /tmp/sf; echo $?; ls /tmp/sf 2>/dev/null | wc -l`);
+    expect(out).toBe("0\na.txt big old.txt sub \nremote\n3145728\n0\n0\n");
+    expect(readFileSync(join(dir, "fs/old.txt"), "utf8")).toBe("new\n");
+    expect(existsSync(join(dir, "fs/a.txt"))).toBe(false);
+    expect(readFileSync(join(dir, "fs/made/big2")).equals(Buffer.alloc(3 << 20, 7))).toBe(true);
   }, 180_000);
 
   it("shares one connection through a ControlMaster that persists, and goes to the background with -f", async () => {
