@@ -306,6 +306,19 @@
       #desktop[data-auto-bars] .window.barred.no-hbar > .content, #desktop[data-auto-bars] .window.barred.no-hbar > .vbar { grid-row-end: span 2; }
       #desktop[data-auto-bars] .window.barred.no-vbar:not(.no-hbar) > .hbar { grid-column: 1; }
       #desktop[data-auto-bars] .window.barred.no-vbar.no-hbar > .resize { position: absolute; grid-column: auto; grid-row: auto; width: 17px; height: 17px; z-index: 1; }
+      /* Furniture its owner left out (set-furniture, desktop 0.35.0: a RISC OS window drawn from its flags). Without a title
+         bar there is none of its tools; the iconise icon goes with the close icon. A bar left out is laid out as one with
+         everything in view, above; the adjust size icon left out gives its corner to the bar beside it. */
+      #desktop .window.without-title > .titlebar, #desktop .window.without-back .titlebar .back, #desktop .window.without-close .titlebar .close,
+      #desktop .window.without-close .titlebar .iconise, #desktop .window.without-toggle .titlebar .toggle, #desktop .window.without-resize > .resize,
+      #desktop .window.barred.without-vbar > .vbar, #desktop .window.barred.without-hbar > .hbar { display: none; }
+      #desktop .window.barred.without-vbar > .content { grid-column: 1 / 3; }
+      #desktop .window.barred.without-vbar { grid-template-columns: minmax(0, 1fr) auto; }
+      #desktop .window.barred.without-hbar > .content, #desktop .window.barred.without-hbar > .vbar { grid-row-end: span 2; }
+      #desktop .window.barred.without-hbar:not(.without-vbar):not(.without-resize) > .vbar { margin-bottom: var(--scroll-width); }
+      #desktop .window.barred.without-vbar.without-resize:not(.without-hbar) > .hbar { grid-column: 1 / 3; }
+      #desktop .window.barred.without-hbar.without-resize:not(.without-vbar) > .vbar { margin-bottom: 0; }
+      #desktop .window.barred.without-vbar.without-hbar > .resize { position: absolute; grid-column: auto; grid-row: auto; width: 17px; height: 17px; z-index: 1; }
       /* A terminal scrolls up and down only: its one bar ends at the adjust size icon. (The emulator's own bar is not shown.) */
       .window[data-kind="terminal"] > .hbar, .window[data-kind="terminal"] .xterm-scrollable-element > .scrollbar { display: none; }
       .window[data-kind="terminal"] > .vbar { margin-bottom: var(--scroll-width); }

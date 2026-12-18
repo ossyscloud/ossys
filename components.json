@@ -60,7 +60,7 @@
   },
   "ossys-iconsets": {
     "repository": "https://github.com/ossyscloud/ossys-iconsets",
-    "commit": "a313e0e7e025a3fb231477002382ed3236404596",
+    "commit": "37aa741400d7bb0561b1c321f9eed57c78707bf8",
     "licence": "GPL-3.0-only",
     "required": false,
     "needs": [
@@ -69,7 +69,7 @@
   },
   "ossys-riscos": {
     "repository": "https://github.com/ossyscloud/ossys-riscos",
-    "commit": "a6c7d98edb9041a17273d0c0cc0ec59c4b4ecdb8",
+    "commit": "4ddba3115d8b3f4dcf306526a68f232284fb71ff",
     "licence": "BSD-3-Clause",
     "required": false,
     "needs": [

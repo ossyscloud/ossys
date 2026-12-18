@@ -2,7 +2,7 @@
 // each, and a queue of events per owner. The screen (the page) draws them and does the moving,
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
-import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFormOptions, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFormOptions, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand } from "./screen.ts";
 import { checkpointOf, snapshotKey, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
@@ -101,8 +101,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.38.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.34.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
+    title: "Wimp", version: "0.39.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.35.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -288,6 +288,13 @@ export default {
         const under = parent ? windows.get(parent) : undefined;
         if (!this.open || !this.popup || (parent && (!under || !under.open || under.popup || under.owner !== this.owner || under === this))) return false;
         screen({ type: "window-pane", id: this.number, parent });
+        return true;
+      }
+      /** Which of its furniture a canvas shows, tool by tool (desktop 0.35.0; a RISC OS window's flags). */
+      setFurniture(furniture: DesktopFurniture): boolean {
+        if (!this.open || this.kind !== "canvas" || !this.managed || this.popup) return false;
+        const { title, back, close, toggle, vertical, horizontal, resize } = furniture;
+        screen({ type: "window-furniture", id: this.number, furniture: { title, back, close, toggle, vertical, horizontal, resize } });
         return true;
       }
       iconise() { if (this.open && !this.popup) display?.send({ type: "window-act", id: this.number, act: "iconise" }); }
@@ -1592,7 +1599,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.34.0": {
+        "ossys:desktop/wimp@0.35.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)

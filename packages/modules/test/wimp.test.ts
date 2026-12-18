@@ -483,7 +483,7 @@ describe("Wimp", () => {
     expect(await next()).toMatchObject({ kind: "menu-choice", index: 0, x: 0 });
   });
 
-  it("desktop 0.29.0: a canvas a press does not raise, whose focus does not either; a pane stacked with its window; a menu at a place", async () => {
+  it("desktop 0.29.0: a canvas a press does not raise, whose focus does not either; a pane stacked with its window; a menu at a place; furniture chosen (0.35.0)", async () => {
     const win = await wimp.createCanvasWithAsync("Doc", 300, 200, { placed: true, x: 10, y: 20, popup: false, transientFor: 0 });
     if (!win.ok) throw new Error(win.error);
     const id = await win.value.idAsync();
@@ -501,6 +501,11 @@ describe("Wimp", () => {
     expect(await pane.value.setPaneOfAsync(id)).toBe(true);
     expect(host.displayed.at(-1)).toEqual({ type: "window-pane", id: paneId, parent: id });
     expect(await pane.value.setPaneOfAsync(0)).toBe(true);
+    // (desktop 0.35.0: an ordinary canvas shows only the furniture its owner names; a popup has none to choose.)
+    const bare = { title: false, back: false, close: false, toggle: false, vertical: false, horizontal: true, resize: false };
+    expect(await win.value.setFurnitureAsync(bare)).toBe(true);
+    expect(host.displayed.at(-1)).toEqual({ type: "window-furniture", id, furniture: bare });
+    expect(await pane.value.setFurnitureAsync(bare)).toBe(false);
     const entry = { text: "Info", info: [], parent: -1, disabled: false, field: undefined, ticked: false, keys: "", separator: false };
     expect(await wimp.showMenuAtAsync(100, 200, "Draw", [entry])).toEqual({ ok: true, value: undefined });
     expect(host.displayed.at(-1)).toMatchObject({ type: "menu-show-at", x: 100, y: 200, title: "Draw", entries: [{ text: "Info", field: null }] });

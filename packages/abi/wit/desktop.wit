@@ -1,4 +1,4 @@
-package ossys:desktop@0.34.0;
+package ossys:desktop@0.35.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -440,6 +440,21 @@ interface wimp {
     bell: bool,
   }
 
+  /// Which of its furniture a canvas window shows (window.set-furniture; desktop 0.35.0), as a
+  /// RISC OS window's flags say tool by tool. Without `title` there is no title bar at all, and
+  /// so no back, close or toggle size icon either: the window is moved only by its owner. The
+  /// iconise icon goes with the close icon. `vertical` and `horizontal` are the scroll bars of a
+  /// work area (set-extent), `resize` the adjust size icon.
+  record furniture {
+    title: bool,
+    back: bool,
+    close: bool,
+    toggle: bool,
+    vertical: bool,
+    horizontal: bool,
+    resize: bool,
+  }
+
   /// A window on the desktop. Dropping it closes the window.
   resource window {
     id: func() -> u32;
@@ -685,6 +700,13 @@ interface wimp {
     /// its workspace and is hidden while it is iconised. 0 puts it back above every window. False if
     /// this is not such a popup or `parent` is not such a window.
     set-pane-of: func(parent: u32) -> bool;
+    /// For a canvas made with create-canvas-with that is not a popup (desktop 0.35.0): shows only
+    /// the furniture `furniture` names, the rest hidden, as a RISC OS window is drawn from its
+    /// flags (a pane with a scroll bar and no title bar). At first a window has all of it. The
+    /// user's own choices still apply on top (a theme without an iconise icon, scroll bars only
+    /// when needed), and set-fixed still hides the scroll bars, the adjust size icon and the
+    /// toggle size icon. False, changing nothing, for any other window.
+    set-furniture: func(furniture: furniture) -> bool;
     /// Brings the window to the front, without the keyboard.
     raise: func();
     /// Brings the window to the front (its workspace shown, back from being iconised) with the

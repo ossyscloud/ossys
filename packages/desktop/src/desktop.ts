@@ -1617,6 +1617,17 @@ export class Desktop {
         return this.#resizers.get(command.id)?.();
       }
       case "window-pane": return this.#setPane(command.id, command.parent);
+      case "window-furniture": {
+        // (Each tool the owner leaves out is hidden, as a RISC OS window's flags leave it out: desktop 0.35.0.)
+        const win = this.#open.get(command.id);
+        if (!win || win.el.dataset.kind !== "canvas" || win.el.classList.contains("popup")) return;
+        // (Its contents stay where they are: a title bar taken away does not move them up.)
+        const f = command.furniture, at = win.el.hidden ? undefined : this.#contentsAt(win);
+        for (const [name, on] of [["title", f.title], ["back", f.back], ["close", f.close], ["toggle", f.toggle], ["vbar", f.vertical], ["hbar", f.horizontal], ["resize", f.resize]] as const) win.el.classList.toggle(`without-${name}`, !on);
+        win.bars?.();
+        if (at) this.#placeContents(command.id, at.x, at.y);
+        return;
+      }
       case "menu-show-at": {
         const room = this.#windows.getBoundingClientRect();
         this.#menuAt = { x: room.left / this.#scale + command.x, y: room.top / this.#scale + command.y };
@@ -2857,7 +2868,8 @@ export class Desktop {
       // (For "Scroll bars only when needed": a bar with everything in view. Not a terminal's or a document's, whose
       // bars are laid out their own way, and whose width a terminal's lines are counted from.) Which bars show is
       // settled first: a slider is measured against its trough as laid out with them, not as it was, hidden or not.
-      const alls = sides.map((s) => s.size() <= s.view() + 1);
+      // (A bar its owner left out, set-furniture, counts as one with everything in view.)
+      const alls = sides.map((s) => s.size() <= s.view() + 1 || el.classList.contains(s.vertical ? "without-vbar" : "without-hbar"));
       sides.forEach((s, i) => el.classList.toggle(s.vertical ? "no-vbar" : "no-hbar", alls[i]! && el.dataset.kind !== "terminal" && el.dataset.kind !== "document"));
       sides.forEach((s) => {
         const room = s.vertical ? s.trough.clientHeight : s.trough.clientWidth;
@@ -3265,6 +3277,7 @@ export class Desktop {
     this.#live.set(id, live);
     // (Nothing scrolls in a canvas, so its sliders fill their troughs: all of it is in view, unless its owner gives it a work area.)
     const bars = how.popup ? undefined : this.#bars(el, content);
+    win.bars = bars;
     if (how.x === undefined && !how.popup) {
       // Where the desktop chose, kept in the windows' room (not under the icon bar), as a form is: moved up and left if it would run off.
       const roomW = this.#windows.clientWidth, roomH = this.#windows.clientHeight;
