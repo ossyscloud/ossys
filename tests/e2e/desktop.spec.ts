@@ -1263,6 +1263,8 @@ test("a surface window scaled to fit keeps its size, shows the picture larger, a
   await expect(win).toBeVisible({ timeout: 30_000 });
   const canvas = win.locator("canvas");
   await expect(win).toHaveClass(/fit/);
+  await expect(win.locator(".vbar")).toBeHidden();
+  await expect(win.locator(".hbar")).toBeHidden();
   const grip = (await win.locator(".resize").boundingBox())!;
   await page.mouse.move(grip.x + 8, grip.y + 8);
   await page.mouse.down();

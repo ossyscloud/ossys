@@ -319,6 +319,11 @@
       #desktop .window.barred.without-vbar.without-resize:not(.without-hbar) > .hbar { grid-column: 1 / 3; }
       #desktop .window.barred.without-hbar.without-resize:not(.without-vbar) > .vbar { margin-bottom: 0; }
       #desktop .window.barred.without-vbar.without-hbar > .resize { position: absolute; grid-column: auto; grid-row: auto; width: 17px; height: 17px; z-index: 1; }
+      /* A canvas scaled to fit has nothing to scroll: no bars, the picture takes their room, and the adjust size icon sits over the corner. */
+      #desktop .window.barred.fit > .vbar, #desktop .window.barred.fit > .hbar { display: none; }
+      #desktop .window.barred.fit { grid-template-columns: minmax(0, 1fr) auto; }
+      #desktop .window.barred.fit > .content { grid-column: 1 / 3; grid-row-end: span 2; }
+      #desktop .window.barred.fit > .resize { position: absolute; grid-column: auto; grid-row: auto; width: 17px; height: 17px; z-index: 1; }
       /* A terminal scrolls up and down only: its one bar ends at the adjust size icon. (The emulator's own bar is not shown.) */
       .window[data-kind="terminal"] > .hbar, .window[data-kind="terminal"] .xterm-scrollable-element > .scrollbar { display: none; }
       .window[data-kind="terminal"] > .vbar { margin-bottom: var(--scroll-width); }
