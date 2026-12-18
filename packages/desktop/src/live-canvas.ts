@@ -85,6 +85,8 @@ export class LiveCanvas {
   raw = false;
   #wantsText = false;
   #area: HTMLTextAreaElement | null = null;
+  /** When the middle button was last pressed: a paste the browser makes for it (the primary selection, on Linux) is no typing. */
+  #middleAt = -Infinity;
   /** Keys held down (by code), for key-ups when the keyboard goes elsewhere. */
   readonly #held = new Set<string>();
   /** Buttons held (the DOM's bits), and the click count of the last press. */
@@ -399,7 +401,14 @@ export class LiveCanvas {
       this.#input("text", { text: area.value });
       area.value = "";
     };
-    area.addEventListener("input", (e) => { if (!(e as InputEvent).isComposing) typed(); });
+    // (The middle button is the program's own, Menu for RISC OS's: what the browser pastes for it, the primary selection or
+    // the desktop's clipboard in its place (the root's paste handler), is dropped.)
+    const middle = () => performance.now() - this.#middleAt < 1000;
+    area.addEventListener("paste", (e) => { if (middle()) { e.preventDefault(); e.stopPropagation(); area.value = ""; } });
+    area.addEventListener("input", (e) => {
+      if ((e as InputEvent).inputType === "insertFromPaste" && middle()) { area.value = ""; return; }
+      if (!(e as InputEvent).isComposing) typed();
+    });
     area.addEventListener("compositionend", typed);
     this.#listen(area);
     return area;
@@ -503,6 +512,7 @@ export class LiveCanvas {
     el.addEventListener("pointerdown", (e) => {
       if (!raw()) return;
       e.preventDefault();
+      if (e.button === 1) this.#middleAt = performance.now();
       // Held while a button is: a drag that leaves the window still belongs to it.
       try { el.setPointerCapture(e.pointerId); } catch { /* (gone) */ }
       if (!grabbing && this.#host.takesFocus?.() !== false) this.focusTarget.focus();
