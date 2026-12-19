@@ -443,6 +443,8 @@ interface OpenFile {
   noPoll?: boolean;
   /** Set once the object has answered that it has no `sync`: its filing system writes at once (all but CloudFS). */
   noSync?: boolean;
+  /** Set once the object has answered that it has no `read-at`: pread then seeks, reads and seeks back. */
+  noReadAt?: boolean;
   /** What its last fstat said of it (device, inode, size): FICLONE's checks read it rather than ask again. */
   seen?: { dev: bigint; ino: bigint; size: bigint };
   /** Made up by this personality (the directory /proc/self/fd): no handle, and nothing to pass on to a child. */
@@ -4081,6 +4083,34 @@ export class Posix {
     return { done, error: 0 };
   }
 
+  /**
+   * Reads a regular file at `offset` into memory at `ptr`, in one call and with the position untouched (`read-at`).
+   * Seeking, reading and seeking back are three calls that another process sharing the open file (a fork's child)
+   * can come between, taking the wrong bytes. A short read ends it, unless `whole` (a mapping: only the end of the file does). Null where the object has no such call (remembered), or is no regular
+   * file: the caller then does it that way.
+   */
+  #readAtOffset(f: OpenFile, ptr: number, len: number, offset: bigint, whole = false): number | null {
+    if (f.noReadAt || f.sock || f.dsp || f.events || this.#kind(f) !== "regular") return null;
+    if (offset < 0n) return -E.INVAL;
+    let got = 0;
+    while (got < len) {
+      const want = Math.min(whole ? 512 * 1024 : CHUNK, len - got);
+      let r;
+      try {
+        r = f.desc.readAt(offset + BigInt(got), want);
+      } catch (e) {
+        if (!(e instanceof CallError && e.status === "no-such-method")) throw e;
+        f.noReadAt = true;
+        return got > 0 ? got : null;
+      }
+      if (!r.ok) return got > 0 ? got : fail(r.error);
+      this.#bytes(ptr + got, r.value.length).set(r.value);
+      got += r.value.length;
+      if (whole ? r.value.length === 0 : r.value.length < want) break;
+    }
+    return got;
+  }
+
   /** Reads or writes at an offset without moving the file position, as pread and pwrite do. */
   #positioned(fd: number, lo: number, hi: number, io: () => number): number {
     const entry = this.#fds.get(fd);
@@ -5873,6 +5903,8 @@ export class Posix {
   /** Reads a file from `offset` into memory at `at`, up to `size` bytes (what lies past its end stays zero), leaving its position as it was. */
   #readInto(f: OpenFile, offset: bigint, at: number, size: number): number {
     const MAP_CHUNK = 512 * 1024;
+    const direct = this.#readAtOffset(f, at, size, offset, true);
+    if (direct !== null) return direct < 0 ? direct : 0;
     const before = f.desc.seek(0n, "cur");
     if (!before.ok) return fail(before.error);
     try {
@@ -6712,7 +6744,14 @@ export class Posix {
         }
         return total;
       }
-      case SYS.pread64: return this.#positioned(a, d, e, () => this.#read(a, b, c));
+      case SYS.pread64: {
+        const entry = this.#fds.get(a);
+        if (entry) {
+          const got = this.#readAtOffset(entry.file, b, c, (BigInt(e) << 32n) | BigInt(d >>> 0));
+          if (got !== null) return got;
+        }
+        return this.#positioned(a, d, e, () => this.#read(a, b, c));
+      }
       case SYS.pwrite64: return this.#positioned(a, d, e, () => this.#write(a, b, c));
       case SYS.openat: return this.#openat(a, b, c, d);
       case SYS.close: return this.#close(a);
@@ -7133,6 +7172,20 @@ export class Posix {
         const io = (ptr: number, len: number) => (reading ? this.#read(a, ptr, len) : this.#write(a, ptr, len));
         if ((n === SYS_RARE.preadv2 || n === SYS_RARE.pwritev2) && d === -1 && e === -1) return vec(io);
         if (e < 0) return -E.INVAL;
+        const entry = reading ? this.#fds.get(a) : undefined;
+        if (entry) {
+          // (Blink's pread is a preadv of one vector.)
+          const at = (BigInt(e) << 32n) | BigInt(d >>> 0);
+          let total = 0, answered = true;
+          for (const x of this.#iovecs(b, c)) {
+            const got = this.#readAtOffset(entry.file, x.ptr, x.len, at + BigInt(total));
+            if (got === null) { answered = total > 0; break; }
+            if (got < 0) return total > 0 ? total : got;
+            total += got;
+            if (got < x.len) break;
+          }
+          if (answered) return total;
+        }
         return this.#positioned(a, d, e, () => vec(io));
       }
       case SYS_RARE.sendfile64: {

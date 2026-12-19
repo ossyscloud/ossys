@@ -90,7 +90,7 @@ export class Sys {
 
   /** A handle of the process's as a descriptor. */
   descriptor(handle: number): FsDescriptor {
-    return this.client.wrap("ossys:fs/types@0.6.0#descriptor", handle) as unknown as FsDescriptor;
+    return this.client.wrap("ossys:fs/types@0.7.0#descriptor", handle) as unknown as FsDescriptor;
   }
 
   /** What exec passed on from the program before (the POSIX personality's state, JSON): close-on-exec handles, the umask, what is ignored. */

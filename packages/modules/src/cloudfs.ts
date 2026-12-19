@@ -1794,26 +1794,33 @@ export class CloudFile implements FsDescriptorImpl {
   constructor(tree: CloudTree, node: FileNode, flags: number) { this.tree = tree; this.node = node; this.flags = flags; }
 
   async read(len: number): Promise<Result<Uint8Array, FsErrno>> {
+    const r = await this.#slice(this.#pos, len);
+    if (r.ok) this.#pos += r.value.length;
+    return r;
+  }
+
+  /** As `read`, from `offset`, leaving the position alone. */
+  readAt(offset: bigint, len: number): Promise<Result<Uint8Array, FsErrno>> {
+    return this.#slice(Number(offset), len);
+  }
+
+  async #slice(pos: number, len: number): Promise<Result<Uint8Array, FsErrno>> {
     if (!(this.flags & F.read)) return err("badf");
     const f = this.node;
     if (!this.#reading) { this.#reading = true; this.tree.noteRead(f); }
-    if (this.#pos >= f.size) return ok(new Uint8Array(0));
+    if (pos >= f.size) return ok(new Uint8Array(0));
     if (this.tree.inPieces(f)) {
-      const at = Math.floor(this.#pos / RANGE) * RANGE;
+      const at = Math.floor(pos / RANGE) * RANGE;
       if (this.#piece?.at !== at) {
         const got = await this.tree.range(f, at, Math.min(at + RANGE, f.size));
         if (!got.ok) return got;
         this.#piece = { at, bytes: got.value };
       }
-      const out = this.#piece.bytes.slice(this.#pos - at, this.#pos - at + len);
-      this.#pos += out.length;
-      return ok(out);
+      return ok(this.#piece.bytes.slice(pos - at, pos - at + len));
     }
     const failed = await this.tree.load(f);
     if (failed) return err(failed);
-    const out = f.data!.slice(this.#pos, Math.min(f.size, this.#pos + len));
-    this.#pos += out.length;
-    return ok(out);
+    return ok(f.data!.slice(pos, Math.min(f.size, pos + len)));
   }
 
   async write(data: Uint8Array): Promise<Result<number, FsErrno>> {
@@ -1899,7 +1906,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.10.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.10.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     // (A process started, and the system's variables, only for an SSH folder's sshfs: looked up when one is first wanted.)
     exports: ["ossys:fs/cloud@0.3.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
   },

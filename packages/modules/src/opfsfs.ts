@@ -115,6 +115,17 @@ class OpfsFile implements FsDescriptorImpl {
     } catch (e) { return err(errno(e)); }
   }
 
+  /** As `read`, from `offset`, leaving the position alone. */
+  readAt(offset: bigint, len: number): Result<Uint8Array, FsErrno> {
+    if (!(this.#flags & FsOpenFlags.read)) return err("badf");
+    try {
+      const at = Number(offset);
+      const buf = new Uint8Array(Math.max(0, Math.min(len, this.#s.access.getSize() - at)));
+      const n = buf.length ? this.#s.access.read(buf, { at }) : 0;
+      return ok(buf.subarray(0, n));
+    } catch (e) { return err(errno(e)); }
+  }
+
   write(data: Uint8Array): Result<number, FsErrno> {
     if (!(this.#flags & FsOpenFlags.write)) return err("badf");
     try {
@@ -343,8 +354,8 @@ class OpfsDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "OPFSFS", version: "0.6.0", kind: "js", entry: "modules/opfsfs", isolation: "kernel",
-    exports: ["ossys:fs/filesystem@0.6.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "OPFSFS", version: "0.7.0", kind: "js", entry: "modules/opfsfs", isolation: "kernel",
+    exports: ["ossys:fs/filesystem@0.7.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx) {
     const storage = (globalThis as { navigator?: { storage?: { getDirectory?: () => Promise<FileSystemDirectoryHandle> } } }).navigator?.storage;
@@ -355,7 +366,7 @@ export default {
     const offered = await fileswitch.registerAsync("opfsfs", new OpfsDir(fs, [home], []) as never);
     if (!offered.ok) throw new Error(`FileSwitch refused the registration (${offered.error})`);
     return {
-      exports: { "ossys:fs/filesystem@0.6.0": { root: () => ok(new OpfsDir(fs, [home], [])) } },
+      exports: { "ossys:fs/filesystem@0.7.0": { root: () => ok(new OpfsDir(fs, [home], [])) } },
       async final() {
         await fileswitch.unregisterAsync("opfsfs");
         fs.closeAll();

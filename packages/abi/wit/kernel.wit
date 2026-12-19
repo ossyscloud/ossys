@@ -69,7 +69,7 @@ interface core {
 
 interface process {
   use core.{error};
-  use ossys:fs/types@0.6.0.{descriptor};
+  use ossys:fs/types@0.7.0.{descriptor};
 
   record preopen {
     name: string,
@@ -342,7 +342,7 @@ interface process {
 
 interface modules {
   use core.{error};
-  use ossys:fs/types@0.6.0.{descriptor};
+  use ossys:fs/types@0.7.0.{descriptor};
 
   record module-info {
     title: string,

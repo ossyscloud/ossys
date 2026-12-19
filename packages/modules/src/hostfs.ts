@@ -70,6 +70,14 @@ class BlobFile implements FsDescriptorImpl {
       return ok(out);
     } catch (e) { return err(errnoOf(e)); }
   }
+  /** As `read`, from `offset`, leaving the position alone. */
+  async readAt(offset: bigint, len: number): Promise<Result<Uint8Array, FsErrno>> {
+    if (offset >= BigInt(this.blob.size)) return ok(new Uint8Array(0));
+    try {
+      const at = Number(offset);
+      return ok(new Uint8Array(await this.blob.slice(at, at + len).arrayBuffer()));
+    } catch (e) { return err(errnoOf(e)); }
+  }
   seek(offset: bigint, whence: "set" | "cur" | "end"): Result<bigint, FsErrno> {
     const to = (whence === "set" ? 0n : whence === "cur" ? BigInt(this.#pos) : BigInt(this.blob.size)) + offset;
     if (to < 0n) return err("inval");
@@ -485,7 +493,7 @@ export class HostDir implements FsDescriptorImpl {
 export default {
   manifest: {
     // In a worker of its own: the user's files are read there, by the browser, and nothing in it can hold up the kernel.
-    title: "HostFS", version: "0.1.6", kind: "js", entry: "modules/hostfs", isolation: "worker",
+    title: "HostFS", version: "0.1.7", kind: "js", entry: "modules/hostfs", isolation: "worker",
     exports: ["ossys:fs/host@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {

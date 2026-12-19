@@ -549,7 +549,7 @@ class TreeDir implements FsDescriptorImpl {
   /** A mount point (or a directory above one) exists: mkdir says so, as Linux does, rather than busy. */
   async createDirAt(path: string, mode: number, caller?: Caller) {
     const r = await this.#change(path, caller, (root, rel) => root.createDirAtAsync(rel, mode));
-    return !r.ok && r.error === "busy" ? err("exist") : r;
+    return !r.ok && r.error === "busy" ? err("exist" as const) : r;
   }
   unlinkAt(path: string, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.unlinkAtAsync(rel)); }
   removeDirAt(path: string, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.removeDirAtAsync(rel)); }
@@ -638,8 +638,8 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.6.2", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
-    exports: ["ossys:fs/fileswitch@0.6.0", "ossys:fs/locks@0.6.0"], imports: [],
+    title: "FileSwitch", version: "0.7.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    exports: ["ossys:fs/fileswitch@0.7.0", "ossys:fs/locks@0.7.0"], imports: [],
     commands: [
       { name: "mounts", syntax: "*mounts", help: "Lists what is mounted where." },
       { name: "mount", syntax: "*mount <path> <filing system> [ro]", help: "Mounts a filing system at a path.", trusted: true },
@@ -702,7 +702,7 @@ export default {
 
     return {
       exports: {
-        "ossys:fs/fileswitch@0.6.0": {
+        "ossys:fs/fileswitch@0.7.0": {
           root: () => ok(new TreeDir(fsw, [])),
           register(name, root, caller) {
             if (!/^[a-z][a-z0-9-]*$/.test(name)) return err("inval");
@@ -733,7 +733,7 @@ export default {
           watcher: () => new Watcher((path, follow, caller) => tree.resolveWatch(path, follow, caller)) as never,
         },
         // Advisory locks, for every filing system, by file identity.
-        "ossys:fs/locks@0.6.0": createLocks(),
+        "ossys:fs/locks@0.7.0": createLocks(),
       },
       async command(name, tail, out) {
         const [a = "", b = "", c = ""] = tail.split(/\s+/);

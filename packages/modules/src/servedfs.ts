@@ -364,6 +364,11 @@ class ServedWriter implements FsDescriptorImpl {
     this.#pos += out.length;
     return ok(out);
   }
+  /** As `read`, from `offset`, leaving the position alone. */
+  readAt(offset: bigint, len: number): Result<Uint8Array, FsErrno> {
+    const at = offset > BigInt(this.#size) ? this.#size : Number(offset);
+    return ok(this.#data.slice(at, Math.min(at + len, this.#size)));
+  }
   seek(offset: bigint, whence: "set" | "cur" | "end"): Result<bigint, FsErrno> {
     const to = (whence === "set" ? 0n : whence === "cur" ? BigInt(this.#pos) : BigInt(this.#size)) + offset;
     if (to < 0n) return err("inval");
@@ -529,7 +534,7 @@ export function mountName(asked: string): string {
 export default {
   manifest: {
     // In a worker of its own: on no other filing system's path, and waiting on programs that may be slow to answer.
-    title: "ServedFS", version: "0.3.0", kind: "js", entry: "modules/servedfs", isolation: "worker",
+    title: "ServedFS", version: "0.3.1", kind: "js", entry: "modules/servedfs", isolation: "worker",
     exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:net/local@0.2"],
     commands: [
       { name: "servefs", syntax: "*servefs <@socket> <name> [-rw] [-at <path>] [-open [<path>]]  or  *servefs -open <directory in a served tree>", help: "Mounts at /tmp/served/<name> the tree the program listening on the abstract socket serves, for as long as it keeps the connection: read-only, or with -rw taking changes, which the program makes; with -at, at that path instead, where nothing is or over an empty directory; with -open, shows it (or a directory in it) in a viewer. -open alone shows a directory of a tree mounted already." },

@@ -264,6 +264,18 @@ export class MemDescriptor implements FsDescriptorImpl {
     return ok(out);
   }
 
+  /** As `read`, from `offset`, leaving the position alone. */
+  readAt(offset: bigint, len: number): Result<Uint8Array, FsErrno> {
+    const n = this.#node;
+    if (n.kind !== "regular") return err(n.kind === "directory" ? "isdir" : "nxio");
+    if (!(this.#flags & FsOpenFlags.read)) return err("badf");
+    const at = offset > BigInt(n.size) ? n.size : Number(offset);
+    const out = n.data.slice(at, Math.min(n.size, at + len));
+    if (n.atime <= n.mtime) n.atime = now();
+    if (this.#fs.watching) this.#changed(K.access);
+    return ok(out);
+  }
+
   write(data: Uint8Array): Result<number, FsErrno> {
     const n = this.#node;
     if (n.kind !== "regular") return err(n.kind === "directory" ? "isdir" : "nxio");
@@ -557,8 +569,8 @@ export class MemDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "MemFS", version: "0.6.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
-    exports: ["ossys:fs/filesystem@0.6.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "MemFS", version: "0.7.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
+    exports: ["ossys:fs/filesystem@0.7.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {
     // One separate tree per name. With no argument there is a single one, called "memfs".
@@ -586,7 +598,7 @@ export default {
       // Each volume is an area of memory, as the RAM disc was on RISC OS.
       areas: () => volumes.map((v) => ({ name: v.name, bytes: size(v.fs.root) })),
       exports: {
-        "ossys:fs/filesystem@0.6.0": { root: () => ok(rootOf(volumes[0]!.fs)) },
+        "ossys:fs/filesystem@0.7.0": { root: () => ok(rootOf(volumes[0]!.fs)) },
       },
     };
   },

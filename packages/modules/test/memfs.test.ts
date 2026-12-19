@@ -44,6 +44,18 @@ describe("MemFS", () => {
     expect(await f.statAsync()).toMatchObject({ ok: true, value: { kind: "regular", size: 11n, mode: 0o644 } });
   });
 
+  it("reads at an offset in one call, leaving the position alone", async () => {
+    const f = await open("r.txt", read | write | create);
+    await f.writeAsync(enc("0123456789"));
+    await f.seekAsync(2n, "set");
+    expect(dec(((await f.readAtAsync(5n, 3)) as { value: Uint8Array }).value)).toBe("567");
+    expect(((await f.readAtAsync(8n, 100)) as { value: Uint8Array }).value).toHaveLength(2);
+    expect(((await f.readAtAsync(50n, 4)) as { value: Uint8Array }).value).toHaveLength(0);
+    expect(dec(((await f.readAsync(2)) as { value: Uint8Array }).value)).toBe("23");
+    const w = await open("r.txt", write);
+    expect(await w.readAtAsync(0n, 1)).toEqual({ ok: false, error: "badf" });
+  });
+
   it("shares content between descriptors but not positions", async () => {
     const a = await open("f", write | create);
     const b = await open("f", read);

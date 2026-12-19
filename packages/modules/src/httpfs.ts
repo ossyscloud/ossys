@@ -199,6 +199,14 @@ class ImageDescriptor implements FsDescriptorImpl {
     return ok(out);
   }
 
+  /** As `read`, from `offset`, leaving the position alone. */
+  async readAt(offset: bigint, len: number): Promise<Result<Uint8Array, FsErrno>> {
+    const data = await this.#data();
+    if (!data.ok) return data;
+    const at = offset > BigInt(data.value.length) ? data.value.length : Number(offset);
+    return ok(data.value.slice(at, at + len));
+  }
+
   seek(offset: bigint, whence: "set" | "cur" | "end"): Result<bigint, FsErrno> {
     if (this.#node.kind !== "regular") return err(this.#node.kind === "directory" ? "isdir" : "inval");
     const from = whence === "set" ? 0n : whence === "cur" ? BigInt(this.#pos) : BigInt(this.#node.file.size);
@@ -273,8 +281,8 @@ class ImageDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "HTTPFS", version: "0.6.0", kind: "js", entry: "modules/httpfs", isolation: "kernel",
-    exports: ["ossys:fs/filesystem@0.6.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "HTTPFS", version: "0.7.0", kind: "js", entry: "modules/httpfs", isolation: "kernel",
+    exports: ["ossys:fs/filesystem@0.7.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {
     // The image's URL, then the user's groups as `groups=<name>.<gid>+...`, and the hash of the manifest
@@ -289,7 +297,7 @@ export default {
     const offered = await fileswitch.registerAsync("httpfs", new ImageDescriptor(fs, fs.root) as never);
     if (!offered.ok) throw new Error(`FileSwitch refused the registration (${offered.error})`);
     return {
-      exports: { "ossys:fs/filesystem@0.6.0": { root: () => ok(new ImageDescriptor(fs, fs.root)) } },
+      exports: { "ossys:fs/filesystem@0.7.0": { root: () => ok(new ImageDescriptor(fs, fs.root)) } },
       async final() { await fileswitch.unregisterAsync("httpfs"); },
     };
   },
