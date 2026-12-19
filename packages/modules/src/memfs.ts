@@ -281,14 +281,30 @@ export class MemDescriptor implements FsDescriptorImpl {
     if (n.kind !== "regular") return err(n.kind === "directory" ? "isdir" : "nxio");
     if (!(this.#flags & FsOpenFlags.write)) return err("badf");
     if (this.#flags & FsOpenFlags.append) this.#pos = n.size;
+    const r = this.#store(data, this.#pos);
+    if (r.ok) this.#pos += r.value;
+    return r;
+  }
+
+  /** As `write`, at `offset` (at the end of a file opened for appending, as Linux's pwrite does), leaving the position alone. */
+  writeAt(offset: bigint, data: Uint8Array): Result<number, FsErrno> {
+    const n = this.#node;
+    if (n.kind !== "regular") return err(n.kind === "directory" ? "isdir" : "nxio");
+    if (!(this.#flags & FsOpenFlags.write)) return err("badf");
+    if (offset > MAX_OFFSET) return err("inval");
+    return this.#store(data, this.#flags & FsOpenFlags.append ? n.size : Number(offset));
+  }
+
+  #store(data: Uint8Array, pos: number): Result<number, FsErrno> {
+    const n = this.#node as FileNode;
     // Like a full disc: what fits is written, and the next write gets `nospc`.
     const counted = n.links > 0;
-    const growth = Math.max(0, this.#pos + data.length - n.size);
+    const growth = Math.max(0, pos + data.length - n.size);
     const allowed = counted ? this.#fs.room(growth) : growth;
     // (Nothing is written if not even the hole before it fits.)
-    if (this.#pos + data.length > MAX_FILE || (growth > 0 && allowed === 0) || (growth > allowed && growth - allowed >= data.length)) return err("nospc");
+    if (pos + data.length > MAX_FILE || (growth > 0 && allowed === 0) || (growth > allowed && growth - allowed >= data.length)) return err("nospc");
     if (allowed < growth) data = data.subarray(0, data.length - (growth - allowed));
-    const end = this.#pos + data.length;
+    const end = pos + data.length;
     if (end > n.data.length) {
       try {
         const grown = new Uint8Array(Math.max(end, Math.min(n.data.length * 2, this.#fs.limit), 256));
@@ -298,8 +314,7 @@ export class MemDescriptor implements FsDescriptorImpl {
         return err("nospc");
       }
     }
-    n.data.set(data, this.#pos);
-    this.#pos = end;
+    n.data.set(data, pos);
     if (end > n.size) { if (counted) this.#fs.used += end - n.size; n.size = end; }
     n.mtime = now();
     if (this.#fs.watching) this.#changed(K.modify);
@@ -569,8 +584,8 @@ export class MemDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "MemFS", version: "0.7.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
-    exports: ["ossys:fs/filesystem@0.7.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "MemFS", version: "0.8.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
+    exports: ["ossys:fs/filesystem@0.8.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {
     // One separate tree per name. With no argument there is a single one, called "memfs".
@@ -598,7 +613,7 @@ export default {
       // Each volume is an area of memory, as the RAM disc was on RISC OS.
       areas: () => volumes.map((v) => ({ name: v.name, bytes: size(v.fs.root) })),
       exports: {
-        "ossys:fs/filesystem@0.7.0": { root: () => ok(rootOf(volumes[0]!.fs)) },
+        "ossys:fs/filesystem@0.8.0": { root: () => ok(rootOf(volumes[0]!.fs)) },
       },
     };
   },

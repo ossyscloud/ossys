@@ -10,7 +10,7 @@ package ossys:system@0.4.0;
 /// at 0.1.0 beside system.wit's 1.1.0, as windows.wit does beside desktop.wit; 0.2.0 added `start-with`,
 /// 0.3.0 `adopt`, 0.4.0 `output-for`.)
 interface services {
-  use ossys:fs/types@0.7.0.{descriptor};
+  use ossys:fs/types@0.8.0.{descriptor};
 
   enum error {
     /// No service of that name is declared.
@@ -67,7 +67,7 @@ interface services {
 /// and modules may run.
 interface service-admin {
   use services.{error, service-info};
-  use ossys:fs/types@0.7.0.{descriptor};
+  use ossys:fs/types@0.8.0.{descriptor};
 
   /// Declares a service from a manifest (JSON text, as /sys/services/*.json holds) and starts it
   /// if its `start` says so (`boot`: at once once the system is up; `demand`: its sockets are

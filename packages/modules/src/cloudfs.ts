@@ -1828,17 +1828,31 @@ export class CloudFile implements FsDescriptorImpl {
     const f = this.node;
     if (!f.data) { const failed = await this.tree.load(f); if (failed) return err(failed); }
     if (this.flags & F.append) this.#pos = f.size;
-    const end = this.#pos + data.length;
+    this.#put(data, this.#pos);
+    this.#pos += data.length;
+    return ok(data.length);
+  }
+
+  /** As `write`, at `offset` (at the end of a file opened for appending, as Linux's pwrite does), leaving the position alone. */
+  async writeAt(offset: bigint, data: Uint8Array): Promise<Result<number, FsErrno>> {
+    if (!(this.flags & (F.write | F.append))) return err("badf");
+    const f = this.node;
+    if (!f.data) { const failed = await this.tree.load(f); if (failed) return err(failed); }
+    this.#put(data, this.flags & F.append ? f.size : Number(offset));
+    return ok(data.length);
+  }
+
+  #put(data: Uint8Array, pos: number): void {
+    const f = this.node;
+    const end = pos + data.length;
     if (end > f.data!.length) {
       const grown = new Uint8Array(Math.max(end, Math.min(f.data!.length * 2, end + 64 * 1024 * 1024), 4096));
       grown.set(f.data!.subarray(0, f.size));
       f.data = grown;
     }
-    f.data!.set(data, this.#pos);
-    this.#pos = end;
+    f.data!.set(data, pos);
     f.size = Math.max(f.size, end);
     this.tree.changed(f);
-    return ok(data.length);
   }
 
   seek(offset: bigint, whence: "set" | "cur" | "end"): Result<bigint, FsErrno> {
@@ -1906,7 +1920,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.10.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.10.2", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     // (A process started, and the system's variables, only for an SSH folder's sshfs: looked up when one is first wanted.)
     exports: ["ossys:fs/cloud@0.3.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
   },

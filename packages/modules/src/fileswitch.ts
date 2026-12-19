@@ -638,8 +638,8 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.7.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
-    exports: ["ossys:fs/fileswitch@0.7.0", "ossys:fs/locks@0.7.0"], imports: [],
+    title: "FileSwitch", version: "0.8.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    exports: ["ossys:fs/fileswitch@0.8.0", "ossys:fs/locks@0.8.0"], imports: [],
     commands: [
       { name: "mounts", syntax: "*mounts", help: "Lists what is mounted where." },
       { name: "mount", syntax: "*mount <path> <filing system> [ro]", help: "Mounts a filing system at a path.", trusted: true },
@@ -702,7 +702,7 @@ export default {
 
     return {
       exports: {
-        "ossys:fs/fileswitch@0.7.0": {
+        "ossys:fs/fileswitch@0.8.0": {
           root: () => ok(new TreeDir(fsw, [])),
           register(name, root, caller) {
             if (!/^[a-z][a-z0-9-]*$/.test(name)) return err("inval");
@@ -733,7 +733,7 @@ export default {
           watcher: () => new Watcher((path, follow, caller) => tree.resolveWatch(path, follow, caller)) as never,
         },
         // Advisory locks, for every filing system, by file identity.
-        "ossys:fs/locks@0.7.0": createLocks(),
+        "ossys:fs/locks@0.8.0": createLocks(),
       },
       async command(name, tail, out) {
         const [a = "", b = "", c = ""] = tail.split(/\s+/);

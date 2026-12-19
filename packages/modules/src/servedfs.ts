@@ -353,11 +353,19 @@ class ServedWriter implements FsDescriptorImpl {
 
   write(data: Uint8Array): Result<number, FsErrno> {
     if (this.#append) this.#pos = this.#size;
-    const end = this.#pos + data.length;
-    if (end > this.#size) this.#resized(end); else { this.#changed = true; this.#entry.node = { ...this.#entry.node, mtimeMs: BigInt(Date.now()) }; }
-    this.#data.set(data, this.#pos);
-    this.#pos = end;
+    this.#put(data, this.#pos);
+    this.#pos += data.length;
     return ok(data.length);
+  }
+  /** As `write`, at `offset` (at the end of a file opened for appending, as Linux's pwrite does), leaving the position alone. */
+  writeAt(offset: bigint, data: Uint8Array): Result<number, FsErrno> {
+    this.#put(data, this.#append ? this.#size : Number(offset));
+    return ok(data.length);
+  }
+  #put(data: Uint8Array, pos: number): void {
+    const end = pos + data.length;
+    if (end > this.#size) this.#resized(end); else { this.#changed = true; this.#entry.node = { ...this.#entry.node, mtimeMs: BigInt(Date.now()) }; }
+    this.#data.set(data, pos);
   }
   read(len: number): Result<Uint8Array, FsErrno> {
     const out = this.#data.slice(Math.min(this.#pos, this.#size), Math.min(this.#pos + len, this.#size));
@@ -534,7 +542,7 @@ export function mountName(asked: string): string {
 export default {
   manifest: {
     // In a worker of its own: on no other filing system's path, and waiting on programs that may be slow to answer.
-    title: "ServedFS", version: "0.3.1", kind: "js", entry: "modules/servedfs", isolation: "worker",
+    title: "ServedFS", version: "0.3.2", kind: "js", entry: "modules/servedfs", isolation: "worker",
     exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:net/local@0.2"],
     commands: [
       { name: "servefs", syntax: "*servefs <@socket> <name> [-rw] [-at <path>] [-open [<path>]]  or  *servefs -open <directory in a served tree>", help: "Mounts at /tmp/served/<name> the tree the program listening on the abstract socket serves, for as long as it keeps the connection: read-only, or with -rw taking changes, which the program makes; with -at, at that path instead, where nothing is or over an empty directory; with -open, shows it (or a directory in it) in a viewer. -open alone shows a directory of a tree mounted already." },

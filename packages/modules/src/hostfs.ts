@@ -107,6 +107,13 @@ class WritableFile implements FsDescriptorImpl {
     this.#size = Math.max(this.#size, this.#pos);
     return ok(data.length);
   }
+  /** As `write`, at `offset` (at the end of a file opened for appending, as Linux's pwrite does), leaving the position alone. */
+  async writeAt(offset: bigint, data: Uint8Array): Promise<Result<number, FsErrno>> {
+    const at = this.#append ? this.#size : Number(offset);
+    try { await this.stream.write({ type: "write", position: at, data }); } catch (e) { return err(errnoOf(e)); }
+    this.#size = Math.max(this.#size, at + data.length);
+    return ok(data.length);
+  }
   async setSize(size: bigint): Promise<Result<void, FsErrno>> {
     try { await this.stream.write({ type: "truncate", size: Number(size) }); } catch (e) { return err(errnoOf(e)); }
     this.#size = Number(size);
@@ -493,7 +500,7 @@ export class HostDir implements FsDescriptorImpl {
 export default {
   manifest: {
     // In a worker of its own: the user's files are read there, by the browser, and nothing in it can hold up the kernel.
-    title: "HostFS", version: "0.1.7", kind: "js", entry: "modules/hostfs", isolation: "worker",
+    title: "HostFS", version: "0.1.8", kind: "js", entry: "modules/hostfs", isolation: "worker",
     exports: ["ossys:fs/host@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {

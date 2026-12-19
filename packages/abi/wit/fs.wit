@@ -1,4 +1,4 @@
-package ossys:fs@0.7.0;
+package ossys:fs@0.8.0;
 
 interface types {
   enum errno {
@@ -372,6 +372,10 @@ interface types {
     /// other's seek (pread's three calls could). Where a filing system leaves it out the caller
     /// seeks, reads and seeks back.
     read-at: func(offset: u64, len: u32) -> result<list<u8>, errno>;
+    /// Optional: for files (fs 0.8.0). As `write`, but at `offset`, leaving the position as it was, in
+    /// one call, for the reason `read-at` is one. On a file opened for appending it writes at the end,
+    /// as Linux's pwrite does. Where a filing system leaves it out the caller seeks, writes and seeks back.
+    write-at: func(offset: u64, data: list<u8>) -> result<u32, errno>;
   }
 }
 

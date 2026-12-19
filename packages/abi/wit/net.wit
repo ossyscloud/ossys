@@ -332,7 +332,7 @@ interface network {
 /// and the other given to the caller of `connect`.
 interface local {
   use network.{error};
-  use ossys:fs/types@0.7.0.{descriptor, connection};
+  use ossys:fs/types@0.8.0.{descriptor, connection};
 
   /// Starts listening under `key` (a socket's name in the file tree is "fs:<device>:<inode>",
   /// an abstract name "@" and its bytes), for at most `backlog` connections waiting. `name` is

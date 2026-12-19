@@ -281,14 +281,14 @@ describe("ProcFS", () => {
     expect([...mem.keys()]).toEqual(["MemTotal", "MemFree", "MemAvailable", "Buffers", "Cached", "Shmem", "SwapTotal", "SwapFree"]);
 
     expect(await read("proc/cpuinfo")).toBe("processor\t: 0\nmodel name\t: WebAssembly (browser)\n\nprocessor\t: 1\nmodel name\t: WebAssembly (browser)\n\nprocessor\t: 2\nmodel name\t: WebAssembly (browser)\n");
-    expect(await read("proc/version")).toMatch(/^OSSys version 0\.7\.12 \(ossys@browser\) \(wasm32\) #1 [A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} [\d:]{8} GMT\n$/);
+    expect(await read("proc/version")).toMatch(/^OSSys version 0\.7\.13 \(ossys@browser\) \(wasm32\) #1 [A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} [\d:]{8} GMT\n$/);
   });
 
   it("gives the kernel's log as kmsg, as dmesg prints it with the level first", async () => {
     kernel.note("Tester", "a line\nand its second", 4);
     const text = await read("proc/kmsg");
     // (From the kernel's first line, and every module loaded.)
-    expect(text).toMatch(/^<5>\[ {4}0\.\d{6}\] Kernel: OSSys \S+, kernel 0\.7\.12, /);
+    expect(text).toMatch(/^<5>\[ {4}0\.\d{6}\] Kernel: OSSys \S+, kernel 0\.7\.13, /);
     expect(text).toMatch(/^<6>\[ *\d+\.\d{6}\] Kernel: loaded ProcFS \S+ \(in a worker of its own\)$/m);
     expect(text).toMatch(/^<4>\[ *\d+\.\d{6}\] Tester: a line\n<4>\[ *\d+\.\d{6}\] Tester: and its second\n$/m);
   });

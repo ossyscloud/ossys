@@ -56,6 +56,21 @@ describe("MemFS", () => {
     expect(await w.readAtAsync(0n, 1)).toEqual({ ok: false, error: "badf" });
   });
 
+  it("writes at an offset in one call, leaving the position alone, and at the end for a file opened for appending", async () => {
+    const f = await open("w.txt", read | write | create);
+    await f.writeAsync(enc("0123456789"));
+    await f.seekAsync(2n, "set");
+    expect(await f.writeAtAsync(5n, enc("abc"))).toEqual({ ok: true, value: 3 });
+    expect(await f.writeAtAsync(12n, enc("Z"))).toEqual({ ok: true, value: 1 });
+    expect(await f.statAsync()).toMatchObject({ ok: true, value: { size: 13n } });
+    expect(await f.seekAsync(0n, "cur")).toEqual({ ok: true, value: 2n });
+    expect(dec(((await f.readAtAsync(0n, 13)) as { value: Uint8Array }).value)).toBe("01234abc89\0\0Z");
+    const a = await open("w.txt", write | append);
+    expect(await a.writeAtAsync(0n, enc("END"))).toEqual({ ok: true, value: 3 });
+    expect(dec(((await f.readAtAsync(0n, 20)) as { value: Uint8Array }).value)).toBe("01234abc89\0\0ZEND");
+    expect(await (await open("w.txt", read)).writeAtAsync(0n, enc("x"))).toEqual({ ok: false, error: "badf" });
+  });
+
   it("shares content between descriptors but not positions", async () => {
     const a = await open("f", write | create);
     const b = await open("f", read);

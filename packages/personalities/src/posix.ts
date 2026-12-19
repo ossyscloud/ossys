@@ -445,6 +445,8 @@ interface OpenFile {
   noSync?: boolean;
   /** Set once the object has answered that it has no `read-at`: pread then seeks, reads and seeks back. */
   noReadAt?: boolean;
+  /** Set once the object has answered that it has no `write-at`: pwrite then seeks, writes and seeks back. */
+  noWriteAt?: boolean;
   /** What its last fstat said of it (device, inode, size): FICLONE's checks read it rather than ask again. */
   seen?: { dev: bigint; ino: bigint; size: bigint };
   /** Made up by this personality (the directory /proc/self/fd): no handle, and nothing to pass on to a child. */
@@ -4068,11 +4070,12 @@ export class Posix {
     let done = 0;
     while (done < count) {
       const want = Math.min(CHUNK, count - done);
-      const got = inAt === null ? this.#read(inFd, buf, want) : at(inFd, inAt, done, () => this.#read(inFd, buf, want));
+      const got = inAt === null ? this.#read(inFd, buf, want) : this.#readAtOffset(src.file, buf, want, inAt + BigInt(done)) ?? at(inFd, inAt, done, () => this.#read(inFd, buf, want));
       if (got < 0) return { done, error: got };
       if (got === 0) break;
       for (let put = 0; put < got;) {
-        const w = outAt === null ? this.#write(outFd, buf + put, got - put) : at(outFd, outAt, done + put, () => this.#write(outFd, buf + put, got - put));
+        const w = outAt === null ? this.#write(outFd, buf + put, got - put)
+          : this.#writeAtOffset(dst.file, buf + put, got - put, outAt + BigInt(done + put)) ?? at(outFd, outAt, done + put, () => this.#write(outFd, buf + put, got - put));
         if (w < 0) return { done: done + put, error: w };
         if (w === 0) return { done: done + put, error: -E.IO };
         put += w;
@@ -4109,6 +4112,32 @@ export class Posix {
       if (whole ? r.value.length === 0 : r.value.length < want) break;
     }
     return got;
+  }
+
+  /**
+   * Writes memory at `ptr` to a regular file at `offset`, in one call and with the position untouched (`write-at`), for the
+   * reason `#readAtOffset` reads so. On a file opened for appending the filing system writes at the end, as Linux's pwrite
+   * does (the seek, write and seek back this replaces did the same). Null where the object has no such call (remembered), or
+   * is no regular file: the caller then does it that way.
+   */
+  #writeAtOffset(f: OpenFile, ptr: number, len: number, offset: bigint): number | null {
+    if (f.noWriteAt || f.sock || f.unix || f.dsp || f.events || this.#kind(f) !== "regular") return null;
+    if (offset < 0n) return -E.INVAL;
+    let done = 0;
+    while (done < len) {
+      let r;
+      try {
+        r = f.desc.writeAt(offset + BigInt(done), this.#bytes(ptr + done, Math.min(CHUNK, len - done)).slice());
+      } catch (e) {
+        if (!(e instanceof CallError && e.status === "no-such-method")) throw e;
+        f.noWriteAt = true;
+        return done > 0 ? done : null;
+      }
+      if (!r.ok) return done > 0 ? done : fail(r.error);
+      if (r.value === 0) break;
+      done += r.value;
+    }
+    return done;
   }
 
   /** Reads or writes at an offset without moving the file position, as pread and pwrite do. */
@@ -6752,7 +6781,14 @@ export class Posix {
         }
         return this.#positioned(a, d, e, () => this.#read(a, b, c));
       }
-      case SYS.pwrite64: return this.#positioned(a, d, e, () => this.#write(a, b, c));
+      case SYS.pwrite64: {
+        const entry = this.#fds.get(a);
+        if (entry) {
+          const done = this.#writeAtOffset(entry.file, b, c, (BigInt(e) << 32n) | BigInt(d >>> 0));
+          if (done !== null) return done;
+        }
+        return this.#positioned(a, d, e, () => this.#write(a, b, c));
+      }
       case SYS.openat: return this.#openat(a, b, c, d);
       case SYS.close: return this.#close(a);
       case SYS.llseek: return this.#lseek(a, b, c, d, e);
@@ -7172,13 +7208,13 @@ export class Posix {
         const io = (ptr: number, len: number) => (reading ? this.#read(a, ptr, len) : this.#write(a, ptr, len));
         if ((n === SYS_RARE.preadv2 || n === SYS_RARE.pwritev2) && d === -1 && e === -1) return vec(io);
         if (e < 0) return -E.INVAL;
-        const entry = reading ? this.#fds.get(a) : undefined;
+        const entry = this.#fds.get(a);
         if (entry) {
           // (Blink's pread is a preadv of one vector.)
           const at = (BigInt(e) << 32n) | BigInt(d >>> 0);
           let total = 0, answered = true;
           for (const x of this.#iovecs(b, c)) {
-            const got = this.#readAtOffset(entry.file, x.ptr, x.len, at + BigInt(total));
+            const got = reading ? this.#readAtOffset(entry.file, x.ptr, x.len, at + BigInt(total)) : this.#writeAtOffset(entry.file, x.ptr, x.len, at + BigInt(total));
             if (got === null) { answered = total > 0; break; }
             if (got < 0) return total > 0 ? total : got;
             total += got;

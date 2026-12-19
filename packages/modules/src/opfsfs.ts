@@ -137,6 +137,17 @@ class OpfsFile implements FsDescriptorImpl {
     } catch (e) { return err(errno(e)); }
   }
 
+  /** As `write`, at `offset` (at the end of a file opened for appending, as Linux's pwrite does), leaving the position alone. */
+  writeAt(offset: bigint, data: Uint8Array): Result<number, FsErrno> {
+    if (!(this.#flags & FsOpenFlags.write)) return err("badf");
+    try {
+      const at = this.#flags & FsOpenFlags.append ? this.#s.access.getSize() : Number(offset);
+      const n = this.#s.access.write(data as Uint8Array<ArrayBuffer>, { at });
+      this.#fs.touched(this.#s);
+      return ok(n);
+    } catch (e) { return err(errno(e)); }
+  }
+
   seek(offset: bigint, whence: "set" | "cur" | "end"): Result<bigint, FsErrno> {
     try {
       const from = whence === "set" ? 0n : whence === "cur" ? BigInt(this.#pos) : BigInt(this.#s.access.getSize());
@@ -354,8 +365,8 @@ class OpfsDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "OPFSFS", version: "0.7.0", kind: "js", entry: "modules/opfsfs", isolation: "kernel",
-    exports: ["ossys:fs/filesystem@0.7.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "OPFSFS", version: "0.8.0", kind: "js", entry: "modules/opfsfs", isolation: "kernel",
+    exports: ["ossys:fs/filesystem@0.8.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx) {
     const storage = (globalThis as { navigator?: { storage?: { getDirectory?: () => Promise<FileSystemDirectoryHandle> } } }).navigator?.storage;
@@ -366,7 +377,7 @@ export default {
     const offered = await fileswitch.registerAsync("opfsfs", new OpfsDir(fs, [home], []) as never);
     if (!offered.ok) throw new Error(`FileSwitch refused the registration (${offered.error})`);
     return {
-      exports: { "ossys:fs/filesystem@0.7.0": { root: () => ok(new OpfsDir(fs, [home], [])) } },
+      exports: { "ossys:fs/filesystem@0.8.0": { root: () => ok(new OpfsDir(fs, [home], [])) } },
       async final() {
         await fileswitch.unregisterAsync("opfsfs");
         fs.closeAll();
