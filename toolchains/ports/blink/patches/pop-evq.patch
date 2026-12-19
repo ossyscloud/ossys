@@ -1,0 +1,16 @@
+diff --git a/blink/stack.c b/blink/stack.c
+--- a/blink/stack.c
++++ b/blink/stack.c
+@@ -307,5 +307,11 @@
+ 
+ void OpPopEvq(P) {
+   unsigned osz = kStackOsz[Osz(rde)][Mode(rde)];
+-  WriteMemWord(GetModrmRegisterWordPointerWrite(A, osz), rde, osz, Pop(A, 0));
++  // OSSys: the stack pointer is raised before the operand's address is
++  // computed (pop 0x88(%rsp) stores above the slot it popped). The two were
++  // arguments of one call, evaluated right to left by gcc and left to right
++  // by clang, so the address came out 8 bytes low: V8's frame-dropping
++  // tail calls kept a stale return address.
++  u64 value = Pop(A, 0);
++  WriteMemWord(GetModrmRegisterWordPointerWrite(A, osz), rde, osz, value);
+ }

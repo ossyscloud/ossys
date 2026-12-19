@@ -33,6 +33,10 @@
 #                        glibc's); ENOSYS, as Linux, for the priority-inheriting operations
 #   peercred             getsockopt(SO_PEERCRED) was EINVAL (Blink did not translate it): tmux refused each client
 #                        with "access not allowed"
+#   pop-evq              pop to a memory operand computes the operand's address after the stack pointer is raised
+#                        (pop 0x88(%rsp) stores above the slot it popped); Blink took the address and the pop as two
+#                        arguments of one call, which clang evaluates left to right, so the address came out 8 bytes
+#                        low (V8's tail calls left a stale return address: Debian's nodejs ended with SIGSEGV at start)
 #   preadv2              preadv2 and pwritev2 take Linux's six arguments (the offset in two words, the flags
 #                        sixth: the offset's high word was taken for the flags, so an offset of -1 was EINVAL),
 #                        and RWF_NOWAIT is EOPNOTSUPP, as Linux for a file that cannot honour it (Bun reads its
