@@ -31,10 +31,14 @@
 #                        FUTEX_WAKE_BITSET, which glibc's waits use (pthread_join spun, logging a line a try);
 #                        FUTEX_REQUEUE and FUTEX_CMP_REQUEUE (musl's condition variables), FUTEX_WAKE_OP (older
 #                        glibc's); ENOSYS, as Linux, for the priority-inheriting operations
+#   peercred             getsockopt(SO_PEERCRED) was EINVAL (Blink did not translate it): tmux refused each client
+#                        with "access not allowed"
 #   preadv2              preadv2 and pwritev2 take Linux's six arguments (the offset in two words, the flags
 #                        sixth: the offset's high word was taken for the flags, so an offset of -1 was EINVAL),
 #                        and RWF_NOWAIT is EOPNOTSUPP, as Linux for a file that cannot honour it (Bun reads its
 #                        terminal so, and on EINVAL stopped reading it: a Bun program took no key)
+#   pty-ioctls           TIOCGPTN, TIOCSPTLCK (which openpty and forkpty ask of /dev/ptmx) and TIOCSCTTY were
+#                        "missing ioctl" (EINVAL): tmux could not make a window
 #   siginfo              Blink's handler takes three arguments: installed with SA_SIGINFO (a call through a pointer
 #                        of the wrong type traps in WebAssembly: SIGINT or SIGTERM ended blink with a trap)
 #   sigsuspend           sigsuspend waits with the host mask the guest's mask makes, not the one in force: a handler
@@ -55,6 +59,9 @@
 #   wasmjit              the hooks of our translator to WebAssembly (src/wasmjit.c, ours, ISC as Blink): it runs
 #                        each instruction; its page table follows Blink's TLB; translations are dropped where Blink
 #                        would drop its own code cache, and when executable code is made writable
+#   write-roots          creating a file where a directory is missing was EROFS (the last root, read-only, said so
+#                        after the first said ENOENT): now ENOENT, so a program makes the directory and tries again
+#                        (git clone failed at its first reflog, tmux at its socket)
 #
 # Blink's own JIT writes x86-64 or Arm64 machine code, so here it is off; src/wasmjit.c (compiled in with -DWASMJIT,
 # linked with ossys-cc -ossys-jit, ossys/code.h) translates hot runs of instructions to WebAssembly instead.

@@ -1,0 +1,35 @@
+diff --git a/blink/ioctl.c b/blink/ioctl.c
+--- a/blink/ioctl.c	2026-12-19 12:17:07.649031564 +0000
++++ b/blink/ioctl.c	2026-12-19 12:17:07.658054353 +0000
+@@ -410,6 +410,19 @@
+     case TIOCSTI_LINUX:
+       return IoctlTiocsti(m, fildes, addr);
+ #endif
++#ifdef TIOCGPTN
++    // OSSys: a pseudo-terminal's number and its unlock, which openpty and
++    // forkpty ask of /dev/ptmx, and a child's taking its slave as its
++    // controlling terminal (tmux's windows, script, ssh -t from a guest).
++    case TIOCGPTN_LINUX:
++      return IoctlGetInt32(m, fildes, TIOCGPTN, addr);
++    case TIOCSPTLCK_LINUX:
++      return IoctlSetInt32(m, fildes, TIOCSPTLCK, addr);
++#endif
++#ifdef TIOCSCTTY
++    case TIOCSCTTY_LINUX:
++      return VfsIoctl(fildes, TIOCSCTTY, (void *)(uintptr_t)addr);
++#endif
+ #ifdef FIOGETOWN
+     case FIOGETOWN_LINUX:
+       return IoctlGetInt32(m, fildes, FIOGETOWN, addr);
+diff --git a/blink/linux.h b/blink/linux.h
+--- a/blink/linux.h	2026-12-19 12:17:07.664069546 +0000
++++ b/blink/linux.h	2026-12-19 12:17:07.675097400 +0000
+@@ -680,6 +680,8 @@
+ #define TIOCSSERIAL_LINUX        0x541f
+ #define TIOCSSOFTCAR_LINUX       0x541a
+ #define TIOCSTI_LINUX            0x5412
++#define TIOCGPTN_LINUX           0x80045430
++#define TIOCSPTLCK_LINUX         0x40045431
+ #define TIOCSWINSZ_LINUX         0x5414
+ #define TIOCVHANGUP_LINUX        0x5437
+ 

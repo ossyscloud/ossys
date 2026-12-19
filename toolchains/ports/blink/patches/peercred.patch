@@ -1,0 +1,58 @@
+diff --git a/blink/syscall.c b/blink/syscall.c
+--- a/blink/syscall.c	2026-12-19 12:32:19.268708639 +0000
++++ b/blink/syscall.c	2026-12-19 12:32:19.282657151 +0000
+@@ -2746,6 +2746,32 @@
+   return VfsSetsockopt(fildes, syslevel, sysoptname, optval, optvalsize);
+ }
+ 
++#ifdef SO_PEERCRED
++// OSSys: who is at the other end of a Unix socket (tmux asks it of each
++// client: without it every client was "access not allowed"). Linux's struct
++// ucred is three 32-bit integers, pid, uid and gid.
++static int GetsockoptPeercred(struct Machine *m, i32 fildes, i64 optvaladdr,
++                              i64 optvalsizeaddr) {
++  struct ucred cred;
++  socklen_t n = sizeof(cred);
++  u8 size[4], out[12];
++  if (CopyFromUserRead(m, size, optvalsizeaddr, sizeof(size)) == -1)
++    return -1;
++  if (Read32(size) < sizeof(out))
++    return einval();
++  if (VfsGetsockopt(fildes, SOL_SOCKET, SO_PEERCRED, &cred, &n) == -1)
++    return -1;
++  Write32(out, cred.pid);
++  Write32(out + 4, cred.uid);
++  Write32(out + 8, cred.gid);
++  Write32(size, sizeof(out));
++  if (CopyToUserWrite(m, optvaladdr, out, sizeof(out)) == -1 ||
++      CopyToUserWrite(m, optvalsizeaddr, size, sizeof(size)) == -1)
++    return -1;
++  return 0;
++}
++#endif
++
+ static int SysGetsockopt(struct Machine *m, i32 fildes, i32 level, i32 optname,
+                          i64 optvaladdr, i64 optvalsizeaddr) {
+   int rc;
+@@ -2764,6 +2790,10 @@
+                                  optvalsizeaddr, XlatErrno);
+         case SO_LINGER_LINUX:
+           return GetsockoptLinger(m, fildes, optvaladdr, optvalsizeaddr);
++#ifdef SO_PEERCRED
++        case SO_PEERCRED_LINUX:
++          return GetsockoptPeercred(m, fildes, optvaladdr, optvalsizeaddr);
++#endif
+         default:
+           break;
+       }
+diff --git a/blink/linux.h b/blink/linux.h
+--- a/blink/linux.h	2026-12-19 12:32:19.270701284 +0000
++++ b/blink/linux.h	2026-12-19 12:32:19.283653474 +0000
+@@ -698,6 +698,7 @@
+ #define SO_RCVBUF_LINUX            8
+ #define SO_KEEPALIVE_LINUX         9
+ #define SO_LINGER_LINUX            13
++#define SO_PEERCRED_LINUX          17
+ #define SO_REUSEPORT_LINUX         15
+ #define SO_RCVTIMEO_LINUX          20
+ #define SO_SNDTIMEO_LINUX          21

@@ -1,0 +1,45 @@
+diff --git a/blink/overlays.c b/blink/overlays.c
+--- a/blink/overlays.c	2026-12-19 12:14:52.417941539 +0000
++++ b/blink/overlays.c	2026-12-19 12:14:52.427056779 +0000
+@@ -295,6 +295,19 @@
+   return Chdir(path);
+ }
+ 
++// A call that failed in a later root with EROFS where the path is absent from
++// that root: what the earlier root said (ENOENT, a missing directory) stands,
++// not the read-only root's refusal to create what is not there.
++static bool AbsentFromRoot(int dirfd, const char *path, int err) {
++  int saved = errno;
++  bool absent = errno == EROFS && (err == ENOENT || err == ENOTDIR) &&
++                faccessat(dirfd, !path[1] ? "." : path + 1, F_OK,
++                          AT_SYMLINK_NOFOLLOW) == -1 &&
++                (errno == ENOENT || errno == ENOTDIR);
++  errno = saved;
++  return absent;
++}
++
+ int OverlaysOpen(int dirfd, const char *path, int flags, int mode) {
+   int fd;
+   size_t i;
+@@ -334,6 +347,10 @@
+       if (err == -1) {
+         err = errno;
+       }
++      if (AbsentFromRoot(dirfd, path, err)) {
++        unassert(!close(dirfd));
++        continue;
++      }
+       unassert(!close(dirfd));
+       if (errno != ENOENT && errno != ENOTDIR) {
+         return -1;
+@@ -382,6 +399,10 @@
+       if (err == -1) {
+         err = errno;
+       }
++      if (AbsentFromRoot(dirfd, path, err)) {
++        unassert(!close(dirfd));
++        continue;
++      }
+       unassert(!close(dirfd));
+       if (errno != ENOENT && errno != ENOTDIR) {
+         return -1;
