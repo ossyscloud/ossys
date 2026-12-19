@@ -286,7 +286,7 @@ test("Configure's Sound pane sets the master volume and mute, and they are kept"
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
   const viewer = (path: string) => page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: new RegExp(`^${path}( —.*)?$`) }) });
   const item = (win: ReturnType<typeof viewer>, name: string) => win.locator(".item").filter({ has: page.locator("span", { hasText: new RegExp(`^${name}$`) }) });
-  await item(viewer("/apps"), "!Configure").dblclick();
+  await item(page.locator('.window[data-kind="icons"][data-help="/apps"]'), "!Configure").dblclick();
   const config = viewer("Configuration");
   await expect(config.locator(".window-text")).toContainText("Sound", { timeout: 60_000 });
   await item(config, "Sound").dblclick();
