@@ -39,7 +39,9 @@ async function desktopPane(page: Page): Promise<{ config: Locator; pane: Locator
   await expect(pane).toBeVisible();
   return { config, pane };
 }
-const sections = (config: Locator) => config.locator(".item span").allTextContents();
+/** Configure's sections, less any a component's application supplies (the base's tests assume no component). */
+const BASE_SECTIONS = new Set([...CLASSIC_SECTIONS, ...MODERN_SECTIONS, "Probe"]);
+const sections = async (config: Locator) => (await config.locator(".item span").allTextContents()).filter((s) => BASE_SECTIONS.has(s));
 /** What a section's tile shows once its sprite is in the pool: the sprite's name and its SVG. */
 const tile = (config: Locator, title: string) => item(config, title).locator("img.sprite").evaluate(async (i: HTMLImageElement) => ({ name: i.dataset.spriteName ?? "", svg: await (await fetch(i.src)).text() }));
 

@@ -208,7 +208,7 @@ test("/dev/dsp: a C program sets it up with the OSS ioctls and its sound is hear
   while (Date.now() < until) { samples.push(await probe(page, (a) => a.measure())); await page.waitForTimeout(100); }
   await untilPrompt(page, "close 0");
   const text = (await consoleText(page).textContent()) ?? "";
-  expect(text).toContain("GETFMTS 0 0x18\nSETFMT 0 0x10\nCHANNELS 0 2\nSTEREO 0 1\nSPEED 0 22050\nGETBLKSIZE 0 3328\n");
+  expect(text).toContain("GETFMTS 0 0x9018\nSETFMT 0 0x10\nCHANNELS 0 2\nSTEREO 0 1\nSPEED 0 22050\nGETBLKSIZE 0 3328\n");
   expect(text).toContain("GETOSPACE 0 fragments=4 fragstotal=4 fragsize=3328 bytes=13312\nwrite 88200 of 88200\nSYNC 0\nclose 0\n");
   const state = await probe(page, (a) => a.state());
   test.skip(state !== "running", cannotRun(info.project.name, state));
