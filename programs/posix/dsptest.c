@@ -22,6 +22,7 @@
 #define SNDCTL_DSP_GETOSPACE 0x8010500c
 #define AFMT_U8 0x08
 #define AFMT_S16_LE 0x10
+#define AFMT_S32_LE 0x1000
 
 typedef struct { int fragments, fragstotal, fragsize, bytes; } audio_buf_info;
 
@@ -31,7 +32,8 @@ int main(int argc, char **argv) {
     int fd = open("/dev/dsp", O_WRONLY);
     if (fd < 0) { printf("open: %s\n", strerror(errno)); return 1; }
 
-    int fmts = 0, fmt = AFMT_S16_LE, channels = 2, speed = rate, stereo = 1, block = 0;
+    int wide = argc > 3 && atoi(argv[3]) == 32;
+    int fmts = 0, fmt = wide ? AFMT_S32_LE : AFMT_S16_LE, channels = 2, speed = rate, stereo = 1, block = 0;
     audio_buf_info info;
     printf("GETFMTS %d 0x%x\n", ioctl(fd, SNDCTL_DSP_GETFMTS, &fmts), fmts);
     printf("SETFMT %d 0x%x\n", ioctl(fd, SNDCTL_DSP_SETFMT, &fmt), fmt);
@@ -45,13 +47,18 @@ int main(int argc, char **argv) {
 
     /* One second of a sine wave, stereo, the right channel at half the level. */
     size_t frames = (size_t)rate;
-    int16_t *samples = malloc(frames * 2 * sizeof(int16_t));
+    int16_t *samples = malloc(frames * 2 * sizeof(int32_t));
     for (size_t i = 0; i < frames; i++) {
         double v = sin(2 * M_PI * hz * (double)i / rate) * 16000;
-        samples[2 * i] = (int16_t)v;
-        samples[2 * i + 1] = (int16_t)(v / 2);
+        if (wide) {
+            ((int32_t *)samples)[2 * i] = (int32_t)v << 16;
+            ((int32_t *)samples)[2 * i + 1] = (int32_t)(v / 2) << 16;
+        } else {
+            samples[2 * i] = (int16_t)v;
+            samples[2 * i + 1] = (int16_t)(v / 2);
+        }
     }
-    size_t want = frames * 4;
+    size_t want = frames * (wide ? 8 : 4);
     ssize_t wrote = write(fd, samples, want);
     printf("write %ld of %lu\n", (long)wrote, (unsigned long)want);
     printf("SYNC %d\n", ioctl(fd, SNDCTL_DSP_SYNC, 0));

@@ -358,14 +358,17 @@ const PIPE_SIZE = 65536, PIPE_BUF = 4096;
 /**
  * The ioctl requests of the Open Sound System's /dev/dsp, as <linux/soundcard.h> defines them
  * (_IO, _IOR, _IOW and _IOWR of type 'P'; checked by compiling the header), and the sample
- * formats this device does. There is no AFMT_FLOAT in that header, so none here.
+ * formats this device does. That header has no 32-bit format: S32_LE and S24_LE (24 bits in the low part of 32) are
+ * OSS 4's values, which sox and ALSA's oss plugin use; there is no AFMT_FLOAT here.
  */
 const DSP = {
   RESET: 0x5000, SYNC: 0x5001, SPEED: 0xc0045002, STEREO: 0xc0045003, GETBLKSIZE: 0xc0045004, SETFMT: 0xc0045005, CHANNELS: 0xc0045006,
   POST: 0x5008, SUBDIVIDE: 0xc0045009, SETFRAGMENT: 0xc004500a, GETFMTS: 0x8004500b, GETOSPACE: 0x8010500c, NONBLOCK: 0x500e, GETCAPS: 0x8004500f,
   GETOPTR: 0x800c5012, SETTRIGGER: 0x40045010, GETODELAY: 0x80045017, READ_RATE: 0x80045002, READ_CHANNELS: 0x80045006, READ_BITS: 0x80045005,
 } as const;
-const AFMT = { QUERY: 0, U8: 8, S16_LE: 16 };
+const AFMT = { QUERY: 0, U8: 8, S16_LE: 16, S32_LE: 0x1000, S24_LE: 0x8000 };
+/** What /dev/dsp is set to: the stream's formats, and the 32-bit integers it turns into f32le as they are written. */
+type DspFormat = AudioSampleFormat | "s32le" | "s24le";
 /** DSP_CAP_REVISION 1, DSP_CAP_BATCH (the device has buffers of its own) and DSP_CAP_TRIGGER (SETTRIGGER is taken, though playing starts with the first write). */
 const DSP_CAPS = 1 | 0x400 | 0x1000;
 /** The Audio module's errors as Linux's. */
@@ -521,7 +524,7 @@ interface Sock {
 }
 /** An open /dev/dsp: the classic OSS device, as the personality makes it from an Audio stream. */
 /** `written` counts the bytes given to this stream, and `blocks` the fragments GETOPTR has already reported. */
-interface Dsp { s: AudioStream; rate: number; channels: number; fmt: AudioSampleFormat; written?: number; blocks?: number }
+interface Dsp { s: AudioStream; rate: number; channels: number; fmt: DspFormat; written?: number; blocks?: number }
 interface Fd { file: OpenFile; cloexec: boolean }
 /** A call that asks whether a descriptor is ready, prepared for core.first or core.all, and how to read its answer (null: ask again the old way). */
 interface Wait { call: KernelCall; bits(status: number, payload: Uint8Array): number | null }
@@ -537,7 +540,7 @@ interface SavedFile {
   unix?: [type: number, state: UnixState, name: number[] | null, key: string | null, peer: number[] | null, peerPid: number, dest?: string | null];
   /** With `unix`: a loopback TCP socket's family. */
   inet?: number;
-  dsp?: [rate: number, channels: number, fmt: AudioSampleFormat];
+  dsp?: [rate: number, channels: number, fmt: DspFormat];
   /** Its lock owner's handle (fork and exec only: not sent with SCM_RIGHTS). */
   lock?: number;
   /** An inotify descriptor. */
@@ -1212,7 +1215,7 @@ export class Posix {
       ...(f.epoll ? { epoll: [...f.epoll.items.values()].map((i): [number, number, string, number] => [i.fd, i.events, String(i.data), i.off ? 1 : 0]) } : {}),
       ...(f.sock ? { sock: [f.sock.family, f.sock.type, f.sock.protocol] as [number, number, number], ...(f.sock.ws ? { ws: f.sock.ws.binary ? 1 : 0 } : {}) } : {}),
       ...(u ? { unix: [u.type, u.state, u.name ? [...u.name] : null, u.key ?? null, u.peer ? [...u.peer] : null, u.peerPid ?? 0, u.dest ?? null] as SavedFile["unix"], ...(u.inet ? { inet: u.inet } : {}) } : {}),
-      ...(f.dsp ? { dsp: [f.dsp.rate, f.dsp.channels, f.dsp.fmt] as [number, number, AudioSampleFormat] } : {}),
+      ...(f.dsp ? { dsp: [f.dsp.rate, f.dsp.channels, f.dsp.fmt] as [number, number, DspFormat] } : {}),
     };
   }
 
@@ -4637,8 +4640,8 @@ export class Posix {
     }
   }
 
-  #dspStream(audio: AudioOutput, rate: number, channels: number, fmt: AudioSampleFormat): AudioStream | number {
-    const r = this.#sound(() => audio.openOutput(rate, channels, fmt));
+  #dspStream(audio: AudioOutput, rate: number, channels: number, fmt: DspFormat): AudioStream | number {
+    const r = this.#sound(() => audio.openOutput(rate, channels, fmt === "s32le" || fmt === "s24le" ? "f32le" : fmt));
     if (typeof r === "number") return r;
     return r.ok ? r.value : -AUDIO_ERRNO[r.error];
   }
@@ -4663,7 +4666,16 @@ export class Posix {
     const nonblocking = (f.flags & O.NONBLOCK) !== 0;
     let done = 0;
     while (done < len) {
-      const piece = this.#bytes(ptr + done, Math.min(SOCKET_CHUNK, len - done)).slice();
+      let piece = this.#bytes(ptr + done, Math.min(SOCKET_CHUNK, len - done)).slice();
+      if (d.fmt === "s32le" || d.fmt === "s24le") {
+        // (32-bit integers become f32le, four bytes each: the counts stay the program's. A last part of a sample is not played.)
+        const words = piece.length >> 2;
+        if (words === 0) { done = len; break; }
+        const src = new DataView(piece.buffer, piece.byteOffset, words * 4), out = new Float32Array(words);
+        if (d.fmt === "s32le") for (let i = 0; i < words; i++) out[i] = src.getInt32(i * 4, true) / 2147483648;
+        else for (let i = 0; i < words; i++) out[i] = (src.getInt32(i * 4, true) << 8 >> 8) / 8388608;
+        piece = new Uint8Array(out.buffer);
+      }
       const r = this.#sound(() => d.s.write(piece, nonblocking));
       if (typeof r === "number") return done > 0 ? done : r;
       if (!r.ok) return done > 0 ? done : -AUDIO_ERRNO[r.error];
@@ -4675,7 +4687,7 @@ export class Posix {
   }
 
   /** Gives the device another rate, channel count or format: a new stream, after what is written has played. */
-  #dspConfigure(f: OpenFile, change: { rate?: number; channels?: number; fmt?: AudioSampleFormat }): number {
+  #dspConfigure(f: OpenFile, change: { rate?: number; channels?: number; fmt?: DspFormat }): number {
     const d = f.dsp!;
     const rate = change.rate ?? d.rate, channels = change.channels ?? d.channels, fmt = change.fmt ?? d.fmt;
     if (rate === d.rate && channels === d.channels && fmt === d.fmt) return 0;
@@ -4697,8 +4709,8 @@ export class Posix {
     const v = this.#view();
     const given = () => v.getInt32(arg, true);
     const put = (n: number) => { v.setInt32(arg, n, true); return 0; };
-    const frame = d.channels * (d.fmt === "u8" ? 1 : 2);
-    const afmt = (fmt: AudioSampleFormat) => (fmt === "u8" ? AFMT.U8 : AFMT.S16_LE);
+    const frame = d.channels * (d.fmt === "u8" ? 1 : d.fmt === "s16le" ? 2 : 4);
+    const afmt = (fmt: DspFormat) => (fmt === "u8" ? AFMT.U8 : fmt === "s32le" ? AFMT.S32_LE : fmt === "s24le" ? AFMT.S24_LE : AFMT.S16_LE);
     // (A fragment is a quarter of the buffer, in whole frames.)
     const sizes = () => {
       const info = this.#sound(() => d.s.info());
@@ -4733,14 +4745,15 @@ export class Posix {
       }
       case DSP.SETFMT: {
         const asked = given();
-        const r = asked === AFMT.U8 ? this.#dspConfigure(f, { fmt: "u8" }) : asked === AFMT.S16_LE ? this.#dspConfigure(f, { fmt: "s16le" }) : 0;
+        const fmt = asked === AFMT.U8 ? "u8" : asked === AFMT.S16_LE ? "s16le" : asked === AFMT.S32_LE ? "s32le" : asked === AFMT.S24_LE ? "s24le" : null;
+        const r = fmt ? this.#dspConfigure(f, { fmt }) : 0;
         // What the device is set to, which is not what was asked for if it cannot do that (or AFMT_QUERY).
         return r < 0 ? r : put(afmt(f.dsp!.fmt));
       }
-      case DSP.GETFMTS: return put(AFMT.U8 | AFMT.S16_LE);
+      case DSP.GETFMTS: return put(AFMT.U8 | AFMT.S16_LE | AFMT.S32_LE | AFMT.S24_LE);
       case DSP.READ_RATE: return put(d.rate);
       case DSP.READ_CHANNELS: return put(d.channels);
-      case DSP.READ_BITS: return put(d.fmt === "u8" ? 8 : 16);
+      case DSP.READ_BITS: return put(d.fmt === "u8" ? 8 : d.fmt === "s16le" ? 16 : d.fmt === "s24le" ? 24 : 32);
       case DSP.GETCAPS: return put(DSP_CAPS);
       case DSP.GETBLKSIZE: { const z = sizes(); return typeof z === "number" ? z : put(z.fragment); }
       case DSP.GETOSPACE: {

@@ -67,7 +67,7 @@ describe("/dev/dsp from a C program", () => {
     audio.run(20);
     const shown = await s.run("/bin/dsptest 22050 220", 30_000);
     expect(shown).toBe([
-      "GETFMTS 0 0x18", "SETFMT 0 0x10", "CHANNELS 0 2", "STEREO 0 1", "SPEED 0 22050", "GETBLKSIZE 0 3328",
+      "GETFMTS 0 0x9018", "SETFMT 0 0x10", "CHANNELS 0 2", "STEREO 0 1", "SPEED 0 22050", "GETBLKSIZE 0 3328",
       "GETOSPACE 0 fragments=4 fragstotal=4 fragsize=3328 bytes=13312", "write 88200 of 88200", "SYNC 0", "close 0", "",
     ].join("\n"));
     // Each change made a new stream; the last one is the one that played, as asked.
@@ -81,6 +81,18 @@ describe("/dev/dsp from a C program", () => {
     expect(hertz(last.played, 22050, 2)).toBeLessThan(222);
     // All of the streams are closed: nothing is left playing.
     expect(audio.streams.size).toBe(0);
+  }, 60_000);
+
+  it("takes 32-bit samples (AFMT_S32_LE) and plays them as the same wave", async () => {
+    audio.run(20);
+    const shown = await s.run("/bin/dsptest 22050 220 32", 30_000);
+    expect(shown).toContain("SETFMT 0 0x1000\n");
+    expect(shown).toContain("write 176400 of 176400");
+    const last = [...audio.gone].pop()!;
+    expect(last.played).toHaveLength(22050 * 2);
+    expect(Math.max(...last.played.filter((_, i) => i % 2 === 0))).toBeCloseTo(16000 / 32768, 2);
+    expect(hertz(last.played, 22050, 2)).toBeGreaterThan(218);
+    expect(hertz(last.played, 22050, 2)).toBeLessThan(222);
   }, 60_000);
 
   it("a thread that knew the device before another changed its rate writes to and closes the new stream, not the dropped one", async () => {
