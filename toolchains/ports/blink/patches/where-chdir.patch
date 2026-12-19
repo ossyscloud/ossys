@@ -1,0 +1,96 @@
+diff --git a/blink/overlays.c b/blink/overlays.c
+--- a/blink/overlays.c	2026-12-19 17:00:07.426398163 +0000
++++ b/blink/overlays.c	2026-12-19 17:00:27.818008651 +0000
+@@ -238,12 +238,29 @@
+   return -1;
+ }
+ 
++// The root a directory entered by an absolute path was found in, when it is
++// not the first (a directory that exists only in $HOME/linux, say): getcwd
++// then shows the host's path without the root's, as the guest sees it. -1 for
++// none. A relative chdir stays where it is.
++static int g_cwd_root = -1;
++
+ char *OverlaysGetcwd(char *output, size_t size) {
+   size_t n, m;
+   char *cwd, buf[PATH_MAX];
+   if (!(cwd = (getcwd)(buf, sizeof(buf))))
+     return 0;
+   n = strlen(cwd);
++  if (g_cwd_root > 0 && !IsRestrictedRoot(g_overlays)) {
++    m = strlen(g_overlays[g_cwd_root]);
++    if (n == m && !memcmp(cwd, g_overlays[g_cwd_root], n)) {
++      cwd[0] = '/';
++      cwd[1] = 0;
++    } else if (n > m && !memcmp(cwd, g_overlays[g_cwd_root], m) &&
++               cwd[m] == '/') {
++      cwd += m;
++    }
++    n = strlen(cwd);
++  }
+   if (IsRestrictedRoot(g_overlays)) {
+     m = strlen(g_overlays[0]);
+     if (n == m && !memcmp(cwd, g_overlays[0], n)) {
+@@ -265,34 +282,48 @@
+   return output;
+ }
+ 
+-static int Chdir(const char *path) {
+-  return chdir(path);
+-}
+-
++// An absolute path is looked for in each root in turn, as an open is: the
++// first that has the directory is entered.
+ int OverlaysChdir(const char *path) {
+-  size_t n, m;
++  size_t i, n, m;
++  int err = -1;
+   char buf[PATH_MAX];
+   if (!path)
+     return efault();
+   if (!path[0])
+     return enoent();
+-  if (IsRestrictedRoot(g_overlays) && path[0] == '/') {
+-    if (!path[1]) {
+-      return Chdir(g_overlays[0]);
++  if (path[0] != '/') {
++    return chdir(path);
++  }
++  for (i = 0; g_overlays[i]; ++i) {
++    if (!*g_overlays[i]) {
++      if (!chdir(path)) {
++        g_cwd_root = -1;
++        return 0;
++      }
+     } else {
+-      n = strlen(g_overlays[0]);
++      n = strlen(g_overlays[i]);
+       m = strlen(path);
+       if (n + m + 1 > sizeof(buf)) {
+         errno = ENAMETOOLONG;
+         return -1;
+       }
+-      memcpy(buf, g_overlays[0], n);
+-      memcpy(buf + n, path, m);
+-      buf[n + m] = 0;
+-      return Chdir(buf);
++      memcpy(buf, g_overlays[i], n);
++      memcpy(buf + n, path, m + 1);
++      if (!chdir(buf)) {
++        g_cwd_root = IsRestrictedRoot(g_overlays) ? -1 : (int)i;
++        return 0;
++      }
++    }
++    if (errno != ENOENT && errno != ENOTDIR) {
++      return -1;
++    }
++    if (err == -1) {
++      err = errno;
+     }
+   }
+-  return Chdir(path);
++  errno = err == -1 ? ENOENT : err;
++  return -1;
+ }
+ 
+ // A call that failed in a later root with EROFS where the path is absent from

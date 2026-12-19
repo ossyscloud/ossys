@@ -63,6 +63,8 @@
 #   wasmjit              the hooks of our translator to WebAssembly (src/wasmjit.c, ours, ISC as Blink): it runs
 #                        each instruction; its page table follows Blink's TLB; translations are dropped where Blink
 #                        would drop its own code cache, and when executable code is made writable
+#   where-chdir         an absolute chdir looks in each root in turn, as open does (a directory that exists only in
+#                        $HOME/linux, as /usr/share/man, could not be entered), and getcwd names it as the guest sees it
 #   write-roots          creating a file where a directory is missing was EROFS (the last root, read-only, said so
 #                        after the first said ENOENT): now ENOENT, so a program makes the directory and tries again
 #                        (git clone failed at its first reflog, tmux at its socket)
