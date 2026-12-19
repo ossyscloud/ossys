@@ -43,6 +43,9 @@
 #                        terminal so, and on EINVAL stopped reading it: a Bun program took no key)
 #   pty-ioctls           TIOCGPTN, TIOCSPTLCK (which openpty and forkpty ask of /dev/ptmx) and TIOCSCTTY were
 #                        "missing ioctl" (EINVAL): tmux could not make a window
+#   select-hup           select took only POLLIN, POLLOUT and POLLPRI from the host's poll: the end of a pipe is
+#                        POLLHUP alone, so a program in select for it waited for ever (man-db's pipeline never
+#                        finished); as Linux's select, a hangup or an error is readable and an error writable
 #   siginfo              Blink's handler takes three arguments: installed with SA_SIGINFO (a call through a pointer
 #                        of the wrong type traps in WebAssembly: SIGINT or SIGTERM ended blink with a trap)
 #   sigsuspend           sigsuspend waits with the host mask the guest's mask makes, not the one in force: a handler

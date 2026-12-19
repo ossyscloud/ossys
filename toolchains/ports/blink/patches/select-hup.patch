@@ -1,0 +1,24 @@
+diff --git a/blink/syscall.c b/blink/syscall.c
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -5391,12 +5391,18 @@ static i32 Select(struct Machine *m,
+           case 0:
+             break;
+           case 1:
+-            if (FD_ISSET(fildes, &readfds) && (hfds[0].revents & POLLIN)) {
++            // As Linux's select reads a poll's answer: a hangup or an error
++            // makes a descriptor readable (the end of a pipe is only POLLHUP,
++            // and a program waiting for it in select waited for ever) and an
++            // error makes it writable.
++            if (FD_ISSET(fildes, &readfds) &&
++                (hfds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+               ++rc;
+               FD_SET(fildes, &readyreadfds);
+               FD_CLR(fildes, &readfds);
+             }
+-            if (FD_ISSET(fildes, &writefds) && (hfds[0].revents & POLLOUT)) {
++            if (FD_ISSET(fildes, &writefds) &&
++                (hfds[0].revents & (POLLOUT | POLLERR))) {
+               ++rc;
+               FD_SET(fildes, &readywritefds);
+               FD_CLR(fildes, &writefds);
