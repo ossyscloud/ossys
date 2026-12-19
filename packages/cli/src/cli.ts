@@ -102,6 +102,10 @@ function here(mounts: Mount[]): string | undefined {
 
 async function system(o: Common, argv: string[]): Promise<number> {
   if (o.cache) keepImage();
+  // Each worker thread (the kernel's, a module's, a program's) pipes its output into these two streams, which puts an
+  // 'error' and a 'close' listener on each for as long as it lives: more than ten at once is usual, and not a leak.
+  process.stdout.setMaxListeners(0);
+  process.stderr.setMaxListeners(0);
   const status = await booted(o, argv);
   await written();
   return status;
