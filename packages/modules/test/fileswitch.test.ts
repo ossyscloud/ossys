@@ -115,6 +115,7 @@ describe("FileSwitch", () => {
     expect(await root.createDirAtAsync("sys/dir", 0o755)).toEqual({ ok: false, error: "rofs" });
     expect(await root.unlinkAtAsync("sys/motd")).toEqual({ ok: false, error: "rofs" });
     expect(await root.removeDirAtAsync("sys")).toEqual({ ok: false, error: "busy" });
+    expect(await root.createDirAtAsync("sys", 0o755)).toEqual({ ok: false, error: "exist" });
   });
 
   it("opens and makes directories through to the filing system", async () => {

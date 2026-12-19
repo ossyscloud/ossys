@@ -546,7 +546,11 @@ class TreeDir implements FsDescriptorImpl {
       return guard(op(p.at.root, p.rel));
     }, throughLinks)).r;
   }
-  createDirAt(path: string, mode: number, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.createDirAtAsync(rel, mode)); }
+  /** A mount point (or a directory above one) exists: mkdir says so, as Linux does, rather than busy. */
+  async createDirAt(path: string, mode: number, caller?: Caller) {
+    const r = await this.#change(path, caller, (root, rel) => root.createDirAtAsync(rel, mode));
+    return !r.ok && r.error === "busy" ? err("exist") : r;
+  }
   unlinkAt(path: string, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.unlinkAtAsync(rel)); }
   removeDirAt(path: string, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.removeDirAtAsync(rel)); }
   /** (A link at the end is followed: the filing system answers `link` for one.) */
@@ -634,7 +638,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.6.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.6.2", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.6.0", "ossys:fs/locks@0.6.0"], imports: [],
     commands: [
       { name: "mounts", syntax: "*mounts", help: "Lists what is mounted where." },
