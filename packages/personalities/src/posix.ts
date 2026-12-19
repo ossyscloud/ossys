@@ -363,11 +363,11 @@ const PIPE_SIZE = 65536, PIPE_BUF = 4096;
 const DSP = {
   RESET: 0x5000, SYNC: 0x5001, SPEED: 0xc0045002, STEREO: 0xc0045003, GETBLKSIZE: 0xc0045004, SETFMT: 0xc0045005, CHANNELS: 0xc0045006,
   POST: 0x5008, SUBDIVIDE: 0xc0045009, SETFRAGMENT: 0xc004500a, GETFMTS: 0x8004500b, GETOSPACE: 0x8010500c, NONBLOCK: 0x500e, GETCAPS: 0x8004500f,
-  GETODELAY: 0x80045017, READ_RATE: 0x80045002, READ_CHANNELS: 0x80045006, READ_BITS: 0x80045005,
+  GETOPTR: 0x800c5012, SETTRIGGER: 0x40045010, GETODELAY: 0x80045017, READ_RATE: 0x80045002, READ_CHANNELS: 0x80045006, READ_BITS: 0x80045005,
 } as const;
 const AFMT = { QUERY: 0, U8: 8, S16_LE: 16 };
-/** DSP_CAP_REVISION 1, and DSP_CAP_BATCH (the device has buffers of its own). */
-const DSP_CAPS = 1 | 0x400;
+/** DSP_CAP_REVISION 1, DSP_CAP_BATCH (the device has buffers of its own) and DSP_CAP_TRIGGER (SETTRIGGER is taken, though playing starts with the first write). */
+const DSP_CAPS = 1 | 0x400 | 0x1000;
 /** The Audio module's errors as Linux's. */
 const AUDIO_ERRNO: Record<AudioError, number> = { unavailable: E.NODEV, invalid: E.INVAL, "too-many": E.BUSY, intr: E.INTR, again: E.AGAIN };
 const TCGETS = 0x5401, TCSETS = 0x5402, TCSETSF = 0x5404, TIOCGPGRP = 0x540f, TIOCSPGRP = 0x5410, TIOCGWINSZ = 0x5413, TIOCSWINSZ = 0x5414;
@@ -520,7 +520,8 @@ interface Sock {
   ws?: { w: NetWebsocket; binary: boolean };
 }
 /** An open /dev/dsp: the classic OSS device, as the personality makes it from an Audio stream. */
-interface Dsp { s: AudioStream; rate: number; channels: number; fmt: AudioSampleFormat }
+/** `written` counts the bytes given to this stream, and `blocks` the fragments GETOPTR has already reported. */
+interface Dsp { s: AudioStream; rate: number; channels: number; fmt: AudioSampleFormat; written?: number; blocks?: number }
 interface Fd { file: OpenFile; cloexec: boolean }
 /** A call that asks whether a descriptor is ready, prepared for core.first or core.all, and how to read its answer (null: ask again the old way). */
 interface Wait { call: KernelCall; bits(status: number, payload: Uint8Array): number | null }
@@ -4669,6 +4670,7 @@ export class Posix {
       if (r.value === 0) break;
       done += r.value;
     }
+    d.written = (d.written ?? 0) + done;
     return done;
   }
 
@@ -4710,7 +4712,8 @@ export class Posix {
     switch (request >>> 0) {
       case DSP.RESET: { const r = this.#sound(() => d.s.flush()); return typeof r === "number" ? r : 0; }
       case DSP.SYNC: { const r = this.#sound(() => d.s.drain()); return typeof r === "number" ? r : r.ok ? 0 : -AUDIO_ERRNO[r.error]; }
-      case DSP.POST: return 0;
+      // (Playing starts with the first write: a trigger is accepted and means nothing.)
+      case DSP.POST: case DSP.SETTRIGGER: return 0;
       // (Asked for a fragment size or a subdivision: the device has its own, and says so with GETBLKSIZE.)
       case DSP.SETFRAGMENT: case DSP.SUBDIVIDE: return put(given());
       case DSP.NONBLOCK: f.flags |= O.NONBLOCK; return 0;
@@ -4748,6 +4751,18 @@ export class Posix {
         v.setInt32(arg + 4, Math.floor(z.total / z.fragment), true);
         v.setInt32(arg + 8, z.fragment, true);
         v.setInt32(arg + 12, z.space, true);
+        return 0;
+      }
+      case DSP.GETOPTR: {
+        // count_info: bytes played since the stream began, fragments played since the last ask, and the position in the buffer.
+        const z = sizes();
+        if (typeof z === "number") return z;
+        const played = Math.max(0, (d.written ?? 0) - (z.total - z.space));
+        const blocks = Math.floor(played / z.fragment);
+        v.setInt32(arg, played | 0, true);
+        v.setInt32(arg + 4, blocks - (d.blocks ?? 0), true);
+        v.setInt32(arg + 8, played % z.total, true);
+        d.blocks = blocks;
         return 0;
       }
       case DSP.GETODELAY: { const z = sizes(); return typeof z === "number" ? z : put(z.total - z.space); }

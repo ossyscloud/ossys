@@ -31,6 +31,9 @@
 #                        FUTEX_WAKE_BITSET, which glibc's waits use (pthread_join spun, logging a line a try);
 #                        FUTEX_REQUEUE and FUTEX_CMP_REQUEUE (musl's condition variables), FUTEX_WAKE_OP (older
 #                        glibc's); ENOSYS, as Linux, for the priority-inheriting operations
+#   oss-ioctls           the Open Sound System's ioctls (type 'P': SNDCTL_DSP_SPEED, _SETFMT, _CHANNELS, _GETOSPACE, ...) were
+#                        "missing ioctl" (EINVAL): each now goes to the host as it is, its argument copied by the direction and
+#                        size its number carries, so a program can play through OSSys's /dev/dsp
 #   peercred             getsockopt(SO_PEERCRED) was EINVAL (Blink did not translate it): tmux refused each client
 #                        with "access not allowed"
 #   pop-evq              pop to a memory operand computes the operand's address after the stack pointer is raised

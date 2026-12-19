@@ -1,0 +1,48 @@
+diff --git a/blink/ioctl.c b/blink/ioctl.c
+--- a/blink/ioctl.c
++++ b/blink/ioctl.c
+@@ -337,6 +337,35 @@
+ }
+ #endif
+ 
++// OSSys: the Open Sound System's ioctls (type 'P' of <linux/soundcard.h>:
++// SNDCTL_DSP_SPEED, _SETFMT, _CHANNELS, _GETOSPACE and the rest), which
++// OSSys's /dev/dsp answers with the same numbers, so each goes to the host as
++// it is: an int or a small structure copied in if the request writes and out
++// if it reads, by the direction and size its number carries.
++static int IoctlDsp(struct Machine *m, int fildes, u64 request, i64 addr) {
++  u8 buf[16];
++  unsigned dir = (request >> 30) & 3, size = (request >> 16) & 0x3fff;
++  int rc;
++  const u8 *in;
++  u8 *out;
++  if (size > sizeof(buf) || (size ? !dir : dir))
++    return einval();
++  memset(buf, 0, sizeof(buf));
++  if (size && (dir & 1)) {
++    if (!(in = (const u8 *)SchlepR(m, addr, size)))
++      return -1;
++    memcpy(buf, in, size);
++  }
++  if ((rc = VfsIoctl(fildes, (unsigned long)request, size ? (void *)buf : 0)) == -1)
++    return -1;
++  if (size && (dir & 2)) {
++    if (!(out = (u8 *)SchlepW(m, addr, size)))
++      return -1;
++    memcpy(out, buf, size);
++  }
++  return rc;
++}
++
+ int SysIoctl(struct Machine *m, int fildes, u64 request, i64 addr) {
+   struct Fd *fd;
+   int (*tcgetattr_impl)(int, struct termios *);
+@@ -456,6 +485,8 @@
+ #endif /* DISABLE_SOCKETS */
+ #endif /* HAVE_SIOCGIFCONF */
+     default:
++      if (((request >> 8) & 0xff) == 'P' && !(request >> 32))
++        return IoctlDsp(m, fildes, request, addr);
+       LOGF("missing ioctl %#" PRIx64, request);
+       return einval();
+   }
