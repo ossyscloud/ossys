@@ -55,6 +55,11 @@
 #                        run from inside a call that blocks every host signal (epoll_pwait) waited with all of them
 #                        blocked, never woken by tkill (JavaScriptCore stops and restarts a thread with a signal
 #                        and sigsuspend: a Bun program's main thread, idle in epoll_pwait, stopped for good)
+#   sse-compares         cmpsd, cmpss, cmppd and cmpps stored -1.0 (or 0.0) where the processor stores a mask of all
+#                        ones (or none), and predicates 5 and 6 (not less than, not less than or equal) were
+#                        false for a number that is not one, where they are true: sox's min and max of its
+#                        input rates (compiled to cmpsd, andpd, orpd) differed for one file and it stopped with
+#                        "Input files must have the same sample-rate"
 #   system-files         with no BLINK_OVERLAYS, OSSys's own tree first, then the user's $HOME/linux (where apt
 #                        installs Debian's packages), then /usr/systems/linux (Linux's system files in the image,
 #                        the group linux's: a dynamic program's loader and libraries; component ossys-linux), each
