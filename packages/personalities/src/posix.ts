@@ -3487,6 +3487,15 @@ export class Posix {
     const entry = this.#fds.get(fd);
     if (!entry) return -E.BADF;
     this.#fds.delete(fd);
+    this.#unref(entry);
+    return 0;
+  }
+
+  /**
+   * A descriptor's entry has left the table. The kernel is called for the last one on a file, which with threads lets
+   * other threads in, so whatever the caller does to the table (dup3 puts the new file at the number) comes first.
+   */
+  #unref(entry: Fd): void {
     // Closing any descriptor on a file gives up the process's record locks on it (POSIX).
     if (this.#recordFiles > 0) this.#releaseRecords(entry.file);
     if (--entry.file.refs === 0 && !entry.file.borrowed) {
@@ -3494,7 +3503,6 @@ export class Posix {
       if (entry.file.dsp) this.#sound(() => entry.file.dsp!.s.drain());
       this.#dropFile(entry.file);
     }
-    return 0;
   }
 
   /** The last reference to an open file has gone: its handle, and its lock owner's (so its flock locks go once no other process holds it). */
@@ -6815,9 +6823,12 @@ export class Posix {
         if (!entry) return -E.BADF;
         if (a === b || c & ~O.CLOEXEC) return -E.INVAL;
         if (b < 0 || b >= this.#fdLimit()) return -E.BADF;
-        this.#close(b);
+        // Atomic, as on Linux: the number is never free. (Closing it first dropped the old file's handle, a call to the
+        // kernel that lets another thread in, which took the free number: its descriptor was then overwritten here.)
+        const old = this.#fds.get(b);
         entry.file.refs++;
         this.#fds.set(b, { file: entry.file, cloexec: (c & O.CLOEXEC) !== 0 });
+        if (old) this.#unref(old);
         return b;
       }
       case SYS.ftruncate64: {
