@@ -10,6 +10,10 @@
 # linear mapping (a guest's addresses are 64-bit, OSSys's 32: -DNOLINEAR, as if -m were always given, and the
 # linear mapping's code is left out). Configure is not run: it runs the programs it probes with, which would need OSSys at build
 # time; config.h is the answer it gave under OSSys (12 Dec 2026), written here. Our patches (patches/, in order):
+#   killed-waits         a thread blocked in epoll_pwait went back into it at every interrupt, so one asked to
+#                        exit (exit_group in another thread) never did, and blink was killed after two seconds
+#                        with status 137 (Blink's own fault, natively too): an interrupt now ends the wait if
+#                        the thread has been asked to exit
 #   lazy-file-mappings   without the linear mapping a private file mapping was one host mmap a 4 KiB page, made at
 #                        once: reserved now, and each page read from the file when first touched (a 300 MB program
 #                        passed Linux's mapping limit natively, and OSSys's mmap of a file is a copy); a page read by

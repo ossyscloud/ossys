@@ -12,7 +12,7 @@
 # timeouts on both clocks, bitsets that do and do not match, exact wake counts, EAGAIN, EINTR, FUTEX_CMP_REQUEUE,
 # FUTEX_WAKE_OP), its output the same as natively, with nothing about futexes in blink's log. calls.c: calls blink had wrong,
 # as natively: a thread stopped and restarted by signals (JavaScriptCore's collector), computing, in a futex wait and
-# in epoll_wait; preadv2 at the current position (both of which Bun asks for); FIONBIO set and cleared. alu.c's checksum, from loops hot enough to be translated to WebAssembly, must be
+# in epoll_wait; preadv2 at the current position (both of which Bun asks for); FIONBIO set and cleared. exitwait.c: exit_group with another thread in an endless epoll_pwait ends blink at once with the program's status. alu.c's checksum, from loops hot enough to be translated to WebAssembly, must be
 # the one it prints natively, with translation, with every path translated at once and without translation. A program
 # started by its own path (./hello, in a pipeline with an OSSys program) runs through the personality linux-x86_64,
 # which needs the image built after the port (OSSYS_RISCOS_MODULES=1 pnpm image). Then blink sent SIGTERM ends with
@@ -26,7 +26,7 @@ blink="$repo/.cache/ports/out/usr/bin/blink"
 [ -x "$blink" ] || { echo "blink is not built: pnpm ports blink" >&2; exit 1; }
 rm -rf "$t/root" && mkdir -p "$t/root/lib64" "$t/root/lib/x86_64-linux-gnu" "$t/alpine"
 cp "$blink" "$t/blink"
-gcc -O2 -static -o "$t/hello" "$here/hello.c" && gcc -O2 -static -pthread -o "$t/procs" "$here/procs.c" && gcc -O2 -o "$t/hello-dyn" "$here/hello.c" && gcc -O2 -static -o "$t/alu" "$here/alu.c" && gcc -O2 -static -pthread -o "$t/futex" "$here/futex.c" && gcc -O2 -static -pthread -o "$t/calls" "$here/calls.c" || exit 1
+gcc -O2 -static -o "$t/hello" "$here/hello.c" && gcc -O2 -static -pthread -o "$t/procs" "$here/procs.c" && gcc -O2 -o "$t/hello-dyn" "$here/hello.c" && gcc -O2 -static -o "$t/alu" "$here/alu.c" && gcc -O2 -static -pthread -o "$t/futex" "$here/futex.c" && gcc -O2 -static -pthread -o "$t/calls" "$here/calls.c" && gcc -O2 -static -pthread -o "$t/exitwait" "$here/exitwait.c" || exit 1
 cp -L /lib64/ld-linux-x86-64.so.2 "$t/root/lib64/" && cp -L /lib/x86_64-linux-gnu/libc.so.6 "$t/root/lib/x86_64-linux-gnu/"
 tarball="$t/alpine-minirootfs-3.25.0-x86_64.tar.gz"
 [ -f "$tarball" ] || curl -fsSL -o "$tarball" https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.0-x86_64.tar.gz
@@ -56,6 +56,8 @@ check "futexes: glibc's waits and the futex calls, as natively" "$futex" "$(run 
 check "and nothing about futexes in blink's log" 0 "$(cat "$t/futex.log" 2>/dev/null | grep -c futex)"
 calls="$("$t/calls")"
 check "calls blink had wrong: a thread stopped and restarted by signals, preadv2, FIONBIO, as natively" "$calls" "$(run /x86/blink /x86/calls)"
+start=$(date +%s%N); run /x86/blink /x86/exitwait; st=$?; took=$(( ($(date +%s%N) - start) / 1000000 < 1800 ))
+check "exit_group ends a thread blocked in epoll_pwait: status 3, not SIGKILL's 137 after two seconds" "3 1" "$st $took"
 alu="$("$t/alu")"
 check "translated arithmetic, flags and branches" "$alu" "$(run /x86/blink /x86/alu)"
 check "the same, every path translated" "$alu" "$(run --env BLINK_WASMJIT_HOT=1 /x86/blink /x86/alu)"

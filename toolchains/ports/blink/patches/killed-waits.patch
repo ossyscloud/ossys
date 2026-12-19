@@ -1,0 +1,18 @@
+diff --git a/blink/syscall.c b/blink/syscall.c
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -272,6 +272,14 @@
+   int sig, delivered;
+   // an actual i/o call just received EINTR from the kernel
+ HandleSomeMoreInterrupts:
++  // a thread asked to exit (exit_group in another) ends every wait, or a
++  // call that restarts on EINTR, epoll_pwait among them, would go on for ever
++  if (atomic_load_explicit(&m->killed, memory_order_acquire)) {
++    Put64(m->ax, -EINTR_LINUX);
++    errno = EINTR;
++    m->interrupted = true;
++    return true;
++  }
+   // determine if there's any signals pending for our guest
+   Put64(m->ax, -EINTR_LINUX);
+   if ((sig = ConsumeSignal(m, &delivered, &restart))) {
