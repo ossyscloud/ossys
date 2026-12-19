@@ -6245,6 +6245,8 @@ export class Posix {
       const at = g.parked(slot);
       if (at) Atomics.notify(new Int32Array(this.#memory.buffer), at >>> 2);
       this.#o.process.wake();
+      // (A thread that has looked and is not yet in its wait would sleep through the post: it is woken until it leaves.)
+      if (!blocks) g.rouse(slot, () => Atomics.notify(this.#o.signals, SIGNAL_WORD));
     }
     return 0;
   }
@@ -6575,7 +6577,16 @@ export class Posix {
   /** Waits (a sleep, sigtimedwait) until the process's pending signals change, another thread wakes this one, or `ms` pass. */
   #waitSignals(seen: number, ms: number): void {
     if (!this.#group) { meteredWait(this.#o.signals, SIGNAL_WORD, seen, ms); return; }
-    const wait = () => (this.#o.meter ? meteredWaitOn(this.#o.meter, this.#o.signals, SIGNAL_WORD, seen, ms) : meteredWait(this.#o.signals, SIGNAL_WORD, seen, ms));
+    // (Said to be asleep before looking once more, so that a thread-directed post between that look and the wait is
+    // noticed by the poster, which wakes this thread until it has left: see ThreadGroup.rouse.)
+    const g = this.#group, slot = this.#slot;
+    const wait = () => {
+      g.sleeping(slot, true);
+      try {
+        if (this.#ownDue()) return;
+        if (this.#o.meter) meteredWaitOn(this.#o.meter, this.#o.signals, SIGNAL_WORD, seen, ms); else meteredWait(this.#o.signals, SIGNAL_WORD, seen, ms);
+      } finally { g.sleeping(slot, false); }
+    };
     if (this.#holding) this.#outside(wait); else wait();
   }
 

@@ -14,7 +14,7 @@
 //   [14]      the freezes' numbers, counted
 //   [64..]    the slots, 8 words each: thread id (0: free), blocked signals (two words), pending
 //             thread-directed signals (two words), the futex word it waits on (address + 1; 0
-//             none), spare
+//             none), whether it sleeps on the process's signal word (a count: odd while it does), spare
 //   then, per slot, 32 words: how many of each real-time signal (33 to 64) wait for that thread
 //             (they are queued, as Linux queues them: pthread_kill and tgkill of one each time)
 //   then the sections, each a fixed area: what the personality keeps per process, as it writes it.
@@ -31,7 +31,7 @@ const SECTION_BYTES = [3 << 20, 1 << 20, 1 << 20];
 export const MAX_THREADS = 256;
 
 const LOCK = 0, MASK_LOCK = 1, GEN = 2, USED = 5, FREEZE = 6, NAP = 7, LENGTH = 8, FREEZES = 14, SLOTS = 64, SLOT_WORDS = 8;
-const S = { TID: 0, BLOCKED: 1, BLOCKED_HIGH: 2, PENDING: 3, PENDING_HIGH: 4, PARKED: 5 } as const;
+const S = { TID: 0, BLOCKED: 1, BLOCKED_HIGH: 2, PENDING: 3, PENDING_HIGH: 4, PARKED: 5, ASLEEP: 6 } as const;
 const QUEUED = SLOTS + MAX_THREADS * SLOT_WORDS;
 const HEADER_BYTES = (QUEUED + MAX_THREADS * 32) * 4;
 const OFFSETS = SECTION_BYTES.map((_, i) => HEADER_BYTES + SECTION_BYTES.slice(0, i).reduce((n, b) => n + b, 0));
@@ -66,6 +66,7 @@ export class ThreadGroup {
     header[LOCK] = 0;
     header[MASK_LOCK] = 0;
     header[FREEZE] = 0;
+    for (let i = 0; i < MAX_THREADS; i++) header[this.#slot(i, S.ASLEEP)] = 0;
     return { header: new Uint8Array(header.buffer), sections: [0, 1, 2].map((s) => this.read(s) ?? "") };
   }
 
@@ -223,6 +224,32 @@ export class ThreadGroup {
         if (Atomics.load(this.#w, at) > 0) Atomics.or(this.#w, this.#slot(slot, word), bit);
       }
       return true;
+    }
+  }
+
+  /**
+   * The thread says that it is about to sleep on the process's signal word (and goes on to look once more for a
+   * signal of its own), or that it has woken. A wait on a word the poster does not change is lost if the post comes
+   * between the look and the wait: see `rouse`.
+   */
+  sleeping(slot: number, on: boolean): void {
+    const at = this.#slot(slot, S.ASLEEP);
+    Atomics.add(this.#w, at, 1);
+    if (!on) Atomics.notify(this.#w, at);
+  }
+
+  /**
+   * After `post`: while the thread is asleep (it has said so and not yet woken), runs `wake` (a notify on the
+   * word it sleeps on) and waits for it to leave, so a post that came between its look and its wait is not lost.
+   * Ends when it has left the wait once, or after two seconds.
+   */
+  rouse(slot: number, wake: () => void): void {
+    const at = this.#slot(slot, S.ASLEEP);
+    const count = Atomics.load(this.#w, at);
+    if ((count & 1) === 0) return;
+    for (let i = 0; i < 2000 && Atomics.load(this.#w, at) === count; i++) {
+      wake();
+      Atomics.wait(this.#w, at, count, 1);
     }
   }
 
