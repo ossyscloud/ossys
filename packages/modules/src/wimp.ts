@@ -101,7 +101,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.39.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.39.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.35.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1423,6 +1423,22 @@ export default {
       return { api, held, key, screens };
     };
     /**
+     * Where a keeping writes the frozen processes: beside the last session's (`processes.new`), which the Filer puts
+     * in place with the rest once all of it is stored, so that a tab lost meanwhile leaves the last session whole
+     * (session.c, "Beside"). Known as `processes` is, so that an unchanged checkpoint is still not written: by its
+     * size and time, which a rename keeps (not its inode number, which a host folder's does not).
+     */
+    const beside = (api: CheckpointApi, name: string, key: Uint8Array): SnapshotStore => {
+      const kept = api.sealed(`${SNAPSHOTS}/${name}/processes`, key, `${name}/processes`);
+      const next = api.sealed(`${SNAPSHOTS}/${name}/processes.new`, key, `${name}/processes`);
+      return {
+        write: (bytes) => next.write(bytes),
+        read: () => kept.read(),
+        ...(kept.id ? { id: kept.id } : {}),
+        stamp: async () => { const s = (await next.stamp?.()) ?? (await kept.stamp?.()) ?? null; return s && s.slice(s.indexOf(" ") + 1); },
+      };
+    };
+    /**
      * A session's frozen processes, as a thaw reads them: `processes`, or, where that will not open, `processes.renamed`
      * (sealed for this name by `reseal` and not yet put in its place when a rename stopped).
      */
@@ -1511,7 +1527,7 @@ export default {
         // (A seal for this name left by a rename that stopped is not the session's any more.)
         await unlink(`${SNAPSHOTS}/${name}/processes.renamed`);
         try {
-          await exact.held.write(exact.api.sealed(`${SNAPSHOTS}/${name}/processes`, exact.key, `${name}/processes`), ends ? undefined : () => exact.held.release(true), !ends);
+          await exact.held.write(beside(exact.api, name, exact.key), ends ? undefined : () => exact.held.release(true), !ends);
         } catch (e) {
           // Not kept: the shells carry on, and are started again at a resume from their command lines.
           ctx.log(`suspend: the frozen processes could not be kept: ${e instanceof Error ? e.message : String(e)}`);
@@ -1525,7 +1541,9 @@ export default {
       }
       // (What the page had of the windows goes only into the sealed snapshot, never into session.json.)
       else { const page = JSON.parse(snapshot) as { screens?: unknown; records?: unknown }; delete page.screens; delete page.records; snapshot = JSON.stringify(page); }
-      if (!exact || !(JSON.parse(snapshot) as { exact?: unknown[] }).exact?.length) { await unlink(`${SNAPSHOTS}/${name}/processes`); await unlink(`${SNAPSHOTS}/${name}/processes.renamed`); }
+      // (None now: none written beside, for the Filer to put in place; the last session's goes once the new one is kept.)
+      const none = !exact || !(JSON.parse(snapshot) as { exact?: unknown[] }).exact?.length;
+      if (none) await unlink(`${SNAPSHOTS}/${name}/processes.new`);
       // (A checkpoint's, said so: the Filer writes none of it that is the same as it last wrote there.)
       if (!ends) snapshot = JSON.stringify({ ...JSON.parse(snapshot) as object, checkpoint: true });
       options.set("system.suspend", snapshot);
@@ -1542,6 +1560,7 @@ export default {
         state(word);
         return ok(false);
       }
+      if (none) { await unlink(`${SNAPSHOTS}/${name}/processes`); await unlink(`${SNAPSHOTS}/${name}/processes.renamed`); }
       if (!ends) return ok(true);
       // What of the session was not kept as it was, for the page to say with the session's name, a line each: every task of
       // the form that was not frozen, but for the programs started again for their kind alone.

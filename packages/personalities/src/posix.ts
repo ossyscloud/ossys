@@ -634,6 +634,8 @@ interface Frozen {
   threads?: { asyncify: number; globals: Record<string, number>; frozen: Frozen }[];
   /** The answer of an interface call that did not wait, kept for the call made again (a freeze due at it). */
   stashed?: [status: string, payload: number[]];
+  /** A process with threads that has loaded libraries: where this thread's thread-local storage of each is (-1: none), kept for a thread thawed. */
+  dlTls?: number[];
 }
 
 /** An open file as the thread group keeps it: as fork passes it on, and what only threads need. */
@@ -1045,6 +1047,7 @@ export class Posix {
       ...(this.#surfaces ? { surfaces: this.#surfaces.save() } : {}),
       ...(this.#stashed ? { stashed: [this.#stashed.status, Array.from(this.#stashed.payload)] as [string, number[]] } : {}),
       ...(this.#group ? { thread: { tid: this.#tid, slot: this.#slot, clearTid: this.#clearTid, robust: this.#robust, name: this.#threadName }, group: this.#group.save() } : {}),
+      ...(this.#group && this.#linker?.loaded ? { dlTls: this.#linker.tlsBases() } : {}),
     };
   }
 
@@ -1694,7 +1697,8 @@ export class Posix {
       this.#thawState(thaw.frozen as Frozen);
       x.__stack_pointer.value = thaw.globals.__stack_pointer;
       if (y.__tls_base && thaw.globals.__tls_base !== undefined) y.__tls_base.value = thaw.globals.__tls_base;
-      if (this.#o.thread!.image.dl) this.#dl().restore(this.#o.thread!.image.dl, "thread");
+      // (Its own thread-local storage of each library, as it was: not made afresh, as for a new thread.)
+      if (this.#o.thread!.image.dl) this.#dl().restore(this.#o.thread!.image.dl, "thread", (thaw.frozen as Frozen).dlTls);
       if (this.#dlWatch) this.#dlCheck();
       this.#asyncify = thaw.asyncify;
       this.#resume = { value: 0 };
@@ -1762,6 +1766,8 @@ export class Posix {
             state = this.#save(false);
             if (this.#o.thread) state.entry = "thread";
             if (this.#linker?.loaded) state.dl = this.#linker.save();
+            // (A freeze's goes through the snapshot's JSON, which a module does not survive: the thaw makes each again, dylink.ts.)
+            if (state.dl && why.why === "freeze") state.dl.libs = state.dl.libs.map(({ module, ...rest }) => { void module; return rest; });
             if (this.#code.live) state.code = this.#code.save();
             if (why.why === "freeze") {
               // (The same process: its record locks stay its own.)
@@ -1999,7 +2005,8 @@ export class Posix {
 
   /** Catches up with what another thread has loaded, if it has and this is a moment this one can. */
   #dlCheck(): void {
-    if (this.#group!.dlGeneration() === this.#dlSeen || this.#holding || this.#dlFollowing || !this.#exports) return;
+    // (Nor before what a fork or a thaw handed over is loaded again, in run: what was shared since is taken after it.)
+    if (this.#group!.dlGeneration() === this.#dlSeen || this.#holding || this.#dlFollowing || !this.#exports || this.#dlSaved) return;
     // (Not while Asyncify unwinds or rewinds the stack: left for the next look, the loader waiting for it meanwhile.)
     if ((this.#exports as { asyncify_get_state?: () => number }).asyncify_get_state?.()) return;
     this.#dlCatchUp();

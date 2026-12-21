@@ -60,6 +60,9 @@ export class FakeDropbox {
   allocation: Record<string, unknown> = { ".tag": "individual", allocated: 2 ** 31 };
   /** Milliseconds every call waits before it is answered (the longpoll aside), as the network and Dropbox would take. */
   latency = 0;
+  /** Uploads to these paths (lower case) held unanswered, never committed, as by a tab lost while it uploads; `holding` counts those waiting. */
+  readonly hold = new Set<string>();
+  holding = 0;
   /** Deletes of these paths (lower case) refused, with this summary ("path_write/disallowed_name"). */
   readonly refuse = new Map<string, string>();
   /** The batch jobs launched, by id: what each entry's delete answered. */
@@ -159,6 +162,14 @@ export class FakeDropbox {
     const arg = (headerArg ? JSON.parse(headerArg) : await req.json()) as Record<string, unknown>;
     const body = headerArg ? new Uint8Array(await req.arrayBuffer()) : new Uint8Array();
     const p = (k: string) => String(arg[k] ?? "");
+    if (this.hold.size && /^files\/upload($|_session\/finish)/.test(name)) {
+      const paths = [arg.path, (arg.commit as Commit | undefined)?.path, ...((arg.entries as { commit: Commit }[] | undefined) ?? []).map((e) => e.commit.path)];
+      if (paths.some((x) => typeof x === "string" && this.hold.has(x.toLowerCase()))) {
+        this.holding += 1;
+        await new Promise((done) => req.signal.addEventListener("abort", done));
+        return new Response(null, { status: 499 });
+      }
+    }
     if (this.lockMs && WRITES.has(name)) {
       const entries = Array.isArray(arg.entries) ? arg.entries.length : 1, now = Date.now(), from = Math.max(now, this.#lockFree);
       if (from - now > this.lockWaitMs) {

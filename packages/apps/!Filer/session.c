@@ -55,7 +55,16 @@
    session as, whose files are still as it kept them, writes nothing that is the same: `files` only if the archive
    differs by a byte, session.json only then or if it differs other than in its time; the Wimp does the same for
    `processes`. What was kept is known only while this program runs: the first after a start, a resume or a rename
-   writes everything. */
+   writes everything.
+
+   Beside: a keeping writes each part that changed beside the last session's (files.new and session.json.new here,
+   stored before going on; processes.new by the Wimp, before this program is asked), and only then puts them in place:
+   the old session.json goes, files.new and processes.new take their places, the marker goes, and session.json.new
+   takes its own last. Until the old session.json goes, the last session is whole; once it has gone, the new one is,
+   beside it, and settle() puts it in place at the next keeping or listing. So a tab lost at any moment leaves one
+   session to resume, the last or the new. A keeping that changed only `processes` (an idle checkpoint's) puts it in
+   place alone. The cost: the moves (a request each to Dropbox; nothing more is written), and the old parts kept
+   until the new are stored. */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -78,6 +87,7 @@
 #define DELETE_AFTER_MS 10000
 #define TAKEN "taken"
 #define PROCESSES "processes"
+#define BESIDE ".new"
 /* How long the Terminal windows' shells may take to be thawed before the rest is started without them. */
 #define RESUME_WAIT_MS 30000
 #define RESUME_POLL_MS 200
@@ -655,6 +665,37 @@ static bool stands(const struct stat *was, const char *path) {
          st.st_mtim.tv_sec == was->st_mtim.tv_sec && st.st_mtim.tv_nsec == was->st_mtim.tv_nsec;
 }
 
+/* What a keeping stopped part way left in a session's directory dir (see "Beside" above): with no session.json but a
+   session.json.new, the new session was all stored, and is put in place; with a session.json, what this program wrote
+   beside it is left over and goes. processes.new is the Wimp's, written before a keeping asks this program, so it is
+   left, but where the session names frozen processes and has none: the last step of a keeping that changed only them. */
+static void settle(const char *dir) {
+  struct stat st;
+  char *json = keepf("%s/session.json", dir), *next = keepf("%s/session.json" BESIDE, dir);
+  char *files = keepf("%s/files", dir), *procs = keepf("%s/" PROCESSES, dir);
+  if (stat(json, &st) != 0) {
+    if (stat(next, &st) == 0) {
+      rename(text("%s" BESIDE, files), files);
+      rename(text("%s" BESIDE, procs), procs);
+      unlink(text("%s/" TAKEN, dir));
+      if (rename(next, json) != 0) say("%s could not be put in place (%s)", json, strerror(errno));
+    }
+  } else {
+    unlink(next);
+    unlink(text("%s" BESIDE, files));
+    if (stat(procs, &st) != 0 && stat(text("%s" BESIDE, procs), &st) == 0) {
+      char *was = read_whole(json, JSON_MOST);
+      const char *exact = was ? member(was, "exact") : NULL;
+      if (exact && *exact == '[' && exact[1 + strspn(exact + 1, " \n")] != ']') rename(text("%s" BESIDE, procs), procs);
+      free(was);
+    }
+  }
+  free(json);
+  free(next);
+  free(files);
+  free(procs);
+}
+
 /* Keeps the snapshot the Wimp handed over in /home/!Boot/snapshots/<name>: NULL once it is safely stored, or why not. */
 static const char *keep_snapshot(const char *page) {
   char *name = NULL;
@@ -664,9 +705,12 @@ static const char *keep_snapshot(const char *page) {
   if (!provider) { free(name); return "/home is not connected"; }
   telling = !flag || strncmp(flag, "true", 4);
   char *dir = keepf("%s/%s", SNAPSHOTS, name), *files = keepf("%s/files", dir), *json = keepf("%s/session.json", dir);
+  char *files_next = keepf("%s" BESIDE, files), *json_next = keepf("%s" BESIDE, json), *procs = keepf("%s/" PROCESSES, dir);
   mkdir(HOME "/!Boot", 0755);
   mkdir(SNAPSHOTS, 0755);
   if (mkdir(dir, 0755) != 0 && errno != EEXIST) why = text("%s could not be made (%s)", dir, strerror(errno));
+  /* (What a keeping stopped part way left: the session as it is now, whole, first.) */
+  if (!why) settle(dir);
   /* A checkpoint under the name last kept, still as it was kept (and not being resumed): its files are not written if
      the archive is the same byte for byte, and then nor is session.json if it is the same but for its time. */
   struct list kept = { 0 };
@@ -676,10 +720,9 @@ static const char *keep_snapshot(const char *page) {
                stands(&last.jst, json) && lstat(text("%s/" TAKEN, dir), &st) != 0;
   bool same = known && !files_to(NULL, name, &kept, fsum) && !memcmp(fsum, last.files, sizeof fsum);
   if (!same) list_free(&kept);
-  /* (Without session.json it is not offered: a replaced one is incomplete until the end.) */
-  if (!why && !same) { unlink(json); unlink(text("%s/" TAKEN, dir)); }
-  FILE *out = why || same ? NULL : fopen(files, "w");
-  if (!why && !same && !out) why = text("%s could not be written (%s)", files, strerror(errno));
+  /* (Written beside: the last session stays whole until all of this one is stored.) */
+  FILE *out = why || same ? NULL : fopen(files_next, "w");
+  if (!why && !same && !out) why = text("%s could not be written (%s)", files_next, strerror(errno));
   if (out) {
     setvbuf(out, NULL, _IOFBF, 1 << 20);
     const char *wrong = files_to(out, name, &kept, fsum);
@@ -688,8 +731,9 @@ static const char *keep_snapshot(const char *page) {
     if (!wrong && strcmp(provider, "folder")) set_option("system.suspend-state", "uploading");
     if (!wrong && fsync(fileno(out)) != 0) wrong = text("the files could not be saved to your storage (%s)", strerror(errno));
     if (fclose(out) != 0 && !wrong) wrong = strerror(errno);
-    if (wrong) why = text("its files could not be kept: %s", wrong);
+    if (wrong) { why = text("its files could not be kept: %s", wrong); unlink(files_next); }
   }
+  bool written = false;
   if (!why) {
     /* session.json: the page's, with the configuration, the volumes kept and what was left out. */
     struct buf b = { 0 };
@@ -702,13 +746,27 @@ static const char *keep_snapshot(const char *page) {
     json_sum(b.data, jsum);
     if (same && !memcmp(jsum, last.json, sizeof jsum)) say("the checkpoint '%s' is as it was last kept: its files and session.json are not written again", name);
     else {
-      int fd = open(json, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+      int fd = open(json_next, O_WRONLY | O_CREAT | O_TRUNC, 0644);
       bool ok = fd >= 0 && write(fd, b.data, b.len) == (ssize_t)b.len && fsync(fd) == 0;
       if (fd >= 0 && close(fd) != 0) ok = false;
-      if (!ok) why = text("%s could not be written (%s)", json, strerror(errno));
+      if (!ok) { why = text("%s could not be written (%s)", json_next, strerror(errno)); unlink(json_next); unlink(files_next); }
+      written = ok;
     }
     free(b.data);
   }
+  /* All of it stored: put in place. Once the old session.json has gone the new session is the one kept, and settle()
+     finishes this if it stops (a session.json.new with nothing to replace). */
+  struct stat pst;
+  bool procs_next = !why && stat(text("%s" BESIDE, procs), &pst) == 0;
+  if (written) {
+    if (unlink(json) != 0 && errno != ENOENT) why = text("%s could not be replaced (%s)", json, strerror(errno));
+    else {
+      if (!same && rename(files_next, files) != 0) why = text("%s could not be put in place (%s)", files, strerror(errno));
+      if (!why && procs_next && rename(text("%s" BESIDE, procs), procs) != 0) why = text("%s could not be put in place (%s)", procs, strerror(errno));
+      unlink(text("%s/" TAKEN, dir));
+      if (!why && rename(json_next, json) != 0) why = text("%s could not be put in place (%s)", json, strerror(errno));
+    }
+  } else if (procs_next && rename(text("%s" BESIDE, procs), procs) != 0) why = text("%s could not be put in place (%s)", procs, strerror(errno));
   telling = false;
   /* (What is kept now, for the next checkpoint; nothing, if it could not all be kept.) */
   forget_kept();
@@ -721,6 +779,9 @@ static const char *keep_snapshot(const char *page) {
   free(dir);
   free(files);
   free(json);
+  free(files_next);
+  free(json_next);
+  free(procs);
   free(name);
   return why;
 }
@@ -805,6 +866,8 @@ static void list_kept(void) {
   DIR *d = opendir(SNAPSHOTS);
   for (struct dirent *e; d && (e = readdir(d));) {
     if (e->d_name[0] == '.') continue;
+    /* (One a keeping stopped part way through is made whole first.) */
+    settle(text("%s/%s", SNAPSHOTS, e->d_name));
     char *path = keepf("%s/%s/session.json", SNAPSHOTS, e->d_name), *json = read_whole(path, JSON_MOST);
     free(path);
     if (!json) continue;

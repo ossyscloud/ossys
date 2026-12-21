@@ -1101,6 +1101,52 @@ test("a checkpoint the same as the last writes nothing; one after a change in /t
   }
 });
 
+// A checkpoint written over the last, the tab lost while its files upload: the last is still there, whole, to resume.
+test("a tab lost while a checkpoint is written over the last leaves the last whole, and it is offered at the next start", async ({ page }) => {
+  test.setTimeout(180_000);
+  const dropbox = new FakeDropbox();
+  const server = await dropbox.listen(4198);
+  try {
+    const at = "http://localhost:4198";
+    await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
+    await boot(page);
+    const connect = page.locator(".window.ask-open");
+    await expect(connect).toContainText("Connect this browser to it?", { timeout: 30_000 });
+    const popup = page.waitForEvent("popup");
+    await connect.locator("button", { hasText: "Connect" }).click();
+    await popup;
+    await expect.poll(() => dropbox.text("/!Boot/Choices/Desktop.json") ?? null, { timeout: 30_000 }).toMatch(/^\{/);
+    const term = await openTerminal(page);
+    await sh(page, term, "echo one > /tmp/one");
+    const dir = "/!boot/snapshots/t";
+    const revs = () => ["processes", "files", "session.json"].map((f) => dropbox.files.get(`${dir}/${f}`)?.rev ?? "");
+    await sh(page, term, "filer session checkpoint T");
+    await expect.poll(() => revs().every(Boolean), { timeout: 60_000 }).toBe(true);
+    const first = revs();
+    expect([...dropbox.files.keys()].filter((k) => k.endsWith(".new"))).toEqual([]);
+    // The next, after a change, never gets its files to Dropbox: the tab is lost meanwhile.
+    dropbox.hold.add(`${dir}/files`).add(`${dir}/files.new`);
+    await sh(page, term, "echo two > /tmp/two");
+    await sh(page, term, "filer session checkpoint T");
+    await expect.poll(() => dropbox.holding, { timeout: 60_000 }).toBe(1);
+    // (Time for whatever else it does at Dropbox meanwhile to get there.)
+    await page.waitForTimeout(5000);
+    expect(revs()).toEqual(first);
+    expect(dropbox.text(`${dir}/files`)).not.toContain("two");
+    // And one lost once all of it was stored, as its old session.json went: the new one is put in place and offered.
+    dropbox.touch("/!Boot/snapshots/Mid/session.json.new", JSON.stringify({ format: 2, name: "Mid", time: Date.UTC(2026, 11, 14, 9, 30), tasks: [], resume: [] }));
+    dropbox.touch("/!Boot/snapshots/Mid/files.new", "OSSYS-FILES 1\ne\n");
+    await page.reload();
+    const chooser = page.locator("#sessions.chooser");
+    await expect(chooser.locator(".list li")).toHaveCount(2, { timeout: 60_000 });
+    await expect(chooser.locator(".list")).toContainText("T");
+    await expect(chooser.locator(".list")).toContainText("Mid");
+    await expect.poll(() => dropbox.text("/!Boot/snapshots/Mid/files") ?? null, { timeout: 30_000 }).toBe("OSSYS-FILES 1\ne\n");
+  } finally {
+    server.close();
+  }
+});
+
 test("windows have RISC OS furniture: back sends a window behind, toggle size fills the desktop and restores", async ({ page }) => {
   await boot(page);
   const first = await openTerminal(page);

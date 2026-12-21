@@ -31,6 +31,8 @@ beforeAll(async () => {
   for (const name of ["bash", "sh"]) files[`bin/${name}`] = new URL(`bin/${name}`, out);
   files["bin/freezetest"] = new URL("../../../.cache/programs/posix/freezetest.wasm", import.meta.url);
   files["bin/threadfreeze"] = new URL("../../../.cache/programs/posix/threadfreeze.wasm", import.meta.url);
+  files["bin/dlfreeze"] = new URL("../../../.cache/programs/posix/dlfreeze.wasm", import.meta.url);
+  for (const lib of ["libdltest", "libdlbase", "libdlnext", "libdllate", "libdlother"]) files[`lib/${lib}-threads.so`] = new URL(`../../../.cache/programs/posix/lib/${lib}-threads.so`, import.meta.url);
   files["bin/standin"] = new URL("../../../.cache/programs/system/standin.wasm", import.meta.url);
   for (const name of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", out);
   a = await bootStack(files);
@@ -322,6 +324,29 @@ describe("a process with threads frozen as a group", () => {
     await wait(() => a.host.output().slice(at).includes(`done ${pid}`), "threadfreeze did not carry on after the freezes", a);
     expect(a.host.output().slice(at)).toMatch(/waiter \d+ woke to \[again\]/);
   }, 60_000);
+
+  it("libraries loaded by dlopen (one while the other thread ran, one closed) are loaded again at the thaw, each thread's thread-local values in them as they were", async () => {
+    const at = a.host.output().length;
+    a.host.type("/bin/dlfreeze /lib\r");
+    await wait(() => /ready \d+/.test(a.host.output().slice(at)), "dlfreeze did not start", a);
+    const pid = Number(/ready (\d+)/.exec(a.host.output().slice(at))![1]);
+    expect(await command(a, `freeze -t 8000 /tmp/snap ${pid}`)).toMatch(/^Frozen: /);
+    await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+    const b = await bootStack(files);
+    stacks.push(b);
+    if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    await write(b.root, "tmp/snap", await read(a.root, "tmp/snap"));
+    expect(await command(b, "thaw /tmp/snap")).toContain(`Thawed: ${pid}`);
+    const bt = b.host.output().length;
+    b.host.type("go\r");
+    await wait(() => /done|FAIL/.test(b.host.output().slice(bt)) || !b.kernel.processes().some((p) => p.pid === pid && p.running), "the thawed dlfreeze did not finish", b, 30_000);
+    const after = b.host.output().slice(bt);
+    // (What it died of, if it did, is in the logs.)
+    if (!after.includes("done")) console.log(b.host.logs.join("\n"));
+    expect(after).toContain("second: lib_tls 21 late_tls 11 lib_add 5 late_add 7");
+    expect(after).toContain("first: lib_tls 9 late_tls 9 other 77 other_tls 51");
+    expect(after).toContain("done");
+  }, 120_000);
 
   it("Python with a thread waiting on an Event, its first thread in a read, carries on", async () => {
     if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
@@ -755,8 +780,7 @@ describe("each frozen memory comes back byte for byte", () => {
     ["bash at a prompt", "bin/bash", "/bin/bash --norc -i", /\$ $/, "echo $((6 * 7))\r", /\n42\r?\n/],
     ["Python with imports and live objects", "bin/python", "/bin/python /tmp/live.py", /ready\n/, "go\r", /live 3 \['a', 'b'\] 1234567891011121314151617181920 \{"k": \[1, 2\]\}/],
     ["a program with threads", "bin/threadfreeze", "/bin/threadfreeze 0", /ready \d+/, "hello\r", /reader \d+ read \[hello\]/],
-    // (Its memory only: a library loaded by dlopen is not loaded again at a thaw yet, so the thawed program cannot go on.)
-    ["a dynamically linked program (Python with an extension module loaded)", "bin/python", "/bin/python /tmp/dl.py", /ready 42\n/, "", /^/],
+    ["a dynamically linked program (Python with an extension module loaded)", "bin/python", "/bin/python /tmp/dl.py", /ready 42\n/, "go\r", /dl 5\n/],
     ["a desktop program (Edit)", "apps/!Edit/!RunImage", "/apps/!Edit/!RunImage /tmp/e.txt", /^/, "", /^/],
     ["a program whose memory has grown well past its start", "bin/python", "/bin/python /tmp/grown.py", /grown\n/, "go\r", /sum 7999998000000/],
   ];
@@ -818,7 +842,6 @@ describe("each frozen memory comes back byte for byte", () => {
     if (program === "bin/python") expect(own, `${name}: no page was the program's own data`).toBeGreaterThan(0);
     if (name.includes("grown")) expect(main.length).toBeGreaterThan(64 << 20);
     if (name.includes("Edit")) expect(two.host.displayed.slice(thawedFrom)).toContainEqual(expect.objectContaining({ type: "window-thawed" }));
-    if (name.startsWith("a dynamically")) return;
     // And it carries on.
     const bt = two.host.output().length;
     if (type) two.host.type(type);

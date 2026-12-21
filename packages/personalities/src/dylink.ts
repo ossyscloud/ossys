@@ -80,7 +80,12 @@ export interface LinkerHost {
 /** A library as fork and a new thread are given it. */
 export interface SavedLibrary {
   path: string;
-  module: WebAssembly.Module;
+  /** Absent in a frozen process's record (it does not survive the snapshot's JSON): made again at the thaw (`restore`). */
+  module?: WebAssembly.Module;
+  /** The file's size as it was read, so that a thaw that reads it again knows it for the same. */
+  size: number;
+  /** Built by Emscripten: the functions it imports that guardCalls made calls to its own (rather than elsewhere's), to guard it again the same at a thaw. */
+  direct?: string[];
   memoryBase: number;
   memorySize: number;
   tableBase: number;
@@ -235,8 +240,13 @@ export class Linker {
    * (`thread`: the same memory). No library's start-up code runs again; each thread has its own
    * thread-local storage, as the library's own __wasm_init_tls makes it.
    */
-  restore(saved: SavedLinker, how: "fork" | "thread"): void {
-    this.#replay(saved.libs, saved.slots, how);
+  restore(saved: SavedLinker, how: "fork" | "thread", tls?: number[]): void {
+    this.#replay(saved.libs, saved.slots, how, tls);
+  }
+
+  /** Each library's thread-local storage in this thread (-1: none), for a thawed thread to have its own again (`restore`'s `tls`). */
+  tlsBases(): number[] {
+    return this.#libs.map((l) => { const g = l.exports.__tls_base; return g instanceof WebAssembly.Global ? (g.value as number) : -1; });
   }
 
   /**
@@ -274,7 +284,7 @@ export class Linker {
   }
 
   /** Does again the libraries and slots of `libs` and `slots` beyond those this Linker has. */
-  #replay(libs: SavedLibrary[], slots: [number, number, string][], how: "fork" | "thread"): void {
+  #replay(libs: SavedLibrary[], slots: [number, number, string][], how: "fork" | "thread", tls?: number[]): void {
     const table = this.#table;
     const fromLib = this.#libs.length, fromSlot = this.#slots.length;
     // Libraries and slots were added to the table in order: do them again in the same order.
@@ -295,6 +305,8 @@ export class Linker {
         continue;
       }
       const s = libs[i]!;
+      // (A thaw: the module made again, from its bytes in memory or its file.)
+      if (!(s.module instanceof WebAssembly.Module)) s.module = this.#thawed(s, slots);
       if (table.length < s.tableBase + s.tableSize) table.grow(s.tableBase + s.tableSize - table.length);
       const got = new Map(s.got);
       // (Instantiating writes the library's data afresh where it is not shared: the copy is kept.)
@@ -307,7 +319,10 @@ export class Linker {
       this.#libs.push(lib);
       const x = instance.exports as { __tls_base?: WebAssembly.Global; __tls_size?: WebAssembly.Global; __tls_align?: WebAssembly.Global; __wasm_init_tls?: (at: number) => void };
       if (how === "fork" && s.tls !== undefined && x.__tls_base) { try { x.__tls_base.value = s.tls; } catch { /* (immutable: no TLS) */ } }
-      if (how === "thread" && x.__wasm_init_tls && x.__tls_size && (x.__tls_size.value as number) > 0) {
+      // (A thread thawed: its own block as it was, in the memory that came back with it.)
+      const own = tls?.[i];
+      if (how === "thread" && own !== undefined && own >= 0 && x.__tls_base) { try { x.__tls_base.value = own; } catch { /* (immutable: no TLS) */ } }
+      else if (how === "thread" && x.__wasm_init_tls && x.__tls_size && (x.__tls_size.value as number) > 0) {
         const at = this.#tlsBlock(x.__tls_size.value as number, (x.__tls_align?.value as number | undefined) ?? 16);
         if (at > 0) x.__wasm_init_tls(at);
       }
@@ -326,6 +341,8 @@ export class Linker {
     if (loading.includes(where.path)) throw new Error(`libraries need each other: ${[...loading, where.path].join(" -> ")}`);
     let bytes = this.#h.read(where.path);
     if (typeof bytes === "string") throw new Error(bytes);
+    const size = bytes.length;
+    let direct: string[] | undefined;
     // One Emscripten built (foreign.ts) calls its own functions through imports that nothing else
     // provides: those calls are made direct. It cannot be suspended by Asyncify: its calls that may reach
     // the program are guarded, if the program can fork.
@@ -340,7 +357,9 @@ export class Linker {
         this.#slots.push([slot, -5, where.path]);
       }
       const global = this.#globalScope();
-      try { bytes = guardCalls(bytes, slot, (name) => this.#lookup(name, global) !== null).bytes; } catch (e) { throw new Error(`cannot be loaded: ${e instanceof Error ? e.message : String(e)}`, { cause: e }); }
+      direct = [];
+      const elsewhere = (name: string) => { const found = this.#lookup(name, global) !== null; if (!found) direct!.push(name); return found; };
+      try { bytes = guardCalls(bytes, slot, elsewhere).bytes; } catch (e) { throw new Error(`cannot be loaded: ${e instanceof Error ? e.message : String(e)}`, { cause: e }); }
     }
     let module: WebAssembly.Module;
     try { module = new WebAssembly.Module(bytes as Uint8Array<ArrayBuffer>); } catch { throw new Error("not a WebAssembly module"); }
@@ -361,7 +380,7 @@ export class Linker {
     const tableBase = Math.ceil(table.length / tableAlign) * tableAlign;
     if (tableBase + info.tableSize > table.length) table.grow(tableBase + info.tableSize - table.length);
     const lib: Library = {
-      saved: { path: where.path, module, memoryBase, memorySize: info.memorySize, tableBase, tableSize: info.tableSize, global: false, deps: deps.map((d) => this.#libs.indexOf(d)), env: [], got: [], foreign: !WebAssembly.Module.exports(module).some((e) => e.name === "__ossys_dl_yield") },
+      saved: { path: where.path, module, size, ...(direct ? { direct } : {}), memoryBase, memorySize: info.memorySize, tableBase, tableSize: info.tableSize, global: false, deps: deps.map((d) => this.#libs.indexOf(d)), env: [], got: [], foreign: !WebAssembly.Module.exports(module).some((e) => e.name === "__ossys_dl_yield") },
       exports: {},
     };
     // GOT entries are looked for in the global scope first; what is not there, once the library is
@@ -407,6 +426,24 @@ export class Linker {
     const ctors = instance.exports.__wasm_call_ctors as (() => void) | undefined;
     if (ctors) this.#ctors.push(ctors);
     return lib;
+  }
+
+  /**
+   * A library's module at a thaw, as it was loaded: compiled from its bytes in the program's memory if it was loaded
+   * while other threads ran, else from its file, read again (which must be the size it was), guarded again as it was if
+   * Emscripten built it. Throws, saying why, if it cannot be.
+   */
+  #thawed(s: SavedLibrary, slots: [number, number, string][]): WebAssembly.Module {
+    if (s.bytes) return new WebAssembly.Module(new Uint8Array(this.#h.memory.buffer, s.bytes[0], s.bytes[1]).slice());
+    let bytes = this.#h.read(s.path);
+    if (typeof bytes === "string") throw new Error(`${s.path}, loaded before the freeze, cannot be loaded again: ${bytes}`);
+    if (bytes.length !== s.size) throw new Error(`${s.path}, loaded before the freeze, has changed since (${s.size} bytes then, ${bytes.length} now)`);
+    if (s.foreign) {
+      const direct = new Set(s.direct ?? []);
+      const slot = slots.find(([, owner, name]) => owner === -5 && name === s.path)?.[0] ?? null;
+      bytes = guardCalls(bytes, slot, (name) => !direct.has(name)).bytes;
+    }
+    return new WebAssembly.Module(bytes as Uint8Array<ArrayBuffer>);
   }
 
   /**
