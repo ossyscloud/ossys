@@ -1,7 +1,7 @@
 // The everyday tools ported beside coreutils (less, ncurses' tput and clear, which, file, tree, column, bzip2, xz, zip,
-// unzip, jq, bc and dc, tmux, perl; NeoMutt and Alpine), each run once on the whole stack in Node. The components' tools are tested by their
-// components (components/<name>/tests/tools.test.ts): ossys-gnu's diffutils, patch, procps, psmisc, rsync, wget, Lynx
-// and xplanet; ossys-lgpl's calc, gnuplot and Graphviz; ossys-agpl's Ghostscript, with qpdf and lpr.
+// unzip, jq, bc and dc, tmux; NeoMutt and Alpine), each run once on the whole stack in Node. The components' tools are tested by their
+// components (components/<name>/tests/tools.test.ts): ossys-gnu's diffutils, patch, procps, psmisc, rsync, wget, Lynx,
+// nano, screen, perl and xplanet; ossys-lgpl's calc, gnuplot and Graphviz; ossys-agpl's Ghostscript, with qpdf and lpr.
 // Skipped if they are not built (pnpm ports).
 import { existsSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -20,11 +20,7 @@ const MAIL_WEB = ["usr/bin/alpine", "usr/bin/pico", "usr/bin/neomutt", "usr/bin/
 const built = (p: string) => existsSync(new URL(p, out));
 // jq, bc and dc, and tmux with the terminal descriptions it installs, each tested only if built.
 const TERMINFO = ["t/tmux", "t/tmux-256color", "s/screen", "s/screen-256color"].map((t) => `usr/share/terminfo/${t}`);
-// perl, with the modules of its library the test uses (each file is fetched only when read in the image too).
-const PERL_LIB = ["Carp", "Digest/base", "Exporter", "Tie/Hash", "XSLoader", "bytes", "constant", "integer", "overloading", "strict", "vars",
-  "warnings", "warnings/register", ...["Cwd", "Data/Dumper", "Digest/SHA", "Fcntl", "List/Util", "POSIX"].map((m) => `linux-64int/${m}`)]
-  .map((m) => `usr/lib/perl5/5.44.0/${m}.pm`);
-const EVERYDAY = ["usr/bin/jq", "usr/bin/bc", "usr/bin/dc", "usr/bin/tmux", ...TERMINFO, "usr/bin/perl", ...PERL_LIB];
+const EVERYDAY = ["usr/bin/jq", "usr/bin/bc", "usr/bin/dc", "usr/bin/tmux", ...TERMINFO];
 
 function files(): Record<string, URL> {
   const f: Record<string, URL> = {};
@@ -99,21 +95,6 @@ describe.skipIf(!ready)("the everyday tools", () => {
       "tmux ls 2>&1 | sed 's/ on .*//'",
     ].join("\n"));
     expect(shown).toBe("started\n42 tmux-256color\n256\n70x11\nexited\nkilled=0\nno server running\n");
-  }, 60_000);
-
-  it.skipIf(!built("usr/bin/perl"))("perl runs a regular expression, its static extensions and modules, and starts programs", async () => {
-    expect(await bash([
-      "cat > p.pl <<'EOF'",
-      "use strict; use warnings; use List::Util qw(sum max); use POSIX qw(floor); use Data::Dumper; use Digest::SHA qw(sha1_hex);",
-      "$Data::Dumper::Sortkeys = $Data::Dumper::Indent = 1;",
-      "my %n; $n{$+{w}}++ while 'tmux 3.8a, nano 9.4, tmux again' =~ /(?<w>[a-z]+)/g;",
-      "print join(',', map { \"$_=$n{$_}\" } sort keys %n), ' ', sum(1..100), ' ', max(3, 9, 4), ' ', floor(-2.5), ' ', ~0, \"\\n\";",
-      "(my $s = 'Hello, World') =~ s/(\\w+)/\\U$1/g; print \"$s \", sha1_hex('abc'), \"\\n\", Dumper({ a => [1, 'two'] });",
-      "my $kid = fork // die; exit 5 if !$kid; waitpid($kid, 0); print 'child ', $? >> 8, ' ', `echo backticks`;",
-      "eval { die { code => 42 } }; print \"caught $@->{code}\\n\"; system('exit 3;'); print 'system ', $? >> 8, \"\\n\";",
-      "EOF",
-      "perl p.pl; perl -le 'print for grep { !(/^#/) } split /\\n/, qq{#x\\ny\\nz}'",
-    ].join("\n"))).toBe("a=1,again=1,nano=1,tmux=2 5050 9 -3 18446744073709551615\nHELLO, WORLD a9993e364706816aba3e25717850c26c9cd0d89d\n$VAR1 = {\n  'a' => [\n    1,\n    'two'\n  ]\n};\nchild 5 backticks\ncaught 42\nsystem 3\ny\nz\n");
   }, 60_000);
 
   it.skipIf(!built("usr/bin/neomutt") || !built("usr/bin/alpine"))("neomutt and alpine say their versions, and neomutt shows and keeps a mailbox on the terminal", async () => {

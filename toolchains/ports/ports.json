@@ -49,7 +49,6 @@
     "bc",
     "libevent",
     "tmux",
-    "perl",
     "alpine",
     "npm",
     "blink"
