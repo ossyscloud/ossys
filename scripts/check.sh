@@ -48,7 +48,8 @@ if [ "${1:-}" = "--full" ]; then
   step "unit tests (all)" pnpm test
   step "build"            pnpm build
   export OSSYS_PAGE_BUILT=1
-  step "e2e tests (all)"  pnpm test:e2e
+  step "e2e tests (all)"  env OSSYS_AUDIO_ALONE=1 pnpm test:e2e
+  step "e2e tests (audio, by itself)" pnpm exec playwright test tests/e2e/audio.spec.ts --project=chromium --project=firefox --workers=1
   local_check --full
   printf '\ncheck: all passed (full)\n'
   exit 0
@@ -146,7 +147,8 @@ step "typecheck"  pnpm typecheck
 step "unit tests" pnpm exec vitest run "${exclude[@]}"
 step "build"      pnpm build
 export OSSYS_PAGE_BUILT=1
-step "e2e tests"  pnpm test:e2e
+step "e2e tests"  env OSSYS_AUDIO_ALONE=1 pnpm test:e2e
+step "e2e tests (audio, by itself)" pnpm exec playwright test tests/e2e/audio.spec.ts --project=chromium --project=firefox --workers=1
 
 local_check
 printf '\ncheck: all passed\n'

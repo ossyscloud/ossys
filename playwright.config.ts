@@ -16,6 +16,9 @@ import { componentTests } from "./packages/image/src/components.ts";
 const FULL = !!process.env.OSSYS_FULL;
 /** Specs to leave out of this run: applications that have not changed. */
 const SKIPPED = process.env.OSSYS_SKIP_SPECS ? [new RegExp(`/(${process.env.OSSYS_SKIP_SPECS})\\.spec\\.ts$`)] : [];
+// The audio spec is run by itself (scripts/check.sh, OSSYS_AUDIO_ALONE): beside the others the machine is too busy to
+// keep /dev/dsp's 150 ms of sound fed, and its check of no underruns fails for that alone.
+const AUDIO_APART = process.env.OSSYS_AUDIO_ALONE ? [/audio\.spec\.ts/] : [];
 /** What Firefox runs every time: the boot, the consoles and shells, the window manager's look, the terminal and the sandbox. */
 const FIREFOX_ALWAYS = /(boot|console|bash|look|terminal|filer-modern|modern|tabs|audio|applets|sandbox)\.spec\.ts/;
 const DEV = "http://localhost:5173";
@@ -46,8 +49,8 @@ export default defineConfig({
     },
   ],
   projects: [
-    { name: "chromium", testIgnore: [/offline\.spec\.ts/, ...SKIPPED], use: { ...devices["Desktop Chrome"] } },
-    { name: "firefox", ...(FULL ? { testIgnore: /offline\.spec\.ts/ } : { testMatch: FIREFOX_ALWAYS }), use: { ...devices["Desktop Firefox"] } },
+    { name: "chromium", testIgnore: [/offline\.spec\.ts/, ...SKIPPED, ...AUDIO_APART], use: { ...devices["Desktop Chrome"] } },
+    { name: "firefox", ...(FULL ? { testIgnore: [/offline\.spec\.ts/, ...AUDIO_APART] } : { testMatch: FIREFOX_ALWAYS, testIgnore: AUDIO_APART }), use: { ...devices["Desktop Firefox"] } },
     { name: "offline-chromium", testMatch: /offline\.spec\.ts/, use: { ...devices["Desktop Chrome"], baseURL: PREVIEW } },
     { name: "offline-firefox", testMatch: /offline\.spec\.ts/, use: { ...devices["Desktop Firefox"], baseURL: PREVIEW } },
     // (Only the specs: the Vitest files beside them are Vitest's.)
