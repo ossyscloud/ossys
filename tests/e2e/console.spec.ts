@@ -74,13 +74,13 @@ test("*modules lists modules, and one can be loaded and killed at run time", asy
   // Kill a module while the system runs: what it provided goes away, and nothing else does.
   expect(await run(page, "cat /dev")).toMatch(/^Dir\. \/dev\nconsole\s+0\ndsp\s+0\nfull\s+0\nlog\s+0\nnull\s+0\n/);
   expect(await run(page, "*rmkill DevFS")).toBe("");
-  expect(await run(page, "*modules")).toMatch(/DevFS\s+0\.3\.2\s+Unplugged/);
+  expect(await run(page, "*modules")).toMatch(/DevFS\s+0\.3\.3\s+Unplugged/);
   expect(await run(page, "cat /dev")).toBe("'/dev' not found\n");
   expect(await run(page, "*rmkill DevFS")).toBe("Module 'DevFS' is not loaded\n");
   expect(await run(page, "cat /etc")).toMatch(/^Dir\. \/etc\n/);
   // Load it again and it is back, last in the list.
   expect(await run(page, "*rmload devfs")).toBe("");
-  expect(await run(page, "*modules")).toMatch(/1[78] DevFS\s+0\.3\.2/);
+  expect(await run(page, "*modules")).toMatch(/1[78] DevFS\s+0\.3\.3/);
   expect(await run(page, "cat /dev")).toMatch(/^Dir\. \/dev\nconsole\s+0\n/);
   expect(await run(page, "*rmload devfs")).toBe("Module 'devfs' is already loaded\n");
   expect(await run(page, "help commands")).toBe("Kernel: modules, rmload, rmkill, rmreinit, rmensure, sessionpids, help\nFileSwitch: mounts, mount, unmount, dir, cat, type, up, info, cdir, copy, rename, delete\nEnv: set, unset, show\nPersonalities: personalities\nAudio: audio\nNet: net\nWimp: desktop, iconsprites\nServices: services, svload, svkill, svensure, svstart, svstop, svreinit, grant, grants\nSupervisor: exit\nServedFS: servefs\n");
