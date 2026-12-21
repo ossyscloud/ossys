@@ -12,10 +12,9 @@ import { ALL_SECTIONS, futexWait, SECTION, ThreadGroup, type SavedGroup, type Th
 import type { Linker, SavedLinker } from "./dylink.ts";
 import type { SavedSurface, Surfaces, SurfaceHost } from "./surfaces.ts";
 import { SharedRegions } from "./shared.ts";
-import { LoadedCode, type SavedCode } from "./code.ts";
+import type { LoadedCode, SavedCode } from "./code.ts";
 import { caughtCalls, freezeFunction, freezeList, inCatch, stackWhy, wasmFrames, wideParams } from "./freeze.ts";
 import type { Gl } from "./gl.ts";
-import { enter as jspiEnter, jspi, promising as jspiPromising } from "./jspi.ts";
 
 /** Runs #steps of a program entered so that it can be suspended: what each entry returned (a promise) is awaited, and a failure given back to the loop where it was made. */
 async function runAsync(g: Generator<unknown, number, unknown>): Promise<number> {
@@ -121,6 +120,10 @@ export interface PosixOptions {
   linker?: typeof Linker;
   /** Pixel surfaces, loaded by the worker only for a program that imports them, uses OpenGL ES or can dlopen. */
   surfaces?: typeof Surfaces;
+  /** Code the program generates and loads (code.ts), loaded by the worker only for a program that imports code_*. */
+  code?: typeof LoadedCode;
+  /** The entry by which a program can be suspended (jspi.ts), loaded by the worker with OpenGL ES. */
+  jspi?: typeof import("./jspi.ts");
 }
 
 export const SYS = {
@@ -934,6 +937,10 @@ export class Posix {
 
   constructor(options: PosixOptions) {
     this.#o = options;
+    this.#code = options.code ? new options.code({
+      table: () => this.#exports.__indirect_function_table as WebAssembly.Table, memory: () => this.#memory,
+      exports: () => this.#exports, bytes: (at, len) => this.#bytes(at, len),
+    }) : null;
     this.#dlWatch = options.linker !== undefined;
     this.#surfaces = options.surfaces ? new options.surfaces({
       memory: () => this.#memory.buffer,
@@ -1319,8 +1326,8 @@ export class Posix {
         // Shared regions (packages/c/include/ossys/shared.h): reading, writing and atomics, no kernel call.
         ...this.#regions.imports(),
         // Code the program generates and loads (packages/c/include/ossys/code.h; code.ts).
-        ...this.#code.imports(),
-        code_error: (buf: number, len: number) => this.#putString(this.#code.error, buf, len),
+        ...this.#code?.imports(),
+        ...(this.#code ? { code_error: (buf: number, len: number) => this.#putString(this.#code!.error, buf, len) } : {}),
         // How many parameters the function at a table index takes (-1: none there), for the scientific Python's call
         // trampoline: extension modules built by Emscripten declare methods with fewer than Python passes.
         // A call through OSSys's libffi (ctypes in the scientific Python: toolchains/ports/python-sci/ffi).
@@ -1664,7 +1671,7 @@ export class Posix {
       // (Libraries the parent had loaded, at the same places, before anything of theirs on the stack resumes.)
       if (this.#dlSaved) this.#dl().restore(this.#dlSaved, "fork");
       this.#dlSaved = null;
-      if (this.#codeSaved) this.#code.restore(this.#codeSaved);
+      if (this.#codeSaved) this.#code?.restore(this.#codeSaved);
       this.#codeSaved = null;
       this.#asyncify = image.asyncify;
       this.#resume = { value: 0 };
@@ -1726,14 +1733,15 @@ export class Posix {
    */
   #drive(instance: WebAssembly.Instance, fn: (...a: number[]) => void, ...args: number[]): number | Promise<number> {
     if (this.#suspends) {
-      const promised = jspiPromising(fn);
-      return runAsync(this.#steps(instance, () => jspiEnter(promised, ...args)));
+      const { enter, promising } = this.#o.jspi!;
+      const promised = promising(fn);
+      return runAsync(this.#steps(instance, () => enter(promised, ...args)));
     }
     const g = this.#steps(instance, () => fn(...args));
     for (let r = g.next(); ; r = g.next()) if (r.done) return r.value;
   }
   /** Whether the program is entered by jspi.ts's `enter` (it draws with OpenGL ES, and the engine has JSPI). */
-  get #suspends(): boolean { return jspi && this.#o.gl !== undefined; }
+  get #suspends(): boolean { return this.#o.jspi?.jspi === true && this.#o.gl !== undefined; }
 
   /** #drive's loop, which yields what each entry returned: nothing, or (suspendable) a promise, which the runner awaits. */
   *#steps(instance: WebAssembly.Instance, enter: () => unknown): Generator<unknown, number, unknown> {
@@ -1768,7 +1776,7 @@ export class Posix {
             if (this.#linker?.loaded) state.dl = this.#linker.save();
             // (A freeze's goes through the snapshot's JSON, which a module does not survive: the thaw makes each again, dylink.ts.)
             if (state.dl && why.why === "freeze") state.dl.libs = state.dl.libs.map(({ module, ...rest }) => { void module; return rest; });
-            if (this.#code.live) state.code = this.#code.save();
+            if (this.#code?.live) state.code = this.#code.save();
             if (why.why === "freeze") {
               // (The same process: its record locks stay its own.)
               state.close = [];
@@ -2448,7 +2456,7 @@ export class Posix {
           // (A wait-path program: only where its list covers the whole stack. If not, the kernel is told, and gives the freeze up.)
           // (And not with an OpenGL ES surface: its textures, buffers and shaders are the GPU's.)
           // (Not in a recording run, whose freeze function only notes the stack: every wait is to be seen.)
-          const why = this.#surfaces?.framed() ? "it draws with OpenGL ES, whose textures, buffers and shaders are the GPU's" : this.#code.live ? "it runs code it generated (ossys/code.h), which is not kept" : this.#record ? "" : this.#stackWhy(n >= 0 && r !== -E.INTR);
+          const why = this.#surfaces?.framed() ? "it draws with OpenGL ES, whose textures, buffers and shaders are the GPU's" : this.#code?.live ? "it runs code it generated (ossys/code.h), which is not kept" : this.#record ? "" : this.#stackWhy(n >= 0 && r !== -E.INTR);
           if (why === LATER) return outcome;
           if (why) { this.#o.sendImage({ refused: why } as ForkImage); return outcome; }
           if (this.#group) this.#freezeMark = this.#group.wakeForFreeze(new Int32Array(this.#memory.buffer), this.#slot);
@@ -3579,11 +3587,8 @@ export class Posix {
   /** The regions of the shared buffer this process holds. */
   readonly #regions = new SharedRegions(() => this.#o.sharedBuffer, () => this.#memory.buffer, () => { if (this.#group) this.#fresh(); });
   #bytes(ptr: number, len: number): Uint8Array { return new Uint8Array(this.#memory.buffer, ptr >>> 0, len); }
-  /** The code this thread generated and loaded. */
-  readonly #code = new LoadedCode({
-    table: () => this.#exports.__indirect_function_table as WebAssembly.Table, memory: () => this.#memory,
-    exports: () => this.#exports, bytes: (at, len) => this.#bytes(at, len),
-  });
+  /** The code this thread generated and loaded; null for a program that imports none of code_* (PosixOptions.code). */
+  readonly #code: LoadedCode | null;
   #cstring(ptr: number): string {
     const mem = new Uint8Array(this.#memory.buffer);
     let end = ptr >>> 0;

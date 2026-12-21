@@ -130,9 +130,9 @@ for (const [provider, name, port, fake, settings] of [
 test("a Google Drive folder at /home/abc while /home is in Dropbox: its own Connect, each file in its own provider, both again after a reload", async ({ page }) => {
   test.setTimeout(150_000);
   const dropbox = new FakeDropbox(), drive = new FakeGDrive();
-  const servers = [await dropbox.listen(4194), await drive.listen(4198)];
+  const servers = [await dropbox.listen(4194), await drive.listen(4199)];
   try {
-    const at = "http://localhost:4194", gd = "http://localhost:4198";
+    const at = "http://localhost:4194", gd = "http://localhost:4199";
     await page.addInitScript(([at, gd]) => localStorage.setItem("ossys-storage-dev", JSON.stringify({
       appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, gdrive: { clientId: "test-client", authorize: `${gd}/auth`, api: gd, token: `${gd}/token` },
     })), [at, gd] as const);

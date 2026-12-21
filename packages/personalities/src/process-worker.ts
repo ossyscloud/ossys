@@ -8,7 +8,8 @@ import type { Gl } from "./gl.ts";
 import { Posix } from "./posix.ts";
 import type { Surfaces } from "./surfaces.ts";
 import type { ThreadImage } from "./threads.ts";
-import { Wasi } from "./wasi.ts";
+import type { LoadedCode } from "./code.ts";
+import type { Wasi } from "./wasi.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -28,23 +29,30 @@ const CRASHED = 134;
  * which must answer at once, could not wait for a module to load. A forked child and a new thread run the same
  * program, so they load what their parent had; an exec decides again for the new program.
  */
-interface Parts { gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces }
+interface Parts { gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces; code?: typeof LoadedCode; jspi?: typeof import("./jspi.ts"); wasi?: typeof Wasi }
 const loadGl = () => import("./gl.ts").then((m) => m.Gl);
+// (gl.ts has loaded jspi.ts already: the entry by which a program that draws can be suspended.)
+const loadJspi = () => import("./jspi.ts");
+const loadCode = () => import("./code.ts").then((m) => m.LoadedCode);
+// (A WASI program's personality, wasi.ts: not loaded for the POSIX programs nearly every process runs.)
+const loadWasi = () => import("./wasi.ts").then((m) => m.Wasi);
 const loadLinker = () => import("./dylink.ts").then((m) => m.Linker);
 const loadSurfaces = () => import("./surfaces.ts").then((m) => m.Surfaces);
 /** Loads begun before a program came: a spare worker (the kernel worker says so while it waits) loads them ahead. */
 const early: { linker?: Promise<typeof Linker>; surfaces?: Promise<typeof Surfaces> } = {};
 
 /** What of the parts `module` needs: OpenGL ES if it imports `ossys_gl`; the dynamic loader if it can
- * dlopen; pixel surfaces if it imports them, draws with OpenGL ES, or can dlopen (a library it loads may import them). */
-function partsFor(module: WebAssembly.Module): { gl: boolean; linker: boolean; surfaces: boolean } {
-  let gl = false, linker = false, surfaces = false;
+ * dlopen; pixel surfaces if it imports them, draws with OpenGL ES, or can dlopen (a library it loads may import them);
+ * loaded code if it imports code_* or can dlopen (as for pixel surfaces). */
+function partsFor(module: WebAssembly.Module): { gl: boolean; linker: boolean; surfaces: boolean; code: boolean } {
+  let gl = false, linker = false, surfaces = false, code = false;
   for (const i of WebAssembly.Module.imports(module)) {
     if (i.module === "ossys_gl") gl = true;
     else if (i.module === "ossys" && i.name.startsWith("dl_")) linker = true;
     else if (i.module === "ossys" && i.name.startsWith("surface_")) surfaces = true;
+    else if (i.module === "ossys" && i.name.startsWith("code_")) code = true;
   }
-  return { gl, linker, surfaces: surfaces || gl || linker };
+  return { gl, linker, surfaces: surfaces || gl || linker, code: code || linker };
 }
 
 self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
@@ -57,11 +65,14 @@ self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
   const init = message.data;
   // (A personality turned off: the process only says so, in start.)
   if (init.personality === "node" && !init.refused) { startNode(init); return; }
+  const failed = (e: unknown) => self.postMessage({ type: "crash", message: `a part of the POSIX personality could not be loaded: ${e instanceof Error ? e.message : String(e)}` });
+  if (init.personality !== "posix" && !init.refused) { loadWasi().then((wasi) => start(init, { wasi }), failed); return; }
   const want = init.personality === "posix" && !init.refused ? partsFor(init.module) : null;
-  if (!want || (!want.gl && !want.linker && !want.surfaces)) { start(init, {}); return; }
-  Promise.all([want.gl ? loadGl() : undefined, want.linker ? (early.linker ?? loadLinker()) : undefined, want.surfaces ? (early.surfaces ?? loadSurfaces()) : undefined]).then(
-    ([gl, linker, surfaces]) => start(init, { ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}) }),
-    (e: unknown) => self.postMessage({ type: "crash", message: `a part of the POSIX personality could not be loaded: ${e instanceof Error ? e.message : String(e)}` }),
+  if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code)) { start(init, {}); return; }
+  Promise.all([want.gl ? loadGl() : undefined, want.linker ? (early.linker ?? loadLinker()) : undefined, want.surfaces ? (early.surfaces ?? loadSurfaces()) : undefined,
+    want.code ? loadCode() : undefined, want.gl ? loadJspi() : undefined]).then(
+    ([gl, linker, surfaces, code, jspi]) => start(init, { ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(code ? { code } : {}), ...(jspi ? { jspi } : {}) }),
+    failed,
   );
 };
 
@@ -81,7 +92,7 @@ function startNode(init: ProcessInit): void {
   (import(/* @vite-ignore */ runtime) as Promise<typeof import("../../node/src/worker.ts")>).then(({ runNode }) => runNode(init)).catch((e: unknown) => post({ type: "crash", message: `the Node personality failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}` }));
 }
 
-function start(init: ProcessInit, { gl, linker, surfaces }: Parts): void {
+function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wasi: WasiPart }: Parts): void {
   let code = CRASHED;
   // The process's count of its processor time (packages/abi/src/ring.ts) carries on across an exec.
   startCpuTime(new Int32Array(init.sab, 0, 8), init.cpu);
@@ -227,7 +238,7 @@ function start(init: ProcessInit, { gl, linker, surfaces }: Parts): void {
           sendImage: (image) => self.postMessage({ type: "fork-image", image }, image.memory ? [image.memory] : []),
           module: init.module,
           sendSurface: (message) => (message.type === "surface" && message.port ? self.postMessage(message, [message.port]) : self.postMessage(message)),
-          ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}),
+          ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(loaded ? { code: loaded } : {}), ...(jspi ? { jspi } : {}),
           cwd: init.env.find(([k]) => k === "PWD")?.[1] ?? "/",
           onUnimplemented: (nr) => stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: system call ${nr} is not implemented\n`)),
           ...(memory ? { memory, sendThread: (image: ThreadImage) => self.postMessage({ type: "thread", image }) } : {}),
@@ -243,7 +254,7 @@ function start(init: ProcessInit, { gl, linker, surfaces }: Parts): void {
         }
         code = ran;
       } else {
-        const wasi = new Wasi({ args: init.args, env: init.env, stdio, preopens });
+        const wasi = new WasiPart!({ args: init.args, env: init.env, stdio, preopens });
         code = wasi.run(new WebAssembly.Instance(init.module, wasi.imports(init.module)));
       }
     } catch (e) {
