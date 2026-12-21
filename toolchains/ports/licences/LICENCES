@@ -70,6 +70,12 @@ Shells and tools
   zlib 1.4                                         Zlib                                 /usr/share/doc/zlib/LICENSE
   libarchive 3.8.11 (in /bin/archivefs)           BSD-2-Clause                         /usr/share/doc/libarchive/COPYING
   git 2.56.1                                       GPL-2.0-only                         /usr/share/doc/git/
+  jq 1.8.2, with Oniguruma and decNumber           MIT; BSD-2-Clause; ICU               /usr/share/doc/jq/
+  bc 7.0.3 by Gavin D. Howard (bc, dc)             BSD-2-Clause                         /usr/share/doc/bc/
+  tmux 3.8a, with libevent 2.1.13                  ISC; libevent: BSD-3-Clause          /usr/share/doc/tmux/
+  GNU nano 9.4                                     GPL-3.0-or-later                     /usr/share/doc/nano/
+  GNU Screen 5.0.3                                 GPL-3.0-or-later                     /usr/share/doc/screen/
+  Perl 5.44.0 (perl, its library and scripts)      Artistic-1.0-Perl (or GPL-1.0+)      /usr/share/doc/perl/
   Blink (x86-64 Linux emulator), commit 4dfd616    ISC; its zlib: Zlib                  /usr/share/doc/blink/
 
 Network and security
@@ -152,4 +158,5 @@ Games
   LinCity 1.13.1                                   GPL-2.0-or-later                     /apps/Games/!LinCityX/doc/
   OpenTTD 15.3, OpenGFX, OpenSFX, OpenMSX          GPL-2.0-only; the sets their own     /apps/Games/!OpenTTD/doc/
   Widelands 1.3.1 and its data                     GPL-2.0-or-later; data per CREDITS   /apps/Games/!Widelands/doc/
+  Yamagi Quake II 8.80 (no game data)              GPL-2.0-or-later                     /apps/Games/!Quake2/doc/
   Box2D 2.4.2 (in Mechanism)                       MIT                                  /apps/Games/!Mechanism/doc/LICENSE.Box2D

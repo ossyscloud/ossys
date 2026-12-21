@@ -18,6 +18,7 @@
 // and the queries WebGL answers only on returning to the event loop (fences are signalled after a glFinish; a query's
 // result not yet there is reported available, as 1). One thread: a context belongs to the thread that made it.
 import { SURFACE, SURFACE_STATE } from "@ossys/abi/process";
+import { shim } from "./jspi.ts";
 
 export interface GlHost {
   /** The program's memory, as it is now (it may have grown). */
@@ -28,6 +29,10 @@ export interface GlHost {
   wait(on: Int32Array, index: number, value: number, ms: number): unknown;
   /** A line on the program's standard error. */
   warn(text: string): void;
+  /** As `wait`, without blocking: for a program that can be suspended (jspi.ts). */
+  waitAsync?(on: Int32Array, index: number, value: number, ms: number): Promise<unknown>;
+  /** Whether the program is entered so that it can be suspended (jspi.ts's `enter`), which eglSwapBuffers then does while it waits. */
+  suspends?: boolean;
 }
 
 type GL = WebGL2RenderingContext;
@@ -518,7 +523,65 @@ export class Gl {
     if (c.canvas.height !== s.height) c.canvas.height = s.height;
   }
 
+  /** eglSwapBuffers: the frame posted, then the wait for the page (blocking: the worker never runs its event loop). */
   #swap(dpy: number, id: number): number {
+    const p = this.#post(dpy, id);
+    if (typeof p === "number") return p;
+    // Paced by the screen, as a swap chain of three is: the page shows one frame a refresh, in order, and a swap returns
+    // once at most one of its frames is still waiting. (Not while the window is not shown, and at most 100 ms: a hidden
+    // browser tab shows none.)
+    if (p.paced) {
+      const until = performance.now() + 100;
+      for (let left = 100, taken = Atomics.load(p.header, SURFACE.TAKEN); this.#waiting(p.last, taken) && left > 0; left = until - performance.now(), taken = Atomics.load(p.header, SURFACE.TAKEN)) {
+        this.#host.wait(p.header, SURFACE.TAKEN, taken, Math.min(left, 20));
+      }
+    }
+    // The buffer is new after a swap, so following the window's size costs nothing now.
+    this.#fit(p.c);
+    return 1;
+  }
+
+  /**
+   * eglSwapBuffers where the program can be suspended (jspi.ts): the same, but the wait is made with the program set
+   * aside and the worker back in its event loop, where Chromium lets go of the frames the page has shown. A swap that
+   * need not wait still goes back to the event loop once.
+   */
+  #swapSuspending(dpy: number, id: number): number | Promise<number> {
+    const p = this.#post(dpy, id);
+    if (typeof p === "number") return p;
+    const done = () => { if (this.#c === p.c) this.#fit(p.c); return 1; };
+    if (!p.paced) return this.#yield().then(done);
+    const until = performance.now() + 100;
+    const step = (): Promise<number> | number => {
+      const taken = Atomics.load(p.header, SURFACE.TAKEN), left = until - performance.now();
+      if (!this.#waiting(p.last, taken) || left <= 0) return done();
+      return this.#host.waitAsync!(p.header, SURFACE.TAKEN, taken, Math.min(left, 20)).then(step);
+    };
+    const taken = Atomics.load(p.header, SURFACE.TAKEN);
+    return this.#waiting(p.last, taken) ? step() : this.#yield().then(done);
+  }
+
+  /** Whether more than one of the frames up to `last` is still waiting to be shown. */
+  #waiting(last: number, taken: number): boolean {
+    const ahead = (last - taken) & 0x7fffffff;
+    return ahead > 1 && ahead <= 0x3fffffff;
+  }
+
+  /** One turn of the worker's event loop. */
+  #turn: { port: MessagePort; wake: (() => void)[] } | null = null;
+  #yield(): Promise<void> {
+    if (!this.#turn) {
+      const ch = new MessageChannel();
+      const turn = { port: ch.port2, wake: [] as (() => void)[] };
+      ch.port1.onmessage = () => turn.wake.shift()?.();
+      this.#turn = turn;
+    }
+    const turn = this.#turn;
+    return new Promise<void>((resolve) => { turn.wake.push(resolve); turn.port.postMessage(0); });
+  }
+
+  /** The frame taken from the drawing buffer and posted to the page; the swap's result, or what is left to do. */
+  #post(dpy: number, id: number): number | { c: Ctx; header: Int32Array; last: number; paced: boolean } {
     if (dpy !== DISPLAY) return this.#egl(EGL.BAD_DISPLAY);
     const s = this.#surfaces.get(id);
     if (!s) return this.#egl(EGL.BAD_SURFACE);
@@ -540,19 +603,7 @@ export class Gl {
       s.posted = seq;
     } else bitmap.close();
     Atomics.store(f.header, SURFACE.SEQ, seq);
-    // Paced by the screen, as a swap chain of three is: the page shows one frame a refresh, in order, and a swap returns
-    // once at most one of its frames is still waiting. (Not while the window is not shown, and at most 100 ms: a hidden
-    // browser tab shows none.)
-    if (s.interval > 0 && (Atomics.load(f.header, SURFACE.STATE) & SURFACE_STATE.ATTACHED)) {
-      const until = performance.now() + 100;
-      const last = s.posted ?? seq;
-      for (let left = 100, taken = Atomics.load(f.header, SURFACE.TAKEN); ((last - taken) & 0x7fffffff) > 1 && ((last - taken) & 0x7fffffff) <= 0x3fffffff && left > 0; left = until - performance.now(), taken = Atomics.load(f.header, SURFACE.TAKEN)) {
-        this.#host.wait(f.header, SURFACE.TAKEN, taken, Math.min(left, 20));
-      }
-    }
-    // The buffer is new after a swap, so following the window's size costs nothing now.
-    this.#fit(c);
-    return 1;
+    return { c, header: f.header, last: s.posted ?? seq, paced: s.interval > 0 && (Atomics.load(f.header, SURFACE.STATE) & SURFACE_STATE.ATTACHED) !== 0 };
   }
 
   // ---- The imports ------------------------------------------------------------------------------------------------
@@ -1336,7 +1387,9 @@ export class Gl {
       s.interval = Math.max(0, Math.min(1, n));
       return this.#egl(EGL.SUCCESS, 1);
     };
-    out.eglSwapBuffers = (dpy: number, id: number) => this.#swap(dpy, id);
+    // (Where the program can be suspended, through jspi.ts's shim, which chooses at each call.)
+    out.eglSwapBuffers = this.#host.waitAsync && this.#host.suspends ? shim((dpy: number, id: number) => this.#swap(dpy, id), (dpy: number, id: number) => this.#swapSuspending(dpy, id))
+      : (dpy: number, id: number) => this.#swap(dpy, id);
     out.eglBindTexImage = () => this.#egl(EGL.BAD_MATCH);
     out.eglReleaseTexImage = () => this.#egl(EGL.BAD_MATCH);
     out.eglCopyBuffers = () => this.#egl(EGL.BAD_NATIVE_PIXMAP);

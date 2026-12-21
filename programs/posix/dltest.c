@@ -32,6 +32,10 @@ static jmp_buf jump;
 static void jumper(int v) { longjmp(jump, v); }
 
 #ifdef THREADS
+/* A function dlsym finds in the program before anything is loaded, called in a thread made afterwards (as SDL does
+   pthread_setname_np): the slot dlsym gave it is the new thread's too. */
+static int (*setname)(pthread_t, const char *);
+static void *named(void *arg) { (void)arg; return (void *)(long)(setname(pthread_self(), "named") == 0); }
 static int (*tls_bump)(void);
 static int (*add)(int, int);
 static void *in_thread(void *arg) {
@@ -75,6 +79,14 @@ extern char **environ;
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "spawned")) return 9;
     const char *dir = argc > 1 ? argv[1] : "/lib";
+#ifdef THREADS
+    {
+        pthread_t t;
+        void *r = 0;
+        setname = (int (*)(pthread_t, const char *))dlsym(RTLD_DEFAULT, "pthread_setname_np");
+        CHECK("a function dlsym found before any dlopen is called in a thread made afterwards", setname && pthread_create(&t, 0, named, 0) == 0 && pthread_join(t, &r) == 0 && r == (void *)1);
+    }
+#endif
     char path[256];
     snprintf(path, sizeof path, "%s/libdltest%s.so", dir, FLAVOUR);
 

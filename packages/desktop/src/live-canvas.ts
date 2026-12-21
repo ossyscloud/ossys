@@ -101,6 +101,10 @@ export class LiveCanvas {
   /** Pointer lock: asked for and not yet given (it is asked again at the next press in the window). */
   #lockWanted = false;
   #locked = false;
+  /** The lock was held and the browser took it (its Escape) while the owner still wants it: the press that takes it back is not the owner's. */
+  #lockLost = false;
+  /** Buttons pressed only to take the lock back: neither their press nor their release is passed on. */
+  #taking = 0;
   /** A pointer grab: its layer, and the timer Escape started. */
   #grab: HTMLElement | null = null;
   #escape: ReturnType<typeof setTimeout> | undefined;
@@ -349,6 +353,7 @@ export class LiveCanvas {
   /** Pointer lock, asked for or given up by the owner. The browser wants a press or a key first: if it refuses, the next press in the window asks again. */
   lock(on: boolean): void {
     this.#lockWanted = on;
+    this.#lockLost = false;
     if (!on) {
       if (document.pointerLockElement === this.canvas) document.exitPointerLock();
       return;
@@ -380,9 +385,12 @@ export class LiveCanvas {
     const now = document.pointerLockElement === this.canvas;
     if (now === this.#locked) return;
     this.#locked = now;
+    this.#lockLost = !now && this.#lockWanted;
     this.#input("pointer-lock", { text: now ? "on" : "off" });
   };
   readonly #lockFailed = () => {
+    // (Refused: the presses are the owner's again.)
+    this.#lockLost = false;
     if (!this.#lockWanted || document.pointerLockElement === this.canvas) return;
     this.#input("pointer-lock", { text: "waiting" });
   };
@@ -448,7 +456,8 @@ export class LiveCanvas {
 
   /** Presses and releases: whichever of the DOM's button bits changed (a second button while one is held comes as a pointermove). */
   #buttonsNow(e: PointerEvent): void {
-    const before = this.#buttons, now = e.buttons;
+    this.#taking &= e.buttons;
+    const before = this.#buttons, now = e.buttons & ~this.#taking;
     if (before === now) return;
     this.#buttons = now;
     const at = this.#pos(e);
@@ -516,8 +525,12 @@ export class LiveCanvas {
       // Held while a button is: a drag that leaves the window still belongs to it.
       try { el.setPointerCapture(e.pointerId); } catch { /* (gone) */ }
       if (!grabbing && this.#host.takesFocus?.() !== false) this.focusTarget.focus();
-      // (Still wanted, and not held: given up by the browser's Escape, or refused for want of a press. This is one.)
-      if (!grabbing && this.#lockWanted && !this.#locked) this.#askLock();
+      // (Still wanted, and not held: given up by the browser's Escape, or refused for want of a press. This is one. After
+      // the Escape it is only that: a game does not fire as the player comes back to it.)
+      if (!grabbing && this.#lockWanted && !this.#locked) {
+        if (this.#lockLost) this.#taking |= e.buttons & ~this.#buttons;
+        this.#askLock();
+      }
       this.#buttonsNow(e);
     });
     // (A middle press would otherwise start the browser's own scrolling.)
@@ -527,7 +540,7 @@ export class LiveCanvas {
     el.addEventListener("pointercancel", (e) => { if (raw()) this.#buttonsNow(e); });
     el.addEventListener("pointermove", (e) => {
       if (!raw()) return;
-      if (e.button !== -1 || e.buttons !== this.#buttons) { this.#buttonsNow(e); return; }
+      if (e.button !== -1 || (e.buttons & ~this.#taking) !== this.#buttons) { this.#buttonsNow(e); return; }
       const at = this.#pos(e);
       this.#at = at;
       const scale = this.#host.scale();

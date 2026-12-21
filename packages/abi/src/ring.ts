@@ -96,6 +96,19 @@ export function meteredWaitOn(header: Int32Array, on: Int32Array, index: number,
   Atomics.store(header, RUN_WORD, runStamp(runningSince));
   return r;
 }
+/** As meteredWaitOn, without blocking (Atomics.waitAsync), for a program set aside while it waits (the personality's jspi.ts). */
+export function meteredWaitOnAsync(header: Int32Array, on: Int32Array, index: number, value: number, timeoutMs: number): Promise<"ok" | "not-equal" | "timed-out"> {
+  ran += performance.now() - runningSince;
+  Atomics.store(header, RUN_WORD, 0);
+  Atomics.store(header, CPU_WORD, (cpuBase + Math.floor(ran * 1000)) >>> 0);
+  const w = Atomics.waitAsync(on, index, value, timeoutMs);
+  const back = (r: "ok" | "not-equal" | "timed-out") => {
+    runningSince = performance.now();
+    Atomics.store(header, RUN_WORD, runStamp(runningSince));
+    return r;
+  };
+  return w.async ? w.value.then(back) : Promise.resolve(back(w.value));
+}
 const HEADER_BYTES = HEADER_WORDS * 4;
 export const DEFAULT_RING_CAPACITY = 1 << 20;
 

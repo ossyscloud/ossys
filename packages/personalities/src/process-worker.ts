@@ -97,6 +97,18 @@ function start(init: ProcessInit, { gl, linker, surfaces }: Parts): void {
     const core = client.core<KernelCore>();
     const descriptor = (handle: number) => client.wrap(DESCRIPTOR, handle) as unknown as FsDescriptor;
     const stdio = init.stdio.map(descriptor);
+    /** The program failed with `e`: said on its standard error; false if the process has ended otherwise and nothing more is to be done. */
+    const failed = (e: unknown): boolean => {
+      // A C++ exception nothing caught: it ends the program as std::terminate would, by SIGABRT
+      // (what the kernel makes of a crash). Then nothing more is done here.
+      if (posixRef?.uncaught(e)) { self.postMessage({ type: "crash", message: "a C++ exception was thrown and not caught" }); return false; }
+      // A trap (unreachable, out-of-bounds access, stack overflow) or a failed call.
+      // With a debug build (OSSYS_CC_DEBUG) the stack names the functions involved.
+      const frames = e instanceof Error && e.stack ? e.stack.split("\n").filter((l) => l.includes("wasm://")).slice(0, 8).map((l) => l.trim().split(" ")[1]).join(" < ") : "";
+      const what = (e instanceof Error ? e.message : String(e)) + (frames && !frames.includes("wasm-function") ? ` (in ${frames})` : "");
+      stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: ${what}\n`));
+      return true;
+    };
     try {
       const preopens = init.preopens.map((p) => ({ name: p.name, dir: descriptor(p.handle) }));
       if (init.refused) {
@@ -223,20 +235,19 @@ function start(init: ProcessInit, { gl, linker, surfaces }: Parts): void {
         });
         posixRef = posix;
         const instance = new WebAssembly.Instance(init.module, posix.imports());
-        code = init.thread ? posix.runThread(instance) : posix.run(instance);
+        const ran = init.thread ? posix.runThread(instance) : posix.run(instance);
+        // (A program entered so that it can be suspended runs on after this returns: posix.ts's #drive.)
+        if (typeof ran !== "number") {
+          ran.then((c) => core.exit(c), (e: unknown) => { if (failed(e)) core.exit(CRASHED); }).catch((e: unknown) => self.postMessage({ type: "crash", message: e instanceof Error ? e.message : String(e) }));
+          return;
+        }
+        code = ran;
       } else {
         const wasi = new Wasi({ args: init.args, env: init.env, stdio, preopens });
         code = wasi.run(new WebAssembly.Instance(init.module, wasi.imports(init.module)));
       }
     } catch (e) {
-      // A C++ exception nothing caught: it ends the program as std::terminate would, by SIGABRT
-      // (what the kernel makes of a crash). Then nothing more is done here.
-      if (posixRef?.uncaught(e)) { self.postMessage({ type: "crash", message: "a C++ exception was thrown and not caught" }); return; }
-      // A trap (unreachable, out-of-bounds access, stack overflow) or a failed call.
-      // With a debug build (OSSYS_CC_DEBUG) the stack names the functions involved.
-      const frames = e instanceof Error && e.stack ? e.stack.split("\n").filter((l) => l.includes("wasm://")).slice(0, 8).map((l) => l.trim().split(" ")[1]).join(" < ") : "";
-      const what = (e instanceof Error ? e.message : String(e)) + (frames && !frames.includes("wasm-function") ? ` (in ${frames})` : "");
-      stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: ${what}\n`));
+      if (!failed(e)) return;
     }
     core.exit(code);
   } catch (e) {

@@ -2,7 +2,7 @@
   "$comment": "The components OSSys is built with (`pnpm components`): each one's repository, the commit it is pinned at, its licence, whether the base needs it, and the components it builds on. `commit` is null while a component is in this tree, at `path`.",
   "ossys-gnu": {
     "repository": "https://github.com/ossyscloud/ossys-gnu",
-    "commit": "77728a5601afb4b26083bf8819fde45d85cc80de",
+    "commit": "262a3e8e1cf05725c40b87eb3cca7ec5b8123ce1",
     "licence": "GPL-3.0-or-later",
     "required": true,
     "needs": [
@@ -41,7 +41,7 @@
   },
   "ossys-games": {
     "repository": "https://github.com/ossyscloud/ossys-games",
-    "commit": "820d5ccc9ed5086b6dce788d5c20ef320cdce36e",
+    "commit": "8f2367b46e28b6c9b8c86dd30f4056ed2cf04497",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -69,7 +69,7 @@
   },
   "ossys-riscos": {
     "repository": "https://github.com/ossyscloud/ossys-riscos",
-    "commit": "4cc449efe57ae51b3d41da9909bef1d5b0258ae7",
+    "commit": "7c82c03e060ea2e3f1be2ca8f1edc4f20d211994",
     "licence": "BSD-3-Clause",
     "required": false,
     "needs": [

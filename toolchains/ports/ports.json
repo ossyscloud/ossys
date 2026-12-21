@@ -45,6 +45,11 @@
     "libarchive",
     "zip",
     "unzip",
+    "jq",
+    "bc",
+    "libevent",
+    "tmux",
+    "perl",
     "alpine",
     "npm",
     "blink"

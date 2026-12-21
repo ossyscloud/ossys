@@ -146,8 +146,12 @@ export class Linker {
 
   get #table(): WebAssembly.Table { return this.#h.program.__indirect_function_table as WebAssembly.Table; }
 
-  /** Whether anything has been loaded (so whether fork and a new thread have anything to be given). */
-  get loaded(): boolean { return this.#libs.length > 0; }
+  /**
+   * Whether anything has been loaded, or a function given a table slot by dlsym (so whether fork and a new thread have
+   * anything to be given). (SDL looks up pthread_setname_np so, from the program alone, before it starts a thread that
+   * calls it through the pointer.)
+   */
+  get loaded(): boolean { return this.#libs.length > 0 || this.#slots.length > 0; }
 
   /**
    * dlopen: a handle, or 0 with `error` set. `name` null is the program itself. `publish`, when other threads run:

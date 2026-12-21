@@ -5,7 +5,7 @@
 //
 // Syscall numbers are Linux's generic set (the one riscv32 and arm64 use). A 64-bit argument
 // arrives as two 32-bit ones, low half first.
-import { applicationDirectory, CallError, groupOfDev, imageDev, rootOwns, userBits, FsOpenFlags, FsReadiness, FsWatchOptions, KernelStartOptions, KernelWaitOptions, err, ok, NetReadiness, NetReceiveFlags, cpuTime, meteredWait, meteredWaitOn, type FsDescriptor, type FsErrno, type FsFileType, type FsFsStat, type FsLockError, type FsLockOwner, type FsLocks, type FsPollState, type FsStat, type AudioError, type AudioOutput, type AudioSampleFormat, type AudioStream, type KernelCall, type KernelCore, type KernelProcess, type KernelWaitStatus, type NetError, type NetLocal, type NetHttpHeader, type NetNetwork, type NetSocket, type NetWebsocket, type NetSocketKind, type NetSocketOption, type Result, type SyncRegion, type SyncRegionError, type SyncRegions, type SyncSemaphore, type SyncSemaphoreError, type SyncSemaphores, type SystemPersonalities } from "@ossys/abi/process";
+import { applicationDirectory, CallError, groupOfDev, imageDev, rootOwns, userBits, FsOpenFlags, FsReadiness, FsWatchOptions, KernelStartOptions, KernelWaitOptions, err, ok, NetReadiness, NetReceiveFlags, cpuTime, meteredWait, meteredWaitOn, meteredWaitOnAsync, type FsDescriptor, type FsErrno, type FsFileType, type FsFsStat, type FsLockError, type FsLockOwner, type FsLocks, type FsPollState, type FsStat, type AudioError, type AudioOutput, type AudioSampleFormat, type AudioStream, type KernelCall, type KernelCore, type KernelProcess, type KernelWaitStatus, type NetError, type NetLocal, type NetHttpHeader, type NetNetwork, type NetSocket, type NetWebsocket, type NetSocketKind, type NetSocketOption, type Result, type SyncRegion, type SyncRegionError, type SyncRegions, type SyncSemaphore, type SyncSemaphoreError, type SyncSemaphores, type SystemPersonalities } from "@ossys/abi/process";
 import type { ForkImage } from "@ossys/kernel";
 import { KERNEL_RELEASE, type Stub } from "@ossys/abi/process";
 import { ALL_SECTIONS, futexWait, SECTION, ThreadGroup, type SavedGroup, type ThreadImage } from "./threads.ts";
@@ -15,6 +15,18 @@ import { SharedRegions } from "./shared.ts";
 import { LoadedCode, type SavedCode } from "./code.ts";
 import { caughtCalls, freezeFunction, freezeList, inCatch, stackWhy, wasmFrames, wideParams } from "./freeze.ts";
 import type { Gl } from "./gl.ts";
+import { enter as jspiEnter, jspi, promising as jspiPromising } from "./jspi.ts";
+
+/** Runs #steps of a program entered so that it can be suspended: what each entry returned (a promise) is awaited, and a failure given back to the loop where it was made. */
+async function runAsync(g: Generator<unknown, number, unknown>): Promise<number> {
+  let r = g.next();
+  while (!r.done) {
+    let value: unknown, failed = false, error: unknown;
+    try { value = await r.value; } catch (e) { failed = true; error = e; }
+    r = failed ? g.throw(error) : g.next(value);
+  }
+  return r.value;
+}
 
 /** Thrown to unwind out of the program when it exits. */
 export class PosixExit extends Error {
@@ -1326,6 +1338,8 @@ export class Posix {
       memory: () => this.#memory.buffer,
       frames: (token) => this.#surfaces!.frames(token),
       wait: (on, index, value, ms) => meteredWaitOn(this.#o.meter ?? this.#o.signals, on, index, value, ms),
+      waitAsync: (on, index, value, ms) => meteredWaitOnAsync(this.#o.meter ?? this.#o.signals, on, index, value, ms),
+      suspends: this.#suspends,
       warn: (line) => void this.#fds.get(2)?.file.desc.write(utf8.encode(`${this.#o.args[0] ?? "program"}: ${line}\n`)),
     }).imports() } : {};
     // A program with threads imports its memory, and starts threads.
@@ -1627,8 +1641,8 @@ export class Posix {
     return 0;
   }
 
-  /** Runs the program to completion and returns its exit code. */
-  run(instance: WebAssembly.Instance): number {
+  /** Runs the program to completion and returns its exit code (a promise of it for a program entered so that it can be suspended: #drive). */
+  run(instance: WebAssembly.Instance): number | Promise<number> {
     this.#exports = instance.exports;
     this.#memory = this.#o.memory ?? (instance.exports.memory as WebAssembly.Memory);
     this.#trampoline = typeof instance.exports.__ossys_signalled === "function";
@@ -1659,8 +1673,8 @@ export class Posix {
       x.asyncify_start_rewind(image.asyncify);
     }
     // (A child forked by a thread that was not its process's first resumes where that thread's stack begins.)
-    if (image && (image.state as SavedState).entry === "thread") return this.#drive(instance, () => (x as unknown as { __ossys_thread_entry(...a: number[]): void }).__ossys_thread_entry(0, 0, 0, 0));
-    return this.#drive(instance, () => x._start());
+    if (image && (image.state as SavedState).entry === "thread") return this.#drive(instance, (x as unknown as { __ossys_thread_entry(...a: number[]): void }).__ossys_thread_entry, 0, 0, 0, 0);
+    return this.#drive(instance, x._start);
   }
 
   /**
@@ -1668,7 +1682,7 @@ export class Posix {
    * creator gave, into the program's thread entry. Returns only if the thread ends the process
    * (its exit code); a thread that ends by itself never returns (the kernel stops its worker).
    */
-  runThread(instance: WebAssembly.Instance): number {
+  runThread(instance: WebAssembly.Instance): number | Promise<number> {
     this.#exports = instance.exports;
     this.#trampoline = typeof instance.exports.__ossys_signalled === "function";
     const x = instance.exports as unknown as { __stack_pointer: WebAssembly.Global; __ossys_thread_entry(fn: number, arg: number, tp: number, tls: number): void };
@@ -1687,7 +1701,7 @@ export class Posix {
       y.__indirect_function_table.set(0, this.#freezer() as never);
       this.#reportSignals();
       y.asyncify_start_rewind(thaw.asyncify);
-      return this.#drive(instance, () => x.__ossys_thread_entry(0, 0, 0, 0));
+      return this.#drive(instance, x.__ossys_thread_entry, 0, 0, 0, 0);
     }
     // CLONE_PARENT_SETTID: its id is in place before it runs (its creator writes it too, after).
     if (st.ptid) Atomics.store(new Int32Array(this.#memory.buffer), st.ptid >>> 2, this.#tid);
@@ -1698,16 +1712,32 @@ export class Posix {
     // (And what another thread loaded since its creator saved that: it catches up before it runs.)
     if (this.#dlWatch) this.#dlCheck();
     this.#reportSignals();
-    return this.#drive(instance, () => x.__ossys_thread_entry(st.fn, st.arg, st.tp, st.tls));
+    return this.#drive(instance, x.__ossys_thread_entry, st.fn, st.arg, st.tp, st.tls);
   }
 
-  /** The program's loop: `enter` runs it, and returns early whenever fork, setjmp or longjmp unwinds the stack. */
-  #drive(instance: WebAssembly.Instance, enter: () => void): number {
+  /**
+   * The program's loop: `fn(...args)` runs it, and returns early whenever fork, setjmp or longjmp unwinds the stack.
+   * A program that draws with OpenGL ES, where the engine has JSPI, is entered so that it can be suspended (jspi.ts):
+   * then this returns a promise.
+   */
+  #drive(instance: WebAssembly.Instance, fn: (...a: number[]) => void, ...args: number[]): number | Promise<number> {
+    if (this.#suspends) {
+      const promised = jspiPromising(fn);
+      return runAsync(this.#steps(instance, () => jspiEnter(promised, ...args)));
+    }
+    const g = this.#steps(instance, () => fn(...args));
+    for (let r = g.next(); ; r = g.next()) if (r.done) return r.value;
+  }
+  /** Whether the program is entered by jspi.ts's `enter` (it draws with OpenGL ES, and the engine has JSPI). */
+  get #suspends(): boolean { return jspi && this.#o.gl !== undefined; }
+
+  /** #drive's loop, which yields what each entry returned: nothing, or (suspendable) a promise, which the runner awaits. */
+  *#steps(instance: WebAssembly.Instance, enter: () => unknown): Generator<unknown, number, unknown> {
     const x = instance.exports as unknown as AsyncifyExports & { __stack_pointer: WebAssembly.Global; __tls_base?: WebAssembly.Global };
     try {
       for (;;) {
         try {
-          enter();
+          yield enter();
         } catch (e) {
           // A signal handler longjmp'd to a setjmp made here.
           if (!(e instanceof HandlerJump) || e.jump.depth !== 0) throw e;

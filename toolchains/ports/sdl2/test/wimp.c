@@ -55,10 +55,21 @@ int main(void)
         case SDL_KEYDOWN:
         case SDL_KEYUP:
             printf("%s %s%s\n", e.type == SDL_KEYDOWN ? "down" : "up", SDL_GetKeyName(e.key.keysym.sym), (e.key.keysym.mod & KMOD_CTRL) ? " +ctrl" : (e.key.keysym.mod & KMOD_SHIFT) ? " +shift" : "");
+            /* R turns relative mode (the pointer locked) on and off. */
+            if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_r && !e.key.repeat) {
+                SDL_bool on = !SDL_GetRelativeMouseMode();
+                printf("relative %s %d\n", on ? "on" : "off", SDL_SetRelativeMouseMode(on));
+            }
             break;
         case SDL_TEXTINPUT: printf("text %s\n", e.text.text); break;
         case SDL_MOUSEWHEEL: printf("wheel %d,%d\n", e.wheel.x, e.wheel.y); break;
-        case SDL_MOUSEMOTION: printf("motion %d,%d\n", e.motion.x, e.motion.y); break;
+        case SDL_MOUSEMOTION:
+            if (SDL_GetRelativeMouseMode()) {
+                printf("moved %d,%d\n", e.motion.xrel, e.motion.yrel);
+            } else {
+                printf("motion %d,%d\n", e.motion.x, e.motion.y);
+            }
+            break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
             printf("%s %d x%d\n", e.type == SDL_MOUSEBUTTONDOWN ? "press" : "release", e.button.button, e.button.clicks);

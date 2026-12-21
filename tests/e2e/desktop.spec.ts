@@ -1427,11 +1427,29 @@ test("an SDL program draws on the desktop through a pixel surface and hears real
   await page.keyboard.press("a");
   await page.keyboard.press("Control+s");
   await page.mouse.click(at.x + 6, at.y + 8, { button: "right" });
+  // Relative mode (R in the program) is pointer lock, which the browser gives at the next press in the window: then
+  // the movements themselves arrive. The browser's Escape (here exitPointerLock: a test's keys do not reach the
+  // browser's own) lets the pointer go while the program stays relative; the press that locks it again is not passed
+  // on. Leaving relative mode lets it go.
+  const locked = () => page.evaluate(() => document.pointerLockElement?.tagName ?? "");
+  await page.keyboard.press("r");
+  await page.mouse.click(at.x + 20, at.y + 15);
+  await expect.poll(locked).toBe("CANVAS");
+  await page.mouse.move(at.x + 30, at.y + 20, { steps: 2 });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => document.exitPointerLock());
+  await expect.poll(locked).toBe("");
+  await page.mouse.click(at.x + 20, at.y + 15, { button: "middle" });
+  await expect.poll(locked).toBe("CANVAS");
+  await page.keyboard.press("r");
+  await expect.poll(locked).toBe("");
   await win.locator(".close").click();
   await term.locator(".titlebar .title").click();
   let log = "";
   await expect.poll(async () => (log = await sh(page, term, "cat /tmp/sdl.log"))).toContain("PASS");
-  const heard = log.split("\n").filter((l) => !l.startsWith("motion"));
+  expect(log).toMatch(/relative on 0\n[^]*moved -?[1-9]\d*,-?[1-9]\d*\n[^]*relative off 0\n/);
+  expect(log).not.toContain("press 2");
+  const heard = log.split("\n").filter((l) => !l.startsWith("motion") && !l.startsWith("moved"));
   expect(heard).toEqual(expect.arrayContaining(["press 1 x1", "release 1 x1", "down A", "text a", "up A", "down Left Ctrl +ctrl", "down S +ctrl", "up S +ctrl", "up Left Ctrl", "press 3 x1", "release 3 x1", "close", "quit", "PASS"]));
   // In that order.
   const order = ["press 1 x1", "down A", "text a", "up A", "down Left Ctrl +ctrl", "down S +ctrl", "press 3 x1", "close", "quit"].map((l) => heard.indexOf(l));
