@@ -10,7 +10,10 @@
 // One Linker per thread: each thread's worker has its own instance of the program, so its own
 // table and globals, and its own instances of the libraries, on the one memory. A forked child or a
 // new thread is given what the Linker has done (`save`) and does it again (`restore`) at the same
-// addresses, without running any library's start-up code a second time.
+// addresses, without running any library's start-up code a second time. A thread that changes
+// what is loaded while other threads run shares it (`share`, with the library's bytes, put in the
+// program's memory) and the others do it again (`follow`) before the program can hand them a
+// pointer into it; the personality decides when (posix.ts, "Dynamic linking").
 import { builtByUs, checkModule, guardCalls } from "./foreign.ts";
 
 /** What a library's `dylink.0` section says. */
@@ -92,11 +95,20 @@ export interface SavedLibrary {
   tls?: number;
   /** Built by Emscripten (Pyodide's wheels), not by ossys-cc: its imports are bound to the program's `__ossys_em_` versions where there are. */
   foreign: boolean;
+  /** Where its bytes (as compiled) are in the program's memory, and how many, if it was loaded while other threads ran. */
+  bytes?: [number, number];
 }
 
 export interface SavedLinker {
   libs: SavedLibrary[];
   /** Table slots the Linker filled with a function the program or a library exports: [index, owner (-1: the program; -5: the check of foreign.ts for the library at path `name`), name]. */
+  slots: [number, number, string][];
+}
+
+/** What `share` gives the other threads: the libraries without their modules (their bytes are in memory), the slots, and the table's length. */
+interface SharedLinker {
+  table: number;
+  libs: Omit<SavedLibrary, "module">[];
   slots: [number, number, string][];
 }
 
@@ -122,6 +134,11 @@ export class Linker {
   /** Asyncify's state, when the program has none of its own to share (it was not instrumented). */
   #asyncify: [WebAssembly.Global, WebAssembly.Global] | null = null;
   #checkModule: WebAssembly.Module | null = null;
+  /** Libraries loaded since the last `share`, with their bytes, while `#keep` says the bytes are wanted. */
+  readonly #pending = new Map<Library, Uint8Array>();
+  #keep = false;
+  /** Constructors of libraries loaded by the current dlopen: run once the other threads have the libraries. */
+  readonly #ctors: (() => void)[] = [];
   /** What went wrong last, for dlerror. */
   error = "";
 
@@ -132,9 +149,14 @@ export class Linker {
   /** Whether anything has been loaded (so whether fork and a new thread have anything to be given). */
   get loaded(): boolean { return this.#libs.length > 0; }
 
-  /** dlopen: a handle, or 0 with `error` set. `name` null is the program itself. */
-  open(name: string | null, mode: number): number {
+  /**
+   * dlopen: a handle, or 0 with `error` set. `name` null is the program itself. `publish`, when other threads run:
+   * called once whatever was loaded is in place, before any library's constructors run, if anything changed.
+   */
+  open(name: string | null, mode: number, publish?: () => void): number {
     if (name === null) return PROGRAM;
+    const before = publish ? this.#mark() : "";
+    this.#keep = publish !== undefined;
     try {
       const lib = this.#load(name, mode, []);
       if (!lib) return 0;
@@ -143,6 +165,12 @@ export class Linker {
     } catch (e) {
       this.error = `${name}: ${e instanceof Error ? e.message : String(e)}`;
       return 0;
+    } finally {
+      this.#keep = false;
+      // (Also after a failure: what it needs may be loaded, and the table may have grown.)
+      if (publish && this.#mark() !== before) publish();
+      // Constructors last, what a library needs first (ELF's order), so that no other thread can be handed a pointer it lacks.
+      for (const ctor of this.#ctors.splice(0)) ctor();
     }
   }
 
@@ -152,12 +180,17 @@ export class Linker {
   }
 
   /** dlsym: a function's table index or a datum's address, or 0 with `error` set. RTLD_DEFAULT (0) and RTLD_NEXT (-1) search as the program's handle does. */
-  sym(handle: number, name: string): number {
+  sym(handle: number, name: string, publish?: () => void): number {
     if (handle !== 0 && handle !== -1 && !this.check(handle)) { this.error = `Invalid library handle ${handle}`; return 0; }
     const scope = handle >= 2 ? this.#closure(this.#libs[handle - 2]!) : this.#globalScope();
     const found = INTERNAL.test(name) ? null : this.#lookup(name, scope);
     if (!found) { this.error = `Symbol not found: ${name}`; return 0; }
-    return found.fn ? this.#functionIndex(found.fn, found.owner, name) : found.addr!;
+    if (!found.fn) return found.addr!;
+    // (A function not in the table yet is given a slot: other threads are given it too, as `open` does.)
+    const before = publish ? this.#mark() : "";
+    const index = this.#functionIndex(found.fn, found.owner, name);
+    if (publish && this.#mark() !== before) publish();
+    return index;
   }
 
   /** dladdr: the library (or the program) an address of a function or datum is in, and the symbol at or below it. */
@@ -199,22 +232,65 @@ export class Linker {
    * thread-local storage, as the library's own __wasm_init_tls makes it.
    */
   restore(saved: SavedLinker, how: "fork" | "thread"): void {
+    this.#replay(saved.libs, saved.slots, how);
+  }
+
+  /**
+   * What `follow` is given: what this Linker has done, with each library's bytes put in the program's memory by
+   * `store` (only those loaded since the last share, while `open` or `sym` was given `publish`).
+   */
+  share(store: (bytes: Uint8Array) => number): string {
+    for (const [lib, bytes] of this.#pending) lib.saved.bytes = [store(bytes), bytes.length];
+    this.#pending.clear();
+    const libs = this.#libs.map((l) => { const { module, ...rest } = l.saved; void module; return rest; });
+    return JSON.stringify({ table: this.#table.length, libs, slots: this.#slots } satisfies SharedLinker);
+  }
+
+  /**
+   * In a thread of the same process: does what another thread's Linker shared that this one has not done yet, as
+   * `restore` does for a new thread (its own instances at the same places, thread-local storage of its own, no
+   * constructors). `read` gives a library's bytes from the program's memory.
+   */
+  follow(record: string, read: (at: number, length: number) => Uint8Array): void {
+    const theirs = JSON.parse(record) as SharedLinker;
+    const libs = theirs.libs.map((l, i): SavedLibrary => {
+      const mine = this.#libs[i];
+      if (mine) { mine.saved.global = l.global; return mine.saved; }
+      if (!l.bytes) throw new Error(`${l.path}: loaded by another thread, which did not share it`);
+      return { ...l, module: new WebAssembly.Module(read(l.bytes[0], l.bytes[1]) as Uint8Array<ArrayBuffer>) };
+    });
+    this.#replay(libs, theirs.slots, "thread");
     const table = this.#table;
+    if (table.length < theirs.table) table.grow(theirs.table - table.length);
+  }
+
+  /** What changes when anything is loaded, given a slot or made global: whether another thread is to be told. */
+  #mark(): string {
+    return `${this.#libs.length} ${this.#slots.length} ${this.#table.length} ${this.#libs.filter((l) => l.saved.global).length}`;
+  }
+
+  /** Does again the libraries and slots of `libs` and `slots` beyond those this Linker has. */
+  #replay(libs: SavedLibrary[], slots: [number, number, string][], how: "fork" | "thread"): void {
+    const table = this.#table;
+    const fromLib = this.#libs.length, fromSlot = this.#slots.length;
     // Libraries and slots were added to the table in order: do them again in the same order.
     const steps: [number, number, number][] = [
-      ...saved.libs.map((l, i): [number, number, number] => [l.tableBase, 0, i]),
-      ...saved.slots.map(([index], i): [number, number, number] => [index, 1, i]),
+      ...libs.slice(fromLib).map((l, i): [number, number, number] => [l.tableBase, 0, fromLib + i]),
+      ...slots.slice(fromSlot).map(([index], i): [number, number, number] => [index, 1, fromSlot + i]),
     ].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const shared = this.#h.memory.buffer instanceof SharedArrayBuffer;
     for (const [, kind, i] of steps) {
       if (kind === 1) {
-        const [index, owner, name] = saved.slots[i]!;
+        const [index, owner, name] = slots[i]!;
         if (table.length <= index) table.grow(index + 1 - table.length);
-        table.set(index, (owner === -5 ? this.#check(name) : owner < 0 ? this.#h.program[name] : this.#libs[owner]!.exports[name]) as never);
+        const fn = owner === -5 ? this.#check(name) : owner < 0 ? this.#h.program[name] : this.#libs[owner]!.exports[name];
+        table.set(index, fn as never);
+        // (Known to the index of table slots, if it has been made, so that a pointer to it is not given another.)
+        if (this.#index && !this.#index.has(fn)) this.#index.set(fn, index);
         this.#slots.push([index, owner, name]);
         continue;
       }
-      const s = saved.libs[i]!;
+      const s = libs[i]!;
       if (table.length < s.tableBase + s.tableSize) table.grow(s.tableBase + s.tableSize - table.length);
       const got = new Map(s.got);
       // (Instantiating writes the library's data afresh where it is not shared: the copy is kept.)
@@ -264,6 +340,7 @@ export class Linker {
     }
     let module: WebAssembly.Module;
     try { module = new WebAssembly.Module(bytes as Uint8Array<ArrayBuffer>); } catch { throw new Error("not a WebAssembly module"); }
+    const compiled = bytes;
     const info = dylinkInfo(module);
     if (!info) throw new Error("not a shared library (no dylink.0 section: build it with ossys-cc -dynamic -shared)");
     const origin = where.path.slice(0, where.path.lastIndexOf("/")) || "/";
@@ -320,9 +397,11 @@ export class Linker {
       this.#libs.pop();
       throw e;
     }
-    // Its pointers in data are relocated, then its constructors run (they may call the program).
+    if (this.#keep) this.#pending.set(lib, compiled);
+    // Its pointers in data are relocated; its constructors (they may call the program) run at the end of the dlopen.
     (instance.exports.__wasm_apply_data_relocs as (() => void) | undefined)?.();
-    (instance.exports.__wasm_call_ctors as (() => void) | undefined)?.();
+    const ctors = instance.exports.__wasm_call_ctors as (() => void) | undefined;
+    if (ctors) this.#ctors.push(ctors);
     return lib;
   }
 

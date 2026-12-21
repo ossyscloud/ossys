@@ -40,8 +40,35 @@ static void *in_thread(void *arg) {
     long r = add(20, 22) == 42 && tls_bump() == 8 && tls_bump() == 9;
     return (void *)r;
 }
-static volatile int hold = 1;
-static void *waiting(void *arg) { (void)arg; while (hold) usleep(1000); return 0; }
+
+/* Libraries loaded while other threads run: each thread existed before, so its storage starts as the library's image has it. */
+static int pipefd[2];
+static volatile int go;
+static int (*volatile late_add)(int, int);
+static int (*volatile late_tls)(void);
+static int (*volatile next_tls)(void);
+static int (*volatile other_get)(void);
+static int (*volatile other_tls)(void);
+static long uses_late(void) { return late_add(1, 2) == 8 && late_tls() == 8 && late_tls() == 9 && next_tls() == 31; }
+static void *blocked(void *arg) { (void)arg; char c; return (void *)(long)(read(pipefd[0], &c, 1) == 1 && uses_late()); }
+static void *calling(void *arg) { (void)arg; while (!go) getppid(); return (void *)uses_late(); }
+/* (No system calls in its loops but poll-loops' own.) */
+static void *computing(void *arg) {
+    (void)arg;
+    while (!late_add) ;
+    long ok = uses_late();
+    while (!other_get) ;
+    return (void *)(long)(ok && other_get() == 77 && other_tls() == 51 && other_tls() == 52);
+}
+static void *opener(void *arg) {
+    char p[256];
+    snprintf(p, sizeof p, "%s/libdlother-threads.so", (const char *)arg);
+    void *h = dlopen(p, RTLD_NOW);
+    if (!h) return 0;
+    other_tls = dlsym(h, "other_tls_bump");
+    other_get = dlsym(h, "other_get");
+    return (void *)(long)(other_tls && other_get && other_tls() == 51);
+}
 #endif
 
 extern char **environ;
@@ -128,13 +155,33 @@ int main(int argc, char **argv) {
     void *r = 0;
     CHECK("a thread made afterwards has the library", pthread_create(&t, 0, in_thread, 0) == 0 && pthread_join(t, &r) == 0 && r == (void *)1);
     CHECK("and the first thread's storage is its own", tls_bump() == 9);
-    pthread_create(&t, 0, waiting, 0);
-    void *other = dlopen(path, RTLD_NOW);
+
+    /* dlopen while other threads run: one blocked in a system call, one making calls, one computing. */
+    pthread_t tb, tc, te, td;
+    void *rb = 0, *rc = 0, *re = 0, *rd = 0;
+    pipe(pipefd);
+    pthread_create(&tb, 0, blocked, 0);
+    pthread_create(&tc, 0, calling, 0);
+    pthread_create(&te, 0, computing, 0);
+    usleep(50000);
+    snprintf(path, sizeof path, "%s/libdllate-threads.so", dir);
+    void *late = dlopen(path, RTLD_NOW);
     note();
-    CHECK("dlopen while another thread runs is refused", other == NULL && strstr(last_error, "threads"));
-    hold = 0;
-    pthread_join(t, 0);
-    CHECK("and works again once it has ended", dlopen(path, RTLD_NOW) == h);
+    CHECK("dlopen while other threads run, and what it needs", late != NULL);
+    int *made = late ? dlsym(late, "late_constructed") : NULL;
+    CHECK("its constructor ran once", made && *made == 1);
+    next_tls = dlsym(late, "next_tls_bump");
+    late_tls = dlsym(late, "late_tls_bump");
+    late_add = dlsym(late, "late_add");
+    go = 1;
+    write(pipefd[1], "x", 1);
+    CHECK("a thread blocked in a call meanwhile calls it, with storage of its own", pthread_join(tb, &rb) == 0 && rb == (void *)1);
+    CHECK("so does one that was making calls", pthread_join(tc, &rc) == 0 && rc == (void *)1);
+    CHECK("and the first thread, with its own", uses_late());
+    pthread_create(&td, 0, opener, (void *)dir);
+    CHECK("dlopen from a thread other than the first, while another computes", pthread_join(td, &rd) == 0 && rd == (void *)1);
+    CHECK("the one computing calls into both", pthread_join(te, &re) == 0 && re == (void *)1);
+    CHECK("and so does the first thread", other_get() == 77 && other_tls() == 51);
     pid = fork();
     if (pid == 0) _exit(tls_bump() == 10 && lib_add(1, 1) == 2 ? 0 : 1);
     waitpid(pid, &status, 0);

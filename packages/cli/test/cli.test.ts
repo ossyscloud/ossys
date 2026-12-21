@@ -24,7 +24,7 @@ describe.skipIf(!existsSync(new URL("manifest.json", DEFAULT_IMAGE)))("ossys run
     expect(await ossys(["run", "tr", "a-z", "A-Z"], "piped in\n")).toMatchObject({ code: 0, stdout: "PIPED IN\n" });
     expect(await ossys(["run", "sh", "-c", "echo oops >&2; exit 3"])).toEqual({ code: 3, stdout: "", stderr: "oops\n" });
     expect((await ossys(["run", "/bin/nothing-here"])).code).toBe(127);
-  });
+  }, 30_000); // (Four starts from an empty cache: past the default five seconds when the whole suite runs beside it.)
 
   it("ends quietly when its output's reader has gone: the program's write fails as for any pipe (yes | head -1)", async () => {
     const child = spawn("node", [MAIN, "run", "yes"], { env: { ...process.env, XDG_CACHE_HOME: cache }, stdio: ["ignore", "pipe", "pipe"] });

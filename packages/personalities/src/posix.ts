@@ -902,6 +902,15 @@ export class Posix {
   #linker: Linker | null = null;
   #ossys: Record<string, unknown> = {};
   #dlSaved: SavedLinker | null = null;
+  /**
+   * Libraries loaded while other threads run (#dlShare): whether this program can load any (it imports dl_*), the
+   * generation of the thread group's record this thread has caught up with, how deep it holds the loader's lock, and
+   * whether it is catching up now.
+   */
+  #dlWatch = false;
+  #dlSeen = 0;
+  #dlDepth = 0;
+  #dlFollowing = false;
   #codeSaved: SavedCode | null = null;
   /** The user and group every process runs as: the session's, so constant. Nobody is root. */
   readonly #userId: number;
@@ -911,6 +920,7 @@ export class Posix {
 
   constructor(options: PosixOptions) {
     this.#o = options;
+    this.#dlWatch = options.linker !== undefined;
     this.#surfaces = options.surfaces ? new options.surfaces({
       memory: () => this.#memory.buffer,
       send: (message) => (this.#o.sendSurface ? (this.#o.sendSurface(message), true) : false),
@@ -1285,7 +1295,7 @@ export class Posix {
         longjmp: (env: number, value: number) => this.#suspend({ why: "longjmp", env, value }),
         // dlopen and its family, for a program built with `ossys-cc -dynamic` (toolchains/musl/dl/dl.c).
         dl_open: (file: number, mode: number) => this.#dlOpen(file, mode),
-        dl_sym: (handle: number, name: number) => this.#dl().sym(handle, this.#cstring(name)),
+        dl_sym: (handle: number, name: number) => this.#dlSym(handle, this.#cstring(name)),
         dl_check: (handle: number) => (this.#dl().check(handle) ? 1 : 0),
         dl_addr: (addr: number, file: number, fileLen: number, name: number, nameLen: number, base: number, at: number) => this.#dlAddr(addr >>> 0, file, fileLen, name, nameLen, base, at),
         dl_error: (buf: number, len: number) => this.#putString(this.#linker?.error ?? "", buf, len),
@@ -1671,6 +1681,7 @@ export class Posix {
       x.__stack_pointer.value = thaw.globals.__stack_pointer;
       if (y.__tls_base && thaw.globals.__tls_base !== undefined) y.__tls_base.value = thaw.globals.__tls_base;
       if (this.#o.thread!.image.dl) this.#dl().restore(this.#o.thread!.image.dl, "thread");
+      if (this.#dlWatch) this.#dlCheck();
       this.#asyncify = thaw.asyncify;
       this.#resume = { value: 0 };
       y.__indirect_function_table.set(0, this.#freezer() as never);
@@ -1684,6 +1695,8 @@ export class Posix {
     x.__stack_pointer.value = st.sp;
     // (Libraries its creator had loaded: this thread's own instances of them, on the same memory.)
     if (this.#o.thread!.image.dl) this.#dl().restore(this.#o.thread!.image.dl, "thread");
+    // (And what another thread loaded since its creator saved that: it catches up before it runs.)
+    if (this.#dlWatch) this.#dlCheck();
     this.#reportSignals();
     return this.#drive(instance, () => x.__ossys_thread_entry(st.fn, st.arg, st.tp, st.tls));
   }
@@ -1805,6 +1818,8 @@ export class Posix {
   #handle(call: () => void): void {
     const x = this.#exports as unknown as AsyncifyExports;
     const depth = this.#inHandler;
+    // (A handler run from here, as a call that waited returns: libraries another thread loaded meanwhile first.)
+    if (this.#dlWatch && this.#group) this.#dlCheck();
     try {
       for (;;) {
         try {
@@ -1883,12 +1898,112 @@ export class Posix {
   /** ossys.dl_open: a handle, or 0 (the reason for dl_error). */
   #dlOpen(file: number, mode: number): number {
     const linker = this.#dl();
-    // (A library loaded while other threads run would have to be connected in each of them first.)
-    if (this.#group && this.#group.tids().length > 1) {
-      linker.error = "dlopen while other threads are running is not supported yet";
-      return 0;
+    const name = file ? this.#cstring(file) : null;
+    if (!this.#group || name === null) return linker.open(name, mode);
+    const others = this.#dlEnter();
+    try { return linker.open(name, mode, others ? () => this.#dlShare() : undefined); } finally { this.#dlLeave(); }
+  }
+
+  /** ossys.dl_sym: a function's table index or a datum's address, or 0. */
+  #dlSym(handle: number, name: string): number {
+    const linker = this.#dl();
+    if (!this.#group) return linker.sym(handle, name);
+    const others = this.#dlEnter();
+    try { return linker.sym(handle, name, others ? () => this.#dlShare() : undefined); } finally { this.#dlLeave(); }
+  }
+
+  /*
+   * Libraries loaded while other threads run. Each thread's worker has its own instance of the program and its own
+   * table, so every thread must make its own instances of what one loads, at the same indices and addresses, before
+   * it can meet a pointer into it. The thread that loads (or gives a function a slot) holds the loader's lock, which
+   * it takes having caught up with what others did; once the libraries are in place, before their constructors run, it
+   * puts their bytes and its Linker's record in the program's memory, bumps the thread group's generation (#dlShare)
+   * and waits until no other thread can run the program without them: each has caught up, or waits where it looks
+   * again before the program goes on (in a call to the kernel, on a futex, asleep for a signal: it catches up as it
+   * leaves). A thread running the program catches up at its next system call, which poll-loops makes at least once in
+   * 2^17 times round any loop. A thread made meanwhile catches up as it starts.
+   */
+
+  /** Takes the loader's lock (again, from a constructor) having caught up; whether other threads run, to be told. */
+  #dlEnter(): boolean {
+    const g = this.#group!;
+    if (this.#dlDepth++ === 0) {
+      // (What a thread holding it loads meanwhile is taken while waiting, so that it is not kept waiting for this one.)
+      while (!g.dlTryLock(this.#tid)) { this.#dlCheck(); g.dlWaitLock(5); }
+      if (g.dlGeneration() !== this.#dlSeen) this.#dlCatchUp();
     }
-    return linker.open(file ? this.#cstring(file) : null, mode);
+    // (Alone, it is the only one that could make another, and a thread it makes is given what it has loaded.)
+    return g.count() > 1;
+  }
+
+  #dlLeave(): void {
+    if (--this.#dlDepth === 0) this.#group!.dlUnlock();
+  }
+
+  /** (The loader's lock held.) Tells the other threads what this one's Linker has done, and waits until they have it (see above). */
+  #dlShare(): void {
+    const g = this.#group!;
+    const put = (bytes: Uint8Array): number => {
+      const at = this.#alloc(bytes.length);
+      if (at < 0) throw new Error("dlopen: no memory to share a library with the process's other threads");
+      this.#bytes(at, bytes.length).set(bytes);
+      return at;
+    };
+    const record = utf8.encode(this.#linker!.share(put));
+    const at = put(record);
+    let gen: number;
+    this.#hold(1 << SECTION.MEMORY);
+    try {
+      const [old, length] = g.dlRecord();
+      gen = g.dlPublish(at, record.length);
+      if (length) this.#munmap(old, length);
+    } finally { this.#release(); }
+    this.#dlSeen = gen;
+    g.dlMark(this.#slot, gen, false);
+    for (;;) {
+      const acks = g.dlAcks();
+      if (!g.dlBehind(this.#slot, gen)) return;
+      g.dlWaitAck(acks, 1);
+    }
+  }
+
+  /** Catches up with what another thread has loaded, if it has and this is a moment this one can. */
+  #dlCheck(): void {
+    if (this.#group!.dlGeneration() === this.#dlSeen || this.#holding || this.#dlFollowing || !this.#exports) return;
+    // (Not while Asyncify unwinds or rewinds the stack: left for the next look, the loader waiting for it meanwhile.)
+    if ((this.#exports as { asyncify_get_state?: () => number }).asyncify_get_state?.()) return;
+    this.#dlCatchUp();
+  }
+
+  #dlCatchUp(): void {
+    const g = this.#group!;
+    this.#dlFollowing = true;
+    try {
+      let gen: number, record = "";
+      // (The record is let go when another replaces it, so it is read under the group's lock; the libraries' bytes stay.)
+      g.lock();
+      try {
+        gen = g.dlGeneration();
+        const [at, length] = g.dlRecord();
+        if (length) record = text.decode(this.#bytes(at, length).slice());
+      } finally { g.unlock(); }
+      if (record) this.#dl().follow(record, (at, length) => this.#bytes(at, length).slice());
+      this.#dlSeen = gen;
+      g.dlMark(this.#slot, gen, false);
+    } finally { this.#dlFollowing = false; }
+  }
+
+  /** A call to the kernel, in a program that loads libraries: said to be one, so that a thread loading does not wait for this one, which catches up as the call ends. */
+  #dlWaiting<T>(call: () => T): T {
+    const g = this.#group!;
+    if ((this.#exports as { asyncify_get_state?: () => number } | undefined)?.asyncify_get_state?.()) return call();
+    g.dlMark(this.#slot, this.#dlSeen, true);
+    try {
+      return call();
+    } finally {
+      g.dlMark(this.#slot, this.#dlSeen, false);
+      this.#dlCheck();
+    }
   }
 
   /** ossys.dl_addr: 0 if the address is nobody's, 1 with the file and its base, 2 with the symbol too. */
@@ -6308,6 +6423,8 @@ export class Posix {
       const during = this.#during as "none" | "restart" | "interrupt";
       const after = this.#deliver(n, r);
       this.#deferring = false;
+      // (Libraries another thread has loaded, before the program goes on: one read of the group's generation.)
+      if (this.#dlWatch) this.#dlCheck();
       const ran = during === "interrupt" || after === "none" ? during : after;
       if (this.#queued && defer) return this.#park([n, a, b, c, d, e, f], r, ran);
       if (again(r, ran, n)) continue;
@@ -6317,6 +6434,10 @@ export class Posix {
 
   /** For the worker's ring: a call to the kernel is made outside the thread group's lock (see #outside). */
   aroundCall<T>(call: () => T): T {
+    if (this.#dlWatch && this.#group && !this.#underMaskLock && !this.#dlFollowing) {
+      const marked = () => this.#dlWaiting(call);
+      return this.#holding ? this.#outside(marked) : marked();
+    }
     return this.#holding && !this.#underMaskLock ? this.#outside(call) : call();
   }
 

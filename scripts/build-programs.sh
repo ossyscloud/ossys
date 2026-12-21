@@ -52,15 +52,17 @@ for src in programs/*.c programs/posix/*.c; do
 done
 
 # The libraries the dynamic-linking test loads, from programs/posix/dl:
-# built with `ossys-cc -dynamic -fPIC -shared`, without threads and with (-threads.so). libdltest needs libdlbase.
+# built with `ossys-cc -dynamic -fPIC -shared`, without threads and with (-threads.so). libdltest needs libdlbase,
+# libdllate libdlnext.
 mkdir -p "$out/posix/lib"
 for flavour in "" -threads; do
-  for name in libdlbase libdltest; do
+  for name in libdlbase libdltest libdlnext libdllate libdlother; do
     src=programs/posix/dl/$name.c lib="$out/posix/lib/$name$flavour.so"
     if [ ! -f "$lib" ] || [ "$src" -nt "$lib" ] || [ .cache/sysroot/.dl-built-from -nt "$lib" ] || [ toolchains/musl/revision -nt "$lib" ]; then
       flags=()
       [ -n "$flavour" ] && flags+=(-pthread)
       [ "$name" = libdltest ] && flags+=(-L"$out/posix/lib" "-ldlbase$flavour")
+      [ "$name" = libdllate ] && flags+=(-L"$out/posix/lib" "-ldlnext$flavour")
       ./toolchains/musl/ossys-cc -O2 -Wall -Wextra -Werror -dynamic -fPIC -shared ${flags[@]+"${flags[@]}"} -o "$lib" "$src"
       echo "built posix/lib/$name$flavour.so"
     fi

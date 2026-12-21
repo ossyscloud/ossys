@@ -22,7 +22,7 @@ describe("dlopen, dlsym, dlclose and dlerror in C (dltest)", () => {
       "bin/dltest": new URL("dltest.wasm", programs),
       "bin/dltest-threads": new URL("dltest-threads.wasm", programs),
     };
-    for (const lib of ["libdltest", "libdlbase", "libdltest-threads", "libdlbase-threads"]) files[`lib/${lib}.so`] = new URL(`lib/${lib}.so`, programs);
+    for (const lib of ["libdltest", "libdlbase", "libdltest-threads", "libdlbase-threads", "libdlnext-threads", "libdllate-threads", "libdlother-threads"]) files[`lib/${lib}.so`] = new URL(`lib/${lib}.so`, programs);
     s = await bootStack(files);
   }, 60_000);
 
@@ -33,7 +33,7 @@ describe("dlopen, dlsym, dlclose and dlerror in C (dltest)", () => {
     console.log(out.split("\n").find((l) => l.startsWith("info dlopen")));
   }, 60_000);
 
-  it("in a program with threads: a thread made later has the library, with its own thread-local storage", async () => {
+  it("in a program with threads: a thread made later has the library, with its own thread-local storage; dlopen while others run, from any thread", async () => {
     const out = await s.run("/bin/dltest-threads /lib", 60_000);
     if (out.includes("FAIL")) console.log(out);
     expect(verdict(out)).toEqual(["dltest: all passed", ""]);

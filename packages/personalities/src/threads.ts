@@ -12,9 +12,13 @@
 //   [7]       spare (a word to sleep on briefly)
 //   [8..13]   each section's length in bytes (two words each: length, spare)
 //   [14]      the freezes' numbers, counted
+//   [15..19]  libraries loaded while threads run (dylink.ts): the generation of the loader's record (bumped at each
+//             change), the loader's lock (the id of the thread holding it, 0 free), where the record is in the
+//             program's memory and how long, and a word bumped (and woken) as each thread catches up
 //   [64..]    the slots, 8 words each: thread id (0: free), blocked signals (two words), pending
 //             thread-directed signals (two words), the futex word it waits on (address + 1; 0
-//             none), whether it sleeps on the process's signal word (a count: odd while it does), spare
+//             none), whether it sleeps on the process's signal word (a count: odd while it does), and the
+//             loader's generation it has caught up with (times two, plus one while it waits in a call to the kernel)
 //   then, per slot, 32 words: how many of each real-time signal (33 to 64) wait for that thread
 //             (they are queued, as Linux queues them: pthread_kill and tgkill of one each time)
 //   then the sections, each a fixed area: what the personality keeps per process, as it writes it.
@@ -31,7 +35,8 @@ const SECTION_BYTES = [3 << 20, 1 << 20, 1 << 20];
 export const MAX_THREADS = 256;
 
 const LOCK = 0, MASK_LOCK = 1, GEN = 2, USED = 5, FREEZE = 6, NAP = 7, LENGTH = 8, FREEZES = 14, SLOTS = 64, SLOT_WORDS = 8;
-const S = { TID: 0, BLOCKED: 1, BLOCKED_HIGH: 2, PENDING: 3, PENDING_HIGH: 4, PARKED: 5, ASLEEP: 6 } as const;
+const DL_GEN = 15, DL_LOCK = 16, DL_AT = 17, DL_LENGTH = 18, DL_ACK = 19;
+const S = { TID: 0, BLOCKED: 1, BLOCKED_HIGH: 2, PENDING: 3, PENDING_HIGH: 4, PARKED: 5, ASLEEP: 6, DL: 7 } as const;
 const QUEUED = SLOTS + MAX_THREADS * SLOT_WORDS;
 const HEADER_BYTES = (QUEUED + MAX_THREADS * 32) * 4;
 const OFFSETS = SECTION_BYTES.map((_, i) => HEADER_BYTES + SECTION_BYTES.slice(0, i).reduce((n, b) => n + b, 0));
@@ -66,6 +71,7 @@ export class ThreadGroup {
     header[LOCK] = 0;
     header[MASK_LOCK] = 0;
     header[FREEZE] = 0;
+    header[DL_LOCK] = 0;
     for (let i = 0; i < MAX_THREADS; i++) header[this.#slot(i, S.ASLEEP)] = 0;
     return { header: new Uint8Array(header.buffer), sections: [0, 1, 2].map((s) => this.read(s) ?? "") };
   }
@@ -256,6 +262,62 @@ export class ThreadGroup {
   /** Where the thread waits on a futex (an address in the program's memory), or 0 when it is not. */
   park(slot: number, address: number): void { Atomics.store(this.#w, this.#slot(slot, S.PARKED), address ? address + 1 : 0); }
   parked(slot: number): number { const a = Atomics.load(this.#w, this.#slot(slot, S.PARKED)); return a ? a - 1 : 0; }
+
+  // ---- Libraries loaded while threads run (dylink.ts) ---------------------------------------------
+
+  /** The generation of the loader's record: bumped by each change a thread makes while others run. */
+  dlGeneration(): number { return Atomics.load(this.#w, DL_GEN); }
+
+  /** Takes the loader's lock for thread `tid` if it is free. */
+  dlTryLock(tid: number): boolean { return Atomics.compareExchange(this.#w, DL_LOCK, 0, tid) === 0; }
+
+  /** Waits a little for the loader's lock to be let go (or anything else to happen: the caller looks again). */
+  dlWaitLock(ms: number): void {
+    const owner = Atomics.load(this.#w, DL_LOCK);
+    if (owner !== 0) meteredWaitOn(this.#meter, this.#w, DL_LOCK, owner, ms);
+  }
+
+  dlUnlock(): void { Atomics.store(this.#w, DL_LOCK, 0); Atomics.notify(this.#w, DL_LOCK); }
+
+  /** (The group's lock held.) Where the record is in the program's memory, and its length; [0, 0] if there is none. */
+  dlRecord(): [number, number] { return [Atomics.load(this.#w, DL_AT) >>> 0, Atomics.load(this.#w, DL_LENGTH)]; }
+
+  /** (The group's lock held, and the loader's.) A new record: its generation. */
+  dlPublish(at: number, length: number): number {
+    Atomics.store(this.#w, DL_AT, at | 0);
+    Atomics.store(this.#w, DL_LENGTH, length);
+    return (Atomics.add(this.#w, DL_GEN, 1) + 1) | 0;
+  }
+
+  /**
+   * The thread in `slot` has caught up with generation `gen`, and is (`waiting`) or is not in a call to the kernel. A
+   * thread that says it waits looks at the generation again when it leaves the call, before the program goes on.
+   */
+  dlMark(slot: number, gen: number, waiting: boolean): void {
+    Atomics.store(this.#w, this.#slot(slot, S.DL), ((gen & 0x3fffffff) << 1) | (waiting ? 1 : 0));
+    if (!waiting) { Atomics.add(this.#w, DL_ACK, 1); Atomics.notify(this.#w, DL_ACK); }
+  }
+
+  /**
+   * Whether a thread other than `self` may still run the program without generation `gen`: one that has not caught up
+   * with it and is not waiting where it looks before going on (in a call to the kernel, on a futex, asleep for a signal).
+   */
+  dlBehind(self: number, gen: number): boolean {
+    for (let i = 0; i < MAX_THREADS; i++) {
+      if (i === self || Atomics.load(this.#w, this.#slot(i, S.TID)) === 0) continue;
+      const w = Atomics.load(this.#w, this.#slot(i, S.DL));
+      if (w >>> 1 === (gen & 0x3fffffff) || w & 1) continue;
+      if (Atomics.load(this.#w, this.#slot(i, S.PARKED)) !== 0 || Atomics.load(this.#w, this.#slot(i, S.ASLEEP)) & 1) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /** How many times threads have said they caught up: read before `dlBehind`, for `dlWaitAck`. */
+  dlAcks(): number { return Atomics.load(this.#w, DL_ACK); }
+
+  /** Waits up to `ms` for a thread to say it has caught up, if none has since `seen` (the caller looks again either way). */
+  dlWaitAck(seen: number, ms: number): void { meteredWaitOn(this.#meter, this.#w, DL_ACK, seen, ms); }
 
   // ---- A freeze -------------------------------------------------------------
 
