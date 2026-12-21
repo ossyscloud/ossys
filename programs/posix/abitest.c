@@ -1,10 +1,15 @@
 // build: -Ipackages/c/include packages/c/ossys.c
 /* Exercises the generated C bindings (packages/c): a lookup, an option, a list of
    records, an error from a method, several calls made together, and a program started by its path
-   from a process. */
+   from a process. Then a descriptor whose handle has been let go, and a socket named as a directory:
+   each an error (EBADF, ENOTDIR), not the end of the program. */
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <ossys/abi.h>
 #include <ossys/shared.h>
@@ -75,5 +80,12 @@ int main(void) {
   ossys_shared_close(again);
   ossys_shared_close(r);
   printf("gone=%d\n", ossys_shared_open(token));
+
+  struct stat st;
+  int fd = open("/tmp/abitest.fd", O_CREAT | O_RDWR, 0644);
+  ossys_drop(ossys_fd_handle(fd));
+  int stated = fstat(fd, &st), why = errno;
+  int s = socket(AF_INET, SOCK_DGRAM, 0), at = openat(s, "x", O_RDONLY);
+  printf("dropped=%d %s socket-dir=%d %s\n", stated, strerror(why), at, strerror(errno));
   return 0;
 }

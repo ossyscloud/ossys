@@ -380,7 +380,7 @@ test("icon sets: the icon applied last is shown, whoever applies it: `filer spri
   const pic = (id: string) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 34 34" id="${id}"><circle cx="17" cy="17" r="12" fill="#c33"/></svg>`).toString("base64");
   // A set of three (Files', Apps' and Edit's icons), applied by hand: those change, the Terminal's stays.
   await run(`mkdir -p /home/Mine/!Sprites /home/Other/!Sprites && echo ${pic("mine-harddisc")} | base64 -d > /home/Mine/!Sprites/harddisc.svg && echo ${pic("mine-apps")} | base64 -d > /home/Mine/!Sprites/apps.svg && echo ${pic("mine-edit")} | base64 -d > '/home/Mine/!Sprites/!edit.svg' && echo ${pic("other-terminal")} | base64 -d > /home/Other/!Sprites/terminal.svg && filer sprites /home/Mine/!Sprites && filer open /home/Other`);
-  await expect.poll(() => svg("Files")).toContain("mine-harddisc");
+  await expect.poll(() => svg("Files"), { timeout: 30_000 }).toContain("mine-harddisc"); // (The command above is long: past the default five seconds in Firefox when the whole suite runs.)
   await expect.poll(() => svg("Apps")).toContain("mine-apps");
   expect(await svg("Terminal")).toBe(classic.Terminal);
   // A double-click on a !Sprites does the same; Shift-double-click opens it as a directory.

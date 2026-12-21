@@ -41,7 +41,7 @@
   },
   "ossys-games": {
     "repository": "https://github.com/ossyscloud/ossys-games",
-    "commit": "5933fa7cbb0cb9df4e28db61f27a76c62e2cac1e",
+    "commit": "6dbfe4c846aa79befdc8ef28ddfcc3b249b94fae",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -69,7 +69,7 @@
   },
   "ossys-riscos": {
     "repository": "https://github.com/ossyscloud/ossys-riscos",
-    "commit": "444649201d0fc0e398c534a0f698e8217e59f9c6",
+    "commit": "f95e636bff2fae9096eb0e318b2d2c95498c1e97",
     "licence": "BSD-3-Clause",
     "required": false,
     "needs": [

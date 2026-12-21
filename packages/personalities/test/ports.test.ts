@@ -499,7 +499,7 @@ describe("nxproxy, the X2Go proxy (components/ossys-gnu/ports/nx-libs: C++; /usr
 
 describe("the bindings for C and for TypeScript on QuickJS", () => {
   it("a C program and a script on /bin/qjs make interface calls, and start programs by their path", async () => {
-    expect(await s.run("/bin/abitest", 30_000)).toBe("HOME=/home\nunset=0\nme=abitest args=1 group=1\nopen=1 noent\nlookup=-1\ntogether=0 0:/home 0:0 1:noent\nchild ended 0, own session 1\nmissing=-1 not-found\nshared=300 size=64 token=32 past=-1\ngone=-1\n");
+    expect(await s.run("/bin/abitest", 30_000)).toBe("HOME=/home\nunset=0\nme=abitest args=1 group=1\nopen=1 noent\nlookup=-1\ntogether=0 0:/home 0:0 1:noent\nchild ended 0, own session 1\nmissing=-1 not-found\nshared=300 size=64 token=32 past=-1\ngone=-1\ndropped=-1 Bad file descriptor socket-dir=-1 Not a directory\n");
     // TypeScript as an application's is written, turned into what is shipped (the types taken out), and run by its "#!" line.
     // (The example application: no bundled one is in TypeScript, and `pnpm typecheck` checks this one as it would theirs.)
     const source = readFileSync(new URL("../../quickjs/example/app.ts", import.meta.url), "utf8");

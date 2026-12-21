@@ -3817,6 +3817,8 @@ export class Posix {
     }
     const entry = this.#fds.get(dirfd);
     if (!entry) return -E.BADF;
+    // (A socket or the sound device is no directory: its object has no methods of one.)
+    if (entry.file.sock || entry.file.dsp || entry.file.unix) return -E.NOTDIR;
     const abs = entry.file.path === null ? null : resolvePath(entry.file.path, path);
     return { dir: entry.file.desc, rel: path || ".", abs, full: entry.file.path === null ? null : walkPath(entry.file.path, path) };
   }
@@ -6931,7 +6933,10 @@ export class Posix {
    * One system call. A descriptor that is an object of the Net module's (a local socket that
    * listens, or a datagram socket with a name) answers nothing once the module has died:
    * the call that finds it so is ENETDOWN, as for any other socket, whichever
-   * call it is (accept, recv, read, an ioctl).
+   * call it is (accept, recv, read, an ioctl). A handle the kernel says is not of the kind
+   * the call was for, or is no longer a handle (one the program let go of behind the
+   * descriptor), is EBADF rather than the end of the process: found only here, after the
+   * call failed, so a call that succeeds pays nothing for it.
    */
   #call(n: number, a: number, b: number, c: number, d: number, e: number, f: number): number {
     try {
@@ -6939,6 +6944,7 @@ export class Posix {
       if (r === -E.AGAIN && this.#edged) this.#rearm(n, a);
       return r;
     } catch (x) {
+      if (x instanceof CallError && (x.status === "wrong-type" || x.status === "bad-handle")) return -E.BADF;
       if (!(x instanceof CallError) || x.status !== "revoked") throw x;
       const state = this.#fds.get(a)?.file.unix?.state;
       if (state !== "listening" && state !== "bound") throw x;
