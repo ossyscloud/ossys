@@ -391,7 +391,7 @@ const AUDIO_ERRNO: Record<AudioError, number> = { unavailable: E.NODEV, invalid:
 const TCGETS = 0x5401, TCSETS = 0x5402, TCSETSF = 0x5404, TIOCGPGRP = 0x540f, TIOCSPGRP = 0x5410, TIOCGWINSZ = 0x5413, TIOCSWINSZ = 0x5414;
 const TCSBRK = 0x5409, TCXONC = 0x540a, TCFLSH = 0x540b, TIOCSCTTY = 0x540e, TIOCOUTQ = 0x5411, TIOCNOTTY = 0x5422, TCSBRKP = 0x5425, TIOCGSID = 0x5429;
 /** The pseudo-terminal ioctls, answered by a master (`control`). TIOCGPTPEER opens the slave. */
-const TIOCGPTN = 0x80045430, TIOCSPTLCK = 0x40045431, TIOCGPTLCK = 0x80045439, TIOCSIG = 0x40045436, TIOCGPTPEER = 0x5441;
+const TIOCGPTN = 0x80045430, TIOCSPTLCK = 0x40045431, TIOCGPTLCK = 0x80045439, TIOCSIG = 0x40045436, TIOCGPTPEER = 0x5441, TIOCPKT = 0x5420, TIOCGPKT = 0x80045438;
 
 const SIG_DFL = 0, SIG_IGN = 1;
 const SIGKILL = 9, SIGALRM = 14, SIGCHLD = 17, SIGSTOP = 19, SIGVTALRM = 26, SIGPROF = 27;
@@ -3419,18 +3419,22 @@ export class Posix {
       }
     }
     const req = request >>> 0;
-    if (req === TIOCGPTN || req === TIOCSPTLCK || req === TIOCGPTLCK || req === TIOCSIG || req === TIOCGPTPEER) return this.#ptyIoctl(entry.file, req, arg);
+    if (req === TIOCGPTN || req === TIOCSPTLCK || req === TIOCGPTLCK || req === TIOCSIG || req === TIOCGPTPEER || req === TIOCPKT || req === TIOCGPKT) return this.#ptyIoctl(entry.file, req, arg);
     const got = entry.file.desc.getTerminal();
     if (!got.ok) return fail(got.error);
     const t = got.value;
     const v = this.#view();
     switch (request) {
-      // Output is never held back here, so draining it, a break and flow control have nothing to wait for.
-      case TCSBRK: case TCSBRKP: case TCXONC: return 0;
+      // Output is never held back here, so draining it and a break have nothing to wait for.
+      case TCSBRK: case TCSBRKP: return 0;
+      // Flow control (tcflow): a pseudo-terminal's slave stops and starts its output; elsewhere nothing to do.
+      case TCXONC: this.#control(entry.file, request, arg); return 0;
       case TIOCOUTQ: v.setInt32(arg, 0, true); return 0;
       case TCFLSH: {
         // Throws away what has been typed and not yet read (TCIFLUSH, TCIOFLUSH); there is no output queue (TCOFLUSH).
         if (arg < 0 || arg > 2) return -E.INVAL;
+        // (A terminal of the kernel's does it itself, telling a pseudo-terminal's master in packet mode.)
+        if (this.#control(entry.file, request, arg).ok) return 0;
         if (arg !== 1) {
           for (let i = 0; i < 256 && this.#readable(entry.file.desc, 0) === true; i++) {
             const r = entry.file.desc.read(4096);
@@ -3513,23 +3517,26 @@ export class Posix {
     if (was && --was.refs === 0 && !was.borrowed) this.#dropFile(was);
   }
 
-  /** The pseudo-terminal ioctls on a master: its number, its lock, a signal for the slave's foreground group, and opening the slave. */
+  /** A descriptor's `control`; ENOTTY from one that has none. */
+  #control(f: OpenFile, req: number, a: number): Result<number, FsErrno> {
+    try { return f.desc.control(req, a); } catch (e) {
+      if (e instanceof CallError && e.status === "no-such-method") return err("notty");
+      throw e;
+    }
+  }
+
+  /** The pseudo-terminal ioctls on a master: its number, its lock, packet mode, a signal for the slave's foreground group, and opening the slave. */
   #ptyIoctl(f: OpenFile, request: number, arg: number): number {
     const v = this.#view();
-    const control = (req: number, a: number): Result<number, FsErrno> => {
-      try { return f.desc.control(req, a); } catch (e) {
-        if (e instanceof CallError && e.status === "no-such-method") return err("notty");
-        throw e;
-      }
-    };
+    const control = (req: number, a: number) => this.#control(f, req, a);
     switch (request) {
-      case TIOCGPTN: case TIOCGPTLCK: {
+      case TIOCGPTN: case TIOCGPTLCK: case TIOCGPKT: {
         const r = control(request, 0);
         if (!r.ok) return fail(r.error);
         v.setUint32(arg, r.value, true);
         return 0;
       }
-      case TIOCSPTLCK: { const r = control(request, v.getInt32(arg, true)); return r.ok ? 0 : fail(r.error); }
+      case TIOCSPTLCK: case TIOCPKT: { const r = control(request, v.getInt32(arg, true)); return r.ok ? 0 : fail(r.error); }
       case TIOCSIG: { const r = control(request, arg); return r.ok ? 0 : fail(r.error); }
       default: {
         // TIOCGPTPEER: the slave, opened with the flags given, without a path being looked up by the program.

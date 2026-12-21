@@ -4,10 +4,10 @@
 // is written to the master is typed at the slave. Opening /dev/ptmx makes one, numbered from 0
 // (the lowest free number), locked until unlockpt; closing the master hangs the slave up.
 import { err, FsReadiness, ok, type Caller, type FsDescriptorImpl, type FsErrno, type FsPollState, type FsStat, type FsTerminalState, type KernelProcess, type Result } from "@ossys/abi";
-import { createTerminal, deviceNumber, type Screen, type Terminal } from "./tty.ts";
+import { createTerminal, deviceNumber, PKT, type Screen, type Terminal } from "./tty.ts";
 
 /** The pseudo-terminal ioctls a master answers (Linux's numbers, <asm-generic/ioctls.h>). */
-export const PTY = { TIOCGPTN: 0x80045430, TIOCSPTLCK: 0x40045431, TIOCGPTLCK: 0x80045439, TIOCSIG: 0x40045436 } as const;
+export const PTY = { TIOCGPTN: 0x80045430, TIOCSPTLCK: 0x40045431, TIOCGPTLCK: 0x80045439, TIOCSIG: 0x40045436, TIOCPKT: 0x5420, TIOCGPKT: 0x80045438 } as const;
 /** What the slave side writes before it waits for the master to read. */
 const CAPACITY = 1 << 16;
 /** Inodes on DevFS's device: /dev/pts/N is PTS_INO + N. (/dev/ptmx and /dev/pts are named in devfs.ts.) */
@@ -41,7 +41,7 @@ function masterSettings(): FsTerminalState {
 }
 
 /** A pseudo-terminal as a snapshot keeps it: its number, whether locked, what its master has not read. Its terminal is kept as any is. */
-export interface PtySaved { n: number; locked: boolean; out: Uint8Array }
+export interface PtySaved { n: number; locked: boolean; out: Uint8Array; packet?: boolean }
 /** The pseudo-terminals of a system, for the Checkpoint module: DevFS's. `wanted`: the number the next open of /dev/ptmx gives, if it is one made by `make`. */
 export interface PtyTable { wanted: number; get(n: number): Pty | undefined; make(saved: PtySaved | undefined): boolean; settle(n: number): void }
 const tables = new WeakMap<object, PtyTable>();
@@ -63,6 +63,9 @@ export class Pty {
   #slaves = 0;
   #slaveOpened = false;
   #own = masterSettings();
+  /** Packet mode (TIOCPKT), and the slave's changes of state its master has not yet read (PKT's bits; only ever set in packet mode). */
+  #packet = false;
+  #status = 0;
   readonly #gone: (pty: Pty) => void;
   readonly #screen: Screen;
 
@@ -88,6 +91,12 @@ export class Pty {
         if (open === 0) this.#wake();
         if (open === 0 && !this.#masterOpen) this.#gone(this);
       },
+      flow: (s) => {
+        if (!this.#packet) return;
+        // STOP and START undo each other, as DOSTOP and NOSTOP do.
+        this.#status = (this.#status & ~(s & (PKT.STOP | PKT.START) ? PKT.STOP | PKT.START : s & (PKT.DOSTOP | PKT.NOSTOP) ? PKT.DOSTOP | PKT.NOSTOP : 0)) | s;
+        this.#wake();
+      },
     });
     this.#screen = screen;
   }
@@ -97,12 +106,13 @@ export class Pty {
     const out = new Uint8Array(this.#outSize);
     let at = 0;
     for (const c of this.#out) { out.set(c, at); at += c.length; }
-    return { n: this.n, locked: this.locked, out };
+    return { n: this.n, locked: this.locked, out, packet: this.#packet };
   }
   #saved: PtySaved | null = null;
   restore(saved: PtySaved): void {
     this.#saved = saved;
     this.locked = false;
+    this.#packet = saved.packet === true;
     if (saved.out.length) { this.#out.push(saved.out.slice()); this.#outSize = saved.out.length; }
   }
   settle(): void { if (this.#saved) this.locked = this.#saved.locked; this.#saved = null; }
@@ -123,10 +133,11 @@ export class Pty {
   /** The master side (what opening /dev/ptmx gives). */
   master(): FsDescriptorImpl {
     const R = FsReadiness;
-    const state = (): FsPollState => ({ ready: R.writable | (this.#outSize > 0 || this.#slaveGone() ? R.readable : 0) | (this.#slaveGone() ? R.hangUp : 0), bytes: this.#outSize });
-    const take = (len: number): Uint8Array => {
-      const out = new Uint8Array(Math.min(len, this.#outSize));
-      let at = 0;
+    const state = (): FsPollState => ({ ready: R.writable | (this.#outSize > 0 || this.#status || this.#slaveGone() ? R.readable : 0) | (this.#slaveGone() ? R.hangUp : 0), bytes: this.#outSize });
+    /** Up to `len` bytes of output, after `skip` bytes left 0 (packet mode's TIOCPKT_DATA). */
+    const take = (len: number, skip = 0): Uint8Array => {
+      const out = new Uint8Array(skip + Math.min(len, this.#outSize));
+      let at = skip;
       while (at < out.length) {
         const chunk = this.#out[0]!;
         const n = Math.min(chunk.length, out.length - at);
@@ -134,7 +145,7 @@ export class Pty {
         at += n;
         if (n === chunk.length) this.#out.shift(); else this.#out[0] = chunk.subarray(n);
       }
-      this.#outSize -= out.length;
+      this.#outSize -= out.length - skip;
       this.#terminal.roomMade();
       return out;
     };
@@ -152,12 +163,16 @@ export class Pty {
     const master: FsDescriptorImpl = {
       read: async (len: number, caller: Caller): Promise<Result<Uint8Array, FsErrno>> => {
         if (len === 0) return ok(new Uint8Array(0));
-        while (this.#outSize === 0) {
+        while (this.#outSize === 0 && this.#status === 0) {
           // As Linux: once every slave has closed, and all they wrote has been read, EIO.
           if (this.#slaveGone()) return err("io");
           if ((await waitOn(this.#readers, caller, -1)) === "intr") return err("intr");
         }
-        return ok(take(len));
+        if (!this.#packet) return ok(take(len));
+        // Packet mode: a byte of the slave's changes of state alone, or TIOCPKT_DATA (0) before what it wrote.
+        const status = this.#status;
+        this.#status = 0;
+        return ok(status ? Uint8Array.of(status) : take(len - 1, 1));
       },
       write: (data: Uint8Array): Result<number, FsErrno> => {
         // Typed at the slave, through its line discipline (echo, signals, line editing).
@@ -185,6 +200,8 @@ export class Pty {
           case PTY.TIOCGPTN: return ok(this.n);
           case PTY.TIOCSPTLCK: this.locked = arg !== 0; return ok(0);
           case PTY.TIOCGPTLCK: return ok(this.locked ? 1 : 0);
+          case PTY.TIOCPKT: this.#packet = arg !== 0; this.#status = 0; return ok(0);
+          case PTY.TIOCGPKT: return ok(this.#packet ? 1 : 0);
           case PTY.TIOCSIG:
             if (arg < 1 || arg > 31) return err("inval");
             this.#terminal.signalForeground(arg);

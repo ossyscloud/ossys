@@ -9,14 +9,18 @@ import type { ConsolePort } from "@ossys/kernel";
 const BACKSPACE = 8, LF = 10, CR = 13;
 const ERASE = new Uint8Array([8, 32, 8]);
 // Linux termios bits (octal, as in <bits/termios.h>).
-const ICRNL = 0o400, OPOST = 0o1, ONLCR = 0o4, ISIG = 0o1, ICANON = 0o2, ECHO = 0o10;
+const ICRNL = 0o400, IXON = 0o2000, IXANY = 0o4000, OPOST = 0o1, ONLCR = 0o4, ISIG = 0o1, ICANON = 0o2, ECHO = 0o10;
 // Indices into the control-character array.
-const VINTR = 0, VQUIT = 1, VERASE = 2, VKILL = 3, VEOF = 4, VTIME = 5, VMIN = 6, VSUSP = 10;
+const VINTR = 0, VQUIT = 1, VERASE = 2, VKILL = 3, VEOF = 4, VTIME = 5, VMIN = 6, VSTART = 8, VSTOP = 9, VSUSP = 10;
 const SIGINT = 2, SIGQUIT = 3, SIGTSTP = 20, SIGTTIN = 21, SIGTTOU = 22, SIGWINCH = 28;
 /** c_lflag: a background process group writing to the terminal is stopped with SIGTTOU. */
 const TOSTOP = 0o400;
 /** The ioctl a session leader makes to take a terminal as its controlling terminal (its argument here: the session). */
 export const TIOCSCTTY = 0x540e;
+/** tcflow and tcflush, sent on to the terminal (TCXONC, TCFLSH). */
+export const TCXONC = 0x540a, TCFLSH = 0x540b;
+/** The status bytes of a pseudo-terminal's packet mode (Linux's TIOCPKT_*), which `flow` is told. */
+export const PKT = { FLUSHREAD: 1, FLUSHWRITE: 2, STOP: 4, START: 8, NOSTOP: 16, DOSTOP: 32 } as const;
 
 /** A device number as `device-number` gives it: Linux's major in the high 32 bits, the minor in the low. */
 export const deviceNumber = (major: number, minor: number): bigint => (BigInt(major) << 32n) | BigInt(minor);
@@ -104,6 +108,9 @@ export interface TerminalOptions {
   hangUpFails?: boolean;
   /** Told how many descriptors are open on the terminal whenever that changes. */
   onCount?(open: number): void;
+  /** Given (a pseudo-terminal's slave), the terminal honours IXON, ^S and ^Q (and tcflow) stopping and starting its
+      output, and tells this of each change of its flow and of each flush, as `PKT`'s bits: the master's packet mode. */
+  flow?(status: number): void;
 }
 
 /** A terminal as a snapshot keeps it: its settings (the size aside), its session, the line being typed and the input not yet read. */
@@ -166,7 +173,13 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
   const watchers: (() => void)[] = [];
   /** Writers (and pollers) waiting for the screen side to take output. */
   const roomWaiters: (() => void)[] = [];
-  const full = () => port.full?.() === true;
+  /** Output stopped by ^S or tcflow (only with `flow`): writers wait as for a full screen. */
+  let stopped = false;
+  const flow = options.flow;
+  const full = () => stopped || port.full?.() === true;
+  const setStopped = (on: boolean) => {
+    if (flow && on !== stopped) { stopped = on; flow(on ? PKT.STOP : PKT.START); if (!on) for (const wake of roomWaiters.splice(0)) wake(); }
+  };
   let open = 0;
   const count = (by: number) => { open += by; options.onCount?.(open); };
 
@@ -247,6 +260,7 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
     line = [];
     if (state.foreground) {
       ready.length = 0;
+      flow?.(PKT.FLUSHREAD | PKT.FLUSHWRITE);
       signalGroup(sig);
     } else {
       // Nobody to signal (the Supervisor is reading): the line is simply abandoned.
@@ -259,6 +273,11 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
     const raw: number[] = [];
     for (let b of bytes) {
       if (b === CR && state.iflag & ICRNL) b = LF;
+      if (flow && state.iflag & IXON) {
+        if (b === state.cc[VSTOP]) { setStopped(true); continue; }
+        if (b === state.cc[VSTART]) { setStopped(false); continue; }
+        if (state.iflag & IXANY) setStopped(false);
+      }
       if (state.lflag & ISIG) {
         if (b === state.cc[VINTR]) { signal(SIGINT, "^C"); continue; }
         if (b === state.cc[VQUIT]) { signal(SIGQUIT, "^\\"); continue; }
@@ -392,12 +411,18 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
     getTerminal(): Result<FsTerminalState, FsErrno> { return ok({ ...state, cc: state.cc.slice() }); }
     setTerminal(next: FsTerminalState): Result<void, FsErrno> {
       const wasCanonical = (state.lflag & ICANON) !== 0;
+      const was = state;
       const cc = new Uint8Array(32);
       cc.set(next.cc.subarray(0, 32));
       // A program may set the size too (TIOCSWINSZ), as on Linux; the screen's next resize sets it again.
       const { rows, cols } = state;
       state = { ...next, cc, rows, cols };
       resize(next.rows, next.cols);
+      // (Packet mode: whether ^S and ^Q now stop and start output, if that changed; IXON off restarts it.)
+      if (flow && ((was.iflag ^ state.iflag) & IXON || was.cc[VSTART] !== cc[VSTART] || was.cc[VSTOP] !== cc[VSTOP])) {
+        flow(state.iflag & IXON && cc[VSTART] === 17 && cc[VSTOP] === 19 ? PKT.DOSTOP : PKT.NOSTOP);
+        if (!(state.iflag & IXON)) setStopped(false);
+      }
       // Leaving line mode hands over whatever was being typed.
       if (wasCanonical && !(state.lflag & ICANON) && line.length > 0) {
         ready.push(new Uint8Array(line));
@@ -407,8 +432,12 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
       serve();
       return ok(undefined);
     }
-    /** TIOCSCTTY: a session takes this as its controlling terminal, and its group has the keyboard. */
+    /** TIOCSCTTY: a session takes this as its controlling terminal, and its group has the keyboard. TCXONC: output
+        stopped or started (TCOOFF, TCOON). TCFLSH: what was typed and not read thrown away (TCIFLUSH, TCIOFLUSH). */
     control(request: number, arg: number): Result<number, FsErrno> {
+      if (request === TCXONC) { if (arg < 2) setStopped(arg === 0); return ok(0); }
+      // (TCFLSH's 0, 1 and 2 are FLUSHREAD, FLUSHWRITE and both, less one.)
+      if (request === TCFLSH) { if (arg !== 1) { ready.length = 0; line = []; } flow?.(arg + 1); return ok(0); }
       if (request !== TIOCSCTTY) return err("notty");
       if (arg && session !== arg) {
         session = arg;

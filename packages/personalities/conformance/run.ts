@@ -45,16 +45,17 @@ async function runOne(s: Stack, name: string): Promise<{ result: Result; wedged:
 /**
  * The libraries the dlopen tests load (libc-test's *_dso.c, built as libraries): wherever a test looks
  * for its own: next to the program (t_pathrel), and under src/<group> from the working directory. (Not
- * along the search path: the sweep looks at what /lib holds.)
+ * along /lib: the sweep looks at what it holds. A test that names its library with no path, as
+ * tls_get_new-dtv does, finds it in /usr/local/lib, which the loader searches after /lib.)
  */
 async function installLibraries(s: Stack): Promise<void> {
-  for (const dir of ["src", "src/functional", "src/regression"]) await s.root.createDirAtAsync(dir, 0o755);
+  for (const dir of ["src", "src/functional", "src/regression", "usr", "usr/local", "usr/local/lib"]) await s.root.createDirAtAsync(dir, 0o755);
   for (const group of ["functional", "regression"]) {
     const dir = new URL(`${group}/`, outDir);
     if (!existsSync(dir)) continue;
     for (const f of readdirSync(dir).filter((f) => f.endsWith(".so"))) {
       const bytes = readFileSync(new URL(f, dir));
-      for (const at of [`bin/${f}`, `src/${group}/${f}`]) await install(s, at, bytes);
+      for (const at of [`bin/${f}`, `src/${group}/${f}`, `usr/local/lib/${f}`]) await install(s, at, bytes);
     }
   }
 }

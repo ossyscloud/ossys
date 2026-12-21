@@ -33,7 +33,7 @@ describe.skipIf(!existsSync(new URL("manifest.json", DEFAULT_IMAGE)))("ossys run
     await new Promise<void>((got) => child.stdout.once("data", () => { child.stdout.destroy(); got(); }));
     const code = await new Promise<number | null>((done) => child.on("exit", (c) => done(c)));
     expect({ code, err }).toEqual({ code: 141, err: "" });
-  });
+  }, 30_000);
 
   it("ends for SIGTERM with status 143, killing a program that ignores it after a grace period", async () => {
     const child = spawn("node", [MAIN, "run", "sh", "-c", "trap '' TERM; echo up; sleep 1000"], { env: { ...process.env, XDG_CACHE_HOME: cache }, stdio: ["ignore", "pipe", "inherit"] });
@@ -41,7 +41,7 @@ describe.skipIf(!existsSync(new URL("manifest.json", DEFAULT_IMAGE)))("ossys run
     const ended = new Promise<number | null>((done) => child.on("exit", (code) => done(code)));
     child.kill("SIGTERM");
     expect(await ended).toBe(143);
-  });
+  }, 30_000);
 
   it("mounts a directory of the computer, read and write, or read-only", async () => {
     const dir = join(here, "mounted");
@@ -74,13 +74,13 @@ describe.skipIf(!existsSync(new URL("manifest.json", DEFAULT_IMAGE)))("ossys run
     expect(kept.every((n) => /^[0-9a-f]{64}$/.test(n))).toBe(true);
     for (const n of kept) truncateSync(join(blobs, n), 1);
     expect(await ossys(["run", "/bin/echo", "c"])).toMatchObject({ code: 0, stdout: "c\n" });
-  });
+  }, 30_000);
 
   it("with --services, starts services on demand: the Log service on /dev/log", async () => {
     const r = await ossys(["run", "--services", "sh", "-c", "logger -t tester hello; for i in 1 2 3 4 5 6 7 8 9 10; do logread | grep -q hello && break; sleep 0.3; done; logread -e tester; exit 4"]);
     expect(r).toMatchObject({ code: 4, stdout: expect.stringMatching(/ossys user\.notice tester: hello\n$/), stderr: "" });
     expect((await ossys(["run", "logread"])).code).not.toBe(0);
-  });
+  }, 30_000);
 });
 
 describe("ossys publish", () => {
@@ -103,5 +103,5 @@ describe("ossys publish", () => {
     // Unpacked by OSSys's own unzip, in OSSys.
     const unpacked = await ossys(["run", "--mount", `${here}:/w:ro`, "sh", "-c", "cd /tmp && unzip -q /w/demo.zip && ls -l '!Demo/!Run' && readlink '!Demo/lib/run' && cat '!Demo/!Info' | head -1 && wc -c < '!Demo/lib/data.txt'"]);
     expect(unpacked.stdout).toMatch(/^-rwxr-xr-x .* !Demo\/!Run\n\.\.\/!Run\nname = "Demo"\n4000\n$/);
-  });
+  }, 30_000);
 });

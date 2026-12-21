@@ -65,8 +65,8 @@ test("*modules lists modules, and one can be loaded and killed at run time", asy
   expect(listing).toMatch(/2 FileSwitch\s+0\.8\.0\s+kernel\s+ossys:fs\/fileswitch@0\.8\.0/);
   expect(listing).toMatch(/3 HTTPFS\s+0\.8\.0\s+kernel\s+ossys:fs\/filesystem@0\.8\.0/);
   expect(listing).toMatch(/4 MemFS\s+0\.8\.0\s+kernel\s+ossys:fs\/filesystem@0\.8\.0/);
-  expect(listing).toMatch(/5 Console\s+0\.4\.1\s+kernel\s+ossys:io\/console@0\.2\.0, ossys:io\/terminals@0\.2\.0/);
-  expect(listing).toMatch(/6 DevFS\s+0\.3\.2/);
+  expect(listing).toMatch(/5 Console\s+0\.4\.2\s+kernel\s+ossys:io\/console@0\.2\.0, ossys:io\/terminals@0\.2\.0/);
+  expect(listing).toMatch(/6 DevFS\s+0\.3\.3/);
   // Those with a worker of their own say so.
   expect(listing).toMatch(/\d ProcFS\s+[\d.]+\s+worker\s/);
   expect(listing).toMatch(/\d Net\s+[\d.]+\s+worker\s+ossys:net\/network/);

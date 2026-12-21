@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Client, FsFileswitch, IoTerminals } from "@ossys/abi";
-import { FsOpenFlags } from "@ossys/abi";
+import { FsOpenFlags, FsReadiness } from "@ossys/abi";
 import { Kernel } from "@ossys/kernel";
 import { createTestHost } from "@ossys/kernel/testing";
 import consoleModule from "../src/console.ts";
@@ -39,6 +39,66 @@ describe("DevFS", () => {
     const again = await root.openAtAsync("dev/ptmx", FsOpenFlags.read | FsOpenFlags.write, 0);
     expect(again.ok).toBe(true);
     expect(await root.statAtAsync("dev/pts/0")).toMatchObject({ ok: true, value: { mode: 0o620 } });
+  });
+
+  it("gives a pseudo-terminal's master packet mode: a status byte before each read, ^S and ^Q among the states", async () => {
+    const host = createTestHost({ fileswitch, memfs, console: consoleModule, devfs });
+    const kernel = new Kernel(host);
+    await kernel.boot([["fileswitch", "/=memfs /dev=devfs"], "memfs", "console", "devfs"]);
+    let client!: Client;
+    await kernel.install({
+      manifest: { title: "User", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+      init: (ctx) => { client = ctx.client; return {}; },
+    });
+    const r = await (await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+    if (!r.ok) throw new Error("no root");
+    const m = await r.value.openAtAsync("dev/ptmx", FsOpenFlags.read | FsOpenFlags.write, 0);
+    if (!m.ok) throw new Error(m.error);
+    const master = m.value;
+    const TIOCSPTLCK = 0x40045431, TIOCPKT = 0x5420, TIOCGPKT = 0x80045438, TCXONC = 0x540a, TCFLSH = 0x540b;
+    const STOP = 4, START = 8, NOSTOP = 16, FLUSHREAD = 1;
+    await master.controlAsync(TIOCSPTLCK, 0);
+    const s = await r.value.openAtAsync("dev/pts/0", FsOpenFlags.read | FsOpenFlags.write, 0);
+    if (!s.ok) throw new Error(s.error);
+    const slave = s.value;
+    const bytes = (t: string) => new TextEncoder().encode(t);
+    const readable = async () => ((await master.pollAsync(FsReadiness.readable, 0)) as { value: { ready: number } }).value.ready & FsReadiness.readable;
+    // Off, as it starts: a read is what the slave wrote, and ^S is not looked at.
+    expect(await master.controlAsync(TIOCGPKT, 0)).toEqual({ ok: true, value: 0 });
+    await slave.writeAsync(bytes("ab"));
+    expect(await master.readAsync(16)).toEqual({ ok: true, value: bytes("ab") });
+    // On: TIOCPKT_DATA before data; the slave's ^S, ^Q and tcflow each a byte of their own, which makes the master readable.
+    expect(await master.controlAsync(TIOCPKT, 1)).toEqual({ ok: true, value: 0 });
+    expect(await master.controlAsync(TIOCGPKT, 0)).toEqual({ ok: true, value: 1 });
+    await slave.writeAsync(bytes("cd"));
+    expect(await master.readAsync(16)).toEqual({ ok: true, value: Uint8Array.of(0, 99, 100) });
+    expect(await readable()).toBe(0);
+    await master.writeAsync(Uint8Array.of(19));
+    expect(await readable()).not.toBe(0);
+    expect(await master.readAsync(16)).toEqual({ ok: true, value: Uint8Array.of(STOP) });
+    // Stopped, the slave's output waits for ^Q.
+    let written = false;
+    const write = slave.writeAsync(bytes("e")).then((w) => { written = true; return w; });
+    await new Promise((go) => setTimeout(go, 20));
+    expect(written).toBe(false);
+    await master.writeAsync(Uint8Array.of(17));
+    expect(await write).toEqual({ ok: true, value: 1 });
+    expect(await master.readAsync(16)).toEqual({ ok: true, value: Uint8Array.of(START) });
+    expect(await master.readAsync(16)).toEqual({ ok: true, value: Uint8Array.of(0, 101) });
+    await slave.controlAsync(TCXONC, 0);
+    await slave.controlAsync(TCXONC, 1);
+    expect(await master.readAsync(16)).toEqual({ ok: true, value: Uint8Array.of(START) });
+    await slave.controlAsync(TCFLSH, 0);
+    expect(await master.readAsync(16)).toEqual({ ok: true, value: Uint8Array.of(FLUSHREAD) });
+    // IXON turned off: NOSTOP, and ^S is input like any other byte.
+    const t = await slave.getTerminalAsync();
+    if (!t.ok) throw new Error(t.error);
+    await slave.setTerminalAsync({ ...t.value, iflag: t.value.iflag & ~0o2000 });
+    expect(await master.readAsync(16)).toEqual({ ok: true, value: Uint8Array.of(NOSTOP) });
+    // Off again: no status, and a read as before.
+    await master.controlAsync(TIOCPKT, 0);
+    await slave.writeAsync(bytes("f"));
+    expect(await master.readAsync(16)).toEqual({ ok: true, value: bytes("f") });
   });
 
   it("gives every device Linux's number, and the terminals' are listed with them", async () => {

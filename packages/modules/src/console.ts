@@ -4,7 +4,7 @@ import { createTerminal, deviceNumber, terminalsOf } from "./tty.ts";
 
 export default {
   manifest: {
-    title: "Console", version: "0.4.1", kind: "js", entry: "modules/console", isolation: "kernel",
+    title: "Console", version: "0.4.2", kind: "js", entry: "modules/console", isolation: "kernel",
     exports: ["ossys:io/console@0.2.0", "ossys:io/terminals@0.2.0"], imports: ["ossys:kernel/process@0.2"],
   },
   async init(ctx) {

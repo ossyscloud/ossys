@@ -59,7 +59,7 @@ function device(name: Exclude<Name, "tty" | "console" | "ptmx">): FsDescriptorIm
 
 export default {
   manifest: {
-    title: "DevFS", version: "0.3.2", kind: "js", entry: "modules/devfs", isolation: "kernel",
+    title: "DevFS", version: "0.3.3", kind: "js", entry: "modules/devfs", isolation: "kernel",
     exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:io/console@0.1", "ossys:kernel/process@0.2"],
   },
   async init(ctx) {

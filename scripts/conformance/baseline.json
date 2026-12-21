@@ -169,7 +169,7 @@
   "status": "fail",
   "class": "c",
   "step": "NOT IN THE PLAN",
-  "note": "UDP to the machine's own address and listen/accept: nothing inside OSSys can be connected to"
+  "note": "listen/accept on loopback now work (ADR 0080); what still fails is UDP to the machine's own address (sendto: Network is down)"
  },
  "functional/spawn": {
   "status": "pass",
@@ -1131,10 +1131,10 @@
   "status": "pass"
  },
  "regression/tls_get_new-dtv": {
-  "status": "crash",
+  "status": "pass",
   "class": "c",
   "step": "9",
-  "note": "dlopen while ten threads run is refused (a library would have to be connected in every thread first); the threads then call the null dlsym gives and trap"
+  "note": "passes since dlopen works while threads run (21 Dec 2026); the harness puts the libraries in /usr/local/lib too, where a bare name is found (it failed because: dlopen while ten threads run was refused)"
  },
  "regression/uselocale-0": {
   "status": "pass"
@@ -2489,10 +2489,10 @@
   "status": "pass"
  },
  "sweep/sys#net/listen": {
-  "status": "fail",
+  "status": "pass",
   "class": "c",
   "step": "NOT IN THE PLAN",
-  "note": "listen and accept are refused (outgoing connections only)"
+  "note": "passes since loopback TCP (ADR 0080; it failed because: listen and accept are refused (outgoing connections only))"
  },
  "sweep/sys#net/sendto-AF_UNIX-dgram": {
   "status": "pass"
