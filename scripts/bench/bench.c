@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
     printf("getppid_ns %.0f getpgid_ns %.0f getsid_ns %.0f clock_gettime_ns %.0f\n", a, b, c, d);
   } else if (!strcmp(mode, "io")) {
     char path[300]; snprintf(path, sizeof path, "%s/bench.dat", argv[2]); long total = atol(argv[3]), size = atol(argv[4]); char *buf = malloc(size); memset(buf, 'x', size);
-    int fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0644); double t = now(); for (long done = 0; done < total; done += size) if (write(fd, buf, size) != size) { puts("write failed"); return 1; } double w = now() - t;
+    int fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0644); double t = now(); for (long done = 0; done < total; done += size) if (write(fd, buf, size) != size) { printf("write failed at %ld of %ld: %s\n", done, total, strerror(errno)); return 1; } double w = now() - t;
     lseek(fd, 0, SEEK_SET); t = now(); long got = 0; ssize_t r; while ((r = read(fd, buf, size)) > 0) got += r; double rd = now() - t; close(fd); unlink(path);
     printf("write_MBps %.1f read_MBps %.1f bytes %ld\n", total / 1048576.0 / (w / 1000), got / 1048576.0 / (rd / 1000), got);
   } else if (!strcmp(mode, "files")) {

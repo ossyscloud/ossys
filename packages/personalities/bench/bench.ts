@@ -44,7 +44,8 @@ if (havePython) {
 }
 for (const name of ["passwd", "group", "hosts"]) files[`etc/${name}`] = new URL(`packages/image/root/etc/${name}`, root);
 
-const s: Stack = await bootStack(files, {}, { mounts: "/=memfs /dev=devfs /proc=procfs" });
+// (The volume is given room: the ports under usr/ and a copy of coreutils for each of its names come to most of the default 1 GiB, and the 128 MiB write below was cut short when Perl's library was added.)
+const s: Stack = await bootStack(files, {}, { mounts: "/=memfs /dev=devfs /proc=procfs", volumes: "memfs=4g" });
 await s.root.createDirAtAsync("etc", 0o755).catch(() => {});
 
 async function bash(script: string, timeout = 300_000): Promise<string> {

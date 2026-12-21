@@ -146,12 +146,13 @@ test("a Terminal, a key, and a viewer of 1,000 files", async ({ page }) => {
     if (process.env.BENCH_DEBUG) console.log("filer run", i, "viewers open:", await viewer.count());
     await page.locator('#iconbar .icon[data-icon-name="Files"]').click({ button: "right" });
     await page.locator('.menu .entry[data-text="Open root"]').click();
-    const root = viewer.filter({ has: page.locator(".title", { hasText: /^\/( —.*)?$/ }) });
+    // A viewer is found by its path, the window's help (its title is only the directory's own name).
+    const root = page.locator('.window[data-kind="icons"][data-help="/"]');
     await expect(root).toHaveCount(1, { timeout: 30_000 });
     await item(root, "home").dblclick();
-    const home = viewer.filter({ has: page.locator(".title", { hasText: /^\/home( —.*)?$/ }) });
+    const home = page.locator('.window[data-kind="icons"][data-help="/home"]');
     await item(home, "many").dblclick({ timeout: 30_000 });
-    const many = viewer.filter({ has: page.locator(".title", { hasText: /^\/home\/many/ }) });
+    const many = page.locator('.window[data-kind="icons"][data-help="/home/many"]');
     if (process.env.BENCH_DEBUG) console.log("  at many");
     await expect(many.locator(".item")).toHaveCount(1000, { timeout: 60_000 });
     shows.push((await page.evaluate(() => performance.now())) - t0);
