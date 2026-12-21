@@ -34,12 +34,48 @@ async function boot(page: Page, click: boolean) {
   if (click) await page.locator("#console").click();
 }
 
-async function untilPrompt(page: Page, after: string, timeout = 30_000) {
-  await expect(async () => {
-    const now = (await consoleText(page).textContent()) ?? "";
-    expect(now.lastIndexOf(after)).toBeGreaterThanOrEqual(0);
+/**
+ * Types a command at bash's prompt. What it gives waits until the command has finished: the prompt again after the
+ * line, with `after` among what it printed. (Only what came after the line is looked at: the line's own echo, or a
+ * prompt from before it that is still at the end while the browser is busy, is not taken for its end.)
+ */
+async function enter(page: Page, line: string): Promise<(after?: string, timeout?: number) => Promise<void>> {
+  const before = ((await consoleText(page).textContent()) ?? "").length;
+  await page.keyboard.type(line);
+  await page.keyboard.press("Enter");
+  return (after = "", timeout = 30_000) => expect(async () => {
+    const now = ((await consoleText(page).textContent()) ?? "").slice(before + line.length);
+    expect(now.length).toBeGreaterThan(PROMPT.length);
+    expect(now).toContain(after);
     expect(now.endsWith(PROMPT)).toBe(true);
   }).toPass({ timeout });
+}
+
+/** Clears the console, and waits until it holds the prompt alone. */
+async function clear(page: Page) {
+  await page.keyboard.type("clear");
+  await page.keyboard.press("Enter");
+  await expect(consoleText(page)).toHaveText(PROMPT, { timeout: 30_000 });
+}
+
+/**
+ * Samples the output every 100 ms from the moment a program's stream is open until it has closed (so all of its sound
+ * whenever it comes, however late a busy machine makes it), and gives the moment the tone filled the analyser's window
+ * most: the strongest frequency bin, not the highest sample (a window with only the first sliver of the tone already
+ * holds its highest sample, at a pitch smeared over the bins around it).
+ */
+async function sampleStream(page: Page) {
+  await expect.poll(() => probe(page, (a) => a.streams().length), { timeout: 30_000 }).toBeGreaterThan(0);
+  const samples: Measure[] = [];
+  const until = Date.now() + 30_000;
+  do {
+    samples.push(await probe(page, (a) => a.measure()));
+    await page.waitForTimeout(100);
+  } while (Date.now() < until && (await probe(page, (a) => a.streams().length)) > 0);
+  // (A window of silence has no level, -Infinity or not a number: never the best.)
+  const level = (m: Measure) => (typeof m.level === "number" && m.level > -Infinity ? m.level : -Infinity);
+  const best = samples.reduce((a, b) => (level(b) > level(a) ? b : a));
+  return { best, samples };
 }
 
 /** A Python one-liner that plays one second of a sine wave. */
@@ -48,28 +84,17 @@ const sine = (hz: number, rate: number, level = 16384) =>
 
 /** Runs a command while sampling the output, until its stream has closed. Returns the best sample. */
 async function playAndMeasure(page: Page, command: string) {
-  await page.keyboard.type(command);
-  await page.keyboard.press("Enter");
-  await expect.poll(() => probe(page, (a) => a.streams().length), { timeout: 30_000 }).toBeGreaterThan(0);
-  const samples: Measure[] = [];
-  // (Looking for the loudest moment: the tone fills a second, and the first and last of it is not all of it.)
-  const until = Date.now() + 1500;
-  while (Date.now() < until) {
-    samples.push(await probe(page, (a) => a.measure()));
-    await page.waitForTimeout(100);
-  }
-  await untilPrompt(page, "played");
-  const best = samples.reduce((a, b) => (b.peak > a.peak ? b : a));
-  return { best, samples };
+  const finished = await enter(page, command);
+  const measured = await sampleStream(page);
+  await finished("played");
+  return measured;
 }
 
 test("a program's tone is played, and measured, at the right pitch and rate", async ({ page }, info) => {
   await boot(page, true);
   // The click was the user's, so the browser lets audio start. If this browser cannot run an
   // audio context at all here, say so: the assertions below are about what it played.
-  await page.keyboard.type("python -c \"from ossys import audio;print(audio.status()['state'])\"");
-  await page.keyboard.press("Enter");
-  await untilPrompt(page, "");
+  await (await enter(page, "python -c \"from ossys import audio;print(audio.status()['state'])\""))();
   const first = await playAndMeasure(page, sine(440, 48000));
   const state = await probe(page, (a) => a.state());
   info.annotations.push({ type: "audio", description: `context ${state}, wait-async ${await probe(page, (a) => a.hasWaitAsync())}` });
@@ -78,12 +103,8 @@ test("a program's tone is played, and measured, at the right pitch and rate", as
   const done = await probe(page, (a) => a.finished());
   const a = done[done.length - 1]!;
   // What the module says of the device, and the latency of a stream with something in its buffer.
-  await page.keyboard.type("clear");
-  await page.keyboard.press("Enter");
-  await untilPrompt(page, "");
-  await page.keyboard.type("python -c \"from ossys import audio;s=audio.Stream(rate=48000,channels=1);s.write(bytes(9600));print('STATUS',audio.status());print('LATENCY',s.latency())\"");
-  await page.keyboard.press("Enter");
-  await untilPrompt(page, "LATENCY");
+  await clear(page);
+  await (await enter(page, "python -c \"from ossys import audio;s=audio.Stream(rate=48000,channels=1);s.write(bytes(9600));print('STATUS',audio.status());print('LATENCY',s.latency())\""))("\nLATENCY");
   const report = (await consoleText(page).textContent()) ?? "";
   info.annotations.push({ type: "reported", description: /STATUS .*\nLATENCY .*/.exec(report)?.[0] ?? report.slice(-300) });
   expect(report).toMatch(/'state': 'running'/);
@@ -102,9 +123,7 @@ test("a program's tone is played, and measured, at the right pitch and rate", as
   expect(Math.abs(first.best.hz - 440)).toBeLessThanOrEqual(first.best.binHz * 1.5);
 
   // A stream at another rate keeps its pitch: 220 Hz carried at 22050, played at the device's rate.
-  await page.keyboard.type("clear");
-  await page.keyboard.press("Enter");
-  await untilPrompt(page, "");
+  await clear(page);
   const second = await playAndMeasure(page, sine(220, 22050));
   const done2 = await probe(page, (a) => a.finished());
   const b = done2[done2.length - 1]!;
@@ -200,13 +219,9 @@ test("before the user has clicked, the audio says it is waiting, and a program t
 
 test("/dev/dsp: a C program sets it up with the OSS ioctls and its sound is heard at the pitch it was written", async ({ page }, info) => {
   await boot(page, true);
-  await page.keyboard.type("/bin/posix/dsptest 22050 220");
-  await page.keyboard.press("Enter");
-  await expect.poll(() => probe(page, (a) => a.streams().length), { timeout: 30_000 }).toBeGreaterThan(0);
-  const samples: Measure[] = [];
-  const until = Date.now() + 1200;
-  while (Date.now() < until) { samples.push(await probe(page, (a) => a.measure())); await page.waitForTimeout(100); }
-  await untilPrompt(page, "close 0");
+  const finished = await enter(page, "/bin/posix/dsptest 22050 220");
+  const { best } = await sampleStream(page);
+  await finished("close 0");
   const text = (await consoleText(page).textContent()) ?? "";
   expect(text).toContain("GETFMTS 0 0x9018\nSETFMT 0 0x10\nCHANNELS 0 2\nSTEREO 0 1\nSPEED 0 22050\nGETBLKSIZE 0 3328\n");
   expect(text).toContain("GETOSPACE 0 fragments=4 fragstotal=4 fragsize=3328 bytes=13312\nwrite 88200 of 88200\nSYNC 0\nclose 0\n");
@@ -214,7 +229,6 @@ test("/dev/dsp: a C program sets it up with the OSS ioctls and its sound is hear
   test.skip(state !== "running", cannotRun(info.project.name, state));
   const done = (await probe(page, (a) => a.finished())).filter((r) => r.rate === 22050 && r.channels === 2);
   const last = done[done.length - 1]!;
-  const best = samples.reduce((a, b) => (b.peak > a.peak ? b : a));
   info.annotations.push({ type: "dsptest 220 Hz at 22050, stereo", description: JSON.stringify({ taken: last.framesTaken, peak: last.peak, underruns: last.underruns, dominant: best.hz, level: best.peak }) });
   expect(last.framesTaken).toBeGreaterThan(21000);
   expect(last.framesTaken).toBeLessThanOrEqual(22050);
@@ -227,9 +241,7 @@ test("/dev/dsp: a C program sets it up with the OSS ioctls and its sound is hear
 test("the master volume and mute are the Audio module's, and silence everything at the output", async ({ page }, info) => {
   await boot(page, true);
   const set = async (what: string) => {
-    await page.keyboard.type(`python -c "from ossys import wimp;${what}"`);
-    await page.keyboard.press("Enter");
-    await untilPrompt(page, "");
+    await (await enter(page, `python -c "from ossys import wimp;${what}"`))();
   };
   expect(await probe(page, (a) => a.gain())).toBe(1);
   await set("wimp.set_option('sound.mute','on')");

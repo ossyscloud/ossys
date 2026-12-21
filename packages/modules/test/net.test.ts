@@ -136,33 +136,39 @@ describe("Net over a relay", () => {
 
   it("behind a sign-in gate with no relay named, uses the site's relay with a ticket for each connection", async () => {
     const ticket = `t1.${"e".repeat(40)}.${"m".repeat(43)}`;
-    let asked = 0, allowed = true;
+    let asked = 0, allowed = true, busy = true;
     await boot([], (r) => {
       r.token = ticket;
       r.fetch = async (url) => {
         if (url !== "/gate/api/relay-ticket") return fetch(url);
         asked++;
+        // (At first a proxy's 502 page, as while the gate restarts: not "no gate here", which would be kept ten minutes.)
+        if (busy) { busy = false; return new Response("<html>502 Bad Gateway</html>", { status: 502, headers: { "content-type": "text/html" } }); }
         return allowed
           ? Response.json({ ticket, url: "wss://ossys.test/ossys-relay", expires: Date.now() + 120_000 })
           : Response.json({ error: "This account does not use the site's relay (its admin decides).", networking: false }, { status: 403 });
       };
     });
+    // Without a ticket the local helper is tried (refused here, so the browser alone); the next connection, once the
+    // relay's second after a failure is over, asks again and takes the site's relay.
+    expect((await api.statusAsync()).transport).toBe("browser");
+    await expect.poll(() => api.statusAsync().then((t) => t.transport), { timeout: 4000, interval: 200 }).toBe("relay");
+    expect(asked).toBe(2);
     const s = await api.statusAsync();
     expect(s).toMatchObject({ transport: "relay", relay: "wss://ossys.test/ossys-relay" });
     expect(s.message).toMatch(/site's relay/);
-    expect(asked).toBe(1);
     // A relay the user names (with its pairing token) is theirs: the gate is not asked.
     host.display.options = [["network.token", "sesame"]];
     relay.token = "sesame";
     expect((await api.statusAsync()).relay).toBe("ws://127.0.0.1:7677/ossys-net/1");
-    expect(asked).toBe(1);
+    expect(asked).toBe(2);
     // An account without networking: Relay only has none, saying why.
     allowed = false;
     host.display.options = [["network.mode", "Relay only"]];
     const none = await api.statusAsync();
     expect(none.transport).toBe("none");
     expect(none.message).toMatch(/does not use the site's relay/);
-  });
+  }, 15_000); // (It waits out the relay's one second after a failure.)
 
   it("carries a TCP stream: data both ways, half close, close", async () => {
     await boot();

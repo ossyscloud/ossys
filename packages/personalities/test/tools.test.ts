@@ -84,14 +84,18 @@ describe.skipIf(!ready)("the everyday tools", () => {
   it.skipIf(!built("usr/bin/tmux"))("tmux: a detached session runs a command sent to it, its pane is captured, and a client attached in another pane sees it", async () => {
     const shown = await bash([
       "export HOME=/tmp TERM=xterm-256color",
+      // (A wait that has waited 20 s ends the script, saying so, within the test's time: a script left waiting held the
+      // console, and every test after it. A server left by an earlier try of this test is ended first.)
+      "waitfor() { local end=$((SECONDS + 20)); until eval \"$1\"; do [ $SECONDS -lt $end ] || { echo \"gave up: $1\"; tmux kill-server; exit 1; }; sleep 0.1; done; }",
+      "tmux kill-server 2>/dev/null",
       "tmux new-session -d -s t -x 60 -y 10 && tmux new-session -d -s outer -x 70 -y 12 && echo started",
-      "until tmux capture-pane -p -t t | grep -q '\\$'; do sleep 0.1; done",
+      "waitfor \"tmux capture-pane -p -t t | grep -q '\\\\$'\"",
       "tmux send-keys -t t 'echo $((6*7)) $TERM; tput colors' Enter",
-      "until tmux capture-pane -p -t t > pane && grep -q '^256' pane; do sleep 0.1; done; grep -E '^(42|256)' pane",
+      "waitfor \"tmux capture-pane -p -t t > pane && grep -q '^256' pane\"; grep -E '^(42|256)' pane",
       // (A client attached from a pane of the other session: a terminal of its own, a pseudo-terminal.)
       "tmux send-keys -t outer 'TMUX= tmux attach -t t' Enter",
-      "until [ \"$(tmux display -p -t t '#{session_attached}')\" = 1 ]; do sleep 0.1; done; tmux display -p -t t '#{window_width}x#{window_height}'",
-      "tmux kill-session -t t; until tmux capture-pane -p -t outer | grep -q exited; do sleep 0.1; done; echo exited; tmux kill-server; echo killed=$?",
+      "waitfor '[ \"$(tmux display -p -t t \"#{session_attached}\")\" = 1 ]'; tmux display -p -t t '#{window_width}x#{window_height}'",
+      "tmux kill-session -t t; waitfor 'tmux capture-pane -p -t outer | grep -q exited'; echo exited; tmux kill-server; echo killed=$?",
       "tmux ls 2>&1 | sed 's/ on .*//'",
     ].join("\n"));
     expect(shown).toBe("started\n42 tmux-256color\n256\n70x11\nexited\nkilled=0\nno server running\n");

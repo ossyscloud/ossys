@@ -383,7 +383,29 @@ export class WebSocket extends EventTarget {
 }
 
 /** Puts fetch and WebSocket in place of the worker's own (which would go round the Net module). */
+/**
+ * A body read by the worker's own Response, Request or Blob (`text()`, `json()`...) is native work, which may settle only
+ * after a task of the worker's own: Firefox's does, and a program whose last work was such a read ended before it, under
+ * load (a `fetch` of a data: URL then `.text()`). Each such read keeps the process alive until it settles, as undici's
+ * reads, all in JavaScript, do in Node.
+ */
+function holdBodyReads(): void {
+  for (const kind of [Response, Request, Blob]) {
+    const proto = kind.prototype as unknown as Record<string, unknown>;
+    for (const name of ["arrayBuffer", "text", "json", "blob", "formData", "bytes"]) {
+      const was = Object.getOwnPropertyDescriptor(proto, name);
+      const read = was?.value as ((...args: unknown[]) => Promise<unknown>) | undefined;
+      if (typeof read !== "function" || HELD.has(read)) continue;
+      const held = { [name](this: unknown, ...args: unknown[]) { return loop.hold(read.apply(this, args)); } }[name]!;
+      HELD.add(held);
+      Object.defineProperty(proto, name, { ...was, value: held });
+    }
+  }
+}
+const HELD = new WeakSet<object>();
+
 export function installNetGlobals(define: (name: string, value: unknown) => void): void {
+  holdBodyReads();
   define("fetch", fetch);
   define("WebSocket", WebSocket);
   if (typeof (globalThis as { CloseEvent?: unknown }).CloseEvent !== "function") define("CloseEvent", CloseEventOf);

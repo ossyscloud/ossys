@@ -1278,7 +1278,8 @@ test.describe("on a dense screen", () => {
       const c = document.querySelector<HTMLCanvasElement>("#iconbar .applet canvas");
       return c ? [c.width, 2 * c.clientWidth, c.height, 2 * c.clientHeight].join() : "";
     });
-    await expect.poll(applet).toMatch(/^([1-9]\d*),\1,([1-9]\d*),\2$/);
+    // (The applet is a program the desktop starts after it is shown: beside other tests its canvas may come seconds later.)
+    await expect.poll(applet, { timeout: 30_000 }).toMatch(/^([1-9]\d*),\1,([1-9]\d*),\2$/);
     await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
     await item(viewer(page, "/apps"), "!Scribble").dblclick();
     const win = page.locator('.window[data-kind="canvas"]');

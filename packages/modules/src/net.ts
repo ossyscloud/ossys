@@ -13,8 +13,9 @@
 // Behind a sign-in gate, the relay is the site's own when the user has named none (no token,
 // and the address empty or the helper's default): before each connection the gate is asked for a ticket
 // (`/gate/api/relay-ticket`, the page's own origin, with its cookie), which the HELLO carries; an account the gate does
-// not allow networking gets none, and Automatic then uses the browser alone. With no gate (no answer, or not the gate's)
-// it is the local helper, as before. A relay the user names keeps its pairing token.
+// not allow networking gets none, and Automatic then uses the browser alone. With no gate (a 404, or not the gate's
+// answer) it is the local helper, as before; with no answer yet (a failed request, a 5xx) the local helper for that
+// connection, and the next asks again. A relay the user names keeps its pairing token.
 //
 // It runs in a worker of its own: what comes from the network (the relay's
 // frames, DNS answers) is parsed here and not in the kernel's worker. The WebSocket and fetch
@@ -168,17 +169,24 @@ export class Net {
 
   /**
    * Asks the gate for a ticket for the site's relay, before each connection to it. No gate
-   * (nothing answers, or not with the gate's JSON): the local helper, as without one, and not asked again for ten
-   * minutes. An account not allowed networking: refused, saying why (asked again in five minutes, in case an admin
-   * allows it).
+   * (a 404, or an answer that is not the gate's JSON): the local helper, as without one, and not asked again for ten
+   * minutes. No answer worth keeping (the request failed in the browser, or a 5xx or 429 came, as from a proxy while
+   * the gate restarts): the local helper for now, remembered not at all, so the next connection asks again. An account
+   * not allowed networking: refused, saying why (asked again in five minutes, in case an admin allows it).
    */
   async #siteTicket(): Promise<SiteTicket> {
     if (!this.#port || Date.now() < this.#noSiteUntil) return { kind: "none" };
     let r: Response;
     try {
       r = await this.#port.fetch("/gate/api/relay-ticket", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
-    } catch {
-      // (Offline, or a host with no page of its own to ask, as in Node: the local helper.)
+    } catch (e) {
+      // (Offline, or a host with no page of its own to ask, as in Node: the local helper. Said once, for tracing, by a
+      // page served over https, as a gate's is: in Node and on plain http it is the usual case and says nothing.)
+      if (this.#port.secure) this.say(`relay: the site's gate could not be asked for a ticket (${e instanceof Error ? e.message : String(e)}): asked again at the next connection`);
+      return { kind: "none" };
+    }
+    if (r.status >= 500 || r.status === 429) {
+      this.say(`relay: the site's gate did not answer for a ticket (${r.status}): asked again at the next connection`);
       return { kind: "none" };
     }
     const json = (r.headers.get("content-type") ?? "").startsWith("application/json");
@@ -830,7 +838,7 @@ const bodyOf = (bytes: Uint8Array) => new Body(new Response(bytes as Uint8Array<
 
 export default {
   manifest: {
-    title: "Net", version: "0.5.2", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.5.3", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0"], imports: ["ossys:kernel/process@0.2"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },

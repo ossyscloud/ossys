@@ -544,7 +544,10 @@ export class LiveCanvas {
       const at = this.#pos(e);
       this.#at = at;
       const scale = this.#host.scale();
-      const dx = this.#locked ? e.movementX / scale : 0, dy = this.#locked ? e.movementY / scale : 0;
+      // (Locked as the document says, not as #locked says: pointerlockchange, which sets that, comes a task later, and a
+      // movement made at once, between the two, would be lost.)
+      const locked = document.pointerLockElement === this.canvas;
+      const dx = locked ? e.movementX / scale : 0, dy = locked ? e.movementY / scale : 0;
       const m = this.#move;
       this.#move = { x: at.x, y: at.y, dx: (m?.dx ?? 0) + dx, dy: (m?.dy ?? 0) + dy, mods: this.#mods(e), time: Math.round(e.timeStamp) >>> 0 };
       if (!this.#moveDue) {
