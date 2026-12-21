@@ -159,4 +159,5 @@ Games
   OpenTTD 15.3, OpenGFX, OpenSFX, OpenMSX          GPL-2.0-only; the sets their own     /apps/Games/!OpenTTD/doc/
   Widelands 1.3.1 and its data                     GPL-2.0-or-later; data per CREDITS   /apps/Games/!Widelands/doc/
   Yamagi Quake II 8.80 (no game data)              GPL-2.0-or-later                     /apps/Games/!Quake2/doc/
+  Vanilla Conquer 9103a8e, modified (no game data) GPL-3.0 with section 7 terms         /apps/Games/!VanillaTD/doc/, !VanillaRA/doc/
   Box2D 2.4.2 (in Mechanism)                       MIT                                  /apps/Games/!Mechanism/doc/LICENSE.Box2D

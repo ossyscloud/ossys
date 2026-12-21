@@ -23,6 +23,13 @@
   positions and movements come in its pixels, which are made the window's points here (sizes
   rounded, positions down), and sizes go out in its pixels. Any other surface is untouched.
 
+  Scaled to fit. With SDL_OSSYS_FIT=1 (the environment, or the hint of that name), a window of one
+  pixel to a point is a canvas shown scaled to fit the desktop's window (window.set-fit): it keeps
+  the program's size whatever the window's, and the desktop scales it, sharp, its shape kept, so a
+  game of a fixed low resolution fills a window the user sizes at no cost to the program (it hears
+  no resize, and positions come in its own pixels). The user may size such a window whether or not
+  the program made it resizable. Without the hint, nothing changes.
+
   The clipboard, titles, sizes, closing (asked first, as SDL expects) and focus are real. Files
   dropped on a window (the Wimp's item-drop, from a Filer viewer) become SDL_DROPFILE, one a path;
   a program may show the desktop's menu (SDL_ossys.h), whose choice comes back as an SDL event.
@@ -47,6 +54,7 @@
 #include <ossys/abi.h>
 #include <ossys/surface.h>
 
+#include "SDL_hints.h"
 #include "SDL_timer.h"
 #include "SDL_ossyshop.h"
 #include "SDL_ossys.h"
@@ -71,6 +79,7 @@ struct OSSYS_HopSurface
     int32_t presented; /* the number of its last present */
     SDL_bool gone;     /* closed by the desktop */
     SDL_bool resizable;
+    SDL_bool fit;      /* shown scaled to fit its window (SDL_OSSYS_FIT) */
     SDL_bool locked;   /* the pointer is locked to it */
     int last_x, last_y;
     OSSYS_HopSurface *next;
@@ -256,12 +265,15 @@ static int open_window(OSSYS_HopSurface *s)
     /* (Shown finer: its canvas is then its pixels, which SDL's framebuffer is too.) */
     if (s->density > 1) {
         ossys_desktop_window_set_density(s->window, s->density, NULL);
+    } else if (SDL_GetHintBoolean("SDL_OSSYS_FIT", SDL_FALSE)) {
+        bool fitted = false;
+        s->fit = ossys_desktop_window_set_fit(s->window, true, &fitted) == 0 && fitted;
     }
     SDL_free(s->title);
     s->title = NULL;
     /* SDL closes a window when the program says so: the close icon asks (SDL_WINDOWEVENT_CLOSE). */
     ossys_desktop_window_set_ask_close(s->window, true);
-    ossys_desktop_window_set_fixed(s->window, !s->resizable);
+    ossys_desktop_window_set_fixed(s->window, !s->resizable && !s->fit);
     /* Every key, button and movement, and text apart from keys. */
     ossys_desktop_window_set_input(s->window, true, true);
     apply_cursor(s);
@@ -371,7 +383,7 @@ static void wimp_surface_set_resizable(OSSYS_HopSurface *s, SDL_bool resizable)
 {
     s->resizable = resizable;
     if (s->window && !s->gone) {
-        ossys_desktop_window_set_fixed(s->window, !resizable);
+        ossys_desktop_window_set_fixed(s->window, !resizable && !s->fit);
     }
 }
 
