@@ -1,0 +1,110 @@
+diff --git a/blink/syscall.c b/blink/syscall.c
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -5305,6 +5305,24 @@
+   return CopyToUserWrite(m, addr, p, FD_SETSIZE_LINUX / 8);
+ }
+ 
++// Waits up to `wait` for a descriptor to become ready. Where every one the
++// guest waits on is the host's, by the host's poll, which returns as soon as
++// one is (a reply on a socket, say): sleeping kPollingMs between looks, as
++// before, made every wait that was not already over take 50 ms, each of an X
++// client's round trips among them. Otherwise, or with none, it sleeps; and
++// the caller asks for a sleep after a poll that woke for what its own look
++// then did not count as ready (a hangup on a descriptor select waits to
++// write), so that such a wait cannot spin. Returns what the poll returned.
++static int WaitForHostFds(struct pollfd *hall, int n, bool allhost,
++                          struct timespec wait) {
++  if (allhost && n > 0) {
++    long ms = wait.tv_sec * 1000 + (wait.tv_nsec + 999999) / 1000000;
++    return poll(hall, n, (int)ms);
++  }
++  nanosleep(&wait, 0);
++  return 0;
++}
++
+ static i32 Select(struct Machine *m,          //
+                   i32 nfds,                   //
+                   i64 readfds_addr,           //
+@@ -5317,7 +5335,9 @@
+   u64 oldmask_guest = 0;
+   fd_set readfds, writefds, exceptfds, readyreadfds, readywritefds,
+       readyexceptfds;
+-  struct pollfd hfds[1];
++  struct pollfd hfds[1], hall[FD_SETSIZE];
++  int nall, woke = 0;
++  bool allhost;
+   struct timespec now, wait, remain, deadline = {0};
+   struct Fd *fd;
+   int (*poll_impl)(struct pollfd *, nfds_t, int);
+@@ -5364,6 +5384,8 @@
+       break;
+     }
+     rc = 0;
++    nall = 0;
++    allhost = true;
+     for (fildes = 0; fildes < nfds; ++fildes) {
+       if (!FD_ISSET(fildes, &readfds) && !FD_ISSET(fildes, &writefds) &&
+           !FD_ISSET(fildes, &exceptfds)) {
+@@ -5387,6 +5409,8 @@
+         hfds[0].events = ((FD_ISSET(fildes, &readfds) ? POLLIN : 0) |
+                           (FD_ISSET(fildes, &writefds) ? POLLOUT : 0) |
+                           (FD_ISSET(fildes, &exceptfds) ? POLLPRI : 0));
++        if (fd->cb != &kFdCbHost) allhost = false;
++        if (!nall || hall[nall - 1].fd != fildes) hall[nall++] = hfds[0];
+         switch (poll_impl(hfds, 1, 0)) {
+           case 0:
+             break;
+@@ -5438,7 +5462,7 @@
+     } else {
+       wait = FromMilliseconds(kPollingMs);
+     }
+-    nanosleep(&wait, 0);
++    woke = WaitForHostFds(hall, nall, allhost && woke <= 0, wait);
+   }
+   if (sigmaskp_guest) {
+     m->sigmask = oldmask_guest;
+@@ -5567,16 +5591,22 @@
+   u64 gfdssize;
+   struct Fd *fd;
+   int fildes, rc, ev;
+-  struct pollfd hfds[1];
++  struct pollfd hfds[1], *hall;
+   struct pollfd_linux *gfds;
+   struct timespec now, wait, remain;
+   int (*poll_impl)(struct pollfd *, nfds_t, int);
++  int nall, woke = 0;
++  bool allhost;
+   if (!ckd_mul(&gfdssize, nfds, sizeof(struct pollfd_linux)) &&
+       gfdssize <= 0x7ffff000) {
+-    if ((gfds = (struct pollfd_linux *)AddToFreeList(m, malloc(gfdssize)))) {
++    if ((gfds = (struct pollfd_linux *)AddToFreeList(m, malloc(gfdssize))) &&
++        (hall = (struct pollfd *)AddToFreeList(
++             m, malloc((nfds ? nfds : 1) * sizeof(struct pollfd))))) {
+       rc = 0;
+       CopyFromUserRead(m, gfds, fdsaddr, gfdssize);
+       for (;;) {
++        nall = 0;
++        allhost = true;
+         for (i = 0; i < nfds; ++i) {
+         TryAgain:
+           if (CheckInterrupt(m, false)) {
+@@ -5598,6 +5628,9 @@
+             hfds[0].events = (((ev & POLLIN_LINUX) ? POLLIN : 0) |
+                               ((ev & POLLOUT_LINUX) ? POLLOUT : 0) |
+                               ((ev & POLLPRI_LINUX) ? POLLPRI : 0));
++            if (fd->cb != &kFdCbHost) allhost = false;
++            hall[i] = hfds[0];
++            nall = i + 1;
+             switch (poll_impl(hfds, 1, 0)) {
+               case 0:
+                 Write16(gfds[i].revents, 0);
+@@ -5643,7 +5676,7 @@
+         if (CompareTime(remain, wait) < 0) {
+           wait = remain;
+         }
+-        nanosleep(&wait, 0);
++        woke = WaitForHostFds(hall, nall, allhost && woke <= 0, wait);
+       }
+       if (rc != -1) {
+         CopyToUserWrite(m, fdsaddr, gfds, nfds * sizeof(*gfds));

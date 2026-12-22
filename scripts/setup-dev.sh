@@ -10,7 +10,8 @@
 # What it installs:
 #   [root] the system's packages, with apt-get: compilers and build tools for the programs some ports run on the
 #          building machine, Python, git and curl, Xvfb and Mesa (headless Firefox finds a GL driver only through
-#          an X display, so WebGL needs one), and the libraries and fonts Playwright's Chromium and Firefox need
+#          an X display, so WebGL needs one), fontconfig at FONTCONFIG_VERSION (below; for the Linux root's font
+#          cache), and the libraries and fonts Playwright's Chromium and Firefox need
 #   Node.js NODE_VERSION (below), from nodejs.org, checked against the SHA-256 pinned below
 #   pnpm, at the version package.json's "packageManager" names
 #   wasi-sdk, at the version toolchains/wasi-sdk/install.sh pins (with its SHA-256)
@@ -33,6 +34,10 @@ NODE_VERSION=26.13.1
 # (The release's tarballs, pinned by SHA-256: change them with the version.)
 NODE_SHA256_X64=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864
 NODE_SHA256_ARM64=89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd
+# fontconfig: the release of the Linux root's (components/ossys-linux's packages.lock), whose fc-cache makes the root's
+# font cache in that release's format. Installed as fontconfig=<version>.*: a system without it (Debian 12 has 2.14)
+# stops at the packages' step rather than build a root whose cache fontconfig would not read.
+FONTCONFIG_VERSION=2.15
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 print=""; skip_root=""; prefix=""
@@ -70,6 +75,7 @@ PACKAGES=(
   gcc g++ libc6-dev make cmake ninja-build patch pkg-config perl            # programs ports run on the building machine
   xz-utils zstd tar gzip                                                    # releases' archives
   python3 python3-venv                                                      # the build's Python scripts
+  "fontconfig=$FONTCONFIG_VERSION.*"                                        # fc-cache, for the Linux root's font cache
   xvfb xauth libgl1-mesa-dri libegl1 libglx-mesa0                           # an X display and Mesa's GL for headless browsers
 )
 
@@ -139,7 +145,7 @@ EOT
   "$prefix" "$NODE_VERSION" "$pnpm_version" "$playwright_version"
 
 step root "the system's packages (apt-get)" -- \
-  sh -c "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${PACKAGES[*]}"
+  sh -c "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $(printf '%q ' "${PACKAGES[@]}")"
 step user "Node.js $NODE_VERSION into $node_dir" -- install_node
 step user "pnpm $pnpm_version into $node_dir" -- install_pnpm
 step user "wasi-sdk into $wasi" -- "$root/toolchains/wasi-sdk/install.sh" "$wasi"

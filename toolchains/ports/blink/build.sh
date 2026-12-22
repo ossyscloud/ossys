@@ -71,6 +71,12 @@
 #                        next) still runs after a reload (Blink looked at the bits alone)
 #   wasm-64bit-atomics   64-bit guest accesses without the bus lock, as on 64-bit hosts (a locked instruction that
 #                        stored through it deadlocked)
+#   waits-wake           poll and select looked at each descriptor, then slept 50 ms (kPollingMs) before looking
+#                        again, so every wait not over at once took 50 ms: each round trip of an X client (an
+#                        XOpenDisplay was 0.33 s of them) and of anything else that waits on a socket or a pipe.
+#                        Where every descriptor is the host's, the 50 ms is now spent in the host's poll of them
+#                        all, which returns as soon as one is ready; signals are still looked for at least every
+#                        50 ms, as before
 #   wasmjit              the hooks of our translator to WebAssembly (src/wasmjit.c, ours, ISC as Blink): it runs
 #                        each instruction; its page table follows Blink's TLB; translations are dropped where Blink
 #                        would drop its own code cache, and when executable code is made writable

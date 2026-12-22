@@ -14,9 +14,9 @@
     "interfaces": ["ossys:kernel/process", "ossys:net/local", "ossys:audio/output", "ossys:fs/locks", "ossys:kernel/modules", "ossys:system/personalities"],
     "files": {
       "/home": "rw", "/home/!Boot": "ro", "/tmp": "rw", "/usr/systems/linux": "ro", "/proc": "ro", "/dev/ptmx": "rw", "/dev/pts": "rw",
-      "/etc/passwd": "ro", "/etc/group": "ro", "/etc/nsswitch.conf": "ro", "/etc/hostname": "ro", "/etc/mtab": "ro", "/etc/services": "ro", "/etc/protocols": "ro",
+      "/etc/passwd": "ro", "/etc/group": "ro", "/etc/nsswitch.conf": "ro", "/etc/hostname": "ro", "/etc/mtab": "ro", "/etc/services": "ro", "/etc/protocols": "ro", "/etc/gitconfig": "ro",
       "/etc/fonts": "ro", "/usr/share/fonts": "ro", "/usr/share/X11": "ro", "/usr/share/terminfo": "ro",
-      "/usr/lib/python3.14": "ro", "/usr/lib/perl5": "ro", "/usr/share/misc": "ro"
+      "/usr/lib/python3.14": "ro", "/usr/lib/perl5": "ro", "/usr/share/misc": "ro", "/usr/share/vim": "ro"
     },
     "starts": ["/bin", "/usr/bin"],
     "sockets": ["/tmp/.X11-unix"],
