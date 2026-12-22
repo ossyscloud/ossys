@@ -77,7 +77,10 @@ export async function bootStack(files: Record<string, URL>, network: StackNetwor
     for (;;) {
       const shown = host.output().slice(before);
       if (shown.endsWith("\n*") && shown.length >= line.length + 2) return shown.slice(line.length + 1, -1);
-      if (Date.now() > deadline) throw new Error(`no prompt after ${JSON.stringify(line)}; console shows:\n${host.output()}\nlogs:\n${host.logs.join("\n")}`);
+      if (Date.now() > deadline) {
+        const running = kernel.processes().filter((p) => p.running).map((p) => `${p.pid} ${p.name}`).join(", ") || "nothing";
+        throw new Error(`no prompt after ${JSON.stringify(line)}; console shows:\n${host.output()}\nlogs:\n${host.logs.join("\n")}\nrunning: ${running}`);
+      }
       await new Promise((r) => setTimeout(r, 5));
     }
   }

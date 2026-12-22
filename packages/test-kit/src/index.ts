@@ -14,6 +14,7 @@
 import { readFile } from "node:fs/promises";
 import type { Client, FsDescriptor, FsFileswitch } from "../../abi/src/index.ts";
 import { root } from "../../personalities/conformance/harness.ts";
+import type { Stack } from "../../personalities/test/stack.ts";
 
 export { bootStack, type Stack, type StackLayout, type StackNetwork } from "../../personalities/test/stack.ts";
 export { boot, install, root, runProgram, type Result, type Status } from "../../personalities/conformance/harness.ts";
@@ -73,3 +74,90 @@ export async function imageAs(dir: URL, groups: string): Promise<FsDescriptor> {
 }
 const served = new Map<string, URL>();
 let wrapped = false;
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Ends a stack for good: every process killed (which ends its worker), then every module but the kernel, last loaded
+ * first (which stops the workers of those that have one, and lets go of what each held: MemFS's volumes, with
+ * every file installed in them). Waits at most `ms` for the processes to end, and a second for each module.
+ */
+export async function shutDown(s: Stack, ms = 2000): Promise<void> {
+  const running = () => s.kernel.processes().filter((p) => p.running);
+  for (const p of running()) s.kernel.signal(p.pid, 9);
+  for (const until = Date.now() + ms; running().length && Date.now() < until;) await pause(10);
+  for (const m of s.kernel.enumerate().reverse()) if (m.title !== "Kernel") await Promise.race([s.kernel.kill(m.title).catch(() => {}), pause(1000)]);
+}
+
+/** What still runs in a stack beyond `kept` (pids), each as "pid name", for a test's error. */
+export function leftRunning(s: Stack, kept: ReadonlySet<number> = new Set()): string {
+  return s.kernel.processes().filter((p) => p.running && !kept.has(p.pid)).map((p) => `${p.pid} ${p.name}`).join(", ") || "nothing";
+}
+
+/**
+ * A stack the tests of a file share, left clean after each test so that one that fails partway does not leave
+ * what it started holding the console, where it would eat every later test's typed line. `boot` makes one (with
+ * whatever modules the tests expect); `tidy`, run from afterEach (where a failed test, and each attempt of a retried one,
+ * still runs it), ends every process started since the stack was booted and waits for the Supervisor's prompt. A test
+ * that failed, or a stack that does not come back to its prompt in `ms`, is replaced by a fresh one (the old shut down):
+ * a retry starts from a clean stack. A test that boots a stack of its own to share from then on gives it to `replace`.
+ */
+export class SharedStack {
+  #stack: Stack | null = null;
+  #kept = new Set<number>();
+  readonly #boot: () => Promise<Stack>;
+  readonly #ms: number;
+  constructor(boot: () => Promise<Stack>, ms = 5000) {
+    this.#boot = boot;
+    this.#ms = ms;
+  }
+
+  /** The stack now shared. */
+  get stack(): Stack {
+    if (!this.#stack) throw new Error("the shared stack is not booted");
+    return this.#stack;
+  }
+
+  /** Boots the first stack (or a fresh one, the one before shut down). */
+  async start(): Promise<Stack> {
+    return this.replace(await this.#boot());
+  }
+
+  /** `s` is shared from now on; the one before is shut down. */
+  async replace(s: Stack): Promise<Stack> {
+    const old = this.#stack;
+    this.#stack = s;
+    this.#kept = new Set(s.kernel.processes().filter((p) => p.running).map((p) => p.pid));
+    if (old && old !== s) await shutDown(old);
+    return s;
+  }
+
+  /** After a test (`failed`: whether it did): the stack the next test is to use, clean, at the Supervisor's prompt. */
+  async tidy(failed: boolean): Promise<Stack> {
+    if (!failed && (await this.#clean())) return this.stack;
+    return this.start();
+  }
+
+  /** Ends what the test left running, and waits for the prompt and for the console to be still (a line typed ahead and not read is run then). */
+  async #clean(): Promise<boolean> {
+    const s = this.stack;
+    const extra = () => s.kernel.processes().filter((p) => p.running && !this.#kept.has(p.pid));
+    const atPrompt = () => s.host.output().endsWith("\n*");
+    if (extra().length === 0 && atPrompt()) return true;
+    const killed = new Set<number>();
+    let shown = "", still = 0, probed = false;
+    for (const until = Date.now() + this.#ms; Date.now() < until; await pause(10)) {
+      // (Each once: a child started as its parent was killed is killed in its turn.)
+      for (const p of extra()) if (!killed.has(p.pid)) { killed.add(p.pid); s.kernel.signal(p.pid, 9); }
+      const now = s.host.output();
+      still = now === shown ? still + 10 : 0;
+      shown = now;
+      if (extra().length === 0 && still >= 100) {
+        if (atPrompt()) return true;
+        // (Still, and nothing left but the Supervisor, whose prompt something printed after: an empty line has it again.)
+        if (!probed) { probed = true; s.host.type("\r"); still = 0; }
+      }
+    }
+    return false;
+  }
+}

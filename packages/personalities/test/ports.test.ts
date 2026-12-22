@@ -3,17 +3,28 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { FsOpenFlags, surfaceOf } from "@ossys/abi";
 import type { DisplayEvent, RawInputKind } from "@ossys/kernel";
 import { strip } from "../../quickjs/tools/strip.ts";
 import { bootStack, type Stack } from "./stack.ts";
+import { SharedStack, shutDown } from "../../test-kit/src/index.ts";
 
 const out = new URL("../../../.cache/ports/out/", import.meta.url);
 if (!existsSync(new URL("bin/bash", out))) throw new Error("The ports are not built. Run: pnpm image");
 
+/** The stack most tests share: tidied after each (`shared.tidy`), booted again after one that failed. */
 let s: Stack;
 const files: Record<string, URL> = {};
+const shared = new SharedStack(async () => {
+  const s = await bootStack(files);
+  for (const dir of ["sys", "etc"]) await s.root.createDirAtAsync(dir, 0o755);
+  const motd = await s.root.openAtAsync("etc/motd", FsOpenFlags.write | FsOpenFlags.create, 0o644);
+  if (motd.ok) { await motd.value.writeAsync(new TextEncoder().encode("Welcome to OSSys.\n")); await motd.value.dropAsync(); }
+  return s;
+});
+/** The stacks a test boots for itself: shut down after it. */
+const own: Stack[] = [];
 
 beforeAll(async () => {
   for (const name of ["bash", "sh", "grep", "sed", "awk", "find", "xargs", "tar", "gzip", "gunzip", "zcat"]) files[`bin/${name}`] = new URL(`bin/${name}`, out);
@@ -30,10 +41,12 @@ beforeAll(async () => {
   files["bin/cxxdltest"] = new URL("../../../.cache/programs/posix/cxxdltest.wasm", import.meta.url);
   files["usr/lib/libcxxdyn.so"] = new URL("../../../.cache/programs/cxx/libcxxdyn.so", import.meta.url);
   files["usr/lib/libc++.so"] = new URL("usr/lib/libc++.so", out);
-  s = await bootStack(files);
-  for (const dir of ["sys", "etc"]) await s.root.createDirAtAsync(dir, 0o755);
-  const motd = await s.root.openAtAsync("etc/motd", FsOpenFlags.write | FsOpenFlags.create, 0o644);
-  if (motd.ok) await motd.value.writeAsync(new TextEncoder().encode("Welcome to OSSys.\n"));
+  s = await shared.start();
+}, 60_000);
+
+afterEach(async ({ task }) => {
+  for (const o of own.splice(0)) await shutDown(o);
+  s = await shared.tidy(task.result?.state === "fail");
 }, 60_000);
 
 /** Runs a script with bash from the Supervisor and returns what it printed. */
@@ -189,6 +202,7 @@ describe("the personality sweep, as bash and coreutils see it", () => {
 describe("users, groups and permissions", () => {
   it("runs everything as the user of OSSys, who owns their own files and not the system's", async () => {
     const u = await bootStack(files, {}, { mounts: "/=memfs /dev=devfs /proc=procfs", user: { name: "ann", uid: 1001, gid: 1001 } });
+    own.push(u);
     const f = await u.root.openAtAsync("tmp/script.sh", FsOpenFlags.write | FsOpenFlags.create, 0o644);
     if (!f.ok) throw new Error(f.error);
     await f.value.writeAsync(new TextEncoder().encode([
@@ -213,6 +227,7 @@ describe("users, groups and permissions", () => {
 
   it("gives the user the groups the gate's admin put them in", async () => {
     const u = await bootStack(files, {}, { mounts: "/=memfs /dev=devfs", user: { name: "ann", uid: 1001, gid: 1001, groups: [{ name: "research", gid: 5001 }, { name: "art", gid: 5002 }] } });
+    own.push(u);
     const f = await u.root.openAtAsync("tmp/script.sh", FsOpenFlags.write | FsOpenFlags.create, 0o644);
     if (!f.ok) throw new Error(f.error);
     await f.value.writeAsync(new TextEncoder().encode([
@@ -318,6 +333,7 @@ describe("archivefs: an archive served as a directory (programs/system/archivefs
       ...files, "bin/archivefs": new URL("../../../.cache/programs/system/archivefs.wasm", import.meta.url),
       "usr/bin/zip": new URL("usr/bin/zip", out), "usr/bin/unzip": new URL("usr/bin/unzip", out),
     });
+    own.push(a);
     expect((await a.kernel.load("servedfs")).ok).toBe(true);
     const f = await a.root.openAtAsync("tmp/ar.sh", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
     if (!f.ok) throw new Error(f.error);
@@ -364,6 +380,7 @@ describe("sshfs: a directory of an SSH server mounted (programs/system/sshfs.c, 
       "bin/fusermount": new URL("../../../.cache/programs/system/sshfs.wasm", import.meta.url),
       "bin/sftpfake": new URL("../../../.cache/programs/posix/sftpfake.wasm", import.meta.url),
     });
+    own.push(a);
     expect((await a.kernel.load("servedfs")).ok).toBe(true);
     const f = await a.root.openAtAsync("tmp/ss.sh", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
     if (!f.ok) throw new Error(f.error);
@@ -539,6 +556,8 @@ describe("the bindings for C and for TypeScript on QuickJS", () => {
     await f.value.writeAsync(new TextEncoder().encode(strip(readFileSync(new URL("../../quickjs/example/app.ts", import.meta.url), "utf8"))));
     await f.value.dropAsync();
     const ran = s.run("/tmp/app.js surface", 60_000);
+    // (Awaited below; if the test fails before then, its rejection is not left unhandled, which would fail the whole run.)
+    ran.catch(() => {});
     await s.host.waitFor("ready", 30_000);
     // ("ready" may already be in the output of an earlier test on this stack: wait for the window and its pixels.)
     let id = -1;
@@ -598,17 +617,23 @@ for (;;) {
 }
 `));
     for (const [command, who] of [["/bin/templatetest /tmp/Templates", "C"], ["/tmp/tpl.js /tmp/Templates", "QuickJS"]]) {
+      // (Only what this run shows: a window of the same title from an attempt before is not this one.)
+      const from = s.host.displayed.length, at = s.host.output().length;
       const ran = s.run(command!, 30_000);
+      ran.catch(() => {});
       let id = -1;
       await expect.poll(() => {
-        const open = s.host.displayed.findLast((c) => c.type === "window-open" && c.kind === "form" && c.title === `From ${who}`);
+        const open = s.host.displayed.slice(from).findLast((c) => c.type === "window-open" && c.kind === "form" && c.title === `From ${who}`);
         id = open?.type === "window-open" ? open.id : -1;
         // (Set by name: that gadget alone, update-controls, desktop 0.23.0.)
         return s.host.displayed.some((c) => c.type === "form-update" && c.id === id && c.controls.length === 1 && c.controls[0]!.value === `set by ${who}`);
       }, { timeout: 20_000 }).toBe(true);
-      const open = s.host.displayed.find((c) => c.type === "window-open" && c.id === id);
+      const open = s.host.displayed.slice(from).find((c) => c.type === "window-open" && c.id === id);
       expect(open?.type === "window-open" && open.kind === "form" && [open.layout, open.controls[0]!.place]).toEqual([
         { absolute: true, width: 200, height: 60, closable: false }, { x: 4, y: 4, width: 190, height: 24, nextTo: false, group: "", help: "Where to" }]);
+      // (The desktop is told of the value as it is set, before the program reads it back and says so: what is typed is
+      // given only once it has, or it reads back what was typed.)
+      await expect.poll(() => s.host.output().slice(at).includes(`ready set by ${who}\n`), { timeout: 20_000 }).toBe(true);
       s.host.user({ type: "form-changed", id, name: "host", value: "typed" });
       await new Promise((r) => setTimeout(r, 50));
       s.host.user({ type: "form-button", id, name: "ok" });
@@ -650,6 +675,7 @@ for (;;) {
     for (const command of ["/bin/toolboxtest /tmp/Res", "/tmp/tb.js /tmp/Res"]) {
       const from = s.host.displayed.length;
       const ran = s.run(command, 30_000);
+      ran.catch(() => {});
       const since = () => s.host.displayed.slice(from);
       // The menu, with the ProgInfo's box leading from Info and Go ticked by the program.
       await expect.poll(() => since().some((c) => c.type === "menu-show"), { timeout: 20_000 }).toBe(true);

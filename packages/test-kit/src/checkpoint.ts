@@ -10,13 +10,13 @@ import { SURFACE, SURFACE_STATE, surfaceOf } from "../../abi/src/pixel-surface.t
 import { FakeAudio } from "../../modules/test/fake-audio.ts";
 import { pythonBuilt, pythonFiles } from "../../personalities/test/python-port.ts";
 import { bootStack, type Stack } from "../../personalities/test/stack.ts";
-import { out, programs } from "./index.ts";
+import { leftRunning, out, programs, shutDown } from "./index.ts";
 
-/** Waits until `test` is true, or throws saying `what`, with the end of the console's output and of the logs. */
+/** Waits until `test` is true, or throws saying `what`, with the end of the console's output and of the logs, and what still runs. */
 export const wait = async (test: () => boolean, what: string, s: Stack, ms = 10_000): Promise<void> => {
   const until = Date.now() + ms;
   while (!test()) {
-    if (Date.now() > until) throw new Error(`${what}; console shows:\n${s.host.output().slice(-600)}\nlogs:\n${s.host.logs.slice(-20).join("\n")}`);
+    if (Date.now() > until) throw new Error(`${what}; console shows:\n${s.host.output().slice(-600)}\nlogs:\n${s.host.logs.slice(-20).join("\n")}\nrunning: ${leftRunning(s)}`);
     await new Promise((r) => setTimeout(r, 5));
   }
 };
@@ -93,9 +93,9 @@ export function systemFiles(): Record<string, URL> {
 export const filesOf = (at: URL, to: string): Record<string, URL> => Object.fromEntries(readdirSync(at, { recursive: true, withFileTypes: true })
   .filter((e) => e.isFile()).map((e) => { const rel = relative(at.pathname, `${e.parentPath}/${e.name}`); return [`${to}/${rel}`, new URL(rel, at)]; }));
 
-/** Stops whatever is still running in the stacks a test made. */
-function stop(stacks: Stack[]): void {
-  for (const s of stacks.splice(0)) for (const p of s.kernel.processes()) if (p.running) s.kernel.signal(p.pid, 9);
+/** Shuts down the stacks a test made: what still runs in them ended, their modules' workers stopped. */
+async function stop(stacks: Stack[]): Promise<void> {
+  for (const s of stacks.splice(0)) await shutDown(s);
 }
 
 /**
@@ -169,7 +169,7 @@ export function drawsOn(name: string, files: Record<string, URL>, line: string, 
         await wait(() => frames(two) > at + (moving ? 30 : 0), `${name}: the thawed program did not draw on`, two, 30_000);
         expect(two.kernel.processes().find((p) => p.pid === pid)?.running).toBe(true);
       } finally { stopB(); after.stop(); }
-    } finally { stop(stacks); }
+    } finally { await stop(stacks); }
   }, 240_000);
 }
 
@@ -216,6 +216,6 @@ export function carriesOnAtTerminal(name: string, line: string, ready: RegExp, t
       if (type) two.host.type(type);
       await wait(() => after.test(two.host.output().slice(bt)), `the thawed ${name} did not go on`, two, 30_000);
       expect(two.kernel.processes().find((p) => p.pid === pids.at(-1))?.running).toBe(true);
-    } finally { stop(stacks); }
+    } finally { await stop(stacks); }
   }, 180_000);
 }

@@ -18,13 +18,21 @@ import { FakeAudio } from "../../modules/test/fake-audio.ts";
 import { caughtCalls, inCatch } from "../src/freeze.ts";
 // (The helpers and the two kinds of test by program are the test kit's, which the components' own programs' tests share.)
 import { carriesOnAtTerminal, command, drawsOn, page, read, tree, wait, write } from "../../test-kit/src/checkpoint.ts";
+import { SharedStack, shutDown } from "../../test-kit/src/index.ts";
 
 const out = new URL("../../../.cache/ports/out/", import.meta.url);
 if (!existsSync(new URL("bin/bash", out))) throw new Error("The ports are not built. Run: pnpm image");
 
 /** The files every system has, and Python's once the tests that need it have added them (about 300 MB more on each volume). */
 const files: Record<string, URL> = {};
+/** The first stack, which most tests share: tidied after each (`shared.tidy`), booted again after one that failed. */
 let a: Stack;
+const shared = new SharedStack(async () => {
+  const s = await bootStack(files);
+  if (!(await s.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+  return s;
+});
+/** The stacks a test boots for itself (the second systems): shut down after it. */
 const stacks: Stack[] = [];
 
 beforeAll(async () => {
@@ -35,13 +43,13 @@ beforeAll(async () => {
   for (const lib of ["libdltest", "libdlbase", "libdlnext", "libdllate", "libdlother"]) files[`lib/${lib}-threads.so`] = new URL(`../../../.cache/programs/posix/lib/${lib}-threads.so`, import.meta.url);
   files["bin/standin"] = new URL("../../../.cache/programs/system/standin.wasm", import.meta.url);
   for (const name of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", out);
-  a = await bootStack(files);
-  if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+  a = await shared.start();
 }, 60_000);
 
-afterEach(async () => {
-  for (const s of stacks.splice(0)) for (const p of s.kernel.processes()) if (p.running) s.kernel.signal(p.pid, 9);
-});
+afterEach(async ({ task }) => {
+  for (const s of stacks.splice(0)) await shutDown(s);
+  a = await shared.tidy(task.result?.state === "fail");
+}, 60_000);
 
 /** Starts a bash script at the first stack's Supervisor and waits for it to print `ready`. Returns where its output starts. */
 async function start(script: string, ready: string): Promise<number> {
@@ -56,7 +64,7 @@ async function start(script: string, ready: string): Promise<number> {
 async function freezeAndThaw(copy: string[] = []): Promise<{ b: Stack; frozen: string; thawed: string; pids: number[] }> {
   const pids = tree(a);
   const frozen = await command(a, `freeze -t 2000 /tmp/snap ${pids[0]}`);
-  await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+  await wait(() => a.host.output().endsWith("\n*"), `the first stack's prompt did not come back after the freeze, which said:\n${frozen}`, a);
   const b = await bootStack(files);
   stacks.push(b);
   if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
@@ -171,7 +179,7 @@ describe("a bash tree frozen and thawed in a new system", () => {
   it("a pseudo-terminal's tree (python's pty.spawn running bash) carries on, its pseudo-terminal under its own number", async () => {
     if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
     pythonFiles(files);
-    a = await bootStack(files);
+    a = await shared.replace(await bootStack(files));
     if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
     await write(a.root, "tmp/inner.sh", 'echo start; read x; tty; echo "got [$x]"; echo end\n');
     await start(`/bin/python -c 'import pty; pty.spawn(["/bin/bash", "/tmp/inner.sh"])'`, "start");
@@ -351,7 +359,7 @@ describe("a process with threads frozen as a group", () => {
   it("Python with a thread waiting on an Event, its first thread in a read, carries on", async () => {
     if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
     pythonFiles(files);
-    a = await bootStack(files);
+    a = await shared.replace(await bootStack(files));
     if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
     await write(a.root, "tmp/t.py", [
       "import sys, threading",
@@ -387,7 +395,7 @@ describe("what the Net module held", () => {
     try {
       const net = { net: relay.port(), options: [["network.token", relay.token]] as [string, string][] };
       const sys = pythonFiles({ ...files, ...ETC });
-      a = await bootStack(sys, net);
+      a = await shared.replace(await bootStack(sys, net));
       if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
       await write(a.root, "tmp/s.sh", "");
       await write(a.root, "tmp/n.py", [
@@ -474,7 +482,7 @@ describe("a desktop program frozen in an interface call", () => {
     if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
     pythonFiles(files);
     files["bin/qjs"] = new URL("bin/qjs", out);
-    a = await bootStack(files);
+    a = await shared.replace(await bootStack(files));
     for (const m of ["checkpoint", "wimp"]) if (!(await a.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
     await write(a.root, "tmp/count.py", [
       "from ossys import wimp",
@@ -526,7 +534,7 @@ describe("a desktop program frozen in an interface call", () => {
   it("a Python program drawing in a pixel surface carries on with its picture, and what it presents next reaches the window", async () => {
     if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
     pythonFiles(files);
-    a = await bootStack(files);
+    a = await shared.replace(await bootStack(files));
     for (const m of ["checkpoint", "wimp"]) if (!(await a.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
     await write(a.root, "tmp/draw.py", [
       "from ossys import wimp",
@@ -577,7 +585,7 @@ describe("sound", () => {
     const before = new FakeAudio("running"), after = new FakeAudio("running");
     try {
       before.run(20);
-      a = await bootStack(files, {}, { audio: before });
+      a = await shared.replace(await bootStack(files, {}, { audio: before }));
       if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
       await write(a.root, "tmp/t.py", [
         "import array, sys",
@@ -652,8 +660,9 @@ describe("X: the server and its clients frozen as one tree", () => {
       "for i in $(seq 100); do [[ $(/usr/bin/xwininfo -root -tree 2>&1) =~ thawed-[0-9]+ ]] && break; sleep 0.2; done",
       "echo \"x-said ${BASH_REMATCH[0]:-nothing}\"",
     ].join("\n") + "\n",
-    // (In the xterm: once told, it sets the window's title, which the server must take from it and the next client see.)
-    "tmp/in.sh": "while [ ! -f /tmp/go ]; do sleep 0.2; done\nprintf '\\033]2;thawed-%s\\007' \"$$\"\nexec sleep 100\n",
+    // (In the xterm: once told, it sets the window's title, which the server must take from it and the next client see.
+    // It looks for the word with read's timeout, not a sleep: a short child ending during a freeze has the tree refused.)
+    "tmp/in.sh": "while [ ! -f /tmp/go ]; do read -t 0.2 _; done\nprintf '\\033]2;thawed-%s\\007' \"$$\"\nexec sleep 100\n",
   };
 
   it("Xossys (by its wait-path list), an xterm with its shell, xclock and xplanet come back in a new system: the connections kept, the window's title set after the thaw seen by a new client", async () => {
@@ -775,11 +784,15 @@ describe("each frozen memory comes back byte for byte", () => {
   }
   const edit = new URL("../../../.cache/apps/!Edit/", import.meta.url), editRes = new URL("../../apps/!Edit/", import.meta.url);
   const spam = new URL("../../../.cache/programs/posix/lib/", import.meta.url);
-  /** Each: what it is, the program (in `files`) for the sizes, the command, what it shows once ready, what is typed after the thaw and what that shows. */
-  const cases: [name: string, program: string, line: string, ready: RegExp, type: string, after: RegExp][] = [
+  /**
+   * Each: what it is, the program (in `files`) for the sizes, the command, what it shows once ready, what is typed after
+   * the thaw and what that shows; and whether it ends then (else it must still be running).
+   */
+  const cases: [name: string, program: string, line: string, ready: RegExp, type: string, after: RegExp, ends?: boolean][] = [
     ["bash at a prompt", "bin/bash", "/bin/bash --norc -i", /\$ $/, "echo $((6 * 7))\r", /\n42\r?\n/],
     ["Python with imports and live objects", "bin/python", "/bin/python /tmp/live.py", /ready\n/, "go\r", /live 3 \['a', 'b'\] 1234567891011121314151617181920 \{"k": \[1, 2\]\}/],
-    ["a program with threads", "bin/threadfreeze", "/bin/threadfreeze 0", /ready \d+/, "hello\r", /reader \d+ read \[hello\]/],
+    // (Its threads joined, it ends as soon as it has said so: "done" is the whole of it carrying on.)
+    ["a program with threads", "bin/threadfreeze", "/bin/threadfreeze 0", /ready \d+/, "hello\r", /reader \d+ read \[hello\][^]*\ndone \d+\n/, true],
     ["a dynamically linked program (Python with an extension module loaded)", "bin/python", "/bin/python /tmp/dl.py", /ready 42\n/, "go\r", /dl 5\n/],
     ["a desktop program (Edit)", "apps/!Edit/!RunImage", "/apps/!Edit/!RunImage /tmp/e.txt", /^/, "", /^/],
     ["a program whose memory has grown well past its start", "bin/python", "/bin/python /tmp/grown.py", /grown\n/, "go\r", /sum 7999998000000/],
@@ -798,21 +811,28 @@ describe("each frozen memory comes back byte for byte", () => {
     "tmp/e.txt": "Some text for Edit\n",
   };
   // (Two systems for them all, the second given what the first had: as a session's memory volumes are.)
+  // (Each tidied after every test, and booted again after one that failed.)
   let one: Stack, two: Stack, w1: Awaited<ReturnType<typeof watcher>>, w2: Awaited<ReturnType<typeof watcher>>, sys: Record<string, URL>;
+  const system = (watched: (w: Awaited<ReturnType<typeof watcher>>) => void) => new SharedStack(async () => {
+    const s = await bootStack(sys);
+    for (const m of ["checkpoint", "wimp"]) if (!(await s.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
+    for (const [path, text] of Object.entries(scripts)) await write(s.root, path, text);
+    watched(await watcher(s));
+    return s;
+  });
+  const first = system((w) => { w1 = w; }), second = system((w) => { w2 = w; });
   beforeAll(async () => {
     if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
     const version = pythonLib.replace(/^usr\/lib\/python/, ""), ext = `spam.cpython-${version.replace(".", "")}.so`;
     if (!existsSync(new URL(ext, spam))) throw new Error("The extension module is not built: run dl.test.ts first");
     sys = pythonFiles({ ...files, "bin/qjs": new URL("bin/qjs", out), "apps/!Edit/!RunImage": new URL("!RunImage", edit), "apps/!Edit/Res": new URL("Res", editRes), [`${pythonLib}/site-packages/${ext}`]: new URL(ext, spam) });
-    [one, two] = await Promise.all([bootStack(sys), bootStack(sys)]);
-    for (const s of [one, two]) {
-      for (const m of ["checkpoint", "wimp"]) if (!(await s.kernel.load(m)).ok) throw new Error(`could not load ${m}`);
-      for (const [path, text] of Object.entries(scripts)) await write(s.root, path, text);
-    }
-    [w1, w2] = [await watcher(one), await watcher(two)];
+    [one, two] = await Promise.all([first.start(), second.start()]);
   }, 120_000);
-  it.each(cases)("%s", async (name, program, line, ready, type, after) => {
-    stacks.push(one, two);
+  afterEach(async ({ task }) => {
+    const failed = task.result?.state === "fail";
+    [one, two] = await Promise.all([first.tidy(failed), second.tidy(failed)]);
+  }, 120_000);
+  it.each(cases)("%s", async (name, program, line, ready, type, after, ends) => {
     const at = one.host.output().length, shown = one.host.displayed.length;
     one.host.type(`${line}\r`);
     if (name.includes("Edit")) await wait(() => one.host.displayed.slice(shown).some((c) => c.type === "window-open"), "Edit's window did not open", one, 30_000);
@@ -846,11 +866,10 @@ describe("each frozen memory comes back byte for byte", () => {
     const bt = two.host.output().length;
     if (type) two.host.type(type);
     await wait(() => after.test(two.host.output().slice(bt)), `${name}: the thawed program did not go on`, two, 30_000);
-    expect(two.kernel.processes().find((p) => p.pid === pids.at(-1))?.running).toBe(true);
+    if (!ends) expect(two.kernel.processes().find((p) => p.pid === pids.at(-1))?.running).toBe(true);
   }, 240_000);
 
   it("a checkpoint the same as the last written to its file is not written again; a change, or the file deleted or replaced, has it written", async () => {
-    stacks.push(one);
     await write(one.root, "tmp/vars.py", "import sys\nprint('ready', flush=True)\nfor line in sys.stdin:\n    exec(line)\n    print('done', flush=True)\n");
     const at = one.host.output().length;
     one.host.type("/bin/python /tmp/vars.py\r");
@@ -890,7 +909,6 @@ describe("each frozen memory comes back byte for byte", () => {
   }, 120_000);
 
   it("a Python program and a QuickJS program waiting in the Wimp's poll are unchanged by a freeze: the poll cut short is made again, and nothing of it is left in memory", async () => {
-    stacks.push(one);
     await write(one.root, "tmp/idle.py", "from ossys import wimp\nicon = wimp.create_icon('Idle', '!edit')\nprint('ready', flush=True)\nwhile True:\n    print('woke', wimp.poll()['kind'], flush=True)\n");
     await write(one.root, "tmp/idle.js", 'import * as wimp from "ossys/wimp";\nconst icon = wimp.createIcon("Idle", "!edit");\nconsole.log("ready");\nfor (;;) console.log(`woke ${wimp.poll().kind}`);\n');
     const api = checkpointOf(one.host)!, key = new Uint8Array(32).fill(6);
