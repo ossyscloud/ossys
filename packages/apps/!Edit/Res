@@ -38,7 +38,7 @@
       "purpose": "Text editor",
       "author": "OSSys",
       "licence": "BSD-3-Clause",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "sprite": "!edit"
     },
     "quit": {

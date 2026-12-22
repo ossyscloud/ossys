@@ -184,19 +184,21 @@ static char *whole_path(const char *given) {
 }
 
 int main(int argc, char **argv) {
-  static const char *types[] = { "txt" };
+  /* ("edit", Edit's own: a new document is asked of a running Edit by it, not by "txt", which another program, such as
+     RISC OS's Edit, may claim for the files opened on the desktop.) */
+  static const char *types[] = { "txt", "edit" };
   char *path = argc > 1 ? whole_path(argv[1]) : keep("");
   ossys_handle claim;
   bool taken = false;
   /* If Edit is already running, it takes the file and this one has nothing to do. */
-  if (ossys_desktop_wimp_offer_file(ossys_wimp(), path, "txt", &taken) == 0 && taken) return 0;
+  if (ossys_desktop_wimp_offer_file(ossys_wimp(), path, *path ? "txt" : "edit", &taken) == 0 && taken) return 0;
   /* Its objects; the icon (on the right, with the running tasks) is made as the file is loaded. */
   if (!(tb = ossys_toolbox_load(NULL)) && !(tb = ossys_toolbox_load("/apps/!Edit/Res"))) {
     fprintf(stderr, "Edit: %s\n", ossys_templates_error());
     return 1;
   }
   /* Text files opened from now on come here, instead of starting another Edit. */
-  ossys_desktop_wimp_claim_files(ossys_wimp(), (ossys_string_list_t){ types, 1 }, &claim, NULL);
+  ossys_desktop_wimp_claim_files(ossys_wimp(), (ossys_string_list_t){ types, 2 }, &claim, NULL);
   /* Saves to and from other programs through a pipe, where they take part too (desktop 0.30.0). */
   ossys_handle transfers;
   ossys_desktop_wimp_use_transfers(ossys_wimp(), true, true, &transfers, NULL);
