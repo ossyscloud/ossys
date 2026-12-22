@@ -46,6 +46,10 @@ describe("the personalities' manifests and recognition table", () => {
     const ok = { name: "x", title: "X programs", version: "0.1.0", kind: "confined", launch: ["/bin/x"], recognise: [{ suffix: [",x"] }] };
     expect(typeof bad(ok)).toBe("object");
     expect([bad(ok, "y.json"), bad({ ...ok, launch: ["x"] }), bad({ ...ok, recognise: [{}] }), bad({ ...ok, recognise: [{ magic: "zz" }] }), bad({ ...ok, fixed: true }), bad({ ...ok, kind: "other" })].every((r) => typeof r === "string")).toBe(true);
+    expect(bad({ ...ok, reach: { sockets: ["tmp/x"] } })).toMatch(/whole absolute paths/);
+    // Blink's (the base's): confined, its program anyone's, the X display's sockets reached.
+    const linux = read(new URL("../../../toolchains/ports/blink/personality.json", import.meta.url), "linux-x86_64.json");
+    expect([linux.kind, linux.group, linux["program-for-all"], linux.reach?.sockets, linux.reach?.files?.["/home/!Boot"]]).toEqual(["confined", "linux", true, ["/tmp/.X11-unix"], "ro"]);
     expect([...offIn(" node, emu,,")]).toEqual(["node", "emu"]);
   });
 });

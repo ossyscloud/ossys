@@ -25,7 +25,10 @@
 //              reserved and never claimed)
 //   reach      (confined) what its programs may reach (enforced): `interfaces`
 //              (each one of CONFINABLE's, with the methods listed there), `files` (a path to "ro" or "rw"), `starts`
-//              (programs it may start), `commands` (*commands it may run), and `network`, `clipboard`, `print`.
+//              (programs it may start), `commands` (*commands it may run), `sockets` (with ossys:net/local: directories
+//              where its programs may connect to OSSys's own listening sockets, outside its own names: the X display's), and
+//              `network`, `clipboard`, `print`.
+//   program-for-all  (confined, with a group) its program runs for anyone, held to the reach; the rest stays the group's
 //   fixed      true for POSIX: it cannot be turned off
 //   note       a line for Configure
 import { err, FsOpenFlags, ok, parseGroups, type FsDescriptor, type FsFileswitch, type SystemConfinement, type SystemPersonality, type SystemPersonalitiesImpl } from "@ossys/abi";
@@ -43,7 +46,9 @@ export interface Manifest {
   imports?: string; program?: string; launch?: string[]; recognise?: Rule[]; fixed?: boolean; note?: string;
   /** The group whose members alone have this personality (its system files are that group's): for anyone else it is not there. */
   group?: string;
-  reach?: { interfaces?: string[]; files?: Record<string, "ro" | "rw">; starts?: string[]; commands?: string[]; network?: boolean; clipboard?: boolean; print?: boolean };
+  /** Its program runs for anyone, held to the reach (Blink's static programs): recognising files, listing and describing stay the group's. */
+  "program-for-all"?: boolean;
+  reach?: { interfaces?: string[]; files?: Record<string, "ro" | "rw">; starts?: string[]; commands?: string[]; sockets?: string[]; network?: boolean; clipboard?: boolean; print?: boolean };
 }
 
 /**
@@ -70,6 +75,12 @@ export const CONFINABLE: Record<string, string[]> = {
 /** What `network` adds (not the redirects, which are the sign-in's), `clipboard` (to the Wimp, if named) and `print` (a file there is printed). */
 const NETWORK: [string, string[]] = ["ossys:net/network", ["create-socket", "resolve", "websocket-open", "http-request", "create-upload", "echo", "status"]];
 const CLIPBOARD = ["get-clipboard", "set-clipboard", "watch-clipboard"];
+/**
+ * What `sockets` adds to ossys:net/local's rules: "connect-out=<dir>/", no method of it (the kernel binds and keeps only
+ * methods), which the Net module reads (`confinement`) when a connect within the personality's names finds no one: a
+ * listener of an unconfined program bound at a path under <dir> is then reached (the X display's, /tmp/.X11-unix).
+ */
+export const CONNECT_OUT = "connect-out=";
 const PRINT = "/host/print";
 /** The devices every confined program has (the POSIX personality answers /dev/tty, /dev/fd and /dev/dsp itself). */
 const DEVICES = ["/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"];
@@ -93,7 +104,7 @@ export function parseManifest(text: string, file: string): Manifest | string {
   const reach = m.reach ?? {};
   const absolute = (v: unknown) => strings(v) && (v as string[]).every((p) => /^\/[^\0]*[^/]$/.test(p) && !p.split("/").some((c) => c === "." || c === ".."));
   if ((reach.interfaces !== undefined && (!strings(reach.interfaces) || !reach.interfaces.every((i) => i in CONFINABLE))) || (reach.starts !== undefined && !absolute(reach.starts))
-    || (reach.commands !== undefined && !strings(reach.commands)) || (reach.files !== undefined && (!absolute(Object.keys(reach.files)) || !Object.values(reach.files).every((v) => v === "ro" || v === "rw")))) {
+    || (reach.commands !== undefined && !strings(reach.commands)) || (reach.sockets !== undefined && !absolute(reach.sockets)) || (reach.files !== undefined && (!absolute(Object.keys(reach.files)) || !Object.values(reach.files).every((v) => v === "ro" || v === "rw")))) {
     return `${file}: its reach names interfaces a confined program may have (${Object.keys(CONFINABLE).join(", ")}), and whole absolute paths`;
   }
   for (const r of m.recognise!) {
@@ -141,13 +152,13 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.2.5", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    title: "Personalities", version: "0.2.6", kind: "js", entry: "modules/personalities", isolation: "kernel",
     exports: ["ossys:system/personalities@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },
   init(ctx, args = "") {
     // Who the user is, as the other modules are told (user=... groups=name.gid+...): a personality for a group is
-    // there only for its members, from the start. Listed, described and confined only for them; a file of its kind
+    // there only for its members, from the start. Listed, described and confined only for them (but a program for all, confined for anyone); a file of its kind
     // started by anyone else says whose it is.
     const groups = /(?:^|\s)user=/.test(args) ? new Set(parseGroups(/(?:^|\s)groups=(\S+)/.exec(args)?.[1] ?? "").map((g) => g.name)) : null;
     const mine = (m: Manifest) => memberOf(m, groups);
@@ -186,7 +197,8 @@ export default {
       const r = m.reach ?? {};
       // (The personalities' settings: only its own, personalities.<name>.)
       const own = (rule: string) => rule.replace(/\|personalities\.$/, `|personalities.${m.name}.`);
-      const interfaces = (r.interfaces ?? []).map((id): [string, string[]] => [id, [...CONFINABLE[id]!.map(own), ...(id === "ossys:desktop/wimp" && r.clipboard ? CLIPBOARD : [])]]);
+      const interfaces = (r.interfaces ?? []).map((id): [string, string[]] => [id, [...CONFINABLE[id]!.map(own), ...(id === "ossys:desktop/wimp" && r.clipboard ? CLIPBOARD : []),
+        ...(id === "ossys:net/local" ? (r.sockets ?? []).map((dir) => `${CONNECT_OUT}${dir}/`) : [])]]);
       if (r.network) interfaces.push(NETWORK);
       const files = new Map<string, boolean>(Object.entries(r.files ?? {}).map(([path, how]) => [path, how === "rw"]));
       for (const path of [...DEVICES, ...(r.interfaces?.includes("ossys:audio/output") ? ["/dev/dsp"] : [])]) if (!files.has(path)) files.set(path, true);
@@ -221,7 +233,8 @@ export default {
         return m && !mine(m) ? notMember(m) : m && isOff(m) ? refusal(m) : undefined;
       },
       async confinement(name) {
-        const m = (await manifests()).find((p) => p.name === name && p.kind === "confined" && mine(p));
+        // (Being held to it takes away and gives nothing: for one with program-for-all, anyone's.)
+        const m = (await manifests()).find((p) => p.name === name && p.kind === "confined" && (mine(p) || p["program-for-all"]));
         const c = m ? await confinement(m) : null;
         return c ? ok(c) : err("not-found");
       },
@@ -251,6 +264,7 @@ export default {
             `  interfaces: ${(r.interfaces ?? []).join(", ") || "none"}`,
             `  files: ${Object.entries(r.files ?? {}).map(([path, how]) => `${path} (${how})`).join(", ") || "none"}; and ${DEVICES.join(", ")}`,
             `  starts: ${(r.starts ?? []).join(", ") || "nothing"}`, `  commands: ${(r.commands ?? []).join(", ") || "none"}`,
+            ...(r.sockets?.length ? [`  sockets of OSSys's programs in: ${r.sockets.join(", ")}`] : []),
             `  network: ${r.network ? "yes" : "no"}, clipboard: ${r.clipboard ? "yes" : "no"}, printing: ${r.print ? "yes" : "no"}`);
         }
         if (m.note) lines.push(m.note);

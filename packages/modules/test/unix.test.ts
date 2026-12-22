@@ -51,6 +51,20 @@ describe("named Unix-domain sockets", () => {
     expect(await local.connect("fs:16:5", bytes(""), 1, false, as(7))).toEqual(err("connection-refused"));
     expect((await local.listen("fs:16:5", bytes("/tmp/s\0"), 1, 1, as(4))).ok).toBe(true);
   });
+
+  it("from a confined personality's names, reach OSSys's own listeners only under the directories its reach names for sockets", async () => {
+    // (The kernel puts a confined program's keys within its personality's names, "<name>\0<key>".)
+    const asked: string[] = [];
+    const personalities = async () => ({ confinementAsync: async (name: string) => { asked.push(name); return ok({ interfaces: [["ossys:net/local", ["connect@", "connect-out=/tmp/.X11-unix/"]]], files: [], starts: [], commands: [] }); } }) as never;
+    const local = createLocal(async () => kernel().procs, personalities);
+    for (const [key, path] of [["fs:16:1", "/tmp/.X11-unix/X0"], ["fs:16:2", "/tmp/tmux-1000/default"], ["fs:16:3", "/tmp/.X11-unix/../tmux"], ["@/tmp/.X11-unix/X0", "\0/tmp/.X11-unix/X0"]] as const) {
+      expect((await local.listen(key, bytes(`${path}\0`), 1, 4, as(3))).ok).toBe(true);
+    }
+    expect((await local.listen("linux\0fs:16:9", bytes("/tmp/own\0"), 1, 4, as(5))).ok).toBe(true);
+    const tries = await Promise.all(["linux\0fs:16:1", "linux\0fs:16:2", "linux\0fs:16:3", "linux\0@/tmp/.X11-unix/X0", "linux\0fs:16:9", "linux\0fs:16:8"].map(async (k) => (await local.connect(k, bytes(""), 1, false, as(7))).ok));
+    expect(tries).toEqual([true, false, false, false, true, false]);
+    expect(asked).toEqual(["linux"]);
+  });
 });
 
 describe("pseudo-terminals", () => {

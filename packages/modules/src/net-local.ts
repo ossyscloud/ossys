@@ -5,10 +5,15 @@
 // socket: "fs:<device>:<inode>"); an abstract name is "@" and its bytes. Nothing else here
 // knows about paths, so the image, /proc and /dev refuse a bind by themselves.
 //
+// A confined personality's program has its keys put within that personality's names by the kernel ("<name>\0<key>"),
+// so it reaches only its own kind's listeners; but where its reach names a directory for `sockets` (the Personalities
+// module passes it as the rule "connect-out=<dir>/"), a connect that finds no one there reaches a listener of an
+// unconfined program bound at a path under that directory (the X display's, /tmp/.X11-unix/X0), asked once a personality.
+//
 // A datagram socket with a name is a Receiver here, bound under its key the same
 // way: datagrams are sent to the key (`send-datagram`), each with its sender's address, and wait in
 // the receiver's queue (64 KiB, as a pipe holds) to be read one at a time.
-import { err, FsReadiness, ok, type Caller, type FsConnection, type FsDescriptor, type FsDescriptorImpl, type FsErrno, type FsMessage, type FsPollState, type FsStat, type KernelProcess, type NetError, type NetLocalImpl, type Result } from "@ossys/abi";
+import { err, FsReadiness, ok, type Caller, type FsConnection, type FsDescriptor, type FsDescriptorImpl, type FsErrno, type FsMessage, type FsPollState, type FsStat, type KernelProcess, type NetError, type NetLocalImpl, type Result, type SystemPersonalities } from "@ossys/abi";
 
 const SOCK_STREAM = 1;
 /** As Linux: `listen(fd, n)` lets n + 1 connections wait. */
@@ -209,10 +214,21 @@ class Receiver extends NotAFile implements FsDescriptorImpl {
   }
 }
 
-/** The `ossys:net/local` interface: listen and connect by key. `procs` is the kernel's process interface, asked for when first needed. */
-export function createLocal(procs: () => Promise<KernelProcess>): NetLocalImpl {
+/** The `ossys:net/local` interface: listen and connect by key. `procs` is the kernel's process interface, asked for when first needed; `personalities` the Personalities module, if there is one. */
+export function createLocal(procs: () => Promise<KernelProcess>, personalities: () => Promise<SystemPersonalities | null> = async () => null): NetLocalImpl {
   const table = new Map<string, Listener>();
   const datagrams = new Map<string, Receiver>();
+  // Each confined personality's directories of OSSys's own sockets (its `sockets`), asked when first wanted.
+  const outside = new Map<string, Promise<string[]>>();
+  const dirsOf = (name: string) => outside.get(name) ?? outside.set(name, personalities().then((p) => p?.confinementAsync(name)).then((r) =>
+    (r?.ok ? r.value.interfaces.find(([id]) => id.split("@")[0] === "ossys:net/local")?.[1] ?? [] : []).filter((m) => m.startsWith("connect-out=")).map((m) => m.slice(12)), () => [])).get(name)!;
+  /** For a key within a personality's names that no one listens on: a listener of OSSys's own at a path its reach names for sockets. */
+  const reachedOut = async (key: string): Promise<Listener | undefined> => {
+    const at = key.indexOf("\0"), l = at > 0 ? table.get(key.slice(at + 1)) : undefined;
+    const path = l ? new TextDecoder().decode(l.name).replace(/\0[^]*$/, "") : "";
+    if (!l || !path.startsWith("/") || path.split("/").some((c) => c === "." || c === "..")) return undefined;
+    return (await dirsOf(key.slice(0, at))).some((dir) => path.startsWith(dir)) ? l : undefined;
+  };
   return {
     bindDatagram(key): Result<FsDescriptorImpl, NetError> {
       if (key === "") return err("invalid");
@@ -243,8 +259,9 @@ export function createLocal(procs: () => Promise<KernelProcess>): NetLocalImpl {
       return ok(l);
     },
     async connect(key, name, kind, wait, caller): Promise<Result<FsConnection, NetError>> {
-      let l = table.get(key);
+      let l = table.get(key) ?? (key.includes("\0") ? await reachedOut(key) : undefined);
       if (!l) return err("connection-refused");
+      key = l.key;
       if (l.kind !== kind) return err("invalid");
       while (l.full) {
         if (!wait) return err("again");

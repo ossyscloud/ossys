@@ -5,9 +5,21 @@
   "kind": "confined",
   "group": "linux",
   "program": "/usr/bin/blink",
+  "program-for-all": true,
   "launch": ["/usr/bin/blink"],
   "recognise": [
     { "magic": "7f454c4602010000000000000000000000003e00", "mask": "ffffffffffff000000000000000000000000ffff", "offset": 0 }
   ],
-  "note": "64-bit ELF programs for x86-64 Linux, run by Blink (static ones as they are; dynamic ones find their loader and libraries in /usr/systems/linux, Linux's system files for the members of the group linux, or under the root named by BLINK_OVERLAYS). Blink is an ordinary POSIX program, not confined."
+  "reach": {
+    "interfaces": ["ossys:kernel/process", "ossys:net/local", "ossys:audio/output", "ossys:fs/locks", "ossys:kernel/modules", "ossys:system/personalities"],
+    "files": {
+      "/home": "rw", "/home/!Boot": "ro", "/tmp": "rw", "/usr/systems/linux": "ro", "/proc": "ro", "/dev/ptmx": "rw", "/dev/pts": "rw",
+      "/etc/passwd": "ro", "/etc/group": "ro", "/etc/nsswitch.conf": "ro", "/etc/hostname": "ro", "/etc/mtab": "ro", "/etc/services": "ro", "/etc/protocols": "ro",
+      "/etc/fonts": "ro", "/usr/share/fonts": "ro", "/usr/share/X11": "ro", "/usr/share/terminfo": "ro"
+    },
+    "starts": ["/usr/bin/blink", "/bin/sh", "/bin/bash"],
+    "sockets": ["/tmp/.X11-unix"],
+    "network": true
+  },
+  "note": "64-bit ELF programs for x86-64 Linux, run by Blink, confined: they reach /home (its !Boot read-only), /tmp, Linux's system files (/usr/systems/linux, for the members of the group linux, where dynamic programs find their loader and libraries) and the few of OSSys's files a Linux program reads (users, fonts, X's locale tables, terminfo), start only Linux programs and the shell for their scripts, and reach the network and the X display; static ones run for everyone."
 }

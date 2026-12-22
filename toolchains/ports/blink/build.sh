@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Blink (ISC), Justine Tunney's x86-64 Linux emulator: /usr/bin/blink runs a Linux x86-64 program (static, or
 # dynamic with its loader and libraries from /usr/systems/linux and the user's ~/linux, or under a root the user gives with BLINK_OVERLAYS), also when the program is
-# started by its own path (the personality linux-x86_64, personality.json here). Licence: ISC, as OSSys's
+# started by its own path (the personality linux-x86_64, personality.json here), held to that personality's reach. Licence: ISC, as OSSys's
 # own may be (in the base); the zlib it builds from its own tree (third_party/libz) is under zlib's licence. Both
 # texts, our patches and SOURCE are in /usr/share/doc/blink. Pinned at a commit (the 1.1.0 release is two years
 # and 66 commits older).
@@ -160,9 +160,13 @@ ZLIB = o/\$(MODE)/third_party/libz/zlib.a
 EOF
 mkdir -p o/tmp
 quietly build.log make -j"$(nproc)" BUILD_TIMESTAMP= BLINK_COMMITS= BLINK_GITSHA=-DBLINK_GITSHA='"\"'$commit'\""' o//blink/blink
+# Marked as the confined personality linux-x86_64's program: a custom section "ossys.confine" holding its name,
+# appended (26 bytes: the name's length, 13, the name, then "linux-x86_64"). The kernel holds blink, and so every
+# Linux program, to that personality's reach (personality.json), however blink is started.
+printf '\000\032\015ossys.confinelinux-x86_64' >> o//blink/blink
 install -D -m 755 o//blink/blink "$out/usr/bin/blink"
 # The personality linux-x86_64: a 64-bit x86-64 ELF file started by path (./prog, execve, posix_spawn) is started as
-# blink <path> <arguments>. Not confined: blink is not marked so, as a Linux program needs the POSIX world.
+# blink <path> <arguments>, confined (since 22 Dec 2026; ADR 0098).
 install -D -m 644 "$here/personality.json" "$out/usr/lib/personalities/linux-x86_64.json"
 
 doc="$out/usr/share/doc/blink"

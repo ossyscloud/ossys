@@ -32,7 +32,7 @@
 //
 // It also keeps what sign-in pages send back to OSSys's own /oauth/callback.html, for the program that
 // chose its state (net-redirect.ts).
-import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type KernelProcess, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result } from "@ossys/abi";
+import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result } from "@ossys/abi";
 import type { ModuleDefinition, NetPort } from "@ossys/kernel";
 import { Browser, RELAY_NEEDED } from "./net-browser.ts";
 import { buildAnswer, parseQuery, RCODE, TYPE } from "./net-dns.ts";
@@ -838,14 +838,16 @@ const bodyOf = (bytes: Uint8Array) => new Body(new Response(bytes as Uint8Array<
 
 export default {
   manifest: {
-    title: "Net", version: "0.5.3", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0"], imports: ["ossys:kernel/process@0.2"],
+    title: "Net", version: "0.5.4", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   init(ctx) {
     let procs: Promise<KernelProcess> | undefined;
     // Named Unix-domain sockets (net-local.ts): nothing to do with the transports, but the browser-only one reaches its service by one.
-    const local = createLocal(() => (procs ??= ctx.lookup("ossys:kernel/process@0.2")));
+    let personas: Promise<SystemPersonalities | null> | undefined;
+    const local = createLocal(() => (procs ??= ctx.lookup("ossys:kernel/process@0.2")),
+      () => (personas ??= (ctx.lookup("ossys:system/personalities@0.2") as Promise<SystemPersonalities>).catch(() => null)));
     const net = new Net(ctx.host.net, () => ctx.host.display?.options ?? [], (m) => ctx.log(m), local);
     // What sign-in pages send back to OSSys's own page, for the program that chose its state (net-redirect.ts).
     const redirects = new Redirects();
