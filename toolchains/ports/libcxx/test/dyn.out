@@ -1,0 +1,15 @@
+program: loading the library
+library: static constructor ran
+library: caught its own Tagged<3>
+library: caught a runtime_error: thrown by the library
+library: caught the runtime's invalid_argument
+library: caught out_of_range
+library: square 1 1.5
+library: thread_local made 4, destroyed 3
+program: caught the library's Thrown, code 42: thrown by the library
+program: caught it as std::exception: thrown by the library
+program: the library caught the program's Thrown, code 42
+program: the library's shape is a square, a Circle: 0; the library says it is a Square: 1, and mine is: 0
+program: typeid(Tagged<5>) is the same in both: 1; one std::cout: 1
+program: exiting
+library: static destructor ran

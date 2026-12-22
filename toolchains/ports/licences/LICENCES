@@ -30,6 +30,15 @@ The C library, compilers and runtimes
     libunwind, OpenMP's runtime; compiler-rt
   CPython 3.14.10 (python, python-sci, the         PSF-2.0 and the terms LICENSE lists  /usr/share/doc/python/LICENSE
     standard library)
+  NumPy 2.5.5 (/bin/python's)                      BSD-3-Clause; bundled: their own     /usr/lib/python3.14/site-packages/numpy-2.5.5.dist-info/
+  matplotlib 3.11.2, with FreeType, HarfBuzz,      PSF-based (its LICENSE); bundled:    /usr/lib/python3.14/site-packages/matplotlib-3.11.2.dist-info/
+    libraqm, SheenBidi, Qhull and fonts in it      their own (LICENSE_*)
+  contourpy 1.4.0, kiwisolver 1.5.1,               BSD-3-Clause                         /usr/lib/python3.14/site-packages/*.dist-info/
+    cycler 0.12.1
+  Pillow 13.0.0, with zlib 1.4                     MIT-CMU; Zlib                        /usr/lib/python3.14/site-packages/pillow-13.0.0.dist-info/
+  fontTools 4.69.1, pyparsing 3.3.4, six 1.17.0    MIT                                  /usr/lib/python3.14/site-packages/*.dist-info/
+  packaging 26.4                                   Apache-2.0 OR BSD-2-Clause           /usr/lib/python3.14/site-packages/packaging-26.4.dist-info/
+  python-dateutil 4.0.0                            BSD-3-Clause (and Apache-2.0)        /usr/lib/python3.14/site-packages/python_dateutil-4.0.0.dist-info/
   QuickJS-ng 0.18.0 (/bin/qjs)                     MIT                                  /usr/share/doc/quickjs/LICENSE
   Lua 5.2.4                                        MIT                                  /usr/share/doc/lua/
   npm 11.6.2 and what it bundles                   Artistic-2.0; bundled: their own     /usr/share/doc/npm/

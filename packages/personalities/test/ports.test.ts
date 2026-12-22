@@ -26,6 +26,10 @@ beforeAll(async () => {
   files["bin/templatetest"] = new URL("../../../.cache/programs/posix/templatetest.wasm", import.meta.url);
   files["bin/toolboxtest"] = new URL("../../../.cache/programs/posix/toolboxtest.wasm", import.meta.url);
   files["bin/qjs"] = new URL("bin/qjs", out);
+  files["bin/tlstest"] = new URL("../../../.cache/programs/posix/tlstest.wasm", import.meta.url);
+  files["bin/cxxdltest"] = new URL("../../../.cache/programs/posix/cxxdltest.wasm", import.meta.url);
+  files["usr/lib/libcxxdyn.so"] = new URL("../../../.cache/programs/cxx/libcxxdyn.so", import.meta.url);
+  files["usr/lib/libc++.so"] = new URL("usr/lib/libc++.so", out);
   s = await bootStack(files);
   for (const dir of ["sys", "etc"]) await s.root.createDirAtAsync(dir, 0o755);
   const motd = await s.root.openAtAsync("etc/motd", FsOpenFlags.write | FsOpenFlags.create, 0o644);
@@ -49,8 +53,8 @@ describe("bash with coreutils and grep", () => {
   it("ls / | grep sys", async () => {
     expect(await bash("ls / | grep sys")).toBe("sys\n");
     // To a terminal ls prints in columns; to a pipe, one name per line.
-    expect(await bash("ls /")).toBe("bin  dev  etc  home  sys  tmp\n");
-    expect(await bash("ls / | cat")).toBe("bin\ndev\netc\nhome\nsys\ntmp\n");
+    expect(await bash("ls /")).toBe("bin  dev  etc  home  sys  tmp  usr\n");
+    expect(await bash("ls / | cat")).toBe("bin\ndev\netc\nhome\nsys\ntmp\nusr\n");
     expect(await bash("ls / | grep nothing; echo status=$?")).toBe("status=1\n");
   }, 30_000);
 
@@ -395,7 +399,7 @@ describe("sshfs: a directory of an SSH server mounted (programs/system/sshfs.c, 
 
 describe("C++: the programs of toolchains/ports/libcxx/test", () => {
   const tests = new URL("../../../toolchains/ports/libcxx/test/", import.meta.url);
-  it.each(["hello", "stl", "except", "threads", "threads-eh", "sjlj", "sjlj-threads"])("%s prints what it should", async (name) => {
+  it.each(["hello", "stl", "except", "threads", "threads-eh", "sjlj", "sjlj-threads", "dyn"])("%s prints what it should", async (name) => {
     const f = await s.root.openAtAsync(`bin/cxx-${name}`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
     if (!f.ok) throw new Error(f.error);
     await f.value.writeAsync(readFileSync(new URL(`../../../.cache/programs/cxx/${name}.wasm`, import.meta.url)));
@@ -404,6 +408,23 @@ describe("C++: the programs of toolchains/ports/libcxx/test", () => {
     // The limit: fork where a handler is open ends the program, which says so.
     if (name === "except") expect(await s.run("/bin/cxx-except limit", 60_000)).toMatch(/fork in a handler:\n\/bin\/cxx-except: fork was called where a C\+\+ exception handler is open .*not supported\nReturn code 134\n$/);
     expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+});
+
+describe("C++ libraries (ossys-c++ -dynamic -shared) in a C program", () => {
+  it("loads libc++.so once for a C++ library a C program with threads loads, as Python does", async () => {
+    // (What the library prints is dyn.cpp's first lines: dyn.out.)
+    const library = readFileSync(new URL("../../../toolchains/ports/libcxx/test/dyn.out", import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("library: "));
+    expect(await s.run("/bin/cxxdltest", 60_000)).toBe([
+      "program (C): loading the library", ...library.slice(0, -1), "program (C): libc++.so loaded once: yes", "program (C): exiting", library.at(-1), "",
+    ].join("\n"));
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
+});
+
+describe("threads with a large thread-local block (overlay-threads' clone.c)", () => {
+  it("gives each thread its block apart from its stack, in its mapping, the stack the size asked for", async () => {
+    expect(await s.run("/bin/tlstest", 60_000)).toBe("tlstest: all passed\n");
   }, 60_000);
 });
 

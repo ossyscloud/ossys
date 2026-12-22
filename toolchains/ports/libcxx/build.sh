@@ -21,12 +21,19 @@
 #   eh     compiled -fwasm-exceptions, the legacy instructions (try/catch): lib/eh/libc++.a,
 #          lib/eh/libc++abi.a, lib/eh/libunwind.a. Legacy because Binaryen 133's Asyncify takes
 #          them and fails on the newer try_table ("unexpected expr type", Flatten.cpp).
+#   eh-pic (threaded only) the eh flavour compiled -fPIC as well, into lib/eh-pic, and linked whole
+#          into lib/shared/libc++.so (`ossys-cc -dynamic -shared -pthread`): the C++ runtime as a
+#          library, for a program with threads that is not C++ itself (Python) and loads C++
+#          libraries, which name it as what they need (ossys-c++ -dynamic -shared -pthread). One
+#          copy, loaded once, whatever loads it. It is installed in the image as /usr/lib/libc++.so.
+#          A C++ program built -dynamic has the runtime in it instead, linked whole and exported, and
+#          the loader then does not load libc++.so for a library that needs it.
 #   eh-atomics  (unthreaded only) the eh flavour compiled with atomics and bulk memory as well, into
 #          lib/eh-atomics, for the image alone: clang inside OSSys compiles every object so (llvm/clang.cfg),
 #          which keeps thread-local variables, among them the one every catch writes
 #          (__wasm_lpad_context, libunwind's); the libraries must have it thread-local too.
 #          llvm/package.sh ships it as the image's lib/eh. ossys-c++ never uses it.
-# LIBCXX_FLAVOURS chooses ("noeh eh eh-atomics" if unset; "noeh eh" with threads, which have atomics).
+# LIBCXX_FLAVOURS chooses ("noeh eh eh-atomics" if unset; "noeh eh eh-pic" with threads, which have atomics).
 #
 # OSSYS_PORT_THREADS=1: the same for programs with threads, built with
 # ossys-cc -pthread and installed beside the threaded C library, with a stamp of its own
@@ -43,7 +50,7 @@
 # otherwise, and names are mangled differently): the musl overlay's bits/alltypes.h.in says so.
 #
 # Left out: libc++experimental, the time zone database (<chrono>'s tzdb: there are no zone files
-# in the image), module maps and the std module, shared libraries, the parallel algorithms'
+# in the image), module maps and the std module, an unthreaded libc++.so, the parallel algorithms'
 # thread back end (they run serially, in both flavours: a thread costs a worker here).
 #
 # LIBCXX_JOBS: how many files to compile at once (the number of processors if unset).
@@ -60,7 +67,7 @@ threads="" name=libcxx sysroot="${OSSYS_SYSROOT:-$repo/.cache/sysroot}"
 if [ -n "${OSSYS_PORT_THREADS:-}" ]; then
   export OSSYS_CC_THREADS=1
   threads=1 name=libcxx-threads sysroot="${OSSYS_SYSROOT_THREADS:-$repo/.cache/sysroot-threads}"
-  flavours="${LIBCXX_FLAVOURS:-noeh eh}"
+  flavours="${LIBCXX_FLAVOURS:-noeh eh eh-pic}"
   # (up_to_date works out the stamp, this recipe's and the threaded libc's; the flavour keeps its own.)
   up_to_date libcxx "$repo/.cache/sysroot-threads/.built-from" || true
 else
@@ -70,7 +77,8 @@ prefix="${LIBCXX_PREFIX:-$sysroot}"
 want="$want $flavours $parts"
 # The programs in test/ (a "// build: <flags>" first line gives ossys-c++ more flags), compiled into
 # .cache/programs/cxx for the whole-stack tests to run inside OSSys (packages/personalities/test/
-# ports.test.ts, and test/run.ts on its own); the exceptions one is also /bin/posix/cxxtest in the
+# ports.test.ts, and test/run.ts on its own), and libcxxdyn.so, the library dyn.cpp loads (built
+# with -shared); the exceptions one is also /bin/posix/cxxtest in the
 # image, for the browser tests. Stripped, as a program that is shipped would be.
 build_tests() {
   [ -z "$threads" ] && [ -z "${LIBCXX_PREFIX:-}" ] || return 0
@@ -82,6 +90,8 @@ build_tests() {
     test="$dir/$(basename "$src" .cpp).wasm"
     flags=()
     if head -1 "$src" | grep -q '^// build: '; then read -r -a flags <<< "$(head -1 "$src" | sed 's|^// build: ||')"; fi
+    # (A library, built -shared: lib<name>.so, loaded by dyn.cpp and by programs/posix/cxxdltest.c.)
+    case " ${flags[*]-} " in *" -shared "*) test="$dir/$(basename "$src" .cpp).so" ;; esac
     lib="$prefix/lib"; case " ${flags[*]-} " in *" -pthread "*) lib="${OSSYS_SYSROOT_THREADS:-$repo/.cache/sysroot-threads}/lib" ;; esac
     # (A test that includes another, as threads-eh.cpp includes threads.cpp, is rebuilt when that changes.)
     newer=""
@@ -233,7 +243,8 @@ for flavour in $flavours; do
     # (Legacy is clang 23's default, said here so that a later clang's change of mind is not ours.)
     eh)   eh=(-fwasm-exceptions -mllvm -wasm-use-legacy-eh=true) libdir="$prefix/lib/eh" ;;
     eh-atomics) eh=(-fwasm-exceptions -mllvm -wasm-use-legacy-eh=true -matomics -mbulk-memory) libdir="$prefix/lib/eh-atomics" ;;
-    *) echo "port: libcxx: unknown flavour $flavour (noeh, eh, eh-atomics)" >&2; exit 1 ;;
+    eh-pic) eh=(-fwasm-exceptions -mllvm -wasm-use-legacy-eh=true -fPIC) libdir="$prefix/lib/eh-pic" ;;
+    *) echo "port: libcxx: unknown flavour $flavour (noeh, eh, eh-pic, eh-atomics)" >&2; exit 1 ;;
   esac
   obj="$build/$flavour"
   rm -f "$build/failed"
@@ -276,6 +287,17 @@ for flavour in $flavours; do
   if has abi; then archive libc++abi.a "$obj/abi"; fi
   if has unwind && [ "$flavour" != noeh ]; then archive libunwind.a "$obj/unwind"; fi
   if has cxx; then archive libc++.a "$obj/cxx"; fi
+  # The runtime as a library (see eh-pic above): every member, its default-visibility symbols exported
+  # (what a real libc++.so exports) and the personality routine (hidden in libc++abi for WebAssembly;
+  # a library's catch handlers call it), the C library and the rest imported from the program.
+  if [ "$flavour" = eh-pic ] && has abi && has unwind && has cxx; then
+    mkdir -p "$prefix/lib/shared"
+    "$CC" -pthread -dynamic -shared -fwasm-exceptions -O2 -o "$prefix/lib/shared/libc++.so" \
+      -Wl,--whole-archive "$libdir/libc++.a" "$libdir/libc++abi.a" "$libdir/libunwind.a" -Wl,--no-whole-archive \
+      -Wl,--export=__gxx_personality_wasm0
+    mkdir -p "$ports/out/usr/lib"
+    cp "$prefix/lib/shared/libc++.so" "$ports/out/usr/lib/libc++.so"
+  fi
 done
 
 # The headers go in last, so that a failed build leaves the old ones.
@@ -284,7 +306,7 @@ rm -rf "$prefix/include/c++"
 cp -r "$inc" "$prefix/include/c++"
 
 sizes=""
-for a in lib/libc++.a lib/libc++abi.a lib/eh/libc++.a lib/eh/libc++abi.a lib/eh/libunwind.a lib/eh-atomics/libc++.a; do
+for a in lib/libc++.a lib/libc++abi.a lib/eh/libc++.a lib/eh/libc++abi.a lib/eh/libunwind.a lib/eh-atomics/libc++.a lib/shared/libc++.so; do
   [ -f "$prefix/$a" ] && sizes="$sizes ${a#lib/} $(( $(stat -c %s "$prefix/$a") / 1024 )) KiB,"
 done
 [ -n "${LIBCXX_PREFIX:-}" ] || mark_built "$name"

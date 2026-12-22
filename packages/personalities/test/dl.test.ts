@@ -1,6 +1,7 @@
 // Dynamic linking on the whole stack in Node: dltest and
 // dltest-threads (programs/posix) load the libraries built from programs/posix/dl, through fork,
-// longjmp and threads; Python imports an extension module (fixtures/spam.c) built here.
+// longjmp and threads; Python imports an extension module (fixtures/spam.c) built here, and NumPy
+// and matplotlib, C and C++ modules with libc++.so.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -90,4 +91,51 @@ print(f"info import took {took * 1000:.1f} ms")
     console.log(out.split("\n").find((l) => l.startsWith("info ")));
     expect(verdict(out).join("\n")).toBe(`${suffix} spam${suffix} 42 5\n21\nraised\n[42] 4\n`);
   }, 60_000);
+});
+
+describe("NumPy and matplotlib in /bin/python (C and C++ extension modules, toolchains/ports/numpy and matplotlib)", () => {
+  let s: Stack;
+  beforeAll(async () => {
+    if (!existsSync(new URL(`${pythonLib}/site-packages/matplotlib/`, pythonOut))) throw new Error("NumPy and matplotlib are not built: pnpm ports numpy matplotlib");
+    s = await bootStack(pythonFiles());
+  }, 120_000);
+
+  it("computes, catches C++ exceptions turned into Python's, and draws a figure to a PNG", async () => {
+    const f = await s.root.openAtAsync("tmp/np.py", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(new TextEncoder().encode(`
+import time
+t = time.perf_counter()
+import numpy as np
+took = time.perf_counter() - t
+a = np.arange(6.0).reshape(2, 3)
+print(np.__version__, a.sum(), np.allclose(np.linalg.inv([[2.0, 1.0], [1.0, 1.0]]), [[1, -1], [-1, 2]]), np.fft.fft([1, 0, 0, 0]).real.tolist())
+try:
+    a.reshape(4, 4)
+except ValueError:
+    print("ValueError")
+t = time.perf_counter()
+import matplotlib, matplotlib.pyplot as plt, matplotlib._path
+took_mpl = time.perf_counter() - t
+try:
+    matplotlib._path.point_in_path("x", 1, None, None, False)
+except TypeError:
+    print("TypeError", matplotlib.get_backend())
+import kiwisolver
+x = kiwisolver.Variable("x"); solver = kiwisolver.Solver(); solver.addConstraint(x >= 3); solver.updateVariables()
+fig, ax = plt.subplots(figsize=(2, 1.5), dpi=50)
+ax.plot([0, 1, 2], [0, 1, 4]); ax.contourf(np.outer(np.arange(4.0), np.arange(4.0))); ax.set_title("Plot")
+fig.savefig("/tmp/plot.png")
+from PIL import Image
+im = Image.open("/tmp/plot.png")
+print(x.value(), im.size, im.mode)
+print(f"info import numpy took {took * 1000:.0f} ms, matplotlib {took_mpl * 1000:.0f} ms")
+`));
+    await f.value.dropAsync();
+    const out = await s.run("/bin/python -W ignore /tmp/np.py", 120_000);
+    console.log(out.split("\n").find((l) => l.startsWith("info ")));
+    expect(verdict(out).join("\n")).toBe(
+      "2.5.5 15.0 True [1.0, 1.0, 1.0, 1.0]\nValueError\nTypeError module://ossys.mpl\n3.0 (100, 75) RGBA\n",
+    );
+  }, 120_000);
 });

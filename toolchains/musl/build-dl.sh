@@ -2,6 +2,8 @@
 # Builds what dynamic linking adds to both sysroots:
 #   lib/libossys_dl.a  dlopen and its family for a program built with `ossys-cc -dynamic` (dl/dl.c)
 #   lib/dlpoll.o       linked into every library `ossys-cc -dynamic -shared` builds (dl/dlpoll.c)
+#   lib/libossys_cxxlpad.a  linked into a C++ library built with exceptions by `ossys-c++ -dynamic -shared`:
+#                      the catch handlers' context and _Unwind_CallPersonality, its own (dl/cxx-lpad.c)
 #   lib/libc.exports   what such a program exports of the C library: every global symbol it defines
 #                      (a response file for wasm-ld, --export-if-defined=NAME a line)
 #   lib/libossys_sjlj.a  setjmp and longjmp on WebAssembly exceptions, for a program built with
@@ -33,8 +35,11 @@ for flavour in "" -threads; do
   rm -f "$sysroot/lib/libossys_sjlj.a"
   "$ar" rcs "$sysroot/lib/libossys_sjlj.a" "$tmp/sjlj$flavour.o"
   "$WASI_SDK_PATH/bin/clang" "${flags[@]}" -fPIC -c toolchains/musl/dl/dlpoll.c -o "$sysroot/lib/dlpoll.o"
+  "$WASI_SDK_PATH/bin/clang" "${flags[@]}" -fPIC -c toolchains/musl/dl/cxx-lpad.c -o "$tmp/cxx-lpad$flavour.o"
+  rm -f "$sysroot/lib/libossys_cxxlpad.a"
+  "$ar" rcs "$sysroot/lib/libossys_cxxlpad.a" "$tmp/cxx-lpad$flavour.o"
   "$WASI_SDK_PATH/bin/llvm-nm" --defined-only --extern-only -j "$sysroot/lib/libc.a" "$sysroot/lib/libossys_dl.a" 2>/dev/null \
     | grep -v -e ':$' -e '^$' | sort -u | sed 's/^/--export-if-defined=/' > "$sysroot/lib/libc.exports"
 done
 echo "$want" > "$stamp"
-echo "sysroot: dynamic linking (libossys_dl.a, dlpoll.o, libc.exports) and libossys_sjlj.a in both sysroots"
+echo "sysroot: dynamic linking (libossys_dl.a, dlpoll.o, libossys_cxxlpad.a, libc.exports) and libossys_sjlj.a in both sysroots"

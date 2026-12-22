@@ -1575,10 +1575,10 @@ export class Posix {
    * not one with WebAssembly's exceptions (C++ built with them), whose clean-up
    * handlers catch everything and would run the destructors of every frame on the stack, as exit
    * must not. That one ends where it stands, whichever thread calls it (the kernel ends the process
-   * and every thread of it; nothing returns).
+   * and every thread of it; nothing returns). So does one that has loaded a C++ library that uses them.
    */
   #leave(code: number): never {
-    if (!("__cpp_exception" in this.#exports)) throw new PosixExit(code);
+    if (!("__cpp_exception" in this.#exports) && !this.#linker?.cppTag) throw new PosixExit(code);
     this.#syncAll();
     this.#o.core.exit(code);
     throw new PosixExit(code); // (not reached: the kernel has stopped this worker)
@@ -1592,7 +1592,7 @@ export class Posix {
    */
   uncaught(e: unknown): boolean {
     const wa = WebAssembly as unknown as { Exception?: new () => { is(tag: unknown): boolean }; Tag?: new () => unknown };
-    const tag = (this.#exports as unknown as Record<string, unknown>).__cpp_exception;
+    const tag = (this.#exports as unknown as Record<string, unknown>).__cpp_exception ?? this.#linker?.cppTag;
     if (!wa.Exception || !wa.Tag || !(e instanceof wa.Exception) || !(tag instanceof wa.Tag) || !e.is(tag)) return false;
     try { this.#fds.get(2)?.file.desc.write(utf8.encode(`${this.#o.args[0] ?? "program"}: terminating: a C++ exception was thrown and not caught\n`)); } catch { /* (ending anyway) */ }
     return true;

@@ -146,6 +146,8 @@ export class Linker {
   readonly #ctors: (() => void)[] = [];
   /** What went wrong last, for dlerror. */
   error = "";
+  /** C++'s exception tag, once a library that throws or catches is loaded (the program's or libc++.so's), for the personality. */
+  cppTag: WebAssembly.Tag | null = null;
 
   constructor(host: LinkerHost) { this.#h = host; }
 
@@ -368,7 +370,9 @@ export class Linker {
     if (!info) throw new Error("not a shared library (no dylink.0 section: build it with ossys-cc -dynamic -shared)");
     const origin = where.path.slice(0, where.path.lastIndexOf("/")) || "/";
     const theirs = info.runpath.map((d) => d.replace(/\$(ORIGIN|\{ORIGIN\})/g, origin));
-    const deps = info.needed.map((n) => this.#load(n, mode & ~(RTLD_GLOBAL | RTLD_NOLOAD), [...loading, where.path], theirs)!);
+    // (libc++.so, the C++ runtime as a library, is not loaded into a program that has the runtime itself: one copy.)
+    const needed = typeof this.#h.program.__cxa_throw === "function" ? info.needed.filter((n) => n !== "libc++.so") : info.needed;
+    const deps = needed.map((n) => this.#load(n, mode & ~(RTLD_GLOBAL | RTLD_NOLOAD), [...loading, where.path], theirs)!);
     // Its data, in memory of its own; its functions, after whatever the table holds now.
     let memoryBase = 0;
     if (info.memorySize > 0) {
@@ -469,10 +473,11 @@ export class Linker {
         else if (name === "__table_base") env[name] = i32(lib.saved.tableBase);
         else if (name === "__asyncify_state" || name === "__asyncify_data") env[name] = this.#asyncifyGlobal(name);
         else if (imp.kind === "tag") {
-          // (An exception tag, __cpp_exception or __c_longjmp: the program's, so that what one module throws another catches.)
-          const tag = p[name];
-          if (tag instanceof WebAssembly.Tag) env[name] = tag;
-          else fail?.(`the program has no exception tag ${name} (a library with exceptions needs a program built with them)`);
+          // (An exception tag, __cpp_exception or __c_longjmp: the program's, so that what one module throws another catches;
+          // in a program without it, that of the library that defines it, libc++.so's.)
+          const tag = p[name] instanceof WebAssembly.Tag ? p[name] : scope.map((l) => l?.exports[name]).find((t) => t instanceof WebAssembly.Tag);
+          if (tag) { env[name] = tag; if (name === "__cpp_exception") this.cppTag = tag; }
+          else fail?.(`the program has no exception tag ${name} (a library with exceptions needs a program built with them, or libc++.so)`);
         } else if (imp.kind === "function") {
           const owner = given?.get(name);
           // (A library Emscripten built is given the program's version of what differs from Emscripten's C library, where it has one.)

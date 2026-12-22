@@ -18,6 +18,8 @@
     "libcxx",
     "openmp",
     "python-sci",
+    "numpy",
+    "matplotlib",
     "xossys/build-all.sh",
     "xcursor-theme",
     "fonts-noto",

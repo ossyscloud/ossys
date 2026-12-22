@@ -1475,10 +1475,10 @@
   "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
  },
  "sweep/files#files/exists:/usr/local": {
-  "status": "fail",
+  "status": "pass",
   "class": "a",
   "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "note": "passes only because the harness makes /usr/local/lib for the dlopen tests' libraries (21 Dec 2026); the image itself still lacks the directory"
  },
  "sweep/files#files/exists:/usr/share/zoneinfo": {
   "status": "fail",

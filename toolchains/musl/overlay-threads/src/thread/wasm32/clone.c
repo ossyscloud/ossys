@@ -4,8 +4,10 @@
    running this program on the same memory. WebAssembly cannot enter a function on another stack,
    so the arguments go to the personality (ossys.thread_spawn), which has the kernel start the
    worker; that worker sets its stack pointer to `sp` and enters __ossys_thread_entry below. The
-   thread's thread-local storage (the linker's: __tls_base and the .tdata image) is a block carved
-   from the top of the stack musl gave, so it goes when the stack is unmapped.
+   thread's thread-local storage (the linker's: __tls_base and the .tdata image) is a block just
+   below its struct pthread (`tls`, the thread pointer), in musl's thread-local area, which
+   __set_thread_area.c made large enough for it: so it is inside the thread's mapping, apart from
+   its stack, and goes when the mapping is unmapped. The stack is all that musl gave.
 
    CLONE_PARENT_SETTID, CLONE_CHILD_CLEARTID: the personality writes the new thread's id to *ptid
    and, when the thread ends, clears *ctid and wakes whoever waits on it (pthread_join, and the
@@ -60,9 +62,9 @@ int __clone(int (*fn)(void *), void *stack, int flags, void *arg, ...)
 	va_end(ap);
 	size_t size = __builtin_wasm_tls_size(), align = __builtin_wasm_tls_align();
 	if (align < 16) align = 16;
-	uintptr_t block = ((uintptr_t)stack - size) & -(uintptr_t)align;
+	uintptr_t block = ((uintptr_t)tls - size) & -(uintptr_t)align;
 	struct __ossys_thread_start start = {
-		fn, arg, tls, (void *)block, block & -16, flags,
+		fn, arg, tls, (void *)block, (uintptr_t)stack & -16, flags,
 		flags & CLONE_PARENT_SETTID ? ptid : 0, flags & CLONE_CHILD_CLEARTID ? ctid : 0,
 	};
 	return __ossys_thread_spawn(&start);

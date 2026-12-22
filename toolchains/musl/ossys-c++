@@ -24,7 +24,20 @@
 # on WebAssembly exceptions, with or without C++'s, and no Asyncify (so no fork, and THE LIMIT above
 # does not arise).
 #
-# -pthread: the threaded flavour (the recipe with OSSYS_PORT_THREADS=1). -dynamic: not yet.
+# -pthread: the threaded flavour (the recipe with OSSYS_PORT_THREADS=1).
+#
+# -dynamic (ADR 0041's note of 22 Dec 2026): one copy of the C++ runtime in a process, whoever loads
+# what. A program built `-dynamic` has the whole runtime linked in, with exceptions (the eh flavour,
+# whether or not its own code uses them, since a library it loads may), and exports it as it
+# exports the C library. A library (`-dynamic -shared`, objects -fPIC) carries none of it: with
+# -pthread it names lib/shared/libc++.so (the runtime as a library, the recipe's eh-pic flavour;
+# /usr/lib/libc++.so in the image) as what it needs, which the loader loads for a program that is
+# not C++ itself (Python) and leaves alone for one that has the runtime already; without threads it
+# names nothing and loads only into a C++ program. A library built with exceptions gets its catch
+# handlers' context from libossys_cxxlpad.a (dl/cxx-lpad.c): a thread-local variable cannot be
+# imported from another module. Exceptions, RTTI and dynamic_cast work across the boundary (the
+# exception tag and the type_info objects of the runtime are the one runtime's, and a type's
+# type_info that several modules define is taken from the first, as ELF takes it).
 # A .c file is compiled as C, not as C++ as clang++ would.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -49,10 +62,8 @@ for arg in "$@"; do
     *) args+=("$arg") ;;
   esac
 done
-if [ "$link" = 1 ] && [ -n "$dynamic" ]; then
-  echo "ossys-c++: -dynamic is not supported for C++ yet" >&2
-  exit 1
-fi
+library=""
+if [ -n "$dynamic" ]; then for arg in "$@"; do [ "$arg" = -shared ] && library=1; done; fi
 
 sysroot="${OSSYS_SYSROOT:-$root/.cache/sysroot}"
 [ -n "$threads" ] && sysroot="${OSSYS_SYSROOT_THREADS:-$root/.cache/sysroot-threads}"
@@ -77,7 +88,22 @@ fi
 # here, and libc++'s own <stdlib.h>, <math.h> and the rest must be found before the C library's.
 # (They come after the program's own -I directories. The headers mark themselves as system ones.)
 [ "$stdinc" = 1 ] && args+=(-I"$prefix/include/c++/v1")
-if [ "$link" = 1 ] && [ "$stdlib" = 1 ]; then
+if [ "$link" = 1 ] && [ -n "$dynamic" ]; then
+  # (The steps after linking are told of exceptions whatever the program's own code does: the runtime has them.)
+  export OSSYS_CC_EXCEPTIONS=1
+  if [ -n "$library" ]; then
+    args+=(-L"$sysroot/lib" -lossys_cxxlpad)
+    if [ -n "$threads" ] && [ "$stdlib" = 1 ]; then
+      [ -f "$prefix/lib/shared/libc++.so" ] || { echo "ossys-c++: no $prefix/lib/shared/libc++.so: run toolchains/ports/libcxx/build.sh with OSSYS_PORT_THREADS=1" >&2; exit 1; }
+      args+=("$prefix/lib/shared/libc++.so")
+    fi
+  elif [ "$stdlib" = 1 ]; then
+    libdir="$prefix/lib/eh"
+    [ -f "$libdir/libc++abi.a" ] || { echo "ossys-c++: $libdir has no C++ library of this flavour" >&2; exit 1; }
+    # (The personality routine is hidden in libc++abi for WebAssembly; a library's catch handlers call it.)
+    args+=(-L"$libdir" -Wl,--whole-archive -lc++ -lc++abi -lunwind -Wl,--no-whole-archive -Wl,--export=__gxx_personality_wasm0)
+  fi
+elif [ "$link" = 1 ] && [ "$stdlib" = 1 ]; then
   [ -f "$libdir/libc++abi.a" ] || { echo "ossys-c++: $libdir has no C++ library of this flavour" >&2; exit 1; }
   # (ossys-cc puts the C library after these.)
   args+=(-L"$libdir" "${libs[@]}")

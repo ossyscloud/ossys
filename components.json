@@ -2,7 +2,7 @@
   "$comment": "The components OSSys is built with (`pnpm components`): each one's repository, the commit it is pinned at, its licence, whether the base needs it, and the components it builds on. `commit` is null while a component is in this tree, at `path`.",
   "ossys-gnu": {
     "repository": "https://github.com/ossyscloud/ossys-gnu",
-    "commit": "eb5117e20d09d8decb937e7dabbd329ede7045b2",
+    "commit": "df76a52939e37b73ea17abc87f3e23d2f0302f11",
     "licence": "GPL-3.0-or-later",
     "required": true,
     "needs": [
