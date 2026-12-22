@@ -105,6 +105,21 @@ describe("HostFS", () => {
     expect([got.length, printing]).toEqual([1, [["report.txt", "%PDF-", true]]]);
   });
 
+  it("keeps the writer in its last close until the job is offered (lpr ends at once, and the Wimp looks at it and its parents)", async () => {
+    let offered!: () => void;
+    const tree = new HostTree(() => new Promise<void>((done) => { offered = done; }));
+    const root = new HostDir(tree, []);
+    const job = await value<FsDescriptorImpl & { drop(): void | Promise<void> }>(root.openAt("print/job.pdf", F.write | F.create | F.truncate, 0o600));
+    await value(job.write(utf8.encode("%PDF-"), caller));
+    let closed = false;
+    const close = Promise.resolve(job.drop()).then(() => { closed = true; });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(closed).toBe(false);
+    offered();
+    await close;
+    expect(closed).toBe(true);
+  });
+
   it("reads a connected folder live, and writes it only when connected for writing", async () => {
     const tree = new HostTree(() => {});
     const root: FsDescriptorImpl = new HostDir(tree, []);

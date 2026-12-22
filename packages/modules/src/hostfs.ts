@@ -141,8 +141,8 @@ class DownloadFile implements FsDescriptorImpl {
   readonly #opened = Date.now();
   readonly name: string;
   readonly ino: bigint;
-  readonly done: (file: DownloadFile, blob: Blob, writer: number, since: number) => void;
-  constructor(name: string, ino: bigint, done: (file: DownloadFile, blob: Blob, writer: number, since: number) => void) { this.name = name; this.ino = ino; this.done = done; }
+  readonly done: (file: DownloadFile, blob: Blob, writer: number, since: number) => void | Promise<void>;
+  constructor(name: string, ino: bigint, done: (file: DownloadFile, blob: Blob, writer: number, since: number) => void | Promise<void>) { this.name = name; this.ino = ino; this.done = done; }
   get size() { return this.#size; }
   write(data: Uint8Array, caller: Caller): Result<number, FsErrno> {
     if (caller.kind === "process") this.#writer = caller.id;
@@ -155,10 +155,12 @@ class DownloadFile implements FsDescriptorImpl {
   seek() { return err<FsErrno>("spipe"); }
   stat() { return ok<FsStat>({ kind: "regular", size: BigInt(this.#size), mtimeNs: ns(Date.now()), mode: 0o200, ino: this.ino, dev: DEV, nlink: 1 }); }
   read() { return err<FsErrno>("badf"); }
-  drop(): void {
+  // (The last close waits for this: the writer is kept in its close until the Wimp has looked at it and the processes
+  // it came from, which it cannot do once the writer has ended and been reaped: lpr ends at once after its close.)
+  drop(): void | Promise<void> {
     const blob = new Blob(this.#pieces as BlobPart[], { type: "application/octet-stream" });
     this.#pieces = [];
-    this.done(this, blob, this.#writer, this.#opened);
+    return this.done(this, blob, this.#writer, this.#opened);
   }
   readDir = notDir.readDir; openAt = notDir.openAt; statAt = notDir.statAt; createDirAt = notDir.createDirAt; unlinkAt = notDir.unlinkAt; removeDirAt = notDir.removeDirAt;
   renameAt = notDir.renameAt; setTimeAt = notDir.setTimeAt; setModeAt = notDir.setModeAt; getTerminal = notDir.getTerminal; setTerminal = notDir.setTerminal; waitReadable = notDir.waitReadable; statFs = notDir.statFs;
@@ -174,7 +176,7 @@ type Outbox = "downloads" | "print";
 const OUTBOXES = new Set<string>(["downloads", "print"]);
 
 /** What a download (or, with `print`, a job to print) is, as the page is told of it: for tests (and for a host with no page), whatever is given in its place. */
-export type DownloadSink = (name: string, blob: Blob, writer: number, since: number, print?: boolean) => void;
+export type DownloadSink = (name: string, blob: Blob, writer: number, since: number, print?: boolean) => void | Promise<void>;
 
 /**
  * The tree under /host. One of these is the filing system; its directories are views of it at a path. CloudFS makes
@@ -357,7 +359,7 @@ export class HostTree {
       if (this.writing.has(key)) return err("busy");
       const file = new DownloadFile(name, this.ino(key), (w, blob, writer, since) => {
         if (this.writing.get(key) === w) this.writing.delete(key);
-        this.downloaded(name, blob, writer, since, parts[0] === "print");
+        return this.downloaded(name, blob, writer, since, parts[0] === "print");
       });
       this.writing.set(key, file);
       return ok(file);
@@ -500,7 +502,7 @@ export class HostDir implements FsDescriptorImpl {
 export default {
   manifest: {
     // In a worker of its own: the user's files are read there, by the browser, and nothing in it can hold up the kernel.
-    title: "HostFS", version: "0.1.8", kind: "js", entry: "modules/hostfs", isolation: "worker",
+    title: "HostFS", version: "0.1.9", kind: "js", entry: "modules/hostfs", isolation: "worker",
     exports: ["ossys:fs/host@0.1.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19"],
   },
   async init(ctx) {
@@ -513,9 +515,11 @@ export default {
       if (!port) return;
       const t = ++token;
       port.post({ op: print ? "print" : "download", token: t, name, blob });
-      // The Wimp says whether the user acted on the writer just now; if not, the page asks before saving.
+      // The Wimp says whether the user acted on the writer just now; if not, the page asks before saving. The writer's
+      // close waits for it (a second at most), so that the writer is still there when the Wimp looks at it.
       wimp ??= (ctx.lookup("ossys:desktop/wimp@0.19") as Promise<DesktopWimp>).catch(() => null);
-      void wimp.then((w) => w?.offerDownloadAsync(name, t, writer, BigInt(since))).catch((e: unknown) => ctx.log(`a download was not offered: ${String(e)}`, 4));
+      const offered = wimp.then((w) => w?.offerDownloadAsync(name, t, writer, BigInt(since))).then(() => {}, (e: unknown) => ctx.log(`a download was not offered: ${String(e)}`, 4));
+      return Promise.race([offered, new Promise<void>((done) => setTimeout(done, 1000))]);
     });
     // A file dragged out of a viewer: read whole, if it is small enough, for the page to make a URL of before the drag starts.
     const readOut = async (path: string, most: number): Promise<Blob | null> => {
