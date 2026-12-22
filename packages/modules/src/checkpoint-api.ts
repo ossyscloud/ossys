@@ -62,7 +62,12 @@ export interface CheckpointApi {
   thaw(store: SnapshotStore, how: { parent?: number; terminal?(rdev: bigint, described: unknown): Promise<bigint | null>; tag?: string; progress?(done: number, all: number): void }): Promise<Thawed>;
   /** A file of the snapshot, sealed with AES-256-GCM under `key`: a fresh nonce for each write, `label` as associated data. */
   sealed(path: string, key: Uint8Array, label: string): SnapshotStore;
+  /** A file as it is, unsealed (where the Wimp takes the Filer's archive of a session's files from, and puts it back). */
+  plain(path: string): SnapshotStore;
 }
+
+/** What a sealed store's read says of a file that is not sealed (as a session's `files` was before OSSys 1.4). */
+export const NOT_SEALED = "it is not a sealed snapshot";
 
 const apis = new WeakMap<object, CheckpointApi>();
 /** The Checkpoint module offers itself to the other modules of the system whose modules share `host`. */

@@ -95,6 +95,48 @@ describe("HttpFs", () => {
     expect(new TextDecoder().decode(w.store.get(file.hash)!)).toBe("content");
   });
 
+  it("sweeps the cache of what the image no longer names, once per manifest, and a removed entry is only a miss (format 5)", async () => {
+    const inner = JSON.stringify({ format: 5, piece: "lib", files: { "lib/a": { hash: hash("aa"), size: 2, mode: 0o644 } }, links: {}, bundles: {}, pieces: {} });
+    const manifest = JSON.stringify({ format: 5, files: { top: { hash: hash("t"), size: 1, mode: 0o644 } }, pieces: { lib: { hash: hash(inner), size: inner.length } } });
+    const blobs = new Map([[hash("t"), "t"], [hash("aa"), "aa"], [hash(inner), inner]]);
+    const store = new Map<string, Uint8Array>();
+    const fetched: string[] = [];
+    const cache: BlobCache = { get: async (n) => store.get(n) ?? null, put: async (n, d) => { store.set(n, d); }, names: async () => [...store.keys()], remove: async (n) => { store.delete(n); } };
+    const make = () => new HttpFs({ base: "http://img.test/img/", log: () => {}, cache, fetch: (async (url: URL) => {
+      const path = new URL(url).pathname;
+      fetched.push(path);
+      if (path.endsWith("manifest.json")) return new Response(manifest);
+      const body = blobs.get(path.replace("/img/blobs/", ""));
+      return body === undefined ? new Response("", { status: 404 }) : new Response(body);
+    }) as typeof fetch });
+    // An earlier release's blob, and the piece's file kept by a release whose piece is not kept.
+    store.set(hash("old"), enc("old"));
+    store.set(hash("aa"), enc("aa"));
+    store.set(hash("t"), enc("t"));
+    store.set("manifest.json", enc("{}"));
+    const fs = make();
+    await fs.load();
+    expect(await fs.sweep()).toBe(1);
+    expect([...store.keys()].sort()).toEqual([hash("aa"), hash(inner), hash("t"), "manifest.json", "swept"].sort());
+    // Same manifest again: nothing is listed or fetched.
+    fetched.length = 0;
+    const again = make();
+    await again.load();
+    fetched.length = 0;
+    expect(await again.sweep()).toBe(-1);
+    expect(fetched).toEqual([]);
+    // A named blob that the browser took away is a miss: fetched again, never an error.
+    store.delete(hash("aa"));
+    expect(new TextDecoder().decode(await again.blob({ hash: hash("aa"), size: 2, mode: 0o644 }))).toBe("aa");
+    // A failing piece stops a sweep with nothing removed.
+    store.delete("swept");
+    store.set(hash("old2"), enc("old2"));
+    store.delete(hash(inner));
+    blobs.delete(hash(inner));
+    expect(await make().load().then(async () => { const f = make(); await f.load(); return f.sweep(); })).toBe(-1);
+    expect(store.has(hash("old2"))).toBe(true);
+  });
+
   it("fetches a bundled file with the rest of its bundle, in one request, keeps the bundle whole, and falls back to the file alone (format 4)", async () => {
     const files: Record<string, { hash: string; size: number; mode: number; bundle?: string }> = {
       "inc/a.h": { hash: hash("aa"), size: 2, mode: 0o644, bundle: "inc" },

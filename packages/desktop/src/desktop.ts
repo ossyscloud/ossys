@@ -31,6 +31,8 @@ const KEPT_KEY = "ossys-theme-kept";
 const REDUCE_MOTION = "(prefers-reduced-motion: reduce)";
 /** How long the desktop has been up before the page begins to keep, for the next visit, the files of the look it fetched. */
 const KEEP_AFTER_MS = 5000;
+/** After the desktop is shown, how long before the cache is swept of what the image no longer names (ImageStore's sweep): use first, tidiness later. */
+const SWEEP_AFTER_MS = 30000;
 /** The SHA-256 of the image manifest this build was made with (vite.config.ts): offline, the look reads only that one. "" on the dev server. */
 const BUILT_IMAGE = (import.meta.env as Record<string, string | undefined>).OSSYS_IMAGE ?? "";
 /** (One at a time, in the order asked: a theme dropped and one kept just after must not finish the other way round.) */
@@ -1840,9 +1842,11 @@ export class Desktop {
           }
           keeping = false;
         };
-        const cache = { get: kept.get, put: async (name: string, data: Uint8Array) => { waiting.push([name, data]); void keep(); } };
+        const cache = { get: kept.get, put: async (name: string, data: Uint8Array) => { waiting.push([name, data]); void keep(); }, ...(kept.names && kept.remove ? { names: kept.names, remove: kept.remove } : {}) };
         const image = new ImageStore({ base: new URL("/img/", location.href).href, cache, fetch: (...a) => fetch(...a), log: (m) => console.log(`[look] ${m}`), keepManifest: false, ...(BUILT_IMAGE ? { image: BUILT_IMAGE } : {}) });
         await image.load();
+        // Once per changed manifest, late, a step at a time when idle: what earlier releases left in the cache goes.
+        void this.#shown.then(() => pause(SWEEP_AFTER_MS)).then(() => image.sweep(async () => { while (keeping) await pause(200); await idle(); })).catch(() => {});
         return image;
       } catch (e) {
         console.warn("the desktop's look: the image could not be read", e);

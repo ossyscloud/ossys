@@ -7,6 +7,8 @@ import envModule from "../src/env.ts";
 import fileswitch from "../src/fileswitch.ts";
 import memfs from "../src/memfs.ts";
 import wimpModule from "../src/wimp.ts";
+import checkpointModule from "../src/checkpoint.ts";
+import { keySource } from "../src/checkpoint-api.ts";
 import { here } from "./fixtures/here.ts";
 
 /** (Env has a worker of its own: installed here, in the kernel's.) */
@@ -843,6 +845,47 @@ describe("Wimp", () => {
     await wimp.setOptionAsync("system.suspend-state", "done");
     expect(await asked).toEqual({ ok: true, value: true });
     expect(host.displayed.slice(-2)).toEqual([{ type: "option", name: "system.suspended", value: "Work" }, { type: "power", restart: false }]);
+  });
+
+  it("a session's files are sealed for the Filer under the account's key, opened whole or refused", async () => {
+    let c!: Client;
+    await kernel.install({
+      manifest: { title: "Files", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+      init: (ctx) => { c = ctx.client; return {}; },
+    });
+    await kernel.install(checkpointModule);
+    const key = crypto.getRandomValues(new Uint8Array(32));
+    keySource(host, async () => key);
+    const r = await (await c.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+    if (!r.ok) throw new Error(r.error);
+    const root = r.value, dir = "home/!Boot/snapshots/Work";
+    const put = async (path: string, bytes: Uint8Array) => { const f = await root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o600); if (!f.ok) throw new Error(f.error); await f.value.writeAsync(bytes); await f.value.dropAsync(); };
+    const get = async (path: string) => { const f = await root.openAtAsync(path, FsOpenFlags.read, 0); if (!f.ok) return null; const b = await f.value.readAsync(1 << 16); await f.value.dropAsync(); return (b as { value: Uint8Array }).value; };
+    for (const d of ["tmp", "home", "home/!Boot", "home/!Boot/snapshots", dir]) await root.createDirAtAsync(d, 0o755);
+    const ask = async (what: string) => { await wimp.setOptionAsync("system.session-files", what); return wimp.getOptionAsync("system.session-files"); };
+    const archive = utf8.encode("OSSYS-FILES 1\nv 4\n/tmpf 644 0 0 6 6 0\nmarker@0 6\nhello\n@-\ne\n");
+    // Sealed beside the last; nothing of the archive (a name, a file's contents) can be read in it; the plain copy gone.
+    await put("tmp/.session-files", archive);
+    expect(await ask("seal 1 Work")).toBe("1 ");
+    const sealed = (await get(`${dir}/files.new`))!;
+    expect(new TextDecoder().decode(sealed.subarray(0, 15))).toBe("OSSYS-SEALED 1\n");
+    expect(Buffer.from(sealed).includes("marker") || Buffer.from(sealed).includes("hello")).toBe(false);
+    expect(await get("tmp/.session-files")).toBeNull();
+    // Opened again whole, once put in place; refused under another session's name, with a byte changed, or unsealed.
+    await root.renameAtAsync(`${dir}/files.new`, `${dir}/files`);
+    expect(await ask("open 2 Work")).toBe("2 ");
+    expect(await get("tmp/.session-files")).toEqual(archive);
+    await root.createDirAtAsync("home/!Boot/snapshots/Play", 0o755);
+    await put("home/!Boot/snapshots/Play/files", sealed);
+    await root.unlinkAtAsync("tmp/.session-files");
+    expect(await ask("open 3 Play")).toBe("3 it could not be opened with this account's key");
+    const flipped = sealed.slice();
+    flipped[40] = flipped[40]! ^ 1;
+    await put(`${dir}/files`, flipped);
+    expect(await ask("open 4 Work")).toBe("4 it could not be opened with this account's key");
+    await put(`${dir}/files`, archive);
+    expect(await ask("open 5 Work")).toBe("5 they were kept unsealed, by an OSSys before 1.4, and are not put back");
+    expect(await get("tmp/.session-files")).toBeNull();
   });
 
   it("before the session ends, programs with work to lose are asked; an objection stops it", async () => {

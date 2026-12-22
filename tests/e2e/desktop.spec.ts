@@ -861,7 +861,10 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(page.locator("#sessions .lost")).toHaveCount(0);
     expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).toContain('"name":"Test session"');
     expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).toMatch(/"modules": \["OPFSFS [\d.]+"\]/);
-    expect(dropbox.text("/!Boot/snapshots/Test session/files")).toMatch(/^OSSYS-FILES 1\n/);
+    // The memory volumes' files, sealed as the processes are: nothing of them can be read, but with the key and this name.
+    expect(dropbox.text("/!Boot/snapshots/Test session/files")).toMatch(/^OSSYS-SEALED 1\n/);
+    expect(dropbox.text("/!Boot/snapshots/Test session/files")).not.toContain("notes.txt");
+    expect(new TextDecoder().decode((await openDev(dropbox.files.get("/!boot/snapshots/test session/files")!.data, "Test session/files")).subarray(0, 14))).toBe("OSSYS-FILES 1\n");
     // The frozen processes, sealed under the account's key (the development server's own here); the screens only there.
     expect(dropbox.text("/!Boot/snapshots/Test session/processes")).toMatch(/^OSSYS-SEALED 1\n/);
     expect(dropbox.text("/!Boot/snapshots/Test session/processes")).not.toContain("count-3");
@@ -994,6 +997,16 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
   }
 });
 
+/** The development server's key for suspended sessions (`DEV_KEY` in packages/desktop/src/sessions.ts), and a file sealed and opened with it as the Wimp seals a session's parts. */
+const devKey = () => crypto.subtle.importKey("raw", Buffer.from("b3NzeXMtZGV2ZWxvcG1lbnQta2V5LW5vdC1zZWNyZXQ", "base64url"), "AES-GCM", false, ["encrypt", "decrypt"]);
+const sealDev = async (text: string, label: string) => {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(label) }, await devKey(), new TextEncoder().encode(text)));
+  return Buffer.concat([Buffer.from("OSSYS-SEALED 1\n"), iv, shut]);
+};
+const openDev = async (sealed: Uint8Array, label: string) =>
+  new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.slice(15, 27), additionalData: new TextEncoder().encode(label) }, await devKey(), sealed.slice(27)));
+
 /** What a suspended session keeps in the stand-in for Dropbox: every file of its directory. */
 const keptBytes = (dropbox: FakeDropbox, name: string) =>
   [...dropbox.files].filter(([path]) => path.startsWith(`/!boot/snapshots/${name.toLowerCase()}/`)).reduce((n, [, f]) => n + f.data.length, 0);
@@ -1013,7 +1026,7 @@ test("a session chosen as the start's is resumed without the chooser, kept after
     await page.addInitScript(() => new MutationObserver(() => { if (document.querySelector("#sessions .list")) (window as unknown as { listed: boolean }).listed = true; }).observe(document, { subtree: true, childList: true }));
     // A session kept (its files: /tmp/marker), and a browser's Choices that chose it.
     dropbox.touch("/!Boot/snapshots/Mine/session.json", JSON.stringify({ format: 2, name: "Mine", time: Date.UTC(2026, 11, 14, 9, 30), tasks: [], resume: [] }));
-    dropbox.touch("/!Boot/snapshots/Mine/files", "OSSYS-FILES 1\nv 4\n/tmpf 644 0 0 6 6 0\nmarker@0 6\nhello\n@-\ne\n");
+    dropbox.touch("/!Boot/snapshots/Mine/files", await sealDev("OSSYS-FILES 1\nv 4\n/tmpf 644 0 0 6 6 0\nmarker@0 6\nhello\n@-\ne\n", "Mine/files"));
     dropbox.touch("/!Boot/snapshots/Mine/processes", "x".repeat(40_000));
     dropbox.touch("/!Boot/Choices/Boot.json", JSON.stringify({ "sessions.start": "resume Mine" }));
     await boot(page);

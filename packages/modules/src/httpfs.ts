@@ -281,7 +281,7 @@ class ImageDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "HTTPFS", version: "0.8.0", kind: "js", entry: "modules/httpfs", isolation: "kernel",
+    title: "HTTPFS", version: "0.8.1", kind: "js", entry: "modules/httpfs", isolation: "kernel",
     exports: ["ossys:fs/filesystem@0.8.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {

@@ -5,7 +5,7 @@
 import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFormOptions, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand } from "./screen.ts";
-import { checkpointOf, snapshotKey, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
+import { checkpointOf, NOT_SEALED, snapshotKey, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
 import { readFile } from "./launch.ts";
 import { createTerminal, deviceNumber, terminalsOf, TTY_INO, type Terminal } from "./tty.ts";
 
@@ -73,6 +73,13 @@ const SESSION_ID = "ossys:desktop/session@0.6.0";
 const QUIET_EVENTS = new Set(["pointer", "theme-values", "rasterised", "time-zone", "system", "options", "applet-size", "starting-over", "update-ready", "frame-state", "window-tasks"]);
 /** Where suspended sessions are kept; each session's frozen processes are `processes` in its directory, sealed. */
 const SNAPSHOTS = "/home/!Boot/snapshots";
+/** A session's parts sealed under the account's key. */
+const SEALED_PARTS = ["processes", "files"] as const;
+type SealedPart = (typeof SEALED_PARTS)[number];
+/** Where the Filer's archive of a session's files is, unsealed, while the Wimp seals it or once it has opened it: a memory volume's, never /home's (the Filer leaves it out of the archive). */
+const FILES_PLAIN = "/tmp/.session-files";
+/** How the Filer asks for a session's files to be sealed or opened, and is answered (`sessionFiles`). */
+const FILES_OPTION = "system.session-files";
 /** How long a Terminal's processes have to come to a wait when a session is suspended. */
 const FREEZE_MS = 2000;
 /** A session's name: a leaf name of SNAPSHOTS. */
@@ -101,7 +108,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.39.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.39.3", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.35.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1439,13 +1446,43 @@ export default {
       };
     };
     /**
-     * A session's frozen processes, as a thaw reads them: `processes`, or, where that will not open, `processes.renamed`
-     * (sealed for this name by `reseal` and not yet put in its place when a rename stopped).
+     * A session's sealed part (its frozen processes, or its files) as a thaw or the Filer reads it: `processes`, or, where
+     * that will not open, `processes.renamed` (sealed for this name by `reseal` and not yet put in its place when a
+     * rename stopped).
      */
-    const processesOf = (api: CheckpointApi, name: string, key: Uint8Array): SnapshotStore => {
-      const kept = api.sealed(`${SNAPSHOTS}/${name}/processes`, key, `${name}/processes`);
-      const renamed = api.sealed(`${SNAPSHOTS}/${name}/processes.renamed`, key, `${name}/processes`);
+    const keptOf = (api: CheckpointApi, name: string, key: Uint8Array, part: SealedPart = "processes"): SnapshotStore => {
+      const kept = api.sealed(`${SNAPSHOTS}/${name}/${part}`, key, `${name}/${part}`);
+      const renamed = api.sealed(`${SNAPSHOTS}/${name}/${part}.renamed`, key, `${name}/${part}`);
       return { write: (bytes) => kept.write(bytes), read: () => kept.read().catch((e: unknown) => renamed.read().catch(() => { throw e; })) };
+    };
+    /**
+     * A session's `files` (the Filer's archive of the memory volumes) sealed as its `processes` are, under the account's
+     * key with "<name>/files" as associated data, since no process may have the key: "seal" takes the archive the Filer
+     * wrote to FILES_PLAIN and writes it sealed beside the last (`files.new`, stored before this answers), for the Filer to
+     * put in place with the rest; "open" opens `files` (or `files.renamed`) whole, so that one changed is refused before
+     * anything is put back, into FILES_PLAIN for the Filer to read. FILES_PLAIN is removed once read. "" or why not. An
+     * archive kept unsealed (before OSSys 1.4) is refused, as a snapshot of an earlier format is.
+     */
+    const sessionFiles = async (how: string, name: string): Promise<string> => {
+      if (!SESSION_NAME.test(name)) return "it has no name a session may have";
+      const key = await snapshotKey(ctx.host);
+      if (typeof key === "string") return key;
+      const api = await checkpoint();
+      if (typeof api === "string") return api;
+      try {
+        if (how === "seal") {
+          const bytes = await api.plain(FILES_PLAIN).read().finally(() => unlink(FILES_PLAIN));
+          await api.sealed(`${SNAPSHOTS}/${name}/files.new`, key, `${name}/files`).write(bytes);
+        } else {
+          const bytes = await keptOf(api, name, key, "files").read();
+          await unlink(FILES_PLAIN);
+          await api.plain(FILES_PLAIN).write(bytes);
+        }
+        return "";
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e);
+        return why === NOT_SEALED ? "they were kept unsealed, by an OSSys before 1.4, and are not put back" : why;
+      }
     };
     /** Removes a file, if it is there. */
     const unlink = async (path: string) => {
@@ -1930,6 +1967,15 @@ export default {
             // (And a checkpoint asked for, by the Filer when one is due: the session kept under this name, and carrying
             // on. Not kept as an option. Anyone may ask: nothing ends, and one is made at a time.)
             if (name === "system.checkpoint") { void keepSession(value, false).catch(() => {}); return; }
+            // (And a session's files sealed or opened for the Filer, "seal|open <n> <name>": answered once done as the
+            // option's value, "<n> " and "" or why not. Not kept as asked.)
+            if (name === FILES_OPTION) {
+              const [how, n, ...rest] = value.split(" ");
+              if ((how !== "seal" && how !== "open") || !n) return;
+              options.set(name, `${n} ${await sessionFiles(how, rest.join(" "))}`);
+              optionSet(name);
+              return;
+            }
             // (And Leave chosen where the page asked about being left: its own word back, for it to go.)
             if (name === "system.leave") return display?.send({ type: "option", name, value });
             // (And the sessions kept, for the page's chooser, and how the resume chosen there goes.)
@@ -2157,7 +2203,7 @@ export default {
             const made: { win: Window; shell: number }[] = [];
             let thawed;
             try {
-              thawed = await api.thaw(processesOf(api, name, key), {
+              thawed = await api.thaw(keptOf(api, name, key), {
                 ...(caller.kind === "process" ? { parent: caller.id } : {}), tag: "", progress: thawing("terminal"),
                 terminal: async (_rdev, described) => {
                   const d = described as { number: number; was: number; title: string; cols: number; rows: number; shell: number; screen: string } | null;
@@ -2181,24 +2227,31 @@ export default {
             return ok(out);
           },
           async reseal(name, newName) {
-            // A rename's first step: the frozen processes sealed again for the new
-            // name, beside the old seal, which stays until the Filer has moved the directory. Nothing else changes here.
+            // A rename's first step: the frozen processes and the files sealed again for the new name, each beside its
+            // old seal ("<part>.renamed"), which stays until the Filer has moved the directory. Nothing else changes here.
             if (!SESSION_NAME.test(name) || !SESSION_NAME.test(newName)) return err("invalid");
-            const from = `${SNAPSHOTS}/${name}/processes`, to = `${SNAPSHOTS}/${name}/processes.renamed`;
             const root = await fs.rootAsync();
             if (!root.ok) return err("invalid");
-            const there = await root.value.statAtAsync(from.slice(1)).finally(() => void root.value.dropAsync().catch(() => {}));
-            if (!there.ok) return err("invalid");
+            const parts: SealedPart[] = [];
+            try {
+              for (const part of SEALED_PARTS) if ((await root.value.statAtAsync(`${SNAPSHOTS}/${name}/${part}`.slice(1))).ok) parts.push(part);
+            } finally { void root.value.dropAsync().catch(() => {}); }
+            if (parts.length === 0) return err("invalid");
             const key = await snapshotKey(ctx.host);
             if (typeof key === "string") return ok(key);
             const api = await checkpoint();
             if (typeof api === "string") return ok(api);
-            try {
-              const bytes = await processesOf(api, name, key).read();
-              await api.sealed(to, key, `${newName}/processes`).write(bytes);
-            } catch (e) {
-              await unlink(to);
-              return ok(e instanceof Error ? e.message : String(e));
+            for (const part of parts) {
+              try {
+                const bytes = await keptOf(api, name, key, part).read();
+                await api.sealed(`${SNAPSHOTS}/${name}/${part}.renamed`, key, `${newName}/${part}`).write(bytes);
+              } catch (e) {
+                const why = e instanceof Error ? e.message : String(e);
+                // (Files an earlier OSSys kept unsealed move as they are: a resume refuses them wherever they are.)
+                if (part === "files" && why === NOT_SEALED) continue;
+                for (const p of parts) await unlink(`${SNAPSHOTS}/${name}/${p}.renamed`);
+                return ok(why);
+              }
             }
             return ok("");
           },
@@ -2213,7 +2266,7 @@ export default {
             const giveBack = await resumeServices(name);
             try {
               // Their windows, icons and events first, made by the Wimp's part as each process's objects are; then the processes.
-              const thawed = await api.thaw(processesOf(api, name, key), {
+              const thawed = await api.thaw(keptOf(api, name, key), {
                 ...(caller.kind === "process" ? { parent: caller.id } : {}), tag: "program", progress: thawing("program"),
                 // (The console a program the Filer started had: the caller's again, shown only if it was.)
                 terminal: async (_rdev, described) => {

@@ -6,7 +6,10 @@
                    the highest pid among them), with "config" (what of the system differed from the system as boot and
                    /home/!Boot left it), "volumes" (the memory volumes kept) and "left" (what in them was left out);
      files         the memory volumes' files (the MemFS volumes mounted: /tmp, and /home's own while it was moved to
-                   /home/.unsaved), in the archive described below;
+                   /home/.unsaved), in the archive described below, sealed as `processes` is (since 22 Dec 2026, OSSys
+                   1.4): this program writes the archive to PLAIN, on /tmp, and the Wimp seals it into the snapshot's
+                   directory, and at a resume opens it whole into PLAIN for this program to read (sealing(): the key
+                   never reaches a process). An archive kept unsealed, by an earlier OSSys, is refused;
      processes     the Terminal windows' shells and what ran in them, frozen, sealed under the account's
                    key: written by the Wimp, read by it when the Terminal asks (resume-terminals), never by this program
                    (but for one byte at a resume, which has it fetched from the user's storage first).
@@ -88,6 +91,12 @@
 #define TAKEN "taken"
 #define PROCESSES "processes"
 #define BESIDE ".new"
+/* Where the archive is, unsealed, while the Wimp seals it or once it has opened it: a memory volume's, left out of the
+   archive itself. And the option by which the Wimp is asked to, and answers (FILES_OPTION in wimp.ts). */
+#define PLAIN "/tmp/.session-files"
+#define FILES_OPTION "system.session-files"
+/* The parts the Wimp seals under the account's key, under "<session>/<part>": sealed again for a rename. */
+static const char *const SEALED[] = { PROCESSES, "files" };
 /* How long the Terminal windows' shells may take to be thawed before the rest is started without them. */
 #define RESUME_WAIT_MS 30000
 #define RESUME_POLL_MS 200
@@ -326,7 +335,7 @@ static int put_entry(const char *path, const struct stat *st, int kind, struct F
   (void)at;
   const char *rel = path + w.root_len;
   while (*rel == '/') rel++;
-  if (!*rel) return 0;
+  if (!*rel || !strcmp(path, PLAIN)) return 0;
   progress(false);
   if (kind == FTW_D) header('d', st, 0, rel, "");
   else if (kind == FTW_DNR || kind == FTW_NS) w.unread++;
@@ -352,8 +361,8 @@ static int put_entry(const char *path, const struct stat *st, int kind, struct F
 }
 
 static int count_entry(const char *path, const struct stat *st, int kind, struct FTW *at) {
-  (void)path; (void)at;
-  if (kind == FTW_F && S_ISREG(st->st_mode)) w.total += (uint64_t)st->st_size;
+  (void)at;
+  if (kind == FTW_F && S_ISREG(st->st_mode) && strcmp(path, PLAIN)) w.total += (uint64_t)st->st_size;
   return 0;
 }
 
@@ -632,6 +641,22 @@ static void config_apply(const char *config, struct list *not) {
 
 /* ---- Suspending ------------------------------------------------------------------------------------------- */
 
+/* Has the Wimp seal the archive at PLAIN into the session's files.new ("seal": stored, with Dropbox uploaded, once it
+   answers), or open the session's files into PLAIN ("open"). NULL, or why not. */
+static const char *sealing(const char *how, const char *name) {
+  static unsigned asked;
+  if (!asked && getrandom(&asked, sizeof asked, 0) != sizeof asked) asked = (unsigned)now_ms();
+  char tag[16];
+  int n = snprintf(tag, sizeof tag, "%u ", ++asked);
+  /* (The Wimp answers before set_option returns; looked at again for a while all the same.) */
+  set_option(FILES_OPTION, text("%s %u %s", how, asked, name));
+  for (double until = now_ms() + 30 * 60 * 1000.0, wait = 10;; usleep((useconds_t)(wait * 1000)), wait = wait < 500 ? wait * 2 : wait) {
+    const char *said = option(FILES_OPTION);
+    if (!strncmp(said, tag, (size_t)n)) return said[n] ? said + n : NULL;
+    if (now_ms() > until) return "the Wimp did not answer";
+  }
+}
+
 /* The archive of the memory volumes written to `to` (NULL: nowhere, for its digest alone) and its digest: NULL, or why not. */
 static const char *files_to(FILE *to, const char *name, struct list *kept, uint8_t sum[32]) {
   struct tee t = { .to = to };
@@ -716,22 +741,25 @@ static const char *keep_snapshot(const char *page) {
   struct list kept = { 0 };
   uint8_t fsum[32], jsum[32];
   struct stat st;
+  unlink(PLAIN);
+  unlink(text("%s/files.renamed", dir));
   bool known = !why && flag && !strncmp(flag, "true", 4) && last.name && !strcmp(last.name, name) && stands(&last.fst, files) &&
                stands(&last.jst, json) && lstat(text("%s/" TAKEN, dir), &st) != 0;
   bool same = known && !files_to(NULL, name, &kept, fsum) && !memcmp(fsum, last.files, sizeof fsum);
   if (!same) list_free(&kept);
-  /* (Written beside: the last session stays whole until all of this one is stored.) */
-  FILE *out = why || same ? NULL : fopen(files_next, "w");
-  if (!why && !same && !out) why = text("%s could not be written (%s)", files_next, strerror(errno));
+  /* (Written beside: the last session stays whole until all of this one is stored. The archive to PLAIN first, which
+     the Wimp seals into files.new.) */
+  FILE *out = why || same ? NULL : fopen(PLAIN, "w");
+  if (!why && !same && !out) why = text("%s could not be written (%s)", PLAIN, strerror(errno));
   if (out) {
     setvbuf(out, NULL, _IOFBF, 1 << 20);
     const char *wrong = files_to(out, name, &kept, fsum);
-    if (!wrong && fflush(out) != 0) wrong = strerror(errno);
+    if (fclose(out) != 0 && !wrong) wrong = strerror(errno);
     /* Stored: with Dropbox, once uploaded (the page shows that it waits). */
     if (!wrong && strcmp(provider, "folder")) set_option("system.suspend-state", "uploading");
-    if (!wrong && fsync(fileno(out)) != 0) wrong = text("the files could not be saved to your storage (%s)", strerror(errno));
-    if (fclose(out) != 0 && !wrong) wrong = strerror(errno);
+    if (!wrong) wrong = sealing("seal", name);
     if (wrong) { why = text("its files could not be kept: %s", wrong); unlink(files_next); }
+    unlink(PLAIN);
   }
   bool written = false;
   if (!why) {
@@ -1057,24 +1085,30 @@ static void resume(const char *name) {
     free(json);
     return;
   }
-  FILE *in = fopen(text("%s/%s/files", SNAPSHOTS, name), "r");
+  /* (Opened whole by the Wimp first: one changed, or sealed under another key or name, puts nothing back.) */
+  const char *said = sealing("open", name);
+  char *refused = said ? keep(said) : NULL;
+  FILE *in = refused ? NULL : fopen(PLAIN, "r");
   struct restored r = { 0 };
   bool read = in && read_files(in, &r);
   if (in) fclose(in);
+  unlink(PLAIN);
   tell_progress("settings", 0, 0);
-  say("session '%s': %u files put back%s%s", name, r.files, r.skipped ? text(", %u left as they were", r.skipped) : "", read ? "" : " (its files could not all be read)");
+  say("session '%s': %u files put back%s%s", name, r.files, r.skipped ? text(", %u left as they were", r.skipped) : "", read ? "" : refused ? text(" (its files were refused: %s)", refused) : " (its files could not all be read)");
   resuming.name = keep(name);
   resuming.json = json;
   if (!read || r.failed || r.volumes_not.n) {
     struct buf b = { 0 };
     buf_addf(&b, "The session '%s' is resumed, but not all of its files are back:", name);
-    if (!read) buf_add(&b, " the kept files could not all be read.");
+    if (refused) buf_addf(&b, " the kept files could not be opened: %s.", refused);
+    else if (!read) buf_add(&b, " the kept files could not all be read.");
     if (r.failed) buf_addf(&b, " %u could not be written.", r.failed);
     for (int i = 0; i < r.volumes_not.n; i++) buf_addf(&b, " %s is not in memory now.", r.volumes_not.items[i]);
     message(b.data);
     free(b.data);
   }
   list_free(&r.volumes_not);
+  free(refused);
   set_option("system.session-name", name);
 }
 
@@ -1437,22 +1471,24 @@ static const char *copy_file(const char *from, const char *to) {
    (only then is it offered), then the old one removed, session.json first (so it is not offered half gone). Stopped
    while copying: the old session is as it was, beside a directory without a session.json, which is not offered.
    Stopped while removing: the new one is whole, and what is left of the old is not offered. */
-static const char *copy_session(const char *from, const char *to, bool sealed) {
+static const char *copy_session(const char *from, const char *to) {
   char *a = keepf("%s/%s", SNAPSHOTS, from), *b = keepf("%s/%s", SNAPSHOTS, to);
   const char *why = mkdir(b, 0755) == 0 ? NULL : text("%s could not be made (%s)", b, strerror(errno));
   DIR *d = why ? NULL : opendir(a);
+  struct stat st;
   if (!why && !d) why = text("%s could not be read (%s)", a, strerror(errno));
+  /* (A part sealed again for the new name is copied as the part; the old seal is not.) */
   for (struct dirent *e; d && !why && (e = readdir(d));) {
-    const char *n = e->d_name;
-    if (!strcmp(n, ".") || !strcmp(n, "..") || !strcmp(n, "session.json") || !strcmp(n, TAKEN) || !strcmp(n, PROCESSES ".renamed") || (sealed && !strcmp(n, PROCESSES))) continue;
-    why = copy_file(text("%s/%s", a, n), text("%s/%s", b, n));
+    const char *n = e->d_name, *dot = strrchr(n, '.');
+    if (!strcmp(n, ".") || !strcmp(n, "..") || !strcmp(n, "session.json") || !strcmp(n, TAKEN)) continue;
+    if (dot && !strcmp(dot, ".renamed")) why = copy_file(text("%s/%s", a, n), text("%s/%.*s", b, (int)(dot - n), n));
+    else if (lstat(text("%s/%s.renamed", a, n), &st) != 0) why = copy_file(text("%s/%s", a, n), text("%s/%s", b, n));
   }
   if (d) closedir(d);
-  if (!why && sealed) why = copy_file(text("%s/" PROCESSES ".renamed", a), text("%s/" PROCESSES, b));
   if (!why) why = copy_file(text("%s/session.json", a), text("%s/session.json", b));
   if (why) {
     if (!remove_session(to)) say("the incomplete copy %s could not be removed", b);
-    unlink(text("%s/" PROCESSES ".renamed", a));
+    for (size_t i = 0; i < COUNT(SEALED); i++) unlink(text("%s/%s.renamed", a, SEALED[i]));
   } else {
     unlink(text("%s/session.json", a));
     if (!remove_session(from)) say("what is left of %s could not all be removed", a);
@@ -1485,12 +1521,13 @@ static void rename_json(const char *to) {
 
 /* Renames a suspended session (Configure's Checkpointing asks: `filer session rename <from>
    <to>`). Refused: a name Suspend would not take, one already kept (whatever its case, as Dropbox has
-   it), a session being resumed (its marker "taken"). Its frozen processes, sealed under its name, are sealed again for
-   the new name first (the Wimp's session.reseal: "processes.renamed" beside "processes"); then the directory is
-   renamed and the new seal put in the old one's place. Stopped before the directory is renamed: the session is as it
-   was (the new seal, left beside, is not its: the next suspend or rename under the name removes it). Stopped after:
-   the session has its new name and both seals, and a resume, finding "processes" will not open, takes
-   "processes.renamed". Where a directory cannot be renamed, the session is copied (copy_session). */
+   it), a session being resumed (its marker "taken"). Its frozen processes and its files, sealed under its name, are
+   sealed again for the new name first (the Wimp's session.reseal: "processes.renamed" beside "processes",
+   "files.renamed" beside "files"); then the directory is renamed and each new seal put in the old one's place. Stopped
+   before the directory is renamed: the session is as it was (the new seals, left beside, are not its: the next suspend
+   or rename under the name removes them). Stopped after: the session has its new name and both seals of each, and a
+   resume, finding "processes" (or "files") will not open, takes "processes.renamed" ("files.renamed"). Where a
+   directory cannot be renamed, the session is copied (copy_session). */
 const char *session_rename(const char *from, const char *to) {
   if (!home_provider()) return "/home is not connected";
   if (!name_ok(from) || !name_ok(to)) return "a session's name has no '/' or control characters, does not start with '.', and is at most 100 bytes";
@@ -1505,21 +1542,25 @@ const char *session_rename(const char *from, const char *to) {
   if (lstat(text("%s/%s/" TAKEN, SNAPSHOTS, from), &st) == 0) return "it is being resumed, here or in another browser (or a resume of it did not finish)";
   char *a = keepf("%s/%s", SNAPSHOTS, from), *b = keepf("%s/%s", SNAPSHOTS, to);
   forget_kept();
-  bool sealed = lstat(text("%s/" PROCESSES, a), &st) == 0;
+  bool sealed = false;
+  for (size_t i = 0; i < COUNT(SEALED); i++) {
+    unlink(text("%s/%s.renamed", a, SEALED[i]));
+    if (lstat(text("%s/%s", a, SEALED[i]), &st) == 0) sealed = true;
+  }
   const char *why = NULL;
   if (sealed) {
     static ossys_handle session;
     const char *said = NULL;
-    unlink(text("%s/" PROCESSES ".renamed", a));
     if (!session && ossys_lookup(OSSYS_DESKTOP_SESSION, &session) != 0) { session = 0; why = "the Wimp's sessions could not be reached"; }
-    else if (ossys_desktop_session_reseal(session, from, to, &said, NULL) != 0) why = "the Wimp would not seal its frozen programs again";
-    else if (said && *said) why = text("its frozen programs could not be sealed for the new name (%s)", said);
+    else if (ossys_desktop_session_reseal(session, from, to, &said, NULL) != 0) why = "the Wimp would not seal its frozen programs and files again";
+    else if (said && *said) why = text("its frozen programs and files could not be sealed for the new name (%s)", said);
   }
   if (!why) {
     if (rename(a, b) == 0) {
-      if (sealed && rename(text("%s/" PROCESSES ".renamed", b), text("%s/" PROCESSES, b)) != 0)
-        say("session '%s': its new seal stays beside the old one (%s); a resume takes it", to, strerror(errno));
-    } else why = copy_session(from, to, sealed);
+      for (size_t i = 0; i < COUNT(SEALED); i++)
+        if (lstat(text("%s/%s.renamed", b, SEALED[i]), &st) == 0 && rename(text("%s/%s.renamed", b, SEALED[i]), text("%s/%s", b, SEALED[i])) != 0)
+          say("session '%s': its new seal of %s stays beside the old one (%s); a resume takes it", to, SEALED[i], strerror(errno));
+    } else why = copy_session(from, to);
   }
   if (!why) {
     rename_json(to);

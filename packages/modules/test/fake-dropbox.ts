@@ -73,7 +73,7 @@ export class FakeDropbox {
   text(path: string): string | undefined { const f = this.files.get(path.toLowerCase()); return f ? new TextDecoder().decode(f.data) : undefined; }
 
   /** A change made elsewhere (another computer). */
-  touch(path: string, text: string): void { this.#put(path, new TextEncoder().encode(text), new Date().toISOString().replace(/\.\d+Z$/, "Z")); }
+  touch(path: string, text: string | Uint8Array): void { this.#put(path, typeof text === "string" ? new TextEncoder().encode(text) : text, new Date().toISOString().replace(/\.\d+Z$/, "Z")); }
   removeElsewhere(path: string): void { this.files.delete(path.toLowerCase()); this.#change({ lower: path.toLowerCase(), tag: "deleted" }); }
   /** Ends every access token (as their four hours would). */
   expire(): void { this.#tokens.clear(); }

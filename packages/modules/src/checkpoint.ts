@@ -9,7 +9,7 @@
 // (a pid taken, its program changed) is not made at all, and is reported so.
 import { err, FsOpenFlags, NetReadiness, ok, type AudioOutput, type AudioSampleFormat, type AudioStream, type FsDescriptor, type FsFileswitch, type IoConsole, type KernelModules, type KernelProcess, type NetAddress, type NetLocal, type NetSocket, type NetWebsocket, type NetWebsocketInfo, type Stub, type SystemServiceAdmin } from "@ossys/abi";
 import { KERNEL_VERSION, OSSYS_VERSION, pairContents, pipeContents, type CheckpointHooks, type FrozenProcess, type ModuleDefinition, type ProcessState } from "@ossys/kernel";
-import { offerCheckpoint, type CheckpointApi, type Held, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
+import { NOT_SEALED, offerCheckpoint, type CheckpointApi, type Held, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
 import { digestOf, gunzip, gzip, keep, reference, unmatched, whole, type KeptMemory, type Reference } from "./checkpoint-memory.ts";
 import { ptyOfMaster, ptysOf, type PtySaved } from "./pty.ts";
 import { deviceNumber, terminalOf, terminalsOf, type TerminalSaved } from "./tty.ts";
@@ -109,7 +109,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.9.1", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.9.2", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -t: how long each has to come to a wait.", trusted: true },
@@ -133,6 +133,7 @@ export default {
       freeze: (roots, how) => freeze(ctx, hooks, roots, how),
       thaw: (store, how) => thaw(ctx, hooks, store, how),
       sealed: (path, key, label) => sealed(fileStore(path), key, label),
+      plain: fileStore,
     };
     offerCheckpoint(ctx.host, api);
     return {
@@ -988,7 +989,7 @@ export function sealed(store: SnapshotStore, key: Uint8Array, label: string): Sn
     },
     async read() {
       const all = await store.read();
-      if (new TextDecoder().decode(all.subarray(0, head.length)) !== SEALED) throw new Error("it is not a sealed snapshot");
+      if (new TextDecoder().decode(all.subarray(0, head.length)) !== SEALED) throw new Error(NOT_SEALED);
       const iv = all.slice(head.length, head.length + 12);
       try {
         return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: data }, await imported(), all.subarray(head.length + 12) as Uint8Array<ArrayBuffer>));

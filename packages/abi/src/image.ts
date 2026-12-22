@@ -43,7 +43,16 @@ export interface ManifestPiece { format: 5; piece: string; files: Record<string,
 export interface BlobCache {
   get(name: string): Promise<Uint8Array | null>;
   put(name: string, data: Uint8Array): Promise<void>;
+  /** The names kept, and the removal of one (both optional: the page's sweep of what the image no longer names, `ImageStore.sweep`, needs them). */
+  names?(): Promise<string[]>;
+  remove?(name: string): Promise<void>;
 }
+
+/** A cache entry named by the hash of its contents (the others: `manifest.json`, `swept`). */
+const BLOB_NAME = /^[0-9a-f]{64}$/;
+
+/** Where the cache notes the manifest it last swept (see ImageStore's sweep). */
+export const SWEPT = "swept";
 
 /** A directory of the origin's private file system, where there is one; otherwise memory. */
 export async function openBlobCache(name = "ossys-image"): Promise<BlobCache> {
@@ -64,13 +73,19 @@ export async function openBlobCache(name = "ossys-image"): Promise<BlobCache> {
           await writable.write(data as Uint8Array<ArrayBuffer>);
           await writable.close();
         },
+        async names() {
+          const out: string[] = [];
+          for await (const key of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) out.push(key);
+          return out;
+        },
+        async remove(name) { await dir.removeEntry(name); },
       };
     } catch {
       // Private browsing and some embedded contexts refuse storage. Carry on without it.
     }
   }
   const memory = new Map<string, Uint8Array>();
-  return { get: async (name) => memory.get(name) ?? null, put: async (name, data) => { memory.set(name, data); } };
+  return { get: async (name) => memory.get(name) ?? null, put: async (name, data) => { memory.set(name, data); }, names: async () => [...memory.keys()], remove: async (name) => { memory.delete(name); } };
 }
 
 /** Blobs larger than this are not held in memory once read (see ImageStore's blob). */
@@ -132,6 +147,7 @@ export class ImageStore {
   manifest!: Manifest;
   /** True if the manifest came from the cache because the network was unreachable. */
   offline = false;
+  #digest = "";
 
   constructor(options: ImageOptions) { this.#o = options; }
 
@@ -149,7 +165,8 @@ export class ImageStore {
       // Pinned to a build, a manifest that is not the build's is asked for again past the browser's cache: Firefox with
       // no network answers a fetch from its HTTP cache, which may hold a newer image's manifest; then this one fails.
       // (Online, the page is fetched fresh, so its build's manifest is the one served, bar a deploy in between.)
-      if (image && (await sha256(bytes)) !== image) bytes = await fetched("no-store");
+      this.#digest = await sha256(bytes);
+      if (image && this.#digest !== image) { bytes = await fetched("no-store"); this.#digest = await sha256(bytes); }
       text = new TextDecoder().decode(bytes);
       // (Kept behind, not waited for: the browser's file storage may be busy with the blobs another reader is keeping.)
       if (this.#o.keepManifest !== false) void this.#o.cache.put("manifest.json", bytes).catch(() => {});
@@ -293,6 +310,61 @@ export class ImageStore {
       pending.catch(() => this.#bundles.delete(name));
     }
     return pending;
+  }
+
+  /**
+   * Removes from the cache the entries this image no longer names (what earlier releases left): a file's blob, a
+   * bundle's, a piece's. The page runs it when idle, never the kernel's worker. `between` is awaited before each
+   * step (the page makes it wait for an idle moment, so no read has more than one of these before it). Nothing is
+   * done when the manifest is the cache's own copy (offline), when this manifest was the last swept (noted under
+   * `swept`), or when the cache cannot list. A piece is read from the cache if it is there, and fetched only if
+   * entries remain that it might name: one that cannot be had because the gate refuses it (403, a group's) names
+   * nothing for this user, and any other failure stops the sweep with nothing removed. What is removed is only
+   * ever a cache entry named by a hash, so a reader that wants it finds a miss and fetches it again; it is never an
+   * error. Returns the number removed (-1 if it did not run).
+   */
+  async sweep(between: () => Promise<void> = async () => {}): Promise<number> {
+    const cache = this.#o.cache;
+    if (this.offline || !this.#digest || !cache.names || !cache.remove) return -1;
+    const noted = await cache.get(SWEPT);
+    if (noted && new TextDecoder().decode(noted) === this.#digest) return -1;
+    const doomed = new Set((await cache.names()).filter((n) => BLOB_NAME.test(n)));
+    const name = (...hashes: (string | undefined)[]) => { for (const h of hashes) if (h) doomed.delete(h); };
+    const m = this.manifest;
+    for (const f of Object.values(m.files)) name(f.hash);
+    for (const b of Object.values(m.bundles ?? {})) name(b.hash);
+    for (const p of Object.values(m.pieces ?? {})) name(p.hash);
+    // (The pieces already read join `this.manifest`, so the walk below meets their contents again: harmless.)
+    const later: ManifestPieceRef[] = [];
+    const visit = async (ref: ManifestPieceRef, network: boolean): Promise<void> => {
+      if (doomed.size === 0) return;
+      await between();
+      let data: Uint8Array;
+      const cached = await cache.get(ref.hash);
+      if (cached && cached.length === ref.size && (await sha256(cached)) === ref.hash) data = cached;
+      else if (!network) { later.push(ref); return; }
+      else {
+        try { data = await this.#fetchBlob({ ...ref, mode: 0o444 }); } catch (e) { if (/HTTP 403\b/.test(String(e))) return; throw e; }
+      }
+      const piece = JSON.parse(new TextDecoder().decode(data)) as ManifestPiece;
+      for (const f of Object.values(piece.files ?? {})) name(f.hash);
+      for (const b of Object.values(piece.bundles ?? {})) name(b.hash);
+      for (const p of Object.values(piece.pieces ?? {})) name(p.hash);
+      for (const p of Object.values(piece.pieces ?? {})) await visit(p, network);
+    };
+    try {
+      for (const ref of Object.values(m.pieces ?? {})) await visit(ref, false);
+      for (const ref of later.splice(0)) await visit(ref, true);
+    } catch {
+      return -1; // (The list is not whole: removing by it could remove what is named.)
+    }
+    let removed = 0;
+    for (const entry of doomed) {
+      await between();
+      try { await cache.remove(entry); removed++; } catch { /* (Gone, or held by a write begun elsewhere: left.) */ }
+    }
+    await cache.put(SWEPT, new TextEncoder().encode(this.#digest)).catch(() => {});
+    return removed;
   }
 
   async #fetchBlob(file: ManifestFile): Promise<Uint8Array> {
