@@ -25,7 +25,7 @@
 //              reserved and never claimed)
 //   reach      (confined) what its programs may reach (enforced): `interfaces`
 //              (each one of CONFINABLE's, with the methods listed there), `files` (a path to "ro" or "rw"), `starts`
-//              (programs it may start), `commands` (*commands it may run), `sockets` (with ossys:net/local: directories
+//              (programs it may start; a directory, every program in it), `commands` (*commands it may run), `sockets` (with ossys:net/local: directories
 //              where its programs may connect to OSSys's own listening sockets, outside its own names: the X display's), and
 //              `network`, `clipboard`, `print`.
 //   program-for-all  (confined, with a group) its program runs for anyone, held to the reach; the rest stays the group's
@@ -152,7 +152,7 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.2.6", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    title: "Personalities", version: "0.2.7", kind: "js", entry: "modules/personalities", isolation: "kernel",
     exports: ["ossys:system/personalities@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },
@@ -210,7 +210,16 @@ export default {
       const root = await fs.rootAsync();
       if (!root.ok) { reaches.delete(m.name); return null; }
       try {
-        const starts = (await Promise.all((r.starts ?? []).map((path) => root.value.statAtAsync(path.slice(1))))).flatMap((st): [bigint, bigint][] => (st.ok ? [[st.value.dev, st.value.ino]] : []));
+        // (A directory named in `starts`: every program directly in it, as the read-only image has them when this is worked out.)
+        const inside = async (path: string): Promise<string[]> => {
+          const dir = await root.value.openAtAsync(path.slice(1), FsOpenFlags.read | FsOpenFlags.directory, 0);
+          if (!dir.ok) return [path];
+          const list = await dir.value.readDirAsync();
+          void dir.value.dropAsync().catch(() => {});
+          return list.ok ? list.value.filter((e) => e.kind !== "directory").map((e) => `${path}/${e.name}`) : [];
+        };
+        const paths = (await Promise.all((r.starts ?? []).map(inside))).flat();
+        const starts = (await Promise.all(paths.map((path) => root.value.statAtAsync(path.slice(1))))).flatMap((st): [bigint, bigint][] => (st.ok && st.value.kind === "regular" ? [[st.value.dev, st.value.ino]] : []));
         return { interfaces, files: [...files], starts, commands: r.commands ?? [] };
       } finally { void root.value.dropAsync().catch(() => {}); }
     })().catch((e: unknown) => { ctx.log(`personalities: ${m.name}'s reach: ${String(e)}`, 3); reaches.delete(m.name); return null; })).get(m.name)!;

@@ -192,4 +192,18 @@ describe("Env, in a worker of its own", () => {
       await kernel.kill("Env");
     }
   });
+
+  it("puts Linux's programs on PATH, after OSSys's own, for the group linux's members alone", async () => {
+    const path = async (args: string) => {
+      const host = createTestHost({ env: envModule });
+      host.startModule = moduleWorkers(host.logs);
+      const kernel = new Kernel(host);
+      expect(await kernel.load("env", args)).toMatchObject({ ok: true });
+      let said = "";
+      try { await kernel.runCommand("*show PATH", { write: async (t: string) => { said += t; } }); } finally { await kernel.kill("Env"); }
+      return said;
+    };
+    expect(await path("user=ann:1000:1000 groups=users.100+linux.1001")).toBe("PATH : /bin:/usr/bin:/home/.npm-global/bin:/usr/systems/linux/usr/bin\n");
+    expect(await path("user=ann:1000:1000 groups=users.100+riscos.1002")).toBe("PATH : /bin:/usr/bin:/home/.npm-global/bin\n");
+  });
 });
