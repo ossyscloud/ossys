@@ -78,6 +78,10 @@ const SEALED_PARTS = ["processes", "files"] as const;
 type SealedPart = (typeof SEALED_PARTS)[number];
 /** Where the Filer's archive of a session's files is, unsealed, while the Wimp seals it or once it has opened it: a memory volume's, never /home's (the Filer leaves it out of the archive). */
 const FILES_PLAIN = "/tmp/.session-files";
+/** How "seal" is answered with no key for suspended sessions, before why: the session is kept without its files. */
+const UNKEPT = "unkept ";
+/** Where the system's Filer service is declared from (the image's, read-only): only its process may ask FILES_OPTION. */
+const FILER_SERVICE = "/sys/services/filer.json";
 /** How the Filer asks for a session's files to be sealed or opened, and is answered (`sessionFiles`). */
 const FILES_OPTION = "system.session-files";
 /** How long a Terminal's processes have to come to a wait when a session is suspended. */
@@ -108,7 +112,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.39.3", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.39.4", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.35.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1461,11 +1465,13 @@ export default {
      * wrote to FILES_PLAIN and writes it sealed beside the last (`files.new`, stored before this answers), for the Filer to
      * put in place with the rest; "open" opens `files` (or `files.renamed`) whole, so that one changed is refused before
      * anything is put back, into FILES_PLAIN for the Filer to read. FILES_PLAIN is removed once read. "" or why not. An
-     * archive kept unsealed (before OSSys 1.4) is refused, as a snapshot of an earlier format is.
+     * archive kept unsealed (before OSSys 1.4) is refused, as a snapshot of an earlier format is. With no key, "seal"
+     * keeps nothing (never the files unsealed): UNKEPT and why, which the suspend's card says (`filesUnkept`).
      */
     const sessionFiles = async (how: string, name: string): Promise<string> => {
       if (!SESSION_NAME.test(name)) return "it has no name a session may have";
       const key = await snapshotKey(ctx.host);
+      if (typeof key === "string" && how === "seal") { await unlink(FILES_PLAIN); filesUnkept = key; return `${UNKEPT}${key}`; }
       if (typeof key === "string") return key;
       const api = await checkpoint();
       if (typeof api === "string") return api;
@@ -1496,6 +1502,8 @@ export default {
     let activity = 0;
     /** Whether a session is being kept now (a suspend, or a checkpoint): one at a time. */
     let keeping = false;
+    /** Why this keeping's files were not kept (no key), or "": a suspend says so on its card; a checkpoint says nothing. */
+    let filesUnkept = "";
     /** A suspend under way: told the next word of the page, then of the Filer (or "failed", if none comes in `ms`). */
     let suspendHeard: ((word: string) => void) | null = null;
     /** How a resume's thaw goes (processes made of the snapshot's), for the page's card: the latest, at most ten times a second. */
@@ -1522,6 +1530,7 @@ export default {
     };
     const keepingSession = async (name: string, ends: boolean): Promise<Result<boolean, DesktopError>> => {
       if (!display) return err("no-display");
+      filesUnkept = "";
       const state = (value: string) => { if (ends) display?.send({ type: "option", name: "system.suspend-state", value }); else if (value.startsWith("failed")) ctx.log(`checkpoint: ${value}`); };
       // (A leaf name of /home/!Boot/snapshots, where sessions are kept: only while /home is the user's storage, connected.)
       name = name.trim();
@@ -1604,6 +1613,7 @@ export default {
       const thawable = released ? new Set<number>() : still;
       const again = new Set([...plan.shells.keys(), ...plan.resume.flatMap((l) => (l.startsWith("program\t") ? [Number(l.split("\t")[1])] : []))]);
       const lost = plan.report.filter((t) => !thawable.has(t.pid) && !plan.ordinary.has(t.pid)).map((t) => `${t.name} (${again.has(t.pid) ? "started again" : "not resumed"})`);
+      if (filesUnkept) lost.push(`the files in memory, such as /tmp's (not kept at all: there is no key to seal them, as ${filesUnkept})`);
       for (const t of await procs.listAsync()) await procs.killAsync(t.pid, 9).catch(() => {});
       display.send({ type: "option", name: "system.suspended", value: [name, ...lost].join("\n") });
       display.send({ type: "power", restart: false });
@@ -1968,10 +1978,12 @@ export default {
             // on. Not kept as an option. Anyone may ask: nothing ends, and one is made at a time.)
             if (name === "system.checkpoint") { void keepSession(value, false).catch(() => {}); return; }
             // (And a session's files sealed or opened for the Filer, "seal|open <n> <name>": answered once done as the
-            // option's value, "<n> " and "" or why not. Not kept as asked.)
+            // option's value, "<n> " and "" or why not. Not kept as asked. Only the Filer's: a module, or the process
+            // Services runs as the service declared from FILER_SERVICE; anyone else is not answered.)
             if (name === FILES_OPTION) {
               const [how, n, ...rest] = value.split(" ");
               if ((how !== "seal" && how !== "open") || !n) return;
+              if (caller.kind === "process" && !(await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === caller.id)) return;
               options.set(name, `${n} ${await sessionFiles(how, rest.join(" "))}`);
               optionSet(name);
               return;

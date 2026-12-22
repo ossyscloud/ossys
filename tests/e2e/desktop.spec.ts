@@ -997,6 +997,63 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
   }
 });
 
+// With no key for suspended sessions (no gate, offline, signed out; here the development page told to have none), a
+// Suspend keeps the session without the files in memory, never them unsealed, and says so; a resume of it is whole.
+test("with no key, Suspend keeps the session without its files in memory, saying so, the older session's files gone; Resume brings its windows back with no word of files", async ({ page }) => {
+  test.setTimeout(180_000);
+  const dropbox = new FakeDropbox();
+  const server = await dropbox.listen(4189);
+  try {
+    const at = "http://localhost:4189";
+    await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox", noSessionKey: true })), at);
+    // An older session under the same name, with its files sealed (as with a key, in another start).
+    dropbox.touch("/!Boot/snapshots/Keyless/session.json", JSON.stringify({ format: 2, name: "Keyless", time: Date.UTC(2026, 11, 14, 9, 30), tasks: [], resume: [] }));
+    dropbox.touch("/!Boot/snapshots/Keyless/files", await sealDev("OSSYS-FILES 1\nv 4\n/tmpf 644 0 0 6 6 0\nmarker@0 6\nhello\n@-\ne\n", "Keyless/files"));
+    await boot(page);
+    const connect = page.locator(".window.ask-open");
+    await expect(connect).toContainText("Connect this browser to it?", { timeout: 30_000 });
+    const popup = page.waitForEvent("popup");
+    await connect.locator("button", { hasText: "Connect" }).click();
+    await popup;
+    const chooser = page.locator("#sessions.chooser"), listed = chooser.locator(".list li");
+    await expect(listed).toHaveCount(1, { timeout: 60_000 });
+    await chooser.locator('.buttons button[data-do="new"]').click();
+    await expect(chooser).toHaveCount(0, { timeout: 20_000 });
+    const term = await openTerminal(page);
+    expect(await sh(page, term, "cd /home && echo kept > /tmp/notes.txt && echo ready")).toBe("ready\n");
+    await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
+    await page.locator('.menu .entry[data-text="Suspend..."]').click();
+    const form = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Suspend session" }) });
+    await form.locator("input").first().fill("Keyless", { timeout: 20_000 });
+    await form.locator("button", { hasText: "Suspend" }).click();
+    await expect(box(page)).toContainText("A session called 'Keyless' is already kept. Replace it?", { timeout: 20_000 });
+    await box(page).locator(".buttons button", { hasText: "Replace" }).click();
+    // Kept, and the card says the files in memory were not, and why.
+    await expect(page.locator("#status")).toHaveText("Session 'Keyless' suspended.", { timeout: 60_000 });
+    await expect(page.locator("#sessions .lost")).toContainText("the files in memory, such as /tmp's (not kept at all: there is no key to seal them, as this development page was given no key for suspended sessions)");
+    // Nothing of them is stored, sealed or not, and the older session's sealed files have gone with it.
+    expect(dropbox.text("/!Boot/snapshots/Keyless/files") ?? null).toBeNull();
+    expect(dropbox.text("/!Boot/snapshots/Keyless/files.new") ?? null).toBeNull();
+    expect([...dropbox.files.keys()].filter((path) => path.startsWith("/!boot/snapshots/keyless/")).sort()).toEqual(["/!boot/snapshots/keyless/session.json"]);
+    expect(dropbox.text("/!Boot/snapshots/Keyless/session.json")).toContain('"name":"Keyless"');
+    expect(dropbox.text("/!Boot/snapshots/Keyless/session.json")).toContain('"files": false');
+    // Resumed after a reload: its Terminal window is back, in its directory, and nothing is said of files.
+    await page.reload();
+    await expect(listed).toHaveCount(1, { timeout: 60_000 });
+    await chooser.locator('.buttons button[data-do="resume"]').click();
+    await expect(chooser).toHaveCount(0, { timeout: 90_000 });
+    const again = page.locator('.window[data-kind="terminal"]').filter({ has: page.locator(".title", { hasText: /^Terminal$/ }) });
+    await expect(again).toHaveCount(1, { timeout: 30_000 });
+    await expect(textOf(again)).toHaveText(/\$ $/, { timeout: 20_000 });
+    await again.locator("textarea").focus();
+    // (No plain archive left in /tmp, and nothing put back there.)
+    expect(await sh(page, again, "pwd; ls -A /tmp | grep -c -e '^.session-files$' -e '^notes.txt$'")).toBe("/home\n0\n");
+    await expect(page.locator('.window[data-kind="box"]').filter({ hasText: /files/ })).toHaveCount(0);
+  } finally {
+    server.close();
+  }
+});
+
 /** The development server's key for suspended sessions (`DEV_KEY` in packages/desktop/src/sessions.ts), and a file sealed and opened with it as the Wimp seals a session's parts. */
 const devKey = () => crypto.subtle.importKey("raw", Buffer.from("b3NzeXMtZGV2ZWxvcG1lbnQta2V5LW5vdC1zZWNyZXQ", "base64url"), "AES-GCM", false, ["encrypt", "decrypt"]);
 const sealDev = async (text: string, label: string) => {

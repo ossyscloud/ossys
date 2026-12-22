@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { FsOpenFlags, type Client, type DesktopSession, type DesktopWimp, type FsFileswitch, type KernelCore, type KernelProcess, type KernelModules, type SystemEnv } from "@ossys/abi";
-import { Kernel, OSSYS_VERSION } from "@ossys/kernel";
+import { Kernel, OSSYS_VERSION, type ModuleInstance } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import consoleModule from "../src/console.ts";
 import envModule from "../src/env.ts";
@@ -29,6 +29,8 @@ describe("Wimp", () => {
   let wimp: DesktopWimp;
   let other: DesktopWimp;
   let client: Client;
+  /** The Wimp's own implementations, to be called as a process would. */
+  let wimpImpl: ModuleInstance;
 
   const user = async (title: string) => {
     let c!: Client;
@@ -46,7 +48,7 @@ describe("Wimp", () => {
     await kernel.install(memfs);
     await kernel.install(consoleModule);
     await kernel.install(env);
-    await kernel.install(wimpModule);
+    await kernel.install({ ...wimpModule, init: async (ctx) => (wimpImpl = await wimpModule.init(ctx)) });
     client = await user("App");
     wimp = await client.lookupAsync<DesktopWimp>("ossys:desktop/wimp@0.10");
     other = await (await user("Other")).lookupAsync<DesktopWimp>("ossys:desktop/wimp@0.10");
@@ -850,7 +852,7 @@ describe("Wimp", () => {
   it("a session's files are sealed for the Filer under the account's key, opened whole or refused", async () => {
     let c!: Client;
     await kernel.install({
-      manifest: { title: "Files", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+      manifest: { title: "Files", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:desktop/session@0.3"] },
       init: (ctx) => { c = ctx.client; return {}; },
     });
     await kernel.install(checkpointModule);
@@ -886,6 +888,41 @@ describe("Wimp", () => {
     await put(`${dir}/files`, archive);
     expect(await ask("open 5 Work")).toBe("5 they were kept unsealed, by an OSSys before 1.4, and are not put back");
     expect(await get("tmp/.session-files")).toBeNull();
+    // Only the Filer is answered: a process is, only if it is the one Services runs as the service declared from the
+    // image's filer.json; anyone else is not, and the option stays as it was. (A module, as above, is.)
+    let filer = 0;
+    await kernel.install({
+      manifest: { title: "Services", version: "0.10.1", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/services@0.4.0"], imports: [] },
+      init: () => ({ exports: { "ossys:system/services@0.4.0": { list: () => [{ name: "Filer", version: "", program: "/apps/!Filer/!RunImage", provides: [], needs: [], start: "boot", restart: "", state: "running", pid: filer, restarts: 0, ended: "", origin: "/sys/services/filer.json" }] } } as unknown as ModuleInstance["exports"] }),
+    });
+    const setOption = (wimpImpl.exports as Record<string, { setOption(n: string, v: string, c: unknown): Promise<unknown> }>)["ossys:desktop/wimp@0.35.0"]!.setOption;
+    const as = (id: number) => ({ id, kind: "process", name: "Filer", onInterrupt: () => () => {} });
+    await put(`${dir}/files`, sealed);
+    await setOption("system.session-files", "open 6 Work", as(7));
+    expect(await wimp.getOptionAsync("system.session-files")).toBe("5 they were kept unsealed, by an OSSys before 1.4, and are not put back");
+    expect(await get("tmp/.session-files")).toBeNull();
+    filer = 7;
+    await setOption("system.session-files", "open 6 Work", as(7));
+    expect(await wimp.getOptionAsync("system.session-files")).toBe("6 ");
+    expect(await get("tmp/.session-files")).toEqual(archive);
+    // With no key, "seal" keeps nothing (the plain archive goes, no files.new) and says so; a suspend then keeps the
+    // session without its files, and its card says the files in memory were not kept, and why.
+    keySource(host, async () => "you are not signed in to the site");
+    await root.unlinkAtAsync(`${dir}/files.new`).catch(() => {});
+    expect(await ask("seal 7 Work")).toBe("7 unkept you are not signed in to the site");
+    expect(await get("tmp/.session-files")).toBeNull();
+    expect(await get(`${dir}/files.new`)).toBeNull();
+    await wimp.setOptionAsync("system.home", "dropbox online 0");
+    const suspended = (await c.lookupAsync<DesktopSession>("ossys:desktop/session@0.3")).suspendAsync("Work");
+    const until = async (seen: () => boolean) => { for (let i = 0; i < 40 && !seen(); i++) await new Promise((r) => setTimeout(r, 5)); };
+    await until(() => host.displayed.some((d) => d.type === "option" && d.name === "system.suspend"));
+    host.user({ type: "system", name: "system.suspend", value: '{"name":"Work"}' });
+    for (let i = 0; i < 40 && !(await wimp.getOptionAsync("system.suspend")); i++) await new Promise((r) => setTimeout(r, 5));
+    await put("tmp/.session-files", archive);
+    expect(await ask("seal 8 Work")).toBe("8 unkept you are not signed in to the site");
+    await wimp.setOptionAsync("system.suspend-state", "done");
+    expect(await suspended).toEqual({ ok: true, value: true });
+    expect(host.displayed).toContainEqual({ type: "option", name: "system.suspended", value: "Work\nthe files in memory, such as /tmp's (not kept at all: there is no key to seal them, as you are not signed in to the site)" });
   });
 
   it("before the session ends, programs with work to lose are asked; an objection stops it", async () => {

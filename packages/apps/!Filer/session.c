@@ -9,7 +9,9 @@
                    /home/.unsaved), in the archive described below, sealed as `processes` is (since 22 Dec 2026, OSSys
                    1.4): this program writes the archive to PLAIN, on /tmp, and the Wimp seals it into the snapshot's
                    directory, and at a resume opens it whole into PLAIN for this program to read (sealing(): the key
-                   never reaches a process). An archive kept unsealed, by an earlier OSSys, is refused;
+                   never reaches a process). An archive kept unsealed, by an earlier OSSys, is refused. With no key
+                   there is none (never the files unsealed): session.json says "files": false, and a resume puts
+                   nothing back for them, whole;
      processes     the Terminal windows' shells and what ran in them, frozen, sealed under the account's
                    key: written by the Wimp, read by it when the Terminal asks (resume-terminals), never by this program
                    (but for one byte at a resume, which has it fetched from the user's storage first).
@@ -95,6 +97,9 @@
    archive itself. And the option by which the Wimp is asked to, and answers (FILES_OPTION in wimp.ts). */
 #define PLAIN "/tmp/.session-files"
 #define FILES_OPTION "system.session-files"
+/* How the Wimp answers "seal" with no key for suspended sessions: the files are not kept, and the session is kept
+   without them (session.json's "files": false), the suspend's card saying so. */
+#define UNKEPT "unkept "
 /* The parts the Wimp seals under the account's key, under "<session>/<part>": sealed again for a rename. */
 static const char *const SEALED[] = { PROCESSES, "files" };
 /* How long the Terminal windows' shells may take to be thawed before the rest is started without them. */
@@ -683,6 +688,9 @@ static void json_sum(const char *text, uint8_t sum[32]) {
 /* What this program last kept as a session: its name, the digests of its files and session.json, and how each file
    stood once kept (by these it is known that what is there now is still what was kept). Only in memory. */
 static struct { char *name; uint8_t files[32], json[32]; struct stat fst, jst; } last;
+/* Whether the Wimp last said there is no key for suspended sessions: a checkpoint then writes no archive only for it to
+   be dropped, and keeps the session without its files at once; a Suspend always asks again (after a sign-in, say). */
+static bool keyless;
 static void forget_kept(void) { free(last.name); last.name = NULL; }
 static bool stands(const struct stat *was, const char *path) {
   struct stat st;
@@ -739,6 +747,7 @@ static const char *keep_snapshot(const char *page) {
   /* A checkpoint under the name last kept, still as it was kept (and not being resumed): its files are not written if
      the archive is the same byte for byte, and then nor is session.json if it is the same but for its time. */
   struct list kept = { 0 };
+  bool unkept = false;
   uint8_t fsum[32], jsum[32];
   struct stat st;
   unlink(PLAIN);
@@ -747,10 +756,11 @@ static const char *keep_snapshot(const char *page) {
                stands(&last.jst, json) && lstat(text("%s/" TAKEN, dir), &st) != 0;
   bool same = known && !files_to(NULL, name, &kept, fsum) && !memcmp(fsum, last.files, sizeof fsum);
   if (!same) list_free(&kept);
+  if (!why && !same && keyless && !telling) unkept = true;
   /* (Written beside: the last session stays whole until all of this one is stored. The archive to PLAIN first, which
      the Wimp seals into files.new.) */
-  FILE *out = why || same ? NULL : fopen(PLAIN, "w");
-  if (!why && !same && !out) why = text("%s could not be written (%s)", PLAIN, strerror(errno));
+  FILE *out = why || same || unkept ? NULL : fopen(PLAIN, "w");
+  if (!why && !same && !unkept && !out) why = text("%s could not be written (%s)", PLAIN, strerror(errno));
   if (out) {
     setvbuf(out, NULL, _IOFBF, 1 << 20);
     const char *wrong = files_to(out, name, &kept, fsum);
@@ -758,6 +768,14 @@ static const char *keep_snapshot(const char *page) {
     /* Stored: with Dropbox, once uploaded (the page shows that it waits). */
     if (!wrong && strcmp(provider, "folder")) set_option("system.suspend-state", "uploading");
     if (!wrong) wrong = sealing("seal", name);
+    keyless = wrong && !strncmp(wrong, UNKEPT, strlen(UNKEPT));
+    if (keyless) {
+      if (telling) say("session '%s': kept without its files in memory (%s)", name, wrong + strlen(UNKEPT));
+      unkept = true;
+      wrong = NULL;
+      unlink(files_next);
+      list_free(&kept);
+    }
     if (wrong) { why = text("its files could not be kept: %s", wrong); unlink(files_next); }
     unlink(PLAIN);
   }
@@ -770,6 +788,7 @@ static const char *keep_snapshot(const char *page) {
     buf_addn(&b, page, end > page ? (size_t)(end - page - 1) : 0);
     config_json(&b);
     json_list(&b, "volumes", &kept);
+    if (unkept) buf_add(&b, ",\n \"files\": false");
     buf_addf(&b, ",\n \"left\": %u, \"unread\": %u\n}\n", w.left, w.unread);
     json_sum(b.data, jsum);
     if (same && !memcmp(jsum, last.json, sizeof jsum)) say("the checkpoint '%s' is as it was last kept: its files and session.json are not written again", name);
@@ -789,7 +808,9 @@ static const char *keep_snapshot(const char *page) {
   if (written) {
     if (unlink(json) != 0 && errno != ENOENT) why = text("%s could not be replaced (%s)", json, strerror(errno));
     else {
-      if (!same && rename(files_next, files) != 0) why = text("%s could not be put in place (%s)", files, strerror(errno));
+      /* (A session kept without files has none: an older session's go with the rest of it.) */
+      if (unkept) unlink(files);
+      else if (!same && rename(files_next, files) != 0) why = text("%s could not be put in place (%s)", files, strerror(errno));
       if (!why && procs_next && rename(text("%s" BESIDE, procs), procs) != 0) why = text("%s could not be put in place (%s)", procs, strerror(errno));
       unlink(text("%s/" TAKEN, dir));
       if (!why && rename(json_next, json) != 0) why = text("%s could not be put in place (%s)", json, strerror(errno));
@@ -1085,12 +1106,15 @@ static void resume(const char *name) {
     free(json);
     return;
   }
-  /* (Opened whole by the Wimp first: one changed, or sealed under another key or name, puts nothing back.) */
-  const char *said = sealing("open", name);
+  /* (Opened whole by the Wimp first: one changed, or sealed under another key or name, puts nothing back. A session
+     kept without files, as with no key, has none to put back, and is whole.) */
+  const char *none = member(json, "files");
+  bool unkept = none && !strncmp(none, "false", 5);
+  const char *said = unkept ? NULL : sealing("open", name);
   char *refused = said ? keep(said) : NULL;
-  FILE *in = refused ? NULL : fopen(PLAIN, "r");
+  FILE *in = refused || unkept ? NULL : fopen(PLAIN, "r");
   struct restored r = { 0 };
-  bool read = in && read_files(in, &r);
+  bool read = unkept || (in && read_files(in, &r));
   if (in) fclose(in);
   unlink(PLAIN);
   tell_progress("settings", 0, 0);

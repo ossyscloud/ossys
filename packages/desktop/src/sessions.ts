@@ -24,7 +24,9 @@ const DEV_KEY = "b3NzeXMtZGV2ZWxvcG1lbnQta2V5LW5vdC1zZWNyZXQ";
  * wanted, and given to the kernel worker, never kept. Or why there is none (no gate, offline, signed out).
  */
 export async function snapshotKey(): Promise<Uint8Array | string> {
-  if (!import.meta.env.PROD) return base64url(DEV_KEY);
+  // (A test may take the development key away, as a system with no gate is: `noSessionKey` in
+  // localStorage["ossys-storage-dev"], read only here, which a production build leaves out with the branch.)
+  if (!import.meta.env.PROD) return devNoKey() ? "this development page was given no key for suspended sessions" : base64url(DEV_KEY);
   try {
     const r = await fetch("/gate/api/session-key", { method: "POST", headers: { "content-type": "application/json" }, body: "{}", credentials: "same-origin", cache: "no-store" });
     if (r.status === 404) return "this site's sign-in gate keeps no keys for suspended sessions";
@@ -35,6 +37,12 @@ export async function snapshotKey(): Promise<Uint8Array | string> {
   } catch {
     return "the site's sign-in gate could not be reached";
   }
+}
+
+/** Whether a test has told this development page to have no key for suspended sessions. */
+function devNoKey(): boolean {
+  if (import.meta.env.PROD) return false;
+  try { return (JSON.parse(localStorage.getItem("ossys-storage-dev") ?? "null") as { noSessionKey?: unknown } | null)?.noSessionKey === true; } catch { return false; }
 }
 
 function base64url(text: string): Uint8Array {
