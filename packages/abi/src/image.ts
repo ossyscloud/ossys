@@ -4,7 +4,8 @@
 // HTTPFS (the filing system at "/") reads the image through this; so does the page, for the few
 // files of the desktop's look it needs before any module runs. From format 5 the
 // list itself is in pieces: manifest.json holds the top of the tree, and a large
-// directory's part is a blob of its own, read when something there is first looked for.
+// directory's part is a blob of its own, read when something there is first looked for. A program's start list
+// (`along`) names the small blobs it reads as it starts, fetched side by side when the program itself is not kept.
 import { bundleMembers } from "./bundle.ts";
 
 export { bundleMembers };
@@ -25,17 +26,37 @@ export interface ManifestBundle { hash: string; size: number; packed?: number }
  * every blob only it names, only to the group's members.
  */
 export interface ManifestPieceRef { hash: string; size: number; packed?: number; group?: string; mode?: number }
+/** A blob named by its hash (a start list's entries, see Manifest's `along`). */
+export interface BlobRef { hash: string; size: number; packed?: number }
 /**
  * Format 1: files only. Format 2 adds `links`, each path's symbolic link and what it holds. Format 3
  * adds `packed`. Format 4 adds `bundles` (by directory) and a file's `bundle`. Format 5
  * adds `pieces`: what is under each of those directories is listed in that piece, not here, and is
  * read the first time something there is looked for; and `whole`, the whole image's entries and bytes.
- * (Once pieces are read, ImageStore's `manifest` holds what they listed too.)
+ * Two optional fields came later within format 5, which a reader that knows neither passes over: `built`, when the image
+ * was built (seconds since 1970), every file's and directory's time; and `along`, the start lists: by the first 16 hex
+ * digits of a program's hash, the hash of a blob of JSON, a StartList, naming the small blobs (files', bundles' and
+ * pieces') the program reads as it starts (see ImageStore's #readAhead). (Once pieces are read, ImageStore's `manifest`
+ * holds what they listed too.)
  */
 export interface Manifest {
   format: number; files: Record<string, ManifestFile>; links?: Record<string, string>; bundles?: Record<string, ManifestBundle>;
-  pieces?: Record<string, ManifestPieceRef>; whole?: { entries: number; bytes: number };
+  pieces?: Record<string, ManifestPieceRef>; whole?: { entries: number; bytes: number }; built?: number; along?: Record<string, string>;
 }
+/** A start list's blob: each blob as [hash, size] or [hash, size, packed size], in the order the program first read them. */
+export interface StartList { format: 1; blobs: ([string, number] | [string, number, number])[] }
+
+/**
+ * How many requests reading ahead may share with readers' own (a browser's connections to one server over HTTP/1.1): the
+ * lane takes what of these readers leave, less one kept free, so that a reader never waits for a connection behind it.
+ */
+export const AHEAD_AT_ONCE = 6;
+/** A start list's blob larger than this is not read ahead (the size of a file a bundle holds). */
+export const AHEAD_UP_TO = 256 * 1024;
+/** The bytes read ahead and not yet taken, at most, at any time. */
+export const AHEAD_BYTES = 16 << 20;
+/** A blob read ahead and not taken in this long is let go. */
+export const AHEAD_FOR_MS = 60_000;
 /** A piece's contents: its directory, and the files, links, bundles and pieces under it. */
 export interface ManifestPiece { format: 5; piece: string; files: Record<string, ManifestFile>; links: Record<string, string>; bundles: Record<string, ManifestBundle>; pieces: Record<string, ManifestPieceRef> }
 
@@ -106,8 +127,11 @@ export class SignedOutError extends Error {
 /** The channel the page and the image's readers share news of the session on. */
 export const SESSION_CHANNEL = "ossys-session";
 
+/** Whether the gate answered that the session has ended. */
+const endedBy = (res: Response): boolean => res.status === 401 || (res.redirected && new URL(res.url).pathname === "/login");
+
 function signedOut(res: Response): boolean {
-  if (res.status !== 401 && !(res.redirected && new URL(res.url).pathname === "/login")) return false;
+  if (!endedBy(res)) return false;
   try {
     const channel = new BroadcastChannel(SESSION_CHANNEL);
     channel.postMessage({ type: "signed-out" });
@@ -144,6 +168,18 @@ export class ImageStore {
   /** Pieces of the list being read or read (format 5), and those read. */
   readonly #pieces = new Map<string, Promise<void>>();
   readonly #read = new Set<string>();
+  /** Blobs of start lists, read ahead or waiting their turn, by hash, until a reader takes one (see #readAhead). */
+  readonly #ahead = new Map<string, Ahead>();
+  /** Those waiting their turn, in order; how many are being had; the bytes held for #ahead. */
+  readonly #lane: Ahead[] = [];
+  #running = 0;
+  /** Readers' own downloads under way (#network), which the lane leaves room for. */
+  #reading = 0;
+  #aheadBytes = 0;
+  /** The start lists begun this session; the blobs on their way from the network, by hash; those that came this session. */
+  readonly #lists = new Set<string>();
+  readonly #wire = new Map<string, { fetching: Promise<Uint8Array>; quiet: boolean }>();
+  readonly #came = new Set<string>();
   manifest!: Manifest;
   /** True if the manifest came from the cache because the network was unreachable. */
   offline = false;
@@ -334,6 +370,7 @@ export class ImageStore {
     for (const f of Object.values(m.files)) name(f.hash);
     for (const b of Object.values(m.bundles ?? {})) name(b.hash);
     for (const p of Object.values(m.pieces ?? {})) name(p.hash);
+    for (const list of Object.values(m.along ?? {})) name(list);
     // (The pieces already read join `this.manifest`, so the walk below meets their contents again: harmless.)
     const later: ManifestPieceRef[] = [];
     const visit = async (ref: ManifestPieceRef, network: boolean): Promise<void> => {
@@ -374,19 +411,58 @@ export class ImageStore {
       const part = await bundle.then((parts) => parts.get(file.hash), () => undefined);
       if (part && part.length === file.size) return part;
     }
+    // (Read ahead by a start list: taken. Should that have failed, it is had as below, which reports what it meets.)
+    const early = this.#ahead.size ? this.#take(file.hash) : undefined;
+    if (early) {
+      const data = await early.catch(() => undefined);
+      if (data && data.length === file.size) { this.#startList(file); return data; }
+    }
+    const kept = await this.#kept(file);
+    if (kept) return kept;
+    const fetching = this.#network(file, false);
+    // Not kept: a first visit, or the first since this program changed. What it reads as it starts comes side by side
+    // with it, while it downloads (a kept program, the usual case, never gets here).
+    this.#startList(file);
+    return fetching;
+  }
+
+  /**
+   * A blob from the cache if it is there and whole. A large kept blob of the right size is not hashed again (the compiler
+   * is 60 MB: 0.1 to 0.2 s each session). What is trusted: that the cache's file named by a hash holds that blob. Why:
+   * the cache is written only below, after the bytes were checked against their hash; a write (createWritable) goes to a
+   * swap file that takes the entry's place only when closed, so an interrupted one leaves nothing, never a part; and the
+   * store is this origin's own, which no program reaches (OPFSFS keeps a directory of its own). Not guarded against:
+   * storage damaged under the browser, or the origin's own scripts (developer tools) writing there. Small blobs are
+   * still checked, as that costs nothing worth saving.
+   */
+  async #kept(file: BlobRef): Promise<Uint8Array | null> {
     const cached = await this.#o.cache.get(file.hash);
-    // A large kept blob of the right size is not hashed again (the compiler is 60 MB: 0.1 to 0.2 s
-    // each session). What is trusted: that the cache's file named by a hash holds that blob. Why:
-    // the cache is written only below, after the bytes were checked against their hash; a write
-    // (createWritable) goes to a swap file that takes the entry's place only when closed, so an
-    // interrupted one leaves nothing, never a part; and the store is this origin's own, which no
-    // program reaches (OPFSFS keeps a directory of its own). Not guarded against: storage damaged
-    // under the browser, or the origin's own scripts (developer tools) writing there. Small blobs
-    // are still checked, as that costs nothing worth saving.
-    if (cached && cached.length === file.size && (cached.length >= TRUSTED_KEPT || (await sha256(cached)) === file.hash)) return cached;
+    return cached && cached.length === file.size && (cached.length >= TRUSTED_KEPT || (await sha256(cached)) === file.hash) ? cached : null;
+  }
+
+  /**
+   * A blob from the network, checked against its hash and kept. One already on its way is joined. `quiet` (reading
+   * ahead): an ended session is not told of, and the request is marked as less urgent than a reader's.
+   */
+  #network(file: BlobRef, quiet: boolean): Promise<Uint8Array> {
+    const under = this.#wire.get(file.hash);
+    // (A reader that joined a quiet request which failed asks again itself, and so reports what it meets.)
+    if (under) return quiet || !under.quiet ? under.fetching : under.fetching.catch(() => this.#download(file, false));
+    const fetching = this.#download(file, quiet);
+    this.#wire.set(file.hash, { fetching, quiet });
+    if (!quiet) {
+      this.#reading++;
+      void fetching.catch(() => {}).finally(() => { this.#reading--; this.#pump(); });
+    }
+    fetching.then(() => { this.#wire.delete(file.hash); this.#came.add(file.hash); }, () => this.#wire.delete(file.hash));
+    return fetching;
+  }
+
+  async #download(file: BlobRef, quiet: boolean): Promise<Uint8Array> {
     // (A packed blob is unpacked when it has come, and kept unpacked: a later read needs no unpacking.)
-    const res = await this.#o.fetch(new URL(`blobs/${file.hash}${file.packed ? ".gzip" : ""}`, this.#o.base));
-    if (signedOut(res)) throw new SignedOutError();
+    const url = new URL(`blobs/${file.hash}${file.packed ? ".gzip" : ""}`, this.#o.base);
+    const res = await (quiet ? this.#o.fetch(url, { priority: "low" } as RequestInit) : this.#o.fetch(url));
+    if (quiet ? endedBy(res) : signedOut(res)) throw new SignedOutError();
     if (!res.ok) throw new Error(`blob ${file.hash}: HTTP ${res.status}`);
     let data = new Uint8Array(await res.arrayBuffer());
     // (Unless the server sent it with Content-Encoding, so that the browser has unpacked it already:
@@ -399,4 +475,89 @@ export class ImageStore {
     void this.#o.cache.put(file.hash, data).catch(() => {});
     return data;
   }
+
+  /** The start list of the program `file` holds, if it has one, read ahead (once a session). */
+  #startList(file: ManifestFile): void {
+    const along = this.manifest.along;
+    const list = along && Object.hasOwn(along, file.hash.slice(0, 16)) ? along[file.hash.slice(0, 16)] : undefined;
+    if (typeof list === "string" && BLOB_NAME.test(list) && !this.#lists.has(list)) {
+      this.#lists.add(list);
+      void this.#readAhead(list).catch(() => {});
+    }
+  }
+
+  /**
+   * Reads ahead what a start list names: its blobs are had (the cache, else the network) side by side (#pump), in the
+   * list's order, and held in #ahead until a reader asks for one (#fetchBlob, for files, bundles and pieces alike), for
+   * AHEAD_FOR_MS at most. A reader never waits behind the lane: one asking for a blob still waiting its turn has it
+   * itself, at once, and one connection of AHEAD_AT_ONCE is always left to readers. Only blobs of AHEAD_UP_TO or less,
+   * AHEAD_BYTES held at most, none this session has had from the network or is having. Nothing is applied: a piece read ahead joins the tree only when a lookup asks for it, as before, so
+   * HTTPFS's numbering of what is in the tree (which a checkpoint keeps) does not change. Every failure is silent:
+   * the reader then asks for the blob itself, and reports what it meets as ever.
+   */
+  async #readAhead(hash: string): Promise<void> {
+    const cached = await this.#o.cache.get(hash);
+    const data = cached && (await sha256(cached)) === hash ? cached : await this.#network({ hash, size: 0 }, true);
+    const list = JSON.parse(new TextDecoder().decode(data)) as StartList;
+    if (list?.format !== 1 || !Array.isArray(list.blobs)) return;
+    const added: Ahead[] = [];
+    for (const entry of list.blobs) {
+      const [h, size, packed] = Array.isArray(entry) ? entry : [];
+      if (typeof h !== "string" || !BLOB_NAME.test(h) || typeof size !== "number" || !(size >= 0 && size <= AHEAD_UP_TO) || (packed !== undefined && typeof packed !== "number")) continue;
+      if (this.#ahead.has(h) || this.#came.has(h) || this.#wire.has(h)) continue;
+      if (this.#aheadBytes + size > AHEAD_BYTES) break;
+      this.#aheadBytes += size;
+      const ref: BlobRef = { hash: h, size, ...(packed ? { packed } : {}) };
+      let start!: () => void;
+      const promise = new Promise<Uint8Array>((resolve, reject) => { start = () => { this.#obtain(ref).then(resolve, reject); }; });
+      promise.catch(() => {});
+      const ahead: Ahead = { ref, promise, started: false, start };
+      this.#ahead.set(h, ahead);
+      this.#lane.push(ahead);
+      added.push(ahead);
+    }
+    this.#pump();
+    // (What is not taken in time is let go.)
+    const timer = setTimeout(() => { for (const a of added) if (this.#ahead.get(a.ref.hash) === a) this.#drop(a); }, AHEAD_FOR_MS) as unknown as { unref?: () => void };
+    timer.unref?.();
+  }
+
+  /** A blob for the lane: the cache's, else the network's, asked quietly. */
+  async #obtain(ref: BlobRef): Promise<Uint8Array> {
+    return (await this.#kept(ref)) ?? this.#network(ref, true);
+  }
+
+  /** Starts the lane's next blobs: as many as leave one of AHEAD_AT_ONCE free beside the readers' downloads. */
+  #pump(): void {
+    while (this.#running + this.#reading < AHEAD_AT_ONCE - 1 && this.#lane.length) {
+      const next = this.#lane.shift()!;
+      if (next.started) continue;
+      next.started = true;
+      this.#running++;
+      next.start();
+      void next.promise.catch(() => {}).finally(() => { this.#running--; this.#pump(); });
+    }
+  }
+
+  /**
+   * Takes a blob read ahead, or undefined if none is held. One still waiting its turn is taken off the lane and left to
+   * the reader, who has it at once as any reader has a blob (counted among readers', at a reader's priority).
+   */
+  #take(hash: string): Promise<Uint8Array> | undefined {
+    const ahead = this.#ahead.get(hash);
+    if (!ahead) return undefined;
+    const waiting = !ahead.started;
+    this.#drop(ahead);
+    return waiting ? undefined : ahead.promise;
+  }
+
+  /** Lets go of a blob read ahead; one still waiting its turn is passed over by the lane. */
+  #drop(ahead: Ahead): void {
+    this.#ahead.delete(ahead.ref.hash);
+    this.#aheadBytes -= ahead.ref.size;
+    ahead.started = true;
+  }
 }
+
+/** A blob of a start list: what it is, whether it has been started, and what it gives. */
+interface Ahead { ref: BlobRef; promise: Promise<Uint8Array>; started: boolean; start(): void }

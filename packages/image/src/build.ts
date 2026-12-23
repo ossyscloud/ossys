@@ -14,6 +14,10 @@
 //                   names with that hash; manifest.json holds only the top of the tree, and a piece is
 //                   fetched the first time something in its directory is looked for. A piece may name
 //                   pieces of its own. manifest.json's `whole` says what the whole image holds.
+//   built           (format 5, optional) when the image was built, seconds since 1970: every file's time
+//   along           (format 5, optional) start lists: for a program (by the first 16 hex digits of its hash), a
+//                   blob of JSON naming the small blobs it reads as it starts (files', bundles', pieces'), which a
+//                   reader fetches side by side when the program itself is not kept (packages/abi/src/image.ts)
 //
 // A system update is a new manifest; unchanged files keep their blobs. The output is
 // deterministic: the same inputs give the same bytes.
@@ -78,7 +82,24 @@ export interface ImageManifest extends ImageList {
   format: 5;
   /** The whole image's entries (files and links) and the bytes in its files, for statfs. */
   whole: { entries: number; bytes: number };
+  /** When it was built (seconds since 1970), if the builder was told. */
+  built?: number;
+  /** Start lists: by the first 16 hex digits of a program's hash, the hash of its list's blob. */
+  along?: Record<string, string>;
 }
+
+/** A start list's blobs are only those of this size or less, and this many bytes in all at most (ImageStore's AHEAD_*). */
+export const ALONG_UP_TO = 256 * 1024;
+export const ALONG_BYTES = 16 << 20;
+
+/**
+ * `built`: the image's time (seconds since 1970). `along`: start lists, by the path of the program (or script) each is
+ * for, each a list of what it reads as it starts, in order: a file's path (its bundle's blob if it is in one), "dir/*"
+ * for a bundle, "dir/" for a piece. What the image does not hold, a group's, a blob larger than ALONG_UP_TO, a piece the
+ * program is inside (read before it) and anything past ALONG_BYTES are left out; a program inside a group's directory
+ * has no list.
+ */
+export interface ImageExtras { built?: number; along?: Readonly<Record<string, readonly string[]>> }
 
 /** A piece's blob: its directory, and its part of the list (every path in it is under that directory). */
 export interface ImagePieceList extends ImageList { format: 5; piece: string }
@@ -241,7 +262,7 @@ function choosePieces(paths: readonly string[], bundles: readonly string[], kept
  * not in the image is passed over, and a directory inside another named one belongs to the outer.
  * `kept`: directories boot reads, which stay in manifest.json (with what is in them and above them).
  */
-export function buildImage(inputs: ImageInput[], outDir: string, bundles: readonly string[] = [], kept: readonly string[] = [], rules: PieceRules = {}, groups: Readonly<Record<string, ImageGroup>> = {}): BuiltImage {
+export function buildImage(inputs: ImageInput[], outDir: string, bundles: readonly string[] = [], kept: readonly string[] = [], rules: PieceRules = {}, groups: Readonly<Record<string, ImageGroup>> = {}, extras: ImageExtras = {}): BuiltImage {
   const files: Record<string, ImageFile> = {};
   const links: Record<string, string> = {};
   const blobs = join(outDir, "blobs");
@@ -307,6 +328,11 @@ export function buildImage(inputs: ImageInput[], outDir: string, bundles: readon
     pieces[dir] = lists.get(innermost(dir))!.pieces[dir] = { hash, size: data.length, ...(packed === undefined ? {} : { packed }), ...group };
   }
   const groupMap = groupBlobs(groups, files, bundled, pieces);
+  const along = startLists(extras.along ?? {}, files, links, bundled, pieces, groups, (data) => {
+    const hash = createHash("sha256").update(data).digest("hex");
+    if (!written.has(hash)) written.set(hash, writeBlob(blobs, hash, data));
+    return hash;
+  });
   const wanted = new Set(["FORMAT", ...[...written].map(([hash, packed]) => (packed === undefined ? hash : `${hash}.gzip`))]);
   for (const name of readdirSync(blobs)) if (!wanted.has(name)) unlinkSync(join(blobs, name));
   // Every link must lead to a file or directory in the image: not into /home, /tmp, /dev or /proc,
@@ -324,9 +350,10 @@ export function buildImage(inputs: ImageInput[], outDir: string, bundles: readon
   }
   const whole = { entries: all.length, bytes: Object.values(files).reduce((n, f) => n + f.size, 0) };
   const top = lists.get("")!;
-  const manifest: ImageManifest = { format: 5, whole, ...top, pieces: sortedKeys(top.pieces) };
+  const later = { ...(extras.built !== undefined ? { built: extras.built } : {}), ...(Object.keys(along).length ? { along: sortedKeys(along) } : {}) };
+  const manifest: ImageManifest = { format: 5, whole, ...top, pieces: sortedKeys(top.pieces), ...later };
   writeFileSync(join(outDir, "manifest.json"), `${JSON.stringify(manifest)}\n`);
-  return { format: 5, whole, files, links, bundles: bundled, pieces: sortedKeys(pieces), groupMap };
+  return { format: 5, whole, files, links, bundles: bundled, pieces: sortedKeys(pieces), ...later, groupMap };
 }
 
 /**
@@ -370,6 +397,37 @@ function groupBlobs(groups: Readonly<Record<string, ImageGroup>>, files: Record<
   for (const [hash, set] of [...named].sort(([a], [b]) => (a < b ? -1 : 1))) if (!open.has(hash)) blobs[hash] = [...set].sort();
   return { format: 1, blobs };
 }
+
+/**
+ * The start lists' blobs (see ImageExtras), each written by `put`, which gives its hash: by the first 16 hex digits of
+ * the program's hash, the list's. (Two programs alike share one list: the first one's.)
+ */
+function startLists(lists: Readonly<Record<string, readonly string[]>>, files: Record<string, ImageFile>, links: Record<string, string>, bundles: Record<string, ImageBundle>, pieces: Record<string, ImagePiece>, groups: Readonly<Record<string, ImageGroup>>, put: (data: Uint8Array) => string): Record<string, string> {
+  const inGroup = (path: string) => Object.keys(groups).some((dir) => path === dir || path.startsWith(`${dir}/`));
+  const out: Record<string, string> = {};
+  for (const [program, entries] of Object.entries(lists).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const own = files[program];
+    if (!own || inGroup(program) || out[own.hash.slice(0, 16)]) continue;
+    const seen = new Set<string>([own.hash]);
+    const blobs: StartListEntry[] = [];
+    let bytes = 0;
+    for (const entry of entries) {
+      let ref: { hash: string; size: number; packed?: number } | undefined;
+      if (entry.endsWith("/*")) ref = bundles[entry.slice(0, -2)];
+      else if (entry.endsWith("/")) { const dir = entry.slice(0, -1); ref = program.startsWith(entry) ? undefined : pieces[dir]; }
+      else if (links[entry] === undefined) { const f = files[entry]; ref = f?.bundle !== undefined ? bundles[f.bundle] : f; }
+      const at = entry.replace(/\/\*?$/, "");
+      if (!ref || inGroup(at) || ref.size > ALONG_UP_TO || seen.has(ref.hash)) continue;
+      if (bytes + ref.size > ALONG_BYTES) break;
+      bytes += ref.size;
+      seen.add(ref.hash);
+      blobs.push(ref.packed === undefined ? [ref.hash, ref.size] : [ref.hash, ref.size, ref.packed]);
+    }
+    if (blobs.length) out[own.hash.slice(0, 16)] = put(new TextEncoder().encode(JSON.stringify({ format: 1, blobs })));
+  }
+  return out;
+}
+type StartListEntry = [string, number] | [string, number, number];
 
 /** The same record with its keys in order (so the bytes written do not depend on the order pieces were made in). */
 function sortedKeys<T>(record: Record<string, T>): Record<string, T> {

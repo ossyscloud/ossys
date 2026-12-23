@@ -5,7 +5,8 @@
 // bundle (format 4: the compiler's headers) comes with the rest of its directory's small files, in
 // one request, the first time any of them is opened. A large directory's part of the list is a
 // piece of its own (format 5): it is read, checked against the hash its parent list
-// gives, the first time a lookup or a listing needs to look inside that directory.
+// gives, the first time a lookup or a listing needs to look inside that directory. Every file and link is dated when
+// the image was built (the manifest's `built`; 1970 for an image older than that), every directory 1970 (see statOf).
 //
 // Its argument is the URL of the image directory (holding manifest.json and blobs/); with no network, a production
 // build's page names the manifest it was built with (`image=`), and only that one is used (ImageOptions). The
@@ -28,9 +29,14 @@ type Node = FileNode | DirNode | LinkNode;
 const IMAGE_DEV = 2n;
 const BLOCK = 4096;
 
-const statOf = (n: Node): FsStat => ({
+/**
+ * `mtimeNs`: the image's time, a file's and a link's. A directory's stays 0: fontconfig's caches, made when the ports were
+ * built, record each font directory's time as 0 (SOURCE_DATE_EPOCH=0), and any other time makes fontconfig take them as
+ * stale and read every font again at each start of a program that draws text.
+ */
+const statOf = (n: Node, mtimeNs: bigint): FsStat => ({
   kind: n.kind, size: n.kind === "regular" ? BigInt(n.file.size) : n.kind === "symlink" ? BigInt(new TextEncoder().encode(n.target).length) : 0n,
-  mtimeNs: 0n, mode: n.kind === "regular" ? n.file.mode : n.kind === "symlink" ? 0o777 : n.mode ?? 0o555, ino: n.ino, dev: n.dev ?? IMAGE_DEV, nlink: 1,
+  mtimeNs: n.kind === "directory" ? 0n : mtimeNs, mode: n.kind === "regular" ? n.file.mode : n.kind === "symlink" ? 0o777 : n.mode ?? 0o555, ino: n.ino, dev: n.dev ?? IMAGE_DEV, nlink: 1,
 });
 
 /**
@@ -77,6 +83,8 @@ export class HttpFs extends ImageStore {
   bytes = 0;
   /** How many files and directories it holds. */
   count = 0;
+  /** When the image was built: the time of every file and link in it. */
+  mtimeNs = 0n;
 
   constructor(options: HttpFsOptions) {
     super(options);
@@ -101,6 +109,7 @@ export class HttpFs extends ImageStore {
     this.#add(manifest);
     this.bytes = manifest.whole?.bytes ?? Object.values(manifest.files).reduce((n, f) => n + f.size, 0);
     this.count = manifest.whole?.entries ?? Object.keys(manifest.files).length + Object.keys(manifest.links ?? {}).length;
+    this.mtimeNs = Number.isSafeInteger(manifest.built) && manifest.built! > 0 ? BigInt(manifest.built!) * 1_000_000_000n : 0n;
   }
 
   /** Places what a list holds in the tree: its files, links, and its pieces as directories not yet read. */
@@ -216,7 +225,7 @@ class ImageDescriptor implements FsDescriptorImpl {
     return ok(to);
   }
 
-  stat(): Result<FsStat, FsErrno> { return ok(statOf(this.#node)); }
+  stat(): Result<FsStat, FsErrno> { return ok(statOf(this.#node, this.#fs.mtimeNs)); }
 
   /** The whole image is "used" and nothing is free: it cannot be written. */
   statFs(): Result<FsFsStat, FsErrno> {
@@ -255,7 +264,7 @@ class ImageDescriptor implements FsDescriptorImpl {
   }
 
   statAt(path: string): MaybePromise<Result<FsStat, FsErrno>> {
-    return then(this.#walk(path), (found) => (found.ok ? ok(statOf(found.value)) : found));
+    return then(this.#walk(path), (found) => (found.ok ? ok(statOf(found.value, this.#fs.mtimeNs)) : found));
   }
 
   readLinkAt(path: string): MaybePromise<Result<FsLinkFound, FsErrno>> {
@@ -281,7 +290,7 @@ class ImageDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "HTTPFS", version: "0.8.1", kind: "js", entry: "modules/httpfs", isolation: "kernel",
+    title: "HTTPFS", version: "0.8.2", kind: "js", entry: "modules/httpfs", isolation: "kernel",
     exports: ["ossys:fs/filesystem@0.8.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {

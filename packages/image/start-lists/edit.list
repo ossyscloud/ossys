@@ -1,0 +1,4 @@
+# edit: what /apps/!Edit/!RunImage /etc/motd fetches from the image as it starts (scripts/start-lists.ts)
+apps/!Edit/!RunImage
+apps/!Edit/Res
+etc/motd

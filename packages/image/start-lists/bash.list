@@ -1,0 +1,4 @@
+# bash: what /bin/bash -i fetches from the image as it starts (scripts/start-lists.ts)
+bin/bash
+etc/termcap
+etc/bash.bashrc

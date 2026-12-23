@@ -147,6 +147,32 @@ describe("image builder", () => {
     expect(Object.keys(buildImage([f("etc/motd"), ...three], out, [], [], { from: 2, upTo: 8 }, { "usr/systems/riscos": { group: "riscos" } }).pieces)).toEqual(["usr", "usr/systems/riscos"]);
   });
 
+  it("writes a program's start list as a blob the manifest names by the program's hash, and the build's time", () => {
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const f = (path: string, text: string | Uint8Array = path) => ({ path, data: typeof text === "string" ? enc(text) : text, mode: 0o644 });
+    const h = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
+    const inputs = [f("bin/prog"), f("bin/same", "bin/prog"), f("etc/a"), f("inc/x.h"), f("big", new Uint8Array(BUNDLE_UP_TO + 1)),
+      ...Array.from({ length: 5 }, (_, i) => f(`usr/data/f${i}`)), f("usr/x"), f("g/secret"), f("g/prog"), f("apps/!A/prog"), ...Array.from({ length: 4 }, (_, i) => f(`apps/!A/d/f${i}`))];
+    const lists = {
+      "bin/prog": ["bin/prog", "etc/a", "inc/x.h", "usr/data/", "usr/data/f1", "big", "gone", "g/secret", "etc/a"],
+      "g/prog": ["etc/a"], "apps/!A/prog": ["apps/!A/d/", "etc/a"],
+    };
+    const built = buildImage(inputs, out, ["inc"], ["bin", "etc"], { from: 4, upTo: 6 }, { g: { group: "g" } }, { built: 1_798_000_000, along: lists });
+    const top = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"));
+    expect(top.built).toBe(1_798_000_000);
+    // One list for each program outside a group (bin/same is bin/prog: one entry), by the first 16 digits of its hash.
+    expect(Object.keys(top.along)).toEqual([h("bin/prog").slice(0, 16), h("apps/!A/prog").slice(0, 16)].sort());
+    const list = (program: string) => JSON.parse(readFileSync(join(out, "blobs", top.along[h(program).slice(0, 16)]), "utf8"));
+    // In order, each blob once: a file's, a bundled file's bundle, a piece; not the program, a large blob, a missing path or a group's.
+    expect(list("bin/prog")).toEqual({ format: 1, blobs: [[h("etc/a"), 5], [built.bundles["inc"]!.hash, 7], [built.pieces["usr/data"]!.hash, built.pieces["usr/data"]!.size], [h("usr/data/f1"), 11]] });
+    // A piece the program is inside is read before it, and is left out.
+    expect(Object.keys(built.pieces)).toContain("apps/!A/d");
+    expect(list("apps/!A/prog").blobs).toEqual([[built.pieces["apps/!A/d"]!.hash, built.pieces["apps/!A/d"]!.size], [h("etc/a"), 5]]);
+    // Without lists or a time, the manifest is as before.
+    buildImage(inputs, out, ["inc"], ["bin", "etc"], { from: 4, upTo: 6 }, { g: { group: "g" } });
+    expect(Object.keys(JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")))).not.toContain("along");
+  });
+
   it("rejects bad and duplicate paths", () => {
     const out = mkdtempSync(join(tmpdir(), "img-"));
     const f = (path: string) => ({ path, data: enc("x"), mode: 0o644 });

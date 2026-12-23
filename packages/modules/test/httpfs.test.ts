@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { FsOpenFlags, SESSION_CHANNEL, SignedOutError, TRUSTED_KEPT } from "@ossys/abi";
+import { AHEAD_AT_ONCE, AHEAD_BYTES, FsOpenFlags, SESSION_CHANNEL, SignedOutError, TRUSTED_KEPT } from "@ossys/abi";
 import { HttpFs, type BlobCache } from "../src/httpfs.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -97,7 +97,8 @@ describe("HttpFs", () => {
 
   it("sweeps the cache of what the image no longer names, once per manifest, and a removed entry is only a miss (format 5)", async () => {
     const inner = JSON.stringify({ format: 5, piece: "lib", files: { "lib/a": { hash: hash("aa"), size: 2, mode: 0o644 } }, links: {}, bundles: {}, pieces: {} });
-    const manifest = JSON.stringify({ format: 5, files: { top: { hash: hash("t"), size: 1, mode: 0o644 } }, pieces: { lib: { hash: hash(inner), size: inner.length } } });
+    const list = JSON.stringify({ format: 1, blobs: [[hash("t"), 1]] });
+    const manifest = JSON.stringify({ format: 5, files: { top: { hash: hash("t"), size: 1, mode: 0o644 } }, pieces: { lib: { hash: hash(inner), size: inner.length } }, along: { [hash("t").slice(0, 16)]: hash(list) } });
     const blobs = new Map([[hash("t"), "t"], [hash("aa"), "aa"], [hash(inner), inner]]);
     const store = new Map<string, Uint8Array>();
     const fetched: string[] = [];
@@ -114,10 +115,12 @@ describe("HttpFs", () => {
     store.set(hash("aa"), enc("aa"));
     store.set(hash("t"), enc("t"));
     store.set("manifest.json", enc("{}"));
+    store.set(hash(list), enc(list));
     const fs = make();
     await fs.load();
     expect(await fs.sweep()).toBe(1);
-    expect([...store.keys()].sort()).toEqual([hash("aa"), hash(inner), hash("t"), "manifest.json", "swept"].sort());
+    // (A start list's blob is named too.)
+    expect([...store.keys()].sort()).toEqual([hash("aa"), hash(inner), hash("t"), hash(list), "manifest.json", "swept"].sort());
     // Same manifest again: nothing is listed or fetched.
     fetched.length = 0;
     const again = make();
@@ -228,6 +231,141 @@ describe("HttpFs", () => {
   });
 });
 
+/**
+ * An image with a program whose start list names `listed` (paths of `files`), served with a delay, counting the requests
+ * under way at once and the cache's gets; `along: false` serves it without its list.
+ */
+function started(files: Record<string, string>, listed: string[], options: { along?: boolean; refuse?: (path: string) => number } = {}) {
+  const entries = Object.fromEntries(Object.entries(files).map(([p, c]) => [p, { hash: hash(c), size: enc(c).length, mode: 0o644 }]));
+  const list = JSON.stringify({ format: 1, blobs: listed.map((p) => [entries[p]!.hash, entries[p]!.size]) });
+  const manifest = { format: 5, files: entries, ...(options.along === false ? {} : { along: { [entries["bin/prog"]!.hash.slice(0, 16)]: hash(list) } }) };
+  const blobs = new Map([...Object.values(files).map((c) => [hash(c), c] as const), [hash(list), list]]);
+  const state = { fetched: [] as string[], now: 0, most: 0, gets: 0, quiet: [] as string[] };
+  const store = new Map<string, Uint8Array>();
+  const cache: BlobCache = { get: async (n) => { state.gets++; return store.get(n) ?? null; }, put: async (n, d) => { store.set(n, d); } };
+  const fetcher = (async (url: URL, init?: RequestInit & { priority?: string }) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("manifest.json")) return new Response(JSON.stringify(manifest));
+    const name = path.replace("/img/blobs/", "");
+    state.fetched.push(name);
+    if (init?.priority === "low") state.quiet.push(name);
+    state.most = Math.max(state.most, ++state.now);
+    await new Promise((r) => setTimeout(r, 5));
+    state.now--;
+    const status = options.refuse?.(name) ?? 200;
+    return status !== 200 ? new Response("", { status }) : new Response(blobs.get(name) ?? "");
+  }) as typeof fetch;
+  const logs: string[] = [];
+  const make = () => new HttpFs({ base: "http://img.test/img/", cache, fetch: fetcher, log: (m) => logs.push(m) });
+  const file = (path: string) => entries[path]!;
+  // (Settled once nothing has been under way for 50 ms: between one fetch and the next the lane hashes and asks the cache.)
+  const settled = async () => { for (let i = 0, quiet = 0; i < 1000 && quiet < 10; i++) { await new Promise((r) => setTimeout(r, 5)); quiet = state.now > 0 ? 0 : quiet + 1; } };
+  return { state, store, logs, make, file, list: hash(list), settled };
+}
+
+describe("start lists", () => {
+  const small = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`usr/f${i}`, `small file ${i}`]));
+  const listed = Object.keys(small);
+
+  it("on a miss of the program, reads its list's blobs ahead, side by side, joined with what is read on demand; a cached visit does nothing more", async () => {
+    const w = started({ "bin/prog": "the program", ...small }, listed);
+    const fs = w.make();
+    await fs.load();
+    // The program, and at once a read of the list's last file, which is still waiting its turn: had at once, once.
+    const [prog, last] = await Promise.all([fs.blob(w.file("bin/prog")), fs.blob(w.file("usr/f11"))]);
+    expect([new TextDecoder().decode(prog), new TextDecoder().decode(last)]).toEqual(["the program", "small file 11"]);
+    await w.settled();
+    const blobs = w.state.fetched.filter((n) => n !== w.list && n !== hash("the program"));
+    expect(blobs.sort()).toEqual(listed.map((p) => w.file(p).hash).sort());
+    expect(w.state.most).toBeLessThanOrEqual(AHEAD_AT_ONCE);
+    expect(w.state.quiet.length).toBeGreaterThanOrEqual(listed.length - AHEAD_AT_ONCE);
+    // Read later on demand: taken from what was read ahead, nothing fetched again.
+    const before = w.state.fetched.length;
+    for (const p of listed) expect(new TextDecoder().decode(await fs.blob(w.file(p)))).toBe(small[p]);
+    expect(w.state.fetched.length).toBe(before);
+    // A later visit, everything kept: one get a blob read, no fetch, the list never looked at.
+    await new Promise((r) => setTimeout(r, 0));
+    const again = w.make();
+    await again.load();
+    w.state.fetched.length = 0;
+    w.state.gets = 0;
+    await again.blob(w.file("bin/prog"));
+    await again.blob(w.file("usr/f3"));
+    await w.settled();
+    expect([w.state.fetched, w.state.gets]).toEqual([[], 2]);
+  });
+
+  it("leaves one of six requests free beside readers', and never holds more than AHEAD_BYTES", async () => {
+    const big = Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`usr/b${i}`, `${i}`.padEnd(250 * 1024, ".")]));
+    const w = started({ "bin/prog": "the program", ...big }, Object.keys(big));
+    const fs = w.make();
+    await fs.load();
+    await fs.blob(w.file("bin/prog"));
+    await w.settled();
+    expect(w.state.most).toBe(AHEAD_AT_ONCE - 1);
+    expect(w.state.quiet.length - 1).toBe(Math.floor(AHEAD_BYTES / (250 * 1024)));
+  });
+
+  it("fails silently: a refused blob is not told of, and the reader then asks for it itself and reports as ever", async () => {
+    const w = started({ "bin/prog": "the program", ...small }, listed, { refuse: (name) => (name === hash("small file 2") ? 401 : name === hash("small file 3") ? 500 : 200) });
+    const fs = w.make();
+    await fs.load();
+    let heard = 0;
+    const channel = new BroadcastChannel(SESSION_CHANNEL);
+    channel.onmessage = () => { heard++; };
+    try {
+      await fs.blob(w.file("bin/prog"));
+      await w.settled();
+      await new Promise((r) => setTimeout(r, 20));
+      expect([heard, w.logs]).toEqual([0, []]);
+      await expect(fs.blob(w.file("usr/f2"))).rejects.toBeInstanceOf(SignedOutError);
+      await expect(fs.blob(w.file("usr/f3"))).rejects.toThrow(/HTTP 500/);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(heard).toBe(1);
+      expect(w.state.fetched.filter((n) => n === hash("small file 2") || n === hash("small file 3"))).toHaveLength(4);
+    } finally { channel.close(); }
+  });
+
+  it("applies a piece read ahead only when a lookup asks for it: the tree's numbers are those of a visit without the list", async () => {
+    const { buildImage } = await import("../../image/src/build.ts");
+    const { mkdtempSync, readFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const f = (path: string) => ({ path, data: enc(path), mode: 0o644 });
+    const inputs = [f("bin/prog"), f("usr/x"), ...[0, 1, 2, 3, 4].map((i) => f(`usr/a/f${i}`)), ...[0, 1, 2, 3, 4].map((i) => f(`usr/b/g${i}`))];
+    buildImage(inputs, out, [], ["bin"], { from: 4, upTo: 6 }, {}, { along: { "bin/prog": ["usr/b/", "usr/b/g1", "usr/a/", "usr/a/f2"] } });
+    const numbers = async (along: boolean) => {
+      const fetched: string[] = [];
+      const fs = new HttpFs({
+        base: "http://img.test/img/", log: () => {}, cache: { get: async () => null, put: async () => {} },
+        fetch: (async (url: URL) => {
+          const path = new URL(url).pathname.replace("/img/", "");
+          fetched.push(path);
+          const body = readFileSync(join(out, path));
+          if (path !== "manifest.json" || along) return new Response(body);
+          const m = JSON.parse(body.toString());
+          delete m.along;
+          return new Response(JSON.stringify(m));
+        }) as typeof fetch,
+      });
+      await fs.load();
+      const node = (path: string) => path.split("/").reduce((n: { entries?: Map<string, unknown> } | undefined, p) => n?.entries?.get(p) as never, fs.root as never) as { ino: bigint; entries?: Map<string, unknown>; piece?: string };
+      await fs.blob(fs.manifest.files["bin/prog"]!);
+      await new Promise((r) => setTimeout(r, 30));
+      const early = fetched.length;
+      // The pieces in the order a program would look: a, then b (the list has them the other way round).
+      for (const dir of ["usr/a", "usr/b"]) expect(await fs.open(node(dir) as never)).toEqual({ ok: true, value: true });
+      const inos = ["usr", "usr/a", "usr/a/f0", "usr/a/f4", "usr/b", "usr/b/g0", "usr/b/g4", "usr/x"].map((p) => `${p} ${node(p).ino}`);
+      return { inos, early, after: fetched.length - early };
+    };
+    const without = await numbers(false), withList = await numbers(true);
+    expect(withList.inos).toEqual(without.inos);
+    // With the list, both pieces (and the two files) came before any lookup, and the lookups fetched nothing.
+    expect([without.after, withList.early - without.early, withList.after]).toEqual([2, 5, 0]);
+  });
+});
+
 describe("HTTPFS module", () => {
   it("serves the image read-only through FileSwitch", async () => {
     const { Kernel } = await import("@ossys/kernel");
@@ -273,7 +411,8 @@ describe("HTTPFS module", () => {
       expect(new TextDecoder().decode(((await f.value.readAsync(4)) as { value: Uint8Array }).value)).toBe("welc");
       expect(await f.value.seekAsync(-2n, "end")).toEqual({ ok: true, value: 6n });
       expect(new TextDecoder().decode(((await f.value.readAsync(100)) as { value: Uint8Array }).value)).toBe("e\n");
-      expect(await f.value.statAsync()).toMatchObject({ value: { kind: "regular", size: 8n } });
+      // (An image from before `built`: its files are dated 1970.)
+      expect(await f.value.statAsync()).toMatchObject({ value: { kind: "regular", size: 8n, mtimeNs: 0n } });
       // The image's size is its files' (13 bytes, one 4 KiB block); none of it is free.
       expect(await f.value.statAsync()).toMatchObject({ value: { dev: 2n } });
       expect(await f.value.statFsAsync()).toEqual({
@@ -302,7 +441,7 @@ describe("HTTPFS module", () => {
     const { vi } = await import("vitest");
     const out = mkdtempSync(join(tmpdir(), "img-"));
     const f = (path: string) => ({ path, data: enc(path), mode: 0o644 });
-    const built = buildImage([f("etc/motd"), f("usr/x"), ...[0, 1, 2, 3].map((i) => f(`usr/data/f${i}`)), ...[0, 1, 2, 3].map((i) => f(`usr/data/deep/g${i}`)), { path: "usr/data/up", link: "../x" }], out, [], ["etc"], { from: 4, upTo: 6 });
+    const built = buildImage([f("etc/motd"), f("usr/x"), ...[0, 1, 2, 3].map((i) => f(`usr/data/f${i}`)), ...[0, 1, 2, 3].map((i) => f(`usr/data/deep/g${i}`)), { path: "usr/data/up", link: "../x" }], out, [], ["etc"], { from: 4, upTo: 6 }, {}, { built: 1_798_000_000 });
     expect(Object.keys(built.pieces)).toEqual(["usr/data", "usr/data/deep"]);
     const fetched: string[] = [];
     let corrupt = false;
@@ -333,7 +472,9 @@ describe("HTTPFS module", () => {
       const pieces = () => fetched.filter((p) => Object.values(built.pieces).some((r) => p.includes(r.hash)));
       // The whole image's figures come from manifest.json; a piece's directory is a directory, unread.
       expect(await root.value.statFsAsync()).toMatchObject({ value: { files: 11n } });
-      expect(await root.value.statAtAsync("usr/data")).toMatchObject({ value: { kind: "directory" } });
+      // Files and links are dated when the image was built (`built`); directories 1970, as fontconfig's caches expect.
+      expect(await root.value.statAtAsync("usr/data")).toMatchObject({ value: { kind: "directory", mtimeNs: 0n } });
+      expect(await root.value.statAtAsync("etc/motd")).toMatchObject({ value: { mtimeNs: 1_798_000_000_000_000_000n } });
       expect(await names("usr")).toEqual(["data", "x"]);
       expect(pieces()).toEqual([]);
       // A corrupt piece is an error, and is tried again later.
@@ -343,6 +484,7 @@ describe("HTTPFS module", () => {
       expect(await read("usr/data/f1")).toBe("usr/data/f1");
       expect(await names("usr/data")).toEqual(["deep", "f0", "f1", "f2", "f3", "up"]);
       expect(await read("usr/data/up")).toBe("usr/x");
+      expect(await root.value.lstatAtAsync("usr/data/up")).toMatchObject({ value: { kind: "symlink", mtimeNs: 1_798_000_000_000_000_000n } });
       expect(pieces()).toHaveLength(2);
       expect(await read("usr/data/deep/g3")).toBe("usr/data/deep/g3");
       expect(await root.value.statAtAsync("usr/data/deep/nope")).toEqual({ ok: false, error: "noent" });

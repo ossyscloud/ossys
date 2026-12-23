@@ -1,0 +1,5 @@
+# terminal: what /apps/!Terminal/!RunImage fetches from the image as it starts (scripts/start-lists.ts)
+apps/!Terminal/!RunImage
+bin/bash
+etc/termcap
+etc/bash.bashrc
