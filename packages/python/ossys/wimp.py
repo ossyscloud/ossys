@@ -37,7 +37,7 @@ import _ossys
 
 import ossys
 
-__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_toolbar", "create_text", "create_icons", "create_save", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "watch_help", "type_text", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
+__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_toolbar", "create_text", "create_icons", "create_save", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "watch_help", "type_text", "notify", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
 
 # Events also include "hotkey" (a key kept for the system) for the system's own task.
 _NOTHING = {"kind": "none", "target": 0, "button": 0, "index": -1, "text": "", "shift": False, "x": 0, "y": 0}
@@ -537,6 +537,13 @@ def watch_help():
 def type_text(text):
     """Types text into whatever the user was last typing in, as if at the keyboard."""
     _wimp().type_text(text)
+
+
+def notify(summary, body="", urgency=1, timeout=0):
+    """A notification: summary and body as plain text, urgency 0 (low), 1 or 2 (critical), shown
+    for timeout milliseconds (0: as the desktop decides). A small box in a corner of the desktop,
+    or the browser's notification while OSSys's tab is hidden, if the user has allowed them."""
+    _wimp().notify(str(summary), str(body), max(0, min(2, int(urgency))), max(0, int(timeout)))
 
 
 def measure_text(text, size=14, family="sans-serif"):

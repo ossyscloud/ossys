@@ -74,7 +74,7 @@ static void dispatch(const event_t *got) {
   if (e.kind == EVENT(OPTION_CHANGED)) {
     /* (Every option is watched, for the user's Choices: home.c.) */
     if (!strcmp(e.text, "system.home") || !strcmp(e.text, "system.folders")) view_mounts_changed();
-    if (!strcmp(e.text, "system.home")) desk_home_changed();
+    if (!strcmp(e.text, "system.home")) { desk_home_changed(); home_comforts(); }
     /* (A session being suspended: its snapshot, to keep. session.c) */
     else if (!strcmp(e.text, "system.suspend")) session_suspend();
     /* (Checkpoints timed, or not, as Configure's Checkpointing now says.) */
@@ -200,6 +200,7 @@ static bool setup_next(void) {
     personalities_start();
     desk_home_changed();
     setup_done = true;
+    home_comforts();
   }
   setup_busy = false;
   if (setup_done) view_set_up();

@@ -35,7 +35,9 @@ export default defineConfig({
   // the programs inside each page, tests that pass alone in seconds ran past their timeouts.
   ...(process.env.CI ? { workers: 4 } : {}),
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  use: { baseURL: DEV },
+  // (Every browser is one that has seen the Welcome window, which the first start of a new one shows: the Welcome's own
+  // test starts without it. See !Welcome, and desktop.ts.)
+  use: { baseURL: DEV, storageState: { cookies: [], origins: [DEV, PREVIEW].map((origin) => ({ origin, localStorage: [{ name: "ossys-welcome", value: "seen" }] })) } },
   webServer: [
     {
       command: "pnpm dev",

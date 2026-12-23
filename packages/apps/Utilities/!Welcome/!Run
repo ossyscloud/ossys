@@ -1,0 +1,4 @@
+#!/bin/sh
+# !Run for Welcome: runs its program, !RunImage. Of the plain form, so whoever runs it starts the program itself,
+# with no shell; $APP is the application's directory. (The Filer runs it once, at the first start; the OSSys icon's menu has Welcome....)
+exec "$APP/!RunImage" "$@"

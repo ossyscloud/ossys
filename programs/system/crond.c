@@ -187,6 +187,15 @@ static void offer(void) {
   ossys_release();
 }
 
+/* A job that failed (a status other than 0, or a signal) is told to the desktop as a notification, if there is one. */
+static void tell_failed(const char *words, const char *how) {
+  if (!wimp) return;
+  char body[512];
+  snprintf(body, sizeof body, "'%s' %s. Its output is in the system log (*services cron).", words, how);
+  ossys_desktop_wimp_notify(wimp, "A scheduled task failed", body, 1, 0);
+  ossys_release();
+}
+
 static void save_runs(void) {
   size_t cap = 64 + (size_t)nruns * 80;
   char *text = malloc(cap), *p = text;
@@ -463,9 +472,17 @@ static void reap(void) {
       if (WIFEXITED(status)) {
         if (r) snprintf(r->status, sizeof r->status, "exit %d", WEXITSTATUS(status));
         syslog(WEXITSTATUS(status) ? LOG_WARNING : LOG_INFO, "'%s' (pid %d) ended with status %d", x->words, (int)pid, WEXITSTATUS(status));
+        if (WEXITSTATUS(status)) {
+          char how[32];
+          snprintf(how, sizeof how, "ended with status %d", WEXITSTATUS(status));
+          tell_failed(x->words, how);
+        }
       } else {
         if (r) snprintf(r->status, sizeof r->status, "signal %d", WTERMSIG(status));
         syslog(LOG_WARNING, "'%s' (pid %d) ended by signal %d", x->words, (int)pid, WTERMSIG(status));
+        char how[32];
+        snprintf(how, sizeof how, "was ended by signal %d", WTERMSIG(status));
+        tell_failed(x->words, how);
       }
       save_runs();
       break;

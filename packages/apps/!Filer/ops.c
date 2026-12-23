@@ -326,10 +326,10 @@ const char *describe(const struct entry *e) {
 
 /* A box that is up. One that asks whether to delete keeps what is to be deleted; one an operation waits on
    (`answer`) has the button pressed written there (-2: closed unanswered). */
-struct box { struct box *next; ossys_handle win; uint32_t id; bool confirm; char *dir; struct entries chosen; int *answer; };
+struct box { struct box *next; ossys_handle win; uint32_t id; bool confirm; char *dir; struct entries chosen; int *answer; char *run[2]; };
 static struct box *boxes;
 
-static void box(const char *title, const char *words, const char *const buttons[], uint32_t n, bool confirm, const char *dir, struct entries *chosen) {
+static struct box *box(const char *title, const char *words, const char *const buttons[], uint32_t n, bool confirm, const char *dir, struct entries *chosen) {
   struct box *b = grab(sizeof *b);
   *b = (struct box){ .confirm = confirm, .dir = keep(dir ? dir : "") };
   if (chosen) { b->chosen = *chosen; *chosen = (struct entries){ NULL, 0 }; }
@@ -338,16 +338,23 @@ static void box(const char *title, const char *words, const char *const buttons[
     entries_free(&b->chosen);
     free(b->dir);
     free(b);
-    return;
+    return NULL;
   }
   ossys_desktop_window_id(b->win, &b->id);
   b->next = boxes;
   boxes = b;
+  return b;
 }
 
 void message(const char *words) {
   static const char *const ok[] = { "OK" };
   box("Message from Filer", words, ok, 1, false, NULL, NULL);
+}
+
+void message_to_run(const char *words, const char *later, const char *go, const char *program, const char *arg) {
+  const char *const buttons[] = { later, go };
+  struct box *b = box("Message from Filer", words, buttons, 2, false, NULL, NULL);
+  if (b) { b->run[0] = keep(program); b->run[1] = arg ? keep(arg) : NULL; }
 }
 
 static const char *why_text(int why) {
@@ -379,6 +386,8 @@ static struct box *box_taken(uint32_t id) {
 }
 static void box_free(struct box *b) {
   ossys_drop(b->win);
+  free(b->run[0]);
+  free(b->run[1]);
   entries_free(&b->chosen);
   free(b->dir);
   free(b);
@@ -2348,6 +2357,12 @@ bool ops_handle(const event_t *e) {
     struct box *asked = box_taken(e->target);
     if (asked && asked->answer) *asked->answer = e->index;
     /* (With nothing chosen, the question was whether to disconnect the directory.) */
+    /* (A message whose second button runs a program: message_to_run.) */
+    /* (Or, given a directory in place of a program, shows it: message_to_run(..., dir, NULL).) */
+    if (asked && asked->run[0] && e->index == 1) {
+      if (!asked->run[1]) view_show_directory(asked->run[0], 0, HOW_OPEN);
+      else start_program((const char *const *)asked->run, 2, HOME);
+    }
     if (asked && asked->confirm && e->index == 1) { if (asked->chosen.len > 0) remove_now(asked->dir, &asked->chosen); else view_disconnect(asked->dir); }
     if (asked) box_free(asked);
   } else if (e->kind == EVENT(ITEM_OPEN) && pinboard && e->target == pinboard_id) {

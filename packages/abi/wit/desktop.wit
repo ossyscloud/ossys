@@ -1,4 +1,4 @@
-package ossys:desktop@0.35.0;
+package ossys:desktop@0.36.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -922,6 +922,14 @@ interface wimp {
   /// Types text into whatever the user was last typing in (a text window, a field, a
   /// terminal), as if at the keyboard. !Chars uses it.
   type-text: func(text: string);
+
+  /// A notification from the caller (desktop 0.36): a summary, a body, how urgent (0 low,
+  /// 1 normal, 2 critical) and how long it is shown (ms; 0: the desktop decides). Both texts are
+  /// plain text, shown as text, never as markup or links. While the tab is in view the page shows
+  /// it in a small box in a corner of the desktop that goes by itself and never takes the
+  /// keyboard; while it is hidden, as the browser's own notification if the user has allowed
+  /// them (Configure), else not at all. `notify-send` is the command for it.
+  notify: func(summary: string, body: string, urgency: u8, timeout: u32);
 
   /// A picture as pixels: `width` by `height`, four bytes to a pixel (red, green, blue,
   /// alpha), a row at a time from the top.

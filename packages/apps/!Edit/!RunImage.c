@@ -103,7 +103,8 @@ static void toolbox_event(const ossys_toolbox_event_t *e) {
   struct doc *d;
   if (!strcmp(e->name, "new")) doc_open("", 0);
   else if (!strcmp(e->name, "icon.dropped")) dropped(e->value);
-  else if (!strcmp(e->name, "quit.quit")) exit(0);
+  /* (Quit, or the session's end, with Discard: what was not saved goes, and so do its recovery copies.) */
+  else if (!strcmp(e->name, "quit.quit")) { recovery_remove_all(); exit(0); }
   else if (!strncmp(e->name, "dcs.", 4)) {
     if ((d = doc_of(e->window_id))) doc_close_answer(d, !strcmp(e->name, "dcs.discard") ? 0 : !strcmp(e->name, "dcs.save") ? 2 : 1);
   } else if (!strcmp(e->name, "save")) {
@@ -126,7 +127,8 @@ static void toolbox_event(const ossys_toolbox_event_t *e) {
 static void handle(const ossys_desktop_event_t *e) {
   struct doc *d = doc_of(e->target);
   switch (e->kind) {
-    case EVENT(FILE_OFFERED): if (e->index > 0) doc_received((uint32_t)e->index); else doc_open(e->text, 0); break;
+    /* ("recover", which is no path: the Filer's message that documents were recovered, through `edit --recover`.) */
+    case EVENT(FILE_OFFERED): if (e->index > 0) doc_received((uint32_t)e->index); else if (!strcmp(e->text, "recover")) { if (!recovery_offer()) say("There are no documents to recover."); } else doc_open(e->text, 0); break;
     case EVENT(ITEM_DROP): if (d) dropped(e->text); break;
     case EVENT(WINDOW_CLOSED):
       /* A document closed over our head because we were too slow to answer, or the Goto box closed by the user. */
@@ -187,11 +189,13 @@ int main(int argc, char **argv) {
   /* ("edit", Edit's own: a new document is asked of a running Edit by it, not by "txt", which another program, such as
      RISC OS's Edit, may claim for the files opened on the desktop.) */
   static const char *types[] = { "txt", "edit" };
-  char *path = argc > 1 ? whole_path(argv[1]) : keep("");
+  /* (--recover: the Filer's "Open Edit" for documents recovered: they are offered, and no new document is opened.) */
+  bool recovering = argc > 1 && !strcmp(argv[1], "--recover");
+  char *path = recovering ? keep("recover") : argc > 1 ? whole_path(argv[1]) : keep("");
   ossys_handle claim;
   bool taken = false;
   /* If Edit is already running, it takes the file and this one has nothing to do. */
-  if (ossys_desktop_wimp_offer_file(ossys_wimp(), path, *path ? "txt" : "edit", &taken) == 0 && taken) return 0;
+  if (ossys_desktop_wimp_offer_file(ossys_wimp(), path, *path && !recovering ? "txt" : "edit", &taken) == 0 && taken) return 0;
   /* Its objects; the icon (on the right, with the running tasks) is made as the file is loaded. */
   if (!(tb = ossys_toolbox_load(NULL)) && !(tb = ossys_toolbox_load("/apps/!Edit/Res"))) {
     fprintf(stderr, "Edit: %s\n", ossys_templates_error());
@@ -204,18 +208,22 @@ int main(int argc, char **argv) {
   ossys_desktop_wimp_use_transfers(ossys_wimp(), true, true, &transfers, NULL);
   line_numbers = option("edit.line-numbers", false);
   syntax_colouring = option("edit.syntax", true);
-  doc_open(path, 0);
+  recovery_start();
+  if (!recovering) doc_open(path, 0);
   free(path);
-  /* After a change, the text is compared with what was saved once CHECK_MS have passed (doc_check). */
+  /* What was not saved when an Edit last closed (a closed tab, a crash), kept in /home/!Boot/Recovery: offered now (recover.c).
+     (Started only to offer them, and none left: a new document, as a plain start.) */
+  if (!recovery_offer() && recovering) doc_open("", 0);
+  /* After a change, the text is compared with what was saved once CHECK_MS have passed (doc_check); and a document's recovery
+     copy is written when due (recover.c). */
   long long due = 0;
   for (;;) {
     bool pending = false;
     for (struct doc *d = docs; d; d = d->next) pending |= d->checking;
     int32_t wait = -1;
+    long long now = now_ms(), copies = recovery_due();
+    if (copies >= 0 && copies <= now) { recovery_tick(); continue; }
     if (pending) {
-      struct timespec t;
-      clock_gettime(CLOCK_MONOTONIC, &t);
-      long long now = t.tv_sec * 1000LL + t.tv_nsec / 1000000;
       if (!due) due = now + CHECK_MS;
       if (now >= due) {
         check_all();
@@ -224,9 +232,11 @@ int main(int argc, char **argv) {
       }
       wait = (int32_t)(due - now);
     } else due = 0;
+    if (copies >= 0 && (wait < 0 || copies - now < wait)) wait = (int32_t)(copies - now);
     ossys_desktop_event_t e;
     ossys_wimp_poll(wait, &e);
     if (e.kind == EVENT(NONE)) continue;
+    if (recovery_answer(&e)) continue;
     /* Closing a document asks only if its text differs from what was saved, which Edit decides. */
     struct doc *d;
     if (e.kind == EVENT(CLOSE_REQUEST) && (d = doc_of(e.target))) { doc_ask_to_close(d); continue; }

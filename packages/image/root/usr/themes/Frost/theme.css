@@ -204,7 +204,9 @@
   background: var(--glass-menu-tint);
   backdrop-filter: blur(16px) saturate(var(--glass-saturate));
 }
-#switcher .switch-heading { background: transparent; box-shadow: none; border-bottom-color: rgb(18 30 40 / 25%); }
+#switcher .switch-heading, #notice-history .switch-heading { background: transparent; box-shadow: none; border-bottom-color: rgb(18 30 40 / 25%); }
+/* Notifications on the same glass. */
+#notices .notice, #notice-history { background: var(--glass-menu-tint); backdrop-filter: blur(16px) saturate(var(--glass-saturate)); }
 
 /* Buttons and fields: rounded, a light gradient, the default ringed. */
 .window .buttons button, .save-name button, .form-body button.here, .toolbar button, .control .bumped button {
@@ -243,10 +245,10 @@ html[data-reduced-motion="on"] .titlebar::before { transition: none; }
   html:not([data-reduced-transparency="off"]) [data-glass-titles] .window.focused .titlebar::before { background-color: var(--title-focus-bg); }
   html:not([data-reduced-transparency="off"]) #iconbar { background: var(--glass-sheen), var(--bar-bg); backdrop-filter: none; }
   html:not([data-reduced-transparency="off"]) .menu-panel::before, html:not([data-reduced-transparency="off"]) .menu-info::before { background: var(--menu-bg); backdrop-filter: none; }
-  html:not([data-reduced-transparency="off"]) #switcher { background: var(--menu-bg); backdrop-filter: none; }
+  html:not([data-reduced-transparency="off"]) :is(#switcher, #notices .notice, #notice-history) { background: var(--menu-bg); backdrop-filter: none; }
 }
 html[data-reduced-transparency="on"] [data-glass-titles] .titlebar::before { background-color: var(--title-bg); backdrop-filter: none; }
 html[data-reduced-transparency="on"] [data-glass-titles] .window.focused .titlebar::before { background-color: var(--title-focus-bg); }
 html[data-reduced-transparency="on"] #iconbar { background: var(--glass-sheen), var(--bar-bg); backdrop-filter: none; }
 html[data-reduced-transparency="on"] .menu-panel::before, html[data-reduced-transparency="on"] .menu-info::before { background: var(--menu-bg); backdrop-filter: none; }
-html[data-reduced-transparency="on"] #switcher { background: var(--menu-bg); backdrop-filter: none; }
+html[data-reduced-transparency="on"] :is(#switcher, #notices .notice, #notice-history) { background: var(--menu-bg); backdrop-filter: none; }

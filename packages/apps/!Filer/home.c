@@ -26,6 +26,7 @@
    Moved in once: a /home/!Boot that is a file (before 6 Dec 2026) becomes /home/!Boot/!Boot with the CHOICES line
    added ($APP now names /home/!Boot, not /home); /home/.config/ossys/choices.json (the page's, before then) is
    applied where there are no Boot.json and Desktop.json yet, which are then written from it, and is left unread. */
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -471,6 +472,7 @@ static void next_stage(void) {
     write_choices();
     /* (What the system is as boot and /home/!Boot left it; a resumed session's configuration and programs.) */
     session_booted();
+    home_comforts();
   }
 }
 
@@ -626,3 +628,63 @@ void home_gone(void) {
 
 /* /home is back online (it was offline): what waited to be written is written. */
 void home_online(void) { if (writing && write_failed) write_choices(); }
+
+/* ---- Once a start: the Welcome window, and documents Edit kept ------------------------------------------- */
+
+#define WELCOME APPS "/Utilities/!Welcome/!Run"
+#define RECOVERY BOOT_DIR "/Recovery"
+static bool welcomed, told;
+
+/* Edit's recovery copies left by a closed tab or a crash (recover.c in !Edit): said once a start, unless Edit is running
+   (it offers them itself when it starts, or has). */
+static void tell_recovered(void) {
+  DIR *dir = opendir(RECOVERY);
+  if (!dir) return;
+  /* Edit's copies ("e<mark>-<window>"), and AbiWord's backups ("abiword-..."), which it offers nothing for at its next start. */
+  int edit = 0, abiword = 0;
+  for (struct dirent *e; (e = readdir(dir));) {
+    if (e->d_name[0] == 'e') edit++;
+    else if (!strncmp(e->d_name, "abiword-", 8)) abiword++;
+  }
+  closedir(dir);
+  if (edit) {
+    ossys_kernel_process_info_list_t tasks = { NULL, 0 };
+    if (ossys_kernel_process_list(procs, &tasks) == 0)
+      for (uint32_t i = 0; i < tasks.len; i++) if (!strcmp(tasks.items[i].name, "Edit")) edit = 0;
+  }
+  if (!edit && !abiword) return;
+  const char *aw = abiword == 1 ? text(" AbiWord kept a backup of a document with changes that were not saved: it is in %s, as an AbiWord "
+                                       "document named after the original; open it to recover it, and delete it when it is no longer wanted.", RECOVERY)
+                 : abiword ? text(" AbiWord kept backups of %d documents with changes that were not saved: they are in %s, as AbiWord documents "
+                                  "named after the originals; open one to recover it, and delete each when it is no longer wanted.", abiword, RECOVERY) : "";
+  if (edit)
+    message_to_run(text("Edit kept copies of %d document%s with changes that were not saved when OSSys last closed. Open Edit to recover "
+                        "or discard %s (they are kept in %s until then).%s", edit, edit == 1 ? "" : "s", edit == 1 ? "it" : "them", RECOVERY, aw),
+                   "Later", "Open Edit", APPS "/!Edit/!Run", "--recover");
+  else message_to_run(text("%s", aw + 1), "Later", "Open Recovery", RECOVERY, NULL);
+}
+
+void home_comforts(void) {
+  if (setup_pending() || option_on("system.shell") || (welcomed && told)) return;
+  char provider[32] = "", state[32] = "";
+  sscanf(option("system.home"), "%31s %31s", provider, state);
+  bool storage = *provider && strcmp(provider, "memory"), online = !strcmp(state, "online");
+  /* (Not while /home is connecting, nor while it is connected and its Choices are not yet applied: they may say that the
+     Welcome was seen in another browser.) */
+  if (!strcmp(state, "connecting") || (storage && online && stage != DONE)) return;
+  if (!welcomed) {
+    welcomed = true;
+    /* The Welcome window, at the first start: once seen (it says so itself when shown), never again unasked. Not where storage
+       is named but not connected here (offline, or to be allowed again): that is someone who has been here before. It is an
+       ordinary program, started quietly now that the desktop is up, and costs a start that has seen it one option read. */
+    if (!option_on("welcome.seen") && (!storage || online)) {
+      const char *argv[] = { WELCOME };
+      start_quietly(argv, 1, "Welcome");
+    }
+  }
+  /* (Not while a session is resumed: its Edit, carried on as it was, still holds what the copies hold.) */
+  if (!told && storage && online && stage == DONE) {
+    told = true;
+    if (!session_resuming()) tell_recovered();
+  }
+}

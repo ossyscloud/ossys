@@ -18,7 +18,7 @@
    Start; on a module, Details: Interfaces (each one the module exports, described in a window of
    its own from what the kernel knows of it), and RMKill, or RMReinit for one unplugged. The
    icon's menu has Info, System info, Check for updates (the page looks for a new version now, and a box
-   says what it found), Show log, New task, the Supervisor's console, Configure,
+   says what it found), Show log, New task, the Supervisor's console, Configure, Welcome, Notifications (the page's list of this session's),
    Restart (which asks first), Suspend... (the session kept in /home/!Boot/snapshots under a name, to
    be resumed at a later start, wherever /home is connected) and Log out (behind the site's sign-in gate: programs are asked, every one ends, and
    this browser is signed out; which asks first, as does Shift-Ctrl-F12), or Shutdown where there is no gate (the
@@ -97,7 +97,7 @@ static char row_module[MAX_ROWS][NAME];
 static uint32_t row_count;
 
 /* What each entry of the menu that is up does. */
-enum action { NOTHING, BRING_TO_FRONT, CHECK_UPDATES, SHOW_LOG, NEW_TASK, CONSOLE, CONFIGURE, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN, QUIT, KILL, STOP_SERVICE, RESTART_SERVICE, START_SERVICE, DESCRIBE, RMKILL, RMREINIT };
+enum action { NOTHING, BRING_TO_FRONT, CHECK_UPDATES, SHOW_LOG, NEW_TASK, CONSOLE, CONFIGURE, WELCOME, NOTIFICATIONS, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN, QUIT, KILL, STOP_SERVICE, RESTART_SERVICE, START_SERVICE, DESCRIBE, RMKILL, RMREINIT };
 #define MENU 40
 static struct { enum action what; uint32_t pid; char name[NAME]; } menu[MENU];
 
@@ -744,8 +744,8 @@ static void icon_menu(void) {
   const char *update = "";
   ossys_desktop_wimp_get_option(ossys_wimp(), "system.update", &update);
   bool ready = update && !strcmp(update, "ready");
-  ossys_desktop_menu_entry_t e[12];
-  static const enum action does[12] = { NOTHING, NOTHING, CHECK_UPDATES, SHOW_LOG, NOTHING, NEW_TASK, CONSOLE, CONFIGURE, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN };
+  ossys_desktop_menu_entry_t e[14];
+  static const enum action does[14] = { NOTHING, NOTHING, CHECK_UPDATES, SHOW_LOG, NOTHING, NEW_TASK, CONSOLE, CONFIGURE, WELCOME, NOTIFICATIONS, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN };
   e[0] = ossys_menu_entry("Info");
   e[0].info = (ossys_string_list_t){ about, COUNT(about) };
   e[1] = ossys_menu_entry("System info");
@@ -760,15 +760,19 @@ static void icon_menu(void) {
   e[6].keys = "F12";
   e[7] = ossys_menu_entry("Configure...");
   e[7].separator = true;
-  e[8] = ossys_menu_entry("An update is ready: Restart to use it");
-  e[9] = ossys_menu_entry("Restart");
-  e[10] = ossys_menu_entry("Suspend...");
-  e[11] = ossys_menu_entry(gated() ? "Log out" : "Shutdown");
-  e[11].keys = "^⇑F12";
+  /* (The few words for someone new that the first start showed: !Welcome.) */
+  e[8] = ossys_menu_entry("Welcome...");
+  /* (This session's notifications, which the page keeps and lists: asked for by an option it does not store.) */
+  e[9] = ossys_menu_entry("Notifications...");
+  e[10] = ossys_menu_entry("An update is ready: Restart to use it");
+  e[11] = ossys_menu_entry("Restart");
+  e[12] = ossys_menu_entry("Suspend...");
+  e[13] = ossys_menu_entry(gated() ? "Log out" : "Shutdown");
+  e[13].keys = "^⇑F12";
   /* (Without an update the entry is not there, and those after it move up.) */
   uint32_t n = 0;
-  for (uint32_t i = 0; i < 12; i++) {
-    if (i == 8 && !ready) continue;
+  for (uint32_t i = 0; i < 14; i++) {
+    if (i == 10 && !ready) continue;
     e[n] = e[i];
     menu[n++].what = does[i];
   }
@@ -894,6 +898,8 @@ static void act(uint32_t index, const char *typed) {
     case NEW_TASK: new_task(typed); break;
     case CONSOLE: ossys_desktop_wimp_show(ossys_wimp(), false, NULL); break;
     case CONFIGURE: new_task("/bin/python /apps/!Configure/!RunImage.py"); break; /* (what its plain !Run starts, without sh) */
+    case WELCOME: new_task("/apps/Utilities/!Welcome/!RunImage"); break;
+    case NOTIFICATIONS: ossys_desktop_wimp_set_option(ossys_wimp(), "system.notifications", "show"); break;
     case RESTART: power(true); break;
     case RESTART_ASKED: restart_asked(); break;
     case SUSPEND: suspend_asked(); return;

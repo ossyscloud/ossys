@@ -17,6 +17,8 @@ export type ScreenCommand =
   | { type: "window-fit"; id: number; fit: boolean }
   /** Which of its furniture a canvas shows (set-furniture, desktop 0.35.0): the rest is hidden. */
   | { type: "window-furniture"; id: number; furniture: { title: boolean; back: boolean; close: boolean; toggle: boolean; vertical: boolean; horizontal: boolean; resize: boolean } }
+  /** A notification (notify, desktop 0.36.0): from the task named, its texts plain text; urgency 0 to 2, timeout in ms (0: the page's). */
+  | { type: "notify"; from: string; summary: string; body: string; urgency: number; timeout: number }
   /** The keyboard to a window that a press does not raise (its focus), without bringing it forward. */
   | { type: "window-act"; id: number; act: "keyboard" }
   /** A menu with its top left here, in the desktop's pixels from the top left of the room windows have (show-menu-at). */

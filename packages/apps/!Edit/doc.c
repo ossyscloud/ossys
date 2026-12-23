@@ -24,12 +24,18 @@ struct doc *doc_finding(uint32_t id) {
 }
 
 /* The title is where it lives; the Toolbox puts "* " in front while it holds unsaved work. */
-static void show_title(struct doc *d) { ossys_toolbox_set_title(tb, d->win, d->path ? d->path : "Untitled"); }
+void doc_show_title(struct doc *d) {
+  char *title = keepf("%s%s", d->path ? d->path : "Untitled", d->changed_since ? " (changed since)" : "");
+  ossys_toolbox_set_title(tb, d->win, title);
+  free(title);
+}
 
 /* Whether it holds unsaved work, told to the Toolbox (for its title, and Quit's count). Edit is asked before
    any document's window closes, modified or not: it decides by comparing the text with what was saved. */
 static void set_modified(struct doc *d, bool modified) {
   d->modified = modified;
+  /* (Nothing unsaved: nothing to recover.) */
+  if (!modified) recovery_remove(d);
   ossys_toolbox_set_modified(tb, d->win, modified, "dcs");
   ossys_desktop_window_set_ask_close(d->win, true);
 }
@@ -147,7 +153,8 @@ static struct doc *doc_with(const char *path, char *text, uint32_t tab_of, struc
     return NULL;
   }
   ossys_desktop_window_id(d->win, &d->id);
-  show_title(d);
+  recovery_stamp(d);
+  doc_show_title(d);
   /* A new tab of another document's window: put there at once, before it is filled. */
   if (tab_of) ossys_desktop_window_group_with(d->win, tab_of, NULL);
   ossys_desktop_window_set_text(d->win, text);
@@ -165,6 +172,7 @@ static struct doc *doc_with(const char *path, char *text, uint32_t tab_of, struc
 void doc_changed(struct doc *d) {
   if (!d->modified) set_modified(d, true);
   d->checking = true;
+  recovery_changed(d);
 }
 
 void doc_check(struct doc *d) {
@@ -217,8 +225,10 @@ static bool save(struct doc *d, const char *path_) {
   if (saved) { basic_free(d->basic); d->basic = saved; }
   free(d->path);
   d->path = path;
+  d->changed_since = false;
+  recovery_stamp(d);
   mark_saved(d, text);
-  show_title(d);
+  doc_show_title(d);
   set_modified(d, false);
   /* Saved under another name, it may be in another language (a program kept tokenised stays BBC BASIC). */
   const char *language = d->basic ? BBC_BASIC : language_of(path, text_now(d));
@@ -245,8 +255,8 @@ void doc_save_as(struct doc *d, bool close_after) {
 /* Save (the menu's, and Ctrl-S): a document that has a file is saved back to it; one that has none, or whose
    file cannot be written, gets the save box. */
 void doc_save_now(struct doc *d) {
-  /* (A file not there, or no longer, is made.) */
-  if (d->path && (access(d->path, W_OK) == 0 || errno == ENOENT)) { save(d, d->path); return; }
+  /* (A file not there, or no longer, is made. One recovered from before its file changed elsewhere is not written over unasked.) */
+  if (d->path && !d->changed_since && (access(d->path, W_OK) == 0 || errno == ENOENT)) { save(d, d->path); return; }
   doc_save_as(d, false);
 }
 
@@ -310,7 +320,7 @@ void doc_ask_to_close(struct doc *d) {
 void doc_close_answer(struct doc *d, int button) {
   if (button == 0) doc_close(d);
   else if (button == 2) {
-    if (d->path) { if (save(d, d->path)) doc_close(d); }
+    if (d->path && !d->changed_since) { if (save(d, d->path)) doc_close(d); }
     else {
       doc_save_as(d, true);
     }
@@ -321,6 +331,7 @@ void doc_free(struct doc *d) {
   for (struct doc **at = &docs; *at; at = &(*at)->next) if (*at == d) { *at = d->next; break; }
   ossys_toolbox_set_modified(tb, d->win, false, NULL);
   ossys_drop(d->win);
+  free(d->copy);
   search_free(d->search);
   basic_free(d->basic);
   free(d->path);
@@ -335,6 +346,8 @@ static void put_away(struct doc *d) {
 
 void doc_close(struct doc *d) {
   put_away(d);
+  /* (Closed by the user, saved or discarded: its copy goes. One the Wimp closed over Edit's head keeps it: doc_gone.) */
+  recovery_remove(d);
   ossys_desktop_window_close(d->win);
   doc_free(d);
 }
