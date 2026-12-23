@@ -1,0 +1,10 @@
+{
+  "//": "Start lists (packages/image/src/start-lists.ts): how each is recorded by scripts/start-lists.ts into start-lists/<name>.list. (Not the Filer's: it starts with the first screen, and its list's 137 reads, hashes and writes, made beside boot's in the kernel's worker, held the first screen up.)",
+  "lists": {
+    "bash": { "program": "bin/bash", "argv": ["/bin/bash", "-i"], "until": "$ " },
+    "terminal": { "program": "apps/!Terminal/!RunImage", "argv": ["/apps/!Terminal/!RunImage"], "until": "window", "wimp": true },
+    "python": { "program": "bin/python", "argv": ["/bin/python", "-c", "import ossys.wimp"], "until": "exit" },
+    "configure": { "program": "apps/!Configure/!RunImage.py", "argv": ["/bin/python", "/apps/!Configure/!RunImage.py"], "until": "window", "wimp": true, "env": { "APP": "/apps/!Configure" } },
+    "edit": { "program": "apps/!Edit/!RunImage", "argv": ["/apps/!Edit/!RunImage", "/etc/motd"], "until": "window", "wimp": true, "env": { "APP": "/apps/!Edit" } }
+  }
+}

@@ -1,0 +1,19 @@
+# python: what /bin/python -c import ossys.wimp fetches from the image as it starts (scripts/start-lists.ts)
+bin/python
+usr/lib/python3.14/
+usr/lib/python3.14/encodings/
+usr/lib/python3.14/encodings/__pycache__/__init__.cpython-314.pyc
+usr/lib/python3.14/encodings/__pycache__/aliases.cpython-314.pyc
+usr/lib/python3.14/encodings/__pycache__/utf_8.cpython-314.pyc
+usr/lib/python3.14/site-packages/
+usr/lib/python3.14/__pycache__/
+usr/lib/python3.14/__pycache__/linecache.cpython-314.pyc
+usr/lib/python3.14/site-packages/ossys/__pycache__/__init__.cpython-314.pyc
+usr/lib/python3.14/site-packages/ossys/__init__.py
+usr/lib/python3.14/site-packages/ossys/__pycache__/_abi.cpython-314.pyc
+usr/lib/python3.14/site-packages/ossys/_abi.py
+usr/lib/python3.14/site-packages/ossys/__pycache__/_codec.cpython-314.pyc
+usr/lib/python3.14/site-packages/ossys/_codec.py
+usr/lib/python3.14/__pycache__/struct.cpython-314.pyc
+usr/lib/python3.14/site-packages/ossys/__pycache__/wimp.cpython-314.pyc
+usr/lib/python3.14/site-packages/ossys/wimp.py

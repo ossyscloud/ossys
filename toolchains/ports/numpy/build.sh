@@ -73,8 +73,9 @@ NumPy $version, built from its release
 unchanged, by OSSys's recipe toolchains/ports/numpy/build.sh (in /usr/share/doc/ossys-source), with
 Cython $cython_version ($cython_sha256). Its tests and .pyi files are left out.
 EOF
-# Compiled as the standard library is (the build-machine Python is the same version).
-quietly "$build.compile.log" "$build_python" -I -m compileall -q -j0 -o 0 --invalidation-mode unchecked-hash -d /usr/lib/python3.14/site-packages/numpy "$stage/numpy"
+# Compiled as the standard library is (the build-machine Python is the same version). (-f: Meson's install has already
+# compiled each module, by its time, and those compileall would otherwise keep as up to date.)
+quietly "$build.compile.log" "$build_python" -I -m compileall -f -q -j0 -o 0 --invalidation-mode unchecked-hash -d /usr/lib/python3.14/site-packages/numpy "$stage/numpy"
 install_stage
 mark_built numpy
 echo "port: numpy $version ($(find "$stage/numpy" -name '*.so' | wc -l) extension modules, $(du -sk "$stage/numpy" | cut -f1) KiB)"

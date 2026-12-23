@@ -304,6 +304,9 @@ test("df, stat -f and the mount table report the image, /home and /tmp as they a
   expect(rows.get("/run")!.slice(0, 3)).toEqual(["run", "memfs", "16384"]);
   expect(await sh(page, "df -h /home /tmp /bin")).toMatch(/^Filesystem +Size +Used +Avail +Use% +Mounted on\nramfs +1\.0G +0 +1\.0G +0% \/home\ntmpfs +256M +[\d.]+K? +\S+ +\d+% \/tmp\nimage +\d+\S* +\d+\S* +0 +100% \/\n$/);
   expect(await sh(page, "stat -f -c '%T %S %l' /home /bin")).toBe("tmpfs 4096 255\nUNKNOWN (0x48544653) 4096 255\n");
+  // The image's files are dated when it was built (manifest.json's `built`), its directories 1970 (ADR 0104).
+  const built = ((await (await page.request.get("/img/manifest.json")).json()) as { built?: number }).built ?? 0;
+  expect(await sh(page, "stat -c '%Y %F' /etc/motd /bin")).toBe(`${built} regular file\n0 directory\n`);
   expect(await sh(page, "head -c 3000000 /dev/zero > /home/z; df -P /home | tail -n 1 | tr -s ' ' | cut -d' ' -f3; rm /home/z")).toBe("2932\n");
   const devs = (await sh(page, "stat -c %d / /home /tmp /dev /run /var/tmp")).trim().split("\n");
   expect(new Set(devs).size).toBe(5);

@@ -199,7 +199,8 @@ find "$stage" -name '*.pyi' -delete
 for d in "$stage"/*; do
   case "$d" in *.dist-info) continue ;; esac
   [ -d "$d" ] || continue
-  quietly "$build/compile-$(basename "$d").log" "$build_python" -I -m compileall -q -j0 -o 0 --invalidation-mode unchecked-hash -d "/usr/lib/python3.14/site-packages/$(basename "$d")" "$d"
+  # (-f: Meson's install has already compiled each module, by its time, and those compileall would otherwise keep.)
+  quietly "$build/compile-$(basename "$d").log" "$build_python" -I -m compileall -f -q -j0 -o 0 --invalidation-mode unchecked-hash -d "/usr/lib/python3.14/site-packages/$(basename "$d")" "$d"
 done
 install_stage
 mark_built matplotlib
