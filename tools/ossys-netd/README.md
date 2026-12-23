@@ -11,8 +11,8 @@ run it. The wire protocol is `PROTOCOL.md` beside it.
 It is a door from a web page into your network, so it is shut by default.
 
 - It listens on `127.0.0.1` only. Other computers cannot reach it.
-- A page may connect only from an allowed origin (`https://ossys.cloud` and, for development,
-  `http://localhost:5173`; more with `--origin`, never a wildcard). Browsers cannot fake this,
+- A page may connect only from an allowed origin (`http://localhost:5173`, for development, and the
+  site you use OSSys on, given with `--origin https://its.name`; never a wildcard). Browsers cannot fake this,
   so other websites you visit cannot use the helper. The `Host` header must also be a loopback
   name on the right port, which stops DNS-rebinding tricks.
 - Even then, a page must send the pairing token in its first message, within 5 seconds. The token
@@ -34,7 +34,10 @@ It is a door from a web page into your network, so it is shut by default.
 
 ## Running it
 
-    python3 ossys-netd.py
+    python3 ossys-netd.py --origin https://the.site.you.use
+
+(`--origin` names the address of the site OSSys is served from, as the browser's address bar
+shows it; without it only the development server, `http://localhost:5173`, may connect.)
 
 On first run it makes the token and prints it:
 

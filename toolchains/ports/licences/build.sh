@@ -315,6 +315,8 @@ while read -r path; do
   for root in "$out" "$ports/x11/root" "$ports/llvm/root" "$ports/npm/root" "$repo/packages/image/root"; do
     [ -e "$root$path" ] && continue 2
   done
+  # (A group's directory, /usr/systems/<name>, is staged apart, in .cache/ports/systems/<name>.)
+  case "$path" in /usr/systems/*) [ -e "$ports${path#/usr}" ] && continue ;; esac
   case "$path" in *'*'*) continue ;; /apps/*) [ -e "$repo/packages${path}" ] && continue; for d in "${path_dirs[@]}"; do [ -e "$(dirname "$d")$path" ] && continue 3; done ;; /usr/share/doc/iconset-*) continue ;; esac
   echo "licences: the index names $path, not in this build"
 done < <(grep -oE '/(usr|apps|etc)/[^ ]*' "$here/LICENCES" | sed 's/[,;.)]*$//' | sort -u)

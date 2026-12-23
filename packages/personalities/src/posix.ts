@@ -2451,6 +2451,10 @@ export class Posix {
         // A freeze: taken only at a call whose handlers the program runs itself, with nothing but its
         // own frames on the stack, and left for the next such call otherwise. The call is made again after it.
         if (q.signal === 0) {
+          // (Taking bit 31 cleared it until the kernel set it again in answer, with no wake: another thread that looked
+          // meanwhile, found nothing, and went to sleep on the signal word (a sleep, sigsuspend) is woken now to look again,
+          // else it sleeps through the freeze, which gives up "it did not come to a wait in time".)
+          if (this.#group) Atomics.notify(this.#o.signals, SIGNAL_WORD);
           if (!this.#deferring || this.#inHandler > 0 || this.#ffiDepth > 0 || this.#queued || !(this.#exports as Partial<AsyncifyExports>).asyncify_start_unwind) return outcome;
           if ((this.#wide ??= wideParams(this.#exports.__indirect_function_table as WebAssembly.Table)) === null) return outcome;
           // (A wait-path program: only where its list covers the whole stack. If not, the kernel is told, and gives the freeze up.)
@@ -6792,6 +6796,12 @@ export class Posix {
       g.sleeping(slot, true);
       try {
         if (this.#ownDue()) return;
+        // (And at the process's word: another thread taking bit 31 clears it until the kernel sets it again for a
+        // freeze and that thread wakes this one (#deliver), perhaps all between the caller's look and this wait. Changed
+        // since the look, the caller looks again; the same with the bit, it may have been cleared and set again with the
+        // wake already past, so the caller looks again if it could take a freeze here, as a parked thread does in #futex.)
+        const now = Atomics.load(this.#o.signals, SIGNAL_WORD);
+        if (now !== seen || (now & RT_WAITING && this.#deferring && !this.#inHandler && !this.#ffiDepth && !this.#queued)) return;
         if (this.#o.meter) meteredWaitOn(this.#o.meter, this.#o.signals, SIGNAL_WORD, seen, ms); else meteredWait(this.#o.signals, SIGNAL_WORD, seen, ms);
       } finally { g.sleeping(slot, false); }
     };

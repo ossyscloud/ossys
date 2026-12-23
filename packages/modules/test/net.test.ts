@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createServer, type Server, type Socket as TcpSocket } from "node:net";
 import { createSocket } from "node:dgram";
 import { afterEach, describe, expect, it } from "vitest";
-import { FsOpenFlags, FsReadiness, NetReadiness, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub } from "@ossys/abi";
+import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub } from "@ossys/abi";
 import { Kernel, type NetPort, type WebSocketLike } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import fileswitch from "../src/fileswitch.ts";
@@ -421,6 +421,47 @@ describe("Net over a relay", () => {
     const s = await open();
     expect(await s.connectAsync({ ip: LOOP, port: 80 }, false)).toEqual({ ok: false, error: "network-down" });
     expect((await api.statusAsync()).transport).toBe("none");
+    expect(relay.connects).toBe(0);
+  });
+
+  it("carries UDP to the machine's own address itself, networking off: addresses, boundaries, a connected pair, a port no one holds", async () => {
+    await boot([["network.mode", "Off"]]);
+    const got = async (s: NetSocket, len = 100) => { const r = await s.receiveFromAsync(len, 0); if (!r.ok) throw new Error(r.error); return r.value; };
+    const portOf = async (s: NetSocket) => { const r = await s.localAddressAsync(); if (!r.ok) throw new Error(r.error); return r.value.port; };
+    // As libc-test's functional/socket: bound to the any-address, port 0, then reached at 127.0.0.1.
+    const a = await open("datagram"), b = await open("datagram");
+    expect((await a.bindAsync({ ip: new Uint8Array(4), port: 0 })).ok).toBe(true);
+    const port = await portOf(a);
+    expect(port).toBeGreaterThanOrEqual(32768);
+    expect(await a.receiveFromAsync(100, NetReceiveFlags.dontWait)).toEqual({ ok: false, error: "again" });
+    expect(await b.sendToAsync(utf8.encode("one"), { ip: LOOP, port }, false)).toEqual({ ok: true, value: 3 });
+    expect(await b.sendToAsync(utf8.encode("second"), { ip: LOOP, port }, false)).toEqual({ ok: true, value: 6 });
+    const ready = await a.pollAsync(NetReadiness.readable, 0);
+    expect(ready.ok && ready.value & NetReadiness.readable).toBeTruthy();
+    const one = await got(a);
+    expect([text.decode(one.data), one.sender]).toEqual(["one", { ip: LOOP, port: await portOf(b) }]);
+    // Each datagram whole and alone: one cut short loses the rest.
+    const two = await got(a, 2);
+    expect([text.decode(two.data), two.size]).toEqual(["se", 6]);
+    expect(await a.sendToAsync(utf8.encode("back"), one.sender, false)).toEqual({ ok: true, value: 4 });
+    expect(text.decode((await got(b)).data)).toBe("back");
+    // In use: the address again, or the any-address on its port.
+    const c = await open("datagram");
+    expect(await c.bindAsync({ ip: LOOP, port })).toEqual({ ok: false, error: "address-in-use" });
+    // A connected socket hears only its peer.
+    expect((await c.bindAsync({ ip: LOOP, port: 0 })).ok).toBe(true);
+    expect((await c.connectAsync({ ip: LOOP, port }, false)).ok).toBe(true);
+    expect(await c.sendAsync(utf8.encode("hi"), false)).toEqual({ ok: true, value: 2 });
+    expect((await got(a)).sender).toEqual({ ip: LOOP, port: await portOf(c) });
+    await b.sendToAsync(utf8.encode("stranger"), { ip: LOOP, port: await portOf(c) }, false);
+    await a.sendToAsync(utf8.encode("peer"), { ip: LOOP, port: await portOf(c) }, false);
+    expect(text.decode((await got(c)).data)).toBe("peer");
+    // A port no one holds: lost; connected to it, "refused" at the next call.
+    await a.dropAsync();
+    expect(await b.sendToAsync(utf8.encode("nobody"), { ip: LOOP, port }, false)).toEqual({ ok: true, value: 6 });
+    expect(await c.sendAsync(utf8.encode("gone?"), false)).toEqual({ ok: true, value: 5 });
+    expect(await c.receiveFromAsync(100, NetReceiveFlags.dontWait)).toEqual({ ok: false, error: "connection-refused" });
+    expect(await c.receiveFromAsync(100, NetReceiveFlags.dontWait)).toEqual({ ok: false, error: "again" });
     expect(relay.connects).toBe(0);
   });
 });

@@ -20,7 +20,7 @@ const isolation = {
 };
 
 /**
- * What the page and its workers may load and run (Content-Security-Policy; docs/ref/gate-interface.md): scripts of its
+ * What the page and its workers may load and run (Content-Security-Policy; DEPLOY.md): scripts of its
  * own origin alone, none written into a page, and compiled WebAssembly. Connections and frames are wide, since programs
  * and Browse reach any secure site. A site's web server sends the same; here the dev server and `vite preview` enforce
  * it, so every test tries it.

@@ -47,6 +47,10 @@ pnpm image                                                            # packs wh
 
 `toolchains/ports/llvm/NOTES.md` has the details.
 
+To serve OSSys from your own machine or server (the headers it needs, the sandbox for Node programs, storage,
+the network relay, running with or without a sign-in gate, and the source you must offer with what you serve):
+[DEPLOY.md](DEPLOY.md).
+
 Also: `pnpm lint`, `pnpm typecheck`, `pnpm test` (Vitest, in Node), `pnpm test:e2e` (Playwright),
 `pnpm build` (the production page), `pnpm check:full` (everything, in both browsers). To run the check before
 each commit: `git config core.hooksPath .githooks`.

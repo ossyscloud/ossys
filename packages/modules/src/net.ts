@@ -79,6 +79,15 @@ export function shownAddress(url: string): string {
 
 const toAddress = (e: Endpoint): NetAddress => ({ ip: e.ip, port: e.port });
 
+const LOOP4 = Uint8Array.of(127, 0, 0, 1), LOOP6 = parseIp("::1")!;
+/** 127.0.0.0/8 or ::1: the machine's own address, where UDP stays inside OSSys (the note of 23 Dec 2026 to ADR 0080). */
+const isLoopback = (ip: Uint8Array) => (ip.length === 4 ? ip[0] === 127 : sameIp(ip, LOOP6));
+/** An IPv4 address as IPv6 (::ffff:a.b.c.d), as an IPv6 socket is told it. */
+const mapped = (ip: Uint8Array) => (ip.length === 4 ? Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, ...ip) : ip);
+/** A UDP port's holder by the address it was bound to: the address, or "*4"/"*6" for its family's any-address. */
+const udpKey = (ip: Uint8Array) => (isAny(ip) ? (ip.length === 4 ? "*4" : "*6") : formatIp(ip));
+type Hear = (d: NetDatagram) => void;
+
 /** An IPv4 address mapped into IPv6 (::ffff:a.b.c.d), as the IPv4 address. */
 function unmap(ip: Uint8Array): Uint8Array {
   if (ip.length === 16 && ip.subarray(0, 10).every((b) => b === 0) && ip[10] === 0xff && ip[11] === 0xff) return ip.slice(12);
@@ -139,7 +148,12 @@ export class Net {
   #addressProblem: string | null = null;
   readonly #names = new Map<string, { until: number; answer: Promise<Result<Uint8Array[], NetError>> }>();
   #ident = 0;
-  #pseudoPort = 49152;
+  /**
+   * The datagram sockets here by UDP port, then by `udpKey`: a datagram to the machine's own address goes to one of them
+   * at once, with no relay and no network. Ports are UDP's own space (not loopback TCP's); 0 takes one from 32768 to 60999.
+   */
+  readonly #udp = new Map<number, Map<string, Hear>>();
+  #nextUdp = 32768;
   readonly #off = new Set<string>();
 
   constructor(port: NetPort | undefined, options: () => [string, string][], log: (message: string) => void, local: NetLocalImpl) {
@@ -307,7 +321,31 @@ export class Net {
   }
 
   nextIdent(): number { this.#ident = (this.#ident % 0xffff) + 1; return this.#ident; }
-  pseudoPort(): number { this.#pseudoPort = this.#pseudoPort >= 65535 ? 49152 : this.#pseudoPort + 1; return this.#pseudoPort; }
+
+  /** Takes UDP port `port` at `ip` for `hear` (0: a free one), as Linux allows (one address once, the any-address alone); the port, or null. */
+  udpBind(ip: Uint8Array, port: number, hear: Hear): number | null {
+    const at = udpKey(ip);
+    const free = (p: number) => { const h = this.#udp.get(p); return !h || (!at.startsWith("*") && !h.has(at) && !h.has("*4") && !h.has("*6")); };
+    for (let i = 0; port === 0 && i <= 60999 - 32768; i++) {
+      const p = this.#nextUdp;
+      this.#nextUdp = p >= 60999 ? 32768 : p + 1;
+      if (free(p)) port = p;
+    }
+    if (port === 0 || !free(port)) return null;
+    const h = this.#udp.get(port) ?? new Map<string, Hear>();
+    this.#udp.set(port, h.set(at, hear));
+    return port;
+  }
+  udpFree(ip: Uint8Array, port: number, hear: Hear): void {
+    const h = this.#udp.get(port);
+    if (h?.get(udpKey(ip)) === hear) h.delete(udpKey(ip));
+    if (h && !h.size) this.#udp.delete(port);
+  }
+  /** Who hears UDP to `ip`:`port` here: bound to it, or to the any-address (IPv6's takes IPv4 too). */
+  udpFind(ip: Uint8Array, port: number): Hear | undefined {
+    const h = this.#udp.get(port);
+    return h && (h.get(formatIp(ip)) ?? (ip.length === 4 ? h.get("*4") : undefined) ?? h.get("*6"));
+  }
 
   get port(): NetPort | undefined { return this.#port; }
 
@@ -329,7 +367,9 @@ export class Net {
       const t = await this.transport();
       if (!t.ok || t.value.kind !== "relay" || !(t.value as Relay).websockets) return first;
       this.log(`the browser could not open a WebSocket to ${u.href} (${first.error}): trying the relay`);
-      return this.#openOn(t.value as Relay, u, protocols, headers, deadline, caller);
+      // (A relay lost while it was tried, as when it has just gone and this worker has not yet heard: the browser's answer, as with none.)
+      const second = await this.#openOn(t.value as Relay, u, protocols, headers, deadline, caller);
+      return !second.ok && second.error === "network-down" ? first : second;
     }
     const t = await this.transport();
     if (!t.ok) return t;
@@ -420,6 +460,10 @@ export class Socket implements NetSocketImpl {
   #dgram: DatagramConn | null = null;
   #opening: Promise<Result<DatagramConn, NetError>> | null = null;
   #ident = 0;
+  /** The address its UDP port is held at in the Net's table (`#claim`), and the port bind asked for. */
+  #at: Uint8Array | null = null;
+  #wantPort = 0;
+  readonly #hear: Hear = (d) => this.#deliver(this.ipv6 ? { ...d, sender: { ip: mapped(d.sender.ip), port: d.sender.port } } : d);
 
   constructor(net: Net, ipv6: boolean, kind: NetSocketKind) {
     this.#net = net;
@@ -447,18 +491,34 @@ export class Socket implements NetSocketImpl {
     if (this.#local) return err("invalid");
     if (this.kind === "icmp") { this.#ident = at.port || this.#net.nextIdent(); this.#local = { ip: at.ip, port: this.#ident }; return ok(undefined); }
     if (this.kind === "stream") { this.#local = at; return ok(undefined); }
-    this.#local = { ip: at.ip, port: at.port || this.#net.pseudoPort() };
-    // A port of its own is taken at once (so that "in use" is known now); any port, when first needed.
-    if (at.port === 0) return ok(undefined);
-    return this.#openDatagram(at.port).then((r) => (r.ok ? ok(undefined) : (this.#local = null, err(r.error))));
+    if (!this.#claim(at.ip, at.port)) return err("address-in-use");
+    // On the machine's own address, or any port: nothing more until it sends outside. A port of its own elsewhere is
+    // asked of the relay now (so that "in use" there is known); with no relay it is still this system's.
+    this.#wantPort = at.port;
+    if (at.port === 0 || isLoopback(at.ip)) return ok(undefined);
+    return this.#openDatagram(at.port).then((r) => (r.ok || (r.error !== "address-in-use" && r.error !== "access") ? ok(undefined) : (this.#release(), this.#local = null, err(r.error))));
+  }
+
+  /** Holds a UDP port in the Net's table at `ip` (0: any free one): datagrams to the machine's own address reach it so. */
+  #claim(ip: Uint8Array, port: number): boolean {
+    const p = this.#net.udpBind(ip, port, this.#hear);
+    if (p === null) return false;
+    this.#at = ip;
+    this.#local = { ip, port: p };
+    return true;
+  }
+  #release(): void {
+    if (this.#at && this.#local) this.#net.udpFree(this.#at, this.#local.port, this.#hear);
+    this.#at = null;
   }
 
   async connect(remote: NetAddress, nonblocking: boolean, caller: Caller): Promise<Result<void, NetError>> {
     const to = this.#fit(remote);
     if (typeof to === "string") return err(to);
     if (this.kind !== "stream") {
-      // A datagram socket only remembers where to send (port 0 with no address: forget it).
-      this.#peer = isAny(to.ip) && to.port === 0 ? null : to;
+      // A datagram socket only remembers where to send (port 0 with no address: forget it), and is given a port.
+      this.#peer = isAny(to.ip) && to.port === 0 ? null : isAny(to.ip) ? { ip: to.ip.length === 4 ? LOOP4 : LOOP6, port: to.port } : to;
+      if (this.#peer && this.kind === "datagram" && !this.#local) this.#claim(new Uint8Array(this.ipv6 ? 16 : 4), 0);
       return ok(undefined);
     }
     if (this.#state === "connected") return err("is-connected");
@@ -518,7 +578,10 @@ export class Socket implements NetSocketImpl {
   }
 
   async send(data: Uint8Array, nonblocking: boolean, caller: Caller): Promise<Result<number, NetError>> {
-    if (this.kind !== "stream") return this.#peer ? this.sendTo(data, toAddress(this.#peer), nonblocking, caller) : err("destination-required");
+    if (this.kind !== "stream") {
+      const e = this.#peer && this.takeError(); // (a connected socket's "refused", from its last datagram)
+      return e ? err(e) : this.#peer ? this.sendTo(data, toAddress(this.#peer), nonblocking, caller) : err("destination-required");
+    }
     for (;;) {
       if (this.#state === "connecting") {
         if (nonblocking) return err("again");
@@ -556,14 +619,25 @@ export class Socket implements NetSocketImpl {
       // A question for the resolver here (anything to another port there goes nowhere).
       if (to.port === 53) {
         void this.#net.answerDns(data).then((answer) => {
-          if (answer && !this.#dropped) this.#deliver({ data: answer, size: answer.length, sender: { ip: this.ipv6 ? Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, ...DNS_ADDRESS) : DNS_ADDRESS, port: 53 }, ttl: 0 });
+          if (answer && !this.#dropped) this.#deliver({ data: answer, size: answer.length, sender: { ip: this.ipv6 ? mapped(DNS_ADDRESS) : DNS_ADDRESS, port: 53 }, ttl: 0 });
         });
       }
       return ok(data.length);
     }
     if (data.length > 65507) return err("message-size");
-    if (!this.#local) this.#local = { ip: new Uint8Array(this.ipv6 ? 16 : 4), port: this.#net.pseudoPort() };
-    const conn = await this.#openDatagram(0);
+    if (!this.#local && !this.#claim(new Uint8Array(this.ipv6 ? 16 : 4), 0)) return err("address-in-use");
+    const loop = isLoopback(to.ip) || isAny(to.ip);
+    if (loop) {
+      // To the machine's own address: to a socket here bound there, at once, with the sender's address as its own would be.
+      const ip = isAny(to.ip) ? (to.ip.length === 4 ? LOOP4 : LOOP6) : to.ip;
+      const hear = this.#net.udpFind(ip, to.port);
+      const mine = this.#at && !isAny(this.#at) && this.#at.length === ip.length ? this.#at : ip.length === 4 ? LOOP4 : LOOP6;
+      if (hear) { hear({ data: data.slice(), size: data.length, sender: { ip: mine, port: this.#local!.port }, ttl: 64 }); return ok(data.length); }
+    }
+    // (Elsewhere, or a port of the machine's own no one here holds: the relay, which reaches the computer's own.)
+    const conn = await this.#openDatagram(this.#wantPort);
+    // (None: to the machine's own address it is lost, as there; a connected socket hears "refused" at its next call.)
+    if (!conn.ok && loop) { if (this.#peer && this.kind === "datagram") this.#error = "connection-refused"; return ok(data.length); }
     if (!conn.ok) return conn;
     conn.value.send(data, to);
     return ok(data.length);
@@ -590,6 +664,12 @@ export class Socket implements NetSocketImpl {
       if (!r.ok) return r;
       if (this.#dropped) { r.value.conn.close(); return err("io"); }
       this.#dgram = r.value.conn;
+      if (r.value.local.port && r.value.local.port !== this.#local?.port) {
+        // (The relay's port is its port here too, if free: replies from this system come back to it.)
+        const at = this.#at ?? new Uint8Array(this.ipv6 ? 16 : 4);
+        this.#release();
+        this.#claim(at, r.value.local.port);
+      }
       if (r.value.local.port) this.#local = r.value.local;
       return ok(r.value.conn);
     })().finally(() => { this.#opening = null; });
@@ -673,12 +753,14 @@ export class Socket implements NetSocketImpl {
       return r.ok ? ok({ data: r.value, size: r.value.length, sender: toAddress(this.#peer ?? { ip: new Uint8Array(4), port: 0 }), ttl: 0 }) : r;
     }
     for (;;) {
+      const e = this.#peer && this.takeError();
+      if (e) return err(e);
       const next = this.#queue[0];
       if (next) {
         if (!(flags & NetReceiveFlags.peek)) this.#queue.shift();
         return ok({ ...next, data: next.data.length > len ? next.data.slice(0, len) : next.data });
       }
-      if (this.#readShut) return ok({ data: new Uint8Array(0), size: 0, sender: { ip: new Uint8Array(this.ipv6 ? 16 : 4), port: 0 }, ttl: 0 });
+      if (this.#readShut || this.#dropped) return ok({ data: new Uint8Array(0), size: 0, sender: { ip: new Uint8Array(this.ipv6 ? 16 : 4), port: 0 }, ttl: 0 });
       if (flags & NetReceiveFlags.dontWait) return err("again");
       const how = await waitOn(this.#waiters, caller, this.#micros("receive-timeout"));
       if (how === "intr") return err("intr");
@@ -754,6 +836,7 @@ export class Socket implements NetSocketImpl {
 
   drop(): void {
     this.#dropped = true;
+    this.#release();
     this.#conn?.close();
     this.#dgram?.close();
     this.#conn = null;
@@ -838,7 +921,7 @@ const bodyOf = (bytes: Uint8Array) => new Body(new Response(bytes as Uint8Array<
 
 export default {
   manifest: {
-    title: "Net", version: "0.5.4", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.5.5", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },

@@ -22,6 +22,19 @@ OSSys itself
   Elementary icon set                              GPL-3.0                              /usr/share/doc/iconset-elementary/
   RISC OS personality's modules, when the image    their own                            /usr/systems/riscos/system/LICENCE
     carries them
+  RISC OS 5's file-type sprites, converted to      Apache-2.0                           /usr/systems/riscos/riscos/!Boot/LICENCE
+    PNG, when the image carries them
+
+Linux's system files, when the image carries them (the group linux's /usr/systems/linux)
+  Debian 13 (trixie) amd64 packages, unchanged:    their own, as each package's         /usr/systems/linux/usr/share/doc/*/copyright
+    glibc, GCC's run-time libraries, gcc,          copyright file gives them (GPL,
+    binutils, the X libraries, man-db, groff,      LGPL, GPL with the GCC Runtime
+    htop and the rest that PACKAGES lists          Library Exception, MIT, BSD and
+                                                   others)
+    The source of each: /usr/systems/linux/usr/share/doc/PACKAGES names every package, its version and the Debian
+    source package it was built from, as the address of that source's .dsc in the dated snapshot of Debian's archive
+    the image was made from (https://snapshot.debian.org/archive/debian/<snapshot>/pool/...), beside which are the
+    upstream sources and Debian's changes.
 
 The C library, compilers and runtimes
   musl 1.2.5, with OSSys's port to wasm32          MIT                                  /usr/share/doc/musl/COPYRIGHT

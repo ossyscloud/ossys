@@ -220,9 +220,8 @@ class HandshakeTests(Base):
     async def test_missing_origin_403(self):
         self.assertEqual(await Client.connect(self.port, origin=None, raw_status=True), 403)
 
-    async def test_production_origin_ok(self):
-        c = await self.client(origin="https://ossys.cloud")
-        self.assertIsNotNone(c)
+    async def test_site_origin_needs_origin_option(self):
+        self.assertEqual(await Client.connect(self.port, origin="https://ossys.example.org", raw_status=True), 403)
 
     async def test_wrong_host_403(self):
         self.assertEqual(await Client.connect(self.port, host="evil.example:%d" % self.port, raw_status=True), 403)
@@ -305,6 +304,14 @@ class HandshakeTests(Base):
         self.srv.cfg.max_connections = 1
         await self.client()
         self.assertEqual(await Client.connect(self.port, raw_status=True), 503)
+
+
+class SiteOriginTests(Base):
+    args = ["--origin", "https://ossys.example.org"]
+
+    async def test_site_origin_ok(self):
+        c = await self.client(origin="https://ossys.example.org")
+        self.assertIsNotNone(c)
 
 
 class NoOriginTests(Base):

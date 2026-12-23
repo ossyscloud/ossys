@@ -59,7 +59,7 @@ NAME = "ossys-netd " + VERSION
 PROTOCOL_VERSION = 1
 URL_PATH = "/ossys-net/1"
 DEFAULT_PORT = 7677
-DEFAULT_ORIGINS = ["https://ossys.cloud", "http://localhost:5173"]
+DEFAULT_ORIGINS = ["http://localhost:5173"]
 
 MAX_PAYLOAD = 65536              # payload of one frame (protocol)
 MAX_MESSAGE = 5 + MAX_PAYLOAD    # one WebSocket message: header and payload

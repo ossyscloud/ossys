@@ -166,7 +166,7 @@
   "status": "pass"
  },
  "functional/socket": {
-  "status": "fail",
+  "status": "pass",
   "class": "c",
   "step": "NOT IN THE PLAN",
   "note": "listen/accept on loopback now work (ADR 0080); what still fails is UDP to the machine's own address (sendto: Network is down)"
