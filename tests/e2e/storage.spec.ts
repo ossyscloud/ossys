@@ -77,7 +77,7 @@ test("Dropbox connected from Configure's Storage section is /home, and is there 
     expect(dropbox.calls.filter((c) => /copy|upload|download/.test(c))).toEqual(["files/copy_v2", "files/copy_v2"]);
     // (The Choices went up too, made from this browser's: the Filer writes them in /home/!Boot.)
     await expect.poll(() => dropbox.text("/!Boot/Choices/Desktop.json") ?? null, { timeout: 20_000 }).toMatch(/^\{/);
-    expect(dropbox.text("/!Boot/!Boot")).toContain('export CHOICES="$APP/Choices"');
+    await expect.poll(() => dropbox.text("/!Boot/!Boot") ?? "", { timeout: 20_000 }).toContain('export CHOICES="$APP/Choices"');
     await page.reload();
     ({ sh, pane, open } = await storageDesk(page));
     await open();

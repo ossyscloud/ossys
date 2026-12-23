@@ -426,7 +426,7 @@ export class Storage {
           if (now.kept) this.#keptTold.add(from);
           this.#ui.tell("Storage", now.kept
             ? `Your changes are not yet saved to ${nameOf(from)}: ${now.held}.\n\nThey are kept in this browser and sent by themselves when it takes them again (Configure's Storage section has Sync now). Until then they are only in this browser: another browser does not see them, and clearing this browser's data loses them.`
-            : `Your changes are kept in this browser and not yet saved to ${nameOf(from)}: ${now.held}.\n\nThey are tried again later by themselves; keep this page open until "Saving" goes, or they are lost.`);
+            : `Your changes are held in this page and not yet saved to ${nameOf(from)}: ${now.held}.\n\nThey are tried again later by themselves; keep this page open until "Saving" goes, or they are lost.`);
         }, 1000);
       } else if (m.kept && m.pending > 0 && !held && !this.#keptTold.has(from) && !this.#heldTold.has(from)) {
         this.#ui.tell("Storage", `${nameOf(from)} cannot take your changes now. They are kept in this browser and sent by themselves when it can. Until then they are only in this browser: another browser does not see them, and clearing this browser's data loses them.`);
