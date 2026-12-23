@@ -23,6 +23,8 @@ int main(void) {
     snprintf(nm, sizeof nm, "clock_getres-%s", clocks[i].name); r = clock_getres(clocks[i].id, &res); PROBE(nm, r == 0 && res.tv_sec == 0 && res.tv_nsec > 0, "r %d errno %d res %lld.%09ld", r, errno, (long long)res.tv_sec, res.tv_nsec); }
   r = clock_gettime(99, &a); PROBE("clock_gettime-bad-id-EINVAL", r < 0 && errno == EINVAL, "r %d errno %d", r, errno);
   clock_gettime(CLOCK_REALTIME, &a); PROBE("realtime-is-this-century", a.tv_sec > 1700000000 && a.tv_sec < 2300000000LL, "%lld", (long long)a.tv_sec);
+  clock_gettime(CLOCK_REALTIME_ALARM, &b); PROBE("realtime-alarm-is-the-time-of-day", b.tv_sec - a.tv_sec >= 0 && b.tv_sec - a.tv_sec < 2, "%lld against %lld", (long long)b.tv_sec, (long long)a.tv_sec);
+  clock_gettime(CLOCK_MONOTONIC, &a); clock_gettime(CLOCK_BOOTTIME, &b); PROBE("boottime-not-behind-monotonic", ms(a, b) >= 0, "boot time %lld ms ahead", ms(a, b));
   clock_gettime(CLOCK_MONOTONIC, &a); usleep(20000); clock_gettime(CLOCK_MONOTONIC, &b); PROBE("monotonic-advances-over-usleep", ms(a, b) >= 19 && ms(a, b) < 200, "%lld ms for 20", ms(a, b));
   long long worst = 0; struct timespec p; clock_gettime(CLOCK_MONOTONIC, &p); for (int i = 0; i < 10000; i++) { clock_gettime(CLOCK_MONOTONIC, &b); long long d = (b.tv_sec - p.tv_sec) * 1000000000LL + (b.tv_nsec - p.tv_nsec); if (d < worst) worst = d; p = b; } PROBE("monotonic-never-goes-back", worst >= 0, "went back %lld ns", worst);
   struct timeval tv; r = gettimeofday(&tv, 0); PROBE("gettimeofday", r == 0 && tv.tv_sec > 1700000000, "r %d", r);
@@ -57,7 +59,9 @@ int main(void) {
     v = 2; write(fd, &v, 8); uint64_t a1 = 0, a2 = 0; read(fd, &a1, 8); read(fd, &a2, 8); r = read(fd, &v, 8); PROBE("eventfd-semaphore", a1 == 1 && a2 == 1 && r < 0 && errno == EAGAIN, "%llu %llu r %d", (unsigned long long)a1, (unsigned long long)a2, r);
     struct pollfd pf = {fd, POLLIN | POLLOUT, 0}; r = poll(&pf, 1, 0); PROBE("eventfd-poll-writable-not-readable", r == 1 && pf.revents == POLLOUT, "r %d revents %x", r, pf.revents);
     char link[64] = "", path[48]; snprintf(path, sizeof path, "/proc/self/fd/%d", fd); readlink(path, link, sizeof link - 1); PROBE("eventfd-proc-fd", strcmp(link, "anon_inode:[eventfd]") == 0, "%s", link);
-    v = 0xffffffffffffffffULL; r = write(fd, &v, 8); PROBE("eventfd-write-max-EINVAL", r < 0 && errno == EINVAL, "r %d errno %d", r, errno); close(fd); }
+    v = 0xffffffffffffffffULL; r = write(fd, &v, 8); PROBE("eventfd-write-max-EINVAL", r < 0 && errno == EINVAL, "r %d errno %d", r, errno);
+    v = 0xfffffffffffffffeULL; write(fd, &v, 8); v = 1; r = write(fd, &v, 8); PROBE("eventfd-nonblock-overflow-EAGAIN", r < 0 && errno == EAGAIN, "r %d errno %d", r, errno); close(fd); }
+  { int fd = eventfd(0, EFD_NONBLOCK); uint64_t two[2] = {3, 4}, v = 0; r = write(fd, two, 16); read(fd, &v, 8); PROBE("eventfd-write-16-adds-one", r == 8 && v == 3, "r %d count %llu", r, (unsigned long long)v); close(fd); }
   { int fd = eventfd(0, 0); pid_t p = fork(); if (p == 0) { usleep(30000); uint64_t v = 7; write(fd, &v, 8); _exit(0); }
     uint64_t v = 0; r = read(fd, &v, 8); waitpid(p, 0, 0); PROBE("eventfd-across-fork", r == 8 && v == 7, "r %d v %llu", r, (unsigned long long)v); close(fd); }
   { int fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK); struct itimerspec its = {{0, 20000000}, {0, 20000000}}, cur; uint64_t n = 0;

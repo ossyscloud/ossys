@@ -1,4 +1,4 @@
-package ossys:sync@0.4.0;
+package ossys:sync@0.5.0;
 
 /// Named semaphores shared between processes, as POSIX's sem_open gives them.
 /// Processes do not share memory, so a
@@ -113,7 +113,8 @@ interface events {
   /// The clock a timer counts on (sync 0.4.0). It matters only when a suspended session comes back: a `realtime`
   /// timer's deadline is the time of day, so one that passed meanwhile has expired (with those intervals missed
   /// counted); a `monotonic` one keeps the time it had left, as the monotonic clock goes on from the snapshot.
-  /// `boottime` keeps its time left too, as CLOCK_BOOTTIME reads as the monotonic clock here.
+  /// `boottime` keeps its deadline, as `realtime` does: CLOCK_BOOTTIME counts the time a session was suspended (the
+  /// Sync module 0.4.1; before, it kept its time left).
   enum timer-clock {
     realtime,
     monotonic,
@@ -129,6 +130,11 @@ interface events {
 
   /// `timer`'s setting now: the time left until it expires next, and its interval.
   get-timer: func(timer: borrow<descriptor>) -> result<timer-setting, errno>;
+
+  /// Whether reads and writes of `d`, a counter or a timer, wait (sync 0.5.0): with `on`, a read with nothing to take, or
+  /// a write that would take the count past 2^64 - 2, is `again` at once rather than waiting, as O_NONBLOCK has it (the
+  /// POSIX personality says so at eventfd2 and timerfd_create and at fcntl's F_SETFL). `inval` if `d` is not one of these.
+  set-nonblocking: func(d: borrow<descriptor>, on: bool) -> result<_, errno>;
 }
 
 /// Message queues and semaphores between processes that share no memory (sync 0.3.0): System V's (msgget, semget)

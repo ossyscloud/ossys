@@ -585,7 +585,7 @@ test("the task manager is a program started by its icon: not running until used,
   await sync.click({ button: "right" });
   await page.locator('.menu > .entry[data-text="Details"]').hover();
   await page.locator('.menu .entry[data-text="Interfaces"]').hover();
-  await page.locator('.menu .entry[data-text="ossys:sync/semaphores@0.4.0"]').click();
+  await page.locator('.menu .entry[data-text="ossys:sync/semaphores@0.5.0"]').click();
   const details = page.locator('.window[data-kind="document"]');
   await expect(details.frameLocator("iframe.reader").locator("pre")).toContainText("Methods:");
   await details.locator(".titlebar .close").click();
@@ -769,7 +769,7 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     const chooser = page.locator("#sessions.chooser");
     await expect(chooser).toHaveCount(0);
     const term = await openTerminal(page);
-    expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && mkdir '!Wait' && printf '#!/bin/sh\\nsleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run' && ln -s notes.txt link && echo marker-$((6*7))")).toBe("marker-42\n");
+    expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && mkdir '!Wait' && printf '#!/bin/sh\\nsleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run' && ln -s notes.txt link && truncate -s 1T sparse && echo marker-$((6*7))")).toBe("marker-42\n");
     expect(await sh(page, term, "echo run-kept > /run/kept")).toBe("");
     await sh(page, term, "mkdir '/tmp/proj/!Hello' && printf '#!/bin/sh\\nexec xclock >/dev/null 2>&1\\n' > '/tmp/proj/!Hello/!Run' && chmod +x '/tmp/proj/!Hello/!Run'");
     await sh(page, term, `printf '%s' '${JSON.stringify({ format: "ossys-templates", version: 1, windows: { main: { title: "Main", layout: "absolute", width: 200, height: 80, gadgets: [] } } })}' > /tmp/proj/Templates`);
@@ -1026,6 +1026,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(textOf(again)).toContainText(`done-go pid-${pid}`, { timeout: 20_000 });
     await expect(textOf(again)).toHaveText(/\$ $/, { timeout: 20_000 });
     expect(await sh(page, again, "pwd; readlink link")).toBe("/tmp/proj\nnotes.txt\n");
+    // (A terabyte's hole was kept by its size alone, not read through, and is a hole again.)
+    expect(await sh(page, again, "stat -c '%s %b' sparse")).toBe("1099511627776 0\n");
     // /run's files are kept as /tmp's are.
     expect(await sh(page, again, "cat /run/kept")).toBe("run-kept\n");
     expect(await sh(page, again, "for f in /proc/[0-9]*/comm; do [ \"$(cat $f)\" = Edit ] && echo ${f%/comm}; done")).toBe(editPid);

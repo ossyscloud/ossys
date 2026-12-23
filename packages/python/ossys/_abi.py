@@ -476,9 +476,9 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:sync/semaphores@0.4.0": {
+    "ossys:sync/semaphores@0.5.0": {
         "funcs": {
-            "open": ("open", ["string", "bool", "bool", "u32", "u32"], ("result", ("own", "ossys:sync/semaphores@0.4.0#semaphore"), ("enum", ["exists", "not-found", "invalid", "again", "intr", "overflow"]))),
+            "open": ("open", ["string", "bool", "bool", "u32", "u32"], ("result", ("own", "ossys:sync/semaphores@0.5.0#semaphore"), ("enum", ["exists", "not-found", "invalid", "again", "intr", "overflow"]))),
             "unlink": ("unlink", ["string"], ("result", None, ("enum", ["exists", "not-found", "invalid", "again", "intr", "overflow"]))),
         },
         "resources": {
@@ -490,10 +490,10 @@ INTERFACES = {
             },
         },
     },
-    "ossys:sync/regions@0.4.0": {
+    "ossys:sync/regions@0.5.0": {
         "funcs": {
-            "create": ("create", ["u32"], ("result", ("own", "ossys:sync/regions@0.4.0#region"), ("enum", ["invalid", "no-space", "not-found", "unsupported"]))),
-            "open": ("open", ["string"], ("result", ("own", "ossys:sync/regions@0.4.0#region"), ("enum", ["invalid", "no-space", "not-found", "unsupported"]))),
+            "create": ("create", ["u32"], ("result", ("own", "ossys:sync/regions@0.5.0#region"), ("enum", ["invalid", "no-space", "not-found", "unsupported"]))),
+            "open": ("open", ["string"], ("result", ("own", "ossys:sync/regions@0.5.0#region"), ("enum", ["invalid", "no-space", "not-found", "unsupported"]))),
         },
         "resources": {
             "region": {
@@ -502,18 +502,19 @@ INTERFACES = {
             },
         },
     },
-    "ossys:sync/events@0.4.0": {
+    "ossys:sync/events@0.5.0": {
         "funcs": {
             "counter": ("counter", ["u64", "bool"], ("own", "ossys:fs/types@0.9.0#descriptor")),
             "timer": ("timer", [], ("own", "ossys:fs/types@0.9.0#descriptor")),
             "timer_on": ("timer-on", [("enum", ["realtime", "monotonic", "boottime"])], ("own", "ossys:fs/types@0.9.0#descriptor")),
             "set_timer": ("set-timer", [("borrow", "ossys:fs/types@0.9.0#descriptor"), ("record", [("value_ns", "u64"), ("interval_ns", "u64")])], ("result", ("record", [("value_ns", "u64"), ("interval_ns", "u64")]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
             "get_timer": ("get-timer", [("borrow", "ossys:fs/types@0.9.0#descriptor")], ("result", ("record", [("value_ns", "u64"), ("interval_ns", "u64")]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+            "set_nonblocking": ("set-nonblocking", [("borrow", "ossys:fs/types@0.9.0#descriptor"), "bool"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
         },
         "resources": {
         },
     },
-    "ossys:sync/ipc@0.4.0": {
+    "ossys:sync/ipc@0.5.0": {
         "funcs": {
             "queue_get": ("queue-get", ["s32", "s32"], ("result", "s32", ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "queue_send": ("queue-send", ["s32", ("record", [("mtype", "s64"), ("text", ("list", "u8"))]), "s32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
@@ -523,7 +524,7 @@ INTERFACES = {
             "queue_remove": ("queue-remove", ["s32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "queues": ("queues", [], ("list", "s32")),
             "set_get": ("set-get", ["s32", "s32", "s32"], ("result", "s32", ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
-            "semaphore_user": ("semaphore-user", [], ("own", "ossys:sync/ipc@0.4.0#semaphore-user")),
+            "semaphore_user": ("semaphore-user", [], ("own", "ossys:sync/ipc@0.5.0#semaphore-user")),
             "set_stat": ("set-stat", ["s32"], ("result", ("record", [("perm", ("record", [("key", "s32"), ("uid", "u32"), ("gid", "u32"), ("cuid", "u32"), ("cgid", "u32"), ("mode", "u32"), ("seq", "u32")])), ("otime", "s64"), ("ctime", "s64"), ("nsems", "u32")]), ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "set_set": ("set-set", ["s32", "u32", "u32", "u32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "set_remove": ("set-remove", ["s32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),

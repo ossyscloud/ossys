@@ -26,12 +26,13 @@ interface SavedSem { id: string; name: string | null; count: number; mode: numbe
 /**
  * What the part keeps. `token`: this snapshot's, so that a second thaw of it (another tag's trees) puts nothing back
  * twice. `frozen`: the processes frozen. `sysv`: those of them that used a System V object kept. `outsiders`: what each
- * process not frozen would undo in the sets kept.
+ * process not frozen would undo in the sets kept. `held`: what each frozen process would undo, undone at `restore` for
+ * one of the thaw that did not come back and whose semaphore user was never made again (whose drop would have).
  */
-interface Data { token: string; frozen: number[]; queues: SavedQueue[]; sets: SavedSet[]; sysv: number[]; outsiders: [pid: number, Undo][]; mq: SavedMq[]; sems: SavedSem[] }
+interface Data { token: string; frozen: number[]; queues: SavedQueue[]; sets: SavedSet[]; sysv: number[]; outsiders: [pid: number, Undo][]; mq: SavedMq[]; sems: SavedSem[]; held?: [pid: number, Undo][] }
 
 /** What a thaw of one snapshot made: its queues and semaphores by what the snapshot called them, or why it could not. */
-interface Applied { refused?: { why: string; pids: number[] }; mq: Map<string, MQueue>; sems: Map<string, Semaphore>; thawing: ReadonlySet<number> }
+interface Applied { refused?: { why: string; pids: number[] }; mq: Map<string, MQueue>; sems: Map<string, Semaphore>; thawing: ReadonlySet<number>; users: Set<number> }
 
 const undoOf = (u: Map<number, Map<number, number>>, keep?: (set: number) => boolean): Undo =>
   [...u].filter(([id, adj]) => adj.size && (!keep || keep(id))).map(([id, adj]) => [id, [...adj]]);
@@ -69,6 +70,7 @@ export function syncPart(s: { sems: SemStore; events: Events; ipc: IpcStore }): 
       const kept = new Set(sets.map(([id]) => id));
       const sysv = new Set([...queues, ...sets].flatMap(([, o]) => [...o.pids].filter((p) => pids.has(p))));
       const outsiders = [...ipc.users].filter((u) => !pids.has(u.pid)).map((u): [number, Undo] => [u.pid, undoOf(u.undo, (id) => kept.has(id))]).filter(([, u]) => u.length);
+      const held = [...ipc.users].filter((u) => pids.has(u.pid)).map((u): [number, Undo] => [u.pid, undoOf(u.undo, (id) => kept.has(id))]).filter(([, u]) => u.length);
       const nameOf = <T>(table: Map<string, T>, x: T) => [...table].find(([, y]) => y === x)?.[0] ?? null;
       const mq = [...mqs].map((q): SavedMq => ({
         ino: String(q.ino), name: q.unlinked ? null : nameOf(ipc.mqNamed, q), unlinked: q.unlinked, mode: q.mode, maxmsg: q.maxmsg, msgsize: q.msgsize,
@@ -85,15 +87,15 @@ export function syncPart(s: { sems: SemStore; events: Events; ipc: IpcStore }): 
           messages: q.messages.map((m): [string, Uint8Array] => [String(m.mtype), m.text.slice()]), pids: [...q.pids].filter((p) => pids.has(p)),
         })),
         sets: sets.map(([id, x]) => ({ id, key: x.key, perm: { ...x.perm }, ctime: String(x.ctime), otime: String(x.otime), sems: x.sems.map((m): [number, number] => [m.value, m.pid]), pids: [...x.pids].filter((p) => pids.has(p)) })),
-        sysv: [...sysv], outsiders, mq, sems: semaphores,
+        sysv: [...sysv], outsiders, mq, sems: semaphores, ...(held.length ? { held } : {}),
       };
     },
 
     before(data, pids) {
       const d = data as Data;
       const was = applied.get(d.token);
-      if (was) { current = was; return was.refused; }
-      const rec: Applied = { mq: new Map(), sems: new Map(), thawing: pids };
+      if (was) { current = was; was.thawing = pids; return was.refused; }
+      const rec: Applied = { mq: new Map(), sems: new Map(), thawing: pids, users: new Set() };
       applied.set(d.token, rec);
       current = rec;
       const clash = d.queues.map((q) => (ipc.queues.byId.has(q.id) ? `System V message queue ${q.id} is in use` : ipc.queues.keyed(q.key) ? `a System V message queue has the key ${q.key} already` : ""))
@@ -132,7 +134,7 @@ export function syncPart(s: { sems: SemStore; events: Events; ipc: IpcStore }): 
     remake(data) {
       const d = data as Described;
       switch (d.what) {
-        case "counter": return new Counter(BigInt(d.count), d.semaphore);
+        case "counter": { const c = new Counter(BigInt(d.count), d.semaphore, events.counters); c.nonblocking = d.nonblocking === true; return c; }
         case "timer": return Timer.remake(d, events.timers, events.clock);
         case "mq": {
           const q = current?.mq.get(d.q);
@@ -144,13 +146,17 @@ export function syncPart(s: { sems: SemStore; events: Events; ipc: IpcStore }): 
           if (!x) throw new Error("its named semaphore was not kept");
           return sems.handle(x) as object;
         }
-        case "user": return ipc.makeUser(d.pid, undoFrom(d.undo, ipc.sets));
+        case "user": current?.users.add(d.pid); return ipc.makeUser(d.pid, undoFrom(d.undo, ipc.sets));
       }
     },
 
     restore(data, _hooks, back) {
-      const rec = applied.get((data as Data).token);
+      const d = data as Data;
+      const rec = applied.get(d.token);
       if (!rec) return;
+      // (A process of this thaw that did not come back, whose semaphore user was never made: what it would undo is
+      // undone, as at its exit; one whose user was made has it undone as that user goes.)
+      if (!rec.refused) for (const [pid, u] of d.held ?? []) if (rec.thawing.has(pid) && !back.has(pid) && !rec.users.has(pid)) { rec.users.add(pid); undoFor(ipc.sets, { pid, undo: undoFrom(u, ipc.sets) }); }
       for (const q of rec.mq.values()) {
         // (A notification for a process of this thaw that did not come back goes; one of a later thaw's waits for it.)
         if (q.notify && rec.thawing.has(q.notify.pid) && !back.has(q.notify.pid)) q.notify = null;

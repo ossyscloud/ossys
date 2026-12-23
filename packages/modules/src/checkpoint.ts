@@ -109,7 +109,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.10.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.10.1", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -t: how long each has to come to a wait.", trusted: true },
@@ -488,6 +488,12 @@ async function describe(ctx: Ctx, hooks: CheckpointHooks, f: FrozenProcess, snap
 }
 
 type ThreadFrozen = { thread: { tid: number }; group?: { header: Uint8Array } };
+/** A frozen process's state with the time away (the personality's `Frozen.away`) told to it and to each of its other threads. */
+function woken(state: unknown, away: [number, number]): unknown {
+  const s = state as { frozen: { threads?: { frozen: object }[] } };
+  const threads = s.frozen.threads?.map((t) => ({ ...t, frozen: { ...t.frozen, away } }));
+  return { ...s, frozen: { ...s.frozen, away, ...(threads ? { threads } : {}) } };
+}
 /**
  * A process with threads: one image of the first thread's, which carries the memory, the latest of the
  * group's blocks the threads saw at rest (the highest generations), and each other thread's stack, globals and state.
@@ -726,6 +732,11 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
   };
   // Monotonic time goes on from where it was (a sleeping program sleeps what was left); the time of day has moved on.
   if (ok.size) hooks.rebase(snap.time.uptime);
+  // The boot-time clock counts the time away, as Linux's counts a suspend: what the monotonic clock did not count, which
+  // each process adds to its own sum, and all the clock gained, by which its timers keep their deadlines (the time of day
+  // gone back counts as no time gone).
+  const mono = hooks.uptime() - snap.time.uptime, slept = Math.max(0, Date.now() - snap.time.wall - Math.max(0, mono));
+  const away: [number, number] = [slept, Math.max(0, mono) + slept];
   // Terminals: the console's is there; a Terminal window's is made by the caller; a pseudo-terminal under its own number.
   const ttyPath = new Map<string, string>();
   const ptyNumbers = new Set(snap.objects.flatMap((o, i) => (wanted.has(i) && o.kind === "ptm" ? [o.n] : [])));
@@ -823,7 +834,7 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
     }
     // Children before their parents (the tree is kept root first): a parent that goes on at once must find its children there to wait for.
     for (const p of ok.has(t.root) ? snap.processes.filter((x) => t.pids.includes(x.state.pid)).reverse() : []) {
-      const image = { ...p.image, memory: whole(p.image.memory as KeptMemory, refs.get(p.state.pid) ?? null) };
+      const image = { ...p.image, memory: whole(p.image.memory as KeptMemory, refs.get(p.state.pid) ?? null), state: woken(p.image.state, away) };
       // The tree's root becomes the child of whoever asked for it (the Terminal that will look after its window).
       const state = how.parent !== undefined && roots.has(p.state.pid) ? { ...p.state, ppid: how.parent } : p.state;
       const r = await hooks.thaw({ state, image, program: programs.get(p.state.pid)!, handles: p.handles.flatMap(([n, o]) => (objects.has(o) ? [[n, objects.get(o)!.handle] as [number, number]] : [])), ...(p.bytes ? { carried: true } : {}), ...(p.tids ? { tids: p.tids } : {}) });
@@ -844,7 +855,8 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
     }
     for (const pid of thawed) if (!t.lost?.some((l) => l.pid === pid)) back.add(pid);
   }
-  if (back.size) for (const [title, data] of snap.modules) await (await part(title))?.restore(data, hooks, back);
+  // (A part that put things back module-wide, `before`, tidies them even when no process came back.)
+  for (const [title, data] of snap.modules) { const p = await part(title); if (back.size || (p as ModulePart | null)?.before) await p?.restore(data, hooks, back); }
   // A terminal whose screen is not the size it was: its foreground hears of it, as on a resize.
   for (const [rdev, saved] of snap.terminals) {
     const t = ttyPath.has(rdev) ? terminalsOf(ctx.host).get(terminalDevice(ttyPath.get(rdev)!)) : undefined;

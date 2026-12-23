@@ -62,7 +62,7 @@ async function start(script: string, ready: string): Promise<number> {
 }
 
 /** Freezes the script's tree into /tmp/snap, then boots a second stack with the first one's files in /tmp, and thaws it there. */
-async function freezeAndThaw(copy: string[] = []): Promise<{ b: Stack; frozen: string; thawed: string; pids: number[] }> {
+async function freezeAndThaw(copy: string[] = [], pause = 0): Promise<{ b: Stack; frozen: string; thawed: string; pids: number[] }> {
   const pids = tree(a);
   const frozen = await command(a, `freeze -t 2000 /tmp/snap ${pids[0]}`);
   await wait(() => a.host.output().endsWith("\n*"), `the first stack's prompt did not come back after the freeze, which said:\n${frozen}`, a);
@@ -70,6 +70,7 @@ async function freezeAndThaw(copy: string[] = []): Promise<{ b: Stack; frozen: s
   stacks.push(b);
   if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
   for (const path of ["tmp/s.sh", "tmp/snap", ...copy]) await write(b.root, path, await read(a.root, path));
+  await new Promise((r) => setTimeout(r, pause));
   const thawed = await command(b, "thaw /tmp/snap");
   return { b, frozen, thawed, pids };
 }
@@ -310,7 +311,7 @@ print("rc", p.wait(), flush=True)'`, "ready ");
 });
 
 describe("the Sync module's objects", () => {
-  it("an eventfd, timerfds, System V and POSIX queues, a set with SEM_UNDO, a named semaphore and a signalfd come back as they were; a child left out has its undo undone", async () => {
+  it("an eventfd, timerfds, System V and POSIX queues, a set with SEM_UNDO, a named semaphore and a signalfd come back as they were; a child left out has its undo undone; the boot-time clock and its timers count the time away", async () => {
     // (The child runs a cat built with neither Asyncify nor a list, reading a pipe nobody writes: it is left out.)
     await write(a.root, "tmp/plaincat", await readFile(new URL("../../../.cache/programs/posix/cat.wasm", import.meta.url)));
     const at = await start("chmod +x /tmp/plaincat; /bin/ipcfreeze /tmp/plaincat & read x; /bin/ipcfreeze send; wait; echo end", "ready ");
@@ -319,7 +320,9 @@ describe("the Sync module's objects", () => {
     await wait(() => a.kernel.processes().some((p) => p.pid === child && /plaincat/.test(p.name)), "plaincat did not start", a);
     // (The dry run finds nothing it holds that cannot be kept.)
     expect(await checkpointOf(a.host)!.check(tree(a).filter((p) => p !== child))).toBe("");
-    const { b, frozen, thawed } = await freezeAndThaw();
+    const from = Date.now();
+    const { b, frozen, thawed } = await freezeAndThaw([], 2000);
+    const most = Date.now() - from;
     a.kernel.signal(child!, 9);
     expect(frozen).toContain(`Left out: pid ${child}`);
     expect(frozen).not.toContain("Will be started again");
@@ -327,10 +330,18 @@ describe("the Sync module's objects", () => {
     const bt = b.host.output().length;
     b.host.type("go\r");
     await wait(() => b.host.output().slice(bt).includes("end\n"), "the thawed ipcfreeze did not finish", b);
-    expect(b.host.output().slice(bt)).toContain([
+    expect(b.host.output().slice(bt).replace(/boottime ahead [^\n]*\n/, "")).toContain([
       "woken go", "eventfd 3", "monotonic expired interval 100 ms", "realtime ECANCELED then EAGAIN",
       `msg one two qnum 0 mode 640 ids ${q} ${s}`, "sem 1 0", "mq high:5 low:1 curmsgs 0 maxmsg 4", "notified", "named 1", "signalfd 12", "done",
     ].join("\n"));
+    // Never frozen, the boot-time clock read as the monotonic clock; after the thaw it is ahead by the time away (at
+    // least the pause, at most the whole freeze and thaw), and its timers, by a timerfd and by timer_create, nearer their end by as much.
+    const [, ahead, before, fd, posix] = /boottime ahead (-?\d+) ms \((-?\d+) before\), timerfd (-?\d+) ms nearer, timer_create (-?\d+) ms nearer\n/.exec(b.host.output().slice(bt))!.map(Number);
+    expect(Math.abs(before!)).toBeLessThanOrEqual(1);
+    expect(ahead).toBeGreaterThanOrEqual(2000);
+    expect(ahead).toBeLessThanOrEqual(most);
+    expect(Math.abs(fd! - ahead!)).toBeLessThan(250);
+    expect(Math.abs(posix! - ahead!)).toBeLessThan(250);
   }, 60_000);
 });
 

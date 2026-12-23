@@ -5,7 +5,10 @@
    priorities and a notification by SIGUSR1, a named semaphore taken once, and a signalfd for SIGUSR2; a child adds 2
    to the set's second semaphore with SEM_UNDO and runs `argv[1]` (a program that cannot be frozen, left out of the
    freeze, whose undo shows after the thaw). Then it waits in msgrcv for a message of type 3, which `ipcfreeze send`
-   sends, and prints what it reads of each. (It names fork, so it is built with Asyncify, which a freeze needs.) */
+   sends, and prints what it reads of each. Beside them, an hour's timer on the boot-time clock and one on the monotonic
+   clock, each by a timerfd and by timer_create: after a thaw the boot-time clock is ahead of the monotonic clock by the
+   time away, and its timers nearer their end by as much. (It names fork, so it is built with Asyncify, which a freeze
+   needs.) */
 #include <errno.h>
 #include <fcntl.h>
 #include <mqueue.h>
@@ -30,6 +33,8 @@ static volatile sig_atomic_t notified;
 static void on_usr1(int sig) { (void)sig; notified = 1; }
 
 static int fail(const char *what) { printf("%s: %s\n", what, strerror(errno)); return 1; }
+static long long ms_of(clockid_t c) { struct timespec t; clock_gettime(c, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+static long long left_ms(const struct itimerspec *s) { return s->it_value.tv_sec * 1000LL + s->it_value.tv_nsec / 1000000; }
 
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
@@ -50,6 +55,13 @@ int main(int argc, char **argv) {
   clock_gettime(CLOCK_REALTIME, &now);
   struct itimerspec at = { { 0, 0 }, { now.tv_sec + 3600, 0 } };
   if (real < 0 || timerfd_settime(real, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &at, NULL)) return fail("realtime timerfd");
+  int bootfd = timerfd_create(CLOCK_BOOTTIME, 0), monofd = timerfd_create(CLOCK_MONOTONIC, 0);
+  struct itimerspec hour = { { 0, 0 }, { 3600, 0 } };
+  timer_t bt, mt;
+  struct sigevent none = { .sigev_notify = SIGEV_NONE };
+  if (bootfd < 0 || monofd < 0 || timerfd_settime(bootfd, 0, &hour, NULL) || timerfd_settime(monofd, 0, &hour, NULL) || timer_create(CLOCK_BOOTTIME, &none, &bt)
+      || timer_create(CLOCK_MONOTONIC, &none, &mt) || timer_settime(bt, 0, &hour, NULL) || timer_settime(mt, 0, &hour, NULL)) return fail("boot-time timers");
+  long long ahead = ms_of(CLOCK_BOOTTIME) - ms_of(CLOCK_MONOTONIC);
 
   int q = msgget(KEY, IPC_CREAT | 0640);
   struct msg one = { 1, "one" }, two = { 2, "two" };
@@ -103,6 +115,13 @@ int main(int argc, char **argv) {
   fcntl(real, F_SETFL, O_NONBLOCK);
   ssize_t r2 = read(real, &n, 8);
   printf("realtime %s then %s\n", r < 0 && e1 == ECANCELED ? "ECANCELED" : "not cancelled", r2 < 0 && errno == EAGAIN ? "EAGAIN" : "something");
+  struct itimerspec b1, m1, b2, m2;
+  timerfd_gettime(bootfd, &b1);
+  timerfd_gettime(monofd, &m1);
+  timer_gettime(bt, &b2);
+  timer_gettime(mt, &m2);
+  printf("boottime ahead %lld ms (%lld before), timerfd %lld ms nearer, timer_create %lld ms nearer\n", ms_of(CLOCK_BOOTTIME) - ms_of(CLOCK_MONOTONIC), ahead,
+         left_ms(&m1) - left_ms(&b1), left_ms(&m2) - left_ms(&b2));
 
   struct msg a, b;
   struct msqid_ds ds;

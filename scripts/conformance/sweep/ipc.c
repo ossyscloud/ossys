@@ -55,5 +55,28 @@ int main(void) {
   struct { long type; char text[16]; } msg; clock_gettime(CLOCK_MONOTONIC, &a); n = msgrcv(m, &msg, sizeof msg.text, 0, 0); clock_gettime(CLOCK_MONOTONIC, &b);
   PROBE("msgrcv-EINTR-by-timer", n < 0 && errno == EINTR && got == SIGALRM && ms(a, b) < 1000, "n %zd errno %d got %d took %lld ms", n, errno, got, ms(a, b));
   msgctl(m, IPC_RMID, 0); n = msgrcv(m, &msg, sizeof msg.text, 0, IPC_NOWAIT); PROBE("msgrcv-removed-EINVAL", n < 0 && errno == EINVAL, "n %zd errno %d", n, errno);
+  /* A deadline past 2^31 ms (40 days) is waited for, cut short by a timer (a handler without SA_RESTART: mq_timedreceive
+     is restarted with it, as on Linux), not refused or trapped */
+  struct sigaction once; memset(&once, 0, sizeof once); once.sa_handler = plain; sigaction(SIGALRM, &once, 0);
+  mq_unlink("/sweep-far"); mqd_t far = mq_open("/sweep-far", O_CREAT | O_RDWR, 0600, &at);
+  clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += 40 * 86400; got = 0; setitimer(ITIMER_REAL, &it, 0);
+  n = mq_timedreceive(far, buf, sizeof buf, 0, &until); PROBE("mq_timedreceive-40-days-EINTR", n < 0 && errno == EINTR && got == SIGALRM, "n %zd errno %d got %d", n, errno, got);
+  s = semget(IPC_PRIVATE, 1, IPC_CREAT | 0600); struct timespec t40 = {40 * 86400, 0}; got = 0; setitimer(ITIMER_REAL, &it, 0);
+  r = semtimedop(s, &down, 1, &t40); PROBE("semtimedop-40-days-EINTR", r < 0 && errno == EINTR && got == SIGALRM, "r %d errno %d got %d", r, errno, got);
+  /* SETVAL of a negative semaphore number; an undo past 32767 */
+  r = semctl(s, -1, SETVAL, 1); PROBE("semctl-SETVAL-negative-EINVAL", r < 0 && errno == EINVAL && semctl(s, 0, GETVAL) == 0, "r %d errno %d val %d", r, errno, semctl(s, 0, GETVAL));
+  struct sembuf big = {0, 20000, SEM_UNDO}, back = {0, -20000, 0}; semop(s, &big, 1); semop(s, &back, 1); r = semop(s, &big, 1);
+  PROBE("semop-undo-past-32767-ERANGE", r < 0 && errno == ERANGE && semctl(s, 0, GETVAL) == 0, "r %d errno %d val %d", r, errno, semctl(s, 0, GETVAL));
+  semctl(s, 0, IPC_RMID);
+  /* msgget and semget with more mode bits than the object has, by its owner: granted, as Linux's ipcperms */
+  key_t k = 0x5eef0 + getpid(); int m1 = msgget(k, IPC_CREAT | 0600), m2 = msgget(k, 0666);
+  PROBE("msgget-owner-0666-on-0600", m1 >= 0 && m2 == m1, "m1 %d m2 %d errno %d", m1, m2, errno); msgctl(m1, IPC_RMID, 0);
+  int s1 = semget(k, 1, IPC_CREAT | 0600), s2 = semget(k, 1, 0666); PROBE("semget-owner-0666-on-0600", s1 >= 0 && s2 == s1, "s1 %d s2 %d errno %d", s1, s2, errno); semctl(s1, 0, IPC_RMID);
+  /* mq_notify given up at its owner's close and exit */
+  p = fork(); if (p == 0) { mqd_t c = mq_open("/sweep-far", O_RDWR); struct sigevent e2 = {.sigev_notify = SIGEV_NONE}; mq_notify(c, &e2); mq_close(c); _exit(0); } waitpid(p, 0, 0);
+  struct sigevent none = {.sigev_notify = SIGEV_NONE}; r = mq_notify(far, &none); PROBE("mq_notify-after-owners-close", r == 0, "r %d errno %d", r, errno); mq_notify(far, 0);
+  p = fork(); if (p == 0) { mqd_t c = mq_open("/sweep-far", O_RDWR); struct sigevent e2 = {.sigev_notify = SIGEV_NONE}; _exit(mq_notify(c, &e2) ? 1 : 0); } waitpid(p, 0, 0);
+  r = mq_notify(far, &none); PROBE("mq_notify-after-owners-exit", r == 0, "r %d errno %d", r, errno);
+  mq_close(far); mq_unlink("/sweep-far");
   return 0;
 }

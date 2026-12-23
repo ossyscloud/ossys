@@ -336,6 +336,14 @@ static void put_file(const char *path, const char *rel, const struct stat *st) {
   int fd = open(path, O_RDONLY);
   if (fd < 0) { w.unread++; return; }
   header('f', st, (uint64_t)st->st_size, rel, "");
+  /* A file that holds no block (all hole, as `truncate -s 1T` makes one on a memory volume) is kept by its size alone,
+     never read; the restore's ftruncate makes it as sparse again. (One with some data and large holes is still read
+     through: finding its holes would take SEEK_DATA, which the file interface does not give.) */
+  if (st->st_size > 0 && st->st_blocks == 0) {
+    fputs("@-\n", w.out);
+    close(fd);
+    return;
+  }
   uint64_t off = 0;
   for (ssize_t got; (got = read(fd, block, BLOCK)) > 0; off += (uint64_t)got) {
     if (!zeros(block, (size_t)got)) {
@@ -380,7 +388,7 @@ static int put_entry(const char *path, const struct stat *st, int kind, struct F
 
 static int count_entry(const char *path, const struct stat *st, int kind, struct FTW *at) {
   (void)at;
-  if (kind == FTW_F && S_ISREG(st->st_mode) && strcmp(path, PLAIN)) w.total += (uint64_t)st->st_size;
+  if (kind == FTW_F && S_ISREG(st->st_mode) && strcmp(path, PLAIN) && st->st_blocks > 0) w.total += (uint64_t)st->st_size;
   return 0;
 }
 

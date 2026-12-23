@@ -140,6 +140,66 @@ describe("System V queues and semaphores, POSIX queues", () => {
   });
 });
 
+describe("what the review of 23 Dec 2026 found", () => {
+  it("a non-blocking counter or timer says `again` rather than wait: a write past the most, a read with nothing there", async () => {
+    const { c } = caller();
+    const events = createEvents();
+    const e = events.counter(0xffff_ffff_ffff_fffen, false, c) as Counter;
+    expect((await events.setNonblocking(borrowed(e), true, c)).ok).toBe(true);
+    expect(await e.write(u64(1n), c)).toEqual({ ok: false, error: "again" });
+    expect(num((await e.read(8, c) as { value: Uint8Array }).value)).toBe(0xffff_ffff_ffff_fffen);
+    expect(await e.read(8, c)).toEqual({ ok: false, error: "again" });
+    const t = events.timerOn("monotonic", c) as Timer;
+    await events.setNonblocking(borrowed(t), true, c);
+    expect(await t.read(8, c)).toEqual({ ok: false, error: "again" });
+    expect(await events.setNonblocking({ statAsync: async () => ({ ok: false, error: "badf" }) } as unknown as FsDescriptor, true, c)).toEqual({ ok: false, error: "inval" });
+    e.drop(); t.drop();
+  });
+
+  it("a timer 40 days ahead never asks JavaScript for a delay past 2^31 - 1 ms", () => {
+    const delays: number[] = [];
+    const was = globalThis.setTimeout;
+    globalThis.setTimeout = ((_f: () => void, ms?: number) => { delays.push(ms ?? 0); return 0; }) as unknown as typeof setTimeout;
+    let t: Timer | undefined;
+    try {
+      t = createEvents().timerOn("monotonic", caller().c) as Timer;
+      t.set({ valueNs: 40n * 86_400_000_000_000n, intervalNs: 0n });
+    } finally { globalThis.setTimeout = was; }
+    t!.drop();
+    expect(delays.length).toBe(1);
+    expect(delays[0]).toBe(0x7fffffff);
+  });
+
+  it("msgget and semget by the owner with more mode bits than the object has are granted (ipcperms); only the owner's bits refuse", () => {
+    const { c } = caller();
+    const ipc = createIpc(async () => null);
+    const q = ipc.queueGet(77, 0o1600, c) as { ok: true; value: number };
+    expect(ipc.queueGet(77, 0o666, c)).toEqual(q);
+    const s = ipc.setGet(78, 1, 0o1600, c) as { ok: true; value: number };
+    expect(ipc.setGet(78, 1, 0o666, c)).toEqual(s);
+    // (A queue of mode 0400: a write asked for, in any class, is refused.)
+    ipc.queueGet(79, 0o1400, c);
+    expect(ipc.queueGet(79, 0o002, c)).toEqual({ ok: false, error: "access" });
+  });
+
+  it("mq_notify's registration goes with its owner: cleared by its close, and one whose process has ended is taken over", async () => {
+    const p7 = caller(7), p8 = caller(8);
+    let living = [7, 8];
+    const process = { queueSignalAsync: async () => ({ ok: true, value: undefined }), listAsync: async () => living.map((pid) => ({ pid })) } as unknown as KernelProcess;
+    const ipc = createIpc(async () => process);
+    const d = (await ipc.queueOpen("n", true, true, 0o600, 2, 16, true, true, p7.c) as { ok: true; value: FsDescriptorImpl }).value;
+    const q = borrowed(d);
+    expect((await ipc.queueNotify(q, 10, 0, p7.c)).ok).toBe(true);
+    expect(await ipc.queueNotify(q, 10, 0, p8.c)).toEqual({ ok: false, error: "exists" });
+    // (The personality's close of the owner's descriptor: signal 0.)
+    await ipc.queueNotify(q, 0, 0, p7.c);
+    expect((await ipc.queueNotify(q, 10, 0, p8.c)).ok).toBe(true);
+    living = [7];
+    expect((await ipc.queueNotify(q, 12, 0, p7.c)).ok).toBe(true);
+    d.drop!();
+  });
+});
+
 describe("kept in a suspended session (sync-checkpoint.ts): described, saved, and made again in another system", () => {
   /** One system's Sync, with a clock of the test's (`now` as performance.now(), `wall` the time of day). */
   function system(now = 1000, wall = 1_800_000_000_000) {
@@ -153,24 +213,27 @@ describe("kept in a suspended session (sync-checkpoint.ts): described, saved, an
   const text = (s: string) => new TextEncoder().encode(s);
   const left = (t: Timer) => Number(t.setting().valueNs) / 1e6;
 
-  it("a monotonic timer keeps the time it had left; a realtime one overdue by 3.5 intervals has expired 4 times more", async () => {
+  it("a monotonic timer keeps the time it had left; realtime and boottime ones their deadlines; one overdue by 3.5 intervals has expired 4 times more", async () => {
     const { c } = caller();
     const a = system();
     const mono = a.events.timerOn("monotonic", c) as Timer, real = a.events.timerOn("realtime", c) as Timer, boot = a.events.timerOn("boottime", c) as Timer;
     mono.set({ valueNs: 10_000_000_000n, intervalNs: 1_000_000_000n });
     real.set({ valueNs: 1_000_000_000n, intervalNs: 1_000_000_000n });
-    boot.set({ valueNs: 5_000_000_000n, intervalNs: 0n });
+    boot.set({ valueNs: 5_000_000_000n, intervalNs: 1_000_000_000n });
     real.expired = 2n;
     a.clock.now += 3000;
     const saved = [mono, real, boot].map((t) => a.part.describe!(t));
     for (const t of [mono, real, boot]) t.drop();
-    // Five hours later, in a system booted a second ago: the monotonic clock went on from the snapshot.
+    // Five hours later, in a system booted a second ago: the monotonic clock went on from the snapshot; the boot-time
+    // clock counted the five hours, as the time of day did.
     const b = system(50, a.clock.wall + 5 * 3600_000);
     const [m, r, o] = saved.map((d) => b.part.remake!(d) as Timer);
     expect(left(m!)).toBeCloseTo(7000, 0);
     expect(m!.setting().intervalNs).toBe(1_000_000_000n);
     expect(o!.clock).toBe("boottime");
-    expect(left(o!)).toBeCloseTo(2000, 0);
+    // (2 s were left: then every second of the five hours less those 2 s counted, the next a whole second away.)
+    expect(o!.expired).toBe(1n + BigInt(Math.floor((5 * 3600_000 - 2000) / 1000)));
+    expect(left(o!)).toBeCloseTo(1000, 0);
     expect(r!.clock).toBe("realtime");
     // (Due 2 s before the freeze and not yet seen to, then five hours: each second counted.)
     expect(r!.expired).toBe(2n + 1n + BigInt(Math.floor((5 * 3600_000 + 2000) / 1000)));
@@ -250,6 +313,22 @@ describe("kept in a suspended session (sync-checkpoint.ts): described, saved, an
     // Its tree did not come back, so nobody holds it: what it would undo (its +3 and the +1 since) is undone.
     user.drop();
     expect(values()).toEqual([[0, 5], [0, 8]]);
+  });
+
+  it("SEM_UNDO of a frozen process whose tree does not come back, its user never made again, is undone at restore", async () => {
+    const p5 = caller(5);
+    const a = system();
+    const s = (a.ipc.setGet(0, 1, 0o1600, p5.c) as { value: number }).value;
+    const u5 = a.ipc.semaphoreUser(p5.c) as SyncSemaphoreUserImpl;
+    expect((await u5.op(s, [{ num: 0, op: 4, flags: 0x1000 }], -1, p5.c)).ok).toBe(true);
+    const data = a.part.save(new Set([5]));
+    const b = system();
+    expect(b.part.before!(data, new Set([5]))).toBeUndefined();
+    const values = () => (b.ipc.setValues(s, p5.c) as { value: { value: number }[] }).value.map((x) => x.value);
+    expect(values()).toEqual([4]);
+    // (Its tree failed before its objects were made: nobody came back, and restore is still called.)
+    b.part.restore(data, {} as never, new Set());
+    expect(values()).toEqual([0]);
   });
 
   it("POSIX queues keep their order, limits, name and notification (dropped for a process that did not come back); named semaphores their id, name and count", async () => {

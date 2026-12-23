@@ -172,6 +172,12 @@ export function undoFor(sets: Table<SemSet>, user: User): void {
   }
 }
 
+/**
+ * Whether msgget or semget's mode bits ask for more than the object grants, by Linux's ipcperms(): the bits asked for,
+ * in any class, folded into read, write and run, against the owner's bits (every process is the one user, the owner).
+ */
+const denied = (mode: number, flags: number): boolean => (((flags >> 6) | (flags >> 3) | flags) & 7 & ~(mode >> 6)) !== 0;
+
 export function createIpc(process: () => Promise<KernelProcess | null>, store = new IpcStore()): SyncIpcImpl {
   const { queues, sets, users, mqNamed, mqByIno } = store;
 
@@ -199,17 +205,24 @@ export function createIpc(process: () => Promise<KernelProcess | null>, store = 
   /** Tries semop's operations all at once: null if done, "wait" if one would wait, or an error. */
   const attempt = (s: SemSet, ops: SyncSemaphoreOp[], pid: number, undo: Map<number, number> | null): SyncIpcError | "wait" | null => {
     const values = s.sems.map((x) => x.value);
+    /** What each semaphore's undo would become: Linux's limit, -32768 to 32767 (SEMAEM), is `range` past it. */
+    const adjs = new Map<number, number>();
     for (const o of ops) {
       const v = values[o.num]!;
       if (o.op > 0) { if (v + o.op > LIMITS.semvmx) return "range"; values[o.num] = v + o.op; }
       else if (o.op < 0) { if (v + o.op < 0) return o.flags & SEM_NOWAIT ? "again" : "wait"; values[o.num] = v + o.op; }
       else if (v !== 0) return o.flags & SEM_NOWAIT ? "again" : "wait";
+      if (o.flags & SEM_UNDO && undo && o.op !== 0) {
+        const a = (adjs.get(o.num) ?? undo.get(o.num) ?? 0) - o.op;
+        if (a < -LIMITS.semvmx - 1 || a > LIMITS.semvmx) return "range";
+        adjs.set(o.num, a);
+      }
     }
     for (const o of ops) {
       s.sems[o.num]!.value = values[o.num]!;
       s.sems[o.num]!.pid = pid;
-      if (o.flags & SEM_UNDO && undo && o.op !== 0) undo.set(o.num, (undo.get(o.num) ?? 0) - o.op);
     }
+    for (const [num, a] of adjs) undo!.set(num, a);
     s.otime = now();
     wake(s);
     return null;
@@ -252,7 +265,7 @@ export function createIpc(process: () => Promise<KernelProcess | null>, store = 
 
   return {
     // ---- System V message queues ----
-    queueGet: (key, flags, caller) => queues.get(key, flags, () => ok({ messages: [], cbytes: 0, qbytes: LIMITS.msgmnb, lspid: 0, lrpid: 0, stime: 0n, rtime: 0n }), (q) => ((q.perm.mode & flags & 0o777) !== (flags & 0o777) ? "access" : null), pidOf(caller)),
+    queueGet: (key, flags, caller) => queues.get(key, flags, () => ok({ messages: [], cbytes: 0, qbytes: LIMITS.msgmnb, lspid: 0, lrpid: 0, stime: 0n, rtime: 0n }), (q) => (denied(q.perm.mode, flags) ? "access" : null), pidOf(caller)),
     async queueSend(id, msg, timeoutMs, caller) {
       if (msg.mtype < 1n || msg.text.length > LIMITS.msgmax) return err("invalid");
       const deadline = timeoutMs < 0 ? Infinity : performance.now() + timeoutMs;
@@ -319,7 +332,7 @@ export function createIpc(process: () => Promise<KernelProcess | null>, store = 
 
     // ---- System V semaphore sets ----
     setGet: (key, nsems, flags, caller) => sets.get(key, flags, () => (nsems <= 0 || nsems > LIMITS.semmsl ? err("invalid") : ok({ sems: Array.from({ length: nsems }, () => ({ value: 0, pid: 0 })), otime: 0n, waiting: [] })),
-      (s) => (nsems > s.sems.length ? "invalid" : (s.perm.mode & flags & 0o777) !== (flags & 0o777) ? "access" : null), pidOf(caller)),
+      (s) => (nsems > s.sems.length ? "invalid" : denied(s.perm.mode, flags) ? "access" : null), pidOf(caller)),
     semaphoreUser: (caller) => store.makeUser(pidOf(caller)),
     setStat(id, caller) {
       const s = semSet(id, 0o400, caller);
@@ -434,7 +447,13 @@ export function createIpc(process: () => Promise<KernelProcess | null>, store = 
       if (!q) return err("bad");
       const pid = pidOf(caller);
       if (signal === 0) { if (q.notify?.pid === pid) q.notify = null; return ok(undefined); }
-      if (q.notify && q.notify.pid !== pid) return err("exists");
+      if (q.notify && q.notify.pid !== pid) {
+        // (A registration whose process has ended is gone, as Linux drops it when the owner's descriptor closes at its
+        // exit; one closed by its owner is cleared by the personality's close. Looked at only on a clash.)
+        const by = q.notify.pid;
+        const alive = await process().then((p) => p!.listAsync()).then((l) => l.some((x) => x.pid === by), () => true);
+        if (alive) return err("exists");
+      }
       if (signal > 64 && signal !== NO_SIGNAL) return err("invalid");
       q.notify = { pid, signal, value };
       return ok(undefined);
