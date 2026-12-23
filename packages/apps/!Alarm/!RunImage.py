@@ -2,7 +2,8 @@
 """!Alarm: a clock on the icon bar, and alarms.
 
 The icon shows the time. A click on it sets an alarm; its menu lists the alarms set, and has
-Quit. When an alarm is due a box shows its message.
+Quit. When an alarm is due a box shows its message, and a notification says so too (seen while
+OSSys's tab is hidden, if the browser is allowed to show them).
 
 It is the example of an application using window templates alone: the "Set
 alarm" window is drawn in !WinEd and kept in the file Templates beside this program, made by its
@@ -67,6 +68,10 @@ def main():
         for alarm in [a for a in alarms if a[0] == shown]:
             alarms.remove(alarm)
             boxes.append(wimp.create_box("Message from Alarm", f"{alarm[0]}  {alarm[1]}"))
+            try:
+                wimp.notify(f"Alarm {alarm[0]}", alarm[1], 2)
+            except Exception:  # (a desktop older than notifications: the box is enough)
+                pass
 
 
 if __name__ == "__main__":

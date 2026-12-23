@@ -16,10 +16,13 @@ import { BACKDROPS_DIR, BASE_THEME_DIR, backdropNames, CLASSIC_THEME, filesIn, i
 import { cleanThemeCss, kindOfSprite } from "./theme.ts";
 import { posixZone } from "./zones.ts";
 import { HostFiles } from "./host.ts";
+import { Notices } from "./notices.ts";
 import { DragOut, dragOutOffered, OWN_DRAG } from "./dragout.ts";
 import { FormEdit, keepTo, layoutForm, remakeControl, type Made } from "./placed.ts";
 
 const OPTIONS_KEY = "ossys-options";
+/** How long a submenu is kept open after each move towards it across its siblings (#aim). */
+const AIM_HOLD_MS = 300;
 /**
  * The theme a program last handed over, kept for the next visit's first screen:
  * configuration, as the stored options are, in a store of its own beside the image's. It is read
@@ -159,9 +162,14 @@ function spriteKey(name: string): string | undefined {
   // application's of the same name.)
   const base = kind.replace(/^[a-z0-9]+_(?=!|file_)/, "");
   if (base !== kind && base.startsWith("file_") && pooled(base) !== undefined) return base;
+  // (An application drawn as another sprite of the same sets, unless a set draws it: the Welcome window as the OSSys icon.)
+  const same = SAME_AS[kind];
+  if (same !== undefined && pooled(same) !== undefined) return same;
   const generic = base.startsWith("!") ? "application" : base.startsWith("file_") ? "file_xxx" : "";
   return pooled(generic) !== undefined ? generic : undefined;
 }
+/** Applications whose sprite is another's in every set (spriteKey): no drawing of their own to fetch. */
+const SAME_AS: Record<string, string> = { "!welcome": "switcher" };
 /** The picture for a sprite name, falling back by kind: an application or a file type nobody drew. */
 function spriteUrl(name: string): string {
   const key = spriteKey(name);
@@ -490,6 +498,8 @@ export class Desktop {
   #clipOurs = false;
   /** When the user last pressed a button or a key anywhere on the desktop (or in a document). */
   #gestureAt = -Infinity;
+  /** Notifications from programs (desktop 0.36.0): boxes in a corner, or the browser's while the tab is hidden. */
+  readonly #notices: Notices;
   #nextLocal = -1;
   /** The page's half of HostFS: the user's own files brought in, and downloads saved. */
   readonly #host = new HostFiles({
@@ -837,6 +847,7 @@ export class Desktop {
   constructor(root: HTMLElement, send: (event: DisplayEvent) => void) {
     this.#send = send;
     this.#root = root;
+    this.#notices = new Notices(root);
     // The browser's own menu never shows on the desktop: the menu button gives the desktop's menu where
     // there is one (handlers on the elements run first), and nothing anywhere else (title bars, scroll
     // bars, fields, the backdrop).
@@ -869,6 +880,8 @@ export class Desktop {
     window.addEventListener("pointerdown", (e) => this.#pointerAt(e.clientX, e.clientY, true), { capture: true, passive: true });
     root.dataset.style = "classic";
     try { for (const [name, value] of JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? "[]") as [string, string][]) this.#options.set(name, value); } catch { /* none kept */ }
+    // (A browser told that it has seen the Welcome window, as the tests' configuration tells theirs, has: !Welcome.)
+    if (!this.#options.has("welcome.seen") && localStorage.getItem("ossys-welcome") === "seen") this.#options.set("welcome.seen", "on");
     try { for (const name of JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? "[]") as string[]) if (typeof name === "string") this.#unsaved.add(name); } catch { /* none kept */ }
     // Keys the desktop keeps for itself: Ctrl-F2 closes the window with the keyboard, and
     // Shift-Ctrl-F12 shuts down. Escape puts a menu away. Ctrl-` (or Alt-`) is the window switcher.
@@ -1369,6 +1382,8 @@ export class Desktop {
           if (command.value.startsWith("back")) history.go(-2); else location.reload();
           return;
         }
+        // (Nor this: the list of this session's notifications asked for, from the OSSys menu.)
+        if (command.name === "system.notifications") return this.#notices.list();
         if (SESSION_WORDS.includes(command.name)) { try { this.#session(command.name, command.value); } catch { /* not what was expected */ } return; }
         // (Nor this: the Filer has written these names to the Choices files as they are stored now.)
         if (command.name === SAVED_OPTION) {
@@ -1690,6 +1705,7 @@ export class Desktop {
         if (win) win.el.dataset.help = command.text;
         return;
       }
+      case "notify": return this.#notices.show(command);
       case "type-text": {
         const target = this.#typing;
         if (!target?.isConnected) return;
@@ -2012,6 +2028,12 @@ export class Desktop {
       case "filer.icon-size": case "filer.small-icon-size": case "filer.thumbnail-size": this.#itemSize(); return;
       case BAR_LAYOUT: return this.#arrangeBar();
       case "mouse.submenus": root.classList.toggle("click-submenus", value === "click"); return;
+      // The browser's notifications while the tab is hidden: allowed by the tick, which asks the browser's leave when
+      // it is set by the user (a click a moment ago), never at the start. Refused, the tick stays but nothing shows.
+      case "desktop.notifications":
+        this.#notices.allowed = value === "on";
+        if (value === "on" && typeof Notification === "function" && Notification.permission === "default" && performance.now() - this.#gestureAt < GESTURE_MS) void Notification.requestPermission().catch(() => {});
+        return;
       case "pinboard.iconise-to": this.#iconiseTo = value || "Top right"; return;
       case "sound.beep": this.#beep = value === "on"; return;
       case "windows.textures": root.classList.toggle("no-textures", value === "off"); return;
@@ -4271,6 +4293,8 @@ export class Desktop {
         // Moving onto an entry puts away whatever another entry of this menu had opened (a
         // submenu kept open by a click, or by the caret being in its field).
         el.addEventListener("pointerenter", () => {
+          // (Not while the way to an open submenu crosses this entry: #aim, which asks again when it lets go.)
+          if (menu.classList.contains("holding")) return;
           for (const other of menu.querySelectorAll<HTMLElement>(":scope > .entry.leads")) {
             if (other === el) continue;
             other.classList.remove("open");
@@ -4352,6 +4376,7 @@ export class Desktop {
     };
     const menu = panel(title, -1);
     menu.classList.add("menu");
+    this.#aim(menu);
     // (A press on a menu leaves the keyboard where it was, with the window the menu is for, unless it is in a field: so
     // a choice is not the window losing the keyboard, and typing goes on there after it.)
     menu.addEventListener("mousedown", (event) => { if (!(event.target as HTMLElement).closest("input")) event.preventDefault(); });
@@ -4418,6 +4443,64 @@ export class Desktop {
     menu.style.top = `${Math.max(0, below + h > this.#root.clientHeight ? Math.max(box.top / this.#scale - h, this.#root.clientHeight - h) : below)}px`;
     this.#menu = menu;
     (list.querySelector<HTMLElement>(".ticked") ?? list.firstElementChild as HTMLElement | null)?.focus();
+  }
+
+  /**
+   * A submenu stays open on the way to it. Leaving an entry whose submenu (or information box) is open, with the pointer
+   * heading into it (inside the triangle from where it was to the submenu's near corners), keeps it open (`held`) and its
+   * siblings' from opening (`holding` on their panel) while the pointer goes on that way, for AIM_HOLD_MS after each such
+   * move; arriving in it, turning away or stopping lets go, and the entry then under the pointer opens its own as it would
+   * have. The same with "Click to open submenu" (a clicked submenu is not put away by the entries crossed). Keys and touch
+   * are as they were: only a mouse or pen moving is followed, and only while a menu is up.
+   */
+  #aim(menu: HTMLElement): void {
+    let x = -1, y = -1, held: HTMLElement | null = null, timer = 0;
+    // (The entry the pointer is on and where its submenu is, read while it is shown: once the pointer has left, the
+    // browser may already have put it away.)
+    let on: HTMLElement | null = null, onBox: DOMRect | null = null;
+    const ledBy = (entry: Element) => entry.querySelector<HTMLElement>(":scope > .menu-panel, :scope > .menu-info");
+    // (Whether (px, py) is in the triangle from (ax, ay) to the near side of `box`, given 4 pixels' grace that way.)
+    const towards = (box: DOMRect, ax: number, ay: number, px: number, py: number) => {
+      const near = ax <= box.left ? box.left - 4 : ax >= box.right ? box.right + 4 : NaN;
+      if (Number.isNaN(near)) return false;
+      const cross = (x1: number, y1: number, x2: number, y2: number) => (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1);
+      const a = cross(ax, ay, near, box.top - 4), b = cross(near, box.top - 4, near, box.bottom + 4), c = cross(near, box.bottom + 4, ax, ay);
+      return (a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0);
+    };
+    const release = () => {
+      if (!held) return;
+      clearTimeout(timer);
+      const panel = held.parentElement;
+      held.classList.remove("held");
+      panel?.classList.remove("holding");
+      held = null;
+      // (The entry now under the pointer does what it held back from: opens its own, puts others away.)
+      panel?.querySelector<HTMLElement>(":scope > .entry:hover")?.dispatchEvent(new PointerEvent("pointerenter"));
+    };
+    menu.addEventListener("pointermove", (e) => {
+      const px = x, py = y;
+      x = e.clientX;
+      y = e.clientY;
+      if (!held) {
+        const entry = (e.target as HTMLElement).closest?.(".entry");
+        on = entry?.classList.contains("leads") ? entry as HTMLElement : null;
+        const led = on && ledBy(on);
+        onBox = led && led.offsetParent !== null ? led.getBoundingClientRect() : null;
+        return;
+      }
+      const box = ledBy(held)?.getBoundingClientRect();
+      if (!box || (x >= box.left && x < box.right && y >= box.top && y < box.bottom) || !towards(box, px, py, x, y)) return release();
+      clearTimeout(timer);
+      timer = window.setTimeout(release, AIM_HOLD_MS);
+    }, { passive: true });
+    menu.addEventListener("pointerout", (e) => {
+      if (held || e.pointerType === "touch" || !on || !onBox || !(e.target instanceof Node && on.contains(e.target)) || (e.relatedTarget instanceof Node && on.contains(e.relatedTarget))) return;
+      if (!towards(onBox, x, y, e.clientX, e.clientY)) return;
+      held = on;
+      held.classList.add("held");
+      held.parentElement!.classList.add("holding");
+      timer = window.setTimeout(release, AIM_HOLD_MS);
+    });
   }
 
   #closeMenu(): void {

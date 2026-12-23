@@ -15,6 +15,9 @@
     ["heading", "", "Mouse", "", null],
     ["radio", "mouse.submenus", "Submenus", "Pointer over submenu arrow opens", [["Pointer over submenu arrow opens", "hover"], ["Click to open submenu", "click"]]],
     ["radio", "mouse.pointer", "Pointer", "RISC OS's blue arrow", [["RISC OS's blue arrow", "riscos"], ["The system's own", "system"]]],
+    ["heading", "", "Notifications", "", null],
+    ["tick", "desktop.notifications", "Show notifications from the browser while OSSys's tab is hidden", "off", null],
+    ["label", "", "Programs' notifications (an alarm, a scheduled task that failed, notify-send) show in a corner of the desktop. With this ticked the browser asks once whether OSSys may show its own notifications, and they are shown so while you are in another tab; a click on one comes back here.", "", null],
     ["heading", "", "Help", "", null],
     ["tick", "help.tools", "Describe window tools and the icon bar", "on", null],
     ["label", "", "Interactive help is shown by the Help application, in Apps.", "", null]

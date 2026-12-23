@@ -646,7 +646,7 @@ test("the OSSys menu: Info shows the version, Shutdown stops everything, Restart
   await openTerminal(page);
   const ossys = page.locator('#iconbar .icon[data-icon-name="OSSys"]');
   await ossys.click({ button: "right" });
-  await expect(page.locator(".menu .entry")).toHaveText([/^Info/, /^System info/, "Check for updates", "Show log", /^New task/, "SupervisorF12", "Configure...", "Restart", "Suspend...", "Shutdown^⇑F12"]);
+  await expect(page.locator(".menu .entry")).toHaveText([/^Info/, /^System info/, "Check for updates", "Show log", /^New task/, "SupervisorF12", "Configure...", "Welcome...", "Notifications...", "Restart", "Suspend...", "Shutdown^⇑F12"]);
   // Info leads to a box, shown while the pointer is on it.
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeHidden();
   await page.locator('.menu .entry[data-text="Info"]').hover();
@@ -673,6 +673,55 @@ test("the OSSys menu: Info shows the version, Shutdown stops everything, Restart
   await box(page).locator("button", { hasText: "Restart" }).click();
   await expect(windows(page)).toHaveCount(0, { timeout: 20_000 });
   await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 20_000 });
+});
+
+// The Welcome window: the Filer starts !Welcome once, at a browser's first start (this test's browser is a new one: the
+// others are told they have seen it, playwright.config.ts); never again unasked; Welcome... on the OSSys menu brings it.
+test.describe("the Welcome window", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  test("shows once at the first start, not after a reload, and again from the OSSys menu", async ({ page }) => {
+    test.setTimeout(120_000);
+    const welcome = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Welcome to OSSys" }) });
+    await boot(page);
+    await expect(welcome).toBeVisible({ timeout: 30_000 });
+    await expect(welcome).toContainText("the menu button");
+    await expect(welcome.locator("button[data-name]")).toHaveText(["Storage...", "OK"]);
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("ossys-options") ?? "")).toContain('["welcome.seen","on"]');
+    await welcome.locator('button[data-name="ok"]').click();
+    await expect(welcome).toHaveCount(0);
+    await page.reload();
+    await boot(page);
+    // (Once the Filer's set-up is done, which is when it would start it: its viewer is up.)
+    await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
+    await expect(page.locator('.window[data-kind="icons"][data-help="/apps"]')).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(2000);
+    await expect(welcome).toHaveCount(0);
+    await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
+    await page.locator('.menu .entry[data-text="Welcome..."]').click();
+    await expect(welcome).toBeVisible({ timeout: 30_000 });
+  });
+});
+
+test("notify-send puts up a box in the corner, as text, that leaves the keyboard where it was and goes by itself", async ({ page }) => {
+  await boot(page);
+  const term = await openTerminal(page);
+  const notice = page.locator("#notices .notice");
+  expect(await sh(page, term, "notify-send -t 1500 'Build <b>done</b>' 'All 3 passed' && echo ok")).toBe("ok\n");
+  await expect(notice).toHaveCount(1);
+  await expect(notice.locator("b")).toHaveText("Build <b>done</b>");
+  await expect(notice.locator("p")).toHaveText("All 3 passed");
+  await expect(notice.locator("small")).toHaveText("notify-send");
+  await page.evaluate(() => { (document.activeElement as HTMLElement).dataset.had = "keys"; });
+  await notice.click();
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.had)).toBe("keys");
+  expect(await sh(page, term, "notify-send -u low again; notify-send -u wrong x; echo $?")).toBe("notify-send: unknown urgency 'wrong' (low, normal or critical)\n2\n");
+  await expect(notice).toHaveText(/again/);
+  await expect(notice).toHaveCount(0, { timeout: 10_000 });
+  // Both are in the session's list, newest first, from the OSSys menu.
+  await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
+  await page.locator('.menu .entry[data-text="Notifications..."]').click();
+  await expect(page.locator("#notice-history .notice-row b")).toHaveText(["again", "Build <b>done</b>"]);
 });
 
 // Suspended sessions are kept in /home/!Boot/snapshots, so /home here is a stand-in for Dropbox served

@@ -154,7 +154,7 @@ describe.skipIf(!cronReady)("the cron service and crontab", () => {
     // Restarted, it does not run @reboot again in this session.
     expect(await s.run("svstop cron")).toBe("");
     expect(await s.run("svstart cron")).toBe("");
-    await expect.poll(() => s.run("services cron"), { timeout: 15_000 }).toMatch(/^cron +0\.1\.0 +running +\d+/m);
+    await expect.poll(() => s.run("services cron"), { timeout: 15_000 }).toMatch(/^cron +0\.2\.0 +running +\d+/m);
     // A crontab changed is read at once (crontab tells the service); removed, nothing more runs.
     await write("tmp/tab2", "* * * * * echo second >> /tmp/second\n");
     expect(await sh("crontab /tmp/tab2")).toBe("");

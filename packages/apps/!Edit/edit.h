@@ -10,6 +10,7 @@
                   file's bytes as text and back (its encoding and line ending)
      lang.c       languages: what a document is coloured as, from its name or its #! line
      basic.c      BBC BASIC programs kept tokenised: listed to be edited, and tokenised again when saved
+     recover.c    recovery copies of documents with unsaved changes, in /home/!Boot/Recovery, and their offer at the start
    The text itself lives in the Wimp's text window (the page's), so this is mostly glue. What an
    interface call returns lasts until the next poll (ossys_release): what must outlive a turn of the
    loop is copied. */
@@ -97,6 +98,16 @@ struct doc {
   struct search *search;
   bool matched;
   uint32_t match[2];
+  /* Its recovery copy (recover.c): the copy's path (NULL: none written), what it holds (length and hash), when the text last
+     changed, when it first changed since the copy was written (0: the copy holds it), and when the copy was last written (ms,
+     now_ms); its file's modification time when last opened or saved; and whether it was recovered from a copy made before
+     its file changed elsewhere (Save then asks where). */
+  char *copy;
+  size_t copy_len;
+  uint64_t copy_hash;
+  long long changed_at, unwritten_at, written_at, mtime_s;
+  long mtime_ns;
+  bool changed_since;
 };
 extern struct doc *docs;
 /* The document whose window or Find form a window is, or NULL. */
@@ -108,6 +119,8 @@ extern uint32_t doc_saving;
    Says why in a box if it cannot. */
 struct doc *doc_open(const char *path, uint32_t tab_of);
 const char *doc_name(const struct doc *d);
+/* Shows the document's title (its path, and "(changed since)" for one recovered from before its file changed). */
+void doc_show_title(struct doc *d);
 /* The text has changed: the title gets its star at once, and it is compared with what was saved a moment later. */
 void doc_changed(struct doc *d);
 /* Compares the text with what was saved, if it has changed since last compared: modified or not, and the title. */
@@ -181,6 +194,27 @@ void find_gone(struct doc *d);
 /* A button was pressed in the Find text window, or in Text found. */
 void find_button(struct doc *d, const char *name);
 void search_free(struct search *s);
+
+/* ---- recover.c ------------------------------------------------------------------------------------- */
+
+/* A clock in ms, for timing (CLOCK_MONOTONIC). */
+long long now_ms(void);
+/* At the start: the intervals, and this Edit's own mark in the names of its copies. */
+void recovery_start(void);
+/* The document's file's modification time, noted when it is opened or saved. */
+void recovery_stamp(struct doc *d);
+/* The text changed: a copy is due a while after. */
+void recovery_changed(struct doc *d);
+/* The document holds nothing unsaved (saved, discarded, closed): its copy goes. */
+void recovery_remove(struct doc *d);
+/* Quit's Discard: every copy goes. */
+void recovery_remove_all(void);
+/* When the next copy is due (now_ms's clock), or -1; and writes those due. */
+long long recovery_due(void);
+void recovery_tick(void);
+/* Offers, one box at a time, every copy left that is not this Edit's (false if there is none); and the answer to such a box (true if it was one). */
+bool recovery_offer(void);
+bool recovery_answer(const ossys_desktop_event_t *e);
 
 /* ---- !RunImage.c ------------------------------------------------------------------------------------ */
 

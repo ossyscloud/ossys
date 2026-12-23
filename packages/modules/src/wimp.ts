@@ -112,8 +112,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.39.5", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.35.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.40.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.36.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -1671,7 +1671,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.35.0": {
+        "ossys:desktop/wimp@0.36.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -1740,6 +1740,13 @@ export default {
             return ok(watch);
           },
           typeText(text) { display?.send({ type: "type-text", text }); },
+          // A notification (desktop 0.36.0): to the page as it is, with the task that sent it, its texts cut short; the page
+          // shows them as text, in a box of its own while the tab is in view, else as the browser's notification if allowed.
+          async notify(summary, body, urgency, timeout, caller) {
+            if (!display) return;
+            const { task } = await taskOf(caller);
+            screen({ type: "notify", from: task ?? "", summary: summary.slice(0, 200), body: body.slice(0, 1000), urgency: Math.min(urgency, 2), timeout: Math.min(timeout, 60_000) });
+          },
           measureText(text, size, family) {
             // Measured here where there is a canvas to measure with (a browser's worker); guessed otherwise.
             const px = Math.min(400, Math.max(1, size));
@@ -1996,6 +2003,8 @@ export default {
             }
             // (And Leave chosen where the page asked about being left: its own word back, for it to go.)
             if (name === "system.leave") return display?.send({ type: "option", name, value });
+            // (And the page's list of this session's notifications asked for, from the OSSys menu: never kept, ADR 0101.)
+            if (name === "system.notifications") return display?.send({ type: "option", name, value });
             // (And the sessions kept, for the page's chooser, and how the resume chosen there goes.)
             if (name === "system.sessions-kept") return display?.send({ type: "option", name, value });
             // Not an option to keep either: the Filer has written the Choices files whole, holding this text of system.choices.

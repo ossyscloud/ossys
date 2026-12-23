@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boot, openTerminal, sh } from "../../packages/test-kit/src/e2e.ts";
+import { boot, openTerminal, pickFrom, sh } from "../../packages/test-kit/src/e2e.ts";
 
 // !Edit's Find and replace: the Find text window (F4, or Edit > Find on the menu) and the Text
 // found window it leads to; its display, printing, BBC BASIC programs kept tokenised, and files that are
@@ -490,4 +490,75 @@ test("Latin-1 and CR LF: a file that is not UTF-8 is read a byte a character and
   await expect(c.win.locator(".title")).toHaveText("/tmp/crlf.txt");
   await term.locator(".title").click();
   expect(await bytes("/tmp/crlf.txt")).toBe("one\r\n2\r\nthree\r\n");
+});
+
+// Recovery copies (recover.c): while a document has unsaved changes, Edit keeps a copy in /home/!Boot/Recovery (here /home is
+// a host folder, which a development build stands in for with a folder of OPFS: storage.spec.ts), gone once it is saved or
+// discarded. After a reload the Filer says once that there are some; Open Edit offers each, one box at a time: Recover opens
+// it unsaved under its name (saying the file has changed since, so that Save asks where), Discard deletes the copy.
+test("Recovery copies: kept while changes are unsaved, gone when discarded; after a reload offered, and Recover or Discard", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "a host folder as /home is Chromium's");
+  test.setTimeout(240_000);
+  await page.addInitScript(() => localStorage.setItem("ossys-storage-dev", JSON.stringify({ folder: "edit-home" })));
+  const copies = () => page.evaluate(async () => {
+    try {
+      let at = await (await navigator.storage.getDirectory()).getDirectoryHandle("edit-home");
+      for (const name of ["!Boot", "Recovery"]) at = await at.getDirectoryHandle(name);
+      const names: string[] = [];
+      for await (const name of (at as unknown as { keys(): AsyncIterable<string> }).keys()) if (!name.startsWith(".")) names.push(name);
+      return names.length;
+    } catch { return 0; }
+  });
+  await boot(page);
+  const term = await openTerminal(page);
+  const run = async (line: string) => { await term.locator(".titlebar .title").click(); return sh(page, term, line); };
+  await run("/apps/!Configure/!Run Storage >/dev/null 2>&1 &");
+  const pane = form(page, "Storage configuration");
+  await expect(pane.locator('select[data-name="provider"] option', { hasText: "A host folder" })).toHaveCount(1, { timeout: 60_000 });
+  await pickFrom(pane.locator('select[data-name="provider"]'), "A host folder");
+  await pane.locator('button[data-name="connect"]').click();
+  await expect(pane).toContainText("connected", { timeout: 30_000 });
+  await pane.locator(".titlebar .close").click();
+  // Edit (its copies due 0.3 s after a pause) with a file and an untitled document, each changed.
+  await run("printf 'first\\n' > /home/a.txt; printf 'b\\n' > /home/b.txt; EDIT_RECOVERY_MS=300 /apps/!Edit/!Run /home/a.txt >/dev/null 2>&1 &");
+  const doc = (title: string) => editor(page).filter({ has: page.locator(".title", { hasText: title }) });
+  await expect(doc("/home/a.txt")).toBeVisible({ timeout: 60_000 });
+  await doc("/home/a.txt").locator("textarea").fill("first\nchanged here\n");
+  await run("/apps/!Edit/!Run; /apps/!Edit/!Run /home/b.txt");
+  await doc("Untitled").locator("textarea").fill("never saved");
+  await doc("/home/b.txt").locator("textarea").fill("b, changed");
+  await expect.poll(copies, { timeout: 30_000 }).toBe(3);
+  // Discarded: its copy goes at once.
+  await doc("/home/b.txt").locator(".close").click();
+  await box(page).locator("button", { hasText: "Discard" }).click();
+  await expect.poll(copies, { timeout: 10_000 }).toBe(2);
+  // The file changed elsewhere since the copy was made; then the tab is gone, as by a crash.
+  await run("sleep 1; echo elsewhere > /home/a.txt");
+  await page.reload();
+  await boot(page);
+  const filer = box(page).filter({ has: page.locator(".title", { hasText: "Message from Filer" }) });
+  await expect(filer).toContainText("Edit kept copies of 2 documents", { timeout: 60_000 });
+  await filer.locator("button", { hasText: "Open Edit" }).click();
+  // (One box at a time: the next comes as the one before is answered.)
+  const offer = box(page).filter({ has: page.locator(".title", { hasText: "Message from Edit" }) });
+  for (let i = 0, was = ""; i < 2; i++) {
+    await expect.poll(async () => (await offer.count()) === 1 && (await offer.locator("p").innerText()) !== was, { timeout: 60_000 }).toBe(true);
+    was = await offer.locator("p").innerText();
+    if (/untitled document/.test(was)) await offer.locator("button", { hasText: "Discard" }).click();
+    else {
+      expect(was).toContain("'a.txt' (/home/a.txt) had changes that were not saved");
+      expect(was).toContain("The file has changed since the copy was made");
+      await offer.locator("button", { hasText: "Recover" }).click();
+    }
+  }
+  await expect(offer).toHaveCount(0);
+  await expect(doc("/home/a.txt").locator(".title")).toHaveText("* /home/a.txt (changed since)");
+  await expect(doc("/home/a.txt").locator("textarea")).toHaveValue("first\nchanged here\n");
+  await expect(doc("Untitled")).toHaveCount(0);
+  // (The recovered document's copy carried on as its own; the untitled one's discarded.)
+  expect(await copies()).toBe(1);
+  // Save does not write over the file changed elsewhere: it asks where.
+  await doc("/home/a.txt").locator("textarea").focus();
+  await page.keyboard.press("Control+s");
+  await expect(page.locator('.window[data-kind="save"]')).toBeVisible();
 });

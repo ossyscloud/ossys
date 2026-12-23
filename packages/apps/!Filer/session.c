@@ -1074,6 +1074,8 @@ static struct {
 /* This resume's token, written in the marker. */
 static char token[33];
 
+bool session_resuming(void) { return resuming.json != NULL; }
+
 /* Marks the session taken and checks the mark is this resume's: NULL, or why not. */
 static const char *take(const char *name) {
   unsigned char random_[16];

@@ -895,7 +895,7 @@ describe("Wimp", () => {
       manifest: { title: "Services", version: "0.10.1", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/services@0.4.0"], imports: [] },
       init: () => ({ exports: { "ossys:system/services@0.4.0": { list: () => [{ name: "Filer", version: "", program: "/apps/!Filer/!RunImage", provides: [], needs: [], start: "boot", restart: "", state: "running", pid: filer, restarts: 0, ended: "", origin: "/sys/services/filer.json" }] } } as unknown as ModuleInstance["exports"] }),
     });
-    const setOption = (wimpImpl.exports as Record<string, { setOption(n: string, v: string, c: unknown): Promise<unknown> }>)["ossys:desktop/wimp@0.35.0"]!.setOption;
+    const setOption = (wimpImpl.exports as Record<string, { setOption(n: string, v: string, c: unknown): Promise<unknown> }>)["ossys:desktop/wimp@0.36.0"]!.setOption;
     const as = (id: number) => ({ id, kind: "process", name: "Filer", onInterrupt: () => () => {} });
     await put(`${dir}/files`, sealed);
     await setOption("system.session-files", "open 6 Work", as(7));
@@ -1141,6 +1141,9 @@ describe("Wimp", () => {
     await win.value.setHelpAsync("This is Chars.");
     await wimp.typeTextAsync("é");
     expect(host.displayed.slice(-2)).toEqual([{ type: "window-help", id: await win.value.idAsync(), text: "This is Chars." }, { type: "type-text", text: "é" }]);
+    // A notification goes to the screen as it is, its texts cut short and its numbers kept in range.
+    await wimp.notifyAsync("Done", "x".repeat(2000), 7, 999_999);
+    expect(host.displayed.at(-1)).toEqual({ type: "notify", from: "", summary: "Done", body: "x".repeat(1000), urgency: 2, timeout: 60_000 });
     // Once nobody is watching, the screen is told to stop.
     await watch.value.dropAsync();
     expect(host.displayed.at(-1)).toEqual({ type: "help-watch", on: false });

@@ -126,6 +126,9 @@ const char *describe(const struct entry *e);
 void use_zone(void);
 
 void message(const char *text_);
+/* A message with two buttons: `later` does nothing, `go` runs `program` with the one argument `arg` (as a double-click would), or,
+   with `arg` NULL, shows the directory `program` in a viewer. */
+void message_to_run(const char *words, const char *later, const char *go, const char *program, const char *arg);
 /* "<what>: <why>." for an errno. */
 void complain(const char *what, int why);
 /* A *command, run with nowhere for it to write: false, and why, if it failed. */
@@ -235,6 +238,9 @@ double home_due(void);
 void home_tick(void);
 /* The stage after !Boot (!Run, then Desktop.json), once the sessions offered have been answered. */
 void home_carry_on(void);
+/* What a start offers once, when the set-up is done and /home has settled (home.c): the Welcome window, at the first start
+   (until the option welcome.seen is "on"), and a message that Edit kept recovery copies of documents not saved. */
+void home_comforts(void);
 void desk_serve(void);
 bool desk_handle(const event_t *e);
 void desk_closed(uint32_t id);
@@ -253,6 +259,8 @@ const char *session_rename(const char *from, const char *to);
 const char *session_delete(const char *name);
 void session_pids(void);
 void session_booted(void);
+/* Whether a session is being resumed in this start (from the choice until it is done). */
+bool session_resuming(void);
 void session_suspend(void);
 double session_due(void);
 void session_tick(void);
