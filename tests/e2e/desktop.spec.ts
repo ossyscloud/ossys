@@ -585,7 +585,7 @@ test("the task manager is a program started by its icon: not running until used,
   await sync.click({ button: "right" });
   await page.locator('.menu > .entry[data-text="Details"]').hover();
   await page.locator('.menu .entry[data-text="Interfaces"]').hover();
-  await page.locator('.menu .entry[data-text="ossys:sync/semaphores@0.3.0"]').click();
+  await page.locator('.menu .entry[data-text="ossys:sync/semaphores@0.4.0"]').click();
   const details = page.locator('.window[data-kind="document"]');
   await expect(details.frameLocator("iframe.reader").locator("pre")).toContainText("Methods:");
   await details.locator(".titlebar .close").click();

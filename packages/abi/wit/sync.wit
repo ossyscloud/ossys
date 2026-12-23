@@ -1,4 +1,4 @@
-package ossys:sync@0.3.0;
+package ossys:sync@0.4.0;
 
 /// Named semaphores shared between processes, as POSIX's sem_open gives them.
 /// Processes do not share memory, so a
@@ -85,7 +85,7 @@ interface regions {
   open: func(token: string) -> result<region, region-error>;
 }
 
-/// Descriptors that count and that time (sync 0.3.0): Linux's eventfd and timerfd, as the POSIX personality gives
+/// Descriptors that count and that time (sync 0.3.0; the timer's clock, sync 0.4.0): Linux's eventfd and timerfd, as the POSIX personality gives
 /// them. Each is a descriptor of ossys:fs/types kept here, so that what a program does with any descriptor works
 /// on it (read, write, poll, select and epoll; dup, fork, exec without close-on-exec, passing with SCM_RIGHTS), and a
 /// forked child and its parent share the one object, as on Linux.
@@ -109,6 +109,19 @@ interface events {
   /// read or set, as a 64-bit number, and starts the count again; with none it waits for one. Readable once it
   /// has expired. Writes are `inval`.
   timer: func() -> descriptor;
+
+  /// The clock a timer counts on (sync 0.4.0). It matters only when a suspended session comes back: a `realtime`
+  /// timer's deadline is the time of day, so one that passed meanwhile has expired (with those intervals missed
+  /// counted); a `monotonic` one keeps the time it had left, as the monotonic clock goes on from the snapshot.
+  /// `boottime` keeps its time left too, as CLOCK_BOOTTIME reads as the monotonic clock here.
+  enum timer-clock {
+    realtime,
+    monotonic,
+    boottime,
+  }
+
+  /// A timer on `clock`, not armed (timerfd_create's clock; sync 0.4.0): otherwise as `timer`, which is one on `monotonic`.
+  timer-on: func(clock: timer-clock) -> descriptor;
 
   /// Arms `timer`, or disarms it if `setting.value-ns` is 0, and gives its setting before. Its count goes back to 0.
   /// `inval` if `timer` is not one of these timers.

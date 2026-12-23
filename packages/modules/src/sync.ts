@@ -12,9 +12,13 @@
 // And regions of the buffer the system shares between processes (ossys:sync/regions): the host
 // gives it as `HostServices.shared` and puts it in every process's start message; this keeps which parts of it are
 // whose. A region is an object handed out as handles like a semaphore, freed when its last handle goes.
+//
+// Since 0.4.0 its part of a suspended session (sync-checkpoint.ts) keeps the named semaphores, eventfds, timerfds,
+// queues and sets its processes held or used, and puts them back exactly at a resume. Regions are not kept.
 import type { ModuleDefinition } from "@ossys/kernel";
-import { createEvents } from "./sync-events.ts";
-import { createIpc } from "./sync-ipc.ts";
+import { syncPart } from "./sync-checkpoint.ts";
+import { createEvents, Events } from "./sync-events.ts";
+import { createIpc, IpcStore } from "./sync-ipc.ts";
 import { err, ok, REGION_HEADER, SHARED_MOST, type Caller, type Result, type SyncRegionImpl, type SyncRegionsImpl, type SyncSemaphoreError, type SyncSemaphoreImpl, type SyncSemaphoresImpl, type KernelProcess } from "@ossys/abi";
 
 /** SEM_VALUE_MAX. */
@@ -22,14 +26,16 @@ export const MOST = 0x7fffffff;
 
 interface Waiter { take: () => void }
 
-class Semaphore {
-  static #ids = 0n;
-  readonly id = ++Semaphore.#ids;
+export class Semaphore {
+  /** (From a random number in each system: a suspended session's semaphores keep their ids, which its processes know.) */
+  static #ids = BigInt(crypto.getRandomValues(new Uint32Array(1))[0]!) << 20n;
+  readonly id: bigint;
   count: number;
   readonly mode: number;
   /** Those waiting, longest first. */
   readonly waiters: Waiter[] = [];
-  constructor(value: number, mode: number) {
+  constructor(value: number, mode: number, id?: bigint) {
+    this.id = id ?? ++Semaphore.#ids;
     this.count = value;
     this.mode = mode;
   }
@@ -69,14 +75,26 @@ class Semaphore {
 /** A POSIX semaphore name without its leading "/": not empty, at most 251 bytes, no "/" (and not "." or ".."). */
 const valid = (name: string) => name !== "" && name !== "." && name !== ".." && !name.includes("/") && new TextEncoder().encode(name).length <= 251;
 
-export function createSemaphores(): SyncSemaphoresImpl {
-  const named = new Map<string, Semaphore>();
-  const handle = (s: Semaphore): SyncSemaphoreImpl => ({
-    wait: (timeoutMs, caller) => s.wait(timeoutMs, caller),
-    post: () => s.post(),
-    value: () => s.count,
-    id: () => s.id,
-  });
+/** The named semaphores, by name, and each handle's object to its semaphore (for a snapshot). */
+export class SemStore {
+  readonly named = new Map<string, Semaphore>();
+  readonly semOf = new WeakMap<object, Semaphore>();
+  /** An object for a handle on `s`. */
+  handle(s: Semaphore): SyncSemaphoreImpl {
+    const h: SyncSemaphoreImpl = {
+      wait: (timeoutMs, caller) => s.wait(timeoutMs, caller),
+      post: () => s.post(),
+      value: () => s.count,
+      id: () => s.id,
+    };
+    this.semOf.set(h, s);
+    return h;
+  }
+}
+
+export function createSemaphores(store = new SemStore()): SyncSemaphoresImpl {
+  const named = store.named;
+  const handle = (s: Semaphore) => store.handle(s);
   return {
     open(name, create, exclusive, mode, value) {
       if (!valid(name)) return err("invalid");
@@ -193,8 +211,8 @@ export function createRegions(regions: Regions): SyncRegionsImpl {
 
 export default {
   manifest: {
-    title: "Sync", version: "0.3.0", kind: "js", entry: "modules/sync", isolation: "kernel",
-    exports: ["ossys:sync/semaphores@0.3.0", "ossys:sync/regions@0.3.0", "ossys:sync/events@0.3.0", "ossys:sync/ipc@0.3.0"], imports: [],
+    title: "Sync", version: "0.4.0", kind: "js", entry: "modules/sync", isolation: "kernel",
+    exports: ["ossys:sync/semaphores@0.4.0", "ossys:sync/regions@0.4.0", "ossys:sync/events@0.4.0", "ossys:sync/ipc@0.4.0"], imports: [],
     // (mq_notify's signal: looked up when a queue first has someone to tell.)
     optional: ["ossys:kernel/process@0.2"],
   },
@@ -202,12 +220,16 @@ export default {
     const regions = new Regions(ctx.host.shared);
     let process: Promise<KernelProcess | null> | null = null;
     const kernelProcess = () => (process ??= ctx.lookup("ossys:kernel/process@0.2").catch(() => null));
+    const sems = new SemStore(), events = new Events(), ipc = new IpcStore();
+    let part: ReturnType<typeof syncPart> | undefined;
     return {
       exports: {
-        "ossys:sync/semaphores@0.3.0": createSemaphores(), "ossys:sync/regions@0.3.0": createRegions(regions),
-        "ossys:sync/events@0.3.0": createEvents(), "ossys:sync/ipc@0.3.0": createIpc(kernelProcess),
+        "ossys:sync/semaphores@0.4.0": createSemaphores(sems), "ossys:sync/regions@0.4.0": createRegions(regions),
+        "ossys:sync/events@0.4.0": createEvents(events), "ossys:sync/ipc@0.4.0": createIpc(kernelProcess, ipc),
       },
       areas: () => (regions.inUse ? [{ name: "Shared regions", bytes: regions.inUse }] : []),
+      // (Made only when a session is suspended or resumed.)
+      checkpoint: () => (part ??= syncPart({ sems, events, ipc })),
     };
   },
 } satisfies ModuleDefinition;

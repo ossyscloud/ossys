@@ -3,6 +3,11 @@
 // known by a number and lives until it is removed (IPC_RMID); a POSIX queue is a descriptor of ossys:fs/types that
 // its name opens until it is unlinked, and lives while a descriptor is open on it. Every process is the one user's,
 // so permissions are the owner's bits. Waits are held calls, ended by the caller's signals.
+//
+// Since 0.4.0 all of it is kept in a suspended session (sync-checkpoint.ts): the tables live in an `IpcStore` the
+// module's part reads, a System V object remembers which processes used it (so that a snapshot keeps those its
+// processes used), and ids start from a random number in each system, so that one made before a resume seldom takes
+// a kept one's.
 import { err, FsReadiness, ok, type Caller, type FsDescriptor, type FsDescriptorImpl, type FsErrno, type FsPollState, type FsStat, type KernelProcess, type Result, type SyncIpcError, type SyncIpcImpl, type SyncIpcPerm, type SyncMessage, type SyncSemaphoreOp, type SyncSemaphoreUserImpl } from "@ossys/abi";
 import { NotAFile, waitOn } from "./net-local.ts";
 import { nextInode, ownedBy, SYNC_DEV } from "./sync-events.ts";
@@ -25,28 +30,43 @@ async function waited(list: (() => void)[], caller: Caller, timeoutMs: number, r
   return how === "intr" ? "intr" : how === "timeout" ? "timed-out" : null;
 }
 
-interface Owned { key: number; perm: SyncIpcPerm; ctime: bigint; removed: boolean; waiters: (() => void)[] }
+/** `pids`: the processes that have used it (by a call naming it), for a snapshot to keep those its processes used. */
+export interface Owned { key: number; perm: SyncIpcPerm; ctime: bigint; removed: boolean; waiters: (() => void)[]; pids: Set<number> }
 const wake = (o: { waiters: (() => void)[] }) => { for (const w of o.waiters.splice(0)) w(); };
 
-interface Queue extends Owned { messages: SyncMessage[]; cbytes: number; qbytes: number; lspid: number; lrpid: number; stime: bigint; rtime: bigint }
+export interface Queue extends Owned { messages: SyncMessage[]; cbytes: number; qbytes: number; lspid: number; lrpid: number; stime: bigint; rtime: bigint }
 interface SetSem { value: number; pid: number }
-interface SemSet extends Owned { sems: SetSem[]; otime: bigint; waiting: SyncSemaphoreOp[][] }
+export interface SemSet extends Owned { sems: SetSem[]; otime: bigint; waiting: SyncSemaphoreOp[][] }
 
-/** System V's tables: ids from a counter, as Linux gives (the slot and a sequence number make the id), keys to ids. */
-class Table<T extends Owned> {
+/**
+ * System V's tables: ids from a counter, as Linux gives (the slot and a sequence number make the id), keys to ids. The
+ * counter starts at a random number in each system, so that ids made before a suspended session came back seldom meet
+ * its own.
+ */
+export class Table<T extends Owned> {
   readonly byId = new Map<number, T>();
   readonly #byKey = new Map<number, number>();
-  #seq = 0;
+  #seq = crypto.getRandomValues(new Uint32Array(1))[0]! & 0x3fffffff;
   readonly #most: number;
   constructor(most: number) { this.#most = most; }
 
-  get(key: number, flags: number, make: () => Result<Omit<T, keyof Owned>, SyncIpcError>, check: (o: T) => SyncIpcError | null): Result<number, SyncIpcError> {
+  /** Whether `key` (not IPC_PRIVATE) names one now. */
+  keyed(key: number): boolean { return key !== 0 && this.#byKey.has(key); }
+  /** One made again under its own id and key (a suspended session's): the caller has made sure neither is taken. */
+  put(id: number, o: T): void {
+    this.byId.set(id, o);
+    if (o.key !== 0) this.#byKey.set(o.key, id);
+  }
+
+  get(key: number, flags: number, make: () => Result<Omit<T, keyof Owned>, SyncIpcError>, check: (o: T) => SyncIpcError | null, pid: number): Result<number, SyncIpcError> {
     if (key !== 0) {
       const id = this.#byKey.get(key);
       if (id !== undefined) {
         if (flags & IPC_CREAT && flags & IPC_EXCL) return err("exists");
         const o = this.byId.get(id)!;
-        return check(o) ? err(check(o)!) : ok(id);
+        if (check(o)) return err(check(o)!);
+        o.pids.add(pid);
+        return ok(id);
       }
       if (!(flags & IPC_CREAT)) return err("not-found");
     }
@@ -55,7 +75,7 @@ class Table<T extends Owned> {
     if (!made.ok) return made;
     let id: number;
     do { id = this.#seq++ & 0x7fffffff; } while (this.byId.has(id));
-    const o = { ...made.value, key, ctime: now(), removed: false, waiters: [], perm: { key, uid: 1000, gid: 1000, cuid: 1000, cgid: 1000, mode: flags & 0o777, seq: id >>> 15 } } as unknown as T;
+    const o = { ...made.value, key, ctime: now(), removed: false, waiters: [], pids: new Set([pid]), perm: { key, uid: 1000, gid: 1000, cuid: 1000, cgid: 1000, mode: flags & 0o777, seq: id >>> 15 } } as unknown as T;
     this.byId.set(id, o);
     if (key !== 0) this.#byKey.set(key, id);
     return ok(id);
@@ -73,7 +93,7 @@ class Table<T extends Owned> {
 }
 
 /** A POSIX queue: its messages by priority, its limits, who is to be told of a message (mq_notify). */
-class MQueue {
+export class MQueue {
   readonly ino = nextInode();
   readonly msgs: { text: Uint8Array; prio: number }[] = [];
   readonly waiters: (() => void)[] = [];
@@ -89,10 +109,12 @@ class MQueue {
 }
 
 /** A descriptor open on a POSIX queue: pollable; its reads and writes are queue-take and queue-put (the personality's). */
-class MqDesc extends NotAFile implements FsDescriptorImpl {
+export class MqDesc extends NotAFile implements FsDescriptorImpl {
   readonly #q: MQueue;
   readonly #gone: () => void;
   constructor(q: MQueue, gone: () => void) { super(); this.#q = q; this.#gone = gone; q.refs++; }
+  /** The queue it is open on. */
+  get queue(): MQueue { return this.#q; }
   read() { return err("badf" as const); }
   async poll(want: number, timeoutMs: number, caller: Caller): Promise<Result<FsPollState, FsErrno>> {
     const deadline = timeoutMs < 0 ? Infinity : performance.now() + timeoutMs;
@@ -116,22 +138,53 @@ class MqDesc extends NotAFile implements FsDescriptorImpl {
 /** A POSIX queue's name without its leading "/": not empty, at most 255 bytes, no "/". */
 const validName = (name: string) => name !== "" && !name.includes("/") && new TextEncoder().encode(name).length <= 255;
 
-export function createIpc(process: () => Promise<KernelProcess | null>): SyncIpcImpl {
-  const queues = new Table<Queue>(LIMITS.msgmni);
-  const sets = new Table<SemSet>(LIMITS.semmni);
-  /** Every process's semaphore user: SETVAL and SETALL forget what each would undo of what they set. */
-  const users = new Set<Map<number, Map<number, number>>>();
-  const mqNamed = new Map<string, MQueue>();
-  const mqByIno = new Map<bigint, MQueue>();
+/** One process's semaphore user: its pid, and what it would undo, by set and semaphore. */
+export interface User { pid: number; undo: Map<number, Map<number, number>> }
 
-  const queue = (id: number, bits: number): Result<Queue, SyncIpcError> => {
+/** What the module holds of System V's and POSIX's queues and sets, which its part of a snapshot reads and puts back. */
+export class IpcStore {
+  readonly queues = new Table<Queue>(LIMITS.msgmni);
+  readonly sets = new Table<SemSet>(LIMITS.semmni);
+  /** Every process's semaphore user: SETVAL and SETALL forget what each would undo of what they set. */
+  readonly users = new Set<User>();
+  /** Each semaphore user's handle's object, to its user. */
+  readonly userOf = new WeakMap<object, User>();
+  readonly mqNamed = new Map<string, MQueue>();
+  readonly mqByIno = new Map<bigint, MQueue>();
+  /** A semaphore user for `pid`, with what it would undo (one made again carries what it had). */
+  makeUser: (pid: number, undo?: Map<number, Map<number, number>>) => SyncSemaphoreUserImpl & { drop(): void } = () => { throw new Error("no ipc"); };
+  /** A descriptor open on `q` (one made again for a suspended session's process). */
+  open(q: MQueue): MqDesc { return new MqDesc(q, () => { if (q.unlinked) this.mqByIno.delete(q.ino); }); }
+}
+
+/** What a process ended does to the sets with SEM_UNDO: undone, each value kept between 0 and SEMVMX, the set's pid the process's. */
+export function undoFor(sets: Table<SemSet>, user: User): void {
+  for (const [id, adj] of user.undo) {
+    const s = sets.byId.get(id);
+    if (!s) continue;
+    for (const [num, d] of adj) {
+      const x = s.sems[num];
+      if (!x) continue;
+      x.value = Math.max(0, Math.min(LIMITS.semvmx, x.value + d));
+      x.pid = user.pid;
+    }
+    wake(s);
+  }
+}
+
+export function createIpc(process: () => Promise<KernelProcess | null>, store = new IpcStore()): SyncIpcImpl {
+  const { queues, sets, users, mqNamed, mqByIno } = store;
+
+  const queue = (id: number, bits: number, caller?: Caller): Result<Queue, SyncIpcError> => {
     const q = queues.byId.get(id);
-    if (!q) return err(id < 0 ? "invalid" : "invalid");
+    if (!q) return err("invalid");
+    if (caller) q.pids.add(pidOf(caller));
     return (q.perm.mode & bits) === bits ? ok(q) : err("access");
   };
-  const semSet = (id: number, bits: number): Result<SemSet, SyncIpcError> => {
+  const semSet = (id: number, bits: number, caller?: Caller | number): Result<SemSet, SyncIpcError> => {
     const s = sets.byId.get(id);
     if (!s) return err("invalid");
+    if (caller !== undefined) s.pids.add(typeof caller === "number" ? caller : pidOf(caller));
     return (s.perm.mode & bits) === bits ? ok(s) : err("access");
   };
   /** The first message `mtype` asks for (msgrcv's rule), or -1. */
@@ -163,15 +216,48 @@ export function createIpc(process: () => Promise<KernelProcess | null>): SyncIpc
   };
 
   const mqOf = async (d: FsDescriptor) => ownedBy(mqByIno, d);
+  store.makeUser = (pid, undo = new Map()) => {
+    const user: User = { pid, undo };
+    users.add(user);
+    const impl: SyncSemaphoreUserImpl & { drop(): void } = {
+      async op(id, ops, timeoutMs, c) {
+        if (ops.length === 0 || ops.length > LIMITS.semopm) return err(ops.length ? "too-big" : "invalid");
+        const deadline = timeoutMs < 0 ? Infinity : performance.now() + timeoutMs;
+        for (;;) {
+          const s = semSet(id, ops.some((o) => o.op !== 0) ? 0o200 : 0o400, pidOf(c) || pid);
+          if (!s.ok) return s;
+          if (ops.some((o) => o.num >= s.value.sems.length)) return err("too-many");
+          let adj = undo.get(id) ?? null;
+          if (!adj && ops.some((o) => o.flags & SEM_UNDO)) undo.set(id, (adj = new Map()));
+          const r = attempt(s.value, ops, pidOf(c) || pid, adj);
+          if (r === null) return ok(undefined);
+          if (r !== "wait") return err(r);
+          if (timeoutMs === 0) return err("again");
+          const left = deadline - performance.now();
+          if (left <= 0) return err("timed-out");
+          s.value.waiting.push(ops);
+          const why = await waited(s.value.waiters, c, deadline === Infinity ? -1 : Math.ceil(left), () => s.value.removed);
+          s.value.waiting.splice(s.value.waiting.indexOf(ops), 1);
+          if (why) return err(why);
+        }
+      },
+      // The process has ended (its last handle gone): what it did with SEM_UNDO is undone.
+      drop() {
+        if (users.delete(user)) undoFor(sets, user);
+      },
+    };
+    store.userOf.set(impl, user);
+    return impl;
+  };
 
   return {
     // ---- System V message queues ----
-    queueGet: (key, flags) => queues.get(key, flags, () => ok({ messages: [], cbytes: 0, qbytes: LIMITS.msgmnb, lspid: 0, lrpid: 0, stime: 0n, rtime: 0n }), (q) => ((q.perm.mode & flags & 0o777) !== (flags & 0o777) ? "access" : null)),
+    queueGet: (key, flags, caller) => queues.get(key, flags, () => ok({ messages: [], cbytes: 0, qbytes: LIMITS.msgmnb, lspid: 0, lrpid: 0, stime: 0n, rtime: 0n }), (q) => ((q.perm.mode & flags & 0o777) !== (flags & 0o777) ? "access" : null), pidOf(caller)),
     async queueSend(id, msg, timeoutMs, caller) {
       if (msg.mtype < 1n || msg.text.length > LIMITS.msgmax) return err("invalid");
       const deadline = timeoutMs < 0 ? Infinity : performance.now() + timeoutMs;
       for (;;) {
-        const q = queue(id, 0o200);
+        const q = queue(id, 0o200, caller);
         if (!q.ok) return q;
         if (q.value.cbytes + msg.text.length <= q.value.qbytes && q.value.messages.length < q.value.qbytes) {
           q.value.messages.push({ mtype: msg.mtype, text: msg.text.slice() });
@@ -191,7 +277,7 @@ export function createIpc(process: () => Promise<KernelProcess | null>): SyncIpc
     async queueReceive(id, size, mtype, flags, timeoutMs, caller) {
       const deadline = timeoutMs < 0 ? Infinity : performance.now() + timeoutMs;
       for (;;) {
-        const q = queue(id, 0o400);
+        const q = queue(id, 0o400, caller);
         if (!q.ok) return q;
         const i = pick(q.value, mtype, flags);
         if (i >= 0) {
@@ -211,15 +297,16 @@ export function createIpc(process: () => Promise<KernelProcess | null>): SyncIpc
         if (why) return err(why);
       }
     },
-    queueStat(id) {
-      const q = queue(id, 0o400);
+    queueStat(id, caller) {
+      const q = queue(id, 0o400, caller);
       if (!q.ok) return q;
       const v = q.value;
       return ok({ perm: { ...v.perm }, stime: v.stime, rtime: v.rtime, ctime: v.ctime, cbytes: v.cbytes, qnum: v.messages.length, qbytes: v.qbytes, lspid: v.lspid, lrpid: v.lrpid });
     },
-    queueSet(id, uid, gid, mode, qbytes) {
+    queueSet(id, uid, gid, mode, qbytes, caller) {
       const q = queues.byId.get(id);
       if (!q) return err("invalid");
+      q.pids.add(pidOf(caller));
       if (qbytes > LIMITS.msgmnb) return err("access"); // (EPERM on Linux for an unprivileged rise)
       q.perm = { ...q.perm, uid, gid, mode: mode & 0o777 };
       q.qbytes = qbytes;
@@ -231,69 +318,27 @@ export function createIpc(process: () => Promise<KernelProcess | null>): SyncIpc
     queues: () => [...queues.byId.keys()],
 
     // ---- System V semaphore sets ----
-    setGet: (key, nsems, flags) => sets.get(key, flags, () => (nsems <= 0 || nsems > LIMITS.semmsl ? err("invalid") : ok({ sems: Array.from({ length: nsems }, () => ({ value: 0, pid: 0 })), otime: 0n, waiting: [] })),
-      (s) => (nsems > s.sems.length ? "invalid" : (s.perm.mode & flags & 0o777) !== (flags & 0o777) ? "access" : null)),
-    semaphoreUser(caller): SyncSemaphoreUserImpl {
-      const pid = pidOf(caller);
-      /** What this process would undo: by set, by semaphore. */
-      const undo = new Map<number, Map<number, number>>();
-      users.add(undo);
-      return {
-        async op(id, ops, timeoutMs, c) {
-          if (ops.length === 0 || ops.length > LIMITS.semopm) return err(ops.length ? "too-big" : "invalid");
-          const deadline = timeoutMs < 0 ? Infinity : performance.now() + timeoutMs;
-          for (;;) {
-            const s = semSet(id, ops.some((o) => o.op !== 0) ? 0o200 : 0o400);
-            if (!s.ok) return s;
-            if (ops.some((o) => o.num >= s.value.sems.length)) return err("too-many");
-            let adj = undo.get(id) ?? null;
-            if (!adj && ops.some((o) => o.flags & SEM_UNDO)) undo.set(id, (adj = new Map()));
-            const r = attempt(s.value, ops, pidOf(c) || pid, adj);
-            if (r === null) return ok(undefined);
-            if (r !== "wait") return err(r);
-            if (timeoutMs === 0) return err("again");
-            const left = deadline - performance.now();
-            if (left <= 0) return err("timed-out");
-            s.value.waiting.push(ops);
-            const why = await waited(s.value.waiters, c, deadline === Infinity ? -1 : Math.ceil(left), () => s.value.removed);
-            s.value.waiting.splice(s.value.waiting.indexOf(ops), 1);
-            if (why) return err(why);
-          }
-        },
-        // The process has ended (its last handle gone): what it did with SEM_UNDO is undone, each value kept between 0 and SEMVMX.
-        drop() {
-          users.delete(undo);
-          for (const [id, adj] of undo) {
-            const s = sets.byId.get(id);
-            if (!s) continue;
-            for (const [num, d] of adj) {
-              const x = s.sems[num];
-              if (!x) continue;
-              x.value = Math.max(0, Math.min(LIMITS.semvmx, x.value + d));
-              x.pid = pid;
-            }
-            wake(s);
-          }
-        },
-      };
-    },
-    setStat(id) {
-      const s = semSet(id, 0o400);
+    setGet: (key, nsems, flags, caller) => sets.get(key, flags, () => (nsems <= 0 || nsems > LIMITS.semmsl ? err("invalid") : ok({ sems: Array.from({ length: nsems }, () => ({ value: 0, pid: 0 })), otime: 0n, waiting: [] })),
+      (s) => (nsems > s.sems.length ? "invalid" : (s.perm.mode & flags & 0o777) !== (flags & 0o777) ? "access" : null), pidOf(caller)),
+    semaphoreUser: (caller) => store.makeUser(pidOf(caller)),
+    setStat(id, caller) {
+      const s = semSet(id, 0o400, caller);
       return s.ok ? ok({ perm: { ...s.value.perm }, otime: s.value.otime, ctime: s.value.ctime, nsems: s.value.sems.length }) : s;
     },
-    setSet(id, uid, gid, mode) {
+    setSet(id, uid, gid, mode, caller) {
       const s = sets.byId.get(id);
       if (!s) return err("invalid");
+      s.pids.add(pidOf(caller));
       s.perm = { ...s.perm, uid, gid, mode: mode & 0o777 };
       s.ctime = now();
       return ok(undefined);
     },
     setRemove: (id) => {
-      for (const u of users) u.delete(id);
+      for (const u of users) u.undo.delete(id);
       return sets.remove(id);
     },
-    setValues(id) {
-      const s = semSet(id, 0o400);
+    setValues(id, caller) {
+      const s = semSet(id, 0o400, caller);
       if (!s.ok) return s;
       return ok(s.value.sems.map((x, num) => ({
         value: x.value, pid: x.pid,
@@ -302,12 +347,12 @@ export function createIpc(process: () => Promise<KernelProcess | null>): SyncIpc
       })));
     },
     setValue(id, num, values, caller) {
-      const s = semSet(id, 0o200);
+      const s = semSet(id, 0o200, caller);
       if (!s.ok) return s;
       const nums = num < 0 ? s.value.sems.map((_, i) => i) : [num];
       if (num >= s.value.sems.length || (num < 0 && values.length < s.value.sems.length) || values.some((v) => v > LIMITS.semvmx)) return err(values.some((v) => v > LIMITS.semvmx) ? "range" : "invalid");
       nums.forEach((n, i) => { s.value.sems[n]!.value = values[num < 0 ? n : i]!; s.value.sems[n]!.pid = pidOf(caller); });
-      for (const u of users) for (const n of nums) u.get(id)?.delete(n);
+      for (const u of users) for (const n of nums) u.undo.get(id)?.delete(n);
       s.value.ctime = now();
       wake(s.value);
       return ok(undefined);
@@ -328,8 +373,7 @@ export function createIpc(process: () => Promise<KernelProcess | null>): SyncIpc
         mqNamed.set(name, q);
         mqByIno.set(q.ino, q);
       } else if ((read && !(q.mode & 0o400)) || (write && !(q.mode & 0o200))) return err("access");
-      const opened = q;
-      return ok(new MqDesc(opened, () => { if (opened.unlinked) mqByIno.delete(opened.ino); }));
+      return ok(store.open(q));
     },
     queueUnlink(name) {
       const q = validName(name) ? mqNamed.get(name) : undefined;

@@ -199,7 +199,7 @@ export const E = {
   NODEV: 19, NOTDIR: 20, ISDIR: 21, INVAL: 22, MFILE: 24, NOTTY: 25, NOSPC: 28, SPIPE: 29, ROFS: 30, PIPE: 32, RANGE: 34,
   NAMETOOLONG: 36, NOSYS: 38, NOTEMPTY: 39, LOOP: 40, NXIO: 6, NOTSOCK: 88, DESTADDRREQ: 89, MSGSIZE: 90, NOPROTOOPT: 92, PROTONOSUPPORT: 93, SOCKTNOSUPPORT: 94, OPNOTSUPP: 95,
   AFNOSUPPORT: 97, ADDRINUSE: 98, ADDRNOTAVAIL: 99, NETDOWN: 100, NETUNREACH: 101, CONNABORTED: 103, CONNRESET: 104, ISCONN: 106,
-  NOTCONN: 107, PROTOTYPE: 91, TIMEDOUT: 110, TOOBIG: 7, FBIG: 27, NOMSG: 42, IDRM: 43, CONNREFUSED: 111, HOSTUNREACH: 113, ALREADY: 114, INPROGRESS: 115, OVERFLOW: 75,
+  NOTCONN: 107, PROTOTYPE: 91, TIMEDOUT: 110, TOOBIG: 7, FBIG: 27, NOMSG: 42, IDRM: 43, CONNREFUSED: 111, HOSTUNREACH: 113, ALREADY: 114, INPROGRESS: 115, OVERFLOW: 75, CANCELED: 125,
 } as const;
 
 /** The operations of OSSys's own system call for named semaphores (SYS_RARE.ossys_sem; toolchains/musl/overlay-threads/src/internal/ossys_sem.h). */
@@ -504,6 +504,13 @@ interface OpenFile {
   anon?: "eventfd" | "timerfd" | "signalfd" | "mqueue";
   /** A timerfd's clock (timerfd_create's clockid). */
   clock?: number;
+  /**
+   * A timerfd set with TFD_TIMER_ABSTIME and TFD_TIMER_CANCEL_ON_SET on the time of day (`cancelOnSet`), and one such
+   * thawed from a suspended session (`cancelled`): the time of day has jumped, so, as Linux's timerfd_resume() has it, its
+   * next read is ECANCELED, once, its count let go, and it is readable until then.
+   */
+  cancelOnSet?: boolean;
+  cancelled?: boolean;
   /** A signalfd's signals: 1 to 32, and 33 to 64. */
   sigmask?: [number, number];
   /** In a process with threads: what the thread group knows it by. */
@@ -610,9 +617,10 @@ interface SavedFile {
   events?: true;
   /** A pidfd's process. */
   pidfd?: number;
-  /** An eventfd, timerfd, signalfd or POSIX queue, a timerfd's clock and a signalfd's mask. */
+  /** An eventfd, timerfd, signalfd or POSIX queue, a timerfd's clock (and TFD_TIMER_CANCEL_ON_SET) and a signalfd's mask. */
   anon?: NonNullable<OpenFile["anon"]>;
   clock?: number;
+  cancelOnSet?: 1;
   sigmask?: [number, number];
   /** An epoll descriptor's interest list: descriptor, events, data (a decimal string), reported if EPOLLONESHOT (1). */
   epoll?: [fd: number, events: number, data: string, off: number][];
@@ -1073,6 +1081,8 @@ export class Posix {
     for (const [h, id, at, size] of saved.regions ?? []) this.#regions.table.set(h, { id, at, size });
     const files = saved.files.map((f) => this.#fileFrom(f));
     saved.files.forEach((f, i) => { if (f.lock !== undefined && options.wrapLock) files[i]!.lock = options.wrapLock(f.lock); });
+    // (A thaw: the time of day has jumped, which a timerfd set to be cancelled by that is told at its next read.)
+    if (saved.frozen) for (const f of files) if (f.cancelOnSet) f.cancelled = true;
     for (const [fd, file, cloexec] of saved.fds) {
       files[file]!.refs++;
       this.#fds.set(fd, { file: files[file]!, cloexec });
@@ -1315,7 +1325,7 @@ export class Posix {
       ...(f.borrowed ? { borrowed: true } : {}),
       ...(f.events ? { events: true as const } : {}),
       ...(f.pidfd ? { pidfd: f.pidfd } : {}),
-      ...(f.anon ? { anon: f.anon, ...(f.clock !== undefined ? { clock: f.clock } : {}), ...(f.sigmask ? { sigmask: [...f.sigmask] as [number, number] } : {}) } : {}),
+      ...(f.anon ? { anon: f.anon, ...(f.clock !== undefined ? { clock: f.clock } : {}), ...(f.cancelOnSet ? { cancelOnSet: 1 as const } : {}), ...(f.sigmask ? { sigmask: [...f.sigmask] as [number, number] } : {}) } : {}),
       ...(f.epoll ? { epoll: [...f.epoll.items.values()].map((i): [number, number, string, number] => [i.fd, i.events, String(i.data), i.off ? 1 : 0]) } : {}),
       ...(f.sock ? { sock: [f.sock.family, f.sock.type, f.sock.protocol] as [number, number, number], ...(f.sock.ws ? { ws: f.sock.ws.binary ? 1 : 0 } : {}) } : {}),
       ...(u ? { unix: [u.type, u.state, u.name ? [...u.name] : null, u.key ?? null, u.peer ? [...u.peer] : null, u.peerPid ?? 0, u.dest ?? null] as SavedFile["unix"], ...(u.inet ? { inet: u.inet } : {}) } : {}),
@@ -1329,7 +1339,7 @@ export class Posix {
     if (f.borrowed) file.borrowed = true;
     if (f.events) file.events = true;
     if (f.pidfd) file.pidfd = f.pidfd;
-    if (f.anon) { file.anon = f.anon; if (f.clock !== undefined) file.clock = f.clock; if (f.sigmask) file.sigmask = [...f.sigmask]; }
+    if (f.anon) { file.anon = f.anon; if (f.clock !== undefined) file.clock = f.clock; if (f.cancelOnSet) file.cancelOnSet = true; if (f.sigmask) file.sigmask = [...f.sigmask]; }
     if (f.epoll) {
       file.epoll = { items: new Map(f.epoll.map(([fd, events, data, off]) => [fd, { fd, file: null, events, data: BigInt(data), off: off === 1, seen: 0 }])), next: 0 };
       if (f.epoll.some(([, events]) => events & EPOLL.ET)) this.#edged = true;
@@ -3189,7 +3199,11 @@ export class Posix {
     // An epoll descriptor: readable while it has something to report (never waited on here: see #waitsFor).
     if (f.epoll) return wantIn && this.#epollReady(f.epoll) ? POLL.IN : 0;
     // A signalfd: readable while a signal of its mask is pending (waited for in #awaitReady).
-    if (f.anon === "signalfd") return wantIn && this.#signalPending(f.sigmask!) ? POLL.IN : 0;
+    // (And a timerfd cancelled by a thaw: readable, its read saying ECANCELED.)
+    if (f.anon) {
+      if (f.anon === "signalfd") return wantIn && this.#signalPending(f.sigmask!) ? POLL.IN : 0;
+      if (f.cancelled) return wantIn ? POLL.IN : 0;
+    }
     // An AF_UNIX socket neither connected nor listening: writable, and (a stream) hung up, as on Linux.
     if (f.unix?.state === "fresh") return (wantOut ? POLL.OUT : 0) | (f.unix.type !== SOCK_DGRAM ? POLL.HUP : 0);
     if (f.sock) {
@@ -4217,7 +4231,8 @@ export class Posix {
     if (!events) return -E.NOSYS;
     const fd = this.#newFd();
     if (fd < 0) return fd;
-    const file = this.#anonFile(events.timer(), flags, "timerfd", "fifo");
+    // (Its clock is the Sync module's too, for a suspended session: a timer on the time of day keeps its deadline.)
+    const file = this.#anonFile(events.timerOn(clock === 0 || clock === 8 ? "realtime" : clock === 1 ? "monotonic" : "boottime"), flags, "timerfd", "fifo");
     file.clock = clock;
     return this.#install(fd, { cloexec: (flags & O.CLOEXEC) !== 0, file });
   }
@@ -4246,10 +4261,14 @@ export class Posix {
     if (is < 0n || vs < 0n || ins < 0n || vns < 0n || ins >= 1_000_000_000n || vns >= 1_000_000_000n) return -E.INVAL;
     let valueNs = vs * 1_000_000_000n + vns;
     // An absolute time is made the time left on the timer's clock; one already past expires at once.
-    // (TFD_TIMER_CANCEL_ON_SET is accepted: the time of day is never set here, so it never cancels.)
+    // (TFD_TIMER_CANCEL_ON_SET: the time of day is never set here, but it jumps when a suspended session comes back,
+    // which cancels such a timer on it, as Linux does at a resume: see `cancelled`.)
     if (valueNs > 0n && flags & TFD_TIMER_ABSTIME) { valueNs -= this.#clockNs(f.clock ?? 1); if (valueNs <= 0n) valueNs = 1n; }
     const r = this.#o.events!()!.setTimer(f.desc, { valueNs, intervalNs: is * 1_000_000_000n + ins });
     if (!r.ok) return fail(r.error);
+    const cancels = (flags & (TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET)) === (TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET) && (f.clock === 0 || f.clock === 8);
+    if (cancels) f.cancelOnSet = true; else delete f.cancelOnSet;
+    delete f.cancelled;
     if (old) this.#putItimerspec(old, r.value);
     return 0;
   }
@@ -4282,6 +4301,15 @@ export class Posix {
     const file = this.#anonFile(SIGNALFD_DESC, flags, "signalfd", "unknown");
     file.sigmask = mask;
     return this.#install(n, { cloexec: (flags & O.CLOEXEC) !== 0, file });
+  }
+
+  /** A cancelled timerfd's read: ECANCELED, once, what it had counted let go without waiting (as Linux sets its count to 0). */
+  #readCancelled(f: OpenFile, len: number): number {
+    if (len < 8) return -E.INVAL;
+    delete f.cancelled;
+    const p = f.desc.poll(FsReadiness.readable, 0);
+    if (p.ok && p.value.ready & FsReadiness.readable) f.desc.read(8);
+    return -E.CANCELED;
   }
 
   /** Whether a signal of a signalfd's mask is pending for this thread (its own, or the process's). */
@@ -4778,7 +4806,10 @@ export class Posix {
     if (entry.file.dsp) return -E.BADF; // (there is no recording)
     if (entry.file.events) return this.#readEvents(fd, entry.file, ptr, len);
     // (A signalfd's reads are the personality's; a POSIX queue's are mq_receive, and Linux's line about the queue is not given.)
-    if (entry.file.anon && entry.file.anon !== "eventfd" && entry.file.anon !== "timerfd") return entry.file.anon === "signalfd" ? this.#readSignalfd(entry.file, ptr, len) : -E.BADF;
+    if (entry.file.anon) {
+      if (entry.file.anon !== "eventfd" && entry.file.anon !== "timerfd") return entry.file.anon === "signalfd" ? this.#readSignalfd(entry.file, ptr, len) : -E.BADF;
+      if (entry.file.cancelled) return this.#readCancelled(entry.file, len);
+    }
     if (entry.file.flags & O.NONBLOCK) {
       // A pipe or a terminal with nothing to read: EAGAIN rather than wait. (Files never wait.)
       const kind = this.#kind(entry.file);

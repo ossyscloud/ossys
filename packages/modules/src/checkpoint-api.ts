@@ -2,6 +2,24 @@
 // freezes and thaws Terminal windows' shells through it, and where the account's key for snapshots comes
 // from. Kept apart, and small, so that the Wimp can name these without the Checkpoint module's code coming with it.
 
+import type { CheckpointPart } from "@ossys/kernel";
+
+/**
+ * A module's part of a snapshot with what the Checkpoint module asks of it beyond the kernel's `CheckpointPart`
+ * (Checkpoint 0.10.0; the kernel only hands the part over, so these are the Checkpoint module's alone).
+ */
+export interface ModulePart extends CheckpointPart {
+  /** Its descriptors of ossys:fs/types are its own to describe (`keeps`, `describe`), not by what their stat says: the Sync module's eventfds, timerfds and POSIX queues. */
+  descriptors?: boolean;
+  /**
+   * At a thaw, once the pipes are made and before any object is: what the part keeps module-wide put back (the Sync
+   * module's queues and sets, under their own ids), `pids` being the processes about to be thawed. Called again for each
+   * thaw of the same snapshot (one for each tag). Its answer, where it cannot: why, and the processes whose trees are
+   * then started again with every tree that holds one of its objects. Never half done.
+   */
+  before?(data: unknown, pids: ReadonlySet<number>): { why: string; pids: number[] } | void | Promise<{ why: string; pids: number[] } | void>;
+}
+
 /** Where a snapshot's bytes are written and read: the one place, so that encryption comes in here. */
 export interface SnapshotStore {
   write(bytes: Uint8Array): Promise<void>;

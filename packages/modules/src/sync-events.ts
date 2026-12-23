@@ -4,13 +4,20 @@
 // (eventfd2, timerfd_create) and sets and reads a timer through `set-timer` and `get-timer`; every read and write
 // is the descriptor's own. A timer runs here, on the kernel's thread, as a JavaScript timer: an expiry wakes
 // whoever waits (a read, a poll), and expiries missed while nobody looked are counted, never lost.
-import { err, FsReadiness, ok, type Caller, type FsDescriptor, type FsDescriptorImpl, type FsErrno, type FsPollState, type FsStat, type Result, type SyncEventsImpl, type SyncTimerSetting } from "@ossys/abi";
+//
+// Since 0.4.0 a timer knows its clock, and both kinds are kept in a suspended session (sync-checkpoint.ts): a counter
+// its count, a timer what it had left (a `realtime` one its deadline, by the time of day).
+import { err, FsReadiness, ok, type Caller, type FsDescriptor, type FsDescriptorImpl, type FsErrno, type FsPollState, type FsStat, type Result, type SyncEventsImpl, type SyncTimerClock, type SyncTimerSetting } from "@ossys/abi";
 import { waitOn } from "./net-local.ts";
 
 /** The device number of Sync's descriptors (Linux's anonymous inodes are 0:14 too): how set-timer and the queues know their own. */
 export const SYNC_DEV = 14n;
 /** An eventfd's count never passes this (2^64 - 2). */
 const MOST = 0xffff_ffff_ffff_fffen;
+
+/** What a timer reads its times from: `now` as performance.now() (what JavaScript's timers keep to), `wall` the time of day; a test gives its own. */
+export interface Clock { now(): number; wall(): number }
+export const realClock: Clock = { now: () => performance.now(), wall: () => Date.now() };
 
 /** Inode numbers for Sync's descriptors, each its own. */
 let inodes = 0n;
@@ -73,6 +80,8 @@ export class Counter extends Waitable implements FsDescriptorImpl {
   count: bigint;
   readonly semaphore: boolean;
   constructor(value: bigint, semaphore: boolean) { super(); this.count = value; this.semaphore = semaphore; }
+  /** What a suspended session keeps of it. */
+  saved(): CounterSaved { return { what: "counter", count: String(this.count), semaphore: this.semaphore }; }
   ready(): number { return (this.count > 0n ? FsReadiness.readable : 0) | (this.count < MOST ? FsReadiness.writable : 0); }
 
   async read(len: number, caller: Caller): Promise<Result<Uint8Array, FsErrno>> {
@@ -95,15 +104,58 @@ export class Counter extends Waitable implements FsDescriptorImpl {
   }
 }
 
+export interface CounterSaved { what: "counter"; count: string; semaphore: boolean }
+/** A timer as a suspended session keeps it: its clock, whether it was armed and what was left (ms; below 0 if it was due and not yet seen to) and its interval at `wall` (the time of day then), its count. */
+export interface TimerSaved { what: "timer"; clock: SyncTimerClock; armed: boolean; left: number; interval: number; expired: string; wall: number }
+
 /** A timerfd: armed or not, and how many times it has expired since it was last read or set. */
 export class Timer extends Waitable implements FsDescriptorImpl {
   expired = 0n;
-  /** When it expires next (performance.now()), 0 if not armed; and the interval after, in milliseconds (0: once). */
+  /** When it expires next (the clock's `now`), 0 if not armed; and the interval after, in milliseconds (0: once). */
   #next = 0;
   #interval = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   readonly #table: Map<bigint, Timer>;
-  constructor(table: Map<bigint, Timer>) { super(); this.#table = table; table.set(this.ino, this); }
+  readonly clock: SyncTimerClock;
+  readonly #c: Clock;
+  constructor(table: Map<bigint, Timer>, clock: SyncTimerClock = "monotonic", c: Clock = realClock) { super(); this.#table = table; this.clock = clock; this.#c = c; table.set(this.ino, this); }
+
+  /** What a suspended session keeps of it. */
+  saved(): TimerSaved {
+    return { what: "timer", clock: this.clock, armed: this.#next !== 0, left: this.#next ? this.#next - this.#c.now() : 0, interval: this.#interval, expired: String(this.expired), wall: this.#c.wall() };
+  }
+
+  /**
+   * Made again from what was kept, and armed. A `realtime` timer's deadline was the time of day `wall` + `left`: one
+   * passed meanwhile has expired, each interval missed counted as Linux counts overruns, and the next expiry is a whole
+   * number of intervals after the first (the time of day gone back counts as no time gone). The others keep what they
+   * had left: the monotonic clock goes on from the snapshot (and CLOCK_BOOTTIME reads as it here); one that was due
+   * and not yet seen to expires at once, so.
+   */
+  static remake(d: TimerSaved, table: Map<bigint, Timer>, c: Clock = realClock): Timer {
+    const t = new Timer(table, d.clock, c);
+    t.expired = BigInt(d.expired);
+    t.#interval = d.interval;
+    if (d.armed) {
+      let left = d.left;
+      if (d.clock === "realtime") left -= Math.max(0, c.wall() - d.wall);
+      if (left <= 0) {
+        const overdue = -left;
+        if (d.interval > 0) {
+          const n = 1 + Math.floor(overdue / d.interval);
+          t.expired += BigInt(n);
+          left = d.interval - (overdue % d.interval);
+        } else {
+          t.expired += 1n;
+          left = 0;
+          t.#interval = 0;
+        }
+      }
+      if (left > 0) t.#next = c.now() + left;
+    } else t.#interval = 0;
+    t.#schedule();
+    return t;
+  }
   ready(): number { return this.expired > 0n ? FsReadiness.readable : 0; }
 
   async read(len: number, caller: Caller): Promise<Result<Uint8Array, FsErrno>> {
@@ -116,7 +168,7 @@ export class Timer extends Waitable implements FsDescriptorImpl {
 
   /** What it is set to now: the time left and the interval, in nanoseconds. */
   setting(): SyncTimerSetting {
-    const left = this.#next ? Math.max(1, Math.round((this.#next - performance.now()) * 1e6)) : 0;
+    const left = this.#next ? Math.max(1, Math.round((this.#next - this.#c.now()) * 1e6)) : 0;
     return { valueNs: BigInt(left), intervalNs: BigInt(Math.round(this.#interval * 1e6)) };
   }
 
@@ -126,7 +178,7 @@ export class Timer extends Waitable implements FsDescriptorImpl {
     this.#timer = undefined;
     this.expired = 0n;
     this.#interval = Number(s.intervalNs) / 1e6;
-    this.#next = s.valueNs > 0n ? performance.now() + Number(s.valueNs) / 1e6 : 0;
+    this.#next = s.valueNs > 0n ? this.#c.now() + Number(s.valueNs) / 1e6 : 0;
     if (!this.#next) this.#interval = 0;
     this.#schedule();
     return was;
@@ -134,12 +186,12 @@ export class Timer extends Waitable implements FsDescriptorImpl {
 
   #schedule(): void {
     if (!this.#next || this.closed) return;
-    this.#timer = setTimeout(() => this.#fire(), Math.max(0, this.#next - performance.now()));
+    this.#timer = setTimeout(() => this.#fire(), Math.max(0, this.#next - this.#c.now()));
   }
 
   #fire(): void {
     this.#timer = undefined;
-    const now = performance.now();
+    const now = this.#c.now();
     if (!this.#next) return;
     // (A JavaScript timer may come a little early: wait the rest.)
     if (now < this.#next - 0.05) { this.#schedule(); return; }
@@ -170,11 +222,19 @@ export async function ownedBy<T>(table: Map<bigint, T>, d: FsDescriptor): Promis
   } catch { return null; }
 }
 
-export function createEvents(): SyncEventsImpl {
-  const timers = new Map<bigint, Timer>();
+/** Sync's timers, by inode (how set-timer finds its own), and the clock they read. */
+export class Events {
+  readonly timers = new Map<bigint, Timer>();
+  readonly clock: Clock;
+  constructor(clock: Clock = realClock) { this.clock = clock; }
+}
+
+export function createEvents(events = new Events()): SyncEventsImpl {
+  const timers = events.timers;
   return {
     counter: (value, semaphore) => new Counter(value > MOST ? MOST : value, semaphore),
-    timer: () => new Timer(timers),
+    timer: () => new Timer(timers, "monotonic", events.clock),
+    timerOn: (clock) => new Timer(timers, clock, events.clock),
     async setTimer(d, setting) {
       const t = await ownedBy(timers, d);
       return t ? ok(t.set(setting)) : err("inval");

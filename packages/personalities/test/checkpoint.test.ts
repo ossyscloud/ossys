@@ -40,6 +40,7 @@ beforeAll(async () => {
   files["bin/freezetest"] = new URL("../../../.cache/programs/posix/freezetest.wasm", import.meta.url);
   files["bin/threadfreeze"] = new URL("../../../.cache/programs/posix/threadfreeze.wasm", import.meta.url);
   files["bin/dlfreeze"] = new URL("../../../.cache/programs/posix/dlfreeze.wasm", import.meta.url);
+  files["bin/ipcfreeze"] = new URL("../../../.cache/programs/posix/ipcfreeze.wasm", import.meta.url);
   for (const lib of ["libdltest", "libdlbase", "libdlnext", "libdllate", "libdlother"]) files[`lib/${lib}-threads.so`] = new URL(`../../../.cache/programs/posix/lib/${lib}-threads.so`, import.meta.url);
   files["bin/standin"] = new URL("../../../.cache/programs/system/standin.wasm", import.meta.url);
   for (const name of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", out);
@@ -306,6 +307,31 @@ print("rc", p.wait(), flush=True)'`, "ready ");
     expect(shown).toContain("| after: out\n");
     expect(shown).toContain("| after: err\n");
   }, 90_000);
+});
+
+describe("the Sync module's objects", () => {
+  it("an eventfd, timerfds, System V and POSIX queues, a set with SEM_UNDO, a named semaphore and a signalfd come back as they were; a child left out has its undo undone", async () => {
+    // (The child runs a cat built with neither Asyncify nor a list, reading a pipe nobody writes: it is left out.)
+    await write(a.root, "tmp/plaincat", await readFile(new URL("../../../.cache/programs/posix/cat.wasm", import.meta.url)));
+    const at = await start("chmod +x /tmp/plaincat; /bin/ipcfreeze /tmp/plaincat & read x; /bin/ipcfreeze send; wait; echo end", "ready ");
+    await wait(() => /ready \d+ child \d+ ids -?\d+ -?\d+ sem 1 2\n/.test(a.host.output().slice(at)), "ipcfreeze did not get ready", a);
+    const [, pid, child, q, s] = /ready (\d+) child (\d+) ids (-?\d+) (-?\d+)/.exec(a.host.output().slice(at))!.map(Number);
+    await wait(() => a.kernel.processes().some((p) => p.pid === child && /plaincat/.test(p.name)), "plaincat did not start", a);
+    // (The dry run finds nothing it holds that cannot be kept.)
+    expect(await checkpointOf(a.host)!.check(tree(a).filter((p) => p !== child))).toBe("");
+    const { b, frozen, thawed } = await freezeAndThaw();
+    a.kernel.signal(child!, 9);
+    expect(frozen).toContain(`Left out: pid ${child}`);
+    expect(frozen).not.toContain("Will be started again");
+    expect(thawed).toContain(`Thawed: ${pid} (/bin/ipcfreeze)`);
+    const bt = b.host.output().length;
+    b.host.type("go\r");
+    await wait(() => b.host.output().slice(bt).includes("end\n"), "the thawed ipcfreeze did not finish", b);
+    expect(b.host.output().slice(bt)).toContain([
+      "woken go", "eventfd 3", "monotonic expired interval 100 ms", "realtime ECANCELED then EAGAIN",
+      `msg one two qnum 0 mode 640 ids ${q} ${s}`, "sem 1 0", "mq high:5 low:1 curmsgs 0 maxmsg 4", "notified", "named 1", "signalfd 12", "done",
+    ].join("\n"));
+  }, 60_000);
 });
 
 describe("a process with threads frozen as a group", () => {

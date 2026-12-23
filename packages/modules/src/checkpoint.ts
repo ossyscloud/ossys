@@ -9,7 +9,7 @@
 // (a pid taken, its program changed) is not made at all, and is reported so.
 import { err, FsOpenFlags, NetReadiness, ok, type AudioOutput, type AudioSampleFormat, type AudioStream, type FsDescriptor, type FsFileswitch, type IoConsole, type KernelModules, type KernelProcess, type NetAddress, type NetLocal, type NetSocket, type NetWebsocket, type NetWebsocketInfo, type Stub, type SystemServiceAdmin } from "@ossys/abi";
 import { KERNEL_VERSION, OSSYS_VERSION, pairContents, pipeContents, type CheckpointHooks, type FrozenProcess, type ModuleDefinition, type ProcessState } from "@ossys/kernel";
-import { NOT_SEALED, offerCheckpoint, type CheckpointApi, type Held, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
+import { NOT_SEALED, offerCheckpoint, type CheckpointApi, type Held, type ModulePart, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
 import { digestOf, gunzip, gzip, keep, reference, unmatched, whole, type KeptMemory, type Reference } from "./checkpoint-memory.ts";
 import { ptyOfMaster, ptysOf, type PtySaved } from "./pty.ts";
 import { deviceNumber, terminalOf, terminalsOf, type TerminalSaved } from "./tty.ts";
@@ -109,7 +109,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.9.3", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.10.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -t: how long each has to come to a wait.", trusted: true },
@@ -311,6 +311,9 @@ async function keeps(ctx: Ctx, hooks: CheckpointHooks, h: FrozenProcess["handles
   // (The network's: dropped, or listening again; a listening socket is a descriptor of the Net module's. A sound stream: opened again.)
   if (h.owner === "Net" || (h.owner === "Audio" && h.type.endsWith("#stream"))) return "";
   if (h.type.endsWith("#descriptor")) {
+    // (A module whose descriptors are its own to describe: the Sync module's eventfds, timerfds and queues.)
+    const own = await hooks.part(h.owner) as ModulePart | null;
+    if (own?.descriptors) return own.keeps?.(h.rep) ?? `${h.owner} holds a descriptor that cannot be put back`;
     const st = await (ctx.client.wrap(DESCRIPTOR, h.handle) as unknown as FsDescriptor).statAsync();
     return st.ok && (st.value.kind === "directory" || st.value.kind === "regular" || st.value.kind === "character-device" && h.owner === "DevFS") ? "" : `${h.owner} holds a descriptor that cannot be put back (${st.ok ? st.value.kind : st.error})`;
   }
@@ -553,6 +556,12 @@ async function object(ctx: Ctx, hooks: CheckpointHooks, h: FrozenProcess["handle
     return { kind: "tty", rdev: String(rdev) };
   }
   if (h.type.endsWith("#descriptor")) {
+    const own = await hooks.part(h.owner) as ModulePart | null;
+    if (own?.descriptors) {
+      const data = own.describe?.(h.rep);
+      if (data !== undefined) return { kind: "module", module: h.owner, type: h.type, data };
+      throw new Error(`${h.owner} holds a descriptor that cannot be put back`);
+    }
     const d = ctx.client.wrap(DESCRIPTOR, h.handle) as unknown as FsDescriptor;
     const st = await d.statAsync();
     if (st.ok && st.value.kind === "directory") {
@@ -758,6 +767,21 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
     keep(both[0]); keep(both[1]);
     return both;
   }));
+  // What a part keeps module-wide put back before any object is made (the Sync module's queues and sets, under their own
+  // ids): where it cannot, every tree that holds one of its objects, or has a process it names, is started again.
+  const thawing = new Set(snap.processes.filter((p) => inTree(p.state.pid)).map((p) => p.state.pid));
+  for (const [title, data] of snap.modules) {
+    const p = await part(title) as ModulePart | null;
+    const no = p?.before ? await p.before(data, thawing) : undefined;
+    if (!no) continue;
+    for (const t of snap.trees) {
+      if (!ok.has(t.root)) continue;
+      const needs = snap.processes.some((x) => t.pids.includes(x.state.pid) && (no.pids.includes(x.state.pid) || x.handles.some(([, o]) => { const s = snap.objects[o]; return s?.kind === "module" && s.module === title; })));
+      if (!needs) continue;
+      ok.delete(t.root);
+      trees.find((x) => x.root === t.root)!.why = `${title}: ${no.why}`;
+    }
+  }
   // (Each part told first of all its objects in the snapshot: windows a later thaw of other trees makes keep their numbers.)
   for (const m of new Set(snap.objects.flatMap((o) => (o.kind === "module" ? [o.module] : [])))) (await part(m))?.reserve?.(snap.objects.flatMap((o) => (o.kind === "module" && o.module === m ? [o.data] : [])));
   const objects = new Map<number, Stub>();
