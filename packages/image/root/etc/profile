@@ -1,0 +1,7 @@
+# Read by login shells: bash -l, sh -l (dash). The environment itself (PATH, HOME, TZ, LANG and the rest) is
+# the system's, set before any shell starts (the Env module), so nothing is set here. An interactive login
+# bash also reads /etc/bash.bashrc, as every other interactive bash does; ~/.bash_profile, ~/.bash_login or
+# ~/.profile come after this file, as ever.
+if [ "${PS1-}" ] && [ "${BASH-}" ] && [ "$BASH" != /bin/sh ] && [ -r /etc/bash.bashrc ]; then
+  . /etc/bash.bashrc
+fi

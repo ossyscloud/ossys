@@ -2479,7 +2479,7 @@ export interface DesktopSessionImpl {
   reseal(name: string, newName: string, caller: Caller): MaybePromise<Result<string, DesktopError>>;
 }
 
-// ---- ossys:sync/semaphores@0.2.0 -----------------------------------------------------
+// ---- ossys:sync/semaphores@0.3.0 -----------------------------------------------------
 
 export type SyncSemaphoreError = "exists" | "not-found" | "invalid" | "again" | "intr" | "overflow";
 const T_sync_semaphores_semaphore_error: TypeDesc = { k: "enum", cases: ["exists", "not-found", "invalid", "again", "intr", "overflow"], name: "semaphore-error" };
@@ -2527,7 +2527,7 @@ export interface SyncSemaphoresImpl {
   unlink(name: string, caller: Caller): MaybePromise<Result<void, SyncSemaphoreError>>;
 }
 
-// ---- ossys:sync/regions@0.2.0 --------------------------------------------------------
+// ---- ossys:sync/regions@0.3.0 --------------------------------------------------------
 
 export type SyncRegionError = "invalid" | "no-space" | "not-found" | "unsupported";
 const T_sync_regions_region_error: TypeDesc = { k: "enum", cases: ["invalid", "no-space", "not-found", "unsupported"], name: "region-error" };
@@ -2571,6 +2571,225 @@ export interface SyncRegionsImpl {
   create(size: number, caller: Caller): MaybePromise<Result<SyncRegionImpl | SyncRegion, SyncRegionError>>;
   /** Another handle on the region with that token. */
   open(token: string, caller: Caller): MaybePromise<Result<SyncRegionImpl | SyncRegion, SyncRegionError>>;
+}
+
+// ---- ossys:sync/events@0.3.0 ---------------------------------------------------------
+
+/** A timer's setting, in nanoseconds: how long until it expires next (0: not armed) and the interval after that (0: once). What `set-timer` takes and what it and `get-timer` give back (the time left, as timerfd_gettime says). */
+export interface SyncTimerSetting {
+  valueNs: bigint;
+  intervalNs: bigint;
+}
+const T_sync_events_timer_setting: TypeDesc = { k: "record", fields: [["valueNs", "u64"], ["intervalNs", "u64"]], name: "timer-setting" };
+
+/** Descriptors that count and that time (sync 0.3.0): Linux's eventfd and timerfd, as the POSIX personality gives them. Each is a descriptor of ossys:fs/types kept here, so that what a program does with any descriptor works on it (read, write, poll, select and epoll; dup, fork, exec without close-on-exec, passing with SCM_RIGHTS), and a forked child and its parent share the one object, as on Linux. */
+export interface SyncEvents extends Handle {
+  /** A counter holding `value` (eventfd). A read of 8 bytes or more takes the count and leaves 0, or with `semaphore` takes 1, as a 64-bit number; with the count at 0 it waits for one (a signal ends the wait: `intr`). A write of 8 bytes adds that number, waiting while the count would pass 2^64 - 2 (`inval` for 2^64 - 1 itself, or for a read or write of fewer than 8 bytes). Readable while the count is above 0, writable while 1 more fits. */
+  counter(value: bigint, semaphore: boolean): FsDescriptor;
+  counterAsync(value: bigint, semaphore: boolean): Promise<FsDescriptor>;
+  /** A timer, not armed (timerfd). A read of 8 bytes or more gives how many times it has expired since it was last read or set, as a 64-bit number, and starts the count again; with none it waits for one. Readable once it has expired. Writes are `inval`. */
+  timer(): FsDescriptor;
+  timerAsync(): Promise<FsDescriptor>;
+  /** Arms `timer`, or disarms it if `setting.value-ns` is 0, and gives its setting before. Its count goes back to 0. `inval` if `timer` is not one of these timers. */
+  setTimer(timer: FsDescriptor, setting: SyncTimerSetting): Result<SyncTimerSetting, FsErrno>;
+  setTimerAsync(timer: FsDescriptor, setting: SyncTimerSetting): Promise<Result<SyncTimerSetting, FsErrno>>;
+  /** `timer`'s setting now: the time left until it expires next, and its interval. */
+  getTimer(timer: FsDescriptor): Result<SyncTimerSetting, FsErrno>;
+  getTimerAsync(timer: FsDescriptor): Promise<Result<SyncTimerSetting, FsErrno>>;
+}
+export interface SyncEventsImpl {
+  /** A counter holding `value` (eventfd). A read of 8 bytes or more takes the count and leaves 0, or with `semaphore` takes 1, as a 64-bit number; with the count at 0 it waits for one (a signal ends the wait: `intr`). A write of 8 bytes adds that number, waiting while the count would pass 2^64 - 2 (`inval` for 2^64 - 1 itself, or for a read or write of fewer than 8 bytes). Readable while the count is above 0, writable while 1 more fits. */
+  counter(value: bigint, semaphore: boolean, caller: Caller): MaybePromise<FsDescriptorImpl | FsDescriptor>;
+  /** A timer, not armed (timerfd). A read of 8 bytes or more gives how many times it has expired since it was last read or set, as a 64-bit number, and starts the count again; with none it waits for one. Readable once it has expired. Writes are `inval`. */
+  timer(caller: Caller): MaybePromise<FsDescriptorImpl | FsDescriptor>;
+  /** Arms `timer`, or disarms it if `setting.value-ns` is 0, and gives its setting before. Its count goes back to 0. `inval` if `timer` is not one of these timers. */
+  setTimer(timer: FsDescriptor, setting: SyncTimerSetting, caller: Caller): MaybePromise<Result<SyncTimerSetting, FsErrno>>;
+  /** `timer`'s setting now: the time left until it expires next, and its interval. */
+  getTimer(timer: FsDescriptor, caller: Caller): MaybePromise<Result<SyncTimerSetting, FsErrno>>;
+}
+
+// ---- ossys:sync/ipc@0.3.0 ------------------------------------------------------------
+
+export type SyncIpcError = "access" | "again" | "exists" | "not-found" | "invalid" | "intr" | "no-space" | "removed" | "no-message" | "too-big" | "range" | "timed-out" | "too-long" | "too-many" | "bad";
+const T_sync_ipc_ipc_error: TypeDesc = { k: "enum", cases: ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"], name: "ipc-error" };
+
+/** A System V object's permissions and owners, as ipc_perm. */
+export interface SyncIpcPerm {
+  key: number;
+  uid: number;
+  gid: number;
+  cuid: number;
+  cgid: number;
+  mode: number;
+  seq: number;
+}
+const T_sync_ipc_ipc_perm: TypeDesc = { k: "record", fields: [["key", "s32"], ["uid", "u32"], ["gid", "u32"], ["cuid", "u32"], ["cgid", "u32"], ["mode", "u32"], ["seq", "u32"]], name: "ipc-perm" };
+
+/** What msgctl(IPC_STAT) gives: times in seconds since 1970. */
+export interface SyncQueueState {
+  perm: SyncIpcPerm;
+  stime: bigint;
+  rtime: bigint;
+  ctime: bigint;
+  cbytes: number;
+  qnum: number;
+  qbytes: number;
+  lspid: number;
+  lrpid: number;
+}
+const T_sync_ipc_queue_state: TypeDesc = { k: "record", fields: [["perm", T_sync_ipc_ipc_perm], ["stime", "s64"], ["rtime", "s64"], ["ctime", "s64"], ["cbytes", "u32"], ["qnum", "u32"], ["qbytes", "u32"], ["lspid", "s32"], ["lrpid", "s32"]], name: "queue-state" };
+
+/** A System V message: its type (above 0) and its text. */
+export interface SyncMessage {
+  mtype: bigint;
+  text: Uint8Array;
+}
+const T_sync_ipc_message: TypeDesc = { k: "record", fields: [["mtype", "s64"], ["text", { k: "list", t: "u8" }]], name: "message" };
+
+/** What semctl(IPC_STAT) gives. */
+export interface SyncSetState {
+  perm: SyncIpcPerm;
+  otime: bigint;
+  ctime: bigint;
+  nsems: number;
+}
+const T_sync_ipc_set_state: TypeDesc = { k: "record", fields: [["perm", T_sync_ipc_ipc_perm], ["otime", "s64"], ["ctime", "s64"], ["nsems", "u32"]], name: "set-state" };
+
+/** One semaphore of a set as semctl reads it: its value, the last process to change it, and how many wait for it to grow (GETNCNT) and to be 0 (GETZCNT). */
+export interface SyncSemaphoreState {
+  value: number;
+  pid: number;
+  ncount: number;
+  zcount: number;
+}
+const T_sync_ipc_semaphore_state: TypeDesc = { k: "record", fields: [["value", "u32"], ["pid", "s32"], ["ncount", "u32"], ["zcount", "u32"]], name: "semaphore-state" };
+
+/** One operation of semop: `op` added to semaphore `num` (waiting while it would go below 0), or with `op` 0 waiting until it is 0. `flags`: IPC_NOWAIT (0x800), SEM_UNDO (0x1000). */
+export interface SyncSemaphoreOp {
+  num: number;
+  op: number;
+  flags: number;
+}
+const T_sync_ipc_semaphore_op: TypeDesc = { k: "record", fields: [["num", "u16"], ["op", "s16"], ["flags", "s16"]], name: "semaphore-op" };
+
+/** A POSIX queue's attributes: its limits, how many messages it holds. */
+export interface SyncQueueAttributes {
+  maxmsg: number;
+  msgsize: number;
+  curmsgs: number;
+}
+const T_sync_ipc_queue_attributes: TypeDesc = { k: "record", fields: [["maxmsg", "u32"], ["msgsize", "u32"], ["curmsgs", "u32"]], name: "queue-attributes" };
+
+/** What one process changes in semaphore sets: semop's operations are made through it, so that what it did with SEM_UNDO is undone when its last handle goes (the process ends; exec keeps it, a forked child makes its own), and a set's GETPID says this process. */
+export interface SyncSemaphoreUser extends Handle {
+  /** semop and semtimedop: every operation at once or none, waiting up to `timeout-ms` (negative: no limit; `timed-out` when it is up, `again` if it was 0 or IPC_NOWAIT was asked). */
+  op(id: number, ops: SyncSemaphoreOp[], timeoutMs: number): Result<void, SyncIpcError>;
+  opAsync(id: number, ops: SyncSemaphoreOp[], timeoutMs: number): Promise<Result<void, SyncIpcError>>;
+}
+export interface SyncSemaphoreUserImpl {
+  /** semop and semtimedop: every operation at once or none, waiting up to `timeout-ms` (negative: no limit; `timed-out` when it is up, `again` if it was 0 or IPC_NOWAIT was asked). */
+  op(id: number, ops: SyncSemaphoreOp[], timeoutMs: number, caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
+  /** Called when the last handle to this object is closed. */
+  drop?(): MaybePromise<void>;
+}
+
+/** Message queues and semaphores between processes that share no memory (sync 0.3.0): System V's (msgget, semget) and POSIX's message queues (mq_open), kept here as the Linux kernel keeps them. A System V queue or semaphore set is known by a number, lives until it is removed, and is the one user's (every process is); a POSIX queue is a descriptor of ossys:fs/types (pollable: readable while it holds a message, writable while it has room) that its name opens until it is unlinked. Waits are held calls, ended by the caller's signals (`intr`). */
+export interface SyncIpc extends Handle {
+  /** msgget: the queue with `key` (0, IPC_PRIVATE: a new one always); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000) and the mode's low 9 bits. Gives its id. */
+  queueGet(key: number, flags: number): Result<number, SyncIpcError>;
+  queueGetAsync(key: number, flags: number): Promise<Result<number, SyncIpcError>>;
+  /** msgsnd: waits while the queue is full (its qbytes), up to `timeout-ms` (negative: no limit; 0: not at all, IPC_NOWAIT, `again`; when the time is up, `timed-out`: the personality's own timers bound a wait so). */
+  queueSend(id: number, msg: SyncMessage, timeoutMs: number): Result<void, SyncIpcError>;
+  queueSendAsync(id: number, msg: SyncMessage, timeoutMs: number): Promise<Result<void, SyncIpcError>>;
+  /** msgrcv: `mtype` 0 the first, above 0 the first of that type (with MSG_EXCEPT, 0o20000, of any other), below 0 the first of the lowest type up to its absolute value; at most `size` bytes (longer: `too-big`, or cut short with MSG_NOERROR, 0o10000); IPC_NOWAIT (0o4000) not to wait (`no-message`); otherwise waiting up to `timeout-ms` (negative: no limit; `timed-out` when it is up). */
+  queueReceive(id: number, size: number, mtype: bigint, flags: number, timeoutMs: number): Result<SyncMessage, SyncIpcError>;
+  queueReceiveAsync(id: number, size: number, mtype: bigint, flags: number, timeoutMs: number): Promise<Result<SyncMessage, SyncIpcError>>;
+  queueStat(id: number): Result<SyncQueueState, SyncIpcError>;
+  queueStatAsync(id: number): Promise<Result<SyncQueueState, SyncIpcError>>;
+  /** msgctl(IPC_SET): its owner, mode (low 9 bits) and qbytes. */
+  queueSet(id: number, uid: number, gid: number, mode: number, qbytes: number): Result<void, SyncIpcError>;
+  queueSetAsync(id: number, uid: number, gid: number, mode: number, qbytes: number): Promise<Result<void, SyncIpcError>>;
+  /** msgctl(IPC_RMID): those waiting on it are told `removed`. */
+  queueRemove(id: number): Result<void, SyncIpcError>;
+  queueRemoveAsync(id: number): Promise<Result<void, SyncIpcError>>;
+  /** The ids of the queues there are (msgctl's MSG_STAT walks them; ipcs lists them). */
+  queues(): number[];
+  queuesAsync(): Promise<number[]>;
+  /** semget: the set with `key` of `nsems` semaphores (0 for one that exists), made with every value 0. */
+  setGet(key: number, nsems: number, flags: number): Result<number, SyncIpcError>;
+  setGetAsync(key: number, nsems: number, flags: number): Promise<Result<number, SyncIpcError>>;
+  /** This process's maker of semop's operations (see semaphore-user). */
+  semaphoreUser(): SyncSemaphoreUser;
+  semaphoreUserAsync(): Promise<SyncSemaphoreUser>;
+  setStat(id: number): Result<SyncSetState, SyncIpcError>;
+  setStatAsync(id: number): Promise<Result<SyncSetState, SyncIpcError>>;
+  setSet(id: number, uid: number, gid: number, mode: number): Result<void, SyncIpcError>;
+  setSetAsync(id: number, uid: number, gid: number, mode: number): Promise<Result<void, SyncIpcError>>;
+  setRemove(id: number): Result<void, SyncIpcError>;
+  setRemoveAsync(id: number): Promise<Result<void, SyncIpcError>>;
+  /** semctl's GETVAL, GETPID, GETNCNT, GETZCNT and GETALL: each semaphore of the set. */
+  setValues(id: number): Result<SyncSemaphoreState[], SyncIpcError>;
+  setValuesAsync(id: number): Promise<Result<SyncSemaphoreState[], SyncIpcError>>;
+  /** SETVAL (`num` the semaphore) and SETALL (`num` -1, a value for each): what processes undo of it is forgotten, and those waiting look again. */
+  setValue(id: number, num: number, values: number[]): Result<void, SyncIpcError>;
+  setValueAsync(id: number, num: number, values: number[]): Promise<Result<void, SyncIpcError>>;
+  sets(): number[];
+  setsAsync(): Promise<number[]>;
+  /** mq_open: the queue called `name` (without its leading "/": not empty, at most 255 bytes, no "/"), made if `create` (with `exclusive`, only then) with `mode` and its limits (maxmsg 1 to 65536, msgsize 1 to 1 MiB; 0 for 10 and 8192). `read` and `write`: what the descriptor may do. */
+  queueOpen(name: string, create: boolean, exclusive: boolean, mode: number, maxmsg: number, msgsize: number, read: boolean, write: boolean): Result<FsDescriptor, SyncIpcError>;
+  queueOpenAsync(name: string, create: boolean, exclusive: boolean, mode: number, maxmsg: number, msgsize: number, read: boolean, write: boolean): Promise<Result<FsDescriptor, SyncIpcError>>;
+  /** mq_unlink: the name goes; descriptors open on it keep the queue until they close. */
+  queueUnlink(name: string): Result<void, SyncIpcError>;
+  queueUnlinkAsync(name: string): Promise<Result<void, SyncIpcError>>;
+  /** mq_timedsend: a message of priority `priority` (below 32768), after those of its priority and above; waits up to `timeout-ms` (negative: no limit; 0: not at all, `again`) while the queue is full. */
+  queuePut(queue: FsDescriptor, text: Uint8Array, priority: number, timeoutMs: number): Result<void, SyncIpcError>;
+  queuePutAsync(queue: FsDescriptor, text: Uint8Array, priority: number, timeoutMs: number): Promise<Result<void, SyncIpcError>>;
+  /** mq_timedreceive: the oldest message of the highest priority, and its priority; `size` must be at least msgsize. */
+  queueTake(queue: FsDescriptor, size: number, timeoutMs: number): Result<[Uint8Array, number], SyncIpcError>;
+  queueTakeAsync(queue: FsDescriptor, size: number, timeoutMs: number): Promise<Result<[Uint8Array, number], SyncIpcError>>;
+  queueAttributes(queue: FsDescriptor): Result<SyncQueueAttributes, SyncIpcError>;
+  queueAttributesAsync(queue: FsDescriptor): Promise<Result<SyncQueueAttributes, SyncIpcError>>;
+  /** mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 0 takes the caller's registration away) with `value` is sent to the caller once, when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if another process is registered. */
+  queueNotify(queue: FsDescriptor, signal: number, value: number): Result<void, SyncIpcError>;
+  queueNotifyAsync(queue: FsDescriptor, signal: number, value: number): Promise<Result<void, SyncIpcError>>;
+}
+export interface SyncIpcImpl {
+  /** msgget: the queue with `key` (0, IPC_PRIVATE: a new one always); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000) and the mode's low 9 bits. Gives its id. */
+  queueGet(key: number, flags: number, caller: Caller): MaybePromise<Result<number, SyncIpcError>>;
+  /** msgsnd: waits while the queue is full (its qbytes), up to `timeout-ms` (negative: no limit; 0: not at all, IPC_NOWAIT, `again`; when the time is up, `timed-out`: the personality's own timers bound a wait so). */
+  queueSend(id: number, msg: SyncMessage, timeoutMs: number, caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
+  /** msgrcv: `mtype` 0 the first, above 0 the first of that type (with MSG_EXCEPT, 0o20000, of any other), below 0 the first of the lowest type up to its absolute value; at most `size` bytes (longer: `too-big`, or cut short with MSG_NOERROR, 0o10000); IPC_NOWAIT (0o4000) not to wait (`no-message`); otherwise waiting up to `timeout-ms` (negative: no limit; `timed-out` when it is up). */
+  queueReceive(id: number, size: number, mtype: bigint, flags: number, timeoutMs: number, caller: Caller): MaybePromise<Result<SyncMessage, SyncIpcError>>;
+  queueStat(id: number, caller: Caller): MaybePromise<Result<SyncQueueState, SyncIpcError>>;
+  /** msgctl(IPC_SET): its owner, mode (low 9 bits) and qbytes. */
+  queueSet(id: number, uid: number, gid: number, mode: number, qbytes: number, caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
+  /** msgctl(IPC_RMID): those waiting on it are told `removed`. */
+  queueRemove(id: number, caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
+  /** The ids of the queues there are (msgctl's MSG_STAT walks them; ipcs lists them). */
+  queues(caller: Caller): MaybePromise<number[]>;
+  /** semget: the set with `key` of `nsems` semaphores (0 for one that exists), made with every value 0. */
+  setGet(key: number, nsems: number, flags: number, caller: Caller): MaybePromise<Result<number, SyncIpcError>>;
+  /** This process's maker of semop's operations (see semaphore-user). */
+  semaphoreUser(caller: Caller): MaybePromise<SyncSemaphoreUserImpl | SyncSemaphoreUser>;
+  setStat(id: number, caller: Caller): MaybePromise<Result<SyncSetState, SyncIpcError>>;
+  setSet(id: number, uid: number, gid: number, mode: number, caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
+  setRemove(id: number, caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
+  /** semctl's GETVAL, GETPID, GETNCNT, GETZCNT and GETALL: each semaphore of the set. */
+  setValues(id: number, caller: Caller): MaybePromise<Result<SyncSemaphoreState[], SyncIpcError>>;
+  /** SETVAL (`num` the semaphore) and SETALL (`num` -1, a value for each): what processes undo of it is forgotten, and those waiting look again. */
+  setValue(id: number, num: number, values: number[], caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
+  sets(caller: Caller): MaybePromise<number[]>;
+  /** mq_open: the queue called `name` (without its leading "/": not empty, at most 255 bytes, no "/"), made if `create` (with `exclusive`, only then) with `mode` and its limits (maxmsg 1 to 65536, msgsize 1 to 1 MiB; 0 for 10 and 8192). `read` and `write`: what the descriptor may do. */
+  queueOpen(name: string, create: boolean, exclusive: boolean, mode: number, maxmsg: number, msgsize: number, read: boolean, write: boolean, caller: Caller): MaybePromise<Result<FsDescriptorImpl | FsDescriptor, SyncIpcError>>;
+  /** mq_unlink: the name goes; descriptors open on it keep the queue until they close. */
+  queueUnlink(name: string, caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
+  /** mq_timedsend: a message of priority `priority` (below 32768), after those of its priority and above; waits up to `timeout-ms` (negative: no limit; 0: not at all, `again`) while the queue is full. */
+  queuePut(queue: FsDescriptor, text: Uint8Array, priority: number, timeoutMs: number, caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
+  /** mq_timedreceive: the oldest message of the highest priority, and its priority; `size` must be at least msgsize. */
+  queueTake(queue: FsDescriptor, size: number, timeoutMs: number, caller: Caller): MaybePromise<Result<[Uint8Array, number], SyncIpcError>>;
+  queueAttributes(queue: FsDescriptor, caller: Caller): MaybePromise<Result<SyncQueueAttributes, SyncIpcError>>;
+  /** mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 0 takes the caller's registration away) with `value` is sent to the caller once, when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if another process is registered. */
+  queueNotify(queue: FsDescriptor, signal: number, value: number, caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
 }
 
 // ---- ossys:system/env@1.1.0 ----------------------------------------------------------
@@ -3189,14 +3408,14 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:sync/semaphores@0.2.0": {
-    id: "ossys:sync/semaphores@0.2.0",
+  "ossys:sync/semaphores@0.3.0": {
+    id: "ossys:sync/semaphores@0.3.0",
     funcs: [
-      { name: "open", js: "open", params: ["string", "bool", "bool", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/semaphores@0.2.0#semaphore" }, err: T_sync_semaphores_semaphore_error }, names: ["name", "create", "exclusive", "mode", "value"] },
+      { name: "open", js: "open", params: ["string", "bool", "bool", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/semaphores@0.3.0#semaphore" }, err: T_sync_semaphores_semaphore_error }, names: ["name", "create", "exclusive", "mode", "value"] },
       { name: "unlink", js: "unlink", params: ["string"], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: ["name"] },
     ],
     resources: {
-      "semaphore": { key: "ossys:sync/semaphores@0.2.0#semaphore", methods: [
+      "semaphore": { key: "ossys:sync/semaphores@0.3.0#semaphore", methods: [
         { name: "wait", js: "wait", params: ["s32"], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: ["timeout-ms"] },
         { name: "post", js: "post", params: [], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: [] },
         { name: "value", js: "value", params: [], result: "u32", names: [] },
@@ -3204,16 +3423,58 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:sync/regions@0.2.0": {
-    id: "ossys:sync/regions@0.2.0",
+  "ossys:sync/regions@0.3.0": {
+    id: "ossys:sync/regions@0.3.0",
     funcs: [
-      { name: "create", js: "create", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.2.0#region" }, err: T_sync_regions_region_error }, names: ["size"] },
-      { name: "open", js: "open", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.2.0#region" }, err: T_sync_regions_region_error }, names: ["token"] },
+      { name: "create", js: "create", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.3.0#region" }, err: T_sync_regions_region_error }, names: ["size"] },
+      { name: "open", js: "open", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.3.0#region" }, err: T_sync_regions_region_error }, names: ["token"] },
     ],
     resources: {
-      "region": { key: "ossys:sync/regions@0.2.0#region", methods: [
+      "region": { key: "ossys:sync/regions@0.3.0#region", methods: [
         { name: "place", js: "place", params: [], result: T_sync_regions_region_place, names: [] },
         { name: "token", js: "token", params: [], result: "string", names: [] },
+      ] },
+    },
+  },
+  "ossys:sync/events@0.3.0": {
+    id: "ossys:sync/events@0.3.0",
+    funcs: [
+      { name: "counter", js: "counter", params: ["u64", "bool"], result: { k: "own", res: "ossys:fs/types@0.8.0#descriptor" }, names: ["value", "semaphore"] },
+      { name: "timer", js: "timer", params: [], result: { k: "own", res: "ossys:fs/types@0.8.0#descriptor" }, names: [] },
+      { name: "set-timer", js: "setTimer", params: [{ k: "borrow", res: "ossys:fs/types@0.8.0#descriptor" }, T_sync_events_timer_setting], result: { k: "result", ok: T_sync_events_timer_setting, err: T_fs_types_errno }, names: ["timer", "setting"] },
+      { name: "get-timer", js: "getTimer", params: [{ k: "borrow", res: "ossys:fs/types@0.8.0#descriptor" }], result: { k: "result", ok: T_sync_events_timer_setting, err: T_fs_types_errno }, names: ["timer"] },
+    ],
+    resources: {
+    },
+  },
+  "ossys:sync/ipc@0.3.0": {
+    id: "ossys:sync/ipc@0.3.0",
+    funcs: [
+      { name: "queue-get", js: "queueGet", params: ["s32", "s32"], result: { k: "result", ok: "s32", err: T_sync_ipc_ipc_error }, names: ["key", "flags"] },
+      { name: "queue-send", js: "queueSend", params: ["s32", T_sync_ipc_message, "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "msg", "timeout-ms"] },
+      { name: "queue-receive", js: "queueReceive", params: ["s32", "u32", "s64", "s32", "s32"], result: { k: "result", ok: T_sync_ipc_message, err: T_sync_ipc_ipc_error }, names: ["id", "size", "mtype", "flags", "timeout-ms"] },
+      { name: "queue-stat", js: "queueStat", params: ["s32"], result: { k: "result", ok: T_sync_ipc_queue_state, err: T_sync_ipc_ipc_error }, names: ["id"] },
+      { name: "queue-set", js: "queueSet", params: ["s32", "u32", "u32", "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "uid", "gid", "mode", "qbytes"] },
+      { name: "queue-remove", js: "queueRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id"] },
+      { name: "queues", js: "queues", params: [], result: { k: "list", t: "s32" }, names: [] },
+      { name: "set-get", js: "setGet", params: ["s32", "s32", "s32"], result: { k: "result", ok: "s32", err: T_sync_ipc_ipc_error }, names: ["key", "nsems", "flags"] },
+      { name: "semaphore-user", js: "semaphoreUser", params: [], result: { k: "own", res: "ossys:sync/ipc@0.3.0#semaphore-user" }, names: [] },
+      { name: "set-stat", js: "setStat", params: ["s32"], result: { k: "result", ok: T_sync_ipc_set_state, err: T_sync_ipc_ipc_error }, names: ["id"] },
+      { name: "set-set", js: "setSet", params: ["s32", "u32", "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "uid", "gid", "mode"] },
+      { name: "set-remove", js: "setRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id"] },
+      { name: "set-values", js: "setValues", params: ["s32"], result: { k: "result", ok: { k: "list", t: T_sync_ipc_semaphore_state }, err: T_sync_ipc_ipc_error }, names: ["id"] },
+      { name: "set-value", js: "setValue", params: ["s32", "s32", { k: "list", t: "u16" }], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "num", "values"] },
+      { name: "sets", js: "sets", params: [], result: { k: "list", t: "s32" }, names: [] },
+      { name: "queue-open", js: "queueOpen", params: ["string", "bool", "bool", "u32", "u32", "u32", "bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.8.0#descriptor" }, err: T_sync_ipc_ipc_error }, names: ["name", "create", "exclusive", "mode", "maxmsg", "msgsize", "read", "write"] },
+      { name: "queue-unlink", js: "queueUnlink", params: ["string"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["name"] },
+      { name: "queue-put", js: "queuePut", params: [{ k: "borrow", res: "ossys:fs/types@0.8.0#descriptor" }, { k: "list", t: "u8" }, "u32", "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["queue", "text", "priority", "timeout-ms"] },
+      { name: "queue-take", js: "queueTake", params: [{ k: "borrow", res: "ossys:fs/types@0.8.0#descriptor" }, "u32", "s32"], result: { k: "result", ok: { k: "tuple", ts: [{ k: "list", t: "u8" }, "u32"] }, err: T_sync_ipc_ipc_error }, names: ["queue", "size", "timeout-ms"] },
+      { name: "queue-attributes", js: "queueAttributes", params: [{ k: "borrow", res: "ossys:fs/types@0.8.0#descriptor" }], result: { k: "result", ok: T_sync_ipc_queue_attributes, err: T_sync_ipc_ipc_error }, names: ["queue"] },
+      { name: "queue-notify", js: "queueNotify", params: [{ k: "borrow", res: "ossys:fs/types@0.8.0#descriptor" }, "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["queue", "signal", "value"] },
+    ],
+    resources: {
+      "semaphore-user": { key: "ossys:sync/ipc@0.3.0#semaphore-user", methods: [
+        { name: "op", js: "op", params: ["s32", { k: "list", t: T_sync_ipc_semaphore_op }, "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "ops", "timeout-ms"] },
       ] },
     },
   },
@@ -3430,14 +3691,26 @@ export interface InterfaceMap {
   "ossys:desktop/session@0.4": DesktopSession;
   "ossys:desktop/session@0.5": DesktopSession;
   "ossys:desktop/session@0.6": DesktopSession;
-  "ossys:sync/semaphores@0.2.0": SyncSemaphores;
+  "ossys:sync/semaphores@0.3.0": SyncSemaphores;
   "ossys:sync/semaphores@0.0": SyncSemaphores;
   "ossys:sync/semaphores@0.1": SyncSemaphores;
   "ossys:sync/semaphores@0.2": SyncSemaphores;
-  "ossys:sync/regions@0.2.0": SyncRegions;
+  "ossys:sync/semaphores@0.3": SyncSemaphores;
+  "ossys:sync/regions@0.3.0": SyncRegions;
   "ossys:sync/regions@0.0": SyncRegions;
   "ossys:sync/regions@0.1": SyncRegions;
   "ossys:sync/regions@0.2": SyncRegions;
+  "ossys:sync/regions@0.3": SyncRegions;
+  "ossys:sync/events@0.3.0": SyncEvents;
+  "ossys:sync/events@0.0": SyncEvents;
+  "ossys:sync/events@0.1": SyncEvents;
+  "ossys:sync/events@0.2": SyncEvents;
+  "ossys:sync/events@0.3": SyncEvents;
+  "ossys:sync/ipc@0.3.0": SyncIpc;
+  "ossys:sync/ipc@0.0": SyncIpc;
+  "ossys:sync/ipc@0.1": SyncIpc;
+  "ossys:sync/ipc@0.2": SyncIpc;
+  "ossys:sync/ipc@0.3": SyncIpc;
   "ossys:system/env@1.1.0": SystemEnv;
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
@@ -3469,8 +3742,10 @@ export interface ImplMap {
   "ossys:system/services@0.4.0": SystemServicesImpl;
   "ossys:system/service-admin@0.4.0": SystemServiceAdminImpl;
   "ossys:desktop/session@0.6.0": DesktopSessionImpl;
-  "ossys:sync/semaphores@0.2.0": SyncSemaphoresImpl;
-  "ossys:sync/regions@0.2.0": SyncRegionsImpl;
+  "ossys:sync/semaphores@0.3.0": SyncSemaphoresImpl;
+  "ossys:sync/regions@0.3.0": SyncRegionsImpl;
+  "ossys:sync/events@0.3.0": SyncEventsImpl;
+  "ossys:sync/ipc@0.3.0": SyncIpcImpl;
   "ossys:system/env@1.1.0": SystemEnvImpl;
   "ossys:system/supervisor@1.1.0": SystemSupervisorImpl;
   "ossys:desktop/windows@0.1.0": DesktopWindowsImpl;

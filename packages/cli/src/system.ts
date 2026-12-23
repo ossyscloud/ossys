@@ -88,9 +88,9 @@ export async function boot(options: SystemOptions = {}): Promise<System> {
     modules: { nodefs: nodeFs(mounts) },
   });
   const failed = await kernel.boot([
-    ["fileswitch", ["/=httpfs,ro /home=ramfs /tmp=tmpfs /dev=devfs /proc=procfs", ...mounts.map((m, i) => `${m.at}=node${i}${m.readOnly ? ",ro" : ""}`), who].join(" ")],
+    ["fileswitch", ["/=httpfs,ro /home=ramfs /tmp=tmpfs /var/tmp=tmpfs /run=run /dev=devfs /proc=procfs", ...mounts.map((m, i) => `${m.at}=node${i}${m.readOnly ? ",ro" : ""}`), who].join(" ")],
     ["httpfs", `${image.href} groups=${formatGroups(groups)}`],
-    ["memfs", "ramfs=1g tmpfs=256m"],
+    ["memfs", "ramfs=1g tmpfs=256m run=16m"],
     "console",
     "devfs",
     ["procfs", who],

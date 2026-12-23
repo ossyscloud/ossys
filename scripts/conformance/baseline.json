@@ -54,22 +54,16 @@
   "status": "pass"
  },
  "functional/ipc_msg": {
-  "status": "fail",
-  "class": "c",
-  "step": "NOT IN THE PLAN",
-  "note": "System V IPC (msgget, semget, shmget...) is absent"
+  "status": "pass"
  },
  "functional/ipc_sem": {
-  "status": "fail",
-  "class": "c",
-  "step": "NOT IN THE PLAN",
-  "note": "System V IPC (msgget, semget, shmget...) is absent"
+  "status": "pass"
  },
  "functional/ipc_shm": {
   "status": "fail",
   "class": "c",
   "step": "NOT IN THE PLAN",
-  "note": "System V IPC (msgget, semget, shmget...) is absent"
+  "note": "System V shared memory (shmget, shmat): processes share no memory; a gap the owner keeps (23 Dec 2026), as shared mmap and /dev/shm. Message queues and semaphores are the Sync module's (ipc_msg, ipc_sem pass)"
  },
  "functional/mbc": {
   "status": "pass"
@@ -97,7 +91,7 @@
   "status": "fail",
   "class": "c",
   "step": "NOT IN THE PLAN",
-  "note": "threads work (29 Nov 2026); the shm_open case fails because there is no /dev/shm: the open fails, the test prints, and printing is a cancellation point"
+  "note": "threads work (29 Nov 2026); the shm_open case fails because there is no /dev/shm (shared memory, a gap the owner keeps, 23 Dec 2026): the open fails, the test prints, and printing is a cancellation point"
  },
  "functional/pthread_cond": {
   "status": "pass",
@@ -1267,47 +1261,34 @@
   "status": "pass"
  },
  "sweep/files#files/exists:/dev/fd": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: /dev/fd, /dev/stdin, /dev/stdout, /dev/stderr are links into /proc/self/fd (plan: after links; the personality could answer them now, as it does /proc/self))"
+  "status": "pass"
  },
  "sweep/files#files/exists:/dev/ptmx": {
-  "status": "pass",
-  "class": "c",
-  "step": "5",
-  "note": "passes since 29 Nov 2026, Unix sockets and ptys (it failed because: pseudo-terminals)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/dev/pts": {
-  "status": "pass",
-  "class": "c",
-  "step": "5",
-  "note": "passes since 29 Nov 2026, Unix sockets and ptys (it failed because: pseudo-terminals)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/dev/shm": {
   "status": "fail",
   "class": "c",
   "step": "NOT IN THE PLAN",
-  "note": "no /dev/shm (POSIX shared memory, sem_open)"
+  "note": "no /dev/shm: POSIX shared memory is a gap the owner keeps (23 Dec 2026)"
  },
  "sweep/files#files/exists:/dev/stderr": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: /dev/fd, /dev/stdin, /dev/stdout, /dev/stderr are links into /proc/self/fd (plan: after links; the personality could answer them now, as it does /proc/self))"
+  "status": "pass"
  },
  "sweep/files#files/exists:/dev/stdin": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: /dev/fd, /dev/stdin, /dev/stdout, /dev/stderr are links into /proc/self/fd (plan: after links; the personality could answer them now, as it does /proc/self))"
+  "status": "pass"
  },
  "sweep/files#files/exists:/dev/stdout": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: /dev/fd, /dev/stdin, /dev/stdout, /dev/stderr are links into /proc/self/fd (plan: after links; the personality could answer them now, as it does /proc/self))"
+  "status": "pass"
  },
  "sweep/files#files/exists:/dev/tty": {
   "status": "pass"
  },
  "sweep/files#files/exists:/etc/fstab": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/etc/group": {
   "status": "pass"
@@ -1321,34 +1302,26 @@
  "sweep/files#files/exists:/etc/ld.so.conf": {
   "status": "fail",
   "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "step": "left out",
+  "note": "left out on purpose (23 Dec 2026): neither musl's dynamic loader nor OSSys's reads it (OSSys's searches LD_LIBRARY_PATH, /lib, /usr/local/lib)"
  },
  "sweep/files#files/exists:/etc/localtime": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/etc/mtab": {
   "status": "pass"
  },
  "sweep/files#files/exists:/etc/nsswitch.conf": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+  "status": "pass"
  },
  "sweep/files#files/exists:/etc/passwd": {
   "status": "pass"
  },
  "sweep/files#files/exists:/etc/profile": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/etc/protocols": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+  "status": "pass"
  },
  "sweep/files#files/exists:/etc/resolv.conf": {
   "status": "pass"
@@ -1357,38 +1330,31 @@
   "status": "pass"
  },
  "sweep/files#files/exists:/etc/shells": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+  "status": "pass"
  },
  "sweep/files#files/exists:/etc/termcap": {
   "status": "pass"
  },
  "sweep/files#files/exists:/etc/timezone": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/home": {
   "status": "pass"
  },
  "sweep/files#files/exists:/lib": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/mnt": {
   "status": "fail",
   "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "step": "left out",
+  "note": "left out on purpose (23 Dec 2026): the image is read-only and holds no empty directory, nothing installs there, and mounts go anywhere (Configure > Storage)"
  },
  "sweep/files#files/exists:/opt": {
   "status": "fail",
   "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "step": "left out",
+  "note": "left out on purpose (23 Dec 2026): the image is read-only and holds no empty directory, and nothing installs there (ports install under /usr)"
  },
  "sweep/files#files/exists:/proc/cpuinfo": {
   "status": "pass"
@@ -1406,10 +1372,7 @@
   "status": "pass"
  },
  "sweep/files#files/exists:/proc/self/environ": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/proc/self/exe": {
   "status": "pass"
@@ -1418,10 +1381,7 @@
   "status": "pass"
  },
  "sweep/files#files/exists:/proc/self/maps": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/proc/self/mounts": {
   "status": "pass"
@@ -1435,14 +1395,11 @@
  "sweep/files#files/exists:/root": {
   "status": "fail",
   "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "step": "left out",
+  "note": "left out on purpose (23 Dec 2026): every process runs as the one user, whose home is /home; root's home in /etc/passwd is /"
  },
  "sweep/files#files/exists:/run": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/sys": {
   "status": "pass"
@@ -1451,52 +1408,31 @@
   "status": "pass"
  },
  "sweep/files#files/exists:/usr/bin": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+  "status": "pass"
  },
  "sweep/files#files/exists:/usr/bin/env": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+  "status": "pass"
  },
  "sweep/files#files/exists:/usr/bin/sh": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: a file or directory programs expect that the image lacks: add to the image (packages/image/root))"
+  "status": "pass"
  },
  "sweep/files#files/exists:/usr/include": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/usr/lib": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/usr/local": {
-  "status": "pass",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "passes only because the harness makes /usr/local/lib for the dlopen tests' libraries (21 Dec 2026); the image itself still lacks the directory"
+  "status": "pass"
  },
  "sweep/files#files/exists:/usr/share/zoneinfo": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/var": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/exists:/var/tmp": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "a file or directory programs expect that the image lacks: add to the image (packages/image/root)"
+  "status": "pass"
  },
  "sweep/files#files/fallocate": {
   "status": "pass",
@@ -1689,7 +1625,7 @@
   "status": "fail",
   "class": "c",
   "step": "NOT IN THE PLAN",
-  "note": "MemFS keeps holes as zeros (st_blocks counts them)"
+  "note": "MemFS keeps a file as one array, holes as zeros, so st_blocks counts them honestly; holes would take MemFS keeping files in pieces and a blocks field in fs's stat record (23 Dec 2026)"
  },
  "sweep/files#files/sparse-reads-zero": {
   "status": "pass"
@@ -1760,6 +1696,63 @@
   "status": "pass"
  },
  "sweep/files#files/write-read-3MiB": {
+  "status": "pass"
+ },
+ "sweep/ipc": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq-nonblock-EAGAIN": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq-open-after-unlink": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq-poll-empty": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq-poll-wakes-for-another-process": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq-priority-order": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_getattr": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_notify-signal": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_open": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_open-EXCL-EEXIST": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_receive-short-EMSGSIZE": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_send-long-EMSGSIZE": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_timedreceive-ETIMEDOUT": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_timedsend-full-ETIMEDOUT": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_unlink": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/msgrcv-EINTR-by-timer": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/msgrcv-removed-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/sem-undo-at-exit": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/semtimedop-EAGAIN": {
   "status": "pass"
  },
  "sweep/mem": {
@@ -2061,7 +2054,7 @@
   "status": "fail",
   "class": "a",
   "step": "NOT IN THE PLAN",
-  "note": "uname says 'ossys', not 'Linux' (a decision to take, not a bug)"
+  "note": "uname says 'ossys', not 'Linux': decided (the owner), left failing on purpose"
  },
  "sweep/proc#signal/SA_NOCLDSTOP-no-signal-on-stop": {
   "status": "pass",
@@ -2335,7 +2328,7 @@
   "status": "fail",
   "class": "c",
   "step": "NOT IN THE PLAN",
-  "note": "a wild write in WebAssembly is not an error: memory is flat (no guard page at 0)"
+  "note": "a wild write in WebAssembly is not an error: memory is flat, address 0 is the far end of the stack (--stack-first), and a check would be one on every store (23 Dec 2026)"
  },
  "sweep/proc#wait/orphan-completes": {
   "status": "pass"
@@ -2406,7 +2399,7 @@
   "status": "fail",
   "class": "c",
   "step": "NOT IN THE PLAN",
-  "note": "the kernel's pipes hold a fixed 64 KiB: F_GETPIPE_SZ says so, asking for more is EPERM"
+  "note": "the kernel's pipes hold a fixed 64 KiB: F_GETPIPE_SZ says so, asking for more is EPERM; a settable capacity would be a change to the kernel core's pipe (23 Dec 2026)"
  },
  "sweep/sys#fcntl/bad-cmd-EINVAL": {
   "status": "pass"
@@ -2712,13 +2705,10 @@
   "status": "fail",
   "class": "d",
   "step": "-",
-  "note": "TZ=EST5EDT without a rule reads as daylight time all year: musl's own default, not looked into further"
+  "note": "TZ=EST5EDT without a rule: musl leaves both transition rules zero (__tz.c), both on 1 January at 00:00; in UTC the start moves by the standard offset and the end by the daylight one, so only that hour is standard time and the rest daylight. POSIX leaves a missing rule to the implementation (glibc uses the US rule). musl's own, not the port's"
  },
  "sweep/time#time/TZ-zoneinfo-name": {
-  "status": "fail",
-  "class": "a",
-  "step": "NOT IN THE PLAN",
-  "note": "time-zone files: a name such as Europe/London is not understood (zones.ts maps the browser's zone to a POSIX rule)"
+  "status": "pass"
  },
  "sweep/time#time/adjtimex": {
   "status": "pass"
@@ -2808,16 +2798,34 @@
   "status": "pass"
  },
  "sweep/time#time/epoll_create1": {
-  "status": "pass",
-  "class": "c",
-  "step": "2",
-  "note": "eventfd, timerfd (step 2); epoll (step 4); signalfd NOT IN THE PLAN"
+  "status": "pass"
  },
  "sweep/time#time/eventfd": {
-  "status": "fail",
-  "class": "c",
-  "step": "2",
-  "note": "eventfd, timerfd (step 2); epoll (step 4); signalfd NOT IN THE PLAN"
+  "status": "pass"
+ },
+ "sweep/time#time/eventfd-across-fork": {
+  "status": "pass"
+ },
+ "sweep/time#time/eventfd-cloexec": {
+  "status": "pass"
+ },
+ "sweep/time#time/eventfd-nonblock-EAGAIN": {
+  "status": "pass"
+ },
+ "sweep/time#time/eventfd-poll-writable-not-readable": {
+  "status": "pass"
+ },
+ "sweep/time#time/eventfd-proc-fd": {
+  "status": "pass"
+ },
+ "sweep/time#time/eventfd-roundtrip": {
+  "status": "pass"
+ },
+ "sweep/time#time/eventfd-semaphore": {
+  "status": "pass"
+ },
+ "sweep/time#time/eventfd-write-max-EINVAL": {
+  "status": "pass"
  },
  "sweep/time#time/getrusage-utime": {
   "status": "pass"
@@ -2826,10 +2834,7 @@
   "status": "pass"
  },
  "sweep/time#time/inotify_init1": {
-  "status": "pass",
-  "class": "c",
-  "step": "7",
-  "note": "change events"
+  "status": "pass"
  },
  "sweep/time#time/monotonic-advances-over-usleep": {
   "status": "pass"
@@ -2841,8 +2846,7 @@
   "status": "pass"
  },
  "sweep/time#time/nanosleep-negative-EINVAL": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: nanosleep does not check its argument)"
+  "status": "pass"
  },
  "sweep/time#time/realtime-is-this-century": {
   "status": "pass"
@@ -2851,26 +2855,64 @@
   "status": "pass"
  },
  "sweep/time#time/signalfd": {
-  "status": "fail",
-  "class": "c",
-  "step": "2",
-  "note": "eventfd, timerfd (step 2); epoll (step 4); signalfd NOT IN THE PLAN"
+  "status": "pass"
+ },
+ "sweep/time#time/signalfd-epoll": {
+  "status": "pass"
+ },
+ "sweep/time#time/signalfd-epoll-empty-after-read": {
+  "status": "pass"
+ },
+ "sweep/time#time/signalfd-nonblock-EAGAIN": {
+  "status": "pass"
+ },
+ "sweep/time#time/signalfd-poll-beside-pipe": {
+  "status": "pass"
+ },
+ "sweep/time#time/signalfd-poll-wakes": {
+  "status": "pass"
+ },
+ "sweep/time#time/signalfd-proc-fd": {
+  "status": "pass"
+ },
+ "sweep/time#time/signalfd-read-siginfo": {
+  "status": "pass"
+ },
+ "sweep/time#time/signalfd-read-takes-it": {
+  "status": "pass"
+ },
+ "sweep/time#time/signalfd-select": {
+  "status": "pass"
  },
  "sweep/time#time/sleep-1s": {
   "status": "pass"
  },
  "sweep/time#time/timer_create-SIGEV_SIGNAL": {
-  "status": "pass",
-  "note": "passes since 29 Nov 2026 (it failed because: timers)"
+  "status": "pass"
  },
  "sweep/time#time/timer_settime-fires": {
   "status": "pass"
  },
+ "sweep/time#time/timerfd-abstime-realtime": {
+  "status": "pass"
+ },
+ "sweep/time#time/timerfd-disarm": {
+  "status": "pass"
+ },
+ "sweep/time#time/timerfd-epoll": {
+  "status": "pass"
+ },
+ "sweep/time#time/timerfd-interval-count": {
+  "status": "pass"
+ },
+ "sweep/time#time/timerfd-write-EINVAL": {
+  "status": "pass"
+ },
  "sweep/time#time/timerfd_create": {
-  "status": "fail",
-  "class": "c",
-  "step": "2",
-  "note": "eventfd, timerfd (step 2); epoll (step 4); signalfd NOT IN THE PLAN"
+  "status": "pass"
+ },
+ "sweep/time#time/timerfd_gettime": {
+  "status": "pass"
  },
  "sweep/time#time/times": {
   "status": "pass"

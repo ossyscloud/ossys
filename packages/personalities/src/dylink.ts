@@ -204,6 +204,11 @@ export class Linker {
     return index;
   }
 
+  /** Where each library loaded has its memory (its data and bss), for /proc/self/maps. */
+  places(): { path: string; base: number; size: number }[] {
+    return this.#libs.filter((l) => l.saved.memorySize > 0).map((l) => ({ path: l.saved.path, base: l.saved.memoryBase, size: l.saved.memorySize }));
+  }
+
   /** dladdr: the library (or the program) an address of a function or datum is in, and the symbol at or below it. */
   addr(value: number): { file: string; base: number; name?: string; at?: number } | null {
     for (const lib of this.#libs) {

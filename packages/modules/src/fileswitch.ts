@@ -118,8 +118,18 @@ class FileSwitch {
   /** Those groups' gids, for userBits. */
   get gids(): number[] { return this.groups.map((g) => g.gid); }
 
+  /** The mounts its argument named, as /etc/fstab lists them: what is mounted at the start. */
+  readonly bootMounts: Mount[] = [];
+  /** The time zone /etc/localtime and /etc/timezone name: the one Configure chose (the Wimp says), else the browser's. */
+  zone: string | null = null;
+  /** A zone's name as the tz database has it (Europe/London), or UTC: what Intl says where nobody has said otherwise. */
+  get zoneName(): string {
+    const name = this.zone ?? (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return "UTC"; } })();
+    return name && ZONE_NAME.test(name) && !name.split("/").includes("..") ? name : "UTC";
+  }
+
   /** The files of /etc made up here (see MADE). */
-  get made(): Map<string, bigint> { return this.user ? MADE : MTAB_ONLY; }
+  get made(): Map<string, bigint> { return this.user ? MADE : MADE_ALWAYS; }
   /** Whether a path is one of them. */
   isMade(path: string[]): boolean { return path.length === 2 && path[0] === "etc" && this.made.has(path[1]!); }
 
@@ -211,8 +221,15 @@ const MTAB_PATH = ["etc", "mtab"];
  * once it has been told who is using OSSys, the users and groups: root, and that
  * user, with a group of their own. (Not told, the image's own files say the same of `user`, 1000.)
  */
-const MADE = new Map([["mtab", 0x7fff_0001n], ["passwd", 0x7fff_0002n], ["group", 0x7fff_0003n]]);
-const MTAB_ONLY = new Map([["mtab", 0x7fff_0001n]]);
+const MADE_ALWAYS = new Map([["mtab", 0x7fff_0001n], ["fstab", 0x7fff_0004n], ["timezone", 0x7fff_0005n], ["localtime", 0x7fff_0006n]]);
+const MADE = new Map([...MADE_ALWAYS, ["passwd", 0x7fff_0002n], ["group", 0x7fff_0003n]]);
+/**
+ * /etc/localtime is a symbolic link to the zone's file in the tz database (/usr/share/zoneinfo, the tzdata port),
+ * as on Linux, so that readlink names the zone; /etc/timezone holds its name. Both follow the zone the
+ * desktop is in (FileSwitch.zone), made up each time they are looked at.
+ */
+const ZONEINFO = "/usr/share/zoneinfo/";
+const ZONE_NAME = /^[A-Za-z0-9_+-]+(\/[A-Za-z0-9_+-]+){0,3}$/;
 
 /** A file made up when it was opened (the mount table, passwd, group), fixed from then on. */
 class MadeFile implements FsDescriptorImpl {
@@ -327,6 +344,7 @@ class TreeDir implements FsDescriptorImpl {
 
   /** The first link on a planned path, as its filing system says (`inval`: none; a filing system that keeps none has none). */
   #readLink(p: Plan): Promise<Result<FsLinkFound, FsErrno>> {
+    if (this.#fsw.isMade(p.abs)) return Promise.resolve(p.abs[1] === "localtime" ? ok({ at: p.names.length, target: ZONEINFO + this.#fsw.zoneName }) : err("inval"));
     const root = p.at!.root;
     return optional(() => root.readLinkAtAsync(p.rel), async () => {
       const st = await guard(root.statAtAsync(p.rel));
@@ -340,16 +358,22 @@ class TreeDir implements FsDescriptorImpl {
     const gecos = u.name === "guest" ? "OSSys guest" : u.name;
     const text = name === "passwd" ? `root:x:0:0:root:/:/bin/bash\n${u.name}:x:${u.uid}:${u.gid}:${gecos}:/home:/bin/bash\n`
       : name === "group" ? `root:x:0:\n${u.name}:x:${u.gid}:\n${this.#fsw.groups.map((g) => `${g.name}:x:${g.gid}:${u.name}\n`).join("")}nogroup:x:${NO_GROUP}:\n`
+      : name === "timezone" ? `${this.#fsw.zoneName}\n`
+      : name === "fstab" ? await this.#mtab(true)
       : await this.#mtab();
     return new MadeFile(text, MADE.get(name)!);
   }
 
-  /** The mount table as it is now (see MTAB_PATH). */
-  async #mtab(): Promise<string> {
+  /**
+   * The mount table as it is now (see MTAB_PATH); or, `boot`, /etc/fstab: the mounts made at the start, whatever
+   * has been mounted or taken away since (Configure's Storage, *mount), in the same form.
+   */
+  async #mtab(boot = false): Promise<string> {
     const rows: MountRow[] = [];
-    for (const m of this.#fsw.mounts) {
+    for (const m of boot ? this.#fsw.bootMounts : this.#fsw.mounts) {
       const root = this.#fsw.roots.get(m.filesystem);
-      if (!root) continue; // not loaded: nothing is there
+      if (!root && !boot) continue; // not loaded: nothing is there
+      if (!root) { rows.push({ path: show(m.path), fsType: m.filesystem, label: m.filesystem, readOnly: m.readOnly, dev: 0n }); continue; }
       const info = await guard(root.statFsAsync());
       rows.push({
         path: show(m.path), fsType: info.ok ? info.value.fsType : m.filesystem, label: info.ok ? info.value.label : m.filesystem,
@@ -361,7 +385,10 @@ class TreeDir implements FsDescriptorImpl {
 
   /** The stat of what a planned path names, without following a link at its end. */
   async #statPlan(p: Plan): Promise<Result<FsStat, FsErrno>> {
-    if (this.#fsw.isMade(p.abs)) return (await this.#made(p.abs)).stat();
+    if (this.#fsw.isMade(p.abs)) {
+      if (p.abs[1] === "localtime") return ok({ kind: "symlink", size: BigInt(ZONEINFO.length + this.#fsw.zoneName.length), mtimeNs: 0n, mode: 0o777, ino: MADE.get("localtime")!, dev: VIRTUAL_DEV, nlink: 1 });
+      return (await this.#made(p.abs)).stat();
+    }
     const below = this.#fsw.mountNamesIn(p.abs).length > 0;
     if (!p.at) return below ? ok(VIRTUAL_DIR) : err("noent");
     const r = await guard(p.at.root.statAtAsync(p.rel));
@@ -517,7 +544,7 @@ class TreeDir implements FsDescriptorImpl {
     if (this.#path.length === 1 && this.#path[0] === MTAB_PATH[0] && at) {
       for (const [name, ino] of this.#fsw.made) {
         const i = entries.findIndex((e) => e.name === name);
-        const entry = { name, kind: "regular" as const, ino };
+        const entry = { name, kind: name === "localtime" ? "symlink" as const : "regular" as const, ino };
         if (i >= 0) entries[i] = entry; else entries.push(entry);
       }
     }
@@ -638,8 +665,10 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.8.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.8.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.8.0", "ossys:fs/locks@0.8.0"], imports: [],
+    // The zone Configure chose, from the Wimp, for /etc/localtime and /etc/timezone.
+    events: ["ossys:system/time-zone"],
     commands: [
       { name: "mounts", syntax: "*mounts", help: "Lists what is mounted where." },
       { name: "mount", syntax: "*mount <path> <filing system> [ro]", help: "Mounts a filing system at a path.", trusted: true },
@@ -699,6 +728,7 @@ export default {
       const [filesystem = "", option] = rest.split(",");
       if (!mount(path, filesystem, option === "ro").ok) throw new Error(`bad boot mount '${spec}'`);
     }
+    fsw.bootMounts.push(...fsw.mounts);
 
     return {
       exports: {
@@ -734,6 +764,10 @@ export default {
         },
         // Advisory locks, for every filing system, by file identity.
         "ossys:fs/locks@0.8.0": createLocks(),
+      },
+      event(topic, payload) {
+        if (topic === "ossys:system/time-zone") fsw.zone = new TextDecoder().decode(payload) || null;
+        return false;
       },
       async command(name, tail, out) {
         const [a = "", b = "", c = ""] = tail.split(/\s+/);

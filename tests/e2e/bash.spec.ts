@@ -52,7 +52,7 @@ test("boots through the Supervisor into bash, and back when bash exits", async (
   // The recovery console still works, and bash can be started again from it.
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
-  await expect(consoleText(page)).toHaveText(/\/home {2}ramfs {10}MemFS\n[^]*\*$/);
+  await expect(consoleText(page)).toHaveText(/\/home {5}ramfs {10}MemFS\n[^]*\*$/);
   await page.keyboard.type("bash");
   await page.keyboard.press("Enter");
   await expect(consoleText(page)).toHaveText(/\$ $/);
@@ -65,7 +65,7 @@ test("boots through the Supervisor into bash, and back when bash exits", async (
 test("ls / | grep sys", async ({ page }) => {
   await boot(page);
   expect(await sh(page, "ls / | grep sys")).toBe("sys\n");
-  expect(await sh(page, "ls /")).toBe("apps  bin  dev  etc  home  host  proc  sys  tmp  usr\n");
+  expect(await sh(page, "ls /")).toBe("apps  bin  dev  etc  home  host  lib  proc  run  sys  tmp  usr  var\n");
   expect(await sh(page, "cat /sys/version")).toMatch(/^OSSys 1\.3\.5(_\d+)?\n$/);
 });
 
@@ -222,7 +222,7 @@ test("Python runs, with the ossys package", async ({ page }) => {
   expect(await sh(page, `python -c "import sys, json; print(json.dumps([sys.version_info[0], sys.platform]))"`)).toBe('[3, "linux"]\n');
   expect(await sh(page, `echo 'print(sum(range(101)))' > sum.py && python sum.py`)).toBe("5050\n");
   expect(await sh(page, `python -c "import subprocess; print(subprocess.run(['ls', '/'], capture_output=True, text=True).stdout.split())"`))
-    .toBe("['apps', 'bin', 'dev', 'etc', 'home', 'host', 'proc', 'sys', 'tmp', 'usr']\n");
+    .toBe("['apps', 'bin', 'dev', 'etc', 'home', 'host', 'lib', 'proc', 'run', 'sys', 'tmp', 'usr', 'var']\n");
   // Pipes work both ways between Python and the shell.
   expect(await sh(page, `seq 1 5 | python -c "import sys; print(sum(int(l) for l in sys.stdin))" | cat -n`)).toMatch(/^\s+1\s+15\n$/);
 
@@ -290,21 +290,24 @@ test("supervisor gives a Supervisor prompt from bash, and exit returns to bash",
 test("df, stat -f and the mount table report the image, /home and /tmp as they are", async ({ page }) => {
   test.setTimeout(90_000);
   await boot(page);
-  expect(await sh(page, "cat /etc/mtab")).toBe("image / httpfs ro,nosuid 0 0\nramfs /home memfs rw,nosuid 0 0\ntmpfs /tmp memfs rw,nosuid 0 0\ndevfs /dev devfs rw,nosuid 0 0\nproc /proc proc rw,nosuid 0 0\nhost /host hostfs rw,nosuid 0 0\n");
+  expect(await sh(page, "cat /etc/mtab")).toBe("image / httpfs ro,nosuid 0 0\nramfs /home memfs rw,nosuid 0 0\ntmpfs /tmp memfs rw,nosuid 0 0\ntmpfs /var/tmp memfs rw,nosuid 0 0\nrun /run memfs rw,nosuid 0 0\ndevfs /dev devfs rw,nosuid 0 0\nproc /proc proc rw,nosuid 0 0\nhost /host hostfs rw,nosuid 0 0\n");
   const table = await sh(page, "df -TP");
   const rows = new Map(table.trim().split("\n").slice(1).map((l) => [l.trim().split(/\s+/).at(-1)!, l.trim().split(/\s+/)]));
-  expect([...rows.keys()].sort()).toEqual(["/", "/home", "/tmp"]);
+  // (/var/tmp is /tmp's volume again: df lists it once.)
+  expect([...rows.keys()].sort()).toEqual(["/", "/home", "/run", "/tmp"]);
   expect(rows.get("/")!.slice(0, 2)).toEqual(["image", "httpfs"]);
   // The image is all used, and has nothing free; the volumes are a gigabyte and 256 MiB.
   expect(rows.get("/")![4]).toBe("0");
   expect(Number(rows.get("/")![3])).toBe(Number(rows.get("/")![2]));
   expect(rows.get("/home")!.slice(2, 5)).toEqual(["1048576", "0", "1048576"]);
   expect(rows.get("/tmp")![2]).toBe("262144");
+  expect(rows.get("/run")!.slice(0, 3)).toEqual(["run", "memfs", "16384"]);
   expect(await sh(page, "df -h /home /tmp /bin")).toMatch(/^Filesystem +Size +Used +Avail +Use% +Mounted on\nramfs +1\.0G +0 +1\.0G +0% \/home\ntmpfs +256M +[\d.]+K? +\S+ +\d+% \/tmp\nimage +\d+\S* +\d+\S* +0 +100% \/\n$/);
   expect(await sh(page, "stat -f -c '%T %S %l' /home /bin")).toBe("tmpfs 4096 255\nUNKNOWN (0x48544653) 4096 255\n");
   expect(await sh(page, "head -c 3000000 /dev/zero > /home/z; df -P /home | tail -n 1 | tr -s ' ' | cut -d' ' -f3; rm /home/z")).toBe("2932\n");
-  const devs = (await sh(page, "stat -c %d / /home /tmp /dev")).trim().split("\n");
-  expect(new Set(devs).size).toBe(4);
+  const devs = (await sh(page, "stat -c %d / /home /tmp /dev /run /var/tmp")).trim().split("\n");
+  expect(new Set(devs).size).toBe(5);
+  expect(devs[5]).toBe(devs[2]);
   expect(await sh(page, "/bin/python -c 'import os, shutil; print(shutil.disk_usage(\"/home\").total, os.statvfs(\"/bin\").f_flag & os.ST_RDONLY)' 2>&1 | tail -n 1")).toBe("1073741824 1\n");
 });
 
@@ -324,13 +327,13 @@ test("/proc shows the system's own state: uptime, the process itself, the mounts
   expect(await sh(page, "grep MemTotal /proc/meminfo")).toBe("MemTotal:       1048576 kB\n");
   // The mounts, with the device numbers stat gives; df takes its table from them.
   const info = (await sh(page, "cat /proc/self/mountinfo")).trim().split("\n").map((l) => l.split(" "));
-  expect(info.map((l) => l[4])).toEqual(["/", "/home", "/tmp", "/dev", "/proc", "/host"]);
-  expect(info.map((l) => l.slice(7, 9).join(" "))).toEqual(["httpfs image", "memfs ramfs", "memfs tmpfs", "devfs devfs", "proc proc", "hostfs host"]);
-  const devs = (await sh(page, "stat -c %d / /home /tmp /dev /proc /host")).trim().split("\n");
+  expect(info.map((l) => l[4])).toEqual(["/", "/home", "/tmp", "/var/tmp", "/run", "/dev", "/proc", "/host"]);
+  expect(info.map((l) => l.slice(7, 9).join(" "))).toEqual(["httpfs image", "memfs ramfs", "memfs tmpfs", "memfs tmpfs", "memfs run", "devfs devfs", "proc proc", "hostfs host"]);
+  const devs = (await sh(page, "stat -c %d / /home /tmp /var/tmp /run /dev /proc /host")).trim().split("\n");
   expect(info.map((l) => l[2]!.split(":")[1])).toEqual(devs);
   expect(await sh(page, "cat /proc/mounts")).toBe(await sh(page, "cat /etc/mtab"));
   const rows = (await sh(page, "df -TP")).trim().split("\n").slice(1).map((l) => l.trim().split(/\s+/));
-  expect(rows.map((r) => r.at(-1)).sort()).toEqual(["/", "/home", "/tmp"]);
+  expect(rows.map((r) => r.at(-1)).sort()).toEqual(["/", "/home", "/run", "/tmp"]);
   expect(await sh(page, "stat -f -c %T /proc")).toBe("proc\n");
   // Python and the C test see the same.
   expect(await sh(page, "/bin/python -c 'import os; print(os.cpu_count() >= 1, os.readlink(\"/proc/self/exe\"), sorted(os.listdir(\"/proc/self/fd\"))[:3])'")).toBe("True /bin/python ['0', '1', '2']\n");

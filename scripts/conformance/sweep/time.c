@@ -8,6 +8,9 @@
 #include <sys/inotify.h>
 #include <sys/signalfd.h>
 #include <sys/timex.h>
+#include <sys/select.h>
+#include <poll.h>
+#include <stdint.h>
 
 static long long ms(struct timespec a, struct timespec b) { return (b.tv_sec - a.tv_sec) * 1000LL + (b.tv_nsec - a.tv_nsec) / 1000000; }
 static volatile int got; static void h1(int s) { got++; }
@@ -48,6 +51,42 @@ int main(void) {
   { int fd = epoll_create1(0); PROBE("epoll_create1", fd >= 0, "fd %d errno %d", fd, errno); if (fd >= 0) close(fd); }
   { int fd = inotify_init1(0); PROBE("inotify_init1", fd >= 0, "fd %d errno %d", fd, errno); if (fd >= 0) close(fd); }
   { sigset_t m; sigemptyset(&m); sigaddset(&m, SIGUSR2); int fd = signalfd(-1, &m, 0); PROBE("signalfd", fd >= 0, "fd %d errno %d", fd, errno); if (fd >= 0) close(fd); }
+  /* eventfd, timerfd and signalfd in use: poll, select, epoll, fork, close-on-exec */
+  { int fd = eventfd(0, EFD_NONBLOCK | EFD_SEMAPHORE | EFD_CLOEXEC); uint64_t v = 0; r = read(fd, &v, 8); PROBE("eventfd-nonblock-EAGAIN", r < 0 && errno == EAGAIN, "r %d errno %d", r, errno);
+    PROBE("eventfd-cloexec", fd >= 0 && (fcntl(fd, F_GETFD) & FD_CLOEXEC), "fd %d", fd);
+    v = 2; write(fd, &v, 8); uint64_t a1 = 0, a2 = 0; read(fd, &a1, 8); read(fd, &a2, 8); r = read(fd, &v, 8); PROBE("eventfd-semaphore", a1 == 1 && a2 == 1 && r < 0 && errno == EAGAIN, "%llu %llu r %d", (unsigned long long)a1, (unsigned long long)a2, r);
+    struct pollfd pf = {fd, POLLIN | POLLOUT, 0}; r = poll(&pf, 1, 0); PROBE("eventfd-poll-writable-not-readable", r == 1 && pf.revents == POLLOUT, "r %d revents %x", r, pf.revents);
+    char link[64] = "", path[48]; snprintf(path, sizeof path, "/proc/self/fd/%d", fd); readlink(path, link, sizeof link - 1); PROBE("eventfd-proc-fd", strcmp(link, "anon_inode:[eventfd]") == 0, "%s", link);
+    v = 0xffffffffffffffffULL; r = write(fd, &v, 8); PROBE("eventfd-write-max-EINVAL", r < 0 && errno == EINVAL, "r %d errno %d", r, errno); close(fd); }
+  { int fd = eventfd(0, 0); pid_t p = fork(); if (p == 0) { usleep(30000); uint64_t v = 7; write(fd, &v, 8); _exit(0); }
+    uint64_t v = 0; r = read(fd, &v, 8); waitpid(p, 0, 0); PROBE("eventfd-across-fork", r == 8 && v == 7, "r %d v %llu", r, (unsigned long long)v); close(fd); }
+  { int fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK); struct itimerspec its = {{0, 20000000}, {0, 20000000}}, cur; uint64_t n = 0;
+    r = timerfd_settime(fd, 0, &its, 0); usleep(110000); read(fd, &n, 8); PROBE("timerfd-interval-count", r == 0 && n >= 3 && n <= 7, "r %d count %llu", r, (unsigned long long)n);
+    r = timerfd_gettime(fd, &cur); PROBE("timerfd_gettime", r == 0 && cur.it_interval.tv_nsec == 20000000 && cur.it_value.tv_sec == 0 && cur.it_value.tv_nsec > 0 && cur.it_value.tv_nsec <= 20000000, "r %d interval %ld value %ld", r, cur.it_interval.tv_nsec, cur.it_value.tv_nsec);
+    struct itimerspec once = {{0, 0}, {0, 30000000}}; timerfd_settime(fd, 0, &once, 0); r = read(fd, &n, 8); int e = errno; int ep = epoll_create1(0); struct epoll_event ev = {EPOLLIN, {.fd = fd}}, out; epoll_ctl(ep, EPOLL_CTL_ADD, fd, &ev);
+    clock_gettime(CLOCK_MONOTONIC, &a); int k = epoll_wait(ep, &out, 1, 1000); clock_gettime(CLOCK_MONOTONIC, &b);
+    PROBE("timerfd-epoll", r < 0 && e == EAGAIN && k == 1 && out.data.fd == fd && ms(a, b) < 300, "r %d errno %d k %d took %lld ms", r, e, k, ms(a, b));
+    struct itimerspec off = {{0, 0}, {0, 0}}; timerfd_settime(fd, 0, &its, 0); timerfd_settime(fd, 0, &off, &cur); struct pollfd pf = {fd, POLLIN, 0}; k = poll(&pf, 1, 60);
+    PROBE("timerfd-disarm", k == 0 && cur.it_interval.tv_nsec == 20000000, "poll %d old interval %ld", k, cur.it_interval.tv_nsec); close(ep); close(fd);
+    fd = timerfd_create(CLOCK_REALTIME, 0); clock_gettime(CLOCK_REALTIME, &a); its.it_interval.tv_nsec = 0; its.it_value = a; its.it_value.tv_nsec += 30000000; if (its.it_value.tv_nsec >= 1000000000) { its.it_value.tv_sec++; its.it_value.tv_nsec -= 1000000000; }
+    r = timerfd_settime(fd, TFD_TIMER_ABSTIME, &its, 0); n = 0; read(fd, &n, 8); clock_gettime(CLOCK_REALTIME, &b); PROBE("timerfd-abstime-realtime", r == 0 && n == 1 && ms(a, b) >= 25 && ms(a, b) < 200, "r %d n %llu took %lld ms", r, (unsigned long long)n, ms(a, b));
+    r = write(fd, &n, 8); PROBE("timerfd-write-EINVAL", r < 0 && errno == EINVAL, "r %d errno %d", r, errno); close(fd); }
+  { sigset_t m, old; sigemptyset(&m); sigaddset(&m, SIGUSR2); sigprocmask(SIG_BLOCK, &m, &old); int sfd = signalfd(-1, &m, SFD_NONBLOCK); struct signalfd_siginfo si; memset(&si, 0, sizeof si);
+    r = read(sfd, &si, sizeof si); PROBE("signalfd-nonblock-EAGAIN", r < 0 && errno == EAGAIN, "r %d errno %d", r, errno);
+    pid_t parent = getpid(), p = fork(); if (p == 0) { usleep(30000); kill(parent, SIGUSR2); _exit(0); }
+    struct pollfd pf = {sfd, POLLIN, 0}; clock_gettime(CLOCK_MONOTONIC, &a); int k = poll(&pf, 1, 2000); clock_gettime(CLOCK_MONOTONIC, &b); waitpid(p, 0, 0);
+    PROBE("signalfd-poll-wakes", k == 1 && (pf.revents & POLLIN) && ms(a, b) < 1000, "k %d revents %x took %lld ms", k, pf.revents, ms(a, b));
+    r = read(sfd, &si, sizeof si); PROBE("signalfd-read-siginfo", r == sizeof si && si.ssi_signo == SIGUSR2 && si.ssi_pid == (uint32_t)p && si.ssi_code == SI_USER, "r %d signo %u pid %u code %d", r, si.ssi_signo, si.ssi_pid, si.ssi_code);
+    int pp[2]; pipe(pp); p = fork(); if (p == 0) { usleep(30000); kill(parent, SIGUSR2); _exit(0); }
+    struct pollfd two[2] = {{pp[0], POLLIN, 0}, {sfd, POLLIN, 0}}; clock_gettime(CLOCK_MONOTONIC, &a); k = poll(two, 2, 2000); clock_gettime(CLOCK_MONOTONIC, &b); waitpid(p, 0, 0);
+    PROBE("signalfd-poll-beside-pipe", k == 1 && (two[1].revents & POLLIN) && !two[0].revents && ms(a, b) < 1000, "k %d revents %x %x took %lld ms", k, two[0].revents, two[1].revents, ms(a, b));
+    read(sfd, &si, sizeof si); raise(SIGUSR2); fd_set rs; FD_ZERO(&rs); FD_SET(sfd, &rs); struct timeval z = {0, 0}; k = select(sfd + 1, &rs, 0, 0, &z);
+    PROBE("signalfd-select", k == 1 && FD_ISSET(sfd, &rs), "k %d", k);
+    int ep = epoll_create1(0); struct epoll_event ev = {EPOLLIN, {.fd = sfd}}, out; epoll_ctl(ep, EPOLL_CTL_ADD, sfd, &ev); k = epoll_wait(ep, &out, 1, 0);
+    PROBE("signalfd-epoll", k == 1 && out.data.fd == sfd, "k %d", k); read(sfd, &si, sizeof si); k = epoll_wait(ep, &out, 1, 0); PROBE("signalfd-epoll-empty-after-read", k == 0, "k %d", k);
+    sigset_t pend; sigpending(&pend); PROBE("signalfd-read-takes-it", !sigismember(&pend, SIGUSR2), "still pending");
+    char link[64] = "", path[48]; snprintf(path, sizeof path, "/proc/self/fd/%d", sfd); readlink(path, link, sizeof link - 1); PROBE("signalfd-proc-fd", strcmp(link, "anon_inode:[signalfd]") == 0, "%s", link);
+    close(ep); close(pp[0]); close(pp[1]); close(sfd); sigprocmask(SIG_SETMASK, &old, 0); }
   /* TZ */
   { setenv("TZ", "UTC", 1); tzset(); time_t t = 86400 * 365; struct tm tm; localtime_r(&t, &tm); PROBE("TZ-UTC", tm.tm_hour == 0 && tm.tm_year == 71, "hour %d year %d", tm.tm_hour, tm.tm_year);
     setenv("TZ", "EST5EDT", 1); tzset(); localtime_r(&t, &tm); PROBE("TZ-posix-rule", tm.tm_hour == 19, "hour %d", tm.tm_hour);

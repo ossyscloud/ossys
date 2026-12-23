@@ -193,12 +193,24 @@ static const char *home_provider(void) {
   return provider;
 }
 
-/* The MemFS volumes mounted (their mount points), as /etc/mtab lists them; or whether one path is one. */
+/* The MemFS volumes mounted (their mount points), as /etc/mtab lists them; or whether one path is one. A volume
+   mounted at more than one place (/var/tmp is /tmp's) is listed once, at the first: walked again it would be kept
+   twice, and the archive being written in /tmp would be read into itself through the second. */
 static void memory_volumes(struct list *out) {
   FILE *mtab = fopen("/etc/mtab", "r");
   char label[256], at[1024], type[64];
-  while (mtab && fscanf(mtab, "%255s %1023s %63s %*[^\n]", label, at, type) == 3)
-    if (!strcmp(type, "memfs") && (!strcmp(label, "ramfs") || !strcmp(label, "tmpfs"))) list_add(out, at);
+  dev_t seen[16];
+  int nseen = 0;
+  while (mtab && fscanf(mtab, "%255s %1023s %63s %*[^\n]", label, at, type) == 3) {
+    if (strcmp(type, "memfs") || (strcmp(label, "ramfs") && strcmp(label, "tmpfs"))) continue;
+    struct stat st;
+    bool again = false;
+    if (stat(at, &st) == 0) {
+      for (int i = 0; i < nseen; i++) again = again || seen[i] == st.st_dev;
+      if (!again && nseen < (int)(sizeof seen / sizeof *seen)) seen[nseen++] = st.st_dev;
+    }
+    if (!again) list_add(out, at);
+  }
   if (mtab) fclose(mtab);
 }
 
