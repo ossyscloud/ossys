@@ -293,3 +293,138 @@ describe("MemFS size and use", () => {
     expect((await kernel.install(memfs, null, "x=lots")).ok).toBe(false);
   });
 });
+
+describe("MemFS change times", () => {
+  const ns = async (r: FsDescriptor, path: string) => {
+    const s = await r.statAtAsync(path);
+    if (!s.ok) throw new Error(s.error);
+    return { m: s.value.mtimeNs, c: s.value.ctimeNs ?? s.value.mtimeNs };
+  };
+  const later = () => new Promise((r) => setTimeout(r, 3));
+
+  it("moves the change time with every change to a file's details, and the modification time only with its contents", async () => {
+    const f = await open("f", read | write | create);
+    await f.writeAsync(enc("one"));
+    let t = await ns(root, "f");
+    expect(t.c).toBe(t.m);
+    await later();
+    // chmod, a time set in the past, a second name, a rename: each the change time alone.
+    for (const change of [() => root.setModeAtAsync("f", 0o600), () => root.setTimeAtAsync("f", 1_000_000_000n), () => root.linkAtAsync("f", "g"), () => root.renameAtAsync("g", "h"), () => root.unlinkAtAsync("h")]) {
+      const before = await ns(root, "f");
+      await later();
+      expect((await change()).ok).toBe(true);
+      t = await ns(root, "f");
+      expect(t.c).toBeGreaterThan(before.c);
+    }
+    expect(t.m).toBe(1_000_000_000n);
+    // A write moves both.
+    await later();
+    await f.writeAsync(enc("two"));
+    t = await ns(root, "f");
+    expect(t.c).toBe(t.m);
+    expect(t.m).toBeGreaterThan(1_000_000_000n);
+  });
+
+  it("moves a directory's change time with its names", async () => {
+    await root.createDirAtAsync("d", 0o755);
+    const was = await ns(root, "d");
+    await later();
+    await root.setModeAtAsync("d", 0o700);
+    const chmodded = await ns(root, "d");
+    expect(chmodded.m).toBe(was.m);
+    expect(chmodded.c).toBeGreaterThan(was.c);
+    await later();
+    await open("d/x", write | create);
+    const made = await ns(root, "d");
+    expect(made.m).toBeGreaterThan(was.m);
+    expect(made.c).toBe(made.m);
+  });
+});
+
+describe("MemFS large and sparse files", () => {
+  // (Chunks of 16 bytes; a file past 256 bytes is held in chunks.)
+  async function volume(limit = 1 << 20, allocate?: (n: number) => Uint8Array, chunk = 16) {
+    const { MemFs, MemDescriptor } = await import("../src/memfs.ts");
+    const fs = new MemFs("t", limit, undefined, { chunk, flatMax: 256, allocate });
+    const r = new MemDescriptor(fs, fs.root, read | directory);
+    const f = r.openAt("f", read | write | create, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    return { fs, r, f: f.value };
+  }
+  const blocks = (s: ReturnType<import("../src/memfs.ts").MemDescriptor["stat"]>) => (s.ok ? s.value.blocks : null);
+
+  it("stays in one array up to the limit, then is held in chunks, reading and writing across them", async () => {
+    const { fs, f } = await volume();
+    const bytes = Uint8Array.from({ length: 250 }, (_, i) => i + 1);
+    expect(f.write(bytes)).toEqual({ ok: true, value: 250 });
+    expect(blocks(f.stat())).toBeUndefined();
+    expect(fs.used).toBe(250);
+    // Past 256 bytes: chunks, the bytes copied.
+    expect(f.write(Uint8Array.from({ length: 20 }, (_, i) => 100 + i))).toEqual({ ok: true, value: 20 });
+    expect(blocks(f.stat())).toBe(1n);
+    expect(fs.used).toBe(17 * 16);
+    expect(f.readAt(0n, 270)).toEqual({ ok: true, value: Uint8Array.from([...bytes, ...Array.from({ length: 20 }, (_, i) => 100 + i)]) });
+    // One chunk's piece, and a write across a boundary.
+    expect(f.readAt(17n, 3)).toEqual({ ok: true, value: Uint8Array.from([18, 19, 20]) });
+    expect(f.writeAt(30n, Uint8Array.from([7, 7, 7, 7]))).toEqual({ ok: true, value: 4 });
+    expect(f.readAt(29n, 6)).toEqual({ ok: true, value: Uint8Array.from([30, 7, 7, 7, 7, 35]) });
+  });
+
+  it("holds nothing for a hole, which reads as zeros, and counts only the chunks it holds", async () => {
+    const { fs, f } = await volume();
+    expect(f.write(enc("ab"))).toEqual({ ok: true, value: 2 });
+    // A write a chunk or more past the end: chunks, the hole between held by nothing.
+    expect(f.writeAt(1000n, enc("z"))).toEqual({ ok: true, value: 1 });
+    const s = f.stat();
+    expect(s.ok && s.value.size).toBe(1001n);
+    expect(fs.used).toBe(32);
+    expect(f.readAt(0n, 4)).toEqual({ ok: true, value: Uint8Array.from([97, 98, 0, 0]) });
+    expect(f.readAt(500n, 8)).toEqual({ ok: true, value: new Uint8Array(8) });
+    expect(f.readAt(998n, 10)).toEqual({ ok: true, value: Uint8Array.from([0, 0, 122]) });
+    // Growing by setSize makes a hole too.
+    expect(f.setSize(1n << 40n)).toEqual({ ok: true, value: undefined });
+    expect(fs.used).toBe(32);
+    expect(f.readAt((1n << 40n) - 2n, 4)).toEqual({ ok: true, value: new Uint8Array(2) });
+  });
+
+  it("lets go of chunks when truncated, zeroing the rest of the last, and is held in one array again at nothing", async () => {
+    const { fs, f } = await volume();
+    f.writeAt(200n, Uint8Array.from({ length: 100 }, () => 9));
+    f.writeAt(0n, Uint8Array.from({ length: 200 }, () => 9));
+    expect(fs.used).toBe(19 * 16);
+    expect(f.setSize(20n)).toEqual({ ok: true, value: undefined });
+    expect(fs.used).toBe(2 * 16);
+    expect(f.setSize(40n)).toEqual({ ok: true, value: undefined });
+    expect(f.readAt(18n, 4)).toEqual({ ok: true, value: Uint8Array.from([9, 9, 0, 0]) });
+    expect(f.setSize(0n)).toEqual({ ok: true, value: undefined });
+    expect(fs.used).toBe(0);
+    expect(blocks(f.stat())).toBeUndefined();
+    f.writeAt(0n, enc("small"));
+    expect(blocks(f.stat())).toBeUndefined();
+    expect(fs.used).toBe(5);
+  });
+
+  it("is ENOSPC past the volume's limit, by chunks, and when memory runs out, writing what fit", async () => {
+    // (4 KiB, the smallest volume, in chunks of 1 KiB: a write from 2000 takes chunks 1 to 4, up to 5120.)
+    const { fs, f } = await volume(4096, undefined, 1024);
+    expect(f.writeAt(2000n, new Uint8Array(5000))).toEqual({ ok: true, value: 3120 });
+    expect(fs.used).toBe(4096);
+    expect(f.writeAt(10_000n, new Uint8Array(1))).toEqual({ ok: false, error: "nospc" });
+    expect(f.writeAt(2100n, new Uint8Array(10))).toEqual({ ok: true, value: 10 });
+    let left = 2;
+    const { f: g } = await volume(1 << 20, (n) => { if (left-- <= 0) throw new RangeError("out of memory"); return new Uint8Array(n); });
+    expect(g.writeAt(1024n, new Uint8Array(48))).toEqual({ ok: true, value: 32 });
+    expect(g.writeAt(200n, new Uint8Array(1))).toEqual({ ok: false, error: "nospc" });
+  });
+
+  it("does not count a removed file's chunks", async () => {
+    const { fs, r, f } = await volume();
+    f.writeAt(1000n, enc("x"));
+    expect(fs.used).toBe(16);
+    expect(r.unlinkAt("f")).toEqual({ ok: true, value: undefined });
+    expect(fs.used).toBe(0);
+    f.writeAt(5000n, enc("y"));
+    expect(fs.used).toBe(0);
+    expect(f.readAt(5000n, 1)).toEqual({ ok: true, value: enc("y") });
+  });
+});

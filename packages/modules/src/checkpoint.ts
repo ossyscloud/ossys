@@ -31,7 +31,7 @@ const MAGIC = `OSSYS-SNAPSHOT ${FORMAT}\n`;
 const EARLIER = "OSSYS-SNAPSHOT\n";
 /** The open flags the POSIX personality keeps (O_ACCMODE, O_APPEND): how a file is opened again. */
 const O_WRONLY = 1, O_RDWR = 2, O_APPEND = 0o2000;
-const DESCRIPTOR = "ossys:fs/types@0.8.0#descriptor";
+const DESCRIPTOR = "ossys:fs/types@0.9.0#descriptor";
 const CONSOLE = deviceNumber(5, 1);
 const SIGWINCH = 28;
 /** The devices that hold nothing, which a thaw opens again by their paths. */
@@ -96,7 +96,7 @@ interface Snapshot {
    * `output`: a service's standard output (fd 1) or error (2), read by the Services module; at the thaw, if no
    * process of the snapshot reads it, the Services module gives the process new ones (`service-admin.output-for`).
    */
-  pipes: { bytes: Uint8Array; readerOpen: boolean; writerOpen: boolean; output?: { pid: number; fd: 1 | 2 } }[];
+  pipes: { bytes: Uint8Array; readerOpen: boolean; writerOpen: boolean; output?: { pid: number; fd: 1 | 2 }; /** F_SETPIPE_SZ's, where it is not 64 KiB: set before the bytes go back, or more than 64 KiB would wait for ever. */ capacity?: number }[];
   /** Socket pairs (a Unix socket's connection, or a loopback TCP one): what waits at each end, and which ends a process of the snapshot holds (one that none does is closed at the thaw: its peer is reset). */
   pairs?: { datagram: boolean; chunks: [Uint8Array[], Uint8Array[]]; held: [boolean, boolean] }[];
   /** Each terminal (by device number), its state and what the caller described of it (a Terminal window's screen). */
@@ -109,7 +109,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.9.2", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.9.3", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -t: how long each has to come to a wait.", trusted: true },
@@ -508,7 +508,7 @@ async function object(ctx: Ctx, hooks: CheckpointHooks, h: FrozenProcess["handle
   if (pipe) {
     let at = seen.pipes.get(pipe.pipe);
     if (at === undefined) {
-      snap.pipes.push({ bytes: pipe.bytes, readerOpen: pipe.readerOpen, writerOpen: pipe.writerOpen });
+      snap.pipes.push({ bytes: pipe.bytes, readerOpen: pipe.readerOpen, writerOpen: pipe.writerOpen, ...(pipe.capacity !== 65536 ? { capacity: pipe.capacity } : {}) });
       seen.pipes.set(pipe.pipe, (at = snap.pipes.length - 1));
     }
     return { kind: "pipe", pipe: at, reads: pipe.reads };
@@ -745,6 +745,7 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
   const ends = await Promise.all(snap.pipes.map(async (p) => {
     const [r, w] = await procs.pipeAsync();
     keep(r); keep(w);
+    if (p.capacity) await w.setPipeCapacityAsync(p.capacity);
     if (p.bytes.length && !p.output) await w.writeAsync(p.bytes);
     return { r, w };
   }));
@@ -861,6 +862,7 @@ async function serviceOutput(ctx: Ctx, snap: Snapshot, wanted: Set<number>, ends
   for (const [i, p] of snap.pipes.entries()) {
     if (!p.output) continue;
     const w = given.get(i) ?? ends[i]!.w;
+    if (p.capacity) await w.setPipeCapacityAsync(p.capacity).catch(() => {});
     if (p.bytes.length) await w.writeAsync(p.bytes);
     ends[i]!.w = w;
   }

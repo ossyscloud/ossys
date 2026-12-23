@@ -281,8 +281,8 @@ class ImageDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "HTTPFS", version: "0.8.1", kind: "js", entry: "modules/httpfs", isolation: "kernel",
-    exports: ["ossys:fs/filesystem@0.8.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "HTTPFS", version: "0.9.0", kind: "js", entry: "modules/httpfs", isolation: "kernel",
+    exports: ["ossys:fs/filesystem@0.9.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {
     // The image's URL, then the user's groups as `groups=<name>.<gid>+...`, and the hash of the manifest
@@ -297,7 +297,7 @@ export default {
     const offered = await fileswitch.registerAsync("httpfs", new ImageDescriptor(fs, fs.root) as never);
     if (!offered.ok) throw new Error(`FileSwitch refused the registration (${offered.error})`);
     return {
-      exports: { "ossys:fs/filesystem@0.8.0": { root: () => ok(new ImageDescriptor(fs, fs.root)) } },
+      exports: { "ossys:fs/filesystem@0.9.0": { root: () => ok(new ImageDescriptor(fs, fs.root)) } },
       async final() { await fileswitch.unregisterAsync("httpfs"); },
     };
   },

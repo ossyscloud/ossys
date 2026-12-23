@@ -138,7 +138,7 @@ describe("Supervisor", () => {
 
     host.type("*modules\r");
     await host.waitFor("Supervisor");
-    expect(host.output()).toMatch(/1 Kernel .*\n\s+2 FileSwitch .*\n\s+3 MemFS .*ossys:fs\/filesystem@0\.8\.0\n\s+4 Console .*\n\s+5 Env .*ossys:system\/env@1\.1\.0\n\s+6 Supervisor/);
+    expect(host.output()).toMatch(/1 Kernel .*\n\s+2 FileSwitch .*\n\s+3 MemFS .*ossys:fs\/filesystem@0\.9\.0\n\s+4 Console .*\n\s+5 Env .*ossys:system\/env@1\.1\.0\n\s+6 Supervisor/);
 
     host.type("nosuchprogram\r");
     await host.waitFor("File 'nosuchprogram' not found\n*");

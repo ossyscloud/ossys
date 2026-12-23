@@ -5,7 +5,7 @@
                    the windows' layout and terminals' text, "exact": the Terminal windows' shells frozen exactly, "top":
                    the highest pid among them), with "config" (what of the system differed from the system as boot and
                    /home/!Boot left it), "volumes" (the memory volumes kept) and "left" (what in them was left out);
-     files         the memory volumes' files (the MemFS volumes mounted: /tmp, and /home's own while it was moved to
+     files         the memory volumes' files (the MemFS volumes mounted: /tmp, /run, and /home's own while it was moved to
                    /home/.unsaved), in the archive described below, sealed as `processes` is (since 22 Dec 2026, OSSys
                    1.4): this program writes the archive to PLAIN, on /tmp, and the Wimp seals it into the snapshot's
                    directory, and at a resume opens it whole into PLAIN for this program to read (sealing(): the key
@@ -193,7 +193,8 @@ static const char *home_provider(void) {
   return provider;
 }
 
-/* The MemFS volumes mounted (their mount points), as /etc/mtab lists them; or whether one path is one. A volume
+/* The MemFS volumes mounted (their mount points), as /etc/mtab lists them by label (`ramfs`, `tmpfs`, and /run's `run`
+   since 24 Dec 2026); or whether one path is one. A volume
    mounted at more than one place (/var/tmp is /tmp's) is listed once, at the first: walked again it would be kept
    twice, and the archive being written in /tmp would be read into itself through the second. */
 static void memory_volumes(struct list *out) {
@@ -202,7 +203,7 @@ static void memory_volumes(struct list *out) {
   dev_t seen[16];
   int nseen = 0;
   while (mtab && fscanf(mtab, "%255s %1023s %63s %*[^\n]", label, at, type) == 3) {
-    if (strcmp(type, "memfs") || (strcmp(label, "ramfs") && strcmp(label, "tmpfs"))) continue;
+    if (strcmp(type, "memfs") || (strcmp(label, "ramfs") && strcmp(label, "tmpfs") && strcmp(label, "run"))) continue;
     struct stat st;
     bool again = false;
     if (stat(at, &st) == 0) {

@@ -567,7 +567,7 @@ static unsigned memory_left_out(void) {
   left_out = 0;
   /* (A volume mounted at two places, as /tmp is at /var/tmp, is counted once, as the Filer keeps it once.) */
   while (mtab && fscanf(mtab, "%255s %1023s %63s %*[^\n]", label, at, type) == 3) {
-    if (strcmp(type, "memfs") || (strcmp(label, "ramfs") && strcmp(label, "tmpfs"))) continue;
+    if (strcmp(type, "memfs") || (strcmp(label, "ramfs") && strcmp(label, "tmpfs") && strcmp(label, "run"))) continue;
     struct stat st;
     bool again = false;
     if (stat(at, &st) == 0) {

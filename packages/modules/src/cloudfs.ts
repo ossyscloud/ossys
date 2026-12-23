@@ -112,7 +112,8 @@ const PROVIDERS: Record<string, (fetch: Fetch, endpoints: CloudEndpoints, token:
 
 type State = "online" | "offline" | "reconnect";
 
-interface Common { name: string; parent: DirNode | null; ino: bigint; mtimeMs: number; mode: number; watches?: CloudWatch[]; gone?: boolean }
+/** `ctimeMs`: when its details last changed here, in this session (Dropbox, Google Drive, OneDrive and SFTP keep no change time): none is its `mtimeMs`. */
+interface Common { name: string; parent: DirNode | null; ino: bigint; mtimeMs: number; ctimeMs?: number; mode: number; watches?: CloudWatch[]; gone?: boolean }
 /**
  * A file. `rev`, `hash`, `rsize` and `rmtime` are Dropbox's copy as last seen (rev null: none, or none known at this
  * name); `size`, `mtimeMs` and `data` are what is here. `dirty`: changed here and not yet saved.
@@ -707,6 +708,7 @@ export class CloudTree {
         f.hash = e.hash ?? null;
         f.size = f.rsize = e.size ?? 0;
         f.mtimeMs = f.rmtime = e.modified ?? this.#now();
+        f.ctimeMs = undefined;
         told(f, K.modify);
       }
     }
@@ -742,7 +744,7 @@ export class CloudTree {
     const parent = n.parent;
     if (parent && parent.children.get(key(n.name)) === n) {
       parent.children.delete(key(n.name));
-      parent.mtimeMs = this.#now();
+      parent.mtimeMs = parent.ctimeMs = this.#now();
       tell(parent, K.delete, n.name, n.kind === "directory");
     }
     this.#queue.delete(n);
@@ -867,6 +869,7 @@ export class CloudTree {
           f.hash = entry.hash ?? null;
           f.size = f.rsize = entry.size ?? data.length;
           f.mtimeMs = f.rmtime = entry.modified ?? this.#now();
+          f.ctimeMs = undefined;
           told(f, K.modify);
         }
         this.#hold(f, data);
@@ -896,7 +899,7 @@ export class CloudTree {
     this.#letGo(f);
     f.dirty = true;
     f.version += 1;
-    f.changedAt = f.mtimeMs = this.#now();
+    f.changedAt = f.mtimeMs = f.ctimeMs = this.#now();
     told(f, K.modify);
   }
 
@@ -1381,7 +1384,8 @@ export class CloudTree {
   // --- What the descriptors ask ------------------------------------------------------------------------
 
   stat(n: Node): FsStat {
-    return { kind: n.kind, size: n.kind === "regular" ? BigInt(n.size) : 0n, mtimeNs: nsOf(n.mtimeMs), mode: n.mode, ino: n.ino, dev: this.#dev, nlink: 1 };
+    return { kind: n.kind, size: n.kind === "regular" ? BigInt(n.size) : 0n, mtimeNs: nsOf(n.mtimeMs), mode: n.mode, ino: n.ino, dev: this.#dev, nlink: 1,
+      ctimeNs: n.ctimeMs === undefined || n.ctimeMs === n.mtimeMs ? undefined : nsOf(n.ctimeMs) };
   }
 
   /** Where `path` leads from `base`: the directory holding its last name, that name, and what it names (if anything). */
@@ -1435,7 +1439,7 @@ export class CloudTree {
       const f = this.#file(w.value.name, w.value.parent);
       f.mode = mode & 0o777 || 0o644;
       w.value.parent.children.set(key(f.name), f);
-      w.value.parent.mtimeMs = this.#now();
+      w.value.parent.mtimeMs = w.value.parent.ctimeMs = this.#now();
       if (this.#deletes.size) this.#reuse(f);
       told(f, K.create);
       node = f;
@@ -1475,7 +1479,7 @@ export class CloudTree {
     const d = this.#dir(w.value.name, w.value.parent, false);
     d.mode = mode & 0o777 || 0o755;
     w.value.parent.children.set(key(d.name), d);
-    w.value.parent.mtimeMs = this.#now();
+    w.value.parent.mtimeMs = w.value.parent.ctimeMs = this.#now();
     told(d, K.create);
     this.#want(d);
     return ok(undefined);
@@ -1560,7 +1564,7 @@ export class CloudTree {
     src.name = name;
     src.parent = dir;
     dir.children.set(key(name), src);
-    oldParent.mtimeMs = dir.mtimeMs = this.#now();
+    oldParent.mtimeMs = dir.mtimeMs = oldParent.ctimeMs = dir.ctimeMs = src.ctimeMs = this.#now();
     tell(oldParent, K.movedFrom, oldName, src.kind === "directory", cookie);
     tell(dir, K.movedTo, name, src.kind === "directory", cookie);
     tell(src, K.moveSelf);
@@ -1628,7 +1632,7 @@ export class CloudTree {
       f = this.#file(name, parent, made);
       f.mode = src.mode;
       parent.children.set(key(name), f);
-      parent.mtimeMs = this.#now();
+      parent.mtimeMs = parent.ctimeMs = this.#now();
       told(f, K.create);
     }
     this.#queue.delete(f);
@@ -1657,6 +1661,7 @@ export class CloudTree {
     if (!w.value.node) return err("noent");
     // (Kept here; Dropbox takes a file's time when it is next saved.)
     w.value.node.mtimeMs = Number(mtimeNs / 1_000_000n);
+    w.value.node.ctimeMs = this.#now();
     told(w.value.node, K.attrib);
     return ok(undefined);
   }
@@ -1669,6 +1674,7 @@ export class CloudTree {
     if (!w.value.node) return err("noent");
     // (Dropbox keeps no modes: this lasts for the session.)
     w.value.node.mode = mode & 0o7777;
+    w.value.node.ctimeMs = this.#now();
     told(w.value.node, K.attrib);
     return ok(undefined);
   }
@@ -1879,11 +1885,13 @@ export class CloudFile implements FsDescriptorImpl {
   setTimeAt(path: string, mtimeNs: bigint): Result<void, FsErrno> {
     if (path !== "") return err("notdir");
     this.node.mtimeMs = Number(mtimeNs / 1_000_000n);
+    this.node.ctimeMs = Date.now();
     return ok(undefined);
   }
   setModeAt(path: string, mode: number): Result<void, FsErrno> {
     if (path !== "") return err("notdir");
     this.node.mode = mode & 0o7777;
+    this.node.ctimeMs = Date.now();
     return ok(undefined);
   }
   drop(): void {
@@ -1920,7 +1928,7 @@ const FOLDER_MEMORY = 256 * 1024 * 1024;
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.10.2", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.10.3", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     // (A process started, and the system's variables, only for an SSH folder's sshfs: looked up when one is first wanted.)
     exports: ["ossys:fs/cloud@0.3.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
   },

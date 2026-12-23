@@ -205,9 +205,9 @@ typedef struct { bool some; uint64_t value; } ossys_u64_option_t;
 static inline void ossys_put_u64_option(const ossys_u64_option_t *v) { ossys_w_u8(v->some); if (v->some) { ossys_w_u64(v->value); } }
 static inline void ossys_get_u64_option(ossys_u64_option_t *v) { memset(v, 0, sizeof *v); v->some = ossys_r_u8() != 0; if (v->some) { v->value = ossys_r_u64(); } }
 
-typedef struct { ossys_fs_file_type_t kind; uint64_t size; uint64_t mtime_ns; uint32_t mode; uint64_t ino; uint64_t dev; uint32_t nlink; ossys_u64_option_t atime_ns; ossys_u64_option_t btime_ns; } ossys_fs_stat_t;
-static inline void ossys_put_fs_stat(const ossys_fs_stat_t *v) { ossys_put_fs_file_type(&v->kind); ossys_w_u64(v->size); ossys_w_u64(v->mtime_ns); ossys_w_u32(v->mode); ossys_w_u64(v->ino); ossys_w_u64(v->dev); ossys_w_u32(v->nlink); ossys_put_u64_option(&v->atime_ns); ossys_put_u64_option(&v->btime_ns); }
-static inline void ossys_get_fs_stat(ossys_fs_stat_t *v) { ossys_get_fs_file_type(&v->kind); v->size = ossys_r_u64(); v->mtime_ns = ossys_r_u64(); v->mode = ossys_r_u32(); v->ino = ossys_r_u64(); v->dev = ossys_r_u64(); v->nlink = ossys_r_u32(); ossys_get_u64_option(&v->atime_ns); ossys_get_u64_option(&v->btime_ns); }
+typedef struct { ossys_fs_file_type_t kind; uint64_t size; uint64_t mtime_ns; uint32_t mode; uint64_t ino; uint64_t dev; uint32_t nlink; ossys_u64_option_t atime_ns; ossys_u64_option_t btime_ns; ossys_u64_option_t ctime_ns; ossys_u64_option_t blocks; } ossys_fs_stat_t;
+static inline void ossys_put_fs_stat(const ossys_fs_stat_t *v) { ossys_put_fs_file_type(&v->kind); ossys_w_u64(v->size); ossys_w_u64(v->mtime_ns); ossys_w_u32(v->mode); ossys_w_u64(v->ino); ossys_w_u64(v->dev); ossys_w_u32(v->nlink); ossys_put_u64_option(&v->atime_ns); ossys_put_u64_option(&v->btime_ns); ossys_put_u64_option(&v->ctime_ns); ossys_put_u64_option(&v->blocks); }
+static inline void ossys_get_fs_stat(ossys_fs_stat_t *v) { ossys_get_fs_file_type(&v->kind); v->size = ossys_r_u64(); v->mtime_ns = ossys_r_u64(); v->mode = ossys_r_u32(); v->ino = ossys_r_u64(); v->dev = ossys_r_u64(); v->nlink = ossys_r_u32(); ossys_get_u64_option(&v->atime_ns); ossys_get_u64_option(&v->btime_ns); ossys_get_u64_option(&v->ctime_ns); ossys_get_u64_option(&v->blocks); }
 
 typedef struct { const char *fs_type; const char *label; uint64_t dev; uint32_t block_size; uint64_t blocks; uint64_t free; uint64_t available; uint64_t files; uint64_t files_free; uint32_t name_max; bool read_only; } ossys_fs_fs_stat_t;
 static inline void ossys_put_fs_fs_stat(const ossys_fs_fs_stat_t *v) { ossys_w_string(v->fs_type); ossys_w_string(v->label); ossys_w_u64(v->dev); ossys_w_u32(v->block_size); ossys_w_u64(v->blocks); ossys_w_u64(v->free); ossys_w_u64(v->available); ossys_w_u64(v->files); ossys_w_u64(v->files_free); ossys_w_u32(v->name_max); ossys_w_bool(v->read_only); }
@@ -2102,14 +2102,14 @@ static inline int ossys_desktop_wimp_name_task(ossys_handle self, const char *na
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:fs/types@0.8.0 ------------------------------------------------------------ */
+/* ---- ossys:fs/types@0.9.0 ------------------------------------------------------------ */
 
-#define OSSYS_FS_TYPES "ossys:fs/types@0.8"
+#define OSSYS_FS_TYPES "ossys:fs/types@0.9"
 
 /* Reads up to `len` bytes at the current position. An empty list means end of file. */
 static inline int ossys_fs_descriptor_read(ossys_handle self, uint32_t len, ossys_bytes *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.read"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.read"))) return -1;
   ossys_w_reset(); ossys_w_u32(len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2120,7 +2120,7 @@ static inline int ossys_fs_descriptor_read(ossys_handle self, uint32_t len, ossy
 /* Writes at the current position (or the end, if opened for append). */
 static inline int ossys_fs_descriptor_write(ossys_handle self, ossys_bytes data, uint32_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.write"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.write"))) return -1;
   ossys_w_reset(); ossys_w_bytes(data.data, data.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2130,7 +2130,7 @@ static inline int ossys_fs_descriptor_write(ossys_handle self, ossys_bytes data,
 
 static inline int ossys_fs_descriptor_seek(ossys_handle self, int64_t offset, ossys_fs_whence_t whence, uint64_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.seek"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.seek"))) return -1;
   ossys_w_reset(); ossys_w_s64(offset); ossys_put_fs_whence(&whence);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2140,7 +2140,7 @@ static inline int ossys_fs_descriptor_seek(ossys_handle self, int64_t offset, os
 
 static inline int ossys_fs_descriptor_stat(ossys_handle self, ossys_fs_stat_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.stat"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.stat"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2151,7 +2151,7 @@ static inline int ossys_fs_descriptor_stat(ossys_handle self, ossys_fs_stat_t *o
 /* The size and use of the filing system this object is on. FileSwitch's directories answer for the filing system mounted at their path. */
 static inline int ossys_fs_descriptor_stat_fs(ossys_handle self, ossys_fs_fs_stat_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.stat-fs"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.stat-fs"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2161,7 +2161,7 @@ static inline int ossys_fs_descriptor_stat_fs(ossys_handle self, ossys_fs_fs_sta
 
 static inline int ossys_fs_descriptor_set_size(ossys_handle self, uint64_t size, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.set-size"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.set-size"))) return -1;
   ossys_w_reset(); ossys_w_u64(size);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2170,7 +2170,7 @@ static inline int ossys_fs_descriptor_set_size(ossys_handle self, uint64_t size,
 
 static inline int ossys_fs_descriptor_read_dir(ossys_handle self, ossys_fs_dir_entry_list_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.read-dir"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.read-dir"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2181,7 +2181,7 @@ static inline int ossys_fs_descriptor_read_dir(ossys_handle self, ossys_fs_dir_e
 /* Paths are relative to this directory and may not climb above it. FileSwitch's directories follow symbolic links; a filing system's answer `link` for a path through one (`open-at`, `set-time-at` and `set-mode-at` for one at the end too). */
 static inline int ossys_fs_descriptor_open_at(ossys_handle self, const char *path, ossys_fs_open_flags_t flags, uint32_t mode, ossys_handle *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.open-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.open-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_put_fs_open_flags(&flags); ossys_w_u32(mode);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2192,7 +2192,7 @@ static inline int ossys_fs_descriptor_open_at(ossys_handle self, const char *pat
 /* FileSwitch's follow a link at the end; a filing system's give the link's own stat. */
 static inline int ossys_fs_descriptor_stat_at(ossys_handle self, const char *path, ossys_fs_stat_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.stat-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.stat-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2202,7 +2202,7 @@ static inline int ossys_fs_descriptor_stat_at(ossys_handle self, const char *pat
 
 static inline int ossys_fs_descriptor_create_dir_at(ossys_handle self, const char *path, uint32_t mode, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.create-dir-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.create-dir-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_w_u32(mode);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2211,7 +2211,7 @@ static inline int ossys_fs_descriptor_create_dir_at(ossys_handle self, const cha
 
 static inline int ossys_fs_descriptor_unlink_at(ossys_handle self, const char *path, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.unlink-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.unlink-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2220,7 +2220,7 @@ static inline int ossys_fs_descriptor_unlink_at(ossys_handle self, const char *p
 
 static inline int ossys_fs_descriptor_remove_dir_at(ossys_handle self, const char *path, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.remove-dir-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.remove-dir-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2230,7 +2230,7 @@ static inline int ossys_fs_descriptor_remove_dir_at(ossys_handle self, const cha
 /* Renames or moves within this directory's subtree, replacing an existing file. `xdev` if the two paths are on different filing systems. */
 static inline int ossys_fs_descriptor_rename_at(ossys_handle self, const char *old_path, const char *new_path, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.rename-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.rename-at"))) return -1;
   ossys_w_reset(); ossys_w_string(old_path); ossys_w_string(new_path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2240,7 +2240,7 @@ static inline int ossys_fs_descriptor_rename_at(ossys_handle self, const char *o
 /* Sets when a file or directory was last changed, in nanoseconds since 1970. An empty path is this object itself, where the filing system can do that (an open file, whether or not it still has a name); elsewhere it is `noent` or `notdir`. */
 static inline int ossys_fs_descriptor_set_time_at(ossys_handle self, const char *path, uint64_t mtime_ns, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.set-time-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.set-time-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_w_u64(mtime_ns);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2250,7 +2250,7 @@ static inline int ossys_fs_descriptor_set_time_at(ossys_handle self, const char 
 /* Sets a file's or directory's permission bits. A file with no write bit cannot be opened for writing, nor one with no read bit for reading. An empty path is this object itself, as for `set-time-at`. */
 static inline int ossys_fs_descriptor_set_mode_at(ossys_handle self, const char *path, uint32_t mode, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.set-mode-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.set-mode-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_w_u32(mode);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2260,7 +2260,7 @@ static inline int ossys_fs_descriptor_set_mode_at(ossys_handle self, const char 
 /* Waits until a read would not have to wait: there is data, or end of file. Returns false if `timeout-ms` passes first (0 only asks; negative waits for ever). Files are always readable. */
 static inline int ossys_fs_descriptor_wait_readable(ossys_handle self, int32_t timeout_ms, bool *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.wait-readable"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.wait-readable"))) return -1;
   ossys_w_reset(); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2271,7 +2271,7 @@ static inline int ossys_fs_descriptor_wait_readable(ossys_handle self, int32_t t
 /* Optional: only objects whose writes can wait (a pipe's write end) have it; for the rest the call answers no-such-method and a write never waits. Waits until a write would not have to wait, and returns how many bytes it would take at once: 0 if `timeout-ms` passes first (0 only asks; negative waits for ever). `pipe` if nobody reads any more. */
 static inline int ossys_fs_descriptor_wait_writable(ossys_handle self, int32_t timeout_ms, uint32_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.wait-writable"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.wait-writable"))) return -1;
   ossys_w_reset(); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2282,7 +2282,7 @@ static inline int ossys_fs_descriptor_wait_writable(ossys_handle self, int32_t t
 /* Optional: objects whose reads or writes can wait (pipes, terminals, socket pairs) have it; for the rest the call answers no-such-method. Waits until the object is ready for one of `want`, or has hung up or failed (reported whatever was asked), for at most `timeout-ms` (0 only asks; negative waits for ever), and says what it is ready for. */
 static inline int ossys_fs_descriptor_poll(ossys_handle self, ossys_fs_readiness_t want, int32_t timeout_ms, ossys_fs_poll_state_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.poll"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.poll"))) return -1;
   ossys_w_reset(); ossys_put_fs_readiness(&want); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2293,7 +2293,7 @@ static inline int ossys_fs_descriptor_poll(ossys_handle self, ossys_fs_readiness
 /* Optional: for socket pairs. Ends reading, writing or both for every holder of the socket: the other end reads end of file once writing has ended. */
 static inline int ossys_fs_descriptor_shut_down(ossys_handle self, bool read, bool write, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.shut-down"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.shut-down"))) return -1;
   ossys_w_reset(); ossys_w_bool(read); ossys_w_bool(write);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2303,7 +2303,7 @@ static inline int ossys_fs_descriptor_shut_down(ossys_handle self, bool read, bo
 /* For terminals. Anything else answers `notty`. */
 static inline int ossys_fs_descriptor_get_terminal(ossys_handle self, ossys_fs_terminal_state_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.get-terminal"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.get-terminal"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2313,7 +2313,7 @@ static inline int ossys_fs_descriptor_get_terminal(ossys_handle self, ossys_fs_t
 
 static inline int ossys_fs_descriptor_set_terminal(ossys_handle self, ossys_fs_terminal_state_t state, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.set-terminal"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.set-terminal"))) return -1;
   ossys_w_reset(); ossys_put_fs_terminal_state(&state);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2323,7 +2323,7 @@ static inline int ossys_fs_descriptor_set_terminal(ossys_handle self, ossys_fs_t
 /* Optional: for directories of filing systems that can hold one. Makes a name for something that is neither a file nor a directory: so far only `socket`, the name a Unix-domain socket is bound to. `exist` if the name is taken. */
 static inline int ossys_fs_descriptor_make_node_at(ossys_handle self, const char *path, ossys_fs_file_type_t kind, uint32_t mode, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.make-node-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.make-node-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_put_fs_file_type(&kind); ossys_w_u32(mode);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2333,7 +2333,7 @@ static inline int ossys_fs_descriptor_make_node_at(ossys_handle self, const char
 /* Optional: for a listening Unix-domain socket. Takes the oldest connection waiting, or waits for one (`wait`; `intr` if a signal comes first); `again` if there is none and it may not wait. A listener is readable (`poll`) while a connection waits. */
 static inline int ossys_fs_descriptor_accept(ossys_handle self, bool wait, ossys_fs_connection_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.accept"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.accept"))) return -1;
   ossys_w_reset(); ossys_w_bool(wait);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2344,7 +2344,7 @@ static inline int ossys_fs_descriptor_accept(ossys_handle self, bool wait, ossys
 /* Optional: requests only some devices understand, as ioctl numbers (a pseudo-terminal's number, its lock, the session that has taken a terminal as its controlling terminal), with an integer argument and an integer answer. `notty` for a request the object does not know. */
 static inline int ossys_fs_descriptor_control(ossys_handle self, uint32_t request, uint32_t arg, uint32_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.control"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.control"))) return -1;
   ossys_w_reset(); ossys_w_u32(request); ossys_w_u32(arg);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2355,7 +2355,7 @@ static inline int ossys_fs_descriptor_control(ossys_handle self, uint32_t reques
 /* Optional: for socket pairs. Writes as `write` does, with handles that travel with the first byte (the caller keeps its own); the reader gets new handles on the same objects. */
 static inline int ossys_fs_descriptor_send_with(ossys_handle self, ossys_bytes data, ossys_handle_list_t handles, ossys_bytes notes, uint32_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.send-with"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.send-with"))) return -1;
   ossys_w_reset(); ossys_w_bytes(data.data, data.len); ossys_put_handle_list(&handles); ossys_w_bytes(notes.data, notes.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2366,7 +2366,7 @@ static inline int ossys_fs_descriptor_send_with(ossys_handle self, ossys_bytes d
 /* Optional: for socket pairs. Reads as `read` does, with any handles sent with what is read. A read never goes past bytes that carry handles into others. (`read` throws handles away.) */
 static inline int ossys_fs_descriptor_receive_with(ossys_handle self, uint32_t len, ossys_fs_message_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.receive-with"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.receive-with"))) return -1;
   ossys_w_reset(); ossys_w_u32(len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2377,7 +2377,7 @@ static inline int ossys_fs_descriptor_receive_with(ossys_handle self, uint32_t l
 /* Optional: for sockets (MSG_PEEK; fs 0.2.9). As `receive-with`, but what is read stays there to be read again, and no handles come with it. Waits for something to read unless `wait` is false (`again`). A datagram socket's `notes` are the sender's address. */
 static inline int ossys_fs_descriptor_peek(ossys_handle self, uint32_t len, bool wait, ossys_fs_message_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.peek"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.peek"))) return -1;
   ossys_w_reset(); ossys_w_u32(len); ossys_w_bool(wait);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2388,7 +2388,7 @@ static inline int ossys_fs_descriptor_peek(ossys_handle self, uint32_t len, bool
 /* Optional: for FileSwitch's directories. As `stat-at`, but a symbolic link at the end of the path is not followed: its own stat (kind `symlink`, size the length of its target). (A filing system's `stat-at` never follows one.) */
 static inline int ossys_fs_descriptor_lstat_at(ossys_handle self, const char *path, ossys_fs_stat_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.lstat-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.lstat-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2399,7 +2399,7 @@ static inline int ossys_fs_descriptor_lstat_at(ossys_handle self, const char *pa
 /* Optional: for directories of filing systems that keep symbolic links, and FileSwitch's. A filing system walks the path and returns the first link on it, wherever it is; `inval` if there is none. FileSwitch's directories follow links before the last name and read that one (`at` is then the number of names in the path); `inval` if it is not a link. */
 static inline int ossys_fs_descriptor_read_link_at(ossys_handle self, const char *path, ossys_fs_link_found_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.read-link-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.read-link-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2410,7 +2410,7 @@ static inline int ossys_fs_descriptor_read_link_at(ossys_handle self, const char
 /* Optional: makes a symbolic link holding `target` (any text, not looked at) at `path`. `exist` if the name is taken. Elsewhere FileSwitch answers `perm`. */
 static inline int ossys_fs_descriptor_symlink_at(ossys_handle self, const char *target, const char *path, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.symlink-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.symlink-at"))) return -1;
   ossys_w_reset(); ossys_w_string(target); ossys_w_string(path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2420,7 +2420,7 @@ static inline int ossys_fs_descriptor_symlink_at(ossys_handle self, const char *
 /* Optional: gives the object at `old-path` (not following a link there) a second name, `new-path`, on the same filing system: `xdev` if it is another, `perm` for a directory, `exist` if the name is taken. Elsewhere FileSwitch answers `perm`. */
 static inline int ossys_fs_descriptor_link_at(ossys_handle self, const char *old_path, const char *new_path, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.link-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.link-at"))) return -1;
   ossys_w_reset(); ossys_w_string(old_path); ossys_w_string(new_path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2430,7 +2430,7 @@ static inline int ossys_fs_descriptor_link_at(ossys_handle self, const char *old
 /* Optional: for directories (fs 0.6.0). Makes `new-path` a copy of the regular file at `old-path` (links at either end followed), made by the filing system itself where that saves sending the contents (Dropbox copies the file there). An empty file already at `new-path` is filled in place, so a descriptor open on it reads the copy. `xdev` if the paths are on different filing systems; `notsup` where the filing system will not copy these files (a directory, a file not yet saved, a file of contents at `new-path`): the caller then copies the bytes itself. Asked only for a file larger than 1 MiB: a smaller one is as quick to copy through the caller. Elsewhere (a filing system that never makes copies) FileSwitch answers `nosys`, which a caller may remember for that filing system's device. */
 static inline int ossys_fs_descriptor_copy_at(ossys_handle self, const char *old_path, const char *new_path, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.copy-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.copy-at"))) return -1;
   ossys_w_reset(); ossys_w_string(old_path); ossys_w_string(new_path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2440,7 +2440,7 @@ static inline int ossys_fs_descriptor_copy_at(ossys_handle self, const char *old
 /* Optional: as `set-time-at`, but a symbolic link at the end of the path is not followed: its own time is set. */
 static inline int ossys_fs_descriptor_set_link_time_at(ossys_handle self, const char *path, uint64_t mtime_ns, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.set-link-time-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.set-link-time-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_w_u64(mtime_ns);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2450,7 +2450,7 @@ static inline int ossys_fs_descriptor_set_link_time_at(ossys_handle self, const 
 /* Optional: sets the access time and the modification time (either left as it is if none; fs 0.2.9), following a symbolic link at the end unless `follow` is false. An empty path is this object itself, as for `set-time-at`. Where it is missing, FileSwitch sets the modification time alone. */
 static inline int ossys_fs_descriptor_set_times_at(ossys_handle self, const char *path, ossys_u64_option_t atime_ns, ossys_u64_option_t mtime_ns, bool follow, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.set-times-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.set-times-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_put_u64_option(&atime_ns); ossys_put_u64_option(&mtime_ns); ossys_w_bool(follow);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2460,7 +2460,7 @@ static inline int ossys_fs_descriptor_set_times_at(ossys_handle self, const char
 /* Optional: for FileSwitch's directories. Where a path really leads: the absolute path of what it names, every link on the way followed (that at the end too). `noent` if it is not there; a path ending in "/" must lead to a directory (`notdir`) that may be entered (its search bit: `access`), as chdir needs. An empty path is the directory itself. */
 static inline int ossys_fs_descriptor_real_path_at(ossys_handle self, const char *path, const char **out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.real-path-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.real-path-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2471,7 +2471,7 @@ static inline int ossys_fs_descriptor_real_path_at(ossys_handle self, const char
 /* Optional: for directories of filing systems whose files change (MemFS). Watches what `path` names (a link there is watched itself, and one before it is `link`, as for `open-at`) for `kinds` of change, and gives the watch: an object with `take-changes` and `poll` that ends when its last handle goes. A filing system without it never changes (the image): FileSwitch's watcher gives such a path a watch that never reports anything. */
 static inline int ossys_fs_descriptor_watch_at(ossys_handle self, const char *path, ossys_fs_change_kinds_t kinds, ossys_handle *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.watch-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.watch-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_put_fs_change_kinds(&kinds);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2482,7 +2482,7 @@ static inline int ossys_fs_descriptor_watch_at(ossys_handle self, const char *pa
 /* Optional: for a watch (`watch-at`) and a watcher (`fileswitch.watcher`). Takes the oldest changes, as many as fit in `room` bytes counted as Linux's inotify records (16 bytes, and a name's bytes with a NUL padded to a multiple of 16): `inval` if the first does not fit. With none waiting it waits (`wait`; `intr` if a signal comes first) or answers `again`. A watch is readable (`poll`) while changes wait, `bytes` being what they take as records. A change exactly like the last one still waiting is not queued again. */
 static inline int ossys_fs_descriptor_take_changes(ossys_handle self, uint32_t room, bool wait, ossys_fs_change_list_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.take-changes"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.take-changes"))) return -1;
   ossys_w_reset(); ossys_w_u32(room); ossys_w_bool(wait);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2493,7 +2493,7 @@ static inline int ossys_fs_descriptor_take_changes(ossys_handle self, uint32_t r
 /* Optional: for a watcher. Watches what `path` (from the root of the tree) names, every link on the way followed, and the last too unless `no-follow`; answers the watch's number. The same object watched again (by device and inode) keeps its number, its kinds replaced (or, with `add`, added to). `notdir` with `only-dir` for anything else; `inval` for no kinds. */
 static inline int ossys_fs_descriptor_add_watch(ossys_handle self, const char *path, ossys_fs_change_kinds_t kinds, ossys_fs_watch_options_t options, int32_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.add-watch"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.add-watch"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_put_fs_change_kinds(&kinds); ossys_put_fs_watch_options(&options);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2504,7 +2504,7 @@ static inline int ossys_fs_descriptor_add_watch(ossys_handle self, const char *p
 /* Optional: for a watcher. Ends a watch, which then reports `ignored`; `inval` if there is none of that number. */
 static inline int ossys_fs_descriptor_remove_watch(ossys_handle self, int32_t watch, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.remove-watch"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.remove-watch"))) return -1;
   ossys_w_reset(); ossys_w_s32(watch);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2514,7 +2514,7 @@ static inline int ossys_fs_descriptor_remove_watch(ossys_handle self, int32_t wa
 /* Optional: for a character device (fs 0.4.0), the device it stands for, as Linux numbers it (st_rdev): the major in the high 32 bits, the minor in the low (/dev/null 1:3, /dev/pts/N 136:N). Asked only of character devices, so an ordinary stat costs nothing more. */
 static inline int ossys_fs_descriptor_device_number(ossys_handle self, uint64_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.device-number"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.device-number"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2525,7 +2525,7 @@ static inline int ossys_fs_descriptor_device_number(ossys_handle self, uint64_t 
 /* Optional: for directories (fs 0.4.0). `device-number` of what a path names, links followed; `notsup` if it is not a character device. */
 static inline int ossys_fs_descriptor_device_number_at(ossys_handle self, const char *path, uint64_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.device-number-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.device-number-at"))) return -1;
   ossys_w_reset(); ossys_w_string(path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2536,7 +2536,7 @@ static inline int ossys_fs_descriptor_device_number_at(ossys_handle self, const 
 /* Optional: for a file of a filing system that saves behind (fs 0.5.0; CloudFS). Answers once what was written to this file before the call is where the filing system keeps it (Dropbox), saving it now if it was waiting; `io` if it could not be (offline, refused). With `all`, everything the filing system holds unsaved. A filing system that writes at once leaves it out: the POSIX personality's fsync then asks that open file no more. */
 static inline int ossys_fs_descriptor_sync(ossys_handle self, bool all, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.sync"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.sync"))) return -1;
   ossys_w_reset(); ossys_w_bool(all);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2546,7 +2546,7 @@ static inline int ossys_fs_descriptor_sync(ossys_handle self, bool all, ossys_fs
 /* Optional: for files (fs 0.7.0). As `read`, but from `offset`, leaving the position as it was, in one call: a read that two processes sharing the descriptor make cannot meet the other's seek (pread's three calls could). Where a filing system leaves it out the caller seeks, reads and seeks back. */
 static inline int ossys_fs_descriptor_read_at(ossys_handle self, uint64_t offset, uint32_t len, ossys_bytes *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.read-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.read-at"))) return -1;
   ossys_w_reset(); ossys_w_u64(offset); ossys_w_u32(len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2557,7 +2557,7 @@ static inline int ossys_fs_descriptor_read_at(ossys_handle self, uint64_t offset
 /* Optional: for files (fs 0.8.0). As `write`, but at `offset`, leaving the position as it was, in one call, for the reason `read-at` is one. On a file opened for appending it writes at the end, as Linux's pwrite does. Where a filing system leaves it out the caller seeks, writes and seeks back. */
 static inline int ossys_fs_descriptor_write_at(ossys_handle self, uint64_t offset, ossys_bytes data, uint32_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.8.0", "descriptor.write-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.write-at"))) return -1;
   ossys_w_reset(); ossys_w_u64(offset); ossys_w_bytes(data.data, data.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2565,15 +2565,37 @@ static inline int ossys_fs_descriptor_write_at(ossys_handle self, uint64_t offse
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:fs/fileswitch@0.8.0 ------------------------------------------------------- */
+/* Optional: for the ends of a pipe and of a named pipe (fs 0.9.0; F_GETPIPE_SZ). How many bytes it holds before a write waits: 65536 unless set. */
+static inline int ossys_fs_descriptor_pipe_capacity(ossys_handle self, uint32_t *out, ossys_fs_errno_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.pipe-capacity"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Optional: as `pipe-capacity` (F_SETPIPE_SZ). Sets how many bytes the pipe holds, from 4096 to 1 MiB (`inval` outside), for every holder of either end; `busy` if more than that is waiting in it now. Answers the capacity set. A named pipe goes back to 65536 when its last end closes. */
+static inline int ossys_fs_descriptor_set_pipe_capacity(ossys_handle self, uint32_t bytes, uint32_t *out, ossys_fs_errno_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/types@0.9.0", "descriptor.set-pipe-capacity"))) return -1;
+  ossys_w_reset(); ossys_w_u32(bytes);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* ---- ossys:fs/fileswitch@0.9.0 ------------------------------------------------------- */
 
 /* The file tree: filing systems mounted at paths. FileSwitch exports this. */
-#define OSSYS_FS_FILESWITCH "ossys:fs/fileswitch@0.8"
+#define OSSYS_FS_FILESWITCH "ossys:fs/fileswitch@0.9"
 
 /* A handle on the root of the whole tree. */
 static inline int ossys_fs_fileswitch_root(ossys_handle self, ossys_handle *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.8.0", "root"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.9.0", "root"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2584,7 +2606,7 @@ static inline int ossys_fs_fileswitch_root(ossys_handle self, ossys_handle *out,
 /* Called by a filing system module to offer its root directory under a name, e.g. "memfs". */
 static inline int ossys_fs_fileswitch_register(ossys_handle self, const char *name, ossys_handle root, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.8.0", "register"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.9.0", "register"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_u32(root);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2594,7 +2616,7 @@ static inline int ossys_fs_fileswitch_register(ossys_handle self, const char *na
 /* Withdraws a filing system and unmounts it everywhere. */
 static inline int ossys_fs_fileswitch_unregister(ossys_handle self, const char *name, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.8.0", "unregister"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.9.0", "unregister"))) return -1;
   ossys_w_reset(); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2604,7 +2626,7 @@ static inline int ossys_fs_fileswitch_unregister(ossys_handle self, const char *
 /* Mounts a registered filing system at an absolute path. If it has not registered yet, the mount takes effect when it does. */
 static inline int ossys_fs_fileswitch_mount(ossys_handle self, const char *path, const char *filesystem, bool read_only, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.8.0", "mount"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.9.0", "mount"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_w_string(filesystem); ossys_w_bool(read_only);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2613,7 +2635,7 @@ static inline int ossys_fs_fileswitch_mount(ossys_handle self, const char *path,
 
 static inline int ossys_fs_fileswitch_unmount(ossys_handle self, const char *path, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.8.0", "unmount"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.9.0", "unmount"))) return -1;
   ossys_w_reset(); ossys_w_string(path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2622,7 +2644,7 @@ static inline int ossys_fs_fileswitch_unmount(ossys_handle self, const char *pat
 
 static inline int ossys_fs_fileswitch_mounts(ossys_handle self, ossys_fs_mount_info_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.8.0", "mounts"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.9.0", "mounts"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_fs_mount_info_list_t got; ossys_get_fs_mount_info_list(&got); if (out) *out = got; }
@@ -2632,7 +2654,7 @@ static inline int ossys_fs_fileswitch_mounts(ossys_handle self, ossys_fs_mount_i
 /* The currently selected directory, as set by *dir. It belongs to the Supervisor's session; a program is told it at start (PWD) and keeps its own after that. */
 static inline int ossys_fs_fileswitch_get_dir(ossys_handle self, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.8.0", "get-dir"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.9.0", "get-dir"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -2642,7 +2664,7 @@ static inline int ossys_fs_fileswitch_get_dir(ossys_handle self, const char **ou
 /* Selects a directory. The path may be relative to the current one. */
 static inline int ossys_fs_fileswitch_set_dir(ossys_handle self, const char *path, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.8.0", "set-dir"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.9.0", "set-dir"))) return -1;
   ossys_w_reset(); ossys_w_string(path);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2652,22 +2674,22 @@ static inline int ossys_fs_fileswitch_set_dir(ossys_handle self, const char *pat
 /* A new watcher, as an inotify instance is: one queue for the changes of every watch added to it (`add-watch`), wherever each is mounted, read with `take-changes`, waited on with `poll`, and ended with its last handle (with every watch it holds). */
 static inline int ossys_fs_fileswitch_watcher(ossys_handle self, ossys_handle *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.8.0", "watcher"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/fileswitch@0.9.0", "watcher"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:fs/locks@0.8.0 ------------------------------------------------------------ */
+/* ---- ossys:fs/locks@0.9.0 ------------------------------------------------------------ */
 
 /* Advisory file locks, kept by FileSwitch in one table for every filing system, by the device and inode a file's `stat` gives. Nothing is ever refused a read or a write because of a lock: only other locks are. A lock belongs to an owner, and goes when the owner's last handle does (so when the processes holding it have all closed it or ended, however they ended). */
-#define OSSYS_FS_LOCKS "ossys:fs/locks@0.8"
+#define OSSYS_FS_LOCKS "ossys:fs/locks@0.9"
 
 /* The whole file, as `flock`: `unlocked` gives it up; changing a lock's type is done in one step when nothing stands in the way. Waits up to `timeout-ms` (negative: for ever). */
 static inline int ossys_fs_lock_owner_flock(ossys_handle self, ossys_handle file, ossys_fs_lock_type_t type, int32_t timeout_ms, ossys_fs_lock_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/locks@0.8.0", "lock-owner.flock"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/locks@0.9.0", "lock-owner.flock"))) return -1;
   ossys_w_reset(); ossys_w_u32(file); ossys_put_fs_lock_type(&type); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_lock_error_t got; ossys_get_fs_lock_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2677,7 +2699,7 @@ static inline int ossys_fs_lock_owner_flock(ossys_handle self, ossys_handle file
 /* A byte range from `start`, `len` bytes long (0: to the end of the file, however long it grows): `unlocked` gives it up. Ranges the owner already holds are split, replaced and merged as POSIX says. Waits up to `timeout-ms` (negative: for ever). Answers on how many files this owner holds record locks afterwards. */
 static inline int ossys_fs_lock_owner_lock(ossys_handle self, ossys_handle file, ossys_fs_lock_type_t type, uint64_t start, uint64_t len, int32_t timeout_ms, uint32_t *out, ossys_fs_lock_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/locks@0.8.0", "lock-owner.lock"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/locks@0.9.0", "lock-owner.lock"))) return -1;
   ossys_w_reset(); ossys_w_u32(file); ossys_put_fs_lock_type(&type); ossys_w_u64(start); ossys_w_u64(len); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_lock_error_t got; ossys_get_fs_lock_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2688,7 +2710,7 @@ static inline int ossys_fs_lock_owner_lock(ossys_handle self, ossys_handle file,
 /* The first lock of someone else's that would stand in the way of this one, if any (F_GETLK). */
 static inline int ossys_fs_lock_owner_test(ossys_handle self, ossys_handle file, ossys_fs_lock_type_t type, uint64_t start, uint64_t len, ossys_fs_lock_holder_option_t *out, ossys_fs_lock_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/locks@0.8.0", "lock-owner.test"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/locks@0.9.0", "lock-owner.test"))) return -1;
   ossys_w_reset(); ossys_w_u32(file); ossys_put_fs_lock_type(&type); ossys_w_u64(start); ossys_w_u64(len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_lock_error_t got; ossys_get_fs_lock_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2699,7 +2721,7 @@ static inline int ossys_fs_lock_owner_test(ossys_handle self, ossys_handle file,
 /* Gives up every record lock this owner holds on the file (a process closed a descriptor on it). Answers on how many files it still holds record locks. */
 static inline int ossys_fs_lock_owner_release(ossys_handle self, ossys_handle file, uint32_t *out, ossys_fs_lock_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/locks@0.8.0", "lock-owner.release"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/locks@0.9.0", "lock-owner.release"))) return -1;
   ossys_w_reset(); ossys_w_u32(file);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_lock_error_t got; ossys_get_fs_lock_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2710,22 +2732,22 @@ static inline int ossys_fs_lock_owner_release(ossys_handle self, ossys_handle fi
 /* A new owner: a process's (`process`; F_GETLK reports the caller's pid for its locks) or an open file's. */
 static inline int ossys_fs_locks_new_owner(ossys_handle self, bool process, ossys_handle *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/locks@0.8.0", "new-owner"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/locks@0.9.0", "new-owner"))) return -1;
   ossys_w_reset(); ossys_w_bool(process);
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:fs/filesystem@0.8.0 ------------------------------------------------------- */
+/* ---- ossys:fs/filesystem@0.9.0 ------------------------------------------------------- */
 
 /* What a filing system module exports. */
-#define OSSYS_FS_FILESYSTEM "ossys:fs/filesystem@0.8"
+#define OSSYS_FS_FILESYSTEM "ossys:fs/filesystem@0.9"
 
 /* A handle on the filing system's root directory. */
 static inline int ossys_fs_filesystem_root(ossys_handle self, ossys_handle *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/filesystem@0.8.0", "root"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/filesystem@0.9.0", "root"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }

@@ -1,4 +1,4 @@
-package ossys:fs@0.8.0;
+package ossys:fs@0.9.0;
 
 interface types {
   enum errno {
@@ -63,6 +63,11 @@ interface types {
     end,
   }
 
+  /// What `stat`, `stat-at` and `lstat-at` answer. It only ever ends a reply, and must stay so: never
+  /// put it in a list, another record or an argument. Then it can grow by `option` fields at its end
+  /// in a minor version (the codec reads an option left out at the end of a message as none, and a
+  /// caller built before reads the reply it knows and leaves the rest), as `atime-ns` and `btime-ns`
+  /// (fs 0.2.9) and `ctime-ns` and `blocks` (fs 0.9.0) did.
   record stat {
     kind: file-type,
     size: u64,
@@ -81,6 +86,12 @@ interface types {
     atime-ns: option<u64>,
     /// When it was made: none where the filing system does not know (statx then reports no birth time).
     btime-ns: option<u64>,
+    /// When its details last changed (st_ctime; fs 0.9.0): its contents, mode, times or names. None if
+    /// that is when it was last changed (`mtime-ns`), which is all a filing system that keeps no change time says.
+    ctime-ns: option<u64>,
+    /// The 512-byte blocks it really holds (st_blocks; fs 0.9.0): fewer than its size for a file with
+    /// holes. None where the filing system does not know: the size, rounded up, is reported then.
+    blocks: option<u64>,
   }
 
   /// A symbolic link found on a path (`read-link-at`): how many of the path's names lead to it
@@ -376,6 +387,13 @@ interface types {
     /// one call, for the reason `read-at` is one. On a file opened for appending it writes at the end,
     /// as Linux's pwrite does. Where a filing system leaves it out the caller seeks, writes and seeks back.
     write-at: func(offset: u64, data: list<u8>) -> result<u32, errno>;
+    /// Optional: for the ends of a pipe and of a named pipe (fs 0.9.0; F_GETPIPE_SZ). How many bytes it
+    /// holds before a write waits: 65536 unless set.
+    pipe-capacity: func() -> result<u32, errno>;
+    /// Optional: as `pipe-capacity` (F_SETPIPE_SZ). Sets how many bytes the pipe holds, from 4096 to
+    /// 1 MiB (`inval` outside), for every holder of either end; `busy` if more than that is waiting in
+    /// it now. Answers the capacity set. A named pipe goes back to 65536 when its last end closes.
+    set-pipe-capacity: func(bytes: u32) -> result<u32, errno>;
   }
 }
 

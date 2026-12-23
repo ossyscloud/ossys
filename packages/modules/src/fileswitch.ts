@@ -665,8 +665,8 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.8.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
-    exports: ["ossys:fs/fileswitch@0.8.0", "ossys:fs/locks@0.8.0"], imports: [],
+    title: "FileSwitch", version: "0.9.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    exports: ["ossys:fs/fileswitch@0.9.0", "ossys:fs/locks@0.9.0"], imports: [],
     // The zone Configure chose, from the Wimp, for /etc/localtime and /etc/timezone.
     events: ["ossys:system/time-zone"],
     commands: [
@@ -732,7 +732,7 @@ export default {
 
     return {
       exports: {
-        "ossys:fs/fileswitch@0.8.0": {
+        "ossys:fs/fileswitch@0.9.0": {
           root: () => ok(new TreeDir(fsw, [])),
           register(name, root, caller) {
             if (!/^[a-z][a-z0-9-]*$/.test(name)) return err("inval");
@@ -763,7 +763,7 @@ export default {
           watcher: () => new Watcher((path, follow, caller) => tree.resolveWatch(path, follow, caller)) as never,
         },
         // Advisory locks, for every filing system, by file identity.
-        "ossys:fs/locks@0.8.0": createLocks(),
+        "ossys:fs/locks@0.9.0": createLocks(),
       },
       event(topic, payload) {
         if (topic === "ossys:system/time-zone") fsw.zone = new TextDecoder().decode(payload) || null;

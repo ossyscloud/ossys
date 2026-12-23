@@ -28,6 +28,7 @@ class Pipe {
   constructor(datagram = false) { this.datagram = datagram; }
   readonly chunks: Uint8Array[] = [];
   size = 0;
+  capacity = CAPACITY;
   readerOpen = true;
   writerOpen = true;
   readonly waitingReaders: (() => void)[] = [];
@@ -217,7 +218,7 @@ async function writeTo(p: Pipe, data: Uint8Array, caller: Caller, shut?: () => b
   let done = 0;
   while (done < data.length) {
     if (!p.readerOpen || shut?.()) return done > 0 ? ok(done) : err("pipe");
-    const room = CAPACITY - p.size;
+    const room = p.capacity - p.size;
     if (room === 0) {
       if (await waitOn(p.waitingWriters, caller)) return done > 0 ? ok(done) : err("intr");
       continue;
@@ -254,6 +255,16 @@ async function writeMarked(p: Pipe, data: Uint8Array, caller: Caller, shut: () =
   return ok(first.length + (rest.ok ? rest.value : 0));
 }
 
+/** F_SETPIPE_SZ: what a pipe holds before a write waits, 4 KiB to 1 MiB, never less than is waiting in it; a writer waiting may go on. */
+function resize(p: Pipe, n: number): Result<number, FsErrno> {
+  if (n < 4096 || n > 1 << 20) return err("inval");
+  if (n < p.size) return err("busy");
+  p.capacity = n;
+  p.wake(p.waitingWriters);
+  return ok(n);
+}
+const sizing = (p: Pipe) => ({ pipeCapacity: () => ok(p.capacity), setPipeCapacity: (n: number) => resize(p, n) });
+
 /** The pipe behind each end createPipe made, for a snapshot. */
 const ends = new WeakMap<object, { pipe: Pipe; reads: boolean }>();
 
@@ -261,14 +272,14 @@ const ends = new WeakMap<object, { pipe: Pipe; reads: boolean }>();
  * What a pipe end shows a snapshot: the pipe (the same object for both ends), which end it is, which
  * ends are still open, and a copy of the bytes waiting to be read. Null for anything but an end of a plain pipe.
  */
-export function pipeContents(end: object): { pipe: object; reads: boolean; readerOpen: boolean; writerOpen: boolean; bytes: Uint8Array } | null {
+export function pipeContents(end: object): { pipe: object; reads: boolean; readerOpen: boolean; writerOpen: boolean; bytes: Uint8Array; capacity: number } | null {
   const e = ends.get(end);
   if (!e) return null;
   const { pipe, reads } = e;
   const bytes = new Uint8Array(pipe.size);
   let at = 0;
   for (const chunk of pipe.chunks) { bytes.set(chunk, at); at += chunk.length; }
-  return { pipe, reads, readerOpen: pipe.readerOpen, writerOpen: pipe.writerOpen, bytes };
+  return { pipe, reads, readerOpen: pipe.readerOpen, writerOpen: pipe.writerOpen, bytes, capacity: pipe.capacity };
 }
 
 /** Creates a pipe and returns its (read end, write end). */
@@ -277,9 +288,9 @@ export function createPipe(): [FsDescriptorImpl, FsDescriptorImpl] {
   const R = FsReadiness;
   // (As on Linux: a pipe whose writers have gone is POLLHUP, and POLLIN only while data is left.)
   const readerState = (): FsPollState => ({ ready: (p.size > 0 ? R.readable : 0) | (p.writerOpen ? 0 : R.hangUp), bytes: p.size });
-  const writerState = (): FsPollState => ({ ready: !p.readerOpen ? R.failed : p.size < CAPACITY ? R.writable : 0, bytes: 0 });
+  const writerState = (): FsPollState => ({ ready: !p.readerOpen ? R.failed : p.size < p.capacity ? R.writable : 0, bytes: 0 });
   const reader: FsDescriptorImpl = {
-    ...notHere,
+    ...notHere, ...sizing(p),
     read: (len, caller) => readFrom(p, len, caller),
     write: () => err("badf"),
     async waitReadable(timeoutMs, caller): Promise<Result<boolean, FsErrno>> {
@@ -296,13 +307,13 @@ export function createPipe(): [FsDescriptorImpl, FsDescriptorImpl] {
     },
   };
   const writer: FsDescriptorImpl = {
-    ...notHere,
+    ...notHere, ...sizing(p),
     read: () => err("badf"),
     waitReadable: () => ok(false),
     async waitWritable(timeoutMs, caller): Promise<Result<number, FsErrno>> {
       for (;;) {
         if (!p.readerOpen) return err("pipe");
-        if (p.size < CAPACITY) return ok(CAPACITY - p.size);
+        if (p.size < p.capacity) return ok(p.capacity - p.size);
         if (timeoutMs === 0) return ok(0);
         const how = await waitFor(p.waitingWriters, caller, timeoutMs);
         if (how === "intr") return err("intr");
@@ -331,7 +342,7 @@ export interface Fifo {
   open(read: boolean, write: boolean): FsDescriptorImpl;
 }
 
-/** The pipe behind a named pipe: `stat` is what its ends say they are, `closed` is called when its last end has gone (what was left in it is thrown away). */
+/** The pipe behind a named pipe: `stat` is what its ends say they are, `closed` is called when its last end has gone (what was left in it is thrown away, and its capacity goes back to 64 KiB). */
 export function createFifo(stat: FsStat, closed: () => void): Fifo {
   const p = new Pipe();
   p.readerOpen = p.writerOpen = false;
@@ -355,11 +366,11 @@ export function createFifo(stat: FsStat, closed: () => void): Fifo {
       const since = writerOpens;
       const state = (): FsPollState => ({
         ready: (read ? (p.size > 0 ? R.readable : 0) | (!p.writerOpen && writerOpens !== since ? R.hangUp : 0) : 0)
-          | (write ? (!p.readerOpen ? R.failed : p.size < CAPACITY ? R.writable : 0) : 0),
+          | (write ? (!p.readerOpen ? R.failed : p.size < p.capacity ? R.writable : 0) : 0),
         bytes: read ? p.size : 0,
       });
       return {
-        ...notHere,
+        ...notHere, ...sizing(p),
         read: read ? (len, caller) => readFrom(p, len, caller) : () => err("badf"),
         write: write ? (data, caller) => writeTo(p, data, caller) : () => err("badf"),
         waitReadable: async (timeoutMs, caller) => {
@@ -373,13 +384,13 @@ export function createFifo(stat: FsStat, closed: () => void): Fifo {
           const r = await poll(state, R.writable, timeoutMs, [p.waitingWriters], caller);
           if (!r.ok) return r;
           if (!p.readerOpen) return err("pipe");
-          return ok(r.value.ready & R.writable ? CAPACITY - p.size : 0);
+          return ok(r.value.ready & R.writable ? p.capacity - p.size : 0);
         },
         poll: (want, timeoutMs, caller) => poll(state, want, timeoutMs, [p.waitingReaders, p.waitingWriters], caller),
         stat: () => ok(stat),
         drop() {
           count(read, write, -1);
-          if (readers === 0 && writers === 0) { p.discard(); closed(); }
+          if (readers === 0 && writers === 0) { p.discard(); p.capacity = CAPACITY; closed(); }
         },
       };
     },

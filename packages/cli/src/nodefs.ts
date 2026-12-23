@@ -34,7 +34,7 @@ function kindOf(s: fs.BigIntStats | fs.Dirent): FsFileType {
 }
 const statOf = (s: fs.BigIntStats, dev: bigint): FsStat => ({
   kind: kindOf(s), size: s.size, mtimeNs: s.mtimeNs, mode: Number(s.mode & 0o7777n), ino: s.ino, dev, nlink: Number(s.nlink),
-  atimeNs: s.atimeNs, btimeNs: s.birthtimeNs > 0n ? s.birthtimeNs : undefined,
+  atimeNs: s.atimeNs, btimeNs: s.birthtimeNs > 0n ? s.birthtimeNs : undefined, ctimeNs: s.ctimeNs, blocks: s.blocks,
 });
 
 class Tree {
@@ -312,8 +312,8 @@ class NodeDir implements FsDescriptorImpl {
 export function nodeFs(mounts: readonly NodeMount[]): ModuleDefinition {
   return {
     manifest: {
-      title: "NodeFS", version: "0.1.0", kind: "js", entry: "", isolation: "kernel",
-      exports: ["ossys:fs/filesystem@0.8.0"], imports: ["ossys:fs/fileswitch@0.3"],
+      title: "NodeFS", version: "0.2.0", kind: "js", entry: "", isolation: "kernel",
+      exports: ["ossys:fs/filesystem@0.9.0"], imports: ["ossys:fs/fileswitch@0.3"],
     },
     async init(ctx) {
       const fileswitch = await ctx.lookup("ossys:fs/fileswitch@0.3");
@@ -323,7 +323,7 @@ export function nodeFs(mounts: readonly NodeMount[]): ModuleDefinition {
         if (!offered.ok) throw new Error(`FileSwitch refused node${i} (${offered.error})`);
       }
       return {
-        exports: { "ossys:fs/filesystem@0.8.0": { root: () => (trees[0] ? ok(new NodeDir(trees[0], [])) : err("noent" as const)) } },
+        exports: { "ossys:fs/filesystem@0.9.0": { root: () => (trees[0] ? ok(new NodeDir(trees[0], [])) : err("noent" as const)) } },
         async final() { for (const i of trees.keys()) await fileswitch.unregisterAsync(`node${i}`); },
       };
     },

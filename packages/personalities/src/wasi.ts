@@ -104,7 +104,7 @@ export class Wasi {
     v.setBigUint64(ptr + 32, s.size, true);
     v.setBigUint64(ptr + 40, s.atimeNs ?? s.mtimeNs, true);
     v.setBigUint64(ptr + 48, s.mtimeNs, true);
-    v.setBigUint64(ptr + 56, s.mtimeNs, true);
+    v.setBigUint64(ptr + 56, s.ctimeNs ?? s.mtimeNs, true);
   }
 
   #sizes(list: Uint8Array[], countPtr: number, sizePtr: number): number {

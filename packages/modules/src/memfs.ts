@@ -4,7 +4,15 @@
 // with FileSwitch under that name ("tmpfs ramfs" gives two). /tmp and /home are both MemFS,
 // as different volumes. A name may carry a size limit, "ramfs=1g tmpfs=256m" (bytes, or a
 // number with k, m or g; 1 GiB if none is given). The limit is enforced: a write that would
-// take the volume's files past it is cut short, and then gets ENOSPC.
+// take the volume's files past it is cut short, and then gets ENOSPC. The limit, not the browser
+// running out of memory, is the guard (a tab whose memory runs out is often ended before an
+// allocation can fail).
+//
+// A file is held in one array, which doubles as it grows, until it would pass 64 MiB or a write or
+// truncation would leave a hole of 64 KiB or more past its end: then it is held in chunks of 64 KiB,
+// only those that something was written to being there (a hole reads as zeros and holds nothing, as
+// on Linux's tmpfs), until it is truncated to nothing. A chunked file counts against the volume by
+// the chunks it holds, a file in one array by its size.
 //
 // It keeps symbolic links (the target as text) and hard links (a node with more than one name;
 // it counts them), but follows neither: a path that goes through a link fails with `link`, and
@@ -19,13 +27,15 @@ import type { ModuleDefinition } from "@ossys/kernel";
 import { ChangeQueue, NotAFile } from "./watches.ts";
 
 /**
- * What every node has: when it was made (`btime`) and last read (`atime`, kept as Linux's relatime
- * keeps it: a read moves it only when it is not later than the last change), and the watches on it,
- * while it has any.
+ * What every node has: when it was made (`btime`), last read (`atime`, kept as Linux's relatime
+ * keeps it: a read moves it only when it is not later than the last change) and its details last
+ * changed (`ctime`: its contents, mode, times, names; not its owner, which nothing here is told of),
+ * and the watches on it, while it has any.
  */
-interface Watched { atime: bigint; btime: bigint; watches?: MemWatch[] }
+interface Watched { atime: bigint; btime: bigint; ctime: bigint; watches?: MemWatch[] }
 /** `links`: how many names it has (hard links). A file with none is gone but for those who still have it open (`opens`). */
-interface FileNode extends Watched { kind: "regular"; ino: bigint; mode: number; mtime: bigint; data: Uint8Array; size: number; links: number; opens: number }
+/** `chunks`: what a large or sparse file holds instead of `data`, by chunk number (those never written to are not there). */
+interface FileNode extends Watched { kind: "regular"; ino: bigint; mode: number; mtime: bigint; data: Uint8Array; chunks: Map<number, Uint8Array> | undefined; size: number; links: number; opens: number }
 interface DirNode extends Watched { kind: "directory"; ino: bigint; mode: number; mtime: bigint; entries: Map<string, Node> }
 /** The name a Unix-domain socket is bound to, or a named pipe's: nothing but a name with an inode (the Net module keeps the socket, FileSwitch the pipe, by this inode). */
 interface SocketNode extends Watched { kind: "socket" | "fifo"; ino: bigint; mode: number; mtime: bigint; links: number }
@@ -36,14 +46,15 @@ type Node = FileNode | DirNode | SocketNode | LinkNode;
 const now = () => BigInt(Date.now()) * 1_000_000n;
 /**
  * How far into a file a position may go, and so how large a file may be: as far as a position is
- * an exact number (8 PiB). What a file holds is still one array, so a file grows only
- * as far as the volume's limit and the browser's largest array allow (past that, a write is `nospc`).
+ * an exact number (8 PiB). What it holds is bounded by the volume's limit (past that, a write is `nospc`).
  */
 const MAX_FILE = Number.MAX_SAFE_INTEGER;
 const MAX_OFFSET = BigInt(MAX_FILE);
 const BLOCK = 4096;
 /** How much a volume holds when no limit is given. */
 const DEFAULT_LIMIT = 1024 * 1024 * 1024;
+/** A chunked file's chunk, and the largest file held in one array. */
+const CHUNK = 64 * 1024, FLAT_MAX = 64 * 1024 * 1024;
 
 /**
  * Volumes made so far. Programs are told every file's device number as 0 (a stat has none), so
@@ -75,12 +86,19 @@ export class MemFs {
   watching = 0;
   /** Pairs the two halves of a rename. */
   #cookie = 0;
+  /** A chunk's size, the largest file held in one array, and how a chunk is made (options, so tests can be small and run out of memory). */
+  readonly chunk: number;
+  readonly flatMax: number;
+  readonly allocate: (bytes: number) => Uint8Array;
 
   /**
    * `number`: the volume's own, given by a module that makes volumes in a worker of its own (CloudFS's memory
    * folders), whose count would otherwise start again at 1 and so meet MemFS's own volumes' devices and inodes.
    */
-  constructor(label: string, limit: number, number?: bigint) {
+  constructor(label: string, limit: number, number?: bigint, options: { chunk?: number; flatMax?: number; allocate?: (bytes: number) => Uint8Array } = {}) {
+    this.chunk = options.chunk ?? CHUNK;
+    this.flatMax = options.flatMax ?? FLAT_MAX;
+    this.allocate = options.allocate ?? ((bytes) => new Uint8Array(bytes));
     this.#number = number ?? ++volumes;
     this.#ino = this.#number << 32n;
     this.dev = 15n + this.#number;
@@ -92,16 +110,38 @@ export class MemFs {
   /** Makes room for a file to grow by `n` bytes, or fails; returns how many bytes may be added (up to n). */
   room(n: number): number { return Math.max(0, Math.min(n, this.limit - this.used)); }
 
-  dir(mode: number): DirNode { const t = now(); return { kind: "directory", ino: this.#ino++, mode, mtime: t, atime: t, btime: t, entries: new Map() }; }
-  file(mode: number): FileNode { const t = now(); return { kind: "regular", ino: this.#ino++, mode, mtime: t, atime: t, btime: t, data: new Uint8Array(0), size: 0, links: 1, opens: 0 }; }
-  socket(mode: number, kind: "socket" | "fifo" = "socket"): SocketNode { const t = now(); return { kind, ino: this.#ino++, mode, mtime: t, atime: t, btime: t, links: 1 }; }
-  symlink(target: string): LinkNode { const t = now(); return { kind: "symlink", ino: this.#ino++, mode: 0o777, mtime: t, atime: t, btime: t, target, links: 1 }; }
+  dir(mode: number): DirNode { const t = now(); return { kind: "directory", ino: this.#ino++, mode, mtime: t, atime: t, btime: t, ctime: t, entries: new Map() }; }
+  file(mode: number): FileNode { const t = now(); return { kind: "regular", ino: this.#ino++, mode, mtime: t, atime: t, btime: t, ctime: t, data: new Uint8Array(0), chunks: undefined, size: 0, links: 1, opens: 0 }; }
+  socket(mode: number, kind: "socket" | "fifo" = "socket"): SocketNode { const t = now(); return { kind, ino: this.#ino++, mode, mtime: t, atime: t, btime: t, ctime: t, links: 1 }; }
+  symlink(target: string): LinkNode { const t = now(); return { kind: "symlink", ino: this.#ino++, mode: 0o777, mtime: t, atime: t, btime: t, ctime: t, target, links: 1 }; }
+
+  /** What a file counts against the volume: its size, or the chunks it holds. */
+  held(n: FileNode): number { return n.chunks === undefined ? n.size : n.chunks.size * this.chunk; }
+
+  /** Holds a file in chunks from now on, its bytes copied into them. False if memory ran out (it is left as it was). */
+  chunked(n: FileNode): boolean {
+    const chunks = new Map<number, Uint8Array>();
+    try {
+      for (let at = 0; at < n.size; at += this.chunk) {
+        const c = this.allocate(this.chunk);
+        c.set(n.data.subarray(at, Math.min(n.size, at + this.chunk)));
+        chunks.set(at / this.chunk, c);
+      }
+    } catch {
+      return false;
+    }
+    if (n.links > 0) this.used += chunks.size * this.chunk - n.size;
+    n.chunks = chunks;
+    n.data = new Uint8Array(0);
+    return true;
+  }
 
   /** One name fewer for a node: a file's bytes stop counting against the volume once it has none. */
-  unname(n: Node): void {
+  unname(n: Node, t = now()): void {
     if (n.kind === "directory") return;
     n.links -= 1;
-    if (n.kind === "regular" && n.links === 0) this.used -= n.size;
+    n.ctime = t;
+    if (n.kind === "regular" && n.links === 0) this.used -= this.held(n);
     if (this.watching) { tell(n, K.attrib); if (n.links === 0 && (n.kind !== "regular" || n.opens === 0)) this.gone(n); }
   }
 
@@ -178,11 +218,27 @@ class MemWatch extends NotAFile implements FsDescriptorImpl {
 
 const utf8 = new TextEncoder();
 const sizeOf = (n: Node): bigint => (n.kind === "regular" ? BigInt(n.size) : n.kind === "symlink" ? BigInt(utf8.encode(n.target).length) : 0n);
-// (An access time the same as the last change is told as none: that costs nothing to carry.)
-const stat = (n: Node, dev: bigint): FsStat => ({
-  kind: n.kind, size: sizeOf(n), mtimeNs: n.mtime, mode: n.mode, ino: n.ino, dev, nlink: n.kind === "directory" ? 1 : n.links,
-  atimeNs: n.atime === n.mtime ? undefined : n.atime, btimeNs: n.btime,
+// (An access or change time the same as the last change is told as none, and so are the blocks of a file in one array, worked out from its size: that costs nothing to carry.)
+const stat = (n: Node, fs: MemFs): FsStat => ({
+  kind: n.kind, size: sizeOf(n), mtimeNs: n.mtime, mode: n.mode, ino: n.ino, dev: fs.dev, nlink: n.kind === "directory" ? 1 : n.links,
+  atimeNs: n.atime === n.mtime ? undefined : n.atime, btimeNs: n.btime, ctimeNs: n.ctime === n.mtime ? undefined : n.ctime,
+  blocks: n.kind === "regular" && n.chunks !== undefined ? BigInt(Math.ceil(n.chunks.size * fs.chunk / 512)) : undefined,
 });
+
+/** What a chunked file holds from `at` to `end`: one chunk's piece is one copy, a hole zeros. */
+function readChunks(chunks: Map<number, Uint8Array>, chunk: number, at: number, end: number): Uint8Array {
+  if (end <= at) return new Uint8Array(0);
+  const i = Math.floor(at / chunk), off = at - i * chunk;
+  if (end - at <= chunk - off) return chunks.get(i)?.slice(off, off + end - at) ?? new Uint8Array(end - at);
+  const out = new Uint8Array(end - at);
+  for (let p = at; p < end;) {
+    const j = Math.floor(p / chunk), o = p - j * chunk, k = Math.min(chunk - o, end - p);
+    const c = chunks.get(j);
+    if (c) out.set(c.subarray(o, o + k), p - at);
+    p += k;
+  }
+  return out;
+}
 
 /** The owner's bits (there is one user, who owns every file): search (x) to look up a name in a directory; write and search to change its names. */
 const SEARCH = 0o100, CHANGE = 0o300;
@@ -257,7 +313,7 @@ export class MemDescriptor implements FsDescriptorImpl {
     if (n.kind !== "regular") return err(n.kind === "directory" ? "isdir" : "nxio");
     if (!(this.#flags & FsOpenFlags.read)) return err("badf");
     const end = Math.min(n.size, this.#pos + len);
-    const out = n.data.slice(Math.min(this.#pos, n.size), end);
+    const out = n.chunks === undefined ? n.data.slice(Math.min(this.#pos, n.size), end) : readChunks(n.chunks, this.#fs.chunk, this.#pos, end);
     this.#pos += out.length;
     if (n.atime <= n.mtime) n.atime = now();
     if (this.#fs.watching) this.#changed(K.access);
@@ -270,7 +326,7 @@ export class MemDescriptor implements FsDescriptorImpl {
     if (n.kind !== "regular") return err(n.kind === "directory" ? "isdir" : "nxio");
     if (!(this.#flags & FsOpenFlags.read)) return err("badf");
     const at = offset > BigInt(n.size) ? n.size : Number(offset);
-    const out = n.data.slice(at, Math.min(n.size, at + len));
+    const out = n.chunks === undefined ? n.data.slice(at, Math.min(n.size, at + len)) : readChunks(n.chunks, this.#fs.chunk, at, Math.min(n.size, at + len));
     if (n.atime <= n.mtime) n.atime = now();
     if (this.#fs.watching) this.#changed(K.access);
     return ok(out);
@@ -297,6 +353,11 @@ export class MemDescriptor implements FsDescriptorImpl {
 
   #store(data: Uint8Array, pos: number): Result<number, FsErrno> {
     const n = this.#node as FileNode;
+    if (n.chunks !== undefined) return this.#storeChunks(n, data, pos);
+    // (Past what the array holds: too large for one array, or leaving a hole of a chunk, it goes into chunks.)
+    if (pos + data.length > n.data.length && (pos + data.length > this.#fs.flatMax || pos - n.size >= this.#fs.chunk) && pos + data.length <= MAX_FILE) {
+      return this.#fs.chunked(n) ? this.#storeChunks(n, data, pos) : err("nospc");
+    }
     // Like a full disc: what fits is written, and the next write gets `nospc`.
     const counted = n.links > 0;
     const growth = Math.max(0, pos + data.length - n.size);
@@ -307,7 +368,7 @@ export class MemDescriptor implements FsDescriptorImpl {
     const end = pos + data.length;
     if (end > n.data.length) {
       try {
-        const grown = new Uint8Array(Math.max(end, Math.min(n.data.length * 2, this.#fs.limit), 256));
+        const grown = new Uint8Array(Math.max(end, Math.min(n.data.length * 2, this.#fs.limit, this.#fs.flatMax), 256));
         grown.set(n.data.subarray(0, n.size));
         n.data = grown;
       } catch {
@@ -316,9 +377,34 @@ export class MemDescriptor implements FsDescriptorImpl {
     }
     n.data.set(data, pos);
     if (end > n.size) { if (counted) this.#fs.used += end - n.size; n.size = end; }
-    n.mtime = now();
+    n.ctime = n.mtime = now();
     if (this.#fs.watching) this.#changed(K.modify);
     return ok(data.length);
+  }
+
+  /** As `#store`, for a chunked file: a chunk is made where there is none, if the volume has room (counted by chunks) and memory; what fits is written. */
+  #storeChunks(n: FileNode, data: Uint8Array, pos: number): Result<number, FsErrno> {
+    const fs = this.#fs, chunk = fs.chunk, chunks = n.chunks!, counted = n.links > 0;
+    if (pos + data.length > MAX_FILE) return err("nospc");
+    let done = 0;
+    while (done < data.length) {
+      const at = pos + done, i = Math.floor(at / chunk), off = at - i * chunk;
+      let c = chunks.get(i);
+      if (!c) {
+        if (counted && fs.room(chunk) < chunk) break;
+        try { c = fs.allocate(chunk); } catch { break; }
+        chunks.set(i, c);
+        if (counted) fs.used += chunk;
+      }
+      const piece = Math.min(chunk - off, data.length - done);
+      c.set(data.subarray(done, done + piece), off);
+      done += piece;
+    }
+    if (done === 0 && data.length > 0) return err("nospc");
+    if (pos + done > n.size) n.size = pos + done;
+    n.ctime = n.mtime = now();
+    if (fs.watching) this.#changed(K.modify);
+    return ok(done);
   }
 
   seek(offset: bigint, whence: "set" | "cur" | "end"): Result<bigint, FsErrno> {
@@ -331,7 +417,7 @@ export class MemDescriptor implements FsDescriptorImpl {
     return ok(to);
   }
 
-  stat(): Result<FsStat, FsErrno> { return ok(stat(this.#node, this.#fs.dev)); }
+  stat(): Result<FsStat, FsErrno> { return ok(stat(this.#node, this.#fs)); }
 
   statFs(): Result<FsFsStat, FsErrno> {
     const fs = this.#fs;
@@ -348,6 +434,8 @@ export class MemDescriptor implements FsDescriptorImpl {
     if (size > MAX_OFFSET) return err("nospc");
     const to = Number(size);
     const counted = n.links > 0;
+    if (n.chunks === undefined && to > n.data.length && (to > this.#fs.flatMax || to - n.size >= this.#fs.chunk) && !this.#fs.chunked(n)) return err("nospc");
+    if (n.chunks !== undefined) return this.#sizeChunks(n, to);
     if (counted && to > n.size && this.#fs.room(to - n.size) < to - n.size) return err("nospc");
     if (to > n.data.length) {
       try {
@@ -360,8 +448,25 @@ export class MemDescriptor implements FsDescriptorImpl {
     } else if (to < n.size) n.data.fill(0, to, n.size);
     if (counted) this.#fs.used += to - n.size;
     n.size = to;
-    n.mtime = now();
+    n.ctime = n.mtime = now();
     if (this.#fs.watching) this.#changed(K.modify);
+    return ok(undefined);
+  }
+
+  /** setSize of a chunked file: growing makes a hole (nothing held); shrinking lets go of the chunks past the end and zeros the rest of the last; to nothing, it is held in one array again. */
+  #sizeChunks(n: FileNode, to: number): Result<void, FsErrno> {
+    const fs = this.#fs, chunk = fs.chunk, counted = n.links > 0;
+    if (to === 0) {
+      if (counted) fs.used -= fs.held(n);
+      n.chunks = undefined;
+    } else if (to < n.size) {
+      for (const [i, c] of n.chunks!) {
+        if (i * chunk >= to) { n.chunks!.delete(i); if (counted) fs.used -= chunk; } else if ((i + 1) * chunk > to) c.fill(0, to - i * chunk);
+      }
+    }
+    n.size = to;
+    n.ctime = n.mtime = now();
+    if (fs.watching) this.#changed(K.modify);
     return ok(undefined);
   }
 
@@ -387,7 +492,7 @@ export class MemDescriptor implements FsDescriptorImpl {
       if (!changeable(parent)) return err("access");
       node = this.#fs.file(mode & 0o7777);
       parent.entries.set(name, node);
-      parent.mtime = now();
+      parent.ctime = parent.mtime = now();
       if (this.#fs.watching) tell(parent, K.create, name);
     } else if (flags & FsOpenFlags.create && flags & FsOpenFlags.exclusive) {
       return err("exist");
@@ -410,10 +515,11 @@ export class MemDescriptor implements FsDescriptorImpl {
       if (existed && flags & FsOpenFlags.read && !(node.mode & 0o400)) return err("access");
       if (flags & FsOpenFlags.truncate) {
         if (!(flags & FsOpenFlags.write)) return err("inval");
+        this.#fs.used -= this.#fs.held(node);
         node.data = new Uint8Array(0);
-        this.#fs.used -= node.size;
+        node.chunks = undefined;
         node.size = 0;
-        node.mtime = now();
+        node.ctime = node.mtime = now();
         if (this.#fs.watching && existed) this.#fs.told(node, K.modify, parent, name);
       }
     }
@@ -426,7 +532,7 @@ export class MemDescriptor implements FsDescriptorImpl {
     if (!d.ok) return d;
     const w = walk(d.value, path);
     if (!w.ok) return w;
-    return w.value.node ? ok(stat(w.value.node, this.#fs.dev)) : err("noent");
+    return w.value.node ? ok(stat(w.value.node, this.#fs)) : err("noent");
   }
 
   createDirAt(path: string, mode: number): Result<void, FsErrno> {
@@ -437,7 +543,7 @@ export class MemDescriptor implements FsDescriptorImpl {
     if (w.value.node) return err("exist");
     if (!changeable(w.value.parent)) return err("access");
     w.value.parent.entries.set(w.value.name, this.#fs.dir(mode & 0o7777));
-    w.value.parent.mtime = now();
+    w.value.parent.ctime = w.value.parent.mtime = now();
     if (this.#fs.watching) tell(w.value.parent, K.create, w.value.name, true);
     return ok(undefined);
   }
@@ -456,15 +562,16 @@ export class MemDescriptor implements FsDescriptorImpl {
       if (node.entries.size > 0) return err("notempty");
     } else if (node.kind === "directory") return err("isdir");
     parent.entries.delete(name);
-    parent.mtime = now();
+    const t = now();
+    parent.ctime = parent.mtime = t;
     if (this.#fs.watching) tell(parent, K.delete, name, node.kind === "directory");
-    if (node.kind === "directory") { if (this.#fs.watching) this.#fs.gone(node); } else this.#fs.unname(node);
+    if (node.kind === "directory") { if (this.#fs.watching) this.#fs.gone(node); } else this.#fs.unname(node, t);
     return ok(undefined);
   }
   /** Changes what `path` names; a link there is followed (by FileSwitch: `link`) unless `follow` is false. */
   #set(path: string, change: (node: Node) => void, follow = true): Result<void, FsErrno> {
     // An empty path is this object itself: an open file's own times and mode (futimens, fchmod), even once it has no name.
-    if (path === "") { change(this.#node); if (this.#fs.watching) this.#changed(K.attrib); return ok(undefined); }
+    if (path === "") { change(this.#node); this.#node.ctime = now(); if (this.#fs.watching) this.#changed(K.attrib); return ok(undefined); }
     const d = this.#dir();
     if (!d.ok) return d;
     const w = walk(d.value, path);
@@ -472,6 +579,8 @@ export class MemDescriptor implements FsDescriptorImpl {
     if (!w.value.node) return err("noent");
     if (w.value.node.kind === "symlink" && follow) return err("link");
     change(w.value.node);
+    // (The change time is now, even when the time set is in the past, as POSIX has it.)
+    w.value.node.ctime = now();
     if (this.#fs.watching) this.#fs.told(w.value.node, K.attrib, w.value.parent, w.value.name);
     return ok(undefined);
   }
@@ -500,7 +609,7 @@ export class MemDescriptor implements FsDescriptorImpl {
     if (w.value.node || w.value.name === "") return err("exist");
     if (!changeable(w.value.parent)) return err("access");
     w.value.parent.entries.set(w.value.name, this.#fs.symlink(target));
-    w.value.parent.mtime = now();
+    w.value.parent.ctime = w.value.parent.mtime = now();
     if (this.#fs.watching) tell(w.value.parent, K.create, w.value.name);
     return ok(undefined);
   }
@@ -519,7 +628,7 @@ export class MemDescriptor implements FsDescriptorImpl {
     if (!changeable(to.value.parent)) return err("access");
     to.value.parent.entries.set(to.value.name, node);
     node.links += 1;
-    to.value.parent.mtime = now();
+    node.ctime = to.value.parent.ctime = to.value.parent.mtime = now();
     if (this.#fs.watching) { tell(node, K.attrib); tell(to.value.parent, K.create, to.value.name); }
     return ok(undefined);
   }
@@ -548,7 +657,7 @@ export class MemDescriptor implements FsDescriptorImpl {
     // A name replaced by the move is gone (and the file with it, if that was its last).
     from.value.parent.entries.delete(from.value.name);
     to.value.parent.entries.set(to.value.name, node);
-    from.value.parent.mtime = to.value.parent.mtime = now();
+    node.ctime = from.value.parent.ctime = to.value.parent.ctime = from.value.parent.mtime = to.value.parent.mtime = now();
     if (this.#fs.watching) this.#fs.moved(node, from.value.parent, from.value.name, to.value.parent, to.value.name);
     if (target) { if (target.kind === "directory") { if (this.#fs.watching) this.#fs.gone(target); } else this.#fs.unname(target); }
     return ok(undefined);
@@ -563,7 +672,7 @@ export class MemDescriptor implements FsDescriptorImpl {
     if (w.value.node || w.value.name === "") return err("exist");
     if (!changeable(w.value.parent)) return err("access");
     w.value.parent.entries.set(w.value.name, this.#fs.socket(mode & 0o777, kind));
-    w.value.parent.mtime = now();
+    w.value.parent.ctime = w.value.parent.mtime = now();
     if (this.#fs.watching) tell(w.value.parent, K.create, w.value.name);
     return ok(undefined);
   }
@@ -584,8 +693,8 @@ export class MemDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "MemFS", version: "0.8.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
-    exports: ["ossys:fs/filesystem@0.8.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "MemFS", version: "0.9.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
+    exports: ["ossys:fs/filesystem@0.9.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {
     // One separate tree per name. With no argument there is a single one, called "memfs".
@@ -603,17 +712,17 @@ export default {
       if (!offered.ok) throw new Error(`FileSwitch refused to register ${v.name} (${offered.error})`);
     }
     /** The bytes held by a tree: what its files have been given, used or not. */
-    const size = (dir: DirNode, seen = new Set<Node>()): number => [...dir.entries.values()].reduce((n, e) => {
+    const size = (fs: MemFs, dir: DirNode, seen = new Set<Node>()): number => [...dir.entries.values()].reduce((n, e) => {
       if (seen.has(e)) return n; // (a second name for a file holds no more)
       seen.add(e);
-      return n + (e.kind === "directory" ? size(e, seen) : e.kind === "regular" ? e.data.length : 0);
+      return n + (e.kind === "directory" ? size(fs, e, seen) : e.kind === "regular" ? (e.chunks === undefined ? e.data.length : fs.held(e)) : 0);
     }, 0);
     return {
       async final() { for (const v of volumes) await fileswitch.unregisterAsync(v.name); },
       // Each volume is an area of memory, as the RAM disc was on RISC OS.
-      areas: () => volumes.map((v) => ({ name: v.name, bytes: size(v.fs.root) })),
+      areas: () => volumes.map((v) => ({ name: v.name, bytes: size(v.fs, v.fs.root) })),
       exports: {
-        "ossys:fs/filesystem@0.8.0": { root: () => ok(rootOf(volumes[0]!.fs)) },
+        "ossys:fs/filesystem@0.9.0": { root: () => ok(rootOf(volumes[0]!.fs)) },
       },
     };
   },
