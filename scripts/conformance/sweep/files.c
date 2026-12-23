@@ -8,6 +8,8 @@
 #include <sys/sendfile.h>
 
 static void wr(const char *p, const char *s) { int fd = open(p, O_WRONLY|O_CREAT|O_TRUNC, 0644); write(fd, s, strlen(s)); close(fd); }
+static long long ns_(struct timespec t) { return t.tv_sec * 1000000000LL + t.tv_nsec; }
+static void tick(void) { struct timespec t = {0, 5000000}; nanosleep(&t, 0); }
 static int cat(const char *p, char *buf, int n) { int fd = open(p, O_RDONLY); if (fd < 0) return -1; int r = read(fd, buf, n); close(fd); if (r >= 0) buf[r] = 0; return r; }
 
 int main(void) {
@@ -98,7 +100,18 @@ int main(void) {
   PROBE("lseek-end", big == 100001, "returned %lld", (long long)big);
   r = lseek(fd, 0, SEEK_DATA);
   PROBE("lseek-SEEK_DATA", r >= 0, "returned %d errno %d", r, errno);
+  /* past 4 GiB, all of it holes: no real gigabytes */
+  r = ftruncate(fd, 5LL << 30); fstat(fd, &st);
+  PROBE("ftruncate-5GiB-sparse", r == 0 && st.st_size == (5LL << 30) && st.st_blocks < 1024, "r %d errno %d size %lld blocks %lld", r, errno, (long long)st.st_size, (long long)st.st_blocks);
+  { ssize_t w = pwrite(fd, "WXYZ", 4, (4LL << 30) - 2); char got[4] = {0}, low[2] = {1, 1}; ssize_t g = pread(fd, got, 4, (4LL << 30) - 2), l = pread(fd, low, 2, 2);
+    PROBE("pwrite-read-across-4GiB", w == 4 && g == 4 && !memcmp(got, "WXYZ", 4) && l == 2 && low[0] == 0 && low[1] == 0, "wrote %zd read %zd '%.4s', at 2: %zd %d %d (an offset cut to 32 bits)", w, g, got, l, low[0], low[1]); }
   close(fd);
+  unlink("sp");
+  fd = open("sp3", O_RDWR|O_CREAT|O_TRUNC, 0644);
+  { ssize_t w = pwrite(fd, "T", 1, 3LL << 30); fstat(fd, &st);
+    PROBE("pwrite-at-3GiB-blocks", w == 1 && st.st_size == (3LL << 30) + 1 && st.st_blocks > 0 && st.st_blocks < 1024, "wrote %zd size %lld blocks %lld", w, (long long)st.st_size, (long long)st.st_blocks); }
+  close(fd);
+  unlink("sp3");
 
   /* ftruncate, truncate */
   wr("tr", "0123456789");
@@ -144,6 +157,23 @@ int main(void) {
   mkdir("dm", 0755); stat("dm", &st); utimensat(AT_FDCWD, "dm", ts2, 0); wr("dm/x", "x"); stat("dm", &st);
   PROBE("dir-mtime-moves-on-create", st.st_mtim.tv_sec >= t0 - 1, "dir mtime %lld", (long long)st.st_mtim.tv_sec);
   PROBE("ctime-present", st.st_ctim.tv_sec > 0, "ctime %lld", (long long)st.st_ctim.tv_sec);
+  /* st_ctime: moved by any change to a file's details, the modification time only by its contents */
+  wr("ct", "x"); stat("ct", &st); tick();
+  r = chmod("ct", 0600); stat("ct", &st2);
+  PROBE("ctime-chmod", r == 0 && ns_(st2.st_ctim) > ns_(st.st_ctim) && ns_(st2.st_mtim) == ns_(st.st_mtim), "r %d ctime %lld -> %lld mtime %lld -> %lld", r, ns_(st.st_ctim), ns_(st2.st_ctim), ns_(st.st_mtim), ns_(st2.st_mtim));
+  st = st2; tick(); r = rename("ct", "ct2"); stat("ct2", &st2);
+  PROBE("ctime-rename", r == 0 && ns_(st2.st_ctim) > ns_(st.st_ctim) && ns_(st2.st_mtim) == ns_(st.st_mtim), "r %d ctime %lld -> %lld", r, ns_(st.st_ctim), ns_(st2.st_ctim));
+  st = st2; tick(); r = link("ct2", "ct3"); stat("ct2", &st2);
+  PROBE("ctime-link", r == 0 && st2.st_nlink == 2 && ns_(st2.st_ctim) > ns_(st.st_ctim) && ns_(st2.st_mtim) == ns_(st.st_mtim), "r %d nlink %d ctime %lld -> %lld", r, (int)st2.st_nlink, ns_(st.st_ctim), ns_(st2.st_ctim));
+  st = st2; tick(); r = unlink("ct3"); stat("ct2", &st2);
+  PROBE("ctime-unlink-other-name", r == 0 && st2.st_nlink == 1 && ns_(st2.st_ctim) > ns_(st.st_ctim), "r %d ctime %lld -> %lld", r, ns_(st.st_ctim), ns_(st2.st_ctim));
+  st = st2; tick(); r = utimensat(AT_FDCWD, "ct2", ts2, 0); stat("ct2", &st2);
+  PROBE("ctime-utimensat-past", r == 0 && st2.st_mtim.tv_sec == 1100000000 && ns_(st2.st_ctim) > ns_(st.st_ctim), "r %d mtime %lld ctime %lld -> %lld (a time set in the past makes the change time now)", r, (long long)st2.st_mtim.tv_sec, ns_(st.st_ctim), ns_(st2.st_ctim));
+  st = st2; tick(); fd = open("ct2", O_WRONLY|O_APPEND); write(fd, "y", 1); close(fd); stat("ct2", &st2);
+  PROBE("ctime-write", ns_(st2.st_mtim) > ns_(st.st_mtim) && ns_(st2.st_ctim) > ns_(st.st_ctim) && ns_(st2.st_ctim) >= ns_(st2.st_mtim), "mtime %lld ctime %lld (before %lld)", ns_(st2.st_mtim), ns_(st2.st_ctim), ns_(st.st_ctim));
+  mkdir("cd", 0755); stat("cd", &st); tick(); wr("cd/x", "x"); stat("cd", &st2);
+  PROBE("ctime-dir-create", ns_(st2.st_ctim) > ns_(st.st_ctim) && ns_(st2.st_mtim) > ns_(st.st_mtim), "ctime %lld -> %lld", ns_(st.st_ctim), ns_(st2.st_ctim));
+  unlink("ct2"); unlink("cd/x"); rmdir("cd");
   struct timeval tv[2] = {{1000, 0}, {2000, 0}};
   r = utimes("w", tv); stat("w", &st);
   PROBE("utimes", r == 0 && st.st_mtim.tv_sec == 2000, "r %d mtime %lld", r, (long long)st.st_mtim.tv_sec);

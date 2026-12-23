@@ -770,6 +770,7 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(chooser).toHaveCount(0);
     const term = await openTerminal(page);
     expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && mkdir '!Wait' && printf '#!/bin/sh\\nsleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run' && ln -s notes.txt link && echo marker-$((6*7))")).toBe("marker-42\n");
+    expect(await sh(page, term, "echo run-kept > /run/kept")).toBe("");
     await sh(page, term, "mkdir '/tmp/proj/!Hello' && printf '#!/bin/sh\\nexec xclock >/dev/null 2>&1\\n' > '/tmp/proj/!Hello/!Run' && chmod +x '/tmp/proj/!Hello/!Run'");
     await sh(page, term, `printf '%s' '${JSON.stringify({ format: "ossys-templates", version: 1, windows: { main: { title: "Main", layout: "absolute", width: 200, height: 80, gadgets: [] } } })}' > /tmp/proj/Templates`);
     // A module loaded in the session at the Supervisor's prompt (boot does not load OPFSFS): what a command there printed.
@@ -1025,6 +1026,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(textOf(again)).toContainText(`done-go pid-${pid}`, { timeout: 20_000 });
     await expect(textOf(again)).toHaveText(/\$ $/, { timeout: 20_000 });
     expect(await sh(page, again, "pwd; readlink link")).toBe("/tmp/proj\nnotes.txt\n");
+    // /run's files are kept as /tmp's are.
+    expect(await sh(page, again, "cat /run/kept")).toBe("run-kept\n");
     expect(await sh(page, again, "for f in /proc/[0-9]*/comm; do [ \"$(cat $f)\" = Edit ] && echo ${f%/comm}; done")).toBe(editPid);
     // WinEd too: the same process.
     expect(await sh(page, again, "grep -lx WinEd /proc/[0-9]*/comm 2>/dev/null")).toBe(winedPid);

@@ -4965,18 +4965,18 @@ export class Posix {
     }
     v.setUint32(ptr + 136, Number(s.dev >> 32n), true); // stx_dev_major
     v.setUint32(ptr + 140, Number(s.dev & 0xffffffffn), true); // stx_dev_minor
-    v.setBigUint64(ptr + 48, (s.size + 511n) / 512n, true);
-    // atime, btime, ctime, mtime (ctime is not kept: it is the modification time).
-    for (const at of [96, 112]) {
-      v.setBigInt64(ptr + at, sec, true);
-      v.setUint32(ptr + at + 8, nsec, true);
-    }
+    // (The blocks a file holds where its filing system says, a file with holes holding fewer; else its size's.)
+    v.setBigUint64(ptr + 48, s.blocks ?? (s.size + 511n) / 512n, true);
+    // atime, btime, ctime, mtime (a filing system that keeps no change time: the modification time).
+    v.setBigInt64(ptr + 112, sec, true);
+    v.setUint32(ptr + 120, nsec, true);
     const other = (at: number, ns: bigint | undefined) => {
       v.setBigInt64(ptr + at, ns === undefined ? sec : ns / 1_000_000_000n, true);
       v.setUint32(ptr + at + 8, ns === undefined ? nsec : Number(ns % 1_000_000_000n), true);
     };
     other(64, s.atimeNs);
     if (s.btimeNs !== undefined) other(80, s.btimeNs);
+    other(96, s.ctimeNs);
   }
 
   /**
@@ -5268,10 +5268,14 @@ export class Posix {
       case F.GETOWN: return entry.file.owner ?? 0;
       case F.SETSIG: if (arg < 0 || arg > 64) return -E.INVAL; entry.file.ioSignal = arg; return 0;
       case F.GETSIG: return entry.file.ioSignal ?? 0;
-      // A pipe's size is fixed: asking for no more than it has is granted (and says what it has); more is refused.
-      case F.GETPIPE_SZ: case F.SETPIPE_SZ:
+      // A pipe's size, rounded as Linux rounds it: a page at least, else a power of two; past 1 MiB EPERM (nobody is privileged).
+      case F.GETPIPE_SZ: case F.SETPIPE_SZ: {
         if (this.#kind(entry.file) !== "fifo" || entry.file.anon) return -E.BADF;
-        return cmd === F.SETPIPE_SZ && arg > PIPE_SIZE ? -E.PERM : PIPE_SIZE;
+        const want = arg >>> 0, size = want <= PIPE_BUF ? PIPE_BUF : 2 ** Math.ceil(Math.log2(want));
+        if (cmd === F.SETPIPE_SZ && size > 1 << 20) return want > 2 ** 31 ? -E.INVAL : -E.PERM;
+        const r = optionalCall(() => (cmd === F.SETPIPE_SZ ? entry.file.desc.setPipeCapacity(size) : entry.file.desc.pipeCapacity()), () => ok(PIPE_SIZE));
+        return r.ok ? r.value : fail(r.error);
+      }
       case F.GETLK: case F.SETLK: case F.SETLKW: case F.OFD_GETLK: case F.OFD_SETLK: case F.OFD_SETLKW: return this.#recordLock(entry.file, cmd, arg);
       default: return -E.INVAL;
     }

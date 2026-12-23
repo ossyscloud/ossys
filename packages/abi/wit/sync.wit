@@ -90,7 +90,7 @@ interface regions {
 /// on it (read, write, poll, select and epoll; dup, fork, exec without close-on-exec, passing with SCM_RIGHTS), and a
 /// forked child and its parent share the one object, as on Linux.
 interface events {
-  use ossys:fs/types@0.8.0.{descriptor, errno};
+  use ossys:fs/types@0.9.0.{descriptor, errno};
 
   /// A timer's setting, in nanoseconds: how long until it expires next (0: not armed) and the interval after that (0:
   /// once). What `set-timer` takes and what it and `get-timer` give back (the time left, as timerfd_gettime says).
@@ -124,7 +124,7 @@ interface events {
 /// descriptor of ossys:fs/types (pollable: readable while it holds a message, writable while it has room) that its
 /// name opens until it is unlinked. Waits are held calls, ended by the caller's signals (`intr`).
 interface ipc {
-  use ossys:fs/types@0.8.0.{descriptor};
+  use ossys:fs/types@0.9.0.{descriptor};
 
   enum ipc-error {
     /// EACCES: the mode does not allow it.

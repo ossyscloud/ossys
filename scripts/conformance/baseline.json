@@ -1206,7 +1206,28 @@
   "status": "pass",
   "note": "passes since 29 Nov 2026 (it failed because: system call absent (truncate64, fdatasync (fixed in the audit), fallocate, sendfile64, copy_file_range))"
  },
+ "sweep/files#files/ctime-chmod": {
+  "status": "pass"
+ },
+ "sweep/files#files/ctime-dir-create": {
+  "status": "pass"
+ },
+ "sweep/files#files/ctime-link": {
+  "status": "pass"
+ },
  "sweep/files#files/ctime-present": {
+  "status": "pass"
+ },
+ "sweep/files#files/ctime-rename": {
+  "status": "pass"
+ },
+ "sweep/files#files/ctime-unlink-other-name": {
+  "status": "pass"
+ },
+ "sweep/files#files/ctime-utimensat-past": {
+  "status": "pass"
+ },
+ "sweep/files#files/ctime-write": {
   "status": "pass"
  },
  "sweep/files#files/d_type-dir": {
@@ -1465,6 +1486,9 @@
  "sweep/files#files/fsync": {
   "status": "pass"
  },
+ "sweep/files#files/ftruncate-5GiB-sparse": {
+  "status": "pass"
+ },
  "sweep/files#files/ftruncate-grow-zero-fill": {
   "status": "pass"
  },
@@ -1568,6 +1592,12 @@
  "sweep/files#files/pwrite": {
   "status": "pass"
  },
+ "sweep/files#files/pwrite-at-3GiB-blocks": {
+  "status": "pass"
+ },
+ "sweep/files#files/pwrite-read-across-4GiB": {
+  "status": "pass"
+ },
  "sweep/files#files/read-dir-EISDIR": {
   "status": "pass"
  },
@@ -1622,7 +1652,7 @@
   "note": "passes since 29 Nov 2026 (it failed because: system call absent (truncate64, fdatasync (fixed in the audit), fallocate, sendfile64, copy_file_range))"
  },
  "sweep/files#files/sparse-blocks-small": {
-  "status": "fail",
+  "status": "pass",
   "class": "c",
   "step": "NOT IN THE PLAN",
   "note": "MemFS keeps a file as one array, holes as zeros, so st_blocks counts them honestly; holes would take MemFS keeping files in pieces and a blocks field in fs's stat record (23 Dec 2026)"
@@ -2373,6 +2403,9 @@
  "sweep/sys#fcntl/F_GETOWN": {
   "status": "pass"
  },
+ "sweep/sys#fcntl/F_GETPIPE_SZ-default": {
+  "status": "pass"
+ },
  "sweep/sys#fcntl/F_OFD_SETLK": {
   "status": "pass"
  },
@@ -2396,10 +2429,25 @@
   "note": "passes since 29 Nov 2026 (it failed because: F_SETOWN/F_GETOWN: EINVAL (no SIGIO))"
  },
  "sweep/sys#fcntl/F_SETPIPE_SZ": {
-  "status": "fail",
+  "status": "pass",
   "class": "c",
   "step": "NOT IN THE PLAN",
   "note": "the kernel's pipes hold a fixed 64 KiB: F_GETPIPE_SZ says so, asking for more is EPERM; a settable capacity would be a change to the kernel core's pipe (23 Dec 2026)"
+ },
+ "sweep/sys#fcntl/F_SETPIPE_SZ-1MiB-nonblocking-write": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_SETPIPE_SZ-EBUSY": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_SETPIPE_SZ-EPERM": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_SETPIPE_SZ-round": {
+  "status": "pass"
+ },
+ "sweep/sys#fcntl/F_SETPIPE_SZ-zero": {
+  "status": "pass"
  },
  "sweep/sys#fcntl/bad-cmd-EINVAL": {
   "status": "pass"

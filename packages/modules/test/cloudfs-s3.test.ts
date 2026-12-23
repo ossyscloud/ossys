@@ -2,7 +2,7 @@
 // saved behind and read back, the whole folder listed once and then a directory when it is used, a second visit that
 // lists only what is used, conflicts kept beside (with conditional writes honoured, and with them refused), a wrong key,
 // a store over its cap holding what waits and saying why, a multipart upload, a directory renamed and deleted, pages of
-// a listing, a clock that differs; and Test.
+// a listing, a clock that differs, change times kept only for changes made here; and Test.
 import { FsOpenFlags as F, type Caller, type FromCloudFs, type FsDescriptorImpl } from "@ossys/abi";
 import { probeBucket, S3_FRESH_MS, S3Bucket } from "@ossys/abi/s3";
 import { afterEach, describe, expect, it } from "vitest";
@@ -285,6 +285,22 @@ describe("CloudFS on an S3-compatible bucket", () => {
     const { names, logged } = setUp(s3);
     expect(await names("p")).toEqual(["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"]);
     expect(logged.join("\n")).toMatch(/clock and this computer's differ by 1200 s/);
+  });
+
+  it("keeps a change time only for changes made in the session, as the other providers do; blocks from the size", async () => {
+    const s3 = new FakeS3();
+    s3.touch("home/c/x.txt", "x\n");
+    const { root, names, clock } = setUp(s3);
+    await names("c");
+    const st = async (p: string) => value<{ mtimeNs: bigint; ctimeNs?: bigint; blocks?: bigint }>(root.statAt(p, caller));
+    expect((await st("c/x.txt")).ctimeNs).toBeUndefined();
+    expect((await st("c/x.txt")).blocks).toBeUndefined();
+    expect((await st("c")).ctimeNs).toBeUndefined();
+    clock.t += 5000;
+    await value(root.setModeAt("c/x.txt", 0o600, caller));
+    const after = await st("c/x.txt");
+    expect(after.ctimeNs).toBe(BigInt(clock.t) * 1_000_000n);
+    expect(after.ctimeNs).not.toBe(after.mtimeNs);
   });
 
   it("refuses unused DeleteObjects gracefully: deletes go one by one", async () => {

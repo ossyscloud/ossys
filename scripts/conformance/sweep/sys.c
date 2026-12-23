@@ -26,6 +26,16 @@ int main(void) {
     int fd2 = open("/tmp/fl", O_RDWR); r = flock(fd2, LOCK_EX | LOCK_NB); PROBE("flock-second-opener-excluded", r < 0 && errno == EWOULDBLOCK, "r %d errno %d (two opens of one file both got the lock)", r, errno);
     r = fcntl(fd, F_SETOWN, getpid()); PROBE("F_SETOWN", r == 0, "r %d errno %d", r, errno); r = fcntl(fd, F_GETOWN); NOTE("F_GETOWN", "r %d", r);
     int pp[2]; pipe(pp); r = fcntl(pp[0], F_SETPIPE_SZ, 1 << 20); PROBE("F_SETPIPE_SZ", r > 0, "r %d errno %d", r, errno);
+    { int q[2]; pipe(q); r = fcntl(q[0], F_GETPIPE_SZ); PROBE("F_GETPIPE_SZ-default", r == 65536, "r %d errno %d", r, errno);
+      r = fcntl(q[1], F_SETPIPE_SZ, 5000); PROBE("F_SETPIPE_SZ-round", r == 8192 && fcntl(q[0], F_GETPIPE_SZ) == 8192, "r %d errno %d (rounded up to a power of two of pages)", r, errno);
+      r = fcntl(q[1], F_SETPIPE_SZ, 0); PROBE("F_SETPIPE_SZ-zero", r == 4096, "r %d errno %d (a page at least)", r, errno);
+      r = fcntl(q[1], F_SETPIPE_SZ, 2 << 20); PROBE("F_SETPIPE_SZ-EPERM", r < 0 && errno == EPERM, "r %d errno %d (past 1 MiB, unprivileged)", r, errno);
+      static char z[1 << 20]; fcntl(q[1], F_SETPIPE_SZ, 65536); write(q[1], z, 20000);
+      r = fcntl(q[1], F_SETPIPE_SZ, 4096); PROBE("F_SETPIPE_SZ-EBUSY", r < 0 && errno == EBUSY, "r %d errno %d (more is waiting than it would hold)", r, errno);
+      close(q[0]); close(q[1]); pipe(q);
+      fcntl(q[1], F_SETPIPE_SZ, 1 << 20); fcntl(q[1], F_SETFL, O_NONBLOCK); ssize_t w = write(q[1], z, 1 << 20);
+      PROBE("F_SETPIPE_SZ-1MiB-nonblocking-write", w == 1 << 20, "wrote %zd errno %d", w, errno);
+      close(q[0]); close(q[1]); }
     r = fcntl(fd, F_GETFL); PROBE("F_GETFL-access-mode", (r & O_ACCMODE) == O_RDWR, "flags %x", r);
     r = fcntl(fd, F_SETFD, FD_CLOEXEC); PROBE("F_SETFD", r == 0 && fcntl(fd, F_GETFD) == FD_CLOEXEC, "r %d", r);
     r = fcntl(fd, F_DUPFD, 200); PROBE("F_DUPFD-min", r == 200, "r %d", r); r = fcntl(fd, 9999); PROBE("bad-cmd-EINVAL", r < 0 && errno == EINVAL, "r %d errno %d", r, errno);

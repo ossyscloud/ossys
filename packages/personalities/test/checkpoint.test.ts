@@ -100,6 +100,29 @@ describe("a bash tree frozen and thawed in a new system", () => {
     expect(b.host.output().slice(at)).toContain(want.trim());
   }, 60_000);
 
+  it("a pipe made larger (F_SETPIPE_SZ) holding more than 64 KiB is made as large again before its bytes go back, and none is lost", async () => {
+    if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
+    pythonFiles(files);
+    a = await shared.replace(await bootStack(files));
+    if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    await write(a.root, "tmp/p.py", [
+      "import fcntl, os, sys",
+      "print('size', fcntl.fcntl(1, fcntl.F_SETPIPE_SZ, 1 << 20), file=sys.stderr, flush=True)",
+      "os.write(1, b'x' * 200_000)",
+      "print('filled', file=sys.stderr, flush=True)",
+      "sys.stdin.readline()",
+    ].join("\n") + "\n");
+    // (Without the capacity set first, the thaw's write of 200 KB into a new pipe of 64 KiB, which nobody reads yet, would wait for ever.)
+    await start("/bin/python /tmp/p.py | { sleep 2; wc -c; }", "filled\n");
+    expect(a.host.output()).toContain("size 1048576");
+    const { b, thawed } = await freezeAndThaw(["tmp/p.py"]);
+    expect(thawed.match(/Thawed/g)?.length).toBeGreaterThanOrEqual(3);
+    const at = b.host.output().length;
+    b.host.type("go\r");
+    await wait(() => b.host.output().endsWith("\n*"), "the pipeline did not finish", b, 30_000);
+    expect(b.host.output().slice(at)).toMatch(/\b200000\b/);
+  }, 180_000);
+
   it("a stopped job stays stopped, and a background sleep keeps only what was left of it", async () => {
     await start("set -m; sleep 100 & stopped=$!; kill -STOP $stopped; sleep 2 & t=$!; start=$(date +%s%N); echo waiting; read x; wait $t; echo slept $(( ($(date +%s%N) - start) / 1000000 )); jobs -l; kill -9 $stopped", "waiting\n");
     await new Promise((r) => setTimeout(r, 1000));

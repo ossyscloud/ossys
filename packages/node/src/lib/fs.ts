@@ -52,10 +52,10 @@ export class Stats extends StatsBase {
     super();
     const [uid, gid] = sys().ownerOf(s.dev, s.kind);
     this.dev = Number(s.dev); this.mode = (S_IF[s.kind] ?? 0) | (s.mode & 0o7777); this.nlink = s.nlink; this.uid = uid; this.gid = gid;
-    this.rdev = 0; this.blksize = 4096; this.ino = Number(s.ino); this.size = Number(s.size); this.blocks = Math.ceil(this.size / 512);
+    this.rdev = 0; this.blksize = 4096; this.ino = Number(s.ino); this.size = Number(s.size); this.blocks = s.blocks !== undefined ? Number(s.blocks) : Math.ceil(this.size / 512);
     this.mtimeMs = Number(s.mtimeNs) / 1e6;
     this.atimeMs = s.atimeNs !== undefined ? Number(s.atimeNs) / 1e6 : this.mtimeMs;
-    this.ctimeMs = this.mtimeMs;
+    this.ctimeMs = s.ctimeNs !== undefined ? Number(s.ctimeNs) / 1e6 : this.mtimeMs;
     this.birthtimeMs = s.btimeNs !== undefined ? Number(s.btimeNs) / 1e6 : this.mtimeMs;
     this.atime = new Date(this.atimeMs); this.mtime = new Date(this.mtimeMs); this.ctime = new Date(this.ctimeMs); this.birthtime = new Date(this.birthtimeMs);
   }
@@ -69,8 +69,8 @@ export class BigIntStats extends StatsBase {
     super();
     const [uid, gid] = sys().ownerOf(s.dev, s.kind);
     this.dev = s.dev; this.mode = BigInt((S_IF[s.kind] ?? 0) | (s.mode & 0o7777)); this.nlink = BigInt(s.nlink); this.uid = BigInt(uid); this.gid = BigInt(gid);
-    this.rdev = 0n; this.blksize = 4096n; this.ino = s.ino; this.size = s.size; this.blocks = (s.size + 511n) / 512n;
-    this.mtimeNs = s.mtimeNs; this.atimeNs = s.atimeNs ?? s.mtimeNs; this.ctimeNs = s.mtimeNs; this.birthtimeNs = s.btimeNs ?? s.mtimeNs;
+    this.rdev = 0n; this.blksize = 4096n; this.ino = s.ino; this.size = s.size; this.blocks = s.blocks ?? (s.size + 511n) / 512n;
+    this.mtimeNs = s.mtimeNs; this.atimeNs = s.atimeNs ?? s.mtimeNs; this.ctimeNs = s.ctimeNs ?? s.mtimeNs; this.birthtimeNs = s.btimeNs ?? s.mtimeNs;
     this.atimeMs = this.atimeNs / 1000000n; this.mtimeMs = this.mtimeNs / 1000000n; this.ctimeMs = this.ctimeNs / 1000000n; this.birthtimeMs = this.birthtimeNs / 1000000n;
     this.atime = new Date(Number(this.atimeMs)); this.mtime = new Date(Number(this.mtimeMs)); this.ctime = new Date(Number(this.ctimeMs)); this.birthtime = new Date(Number(this.birthtimeMs));
   }
