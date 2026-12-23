@@ -50,7 +50,7 @@ describe("the mount table and filing system sizes", () => {
   it("gives /etc/mtab, listed and read-only, following run-time mounts", async () => {
     const mtab = "memfs / memfs rw,nosuid 0 0\nramfs /home memfs rw,nosuid 0 0\ntmpfs /tmp memfs rw,nosuid 0 0\nrofs /ro memfs ro,nosuid 0 0\ndevfs /dev devfs rw,nosuid 0 0\n";
     expect(await bash("cat /etc/mtab")).toBe(mtab);
-    expect(await bash("ls /etc")).toBe("mtab\n");
+    expect((await bash("ls /etc")).split(/\s+/).filter(Boolean)).toEqual(["fstab", "localtime", "mtab", "timezone"]);
     expect(await bash("ls -l /etc/mtab")).toMatch(new RegExp(`^-r--r--r-- 1 \\S+ \\S+ ${mtab.length} .* /etc/mtab\n$`));
     expect(await bash("echo x > /etc/mtab; echo status=$?")).toMatch(/Read-only file system\nstatus=1\n$/);
     // *unmount and *mount are the Supervisor's; the next open of the table sees the change.

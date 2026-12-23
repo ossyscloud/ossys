@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 // The body of every process worker. The kernel posts one init message; after that the
 // process talks to the kernel only through its call buffer.
-import { Client, interfaces, RingConn, startCpuTime, type Conn, type FsDescriptor, type FsFileswitch, type FsLockOwner, type FsLocks, type KernelCore, type KernelModules, type AudioOutput, type AudioStream, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type SyncRegion, type SyncRegions, type SyncSemaphore, type SyncSemaphores, type SystemPersonalities } from "@ossys/abi/process";
+import { Client, interfaces, RingConn, startCpuTime, type Conn, type FsDescriptor, type FsFileswitch, type FsLockOwner, type FsLocks, type KernelCore, type KernelModules, type AudioOutput, type AudioStream, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type SyncRegion, type SyncRegions, type SyncSemaphore, type SyncSemaphores, type SyncEvents, type SyncIpc, type SyncSemaphoreUser, type SystemPersonalities } from "@ossys/abi/process";
 import type { ProcessInit } from "@ossys/kernel";
 import type { Linker } from "./dylink.ts";
 import type { Gl } from "./gl.ts";
@@ -18,8 +18,9 @@ const SOCKET = "ossys:net/network@0.5.0#socket";
 const WEBSOCKET = "ossys:net/network@0.5.0#websocket";
 const LOCK_OWNER = "ossys:fs/locks@0.8.0#lock-owner";
 const STREAM = "ossys:audio/output@0.1.0#stream";
-const SEMAPHORE = "ossys:sync/semaphores@0.2.0#semaphore";
-const REGION = "ossys:sync/regions@0.2.0#region";
+const SEMAPHORE = "ossys:sync/semaphores@0.3.0#semaphore";
+const REGION = "ossys:sync/regions@0.3.0#region";
+const SEMAPHORE_USER = "ossys:sync/ipc@0.3.0#semaphore-user";
 /** 128 + SIGABRT: what a shell reports for a program that crashed. */
 const CRASHED = 134;
 
@@ -202,6 +203,21 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
           }
           return held;
         };
+        // Its eventfd and timerfd, and its message queues and semaphore sets: looked up when a program first makes one.
+        let counters: SyncEvents | null | undefined;
+        const events = () => {
+          if (counters === undefined) {
+            try { counters = client.lookup<SyncEvents>("ossys:sync/events@0.3"); } catch { counters = null; }
+          }
+          return counters;
+        };
+        let queues: SyncIpc | null | undefined;
+        const ipc = () => {
+          if (queues === undefined) {
+            try { queues = client.lookup<SyncIpc>("ossys:sync/ipc@0.3"); } catch { queues = null; }
+          }
+          return queues;
+        };
         const root = preopens.find((p) => p.name === "/");
         if (!root) throw new Error("a POSIX program needs the root directory");
         // A program with threads imports its memory, shared: the first thread makes it, the others are given it.
@@ -225,6 +241,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
           process: client.lookup<KernelProcess>("ossys:kernel/process@0.2"), core, wrap: descriptor, state: init.state, net, local, audio, locks, personalities, watcher, shared, semaphores,
           wrapSemaphore: (handle) => client.wrap(SEMAPHORE, handle) as unknown as SyncSemaphore,
           regions, wrapRegion: (handle) => client.wrap(REGION, handle) as unknown as SyncRegion,
+          events, ipc, wrapSemaphoreUser: (handle) => client.wrap(SEMAPHORE_USER, handle) as unknown as SyncSemaphoreUser,
           // The buffer processes share: the kernel's host adds it to every start message.
           ...((init as ProcessInit & { shared?: SharedArrayBuffer }).shared ? { sharedBuffer: (init as ProcessInit & { shared: SharedArrayBuffer }).shared } : {}),
           wrapLock: (handle) => client.wrap(LOCK_OWNER, handle) as unknown as FsLockOwner,

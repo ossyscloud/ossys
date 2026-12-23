@@ -1,4 +1,4 @@
-// Sync: what processes use to wait for one another when it is not a file. So far named
+// Sync: what processes use to wait for one another. Named
 // semaphores (POSIX sem_open): the table of
 // names and the semaphores themselves, kept in a module because processes share no memory
 // (Linux keeps them in /dev/shm). The module needs nothing of any other: a semaphore is an
@@ -6,11 +6,16 @@
 // parent's handles, so the same semaphore, and the kernel finalises it when its last handle
 // goes. Its name goes only with `unlink`. A wait is a held call, ended by the caller's signals.
 //
+// Since 0.3.0 also eventfd and timerfd (ossys:sync/events, sync-events.ts) and System V's message queues and
+// semaphore sets and POSIX's message queues (ossys:sync/ipc, sync-ipc.ts).
+//
 // And regions of the buffer the system shares between processes (ossys:sync/regions): the host
 // gives it as `HostServices.shared` and puts it in every process's start message; this keeps which parts of it are
 // whose. A region is an object handed out as handles like a semaphore, freed when its last handle goes.
 import type { ModuleDefinition } from "@ossys/kernel";
-import { err, ok, REGION_HEADER, SHARED_MOST, type Caller, type Result, type SyncRegionImpl, type SyncRegionsImpl, type SyncSemaphoreError, type SyncSemaphoreImpl, type SyncSemaphoresImpl } from "@ossys/abi";
+import { createEvents } from "./sync-events.ts";
+import { createIpc } from "./sync-ipc.ts";
+import { err, ok, REGION_HEADER, SHARED_MOST, type Caller, type Result, type SyncRegionImpl, type SyncRegionsImpl, type SyncSemaphoreError, type SyncSemaphoreImpl, type SyncSemaphoresImpl, type KernelProcess } from "@ossys/abi";
 
 /** SEM_VALUE_MAX. */
 export const MOST = 0x7fffffff;
@@ -188,13 +193,20 @@ export function createRegions(regions: Regions): SyncRegionsImpl {
 
 export default {
   manifest: {
-    title: "Sync", version: "0.2.0", kind: "js", entry: "modules/sync", isolation: "kernel",
-    exports: ["ossys:sync/semaphores@0.2.0", "ossys:sync/regions@0.2.0"], imports: [],
+    title: "Sync", version: "0.3.0", kind: "js", entry: "modules/sync", isolation: "kernel",
+    exports: ["ossys:sync/semaphores@0.3.0", "ossys:sync/regions@0.3.0", "ossys:sync/events@0.3.0", "ossys:sync/ipc@0.3.0"], imports: [],
+    // (mq_notify's signal: looked up when a queue first has someone to tell.)
+    optional: ["ossys:kernel/process@0.2"],
   },
   init: (ctx) => {
     const regions = new Regions(ctx.host.shared);
+    let process: Promise<KernelProcess | null> | null = null;
+    const kernelProcess = () => (process ??= ctx.lookup("ossys:kernel/process@0.2").catch(() => null));
     return {
-      exports: { "ossys:sync/semaphores@0.2.0": createSemaphores(), "ossys:sync/regions@0.2.0": createRegions(regions) },
+      exports: {
+        "ossys:sync/semaphores@0.3.0": createSemaphores(), "ossys:sync/regions@0.3.0": createRegions(regions),
+        "ossys:sync/events@0.3.0": createEvents(), "ossys:sync/ipc@0.3.0": createIpc(kernelProcess),
+      },
       areas: () => (regions.inUse ? [{ name: "Shared regions", bytes: regions.inUse }] : []),
     };
   },

@@ -668,6 +668,63 @@ static inline const char *ossys_sync_region_error_name(ossys_sync_region_error_t
 static inline void ossys_put_sync_region_error(const ossys_sync_region_error_t *v) { ossys_w_u8((uint8_t)*v); }
 static inline void ossys_get_sync_region_error(ossys_sync_region_error_t *v) { *v = (ossys_sync_region_error_t)ossys_r_u8(); }
 
+typedef struct { uint64_t value_ns; uint64_t interval_ns; } ossys_sync_timer_setting_t;
+static inline void ossys_put_sync_timer_setting(const ossys_sync_timer_setting_t *v) { ossys_w_u64(v->value_ns); ossys_w_u64(v->interval_ns); }
+static inline void ossys_get_sync_timer_setting(ossys_sync_timer_setting_t *v) { v->value_ns = ossys_r_u64(); v->interval_ns = ossys_r_u64(); }
+
+typedef struct { uint16_t num; int16_t op; int16_t flags; } ossys_sync_semaphore_op_t;
+static inline void ossys_put_sync_semaphore_op(const ossys_sync_semaphore_op_t *v) { ossys_w_u16(v->num); ossys_w_s16(v->op); ossys_w_s16(v->flags); }
+static inline void ossys_get_sync_semaphore_op(ossys_sync_semaphore_op_t *v) { v->num = ossys_r_u16(); v->op = ossys_r_s16(); v->flags = ossys_r_s16(); }
+
+typedef struct { ossys_sync_semaphore_op_t *items; uint32_t len; } ossys_sync_semaphore_op_list_t;
+static inline void ossys_put_sync_semaphore_op_list(const ossys_sync_semaphore_op_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_sync_semaphore_op(&v->items[i]); } }
+static inline void ossys_get_sync_semaphore_op_list(ossys_sync_semaphore_op_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_sync_semaphore_op(&v->items[i]); } }
+
+typedef enum { OSSYS_SYNC_IPC_ERROR_ACCESS, OSSYS_SYNC_IPC_ERROR_AGAIN, OSSYS_SYNC_IPC_ERROR_EXISTS, OSSYS_SYNC_IPC_ERROR_NOT_FOUND, OSSYS_SYNC_IPC_ERROR_INVALID, OSSYS_SYNC_IPC_ERROR_INTR, OSSYS_SYNC_IPC_ERROR_NO_SPACE, OSSYS_SYNC_IPC_ERROR_REMOVED, OSSYS_SYNC_IPC_ERROR_NO_MESSAGE, OSSYS_SYNC_IPC_ERROR_TOO_BIG, OSSYS_SYNC_IPC_ERROR_RANGE, OSSYS_SYNC_IPC_ERROR_TIMED_OUT, OSSYS_SYNC_IPC_ERROR_TOO_LONG, OSSYS_SYNC_IPC_ERROR_TOO_MANY, OSSYS_SYNC_IPC_ERROR_BAD } ossys_sync_ipc_error_t;
+static inline const char *ossys_sync_ipc_error_name(ossys_sync_ipc_error_t v) { static const char *const names[] = { "access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad" }; return (unsigned)v < 15 ? names[v] : "?"; }
+static inline void ossys_put_sync_ipc_error(const ossys_sync_ipc_error_t *v) { ossys_w_u8((uint8_t)*v); }
+static inline void ossys_get_sync_ipc_error(ossys_sync_ipc_error_t *v) { *v = (ossys_sync_ipc_error_t)ossys_r_u8(); }
+
+typedef struct { int64_t mtype; ossys_bytes text; } ossys_sync_message_t;
+static inline void ossys_put_sync_message(const ossys_sync_message_t *v) { ossys_w_s64(v->mtype); ossys_w_bytes(v->text.data, v->text.len); }
+static inline void ossys_get_sync_message(ossys_sync_message_t *v) { v->mtype = ossys_r_s64(); v->text = ossys_r_bytes(); }
+
+typedef struct { int32_t key; uint32_t uid; uint32_t gid; uint32_t cuid; uint32_t cgid; uint32_t mode; uint32_t seq; } ossys_sync_ipc_perm_t;
+static inline void ossys_put_sync_ipc_perm(const ossys_sync_ipc_perm_t *v) { ossys_w_s32(v->key); ossys_w_u32(v->uid); ossys_w_u32(v->gid); ossys_w_u32(v->cuid); ossys_w_u32(v->cgid); ossys_w_u32(v->mode); ossys_w_u32(v->seq); }
+static inline void ossys_get_sync_ipc_perm(ossys_sync_ipc_perm_t *v) { v->key = ossys_r_s32(); v->uid = ossys_r_u32(); v->gid = ossys_r_u32(); v->cuid = ossys_r_u32(); v->cgid = ossys_r_u32(); v->mode = ossys_r_u32(); v->seq = ossys_r_u32(); }
+
+typedef struct { ossys_sync_ipc_perm_t perm; int64_t stime; int64_t rtime; int64_t ctime; uint32_t cbytes; uint32_t qnum; uint32_t qbytes; int32_t lspid; int32_t lrpid; } ossys_sync_queue_state_t;
+static inline void ossys_put_sync_queue_state(const ossys_sync_queue_state_t *v) { ossys_put_sync_ipc_perm(&v->perm); ossys_w_s64(v->stime); ossys_w_s64(v->rtime); ossys_w_s64(v->ctime); ossys_w_u32(v->cbytes); ossys_w_u32(v->qnum); ossys_w_u32(v->qbytes); ossys_w_s32(v->lspid); ossys_w_s32(v->lrpid); }
+static inline void ossys_get_sync_queue_state(ossys_sync_queue_state_t *v) { ossys_get_sync_ipc_perm(&v->perm); v->stime = ossys_r_s64(); v->rtime = ossys_r_s64(); v->ctime = ossys_r_s64(); v->cbytes = ossys_r_u32(); v->qnum = ossys_r_u32(); v->qbytes = ossys_r_u32(); v->lspid = ossys_r_s32(); v->lrpid = ossys_r_s32(); }
+
+typedef struct { int32_t *items; uint32_t len; } ossys_s32_list_t;
+static inline void ossys_put_s32_list(const ossys_s32_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_w_s32(v->items[i]); } }
+static inline void ossys_get_s32_list(ossys_s32_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { v->items[i] = ossys_r_s32(); } }
+
+typedef struct { ossys_sync_ipc_perm_t perm; int64_t otime; int64_t ctime; uint32_t nsems; } ossys_sync_set_state_t;
+static inline void ossys_put_sync_set_state(const ossys_sync_set_state_t *v) { ossys_put_sync_ipc_perm(&v->perm); ossys_w_s64(v->otime); ossys_w_s64(v->ctime); ossys_w_u32(v->nsems); }
+static inline void ossys_get_sync_set_state(ossys_sync_set_state_t *v) { ossys_get_sync_ipc_perm(&v->perm); v->otime = ossys_r_s64(); v->ctime = ossys_r_s64(); v->nsems = ossys_r_u32(); }
+
+typedef struct { uint32_t value; int32_t pid; uint32_t ncount; uint32_t zcount; } ossys_sync_semaphore_state_t;
+static inline void ossys_put_sync_semaphore_state(const ossys_sync_semaphore_state_t *v) { ossys_w_u32(v->value); ossys_w_s32(v->pid); ossys_w_u32(v->ncount); ossys_w_u32(v->zcount); }
+static inline void ossys_get_sync_semaphore_state(ossys_sync_semaphore_state_t *v) { v->value = ossys_r_u32(); v->pid = ossys_r_s32(); v->ncount = ossys_r_u32(); v->zcount = ossys_r_u32(); }
+
+typedef struct { ossys_sync_semaphore_state_t *items; uint32_t len; } ossys_sync_semaphore_state_list_t;
+static inline void ossys_put_sync_semaphore_state_list(const ossys_sync_semaphore_state_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_sync_semaphore_state(&v->items[i]); } }
+static inline void ossys_get_sync_semaphore_state_list(ossys_sync_semaphore_state_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_sync_semaphore_state(&v->items[i]); } }
+
+typedef struct { uint16_t *items; uint32_t len; } ossys_u16_list_t;
+static inline void ossys_put_u16_list(const ossys_u16_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_w_u16(v->items[i]); } }
+static inline void ossys_get_u16_list(ossys_u16_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { v->items[i] = ossys_r_u16(); } }
+
+typedef struct { ossys_bytes f0; uint32_t f1; } ossys_bytes_u32_tuple_t;
+static inline void ossys_put_bytes_u32_tuple(const ossys_bytes_u32_tuple_t *v) { ossys_w_bytes(v->f0.data, v->f0.len); ossys_w_u32(v->f1); }
+static inline void ossys_get_bytes_u32_tuple(ossys_bytes_u32_tuple_t *v) { v->f0 = ossys_r_bytes(); v->f1 = ossys_r_u32(); }
+
+typedef struct { uint32_t maxmsg; uint32_t msgsize; uint32_t curmsgs; } ossys_sync_queue_attributes_t;
+static inline void ossys_put_sync_queue_attributes(const ossys_sync_queue_attributes_t *v) { ossys_w_u32(v->maxmsg); ossys_w_u32(v->msgsize); ossys_w_u32(v->curmsgs); }
+static inline void ossys_get_sync_queue_attributes(ossys_sync_queue_attributes_t *v) { v->maxmsg = ossys_r_u32(); v->msgsize = ossys_r_u32(); v->curmsgs = ossys_r_u32(); }
+
 typedef struct { uint32_t id; const char *title; const char *task; const char *kind; const char *sprite; int32_t workspace; bool iconised; bool focused; uint32_t group; bool front; int32_t x; int32_t y; uint32_t width; uint32_t height; int32_t z; } ossys_desktop_window_info_t;
 static inline void ossys_put_desktop_window_info(const ossys_desktop_window_info_t *v) { ossys_w_u32(v->id); ossys_w_string(v->title); ossys_w_string(v->task); ossys_w_string(v->kind); ossys_w_string(v->sprite); ossys_w_s32(v->workspace); ossys_w_bool(v->iconised); ossys_w_bool(v->focused); ossys_w_u32(v->group); ossys_w_bool(v->front); ossys_w_s32(v->x); ossys_w_s32(v->y); ossys_w_u32(v->width); ossys_w_u32(v->height); ossys_w_s32(v->z); }
 static inline void ossys_get_desktop_window_info(ossys_desktop_window_info_t *v) { v->id = ossys_r_u32(); v->title = ossys_r_string(); v->task = ossys_r_string(); v->kind = ossys_r_string(); v->sprite = ossys_r_string(); v->workspace = ossys_r_s32(); v->iconised = ossys_r_bool(); v->focused = ossys_r_bool(); v->group = ossys_r_u32(); v->front = ossys_r_bool(); v->x = ossys_r_s32(); v->y = ossys_r_s32(); v->width = ossys_r_u32(); v->height = ossys_r_u32(); v->z = ossys_r_s32(); }
@@ -3939,15 +3996,15 @@ static inline int ossys_desktop_session_reseal(ossys_handle self, const char *na
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:sync/semaphores@0.2.0 ----------------------------------------------------- */
+/* ---- ossys:sync/semaphores@0.3.0 ----------------------------------------------------- */
 
 /* Named semaphores shared between processes, as POSIX's sem_open gives them. Processes do not share memory, so a semaphore is kept here, by the Sync module, rather than in the memory of the programs using it: each holder has a handle, a forked child inherits its parent's (the same semaphore, the same count), and another process reaches it by its name. A semaphore whose name is unlinked lives on until its last handle is closed. */
-#define OSSYS_SYNC_SEMAPHORES "ossys:sync/semaphores@0.2"
+#define OSSYS_SYNC_SEMAPHORES "ossys:sync/semaphores@0.3"
 
 /* Takes one, waiting for one up to `timeout-ms` (negative: for ever; 0: not at all). A waiter is given the next `post` before anyone who comes after it. */
 static inline int ossys_sync_semaphore_wait(ossys_handle self, int32_t timeout_ms, ossys_sync_semaphore_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.2.0", "semaphore.wait"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.3.0", "semaphore.wait"))) return -1;
   ossys_w_reset(); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_semaphore_error_t got; ossys_get_sync_semaphore_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3957,7 +4014,7 @@ static inline int ossys_sync_semaphore_wait(ossys_handle self, int32_t timeout_m
 /* Gives one back, to the longest waiter if there is one. */
 static inline int ossys_sync_semaphore_post(ossys_handle self, ossys_sync_semaphore_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.2.0", "semaphore.post"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.3.0", "semaphore.post"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_semaphore_error_t got; ossys_get_sync_semaphore_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3967,7 +4024,7 @@ static inline int ossys_sync_semaphore_post(ossys_handle self, ossys_sync_semaph
 /* How many there are (0 while anyone waits). */
 static inline int ossys_sync_semaphore_value(ossys_handle self, uint32_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.2.0", "semaphore.value"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.3.0", "semaphore.value"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
@@ -3977,7 +4034,7 @@ static inline int ossys_sync_semaphore_value(ossys_handle self, uint32_t *out) {
 /* A number that is this semaphore's alone while it lives: two handles on the same one give the same number. */
 static inline int ossys_sync_semaphore_id(ossys_handle self, uint64_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.2.0", "semaphore.id"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.3.0", "semaphore.id"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { uint64_t got; got = ossys_r_u64(); if (out) *out = got; }
@@ -3987,7 +4044,7 @@ static inline int ossys_sync_semaphore_id(ossys_handle self, uint64_t *out) {
 /* Opens the semaphore called `name` (a POSIX name without its leading "/"). `create`: one is made, holding `value`, if there is none; with `exclusive` too, only then (`exists` otherwise). Making one and naming it is one step: nobody can see it before it holds `value`. `mode` is kept as its permissions (every process is the one user's). */
 static inline int ossys_sync_semaphores_open(ossys_handle self, const char *name, bool create, bool exclusive, uint32_t mode, uint32_t value, ossys_handle *out, ossys_sync_semaphore_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.2.0", "open"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.3.0", "open"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_bool(create); ossys_w_bool(exclusive); ossys_w_u32(mode); ossys_w_u32(value);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_semaphore_error_t got; ossys_get_sync_semaphore_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3998,22 +4055,22 @@ static inline int ossys_sync_semaphores_open(ossys_handle self, const char *name
 /* Takes the name away. Those that have it open keep it until they close it. */
 static inline int ossys_sync_semaphores_unlink(ossys_handle self, const char *name, ossys_sync_semaphore_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.2.0", "unlink"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.3.0", "unlink"))) return -1;
   ossys_w_reset(); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_semaphore_error_t got; ossys_get_sync_semaphore_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:sync/regions@0.2.0 -------------------------------------------------------- */
+/* ---- ossys:sync/regions@0.3.0 -------------------------------------------------------- */
 
 /* Memory shared between processes, explicitly. Processes share no memory; the system shares one buffer, which every process's worker is given at its start, and this hands out regions of it. A program never sees the buffer: the POSIX personality reaches a region it holds a handle on through imports of its own (ossys.shared_*), checked against the region's place. A forked child inherits the handle; another process opens the region by its token. A region goes when its last handle is closed. */
-#define OSSYS_SYNC_REGIONS "ossys:sync/regions@0.2"
+#define OSSYS_SYNC_REGIONS "ossys:sync/regions@0.3"
 
 /* Where it lies. It never moves. */
 static inline int ossys_sync_region_place(ossys_handle self, ossys_sync_region_place_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.2.0", "region.place"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.3.0", "region.place"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_sync_region_place_t got; ossys_get_sync_region_place(&got); if (out) *out = got; }
@@ -4023,7 +4080,7 @@ static inline int ossys_sync_region_place(ossys_handle self, ossys_sync_region_p
 /* The region's token: 32 hexadecimal digits that `open` takes, in any process, while it lives. */
 static inline int ossys_sync_region_token(ossys_handle self, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.2.0", "region.token"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.3.0", "region.token"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -4033,7 +4090,7 @@ static inline int ossys_sync_region_token(ossys_handle self, const char **out) {
 /* A new region of `size` bytes, all zero. */
 static inline int ossys_sync_regions_create(ossys_handle self, uint32_t size, ossys_handle *out, ossys_sync_region_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.2.0", "create"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.3.0", "create"))) return -1;
   ossys_w_reset(); ossys_w_u32(size);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_region_error_t got; ossys_get_sync_region_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4044,11 +4101,286 @@ static inline int ossys_sync_regions_create(ossys_handle self, uint32_t size, os
 /* Another handle on the region with that token. */
 static inline int ossys_sync_regions_open(ossys_handle self, const char *token, ossys_handle *out, ossys_sync_region_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.2.0", "open"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.3.0", "open"))) return -1;
   ossys_w_reset(); ossys_w_string(token);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_region_error_t got; ossys_get_sync_region_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* ---- ossys:sync/events@0.3.0 --------------------------------------------------------- */
+
+/* Descriptors that count and that time (sync 0.3.0): Linux's eventfd and timerfd, as the POSIX personality gives them. Each is a descriptor of ossys:fs/types kept here, so that what a program does with any descriptor works on it (read, write, poll, select and epoll; dup, fork, exec without close-on-exec, passing with SCM_RIGHTS), and a forked child and its parent share the one object, as on Linux. */
+#define OSSYS_SYNC_EVENTS "ossys:sync/events@0.3"
+
+/* A counter holding `value` (eventfd). A read of 8 bytes or more takes the count and leaves 0, or with `semaphore` takes 1, as a 64-bit number; with the count at 0 it waits for one (a signal ends the wait: `intr`). A write of 8 bytes adds that number, waiting while the count would pass 2^64 - 2 (`inval` for 2^64 - 1 itself, or for a read or write of fewer than 8 bytes). Readable while the count is above 0, writable while 1 more fits. */
+static inline int ossys_sync_events_counter(ossys_handle self, uint64_t value, bool semaphore, ossys_handle *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.3.0", "counter"))) return -1;
+  ossys_w_reset(); ossys_w_u64(value); ossys_w_bool(semaphore);
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* A timer, not armed (timerfd). A read of 8 bytes or more gives how many times it has expired since it was last read or set, as a 64-bit number, and starts the count again; with none it waits for one. Readable once it has expired. Writes are `inval`. */
+static inline int ossys_sync_events_timer(ossys_handle self, ossys_handle *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.3.0", "timer"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Arms `timer`, or disarms it if `setting.value-ns` is 0, and gives its setting before. Its count goes back to 0. `inval` if `timer` is not one of these timers. */
+static inline int ossys_sync_events_set_timer(ossys_handle self, ossys_handle timer, ossys_sync_timer_setting_t setting, ossys_sync_timer_setting_t *out, ossys_fs_errno_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.3.0", "set-timer"))) return -1;
+  ossys_w_reset(); ossys_w_u32(timer); ossys_put_sync_timer_setting(&setting);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_sync_timer_setting_t got; ossys_get_sync_timer_setting(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* `timer`'s setting now: the time left until it expires next, and its interval. */
+static inline int ossys_sync_events_get_timer(ossys_handle self, ossys_handle timer, ossys_sync_timer_setting_t *out, ossys_fs_errno_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.3.0", "get-timer"))) return -1;
+  ossys_w_reset(); ossys_w_u32(timer);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_sync_timer_setting_t got; ossys_get_sync_timer_setting(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* ---- ossys:sync/ipc@0.3.0 ------------------------------------------------------------ */
+
+/* Message queues and semaphores between processes that share no memory (sync 0.3.0): System V's (msgget, semget) and POSIX's message queues (mq_open), kept here as the Linux kernel keeps them. A System V queue or semaphore set is known by a number, lives until it is removed, and is the one user's (every process is); a POSIX queue is a descriptor of ossys:fs/types (pollable: readable while it holds a message, writable while it has room) that its name opens until it is unlinked. Waits are held calls, ended by the caller's signals (`intr`). */
+#define OSSYS_SYNC_IPC "ossys:sync/ipc@0.3"
+
+/* semop and semtimedop: every operation at once or none, waiting up to `timeout-ms` (negative: no limit; `timed-out` when it is up, `again` if it was 0 or IPC_NOWAIT was asked). */
+static inline int ossys_sync_semaphore_user_op(ossys_handle self, int32_t id, ossys_sync_semaphore_op_list_t ops, int32_t timeout_ms, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "semaphore-user.op"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id); ossys_put_sync_semaphore_op_list(&ops); ossys_w_s32(timeout_ms);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* msgget: the queue with `key` (0, IPC_PRIVATE: a new one always); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000) and the mode's low 9 bits. Gives its id. */
+static inline int ossys_sync_ipc_queue_get(ossys_handle self, int32_t key, int32_t flags, int32_t *out, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-get"))) return -1;
+  ossys_w_reset(); ossys_w_s32(key); ossys_w_s32(flags);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { int32_t got; got = ossys_r_s32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* msgsnd: waits while the queue is full (its qbytes), up to `timeout-ms` (negative: no limit; 0: not at all, IPC_NOWAIT, `again`; when the time is up, `timed-out`: the personality's own timers bound a wait so). */
+static inline int ossys_sync_ipc_queue_send(ossys_handle self, int32_t id, ossys_sync_message_t msg, int32_t timeout_ms, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-send"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id); ossys_put_sync_message(&msg); ossys_w_s32(timeout_ms);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* msgrcv: `mtype` 0 the first, above 0 the first of that type (with MSG_EXCEPT, 0o20000, of any other), below 0 the first of the lowest type up to its absolute value; at most `size` bytes (longer: `too-big`, or cut short with MSG_NOERROR, 0o10000); IPC_NOWAIT (0o4000) not to wait (`no-message`); otherwise waiting up to `timeout-ms` (negative: no limit; `timed-out` when it is up). */
+static inline int ossys_sync_ipc_queue_receive(ossys_handle self, int32_t id, uint32_t size, int64_t mtype, int32_t flags, int32_t timeout_ms, ossys_sync_message_t *out, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-receive"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id); ossys_w_u32(size); ossys_w_s64(mtype); ossys_w_s32(flags); ossys_w_s32(timeout_ms);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_sync_message_t got; ossys_get_sync_message(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+static inline int ossys_sync_ipc_queue_stat(ossys_handle self, int32_t id, ossys_sync_queue_state_t *out, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-stat"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_sync_queue_state_t got; ossys_get_sync_queue_state(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* msgctl(IPC_SET): its owner, mode (low 9 bits) and qbytes. */
+static inline int ossys_sync_ipc_queue_set(ossys_handle self, int32_t id, uint32_t uid, uint32_t gid, uint32_t mode, uint32_t qbytes, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-set"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id); ossys_w_u32(uid); ossys_w_u32(gid); ossys_w_u32(mode); ossys_w_u32(qbytes);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* msgctl(IPC_RMID): those waiting on it are told `removed`. */
+static inline int ossys_sync_ipc_queue_remove(ossys_handle self, int32_t id, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-remove"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* The ids of the queues there are (msgctl's MSG_STAT walks them; ipcs lists them). */
+static inline int ossys_sync_ipc_queues(ossys_handle self, ossys_s32_list_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queues"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_s32_list_t got; ossys_get_s32_list(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* semget: the set with `key` of `nsems` semaphores (0 for one that exists), made with every value 0. */
+static inline int ossys_sync_ipc_set_get(ossys_handle self, int32_t key, int32_t nsems, int32_t flags, int32_t *out, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "set-get"))) return -1;
+  ossys_w_reset(); ossys_w_s32(key); ossys_w_s32(nsems); ossys_w_s32(flags);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { int32_t got; got = ossys_r_s32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* This process's maker of semop's operations (see semaphore-user). */
+static inline int ossys_sync_ipc_semaphore_user(ossys_handle self, ossys_handle *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "semaphore-user"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+static inline int ossys_sync_ipc_set_stat(ossys_handle self, int32_t id, ossys_sync_set_state_t *out, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "set-stat"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_sync_set_state_t got; ossys_get_sync_set_state(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+static inline int ossys_sync_ipc_set_set(ossys_handle self, int32_t id, uint32_t uid, uint32_t gid, uint32_t mode, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "set-set"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id); ossys_w_u32(uid); ossys_w_u32(gid); ossys_w_u32(mode);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+static inline int ossys_sync_ipc_set_remove(ossys_handle self, int32_t id, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "set-remove"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* semctl's GETVAL, GETPID, GETNCNT, GETZCNT and GETALL: each semaphore of the set. */
+static inline int ossys_sync_ipc_set_values(ossys_handle self, int32_t id, ossys_sync_semaphore_state_list_t *out, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "set-values"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_sync_semaphore_state_list_t got; ossys_get_sync_semaphore_state_list(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* SETVAL (`num` the semaphore) and SETALL (`num` -1, a value for each): what processes undo of it is forgotten, and those waiting look again. */
+static inline int ossys_sync_ipc_set_value(ossys_handle self, int32_t id, int32_t num, ossys_u16_list_t values, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "set-value"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id); ossys_w_s32(num); ossys_put_u16_list(&values);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+static inline int ossys_sync_ipc_sets(ossys_handle self, ossys_s32_list_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "sets"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_s32_list_t got; ossys_get_s32_list(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* mq_open: the queue called `name` (without its leading "/": not empty, at most 255 bytes, no "/"), made if `create` (with `exclusive`, only then) with `mode` and its limits (maxmsg 1 to 65536, msgsize 1 to 1 MiB; 0 for 10 and 8192). `read` and `write`: what the descriptor may do. */
+static inline int ossys_sync_ipc_queue_open(ossys_handle self, const char *name, bool create, bool exclusive, uint32_t mode, uint32_t maxmsg, uint32_t msgsize, bool read, bool write, ossys_handle *out, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-open"))) return -1;
+  ossys_w_reset(); ossys_w_string(name); ossys_w_bool(create); ossys_w_bool(exclusive); ossys_w_u32(mode); ossys_w_u32(maxmsg); ossys_w_u32(msgsize); ossys_w_bool(read); ossys_w_bool(write);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* mq_unlink: the name goes; descriptors open on it keep the queue until they close. */
+static inline int ossys_sync_ipc_queue_unlink(ossys_handle self, const char *name, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-unlink"))) return -1;
+  ossys_w_reset(); ossys_w_string(name);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* mq_timedsend: a message of priority `priority` (below 32768), after those of its priority and above; waits up to `timeout-ms` (negative: no limit; 0: not at all, `again`) while the queue is full. */
+static inline int ossys_sync_ipc_queue_put(ossys_handle self, ossys_handle queue, ossys_bytes text, uint32_t priority, int32_t timeout_ms, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-put"))) return -1;
+  ossys_w_reset(); ossys_w_u32(queue); ossys_w_bytes(text.data, text.len); ossys_w_u32(priority); ossys_w_s32(timeout_ms);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* mq_timedreceive: the oldest message of the highest priority, and its priority; `size` must be at least msgsize. */
+static inline int ossys_sync_ipc_queue_take(ossys_handle self, ossys_handle queue, uint32_t size, int32_t timeout_ms, ossys_bytes_u32_tuple_t *out, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-take"))) return -1;
+  ossys_w_reset(); ossys_w_u32(queue); ossys_w_u32(size); ossys_w_s32(timeout_ms);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_bytes_u32_tuple_t got; ossys_get_bytes_u32_tuple(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+static inline int ossys_sync_ipc_queue_attributes(ossys_handle self, ossys_handle queue, ossys_sync_queue_attributes_t *out, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-attributes"))) return -1;
+  ossys_w_reset(); ossys_w_u32(queue);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_sync_queue_attributes_t got; ossys_get_sync_queue_attributes(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 0 takes the caller's registration away) with `value` is sent to the caller once, when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if another process is registered. */
+static inline int ossys_sync_ipc_queue_notify(ossys_handle self, ossys_handle queue, uint32_t signal_, uint32_t value, ossys_sync_ipc_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.3.0", "queue-notify"))) return -1;
+  ossys_w_reset(); ossys_w_u32(queue); ossys_w_u32(signal_); ossys_w_u32(value);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   return ossys_r_ok() ? 0 : -1;
 }
 

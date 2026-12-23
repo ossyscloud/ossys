@@ -22,6 +22,16 @@ export async function install(s: Stack, path: string, bytes: Uint8Array, mode = 
   await f.value.dropAsync();
 }
 
+/** Copies a directory of the build machine into the stack's tree, its files read-only (0644). */
+async function copyTree(s: Stack, from: URL, to: string): Promise<void> {
+  await s.root.createDirAtAsync(to, 0o755);
+  for (const name of readdirSync(from).sort()) {
+    const full = new URL(name, from);
+    if (statSync(full).isDirectory()) await copyTree(s, new URL(`${name}/`, from), `${to}/${name}`);
+    else await install(s, `${to}/${name}`, readFileSync(full), 0o644);
+  }
+}
+
 /** A stack with the browser's mounts, the image's /etc, and a shell and a few tools in /bin. */
 export async function boot(): Promise<Stack> {
   const s = await bootStack({}, {}, { mounts: "/=memfs /dev=devfs /proc=procfs" });
@@ -39,6 +49,24 @@ export async function boot(): Promise<Stack> {
   for (const [name, from] of [["env", "coreutils"], ["sh", "sh"]] as const) {
     if (existsSync(new URL(from, ports))) await install(s, `usr/bin/${name}`, cached(from, ports));
   }
+  // The image's skeleton, as the image built last has it (.cache/img): its directories two levels down (/usr/lib,
+  // /usr/include, ...) and the links at its top (/lib); and the places the browser's boot mounts (/var/tmp, /run).
+  const manifest = new URL(".cache/img/manifest.json", root);
+  if (existsSync(manifest)) {
+    const m = JSON.parse(readFileSync(manifest, "utf8")) as { files: Record<string, unknown>; links: Record<string, string>; pieces: Record<string, unknown> };
+    const dirs = new Set<string>();
+    for (const path of [...Object.keys(m.files), ...Object.keys(m.links), ...Object.keys(m.pieces)]) {
+      const parts = path.split("/");
+      for (let i = 1; i < Math.min(parts.length, 3); i++) dirs.add(parts.slice(0, i).join("/"));
+      if (path in m.pieces && parts.length <= 2) dirs.add(path);
+    }
+    for (const dir of [...dirs].sort()) await s.root.createDirAtAsync(dir, 0o755);
+    for (const [path, target] of Object.entries(m.links)) if (!path.includes("/")) await s.root.symlinkAtAsync(target, path);
+  }
+  for (const dir of ["var", "var/tmp", "run"]) await s.root.createDirAtAsync(dir, 0o755);
+  // The tz database (toolchains/ports/tzdata), where the image has it.
+  const zoneinfo = new URL(".cache/ports/out/usr/share/zoneinfo/", root);
+  if (existsSync(zoneinfo)) await copyTree(s, zoneinfo, "usr/share/zoneinfo");
   return s;
 }
 

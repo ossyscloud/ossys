@@ -154,7 +154,14 @@ describe("FileSwitch", () => {
     await expect(readAll("etc")).resolves.toMatch(/error: isdir/);
     const dir = await root.openAtAsync("etc", read | directory, 0);
     if (!dir.ok) throw new Error(dir.error);
-    expect(((await dir.value.readDirAsync()) as { value: { name: string; kind: string }[] }).value).toMatchObject([{ name: "mtab", kind: "regular" }]);
+    expect(((await dir.value.readDirAsync()) as { value: { name: string; kind: string }[] }).value).toMatchObject([
+      { name: "mtab", kind: "regular" }, { name: "fstab", kind: "regular" }, { name: "timezone", kind: "regular" }, { name: "localtime", kind: "symlink" },
+    ]);
+    // /etc/fstab is the boot mounts (/sys's too, unmounted since); /etc/timezone the zone's name, and /etc/localtime a link to its file (the browser's zone until one is chosen).
+    expect(await readAll("etc/fstab")).toBe("memfs / memfs rw,nosuid 0 0\nfixed /sys fixedfs ro,nosuid 0 0\n");
+    const zone = (await readAll("etc/timezone")).trim();
+    expect(zone).toMatch(/^[A-Za-z_+-]+(\/[A-Za-z0-9_+-]+)*$/);
+    expect(await root.readLinkAtAsync("etc/localtime")).toMatchObject({ ok: true, value: { target: `/usr/share/zoneinfo/${zone}` } });
     expect(await root.openAtAsync("etc/mtab", write, 0)).toEqual({ ok: false, error: "rofs" });
     expect(await root.openAtAsync("etc/mtab", write | create, 0)).toEqual({ ok: false, error: "rofs" });
     expect(await root.unlinkAtAsync("etc/mtab")).toEqual({ ok: false, error: "rofs" });

@@ -38,6 +38,7 @@ Linux's system files, when the image carries them (the group linux's /usr/system
 
 The C library, compilers and runtimes
   musl 1.2.5, with OSSys's port to wasm32          MIT                                  /usr/share/doc/musl/COPYRIGHT
+  tz database 2026f (/usr/share/zoneinfo)          public domain                        /usr/share/doc/tzdata/LICENSE
   LLVM 23.1.0: clang, lld, LLVM tools, MLIR,       Apache-2.0 WITH LLVM-exception       /usr/share/doc/llvm/
     flang and its runtime; libc++, libc++abi,
     libunwind, OpenMP's runtime; compiler-rt

@@ -232,7 +232,7 @@ test("the Filer shows directories as windows of icons, opened by double-click", 
   await expect(viewer(page, "/home").locator(".item")).toHaveCount(0);
   await openRoot(page);
   const root = viewer(page, "/");
-  await expect(root.locator(".window-text")).toHaveText("apps\nbin\ndev\netc\nhome\nhost\nproc\nsys\ntmp\nusr");
+  await expect(root.locator(".window-text")).toHaveText("apps\nbin\ndev\netc\nhome\nhost\nlib\nproc\nrun\nsys\ntmp\nusr\nvar");
   await expect(item(root, "etc")).toHaveAttribute("data-sprite", "directory");
   await item(root, "etc").dblclick();
   const etc = viewer(page, "/etc");
@@ -267,7 +267,8 @@ test("dragging a file to another directory's window copies it; the menu deletes 
   const etc = viewer(page, "/etc");
   await expect(item(etc, "motd")).toBeVisible();
 
-  // Drag motd from /etc and drop it in /home.
+  // Drag motd from /etc and drop it in /home. (/etc holds more than its window shows: scroll motd into sight first.)
+  await item(etc, "motd").scrollIntoViewIfNeeded();
   const from = (await item(etc, "motd").boundingBox())!;
   const to = (await home.locator(".content").boundingBox())!;
   await page.mouse.move(from.x + from.width / 2, from.y + 20);
@@ -584,7 +585,7 @@ test("the task manager is a program started by its icon: not running until used,
   await sync.click({ button: "right" });
   await page.locator('.menu > .entry[data-text="Details"]').hover();
   await page.locator('.menu .entry[data-text="Interfaces"]').hover();
-  await page.locator('.menu .entry[data-text="ossys:sync/semaphores@0.2.0"]').click();
+  await page.locator('.menu .entry[data-text="ossys:sync/semaphores@0.3.0"]').click();
   const details = page.locator('.window[data-kind="document"]');
   await expect(details.frameLocator("iframe.reader").locator("pre")).toContainText("Methods:");
   await details.locator(".titlebar .close").click();
@@ -1730,7 +1731,7 @@ test("supervisor in a Terminal window gives the * prompt in that window, not on 
   await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.3\.5(_\d+)? supervisor\n\n\*$/);
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
-  await expect(textOf(term)).toHaveText(/\/home {2}ramfs {10}MemFS\n[^]*\*$/);
+  await expect(textOf(term)).toHaveText(/\/home {5}ramfs {10}MemFS\n[^]*\*$/);
   // A program run from that prompt uses the window too.
   await page.keyboard.type("hello");
   await page.keyboard.press("Enter");

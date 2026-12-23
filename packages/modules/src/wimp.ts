@@ -112,8 +112,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.40.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.36.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2"],
+    title: "Wimp", version: "0.40.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.36.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -731,7 +731,13 @@ export default {
      * Programs learn the time zone from TZ. The page works the rule out (the zone chosen in Configure, or the
      * browser's) and says it at the start and whenever the choice changes; `zoneHeard` is who waits for that.
      */
-    const setZone = async (rule: string) => { await (await ctx.lookup("ossys:system/env@1")).setAsync("TZ", rule); };
+    const setZone = async (rule: string) => {
+      await (await ctx.lookup("ossys:system/env@1")).setAsync("TZ", rule);
+      // And its name, for /etc/localtime and /etc/timezone (FileSwitch): the zone chosen in Configure, or none (the browser's).
+      const chosen = options.get("time.zone") ?? "";
+      const name = chosen === "Automatic" ? "" : chosen;
+      await (await ctx.lookup("ossys:kernel/events@0.7")).publishAsync("ossys:system/time-zone", new TextEncoder().encode(name)).catch(() => false);
+    };
     let zoneHeard: (() => void) | null = null;
     performance.mark("ossys:wimp start");
     if (display) await setZone(display.tz ?? "UTC0");

@@ -5,7 +5,7 @@
 //
 // Syscall numbers are Linux's generic set (the one riscv32 and arm64 use). A 64-bit argument
 // arrives as two 32-bit ones, low half first.
-import { applicationDirectory, CallError, groupOfDev, imageDev, rootOwns, userBits, FsOpenFlags, FsReadiness, FsWatchOptions, KernelStartOptions, KernelWaitOptions, err, ok, NetReadiness, NetReceiveFlags, cpuTime, meteredWait, meteredWaitOn, meteredWaitOnAsync, type FsDescriptor, type FsErrno, type FsFileType, type FsFsStat, type FsLockError, type FsLockOwner, type FsLocks, type FsPollState, type FsStat, type AudioError, type AudioOutput, type AudioSampleFormat, type AudioStream, type KernelCall, type KernelCore, type KernelProcess, type KernelWaitStatus, type NetError, type NetLocal, type NetHttpHeader, type NetNetwork, type NetSocket, type NetWebsocket, type NetSocketKind, type NetSocketOption, type Result, type SyncRegion, type SyncRegionError, type SyncRegions, type SyncSemaphore, type SyncSemaphoreError, type SyncSemaphores, type SystemPersonalities } from "@ossys/abi/process";
+import { applicationDirectory, CallError, groupOfDev, imageDev, rootOwns, userBits, FsOpenFlags, FsReadiness, FsWatchOptions, KernelStartOptions, KernelWaitOptions, err, ok, NetReadiness, NetReceiveFlags, cpuTime, meteredWait, meteredWaitOn, meteredWaitOnAsync, type FsDescriptor, type FsErrno, type FsFileType, type FsFsStat, type FsLockError, type FsLockOwner, type FsLocks, type FsPollState, type FsStat, type AudioError, type AudioOutput, type AudioSampleFormat, type AudioStream, type KernelCall, type KernelCore, type KernelProcess, type KernelWaitStatus, type NetError, type NetLocal, type NetHttpHeader, type NetNetwork, type NetSocket, type NetWebsocket, type NetSocketKind, type NetSocketOption, type Result, type SyncRegion, type SyncRegionError, type SyncRegions, type SyncSemaphore, type SyncSemaphoreError, type SyncSemaphores, type SyncEvents, type SyncIpc, type SyncIpcError, type SyncIpcPerm, type SyncSemaphoreState, type SyncSemaphoreUser, type SystemPersonalities } from "@ossys/abi/process";
 import type { ForkImage } from "@ossys/kernel";
 import { KERNEL_RELEASE, type Stub } from "@ossys/abi/process";
 import { ALL_SECTIONS, futexWait, SECTION, ThreadGroup, type SavedGroup, type ThreadImage } from "./threads.ts";
@@ -87,6 +87,12 @@ export interface PosixOptions {
   regions?(): SyncRegions | null;
   /** Makes a region for a handle number this process holds (inherited across fork). */
   wrapRegion?(handle: number): SyncRegion;
+  /** The Sync module's eventfd and timerfd (ossys:sync/events), or null: asked when a program first makes one. */
+  events?(): SyncEvents | null;
+  /** The Sync module's message queues and semaphore sets (ossys:sync/ipc), or null: asked at a program's first System V or POSIX queue call. */
+  ipc?(): SyncIpc | null;
+  /** Makes a semaphore user for a handle number this process holds (kept across exec). */
+  wrapSemaphoreUser?(handle: number): SyncSemaphoreUser;
   /** The word of the call buffer where the kernel notes signals waiting for this process. */
   signals: Int32Array;
   /** When the system started, as `performance.timeOrigin + performance.now()` read then (milliseconds). */
@@ -193,7 +199,7 @@ export const E = {
   NODEV: 19, NOTDIR: 20, ISDIR: 21, INVAL: 22, MFILE: 24, NOTTY: 25, NOSPC: 28, SPIPE: 29, ROFS: 30, PIPE: 32, RANGE: 34,
   NAMETOOLONG: 36, NOSYS: 38, NOTEMPTY: 39, LOOP: 40, NXIO: 6, NOTSOCK: 88, DESTADDRREQ: 89, MSGSIZE: 90, NOPROTOOPT: 92, PROTONOSUPPORT: 93, SOCKTNOSUPPORT: 94, OPNOTSUPP: 95,
   AFNOSUPPORT: 97, ADDRINUSE: 98, ADDRNOTAVAIL: 99, NETDOWN: 100, NETUNREACH: 101, CONNABORTED: 103, CONNRESET: 104, ISCONN: 106,
-  NOTCONN: 107, PROTOTYPE: 91, TIMEDOUT: 110, CONNREFUSED: 111, HOSTUNREACH: 113, ALREADY: 114, INPROGRESS: 115, OVERFLOW: 75,
+  NOTCONN: 107, PROTOTYPE: 91, TIMEDOUT: 110, TOOBIG: 7, FBIG: 27, NOMSG: 42, IDRM: 43, CONNREFUSED: 111, HOSTUNREACH: 113, ALREADY: 114, INPROGRESS: 115, OVERFLOW: 75,
 } as const;
 
 /** The operations of OSSys's own system call for named semaphores (SYS_RARE.ossys_sem; toolchains/musl/overlay-threads/src/internal/ossys_sem.h). */
@@ -203,6 +209,17 @@ const SEM_ERRNO: Record<SyncSemaphoreError, number> = { exists: E.EXIST, "not-fo
 /** The operations of OSSys's own system call for shared regions (SYS_RARE.ossys_shared; packages/c/include/ossys/shared.h). */
 const REGION = { CREATE: 0, OPEN: 1, CLOSE: 2, TOKEN: 3, SIZE: 4, WAIT: 5, WAKE: 6 } as const;
 const REGION_ERRNO: Record<SyncRegionError, number> = { invalid: E.INVAL, "no-space": E.NOMEM, "not-found": E.NOENT, unsupported: E.NOSYS };
+/** The Sync module's ipc errors as errno values (ossys:sync/ipc). */
+const IPC_ERRNO: Record<SyncIpcError, number> = {
+  access: E.ACCES, again: E.AGAIN, exists: E.EXIST, "not-found": E.NOENT, invalid: E.INVAL, intr: E.INTR, "no-space": E.NOSPC, removed: E.IDRM,
+  "no-message": E.NOMSG, "too-big": E.TOOBIG, range: E.RANGE, "timed-out": E.TIMEDOUT, "too-long": E.MSGSIZE, "too-many": E.FBIG, bad: E.BADF,
+};
+/** System V IPC's commands and flags (musl's sys/ipc.h, sys/msg.h, sys/sem.h; IPC_64 is or'd into every command). */
+const IPC_RMID = 0, IPC_SET = 1, IPC_STAT = 2, IPC_INFO = 3, IPC_64 = 0x100, IPC_NOWAIT = 0o4000;
+const MSG_STAT = 11, MSG_INFO = 12, MSG_STAT_ANY = 13;
+const GETPID = 11, GETVAL = 12, GETALL = 13, GETNCNT = 14, GETZCNT = 15, SETVAL = 16, SETALL = 17, SEM_STAT = 18, SEM_INFO = 19, SEM_STAT_ANY = 20;
+/** What msgctl(IPC_INFO) reports: Linux's defaults, which the Sync module keeps to. */
+const MSG_LIMITS = { msgmax: 8192, msgmnb: 16384, msgmni: 32000 } as const;
 /** The operations of OSSys's own system call for WebSockets (SYS_RARE.ossys_websocket; packages/c/include/ossys/websocket.h), and its flags. */
 const WS = { OPEN: 0, ADOPT: 1, RECV: 2, SEND: 3, CLOSE: 4 } as const;
 /** At OPEN and ADOPT: write sends binary messages (text otherwise). At SEND: this message is binary; more of it follows. At RECV: as received; and closed (nothing more will come). */
@@ -254,24 +271,25 @@ function staysHere(ip: Uint8Array, port: number): boolean {
   if (a.length === 4) return (a[0] === 127 && !(port === 53 && a[1] === 0 && a[2] === 0 && a[3] === 53)) || a.every((b) => b === 0);
   return a.subarray(0, 15).every((b) => b === 0) && a[15]! <= 1;
 }
-/** The key a socket bound to `ip`:`port` listens under. */
-function tcpListenKey(ip: Uint8Array, port: number): string {
+/** The key a socket bound to `ip`:`port` listens under. `v6only`: IPV6_V6ONLY on an IPv6 one, whose any-address then takes no IPv4 connection ("*6only"). */
+function tcpListenKey(ip: Uint8Array, port: number, v6only = false): string {
   const a = unmapIp(ip);
-  const where = a.length === 4 ? (a[0] === 127 ? a.join(".") : "*4") : a.subarray(0, 15).every((b) => b === 0) && a[15] === 1 ? "::1" : "*6";
+  const where = a.length === 4 ? (a[0] === 127 ? a.join(".") : "*4") : a.subarray(0, 15).every((b) => b === 0) && a[15] === 1 ? "::1" : v6only ? "*6only" : "*6";
   return `tcp:${where}:${port}`;
 }
 /** The keys a connection to `ip`:`port` looks for a listener under, in turn (the any-address is 127.0.0.1 or ::1). */
 function tcpConnectKeys(ip: Uint8Array, port: number): string[] {
   const a = unmapIp(ip);
-  if (a.length === 16) return [`tcp:::1:${port}`, `tcp:*6:${port}`];
+  if (a.length === 16) return [`tcp:::1:${port}`, `tcp:*6:${port}`, `tcp:*6only:${port}`];
   return [`tcp:${a.every((b) => b === 0) ? "127.0.0.1" : a.join(".")}:${port}`, `tcp:*4:${port}`, `tcp:*6:${port}`];
 }
-/** The keys whose listener would make a bind under `key` (port `port`) EADDRINUSE. */
+/** The keys whose listener would make a bind under `key` (port `port`) EADDRINUSE. (An IPv6 any-address with IPV6_V6ONLY stands beside IPv4's.) */
 function tcpClashes(key: string, port: number): string[] {
   const k = (w: string) => `tcp:${w}:${port}`;
   if (key === k("*4")) return [key, k("*6"), k("127.0.0.1")];
-  if (key === k("*6")) return [key, k("*4"), k("::1"), k("127.0.0.1")];
-  if (key === k("::1")) return [key, k("*6")];
+  if (key === k("*6")) return [key, k("*6only"), k("*4"), k("::1"), k("127.0.0.1")];
+  if (key === k("*6only")) return [key, k("*6"), k("::1")];
+  if (key === k("::1")) return [key, k("*6"), k("*6only")];
   return [key, k("*4"), k("*6")];
 }
 /** A port from the ephemeral range (Linux's, 32768 to 60999). */
@@ -304,6 +322,8 @@ const netBits = (r: number, wantIn: boolean, wantOut: boolean) => (wantIn && r &
 const fsBits = (r: number, wantIn: boolean, wantOut: boolean) => (wantIn && r & FsReadiness.readable ? POLL.IN : 0) | (wantOut && r & FsReadiness.writable ? POLL.OUT : 0)
   | (r & FsReadiness.hangUp ? POLL.HUP : 0) | (r & FsReadiness.failed ? POLL.ERR : 0);
 const SOL_SOCKET = 1, IPPROTO_IP = 0, IPPROTO_TCP = 6;
+/** IPV6_V6ONLY's place in a socket's kept options (level IPPROTO_IPV6, 41; name 26). */
+const V6ONLY = "41:26";
 /** setsockopt names kept by the Net module (SOL_SOCKET, then TCP and IP), and those that carry a timeval. */
 const SOCKET_OPTIONS: Record<number, NetSocketOption> = { 2: "reuse-address", 15: "reuse-port", 9: "keep-alive", 6: "broadcast", 7: "send-buffer", 8: "receive-buffer", 13: "linger", 20: "receive-timeout", 21: "send-timeout", 66: "receive-timeout", 67: "send-timeout" };
 /** The most one socket call carries: well inside the 1 MiB call ring. */
@@ -480,6 +500,12 @@ interface OpenFile {
   pidfd?: number;
   /** An epoll descriptor: its interest list, kept here (`desc` is EPOLL_DESC: no handle). */
   epoll?: Epoll;
+  /** An eventfd, timerfd or POSIX queue (`desc` is the Sync module's), or a signalfd (`desc` is SIGNALFD_DESC: no handle). */
+  anon?: "eventfd" | "timerfd" | "signalfd" | "mqueue";
+  /** A timerfd's clock (timerfd_create's clockid). */
+  clock?: number;
+  /** A signalfd's signals: 1 to 32, and 33 to 64. */
+  sigmask?: [number, number];
   /** In a process with threads: what the thread group knows it by. */
   uid?: number;
 }
@@ -494,8 +520,30 @@ interface OpenFile {
 interface EpollItem { fd: number; file: OpenFile | null; events: number; data: bigint; off: boolean; seen: number }
 interface Epoll { items: Map<number, EpollItem>; next: number }
 const EPOLL = { IN: 0x1, OUT: 0x4, ERR: 0x8, HUP: 0x10, RDNORM: 0x40, WRNORM: 0x100, RDHUP: 0x2000, EXCLUSIVE: 1 << 28, ONESHOT: 1 << 30, ET: 1 << 31 } as const;
+/** A read-only file of the personality's own making, holding `data` (/proc/self/environ, /proc/self/maps): no handle. */
+function madeFile(data: Uint8Array, st: FsStat): FsDescriptor {
+  let pos = 0;
+  const base: Record<string, unknown> = {
+    handle: -1, drop: () => {}, dropAsync: async () => {}, getTerminal: () => err("notty"), waitReadable: () => ok(true), stat: () => ok(st),
+    read: (len: number) => { const out = data.slice(pos, pos + len); pos += out.length; return ok(out); },
+    readAt: (offset: bigint, len: number) => ok(data.slice(Number(offset), Number(offset) + len)),
+    seek: (offset: bigint, whence: string) => {
+      const to = (whence === "set" ? 0n : whence === "cur" ? BigInt(pos) : BigInt(data.length)) + offset;
+      if (to < 0n) return err("inval");
+      pos = Number(to);
+      return ok(to);
+    },
+    write: () => err("badf"),
+  };
+  return new Proxy(base, { get: (t, k) => (k in t ? t[k as string] : () => err("inval")) }) as unknown as FsDescriptor;
+}
 /** What an epoll descriptor's `desc` is: no handle; reads and writes EINVAL, as on Linux; fstat an anonymous inode. */
 const EPOLL_DESC = new Proxy({
+  handle: -1, drop: () => {}, dropAsync: async () => {}, getTerminal: () => err("notty"), waitReadable: () => ok(true),
+  stat: () => ok({ kind: "unknown", size: 0n, mtimeNs: 0n, mode: 0o600, ino: 0n, dev: 0n, nlink: 1 }),
+} as Record<string, unknown>, { get: (t, k) => (k in t ? t[k as string] : () => err("inval")) }) as unknown as FsDescriptor;
+/** What a signalfd's `desc` is: no handle; writes EINVAL; fstat an anonymous inode. (Its reads and readiness are the personality's.) */
+const SIGNALFD_DESC = new Proxy({
   handle: -1, drop: () => {}, dropAsync: async () => {}, getTerminal: () => err("notty"), waitReadable: () => ok(true),
   stat: () => ok({ kind: "unknown", size: 0n, mtimeNs: 0n, mode: 0o600, ino: 0n, dev: 0n, nlink: 1 }),
 } as Record<string, unknown>, { get: (t, k) => (k in t ? t[k as string] : () => err("inval")) }) as unknown as FsDescriptor;
@@ -562,6 +610,10 @@ interface SavedFile {
   events?: true;
   /** A pidfd's process. */
   pidfd?: number;
+  /** An eventfd, timerfd, signalfd or POSIX queue, a timerfd's clock and a signalfd's mask. */
+  anon?: NonNullable<OpenFile["anon"]>;
+  clock?: number;
+  sigmask?: [number, number];
   /** An epoll descriptor's interest list: descriptor, events, data (a decimal string), reported if EPOLLONESHOT (1). */
   epoll?: [fd: number, events: number, data: string, off: number][];
 }
@@ -593,6 +645,8 @@ interface SavedState {
   limits?: [resource: number, soft: string, hard: string][];
   /** Exec only: the process's lock owner for record locks (its handle), and on how many files it holds them. */
   locks?: [handle: number, files: number];
+  /** Exec and a freeze: the semaphore user's handle (System V semaphores' undo stays with the process). */
+  semUser?: number;
   /** Exec only: descriptors closed on exec, whose record locks go (before their handles are closed). */
   released?: number[];
   /** Fork only: mapped files (at, length, which of `files`, offset, the snapshot written back against), and where memory mmap may hand out begins. */
@@ -673,6 +727,11 @@ function touches(n: number, d: number, a: number): number {
     case SYS.mprotect: case SYS.madvise: case SYS.exit:
     case 99: case 100: case 422: // set_robust_list, get_robust_list, futex
       return 0;
+    // The Sync module's queues and semaphores, and a timerfd's setting: nothing of the group's (a wait must not hold its lock).
+    case 181: case 184: case 186: case 187: case 188: case 189: case 190: case 191: case 193: case 418: case 419: case 420: case 410: case 411:
+      return 0;
+    // Making an eventfd, a timerfd, a signalfd or a POSIX queue, and mq_setattr: the open files.
+    case 19: case 74: case 85: case 180: case 185: return 1 << SECTION.FILES;
     case SYS.mmap2: return (d & 0x100033) === 0x22 ? 1 << SECTION.MEMORY : (1 << SECTION.MEMORY) | (1 << SECTION.FILES);
     case SYS.brk: return 1 << SECTION.MEMORY;
     case SYS.munmap: case SYS.mremap: return (1 << SECTION.MEMORY) | (1 << SECTION.FILES);
@@ -692,7 +751,9 @@ function touches(n: number, d: number, a: number): number {
 }
 
 /** Waits Linux never restarts after a handler, whatever SA_RESTART says (pause() is a poll). */
-const neverAfterHandler = (n: number) => n === SYS.ppoll_time64 || n === SYS.pselect6_time64 || n === SYS_RARE.ossys_sem || n === SYS_RARE.ossys_shared || n === SYS_RARE.epoll_pwait || n === SYS_RARE.epoll_pwait2;
+const neverAfterHandler = (n: number) => n === SYS.ppoll_time64 || n === SYS.pselect6_time64 || n === SYS_RARE.ossys_sem || n === SYS_RARE.ossys_shared || n === SYS_RARE.epoll_pwait || n === SYS_RARE.epoll_pwait2
+  // (System V's msgsnd, msgrcv, semop and semtimedop, as signal(7) lists them.)
+  || n === 188 || n === 189 || n === 193 || n === 420;
 
 type Suspension = { why: "fork" } | { why: "freeze" } | { why: "setjmp"; env: number } | { why: "longjmp"; env: number; value: number };
 
@@ -792,6 +853,8 @@ export class Posix {
   #free: { at: number; len: number }[] = [];
   /** Where the memory mmap hands out begins (the program's own data and stack are below it): MAP_FIXED may not go lower. */
   #base = 0;
+  /** The top of the program's C stack, which sits first in memory (the stack pointer the program starts with): /proc/self/maps. */
+  #stackTop = 0;
   /** Files mapped into memory. */
   #maps: Mapping[] = [];
   /** The process's lock owner for POSIX record locks, once it has locked something, and on how many files it holds them. */
@@ -816,6 +879,10 @@ export class Posix {
   readonly #highSent = new Int32Array(3);
   /** Whether this program has waited for a real-time signal (sigtimedwait): the kernel is then told what it blocks of them. */
   #highUsed = false;
+  /** The Sync module's semaphore user (semop's SEM_UNDO), made at the first semop and kept across exec; a forked child makes its own. */
+  #semUser: SyncSemaphoreUser | null = null;
+  /** Blocked signals told to the kernel as caught while a signalfd is waited for (#awaitReady), so that one ends the wait. */
+  #watching = 0;
   /** What the kernel was last told of SA_NOCLDWAIT (a fork's child starts with its parent's; exec ends it). */
   #noChildWait = false;
   /** How many signal handlers are running right now. */
@@ -1000,6 +1067,7 @@ export class Posix {
         try { const r = this.#recordOwner.release(options.wrap(handle)); if (r.ok) this.#recordFiles = r.value; } catch { /* (FileSwitch has gone) */ }
       }
     }
+    if (saved.semUser !== undefined && options.wrapSemaphoreUser) this.#semUser = options.wrapSemaphoreUser(saved.semUser);
     for (const handle of saved.close) options.wrap(handle).drop();
     if (options.wrapSemaphore) for (const [h, id] of saved.sems ?? []) this.#sems.set(h, { s: options.wrapSemaphore(h), id });
     for (const [h, id, at, size] of saved.regions ?? []) this.#regions.table.set(h, { id, at, size });
@@ -1186,6 +1254,8 @@ export class Posix {
         }
       }
     } else if (this.#recordOwner) close.push(handleOf(this.#recordOwner)); // (a child's record locks are its own)
+    // (A forked child's SEM_UNDO is its own, as on Linux: it makes its own semaphore user.)
+    if (!forExec && this.#semUser) close.push(handleOf(this.#semUser));
     // Named semaphores are closed by exec, as POSIX has it; a forked child has the parent's.
     if (forExec) close.push(...this.#sems.keys());
     // Shared regions too (as mappings go with exec).
@@ -1198,6 +1268,7 @@ export class Posix {
       ...(this.#limitsChanged() ? { limits: [...this.#limits].map(([res, [soft, hard]]): [number, string, string] => [res, String(soft), String(hard)]) } : {}),
       ...(this.#ctty ? { ctty: files.indexOf(this.#ctty) } : {}),
       files: files.map((f) => (f.lock ? { ...this.#describe(f), lock: handleOf(f.lock) } : this.#describe(f))),
+      ...(forExec && this.#semUser ? { semUser: handleOf(this.#semUser) } : {}),
       ...(forExec && this.#recordOwner ? { locks: [handleOf(this.#recordOwner), this.#recordFiles] as [number, number], ...(released.length ? { released } : {}) } : {}),
       ...(forExec ? {} : {
         free: this.#free, heapEnd: this.#heapEnd, jumps: [...this.#jumps].filter(([, j]) => j.depth === 0).map(([id, j]): [number, number, number, Uint8Array] => [id, j.env, j.sp, j.stack]), base: this.#base,
@@ -1221,7 +1292,7 @@ export class Posix {
       const [family, type, protocol] = f.sock;
       return { ...this.#open(w as unknown as FsDescriptor, f.flags, "socket", null), refs: 0, sock: { s: w as unknown as NetSocket, family, type, protocol, recvTtl: false, kept: new Map(), ws: { w, binary: f.ws === 1 } } };
     }
-    if (!f.sock || !o.wrapSocket) return { ...this.#restore(f.handle < 0 ? (f.epoll ? EPOLL_DESC : UNBOUND) : o.wrap(f.handle), f), refs: 0 };
+    if (!f.sock || !o.wrapSocket) return { ...this.#restore(f.handle < 0 ? (f.epoll ? EPOLL_DESC : f.anon === "signalfd" ? SIGNALFD_DESC : UNBOUND) : o.wrap(f.handle), f), refs: 0 };
     const s = o.wrapSocket(f.handle);
     const [family, type, protocol] = f.sock;
     return { ...this.#open(s as unknown as FsDescriptor, f.flags, "socket", null), refs: 0, sock: { s, family, type, protocol, recvTtl: false, kept: new Map() } };
@@ -1244,6 +1315,7 @@ export class Posix {
       ...(f.borrowed ? { borrowed: true } : {}),
       ...(f.events ? { events: true as const } : {}),
       ...(f.pidfd ? { pidfd: f.pidfd } : {}),
+      ...(f.anon ? { anon: f.anon, ...(f.clock !== undefined ? { clock: f.clock } : {}), ...(f.sigmask ? { sigmask: [...f.sigmask] as [number, number] } : {}) } : {}),
       ...(f.epoll ? { epoll: [...f.epoll.items.values()].map((i): [number, number, string, number] => [i.fd, i.events, String(i.data), i.off ? 1 : 0]) } : {}),
       ...(f.sock ? { sock: [f.sock.family, f.sock.type, f.sock.protocol] as [number, number, number], ...(f.sock.ws ? { ws: f.sock.ws.binary ? 1 : 0 } : {}) } : {}),
       ...(u ? { unix: [u.type, u.state, u.name ? [...u.name] : null, u.key ?? null, u.peer ? [...u.peer] : null, u.peerPid ?? 0, u.dest ?? null] as SavedFile["unix"], ...(u.inet ? { inet: u.inet } : {}) } : {}),
@@ -1257,6 +1329,7 @@ export class Posix {
     if (f.borrowed) file.borrowed = true;
     if (f.events) file.events = true;
     if (f.pidfd) file.pidfd = f.pidfd;
+    if (f.anon) { file.anon = f.anon; if (f.clock !== undefined) file.clock = f.clock; if (f.sigmask) file.sigmask = [...f.sigmask]; }
     if (f.epoll) {
       file.epoll = { items: new Map(f.epoll.map(([fd, events, data, off]) => [fd, { fd, file: null, events, data: BigInt(data), off: off === 1, seen: 0 }])), next: 0 };
       if (f.epoll.some(([, events]) => events & EPOLL.ET)) this.#edged = true;
@@ -1659,6 +1732,7 @@ export class Posix {
     if (!this.#o.fork) this.#base = this.#memory.buffer.byteLength;
     this.#reportSignals();
     const x = instance.exports as unknown as AsyncifyExports & { _start(): void; __stack_pointer: WebAssembly.Global; __tls_base?: WebAssembly.Global };
+    this.#stackTop = x.__stack_pointer.value as number;
     const image = this.#o.fork;
     if (image) {
       // A forked child: take the parent's memory and stack pointer, then resume inside fork.
@@ -1781,6 +1855,7 @@ export class Posix {
               // (The same process: its record locks stay its own.)
               state.close = [];
               if (this.#recordOwner) state.locks = [(this.#recordOwner as unknown as { handle: number }).handle, this.#recordFiles];
+              if (this.#semUser) state.semUser = (this.#semUser as unknown as { handle: number }).handle;
               state.frozen = this.#frozenState();
             }
           } finally {
@@ -2385,7 +2460,7 @@ export class Posix {
         } finally { this.#underMaskLock = false; }
       });
     } else {
-      this.#o.process.setSignals(caught >>> 0, ignored >>> 0, this.#blocked >>> 0);
+      this.#o.process.setSignals((caught | this.#watching) >>> 0, ignored >>> 0, (this.#blocked & ~this.#watching) >>> 0);
       this.#tellHigh(caughtHigh, ignoredHigh, high ? b : 0);
     }
     // SA_NOCLDWAIT on SIGCHLD: the kernel forgets ended children (told only when it changes).
@@ -2718,6 +2793,11 @@ export class Posix {
       if (sec < 0n || nsec < 0n || nsec >= 1_000_000_000n) return -E.INVAL;
       deadline = performance.now() + Number(sec) * 1000 + Number(nsec) / 1e6;
     }
+    return this.#sigwait(set, setHigh, info, deadline);
+  }
+
+  /** sigtimedwait's taking and waiting, for it and a signalfd's read: a signal of the sets, its siginfo_t at `info` (if not 0); -EAGAIN at `deadline`, -EINTR if a handler ran. */
+  #sigwait(set: number, setHigh: number, info: number, deadline: number): number {
     for (;;) {
       this.#tick();
       const seen = Atomics.load(this.#o.signals, SIGNAL_WORD);
@@ -3108,6 +3188,8 @@ export class Posix {
     const f = this.#fds.get(fd)!.file;
     // An epoll descriptor: readable while it has something to report (never waited on here: see #waitsFor).
     if (f.epoll) return wantIn && this.#epollReady(f.epoll) ? POLL.IN : 0;
+    // A signalfd: readable while a signal of its mask is pending (waited for in #awaitReady).
+    if (f.anon === "signalfd") return wantIn && this.#signalPending(f.sigmask!) ? POLL.IN : 0;
     // An AF_UNIX socket neither connected nor listening: writable, and (a stream) hung up, as on Linux.
     if (f.unix?.state === "fresh") return (wantOut ? POLL.OUT : 0) | (f.unix.type !== SOCK_DGRAM ? POLL.HUP : 0);
     if (f.sock) {
@@ -3157,7 +3239,7 @@ export class Posix {
    */
   #waitCall(e: { fd: number; in: boolean; out: boolean }, timeoutMs: number): Wait | null {
     const f = this.#fds.get(e.fd)!.file;
-    if (f.unix?.state === "fresh" || f.epoll) return null;
+    if (f.unix?.state === "fresh" || f.epoll || f.anon === "signalfd") return null;
     const prepare = (on: unknown, js: string, args: unknown[], bits: (value: never) => number): Wait => {
       const stub = on as Stub;
       const p = stub.client.prepare(stub, js, args);
@@ -3247,11 +3329,39 @@ export class Posix {
     const ready = check();
     if (ready.size > 0 || timeoutMs === 0) return ready;
     const deadline = timeoutMs < 0 ? Infinity : performance.now() + timeoutMs;
+    // A signalfd among them: the signals of its mask that the program blocks are told to the kernel as caught while
+    // this waits, so that one coming ends the wait as a handled signal would (it stays pending: the personality
+    // still blocks it, and the signalfd reads it). With threads, or for real-time signals, the wait is looked at
+    // again every 50 ms instead.
+    const sfd = this.#signalfds(list);
+    if (!sfd) return this.#awaitLoop(list, deadline, check, null);
+    this.#watching = this.#group ? 0 : sfd[0] & this.#blocked;
+    if (this.#watching) this.#reportSignals();
+    try {
+      return this.#awaitLoop(list, deadline, check, this.#group || sfd[1] ? 50 : 60_000);
+    } finally {
+      if (this.#watching) { this.#watching = 0; this.#reportSignals(); }
+    }
+  }
+
+  /** The signals of the signalfds among `list` (1 to 32, 33 to 64), or null if there is none. */
+  #signalfds(list: { fd: number }[]): [number, number] | null {
+    let m: [number, number] | null = null;
+    for (const e of list) {
+      const f = this.#fds.get(e.fd)?.file;
+      if (f?.anon === "signalfd") m = [((m?.[0] ?? 0) | f.sigmask![0]) >>> 0, ((m?.[1] ?? 0) | f.sigmask![1]) >>> 0];
+    }
+    return m;
+  }
+
+  /** #awaitReady's waiting, after a first look found nothing ready. `slice`: a signalfd is waited for (the longest wait before looking again), or null. */
+  #awaitLoop(list: { fd: number; in: boolean; out: boolean }[], deadline: number, check: () => Map<number, number>, slice: number | null): Map<number, number> | number {
     for (;;) {
       const until = Math.min(deadline, this.#nextWake());
-      const ms = until === Infinity ? -1 : Math.max(0, Math.ceil(until - performance.now()));
+      let ms = until === Infinity ? -1 : Math.max(0, Math.ceil(until - performance.now()));
+      if (slice !== null && (ms < 0 || ms > slice)) ms = slice;
       let interrupted = false;
-      if (list.length === 1 && !this.#fds.get(list[0]!.fd)!.file.epoll) {
+      if (slice === null && list.length === 1 && !this.#fds.get(list[0]!.fd)!.file.epoll) {
         // The usual case (a shell waiting for a key, a program for its connection): one call
         // that waits on the object itself.
         const e = list[0]!;
@@ -3260,6 +3370,18 @@ export class Posix {
         else if (bits) return new Map([[e.fd, bits]]);
       } else {
         const waits = list.flatMap((e) => this.#waitsFor(e));
+        if (waits.length === 0 && slice !== null) {
+          // Only signalfds (and what can never become ready): a wait for a signal.
+          const seen = Atomics.load(this.#o.signals, SIGNAL_WORD);
+          const now = check();
+          if (now.size > 0) return now;
+          this.#waitSignals(seen, ms);
+          const after = check();
+          if (after.size > 0) return after;
+          if (this.#sleepUntil(performance.now()) < 0) return -E.INTR; // a handler or a timer's moment
+          if (performance.now() >= deadline) return check();
+          continue;
+        }
         if (waits.length === 0) {
           // Nothing that can become ready: a sleep.
           if (this.#sleepUntil(until) < 0) return -E.INTR;
@@ -3286,6 +3408,7 @@ export class Posix {
           return -E.INTR;
         }
       } else if (this.#sleepUntil(performance.now()) < 0) return -E.INTR; // a timer's moment: it goes off
+      if (slice !== null) { const now = check(); if (now.size > 0) return now; }
       if (performance.now() >= deadline) return check();
     }
   }
@@ -3749,6 +3872,7 @@ export class Posix {
     if (f.sock || f.unix) return `socket:[${handle}]`;
     if (f.events) return "anon_inode:inotify";
     if (f.epoll) return "anon_inode:[eventpoll]";
+    if (f.anon) return f.anon === "mqueue" ? "anon_inode:[mqueue]" : `anon_inode:[${f.anon}]`;
     if (f.path !== null) return f.path;
     if (!f.desc.getTerminal().ok) return `pipe:[${handle}]`;
     // A terminal by its name in /dev, from its device number: the console, a Terminal window (ttyN) or a pseudo-terminal.
@@ -3782,6 +3906,71 @@ export class Posix {
       return text === null ? null : { text, follow: this.#fds.get(Number(n))!.file.path, fd: Number(n) };
     }
     return null;
+  }
+
+  /**
+   * The files of /proc/self that only this process can make up: `environ`, the environment the program started with
+   * (as Linux's: what setenv changed later is not in it), and `maps`, its memory. Null for anything else. Read-only,
+   * size 0 as /proc's files are; made when opened.
+   */
+  #ownFile(abs: string): { stat: FsStat; text: () => Uint8Array } | null {
+    const rest = this.#own(abs);
+    if (!rest || rest.length !== 1 || (rest[0] !== "environ" && rest[0] !== "maps")) return null;
+    const environ = rest[0] === "environ";
+    const stat: FsStat = { kind: "regular", size: 0n, mtimeNs: this.#since(), mode: environ ? 0o400 : 0o444, ino: BigInt(this.#o.pid) * 256n + (environ ? 250n : 251n), dev: PROC_DEV, nlink: 1 };
+    return { stat, text: () => utf8.encode(environ ? this.#o.env.map(([k, v]) => `${k}=${v}\0`).join("") : this.#mapsText()) };
+  }
+
+  /**
+   * /proc/self/maps, in Linux's form, for a WebAssembly process: one linear memory, readable and writable throughout
+   * (there is no protection, and no code in it: the program's code is the module's, outside memory). From 0 the C
+   * stack ([stack], first in memory: the program is linked so), the program's static data up to __heap_base (named by
+   * the program's path), the rest of the memory the program started with, then what mmap handed out: files by their
+   * path and offset (rw-s if shared), libraries' data by their path, the rest anonymous (malloc's memory, threads'
+   * stacks), joined where it touches. What munmap gave back is not listed.
+   */
+  #mapsText(): string {
+    const x = this.#exports as unknown as { __heap_base?: WebAssembly.Global };
+    const end = this.#memory.buffer.byteLength;
+    const heap = Math.min(end, Math.ceil((x.__heap_base ? x.__heap_base.value as number : this.#stackTop) / PAGE) * PAGE);
+    const exe = this.#exe ?? this.#o.args[0] ?? "";
+    const named: { lo: number; hi: number; perm: string; off: bigint; dev: bigint; ino: bigint; path: string }[] = [];
+    for (const m of this.#maps) named.push({ lo: m.at, hi: m.at + m.len, perm: m.snap ? "rw-s" : "rw-p", off: m.offset, dev: m.file.seen?.dev ?? 0n, ino: m.file.seen?.ino ?? 0n, path: m.file.path ?? "" });
+    for (const l of this.#linker?.places() ?? []) named.push({ lo: l.base, hi: l.base + l.size, perm: "rw-p", off: 0n, dev: 0n, ino: 0n, path: l.path });
+    named.sort((a, b) => a.lo - b.lo);
+    const rows: { lo: number; hi: number; perm: string; off: bigint; dev: bigint; ino: bigint; path: string }[] = [];
+    const add = (lo: number, hi: number, path = "", perm = "rw-p", off = 0n, dev = 0n, ino = 0n) => {
+      if (hi <= lo) return;
+      const last = rows[rows.length - 1];
+      if (last && path === "" && last.path === "" && last.hi === lo) { last.hi = hi; return; }
+      rows.push({ lo, hi, perm, off, dev, ino, path });
+    };
+    if (this.#stackTop > 0) add(0, Math.min(this.#stackTop, heap), "[stack]");
+    add(Math.min(this.#stackTop, heap), heap, exe);
+    add(heap, Math.min(this.#base, end));
+    // From where mmap begins: what is not free, split around what is named.
+    const free = [...this.#free].sort((a, b) => a.at - b.at);
+    const anon = (lo: number, hi: number) => {
+      for (const f of free) {
+        if (f.at + f.len <= lo || f.at >= hi) continue;
+        add(lo, Math.max(lo, f.at));
+        lo = Math.max(lo, f.at + f.len);
+      }
+      add(lo, hi);
+    };
+    let at = Math.max(this.#base, heap);
+    for (const n of named) {
+      if (n.hi <= at) continue;
+      anon(at, Math.max(at, n.lo));
+      add(Math.max(at, n.lo), n.hi, n.path, n.perm, n.off, n.dev, n.ino);
+      at = n.hi;
+    }
+    anon(at, end);
+    const hex = (n: number | bigint, w = 8) => n.toString(16).padStart(w, "0");
+    return rows.map((r) => {
+      const head = `${hex(r.lo)}-${hex(r.hi)} ${r.perm} ${hex(r.off)} ${hex(r.dev >> 32n, 2)}:${hex(r.dev & 0xffffffffn, 2)} ${r.ino} `;
+      return r.path ? `${head.padEnd(73)}${r.path}\n` : `${head}\n`;
+    }).join("");
   }
 
   /**
@@ -3880,6 +4069,11 @@ export class Posix {
     if (link === null && oflags & 3 && where.abs?.startsWith("/proc/")) {
       const named = this.#threadCommWriter(where.abs, oflags, fd);
       if (named !== null) return named;
+    }
+    const own = link === null && where.abs ? this.#ownFile(where.abs) : null;
+    if (own) {
+      if (oflags & 3) return -E.ACCES;
+      return this.#install(fd, { cloexec: (oflags & O.CLOEXEC) !== 0, file: { ...this.#open(madeFile(own.text(), own.stat), 0, "regular", where.abs), virtual: true } });
     }
     if (link === "fd-dir") {
       if (oflags & 3) return -E.ISDIR;
@@ -3990,6 +4184,416 @@ export class Posix {
       at += 16 + size;
     }
     return at - ptr;
+  }
+
+  // ---- eventfd, timerfd, signalfd ----
+  // An eventfd and a timerfd are the Sync module's descriptors (ossys:sync/events, packages/modules/src/sync-events.ts):
+  // reads, writes and polls go to them as to a pipe, so poll, select, epoll, dup, fork, exec and SCM_RIGHTS treat them
+  // as any descriptor, and a forked child shares the parent's object, as on Linux. A signalfd is the personality's:
+  // its mask, on an open file with no handle (as an epoll descriptor), whose read takes a pending signal of the mask as
+  // sigtimedwait does and whose readiness is whether one is pending. Each is looked up only by a program that makes one.
+
+  #anonFile(desc: FsDescriptor, flags: number, anon: NonNullable<OpenFile["anon"]>, kind: FsFileType): OpenFile {
+    return { ...this.#open(desc, O.RDWR | (flags & O.NONBLOCK), kind, null), anon };
+  }
+
+  #eventfd(count: number, flags: number): number {
+    const EFD_SEMAPHORE = 1;
+    if (flags & ~(EFD_SEMAPHORE | O.NONBLOCK | O.CLOEXEC)) return -E.INVAL;
+    const events = this.#o.events?.();
+    if (!events) return -E.NOSYS;
+    const fd = this.#newFd();
+    if (fd < 0) return fd;
+    const desc = events.counter(BigInt(count >>> 0), (flags & EFD_SEMAPHORE) !== 0);
+    // (As a pipe: a read with nothing there waits, or with O_NONBLOCK says EAGAIN; a write waits for room.)
+    return this.#install(fd, { cloexec: (flags & O.CLOEXEC) !== 0, file: this.#anonFile(desc, flags, "eventfd", "fifo") });
+  }
+
+  #timerfdCreate(clock: number, flags: number): number {
+    // CLOCK_REALTIME, CLOCK_MONOTONIC, CLOCK_BOOTTIME and their _ALARM forms (the machine never sleeps here).
+    if (![0, 1, 7, 8, 9].includes(clock)) return -E.INVAL;
+    if (flags & ~(O.NONBLOCK | O.CLOEXEC)) return -E.INVAL;
+    const events = this.#o.events?.();
+    if (!events) return -E.NOSYS;
+    const fd = this.#newFd();
+    if (fd < 0) return fd;
+    const file = this.#anonFile(events.timer(), flags, "timerfd", "fifo");
+    file.clock = clock;
+    return this.#install(fd, { cloexec: (flags & O.CLOEXEC) !== 0, file });
+  }
+
+  /** What a clock reads now, in nanoseconds: the time of day for CLOCK_REALTIME (and its alarm form), else time since the system started. */
+  #clockNs(clock: number): bigint {
+    return clock === 0 || clock === 8 ? BigInt(Date.now()) * 1_000_000n : BigInt(Math.round(this.#uptime() * 1e6));
+  }
+
+  /** Writes a timer setting as struct itimerspec (it_interval, then it_value; 64-bit seconds). */
+  #putItimerspec(at: number, s: { valueNs: bigint; intervalNs: bigint }): void {
+    const v = this.#view();
+    v.setBigInt64(at, s.intervalNs / 1_000_000_000n, true);
+    v.setBigInt64(at + 8, s.intervalNs % 1_000_000_000n, true);
+    v.setBigInt64(at + 16, s.valueNs / 1_000_000_000n, true);
+    v.setBigInt64(at + 24, s.valueNs % 1_000_000_000n, true);
+  }
+
+  #timerfdSet(fd: number, flags: number, setting: number, old: number): number {
+    const TFD_TIMER_ABSTIME = 1, TFD_TIMER_CANCEL_ON_SET = 2;
+    const f = this.#fds.get(fd)?.file;
+    if (!f) return -E.BADF;
+    if (f.anon !== "timerfd" || flags & ~(TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET)) return -E.INVAL;
+    const v = this.#view();
+    const [is, ins, vs, vns] = [0, 8, 16, 24].map((o) => v.getBigInt64(setting + o, true)) as [bigint, bigint, bigint, bigint];
+    if (is < 0n || vs < 0n || ins < 0n || vns < 0n || ins >= 1_000_000_000n || vns >= 1_000_000_000n) return -E.INVAL;
+    let valueNs = vs * 1_000_000_000n + vns;
+    // An absolute time is made the time left on the timer's clock; one already past expires at once.
+    // (TFD_TIMER_CANCEL_ON_SET is accepted: the time of day is never set here, so it never cancels.)
+    if (valueNs > 0n && flags & TFD_TIMER_ABSTIME) { valueNs -= this.#clockNs(f.clock ?? 1); if (valueNs <= 0n) valueNs = 1n; }
+    const r = this.#o.events!()!.setTimer(f.desc, { valueNs, intervalNs: is * 1_000_000_000n + ins });
+    if (!r.ok) return fail(r.error);
+    if (old) this.#putItimerspec(old, r.value);
+    return 0;
+  }
+
+  #timerfdGet(fd: number, cur: number): number {
+    const f = this.#fds.get(fd)?.file;
+    if (!f) return -E.BADF;
+    if (f.anon !== "timerfd") return -E.INVAL;
+    const r = this.#o.events!()!.getTimer(f.desc);
+    if (!r.ok) return fail(r.error);
+    this.#putItimerspec(cur, r.value);
+    return 0;
+  }
+
+  #signalfd(fd: number, maskPtr: number, size: number, flags: number): number {
+    if (size !== 8 || flags & ~(O.NONBLOCK | O.CLOEXEC)) return -E.INVAL;
+    const v = this.#view();
+    // (SIGKILL and SIGSTOP are never read so, as on Linux: they are left out of the mask.)
+    const mask: [number, number] = [(v.getUint32(maskPtr, true) & ~(bit(SIGKILL) | bit(SIGSTOP) | RT_WAITING)) >>> 0, v.getUint32(maskPtr + 4, true) >>> 0];
+    if (mask[1] && !this.#highUsed) { this.#highUsed = true; this.#reportSignals(); }
+    if (fd !== -1) {
+      const f = this.#fds.get(fd)?.file;
+      if (!f) return -E.BADF;
+      if (f.anon !== "signalfd") return -E.INVAL;
+      f.sigmask = mask;
+      return fd;
+    }
+    const n = this.#newFd();
+    if (n < 0) return n;
+    const file = this.#anonFile(SIGNALFD_DESC, flags, "signalfd", "unknown");
+    file.sigmask = mask;
+    return this.#install(n, { cloexec: (flags & O.CLOEXEC) !== 0, file });
+  }
+
+  /** Whether a signal of a signalfd's mask is pending for this thread (its own, or the process's). */
+  #signalPending(mask: [number, number]): boolean {
+    const lo = (Atomics.load(this.#o.signals, SIGNAL_WORD) | (this.#group ? this.#group.pending(this.#slot)[0] : 0)) & mask[0];
+    return lo !== 0 || (mask[1] !== 0 && (this.#o.process.highPending() & mask[1]) !== 0);
+  }
+
+  /**
+   * A signalfd's read: struct signalfd_siginfo records (128 bytes each) for pending signals of its mask, as many as
+   * fit; waiting for the first unless O_NONBLOCK. Taken as sigtimedwait takes them, so a signal read is not delivered.
+   */
+  #readSignalfd(f: OpenFile, ptr: number, len: number): number {
+    if (len < 128) return -E.INVAL;
+    const [set, setHigh] = f.sigmask!;
+    let at = ptr;
+    while (at + 128 <= ptr + len) {
+      const first = at === ptr;
+      const sig = this.#sigwait(set, setHigh, at, first && !(f.flags & O.NONBLOCK) ? Infinity : 0);
+      if (sig < 0) return first ? sig : at - ptr;
+      // siginfo_t as #sigwait wrote it, made signalfd_siginfo: signo, errno, code, pid, uid stay where they are.
+      const v = this.#view();
+      const value = v.getInt32(at + 20, true);
+      this.#bytes(at + 20, 108).fill(0);
+      if (sig === SIGCHLD) v.setInt32(at + 40, value, true); // ssi_status
+      v.setInt32(at + 44, value, true); // ssi_int
+      v.setUint32(at + 48, value, true); // ssi_ptr
+      at += 128;
+    }
+    return at - ptr;
+  }
+
+  // ---- System V message queues and semaphores, POSIX message queues ----
+  // All the Sync module's (ossys:sync/ipc, packages/modules/src/sync-ipc.ts), since processes share no memory: a
+  // System V queue or set is known by its id, a POSIX queue is a descriptor (pollable, passed on as any other). The
+  // personality turns the C library's structures into the interface's records and back. A wait is a held call,
+  // ended by a signal; when the process has a timer of its own running (alarm, setitimer, timer_create) the wait is
+  // cut at its moment so that it goes off, and then made again.
+
+  /** The ipc interface, or -ENOSYS where the Sync module is not loaded. */
+  #ipc(): SyncIpc | number {
+    return this.#o.ipc?.() ?? -E.NOSYS;
+  }
+
+  /**
+   * Makes a wait of the ipc interface (`call` with a timeout in milliseconds) up to `deadline`, cut at this process's
+   * timers so that they go off between (a handler that runs ends it: -EINTR). `timedOut` is the errno for the deadline.
+   */
+  #ipcWait<T>(deadline: number, call: (ms: number) => Result<T, SyncIpcError>, timedOut = -E.TIMEDOUT): T | number {
+    for (;;) {
+      const until = Math.min(deadline, this.#nextWake());
+      const ms = until === Infinity ? -1 : Math.max(0, Math.ceil(until - performance.now()));
+      // (0 asks not to wait at all: a timer's moment that has come waits 1 ms rather.)
+      const r = call(deadline === 0 ? 0 : ms === 0 && until !== deadline ? 1 : ms);
+      if (r.ok) return r.value;
+      if (r.error !== "timed-out") return -IPC_ERRNO[r.error];
+      if (performance.now() >= deadline) return timedOut;
+      if (this.#sleepUntil(performance.now()) < 0) return -E.INTR; // a timer's moment: it goes off
+    }
+  }
+
+  /** An absolute CLOCK_REALTIME timespec (mq_timed*) as a deadline in performance.now() terms; Infinity for none. */
+  #absDeadline(ts: number): number {
+    if (!ts) return Infinity;
+    const v = this.#view();
+    const sec = v.getBigInt64(ts, true), nsec = v.getBigInt64(ts + 8, true);
+    if (nsec < 0n || nsec >= 1_000_000_000n) return NaN;
+    return performance.now() + (Number(sec) * 1000 + Number(nsec) / 1e6 - Date.now());
+  }
+
+  /** Writes struct ipc_perm (36 bytes). */
+  #putPerm(at: number, p: SyncIpcPerm): void {
+    const v = this.#view();
+    this.#bytes(at, 36).fill(0);
+    [p.key, p.uid, p.gid, p.cuid, p.cgid, p.mode, p.seq].forEach((x, i) => v.setInt32(at + i * 4, x, true));
+  }
+
+  /** A 64-bit time as the kernel's two halves (musl puts them together: IPC_HILO). */
+  #putHiLo(at: number, t: bigint): void {
+    this.#view().setUint32(at, Number(t & 0xffffffffn), true);
+    this.#view().setUint32(at + 4, Number((t >> 32n) & 0xffffffffn), true);
+  }
+
+  #msgget(key: number, flags: number): number {
+    const ipc = this.#ipc();
+    if (typeof ipc === "number") return ipc;
+    const r = ipc.queueGet(key, flags);
+    return r.ok ? r.value : -IPC_ERRNO[r.error];
+  }
+
+  #msgsnd(id: number, ptr: number, size: number, flags: number): number {
+    const ipc = this.#ipc();
+    if (typeof ipc === "number") return ipc;
+    if (size < 0) return -E.INVAL;
+    const mtype = BigInt(this.#view().getInt32(ptr, true));
+    if (mtype < 1n) return -E.INVAL;
+    const msg = { mtype, text: this.#bytes(ptr + 4, size).slice() };
+    const r = this.#ipcWait(flags & IPC_NOWAIT ? 0 : Infinity, (ms) => ipc.queueSend(id, msg, ms));
+    return typeof r === "number" ? r : 0;
+  }
+
+  #msgrcv(id: number, ptr: number, size: number, mtype: number, flags: number): number {
+    const ipc = this.#ipc();
+    if (typeof ipc === "number") return ipc;
+    if (size < 0) return -E.INVAL;
+    const r = this.#ipcWait(Infinity, (ms) => ipc.queueReceive(id, size, BigInt(mtype), flags, ms));
+    if (typeof r === "number") return r;
+    this.#view().setInt32(ptr, Number(r.mtype), true);
+    this.#bytes(ptr + 4, r.text.length).set(r.text);
+    return r.text.length;
+  }
+
+  /** msgctl. struct msqid_ds: ipc_perm, the times as halves at 36, cbytes 60, qnum 64, qbytes 68, lspid 72, lrpid 76. */
+  #msgctl(id: number, cmd: number, buf: number): number {
+    const ipc = this.#ipc();
+    if (typeof ipc === "number") return ipc;
+    const v = this.#view();
+    cmd &= ~IPC_64;
+    switch (cmd) {
+      case IPC_RMID: { const r = ipc.queueRemove(id); return r.ok ? 0 : -IPC_ERRNO[r.error]; }
+      case IPC_SET: {
+        const r = ipc.queueSet(id, v.getUint32(buf + 4, true), v.getUint32(buf + 8, true), v.getUint32(buf + 20, true), v.getUint32(buf + 68, true));
+        return r.ok ? 0 : r.error === "access" ? -E.PERM : -IPC_ERRNO[r.error];
+      }
+      case IPC_INFO: case MSG_INFO: {
+        // struct msginfo: msgpool, msgmap, msgmax, msgmnb, msgmni, msgssz, msgtql, msgseg. The highest index in use.
+        const ids = ipc.queues();
+        [MSG_LIMITS.msgmnb >> 10, ids.length, MSG_LIMITS.msgmax, MSG_LIMITS.msgmnb, MSG_LIMITS.msgmni, 16, 0, 0].forEach((x, i) => v.setInt32(buf + i * 4, x, true));
+        return Math.max(0, ids.length - 1);
+      }
+      case IPC_STAT: case MSG_STAT: case MSG_STAT_ANY: {
+        // MSG_STAT: `id` is an index into the table (as ipcs walks it), and the answer is the queue's id.
+        const ids = ipc.queues().sort((x, y) => x - y);
+        const which = cmd === IPC_STAT ? id : ids[id];
+        if (which === undefined) return -E.INVAL;
+        const r = ipc.queueStat(which);
+        if (!r.ok) return -IPC_ERRNO[r.error];
+        const s = r.value;
+        this.#bytes(buf, 88).fill(0);
+        this.#putPerm(buf, s.perm);
+        this.#putHiLo(buf + 36, s.stime); this.#putHiLo(buf + 44, s.rtime); this.#putHiLo(buf + 52, s.ctime);
+        [s.cbytes, s.qnum, s.qbytes, s.lspid, s.lrpid].forEach((x, i) => v.setInt32(buf + 60 + i * 4, x, true));
+        return cmd === IPC_STAT ? 0 : which;
+      }
+      default: return -E.INVAL;
+    }
+  }
+
+  #semget(key: number, nsems: number, flags: number): number {
+    const ipc = this.#ipc();
+    if (typeof ipc === "number") return ipc;
+    const r = ipc.setGet(key, nsems, flags);
+    return r.ok ? r.value : -IPC_ERRNO[r.error];
+  }
+
+  /** semop and semtimedop: through this process's semaphore user (made at the first), so that SEM_UNDO is undone when it ends. */
+  #semop(id: number, sops: number, n: number, ts: number): number {
+    const ipc = this.#ipc();
+    if (typeof ipc === "number") return ipc;
+    if (n <= 0) return -E.INVAL;
+    if (n > 500) return -E.TOOBIG;
+    const v = this.#view();
+    const ops = Array.from({ length: n }, (_, i) => ({ num: v.getUint16(sops + i * 6, true), op: v.getInt16(sops + i * 6 + 2, true), flags: v.getInt16(sops + i * 6 + 4, true) }));
+    let deadline = Infinity;
+    if (ts) {
+      const sec = v.getBigInt64(ts, true), nsec = v.getBigInt64(ts + 8, true);
+      if (sec < 0n || nsec < 0n || nsec >= 1_000_000_000n) return -E.INVAL;
+      deadline = performance.now() + Number(sec) * 1000 + Number(nsec) / 1e6;
+    }
+    this.#semUser ??= ipc.semaphoreUser();
+    const user = this.#semUser;
+    // (A semtimedop whose time is up says EAGAIN, as on Linux.)
+    const r = this.#ipcWait(deadline, (ms) => user.op(id, ops, ms), -E.AGAIN);
+    return typeof r === "number" ? r : 0;
+  }
+
+  /** semctl. struct semid_ds: ipc_perm, the times as halves at 36 and 44, sem_nsems 52. `arg` is the union semun's word. */
+  #semctl(id: number, num: number, cmd: number, arg: number): number {
+    const ipc = this.#ipc();
+    if (typeof ipc === "number") return ipc;
+    const v = this.#view();
+    cmd &= ~IPC_64;
+    const values = () => { const r = ipc.setValues(id); return r.ok ? r.value : -IPC_ERRNO[r.error]; };
+    const one = (pick: (s: SyncSemaphoreState) => number) => {
+      const all = values();
+      if (typeof all === "number") return all;
+      return num < 0 || num >= all.length ? -E.INVAL : pick(all[num]!);
+    };
+    switch (cmd) {
+      case IPC_RMID: { const r = ipc.setRemove(id); return r.ok ? 0 : -IPC_ERRNO[r.error]; }
+      case IPC_SET: { const r = ipc.setSet(id, v.getUint32(arg + 4, true), v.getUint32(arg + 8, true), v.getUint32(arg + 20, true)); return r.ok ? 0 : -IPC_ERRNO[r.error]; }
+      case IPC_INFO: case SEM_INFO: {
+        // struct seminfo: semmap, semmni, semmns, semmnu, semmsl, semopm, semume, semusz, semvmx, semaem.
+        const ids = ipc.sets();
+        [32000, 32000, 1024000000, 32000, 32000, 500, 500, cmd === SEM_INFO ? ids.length : 20, 32767, 32767].forEach((x, i) => v.setInt32(arg + i * 4, x, true));
+        return Math.max(0, ids.length - 1);
+      }
+      case IPC_STAT: case SEM_STAT: case SEM_STAT_ANY: {
+        const ids = ipc.sets().sort((x, y) => x - y);
+        const which = cmd === IPC_STAT ? id : ids[id];
+        if (which === undefined) return -E.INVAL;
+        const r = ipc.setStat(which);
+        if (!r.ok) return -IPC_ERRNO[r.error];
+        this.#bytes(arg, 64).fill(0);
+        this.#putPerm(arg, r.value.perm);
+        this.#putHiLo(arg + 36, r.value.otime); this.#putHiLo(arg + 44, r.value.ctime);
+        v.setUint16(arg + 52, r.value.nsems, true);
+        return cmd === IPC_STAT ? 0 : which;
+      }
+      case GETVAL: return one((s) => s.value);
+      case GETPID: return one((s) => s.pid);
+      case GETNCNT: return one((s) => s.ncount);
+      case GETZCNT: return one((s) => s.zcount);
+      case GETALL: {
+        const all = values();
+        if (typeof all === "number") return all;
+        all.forEach((s, i) => v.setUint16(arg + i * 2, s.value, true));
+        return 0;
+      }
+      case SETVAL: {
+        if (arg < 0 || arg > 32767) return -E.RANGE;
+        const r = ipc.setValue(id, num, [arg]);
+        return r.ok ? 0 : -IPC_ERRNO[r.error];
+      }
+      case SETALL: {
+        const st = ipc.setStat(id);
+        if (!st.ok) return -IPC_ERRNO[st.error];
+        const r = ipc.setValue(id, -1, Array.from({ length: st.value.nsems }, (_, i) => v.getUint16(arg + i * 2, true)));
+        return r.ok ? 0 : -IPC_ERRNO[r.error];
+      }
+      default: return -E.INVAL;
+    }
+  }
+
+  /** mq_open: `name` without its leading "/"; `attr` struct mq_attr (longs: flags, maxmsg, msgsize, curmsgs). */
+  #mqOpen(namePtr: number, flags: number, mode: number, attr: number): number {
+    const ipc = this.#ipc();
+    if (typeof ipc === "number") return ipc;
+    if (flags & ~(3 | O.CREAT | O.EXCL | O.NONBLOCK | O.CLOEXEC)) return -E.INVAL;
+    const fd = this.#newFd();
+    if (fd < 0) return fd;
+    const v = this.#view();
+    const create = (flags & O.CREAT) !== 0;
+    const maxmsg = create && attr ? v.getInt32(attr + 4, true) : 0, msgsize = create && attr ? v.getInt32(attr + 8, true) : 0;
+    if (create && attr && (maxmsg <= 0 || msgsize <= 0)) return -E.INVAL;
+    const access = flags & 3;
+    const r = ipc.queueOpen(this.#cstring(namePtr), create, (flags & O.EXCL) !== 0, mode & ~this.#umask & 0o777, maxmsg, msgsize, access !== O.WRONLY, access !== 0);
+    if (!r.ok) return r.error === "too-long" ? -E.NAMETOOLONG : r.error === "invalid" && !create ? -E.INVAL : -IPC_ERRNO[r.error];
+    const file = { ...this.#open(r.value, flags & (3 | O.NONBLOCK), "unknown", null), anon: "mqueue" as const };
+    return this.#install(fd, { cloexec: (flags & O.CLOEXEC) !== 0, file });
+  }
+
+  /** The open POSIX queue on `fd`, or an errno. */
+  #mq(fd: number): OpenFile | number {
+    const f = this.#fds.get(fd)?.file;
+    return f && f.anon === "mqueue" ? f : -E.BADF;
+  }
+
+  #mqSend(fd: number, ptr: number, len: number, prio: number, ts: number): number {
+    const f = this.#mq(fd);
+    if (typeof f === "number") return f;
+    if ((f.flags & 3) === 0) return -E.BADF;
+    const deadline = f.flags & O.NONBLOCK ? 0 : this.#absDeadline(ts);
+    if (Number.isNaN(deadline)) return -E.INVAL;
+    const text = this.#bytes(ptr, len).slice();
+    const ipc = this.#o.ipc!()!;
+    // (A time already past: it is sent if there is room, as on Linux, else ETIMEDOUT.)
+    const r = this.#ipcWait(deadline, (ms) => ipc.queuePut(f.desc, text, prio >>> 0, ms));
+    return typeof r === "number" ? (r === -E.AGAIN && deadline !== 0 ? -E.TIMEDOUT : r) : 0;
+  }
+
+  #mqReceive(fd: number, ptr: number, len: number, prioPtr: number, ts: number): number {
+    const f = this.#mq(fd);
+    if (typeof f === "number") return f;
+    if ((f.flags & 3) === O.WRONLY) return -E.BADF;
+    const deadline = f.flags & O.NONBLOCK ? 0 : this.#absDeadline(ts);
+    if (Number.isNaN(deadline)) return -E.INVAL;
+    const ipc = this.#o.ipc!()!;
+    const r = this.#ipcWait(deadline, (ms) => ipc.queueTake(f.desc, len, ms));
+    if (typeof r === "number") return r === -E.AGAIN && deadline !== 0 ? -E.TIMEDOUT : r;
+    const [text, prio] = r;
+    this.#bytes(ptr, text.length).set(text);
+    if (prioPtr) this.#view().setUint32(prioPtr, prio, true);
+    return text.length;
+  }
+
+  /** mq_notify: struct sigevent is { sigev_value, sigev_signo, sigev_notify }; SIGEV_SIGNAL (0) and SIGEV_NONE (1). (SIGEV_THREAD: musl asks for a netlink socket first, which is refused.) */
+  #mqNotify(fd: number, sev: number): number {
+    const f = this.#mq(fd);
+    if (typeof f === "number") return f;
+    const v = this.#view();
+    const how = sev ? v.getInt32(sev + 8, true) : -1;
+    if (sev && how !== 0 && how !== 1) return -E.INVAL;
+    const sig = !sev ? 0 : how === 1 ? 255 : v.getInt32(sev + 4, true);
+    if (sev && how === 0 && (sig < 1 || sig > 64)) return -E.INVAL;
+    const r = this.#o.ipc!()!.queueNotify(f.desc, sig, sev ? v.getInt32(sev, true) : 0);
+    return r.ok ? 0 : r.error === "exists" ? -E.BUSY : -IPC_ERRNO[r.error];
+  }
+
+  /** mq_getsetattr: only O_NONBLOCK can be changed, and is the descriptor's. */
+  #mqAttr(fd: number, set: number, old: number): number {
+    const f = this.#mq(fd);
+    if (typeof f === "number") return f;
+    const v = this.#view();
+    if (old) {
+      const r = this.#o.ipc!()!.queueAttributes(f.desc);
+      if (!r.ok) return -IPC_ERRNO[r.error];
+      this.#bytes(old, 32).fill(0);
+      [f.flags & O.NONBLOCK, r.value.maxmsg, r.value.msgsize, r.value.curmsgs].forEach((x, i) => v.setInt32(old + i * 4, x, true));
+    }
+    if (set) f.flags = (f.flags & ~O.NONBLOCK) | (v.getInt32(set, true) & O.NONBLOCK);
+    return 0;
   }
 
   // ---- epoll ----
@@ -4173,6 +4777,8 @@ export class Posix {
     if (entry.file.sock) return this.#recvfrom(fd, ptr, len, 0, 0, 0);
     if (entry.file.dsp) return -E.BADF; // (there is no recording)
     if (entry.file.events) return this.#readEvents(fd, entry.file, ptr, len);
+    // (A signalfd's reads are the personality's; a POSIX queue's are mq_receive, and Linux's line about the queue is not given.)
+    if (entry.file.anon && entry.file.anon !== "eventfd" && entry.file.anon !== "timerfd") return entry.file.anon === "signalfd" ? this.#readSignalfd(entry.file, ptr, len) : -E.BADF;
     if (entry.file.flags & O.NONBLOCK) {
       // A pipe or a terminal with nothing to read: EAGAIN rather than wait. (Files never wait.)
       const kind = this.#kind(entry.file);
@@ -4532,6 +5138,8 @@ export class Posix {
   #statWhere(where: Where, follow = true): Result<FsStat, FsErrno> {
     const link = where.abs ? this.#link(where.abs) : null;
     if (link === "fd-dir") return ok({ kind: "directory", size: 0n, mtimeNs: this.#since(), mode: 0o500, ino: BigInt(this.#o.pid) * 256n + 1n, dev: PROC_DEV, nlink: 1 });
+    const own = link === null && where.abs ? this.#ownFile(where.abs) : null;
+    if (own) return ok(own.stat);
     // /proc/self/fd/N (or /dev/stdin) for something with no path, a pipe or a terminal, is that open file.
     if (link && link.fd !== undefined && !link.follow) {
       const f = this.#fds.get(link.fd)!.file;
@@ -4662,7 +5270,7 @@ export class Posix {
       case F.GETSIG: return entry.file.ioSignal ?? 0;
       // A pipe's size is fixed: asking for no more than it has is granted (and says what it has); more is refused.
       case F.GETPIPE_SZ: case F.SETPIPE_SZ:
-        if (this.#kind(entry.file) !== "fifo") return -E.BADF;
+        if (this.#kind(entry.file) !== "fifo" || entry.file.anon) return -E.BADF;
         return cmd === F.SETPIPE_SZ && arg > PIPE_SIZE ? -E.PERM : PIPE_SIZE;
       case F.GETLK: case F.SETLK: case F.SETLKW: case F.OFD_GETLK: case F.OFD_SETLK: case F.OFD_SETLKW: return this.#recordLock(entry.file, cmd, arg);
       default: return -E.INVAL;
@@ -5407,7 +6015,7 @@ export class Posix {
         let loopback = false;
         if (sock.type === SOCK_STREAM) {
           if (n === SYS.bind) {
-            const port = this.#tcpPort(addr);
+            const port = this.#tcpPort(addr, !!sock.kept.get(V6ONLY));
             if (port < 0) return port;
             addr.port = port;
           } else if (staysHere(addr.ip, addr.port)) {
@@ -5469,11 +6077,11 @@ export class Posix {
   }
 
   /** The port a TCP socket's bind to `addr` takes: a free one from the ephemeral range for 0; EADDRINUSE if one is listened on there. */
-  #tcpPort(addr: { ip: Uint8Array; port: number }): number {
-    if (addr.port !== 0) return this.#tcpTaken(tcpClashes(tcpListenKey(addr.ip, addr.port), addr.port)) ? -E.ADDRINUSE : addr.port;
+  #tcpPort(addr: { ip: Uint8Array; port: number }, v6only: boolean): number {
+    if (addr.port !== 0) return this.#tcpTaken(tcpClashes(tcpListenKey(addr.ip, addr.port, v6only), addr.port)) ? -E.ADDRINUSE : addr.port;
     for (let i = 0; i < 32; i++) {
       const port = ephemeralPort();
-      if (!this.#tcpTaken(tcpClashes(tcpListenKey(addr.ip, port), port))) return port;
+      if (!this.#tcpTaken(tcpClashes(tcpListenKey(addr.ip, port, v6only), port))) return port;
     }
     return -E.ADDRINUSE;
   }
@@ -5500,7 +6108,7 @@ export class Posix {
     for (let i = 0; i < 32; i++) {
       const port = at.port || ephemeralPort();
       const name = inetBytes(sock.family, { ip: at.ip, port });
-      const key = tcpListenKey(at.ip, port);
+      const key = tcpListenKey(at.ip, port, !!sock.kept.get(V6ONLY));
       const r = this.#viaNet("local", (local) => local.listen(key, name, SOCK_STREAM, Math.max(0, backlog)));
       if (r === null) return -E.OPNOTSUPP;
       if (typeof r === "number") return r;
@@ -5960,6 +6568,16 @@ export class Posix {
         if (m.name && from?.length) this.#putUnixAddress(m.name, b + 4, from);
         else v.setUint32(b + 4, 0, true);
         const control = r.handles.length > 0 ? this.#rightsIn(r.handles, r.notes, m.control, m.controlLen, (c & MSG.CMSG_CLOEXEC) !== 0) : { len: 0, truncated: false };
+        // SO_PASSCRED: the sender's struct ucred as SCM_CREDENTIALS, on a connected socket or a pair (whose sender is the one SO_PEERCRED names).
+        if (unix.kept.get(`${SOL_SOCKET}:16`) && (unix.state === "pair" || unix.state === "connected")) {
+          const at = (control.len + 3) & ~3;
+          if (at + 24 > m.controlLen) control.truncated = true;
+          else {
+            const pid = unix.state === "pair" ? this.#o.pid : unix.peerPid ?? 0;
+            [24, SOL_SOCKET, SCM_CREDENTIALS, pid, this.#userId, this.#groupId].forEach((x, i) => v.setInt32(m.control + at + i * 4, x, true));
+            control.len = at + 24;
+          }
+        }
         v.setUint32(b + 20, control.len, true);
         v.setInt32(b + 24, control.truncated ? MSG.CTRUNC : 0, true);
         return r.data.length;
@@ -7333,10 +7951,12 @@ export class Posix {
       // symlinkat, linkat. (Where a filing system keeps no links, EPERM, as Linux gives for vfat.)
       case 36: return this.#symlinkat(a, b, c);
       case 37: return this.#linkat(a, b, c, d, e);
-      // Linux-only facilities that programs probe for and do without: eventfd,
-      // timerfd, signalfd. Answer "not implemented" without the warning.
-      case 19: case 74: case 85: case 86: case 87:
-        return -E.NOSYS;
+      // eventfd2, signalfd4, timerfd_create, timerfd_settime64, timerfd_gettime64 (the 32-bit-time ones are not called on wasm32).
+      case 19: return this.#eventfd(a, b);
+      case 74: return this.#signalfd(a, b, c, d);
+      case 85: return this.#timerfdCreate(a, b);
+      case 411: return this.#timerfdSet(a, b, c, d);
+      case 410: return this.#timerfdGet(a, b);
       default: return this.#rareCall(n, a, b, c, d, e, f);
     }
   }
@@ -7566,11 +8186,24 @@ export class Posix {
         // umount2, mount, pivot_root, vhangup, quotactl, acct, unshare, init_module, delete_module, syslog, ptrace, reboot,
         // swapon, swapoff, fanotify_init, fanotify_mark, name_to_handle_at, open_by_handle_at, setns, process_vm_readv, process_vm_writev
         return -E.PERM;
-      // Not provided, and said so without a message: POSIX message queues and System V IPC (programs
-      // fall back or report it), remap_file_pages, the architecture call, execveat (musl's fexecve
-      // falls back to /proc/self/fd), membarrier.
-      case 180: case 181: case 182: case 183: case 184: case 185: case 186: case 187: case 188: case 189: case 190: case 191: case 193:
-      case 194: case 195: case 196: case 197: case 234: case 244: case 281: case 283:
+      // POSIX message queues and System V's message queues and semaphores: the Sync module's.
+      case 180: return this.#mqOpen(a, b, c, d);
+      case 181: { const ipc = this.#ipc(); if (typeof ipc === "number") return ipc; const r = ipc.queueUnlink(this.#cstring(a)); return r.ok ? 0 : r.error === "too-long" ? -E.NAMETOOLONG : -IPC_ERRNO[r.error]; }
+      case 418: return this.#mqSend(a, b, c, d, e);
+      case 419: return this.#mqReceive(a, b, c, d, e);
+      case 184: return this.#mqNotify(a, b);
+      case 185: return this.#mqAttr(a, b, c);
+      case 186: return this.#msgget(a, b);
+      case 187: return this.#msgctl(a, b, c);
+      case 188: return this.#msgrcv(a, b, c, d, e);
+      case 189: return this.#msgsnd(a, b, c, d);
+      case 190: return this.#semget(a, b, c);
+      case 191: return this.#semctl(a, b, c, d);
+      case 193: return this.#semop(a, b, c, 0);
+      case 420: return this.#semop(a, b, c, d);
+      // Not provided, and said so without a message: System V shared memory (a gap the owner keeps, 23 Dec 2026: processes
+      // share no memory), remap_file_pages, the architecture call, execveat (musl's fexecve falls back to /proc/self/fd), membarrier.
+      case 182: case 183: case 194: case 195: case 196: case 197: case 234: case 244: case 281: case 283:
         return -E.NOSYS;
 
       // Every process runs as the user of OSSys, who is not root: a process may

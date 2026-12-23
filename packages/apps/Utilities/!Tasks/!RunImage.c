@@ -562,9 +562,20 @@ static int count_left(const char *path, const struct stat *st, int kind, struct 
 static unsigned memory_left_out(void) {
   FILE *mtab = fopen("/etc/mtab", "r");
   char label[256], at[1024], type[64];
+  dev_t seen[16];
+  int nseen = 0;
   left_out = 0;
-  while (mtab && fscanf(mtab, "%255s %1023s %63s %*[^\n]", label, at, type) == 3)
-    if (!strcmp(type, "memfs") && (!strcmp(label, "ramfs") || !strcmp(label, "tmpfs"))) nftw(at, count_left, 16, FTW_PHYS | FTW_MOUNT);
+  /* (A volume mounted at two places, as /tmp is at /var/tmp, is counted once, as the Filer keeps it once.) */
+  while (mtab && fscanf(mtab, "%255s %1023s %63s %*[^\n]", label, at, type) == 3) {
+    if (strcmp(type, "memfs") || (strcmp(label, "ramfs") && strcmp(label, "tmpfs"))) continue;
+    struct stat st;
+    bool again = false;
+    if (stat(at, &st) == 0) {
+      for (int i = 0; i < nseen; i++) again = again || seen[i] == st.st_dev;
+      if (!again && nseen < (int)(sizeof seen / sizeof *seen)) seen[nseen++] = st.st_dev;
+    }
+    if (!again) nftw(at, count_left, 16, FTW_PHYS | FTW_MOUNT);
+  }
   if (mtab) fclose(mtab);
   return left_out;
 }

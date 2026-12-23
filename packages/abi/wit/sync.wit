@@ -1,4 +1,4 @@
-package ossys:sync@0.2.0;
+package ossys:sync@0.3.0;
 
 /// Named semaphores shared between processes, as POSIX's sem_open gives them.
 /// Processes do not share memory, so a
@@ -83,4 +83,200 @@ interface regions {
   create: func(size: u32) -> result<region, region-error>;
   /// Another handle on the region with that token.
   open: func(token: string) -> result<region, region-error>;
+}
+
+/// Descriptors that count and that time (sync 0.3.0): Linux's eventfd and timerfd, as the POSIX personality gives
+/// them. Each is a descriptor of ossys:fs/types kept here, so that what a program does with any descriptor works
+/// on it (read, write, poll, select and epoll; dup, fork, exec without close-on-exec, passing with SCM_RIGHTS), and a
+/// forked child and its parent share the one object, as on Linux.
+interface events {
+  use ossys:fs/types@0.8.0.{descriptor, errno};
+
+  /// A timer's setting, in nanoseconds: how long until it expires next (0: not armed) and the interval after that (0:
+  /// once). What `set-timer` takes and what it and `get-timer` give back (the time left, as timerfd_gettime says).
+  record timer-setting {
+    value-ns: u64,
+    interval-ns: u64,
+  }
+
+  /// A counter holding `value` (eventfd). A read of 8 bytes or more takes the count and leaves 0, or with `semaphore`
+  /// takes 1, as a 64-bit number; with the count at 0 it waits for one (a signal ends the wait: `intr`). A write of
+  /// 8 bytes adds that number, waiting while the count would pass 2^64 - 2 (`inval` for 2^64 - 1 itself, or for a
+  /// read or write of fewer than 8 bytes). Readable while the count is above 0, writable while 1 more fits.
+  counter: func(value: u64, semaphore: bool) -> descriptor;
+
+  /// A timer, not armed (timerfd). A read of 8 bytes or more gives how many times it has expired since it was last
+  /// read or set, as a 64-bit number, and starts the count again; with none it waits for one. Readable once it
+  /// has expired. Writes are `inval`.
+  timer: func() -> descriptor;
+
+  /// Arms `timer`, or disarms it if `setting.value-ns` is 0, and gives its setting before. Its count goes back to 0.
+  /// `inval` if `timer` is not one of these timers.
+  set-timer: func(timer: borrow<descriptor>, setting: timer-setting) -> result<timer-setting, errno>;
+
+  /// `timer`'s setting now: the time left until it expires next, and its interval.
+  get-timer: func(timer: borrow<descriptor>) -> result<timer-setting, errno>;
+}
+
+/// Message queues and semaphores between processes that share no memory (sync 0.3.0): System V's (msgget, semget)
+/// and POSIX's message queues (mq_open), kept here as the Linux kernel keeps them. A System V queue or semaphore set
+/// is known by a number, lives until it is removed, and is the one user's (every process is); a POSIX queue is a
+/// descriptor of ossys:fs/types (pollable: readable while it holds a message, writable while it has room) that its
+/// name opens until it is unlinked. Waits are held calls, ended by the caller's signals (`intr`).
+interface ipc {
+  use ossys:fs/types@0.8.0.{descriptor};
+
+  enum ipc-error {
+    /// EACCES: the mode does not allow it.
+    access,
+    /// EAGAIN: it would have to wait, and was told not to (IPC_NOWAIT, O_NONBLOCK).
+    again,
+    /// EEXIST: there is one by that key or name already, and `exclusive` was asked.
+    exists,
+    /// ENOENT: there is none by that key or name, and `create` was not asked.
+    not-found,
+    /// EINVAL: an argument that cannot be (a size, a number, a command, a queue's limits).
+    invalid,
+    /// EINTR: a signal came first.
+    intr,
+    /// ENOSPC: the system's limit of queues or sets is reached.
+    no-space,
+    /// EIDRM: the queue or set was removed (while waiting, or before).
+    removed,
+    /// ENOMSG: no message of that type, and IPC_NOWAIT.
+    no-message,
+    /// E2BIG: the message is larger than the room given, and MSG_NOERROR was not.
+    too-big,
+    /// ERANGE: a semaphore's value would pass SEMVMX (32767), or go below 0 by an undo.
+    range,
+    /// ETIMEDOUT: the time given was up first.
+    timed-out,
+    /// EMSGSIZE: a POSIX message longer than the queue's mq_msgsize, or room shorter than it.
+    too-long,
+    /// EFBIG: a semaphore operation's number is past the set's size.
+    too-many,
+    /// EBADF: not a queue of these (mq_send on another descriptor), or not open for that.
+    bad,
+  }
+
+  /// A System V object's permissions and owners, as ipc_perm.
+  record ipc-perm {
+    key: s32,
+    uid: u32,
+    gid: u32,
+    cuid: u32,
+    cgid: u32,
+    mode: u32,
+    seq: u32,
+  }
+
+  /// What msgctl(IPC_STAT) gives: times in seconds since 1970.
+  record queue-state {
+    perm: ipc-perm,
+    stime: s64,
+    rtime: s64,
+    ctime: s64,
+    cbytes: u32,
+    qnum: u32,
+    qbytes: u32,
+    lspid: s32,
+    lrpid: s32,
+  }
+
+  /// A System V message: its type (above 0) and its text.
+  record message {
+    mtype: s64,
+    text: list<u8>,
+  }
+
+  /// What semctl(IPC_STAT) gives.
+  record set-state {
+    perm: ipc-perm,
+    otime: s64,
+    ctime: s64,
+    nsems: u32,
+  }
+
+  /// One semaphore of a set as semctl reads it: its value, the last process to change it, and how many wait for it
+  /// to grow (GETNCNT) and to be 0 (GETZCNT).
+  record semaphore-state {
+    value: u32,
+    pid: s32,
+    ncount: u32,
+    zcount: u32,
+  }
+
+  /// One operation of semop: `op` added to semaphore `num` (waiting while it would go below 0), or with `op` 0
+  /// waiting until it is 0. `flags`: IPC_NOWAIT (0x800), SEM_UNDO (0x1000).
+  record semaphore-op {
+    num: u16,
+    op: s16,
+    %flags: s16,
+  }
+
+  /// A POSIX queue's attributes: its limits, how many messages it holds.
+  record queue-attributes {
+    maxmsg: u32,
+    msgsize: u32,
+    curmsgs: u32,
+  }
+
+  /// What one process changes in semaphore sets: semop's operations are made through it, so that what it did with
+  /// SEM_UNDO is undone when its last handle goes (the process ends; exec keeps it, a forked child makes its own),
+  /// and a set's GETPID says this process.
+  resource semaphore-user {
+    /// semop and semtimedop: every operation at once or none, waiting up to `timeout-ms` (negative: no limit;
+    /// `timed-out` when it is up, `again` if it was 0 or IPC_NOWAIT was asked).
+    op: func(id: s32, ops: list<semaphore-op>, timeout-ms: s32) -> result<_, ipc-error>;
+  }
+
+  /// msgget: the queue with `key` (0, IPC_PRIVATE: a new one always); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000)
+  /// and the mode's low 9 bits. Gives its id.
+  queue-get: func(key: s32, %flags: s32) -> result<s32, ipc-error>;
+  /// msgsnd: waits while the queue is full (its qbytes), up to `timeout-ms` (negative: no limit; 0: not at all, IPC_NOWAIT,
+  /// `again`; when the time is up, `timed-out`: the personality's own timers bound a wait so).
+  queue-send: func(id: s32, msg: message, timeout-ms: s32) -> result<_, ipc-error>;
+  /// msgrcv: `mtype` 0 the first, above 0 the first of that type (with MSG_EXCEPT, 0o20000, of any other), below 0 the
+  /// first of the lowest type up to its absolute value; at most `size` bytes (longer: `too-big`, or cut short with
+  /// MSG_NOERROR, 0o10000); IPC_NOWAIT (0o4000) not to wait (`no-message`); otherwise waiting up to `timeout-ms`
+  /// (negative: no limit; `timed-out` when it is up).
+  queue-receive: func(id: s32, size: u32, mtype: s64, %flags: s32, timeout-ms: s32) -> result<message, ipc-error>;
+  queue-stat: func(id: s32) -> result<queue-state, ipc-error>;
+  /// msgctl(IPC_SET): its owner, mode (low 9 bits) and qbytes.
+  queue-set: func(id: s32, uid: u32, gid: u32, mode: u32, qbytes: u32) -> result<_, ipc-error>;
+  /// msgctl(IPC_RMID): those waiting on it are told `removed`.
+  queue-remove: func(id: s32) -> result<_, ipc-error>;
+  /// The ids of the queues there are (msgctl's MSG_STAT walks them; ipcs lists them).
+  queues: func() -> list<s32>;
+
+  /// semget: the set with `key` of `nsems` semaphores (0 for one that exists), made with every value 0.
+  set-get: func(key: s32, nsems: s32, %flags: s32) -> result<s32, ipc-error>;
+  /// This process's maker of semop's operations (see semaphore-user).
+  semaphore-user: func() -> semaphore-user;
+  set-stat: func(id: s32) -> result<set-state, ipc-error>;
+  set-set: func(id: s32, uid: u32, gid: u32, mode: u32) -> result<_, ipc-error>;
+  set-remove: func(id: s32) -> result<_, ipc-error>;
+  /// semctl's GETVAL, GETPID, GETNCNT, GETZCNT and GETALL: each semaphore of the set.
+  set-values: func(id: s32) -> result<list<semaphore-state>, ipc-error>;
+  /// SETVAL (`num` the semaphore) and SETALL (`num` -1, a value for each): what processes undo of it is forgotten,
+  /// and those waiting look again.
+  set-value: func(id: s32, num: s32, values: list<u16>) -> result<_, ipc-error>;
+  sets: func() -> list<s32>;
+
+  /// mq_open: the queue called `name` (without its leading "/": not empty, at most 255 bytes, no "/"), made if
+  /// `create` (with `exclusive`, only then) with `mode` and its limits (maxmsg 1 to 65536, msgsize 1 to 1 MiB; 0 for
+  /// 10 and 8192). `read` and `write`: what the descriptor may do.
+  queue-open: func(name: string, create: bool, exclusive: bool, mode: u32, maxmsg: u32, msgsize: u32, read: bool, write: bool) -> result<descriptor, ipc-error>;
+  /// mq_unlink: the name goes; descriptors open on it keep the queue until they close.
+  queue-unlink: func(name: string) -> result<_, ipc-error>;
+  /// mq_timedsend: a message of priority `priority` (below 32768), after those of its priority and above; waits up to
+  /// `timeout-ms` (negative: no limit; 0: not at all, `again`) while the queue is full.
+  queue-put: func(queue: borrow<descriptor>, text: list<u8>, priority: u32, timeout-ms: s32) -> result<_, ipc-error>;
+  /// mq_timedreceive: the oldest message of the highest priority, and its priority; `size` must be at least msgsize.
+  queue-take: func(queue: borrow<descriptor>, size: u32, timeout-ms: s32) -> result<tuple<list<u8>, u32>, ipc-error>;
+  queue-attributes: func(queue: borrow<descriptor>) -> result<queue-attributes, ipc-error>;
+  /// mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 0 takes the caller's registration away) with `value` is sent to the caller once,
+  /// when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if
+  /// another process is registered.
+  queue-notify: func(queue: borrow<descriptor>, signal: u32, value: u32) -> result<_, ipc-error>;
 }

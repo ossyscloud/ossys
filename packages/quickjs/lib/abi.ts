@@ -1395,7 +1395,7 @@ export interface DesktopSession extends Handle {
   reseal(name: string, newName: string): string;
 }
 
-// ---- ossys:sync/semaphores@0.2.0 -----------------------------------------------------
+// ---- ossys:sync/semaphores@0.3.0 -----------------------------------------------------
 
 export type SyncSemaphoreError = "exists" | "not-found" | "invalid" | "again" | "intr" | "overflow";
 
@@ -1418,7 +1418,7 @@ export interface SyncSemaphores extends Handle {
   unlink(name: string): void;
 }
 
-// ---- ossys:sync/regions@0.2.0 --------------------------------------------------------
+// ---- ossys:sync/regions@0.3.0 --------------------------------------------------------
 
 export type SyncRegionError = "invalid" | "no-space" | "not-found" | "unsupported";
 
@@ -1442,6 +1442,136 @@ export interface SyncRegions extends Handle {
   create(size: number): SyncRegion;
   /** Another handle on the region with that token. */
   open(token: string): SyncRegion;
+}
+
+// ---- ossys:sync/events@0.3.0 ---------------------------------------------------------
+
+/** A timer's setting, in nanoseconds: how long until it expires next (0: not armed) and the interval after that (0: once). What `set-timer` takes and what it and `get-timer` give back (the time left, as timerfd_gettime says). */
+export interface SyncTimerSetting {
+  valueNs: number;
+  intervalNs: number;
+}
+
+/** Descriptors that count and that time (sync 0.3.0): Linux's eventfd and timerfd, as the POSIX personality gives them. Each is a descriptor of ossys:fs/types kept here, so that what a program does with any descriptor works on it (read, write, poll, select and epoll; dup, fork, exec without close-on-exec, passing with SCM_RIGHTS), and a forked child and its parent share the one object, as on Linux. */
+export interface SyncEvents extends Handle {
+  /** A counter holding `value` (eventfd). A read of 8 bytes or more takes the count and leaves 0, or with `semaphore` takes 1, as a 64-bit number; with the count at 0 it waits for one (a signal ends the wait: `intr`). A write of 8 bytes adds that number, waiting while the count would pass 2^64 - 2 (`inval` for 2^64 - 1 itself, or for a read or write of fewer than 8 bytes). Readable while the count is above 0, writable while 1 more fits. */
+  counter(value: number, semaphore: boolean): FsDescriptor;
+  /** A timer, not armed (timerfd). A read of 8 bytes or more gives how many times it has expired since it was last read or set, as a 64-bit number, and starts the count again; with none it waits for one. Readable once it has expired. Writes are `inval`. */
+  timer(): FsDescriptor;
+  /** Arms `timer`, or disarms it if `setting.value-ns` is 0, and gives its setting before. Its count goes back to 0. `inval` if `timer` is not one of these timers. */
+  setTimer(timer: FsDescriptor, setting: SyncTimerSetting): SyncTimerSetting;
+  /** `timer`'s setting now: the time left until it expires next, and its interval. */
+  getTimer(timer: FsDescriptor): SyncTimerSetting;
+}
+
+// ---- ossys:sync/ipc@0.3.0 ------------------------------------------------------------
+
+export type SyncIpcError = "access" | "again" | "exists" | "not-found" | "invalid" | "intr" | "no-space" | "removed" | "no-message" | "too-big" | "range" | "timed-out" | "too-long" | "too-many" | "bad";
+
+/** A System V object's permissions and owners, as ipc_perm. */
+export interface SyncIpcPerm {
+  key: number;
+  uid: number;
+  gid: number;
+  cuid: number;
+  cgid: number;
+  mode: number;
+  seq: number;
+}
+
+/** What msgctl(IPC_STAT) gives: times in seconds since 1970. */
+export interface SyncQueueState {
+  perm: SyncIpcPerm;
+  stime: number;
+  rtime: number;
+  ctime: number;
+  cbytes: number;
+  qnum: number;
+  qbytes: number;
+  lspid: number;
+  lrpid: number;
+}
+
+/** A System V message: its type (above 0) and its text. */
+export interface SyncMessage {
+  mtype: number;
+  text: Uint8Array;
+}
+
+/** What semctl(IPC_STAT) gives. */
+export interface SyncSetState {
+  perm: SyncIpcPerm;
+  otime: number;
+  ctime: number;
+  nsems: number;
+}
+
+/** One semaphore of a set as semctl reads it: its value, the last process to change it, and how many wait for it to grow (GETNCNT) and to be 0 (GETZCNT). */
+export interface SyncSemaphoreState {
+  value: number;
+  pid: number;
+  ncount: number;
+  zcount: number;
+}
+
+/** One operation of semop: `op` added to semaphore `num` (waiting while it would go below 0), or with `op` 0 waiting until it is 0. `flags`: IPC_NOWAIT (0x800), SEM_UNDO (0x1000). */
+export interface SyncSemaphoreOp {
+  num: number;
+  op: number;
+  flags: number;
+}
+
+/** A POSIX queue's attributes: its limits, how many messages it holds. */
+export interface SyncQueueAttributes {
+  maxmsg: number;
+  msgsize: number;
+  curmsgs: number;
+}
+
+/** What one process changes in semaphore sets: semop's operations are made through it, so that what it did with SEM_UNDO is undone when its last handle goes (the process ends; exec keeps it, a forked child makes its own), and a set's GETPID says this process. */
+export interface SyncSemaphoreUser extends Handle {
+  /** semop and semtimedop: every operation at once or none, waiting up to `timeout-ms` (negative: no limit; `timed-out` when it is up, `again` if it was 0 or IPC_NOWAIT was asked). */
+  op(id: number, ops: SyncSemaphoreOp[], timeoutMs: number): void;
+}
+
+/** Message queues and semaphores between processes that share no memory (sync 0.3.0): System V's (msgget, semget) and POSIX's message queues (mq_open), kept here as the Linux kernel keeps them. A System V queue or semaphore set is known by a number, lives until it is removed, and is the one user's (every process is); a POSIX queue is a descriptor of ossys:fs/types (pollable: readable while it holds a message, writable while it has room) that its name opens until it is unlinked. Waits are held calls, ended by the caller's signals (`intr`). */
+export interface SyncIpc extends Handle {
+  /** msgget: the queue with `key` (0, IPC_PRIVATE: a new one always); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000) and the mode's low 9 bits. Gives its id. */
+  queueGet(key: number, flags: number): number;
+  /** msgsnd: waits while the queue is full (its qbytes), up to `timeout-ms` (negative: no limit; 0: not at all, IPC_NOWAIT, `again`; when the time is up, `timed-out`: the personality's own timers bound a wait so). */
+  queueSend(id: number, msg: SyncMessage, timeoutMs: number): void;
+  /** msgrcv: `mtype` 0 the first, above 0 the first of that type (with MSG_EXCEPT, 0o20000, of any other), below 0 the first of the lowest type up to its absolute value; at most `size` bytes (longer: `too-big`, or cut short with MSG_NOERROR, 0o10000); IPC_NOWAIT (0o4000) not to wait (`no-message`); otherwise waiting up to `timeout-ms` (negative: no limit; `timed-out` when it is up). */
+  queueReceive(id: number, size: number, mtype: number, flags: number, timeoutMs: number): SyncMessage;
+  queueStat(id: number): SyncQueueState;
+  /** msgctl(IPC_SET): its owner, mode (low 9 bits) and qbytes. */
+  queueSet(id: number, uid: number, gid: number, mode: number, qbytes: number): void;
+  /** msgctl(IPC_RMID): those waiting on it are told `removed`. */
+  queueRemove(id: number): void;
+  /** The ids of the queues there are (msgctl's MSG_STAT walks them; ipcs lists them). */
+  queues(): number[];
+  /** semget: the set with `key` of `nsems` semaphores (0 for one that exists), made with every value 0. */
+  setGet(key: number, nsems: number, flags: number): number;
+  /** This process's maker of semop's operations (see semaphore-user). */
+  semaphoreUser(): SyncSemaphoreUser;
+  setStat(id: number): SyncSetState;
+  setSet(id: number, uid: number, gid: number, mode: number): void;
+  setRemove(id: number): void;
+  /** semctl's GETVAL, GETPID, GETNCNT, GETZCNT and GETALL: each semaphore of the set. */
+  setValues(id: number): SyncSemaphoreState[];
+  /** SETVAL (`num` the semaphore) and SETALL (`num` -1, a value for each): what processes undo of it is forgotten, and those waiting look again. */
+  setValue(id: number, num: number, values: number[]): void;
+  sets(): number[];
+  /** mq_open: the queue called `name` (without its leading "/": not empty, at most 255 bytes, no "/"), made if `create` (with `exclusive`, only then) with `mode` and its limits (maxmsg 1 to 65536, msgsize 1 to 1 MiB; 0 for 10 and 8192). `read` and `write`: what the descriptor may do. */
+  queueOpen(name: string, create: boolean, exclusive: boolean, mode: number, maxmsg: number, msgsize: number, read: boolean, write: boolean): FsDescriptor;
+  /** mq_unlink: the name goes; descriptors open on it keep the queue until they close. */
+  queueUnlink(name: string): void;
+  /** mq_timedsend: a message of priority `priority` (below 32768), after those of its priority and above; waits up to `timeout-ms` (negative: no limit; 0: not at all, `again`) while the queue is full. */
+  queuePut(queue: FsDescriptor, text: Uint8Array, priority: number, timeoutMs: number): void;
+  /** mq_timedreceive: the oldest message of the highest priority, and its priority; `size` must be at least msgsize. */
+  queueTake(queue: FsDescriptor, size: number, timeoutMs: number): [Uint8Array, number];
+  queueAttributes(queue: FsDescriptor): SyncQueueAttributes;
+  /** mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 0 takes the caller's registration away) with `value` is sent to the caller once, when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if another process is registered. */
+  queueNotify(queue: FsDescriptor, signal: number, value: number): void;
 }
 
 // ---- ossys:system/env@1.1.0 ----------------------------------------------------------
@@ -1694,14 +1824,26 @@ export interface InterfaceMap {
   "ossys:desktop/session@0.4": DesktopSession;
   "ossys:desktop/session@0.5": DesktopSession;
   "ossys:desktop/session@0.6": DesktopSession;
-  "ossys:sync/semaphores@0.2.0": SyncSemaphores;
+  "ossys:sync/semaphores@0.3.0": SyncSemaphores;
   "ossys:sync/semaphores@0.0": SyncSemaphores;
   "ossys:sync/semaphores@0.1": SyncSemaphores;
   "ossys:sync/semaphores@0.2": SyncSemaphores;
-  "ossys:sync/regions@0.2.0": SyncRegions;
+  "ossys:sync/semaphores@0.3": SyncSemaphores;
+  "ossys:sync/regions@0.3.0": SyncRegions;
   "ossys:sync/regions@0.0": SyncRegions;
   "ossys:sync/regions@0.1": SyncRegions;
   "ossys:sync/regions@0.2": SyncRegions;
+  "ossys:sync/regions@0.3": SyncRegions;
+  "ossys:sync/events@0.3.0": SyncEvents;
+  "ossys:sync/events@0.0": SyncEvents;
+  "ossys:sync/events@0.1": SyncEvents;
+  "ossys:sync/events@0.2": SyncEvents;
+  "ossys:sync/events@0.3": SyncEvents;
+  "ossys:sync/ipc@0.3.0": SyncIpc;
+  "ossys:sync/ipc@0.0": SyncIpc;
+  "ossys:sync/ipc@0.1": SyncIpc;
+  "ossys:sync/ipc@0.2": SyncIpc;
+  "ossys:sync/ipc@0.3": SyncIpc;
   "ossys:system/env@1.1.0": SystemEnv;
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
@@ -1733,8 +1875,10 @@ export const INTERFACES: Readonly<Record<string, string>> = {
   "ossys:system/services@0.4.0": "{\"types\":[[\"list\",\"string\"],[\"record\",[[\"name\",\"string\"],[\"version\",\"string\"],[\"program\",\"string\"],[\"provides\",0],[\"needs\",0],[\"start\",\"string\"],[\"restart\",\"string\"],[\"state\",\"string\"],[\"pid\",\"u32\"],[\"restarts\",\"u32\"],[\"ended\",\"string\"],[\"origin\",\"string\"]]],[\"list\",1],[\"own\",\"ossys:fs/types@0.8.0#descriptor\"],[\"enum\",[\"not-found\",\"invalid\",\"exists\",\"failed\"]],[\"result\",0,4]],\"funcs\":{\"list\":[\"list\",[],2],\"watch\":[\"watch\",[],3],\"output\":[\"output\",[\"string\"],5]},\"resources\":{}}",
   "ossys:system/service-admin@0.4.0": "{\"types\":[[\"list\",\"string\"],[\"record\",[[\"name\",\"string\"],[\"version\",\"string\"],[\"program\",\"string\"],[\"provides\",0],[\"needs\",0],[\"start\",\"string\"],[\"restart\",\"string\"],[\"state\",\"string\"],[\"pid\",\"u32\"],[\"restarts\",\"u32\"],[\"ended\",\"string\"],[\"origin\",\"string\"]]],[\"enum\",[\"not-found\",\"invalid\",\"exists\",\"failed\"]],[\"result\",1,2],[\"result\",null,2],[\"own\",\"ossys:fs/types@0.8.0#descriptor\"],[\"tuple\",[5,5]]],\"funcs\":{\"declare\":[\"declare\",[\"string\",\"string\"],3],\"remove\":[\"remove\",[\"string\"],4],\"start\":[\"start\",[\"string\"],4],\"startWith\":[\"start-with\",[\"string\",0],4],\"stop\":[\"stop\",[\"string\"],4],\"restart\":[\"restart\",[\"string\"],4],\"adopt\":[\"adopt\",[\"string\",\"u32\"],4],\"outputFor\":[\"output-for\",[\"u32\"],6]},\"resources\":{}}",
   "ossys:desktop/session@0.6.0": "{\"types\":[[\"enum\",[\"no-display\",\"invalid\",\"closed\",\"interrupted\"]],[\"result\",\"bool\",0],[\"record\",[[\"pid\",\"u32\"],[\"name\",\"string\"],[\"resumes\",\"bool\"],[\"why\",\"string\"]]],[\"list\",2],[\"result\",3,0],[\"own\",\"ossys:desktop/wimp@0.36.0#window\"],[\"record\",[[\"window\",5],[\"shell\",\"u32\"]]],[\"list\",6],[\"result\",7,0],[\"list\",\"u32\"],[\"result\",9,0],[\"result\",\"string\",0]],\"funcs\":{\"power\":[\"power\",[\"bool\"],1],\"logOut\":[\"log-out\",[],1],\"suspendReport\":[\"suspend-report\",[],4],\"suspend\":[\"suspend\",[\"string\"],1],\"resumeTerminals\":[\"resume-terminals\",[\"string\"],8],\"resumePrograms\":[\"resume-programs\",[\"string\"],10],\"reseal\":[\"reseal\",[\"string\",\"string\"],11]},\"resources\":{}}",
-  "ossys:sync/semaphores@0.2.0": "{\"types\":[[\"own\",\"ossys:sync/semaphores@0.2.0#semaphore\"],[\"enum\",[\"exists\",\"not-found\",\"invalid\",\"again\",\"intr\",\"overflow\"]],[\"result\",0,1],[\"result\",null,1]],\"funcs\":{\"open\":[\"open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\"],2],\"unlink\":[\"unlink\",[\"string\"],3]},\"resources\":{\"semaphore\":{\"wait\":[\"wait\",[\"s32\"],3],\"post\":[\"post\",[],3],\"value\":[\"value\",[],\"u32\"],\"id\":[\"id\",[],\"u64\"]}}}",
-  "ossys:sync/regions@0.2.0": "{\"types\":[[\"own\",\"ossys:sync/regions@0.2.0#region\"],[\"enum\",[\"invalid\",\"no-space\",\"not-found\",\"unsupported\"]],[\"result\",0,1],[\"record\",[[\"offset\",\"u32\"],[\"size\",\"u32\"],[\"id\",\"u32\"]]]],\"funcs\":{\"create\":[\"create\",[\"u32\"],2],\"open\":[\"open\",[\"string\"],2]},\"resources\":{\"region\":{\"place\":[\"place\",[],3],\"token\":[\"token\",[],\"string\"]}}}",
+  "ossys:sync/semaphores@0.3.0": "{\"types\":[[\"own\",\"ossys:sync/semaphores@0.3.0#semaphore\"],[\"enum\",[\"exists\",\"not-found\",\"invalid\",\"again\",\"intr\",\"overflow\"]],[\"result\",0,1],[\"result\",null,1]],\"funcs\":{\"open\":[\"open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\"],2],\"unlink\":[\"unlink\",[\"string\"],3]},\"resources\":{\"semaphore\":{\"wait\":[\"wait\",[\"s32\"],3],\"post\":[\"post\",[],3],\"value\":[\"value\",[],\"u32\"],\"id\":[\"id\",[],\"u64\"]}}}",
+  "ossys:sync/regions@0.3.0": "{\"types\":[[\"own\",\"ossys:sync/regions@0.3.0#region\"],[\"enum\",[\"invalid\",\"no-space\",\"not-found\",\"unsupported\"]],[\"result\",0,1],[\"record\",[[\"offset\",\"u32\"],[\"size\",\"u32\"],[\"id\",\"u32\"]]]],\"funcs\":{\"create\":[\"create\",[\"u32\"],2],\"open\":[\"open\",[\"string\"],2]},\"resources\":{\"region\":{\"place\":[\"place\",[],3],\"token\":[\"token\",[],\"string\"]}}}",
+  "ossys:sync/events@0.3.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.8.0#descriptor\"],[\"borrow\",\"ossys:fs/types@0.8.0#descriptor\"],[\"record\",[[\"valueNs\",\"u64\"],[\"intervalNs\",\"u64\"]]],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",2,3]],\"funcs\":{\"counter\":[\"counter\",[\"u64\",\"bool\"],0],\"timer\":[\"timer\",[],0],\"setTimer\":[\"set-timer\",[1,2],4],\"getTimer\":[\"get-timer\",[1],4]},\"resources\":{}}",
+  "ossys:sync/ipc@0.3.0": "{\"types\":[[\"enum\",[\"access\",\"again\",\"exists\",\"not-found\",\"invalid\",\"intr\",\"no-space\",\"removed\",\"no-message\",\"too-big\",\"range\",\"timed-out\",\"too-long\",\"too-many\",\"bad\"]],[\"result\",\"s32\",0],[\"list\",\"u8\"],[\"record\",[[\"mtype\",\"s64\"],[\"text\",2]]],[\"result\",null,0],[\"result\",3,0],[\"record\",[[\"key\",\"s32\"],[\"uid\",\"u32\"],[\"gid\",\"u32\"],[\"cuid\",\"u32\"],[\"cgid\",\"u32\"],[\"mode\",\"u32\"],[\"seq\",\"u32\"]]],[\"record\",[[\"perm\",6],[\"stime\",\"s64\"],[\"rtime\",\"s64\"],[\"ctime\",\"s64\"],[\"cbytes\",\"u32\"],[\"qnum\",\"u32\"],[\"qbytes\",\"u32\"],[\"lspid\",\"s32\"],[\"lrpid\",\"s32\"]]],[\"result\",7,0],[\"list\",\"s32\"],[\"own\",\"ossys:sync/ipc@0.3.0#semaphore-user\"],[\"record\",[[\"perm\",6],[\"otime\",\"s64\"],[\"ctime\",\"s64\"],[\"nsems\",\"u32\"]]],[\"result\",11,0],[\"record\",[[\"value\",\"u32\"],[\"pid\",\"s32\"],[\"ncount\",\"u32\"],[\"zcount\",\"u32\"]]],[\"list\",13],[\"result\",14,0],[\"list\",\"u16\"],[\"own\",\"ossys:fs/types@0.8.0#descriptor\"],[\"result\",17,0],[\"borrow\",\"ossys:fs/types@0.8.0#descriptor\"],[\"tuple\",[2,\"u32\"]],[\"result\",20,0],[\"record\",[[\"maxmsg\",\"u32\"],[\"msgsize\",\"u32\"],[\"curmsgs\",\"u32\"]]],[\"result\",22,0],[\"record\",[[\"num\",\"u16\"],[\"op\",\"s16\"],[\"flags\",\"s16\"]]],[\"list\",24]],\"funcs\":{\"queueGet\":[\"queue-get\",[\"s32\",\"s32\"],1],\"queueSend\":[\"queue-send\",[\"s32\",3,\"s32\"],4],\"queueReceive\":[\"queue-receive\",[\"s32\",\"u32\",\"s64\",\"s32\",\"s32\"],5],\"queueStat\":[\"queue-stat\",[\"s32\"],8],\"queueSet\":[\"queue-set\",[\"s32\",\"u32\",\"u32\",\"u32\",\"u32\"],4],\"queueRemove\":[\"queue-remove\",[\"s32\"],4],\"queues\":[\"queues\",[],9],\"setGet\":[\"set-get\",[\"s32\",\"s32\",\"s32\"],1],\"semaphoreUser\":[\"semaphore-user\",[],10],\"setStat\":[\"set-stat\",[\"s32\"],12],\"setSet\":[\"set-set\",[\"s32\",\"u32\",\"u32\",\"u32\"],4],\"setRemove\":[\"set-remove\",[\"s32\"],4],\"setValues\":[\"set-values\",[\"s32\"],15],\"setValue\":[\"set-value\",[\"s32\",\"s32\",16],4],\"sets\":[\"sets\",[],9],\"queueOpen\":[\"queue-open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\",\"u32\",\"bool\",\"bool\"],18],\"queueUnlink\":[\"queue-unlink\",[\"string\"],4],\"queuePut\":[\"queue-put\",[19,2,\"u32\",\"s32\"],4],\"queueTake\":[\"queue-take\",[19,\"u32\",\"s32\"],21],\"queueAttributes\":[\"queue-attributes\",[19],23],\"queueNotify\":[\"queue-notify\",[19,\"u32\",\"u32\"],4]},\"resources\":{\"semaphore-user\":{\"op\":[\"op\",[\"s32\",25,\"s32\"],4]}}}",
   "ossys:system/env@1.1.0": "{\"types\":[[\"option\",\"string\"],[\"tuple\",[\"string\",\"string\"]],[\"list\",1]],\"funcs\":{\"get\":[\"get\",[\"string\"],0],\"set\":[\"set\",[\"string\",\"string\"],null],\"unset\":[\"unset\",[\"string\"],null],\"all\":[\"all\",[],2]},\"resources\":{}}",
   "ossys:system/supervisor@1.1.0": "{\"types\":[[\"borrow\",\"ossys:fs/types@0.8.0#descriptor\"]],\"funcs\":{\"run\":[\"run\",[0],\"s32\"]},\"resources\":{}}",
   "ossys:desktop/windows@0.1.0": "{\"types\":[[\"record\",[[\"id\",\"u32\"],[\"title\",\"string\"],[\"task\",\"string\"],[\"kind\",\"string\"],[\"sprite\",\"string\"],[\"workspace\",\"s32\"],[\"iconised\",\"bool\"],[\"focused\",\"bool\"],[\"group\",\"u32\"],[\"front\",\"bool\"],[\"x\",\"s32\"],[\"y\",\"s32\"],[\"width\",\"u32\"],[\"height\",\"u32\"],[\"z\",\"s32\"]]],[\"list\",0],[\"own\",\"ossys:desktop/windows@0.1.0#watch\"],[\"enum\",[\"no-display\",\"invalid\",\"closed\",\"interrupted\"]],[\"result\",2,3],[\"own\",\"ossys:desktop/windows@0.1.0#presenter\"],[\"result\",5,3]],\"funcs\":{\"list\":[\"list\",[],1],\"watch\":[\"watch\",[],4],\"presentIconised\":[\"present-iconised\",[],6],\"raise\":[\"raise\",[\"u32\"],\"bool\"],\"iconise\":[\"iconise\",[\"u32\"],\"bool\"],\"restore\":[\"restore\",[\"u32\"],\"bool\"],\"close\":[\"close\",[\"u32\"],\"bool\"],\"moveToWorkspace\":[\"move-to-workspace\",[\"u32\",\"s32\"],\"bool\"],\"workspace\":[\"workspace\",[],\"u32\"],\"workspaceCount\":[\"workspace-count\",[],\"u32\"],\"switchWorkspace\":[\"switch-workspace\",[\"u32\"],\"bool\"]},\"resources\":{\"watch\":{},\"presenter\":{}}}",
