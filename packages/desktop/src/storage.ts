@@ -18,6 +18,11 @@
 // own, its tokens remembered under its word: the one that holds /home, and any connected for further folders only
 // (remembered as such, so never taken for /home at the next start), which CloudFS asks for when a folder of it is wanted.
 //
+// An S3-compatible bucket is connected by keys, not a provider's page: Configure's Storage section takes its settings
+// and secret key, CloudFS tests them (`use-keys`) and hands them here (`keys`), and the page keeps them as another
+// provider's refresh token (in IndexedDB, under the same non-extractable key; never in /home's Choices, never at the
+// gate), handing them to CloudFS as the connection's token, which never expires. A new browser asks for them again.
+//
 // A host folder (Chromium: showDirectoryPicker, read and write). Its handle is remembered in the same store; at the
 // next visit the browser may want it allowed again, which only a click can do: /home then stays in memory, and the
 // page asks (one question for it and the further folders below), as does the section's Reconnect. The handle goes
@@ -39,7 +44,7 @@
 // holds Restart and Shutdown until it is saved (`flush`, ten seconds at most).
 import { GATE_GDRIVE_TOKEN, type BaseStore } from "./base.ts";
 import {
-  CloudError, DROPBOX, dropboxOAuth, FOLDERS_OPTION, GDRIVE, GDRIVE_SCOPES, gdriveOAuth, HOME_PROVIDERS, ONEDRIVE, onedriveOAuth, parseFolders, pkce,
+  CloudError, DROPBOX, dropboxOAuth, FOLDERS_OPTION, KEEP_WAITING_OPTION, GDRIVE, GDRIVE_SCOPES, gdriveOAuth, HOME_PROVIDERS, ONEDRIVE, onedriveOAuth, parseFolders, pkce,
   type CloudClient, type CloudEndpoints, type CloudOAuth, type CloudTokens, type DropboxEndpoints, type FromCloudFs, type HandedFolder, type StorageFolder, type ToCloudFs,
 } from "@ossys/abi";
 
@@ -116,6 +121,11 @@ const CLOUDS: Record<string, () => Cloud | null> = {
     return id ? { oauth: onedriveOAuth, client: { id, ...(tenant ? { tenant } : {}) }, endpoints: ONEDRIVE, asks } : null;
   },
 };
+
+/** The providers connected by keys typed in Configure (STORAGE_KINDS' `connects: "keys"`): their settings are the token. */
+const KEYED = new Set(["s3"]);
+/** A provider's endpoints as CloudFS is told them (a keyed provider's are in its settings). */
+const endpointsOf = (id: string): CloudEndpoints => KEYED.has(id) ? { authorize: "", api: "" } : CLOUDS[id]?.()?.endpoints ?? DROPBOX;
 
 /** The minimal part of Chromium's directory handles used here (as HostFS's). */
 interface DirHandle {
@@ -225,7 +235,13 @@ export class Storage {
   /** Each cloud provider's connection, by its word: /home's, and those for further folders only. */
   readonly #conns = new Map<string, Conn>();
   /** What each provider said it has still to save (only those with something). */
-  readonly #savingBy = new Map<string, { pending: number; bytes: number; waiting: boolean }>();
+  readonly #savingBy = new Map<string, { pending: number; bytes: number; waiting: boolean; held?: string; kept?: boolean }>();
+  /** Providers whose waiting changes have been said, once, to be kept in this browser alone. */
+  readonly #keptTold = new Set<string>();
+  /** Why saving to each provider is held, as last told in a box (told again only when it changes). */
+  readonly #heldTold = new Map<string, string>();
+  /** A keyed provider's settings, tested by CloudFS and handed here for the connect that follows. */
+  readonly #keys = new Map<string, { settings: string; account: string; name: string }>();
   /** The folder of the computer that is /home (or is remembered for it, not yet allowed again). */
   #folder: KeptFolder | null = null;
   #pending = 0;
@@ -254,12 +270,19 @@ export class Storage {
     this.#base = base;
     this.#suggested = base.cached().home;
     // (Closing the tab while something is still to be saved: the browser asks the user.)
-    window.addEventListener("beforeunload", (e) => { if (this.#pending > 0) e.preventDefault(); });
+    // (Not for changes kept in this browser's private storage, which a reload loses none of: ADR 0102.)
+    window.addEventListener("beforeunload", (e) => { if ([...this.#savingBy.values()].some((x) => x.pending > 0 && !x.kept)) e.preventDefault(); });
     this.#connectors = {
       ...Object.fromEntries(Object.entries(CLOUDS).map(([id, cloud]): [string, Connector] => [id, {
         ready: () => cloud() !== null,
         resume: () => this.#resumeCloud(id, true),
         connect: () => this.#connectCloud(id),
+        disconnect: () => this.#disconnectCloud(id),
+      }])),
+      ...Object.fromEntries([...KEYED].map((id): [string, Connector] => [id, {
+        ready: () => true,
+        resume: () => this.#resumeCloud(id, true),
+        connect: () => this.#connectKeys(id, true),
         disconnect: () => this.#disconnectCloud(id),
       }])),
       folder: {
@@ -317,6 +340,13 @@ export class Storage {
     if (this.#offered || this.#remembered !== false || this.#provider || guest() || !c?.ready()) return;
     this.#offered = true;
     const name = nameOf(this.#suggested);
+    if (KEYED.has(this.#suggested)) {
+      // (Its key is typed, not given by a provider's page: Configure's Storage section asks for it.)
+      this.#none("reconnect", this.#suggested, undefined, true);
+      this.#ui.tell("Your home", `Your home is kept in ${name === "S3-compatible bucket" ? "an S3-compatible bucket" : name}, whose key this browser has not been given. In Configure's Storage section, choose it under Keep Home in, enter the bucket's settings and key, and press Connect.`);
+      this.#ui.homeless?.(false);
+      return;
+    }
     if (this.#suggested === "folder") {
       // (A host folder chosen in another browser cannot be reached from this one: the user may choose it, or another, here.)
       this.#none("reconnect", "folder", undefined, true);
@@ -330,8 +360,12 @@ export class Storage {
 
   #hello(): void {
     const ready = guest() ? [] : Object.entries(this.#connectors).filter(([, c]) => c.ready()).map(([id]) => id);
+    // (Which providers keep refused changes in this browser: told first, before any tree starts.)
+    this.#keepText = this.#ui.options().find(([n]) => n === KEEP_WAITING_OPTION)?.[1] ?? "";
+    this.#post({ op: "keep-waiting", text: this.#keepText });
     this.#post({ op: "hello", suggested: this.#suggested, ready, guest: guest() });
   }
+  #keepText = "";
   #post(m: ToCloudFs): void { this.#port?.postMessage(m); }
   /**
    * (`asking`: a question about it follows at once, or after a moment, as a host folder's to allow again. `folders`: said
@@ -339,7 +373,7 @@ export class Storage {
    */
   #none(why: "reconnect" | "offline" | "none" | "cancelled", provider = this.#cloud || "dropbox", name?: string, asking = false, folders = false): void {
     const c = this.#conns.get(provider);
-    this.#post({ op: "no-token", why, account: c?.access?.account ?? c?.kept ?? "", endpoints: CLOUDS[provider]?.()?.endpoints ?? DROPBOX, provider, ...(name ? { name } : {}), ...(folders ? { folders } : {}) });
+    this.#post({ op: "no-token", why, account: c?.access?.account ?? c?.kept ?? "", endpoints: endpointsOf(provider), provider, ...(name ? { name } : {}), ...(folders ? { folders } : {}) });
     if (!asking && !folders) this.#ui.homeless?.(why === "none");
   }
 
@@ -349,6 +383,7 @@ export class Storage {
       if (m.folders) {
         // (For further folders only: by what this browser remembers of it, or its own page; /home stays as it is.)
         if (m.remembered) return void (await this.#resumeCloud(m.provider, false) || this.#none("none", m.provider, undefined, false, true));
+        if (KEYED.has(m.provider)) return this.#connectKeys(m.provider, false);
         return CLOUDS[m.provider]?.() ? this.#connectCloud(m.provider, false) : this.#none("cancelled", m.provider, undefined, false, true);
       }
       if (m.remembered) {
@@ -360,7 +395,7 @@ export class Storage {
       }
       // (Connected already, for further folders: it now holds /home too, and is remembered so.)
       const held = this.#conns.get(m.provider);
-      if (held?.access && !held.home) {
+      if (held?.access && !held.home && !this.#keys.has(m.provider)) {
         held.home = true;
         this.#cloud = m.provider;
         if (held.refresh) void this.#rememberConn(m.provider, held).catch(() => {});
@@ -370,6 +405,7 @@ export class Storage {
       return c?.ready() ? c.connect() : this.#none("cancelled", m.provider);
     }
     if (m.op === "token-please") return this.#renew(m.provider ?? "dropbox", m.stale);
+    if (m.op === "keys") { this.#keys.set(m.provider, { settings: m.settings, account: m.account, name: m.name }); return; }
     if (m.op === "disconnect") {
       const id = m.provider || this.#provider;
       if (id === this.#provider) this.#provider = "";
@@ -379,7 +415,24 @@ export class Storage {
     if (m.op === "saving") {
       const from = m.provider ?? "dropbox";
       if (m.pending === 0) this.#savingBy.delete(from);
-      else this.#savingBy.set(from, { pending: m.pending, bytes: m.bytes, waiting: m.waiting });
+      else this.#savingBy.set(from, { pending: m.pending, bytes: m.bytes, waiting: m.waiting, ...(m.held ? { held: m.held } : {}), ...(m.kept ? { kept: true } : {}) });
+      // (Held, the storage full or over its limit: said once in a box, and on the notice while it lasts.)
+      const held = m.pending > 0 ? m.held ?? "" : "";
+      if (held && this.#heldTold.get(from) !== held) {
+        // (A moment later, when CloudFS has said whether what waits is kept in this browser's storage.)
+        setTimeout(() => {
+          const now = this.#savingBy.get(from);
+          if (!now?.held) return;
+          if (now.kept) this.#keptTold.add(from);
+          this.#ui.tell("Storage", now.kept
+            ? `Your changes are not yet saved to ${nameOf(from)}: ${now.held}.\n\nThey are kept in this browser and sent by themselves when it takes them again (Configure's Storage section has Sync now). Until then they are only in this browser: another browser does not see them, and clearing this browser's data loses them.`
+            : `Your changes are kept in this browser and not yet saved to ${nameOf(from)}: ${now.held}.\n\nThey are tried again later by themselves; keep this page open until "Saving" goes, or they are lost.`);
+        }, 1000);
+      } else if (m.kept && m.pending > 0 && !held && !this.#keptTold.has(from) && !this.#heldTold.has(from)) {
+        this.#ui.tell("Storage", `${nameOf(from)} cannot take your changes now. They are kept in this browser and sent by themselves when it can. Until then they are only in this browser: another browser does not see them, and clearing this browser's data loses them.`);
+      }
+      if (m.kept && m.pending > 0) this.#keptTold.add(from); else if (m.pending === 0) this.#keptTold.delete(from);
+      if (held) this.#heldTold.set(from, held); else this.#heldTold.delete(from);
       // (Every provider's together: the notice says which.)
       const all = [...this.#savingBy.values()];
       m = { ...m, pending: all.reduce((n, x) => n + x.pending, 0), bytes: all.reduce((n, x) => n + x.bytes, 0), waiting: all.some((x) => x.waiting) };
@@ -414,7 +467,11 @@ export class Storage {
       if (items > 1) parts.push(`${items - this.#left.items} of ${items}`);
       if (bytes >= MB) parts.push(`${megabytes(bytes - this.#left.bytes)} of ${megabytes(bytes)} MB`);
       const to = [...this.#savingBy.keys()].map(nameOf).join(" and ") || nameOf(this.#provider || this.#cloud || "dropbox");
-      const text = `${this.#waiting ? "Waiting to save" : "Saving"} to ${to}…${parts.length ? ` ${parts.join(" · ")}` : ""}`;
+      const held = [...this.#savingBy.values()].some((x) => x.held);
+      const kept = [...this.#savingBy.values()].every((x) => x.kept) && (held || this.#waiting);
+      // (Kept in this browser's storage, waiting for the provider: a state of its own, which holds nothing up.)
+      const text = kept ? `${this.#pending} change${this.#pending === 1 ? "" : "s"} waiting for ${to}${held ? "'s limit" : ""}: kept in this browser, sent later`
+        : `${this.#waiting || held ? "Waiting to save" : "Saving"} to ${to}…${held ? " (full or over its limit for today: kept here, tried again later)" : ""}${parts.length ? ` ${parts.join(" · ")}` : ""}`;
       if (el.textContent !== text) el.textContent = text;
       const done = bytes >= MB ? 1 - this.#left.bytes / bytes : items > 1 ? 1 - this.#left.items / items : 0;
       el.style.setProperty("--done", `${Math.round(done * 100)}%`);
@@ -438,7 +495,7 @@ export class Storage {
     if (!kept || (home && !kept.home)) return false;
     // (Made with the gate's Google client: that client again, before the gate has answered.)
     if (id === "gdrive" && kept.gateClient && !gateGoogle) gateGoogle = kept.gateClient;
-    if (!CLOUDS[id]?.()) return false;
+    if (!CLOUDS[id]?.() && !KEYED.has(id)) return false;
     this.#conns.set(id, { access: null, refresh: kept.refresh, name: kept.name, kept: kept.account, renewing: null, home, ...(kept.gateClient ? { gateClient: kept.gateClient } : {}) });
     if (home) this.#cloud = id;
     await this.#renew(id);
@@ -451,7 +508,7 @@ export class Storage {
 
   #sendToken(id: string, t: CloudTokens): void {
     const c = this.#conns.get(id);
-    this.#post({ op: "token", token: t.access, account: t.account, name: c?.name ?? "", endpoints: CLOUDS[id]!()!.endpoints, ...(id !== "dropbox" ? { provider: id } : {}), ...(c && !c.home ? { folders: true } : {}) });
+    this.#post({ op: "token", token: t.access, account: t.account, name: c?.name ?? "", endpoints: endpointsOf(id), ...(id !== "dropbox" ? { provider: id } : {}), ...(c && !c.home ? { folders: true } : {}) });
   }
 
   /** A new access token for `id` from its refresh token, to CloudFS (or why there is none). */
@@ -460,6 +517,12 @@ export class Storage {
     if (!conn) { this.#none("reconnect", id, undefined, false, id !== this.#cloud); return Promise.resolve(); }
     if (conn.access && conn.access.access !== stale && conn.access.expires > Date.now() + 60_000) {
       this.#sendToken(id, conn.access);
+      return Promise.resolve();
+    }
+    // (A keyed provider's token is its settings, which do not expire: handed over again as they are.)
+    if (KEYED.has(id)) {
+      if (!conn.refresh) { this.#none("reconnect", id, conn.name, false, !conn.home); return Promise.resolve(); }
+      this.#took(id, { access: conn.refresh, expires: Infinity, account: conn.kept });
       return Promise.resolve();
     }
     return conn.renewing ??= (async () => {
@@ -531,6 +594,21 @@ export class Storage {
     // (At once within the user's click in Configure; otherwise the page asks first, and that button is the gesture.)
     if (activeNow()) go();
     else this.#ui.ask(`Connect ${nameOf(id)}`, home ? c.asks : `OSSys asks to connect your ${nameOf(id)}, for the folders of it you mount: its own page opens in a new window. /home stays where it is.`, "Connect...", go);
+  }
+
+  /**
+   * Connecting a provider by keys: the settings CloudFS tested and handed over just before (`keys`), kept in this browser
+   * as a refresh token is. For /home (`home`), or for further folders only.
+   */
+  async #connectKeys(id: string, home: boolean): Promise<void> {
+    const k = this.#keys.get(id);
+    if (!k) return this.#none("cancelled", id, undefined, false, !home);
+    this.#keys.delete(id);
+    const conn: Conn = { access: null, refresh: k.settings, name: k.name, kept: k.account, renewing: null, home: home || (this.#conns.get(id)?.home ?? false) };
+    this.#conns.set(id, conn);
+    if (conn.home) this.#cloud = id;
+    await this.#rememberConn(id, conn).catch(() => {});
+    this.#took(id, { access: k.settings, expires: Infinity, account: k.account });
   }
 
   async #disconnectCloud(id: string): Promise<void> {
@@ -670,6 +748,8 @@ export class Storage {
 
   /** Every option stored: the further folders handed to CloudFS again if their list changed. */
   optionsStored(options: [string, string][]): void {
+    const keep = options.find(([n]) => n === KEEP_WAITING_OPTION)?.[1] ?? "";
+    if (keep !== this.#keepText) { this.#keepText = keep; this.#post({ op: "keep-waiting", text: keep }); }
     if ((options.find(([n]) => n === FOLDERS_OPTION)?.[1] ?? "") !== this.#foldersText) void this.#sendFolders();
   }
 

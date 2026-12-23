@@ -2,7 +2,8 @@
 
 Three parts, each with its own buttons beside what they act on (none at the pane's foot, so Return presses nothing).
 Home: where /home is kept, in memory (lost on reload), in the user's Dropbox (its folder Apps/OSSys), Google Drive (its
-folder OSSys) or OneDrive (its folder Apps/OSSys), or in a host folder (Chromium only: other browsers cannot keep a folder
+folder OSSys) or OneDrive (its folder Apps/OSSys), an S3-compatible bucket (its settings and key asked in a window of
+their own, Bucket: tested by CloudFS, `test-keys` and `use-keys`, the secret kept by the page in this browser alone), or in a host folder (Chromium only: other browsers cannot keep a folder
 between visits), and at the part's end how it stands, with Disconnect, Connect, and Reconnect (when a token or the
 browser's permission has lapsed). Files made in /home before it was connected are told of there while any is not in the
 storage, with a button that saves them to it. Other folders: a list of the further folders mounted at paths of the user's, each a memory
@@ -30,6 +31,7 @@ KINDS is the section's half of the one table of kinds of storage (STORAGE_KINDS 
 adding one is a line here, beside its entry there, its way of connecting on the page and its filing system.
 """
 
+import json
 import os
 import subprocess
 
@@ -37,6 +39,25 @@ import ossys
 from ossys import wimp
 
 HOME, OFFERS = "system.home", "system.home-offers"
+# A bucket's settings but its secret key (JSON), so that the window asks only for the key again; a stored option, so in
+# $CHOICES/Boot.json. The secret key never goes in an option.
+S3_OPTION = "storage.s3"
+# Which cloud providers keep the changes they cannot take now in this browser, and send them later (ADR 0102): words
+# "+dropbox" or "-s3"; unsaid, an S3-compatible bucket does and the others do not (KEEP_WAITING_OPTION in cloud-files.ts).
+KEEP_OPTION = "storage.keep-waiting"
+KEEPS_FIRST = ("s3",)
+
+
+def keeps_waiting(text, provider):
+    words = text.split()
+    return True if f"+{provider}" in words else False if f"-{provider}" in words else provider in KEEPS_FIRST
+
+
+def keep_text(text, provider, on):
+    words = [w for w in text.split() if w not in (f"+{provider}", f"-{provider}")]
+    if on != (provider in KEEPS_FIRST):
+        words.append(f"{'+' if on else '-'}{provider}")
+    return " ".join(words)
 FOLDERS, FOLDER_STATES = "storage.folders", "system.folders"
 
 # id: (as the user sees it as Home, what /home is then, why it is not offered when it is not, as a kind of folder)
@@ -51,6 +72,9 @@ KINDS = {
     "onedrive": ("OneDrive", "Your files are kept in the folder Apps/OSSys in your OneDrive (Microsoft 365, or a personal account), the same in "
                  "every browser you connect. Microsoft asks for it to be connected again once a day. Connect opens Microsoft's own page in a new window.",
                  "OneDrive: this OSSys is not set up for it, or your account keeps its files elsewhere.", "OneDrive folder"),
+    "s3": ("S3-compatible bucket", "Your files are kept in a bucket of an S3-compatible store (Backblaze B2, Cloudflare R2, Amazon S3, Wasabi...), "
+           "the same in every browser you connect; nothing is shared and no history is kept. Connect asks for the bucket and its key.",
+           "", "S3 bucket folder"),
     "folder": ("A host folder", "Your files are kept in a folder on this computer that you choose. "
                "At the next visit the browser may ask you to allow it again.",
                "A host folder: only Chrome, Edge and other Chromium browsers can keep one between visits.", "Host folder"),
@@ -58,15 +82,36 @@ KINDS = {
     "ssh": ("SSH", "", "", "SSH folder"),
 }
 PROVIDERS = KINDS
-# The cloud providers: connected by their own pages; a folder of one may be mounted whatever holds /home.
-CLOUDS = ("dropbox", "gdrive", "onedrive")
+# The cloud providers: connected by their own pages (or, KEYED, by keys typed here); a folder of one may be mounted whatever holds /home.
+CLOUDS = ("dropbox", "gdrive", "onedrive", "s3")
+KEYED = ("s3",)
 CONNECTED = ("online", "offline", "connecting", "reconnect")
 # Top-level names that are the system's (SYSTEM_TOPS in packages/abi/src/cloud-files.ts).
 SYSTEM_TOPS = {"apps", "bin", "boot", "dev", "etc", "host", "lib", "lib64", "opt", "proc", "root", "run", "sbin", "srv", "sys", "tmp", "usr", "var"}
 # What the Add window offers, as (shown, kind, writable).
 ADD_KINDS = [("Memory", "memory", True), ("Host folder, read and write", "folder", True), ("Host folder, read only", "folder", False),
-             ("Dropbox folder", "dropbox", True), ("Google Drive folder", "gdrive", True), ("OneDrive folder", "onedrive", True),
+             ("Dropbox folder", "dropbox", True), ("Google Drive folder", "gdrive", True), ("OneDrive folder", "onedrive", True), ("S3 bucket folder", "s3", True),
              ("SSH folder, read and write", "ssh", True), ("SSH folder, read only", "ssh", False)]
+
+
+# The bucket window's presets: (id, as shown, endpoint pattern, region, addressing, how its CORS rule is set). The
+# patterns are the providers' public ones ({region}, and R2's {account}); S3_PRESETS in packages/abi/src/s3.ts is the other half.
+PRESETS = [
+    ("b2", "Backblaze B2", "https://s3.{region}.backblazeb2.com", "us-west-004", "path",
+     "In Backblaze's web pages: the bucket's CORS Rules, custom rules: paste this. (Or: b2 bucket update --cors-rules '<this>' <bucket>.)"),
+    ("r2", "Cloudflare R2", "https://{account}.r2.cloudflarestorage.com", "auto", "path",
+     "In Cloudflare's dashboard: R2, the bucket, Settings, CORS Policy, Edit: paste this."),
+    ("aws", "Amazon S3", "https://s3.{region}.amazonaws.com", "us-east-1", "virtual",
+     "In the AWS console: S3, the bucket, Permissions, Cross-origin resource sharing (CORS), Edit: paste this."),
+    ("wasabi", "Wasabi", "https://s3.{region}.wasabisys.com", "us-east-1", "path",
+     "With an S3 tool: aws s3api put-bucket-cors --endpoint-url <endpoint> --bucket <bucket> --cors-configuration '{\"CORSRules\": <this>}'."),
+    ("hetzner", "Hetzner", "https://{region}.your-objectstorage.com", "fsn1", "virtual",
+     "With an S3 tool: aws s3api put-bucket-cors --endpoint-url <endpoint> --bucket <bucket> --cors-configuration '{\"CORSRules\": <this>}'."),
+    ("scaleway", "Scaleway", "https://s3.{region}.scw.cloud", "fr-par", "virtual",
+     "With an S3 tool: aws s3api put-bucket-cors --endpoint-url <endpoint> --bucket <bucket> --cors-configuration '{\"CORSRules\": <this>}'."),
+    ("other", "Other", "", "us-east-1", "path", "As your provider says, as an S3 CORS configuration (put-bucket-cors)."),
+]
+STYLES = [("path", "Path (https://host/bucket)"), ("virtual", "Virtual-hosted (https://bucket.host)")]
 
 
 def name_of(provider):
@@ -204,8 +249,8 @@ class Adder:
                         "is asked in a box each time it connects, and never kept. Read " + ("and written there." if writable else "only.")})
         elif kind in CLOUDS:
             out.append({"kind": "field", "name": "within", "label": f"Folder in {name_of(kind)}", "value": keep.get("within", "")})
-            out.append({"kind": "label", "name": "about", "options": ["wrap"], "label": f"Within OSSys's folder there, and made if it is not. "
-                        f"If {name_of(kind)} is not connected here yet, press Connect in the list afterwards."})
+            out.append({"kind": "label", "name": "about", "options": ["wrap"], "label": (f"Within the bucket (and its folder, if one was given), made if it is not. " if kind in KEYED else f"Within OSSys's folder there, and made if it is not. ")
+                        + f"If {name_of(kind)} is not connected here yet, press Connect in the list afterwards."})
         else:
             out.append({"kind": "display", "name": "chosen", "label": "Host folder", "value": self.chosen[1] if self.chosen else "None chosen"})
             out.append({"kind": "button", "name": "choose", "label": "Choose...", "options": ["here"]})
@@ -317,6 +362,145 @@ class Adder:
             pass
 
 
+class Bucket:
+    """The S3-compatible bucket window: a preset that fills the endpoint and addressing, the region, bucket, a folder
+    inside it, the key's id and secret, the CORS rule to add for this site with how, Test (what CloudFS finds, or exactly
+    what is wrong) and Connect (tested again, then handed to the page, which keeps the secret in this browser alone, and
+    connected: as Home, or for the S3 folders listed). `cloud` is ossys:fs/cloud; `done(why)` is told how it ended
+    ("" connected). The secret is never kept here, nor written anywhere by this program."""
+
+    def __init__(self, cloud, purpose, done):
+        self.cloud, self.purpose, self.done = cloud, purpose, done
+        try:
+            kept = json.loads(wimp.get_option(S3_OPTION) or "{}")
+        except ValueError:
+            kept = {}
+        self.preset = next((i for i, p in enumerate(PRESETS) if p[0] == kept.get("preset")), 0)
+        self.result = ""
+        p = PRESETS[self.preset]
+        self.v = {"endpoint": kept.get("endpoint", self.filled(p, kept.get("region", p[3]), kept.get("account", ""))),
+                  "region": kept.get("region", p[3]), "account": kept.get("account", ""), "bucket": kept.get("bucket", ""),
+                  "prefix": kept.get("prefix", ""), "style": kept.get("style", p[4]), "keyId": kept.get("keyId", ""), "secret": ""}
+        self.win = wimp.create_form("S3-compatible bucket", self.controls())
+
+    def id(self):
+        return self.win.id()
+
+    @staticmethod
+    def filled(p, region, account):
+        return p[2].replace("{region}", region.strip()).replace("{account}", account.strip() or "<account id>")
+
+    def cors(self):
+        try:
+            return json.dumps(json.loads(self.cloud.cors_rule("s3", PRESETS[self.preset][0])), separators=(", ", ": "))
+        except Exception as e:  # (CloudFS not there yet)
+            return f"(not known yet: {e})"
+
+    def controls(self):
+        p, v = PRESETS[self.preset], self.v
+        out = [{"kind": "choice", "name": "preset", "label": "Provider", "value": p[1], "options": [x[1] for x in PRESETS]}]
+        if p[0] == "r2":
+            out.append({"kind": "field", "name": "account", "label": "Account id (R2)", "value": v["account"]})
+        out += [
+            {"kind": "field", "name": "endpoint", "label": "Endpoint", "value": v["endpoint"]},
+            {"kind": "field", "name": "region", "label": "Region", "value": v["region"]},
+            {"kind": "choice", "name": "style", "label": "Addressing", "value": dict(STYLES)[v["style"]], "options": [x[1] for x in STYLES]},
+            {"kind": "field", "name": "bucket", "label": "Bucket", "value": v["bucket"]},
+            {"kind": "field", "name": "prefix", "label": "Folder in it (blank: all of it)", "value": v["prefix"]},
+            {"kind": "field", "name": "keyId", "label": "Access key id", "value": v["keyId"]},
+            {"kind": "field", "name": "secret", "label": "Secret key", "value": v["secret"], "options": ["secret"]},
+            {"kind": "label", "name": "key-about", "options": ["wrap"], "label": "Make a key limited to this one bucket (listing, reading, writing, deleting). "
+             "The secret key is kept in this browser alone, never in your files or on the server: another browser asks for it again."},
+        ]
+        if p[0] == "b2":
+            out.append({"kind": "label", "name": "b2-about", "options": ["wrap"], "label": "Backblaze keeps every version of a file by default, and each counts as stored: "
+                        "in the bucket's Lifecycle Settings choose \"Keep only the last version of the file\". (OSSys cannot see or set this for you.)"})
+        out += [
+            {"kind": "label", "name": "cors-about", "options": ["wrap"], "label": "The bucket must allow this site (its CORS rule), or the browser reads none of its answers. " + p[5]},
+            {"kind": "field", "name": "cors", "label": "CORS rule", "value": self.cors()},
+        ]
+        if self.result:
+            out.append({"kind": "label", "name": "result", "options": ["wrap"], "label": self.result})
+        out += [{"kind": "button", "name": "cancel", "label": "Cancel"},
+                {"kind": "button", "name": "test", "label": "Test"},
+                {"kind": "button", "name": "connect", "label": "Connect"}]
+        return out
+
+    def take(self):
+        """What the fields say now."""
+        got = dict(self.win.get_values())
+        for k in ("endpoint", "region", "account", "bucket", "prefix", "keyId", "secret"):
+            if k in got:
+                self.v[k] = got[k]
+        if "style" in got:
+            self.v["style"] = next((s for s, shown in STYLES if shown == got["style"]), self.v["style"])
+        return got
+
+    def settings(self):
+        v = self.v
+        return {"endpoint": v["endpoint"].strip(), "region": v["region"].strip(), "bucket": v["bucket"].strip(), "prefix": v["prefix"].strip(),
+                "style": v["style"], "keyId": v["keyId"].strip(), "secret": v["secret"], "preset": PRESETS[self.preset][0]}
+
+    def redo(self):
+        wimp.set_controls(self.win, self.controls())
+
+    def handle(self, event):
+        """Takes what is for this window: True if it did; "closed" when it is to close."""
+        kind, target = event["kind"], event["target"]
+        if target != self.id():
+            return False
+        if kind == "form-changed" and event["text"] in ("preset", "region", "account"):
+            got = self.take()
+            if event["text"] == "preset":
+                self.preset = next((i for i, p in enumerate(PRESETS) if p[1] == got.get("preset")), self.preset)
+                p = PRESETS[self.preset]
+                self.v["region"], self.v["style"] = p[3], p[4]
+            p = PRESETS[self.preset]
+            if p[2]:
+                self.v["endpoint"] = self.filled(p, self.v["region"], self.v["account"])
+            if event["text"] == "preset":
+                self.result = ""
+                self.redo()
+            else:
+                # (Typing the region or the account: the endpoint follows, the field typed in is left alone.)
+                self.win.update_controls([wimp._control({"kind": "field", "name": "endpoint", "label": "Endpoint", "value": self.v["endpoint"]})])
+        elif kind == "form-button" and event["text"] in ("test", "connect"):
+            self.take()
+            s = self.settings()
+            if not s["secret"]:
+                self.result = "The secret key, please (it is not kept here: type it each time)."
+                self.redo()
+                return True
+            try:
+                if event["text"] == "test":
+                    self.result = self.cloud.test_keys("s3", json.dumps(s))
+                else:
+                    why = self.cloud.use_keys("s3", json.dumps(s))
+                    if not why:
+                        kept = {k: s[k] for k in ("endpoint", "region", "bucket", "prefix", "style", "keyId", "preset")}
+                        if self.v["account"]:
+                            kept["account"] = self.v["account"].strip()
+                        wimp.set_option(S3_OPTION, json.dumps(kept))
+                        self.done("")
+                        return "closed"
+                    self.result = why
+            except Exception as e:
+                self.result = f"Storage cannot be asked now: {e}"
+            self.v["secret"] = s["secret"]
+            self.redo()
+        elif kind == "form-button" and event["text"] == "cancel":
+            self.done("cancelled")
+            return "closed"
+        return True
+
+    def close(self):
+        self.v["secret"] = ""
+        try:
+            self.win.close()
+        except Exception:
+            pass
+
+
 class Form:
     """The pane: its controls, and what its buttons do. `controls()` gives the form's controls; `attach(pane)` is
     told the window; `handle(event)` takes what is for it (True if it did); `close()` when it goes."""
@@ -327,9 +511,12 @@ class Form:
         self.chosen = None
         self.shown = []
         self.adder = None
+        self.bucket = None          # the S3-compatible bucket window, while it is open
+        self.synced = {}            # Sync now's answer, by provider
+        self.boxes = {}             # boxes asked here: id -> what to do with the button pressed
         self.selected = ""          # the path of the folder chosen in the list
         self.left = (None, 0)       # files not in the storage yet: for which /home, how many
-        self.watch = wimp.watch_options([HOME, OFFERS, FOLDERS, FOLDER_STATES])
+        self.watch = wimp.watch_options([HOME, OFFERS, FOLDERS, FOLDER_STATES, KEEP_OPTION])
 
     # --- How it stands --------------------------------------------------------------------------------------
 
@@ -337,7 +524,7 @@ class Form:
         """CloudFS's status, or None while it is not there (it is loaded just after the first screen)."""
         try:
             if self.cloud is None:
-                self.cloud = ossys.lookup("ossys:fs/cloud@0.2")
+                self.cloud = ossys.lookup("ossys:fs/cloud@0.4")
             return self.cloud.status()
         except Exception:  # (not loaded yet, or gone and loaded again: looked up afresh next time)
             self.cloud = None
@@ -423,7 +610,69 @@ class Form:
 
     def made(self):
         s = self.status()
-        return self.home_part(s) + self.folders_part()
+        return self.home_part(s) + self.later_part(s) + self.folders_part()
+
+    def later_providers(self, s):
+        """The cloud providers connected here, for /home or for folders: each has its choice and Sync now."""
+        out = []
+        if s and s["provider"] in CLOUDS and s["state"] in CONNECTED:
+            out.append(s["provider"])
+        for f in self.folders():
+            if f["kind"] in CLOUDS and not f["off"] and f["kind"] not in out:
+                out.append(f["kind"])
+        return out
+
+    def waiting(self, p):
+        """What waits to be saved to `p`: (why, kept here, [(path, what)])."""
+        try:
+            text = self.cloud.waiting(p) if self.cloud is not None else ""
+        except Exception:
+            text = ""
+        if not text:
+            return None
+        lines = [line.split("\t") for line in text.split("\n")]
+        head = lines[0] + ["", ""]
+        return head[0], head[1] == "kept", [(l[0], l[1] if len(l) > 1 else "") for l in lines[1:]]
+
+    def later_part(self, s):
+        """Changes the storage cannot take now: kept in this browser and sent later, by choice; Sync now."""
+        ps = self.later_providers(s)
+        if not ps:
+            return []
+        text = wimp.get_option(KEEP_OPTION)
+        out = [{"kind": "heading", "name": "later-heading", "label": "Saving later"}]
+        for p in ps:
+            out.append({"kind": "tick", "name": f"keep-{p}", "label": f"Keep changes in this browser when {name_of(p)} cannot take them, and send them later",
+                        "value": "on" if keeps_waiting(text, p) else "off"})
+            w = self.waiting(p)
+            if w:
+                why, kept, items = w
+                what = {"new": "new", "changed": "changed", "delete": "to delete", "folder": "new folder"}
+                listed = ", ".join(f"{path} ({what.get(k, k)})" for path, k in items[:8]) + (f", and {len(items) - 8} more" if len(items) > 8 else "")
+                where = "kept in this browser, sent by themselves when it takes them (only here until then: clearing this browser's data loses them)" if kept else "in this page alone: keep it open until they are saved"
+                n = len(items)
+                out.append({"kind": "label", "name": f"waiting-{p}", "options": ["wrap"],
+                            "label": f"{n} change{'s' if n != 1 else ''} waiting for {name_of(p)}{' (' + why + ')' if why else ''}: {where}. {listed}."})
+            if self.synced.get(p):
+                out.append({"kind": "label", "name": f"synced-{p}", "options": ["wrap"], "label": self.synced[p]})
+            out.append({"kind": "button", "name": f"sync-{p}", "label": f"Sync now ({name_of(p)})" if len(ps) > 1 else "Sync now", "options": ["here"]})
+        return out
+
+    def set_keep(self, p, on):
+        """The choice changed: kept. Turned off with changes waiting: they are never dropped; sent now, or left to wait."""
+        wimp.set_option(KEEP_OPTION, keep_text(wimp.get_option(KEEP_OPTION), p, on))
+        w = self.waiting(p) if not on else None
+        if w and w[1]:
+            box = wimp.create_box("Message from Configure", f"{len(w[2])} change(s) for {name_of(p)} are kept in this browser. They are not dropped: "
+                                  "send them now, or let them wait in this browser until it takes them.", None, ("Send now", "Keep waiting"))
+            self.boxes[box.id()] = lambda index: self.sync_now(p) if index == 0 else None
+
+    def sync_now(self, p):
+        try:
+            self.synced[p] = self.cloud.sync_now(p) if self.cloud is not None else "Storage cannot be asked now."
+        except Exception as e:
+            self.synced[p] = f"Storage cannot be asked now: {e}"
+        self.refresh()
 
     def home_part(self, s):
         offers = self.offers()
@@ -543,12 +792,39 @@ class Form:
         elif how in ("connect", "reconnecting") and f["kind"] == "ssh" and self.status() is not None:
             # (sshfs started again for it, at once: a password, if one is needed, is asked in a window.)
             self.cloud.connect_folders("ssh")
+        elif how == "connect" and f["kind"] in KEYED and self.status() is not None:
+            # (Its keys, in the bucket's window; then connected for the folders, /home staying as it is.)
+            self.open_bucket("folders")
         elif how == "connect" and f["kind"] in CLOUDS and self.status() is not None:
             # (The provider's own page, within this click; /home stays as it is.)
             if not self.cloud.connect_folders(f["kind"]):
                 wimp.create_box("Message from Configure", f"{name_of(f['kind'])} cannot be connected here.")
 
+    def open_bucket(self, purpose):
+        if self.bucket is not None:
+            self.bucket.close()
+        self.bucket = Bucket(self.cloud, purpose, lambda why: self.bucket_done(purpose, why))
+
+    def bucket_done(self, purpose, why):
+        """The bucket's keys work and the page has them: connected, as Home or for its folders."""
+        if why or self.cloud is None:
+            return
+        if purpose == "folders":
+            self.cloud.connect_folders("s3")
+            return
+        s = self.status()
+        current = s["provider"] if s and s["state"] in CONNECTED else ""
+        if current and current != "s3":
+            self.cloud.disconnect()
+        if not self.cloud.connect("s3", False):
+            wimp.create_box("Message from Configure", f"{name_of('s3')} cannot be connected here.")
+
     def act(self, what):
+        if what.startswith("sync-"):
+            self.synced[what[5:]] = "Syncing..."
+            self.refresh()
+            self.sync_now(what[5:])
+            return
         if what == "add":
             self.open_adder()
             return
@@ -571,8 +847,12 @@ class Form:
         current = s["provider"] if s["state"] in CONNECTED else ""
         if what == "disconnect" or (what == "connect" and self.chosen == "memory"):
             self.cloud.disconnect()
+        elif what == "reconnect" and current in KEYED:
+            self.open_bucket("home")
         elif what == "reconnect" and current:
             self.cloud.connect(current, False)
+        elif what == "connect" and self.chosen in KEYED:
+            self.open_bucket("home")
         elif what == "connect":
             # (Another provider is connected: Disconnect comes first.)
             if current and current != self.chosen:
@@ -587,6 +867,17 @@ class Form:
 
     def handle(self, event):
         kind, target = event["kind"], event["target"]
+        if self.bucket is not None:
+            if kind == "window-closed" and target == self.bucket.id():
+                self.bucket = None
+                return True
+            said = self.bucket.handle(event)
+            if said == "closed":
+                self.bucket.close()
+                self.bucket = None
+                self.refresh()
+            if said:
+                return True
         if self.adder is not None:
             if kind == "window-closed" and target == self.adder.id():
                 self.adder = None
@@ -598,7 +889,11 @@ class Form:
                 self.refresh()
             if said:
                 return True
-        if kind == "option-changed" and event["text"] in (HOME, OFFERS, FOLDERS, FOLDER_STATES):
+        if kind == "box-choice" and target in self.boxes:
+            done = self.boxes.pop(target)
+            done(event.get("index", -1))
+            return True
+        if kind == "option-changed" and event["text"] in (HOME, OFFERS, FOLDERS, FOLDER_STATES, KEEP_OPTION):
             self.refresh()
             return True
         if self.pane is None or target != self.pane.id():
@@ -606,6 +901,11 @@ class Form:
         if kind == "form-changed" and event["text"] == "provider":
             shown = dict(self.pane.get_values()).get("provider", "")
             self.chosen = next((p for p in KINDS if name_of(p) == shown), self.chosen)
+            self.refresh()
+            return True
+        if kind == "form-changed" and event["text"].startswith("keep-"):
+            p = event["text"][5:]
+            self.set_keep(p, dict(self.pane.get_values()).get(event["text"]) == "on")
             self.refresh()
             return True
         if kind == "form-changed" and event["text"] == "folder":
@@ -620,6 +920,9 @@ class Form:
         return False
 
     def close(self):
+        if self.bucket is not None:
+            self.bucket.close()
+            self.bucket = None
         if self.adder is not None:
             self.adder.close()
             self.adder = None

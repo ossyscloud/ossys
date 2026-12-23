@@ -776,6 +776,9 @@ def main(argv):
             forms[target].handle(event)
         elif kind == "box-choice":
             boxes.pop(target, None)
+            # (A section's own form may have asked: Storage's, when changes kept here are no longer to be.)
+            for keeper in list(forms.values()):
+                keeper.handle(event)
         elif kind == "file-offered":
             # (A section's own form may claim a type of its own: Scheduled tasks' cron-changed.)
             if not any(keeper.handle(event) for keeper in list(forms.values())):

@@ -315,7 +315,7 @@ double view_due(void);
 void view_show_due(void);
 /* An item's sprite, "directory_open" in place of "directory" for a directory shown in a viewer (filer.open-icons). */
 const char *view_open_sprite(const char *path, const char *sprite);
-/* The kind of storage mounted at a directory ("dropbox", "gdrive", "onedrive", "folder" or "memory"), or NULL. */
+/* The kind of storage mounted at a directory ("dropbox", "gdrive", "onedrive", "s3", "folder" or "memory"), or NULL. */
 const char *mount_of(const char *path);
 /* Disconnects the folder of Configure's Storage mounted at `path`: it stays in the list there. */
 void view_disconnect(const char *path);

@@ -1,4 +1,4 @@
-package ossys:fs@0.3.0;
+package ossys:fs@0.4.0;
 
 /// The user's storage as /home: the CloudFS module. Connecting is done by the page
 /// (the provider's own sign-in page, its tokens kept by the page, never by a program); once connected,
@@ -43,4 +43,23 @@ interface cloud {
   /// "ssh" (0.3): the SSH folders that could not connect, or whose connection ended, are tried again
   /// (false if none is listed).
   connect-folders: func(provider: string) -> bool;
+  /// (0.4) A provider connected by keys typed in Configure ("s3", an S3-compatible bucket): `settings` is its JSON
+  /// (endpoint, region, bucket, prefix, style, keyId, secret, preset). Test: a signed listing, a small object written
+  /// twice on the condition that it is not there (so whether the bucket honours conditional writes is found) and deleted;
+  /// what was found, or exactly what went wrong, in a sentence or two. The secret is never logged or kept here.
+  test-keys: func(provider: string, settings: string) -> string;
+  /// (0.4) The same test, then the settings handed to the page, which keeps them in this browser alone (never in /home's
+  /// Choices, never at the gate) as a connection's token: "" when they work (a `connect`, or `connect-folders`, follows),
+  /// else what is wrong. Nothing is connected until then.
+  use-keys: func(provider: string, settings: string) -> string;
+  /// (0.4) The CORS rule the bucket needs for this site's origin, in the form `preset`'s provider takes ("b2": Backblaze's
+  /// own; any other: S3's, which R2 and the others take): JSON.
+  cors-rule: func(provider: string, preset: string) -> string;
+  /// (0.4) Sync now: what waits to be saved to `provider` (connected for /home or for its folders) is sent at once,
+  /// whatever pause a refusal set, then the files are brought up to date with it (for an S3-compatible bucket, its whole
+  /// listing again). What came of it, in a sentence: sent, still waiting and why, conflict copies made.
+  sync-now: func(provider: string) -> string;
+  /// (0.4) What waits to be saved to `provider`: "" when nothing; else a first line "why<TAB>kept" ("kept": every change
+  /// is kept in this browser, ADR 0102; "page": in this page alone) and a line "path<TAB>new|changed|delete|folder" each.
+  waiting: func(provider: string) -> string;
 }

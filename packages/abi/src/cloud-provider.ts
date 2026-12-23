@@ -73,6 +73,15 @@ export interface CloudProvider {
   /** What has changed since `cursor` (deleted entries included); a cursor no longer known is `call` "reset". */
   listMore(cursor: string): Promise<CloudPage>;
   longpoll?(cursor: string, seconds: number, signal?: AbortSignal): Promise<{ changes: boolean; backoff?: number }>;
+  /**
+   * A provider with no list of changes (an S3 bucket): one folder's entries as they are now. CloudFS then lists the whole
+   * folder once (`listAll`, at the first connection) and afterwards looks at a directory when it is used and its last look
+   * is older than `freshMs`, never on a timer; `listMore` is not asked.
+   */
+  listDir?(path: string): Promise<CloudEntry[]>;
+  readonly freshMs?: number;
+  /** Asks again at once, whatever pause it keeps after a refusal for now (Sync now: an S3-compatible bucket's hold after a cap). */
+  release?(): void;
   download(path: string, start?: number, end?: number): Promise<Uint8Array>;
   /** A file's bytes and the revision they are (null where not said); `got`: told of each piece as it comes. */
   downloadWith(path: string, start?: number, end?: number, got?: (bytes: number) => void): Promise<{ data: Uint8Array; entry: CloudEntry | null }>;

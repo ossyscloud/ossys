@@ -131,7 +131,7 @@ export interface AudioOutputImpl {
   status(caller: Caller): MaybePromise<AudioStatus>;
 }
 
-// ---- ossys:fs/cloud@0.3.0 ------------------------------------------------------------
+// ---- ossys:fs/cloud@0.4.0 ------------------------------------------------------------
 
 /** How the user's storage stands. */
 export interface FsCloudStatus {
@@ -158,6 +158,21 @@ export interface FsCloud extends Handle {
   /** Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it asks first if the user did not just act). /home stays where it is. Answers at once, false for a provider that cannot be offered here; how each folder stands is the option system.folders. "ssh" (0.3): the SSH folders that could not connect, or whose connection ended, are tried again (false if none is listed). */
   connectFolders(provider: string): boolean;
   connectFoldersAsync(provider: string): Promise<boolean>;
+  /** (0.4) A provider connected by keys typed in Configure ("s3", an S3-compatible bucket): `settings` is its JSON (endpoint, region, bucket, prefix, style, keyId, secret, preset). Test: a signed listing, a small object written twice on the condition that it is not there (so whether the bucket honours conditional writes is found) and deleted; what was found, or exactly what went wrong, in a sentence or two. The secret is never logged or kept here. */
+  testKeys(provider: string, settings: string): string;
+  testKeysAsync(provider: string, settings: string): Promise<string>;
+  /** (0.4) The same test, then the settings handed to the page, which keeps them in this browser alone (never in /home's Choices, never at the gate) as a connection's token: "" when they work (a `connect`, or `connect-folders`, follows), else what is wrong. Nothing is connected until then. */
+  useKeys(provider: string, settings: string): string;
+  useKeysAsync(provider: string, settings: string): Promise<string>;
+  /** (0.4) The CORS rule the bucket needs for this site's origin, in the form `preset`'s provider takes ("b2": Backblaze's own; any other: S3's, which R2 and the others take): JSON. */
+  corsRule(provider: string, preset: string): string;
+  corsRuleAsync(provider: string, preset: string): Promise<string>;
+  /** (0.4) Sync now: what waits to be saved to `provider` (connected for /home or for its folders) is sent at once, whatever pause a refusal set, then the files are brought up to date with it (for an S3-compatible bucket, its whole listing again). What came of it, in a sentence: sent, still waiting and why, conflict copies made. */
+  syncNow(provider: string): string;
+  syncNowAsync(provider: string): Promise<string>;
+  /** (0.4) What waits to be saved to `provider`: "" when nothing; else a first line "why<TAB>kept" ("kept": every change is kept in this browser, ADR 0102; "page": in this page alone) and a line "path<TAB>new|changed|delete|folder" each. */
+  waiting(provider: string): string;
+  waitingAsync(provider: string): Promise<string>;
 }
 export interface FsCloudImpl {
   status(caller: Caller): MaybePromise<FsCloudStatus>;
@@ -167,6 +182,16 @@ export interface FsCloudImpl {
   disconnect(caller: Caller): MaybePromise<boolean>;
   /** Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it asks first if the user did not just act). /home stays where it is. Answers at once, false for a provider that cannot be offered here; how each folder stands is the option system.folders. "ssh" (0.3): the SSH folders that could not connect, or whose connection ended, are tried again (false if none is listed). */
   connectFolders(provider: string, caller: Caller): MaybePromise<boolean>;
+  /** (0.4) A provider connected by keys typed in Configure ("s3", an S3-compatible bucket): `settings` is its JSON (endpoint, region, bucket, prefix, style, keyId, secret, preset). Test: a signed listing, a small object written twice on the condition that it is not there (so whether the bucket honours conditional writes is found) and deleted; what was found, or exactly what went wrong, in a sentence or two. The secret is never logged or kept here. */
+  testKeys(provider: string, settings: string, caller: Caller): MaybePromise<string>;
+  /** (0.4) The same test, then the settings handed to the page, which keeps them in this browser alone (never in /home's Choices, never at the gate) as a connection's token: "" when they work (a `connect`, or `connect-folders`, follows), else what is wrong. Nothing is connected until then. */
+  useKeys(provider: string, settings: string, caller: Caller): MaybePromise<string>;
+  /** (0.4) The CORS rule the bucket needs for this site's origin, in the form `preset`'s provider takes ("b2": Backblaze's own; any other: S3's, which R2 and the others take): JSON. */
+  corsRule(provider: string, preset: string, caller: Caller): MaybePromise<string>;
+  /** (0.4) Sync now: what waits to be saved to `provider` (connected for /home or for its folders) is sent at once, whatever pause a refusal set, then the files are brought up to date with it (for an S3-compatible bucket, its whole listing again). What came of it, in a sentence: sent, still waiting and why, conflict copies made. */
+  syncNow(provider: string, caller: Caller): MaybePromise<string>;
+  /** (0.4) What waits to be saved to `provider`: "" when nothing; else a first line "why<TAB>kept" ("kept": every change is kept in this browser, ADR 0102; "page": in this page alone) and a line "path<TAB>new|changed|delete|folder" each. */
+  waiting(provider: string, caller: Caller): MaybePromise<string>;
 }
 
 // ---- ossys:desktop/wimp@0.36.0 -------------------------------------------------------
@@ -2745,13 +2770,18 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:fs/cloud@0.3.0": {
-    id: "ossys:fs/cloud@0.3.0",
+  "ossys:fs/cloud@0.4.0": {
+    id: "ossys:fs/cloud@0.4.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_fs_cloud_cloud_status, names: [] },
       { name: "connect", js: "connect", params: ["string", "bool"], result: "bool", names: ["provider", "remembered"] },
       { name: "disconnect", js: "disconnect", params: [], result: "bool", names: [] },
       { name: "connect-folders", js: "connectFolders", params: ["string"], result: "bool", names: ["provider"] },
+      { name: "test-keys", js: "testKeys", params: ["string", "string"], result: "string", names: ["provider", "settings"] },
+      { name: "use-keys", js: "useKeys", params: ["string", "string"], result: "string", names: ["provider", "settings"] },
+      { name: "cors-rule", js: "corsRule", params: ["string", "string"], result: "string", names: ["provider", "preset"] },
+      { name: "sync-now", js: "syncNow", params: ["string"], result: "string", names: ["provider"] },
+      { name: "waiting", js: "waiting", params: ["string"], result: "string", names: ["provider"] },
     ],
     resources: {
     },
@@ -3269,11 +3299,12 @@ export interface InterfaceMap {
   "ossys:audio/output@0.1.0": AudioOutput;
   "ossys:audio/output@0.0": AudioOutput;
   "ossys:audio/output@0.1": AudioOutput;
-  "ossys:fs/cloud@0.3.0": FsCloud;
+  "ossys:fs/cloud@0.4.0": FsCloud;
   "ossys:fs/cloud@0.0": FsCloud;
   "ossys:fs/cloud@0.1": FsCloud;
   "ossys:fs/cloud@0.2": FsCloud;
   "ossys:fs/cloud@0.3": FsCloud;
+  "ossys:fs/cloud@0.4": FsCloud;
   "ossys:desktop/wimp@0.36.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
@@ -3457,7 +3488,7 @@ export interface InterfaceMap {
 /** Maps full interface ids to the type a module implements to export them. */
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
-  "ossys:fs/cloud@0.3.0": FsCloudImpl;
+  "ossys:fs/cloud@0.4.0": FsCloudImpl;
   "ossys:desktop/wimp@0.36.0": DesktopWimpImpl;
   "ossys:fs/types@0.8.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.8.0": FsFileswitchImpl;
