@@ -1,13 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
 import { FakeGDrive, FakeOneDrive } from "../../packages/modules/test/fake-clouds.ts";
+import { FakeS3 } from "../../packages/modules/test/fake-s3.ts";
 import { item, viewer } from "../../packages/test-kit/src/e2e.ts";
 import { pickFrom, typeCommand } from "./shell";
 
 // The user's storage from Configure's Storage section, on the dev server, with no gate: Dropbox
 // (a stand-in served here), a host folder, further folders, and a new browser told where its home is kept.
 
-test.skip(({ browserName }) => browserName !== "chromium", "a host folder is Chromium's (showDirectoryPicker); one browser for the stand-ins' ports");
+// (The S3 bucket's test runs in Firefox too, on a port of its own.)
+test.beforeEach(({ browserName }, info) => test.skip(browserName !== "chromium" && !info.title.startsWith("An S3-compatible bucket"), "a host folder is Chromium's (showDirectoryPicker); one browser for the stand-ins' ports"));
 
 /** The desktop, a Terminal, and Configure's Storage section (where /home is kept), on the dev server. */
 async function storageDesk(page: Page) {
@@ -75,7 +77,7 @@ test("Dropbox connected from Configure's Storage section is /home, and is there 
     expect(dropbox.calls.filter((c) => /copy|upload|download/.test(c))).toEqual(["files/copy_v2", "files/copy_v2"]);
     // (The Choices went up too, made from this browser's: the Filer writes them in /home/!Boot.)
     await expect.poll(() => dropbox.text("/!Boot/Choices/Desktop.json") ?? null, { timeout: 20_000 }).toMatch(/^\{/);
-    expect(dropbox.text("/!Boot/!Boot")).toContain('export CHOICES="$APP/Choices"');
+    await expect.poll(() => dropbox.text("/!Boot/!Boot") ?? "", { timeout: 20_000 }).toContain('export CHOICES="$APP/Choices"');
     await page.reload();
     ({ sh, pane, open } = await storageDesk(page));
     await open();
@@ -478,6 +480,77 @@ test("a new browser asks to connect the home the gate names, then runs /home/!Bo
     await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
     await expect(page.locator('.window[data-kind="terminal"]')).toHaveCount(2, { timeout: 20_000 });
     expect(await sh('echo "$GREETING|$FROM_RUN|$CHOICES"')).toBe("hello from boot|yes|/home/!Boot/Choices\n");
+  } finally {
+    server.close();
+  }
+});
+
+// An S3-compatible bucket, against a stand-in served here that checks each request's signature and answers CORS
+// preflights: chosen in Configure's Storage section, its settings and key typed in its window, Test says it works and that
+// writes may be conditional, Connect makes it /home; a file written is in the bucket, one changed in the bucket meanwhile
+// is kept beside as a "(conflict ...)" copy, a reload connects again by itself from what this browser keeps, and a bucket
+// over its cap keeps what waits in this browser, says why, keeps it over a reload, and Sync now sends it.
+test("An S3-compatible bucket chosen in Configure's Storage section is /home: Test, a conflict kept beside, again after a reload, and over its cap kept in this browser and sent by Sync now", async ({ page, browserName }) => {
+  test.setTimeout(180_000);
+  const s3 = new FakeS3(), port = browserName === "firefox" ? 4195 : 4194;
+  const server = await s3.listen(port);
+  try {
+    await page.goto("http://localhost:5173/");
+    let { sh, pane, open } = await storageDesk(page);
+    await open();
+    await expect(pane.locator('select[data-name="provider"] option', { hasText: "S3-compatible bucket" })).toHaveCount(1, { timeout: 30_000 });
+    await pickFrom(pane.locator('select[data-name="provider"]'), "S3-compatible bucket");
+    await pane.locator('button[data-name="connect"]').click();
+    const bucket = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "S3-compatible bucket" }) });
+    await expect(bucket).toBeVisible({ timeout: 20_000 });
+    await pickFrom(bucket.locator('select[data-name="preset"]'), "Other");
+    await expect(bucket.locator('input[data-name="cors"]')).toHaveValue(/"AllowedOrigins": \["http:\/\/localhost:5173"\].*"ExposeHeaders": \["ETag"\]/);
+    await bucket.locator('input[data-name="endpoint"]').fill(`http://localhost:${port}`);
+    await bucket.locator('input[data-name="bucket"]').fill("ossys-test");
+    await bucket.locator('input[data-name="keyId"]').fill("AKIDTEST");
+    await expect(bucket.locator('input[data-name="secret"]')).toHaveAttribute("type", "password");
+    await bucket.locator('input[data-name="secret"]').fill("secret/test+key");
+    await bucket.locator('button[data-name="test"]').click();
+    await expect(bucket).toContainText(/It works.*Conditional writes: yes/, { timeout: 30_000 });
+    await bucket.locator('button[data-name="connect"]').click();
+    await expect(bucket).toBeHidden({ timeout: 30_000 });
+    await expect(pane).toContainText(/Now: S3-compatible bucket.*connected/, { timeout: 30_000 });
+    await sh("echo kept in the bucket > /home/note.txt");
+    await expect.poll(() => s3.text("note.txt"), { timeout: 20_000 }).toBe("kept in the bucket\n");
+    // Changed in the bucket meanwhile: what is written here is kept beside it.
+    expect(await sh("cat /home/note.txt")).toBe("kept in the bucket\n");
+    s3.touch("note.txt", "changed elsewhere\n");
+    await sh("echo changed here > /home/note.txt");
+    await expect.poll(() => [...s3.objects.keys()].find((k) => /^note \(conflict \d{4}-\d\d-\d\d\)\.txt$/.test(k)) ?? "", { timeout: 20_000 }).not.toBe("");
+    expect(s3.text("note.txt")).toBe("changed elsewhere\n");
+    // (The secret is in no option, and so in no Choices.)
+    expect(await page.evaluate(() => localStorage.getItem("ossys-options") ?? "")).not.toContain("secret/test+key");
+    await page.reload();
+    ({ sh, pane, open } = await storageDesk(page));
+    await open();
+    await expect(pane).toContainText(/Now: S3-compatible bucket.*connected/, { timeout: 30_000 });
+    expect(await sh("cat /home/note.txt")).toBe("changed elsewhere\n");
+    // Over its cap: the file is kept in this browser (the notice says so, and why, once), read back after a reload
+    // that nothing holds up, and sent by Sync now once the cap lifts.
+    s3.capped = true;
+    await sh("echo held here > /home/held.txt");
+    await expect(page.locator("#saving")).toContainText(/1 change waiting for S3-compatible bucket's limit: kept in this browser/, { timeout: 30_000 });
+    await expect(page.locator(".window", { hasText: "not yet saved to S3-compatible bucket" })).toContainText(/Transaction cap exceeded[\s\S]*only in this browser/, { timeout: 10_000 });
+    expect(s3.objects.has("held.txt")).toBe(false);
+    await page.locator('.window[data-kind="box"] button', { hasText: "OK" }).click();
+    await page.reload();
+    // (Still capped: said again, once, in this page.)
+    const again = page.locator('.window[data-kind="box"]', { hasText: "only in this browser" });
+    await expect(again).toBeVisible({ timeout: 30_000 });
+    await again.locator("button", { hasText: "OK" }).click();
+    ({ sh, pane, open } = await storageDesk(page));
+    expect(await sh("cat /home/held.txt")).toBe("held here\n");
+    await open();
+    await expect(pane.locator('input[data-name="keep-s3"]')).toBeChecked({ timeout: 30_000 });
+    s3.capped = false;
+    await pane.locator('button[data-name="sync-s3"]').click();
+    await expect(pane).toContainText(/Sent 1 change\. Nothing waits\. Brought up to date/, { timeout: 30_000 });
+    expect(s3.text("held.txt")).toBe("held here\n");
   } finally {
     server.close();
   }

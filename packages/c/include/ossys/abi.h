@@ -903,14 +903,14 @@ static inline int ossys_audio_output_status(ossys_handle self, ossys_audio_statu
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:fs/cloud@0.3.0 ------------------------------------------------------------ */
+/* ---- ossys:fs/cloud@0.4.0 ------------------------------------------------------------ */
 
 /* The user's storage as /home: the CloudFS module. Connecting is done by the page (the provider's own sign-in page, its tokens kept by the page, never by a program); once connected, CloudFS is mounted at /home in place of the memory volume. The Storage icon on the bar uses this interface; files are reached by path. */
-#define OSSYS_FS_CLOUD "ossys:fs/cloud@0.3"
+#define OSSYS_FS_CLOUD "ossys:fs/cloud@0.4"
 
 static inline int ossys_fs_cloud_status(ossys_handle self, ossys_fs_cloud_status_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.3.0", "status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.0", "status"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_fs_cloud_status_t got; ossys_get_fs_cloud_status(&got); if (out) *out = got; }
@@ -920,7 +920,7 @@ static inline int ossys_fs_cloud_status(ossys_handle self, ossys_fs_cloud_status
 /* Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it asks first if the user did not just act). Answers at once, false for a provider not known; `status` says how it goes. */
 static inline int ossys_fs_cloud_connect(ossys_handle self, const char *provider, bool remembered, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.3.0", "connect"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.0", "connect"))) return -1;
   ossys_w_reset(); ossys_w_string(provider); ossys_w_bool(remembered);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -930,7 +930,7 @@ static inline int ossys_fs_cloud_connect(ossys_handle self, const char *provider
 /* Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this browser forget the connection. False if none was connected. */
 static inline int ossys_fs_cloud_disconnect(ossys_handle self, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.3.0", "disconnect"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.0", "disconnect"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -940,10 +940,60 @@ static inline int ossys_fs_cloud_disconnect(ossys_handle self, bool *out) {
 /* Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it asks first if the user did not just act). /home stays where it is. Answers at once, false for a provider that cannot be offered here; how each folder stands is the option system.folders. "ssh" (0.3): the SSH folders that could not connect, or whose connection ended, are tried again (false if none is listed). */
 static inline int ossys_fs_cloud_connect_folders(ossys_handle self, const char *provider, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.3.0", "connect-folders"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.0", "connect-folders"))) return -1;
   ossys_w_reset(); ossys_w_string(provider);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.4) A provider connected by keys typed in Configure ("s3", an S3-compatible bucket): `settings` is its JSON (endpoint, region, bucket, prefix, style, keyId, secret, preset). Test: a signed listing, a small object written twice on the condition that it is not there (so whether the bucket honours conditional writes is found) and deleted; what was found, or exactly what went wrong, in a sentence or two. The secret is never logged or kept here. */
+static inline int ossys_fs_cloud_test_keys(ossys_handle self, const char *provider, const char *settings, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.0", "test-keys"))) return -1;
+  ossys_w_reset(); ossys_w_string(provider); ossys_w_string(settings);
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.4) The same test, then the settings handed to the page, which keeps them in this browser alone (never in /home's Choices, never at the gate) as a connection's token: "" when they work (a `connect`, or `connect-folders`, follows), else what is wrong. Nothing is connected until then. */
+static inline int ossys_fs_cloud_use_keys(ossys_handle self, const char *provider, const char *settings, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.0", "use-keys"))) return -1;
+  ossys_w_reset(); ossys_w_string(provider); ossys_w_string(settings);
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.4) The CORS rule the bucket needs for this site's origin, in the form `preset`'s provider takes ("b2": Backblaze's own; any other: S3's, which R2 and the others take): JSON. */
+static inline int ossys_fs_cloud_cors_rule(ossys_handle self, const char *provider, const char *preset, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.0", "cors-rule"))) return -1;
+  ossys_w_reset(); ossys_w_string(provider); ossys_w_string(preset);
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.4) Sync now: what waits to be saved to `provider` (connected for /home or for its folders) is sent at once, whatever pause a refusal set, then the files are brought up to date with it (for an S3-compatible bucket, its whole listing again). What came of it, in a sentence: sent, still waiting and why, conflict copies made. */
+static inline int ossys_fs_cloud_sync_now(ossys_handle self, const char *provider, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.0", "sync-now"))) return -1;
+  ossys_w_reset(); ossys_w_string(provider);
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.4) What waits to be saved to `provider`: "" when nothing; else a first line "why<TAB>kept" ("kept": every change is kept in this browser, ADR 0102; "page": in this page alone) and a line "path<TAB>new|changed|delete|folder" each. */
+static inline int ossys_fs_cloud_waiting(ossys_handle self, const char *provider, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.0", "waiting"))) return -1;
+  ossys_w_reset(); ossys_w_string(provider);
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 

@@ -30,12 +30,17 @@ INTERFACES = {
             },
         },
     },
-    "ossys:fs/cloud@0.3.0": {
+    "ossys:fs/cloud@0.4.0": {
         "funcs": {
             "status": ("status", [], ("record", [("provider", "string"), ("state", "string"), ("account", "string"), ("pending", "u32"), ("suggested", "string"), ("failed", ("list", "string")), ("unsaved", "bool")])),
             "connect": ("connect", ["string", "bool"], "bool"),
             "disconnect": ("disconnect", [], "bool"),
             "connect_folders": ("connect-folders", ["string"], "bool"),
+            "test_keys": ("test-keys", ["string", "string"], "string"),
+            "use_keys": ("use-keys", ["string", "string"], "string"),
+            "cors_rule": ("cors-rule", ["string", "string"], "string"),
+            "sync_now": ("sync-now", ["string"], "string"),
+            "waiting": ("waiting", ["string"], "string"),
         },
         "resources": {
         },

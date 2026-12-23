@@ -2219,7 +2219,7 @@ export class Desktop {
     // (A !Sprites is an icon set.)
     if (item?.dataset.sprite === "directory_open") return `This is '${item.querySelector("span")?.textContent ?? ""}', a directory open in a viewer. Double-click to open it again; drag it to another directory to copy it (with Shift, to move it); press the menu button for more.`;
     if (item?.dataset.mount) {
-      const clouds: Record<string, string> = { dropbox: "Dropbox", gdrive: "Google Drive", onedrive: "OneDrive" };
+      const clouds: Record<string, string> = { dropbox: "Dropbox", gdrive: "Google Drive", onedrive: "OneDrive", s3: "an S3-compatible bucket" };
       const where = clouds[item.dataset.mount] ? `a folder in ${clouds[item.dataset.mount]}` : item.dataset.mount === "memory" ? "a folder in memory, emptied by a reload" : item.dataset.mount === "ssh" ? "a directory on an SSH server" : "a folder on this computer (a host folder)";
       return `This is '${item.querySelector("span")?.textContent ?? ""}'${item.dataset.sprite === "directory_mount_open" ? ", open in a viewer" : ""}, a directory kept elsewhere: ${where}. Double-click to open it${item.dataset.sprite === "directory_mount_open" ? " again" : ""}; drag it to another directory to copy it (with Shift, to move it); press the menu button for more. Configure's Storage changes where.`;
     }

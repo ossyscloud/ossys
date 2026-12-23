@@ -38,7 +38,9 @@ export type ToCloudFs =
    */
   | { op: "folders"; list: HandedFolder[] }
   /** A resume's card is up (`on`) or has gone: while it is, CloudFS tells the bytes of whole files it fetches (`fetched`). */
-  | { op: "fetching"; on: boolean };
+  | { op: "fetching"; on: boolean }
+  /** KEEP_WAITING_OPTION's text, at the start and whenever it changes: which providers keep refused changes in this browser. */
+  | { op: "keep-waiting"; text: string };
 
 /** A further folder as the page hands it to CloudFS. */
 export interface HandedFolder extends StorageFolder { handle?: unknown; allowed: boolean }
@@ -59,12 +61,22 @@ export type FromCloudFs =
   /**
    * How many files and folders are still to be saved to `provider` (Dropbox when not said), and how many bytes of files;
    * `waiting`: nothing can be sent now (offline, or no token); `failed`, what could not be saved (path and why), since the last word.
+   * `held`: why saving is held although the provider can be reached (the storage full, or over its limit for today): the
+   * changes stay here and are tried again later. `kept`: every change waiting is kept in this browser's private storage
+   * (ADR 0102: a provider refusing them for now, an S3-compatible bucket over its cap), so a reload or a closed tab loses
+   * none of them and is not held for them.
    */
-  | { op: "saving"; pending: number; bytes: number; waiting: boolean; failed: string[]; provider?: string }
+  | { op: "saving"; pending: number; bytes: number; waiting: boolean; failed: string[]; provider?: string; held?: string; kept?: boolean }
   /** Whether the provider is reachable: `offline` makes its files read-only (the copy kept here), `reconnect` refuses them. */
   | { op: "state"; state: "online" | "offline" | "reconnect"; provider?: string }
   /** The flush asked for is done, `left` changes not saved (offline, or no token). */
   | { op: "flushed"; id: number; left: number }
+  /**
+   * The settings of a provider connected by keys (`provider` "s3": its JSON, the secret key in it), as Configure handed
+   * them (`use-keys`), tested: the page keeps them in this browser as a connection's refresh token, and a `connect`
+   * follows.
+   */
+  | { op: "keys"; provider: string; settings: string; account: string; name: string }
   /** Bytes of whole files fetched from the provider since the page asked (`fetching`): at most ten times a second. */
   | { op: "fetched"; bytes: number };
 
@@ -93,9 +105,11 @@ export interface StorageKind {
   folderName: string;
   /**
    * How it is connected: not at all (memory), by the provider's own page (OAuth: the page keeps the tokens), by a folder
-   * the browser gives, or by a program CloudFS starts that serves the folder through ServedFS (an SSH server's, by sshfs).
+   * the browser gives, by a program CloudFS starts that serves the folder through ServedFS (an SSH server's, by sshfs), or
+   * by keys typed in Configure (an S3-compatible bucket: its settings and secret key handed to the page through CloudFS,
+   * `use-keys`, and kept in this browser as a refresh token is).
    */
-  connects: "none" | "oauth" | "folder" | "program";
+  connects: "none" | "oauth" | "keys" | "folder" | "program";
   /** The filing system mounted at /home while it is connected (the memory volume otherwise). */
   fs: string;
   /** What /home is while it holds it, as the log says it ("the Dropbox folder Apps/OSSys"). */
@@ -120,6 +134,7 @@ export const STORAGE_KINDS: readonly StorageKind[] = [
   { id: "dropbox", name: "Dropbox", folderName: "Dropbox folder", connects: "oauth", fs: "cloudfs", where: "the Dropbox folder Apps/OSSys", needs: "app-key", cloud: true, home: true, folders: true, source: "within" },
   { id: "gdrive", name: "Google Drive", folderName: "Google Drive folder", connects: "oauth", fs: "cloudfs", where: "the folder OSSys in Google Drive", needs: "app-key", cloud: true, home: true, folders: true, source: "within" },
   { id: "onedrive", name: "OneDrive", folderName: "OneDrive folder", connects: "oauth", fs: "cloudfs", where: "the folder Apps/OSSys in OneDrive", needs: "app-key", cloud: true, home: true, folders: true, source: "within" },
+  { id: "s3", name: "S3-compatible bucket", folderName: "S3 bucket folder", connects: "keys", fs: "cloudfs", where: "the S3-compatible bucket", needs: "nothing", cloud: true, home: true, folders: true, source: "within" },
   { id: "folder", name: "A host folder", folderName: "Host folder", connects: "folder", fs: "homefolder", where: "a host folder", needs: "folder-handles", cloud: false, home: true, folders: true, source: "chooser" },
   { id: "ssh", name: "SSH", folderName: "SSH folder", connects: "program", fs: "served", where: "a directory on an SSH server", needs: "nothing", cloud: false, home: false, folders: true, source: "remote" },
 ];
@@ -143,8 +158,8 @@ export function parseSshSource(source: string): { target: string; port: string; 
 }
 /** Those that may hold /home. */
 export const HOME_PROVIDERS: readonly StorageKind[] = STORAGE_KINDS.filter((k) => k.home);
-/** Whether a kind is a cloud provider's (connected by OAuth, its files in CloudFS's tree). */
-export const isCloudKind = (id: string): boolean => STORAGE_KINDS.some((k) => k.id === id && k.connects === "oauth");
+/** Whether a kind is a cloud provider's (connected by OAuth, or by keys: its files in CloudFS's tree). */
+export const isCloudKind = (id: string): boolean => STORAGE_KINDS.some((k) => k.id === id && (k.connects === "oauth" || k.connects === "keys"));
 /** (The name it had while only /home was kept so.) */
 export type HomeProvider = StorageKind;
 
@@ -183,6 +198,19 @@ export const HOME_OPTION = "system.home", HOME_OFFERS_OPTION = "system.home-offe
  * once), `disconnected` (by the user), `refused` (`why`).
  */
 export const FOLDERS_OPTION = "storage.folders", FOLDERS_STATE_OPTION = "system.folders";
+
+/**
+ * Which cloud providers keep the changes they refuse for now in this browser, to send later (ADR 0102): Configure ▸
+ * Storage's "Keep changes in this browser when the storage cannot take them", a stored option (so in Boot.json, with
+ * the rest of storage.*), words "+dropbox" or "-s3". Unsaid, an S3-compatible bucket keeps them and the others do not.
+ */
+export const KEEP_WAITING_OPTION = "storage.keep-waiting";
+export const KEEPS_WAITING_FIRST: ReadonlySet<string> = new Set(["s3"]);
+/** Whether `provider` keeps refused changes in this browser, by KEEP_WAITING_OPTION's text. */
+export function keepsWaiting(text: string, provider: string): boolean {
+  const words = text.split(/\s+/);
+  return words.includes(`+${provider}`) ? true : words.includes(`-${provider}`) ? false : KEEPS_WAITING_FIRST.has(provider);
+}
 
 export interface StorageFolder { path: string; kind: string; source: string; writable: boolean; name: string; /** Disconnected by the user: listed, not mounted. */ off?: boolean }
 

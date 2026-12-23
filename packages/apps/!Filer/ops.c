@@ -2208,10 +2208,10 @@ static bool space_of(const char *path, uint64_t *used, uint64_t *left, uint64_t 
 }
 static int32_t percent(uint64_t part, uint64_t whole) { return whole ? (int32_t)((double)part / (double)whole * 100 + 0.5) : -1; }
 /* What a size not known is called: a host folder's cannot be known at all; a cloud's is unknown until it says. */
-static const char *unknown_for(const char *kind) { return !strcmp(kind, "folder") || !strcmp(kind, "ssh") ? "not known" : "unknown"; }
+static const char *unknown_for(const char *kind) { return !strcmp(kind, "folder") || !strcmp(kind, "ssh") || !strcmp(kind, "s3") ? "not known" : "unknown"; }
 /* A cloud provider's name, as the user sees it (NULL: not a cloud provider's). */
 static const char *cloud_name(const char *kind) {
-  return !strcmp(kind, "dropbox") ? "Dropbox" : !strcmp(kind, "gdrive") ? "Google Drive" : !strcmp(kind, "onedrive") ? "OneDrive" : NULL;
+  return !strcmp(kind, "dropbox") ? "Dropbox" : !strcmp(kind, "gdrive") ? "Google Drive" : !strcmp(kind, "onedrive") ? "OneDrive" : !strcmp(kind, "s3") ? "S3 bucket" : NULL;
 }
 
 void free_space(void) {
