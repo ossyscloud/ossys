@@ -122,6 +122,31 @@ export async function openBlobCache(name = "ossys-image"): Promise<BlobCache> {
 /** Blobs larger than this are not held in memory once read (see ImageStore's blob). */
 export const HELD_UP_TO = 4 << 20;
 
+/**
+ * An executable file of this size or more is asked for as WebAssembly (`programUrl`), so that the response the browser keeps
+ * in its HTTP cache is one an engine may keep compiled code beside (ADR 0110). Smaller programs compile in a few ms.
+ */
+export const COMPILED_FROM = 1 << 20;
+
+/**
+ * A program's blob asked for as WebAssembly: `blobs/<hash>[.gzip]?wasm`, which a server may answer with its contents (a
+ * packed one as `Content-Encoding: gzip`) and `Content-Type: application/wasm`. One that answers as for the name without
+ * the query loses nothing but the kept code: a packed blob is unpacked here as ever (#checked).
+ */
+export const programUrl = (base: string | URL, file: BlobRef): string => new URL(`blobs/${file.hash}${file.packed ? ".gzip" : ""}?wasm`, base).href;
+
+/** Whether a file is one of the image's programs whose blob is asked for as WebAssembly (programUrl). */
+export const isProgram = (file: ManifestFile): boolean => file.size >= COMPILED_FROM && (file.mode & 0o111) !== 0 && !file.bundle;
+
+/**
+ * What the host the kernel runs in is told of the image's programs (isProgram), so that the engine compiles each from a
+ * response the browser keeps compiled code beside (packages/desktop/src/compiled.ts, ADR 0110); one realm: HTTPFS runs in
+ * the kernel's worker. `reading`: a program's blob is wanted (the kernel is about to read and hash it), with its programUrl;
+ * `fetched`: its response has come from the network, given to the host, the reader keeping a clone of it (the two read one
+ * body, so the engine compiles the bytes the reader checks).
+ */
+export const programHooks: { reading?: (hash: string, url: string) => void; fetched?: (hash: string, res: Response) => void } = {};
+
 /** Kept blobs of this size or more are taken as checked when they were kept (see ImageStore's #fetchBlob). */
 export const TRUSTED_KEPT = 1 << 20;
 
@@ -190,6 +215,8 @@ export class ImageStore {
   readonly #lists = new Set<string>();
   readonly #wire = new Map<string, Wire>();
   readonly #came = new Set<string>();
+  /** The image's programs asked for (isProgram), by hash: each is downloaded by its programUrl. */
+  readonly #programs = new Set<string>();
   manifest!: Manifest;
   /** True if the manifest came from the cache because the network was unreachable. */
   offline = false;
@@ -428,6 +455,10 @@ export class ImageStore {
       const data = await this.#joined(file, early);
       if (data.length === file.size) { this.#startList(file); return data; }
     }
+    if (isProgram(file)) {
+      this.#programs.add(file.hash);
+      programHooks.reading?.(file.hash, programUrl(this.#o.base, file));
+    }
     const kept = await this.#kept(file);
     if (kept) return kept;
     const fetching = this.#network(file, false);
@@ -503,8 +534,15 @@ export class ImageStore {
 
   async #download(file: BlobRef, quiet: boolean, abort: AbortController): Promise<Uint8Array> {
     // (A packed blob is unpacked when it has come, and kept unpacked: a later read needs no unpacking.)
-    const url = new URL(`blobs/${file.hash}${file.packed ? ".gzip" : ""}`, this.#o.base);
-    if (!quiet) return this.#checked(file, await this.#o.fetch(url));
+    const url = this.#programs.has(file.hash) ? programUrl(this.#o.base, file) : new URL(`blobs/${file.hash}${file.packed ? ".gzip" : ""}`, this.#o.base);
+    if (!quiet) {
+      const res = await this.#o.fetch(url);
+      const told = programHooks.fetched && res.ok && this.#programs.has(file.hash) ? programHooks.fetched : undefined;
+      if (!told) return this.#checked(file, res);
+      const mine = res.clone();
+      told(file.hash, res);
+      return this.#checked(file, mine);
+    }
     // The lane's: given up after AHEAD_TIMEOUT_MS, body and all (aborted, and failed even where a fetch ignores its signal),
     // or when a reader asks for the blob itself (#joined).
     let timer: ReturnType<typeof setTimeout> | undefined;

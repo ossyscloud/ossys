@@ -11,7 +11,7 @@
   },
   "webdog": {
     "repository": "https://github.com/ossyscloud/webdog",
-    "commit": "e23e79955eb8e3fa3e9fb70a571c4a20ce87add5",
+    "commit": "e2715281c2ccd5dd79c3b7f505ccc15599d45128",
     "licence": "GPL-2.0-only",
     "required": false,
     "needs": [
@@ -30,7 +30,7 @@
   },
   "ossys-gtk-apps": {
     "repository": "https://github.com/ossyscloud/ossys-gtk-apps",
-    "commit": "334541da904afc19a5a0e3cf0c5afa7976ef7dec",
+    "commit": "b58d9146f113b400b46871b01079a39bcbdd7dd7",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -69,7 +69,7 @@
   },
   "ossys-riscos": {
     "repository": "https://github.com/ossyscloud/ossys-riscos",
-    "commit": "5fa1a63c99557d997e21b5d65c9456a1484ad49b",
+    "commit": "19d77265d3a329db7cd9eca429a270437f63d619",
     "licence": "BSD-3-Clause",
     "required": false,
     "needs": [
@@ -78,7 +78,7 @@
   },
   "ossys-linux": {
     "repository": "https://github.com/ossyscloud/ossys-linux",
-    "commit": "de14ab74690d5e2684f7cdf52f6a75e5b74437b6",
+    "commit": "49e5e831a0c74cf9120cc9d03837beb83cc411ff",
     "licence": "BSD-3-Clause",
     "required": false,
     "needs": [

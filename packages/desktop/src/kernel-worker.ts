@@ -2,6 +2,7 @@
 // The kernel worker: the kernel core plus what it needs from the browser. A dedicated
 // worker owned by the page, so it has SharedArrayBuffer and can spawn process workers.
 import { ALL_USERS, AUDIO_STATUS, formatGroups, parseGroups, sharedRegionsBuffer, SurfaceTable } from "@ossys/abi";
+import { compileProgram } from "./compiled.ts";
 import { Kernel, KERNEL_VERSION, probeCaps, type AudioPort, type ConsolePort, type DisplayPort, type ForkImage, type KernelHost, type WebSocketLike } from "@ossys/kernel";
 import { keySource, loadCoreModule } from "@ossys/modules";
 import type { AudioCommand, BootMarks, FromKernel, ToKernel } from "./protocol.ts";
@@ -96,6 +97,7 @@ const host: KernelHost = {
   display: displayPort,
   log: (message) => console.log(`[kernel] ${message}`),
   loadModule: loadCoreModule,
+  compile: compileProgram,
   audio: audioPort,
   cpus: navigator.hardwareConcurrency,
   // The buffer processes share: the Sync module hands out regions of it, and every start message carries it.

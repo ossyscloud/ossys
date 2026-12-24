@@ -1,4 +1,4 @@
-package ossys:fs@0.4.2;
+package ossys:fs@0.5.0;
 
 /// The user's storage as /home: the CloudFS module. Connecting is done by the page
 /// (the provider's own sign-in page, its tokens kept by the page, never by a program); once connected,
@@ -66,4 +66,9 @@ interface cloud {
   /// (0.4) What waits to be saved to `provider`: "" when nothing; else a first line "why<TAB>kept" ("kept": every change
   /// is kept in this browser, ADR 0102; "page": in this page alone) and a line "path<TAB>new|changed|delete|folder" each.
   waiting: func(provider: string) -> string;
+  /// (0.5) Discard waiting changes: what waits to be saved to `provider` (in this page, and kept in this browser) is
+  /// dropped, never sent, and the files are brought back to what the provider has (for an S3-compatible bucket, its
+  /// whole listing again). What came of it, in a sentence. Only Configure (or a module) may call it: any other caller
+  /// is told so.
+  discard-waiting: func(provider: string) -> string;
 }

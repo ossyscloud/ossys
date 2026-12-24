@@ -30,7 +30,7 @@ INTERFACES = {
             },
         },
     },
-    "ossys:fs/cloud@0.4.2": {
+    "ossys:fs/cloud@0.5.0": {
         "funcs": {
             "status": ("status", [], ("record", [("provider", "string"), ("state", "string"), ("account", "string"), ("pending", "u32"), ("suggested", "string"), ("failed", ("list", "string")), ("unsaved", "bool")])),
             "connect": ("connect", ["string", "bool"], "bool"),
@@ -41,60 +41,63 @@ INTERFACES = {
             "cors_rule": ("cors-rule", ["string", "string"], "string"),
             "sync_now": ("sync-now", ["string"], "string"),
             "waiting": ("waiting", ["string"], "string"),
+            "discard_waiting": ("discard-waiting", ["string"], "string"),
         },
         "resources": {
         },
     },
-    "ossys:desktop/wimp@0.36.0": {
+    "ossys:desktop/wimp@0.37.0": {
         "funcs": {
-            "create_icon": ("create-icon", ["string", "string", ("enum", ["left", "right", "far-right"])], ("result", ("own", "ossys:desktop/wimp@0.36.0#icon"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_placed_icon": ("create-placed-icon", ["string", "string", "string"], ("result", ("own", "ossys:desktop/wimp@0.36.0#icon"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "edit_bar": ("edit-bar", [], ("result", ("own", "ossys:desktop/wimp@0.36.0#bar-edit"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "take_icons": ("take-icons", [], ("list", ("own", "ossys:desktop/wimp@0.36.0#icon"))),
-            "create_applet": ("create-applet", ["string", "u32", ("enum", ["left", "right", "far-right"])], ("result", ("own", "ossys:desktop/wimp@0.36.0#icon"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "watch_options": ("watch-options", [("list", "string")], ("result", ("own", "ossys:desktop/wimp@0.36.0#option-watch"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_canvas": ("create-canvas", ["string", "u32", "u32"], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_canvas_with": ("create-canvas-with", ["string", "u32", "u32", ("record", [("placed", "bool"), ("x", "s32"), ("y", "s32"), ("popup", "bool"), ("transient_for", "u32")])], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_pinboard": ("create-pinboard", [], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_icon": ("create-icon", ["string", "string", ("enum", ["left", "right", "far-right"])], ("result", ("own", "ossys:desktop/wimp@0.37.0#icon"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_placed_icon": ("create-placed-icon", ["string", "string", "string"], ("result", ("own", "ossys:desktop/wimp@0.37.0#icon"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "edit_bar": ("edit-bar", [], ("result", ("own", "ossys:desktop/wimp@0.37.0#bar-edit"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "take_icons": ("take-icons", [], ("list", ("own", "ossys:desktop/wimp@0.37.0#icon"))),
+            "create_applet": ("create-applet", ["string", "u32", ("enum", ["left", "right", "far-right"])], ("result", ("own", "ossys:desktop/wimp@0.37.0#icon"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "watch_options": ("watch-options", [("list", "string")], ("result", ("own", "ossys:desktop/wimp@0.37.0#option-watch"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_canvas": ("create-canvas", ["string", "u32", "u32"], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_canvas_with": ("create-canvas-with", ["string", "u32", "u32", ("record", [("placed", "bool"), ("x", "s32"), ("y", "s32"), ("popup", "bool"), ("transient_for", "u32")])], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_pinboard": ("create-pinboard", [], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "request_quit": ("request-quit", [], "bool"),
             "answer_quit": ("answer-quit", ["bool"], None),
-            "create_form": ("create-form", ["string", ("list", ("record", [("kind", ("enum", ["heading", "label", "tick", "radio", "number", "choice", "field", "button", "display", "label-box", "sprite", "slider"])), ("name", "string"), ("label", "string"), ("value", "string"), ("options", ("list", "string"))]))], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_form_with": ("create-form-with", ["string", ("list", ("record", [("control", ("record", [("kind", ("enum", ["heading", "label", "tick", "radio", "number", "choice", "field", "button", "display", "label-box", "sprite", "slider"])), ("name", "string"), ("label", "string"), ("value", "string"), ("options", ("list", "string"))])), ("x", "s32"), ("y", "s32"), ("width", "s32"), ("height", "s32"), ("next_to", "bool"), ("group", "string"), ("help", "string")])), ("record", [("absolute", "bool"), ("width", "u32"), ("height", "u32"), ("closable", "bool"), ("x", ("option", "s32")), ("y", ("option", "s32")), ("beside", ("option", "u32")), ("validation", ("option", ("list", ("record", [("name", "string"), ("allow", "string"), ("most", "u32")]))))])], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_form": ("create-form", ["string", ("list", ("record", [("kind", ("enum", ["heading", "label", "tick", "radio", "number", "choice", "field", "button", "display", "label-box", "sprite", "slider"])), ("name", "string"), ("label", "string"), ("value", "string"), ("options", ("list", "string"))]))], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_form_with": ("create-form-with", ["string", ("list", ("record", [("control", ("record", [("kind", ("enum", ["heading", "label", "tick", "radio", "number", "choice", "field", "button", "display", "label-box", "sprite", "slider"])), ("name", "string"), ("label", "string"), ("value", "string"), ("options", ("list", "string"))])), ("x", "s32"), ("y", "s32"), ("width", "s32"), ("height", "s32"), ("next_to", "bool"), ("group", "string"), ("help", "string")])), ("record", [("absolute", "bool"), ("width", "u32"), ("height", "u32"), ("closable", "bool"), ("x", ("option", "s32")), ("y", ("option", "s32")), ("beside", ("option", "u32")), ("validation", ("option", ("list", ("record", [("name", "string"), ("allow", "string"), ("most", "u32")]))))])], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "get_option": ("get-option", ["string"], "string"),
             "set_option": ("set-option", ["string", "string"], None),
             "supply": ("supply", ["string", "string", ("list", "u8"), "bool"], None),
-            "create_table": ("create-table", ["string"], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_table": ("create-table", ["string"], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "power": ("power", ["bool"], ("result", None, ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_console": ("create-console", ["string", "u32", "u32"], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_box": ("create-box", ["string", "string", ("option", "string"), ("list", "string")], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "watch_help": ("watch-help", [], ("result", ("own", "ossys:desktop/wimp@0.36.0#help-watch"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_console": ("create-console", ["string", "u32", "u32"], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_box": ("create-box", ["string", "string", ("option", "string"), ("list", "string")], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "watch_help": ("watch-help", [], ("result", ("own", "ossys:desktop/wimp@0.37.0#help-watch"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "type_text": ("type-text", ["string"], None),
             "notify": ("notify", ["string", "string", "u8", "u32"], None),
             "rasterise": ("rasterise", [("list", "u8"), "string", "u32", "u32"], ("result", ("record", [("width", "u32"), ("height", "u32"), ("data", ("list", "u8"))]), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "measure_text": ("measure-text", ["string", "u32", "string"], "u32"),
             "set_clipboard": ("set-clipboard", ["string"], None),
             "get_clipboard": ("get-clipboard", [], "string"),
-            "watch_clipboard": ("watch-clipboard", [], ("result", ("own", "ossys:desktop/wimp@0.36.0#clipboard-watch"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "watch_clipboard": ("watch-clipboard", [], ("result", ("own", "ossys:desktop/wimp@0.37.0#clipboard-watch"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "starting": ("starting", ["u32"], None),
-            "starting_soon": ("starting-soon", [], ("result", ("own", "ossys:desktop/wimp@0.36.0#claim"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "claim_files": ("claim-files", [("list", "string")], ("result", ("own", "ossys:desktop/wimp@0.36.0#claim"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "starting_soon": ("starting-soon", [], ("result", ("own", "ossys:desktop/wimp@0.37.0#claim"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "claim_files": ("claim-files", [("list", "string")], ("result", ("own", "ossys:desktop/wimp@0.37.0#claim"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "offer_file": ("offer-file", ["string", "string"], "bool"),
-            "use_transfers": ("use-transfers", ["bool", "bool"], ("result", ("own", "ossys:desktop/wimp@0.36.0#transfers"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "use_transfers": ("use-transfers", ["bool", "bool"], ("result", ("own", "ossys:desktop/wimp@0.37.0#transfers"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "take_transfer": ("take-transfer", ["u32"], ("result", ("own", "ossys:fs/types@0.9.0#descriptor"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_terminal": ("create-terminal", ["string", "u32", "u32"], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_icons": ("create-icons", ["string"], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_text": ("create-text", ["string"], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_document": ("create-document", ["string"], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_terminal": ("create-terminal", ["string", "u32", "u32"], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_icons": ("create-icons", ["string"], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_text": ("create-text", ["string"], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_document": ("create-document", ["string"], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "open_url": ("open-url", ["string"], ("result", None, ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "choose_from_host": ("choose-from-host", ["string"], ("result", None, ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "offer_download": ("offer-download", ["string", "u32", "u32", "u64"], ("result", None, ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "create_save": ("create-save", ["string", "string", "string"], ("result", ("own", "ossys:desktop/wimp@0.36.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "create_save": ("create-save", ["string", "string", "string"], ("result", ("own", "ossys:desktop/wimp@0.37.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "show_menu": ("show-menu", ["string", ("list", ("record", [("text", "string"), ("info", ("list", "string")), ("parent", "s32"), ("disabled", "bool"), ("field", ("option", "string")), ("ticked", "bool"), ("keys", "string"), ("separator", "bool")]))], ("result", None, ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "show_menu_at": ("show-menu-at", ["s32", "s32", "string", ("list", ("record", [("text", "string"), ("info", ("list", "string")), ("parent", "s32"), ("disabled", "bool"), ("field", ("option", "string")), ("ticked", "bool"), ("keys", "string"), ("separator", "bool")]))], ("result", None, ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "poll": ("poll", ["s32"], ("result", ("record", [("kind", ("enum", ["none", "icon-click", "window-closed", "close-request", "box-choice", "quit-request", "pointer-down", "pointer-up", "pointer-move", "key-press", "window-resized", "hotkey", "help", "form-button", "form-changed", "save-typed", "file-offered", "window-focus", "item-click", "item-open", "window-menu", "menu-choice", "item-drop", "item-sent", "window-changed", "document-link", "frame-state", "option-changed", "windows-changed", "workspace-changed", "bar-edit", "bar-menu", "close-menu", "key-down", "key-up", "text-input", "wheel", "pointer-enter", "pointer-leave", "focus-out", "pointer-lock", "window-moved", "window-iconised", "grab-ended", "clipboard-changed", "host-chosen", "controls-edited", "window-scrolled", "applet-wheel"])), ("target", "u32"), ("button", "u8"), ("index", "s32"), ("text", "string"), ("shift", "bool"), ("x", "s32"), ("y", "s32")]), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "poll_input": ("poll-input", ["s32", "u32"], ("result", ("list", ("record", [("event", ("record", [("kind", ("enum", ["none", "icon-click", "window-closed", "close-request", "box-choice", "quit-request", "pointer-down", "pointer-up", "pointer-move", "key-press", "window-resized", "hotkey", "help", "form-button", "form-changed", "save-typed", "file-offered", "window-focus", "item-click", "item-open", "window-menu", "menu-choice", "item-drop", "item-sent", "window-changed", "document-link", "frame-state", "option-changed", "windows-changed", "workspace-changed", "bar-edit", "bar-menu", "close-menu", "key-down", "key-up", "text-input", "wheel", "pointer-enter", "pointer-leave", "focus-out", "pointer-lock", "window-moved", "window-iconised", "grab-ended", "clipboard-changed", "host-chosen", "controls-edited", "window-scrolled", "applet-wheel"])), ("target", "u32"), ("button", "u8"), ("index", "s32"), ("text", "string"), ("shift", "bool"), ("x", "s32"), ("y", "s32")])), ("code", "string"), ("key", "string"), ("location", "u8"), ("modifiers", "u32"), ("buttons", "u32"), ("repeat", "bool"), ("time", "u32"), ("dx", "f32"), ("dy", "f32")])), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "show": ("show", ["bool"], ("result", None, ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "name_task": ("name-task", ["string", "string"], ("result", None, ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "seal_copy": ("seal-copy", [("list", "u8")], ("result", ("list", "u8"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "open_copy": ("open-copy", [("list", "u8")], ("result", ("list", "u8"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
         },
         "resources": {
             "window": {
@@ -469,16 +472,16 @@ INTERFACES = {
             "log_out": ("log-out", [], ("result", "bool", ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "suspend_report": ("suspend-report", [], ("result", ("list", ("record", [("pid", "u32"), ("name", "string"), ("resumes", "bool"), ("why", "string")])), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "suspend": ("suspend", ["string"], ("result", "bool", ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "resume_terminals": ("resume-terminals", ["string"], ("result", ("list", ("record", [("window", ("own", "ossys:desktop/wimp@0.36.0#window")), ("shell", "u32")])), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "resume_terminals": ("resume-terminals", ["string"], ("result", ("list", ("record", [("window", ("own", "ossys:desktop/wimp@0.37.0#window")), ("shell", "u32")])), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "resume_programs": ("resume-programs", ["string"], ("result", ("list", "u32"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "reseal": ("reseal", ["string", "string"], ("result", "string", ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
         },
         "resources": {
         },
     },
-    "ossys:sync/semaphores@0.5.0": {
+    "ossys:sync/semaphores@0.6.0": {
         "funcs": {
-            "open": ("open", ["string", "bool", "bool", "u32", "u32"], ("result", ("own", "ossys:sync/semaphores@0.5.0#semaphore"), ("enum", ["exists", "not-found", "invalid", "again", "intr", "overflow"]))),
+            "open": ("open", ["string", "bool", "bool", "u32", "u32"], ("result", ("own", "ossys:sync/semaphores@0.6.0#semaphore"), ("enum", ["exists", "not-found", "invalid", "again", "intr", "overflow"]))),
             "unlink": ("unlink", ["string"], ("result", None, ("enum", ["exists", "not-found", "invalid", "again", "intr", "overflow"]))),
         },
         "resources": {
@@ -490,10 +493,19 @@ INTERFACES = {
             },
         },
     },
-    "ossys:sync/regions@0.5.0": {
+    "ossys:sync/regions@0.6.0": {
         "funcs": {
-            "create": ("create", ["u32"], ("result", ("own", "ossys:sync/regions@0.5.0#region"), ("enum", ["invalid", "no-space", "not-found", "unsupported"]))),
-            "open": ("open", ["string"], ("result", ("own", "ossys:sync/regions@0.5.0#region"), ("enum", ["invalid", "no-space", "not-found", "unsupported"]))),
+            "create": ("create", ["u32"], ("result", ("own", "ossys:sync/regions@0.6.0#region"), ("enum", ["invalid", "no-space", "not-found", "unsupported", "exists", "access"]))),
+            "open": ("open", ["string"], ("result", ("own", "ossys:sync/regions@0.6.0#region"), ("enum", ["invalid", "no-space", "not-found", "unsupported", "exists", "access"]))),
+            "keyed": ("keyed", ["string", "u32", "bool"], ("result", ("own", "ossys:sync/regions@0.6.0#region"), ("enum", ["invalid", "no-space", "not-found", "unsupported", "exists", "access"]))),
+            "unkeep": ("unkeep", ["string"], None),
+            "scope": ("scope", [], "string"),
+            "shm_get": ("shm-get", ["s32", "u32", "s32"], ("result", "s32", ("enum", ["invalid", "no-space", "not-found", "unsupported", "exists", "access"]))),
+            "shm_attach": ("shm-attach", ["s32", "bool"], ("result", ("own", "ossys:sync/regions@0.6.0#region"), ("enum", ["invalid", "no-space", "not-found", "unsupported", "exists", "access"]))),
+            "shm_stat": ("shm-stat", ["s32"], ("result", ("record", [("key", "s32"), ("size", "u32"), ("mode", "u32"), ("cpid", "s32"), ("lpid", "s32"), ("attached", "u32"), ("atime", "s64"), ("dtime", "s64"), ("ctime", "s64"), ("removed", "bool")]), ("enum", ["invalid", "no-space", "not-found", "unsupported", "exists", "access"]))),
+            "shm_set": ("shm-set", ["s32", "u32"], ("result", None, ("enum", ["invalid", "no-space", "not-found", "unsupported", "exists", "access"]))),
+            "shm_remove": ("shm-remove", ["s32"], ("result", None, ("enum", ["invalid", "no-space", "not-found", "unsupported", "exists", "access"]))),
+            "shm_list": ("shm-list", [], ("list", "s32")),
         },
         "resources": {
             "region": {
@@ -502,7 +514,7 @@ INTERFACES = {
             },
         },
     },
-    "ossys:sync/events@0.5.0": {
+    "ossys:sync/events@0.6.0": {
         "funcs": {
             "counter": ("counter", ["u64", "bool"], ("own", "ossys:fs/types@0.9.0#descriptor")),
             "timer": ("timer", [], ("own", "ossys:fs/types@0.9.0#descriptor")),
@@ -514,7 +526,7 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:sync/ipc@0.5.0": {
+    "ossys:sync/ipc@0.6.0": {
         "funcs": {
             "queue_get": ("queue-get", ["s32", "s32"], ("result", "s32", ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "queue_send": ("queue-send", ["s32", ("record", [("mtype", "s64"), ("text", ("list", "u8"))]), "s32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
@@ -524,7 +536,7 @@ INTERFACES = {
             "queue_remove": ("queue-remove", ["s32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "queues": ("queues", [], ("list", "s32")),
             "set_get": ("set-get", ["s32", "s32", "s32"], ("result", "s32", ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
-            "semaphore_user": ("semaphore-user", [], ("own", "ossys:sync/ipc@0.5.0#semaphore-user")),
+            "semaphore_user": ("semaphore-user", [], ("own", "ossys:sync/ipc@0.6.0#semaphore-user")),
             "set_stat": ("set-stat", ["s32"], ("result", ("record", [("perm", ("record", [("key", "s32"), ("uid", "u32"), ("gid", "u32"), ("cuid", "u32"), ("cgid", "u32"), ("mode", "u32"), ("seq", "u32")])), ("otime", "s64"), ("ctime", "s64"), ("nsems", "u32")]), ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "set_set": ("set-set", ["s32", "u32", "u32", "u32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "set_remove": ("set-remove", ["s32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),

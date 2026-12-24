@@ -11,16 +11,16 @@
     { "magic": "7f454c4602010000000000000000000000003e00", "mask": "ffffffffffff000000000000000000000000ffff", "offset": 0 }
   ],
   "reach": {
-    "interfaces": ["ossys:kernel/process", "ossys:net/local", "ossys:audio/output", "ossys:fs/locks", "ossys:kernel/modules", "ossys:system/personalities"],
+    "interfaces": ["ossys:kernel/process", "ossys:net/local", "ossys:audio/output", "ossys:fs/locks", "ossys:kernel/modules", "ossys:system/personalities", "ossys:sync/regions"],
     "files": {
-      "/home": "rw", "/home/!Boot": "ro", "/tmp": "rw", "/usr/systems/linux": "ro", "/proc": "ro", "/dev/ptmx": "rw", "/dev/pts": "rw",
+      "/home": "rw", "/tmp": "rw", "/usr/systems/linux": "ro", "/proc": "ro", "/dev/ptmx": "rw", "/dev/pts": "rw",
       "/etc/passwd": "ro", "/etc/group": "ro", "/etc/nsswitch.conf": "ro", "/etc/hostname": "ro", "/etc/mtab": "ro", "/etc/services": "ro", "/etc/protocols": "ro", "/etc/gitconfig": "ro",
       "/etc/fonts": "ro", "/usr/share/fonts": "ro", "/usr/share/X11": "ro", "/usr/share/terminfo": "ro",
       "/usr/lib/python3.14": "ro", "/usr/lib/perl5": "ro", "/usr/share/misc": "ro", "/usr/share/vim": "ro"
     },
     "starts": ["/bin", "/usr/bin"],
-    "sockets": ["/tmp/.X11-unix"],
+    "sockets": ["/tmp/.X11-unix=Xossys"],
     "network": true
   },
-  "note": "64-bit ELF programs for x86-64 Linux, run by Blink, confined: they reach /home (its !Boot read-only), /tmp, Linux's system files (/usr/systems/linux, for the members of the group linux, where dynamic programs find their loader and libraries) and the few of OSSys's files a Linux program reads (users, fonts, X's locale tables, terminfo), start Linux programs and OSSys's own in /bin and /usr/bin (held alike), and reach the network and the X display; static ones run for everyone."
+  "note": "64-bit ELF programs for x86-64 Linux, run by Blink, confined: they reach /home (its !Boot read-only, as every confined program's is), /tmp, Linux's system files (/usr/systems/linux, for the members of the group linux, where dynamic programs find their loader and libraries) and the few of OSSys's files a Linux program reads (users, fonts, X's locale tables, terminfo), start Linux programs and OSSys's own in /bin and /usr/bin (held alike), and reach the network and the X display (Xossys's alone, which refuses them input to other clients' windows); static ones run for everyone."
 }

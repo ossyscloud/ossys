@@ -346,7 +346,7 @@ const char *filer_do(char *const words[], int n, const char *real, const char *a
 /* ---- !Boot ----------------------------------------------------------------------------------------- */
 
 /* Personalities' applications' !Boot files being read by the personality (below). */
-struct foreign_boot { struct foreign_boot *next; uint32_t pid; char *dir, *out; };
+struct foreign_boot { struct foreign_boot *next; uint32_t pid; char *dir, *out; const struct personality *p; };
 static struct foreign_boot *foreign_boots;
 static void foreign_booted(struct foreign_boot *b);
 
@@ -403,24 +403,33 @@ static void run_script(const char *real) {
 }
 
 /* One command of a !Boot that is acted on here. */
-struct line { const char *dir; char *real; char **words; int n; };
+struct line { const char *dir; char *real; char **words; int n; const char *only; };
 
-/* What an application's !Boot asks for, added to `lines`; or the script started, if it is more than the plain form and may be. */
-static void boot_lines(const char *dir, char *script, struct line **lines, int *count_) {
+/* What an application's !Boot asks for, added to `lines`; or the script started, if it is more than the plain form and may be.
+   `p`: what a confined personality's boot gave for one of its applications (or the image's build read of it), which
+   is held to what the personality may set up: sprites of its own prefix, and a type's run action that starts the
+   personality's own program (so confined again); nothing else of it is acted on, and it is never run as a script. */
+static void boot_lines(const char *dir, char *script, struct line **lines, int *count_, const struct personality *p) {
   struct line *mine = NULL;
-  int n = 0;
+  int n = 0, dropped = 0;
   bool plain = true, privileged = false;
   for (char *line = script, *next; line; line = next) {
     char **words;
     next = strchr(line, '\n');
     if (next) *next++ = 0;
     int got = plain_words(line, dir, &words);
-    if (got < 0) { plain = false; continue; }
+    if (got < 0) { if (p) dropped++; else plain = false; continue; }
     if (got < 2) { plain_free(words, got); continue; }
+    if (p && !((!strcmp(words[1], "sprites") && got == 3) || (!strcmp(words[1], "type") && got >= 4 && p->nboot && !strcmp(words[3], p->boot[0])))) {
+      dropped++;
+      plain_free(words, got);
+      continue;
+    }
     if (!strcmp(words[1], "service") || !strcmp(words[1], "grant")) privileged = true;
     mine = regrab(mine, (size_t)(n + 1) * sizeof *mine);
-    mine[n++] = (struct line){ dir, NULL, words, got };
+    mine[n++] = (struct line){ dir, NULL, words, got, p && *p->sprites ? p->sprites : p ? "-" : NULL };
   }
+  if (dropped) say("%s: %d line%s of what %s's boot gave left out (only its own sprites, and run actions that start %s)", dir, dropped, dropped == 1 ? "" : "s", p->name, p->nboot ? p->boot[0] : "its program");
   const char *real = !plain || privileged ? trusted(dir) : NULL;
   if (!plain && real) {
     /* A script, from a trusted place: the shell runs all of it, so none of it is acted on here. */
@@ -485,7 +494,10 @@ static void foreign_boot(const char *dir, const struct personality *p) {
     foreign_apps[foreign_apps_len++] = (struct foreign){ keep(dir), p };
   }
   struct foreign_boot *b = grab(sizeof *b);
-  *b = (struct foreign_boot){ .dir = keep(dir), .out = keep(text("/tmp/.%s-boot-%d-%d", p->name, (int)getpid(), ++made)) };
+  /* (Its output's name not to be guessed: /tmp is every confined program's to write, and what is there is read as this application's.) */
+  unsigned char r_[8] = { 0 };
+  if (getentropy(r_, sizeof r_) != 0) memset(r_, 0, sizeof r_);
+  *b = (struct foreign_boot){ .dir = keep(dir), .p = p, .out = keep(text("/tmp/.%s-boot-%d-%d-%02x%02x%02x%02x%02x%02x%02x%02x", p->name, (int)getpid(), ++made, r_[0], r_[1], r_[2], r_[3], r_[4], r_[5], r_[6], r_[7])) };
   const char **argv = ossys_alloc((size_t)(p->nboot + 2) * sizeof *argv);
   for (int i = 0; i < p->nboot; i++) argv[i] = p->boot[i];
   argv[p->nboot] = dir;
@@ -505,7 +517,7 @@ static void foreign_booted(struct foreign_boot *b) {
   unlink(b->out);
   struct line *lines = NULL;
   int count_ = 0;
-  if (got.data) boot_lines(b->dir, got.data, &lines, &count_);
+  if (got.data) boot_lines(b->dir, got.data, &lines, &count_, b->p);
   boot_apply(lines, count_);
   free(got.data);
 }
@@ -551,7 +563,8 @@ void boot_apps_in(const char *dir, const struct entries *entries) {
      the same call, so a directory with none costs no call more.) */
   int np;
   const struct personality *ps = personalities_desk(&np);
-  const struct personality **whose = grab((size_t)n * sizeof *whose);
+  const struct personality **whose = grab((size_t)n * sizeof *whose), **prepared_for = grab((size_t)n * sizeof *prepared_for);
+  for (int i = 0; i < n; i++) prepared_for[i] = NULL;
   ossys_together_begin();
   for (int i = 0; i < n; i++) {
     ossys_fs_descriptor_open_at(fs_root, rel(text("%s/!Boot", dirs[i])), OSSYS_FS_OPEN_FLAGS_READ, 0, NULL, NULL);
@@ -595,6 +608,7 @@ void boot_apps_in(const char *dir, const struct entries *entries) {
       foreign_apps = regrab(foreign_apps, (size_t)(foreign_apps_len + 1) * sizeof *foreign_apps);
       foreign_apps[foreign_apps_len++] = (struct foreign){ keep(dirs[i]), whose[i] };
     }
+    prepared_for[i] = whose[i];
     const char *end = block[0] == '#' && block[1] == ' ' ? block - 1 : strstr(block, "\n# ");
     buf_addn(&texts[i], block, end ? (size_t)(end + 1 - block) : strlen(block));
   }
@@ -617,7 +631,8 @@ void boot_apps_in(const char *dir, const struct entries *entries) {
   }
   struct line *lines = NULL;
   int count_ = 0;
-  for (int i = 0; i < n; i++) if (texts[i].data) boot_lines(dirs[i], texts[i].data, &lines, &count_);
+  for (int i = 0; i < n; i++) if (texts[i].data) boot_lines(dirs[i], texts[i].data, &lines, &count_, prepared_for[i]);
+  free(prepared_for);
   boot_apply(lines, count_);
   for (int i = 0; i < n; i++) free(texts[i].data);
   free(texts);
@@ -634,7 +649,7 @@ static void boot_apply(struct line *lines, int count_) {
   ossys_handle out = nowhere();
 #define SPRITES(l) (!strcmp((l).words[1], "sprites") && (l).n == 3 && !spaced((l).words[2]))
   ossys_together_begin();
-  for (int i = 0; i < count_; i++) if (SPRITES(lines[i])) { ossys_kernel_modules_run_command(modules, text("iconsprites %s", lines[i].words[2]), out, NULL, NULL); sprites++; }
+  for (int i = 0; i < count_; i++) if (SPRITES(lines[i])) { ossys_kernel_modules_run_command(modules, text("iconsprites %s%s%s", lines[i].words[2], lines[i].only ? " " : "", lines[i].only ? lines[i].only : ""), out, NULL, NULL); sprites++; }
   sent = sprites > 0 && ossys_together_send() == 0;
   for (int i = 0; i < count_; i++) {
     ossys_kernel_error_t error = OSSYS_KERNEL_ERROR_FAILED;

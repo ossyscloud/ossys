@@ -10,7 +10,10 @@
 //
 // A confined process reaches only the paths its personality's reach names: every walk checks where it
 // is going (so no "..", link or descriptor from elsewhere leads out), and changes need a path it may change.
-import { CallError, err, FsOpenFlags, NO_GROUP, ok, parseGroups, userBits, type Caller, type FsDescriptor, type FsDescriptorImpl, type FsDirEntry, type FsErrno, type FsFileType, type FsFsStat, type FsLinkFound, type FsMountInfo, type FsStat, type Result } from "@ossys/abi";
+// Whatever its manifest says, /home/!Boot is read-only to it (its snapshots and Recovery not there at all), and
+// the rules are matched as a filing system that takes no notice of case would match them; in /proc it sees only its
+// own processes, and of /dev/pts only the terminals its own processes made or its session was given.
+import { CallError, err, FsOpenFlags, NO_GROUP, ok, parseGroups, userBits, type Caller, type FsDescriptor, type FsDescriptorImpl, type FsDirEntry, type FsErrno, type FsFileType, type FsFsStat, type FsLinkFound, type FsMountInfo, type FsStat, type IoTerminals, type KernelProcess, type Result } from "@ossys/abi";
 import type { ModuleDefinition } from "@ossys/kernel";
 import { createFifos } from "./fifos.ts";
 import { createLocks } from "./locks.ts";
@@ -26,6 +29,8 @@ const show = (path: string[]) => `/${path.join("/")}`;
 const startsWith = (path: string[], prefix: string[]) => prefix.every((p, i) => path[i] === p);
 /** How many symbolic links one path may lead through (Linux's limit). */
 const MAX_LINKS = 40;
+/** A pseudo-terminal master's number (Linux's TIOCGPTN), which DevFS answers. */
+const TIOCGPTN = 0x80045430;
 
 /** Splits an absolute path into components, resolving "." and "..". Null if it is not absolute. */
 export function splitAbsolute(path: string): string[] | null {
@@ -39,21 +44,82 @@ export function splitAbsolute(path: string): string[] | null {
   return out;
 }
 
+type Reach = "rw" | "ro" | "pass" | null;
+const rank = (r: Reach) => (r === null ? 0 : r === "pass" ? 1 : r === "ro" ? 2 : 3);
+const least = (a: Reach, b: Reach): Reach => (rank(a) <= rank(b) ? a : b);
+
 /**
- * What a confined caller may do with what a path names: "rw" or "ro" inside one of its paths (the
- * longest that holds it); "pass" for a directory on the way to one (seen, never changed); null for anything else, which
- * is not there for it. Anyone else: "rw". (The kernel's worker passes the caller itself, so FileSwitch must stay there.)
+ * A name as a store that takes no notice of case finds it, as far as any of them goes: Unicode's compatibility form,
+ * case folded both ways (CloudFS keys names in lower case; Dropbox, OneDrive, a host folder on macOS or Windows find
+ * them in any case), without characters such stores ignore, and without trailing dots and spaces (Windows). Used
+ * only to make a confined caller's rules stricter, so a store that does take notice of case loses nothing but a
+ * name that differs from a guarded one only so.
  */
-export function reachOf(caller: Caller | undefined, abs: readonly string[]): "rw" | "ro" | "pass" | null {
-  const files = caller?.confined?.files;
-  if (!files) return "rw";
+export function foldName(name: string): string {
+  return name.normalize("NFKC").toUpperCase().toLowerCase().normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").replace(/[. ]+$/u, "");
+}
+/** A rule's path in components, as written and folded (made once a path). */
+const ruleParts = new Map<string, { exact: string[]; folded: string[] }>();
+const partsOf = (path: string) => {
+  let p = ruleParts.get(path);
+  if (!p) { const exact = splitAbsolute(path) ?? []; ruleParts.set(path, p = { exact, folded: exact.map(foldName) }); }
+  return p;
+};
+/** The longest of `files`' paths that holds `abs` (as written, or both folded), or "pass", or null. */
+function ruleOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: boolean): Reach {
   let best = -1, rw = false, pass = false;
   for (const [path, writable] of files) {
-    const at = splitAbsolute(path) ?? [];
+    const parts = partsOf(path), at = folded ? parts.folded : parts.exact;
     if (at.length <= abs.length && startsWith(abs as string[], at)) { if (at.length > best) { best = at.length; rw = writable; } }
     else if (at.length > abs.length && startsWith(at, abs as string[])) pass = true;
   }
   return best >= 0 ? (rw ? "rw" : "ro") : pass ? "pass" : null;
+}
+/**
+ * What every confined caller is held to, whatever its manifest: /home/!Boot is read-only (the Filer runs its !Boot and
+ * !Run and applies its Choices, unconfined, at every connection), and its suspended sessions (`snapshots`, the memory of
+ * unconfined programs) and Edit's Recovery copies are not there at all. A personality keeps its own choices and
+ * resources there writable if its manifest names their directory, spelt as it spells it, under one of OWN (RISC OS:
+ * Choices/emulators/RISCOS, Resources/emulators/RISCOS), which only that personality reads. Compared folded.
+ */
+const BOOT = ["home", "!boot"];
+const HIDDEN = [["home", "!boot", "snapshots"], ["home", "!boot", "recovery"]];
+const OWN = [["home", "!boot", "choices", "emulators"], ["home", "!boot", "resources", "emulators"]];
+const under = (path: readonly string[], prefix: readonly string[]) => prefix.length <= path.length && prefix.every((p, i) => path[i] === p);
+function capOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: readonly string[]): Reach {
+  if (!under(folded, BOOT)) return "rw";
+  if (HIDDEN.some((h) => under(folded, h))) return null;
+  for (const [path, writable] of files) {
+    const parts = partsOf(path);
+    if (writable && OWN.some((o) => parts.folded.length > o.length && under(parts.folded, o)) && under(abs, parts.exact)) return "rw";
+  }
+  return "ro";
+}
+/** Whether a directory's listing may hold names a confined caller may not see though it sees the directory (/home/!Boot). */
+const guardsBelow = (folded: readonly string[]) => HIDDEN.some((h) => h.length > folded.length && under(h, folded));
+
+/**
+ * What a confined caller may do with what a path names: "rw" or "ro" inside one of its paths (the
+ * longest that holds it); "pass" for a directory on the way to one (seen, never changed); null for anything else, which
+ * is not there for it; the least of that as written, that with both folded (foldName), and what every confined caller
+ * is held to (capOf). Anyone else: "rw". (The kernel's worker passes the caller itself, so FileSwitch must stay there.)
+ */
+/** Whether `abs` is a directory above one a confined caller's manifest names read-write, exactly as spelt (RISC OS's
+ * Choices in /home/!Boot: the directories on the way are made at its first write). */
+export function leadsToOwn(caller: Caller | undefined, abs: string[]): boolean {
+  return !!caller?.confined?.files.some(([rule, rw]) => {
+    const r = rule.split("/").filter(Boolean);
+    return rw && r.length > abs.length && abs.every((c, i) => c === r[i]);
+  });
+}
+
+export function reachOf(caller: Caller | undefined, abs: readonly string[]): Reach {
+  const files = caller?.confined?.files;
+  if (!files) return "rw";
+  const exact = ruleOf(files, abs, false);
+  if (exact === null) return null;
+  const folded = abs.map(foldName);
+  return least(least(exact, ruleOf(files, folded, true)), capOf(files, abs, folded));
 }
 
 /** A file opened for reading where a confined caller may not change things, on a filing system that may: it refuses every change, fchmod's too. */
@@ -127,6 +193,79 @@ class FileSwitch {
   get zoneName(): string {
     const name = this.zone ?? (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return "UTC"; } })();
     return name && ZONE_NAME.test(name) && !name.split("/").includes("..") ? name : "UTC";
+  }
+
+  /**
+   * Confined processes as they have called here, by pid, with their confinement: the kernel gives each entry into a
+   * confined personality one of its own, which every process it makes keeps, so a process belongs to a caller's tree
+   * when it or a process above it is noted with the caller's (process ids are not used again).
+   */
+  readonly seen = new Map<number, object>();
+  /** The pseudo-terminals confined processes made, by number: whose, and when DevFS made it (a number used again is another's). */
+  readonly ptys = new Map<number, { confined: object; born: bigint }>();
+  /** The kernel's process interface and the terminals', looked up when first wanted. */
+  processes: () => Promise<KernelProcess | null> = async () => null;
+  terminals: () => Promise<IoTerminals | null> = async () => null;
+
+  /** The live processes of a confined caller's tree, and the caller's session. */
+  async tree(caller: Caller): Promise<{ pids: Set<number>; session: number }> {
+    const list = await (await this.processes())?.listAsync().catch(() => []) ?? [];
+    const of = new Map(list.map((p) => [p.pid, p]));
+    const pids = new Set<number>();
+    for (const p of list) {
+      for (let q: typeof p | undefined = p, hops = 0; q && hops < 256; q = of.get(q.ppid), hops++) {
+        if (this.seen.get(q.pid) === caller.confined) { pids.add(p.pid); break; }
+      }
+    }
+    if (caller.kind === "process") pids.add(caller.id);
+    if (this.seen.size > 4096) for (const pid of this.seen.keys()) if (!of.has(pid)) this.seen.delete(pid);
+    return { pids, session: caller.kind === "process" ? of.get(caller.id)?.session ?? 0 : 0 };
+  }
+
+  /** Whether a pseudo-terminal is a confined caller's: one its tree made (opening /dev/ptmx), or its session's controlling terminal. */
+  async ownsPty(n: number, caller: Caller, tree?: { session: number }): Promise<boolean> {
+    const mine = this.ptys.get(n);
+    if (mine && mine.confined === caller.confined) {
+      const st = await this.roots.get("devfs")?.statAtAsync(`pts/${n}`).catch(() => null);
+      if (st?.ok && st.value.mtimeNs === mine.born) return true;
+    }
+    const session = (tree ?? await this.tree(caller)).session;
+    const terminals = await (await this.terminals())?.listAsync().catch(() => []) ?? [];
+    return session > 0 && terminals.some((t) => t.path === `/dev/pts/${n}` && t.session === session);
+  }
+
+  /** A pseudo-terminal a confined caller has just made, by opening /dev/ptmx: its number, and DevFS's time for it. */
+  async notePty(master: FsDescriptor, caller: Caller): Promise<void> {
+    const n = await master.controlAsync(TIOCGPTN, 0).catch(() => null);
+    if (!n?.ok) return;
+    const st = await this.roots.get("devfs")?.statAtAsync(`pts/${n.value}`).catch(() => null);
+    if (st?.ok) this.ptys.set(n.value, { confined: caller.confined!, born: st.value.mtimeNs });
+  }
+
+  /** Whether a confined caller sees what a path names, besides its reach: in /proc only its tree's processes, in /dev/pts only its terminals. */
+  async visible(abs: string[], caller: Caller): Promise<boolean> {
+    const at = this.locate(abs);
+    if (!at) return true;
+    const base = at.mount.path.length, name = abs[base];
+    if (at.mount.filesystem === "procfs" && name !== undefined && /^[0-9]+$/.test(name)) return (await this.tree(caller)).pids.has(Number(name));
+    if (at.mount.filesystem === "devfs" && name === "pts" && abs.length > base + 1) return /^[0-9]+$/.test(abs[base + 1]!) && this.ownsPty(Number(abs[base + 1]), caller);
+    return true;
+  }
+
+  /** A directory's entries as a confined caller sees them. */
+  async listed(path: string[], entries: FsDirEntry[], caller: Caller, reach: Reach): Promise<FsDirEntry[]> {
+    if (reach === "pass" || guardsBelow(path.map(foldName))) entries = entries.filter((e) => reachOf(caller, [...path, e.name]));
+    const at = this.locate(path);
+    if (at?.mount.filesystem === "procfs" && path.length === at.mount.path.length) {
+      const { pids } = await this.tree(caller);
+      return entries.filter((e) => !/^[0-9]+$/.test(e.name) || pids.has(Number(e.name)));
+    }
+    if (at?.mount.filesystem === "devfs" && path.length === at.mount.path.length + 1 && path[path.length - 1] === "pts") {
+      const tree = await this.tree(caller), out: FsDirEntry[] = [];
+      for (const e of entries) if (await this.ownsPty(Number(e.name), caller, tree)) out.push(e);
+      return out;
+    }
+    return entries;
   }
 
   /** The files of /etc made up here (see MADE). */
@@ -317,7 +456,10 @@ class TreeDir implements FsDescriptorImpl {
     for (let hops = 0; ;) {
       comps = this.#asCaller(comps, caller);
       // (Each time: a link followed may have led elsewhere.)
-      if (caller?.confined && reachOf(caller, collapse(comps)) === null) return { r: err("noent"), abs: collapse(comps) };
+      if (caller?.confined) {
+        if (caller.kind === "process") this.#fsw.seen.set(caller.id, caller.confined);
+        if (reachOf(caller, collapse(comps)) === null || !(await this.#fsw.visible(collapse(comps), caller))) return { r: err("noent"), abs: collapse(comps) };
+      }
       const p = this.#fsw.plan(comps);
       if (!p) {
         const i = comps.indexOf("..");
@@ -407,8 +549,8 @@ class TreeDir implements FsDescriptorImpl {
     if (st.ok && st.value.kind === "symlink") return err(exclusive ? "exist" : "loop");
     const abs = found.abs;
     const reach = reachOf(caller, abs);
-    // (Not there for a confined caller: O_CREAT must not make it either.)
-    if (!reach) return err("noent");
+    // (Not there for a confined caller: O_CREAT must not make it either, nor open what the walk hid as not there.)
+    if (!reach || (caller?.confined && !(await this.#fsw.visible(abs, caller)))) return err("noent");
     if (flags & WRITING && reach !== "rw") return err(reach === "ro" ? "rofs" : "access");
     if (this.#fsw.isMade(abs) && this.#fsw.locate(["etc"])) {
       if (flags & WRITING) return err("rofs");
@@ -437,6 +579,8 @@ class TreeDir implements FsDescriptorImpl {
     // The filing system's own file object goes straight back to the caller. (Were a link put there
     // meanwhile, its `link` would reach the caller as ELOOP.)
     const r = await guard(at.root.openAtAsync(at.rel, flags, mode));
+    // (A pseudo-terminal a confined caller makes is its tree's to open by name.)
+    if (r.ok && caller?.confined && at.mount.filesystem === "devfs" && at.rel === "ptmx") await this.#fsw.notePty(r.value as FsDescriptor, caller);
     if (r.ok && reach === "ro" && !at.mount.readOnly) return ok(readOnlyFile(r.value) as FsDescriptorImpl);
     return !r.ok && r.error === "link" ? err("loop") : r;
   }
@@ -549,8 +693,8 @@ class TreeDir implements FsDescriptorImpl {
         if (i >= 0) entries[i] = entry; else entries.push(entry);
       }
     }
-    // (On the way to what a confined caller may reach: only what leads there.)
-    return ok(reach === "pass" ? entries.filter((e) => reachOf(caller, [...this.#path, e.name])) : entries);
+    // (On the way to what a confined caller may reach: only what leads there; and only what it may see.)
+    return ok(caller?.confined ? await this.#fsw.listed(this.#path, entries, caller, reach) : entries);
   }
 
   /**
@@ -563,20 +707,21 @@ class TreeDir implements FsDescriptorImpl {
   }
 
   /** A change to what a path names: links before its last name are followed, one there is not (unless the filing system answers `link` for it). */
-  async #change(path: string, caller: Caller | undefined, op: (root: FsDescriptor, rel: string) => Promise<Result<void, FsErrno>>): Promise<Result<void, FsErrno>> {
+  async #change(path: string, caller: Caller | undefined, op: (root: FsDescriptor, rel: string) => Promise<Result<void, FsErrno>>, making = false): Promise<Result<void, FsErrno>> {
     const comps = this.#comps(path);
     if (!comps.ok) return comps;
     return (await this.#walk(comps.value, caller, async (p) => {
       if (this.#fsw.mounts.some((m) => startsWith(m.path, p.abs))) return err("busy");
       if (this.#fsw.isMade(p.abs)) return err("rofs");
       if (!p.at) return err("noent");
-      if (p.at.mount.readOnly || reachOf(caller, p.abs) !== "rw") return this.#readOnly(p);
+      // (A directory on the way to one a confined caller's manifest names read-write may be made, nothing else there.)
+      if (p.at.mount.readOnly || (reachOf(caller, p.abs) !== "rw" && !(making && leadsToOwn(caller, p.abs)))) return this.#readOnly(p);
       return guard(op(p.at.root, p.rel));
     }, throughLinks)).r;
   }
   /** A mount point (or a directory above one) exists: mkdir says so, as Linux does, rather than busy. */
   async createDirAt(path: string, mode: number, caller?: Caller) {
-    const r = await this.#change(path, caller, (root, rel) => root.createDirAtAsync(rel, mode));
+    const r = await this.#change(path, caller, (root, rel) => root.createDirAtAsync(rel, mode), true);
     return !r.ok && r.error === "busy" ? err("exist" as const) : r;
   }
   unlinkAt(path: string, caller?: Caller) { return this.#change(path, caller, (root, rel) => root.unlinkAtAsync(rel)); }
@@ -666,8 +811,10 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.9.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.9.2", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.9.0", "ossys:fs/locks@0.9.0"], imports: [],
+    // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
+    optional: ["ossys:kernel/process@0.2", "ossys:io/terminals@0.2"],
     // The zone Configure chose, from the Wimp, for /etc/localtime and /etc/timezone.
     events: ["ossys:system/time-zone"],
     commands: [
@@ -688,6 +835,9 @@ export default {
   init(ctx, args) {
     const fsw = new FileSwitch();
     if (ctx.fifo) fsw.fifos = createFifos(ctx.fifo);
+    let processes: Promise<KernelProcess | null> | null = null, terminals: Promise<IoTerminals | null> | null = null;
+    fsw.processes = () => (processes ??= ctx.lookup("ossys:kernel/process@0.2").catch(() => { processes = null; return null; }));
+    fsw.terminals = () => (terminals ??= ctx.lookup("ossys:io/terminals@0.2").catch(() => { terminals = null; return null; }));
     const tree = new TreeDir(fsw, []);
     /** The currently selected directory (*dir). */
     let current: string[] = [];

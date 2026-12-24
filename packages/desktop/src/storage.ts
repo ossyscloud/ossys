@@ -319,6 +319,8 @@ export class Storage {
   /** The provider connected on this page ("" none), and the bytes of files still to save to it. */
   get provider(): string { return this.#provider; }
   get unsavedBytes(): number { return this.#pending > 0 ? this.#left.bytes : 0; }
+  /** How many changes wait to be sent, to every provider, as CloudFS last said (Log out's question on a suspended session's screen). */
+  get waitingCount(): number { return this.#pending; }
   /** For a suspend's or a resume's card, while one is up: how many wait to be saved and their bytes; bytes fetched. */
   onSaving: ((pending: number, bytes: number) => void) | null = null;
   onFetched: ((bytes: number) => void) | null = null;
@@ -427,21 +429,30 @@ export class Storage {
       else this.#savingBy.set(from, { pending: m.pending, bytes: m.bytes, waiting: m.waiting, ...(m.held ? { held: m.held } : {}), ...(m.kept ? { kept: true } : {}) });
       // (Held, the storage full or over its limit: said once in a box, and on the notice while it lasts.)
       const held = m.pending > 0 ? m.held ?? "" : "";
-      if (held && this.#heldTold.get(from) !== held) {
+      // (Said once a hold, not again each time its next try moves later: "...; tried again in 2 min".)
+      const heldKey = held.replace(/; tried again in \d+ min$/, "");
+      if (held && this.#heldTold.get(from) !== heldKey) {
         // (A moment later, when CloudFS has said whether what waits is kept in this browser's storage.)
         setTimeout(() => {
+          // (Gone by then only if nothing waits; a report between tries that names no hold does not unsay it.)
           const now = this.#savingBy.get(from);
-          if (!now?.held) return;
+          if (!now) return;
           if (now.kept) this.#keptTold.add(from);
           this.#ui.tell("Storage", now.kept
-            ? `Your changes are not yet saved to ${nameOf(from)}: ${now.held}.\n\nThey are kept in this browser and sent by themselves when it takes them again (Configure's Storage section has Sync now). Until then they are only in this browser: another browser does not see them, and clearing this browser's data loses them.`
-            : `Your changes are held in this page and not yet saved to ${nameOf(from)}: ${now.held}.\n\nThey are tried again later by themselves; keep this page open until "Saving" goes, or they are lost.`);
+            ? `Your changes are not yet saved to ${nameOf(from)}: ${now.held ?? held}.\n\nThey are kept in this browser and sent by themselves when it takes them again (Configure's Storage section has Sync now). Until then they are only in this browser: another browser does not see them, and clearing this browser's data loses them.`
+            : `Your changes are held in this page and not yet saved to ${nameOf(from)}: ${now.held ?? held}.\n\nThey are tried again later by themselves; keep this page open until "Saving" goes, or they are lost.`);
         }, 1000);
       } else if (m.kept && m.pending > 0 && !held && !this.#keptTold.has(from) && !this.#heldTold.has(from)) {
-        this.#ui.tell("Storage", `${nameOf(from)} cannot take your changes now. They are kept in this browser and sent by themselves when it can. Until then they are only in this browser: another browser does not see them, and clearing this browser's data loses them.`);
+        // (A moment later too: if a hold is said by then, its box says this with the reason, and one is enough.)
+        setTimeout(() => {
+          const now = this.#savingBy.get(from);
+          if (!now?.kept || now.held || this.#heldTold.has(from)) return;
+          this.#ui.tell("Storage", `${nameOf(from)} cannot take your changes now. They are kept in this browser and sent by themselves when it can. Until then they are only in this browser: another browser does not see them, and clearing this browser's data loses them.`);
+        }, 1000);
       }
       if (m.kept && m.pending > 0) this.#keptTold.add(from); else if (m.pending === 0) this.#keptTold.delete(from);
-      if (held) this.#heldTold.set(from, held); else this.#heldTold.delete(from);
+      // (Forgotten once nothing waits, not at a report between tries that names no hold, or the box came twice.)
+      if (held) this.#heldTold.set(from, heldKey); else if (m.pending === 0) this.#heldTold.delete(from);
       // (Every provider's together: the notice says which.)
       const all = [...this.#savingBy.values()];
       m = { ...m, pending: all.reduce((n, x) => n + x.pending, 0), bytes: all.reduce((n, x) => n + x.bytes, 0), waiting: all.some((x) => x.waiting) };

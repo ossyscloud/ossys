@@ -18,9 +18,9 @@ const SOCKET = "ossys:net/network@0.5.0#socket";
 const WEBSOCKET = "ossys:net/network@0.5.0#websocket";
 const LOCK_OWNER = "ossys:fs/locks@0.9.0#lock-owner";
 const STREAM = "ossys:audio/output@0.1.0#stream";
-const SEMAPHORE = "ossys:sync/semaphores@0.5.0#semaphore";
-const REGION = "ossys:sync/regions@0.5.0#region";
-const SEMAPHORE_USER = "ossys:sync/ipc@0.5.0#semaphore-user";
+const SEMAPHORE = "ossys:sync/semaphores@0.6.0#semaphore";
+const REGION = "ossys:sync/regions@0.6.0#region";
+const SEMAPHORE_USER = "ossys:sync/ipc@0.6.0#semaphore-user";
 /** 128 + SIGABRT: what a shell reports for a program that crashed. */
 const CRASHED = 134;
 
@@ -202,7 +202,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
         let held: SyncRegions | null | undefined;
         const regions = () => {
           if (held === undefined) {
-            try { held = client.lookup<SyncRegions>("ossys:sync/regions@0.2"); } catch { held = null; }
+            try { held = client.lookup<SyncRegions>("ossys:sync/regions@0.6"); } catch { held = null; }
           }
           return held;
         };

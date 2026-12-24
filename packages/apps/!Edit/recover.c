@@ -9,7 +9,10 @@
    upload, hence the pauses): a copy due while /home is offline is tried again a RECOVERY_GAP later. Only for a
    document under /home, on /home's own filing system (the owner's decision of 23 Dec 2026): none for one opened
    from a host folder, a memory folder, /tmp or anywhere else, whose text would otherwise go where the user did not
-   put it; an untitled document is copied (a decision pending). It is written beside, then renamed over, mode 0600.
+   put it. An untitled document's copy is sealed (24 Dec 2026, the owner's decision): sealed by the Wimp with the
+   account's key for suspended sessions, as a session's sealed parts are (seal-copy, open-copy), so that the storage
+   holds no plain text of a document that has no file; where there is no key (no sign-in, offline) it has no copy at
+   all, and nothing says so. It is written beside, then renamed over, mode 0600.
    It goes as soon as the document holds no unsaved changes: saved, discarded, closed unchanged, undone back to what
    was saved, or Quit's Discard (a delete that fails is tried again). A window the Wimp closed over Edit's head keeps
    its copy.
@@ -27,7 +30,8 @@
        path <the document's whole path; nothing after the space for one never saved>
        mtime <its file's modification time when last opened or saved, seconds.nanoseconds; 0 if there was none>
        written <when the copy was written, seconds since the epoch>
-   (a document recovered from before its file changed keeps the copy's mtime, so that a second crash still says so)
+   (a document recovered from before its file changed keeps the copy's mtime, so that a second crash still says so);
+   an untitled document's copy is all of that sealed (it starts "OSSYS-SEALED"), opened again before it is read.
    named e<this Edit's own mark>-<the document's window number>, so that two documents of one leaf name, and
    untitled ones, never share a copy, and this Edit knows its own.
 
@@ -207,6 +211,20 @@ static bool write_copy(const char *path, const char *head, const char *text, siz
   return ok;
 }
 
+/* A document's copy written to `path`: an untitled one's sealed first (none written where it cannot be: no key). */
+static bool put_copy(const char *path, const struct doc *d, const char *head, const char *text, size_t n) {
+  if (d->path) return write_copy(path, head, text, n);
+  size_t h = strlen(head);
+  char *all = malloc(h + n + 1);
+  if (!all) return false;
+  memcpy(all, head, h);
+  memcpy(all + h, text, n);
+  ossys_bytes sealed = { 0 };
+  bool ok = ossys_desktop_wimp_seal_copy(ossys_wimp(), (ossys_bytes){ (const uint8_t *)all, (uint32_t)(h + n) }, &sealed, NULL) == 0 && sealed.len;
+  free(all);
+  return ok && write_copy(path, "", (const char *)sealed.data, sealed.len);
+}
+
 static char *head_of(const struct doc *d) {
   return keepf(HEADER "path %s\nmtime %lld.%09ld\nwritten %lld\n\n", d->path && !strchr(d->path, '\n') ? d->path : "",
                d->mtime_s, d->mtime_ns, (long long)time(NULL));
@@ -237,12 +255,16 @@ static void write_one(struct doc *d, long long now) {
   if (!live_at) live_renew();
   char *path = d->copy ? keep(d->copy) : keepf(RECOVERY_DIR "/e%s-%u", mark, d->id);
   char *head = head_of(d);
-  if (write_copy(path, head, text, n)) {
+  if (put_copy(path, d, head, text, n)) {
     if (!d->copy) d->copy = path; else free(path);
     d->copy_len = n;
     d->copy_hash = h;
     d->unwritten_at = 0;
-  } else free(path);
+  } else {
+    free(path);
+    /* (An untitled document with no key to seal it: no copy, until its next change.) */
+    if (!d->path) { d->unwritten_at = 0; live_drop(); }
+  }
   free(head);
 }
 
@@ -300,7 +322,17 @@ static char *read_copy(const char *copy, char **path, bool *changed, char **writ
   size_t got;
   while (b.len <= RECOVERY_MOST + 8192 && (got = fread(chunk, 1, sizeof chunk, f)) > 0) buf_addn(&b, chunk, got);
   fclose(f);
+  /* (An untitled document's copy, sealed: opened by the Wimp; one that will not open, under no key or another's, is passed over.) */
+  if (b.len >= 12 && !memcmp(b.data, "OSSYS-SEALED", 12)) {
+    ossys_bytes opened = { 0 };
+    int r = ossys_desktop_wimp_open_copy(ossys_wimp(), (ossys_bytes){ (const uint8_t *)b.data, (uint32_t)b.len }, &opened, NULL);
+    free(b.data);
+    b = (struct buf){ 0 };
+    if (r != 0) return NULL;
+    buf_addn(&b, (const char *)opened.data, opened.len);
+  }
   buf_add(&b, "");
+  if (!b.data) return NULL;
   char *end = strstr(b.data, "\n\n");
   if (strncmp(b.data, HEADER, strlen(HEADER)) || !end) { free(b.data); return NULL; }
   *end = 0;
@@ -482,7 +514,7 @@ static void recover(const char *copy, const char *path, const char *text, bool c
   bool moved = rename(copy, mine) == 0;
   if (!moved) {
     char *head = head_of(d);
-    moved = write_copy(mine, head, text, strlen(text));
+    moved = put_copy(mine, d, head, text, strlen(text));
     free(head);
     if (moved) unlink(copy);
   }

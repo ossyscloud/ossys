@@ -50,7 +50,7 @@ describe("the system log", () => {
 
   it("prints the kernel's messages with dmesg, and merges them in with logread -k", async () => {
     const dmesg = await s.run("/bin/dmesg");
-    expect(dmesg).toMatch(/^\[ {4}0\.\d{6}\] Kernel: OSSys \S+, kernel 0\.7\.14, /);
+    expect(dmesg).toMatch(/^\[ {4}0\.\d{6}\] Kernel: OSSys \S+, kernel 0\.7\.16, /);
     expect(dmesg).toMatch(/^\[ *\d+\.\d{6}\] Kernel: loaded Services \S+ \(in a worker of its own\)$/m);
     expect(await s.run("/bin/dmesg -r -l notice")).toMatch(/^<5>\[ {4}0\.\d{6}\] Kernel: OSSys/);
     expect(await s.run("/bin/dmesg -l err")).not.toContain("loaded Services");

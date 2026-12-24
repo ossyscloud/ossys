@@ -22,7 +22,8 @@
    says what it found), Show log, New task, the Supervisor's console, Configure, Welcome, Notifications (the page's list of this session's),
    Restart (which asks first), Suspend... (the session kept in /home/!Boot/snapshots under a name, to
    be resumed at a later start, wherever /home is connected) and Log out (behind the site's sign-in gate: programs are asked, every one ends, and
-   this browser is signed out; which asks first, as does Shift-Ctrl-F12), or Shutdown where there is no gate (the
+   this browser is signed out and forgets the storage's connection, the copy of the files kept here and what waits to be sent; which asks first,
+   saying so, with Sync now while changes wait, as does Shift-Ctrl-F12), or Shutdown where there is no gate (the
    development server); and, while a new version of OSSys
    waits for the next start (the option "system.update"), "An update is ready: Restart to use it".
 
@@ -531,11 +532,58 @@ static void log_out(void) {
   bool out = false;
   if (ossys_desktop_session_log_out(granted(OSSYS_DESKTOP_SESSION, &session_), &out, NULL) != 0) box("Could not log out.", false);
 }
+/* What Log out has this browser forget (the page does it, as when another account signs in here): the storage's
+   connection, the copy of the files kept here and the changes waiting to be sent. Said in the question only when
+   there is any; with changes waiting, how many and that they are lost, and Sync now first while the storage can be
+   reached. (`said`: what a Sync now just came to, put first.) */
+static ossys_handle cloud_;
+static bool logout_sync;             /* whether the log out question offers Sync now */
+static const char *const PROVIDERS[][2] = { { "dropbox", "Dropbox" }, { "gdrive", "Google Drive" }, { "onedrive", "OneDrive" }, { "s3", "the S3-compatible bucket" } };
+static const char *provider_name(const char *id) {
+  for (size_t i = 0; i < COUNT(PROVIDERS); i++) if (!strcmp(PROVIDERS[i][0], id)) return PROVIDERS[i][1];
+  return !strcmp(id, "folder") ? "the host folder" : "your storage";
+}
+static void logout_asked(const char *said) {
+  static const char *sure[] = { "Cancel", "Log out" }, *sync_first[] = { "Cancel", "Sync now", "Log out" };
+  ossys_fs_cloud_status_t st = { 0 };
+  bool known = (cloud_ || ossys_lookup(OSSYS_FS_CLOUD, &cloud_) == 0) && ossys_fs_cloud_status(cloud_, &st) == 0;
+  bool home = known && *st.provider && strcmp(st.state, "none") && strcmp(st.state, "unavailable") && strcmp(st.state, "guest");
+  const char *folders = "";
+  ossys_desktop_wimp_get_option(ossys_wimp(), "storage.folders", &folders);
+  unsigned waiting = 0;
+  const char *to = home ? provider_name(st.provider) : "your storage";
+  for (size_t i = 0; known && i < COUNT(PROVIDERS); i++) {
+    const char *w = "";
+    if (ossys_fs_cloud_waiting(cloud_, PROVIDERS[i][0], &w) != 0 || !w || !*w) continue;
+    unsigned n = 0;
+    for (const char *c = w; *c; c++) n += *c == '\n';
+    if (n && !waiting && !home) to = PROVIDERS[i][1];
+    waiting += n;
+  }
+  logout_sync = waiting && home && !strcmp(st.state, "online");
+  const char *message = "Are you sure you want to log out? Every program is ended, and this browser is signed out of OSSys.";
+  if (home || (folders && *folders) || waiting)
+    message = text("%s%sAre you sure you want to log out? Every program is ended, this browser is signed out of OSSys, and it forgets your storage: "
+                   "its connection to %s, the copy of your files kept here and anything not yet sent. Your files in %s are not touched, and suspended sessions "
+                   "stay in your home folder; you connect this browser again the next time you sign in here.%s",
+                   said ? said : "", said ? "\n\n" : "", to, to,
+                   !waiting ? "" : text("\n\n%u change%s waiting for %s %s not been sent and will be lost.%s", waiting, waiting == 1 ? "" : "s", to,
+                                         waiting == 1 ? "has" : "have", logout_sync ? " Sync now tries to send them first." : ""));
+  ask(message, logout_sync ? sync_first : sure, logout_sync ? 3 : 2);
+  asked_logout = asked != 0;
+}
+static void logout_sync_now(void) {
+  const char *said = "";
+  for (size_t i = 0; cloud_ && i < COUNT(PROVIDERS); i++) {
+    const char *w = "", *got = "";
+    if (ossys_fs_cloud_waiting(cloud_, PROVIDERS[i][0], &w) == 0 && w && *w && ossys_fs_cloud_sync_now(cloud_, PROVIDERS[i][0], &got) == 0 && got)
+      said = *said ? text("%s %s", said, got) : got;
+  }
+  logout_asked(*said ? said : NULL);
+}
 static void shutdown_asked(void) {
   if (!gated()) { box("Are you sure you want to shut OSSys down?", true); return; }
-  static const char *sure[] = { "Cancel", "Log out" };
-  ask("Are you sure you want to log out? Every program is ended, and this browser is signed out of OSSys.", sure, 2);
-  asked_logout = asked != 0;
+  logout_asked(NULL);
 }
 static void restart_asked(void) {
   static const char *sure[] = { "Cancel", "Restart" };
@@ -978,7 +1026,8 @@ static void handle(const ossys_desktop_event_t *e) {
         asked = 0;
         if (e->kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE && asked_shutdown && e->index == 1) power(false);
         if (e->kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE && asked_restart && e->index == 1) power(true);
-        if (e->kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE && asked_logout && e->index == 1) log_out();
+        if (e->kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE && asked_logout && logout_sync && e->index == 1) logout_sync_now();
+        else if (e->kind == OSSYS_DESKTOP_EVENT_KIND_BOX_CHOICE && asked_logout && e->index == (logout_sync ? 2 : 1)) log_out();
         if (asked_checking) checking = false;
         if (asked_leaving[0]) {
           char how[sizeof asked_leaving];

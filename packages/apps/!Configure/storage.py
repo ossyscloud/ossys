@@ -539,7 +539,7 @@ class Form:
         """CloudFS's status, or None while it is not there (it is loaded just after the first screen)."""
         try:
             if self.cloud is None:
-                self.cloud = ossys.lookup("ossys:fs/cloud@0.4")
+                self.cloud = ossys.lookup("ossys:fs/cloud@0.5")
             return self.cloud.status()
         except Exception:  # (not loaded yet, or gone and loaded again: looked up afresh next time)
             self.cloud = None
@@ -671,6 +671,8 @@ class Form:
             if self.synced.get(p):
                 out.append({"kind": "label", "name": f"synced-{p}", "options": ["wrap"], "label": self.synced[p]})
             out.append({"kind": "button", "name": f"sync-{p}", "label": f"Sync now ({name_of(p)})" if len(ps) > 1 else "Sync now", "options": ["here"]})
+            if w:
+                out.append({"kind": "button", "name": f"discard-{p}", "label": "Discard waiting changes", "options": ["here"]})
         return out
 
     def set_keep(self, p, on):
@@ -685,6 +687,24 @@ class Form:
     def sync_now(self, p):
         try:
             self.synced[p] = self.cloud.sync_now(p) if self.cloud is not None else "Storage cannot be asked now."
+        except Exception as e:
+            self.synced[p] = f"Storage cannot be asked now: {e}"
+        self.refresh()
+
+    def discard_asked(self, p):
+        """Discard waiting changes: asked first, naming how many and that they are lost."""
+        w = self.waiting(p)
+        if not w:
+            return
+        n = len(w[2])
+        box = wimp.create_box("Message from Configure", f"Discard the {n} change{'s' if n != 1 else ''} waiting for {name_of(p)}? "
+                              f"{'They are' if n != 1 else 'It is'} lost: never sent, and your files here go back to what {name_of(p)} has.",
+                              None, ("Cancel", "Discard"))
+        self.boxes[box.id()] = lambda index: self.discard(p) if index == 1 else None
+
+    def discard(self, p):
+        try:
+            self.synced[p] = self.cloud.discard_waiting(p) if self.cloud is not None else "Storage cannot be asked now."
         except Exception as e:
             self.synced[p] = f"Storage cannot be asked now: {e}"
         self.refresh()
@@ -839,6 +859,9 @@ class Form:
             self.synced[what[5:]] = "Syncing..."
             self.refresh()
             self.sync_now(what[5:])
+            return
+        if what.startswith("discard-"):
+            self.discard_asked(what[8:])
             return
         if what == "add":
             self.open_adder()

@@ -86,6 +86,10 @@ test("bash starts in an empty home that lasts only until the page is reloaded", 
   await page.reload();
   await boot(page);
   expect(await sh(page, "ls -A | wc -l")).toMatch(/^\s*0\n$/);
+  // After the reload a large program of the image still runs (in Chromium compiled with the code the browser kept for it:
+  // ADR 0110), and a program changed in place under one name and date runs as what it now is, never as what it was.
+  expect(await sh(page, "python3 -c 'print(6*7)'")).toBe("42\n");
+  expect(await sh(page, "cp /bin/bash x; touch -d @1 x; ./x -c 'echo one'; cp /bin/python3 x; touch -d @1 x; ./x -c 'print(2)'; rm x")).toBe("one\n2\n");
 });
 
 test("Ctrl-C interrupts a running command and bash carries on", async ({ page }) => {

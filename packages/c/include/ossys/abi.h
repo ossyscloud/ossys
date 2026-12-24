@@ -663,10 +663,18 @@ typedef struct { uint32_t offset; uint32_t size; uint32_t id; } ossys_sync_regio
 static inline void ossys_put_sync_region_place(const ossys_sync_region_place_t *v) { ossys_w_u32(v->offset); ossys_w_u32(v->size); ossys_w_u32(v->id); }
 static inline void ossys_get_sync_region_place(ossys_sync_region_place_t *v) { v->offset = ossys_r_u32(); v->size = ossys_r_u32(); v->id = ossys_r_u32(); }
 
-typedef enum { OSSYS_SYNC_REGION_ERROR_INVALID, OSSYS_SYNC_REGION_ERROR_NO_SPACE, OSSYS_SYNC_REGION_ERROR_NOT_FOUND, OSSYS_SYNC_REGION_ERROR_UNSUPPORTED } ossys_sync_region_error_t;
-static inline const char *ossys_sync_region_error_name(ossys_sync_region_error_t v) { static const char *const names[] = { "invalid", "no-space", "not-found", "unsupported" }; return (unsigned)v < 4 ? names[v] : "?"; }
+typedef enum { OSSYS_SYNC_REGION_ERROR_INVALID, OSSYS_SYNC_REGION_ERROR_NO_SPACE, OSSYS_SYNC_REGION_ERROR_NOT_FOUND, OSSYS_SYNC_REGION_ERROR_UNSUPPORTED, OSSYS_SYNC_REGION_ERROR_EXISTS, OSSYS_SYNC_REGION_ERROR_ACCESS } ossys_sync_region_error_t;
+static inline const char *ossys_sync_region_error_name(ossys_sync_region_error_t v) { static const char *const names[] = { "invalid", "no-space", "not-found", "unsupported", "exists", "access" }; return (unsigned)v < 6 ? names[v] : "?"; }
 static inline void ossys_put_sync_region_error(const ossys_sync_region_error_t *v) { ossys_w_u8((uint8_t)*v); }
 static inline void ossys_get_sync_region_error(ossys_sync_region_error_t *v) { *v = (ossys_sync_region_error_t)ossys_r_u8(); }
+
+typedef struct { int32_t key; uint32_t size; uint32_t mode; int32_t cpid; int32_t lpid; uint32_t attached; int64_t atime; int64_t dtime; int64_t ctime; bool removed; } ossys_sync_shm_state_t;
+static inline void ossys_put_sync_shm_state(const ossys_sync_shm_state_t *v) { ossys_w_s32(v->key); ossys_w_u32(v->size); ossys_w_u32(v->mode); ossys_w_s32(v->cpid); ossys_w_s32(v->lpid); ossys_w_u32(v->attached); ossys_w_s64(v->atime); ossys_w_s64(v->dtime); ossys_w_s64(v->ctime); ossys_w_bool(v->removed); }
+static inline void ossys_get_sync_shm_state(ossys_sync_shm_state_t *v) { v->key = ossys_r_s32(); v->size = ossys_r_u32(); v->mode = ossys_r_u32(); v->cpid = ossys_r_s32(); v->lpid = ossys_r_s32(); v->attached = ossys_r_u32(); v->atime = ossys_r_s64(); v->dtime = ossys_r_s64(); v->ctime = ossys_r_s64(); v->removed = ossys_r_bool(); }
+
+typedef struct { int32_t *items; uint32_t len; } ossys_s32_list_t;
+static inline void ossys_put_s32_list(const ossys_s32_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_w_s32(v->items[i]); } }
+static inline void ossys_get_s32_list(ossys_s32_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { v->items[i] = ossys_r_s32(); } }
 
 typedef enum { OSSYS_SYNC_TIMER_CLOCK_REALTIME, OSSYS_SYNC_TIMER_CLOCK_MONOTONIC, OSSYS_SYNC_TIMER_CLOCK_BOOTTIME } ossys_sync_timer_clock_t;
 static inline const char *ossys_sync_timer_clock_name(ossys_sync_timer_clock_t v) { static const char *const names[] = { "realtime", "monotonic", "boottime" }; return (unsigned)v < 3 ? names[v] : "?"; }
@@ -701,10 +709,6 @@ static inline void ossys_get_sync_ipc_perm(ossys_sync_ipc_perm_t *v) { v->key = 
 typedef struct { ossys_sync_ipc_perm_t perm; int64_t stime; int64_t rtime; int64_t ctime; uint32_t cbytes; uint32_t qnum; uint32_t qbytes; int32_t lspid; int32_t lrpid; } ossys_sync_queue_state_t;
 static inline void ossys_put_sync_queue_state(const ossys_sync_queue_state_t *v) { ossys_put_sync_ipc_perm(&v->perm); ossys_w_s64(v->stime); ossys_w_s64(v->rtime); ossys_w_s64(v->ctime); ossys_w_u32(v->cbytes); ossys_w_u32(v->qnum); ossys_w_u32(v->qbytes); ossys_w_s32(v->lspid); ossys_w_s32(v->lrpid); }
 static inline void ossys_get_sync_queue_state(ossys_sync_queue_state_t *v) { ossys_get_sync_ipc_perm(&v->perm); v->stime = ossys_r_s64(); v->rtime = ossys_r_s64(); v->ctime = ossys_r_s64(); v->cbytes = ossys_r_u32(); v->qnum = ossys_r_u32(); v->qbytes = ossys_r_u32(); v->lspid = ossys_r_s32(); v->lrpid = ossys_r_s32(); }
-
-typedef struct { int32_t *items; uint32_t len; } ossys_s32_list_t;
-static inline void ossys_put_s32_list(const ossys_s32_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_w_s32(v->items[i]); } }
-static inline void ossys_get_s32_list(ossys_s32_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { v->items[i] = ossys_r_s32(); } }
 
 typedef struct { ossys_sync_ipc_perm_t perm; int64_t otime; int64_t ctime; uint32_t nsems; } ossys_sync_set_state_t;
 static inline void ossys_put_sync_set_state(const ossys_sync_set_state_t *v) { ossys_put_sync_ipc_perm(&v->perm); ossys_w_s64(v->otime); ossys_w_s64(v->ctime); ossys_w_u32(v->nsems); }
@@ -908,14 +912,14 @@ static inline int ossys_audio_output_status(ossys_handle self, ossys_audio_statu
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:fs/cloud@0.4.2 ------------------------------------------------------------ */
+/* ---- ossys:fs/cloud@0.5.0 ------------------------------------------------------------ */
 
 /* The user's storage as /home: the CloudFS module. Connecting is done by the page (the provider's own sign-in page, its tokens kept by the page, never by a program); once connected, CloudFS is mounted at /home in place of the memory volume. The Storage icon on the bar uses this interface; files are reached by path. */
-#define OSSYS_FS_CLOUD "ossys:fs/cloud@0.4"
+#define OSSYS_FS_CLOUD "ossys:fs/cloud@0.5"
 
 static inline int ossys_fs_cloud_status(ossys_handle self, ossys_fs_cloud_status_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.2", "status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.5.0", "status"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_fs_cloud_status_t got; ossys_get_fs_cloud_status(&got); if (out) *out = got; }
@@ -925,7 +929,7 @@ static inline int ossys_fs_cloud_status(ossys_handle self, ossys_fs_cloud_status
 /* Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it asks first if the user did not just act). Answers at once, false for a provider not known; `status` says how it goes. (0.4.2) Only Configure (or a module) may call it, `connect-folders` or `disconnect`, as `use-keys`: any other caller is answered false. */
 static inline int ossys_fs_cloud_connect(ossys_handle self, const char *provider, bool remembered, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.2", "connect"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.5.0", "connect"))) return -1;
   ossys_w_reset(); ossys_w_string(provider); ossys_w_bool(remembered);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -935,7 +939,7 @@ static inline int ossys_fs_cloud_connect(ossys_handle self, const char *provider
 /* Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this browser forget the connection. False if none was connected. */
 static inline int ossys_fs_cloud_disconnect(ossys_handle self, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.2", "disconnect"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.5.0", "disconnect"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -945,7 +949,7 @@ static inline int ossys_fs_cloud_disconnect(ossys_handle self, bool *out) {
 /* Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it asks first if the user did not just act). /home stays where it is. Answers at once, false for a provider that cannot be offered here; how each folder stands is the option system.folders. "ssh" (0.3): the SSH folders that could not connect, or whose connection ended, are tried again (false if none is listed). */
 static inline int ossys_fs_cloud_connect_folders(ossys_handle self, const char *provider, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.2", "connect-folders"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.5.0", "connect-folders"))) return -1;
   ossys_w_reset(); ossys_w_string(provider);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -955,7 +959,7 @@ static inline int ossys_fs_cloud_connect_folders(ossys_handle self, const char *
 /* (0.4) A provider connected by keys typed in Configure ("s3", an S3-compatible bucket): `settings` is its JSON (endpoint, region, bucket, prefix, style, keyId, secret, preset). Test: a signed listing, a small object written twice on the condition that it is not there, once on If-Match with a tag it does not have (so whether the bucket honours each conditional write is found) and deleted; what was found, or exactly what went wrong, in a sentence or two. The secret is never logged or kept here. (0.4.1) Only Configure (or a module) may call it or `use-keys`: any other caller is answered with why not; the endpoint may not be this site's own address. */
 static inline int ossys_fs_cloud_test_keys(ossys_handle self, const char *provider, const char *settings, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.2", "test-keys"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.5.0", "test-keys"))) return -1;
   ossys_w_reset(); ossys_w_string(provider); ossys_w_string(settings);
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -965,7 +969,7 @@ static inline int ossys_fs_cloud_test_keys(ossys_handle self, const char *provid
 /* (0.4) The same test, then the settings handed to the page, which keeps them in this browser alone (never in /home's Choices, never at the gate) as a connection's token: "" when they work (a `connect`, or `connect-folders`, follows), else what is wrong. Nothing is connected until then, and the page asks the user once before a bucket this browser has not used before becomes the storage. (0.4.1) Refused while another bucket is connected: Disconnect first. */
 static inline int ossys_fs_cloud_use_keys(ossys_handle self, const char *provider, const char *settings, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.2", "use-keys"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.5.0", "use-keys"))) return -1;
   ossys_w_reset(); ossys_w_string(provider); ossys_w_string(settings);
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -975,7 +979,7 @@ static inline int ossys_fs_cloud_use_keys(ossys_handle self, const char *provide
 /* (0.4) The CORS rule the bucket needs for this site's origin, in the form `preset`'s provider takes ("b2": Backblaze's own; any other: S3's, which R2 and the others take): JSON. */
 static inline int ossys_fs_cloud_cors_rule(ossys_handle self, const char *provider, const char *preset, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.2", "cors-rule"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.5.0", "cors-rule"))) return -1;
   ossys_w_reset(); ossys_w_string(provider); ossys_w_string(preset);
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -985,7 +989,7 @@ static inline int ossys_fs_cloud_cors_rule(ossys_handle self, const char *provid
 /* (0.4) Sync now: what waits to be saved to `provider` (connected for /home or for its folders) is sent at once, whatever pause a refusal set, then the files are brought up to date with it (for an S3-compatible bucket, its whole listing again). What came of it, in a sentence: sent, still waiting and why, conflict copies made. */
 static inline int ossys_fs_cloud_sync_now(ossys_handle self, const char *provider, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.2", "sync-now"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.5.0", "sync-now"))) return -1;
   ossys_w_reset(); ossys_w_string(provider);
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -995,21 +999,31 @@ static inline int ossys_fs_cloud_sync_now(ossys_handle self, const char *provide
 /* (0.4) What waits to be saved to `provider`: "" when nothing; else a first line "why<TAB>kept" ("kept": every change is kept in this browser, ADR 0102; "page": in this page alone) and a line "path<TAB>new|changed|delete|folder" each. */
 static inline int ossys_fs_cloud_waiting(ossys_handle self, const char *provider, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.4.2", "waiting"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.5.0", "waiting"))) return -1;
   ossys_w_reset(); ossys_w_string(provider);
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:desktop/wimp@0.36.0 ------------------------------------------------------- */
+/* (0.5) Discard waiting changes: what waits to be saved to `provider` (in this page, and kept in this browser) is dropped, never sent, and the files are brought back to what the provider has (for an S3-compatible bucket, its whole listing again). What came of it, in a sentence. Only Configure (or a module) may call it: any other caller is told so. */
+static inline int ossys_fs_cloud_discard_waiting(ossys_handle self, const char *provider, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:fs/cloud@0.5.0", "discard-waiting"))) return -1;
+  ossys_w_reset(); ossys_w_string(provider);
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* ---- ossys:desktop/wimp@0.37.0 ------------------------------------------------------- */
 
 /* The window manager. The Wimp module exports this.  The desktop is preemptive: the Wimp never waits for a program. It moves, resizes, stacks and closes windows itself and tells the owner afterwards, through the owner's event queue. A program that stops collecting its events holds up nobody else. */
-#define OSSYS_DESKTOP_WIMP "ossys:desktop/wimp@0.36"
+#define OSSYS_DESKTOP_WIMP "ossys:desktop/wimp@0.37"
 
 static inline int ossys_desktop_window_id(ossys_handle self, uint32_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.id"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.id"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
@@ -1018,7 +1032,7 @@ static inline int ossys_desktop_window_id(ossys_handle self, uint32_t *out) {
 
 static inline int ossys_desktop_window_set_title(ossys_handle self, const char *title) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-title"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-title"))) return -1;
   ossys_w_reset(); ossys_w_string(title);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1027,7 +1041,7 @@ static inline int ossys_desktop_window_set_title(ossys_handle self, const char *
 /* For a terminal window: the terminal, as a program's standard input and output. */
 static inline int ossys_desktop_window_terminal(ossys_handle self, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.terminal"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.terminal"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1038,7 +1052,7 @@ static inline int ossys_desktop_window_terminal(ossys_handle self, ossys_handle 
 /* For a terminal window: how it looks and behaves. */
 static inline int ossys_desktop_window_set_terminal_style(ossys_handle self, ossys_desktop_terminal_style_t style) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-terminal-style"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-terminal-style"))) return -1;
   ossys_w_reset(); ossys_put_desktop_terminal_style(&style);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1047,7 +1061,7 @@ static inline int ossys_desktop_window_set_terminal_style(ossys_handle self, oss
 /* For a terminal or document window: the text the user has selected ("" if none). */
 static inline int ossys_desktop_window_selected_text(ossys_handle self, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.selected-text"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.selected-text"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -1057,7 +1071,7 @@ static inline int ossys_desktop_window_selected_text(ossys_handle self, const ch
 /* For a terminal window: gives the program in it `text` as if it had been pasted (marked as a paste, if the program has asked for pastes to be marked). */
 static inline int ossys_desktop_window_paste(ossys_handle self, const char *text) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.paste"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.paste"))) return -1;
   ossys_w_reset(); ossys_w_string(text);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1066,7 +1080,7 @@ static inline int ossys_desktop_window_paste(ossys_handle self, const char *text
 /* For a terminal window: forgets everything that has scrolled off the top, and clears the screen down to the line the cursor is on. */
 static inline int ossys_desktop_window_clear_scrollback(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.clear-scrollback"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.clear-scrollback"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1075,7 +1089,7 @@ static inline int ossys_desktop_window_clear_scrollback(ossys_handle self) {
 /* For a text window: replaces its text. */
 static inline int ossys_desktop_window_set_text(ossys_handle self, const char *text) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-text"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-text"))) return -1;
   ossys_w_reset(); ossys_w_string(text);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1084,7 +1098,7 @@ static inline int ossys_desktop_window_set_text(ossys_handle self, const char *t
 /* For a text window: the text as the user has left it. */
 static inline int ossys_desktop_window_get_text(ossys_handle self, const char **out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.get-text"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.get-text"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1095,7 +1109,7 @@ static inline int ossys_desktop_window_get_text(ossys_handle self, const char **
 /* For a text window: where the selection starts and ends, counted in characters from the start of the text. With nothing selected both are where the caret is. */
 static inline int ossys_desktop_window_get_selection(ossys_handle self, ossys_u32_u32_tuple_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.get-selection"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.get-selection"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_u32_u32_tuple_t got; ossys_get_u32_u32_tuple(&got); if (out) *out = got; }
@@ -1105,7 +1119,7 @@ static inline int ossys_desktop_window_get_selection(ossys_handle self, ossys_u3
 /* For a text window: selects from `start` to `end` and brings it into view. Equal values put the caret there. */
 static inline int ossys_desktop_window_select(ossys_handle self, uint32_t start, uint32_t end) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.select"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.select"))) return -1;
   ossys_w_reset(); ossys_w_u32(start); ossys_w_u32(end);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1114,7 +1128,7 @@ static inline int ossys_desktop_window_select(ossys_handle self, uint32_t start,
 /* For a text window: whether long lines wrap at the window's edge. */
 static inline int ossys_desktop_window_set_wrap(ossys_handle self, bool wrap) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-wrap"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-wrap"))) return -1;
   ossys_w_reset(); ossys_w_bool(wrap);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1123,7 +1137,7 @@ static inline int ossys_desktop_window_set_wrap(ossys_handle self, bool wrap) {
 /* For a text window: replaces the selection with `text`, as if it had been typed, so that the user can undo it. */
 static inline int ossys_desktop_window_insert(ossys_handle self, const char *text) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.insert"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.insert"))) return -1;
   ossys_w_reset(); ossys_w_string(text);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1132,7 +1146,7 @@ static inline int ossys_desktop_window_insert(ossys_handle self, const char *tex
 /* For a text window: takes back the last change (or, with `redo`, puts it back). */
 static inline int ossys_desktop_window_undo(ossys_handle self, bool redo) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.undo"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.undo"))) return -1;
   ossys_w_reset(); ossys_w_bool(redo);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1141,7 +1155,7 @@ static inline int ossys_desktop_window_undo(ossys_handle self, bool redo) {
 /* For a text or document window: how the text is shown. `font` is "monospace", "sans-serif" or "serif"; `size` is in pixels; `invert` gives light text on a dark page. */
 static inline int ossys_desktop_window_set_style(ossys_handle self, const char *font, uint32_t size, bool invert) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-style"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-style"))) return -1;
   ossys_w_reset(); ossys_w_string(font); ossys_w_u32(size); ossys_w_bool(invert);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1150,7 +1164,7 @@ static inline int ossys_desktop_window_set_style(ossys_handle self, const char *
 /* For a text window: whether its lines are numbered down the left, and the language its text is coloured as, as you type: "c", "cpp", "python", "javascript", "typescript", "shell", "html", "css", "json", "markdown", "makefile", "fortran", "rust", "go", "java", "sql", "yaml", "toml", "ini", "lua", "perl", "ruby" or "asm"; "" (or any other) for none. */
 static inline int ossys_desktop_window_set_text_view(ossys_handle self, bool line_numbers, const char *language) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-text-view"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-text-view"))) return -1;
   ossys_w_reset(); ossys_w_bool(line_numbers); ossys_w_string(language);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1159,7 +1173,7 @@ static inline int ossys_desktop_window_set_text_view(ossys_handle self, bool lin
 /* The owner's note of what the window stands for (a directory's path, for a Filer viewer). Whoever drags an item onto the window is told it. */
 static inline int ossys_desktop_window_set_data(ossys_handle self, const char *data) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-data"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-data"))) return -1;
   ossys_w_reset(); ossys_w_string(data);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1168,7 +1182,7 @@ static inline int ossys_desktop_window_set_data(ossys_handle self, const char *d
 /* What interactive help says while the pointer is over the window. */
 static inline int ossys_desktop_window_set_help(ossys_handle self, const char *text) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-help"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-help"))) return -1;
   ossys_w_reset(); ossys_w_string(text);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1177,7 +1191,7 @@ static inline int ossys_desktop_window_set_help(ossys_handle self, const char *t
 /* For a form window: replaces its controls (and so their values). */
 static inline int ossys_desktop_window_set_controls(ossys_handle self, ossys_desktop_control_list_t controls) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-controls"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-controls"))) return -1;
   ossys_w_reset(); ossys_put_desktop_control_list(&controls);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1186,7 +1200,7 @@ static inline int ossys_desktop_window_set_controls(ossys_handle self, ossys_des
 /* For a form window, or a window with a toolbar: each control's name and its value as the user has left it. */
 static inline int ossys_desktop_window_get_values(ossys_handle self, ossys_string_string_tuple_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.get-values"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.get-values"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_string_string_tuple_list_t got; ossys_get_string_string_tuple_list(&got); if (out) *out = got; }
@@ -1196,7 +1210,7 @@ static inline int ossys_desktop_window_get_values(ossys_handle self, ossys_strin
 /* For a form: replaces its controls and how they are set out, as create-form-with has them (desktop 0.20.0). Values are as given; in edit mode the selection is kept, by name. */
 static inline int ossys_desktop_window_set_form(ossys_handle self, ossys_desktop_placed_control_list_t controls, ossys_desktop_form_options_t options) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-form"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-form"))) return -1;
   ossys_w_reset(); ossys_put_desktop_placed_control_list(&controls); ossys_put_desktop_form_options(&options);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1205,7 +1219,7 @@ static inline int ossys_desktop_window_set_form(ossys_handle self, ossys_desktop
 /* For a form: edit mode on (true) or off, as the icon bar has one. While it is on the controls do not work: the user selects them (a click; Ctrl-click adds), and in an absolute form drags them, resizes the one selected by its corner, and moves them with the arrow keys, each to the nearest multiple of `grid` pixels (0 or 1: any pixel); a double-click edits a control's text in place (Return keeps it, Escape does not). Each is told to the owner as controls-edited, which decides what becomes of it. With a grid of 2 or more an absolute form shows it, as faint dots (desktop 0.23.0). Meanwhile function keys (F1 to F11) and keys with Ctrl reach the owner as key-press ("F8", "Ctrl+z", "Ctrl+Shift+z"), for its own shortcuts such as undo. */
 static inline int ossys_desktop_window_edit_controls(ossys_handle self, bool edit, uint32_t grid) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.edit-controls"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.edit-controls"))) return -1;
   ossys_w_reset(); ossys_w_bool(edit); ossys_w_u32(grid);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1214,7 +1228,7 @@ static inline int ossys_desktop_window_edit_controls(ossys_handle self, bool edi
 /* For a form (desktop 0.23.0): changes the controls named, each to what is given (its kind, label, value and options), keeping where it is placed, its group and its help; a name the form does not have is passed over. The other controls, what the user has left in them, and where the keyboard is, are as they were (set-form and set-controls make the form afresh). */
 static inline int ossys_desktop_window_update_controls(ossys_handle self, ossys_desktop_control_list_t controls) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.update-controls"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.update-controls"))) return -1;
   ossys_w_reset(); ossys_put_desktop_control_list(&controls);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1223,7 +1237,7 @@ static inline int ossys_desktop_window_update_controls(ossys_handle self, ossys_
 /* For an icons window: selects every item (true) or none (false). For a terminal window: selects all of its text, scrollback included, or none. */
 static inline int ossys_desktop_window_select_all(ossys_handle self, bool all) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.select-all"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.select-all"))) return -1;
   ossys_w_reset(); ossys_w_bool(all);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1232,7 +1246,7 @@ static inline int ossys_desktop_window_select_all(ossys_handle self, bool all) {
 /* For an icons window: how its items are set out. */
 static inline int ossys_desktop_window_set_layout(ossys_handle self, ossys_desktop_layout_t layout) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-layout"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-layout"))) return -1;
   ossys_w_reset(); ossys_put_desktop_layout(&layout);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1241,7 +1255,7 @@ static inline int ossys_desktop_window_set_layout(ossys_handle self, ossys_deskt
 /* For a canvas window: draws. `commands` is one drawing command to a line: clear [colour]           fill the whole canvas (white if no colour is given) colour <css colour>      the colour for what follows width <n>                line width font <px> [family]       text size and font rect x y w h             filled rectangle        box x y w h      its outline circle x y r             filled circle           ring x y r       its outline line x1 y1 x2 y2         a line poly x1 y1 x2 y2 ...     filled polygon text x y <the text>      text, with its baseline at y align left|centre|right  where x is in the text that follows button x y w h up|down <label>   an action button as the desktop draws them, standing proud (up) or pressed in (down), its label centred field x y w h            a writable field's well: white, sunk into the window sprite <name> x y [w h]  a sprite from the pool (34 by 34 unless a size is given) clip x y w h             draw only inside this rectangle, until `unclip` (which also puts colour, width, font and align back as they were) The desktop keeps the picture: a window that is moved, covered or left alone by a stuck program still shows what was last drawn. */
 static inline int ossys_desktop_window_draw(ossys_handle self, const char *commands) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.draw"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.draw"))) return -1;
   ossys_w_reset(); ossys_w_string(commands);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1250,7 +1264,7 @@ static inline int ossys_desktop_window_draw(ossys_handle self, const char *comma
 /* For a table window: replaces its rows. */
 static inline int ossys_desktop_window_set_rows(ossys_handle self, ossys_desktop_row_list_t rows) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-rows"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-rows"))) return -1;
   ossys_w_reset(); ossys_put_desktop_row_list(&rows);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1259,7 +1273,7 @@ static inline int ossys_desktop_window_set_rows(ossys_handle self, ossys_desktop
 /* For an icons window: replaces the icons it shows. */
 static inline int ossys_desktop_window_set_items(ossys_handle self, ossys_desktop_item_list_t items) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-items"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-items"))) return -1;
   ossys_w_reset(); ossys_put_desktop_item_list(&items);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1268,7 +1282,7 @@ static inline int ossys_desktop_window_set_items(ossys_handle self, ossys_deskto
 /* For a canvas window: makes it `width` by `height` pixels, as if the user had resized it (what was drawn is kept, and window-resized follows). */
 static inline int ossys_desktop_window_set_size(ossys_handle self, uint32_t width, uint32_t height) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-size"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-size"))) return -1;
   ossys_w_reset(); ossys_w_u32(width); ossys_w_u32(height);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1277,7 +1291,7 @@ static inline int ossys_desktop_window_set_size(ossys_handle self, uint32_t widt
 /* Whether the window keeps the size it was made with: a fixed window has no adjust size or toggle size icons, and no scroll bars. For a canvas that is a panel of controls. */
 static inline int ossys_desktop_window_set_fixed(ossys_handle self, bool fixed) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-fixed"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-fixed"))) return -1;
   ossys_w_reset(); ossys_w_bool(fixed);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1286,7 +1300,7 @@ static inline int ossys_desktop_window_set_fixed(ossys_handle self, bool fixed) 
 /* For a canvas (desktop 0.27.0): whether its owner hears the wheel turned over it, as applet-wheel events (true), or the wheel is left to the page (false, as at first). Not while the canvas has raw input (which has the wheel itself) or a work area (which the wheel scrolls). False, changing nothing, for a window that is not a canvas. */
 static inline int ossys_desktop_window_set_wheel(ossys_handle self, bool on, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-wheel"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-wheel"))) return -1;
   ossys_w_reset(); ossys_w_bool(on);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1296,7 +1310,7 @@ static inline int ossys_desktop_window_set_wheel(ossys_handle self, bool on, boo
 /* For a canvas (desktop 0.25.0): gives it a work area of `width` by `height` pixels, larger than what is seen of it, as a RISC OS window's extent. The canvas is then the work area (or larger, where the window shows more): what was drawn is kept, drawing commands and pointer events are in its pixels, and the desktop scrolls it itself (its scroll bars, the wheel, Page Up and Down, Home and End, which then do not reach the owner), telling the owner window-scrolled. window-resized then gives the size of what is seen. 0 by 0 takes the work area away: the canvas follows the window again. False, changing nothing, for a window that is not a canvas, a popup, one with raw input or a pixel surface, or a side over 16384 or an area over 16777216 pixels.  A canvas with a pixel surface (desktop 0.28.0) may have one too, as a RISC OS window's work area is its program's to draw: the canvas then stays the size of what is seen (window-resized says, and the owner makes its surface to suit), the desktop draws the scroll bars and scrolls with them and the wheel, telling the owner window-scrolled, and the owner draws what comes into view. The window grows no larger than the work area. Keys stay the owner's. */
 static inline int ossys_desktop_window_set_extent(ossys_handle self, uint32_t width, uint32_t height, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-extent"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-extent"))) return -1;
   ossys_w_reset(); ossys_w_u32(width); ossys_w_u32(height);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1306,7 +1320,7 @@ static inline int ossys_desktop_window_set_extent(ossys_handle self, uint32_t wi
 /* For a canvas with a work area (desktop 0.28.0): what is seen moved so that the point (`x`, `y`) of the work area is at its top left, kept within the work area. window-scrolled follows if that moved it. */
 static inline int ossys_desktop_window_set_scroll(ossys_handle self, int32_t x, int32_t y) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-scroll"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-scroll"))) return -1;
   ossys_w_reset(); ossys_w_s32(x); ossys_w_s32(y);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1315,7 +1329,7 @@ static inline int ossys_desktop_window_set_scroll(ossys_handle self, int32_t x, 
 /* For a canvas (desktop 0.28.0), while a button is held in it: a drag out of it, as a save box's icon is dragged, `image` following the pointer (at most 128 by 128). `name` is the file's name if known, or empty (a directory then ends with "/"). It ends with item-sent, whatever becomes of it. */
 static inline int ossys_desktop_window_start_drag(ossys_handle self, ossys_desktop_pixels_t image, const char *name, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.start-drag"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.start-drag"))) return -1;
   ossys_w_reset(); ossys_put_desktop_pixels(&image); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1325,7 +1339,7 @@ static inline int ossys_desktop_window_start_drag(ossys_handle self, ossys_deskt
 /* Whether the owner is asked (close-request) before the user closes the window. */
 static inline int ossys_desktop_window_set_ask_close(ossys_handle self, bool ask) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-ask-close"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-ask-close"))) return -1;
   ossys_w_reset(); ossys_w_bool(ask);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1334,7 +1348,7 @@ static inline int ossys_desktop_window_set_ask_close(ossys_handle self, bool ask
 /* For a window made on behalf of another process (an X server's, for the client whose window it is): that process. For the busy dots (starting), the window counts as that process's as well as its owner's. Changes nothing else (wimp 0.18). */
 static inline int ossys_desktop_window_shown_for(ossys_handle self, uint32_t pid) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.shown-for"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.shown-for"))) return -1;
   ossys_w_reset(); ossys_w_u32(pid);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1343,7 +1357,7 @@ static inline int ossys_desktop_window_shown_for(ossys_handle self, uint32_t pid
 /* Whether the owner is told (close-menu) when the menu button is pressed on the window's close icon. Unless it is, that press does nothing, as before. The select button on the close icon is not changed by this. */
 static inline int ossys_desktop_window_set_menu_close(ossys_handle self, bool tell) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-menu-close"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-menu-close"))) return -1;
   ossys_w_reset(); ossys_w_bool(tell);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1352,7 +1366,7 @@ static inline int ossys_desktop_window_set_menu_close(ossys_handle self, bool te
 /* For a console: closes it if nothing was ever written to it. True if it did. */
 static inline int ossys_desktop_window_close_if_unused(ossys_handle self, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.close-if-unused"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.close-if-unused"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1362,7 +1376,7 @@ static inline int ossys_desktop_window_close_if_unused(ossys_handle self, bool *
 /* A row of controls along the top of the window, above its contents: buttons, fields, labels, ticks and choices as a form has them (an empty list takes it away). Pressing a button, or Return in a field, sends form-button with the control's name; changes send form-changed; get-values gives their values. A button whose `value` is "disabled" is greyed. The menu button on it sends window-menu (index -1). Any window may have one; a browser's Back, Forward and address field are one. */
 static inline int ossys_desktop_window_set_toolbar(ossys_handle self, ossys_desktop_control_list_t controls) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-toolbar"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-toolbar"))) return -1;
   ossys_w_reset(); ossys_put_desktop_control_list(&controls);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1371,7 +1385,7 @@ static inline int ossys_desktop_window_set_toolbar(ossys_handle self, ossys_desk
 /* A line of text along the bottom of the window ("" takes it away): what the window is doing, or why. In a document window the target of the link under the pointer shows there while the pointer is on it. */
 static inline int ossys_desktop_window_set_status(ossys_handle self, const char *text) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-status"))) return -1;
   ossys_w_reset(); ossys_w_string(text);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1380,7 +1394,7 @@ static inline int ossys_desktop_window_set_status(ossys_handle self, const char 
 /* For a document window: replaces what it shows with `html`, which the desktop cleans to a plain subset (text, headings, paragraphs, lists, links, emphasis, code, quotations, tables, pictures from data: URLs, rules) and shows where nothing in it can run: no scripts, styles, frames, forms or fetches. `base` is what links are made whole against (a URL, or a path in the filing system). `at` says where to show from: "" the top, "#name" an anchor, or a number of pixels down. */
 static inline int ossys_desktop_window_set_document(ossys_handle self, const char *html, const char *base, const char *at) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-document"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-document"))) return -1;
   ossys_w_reset(); ossys_w_string(html); ossys_w_string(base); ossys_w_string(at);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1389,7 +1403,7 @@ static inline int ossys_desktop_window_set_document(ossys_handle self, const cha
 /* For a document window: shows the page at `url` (http: or https: only) as the browser itself renders it, in a frame cut off from the desktop. Many sites refuse to be framed, and some browsers cannot frame other sites from an isolated page at all: a frame-state event says what happened. */
 static inline int ossys_desktop_window_frame_url(ossys_handle self, const char *url) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.frame-url"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.frame-url"))) return -1;
   ossys_w_reset(); ossys_w_string(url);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1398,7 +1412,7 @@ static inline int ossys_desktop_window_frame_url(ossys_handle self, const char *
 /* For a document window: selects the next place (or with `backwards` the one before) after the selection where `text` appears, and brings it into view. False if there is none (the search goes round once from the end to the start). */
 static inline int ossys_desktop_window_find_text(ossys_handle self, const char *text, bool match_case, bool backwards, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.find-text"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.find-text"))) return -1;
   ossys_w_reset(); ossys_w_string(text); ossys_w_bool(match_case); ossys_w_bool(backwards);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1408,7 +1422,7 @@ static inline int ossys_desktop_window_find_text(ossys_handle self, const char *
 /* For a document window: how far down it is scrolled, in pixels. */
 static inline int ossys_desktop_window_scroll_position(ossys_handle self, uint32_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.scroll-position"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.scroll-position"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
@@ -1418,7 +1432,7 @@ static inline int ossys_desktop_window_scroll_position(ossys_handle self, uint32
 /* Puts this window into the frame of window `other` (any window id the caller knows, its own or another program's) as a new tab, shown in front: the desktop shows windows that share a frame as tabs of one window. Only the window's owner can do this, and only while the user has tabs (the option windows.tabs reads "on"; never in the Classic style); otherwise, or if either window is a box, a save box, a form, the pinboard or fixed (set-fixed), nothing happens and the answer is false. The window stays the caller's in every other way: its events, its menu, its closing. The user can drag the tab out again, or into another window. */
 static inline int ossys_desktop_window_group_with(ossys_handle self, uint32_t other, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.group-with"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.group-with"))) return -1;
   ossys_w_reset(); ossys_w_u32(other);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1428,7 +1442,7 @@ static inline int ossys_desktop_window_group_with(ossys_handle self, uint32_t ot
 /* For a canvas window: shows a pixel surface in it, in place of any shown before. `token` is what the caller's own surface_create gave it (packages/c's ossys/surface.h): a block of memory the process presents pixels to with no further call. 0 shows none. Drawing commands still work, painted over at the next present. `invalid` for a window that is not a canvas; a token the caller did not make shows nothing. */
 static inline int ossys_desktop_window_attach_surface(ossys_handle self, uint32_t token, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.attach-surface"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.attach-surface"))) return -1;
   ossys_w_reset(); ossys_w_u32(token);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1438,7 +1452,7 @@ static inline int ossys_desktop_window_attach_surface(ossys_handle self, uint32_
 /* For a canvas window (desktop 0.32.0): its owner draws `density` of its own pixels to each of the desktop's, across and down (1 to 8, fractions allowed), for a picture as fine as the screen: the option "display.density" says how many the screen has. The canvas is then shown at its size in its own pixels divided by `density`, and everything about it is in its own pixels: its size in window-resized and set-size, the positions of its pointer events, raw input (locked movement too) and drops. Its place (set-position, window-moved) and the window list stay in the desktop's pixels. 1 is as every canvas is at first. False, changing nothing, for a window that is not a canvas or a density out of range; a canvas with a work area (set-extent) keeps 1, and a canvas with a density other than 1 is given no work area. */
 static inline int ossys_desktop_window_set_density(ossys_handle self, float density, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-density"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-density"))) return -1;
   ossys_w_reset(); ossys_w_f32(density);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1448,7 +1462,7 @@ static inline int ossys_desktop_window_set_density(ossys_handle self, float dens
 /* For a canvas window (desktop 0.33.0): whether the canvas is shown scaled to fit the window, as a picture whose owner draws a screen of its own size (a pixel surface of a game's mode). On, the canvas keeps its size (what set-size last gave, or what it was made at) whatever the window's, and is shown that picture scaled, its shape kept, centred in the window with black bars where the window's shape differs, with sharp pixels, larger or smaller than itself, and no scroll bars. The owner hears no window-resized for the window's size; set-size sets the canvas's size (the window is made that size, or the largest of its shape the desktop has room for), and the positions of pointer events, raw input (locked movement too) and drops are in the canvas's own pixels, mapped back from where the user is; a press in a bar is not sent to the owner. Off, as every canvas is at first. False, changing nothing, for a window that is not a canvas; one with a work area (set-extent) or a density other than 1 stays as it is. */
 static inline int ossys_desktop_window_set_fit(ossys_handle self, bool fit, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-fit"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-fit"))) return -1;
   ossys_w_reset(); ossys_w_bool(fit);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1458,7 +1472,7 @@ static inline int ossys_desktop_window_set_fit(ossys_handle self, bool fit, bool
 /* For a canvas window: raw input on (true) or off. With it the owner hears key-down and key-up in place of key-press, every movement and button, the wheel, enter and leave, focus-out and pointer-lock, and reads their details with poll-input; with `text`, also text-input, which the desktop composes (dead keys, input methods). The desktop keeps F12, Ctrl-F2, Shift-Ctrl-F12, Ctrl-Alt-Left and -Right, and Ctrl-PageUp and -PageDown in a frame of tabs; the browser keeps its own. */
 static inline int ossys_desktop_window_set_input(ossys_handle self, bool raw, bool text) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-input"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-input"))) return -1;
   ossys_w_reset(); ossys_w_bool(raw); ossys_w_bool(text);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1467,7 +1481,7 @@ static inline int ossys_desktop_window_set_input(ossys_handle self, bool raw, bo
 /* For a canvas window: the pointer's shape over it, a CSS cursor name ("crosshair", "text", "grab", "ew-resize", ...); "" for the desktop's own, "none" to hide it. */
 static inline int ossys_desktop_window_set_pointer(ossys_handle self, const char *shape) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-pointer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-pointer"))) return -1;
   ossys_w_reset(); ossys_w_string(shape);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1476,7 +1490,7 @@ static inline int ossys_desktop_window_set_pointer(ossys_handle self, const char
 /* For a canvas window: the pointer over it is this picture (red, green, blue, alpha; at most 128 by 128), with its hot spot at (`hot-x`, `hot-y`). `invalid` if it is too large. */
 static inline int ossys_desktop_window_set_pointer_image(ossys_handle self, ossys_desktop_pixels_t image, uint32_t hot_x, uint32_t hot_y, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-pointer-image"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-pointer-image"))) return -1;
   ossys_w_reset(); ossys_put_desktop_pixels(&image); ossys_w_u32(hot_x); ossys_w_u32(hot_y);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1486,7 +1500,7 @@ static inline int ossys_desktop_window_set_pointer_image(ossys_handle self, ossy
 /* For a canvas window with raw input: asks for pointer lock (true: the pointer is hidden and moves arrive as distances), or gives it up. A pointer-lock event says what happened. The browser's Escape always ends it. */
 static inline int ossys_desktop_window_lock_pointer(ossys_handle self, bool lock) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.lock-pointer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.lock-pointer"))) return -1;
   ossys_w_reset(); ossys_w_bool(lock);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1495,7 +1509,7 @@ static inline int ossys_desktop_window_lock_pointer(ossys_handle self, bool lock
 /* Puts its contents at (`x`, `y`), in the desktop's pixels (its title bar is kept where it can be reached); for a canvas made with create-canvas-with or a placed form, window-moved says where it went. Since desktop 0.21.0 it works on any of the caller's windows but boxes, save boxes and the pinboard (it was for such canvases alone). */
 static inline int ossys_desktop_window_set_position(ossys_handle self, int32_t x, int32_t y) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-position"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-position"))) return -1;
   ossys_w_reset(); ossys_w_s32(x); ossys_w_s32(y);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1504,7 +1518,7 @@ static inline int ossys_desktop_window_set_position(ossys_handle self, int32_t x
 /* For a canvas (desktop 0.29.0): whether a press in its contents brings it to the front (true, as for every window at first) or leaves it where it is in the stack (false), as RISC OS's windows are: its owner brings it forward itself, with raise, when it wants. The press still gives it the keyboard, and focus then gives the keyboard without bringing it forward either. Its title bar and the rest of its furniture still bring it to the front. */
 static inline int ossys_desktop_window_set_click_raise(ossys_handle self, bool raise) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-click-raise"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-click-raise"))) return -1;
   ossys_w_reset(); ossys_w_bool(raise);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1513,7 +1527,7 @@ static inline int ossys_desktop_window_set_click_raise(ossys_handle self, bool r
 /* For a popup made with create-canvas-with (desktop 0.29.0): stacked with `parent`, one of the caller's own windows that is not a popup, directly above it rather than above every window (a pane, as a RISC OS window's tool bar is): it goes up and down the stack with that window, is on its workspace and is hidden while it is iconised. 0 puts it back above every window. False if this is not such a popup or `parent` is not such a window. */
 static inline int ossys_desktop_window_set_pane_of(ossys_handle self, uint32_t parent, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-pane-of"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-pane-of"))) return -1;
   ossys_w_reset(); ossys_w_u32(parent);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1523,7 +1537,7 @@ static inline int ossys_desktop_window_set_pane_of(ossys_handle self, uint32_t p
 /* For a canvas made with create-canvas-with that is not a popup (desktop 0.35.0): shows only the furniture `furniture` names, the rest hidden, as a RISC OS window is drawn from its flags (a pane with a scroll bar and no title bar). At first a window has all of it. The user's own choices still apply on top (a theme without an iconise icon, scroll bars only when needed), and set-fixed still hides the scroll bars, the adjust size icon and the toggle size icon. False, changing nothing, for any other window. */
 static inline int ossys_desktop_window_set_furniture(ossys_handle self, ossys_desktop_furniture_t furniture, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.set-furniture"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.set-furniture"))) return -1;
   ossys_w_reset(); ossys_put_desktop_furniture(&furniture);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1533,7 +1547,7 @@ static inline int ossys_desktop_window_set_furniture(ossys_handle self, ossys_de
 /* Brings the window to the front, without the keyboard. */
 static inline int ossys_desktop_window_raise(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.raise"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.raise"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1542,7 +1556,7 @@ static inline int ossys_desktop_window_raise(ossys_handle self) {
 /* Brings the window to the front (its workspace shown, back from being iconised) with the keyboard: only while the keyboard is with one of the caller's windows, or with none. */
 static inline int ossys_desktop_window_focus(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.focus"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.focus"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1551,7 +1565,7 @@ static inline int ossys_desktop_window_focus(ossys_handle self) {
 /* Iconises the window, as its iconise tool does. */
 static inline int ossys_desktop_window_iconise(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.iconise"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.iconise"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1560,7 +1574,7 @@ static inline int ossys_desktop_window_iconise(ossys_handle self) {
 /* For a canvas with raw input: a pointer grab (true) or none. While it is held, every pointer movement, button and wheel anywhere in the room windows have goes to this window as raw input, at positions relative to its contents (outside them too); the icon bar and the keys the desktop keeps stay the desktop's. One program holds a grab at a time: false if another does. It ends when let go, when the window closes, or when the user presses Escape and it is still held a second later (grab-ended). */
 static inline int ossys_desktop_window_grab_pointer(ossys_handle self, bool grab, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.grab-pointer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.grab-pointer"))) return -1;
   ossys_w_reset(); ossys_w_bool(grab);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1570,7 +1584,7 @@ static inline int ossys_desktop_window_grab_pointer(ossys_handle self, bool grab
 /* Takes the window off the screen. Calls on it afterwards do nothing. */
 static inline int ossys_desktop_window_close(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "window.close"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "window.close"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1578,7 +1592,7 @@ static inline int ossys_desktop_window_close(ossys_handle self) {
 
 static inline int ossys_desktop_icon_id(ossys_handle self, uint32_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "icon.id"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "icon.id"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
@@ -1588,7 +1602,7 @@ static inline int ossys_desktop_icon_id(ossys_handle self, uint32_t *out) {
 /* Changes the text under the icon (a clock shows the time there). */
 static inline int ossys_desktop_icon_set_name(ossys_handle self, const char *name) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "icon.set-name"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "icon.set-name"))) return -1;
   ossys_w_reset(); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1597,7 +1611,7 @@ static inline int ossys_desktop_icon_set_name(ossys_handle self, const char *nam
 /* For an applet (create-applet): replaces what it shows with a drawing, in the commands a canvas window's `draw` takes. The applet is cleared to the bar's own background first, so what is not drawn on is the bar. The desktop keeps the picture. */
 static inline int ossys_desktop_icon_draw(ossys_handle self, const char *commands) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "icon.draw"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "icon.draw"))) return -1;
   ossys_w_reset(); ossys_w_string(commands);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1606,7 +1620,7 @@ static inline int ossys_desktop_icon_draw(ossys_handle self, const char *command
 /* For an applet: how wide it is, in pixels (16 to 1024), or 0 to take the room the bar has left. A window-resized event follows with the width and height it now has. */
 static inline int ossys_desktop_icon_set_width(ossys_handle self, uint32_t width) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "icon.set-width"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "icon.set-width"))) return -1;
   ossys_w_reset(); ossys_w_u32(width);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1615,7 +1629,7 @@ static inline int ossys_desktop_icon_set_width(ossys_handle self, uint32_t width
 /* For an applet (desktop 0.26.0): whether its owner hears the wheel turned over it, as `applet-wheel` events (true), or the wheel is left to the page (false, as at first). */
 static inline int ossys_desktop_icon_set_wheel(ossys_handle self, bool on) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "icon.set-wheel"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "icon.set-wheel"))) return -1;
   ossys_w_reset(); ossys_w_bool(on);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1624,7 +1638,7 @@ static inline int ossys_desktop_icon_set_wheel(ossys_handle self, bool on) {
 /* Takes the icon off the bar. On an icon handed over (take-icons), gives it back instead. */
 static inline int ossys_desktop_icon_remove(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "icon.remove"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "icon.remove"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1633,7 +1647,7 @@ static inline int ossys_desktop_icon_remove(ossys_handle self) {
 /* Hands the icon to process `pid`: from now on its events go to that process, starting with `wake` (the event that made the caller start it), and the process gets a handle on it from take-icons. When that process lets go of it (it ends, or drops or removes its handle), the icon comes back to the caller, its events with it. False if the caller is a process: this is how the system shows an icon for a program it starts only when the icon is used (a service's placeholder). Handed again to the process that has it, the icon stays as it is and `wake` is one more event for that process (one that reached the caller while the icon was on its way over). */
 static inline int ossys_desktop_icon_hand_to(ossys_handle self, uint32_t pid, ossys_desktop_event_t wake, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "icon.hand-to"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "icon.hand-to"))) return -1;
   ossys_w_reset(); ossys_w_u32(pid); ossys_put_desktop_event(&wake);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1643,7 +1657,7 @@ static inline int ossys_desktop_icon_hand_to(ossys_handle self, uint32_t pid, os
 /* Takes the icon back from the process it was handed to, if that process has not let go. (It also takes back a promise.) */
 static inline int ossys_desktop_icon_take_back(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "icon.take-back"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "icon.take-back"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1652,7 +1666,7 @@ static inline int ossys_desktop_icon_take_back(ossys_handle self) {
 /* Says the caller is about to start a program and hand it the icon, with the others it promises under the same `batch` (any number of the caller's choosing). The program asks for its icons as soon as it runs, which may be before the caller can hand them over: its take-icons waits until a batch has been handed to it whole (or, for a program that is handed none, until no icon is promised any more; ten seconds at most). Taking the icon back, or off the bar, ends the promise. Nothing if the caller is a process. */
 static inline int ossys_desktop_icon_promise(ossys_handle self, uint32_t batch) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "icon.promise"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "icon.promise"))) return -1;
   ossys_w_reset(); ossys_w_u32(batch);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1661,7 +1675,7 @@ static inline int ossys_desktop_icon_promise(ossys_handle self, uint32_t batch) 
 /* Adds an icon to the icon bar. `sprite` names its picture. The far right is the system's: only a module may put an icon there (`invalid` for a process), and a program that is the system's task manager is handed its icon (take-icons). */
 static inline int ossys_desktop_wimp_create_icon(ossys_handle self, const char *name, const char *sprite, ossys_desktop_bar_side_t side, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-icon"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-icon"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_string(sprite); ossys_put_desktop_bar_side(&side);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1672,7 +1686,7 @@ static inline int ossys_desktop_wimp_create_icon(ossys_handle self, const char *
 /* Adds an icon that stands for an entry of the icon bar's layout (the option "iconbar.layout"): it is shown where the layout lists `entry`, on whichever side that is, and not at all while the layout does not list it. This is how the system shows a service's icon and how a launcher for an application is shown. While a program whose own icon or applet belongs to the same entry is running (one the layout names by its application directory, as "/apps/!Edit" names the task Edit), that takes the entry's place and this icon is out of sight. */
 static inline int ossys_desktop_wimp_create_placed_icon(ossys_handle self, const char *name, const char *sprite, const char *entry, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-placed-icon"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-placed-icon"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_string(sprite); ossys_w_string(entry);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1683,7 +1697,7 @@ static inline int ossys_desktop_wimp_create_placed_icon(ossys_handle self, const
 /* While any program holds one, the screen lets the user drag the bar's icons along it, drop applications on it from a directory viewer, and choose Remove from the menu of any icon the layout lists; each asks the holders, with a bar-edit event, for the layout that would result. The option "iconbar.editing" (not stored) reads "on" meanwhile. */
 static inline int ossys_desktop_wimp_edit_bar(ossys_handle self, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "edit-bar"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "edit-bar"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1694,7 +1708,7 @@ static inline int ossys_desktop_wimp_edit_bar(ossys_handle self, ossys_handle *o
 /* The icons handed to the caller (icon.hand-to) and not yet taken: a program the system started for its icon calls this first, then polls, and the event that started it is waiting. Each icon is given once. While icons are promised (icon.promise) and the caller's have not all come, it waits for them. */
 static inline int ossys_desktop_wimp_take_icons(ossys_handle self, ossys_handle_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "take-icons"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "take-icons"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_handle_list_t got; ossys_get_handle_list(&got); if (out) *out = got; }
@@ -1704,7 +1718,7 @@ static inline int ossys_desktop_wimp_take_icons(ossys_handle self, ossys_handle_
 /* Adds an applet to the icon bar: a small drawing area its owner draws in (icon.draw), as high as the bar and `width` pixels wide (16 to 1024), or with 0, as wide as the room the bar has left (a task list). On the left it sits after the icons that are always there; on the right, before the running tasks' icons; at the far right, before the system's icon. Its owner hears pointer-down, pointer-up and pointer-move (with a button held) at positions in it, as a canvas window's owner does, with the applet's id as `target`; a menu shown in answer to the menu button opens above the bar. window-resized (with the applet's id) gives its size, at the start and whenever it changes. The theme's colours and sizes, for an applet to look right in any theme, are options "theme.<name>" (get-option): bar-height, bar-bg, bar-text, bar-light, edge, highlight-bg, highlight-text, button-bg, button-pressed-bg, disabled, font, font-size, desktop-width and desktop-height (the room windows have); watch-options(["theme."]) says when they change. `name` is what interactive help calls it. */
 static inline int ossys_desktop_wimp_create_applet(ossys_handle self, const char *name, uint32_t width, ossys_desktop_bar_side_t side, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-applet"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-applet"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_u32(width); ossys_put_desktop_bar_side(&side);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1715,7 +1729,7 @@ static inline int ossys_desktop_wimp_create_applet(ossys_handle self, const char
 /* Starts sending the caller option-changed events when any of `names` is set, by anyone (a name ending in "." stands for every option starting so, and "*" for every option; a holder of "*" is also sent quit-request at Restart and Shutdown, to save what it keeps, as the Filer saves the user's Choices). The theme's values count as options "theme.<name>". Lasts until the handle is dropped. */
 static inline int ossys_desktop_wimp_watch_options(ossys_handle self, ossys_string_list_t names, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "watch-options"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "watch-options"))) return -1;
   ossys_w_reset(); ossys_put_string_list(&names);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1726,7 +1740,7 @@ static inline int ossys_desktop_wimp_watch_options(ossys_handle self, ossys_stri
 /* Opens a window the program draws in, `width` by `height` pixels. */
 static inline int ossys_desktop_wimp_create_canvas(ossys_handle self, const char *title, uint32_t width, uint32_t height, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-canvas"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-canvas"))) return -1;
   ossys_w_reset(); ossys_w_string(title); ossys_w_u32(width); ossys_w_u32(height);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1737,7 +1751,7 @@ static inline int ossys_desktop_wimp_create_canvas(ossys_handle self, const char
 /* As create-canvas, `width` and `height` from 1 pixel, placed and kind as `options` says. Such a window hears window-moved and window-iconised, and set-position, raise, focus and iconise work on it. */
 static inline int ossys_desktop_wimp_create_canvas_with(ossys_handle self, const char *title, uint32_t width, uint32_t height, ossys_desktop_canvas_options_t options, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-canvas-with"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-canvas-with"))) return -1;
   ossys_w_reset(); ossys_w_string(title); ossys_w_u32(width); ossys_w_u32(height); ossys_put_desktop_canvas_options(&options);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1748,7 +1762,7 @@ static inline int ossys_desktop_wimp_create_canvas_with(ossys_handle self, const
 /* The pinboard: the desktop's backdrop, as a place for icons. There is one; its items have positions. A drop on the backdrop arrives as item-drop on it, with where. */
 static inline int ossys_desktop_wimp_create_pinboard(ossys_handle self, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-pinboard"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-pinboard"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1759,7 +1773,7 @@ static inline int ossys_desktop_wimp_create_pinboard(ossys_handle self, ossys_ha
 /* Asks every program with work to lose whether the session may end (quit-request). True if none objected. */
 static inline int ossys_desktop_wimp_request_quit(ossys_handle self, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "request-quit"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "request-quit"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1769,7 +1783,7 @@ static inline int ossys_desktop_wimp_request_quit(ossys_handle self, bool *out) 
 /* A program's answer to quit-request. */
 static inline int ossys_desktop_wimp_answer_quit(ossys_handle self, bool agree) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "answer-quit"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "answer-quit"))) return -1;
   ossys_w_reset(); ossys_w_bool(agree);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1778,7 +1792,7 @@ static inline int ossys_desktop_wimp_answer_quit(ossys_handle self, bool agree) 
 /* Opens a form: a dialogue of controls, as a Configure pane is. Pressing a button sends form-button; the owner then reads the values and closes the form or not. */
 static inline int ossys_desktop_wimp_create_form(ossys_handle self, const char *title, ossys_desktop_control_list_t controls, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-form"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-form"))) return -1;
   ossys_w_reset(); ossys_w_string(title); ossys_put_desktop_control_list(&controls);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1789,7 +1803,7 @@ static inline int ossys_desktop_wimp_create_form(ossys_handle self, const char *
 /* As create-form, with controls that may be placed, grouped and given help, set out as `options` says (desktop 0.20.0). What a window template becomes. */
 static inline int ossys_desktop_wimp_create_form_with(ossys_handle self, const char *title, ossys_desktop_placed_control_list_t controls, ossys_desktop_form_options_t options, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-form-with"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-form-with"))) return -1;
   ossys_w_reset(); ossys_w_string(title); ossys_put_desktop_placed_control_list(&controls); ossys_put_desktop_form_options(&options);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1800,7 +1814,7 @@ static inline int ossys_desktop_wimp_create_form_with(ossys_handle self, const c
 /* The desktop's stored options, by name ("pinboard.colour"). They are kept between sessions, as RISC OS kept its configuration in non-volatile memory. Unset is "". The backdrop is "pinboard.backdrop": the name of a texture in /sys/backdrops, "None" for a plain colour, or "Picture file" for the picture whose path is "pinboard.picture" (shown as "pinboard.picture-mode" says: "Scaled", "Tiled" or "Centred"). The theme is "desktop.theme": the name of one in /usr/themes, or the path of a directory of the user's, which a program hands over with `supply`. The look these choose is the screen's own business: it reads the image's themes and textures itself. Some options are style presets (set when "desktop.style" is set) and read as what they mean when unset: "windows.tabs" ("on" or "off"), "windows.iconise-to" ("pinboard" or "task list"), "desktop.workspaces" (1 to 9) and "iconbar.layout" (what is on the icon bar, in order: entries one to a line, a line "|" between those on the left and those on the right; an entry is an application's directory, or that and ":<name>" for one icon of an application with several, as "/apps/!Filer:Files"). "style.<option>" (not stored) is what the style in use sets that option to. "system.host-folders" (not stored) is "on" where the browser can connect a folder of the computer (choose-from-host). "system.browser" (not stored) is the browser OSSys runs in, as "Chrome 131.0.0.0". "display.density" (not stored; desktop 0.32.0) is how many of the screen's own pixels there are to each of the desktop's, across and down, as a decimal ("1", "1.5", "2"): the browser's device pixel ratio times the desktop's Zoom (display.scale). It follows the screen (another monitor, the browser's zoom), and its watchers hear when it changes; a canvas drawn that much finer (window.set-density) is sharp. */
 static inline int ossys_desktop_wimp_get_option(ossys_handle self, const char *name, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "get-option"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "get-option"))) return -1;
   ossys_w_reset(); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -1810,7 +1824,7 @@ static inline int ossys_desktop_wimp_get_option(ossys_handle self, const char *n
 /* Sets an option. Those the desktop itself understands take effect at once. */
 static inline int ossys_desktop_wimp_set_option(ossys_handle self, const char *name, const char *value) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "set-option"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "set-option"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_string(value);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1819,7 +1833,7 @@ static inline int ossys_desktop_wimp_set_option(ossys_handle self, const char *n
 /* Hands the screen a file it cannot read for itself (it reads only the system image): a piece of the file `path` in the set `what`, the pieces of a file in order, the set whole when `more` is false. "theme" is a theme of the user's, paths within its directory ("theme.json", "theme.css", "pictures/x.svg", "sprites/x.svg"): it is shown while "desktop.theme" names a directory outside the image, cleaned and limited exactly as one of the system's, and kept for the next session's first screen until another theme is chosen. "backdrop" is one picture, `path` its whole path: it is shown while "pinboard.picture" names that path. Sets the screen does not know are ignored. */
 static inline int ossys_desktop_wimp_supply(ossys_handle self, const char *what, const char *path, ossys_bytes data, bool more) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "supply"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "supply"))) return -1;
   ossys_w_reset(); ossys_w_string(what); ossys_w_string(path); ossys_w_bytes(data.data, data.len); ossys_w_bool(more);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1828,7 +1842,7 @@ static inline int ossys_desktop_wimp_supply(ossys_handle self, const char *what,
 /* Opens a window that shows rows of labels, values and bars, as a task list does. */
 static inline int ossys_desktop_wimp_create_table(ossys_handle self, const char *title, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-table"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-table"))) return -1;
   ossys_w_reset(); ossys_w_string(title);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1839,7 +1853,7 @@ static inline int ossys_desktop_wimp_create_table(ossys_handle self, const char 
 /* Ends the session: the screen shows that OSSys has shut down, or (`restart`) starts it afresh. For modules only (`invalid` for a process): a program asks through ossys:desktop/session, which it must be granted. */
 static inline int ossys_desktop_wimp_power(ossys_handle self, bool restart, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "power"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "power"))) return -1;
   ossys_w_reset(); ossys_w_bool(restart);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1849,7 +1863,7 @@ static inline int ossys_desktop_wimp_power(ossys_handle self, bool restart, ossy
 /* A terminal window that stays out of sight until something is written to it: for a program that may or may not print anything. */
 static inline int ossys_desktop_wimp_create_console(ossys_handle self, const char *title, uint32_t cols, uint32_t rows, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-console"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-console"))) return -1;
   ossys_w_reset(); ossys_w_string(title); ossys_w_u32(cols); ossys_w_u32(rows);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1860,7 +1874,7 @@ static inline int ossys_desktop_wimp_create_console(ossys_handle self, const cha
 /* Opens a box: a message, an optional field to type in (starting with the text given), and buttons. Pressing a button closes it and sends box-choice. */
 static inline int ossys_desktop_wimp_create_box(ossys_handle self, const char *title, const char *message, ossys_string_option_t field, ossys_string_list_t buttons, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-box"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-box"))) return -1;
   ossys_w_reset(); ossys_w_string(title); ossys_w_string(message); ossys_put_string_option(&field); ossys_put_string_list(&buttons);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1871,7 +1885,7 @@ static inline int ossys_desktop_wimp_create_box(ossys_handle self, const char *t
 /* Starts sending the caller help events, as !Help wants them. */
 static inline int ossys_desktop_wimp_watch_help(ossys_handle self, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "watch-help"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "watch-help"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1882,7 +1896,7 @@ static inline int ossys_desktop_wimp_watch_help(ossys_handle self, ossys_handle 
 /* Types text into whatever the user was last typing in (a text window, a field, a terminal), as if at the keyboard. !Chars uses it. */
 static inline int ossys_desktop_wimp_type_text(ossys_handle self, const char *text) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "type-text"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "type-text"))) return -1;
   ossys_w_reset(); ossys_w_string(text);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1891,7 +1905,7 @@ static inline int ossys_desktop_wimp_type_text(ossys_handle self, const char *te
 /* A notification from the caller (desktop 0.36): a summary, a body, how urgent (0 low, 1 normal, 2 critical) and how long it is shown (ms; 0: the desktop decides). Both texts are plain text, shown as text, never as markup or links. While the tab is in view the page shows it in a small box in a corner of the desktop that goes by itself and never takes the keyboard; while it is hidden, as the browser's own notification if the user has allowed them (Configure), else not at all. `notify-send` is the command for it. */
 static inline int ossys_desktop_wimp_notify(ossys_handle self, const char *summary, const char *body, uint8_t urgency, uint32_t timeout) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "notify"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "notify"))) return -1;
   ossys_w_reset(); ossys_w_string(summary); ossys_w_string(body); ossys_w_u8(urgency); ossys_w_u32(timeout);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1900,7 +1914,7 @@ static inline int ossys_desktop_wimp_notify(ossys_handle self, const char *summa
 /* Turns a picture file's bytes into pixels, as the screen would draw it: an SVG, PNG, JPEG, GIF or WebP (`media-type` is its type, "image/svg+xml" and so on). With `width` and `height` it is drawn to fit that size exactly; with 0 for both, at its own size. At most 1024 pixels each way. `invalid` if it is not a picture the screen can draw. */
 static inline int ossys_desktop_wimp_rasterise(ossys_handle self, ossys_bytes data, const char *media_type, uint32_t width, uint32_t height, ossys_desktop_pixels_t *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "rasterise"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "rasterise"))) return -1;
   ossys_w_reset(); ossys_w_bytes(data.data, data.len); ossys_w_string(media_type); ossys_w_u32(width); ossys_w_u32(height);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1911,7 +1925,7 @@ static inline int ossys_desktop_wimp_rasterise(ossys_handle self, ossys_bytes da
 /* How wide `text` is, in pixels, in a canvas window's font of `size` pixels (`family` as for the font drawing command). */
 static inline int ossys_desktop_wimp_measure_text(ossys_handle self, const char *text, uint32_t size, const char *family, uint32_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "measure-text"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "measure-text"))) return -1;
   ossys_w_reset(); ossys_w_string(text); ossys_w_u32(size); ossys_w_string(family);
   if (ossys_call(method_, self) != 0) return -1;
   { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
@@ -1921,7 +1935,7 @@ static inline int ossys_desktop_wimp_measure_text(ossys_handle self, const char 
 /* The clipboard: text that was cut or copied, shared by every program. Text copied in a text window or a field goes here by itself. */
 static inline int ossys_desktop_wimp_set_clipboard(ossys_handle self, const char *text) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "set-clipboard"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "set-clipboard"))) return -1;
   ossys_w_reset(); ossys_w_string(text);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1929,7 +1943,7 @@ static inline int ossys_desktop_wimp_set_clipboard(ossys_handle self, const char
 
 static inline int ossys_desktop_wimp_get_clipboard(ossys_handle self, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "get-clipboard"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "get-clipboard"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -1939,7 +1953,7 @@ static inline int ossys_desktop_wimp_get_clipboard(ossys_handle self, const char
 /* Starts sending the caller clipboard-changed events, for a program that keeps a clipboard of its own in step with the desktop's (the X server's bridge). Lasts until the handle is dropped. */
 static inline int ossys_desktop_wimp_watch_clipboard(ossys_handle self, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "watch-clipboard"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "watch-clipboard"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1950,7 +1964,7 @@ static inline int ossys_desktop_wimp_watch_clipboard(ossys_handle self, ossys_ha
 /* Says that process `pid`, which the caller has just started for the user (a double-click, a first click on a service's icon, a menu's New task), is starting. Until it, or a process started after it, puts up a window or an icon (or a window is shown for one of them: window.shown-for), or it ends, or the user clicks, or 30 seconds have passed, the page shows that something is loading beside the pointer, after a quarter of a second. Changes nothing else; a pid that is not running is ignored (wimp 0.17). */
 static inline int ossys_desktop_wimp_starting(ossys_handle self, uint32_t pid) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "starting"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "starting"))) return -1;
   ossys_w_reset(); ossys_w_u32(pid);
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1959,7 +1973,7 @@ static inline int ossys_desktop_wimp_starting(ossys_handle self, uint32_t pid) {
 /* Says that the caller is about to start a program for the user and has no pid to give yet: the kernel reads a program, fetching it if it must, and compiles it before the process exists, which the first time can take long. While the claim is held the page shows that something is loading, as for starting; the caller drops it when the start has returned (having said starting(pid) first, if it started). It also ends when the user clicks, or after two minutes. Changes nothing else (wimp 0.31). */
 static inline int ossys_desktop_wimp_starting_soon(ossys_handle self, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "starting-soon"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "starting-soon"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1970,7 +1984,7 @@ static inline int ossys_desktop_wimp_starting_soon(ossys_handle self, ossys_hand
 /* Claims file types (extensions without the dot, lower case; "*" for all). */
 static inline int ossys_desktop_wimp_claim_files(ossys_handle self, ossys_string_list_t types, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "claim-files"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "claim-files"))) return -1;
   ossys_w_reset(); ossys_put_string_list(&types);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1981,7 +1995,7 @@ static inline int ossys_desktop_wimp_claim_files(ossys_handle self, ossys_string
 /* Offers a file to whoever has claimed its type, as a file-offered event. False if nobody has, in which case the caller starts a program for it. */
 static inline int ossys_desktop_wimp_offer_file(ossys_handle self, const char *path, const char *file_type, bool *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "offer-file"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "offer-file"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_w_string(file_type);
   if (ossys_call(method_, self) != 0) return -1;
   { bool got; got = ossys_r_bool(); if (out) *out = got; }
@@ -1991,7 +2005,7 @@ static inline int ossys_desktop_wimp_offer_file(ossys_handle self, const char *p
 /* Saves handed straight to another program through a pipe, not a file in /tmp (desktop 0.30.0), as RISC OS's RAM transfer carries a save from task to task. With `send`, when the caller's save box icon (or a drag out of its canvas) is dropped on a program that receives so, its item-sent carries a transfer's number in `index`; with `receive`, another program's save may come to it as file-offered with a transfer's number in `index`. Until a program asks, and after it drops the handle, it saves into and is offered files in /tmp, as before; each side alone decides nothing, so a program that never asks meets no change. */
 static inline int ossys_desktop_wimp_use_transfers(ossys_handle self, bool send, bool receive, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "use-transfers"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "use-transfers"))) return -1;
   ossys_w_reset(); ossys_w_bool(send); ossys_w_bool(receive);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2002,7 +2016,7 @@ static inline int ossys_desktop_wimp_use_transfers(ossys_handle self, bool send,
 /* One end of transfer `number` (item-sent's or file-offered's `index`), each given once: to the sender the write end of a pipe, to the receiver the read end. The Wimp only hands the ends over: the bytes go from one program to the other through the pipe. The sender takes its end only for a file of at most 65536 bytes (what a pipe holds, so it writes the whole file and drops the end without waiting for the receiver); for a larger one it saves to the path in /tmp, as without a transfer, and the receiver is offered that file when the save box closes. Once the sender has taken its end the receiver is sent file-offered, and reads its end to the end of file. `invalid` for a number that is not the caller's, an end already given, or a transfer that has gone: one whose sender's window closed without taking it, or an end not taken within 30 seconds. */
 static inline int ossys_desktop_wimp_take_transfer(ossys_handle self, uint32_t number, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "take-transfer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "take-transfer"))) return -1;
   ossys_w_reset(); ossys_w_u32(number);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2013,7 +2027,7 @@ static inline int ossys_desktop_wimp_take_transfer(ossys_handle self, uint32_t n
 /* Opens a window that holds a terminal of the given size in characters. */
 static inline int ossys_desktop_wimp_create_terminal(ossys_handle self, const char *title, uint32_t cols, uint32_t rows, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-terminal"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-terminal"))) return -1;
   ossys_w_reset(); ossys_w_string(title); ossys_w_u32(cols); ossys_w_u32(rows);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2024,7 +2038,7 @@ static inline int ossys_desktop_wimp_create_terminal(ossys_handle self, const ch
 /* Opens a window that shows a grid of icons, as a directory viewer does. */
 static inline int ossys_desktop_wimp_create_icons(ossys_handle self, const char *title, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-icons"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-icons"))) return -1;
   ossys_w_reset(); ossys_w_string(title);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2035,7 +2049,7 @@ static inline int ossys_desktop_wimp_create_icons(ossys_handle self, const char 
 /* Opens a window that holds text the user can edit. */
 static inline int ossys_desktop_wimp_create_text(ossys_handle self, const char *title, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-text"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-text"))) return -1;
   ossys_w_reset(); ossys_w_string(title);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2046,7 +2060,7 @@ static inline int ossys_desktop_wimp_create_text(ossys_handle self, const char *
 /* Opens a window that shows a document: HTML the owner gives it (set-document), cleaned and shown where it cannot run anything, or a framed site (frame-url). The user can scroll it, select and copy its text, and follow its links (document-link). The menu button sends window-menu; function keys and keys with Ctrl send key-press, as in a text window. selected-text, set-style (size, invert) and find-text work on it. */
 static inline int ossys_desktop_wimp_create_document(ossys_handle self, const char *title, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-document"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-document"))) return -1;
   ossys_w_reset(); ossys_w_string(title);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2057,7 +2071,7 @@ static inline int ossys_desktop_wimp_create_document(ossys_handle self, const ch
 /* Opens an http: or https: address in a new tab of the browser OSSys runs in. The tab opens straight away only just after the user did something in one of the caller's windows or menus (a click, a key, a menu choice); otherwise the desktop asks the user first, showing the address. `invalid` for any other kind of address. */
 static inline int ossys_desktop_wimp_open_url(ossys_handle self, const char *url, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "open-url"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "open-url"))) return -1;
   ossys_w_reset(); ossys_w_string(url);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2067,7 +2081,7 @@ static inline int ossys_desktop_wimp_open_url(ossys_handle self, const char *url
 /* Asks the user to choose something of their own computer's (desktop 0.19.0): `what` is "files" (files brought in, read-only, under /host/dropped/<n>), "folder" (a folder brought in so), "mount" or "mount-write" (a host folder chosen to be mounted, read-only or not, answered by "folder:<number>:<name>", the number by which the page keeps its handle; only where the browser can: "system.host-folders" is "on"), or "allow-folders" (the browser asked to allow again every host folder it wants allowed). The browser's own chooser opens straight away only just after the user acted on the caller, as for open-url; otherwise the desktop asks first. The answer is a host-chosen event. `invalid` for any other `what`. */
 static inline int ossys_desktop_wimp_choose_from_host(ossys_handle self, const char *what, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "choose-from-host"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "choose-from-host"))) return -1;
   ossys_w_reset(); ossys_w_string(what);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2077,7 +2091,7 @@ static inline int ossys_desktop_wimp_choose_from_host(ossys_handle self, const c
 /* For the HostFS module (`invalid` for a process): a file `name` closed in /host/downloads is ready, as the page's download `token`. It goes straight away if the user acted on process `writer` or one of its ancestors no earlier than two seconds before `since-ms` (when the file was opened, in milliseconds since 1970); otherwise the desktop asks, naming the file. */
 static inline int ossys_desktop_wimp_offer_download(ossys_handle self, const char *name, uint32_t token, uint32_t writer, uint64_t since_ms, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "offer-download"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "offer-download"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_u32(token); ossys_w_u32(writer); ossys_w_u64(since_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2087,7 +2101,7 @@ static inline int ossys_desktop_wimp_offer_download(ossys_handle self, const cha
 /* Opens a save box: a file's icon over its name, which the user can change. The user saves by dragging the icon to a directory viewer; the owner then gets item-sent with the path. */
 static inline int ossys_desktop_wimp_create_save(ossys_handle self, const char *title, const char *name, const char *sprite, ossys_handle *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "create-save"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "create-save"))) return -1;
   ossys_w_reset(); ossys_w_string(title); ossys_w_string(name); ossys_w_string(sprite);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2098,7 +2112,7 @@ static inline int ossys_desktop_wimp_create_save(ossys_handle self, const char *
 /* Shows a menu where the pointer last pressed the menu button. One menu is up at a time. The choice arrives as a menu-choice event; no event if the user dismisses it. */
 static inline int ossys_desktop_wimp_show_menu(ossys_handle self, const char *title, ossys_desktop_menu_entry_list_t entries, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "show-menu"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "show-menu"))) return -1;
   ossys_w_reset(); ossys_w_string(title); ossys_put_desktop_menu_entry_list(&entries);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2108,7 +2122,7 @@ static inline int ossys_desktop_wimp_show_menu(ossys_handle self, const char *ti
 /* As show-menu, but with its top left at (`x`, `y`), in the desktop's pixels from the top left of the room windows have (desktop 0.29.0), moved in if it would run off the screen: a menu where its program puts it, as RISC OS's Wimp_CreateMenu does. */
 static inline int ossys_desktop_wimp_show_menu_at(ossys_handle self, int32_t x, int32_t y, const char *title, ossys_desktop_menu_entry_list_t entries, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "show-menu-at"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "show-menu-at"))) return -1;
   ossys_w_reset(); ossys_w_s32(x); ossys_w_s32(y); ossys_w_string(title); ossys_put_desktop_menu_entry_list(&entries);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2118,7 +2132,7 @@ static inline int ossys_desktop_wimp_show_menu_at(ossys_handle self, int32_t x, 
 /* Takes the caller's next event, waiting up to `timeout-ms` for one (-1: for as long as it takes). `interrupted` if a signal arrives for the caller first. */
 static inline int ossys_desktop_wimp_poll(ossys_handle self, int32_t timeout_ms, ossys_desktop_event_t *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "poll"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "poll"))) return -1;
   ossys_w_reset(); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2129,7 +2143,7 @@ static inline int ossys_desktop_wimp_poll(ossys_handle self, int32_t timeout_ms,
 /* As poll, but takes up to `max` of the caller's events at once (at least one, unless the time runs out first: then none), each with its raw input details. For a program with raw input, which hears a frame's worth of events at a time. */
 static inline int ossys_desktop_wimp_poll_input(ossys_handle self, int32_t timeout_ms, uint32_t max, ossys_desktop_input_event_list_t *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "poll-input"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "poll-input"))) return -1;
   ossys_w_reset(); ossys_w_s32(timeout_ms); ossys_w_u32(max);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2140,7 +2154,7 @@ static inline int ossys_desktop_wimp_poll_input(ossys_handle self, int32_t timeo
 /* Shows the desktop (true) or the system console (false). */
 static inline int ossys_desktop_wimp_show(ossys_handle self, bool desktop, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "show"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "show"))) return -1;
   ossys_w_reset(); ossys_w_bool(desktop);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -2150,10 +2164,32 @@ static inline int ossys_desktop_wimp_show(ossys_handle self, bool desktop, ossys
 /* Says what the caller's task is called and drawn with where tasks are shown (the window list, and so the task bar and the window switcher): a program that runs another system's application in its own process names it for the application. An empty `name` keeps the name the task has; an empty `sprite` the sprite. A program confined to a personality may name only a sprite of its personality's prefix (its name and "_"); `invalid` otherwise, and for a name longer than 64 characters (desktop 0.34.0). */
 static inline int ossys_desktop_wimp_name_task(ossys_handle self, const char *name, const char *sprite, ossys_desktop_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.36.0", "name-task"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "name-task"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_string(sprite);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* A recovery copy sealed (desktop 0.37.0): `data` sealed with the account's key for suspended sessions, as a session's sealed parts are (ADR 0106's sealing 2, AES-256-GCM, a fresh nonce each time), bound to the role "recovery" so that it opens as nothing else and nothing else opens as it. For a copy of a document with no file (Edit's untitled documents), which would otherwise go to the user's storage as plain text. `invalid` where there is no key (no sign-in, offline: then no copy is kept), and for a confined caller. */
+static inline int ossys_desktop_wimp_seal_copy(ossys_handle self, ossys_bytes data, ossys_bytes *out, ossys_desktop_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "seal-copy"))) return -1;
+  ossys_w_reset(); ossys_w_bytes(data.data, data.len);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_bytes got; got = ossys_r_bytes(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* A copy sealed by `seal-copy` opened: its bytes. `invalid` if it was not sealed so, was changed, was sealed under another account's key, or there is no key now; and for a confined caller. */
+static inline int ossys_desktop_wimp_open_copy(ossys_handle self, ossys_bytes data, ossys_bytes *out, ossys_desktop_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/wimp@0.37.0", "open-copy"))) return -1;
+  ossys_w_reset(); ossys_w_bytes(data.data, data.len);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_desktop_error_t got; ossys_get_desktop_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_bytes got; got = ossys_r_bytes(); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
@@ -4023,15 +4059,15 @@ static inline int ossys_desktop_session_reseal(ossys_handle self, const char *na
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:sync/semaphores@0.5.0 ----------------------------------------------------- */
+/* ---- ossys:sync/semaphores@0.6.0 ----------------------------------------------------- */
 
 /* Named semaphores shared between processes, as POSIX's sem_open gives them. Processes do not share memory, so a semaphore is kept here, by the Sync module, rather than in the memory of the programs using it: each holder has a handle, a forked child inherits its parent's (the same semaphore, the same count), and another process reaches it by its name. A semaphore whose name is unlinked lives on until its last handle is closed. */
-#define OSSYS_SYNC_SEMAPHORES "ossys:sync/semaphores@0.5"
+#define OSSYS_SYNC_SEMAPHORES "ossys:sync/semaphores@0.6"
 
 /* Takes one, waiting for one up to `timeout-ms` (negative: for ever; 0: not at all). A waiter is given the next `post` before anyone who comes after it. */
 static inline int ossys_sync_semaphore_wait(ossys_handle self, int32_t timeout_ms, ossys_sync_semaphore_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.5.0", "semaphore.wait"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.6.0", "semaphore.wait"))) return -1;
   ossys_w_reset(); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_semaphore_error_t got; ossys_get_sync_semaphore_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4041,7 +4077,7 @@ static inline int ossys_sync_semaphore_wait(ossys_handle self, int32_t timeout_m
 /* Gives one back, to the longest waiter if there is one. */
 static inline int ossys_sync_semaphore_post(ossys_handle self, ossys_sync_semaphore_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.5.0", "semaphore.post"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.6.0", "semaphore.post"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_semaphore_error_t got; ossys_get_sync_semaphore_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4051,7 +4087,7 @@ static inline int ossys_sync_semaphore_post(ossys_handle self, ossys_sync_semaph
 /* How many there are (0 while anyone waits). */
 static inline int ossys_sync_semaphore_value(ossys_handle self, uint32_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.5.0", "semaphore.value"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.6.0", "semaphore.value"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
@@ -4061,7 +4097,7 @@ static inline int ossys_sync_semaphore_value(ossys_handle self, uint32_t *out) {
 /* A number that is this semaphore's alone while it lives: two handles on the same one give the same number. */
 static inline int ossys_sync_semaphore_id(ossys_handle self, uint64_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.5.0", "semaphore.id"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.6.0", "semaphore.id"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { uint64_t got; got = ossys_r_u64(); if (out) *out = got; }
@@ -4071,7 +4107,7 @@ static inline int ossys_sync_semaphore_id(ossys_handle self, uint64_t *out) {
 /* Opens the semaphore called `name` (a POSIX name without its leading "/"). `create`: one is made, holding `value`, if there is none; with `exclusive` too, only then (`exists` otherwise). Making one and naming it is one step: nobody can see it before it holds `value`. `mode` is kept as its permissions (every process is the one user's). */
 static inline int ossys_sync_semaphores_open(ossys_handle self, const char *name, bool create, bool exclusive, uint32_t mode, uint32_t value, ossys_handle *out, ossys_sync_semaphore_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.5.0", "open"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.6.0", "open"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_bool(create); ossys_w_bool(exclusive); ossys_w_u32(mode); ossys_w_u32(value);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_semaphore_error_t got; ossys_get_sync_semaphore_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4082,22 +4118,22 @@ static inline int ossys_sync_semaphores_open(ossys_handle self, const char *name
 /* Takes the name away. Those that have it open keep it until they close it. */
 static inline int ossys_sync_semaphores_unlink(ossys_handle self, const char *name, ossys_sync_semaphore_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.5.0", "unlink"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/semaphores@0.6.0", "unlink"))) return -1;
   ossys_w_reset(); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_semaphore_error_t got; ossys_get_sync_semaphore_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:sync/regions@0.5.0 -------------------------------------------------------- */
+/* ---- ossys:sync/regions@0.6.0 -------------------------------------------------------- */
 
-/* Memory shared between processes, explicitly. Processes share no memory; the system shares one buffer, which every process's worker is given at its start, and this hands out regions of it. A program never sees the buffer: the POSIX personality reaches a region it holds a handle on through imports of its own (ossys.shared_*), checked against the region's place. A forked child inherits the handle; another process opens the region by its token. A region goes when its last handle is closed. */
-#define OSSYS_SYNC_REGIONS "ossys:sync/regions@0.5"
+/* Memory shared between processes, explicitly. Processes share no memory; the system shares one buffer, which every process's worker is given at its start, and this hands out regions of it. A program never sees the buffer: the POSIX personality reaches a region it holds a handle on through imports of its own (ossys.shared_*), checked against the region's place. A forked child inherits the handle; another process opens the region by its token. A region goes when its last handle is closed.  Since sync 0.6.0 also regions known by a name within the caller's scope (`keyed`) and System V's shared memory (shmget and its fellows), which Blink maps into a Linux program's memory. A scope is a confined program's tree (each start of a confined program from outside is one: ADR 0108), or everything unconfined: names, keys and ids are seen only within the scope that made them, and a region made within a confined scope is not opened by its token from outside it, nor one made outside from within it. */
+#define OSSYS_SYNC_REGIONS "ossys:sync/regions@0.6"
 
 /* Where it lies. It never moves. */
 static inline int ossys_sync_region_place(ossys_handle self, ossys_sync_region_place_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.5.0", "region.place"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "region.place"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_sync_region_place_t got; ossys_get_sync_region_place(&got); if (out) *out = got; }
@@ -4107,7 +4143,7 @@ static inline int ossys_sync_region_place(ossys_handle self, ossys_sync_region_p
 /* The region's token: 32 hexadecimal digits that `open` takes, in any process, while it lives. */
 static inline int ossys_sync_region_token(ossys_handle self, const char **out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.5.0", "region.token"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "region.token"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { const char *got; got = ossys_r_string(); if (out) *out = got; }
@@ -4117,7 +4153,7 @@ static inline int ossys_sync_region_token(ossys_handle self, const char **out) {
 /* A new region of `size` bytes, all zero. */
 static inline int ossys_sync_regions_create(ossys_handle self, uint32_t size, ossys_handle *out, ossys_sync_region_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.5.0", "create"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "create"))) return -1;
   ossys_w_reset(); ossys_w_u32(size);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_region_error_t got; ossys_get_sync_region_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4125,10 +4161,10 @@ static inline int ossys_sync_regions_create(ossys_handle self, uint32_t size, os
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* Another handle on the region with that token. */
+/* Another handle on the region with that token (`not-found` across a scope's edge, as if there were none). */
 static inline int ossys_sync_regions_open(ossys_handle self, const char *token, ossys_handle *out, ossys_sync_region_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.5.0", "open"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "open"))) return -1;
   ossys_w_reset(); ossys_w_string(token);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_region_error_t got; ossys_get_sync_region_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4136,15 +4172,107 @@ static inline int ossys_sync_regions_open(ossys_handle self, const char *token, 
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:sync/events@0.5.0 --------------------------------------------------------- */
+/* (0.6.0) The region called `key` within the caller's scope, made of `size` bytes, all zero, if there is none (a smaller `size` than the one there takes the one there). It is the name's while it lives: it goes with its last handle, and the name with it, unless `keep` was asked of it, when it stays (with no handle) until `unkeep` or the end of the scope. Blink names a file it maps shared by its device and inode, and keeps those of /dev/shm. */
+static inline int ossys_sync_regions_keyed(ossys_handle self, const char *key, uint32_t size, bool keep, ossys_handle *out, ossys_sync_region_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "keyed"))) return -1;
+  ossys_w_reset(); ossys_w_string(key); ossys_w_u32(size); ossys_w_bool(keep);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_region_error_t got; ossys_get_sync_region_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.6.0) The region called `key` is kept no longer: it goes with its last handle (shm_unlink). */
+static inline int ossys_sync_regions_unkeep(ossys_handle self, const char *key) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "unkeep"))) return -1;
+  ossys_w_reset(); ossys_w_string(key);
+  if (ossys_call(method_, self) != 0) return -1;
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.6.0) The caller's scope's own name: 32 hexadecimal digits, the same for every process of the scope while the system runs (Blink's /dev/shm is a directory named by it). */
+static inline int ossys_sync_regions_scope(ossys_handle self, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "scope"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.6.0) shmget, within the caller's scope: the segment with `key` (0, IPC_PRIVATE: a new one always) of `size` bytes (a page at least; 0 for one that exists); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000) and the mode's low 9 bits. Gives its id. A segment holds its region (rounded up to whole pages of 4096 bytes) until it is removed and has no attachment left. */
+static inline int ossys_sync_regions_shm_get(ossys_handle self, int32_t key, uint32_t size, int32_t flags, int32_t *out, ossys_sync_region_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "shm-get"))) return -1;
+  ossys_w_reset(); ossys_w_s32(key); ossys_w_u32(size); ossys_w_s32(flags);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_region_error_t got; ossys_get_sync_region_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { int32_t got; got = ossys_r_s32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.6.0) shmat: a handle on the segment's region, counted as an attachment until it goes (`write`: the mode must allow writing). A removed segment may still be attached while it lives, as on Linux. */
+static inline int ossys_sync_regions_shm_attach(ossys_handle self, int32_t id, bool write, ossys_handle *out, ossys_sync_region_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "shm-attach"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id); ossys_w_bool(write);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_region_error_t got; ossys_get_sync_region_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+static inline int ossys_sync_regions_shm_stat(ossys_handle self, int32_t id, ossys_sync_shm_state_t *out, ossys_sync_region_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "shm-stat"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_region_error_t got; ossys_get_sync_region_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_sync_shm_state_t got; ossys_get_sync_shm_state(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.6.0) shmctl(IPC_SET): the mode's low 9 bits. */
+static inline int ossys_sync_regions_shm_set(ossys_handle self, int32_t id, uint32_t mode, ossys_sync_region_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "shm-set"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id); ossys_w_u32(mode);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_region_error_t got; ossys_get_sync_region_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.6.0) shmctl(IPC_RMID): its key is free at once; it goes when its last attachment does. */
+static inline int ossys_sync_regions_shm_remove(ossys_handle self, int32_t id, ossys_sync_region_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "shm-remove"))) return -1;
+  ossys_w_reset(); ossys_w_s32(id);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_sync_region_error_t got; ossys_get_sync_region_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.6.0) The ids of the caller's scope's segments (SHM_STAT walks them; ipcs lists them). */
+static inline int ossys_sync_regions_shm_list(ossys_handle self, ossys_s32_list_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/regions@0.6.0", "shm-list"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_s32_list_t got; ossys_get_s32_list(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* ---- ossys:sync/events@0.6.0 --------------------------------------------------------- */
 
 /* Descriptors that count and that time (sync 0.3.0; the timer's clock, sync 0.4.0): Linux's eventfd and timerfd, as the POSIX personality gives them. Each is a descriptor of ossys:fs/types kept here, so that what a program does with any descriptor works on it (read, write, poll, select and epoll; dup, fork, exec without close-on-exec, passing with SCM_RIGHTS), and a forked child and its parent share the one object, as on Linux. */
-#define OSSYS_SYNC_EVENTS "ossys:sync/events@0.5"
+#define OSSYS_SYNC_EVENTS "ossys:sync/events@0.6"
 
 /* A counter holding `value` (eventfd). A read of 8 bytes or more takes the count and leaves 0, or with `semaphore` takes 1, as a 64-bit number; with the count at 0 it waits for one (a signal ends the wait: `intr`). A write of 8 bytes adds that number, waiting while the count would pass 2^64 - 2 (`inval` for 2^64 - 1 itself, or for a read or write of fewer than 8 bytes). Readable while the count is above 0, writable while 1 more fits. */
 static inline int ossys_sync_events_counter(ossys_handle self, uint64_t value, bool semaphore, ossys_handle *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.5.0", "counter"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.6.0", "counter"))) return -1;
   ossys_w_reset(); ossys_w_u64(value); ossys_w_bool(semaphore);
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
@@ -4154,7 +4282,7 @@ static inline int ossys_sync_events_counter(ossys_handle self, uint64_t value, b
 /* A timer, not armed (timerfd). A read of 8 bytes or more gives how many times it has expired since it was last read or set, as a 64-bit number, and starts the count again; with none it waits for one. Readable once it has expired. Writes are `inval`. */
 static inline int ossys_sync_events_timer(ossys_handle self, ossys_handle *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.5.0", "timer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.6.0", "timer"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
@@ -4164,7 +4292,7 @@ static inline int ossys_sync_events_timer(ossys_handle self, ossys_handle *out) 
 /* A timer on `clock`, not armed (timerfd_create's clock; sync 0.4.0): otherwise as `timer`, which is one on `monotonic`. */
 static inline int ossys_sync_events_timer_on(ossys_handle self, ossys_sync_timer_clock_t clock, ossys_handle *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.5.0", "timer-on"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.6.0", "timer-on"))) return -1;
   ossys_w_reset(); ossys_put_sync_timer_clock(&clock);
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
@@ -4174,7 +4302,7 @@ static inline int ossys_sync_events_timer_on(ossys_handle self, ossys_sync_timer
 /* Arms `timer`, or disarms it if `setting.value-ns` is 0, and gives its setting before. Its count goes back to 0. `inval` if `timer` is not one of these timers. */
 static inline int ossys_sync_events_set_timer(ossys_handle self, ossys_handle timer, ossys_sync_timer_setting_t setting, ossys_sync_timer_setting_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.5.0", "set-timer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.6.0", "set-timer"))) return -1;
   ossys_w_reset(); ossys_w_u32(timer); ossys_put_sync_timer_setting(&setting);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4185,7 +4313,7 @@ static inline int ossys_sync_events_set_timer(ossys_handle self, ossys_handle ti
 /* `timer`'s setting now: the time left until it expires next, and its interval. */
 static inline int ossys_sync_events_get_timer(ossys_handle self, ossys_handle timer, ossys_sync_timer_setting_t *out, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.5.0", "get-timer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.6.0", "get-timer"))) return -1;
   ossys_w_reset(); ossys_w_u32(timer);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4196,22 +4324,22 @@ static inline int ossys_sync_events_get_timer(ossys_handle self, ossys_handle ti
 /* Whether reads and writes of `d`, a counter or a timer, wait (sync 0.5.0): with `on`, a read with nothing to take, or a write that would take the count past 2^64 - 2, is `again` at once rather than waiting, as O_NONBLOCK has it (the POSIX personality says so at eventfd2 and timerfd_create and at fcntl's F_SETFL). `inval` if `d` is not one of these. */
 static inline int ossys_sync_events_set_nonblocking(ossys_handle self, ossys_handle d, bool on, ossys_fs_errno_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.5.0", "set-nonblocking"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/events@0.6.0", "set-nonblocking"))) return -1;
   ossys_w_reset(); ossys_w_u32(d); ossys_w_bool(on);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_fs_errno_t got; ossys_get_fs_errno(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:sync/ipc@0.5.0 ------------------------------------------------------------ */
+/* ---- ossys:sync/ipc@0.6.0 ------------------------------------------------------------ */
 
 /* Message queues and semaphores between processes that share no memory (sync 0.3.0): System V's (msgget, semget) and POSIX's message queues (mq_open), kept here as the Linux kernel keeps them. A System V queue or semaphore set is known by a number, lives until it is removed, and is the one user's (every process is); a POSIX queue is a descriptor of ossys:fs/types (pollable: readable while it holds a message, writable while it has room) that its name opens until it is unlinked. Waits are held calls, ended by the caller's signals (`intr`). */
-#define OSSYS_SYNC_IPC "ossys:sync/ipc@0.5"
+#define OSSYS_SYNC_IPC "ossys:sync/ipc@0.6"
 
 /* semop and semtimedop: every operation at once or none, waiting up to `timeout-ms` (negative: no limit; `timed-out` when it is up, `again` if it was 0 or IPC_NOWAIT was asked). */
 static inline int ossys_sync_semaphore_user_op(ossys_handle self, int32_t id, ossys_sync_semaphore_op_list_t ops, int32_t timeout_ms, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "semaphore-user.op"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "semaphore-user.op"))) return -1;
   ossys_w_reset(); ossys_w_s32(id); ossys_put_sync_semaphore_op_list(&ops); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4221,7 +4349,7 @@ static inline int ossys_sync_semaphore_user_op(ossys_handle self, int32_t id, os
 /* msgget: the queue with `key` (0, IPC_PRIVATE: a new one always); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000) and the mode's low 9 bits. Gives its id. */
 static inline int ossys_sync_ipc_queue_get(ossys_handle self, int32_t key, int32_t flags, int32_t *out, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-get"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-get"))) return -1;
   ossys_w_reset(); ossys_w_s32(key); ossys_w_s32(flags);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4232,7 +4360,7 @@ static inline int ossys_sync_ipc_queue_get(ossys_handle self, int32_t key, int32
 /* msgsnd: waits while the queue is full (its qbytes), up to `timeout-ms` (negative: no limit; 0: not at all, IPC_NOWAIT, `again`; when the time is up, `timed-out`: the personality's own timers bound a wait so). */
 static inline int ossys_sync_ipc_queue_send(ossys_handle self, int32_t id, ossys_sync_message_t msg, int32_t timeout_ms, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-send"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-send"))) return -1;
   ossys_w_reset(); ossys_w_s32(id); ossys_put_sync_message(&msg); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4242,7 +4370,7 @@ static inline int ossys_sync_ipc_queue_send(ossys_handle self, int32_t id, ossys
 /* msgrcv: `mtype` 0 the first, above 0 the first of that type (with MSG_EXCEPT, 0o20000, of any other), below 0 the first of the lowest type up to its absolute value; at most `size` bytes (longer: `too-big`, or cut short with MSG_NOERROR, 0o10000); IPC_NOWAIT (0o4000) not to wait (`no-message`); otherwise waiting up to `timeout-ms` (negative: no limit; `timed-out` when it is up). */
 static inline int ossys_sync_ipc_queue_receive(ossys_handle self, int32_t id, uint32_t size, int64_t mtype, int32_t flags, int32_t timeout_ms, ossys_sync_message_t *out, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-receive"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-receive"))) return -1;
   ossys_w_reset(); ossys_w_s32(id); ossys_w_u32(size); ossys_w_s64(mtype); ossys_w_s32(flags); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4252,7 +4380,7 @@ static inline int ossys_sync_ipc_queue_receive(ossys_handle self, int32_t id, ui
 
 static inline int ossys_sync_ipc_queue_stat(ossys_handle self, int32_t id, ossys_sync_queue_state_t *out, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-stat"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-stat"))) return -1;
   ossys_w_reset(); ossys_w_s32(id);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4263,7 +4391,7 @@ static inline int ossys_sync_ipc_queue_stat(ossys_handle self, int32_t id, ossys
 /* msgctl(IPC_SET): its owner, mode (low 9 bits) and qbytes. */
 static inline int ossys_sync_ipc_queue_set(ossys_handle self, int32_t id, uint32_t uid, uint32_t gid, uint32_t mode, uint32_t qbytes, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-set"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-set"))) return -1;
   ossys_w_reset(); ossys_w_s32(id); ossys_w_u32(uid); ossys_w_u32(gid); ossys_w_u32(mode); ossys_w_u32(qbytes);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4273,7 +4401,7 @@ static inline int ossys_sync_ipc_queue_set(ossys_handle self, int32_t id, uint32
 /* msgctl(IPC_RMID): those waiting on it are told `removed`. */
 static inline int ossys_sync_ipc_queue_remove(ossys_handle self, int32_t id, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-remove"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-remove"))) return -1;
   ossys_w_reset(); ossys_w_s32(id);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4283,7 +4411,7 @@ static inline int ossys_sync_ipc_queue_remove(ossys_handle self, int32_t id, oss
 /* The ids of the queues there are (msgctl's MSG_STAT walks them; ipcs lists them). */
 static inline int ossys_sync_ipc_queues(ossys_handle self, ossys_s32_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queues"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queues"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_s32_list_t got; ossys_get_s32_list(&got); if (out) *out = got; }
@@ -4293,7 +4421,7 @@ static inline int ossys_sync_ipc_queues(ossys_handle self, ossys_s32_list_t *out
 /* semget: the set with `key` of `nsems` semaphores (0 for one that exists), made with every value 0. */
 static inline int ossys_sync_ipc_set_get(ossys_handle self, int32_t key, int32_t nsems, int32_t flags, int32_t *out, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "set-get"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "set-get"))) return -1;
   ossys_w_reset(); ossys_w_s32(key); ossys_w_s32(nsems); ossys_w_s32(flags);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4304,7 +4432,7 @@ static inline int ossys_sync_ipc_set_get(ossys_handle self, int32_t key, int32_t
 /* This process's maker of semop's operations (see semaphore-user). */
 static inline int ossys_sync_ipc_semaphore_user(ossys_handle self, ossys_handle *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "semaphore-user"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "semaphore-user"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
@@ -4313,7 +4441,7 @@ static inline int ossys_sync_ipc_semaphore_user(ossys_handle self, ossys_handle 
 
 static inline int ossys_sync_ipc_set_stat(ossys_handle self, int32_t id, ossys_sync_set_state_t *out, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "set-stat"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "set-stat"))) return -1;
   ossys_w_reset(); ossys_w_s32(id);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4323,7 +4451,7 @@ static inline int ossys_sync_ipc_set_stat(ossys_handle self, int32_t id, ossys_s
 
 static inline int ossys_sync_ipc_set_set(ossys_handle self, int32_t id, uint32_t uid, uint32_t gid, uint32_t mode, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "set-set"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "set-set"))) return -1;
   ossys_w_reset(); ossys_w_s32(id); ossys_w_u32(uid); ossys_w_u32(gid); ossys_w_u32(mode);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4332,7 +4460,7 @@ static inline int ossys_sync_ipc_set_set(ossys_handle self, int32_t id, uint32_t
 
 static inline int ossys_sync_ipc_set_remove(ossys_handle self, int32_t id, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "set-remove"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "set-remove"))) return -1;
   ossys_w_reset(); ossys_w_s32(id);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4342,7 +4470,7 @@ static inline int ossys_sync_ipc_set_remove(ossys_handle self, int32_t id, ossys
 /* semctl's GETVAL, GETPID, GETNCNT, GETZCNT and GETALL: each semaphore of the set. */
 static inline int ossys_sync_ipc_set_values(ossys_handle self, int32_t id, ossys_sync_semaphore_state_list_t *out, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "set-values"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "set-values"))) return -1;
   ossys_w_reset(); ossys_w_s32(id);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4353,7 +4481,7 @@ static inline int ossys_sync_ipc_set_values(ossys_handle self, int32_t id, ossys
 /* SETVAL (`num` the semaphore) and SETALL (`num` -1, a value for each): what processes undo of it is forgotten, and those waiting look again. */
 static inline int ossys_sync_ipc_set_value(ossys_handle self, int32_t id, int32_t num, ossys_u16_list_t values, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "set-value"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "set-value"))) return -1;
   ossys_w_reset(); ossys_w_s32(id); ossys_w_s32(num); ossys_put_u16_list(&values);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4362,7 +4490,7 @@ static inline int ossys_sync_ipc_set_value(ossys_handle self, int32_t id, int32_
 
 static inline int ossys_sync_ipc_sets(ossys_handle self, ossys_s32_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "sets"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "sets"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_s32_list_t got; ossys_get_s32_list(&got); if (out) *out = got; }
@@ -4372,7 +4500,7 @@ static inline int ossys_sync_ipc_sets(ossys_handle self, ossys_s32_list_t *out) 
 /* mq_open: the queue called `name` (without its leading "/": not empty, at most 255 bytes, no "/"), made if `create` (with `exclusive`, only then) with `mode` and its limits (maxmsg 1 to 65536, msgsize 1 to 1 MiB; 0 for 10 and 8192). `read` and `write`: what the descriptor may do. */
 static inline int ossys_sync_ipc_queue_open(ossys_handle self, const char *name, bool create, bool exclusive, uint32_t mode, uint32_t maxmsg, uint32_t msgsize, bool read, bool write, ossys_handle *out, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-open"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-open"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_bool(create); ossys_w_bool(exclusive); ossys_w_u32(mode); ossys_w_u32(maxmsg); ossys_w_u32(msgsize); ossys_w_bool(read); ossys_w_bool(write);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4383,7 +4511,7 @@ static inline int ossys_sync_ipc_queue_open(ossys_handle self, const char *name,
 /* mq_unlink: the name goes; descriptors open on it keep the queue until they close. */
 static inline int ossys_sync_ipc_queue_unlink(ossys_handle self, const char *name, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-unlink"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-unlink"))) return -1;
   ossys_w_reset(); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4393,7 +4521,7 @@ static inline int ossys_sync_ipc_queue_unlink(ossys_handle self, const char *nam
 /* mq_timedsend: a message of priority `priority` (below 32768), after those of its priority and above; waits up to `timeout-ms` (negative: no limit; 0: not at all, `again`) while the queue is full. */
 static inline int ossys_sync_ipc_queue_put(ossys_handle self, ossys_handle queue, ossys_bytes text, uint32_t priority, int32_t timeout_ms, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-put"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-put"))) return -1;
   ossys_w_reset(); ossys_w_u32(queue); ossys_w_bytes(text.data, text.len); ossys_w_u32(priority); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4403,7 +4531,7 @@ static inline int ossys_sync_ipc_queue_put(ossys_handle self, ossys_handle queue
 /* mq_timedreceive: the oldest message of the highest priority, and its priority; `size` must be at least msgsize. */
 static inline int ossys_sync_ipc_queue_take(ossys_handle self, ossys_handle queue, uint32_t size, int32_t timeout_ms, ossys_bytes_u32_tuple_t *out, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-take"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-take"))) return -1;
   ossys_w_reset(); ossys_w_u32(queue); ossys_w_u32(size); ossys_w_s32(timeout_ms);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4413,7 +4541,7 @@ static inline int ossys_sync_ipc_queue_take(ossys_handle self, ossys_handle queu
 
 static inline int ossys_sync_ipc_queue_attributes(ossys_handle self, ossys_handle queue, ossys_sync_queue_attributes_t *out, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-attributes"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-attributes"))) return -1;
   ossys_w_reset(); ossys_w_u32(queue);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4424,7 +4552,7 @@ static inline int ossys_sync_ipc_queue_attributes(ossys_handle self, ossys_handl
 /* mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 0 takes the caller's registration away) with `value` is sent to the caller once, when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if another process is registered. */
 static inline int ossys_sync_ipc_queue_notify(ossys_handle self, ossys_handle queue, uint32_t signal_, uint32_t value, ossys_sync_ipc_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.5.0", "queue-notify"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:sync/ipc@0.6.0", "queue-notify"))) return -1;
   ossys_w_reset(); ossys_w_u32(queue); ossys_w_u32(signal_); ossys_w_u32(value);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_sync_ipc_error_t got; ossys_get_sync_ipc_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }

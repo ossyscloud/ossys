@@ -7,6 +7,7 @@ import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayComma
 import type { ScreenCommand } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
 import { readFile } from "./launch.ts";
+import { reachOf, splitAbsolute } from "./fileswitch.ts";
 import { createTerminal, deviceNumber, terminalsOf, TTY_INO, type Terminal } from "./tty.ts";
 
 /** How long a shell has to act on a hangup when its Terminal window goes, before it is ended outright (the Terminal's own grace). */
@@ -125,19 +126,22 @@ const SESSION_NUMBERS = 1_000_000;
  */
 const who = (caller: Caller): number => (caller.kind === "process" ? caller.id : -1 - caller.id);
 
+/** What a recovery copy is sealed as (`seal-copy`): a role, never a session's "<name>/<part>". */
+const RECOVERY_LABEL = "recovery";
+
 /** A menu's entries as the screen takes them. */
 const menuEntries = (entries: { text: string; info: string[]; parent: number; disabled: boolean; field?: string; ticked: boolean; keys: string; separator: boolean }[]) =>
   entries.map((e) => ({ text: e.text, info: [...e.info], parent: e.parent, disabled: e.disabled, field: e.field ?? null, ticked: e.ticked, keys: e.keys, separator: e.separator }));
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.41.3", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.36.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.42.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.37.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
       { name: "desktop", syntax: "*desktop", help: "Shows the desktop. F12 switches between it and this console." },
-      { name: "iconsprites", syntax: "*iconsprites <directory>", help: "Loads the sprites in a directory (SVG or PNG files, named as the sprites) into the desktop's sprite pool, each replacing any of its name: the sprite applied last is the one shown." },
+      { name: "iconsprites", syntax: "*iconsprites <directory> [<prefix>_]", help: "Loads the sprites in a directory (SVG or PNG files, named as the sprites) into the desktop's sprite pool, each replacing any of its name: the sprite applied last is the one shown. With a prefix, only the sprites whose names begin so." },
     ],
   },
   async init(ctx) {
@@ -749,7 +753,17 @@ export default {
       win.workspace = TRANSIENT.has(win.kind) ? -1 : workspace;
       if (caller.kind !== "process") taskNames.set(win.owner, caller.name);
       announce(win, "opened");
+      // A confined personality's program's window is marked as its personality's on the screen (after it is opened there).
+      if (caller.confined) { const id = win.number; void markOf(caller.confined.name).then((mark) => display?.send({ type: "window-mark", id, mark })); }
     };
+    /** The label a confined personality's windows are marked with: its manifest's desktop label (RISC OS), else its name. */
+    const marks = new Map<string, Promise<string>>();
+    const markOf = (name: string) => marks.get(name) ?? marks.set(name, (async () => {
+      const root = await fs.rootAsync();
+      if (!root.ok) return name;
+      const bytes = await readFile(root.value, `usr/lib/personalities/${name}.json`, 1 << 16).finally(() => void root.value.dropAsync().catch(() => {}));
+      try { const m = JSON.parse(new TextDecoder().decode(bytes ?? new Uint8Array())) as { desktop?: { label?: unknown } }; return typeof m.desktop?.label === "string" && m.desktop.label ? m.desktop.label : name; } catch { return name; }
+    })()).get(name)!;
     const sprite = (win: Window, task: string) => (win.kind === "terminal" ? "terminal" : win.kind === "icons" ? "directory" : namedTasks.get(win.owner)?.sprite || `!${(taskNames.get(win.owner) ?? task).toLowerCase()}`);
     /**
      * Programs learn the time zone from TZ. The page works the rule out (the zone chosen in Configure, or the
@@ -1241,7 +1255,7 @@ export default {
       if (e.kind === "close-request") clearTimeout(windows.get(e.target)?.closing);
       return e;
     };
-    const claims = new Set<{ owner: number; types: string[]; drop(): void }>();
+    const claims = new Set<{ owner: number; types: string[]; confined?: Caller["confined"]; drop(): void }>();
     /** Who is watching for help (the !Help application). */
     const helpers = new Set<{ owner: number; drop(): void }>();
     /** `thawed`: a suspended session's window made again: its number if free, the window it was, and its screen. */
@@ -1852,7 +1866,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.36.0": {
+        "ossys:desktop/wimp@0.37.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -1999,7 +2013,9 @@ export default {
             return ok(watch);
           },
           claimFiles(types, caller) {
-            const claim = { owner: who(caller), types: types.map((t) => t.toLowerCase()), drop() { claims.delete(claim); } };
+            // (A confined program claims only files' own types, never "*" nor the desktop's words for itself, terminal-here and configure.)
+            if (caller.confined && types.some((t) => !/^[a-z0-9]{1,16}$/i.test(t) || t.toLowerCase() === "configure")) return err("invalid");
+            const claim = { owner: who(caller), types: types.map((t) => t.toLowerCase()), confined: caller.confined, drop() { claims.delete(claim); } };
             claims.add(claim);
             return ok(claim);
           },
@@ -2031,7 +2047,8 @@ export default {
           },
           offerFile(path, fileType) {
             const type = fileType.toLowerCase();
-            const taker = [...claims].find((c) => c.types.includes(type) || c.types.includes("*"));
+            // (A confined program's claim takes only a file within its reach: one it could open, whose name it may know.)
+            const taker = [...claims].find((c) => (c.types.includes(type) || c.types.includes("*")) && (!c.confined || reachOf({ confined: c.confined } as Caller, splitAbsolute(path) ?? [])));
             if (!taker) return false;
             post(taker.owner, event("file-offered", 0, { text: path }));
             return true;
@@ -2397,6 +2414,19 @@ export default {
             if (now.name !== was?.name || now.sprite !== was?.sprite) for (const w of windows.values()) if (w.owner === owner) announce(w, "task");
             return ok(undefined);
           },
+          // Recovery copies of untitled documents (Edit), sealed with the account's key as a session's parts are, bound
+          // to the role "recovery" (no session's label lacks a "/"), never for a confined program; seal.ts is loaded only now.
+          async sealCopy(data, caller) {
+            const key = caller.confined ? "" : await snapshotKey(ctx.host);
+            if (typeof key === "string") return err("invalid");
+            const { seal, freshId } = await import("./seal.ts");
+            return ok(await seal(data, key, RECOVERY_LABEL, freshId()));
+          },
+          async openCopy(data, caller) {
+            const key = caller.confined ? "" : await snapshotKey(ctx.host);
+            if (typeof key === "string") return err("invalid");
+            try { return ok((await (await import("./seal.ts")).unseal(data, key, RECOVERY_LABEL)).bytes); } catch { return err("invalid"); }
+          },
         },
         [SESSION_ID]: {
           async suspendReport() {
@@ -2571,8 +2601,9 @@ export default {
         if (name === "iconsprites") {
           const words = tail.split(/\s+/).filter(Boolean);
           const dir = words[0];
-          if (!dir || words.length > 1) { await out.write("Syntax: *iconsprites <directory>\n"); return 1; }
-          const loaded = await iconSprites(dir, false, confined ? `${confined}_` : "");
+          // (A prefix, "riscos_": only sprites so named, as the Filer asks for what a confined personality's boot converted; a confined caller, its own alone.)
+          if (!dir || words.length > 2 || (words[1] !== undefined && !/^[a-z0-9]+_$/.test(words[1]))) { await out.write("Syntax: *iconsprites <directory> [<prefix>_]\n"); return 1; }
+          const loaded = await iconSprites(dir, false, confined ? `${confined}_` : words[1] ?? "");
           if (loaded < 0) { await out.write(`'${dir}' not found\n`); return 1; }
           return 0;
         }

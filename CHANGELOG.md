@@ -19,18 +19,23 @@ Not yet released. This section is not shown on the public page.
 - AbiWord now saves a backup of documents in your home folder every two minutes into the same recovery folder, and the Filer points you to it after a crash.
 - Submenus stay open while the pointer crosses other entries on its way to them.
 - Opening a new document in Edit while Edit is running uses the Edit that is already open.
+- Edit's recovery copies of untitled documents are encrypted with your account's key, so your storage never holds them as plain text; without a sign-in, untitled documents get no copy. AbiWord no longer keeps backups of untitled documents.
 
 ### Storage
 
 - An S3-compatible bucket (Backblaze B2, Cloudflare R2, Amazon S3 and others) can hold your home folder, set up in Configure's Storage section.
 - Changes that a storage provider cannot take for now are kept in the browser and sent later, and Configure's Storage section lists them and has a Sync now button. This is on by default for S3 buckets and optional for Dropbox, Google Drive and OneDrive, where it also allows saving while offline.
 - Before your home folder first moves to an S3 bucket that is new to this browser, the page asks you to confirm.
+- Log out now makes the browser forget your storage: its connection, the copy of your files kept for offline use, and any changes not yet sent. It asks first, saying how many changes would be lost and offering Sync now. The same happens when a different account signs in on that browser.
+- The box saying that changes are kept in this browser while the storage refuses them appears once, not again each time it tries later.
+- Configure's Storage section has a Discard waiting changes button beside Sync now, which asks first and then puts your files back to what the storage holds.
 
 ### Applications and tools
 
 - New command-line tools: nano, Perl, jq, bc (with dc), tmux and GNU Screen.
 - NumPy and matplotlib are now in the standard `python`, with figures shown in desktop windows. They are fetched only when first used.
 - On a first visit, programs such as Configure, Edit, Geany and WebDog open a little sooner: the files each needs to start are fetched together rather than one after another.
+- In Chrome and other Chromium browsers, large programs such as Geany, WebDog and Python start sooner after the first visit: the browser keeps them compiled between visits.
 - Geany and Mousepad are less than half their former size and open their windows sooner, by a quarter of a second or more on a first start.
 - WebDog lays out large pages much faster, and fills many gaps in layout, styles and scripts: fixed boxes stay put while scrolling, animations are more complete, styles apply to inline SVG pictures, check boxes and radio buttons keep their state as web pages expect, and hidden frames load.
 - Games: Quake II (Yamagi Quake II, with your own game data, and its music from your own tracks), and Vanilla Conquer, which runs the engines of two classic strategy games of 1995 and 1996 with your own game data.
@@ -40,8 +45,11 @@ Not yet released. This section is not shown on the public page.
 
 - The Linux compatibility layer (offered to users in the `linux` group) now carries a set of ready-to-use tools without needing `apt`: `man` with manual pages, `htop`, and gcc for compiling C, as well as the libraries X programs need.
 - Linux programs can run OSSys's own commands, such as `sed` or `ls`, so their scripts and makefiles work.
-- Linux programs are confined: they, and anything they start, can reach only what the compatibility layer allows.
+- Linux programs, and anything they start, run apart from the rest of the system: they see only their own processes and terminals. They can still read and write your home folder.
 - X programs under Linux start in about a tenth of a second instead of a second, using a ready-made font cache.
+- Linux programs can share memory with each other (shared mappings, `shm_open`, System V shared memory, process-shared locks), but never with programs outside the group they were started in.
+- apt runs confined as a Linux program does, refuses an old or forged index and any path outside ~/linux, and keeps Debian's signed index (about 10 MB more in ~/linux/var/lib/apt).
+- Linux and RISC OS programs can no longer change your start-up files in `!Boot` or see your suspended sessions and recovery copies, cannot send keys to other X programs' windows, and their windows are marked with their system's name.
 
 ### RISC OS programs
 

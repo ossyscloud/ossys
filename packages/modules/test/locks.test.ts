@@ -180,4 +180,47 @@ describe("shared regions", () => {
     expect(regions.create(-1)).toEqual({ ok: false, error: "invalid" });
     expect(new Regions(undefined).create(8)).toEqual({ ok: false, error: "unsupported" });
   });
+
+  it("keep regions, names, keys and System V's segments within the caller's scope, and free them at the last detach or with the scope", () => {
+    const regions = new Regions(new SharedArrayBuffer(64 * 1024, { maxByteLength: 1 << 20 }));
+    const tree = { name: "linux-x86_64" }, other = { name: "linux-x86_64" };
+    const inTree = { ...caller(5).c, confined: tree } as Caller, inOther = { ...caller(6).c, confined: other } as Caller, native = caller(7).c;
+    const value = <T,>(r: { ok: boolean; value?: unknown; error?: string }) => { if (!r.ok) throw new Error(r.error); return r.value as T; };
+    // A token opens a region only within its own scope.
+    const mine = value<SyncRegionImpl & { drop(): void }>(regions.create(64, inTree));
+    const token = mine.token(inTree) as string;
+    expect(regions.open(token, inTree).ok).toBe(true);
+    expect(regions.open(token, inOther)).toEqual({ ok: false, error: "not-found" });
+    expect(regions.open(token, native)).toEqual({ ok: false, error: "not-found" });
+    expect(regions.scopeOf(inTree).name).not.toBe(regions.scopeOf(inOther).name);
+    // Keyed regions: the same within a scope, another in another; one kept stays without a handle until unkeep.
+    const k1 = value<SyncRegionImpl>(regions.keyed("f:1:2", 100, false, inTree)), k2 = value<SyncRegionImpl>(regions.keyed("f:1:2", 50, false, inTree));
+    expect((k2.place(inTree) as SyncRegionPlace).id).toBe((k1.place(inTree) as SyncRegionPlace).id);
+    expect((value<SyncRegionImpl>(regions.keyed("f:1:2", 100, false, inOther)).place(inOther) as SyncRegionPlace).id).not.toBe((k1.place(inTree) as SyncRegionPlace).id);
+    const kept = value<SyncRegionImpl & { drop(): void }>(regions.keyed("shm", 16, true, inTree)), id = (kept.place(inTree) as SyncRegionPlace).id;
+    kept.drop();
+    expect((value<SyncRegionImpl>(regions.keyed("shm", 16, false, inTree)).place(inTree) as SyncRegionPlace).id).toBe(id);
+    // System V: by key within the scope; another scope's id is EINVAL.
+    const seg = value<number>(regions.shmGet(0x5ee, 10000, 0o1600, inTree));
+    expect(regions.shmGet(0x5ee, 0, 0, inTree)).toEqual({ ok: true, value: seg });
+    expect(regions.shmGet(0x5ee, 0, 0o3600, inTree)).toEqual({ ok: false, error: "exists" });
+    expect(regions.shmGet(0x5ee, 0, 0, inOther)).toEqual({ ok: false, error: "not-found" });
+    expect(regions.shmAttach(seg, true, inOther)).toEqual({ ok: false, error: "invalid" });
+    expect(regions.shmAttach(seg, true, native)).toEqual({ ok: false, error: "invalid" });
+    expect(regions.shmList(inOther)).toEqual([]);
+    expect(regions.shmList(inTree)).toEqual([seg]);
+    const at = value<SyncRegionImpl & { drop(): void }>(regions.shmAttach(seg, true, inTree));
+    expect((at.place(inTree) as SyncRegionPlace).size).toBe(12288);
+    expect(value<{ size: number; attached: number }>(regions.shmStat(seg, inTree))).toMatchObject({ size: 10000, attached: 1, cpid: 5, removed: false });
+    regions.shmSet(seg, 0o400, inTree);
+    expect(regions.shmAttach(seg, true, inTree)).toEqual({ ok: false, error: "access" });
+    // Removed while attached: the key is free at once, the segment goes with its last attachment, and its memory with it.
+    const before = regions.inUse;
+    expect(regions.shmRemove(seg, inTree).ok).toBe(true);
+    expect(regions.shmGet(0x5ee, 0, 0, inTree)).toEqual({ ok: false, error: "not-found" });
+    expect(regions.inUse).toBe(before);
+    at.drop();
+    expect(regions.shmList(inTree)).toEqual([]);
+    expect(regions.inUse).toBe(before - (REGION_HEADER + 12288));
+  });
 });

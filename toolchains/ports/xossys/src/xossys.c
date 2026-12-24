@@ -73,6 +73,12 @@
 #include "selection.h"
 #include "property.h"
 #include "privates.h"
+#include "extnsionst.h"
+#include <stddef.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <X11/extensions/XIproto.h>
+#include <X11/extensions/xtestproto.h>
 #include <X11/fonts/fontstruct.h>
 #include "host.h"
 
@@ -1691,6 +1697,80 @@ void InitOutput(ScreenInfo *pScreenInfo, int argc, char **argv) {
   KdInitOutput(pScreenInfo, argc, argv);
 }
 
+/* ---- Clients of confined programs ----------------------------------------------------------------------
+   A confined personality's program (a Linux program run by Blink) reaches this server only through the Net module,
+   which gives its connection the peer name "\0ossys-confined:<personality>" (an abstract name no listener has, so it
+   cannot be mistaken for anyone's). Such a client may not make input for other clients: XTEST's fake input and
+   grabs, events of input sent to another client's window (or to the pointer's or the focus's window), and XInput's
+   sent extension events are refused (BadAccess). What it may still do, as any X client: read other windows' contents
+   (GetImage) and select their events, which only an X server of its own would stop. */
+#define CONFINED_PEER "ossys-confined:"
+static DevPrivateKeyRec confined_key;
+static int (*xtest_proc)(ClientPtr), (*xtest_swapped)(ClientPtr), (*xi_proc)(ClientPtr), (*xi_swapped)(ClientPtr);
+static int (*send_event_proc)(ClientPtr), (*send_event_swapped)(ClientPtr);
+
+static Bool confined_client(ClientPtr c) { return dixLookupPrivate(&c->devPrivates, &confined_key) != NULL; }
+
+static void note_client(CallbackListPtr *list, void *data, void *call) {
+  ClientPtr c = ((NewClientInfoRec *)call)->client;
+  struct sockaddr_un a;
+  socklen_t n = sizeof a;
+  int fd;
+  if (c->clientState != ClientStateInitial || (fd = GetClientFd(c)) < 0) return;
+  memset(&a, 0, sizeof a);
+  if (getpeername(fd, (struct sockaddr *)&a, &n) == 0 && n > offsetof(struct sockaddr_un, sun_path) + sizeof CONFINED_PEER - 1 &&
+      a.sun_path[0] == 0 && !memcmp(a.sun_path + 1, CONFINED_PEER, sizeof CONFINED_PEER - 1))
+    dixSetPrivate(&c->devPrivates, &confined_key, (void *)1);
+}
+
+/* (Only XTEST's version may be asked for.) */
+static int xtest_guard(ClientPtr c, int (*proc)(ClientPtr)) {
+  if (confined_client(c) && c->req_len >= 1 && ((xReq *)c->requestBuffer)->data != X_XTestGetVersion) return BadAccess;
+  return proc(c);
+}
+static int guard_xtest(ClientPtr c) { return xtest_guard(c, xtest_proc); }
+static int guard_xtest_swapped(ClientPtr c) { return xtest_guard(c, xtest_swapped); }
+
+static int xi_guard(ClientPtr c, int (*proc)(ClientPtr)) {
+  if (confined_client(c) && c->req_len >= 1 && ((xReq *)c->requestBuffer)->data == X_SendExtensionEvent) return BadAccess;
+  return proc(c);
+}
+static int guard_xi(ClientPtr c) { return xi_guard(c, xi_proc); }
+static int guard_xi_swapped(ClientPtr c) { return xi_guard(c, xi_swapped); }
+
+/* SendEvent of a key, button or motion event to a window that is not the client's own. */
+static int send_event_guard(ClientPtr c, int (*proc)(ClientPtr)) {
+  if (confined_client(c) && c->req_len == bytes_to_int32(sizeof(xSendEventReq))) {
+    xSendEventReq *stuff = (xSendEventReq *)c->requestBuffer;
+    Window dest = stuff->destination;
+    int type = stuff->event.u.u.type & 0177;
+    if (c->swapped) dest = ((dest & 0xffu) << 24) | ((dest & 0xff00u) << 8) | ((dest >> 8) & 0xff00u) | (dest >> 24);
+    if (type >= KeyPress && type <= MotionNotify && (dest == PointerWindow || dest == InputFocus || CLIENT_ID(dest) != c->index)) return BadAccess;
+  }
+  return proc(c);
+}
+static int guard_send_event(ClientPtr c) { return send_event_guard(c, send_event_proc); }
+static int guard_send_event_swapped(ClientPtr c) { return send_event_guard(c, send_event_swapped); }
+
+/* Each generation: the key, the callback, and the requests wrapped (the extensions are set up by now). */
+static void guard_confined(void) {
+  ExtensionEntry *e;
+  if (!dixRegisterPrivateKey(&confined_key, PRIVATE_CLIENT, 0) || !AddCallback(&ClientStateCallback, note_client, NULL))
+    FatalError("Xossys: cannot mark confined clients\n");
+  if (ProcVector[X_SendEvent] != guard_send_event) {
+    send_event_proc = ProcVector[X_SendEvent]; ProcVector[X_SendEvent] = guard_send_event;
+    send_event_swapped = SwappedProcVector[X_SendEvent]; SwappedProcVector[X_SendEvent] = guard_send_event_swapped;
+  }
+  if ((e = CheckExtension(XTestExtensionName)) && ProcVector[e->base] != guard_xtest) {
+    xtest_proc = ProcVector[e->base]; ProcVector[e->base] = guard_xtest;
+    xtest_swapped = SwappedProcVector[e->base]; SwappedProcVector[e->base] = guard_xtest_swapped;
+  }
+  if ((e = CheckExtension(INAME)) && ProcVector[e->base] != guard_xi) {
+    xi_proc = ProcVector[e->base]; ProcVector[e->base] = guard_xi;
+    xi_swapped = SwappedProcVector[e->base]; SwappedProcVector[e->base] = guard_xi_swapped;
+  }
+}
+
 void InitInput(int argc, char **argv) {
   KdKeyboardInfo *ki;
   KdPointerInfo *pi;
@@ -1709,6 +1789,7 @@ void InitInput(int argc, char **argv) {
   KdAddPointer(pi);
   KdInitInput();
   RegisterBlockAndWakeupHandlers(no_block, wakeup, NULL);
+  guard_confined();
 }
 
 void CloseInput(void) {

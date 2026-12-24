@@ -37,6 +37,12 @@ beforeAll(async () => {
     name: "tst", title: "Test programs", version: "0.1.0", kind: "confined", launch: ["/bin/cbash"], recognise: [{ suffix: [",zzz"] }],
     reach: { interfaces: ["ossys:kernel/process"], files: { "/home": "rw", "/home/ro": "ro" }, starts: ["/bin/cbash", "/bin/cat"] },
   })));
+  // A second, for the rules every confined program is held to (ADR 0108): /home and /proc and /dev/pts in its reach, every program in /bin.
+  await put("bin/cbash2", Uint8Array.from([...readFileSync(new URL("bin/bash", out)), 0, section.length, ...enc.encode("\x0dossys.confinetsp")]), 0o755);
+  await put("usr/lib/personalities/tsp.json", enc.encode(JSON.stringify({
+    name: "tsp", title: "Test programs 2", version: "0.1.0", kind: "confined", launch: ["/bin/cbash2"], recognise: [{ suffix: [",zzy"] }],
+    reach: { interfaces: ["ossys:kernel/process"], files: { "/home": "rw", "/proc": "ro", "/dev/ptmx": "rw", "/dev/pts": "rw" }, starts: ["/bin"] },
+  })));
   await put("etc/secret", enc.encode("secret\n"));
   await put("home/mine", enc.encode("mine\n"));
   expect((await s.root.symlinkAtAsync("/etc/secret", "home/link")).ok).toBe(true);
@@ -70,7 +76,7 @@ describe("/proc seen from bash and coreutils", () => {
     const [uptime, load, version] = (await bash("cat /proc/uptime /proc/loadavg /proc/version")).trim().split("\n");
     expect(uptime).toMatch(/^\d+\.\d\d \d+\.\d\d$/);
     expect(load).toMatch(/^\d+\.\d\d \d+\.\d\d \d+\.\d\d \d+\/\d+ \d+$/);
-    expect(version).toMatch(/^OSSys version 0\.7\.14 \(ossys@browser\) \(wasm32\) #1 /);
+    expect(version).toMatch(/^OSSys version 0\.7\.16 \(ossys@browser\) \(wasm32\) #1 /);
     // A file of size 0 with content: wc counts what is read, and cat and head cope.
     expect(Number(await bash("wc -c < /proc/uptime"))).toBeGreaterThan(8);
     expect(Number(await bash("wc -c /proc/loadavg | cut -d' ' -f1"))).toBeGreaterThan(14);
@@ -208,4 +214,31 @@ describe("a confined program", () => {
     // The same, unconfined.
     expect(await bash("cat /etc/secret /home/link; echo x > /home/ro/new && cat /home/ro/new")).toBe("secret\nsecret\nx\n");
   }, 60_000);
+
+  it("may not change /home/!Boot by any spelling, link or rename, nor see its sessions and Recovery; sees and signals only its own tree; opens no other terminal", async () => {
+    for (const d of ["home/!Boot", "home/!Boot/snapshots", "home/!Boot/Recovery"]) await s.root.createDirAtAsync(d, 0o755);
+    for (const [path, text] of [["home/!Boot/!Run", "echo run\n"], ["home/!Boot/Recovery/doc", "kept\n"]]) {
+      const f = await s.root.openAtAsync(path!, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+      if (!f.ok) throw new Error(f.error);
+      await f.value.writeAsync(new TextEncoder().encode(text));
+      await f.value.dropAsync();
+    }
+    expect((await s.root.symlinkAtAsync("/home/!Boot", "home/bootlink")).ok).toBe(true);
+    const held = await bash([
+      // (Another entry into the same personality, and a pseudo-terminal of an unconfined program's, not its session's.)
+      "/bin/cbash2 -c 'sleep 20' & other=$!",
+      "/bin/python -c 'import os,time; m,s=os.openpty(); print(os.ttyname(s), flush=True); time.sleep(20)' > /tmp/pty.txt 2>&1 & py=$!",
+      "for i in $(seq 1 50); do [ -s /tmp/pty.txt ] && break; sleep 0.2; done; pty=$(cat /tmp/pty.txt)",
+      `/bin/cbash2 -c 'echo x > "/home/!Boot/!Run"; echo x > "/home/!BOOT/new"; echo x > /home/bootlink/new2; mv "/home/!Boot" /home/b2; ls -A "/home/!Boot"; cat "/home/!Boot/Recovery/doc";
+        sleep 20 & mine=$!; kill -0 $mine && echo own child; test -d /proc/$mine && echo its own in /proc; kill -0 '$other' || echo not the other; test -d /proc/'$other' || echo nor in /proc;
+        timeout 2 cat '"$pty"'; ls /dev/pts; kill $mine' 2>&1`,
+      "ls $pty; kill $other $py",
+    ].join("\n"));
+    expect(held.split("\n")).toEqual([
+      expect.stringMatching(/!Boot\/!Run: Read-only file system$/), expect.stringMatching(/!BOOT\/new: Read-only file system$/), expect.stringMatching(/bootlink\/new2: Read-only file system$/),
+      expect.stringMatching(/^mv: cannot move .*Read-only file system$/), "'!Run'", expect.stringMatching(/^cat: .*Recovery\/doc.*: No such file or directory$/),
+      "own child", "its own in /proc", expect.stringMatching(/kill: \(\d+\) - No such process$/), "not the other", "nor in /proc",
+      expect.stringMatching(/^cat: \/dev\/pts\/\d+: No such file or directory$/), expect.stringMatching(/^\/dev\/pts\/\d+$/), "",
+    ]);
+  }, 90_000);
 });

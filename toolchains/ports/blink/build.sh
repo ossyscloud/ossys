@@ -85,6 +85,16 @@
 #   write-roots          creating a file where a directory is missing was EROFS (the last root, read-only, said so
 #                        after the first said ENOENT): now ENOENT, so a program makes the directory and tries again
 #                        (git clone failed at its first reflog, tmux at its socket)
+#   x86-shared-memory    memory shared between the Linux programs of one confinement tree (src/shm.c, ours, ISC as
+#                        Blink; ADR 0109): mmap(MAP_SHARED) of anonymous memory, of /dev/zero and of files, /dev/shm
+#                        (a directory of the tree's own under /tmp), System V's shmget, shmat, shmdt and shmctl, and
+#                        futexes in shared memory across processes. Each shared page is a page of a region of
+#                        OSSys's shared buffer (the Sync module's, kept within the tree's scope) whose entry has
+#                        PAGE_U clear, so that only an access that fails the test every access makes comes to
+#                        shm.c (nothing is added to an access to private memory); an instruction that touches one
+#                        works on a copy of the page under the tree's lock and writes back what it changed at its
+#                        end (CommitStash), so it is atomic. Blink made each shared page a host mmap of its own,
+#                        shared with nobody on OSSys
 #
 # Blink's own JIT writes x86-64 or Arm64 machine code, so here it is off; src/wasmjit.c (compiled in with -DWASMJIT,
 # linked with ossys-cc -ossys-jit, ossys/code.h) translates hot runs of instructions to WebAssembly instead.
@@ -95,7 +105,7 @@ up_to_date blink "$repo/.cache/sysroot-threads/.built-from" "$here"/patches/*.pa
 commit=4dfd6160ee6f668dc0b86efe5f70f799e384603e
 src="$(fetch https://github.com/jart/blink/archive/$commit.tar.gz ca3d723eed4bee7f0349c3dda0cb2a8d9941f888b117a75b2fb4964239a45d65)"
 cd "$src"
-cp "$here"/src/wasmjit.c "$here"/src/wasmjit.h blink/
+cp "$here"/src/wasmjit.c "$here"/src/wasmjit.h "$here"/src/shm.c "$here"/src/shm.h blink/
 for p in "$here"/patches/*.patch; do patch -p1 -s < "$p"; done
 
 cat > config.h <<'EOF'
@@ -187,7 +197,7 @@ Blink, the x86-64 Linux emulator: https://github.com/jart/blink at commit $commi
 (https://github.com/jart/blink/archive/$commit.tar.gz, SHA-256
 ca3d723eed4bee7f0349c3dda0cb2a8d9941f888b117a75b2fb4964239a45d65). ISC licence (LICENSE); its bundled zlib under
 zlib's licence. Built for OSSys by ossys/build.sh with threads, with the changes in ossys/patches (each says why)
-and our translator to WebAssembly, ossys/src (ISC licence, as Blink),
+and our translator to WebAssembly and shared memory, ossys/src (ISC licence, as Blink),
 linked with musl (/usr/share/doc/musl); Asyncify and a loop check for signals added after linking (ossys-cc).
 EOT
 mark_built blink
