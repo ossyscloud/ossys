@@ -71,6 +71,7 @@ Not yet released. This section is not shown on the public page.
 - Suspending without a key (for example, offline or without sign-in) now keeps the session's windows and programs instead of failing, and says which files could not be kept.
 - Programs that load libraries while running (Quake II, for one) now carry on after a resume.
 - Suspending a program with a thread asleep no longer fails from time to time.
+- If some programs cannot be frozen at the moment you suspend, Suspend now stops and lists them all in one window, so you can cancel, try again, or suspend anyway, with each listed program first asking you to save your work.
 
 ### Under the bonnet
 

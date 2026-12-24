@@ -247,7 +247,7 @@ const RESUME: readonly Stage[] = [
  * dimmed behind it, and taking no clicks meanwhile): "starting <name>" from the moment the programs are frozen,
  * "writing <done> <total>" as the Filer writes the files, "uploading" while it waits for the snapshot's upload, the bar
  * saying how far (`home`: where /home is kept, and the bytes it had still to save then);
- * "failed <why>" puts the reason in its place, with OK: the session carries on.
+ * "failed <why>" puts the reason in its place, with OK: the session carries on; "asking" takes the card away.
  */
 let waitingFor = "";
 let suspendBar: Bar | null = null;
@@ -256,6 +256,8 @@ let suspendHome = "";
 const saved = { sent: 0, left: 0, from: 0 };
 const uploaded = (): number => { const sent = saved.sent - saved.from; return sent + saved.left > 0 ? sent / (sent + saved.left) : 0; };
 export function waiting(word: string, home?: { provider: string; unsaved: number }): void {
+  // ("asking": the Wimp asks about programs it could not freeze, the desktop uncovered meanwhile.)
+  if (word === "asking") { suspendBar = null; document.getElementById("suspend-wait")?.remove(); return; }
   styled();
   if (word.startsWith("starting")) { waitingFor = word.slice(9); suspendBar = null; }
   let box = document.getElementById("suspend-wait");

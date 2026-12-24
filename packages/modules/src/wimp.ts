@@ -135,7 +135,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.42.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.42.3", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.37.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -210,6 +210,8 @@ export default {
       groups = new Map<string, string>();
       /** Whether the owner is asked before the window closes (and so before the session ends). */
       asks = false;
+      /** For the Wimp's own form (Suspend's question, `askRefused`): takes its buttons and its closing, which its owner never hears of. */
+      answer: ((button: string) => void) | null = null;
       /** Whether the window keeps its size (set-fixed): such a window is never a tab. */
       fixed = false;
       /** For a Terminal window (not a console): the shell on it does not outlive it (endSession). */
@@ -1119,6 +1121,7 @@ export default {
         }
         const win = windows.get(e.id);
         if (!win) return;
+        if (win.answer && (e.type === "form-button" || e.type === "window-close-request" || e.type === "window-closed")) { win.answer(e.type === "form-button" ? e.name : "cancel"); return; }
         if (e.type === "window-close-request") {
           // The owner is asked, but not waited for: if it does not even collect the question, it
           // is stuck, and the window goes.
@@ -1465,7 +1468,7 @@ export default {
      * snapshot is kept: null if there are none, or the account's key could not be had, or nothing could be frozen
      * (each is then started again from its command line, `why` saying so).
      */
-    const freezeShells = async (shells: Map<number, Window>, programs: Set<number>, servers: Map<number, { name: string }> = new Map()): Promise<{ api: CheckpointApi; held: Held; key: Uint8Array; screens: Record<string, string> } | { why: string } | null> => {
+    const freezeShells = async (shells: Map<number, Window>, programs: Set<number>, servers: Map<number, { name: string }> = new Map(), ask = false): Promise<{ api: CheckpointApi; held: Held; key: Uint8Array; screens: Record<string, string> } | { why: string } | { refused: number[] } | null> => {
       if (shells.size === 0 && programs.size === 0) return null;
       const key = await snapshotKey(ctx.host);
       if (typeof key === "string") return { why: key };
@@ -1487,6 +1490,10 @@ export default {
         await new Promise((r) => setTimeout(r, FREEZE_AGAIN_MS));
         held = await freeze();
       }
+      // (`ask`, a suspend: desktop programs promised to resume exactly and refused even so are not left to be started
+      // again unsaid. Nothing is held while the user is asked.)
+      const refused = held.again.filter((a) => programs.has(a.pid)).map((a) => a.pid);
+      if (ask && refused.length) { held.release(true); return { refused }; }
       if (held.exact.length === 0) { held.release(true); return { why: held.again[0]?.why ?? "nothing could be frozen" }; }
       for (const a of held.again) ctx.log(`suspend: ${programs.has(a.pid) ? "the program" : servers.has(a.pid) ? "the service's process" : "the shell"} ${a.pid} will be started again: ${a.why}`);
       for (const l of held.exact.flatMap((t) => t.lost)) ctx.log(`suspend: pid ${l.pid} is left out, and will not resume: ${l.why}`);
@@ -1702,12 +1709,38 @@ export default {
      * the frozen processes carry on as soon as they are written (the Filer keeps the files after), and the
      * session goes on. One at a time.
      */
-    const keepSession = async (name: string, ends: boolean): Promise<Result<boolean, DesktopError>> => {
+    const keepSession = async (name: string, ends: boolean, caller?: Caller): Promise<Result<boolean, DesktopError>> => {
       if (keeping) return ok(false);
       keeping = true;
-      try { return await keepingSession(name, ends); } finally { keeping = false; }
+      try { return await keepingSession(name, ends, caller); } finally { keeping = false; }
     };
-    const keepingSession = async (name: string, ends: boolean): Promise<Result<boolean, DesktopError>> => {
+    /**
+     * Suspend's question when desktop programs it promised would resume exactly are refused even after the retries (the
+     * owner's decision of 24 Dec 2026): one form, in the Suspend form's style, naming them all, everything carrying on
+     * meanwhile. A program that ends leaves the list; once none is left the suspend goes on ("again"). The button pressed
+     * ("cancel", "again", "anyway") and the programs still listed.
+     */
+    const askRefused = (refused: number[], names: Map<number, string>, caller: Caller) => new Promise<{ button: string; left: Set<number> }>((resolve) => {
+      const left = new Set(refused), win = new Window(who(caller));
+      const label = (text: string) => ({ kind: "label" as const, name: "", label: text, value: "", options: [] as string[] });
+      const controls = () => [
+        label(left.size === 1 ? "This program could not be frozen just now:" : "These programs could not be frozen just now:"),
+        ...[...left].map((pid) => label(`${names.get(pid) ?? pid}: would be started again when the session is resumed, losing its unsaved work`)),
+        label("Suspend anyway asks each to save its work first. Or try again in a moment."),
+        ...[["cancel", "Cancel"], ["again", "Try again"], ["anyway", "Suspend anyway"]].map(([name, text]) => ({ kind: "button" as const, name: name!, label: text!, value: "", options: [] as string[] })),
+      ];
+      const watch = setInterval(() => void procs.listAsync().then((tasks) => {
+        const was = left.size;
+        for (const pid of left) if (!tasks.some((t) => t.pid === pid)) left.delete(pid);
+        if (left.size === 0) win.answer?.("again");
+        else if (left.size < was) display?.send({ type: "window-controls", id: win.number, controls: controls() });
+      }, () => {}), 500);
+      win.kind = "form";
+      win.answer = (button) => { win.answer = null; clearInterval(watch); win.shut(true); resolve({ button, left }); };
+      register(win, "Suspend session", caller);
+      display?.send({ type: "window-open", id: win.number, title: "Suspend session", kind: "form", controls: controls() });
+    });
+    const keepingSession = async (name: string, ends: boolean, caller?: Caller): Promise<Result<boolean, DesktopError>> => {
       if (!display) return err("no-display");
       filesUnkept = "";
       const state = (value: string) => { if (ends) display?.send({ type: "option", name: "system.suspend-state", value }); else if (value.startsWith("failed")) ctx.log(`checkpoint: ${value}`); };
@@ -1719,7 +1752,7 @@ export default {
       // (The desktop programs to be frozen exactly are not asked before closing: they keep what they hold.)
       const looked = await suspendPlan();
       const api = looked.programs.size || looked.shells.size ? await checkpoint() : "";
-      const plan = typeof api === "string" ? looked : await suspendPlan(api);
+      let plan = typeof api === "string" ? looked : await suspendPlan(api);
       // (Nor what runs in a Terminal's shell that is to be frozen: an X server there, asked, would end with its clients.)
       // (Nor a service frozen with the programs connected to it: the X server's windows are its clients'.)
       if (ends && !(await askQuit(new Set([...plan.programs, ...plan.inShells, ...[...plan.servers.values()].flatMap((v) => v.pids)])))) return ok(false);
@@ -1728,7 +1761,20 @@ export default {
       // The Terminal windows' shells and the desktop programs, frozen exactly where they can be and held at rest until
       // the snapshot is kept; the page gives each shell's screen, and what it has of each program's
       // windows, which go into the sealed snapshot, not session.json.
-      const frozen = await freezeShells(plan.shells, plan.programs, plan.servers);
+      let frozen = await freezeShells(plan.shells, plan.programs, plan.servers, ends && !!caller);
+      // Programs promised to resume exactly that would not freeze: the user is asked, in one form, with the desktop
+      // uncovered. Anyway: each listed is asked to quit as Log out asks (one cancelling stops the suspend), and is started
+      // again. Then planned afresh (what ended meanwhile is gone from it) and frozen again.
+      for (let anyway = new Set<number>(); frozen && "refused" in frozen;) {
+        state("asking");
+        const answer = await askRefused(frozen.refused, new Map(plan.report.map((t) => [t.pid, t.name])), caller!);
+        if (answer.button === "cancel" || (answer.button === "anyway" && !(await askQuit(new Set(), answer.left)))) return ok(false);
+        if (answer.button === "anyway") anyway = new Set([...anyway, ...answer.left]);
+        plan = await suspendPlan(typeof api === "string" ? undefined : api);
+        for (const pid of anyway) plan.programs.delete(pid);
+        state(`starting ${name}`);
+        frozen = await freezeShells(plan.shells, plan.programs, plan.servers, true);
+      }
       const exact = frozen && "held" in frozen ? frozen : null;
       if (frozen && "why" in frozen) ctx.log(`suspend: the Terminal windows' shells and the desktop programs will be started again: ${frozen.why}`);
       const trees = exact ? exact.held.exact.map((t) => ({ pid: t.root, window: plan.shells.get(t.root)?.number ?? 0 })) : [];
@@ -1825,12 +1871,12 @@ export default {
     let part: CheckpointPart | undefined;
     const pages = new Map<number, unknown>();
     const requestQuit = (): boolean | Promise<boolean> => askQuit(new Set());
-    const askQuit = (except: ReadonlySet<number>): boolean | Promise<boolean> => {
+    const askQuit = (except: ReadonlySet<number>, only?: ReadonlySet<number>): boolean | Promise<boolean> => {
       // Ask each program that has a window which asks before closing. Nobody is waited
       // for longer than a stuck program is ever allowed.
       // (And whoever watches every option, which is the Filer keeping the user's Choices: it writes what waits to be
-      // written before agreeing.)
-      const owners = new Set([...[...windows.values()].filter((w) => w.asks && !except.has(w.owner)).map((w) => w.owner), ...[...optionWatches].filter((w) => w.names.includes("*")).map((w) => w.owner)]);
+      // written before agreeing. `only`: those programs alone, Suspend anyway's.)
+      const owners = new Set([...[...windows.values()].filter((w) => w.asks && !except.has(w.owner) && (!only || only.has(w.owner))).map((w) => w.owner), ...only ? [] : [...optionWatches].filter((w) => w.names.includes("*")).map((w) => w.owner)]);
       if (owners.size === 0) return true;
       return new Promise<boolean>((resolve) => {
         const waiting = new Set(owners);
@@ -2443,7 +2489,7 @@ export default {
             const api = await checkpoint();
             return ok((await suspendPlan(typeof api === "string" ? undefined : api)).report);
           },
-          suspend: (name) => keepSession(name, true),
+          suspend: (name, caller) => keepSession(name, true, caller),
           async resumeTerminals(name, caller) {
             if (!display) return err("no-display");
             if (!SESSION_NAME.test(name)) return err("invalid");

@@ -1145,6 +1145,99 @@ test("with no key, Suspend keeps the session without its files in memory, saying
   }
 });
 
+// Programs promised to resume exactly that will not freeze even after the retries (freezetest run as an application's
+// !RunImage, told to wait where its list names nothing): Suspend stops and asks, in one form naming them all.
+test("Suspend stops and asks in one form when programs will not freeze: Cancel leaves them running, Try again lists those still busy, Suspend anyway has each asked first and started again at the resume, the rest exact", async ({ page }) => {
+  test.setTimeout(240_000);
+  const dropbox = new FakeDropbox();
+  const server = await dropbox.listen(4193);
+  try {
+    const at = "http://localhost:4193";
+    await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
+    await boot(page);
+    const connect = page.locator(".window.ask-open");
+    await expect(connect).toContainText("Connect this browser to it?", { timeout: 30_000 });
+    const popup = page.waitForEvent("popup");
+    await connect.locator("button", { hasText: "Connect" }).click();
+    await popup;
+    await expect.poll(() => dropbox.text("/!Boot/Choices/Desktop.json") ?? null, { timeout: 30_000 }).toMatch(/^\{/);
+    const term = await openTerminal(page);
+    expect(await sh(page, term, "for a in A B; do d='/tmp/proj/!Busy'$a; mkdir -p $d && cp /bin/posix/freezetest $d/'!RunImage' && printf '#!/bin/sh\\nexec %s/!RunImage\\n' $d > $d/'!Run' && chmod +x $d/*; done; echo shell-$$")).toMatch(/^shell-\d+\n$/);
+    const shell = /shell-(\d+)/.exec((await textOf(term).textContent()) ?? "")![1]!;
+    const busy = (name: string) => page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: new RegExp(`^${name}$`) }) });
+    for (const name of ["BusyA", "BusyB"]) {
+      // (A viewer of its own each time, over the form the first opened.)
+      await term.locator("textarea").focus();
+      expect(await sh(page, term, "filer open /tmp/proj")).toBe("");
+      await item(viewer(page, "/tmp/proj"), `!${name}`).dblclick();
+      await busy(name).locator('input[data-name="text"]').fill(`text of ${name}`, { timeout: 30_000 });
+      await viewer(page, "/tmp/proj").locator(".close").dispatchEvent("click");
+      await expect(viewer(page, "/tmp/proj")).toHaveCount(0);
+    }
+    await term.locator("textarea").focus();
+    const pids = await sh(page, term, "pgrep -x BusyA; pgrep -x BusyB");
+    expect(pids).toMatch(/^\d+\n\d+\n$/);
+    // Both wait where their list names nothing.
+    // (Pressed where they are, under the windows that cover them.)
+    for (const name of ["BusyA", "BusyB"]) await busy(name).locator('button[data-name="stall"]').dispatchEvent("click");
+    await term.locator("textarea").focus();
+    expect(await sh(page, term, "ls -1 /tmp/stall-*")).toBe("/tmp/stall-BusyA\n/tmp/stall-BusyB\n");
+    const form = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Suspend session" }) });
+    const question = form.filter({ hasText: "could not be frozen just now" });
+    const suspend = async () => {
+      await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
+      await page.locator('.menu .entry[data-text="Suspend..."]').click();
+      await expect(form).toContainText("BusyA: resumes as it is", { timeout: 20_000 });
+      await form.locator("input").first().fill("Busy");
+      await form.locator("button", { hasText: "Suspend" }).click();
+    };
+    // One form names both, the desktop uncovered; Cancel: nothing suspended, both running with their text.
+    await suspend();
+    await expect(question).toContainText("BusyA: would be started again when the session is resumed, losing its unsaved work", { timeout: 30_000 });
+    await expect(question).toContainText("BusyB: would be started again");
+    await expect(question).toHaveCount(1);
+    await expect(page.locator("#suspend-wait")).toHaveCount(0);
+    await question.locator("button", { hasText: "Cancel" }).click();
+    await expect(question).toHaveCount(0);
+    for (const name of ["BusyA", "BusyB"]) await expect(busy(name).locator('input[data-name="text"]')).toHaveValue(`text of ${name}`);
+    await term.locator("textarea").focus();
+    expect(await sh(page, term, "pgrep -x BusyA; pgrep -x BusyB")).toBe(pids);
+    expect(dropbox.text("/!Boot/snapshots/Busy/session.json") ?? null).toBeNull();
+    // Asked again; BusyA comes to rest meanwhile (its file removed in the Terminal, which still takes typing): Try again lists BusyB alone.
+    await suspend();
+    await expect(question).toContainText("BusyB", { timeout: 30_000 });
+    await term.locator("textarea").focus();
+    expect(await sh(page, term, "rm /tmp/stall-BusyA; sleep 1")).toBe("");
+    await question.locator("button", { hasText: "Try again" }).click();
+    await expect(question).toContainText("This program could not be frozen just now:", { timeout: 30_000 });
+    await expect(question).toContainText("BusyB: would be started again");
+    await expect(question).not.toContainText("BusyA");
+    // Suspend anyway: BusyB asks about its text in its own way, and once answered the session is suspended.
+    await question.locator("button", { hasText: "Suspend anyway" }).click();
+    await expect(box(page)).toContainText("Discard the text typed here?", { timeout: 20_000 });
+    await box(page).locator(".buttons button", { hasText: "Discard" }).click();
+    await expect(page.locator("#status")).toHaveText("Session 'Busy' suspended.", { timeout: 60_000 });
+    await expect(page.locator("#sessions .lost")).toContainText("BusyB (started again)");
+    await expect(page.locator("#sessions .lost")).not.toContainText("BusyA");
+    // Resumed: BusyA and the Terminal's shell exactly (the same processes, BusyA's text kept), BusyB started afresh.
+    await page.reload();
+    const chooser = page.locator("#sessions.chooser");
+    await expect(chooser.locator(".list li")).toHaveCount(1, { timeout: 60_000 });
+    await chooser.locator('.buttons button[data-do="resume"]').click();
+    await expect(chooser).toHaveCount(0, { timeout: 90_000 });
+    await expect(busy("BusyA").locator('input[data-name="text"]')).toHaveValue("text of BusyA", { timeout: 30_000 });
+    await expect(busy("BusyB").locator('input[data-name="text"]')).toHaveValue("", { timeout: 30_000 });
+    const again = page.locator('.window[data-kind="terminal"]').filter({ has: page.locator(".title", { hasText: /^Terminal$/ }) });
+    await expect(textOf(again)).toContainText(`shell-${shell}`, { timeout: 30_000 });
+    await again.locator("textarea").focus();
+    const [a, b] = pids.trim().split("\n");
+    expect(await sh(page, again, "echo $$; pgrep -x BusyA")).toBe(`${shell}\n${a}\n`);
+    expect(await sh(page, again, "pgrep -x BusyB")).not.toBe(`${b}\n`);
+  } finally {
+    server.close();
+  }
+});
+
 /** The development server's key for suspended sessions (`DEV_KEY` in packages/desktop/src/sessions.ts), and a file sealed and opened with it as the Wimp seals a session's parts. */
 const devKey = () => crypto.subtle.importKey("raw", Buffer.from("b3NzeXMtZGV2ZWxvcG1lbnQta2V5LW5vdC1zZWNyZXQ", "base64url"), "AES-GCM", false, ["encrypt", "decrypt"]);
 const sealDev = async (text: string, label: string) => {
