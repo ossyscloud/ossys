@@ -49,6 +49,10 @@ describe("What's new: the changelog page", () => {
   it("takes the base's own CHANGELOG.md", () => {
     const html = changelogHtml(readFileSync(new URL("../../../CHANGELOG.md", import.meta.url), "utf8"));
     expect(html).toContain('<h2 id="1.0">');
+    // (Each release within a minor is a part of its own, with its anchor; its groups are a level down.)
+    expect(html).toContain('<h3 id="1.3.5" class="release"><a href="#1.3.5">1.3.5 (19 December 2026)</a></h3>');
+    expect(html).toContain('<h3 id="1.3.0" class="release">');
+    expect(html).toContain("<h4>Storage</h4>");
     expect(html).not.toContain('id="unreleased"');
     expect(inline("**a `b`**")).toBe("<strong>a <code>b</code></strong>");
   });
