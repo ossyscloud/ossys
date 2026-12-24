@@ -66,8 +66,12 @@ function image(): Plugin {
       server.middlewares.use("/img", (req, res, next) => {
         const name = (req.url ?? "").split("?")[0]!.replace(/^\//, "");
         if (!IMAGE_NAME.test(name)) return next();
+        // (A program asked for as WebAssembly, `?wasm`, comes as its contents, which the browser keeps in its HTTP cache
+        // with the engine's compiled code beside it: ADR 0110. A packed one is sent as it is, gzip as its encoding.)
+        const wasm = /[?&]wasm(?:&|$)/.test(req.url ?? "") && name.startsWith("blobs/");
         readFile(join(imageDir, name)).then((bytes) => {
-          res.setHeader("Content-Type", name.endsWith(".json") ? "application/json" : "application/octet-stream");
+          res.setHeader("Content-Type", wasm ? "application/wasm" : name.endsWith(".json") ? "application/json" : "application/octet-stream");
+          if (wasm && name.endsWith(".gzip")) res.setHeader("Content-Encoding", "gzip");
           // Blobs are named by their hash, so they never change; the manifest always might.
           res.setHeader("Cache-Control", name.endsWith(".json") ? "no-cache" : "public, max-age=31536000, immutable");
           res.end(bytes);
@@ -85,6 +89,21 @@ function image(): Plugin {
           res.setHeader("Set-Cookie", `ossys-who=user:1000:1000:${formatGroups(groupsWithoutGate(map))}; Path=/; SameSite=Strict`);
           next();
         }, next);
+      });
+    },
+    // (`vite preview` serves the built img/ as plain files: a program asked for as WebAssembly is answered here, as a
+    // site's server answers it, so that the release build's figures are a site's.)
+    configurePreviewServer(server) {
+      server.middlewares.use("/img", (req, res, next) => {
+        const name = (req.url ?? "").split("?")[0]!.replace(/^\//, "");
+        if (!IMAGE_NAME.test(name) || !name.startsWith("blobs/") || !/[?&]wasm(?:&|$)/.test(req.url ?? "")) return next();
+        readFile(join(server.config.root, server.config.build.outDir, "img", name)).then((bytes) => {
+          for (const [key, value] of Object.entries({ ...isolation, ...csp })) res.setHeader(key, value);
+          res.setHeader("Content-Type", "application/wasm");
+          if (name.endsWith(".gzip")) res.setHeader("Content-Encoding", "gzip");
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+          res.end(bytes);
+        }, () => next());
       });
     },
     generateBundle() {

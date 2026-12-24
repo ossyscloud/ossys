@@ -1231,7 +1231,7 @@ export class Kernel {
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", image as Uint8Array<ArrayBuffer>));
     const key = String.fromCharCode(...digest);
     if (file) this.#files.set(file, key);
-    const r = await this.#cached(key, async () => { const r = await this.#compile(image); return r.ok ? ok({ ...r.value, hash: key }) : r; });
+    const r = await this.#cached(key, async () => { const r = await this.#compile(image, digest); return r.ok ? ok({ ...r.value, hash: key }) : r; });
     if (keep && r.ok) this.#bytes.set(r.value.module, image);
     return r;
   }
@@ -1289,10 +1289,12 @@ export class Kernel {
     return this.#load(image, id, id === undefined);
   }
 
-  async #compile(image: Uint8Array): Promise<Result<Compiled, KernelError>> {
+  async #compile(image: Uint8Array, digest?: Uint8Array): Promise<Result<Compiled, KernelError>> {
     let module: WebAssembly.Module;
     try {
-      module = await WebAssembly.compile(image as Uint8Array<ArrayBuffer>);
+      // (The host's way, where it has one, keeps compiled code across visits; its failing is no answer.)
+      const hex = digest && this.host.compile ? [...digest].map((b) => b.toString(16).padStart(2, "0")).join("") : "";
+      module = await (hex ? this.host.compile!(image, hex).catch(() => WebAssembly.compile(image as Uint8Array<ArrayBuffer>)) : WebAssembly.compile(image as Uint8Array<ArrayBuffer>));
     } catch {
       return err("invalid");
     }

@@ -246,7 +246,7 @@ describe("module manager", () => {
     expect(await modules.runCommandAsync("nonsense", out.value)).toEqual({ ok: false, error: "not-found" });
     // The lent handle is still the caller's afterwards.
     expect(await modules.runCommandAsync("modules", out.value)).toEqual({ ok: true, value: 0 });
-    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.15\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
+    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.16\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
     expect(written()).toMatch(/\d TestFS\s+0\.1\.0\s+kernel\s+ossys:fs\/filesystem@0\.9\.0/);
     expect(written()).toMatch(/\d Echo\s+0\.1\.0\s+kernel\s+-\n/);
 
@@ -593,6 +593,43 @@ describe("processes", () => {
     for (const options of [0, KernelStartOptions.newSession]) expect((await theirs.startAsync("/bin/prog", ["prog"], undefined, "/", await own(), [], options)).ok).toBe(true);
     const list = await procs.listAsync();
     expect(list.map((p) => [p.pid, p.ppid, p.group, p.session])).toEqual([[2, 0, 2, 2], [3, 0, 3, 3], [4, 2, 2, 2], [5, 2, 5, 5]]);
+  });
+
+  it("keys compiled programs by their contents: the same bytes at another path or date are compiled once, changed bytes never reuse", async () => {
+    const { host, procs, client, kernel } = await spawnOne();
+    // (WASI_BINARY with a custom section at its end: two bytes of it changed give another program of the same size.)
+    const marked = (b: number) => new Uint8Array([...WASI_BINARY, 0, 4, 1, 0x78, b, 0]);
+    const files: Record<string, { bytes: Uint8Array; mtime: bigint }> = { "bin/a": { bytes: marked(1), mtime: 1n }, "usr/b": { bytes: marked(1), mtime: 9n }, "home/c": { bytes: marked(1), mtime: 1n } };
+    const writable = (path: string) => path.startsWith("home/");
+    const tree = { openAt: (path: string) => {
+      const f = files[path];
+      if (!f) return { ok: false, error: "noent" };
+      let left: Uint8Array | undefined = f.bytes;
+      return { ok: true, value: {
+        stat: () => ({ ok: true, value: { kind: "regular", size: BigInt(f.bytes.length), mtimeNs: f.mtime, mode: 0o755, ino: BigInt(Object.keys(files).indexOf(path)), dev: 2n, nlink: 1 } }),
+        statFs: () => ({ ok: true, value: { fsType: "t", label: "t", dev: 2n, blockSize: 1, blocks: 0n, free: 0n, available: 0n, files: 0n, filesFree: 0n, nameMax: 255, readOnly: !writable(path) } }),
+        read: () => { const now = left ?? new Uint8Array(); left = undefined; return { ok: true, value: now }; },
+      } };
+    } };
+    expect((await kernel.install({
+      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.9.0"], imports: [] },
+      init: () => ({ exports: { "ossys:fs/fileswitch@0.9.0": { root: () => ({ ok: true, value: tree }) } as never } }),
+    })).ok).toBe(true);
+    // The host's compile is handed the bytes and their SHA-256; one that fails is no answer (the kernel compiles them).
+    const asked: string[] = [];
+    host.compile = (image, hash) => { asked.push(hash); return asked.length === 1 ? WebAssembly.compile(image as Uint8Array<ArrayBuffer>) : Promise.reject(new Error("no")); };
+    const hex = async (b: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", b as Uint8Array<ArrayBuffer>))].map((x) => x.toString(16).padStart(2, "0")).join("");
+    const fs = await client.lookupAsync<FsFilesystem>("ossys:fs/filesystem@0.3");
+    const three = async () => { const out: FsDescriptor[] = []; for (let i = 0; i < 3; i++) { const r = await fs.rootAsync(); if (r.ok) out.push(r.value); } return out; };
+    const start = async (path: string) => (await procs.startAsync(path, ["p"], [], "/", await three(), [], 0)).ok;
+    for (const path of ["/bin/a", "/usr/b", "/home/c"]) expect(await start(path)).toBe(true);
+    expect(asked).toEqual([await hex(marked(1))]);
+    // Rewritten in place with its size and date kept (cp -p): read and hashed again, and compiled as what it now is.
+    files["home/c"]!.bytes = marked(2);
+    expect(await start("/home/c")).toBe(true);
+    expect(asked).toEqual([await hex(marked(1)), await hex(marked(2))]);
+    expect(host.started.at(-1)!.init.module).not.toBe(host.started[0]!.init.module);
+    expect(host.started.slice(0, 3).every((s) => s.init.module === host.started[0]!.init.module)).toBe(true);
   });
 
   it("starts a file a personality recognises as its table says; one turned off refuses new starts and leaves those running", async () => {

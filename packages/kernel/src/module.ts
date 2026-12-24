@@ -563,4 +563,10 @@ export interface KernelHost extends HostServices {
   /** Finds a module's code by name, for RMLoad. Null if there is no such module. */
   loadModule(name: string): Promise<ModuleDefinition | null>;
   log(message: string): void;
+  /**
+   * Compiles a program whose bytes the kernel has read and hashed (`hash`: their SHA-256, in hex), as WebAssembly.compile
+   * would, so that a host may hand the engine the same bytes in a form whose compiled code it keeps across visits. Must
+   * give a module of exactly these bytes, else reject (the kernel then compiles them itself). Absent: WebAssembly.compile.
+   */
+  compile?(image: Uint8Array, hash: string): Promise<WebAssembly.Module>;
 }
