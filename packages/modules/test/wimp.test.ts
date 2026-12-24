@@ -870,7 +870,7 @@ describe("Wimp", () => {
     await put("tmp/.session-files", archive);
     expect(await ask("seal 1 Work")).toBe("1 ");
     const sealed = (await get(`${dir}/files.new`))!;
-    expect(new TextDecoder().decode(sealed.subarray(0, 15))).toBe("OSSYS-SEALED 1\n");
+    expect(new TextDecoder().decode(sealed.subarray(0, 15))).toBe("OSSYS-SEALED 2\n");
     expect(Buffer.from(sealed).includes("marker") || Buffer.from(sealed).includes("hello")).toBe(false);
     expect(await get("tmp/.session-files")).toBeNull();
     // Opened again whole, once put in place; refused under another session's name, with a byte changed, or unsealed.
@@ -923,6 +923,69 @@ describe("Wimp", () => {
     await wimp.setOptionAsync("system.suspend-state", "done");
     expect(await suspended).toEqual({ ok: true, value: true });
     expect(host.displayed).toContainEqual({ type: "option", name: "system.suspended", value: "Work\nthe files in memory, such as /tmp's (not kept at all: there is no key to seal them, as you are not signed in to the site)" });
+  });
+
+  it("a keeping's details are sealed, not in session.json, and a resume takes no part from another keeping (ADR 0106)", async () => {
+    let c!: Client;
+    await kernel.install({
+      manifest: { title: "Files", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+      init: (ctx) => { c = ctx.client; return {}; },
+    });
+    await kernel.install(checkpointModule);
+    const key = crypto.getRandomValues(new Uint8Array(32));
+    keySource(host, async () => key);
+    const r = await (await c.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+    if (!r.ok) throw new Error(r.error);
+    const root = r.value, dir = "home/!Boot/snapshots/Work";
+    const put = async (path: string, bytes: Uint8Array) => { const f = await root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o600); if (!f.ok) throw new Error(f.error); await f.value.writeAsync(bytes); await f.value.dropAsync(); };
+    const get = async (path: string) => { const f = await root.openAtAsync(path, FsOpenFlags.read, 0); if (!f.ok) return null; const b = await f.value.readAsync(1 << 20); await f.value.dropAsync(); return (b as { value: Uint8Array }).value; };
+    for (const d of ["tmp", "home", "home/!Boot", "home/!Boot/snapshots", dir]) await root.createDirAtAsync(d, 0o755);
+    const ask = async (what: string) => { await wimp.setOptionAsync("system.session-files", what); return wimp.getOptionAsync("system.session-files"); };
+    const until = async (seen: () => Promise<boolean> | boolean) => { for (let i = 0; i < 100 && !(await seen()); i++) await new Promise((r) => setTimeout(r, 5)); };
+    await wimp.setOptionAsync("system.home", "dropbox online 0");
+    /** A checkpoint kept as the Filer keeps one, its archive `files` (or the same as last); answers what session.json was given. */
+    const keepOnce = async (files: string | null) => {
+      const from = host.displayed.length;
+      await wimp.setOptionAsync("system.checkpoint", "Work");
+      await until(() => host.displayed.slice(from).some((d) => d.type === "option" && d.name === "system.suspend"));
+      host.user({ type: "system", name: "system.suspend", value: JSON.stringify({ format: 2, name: "Work", tasks: ["Terminal in /home/secret", "Edit: /home/secret/plan.txt"], resume: ["terminal\t/home/secret", "run\t/apps/!Edit/!Run\t/home/secret/plan.txt", "program\t42\t/apps/!Edit/!RunImage\t/home/secret/plan.txt", "program\t43\t/home/secret/!Mine/!Run"], layout: [{ id: 1, kind: "terminal", title: "secret", text: "password: hunter2", cwd: "/home/secret" }] }) });
+      await until(async () => !!(await wimp.getOptionAsync("system.suspend")));
+      const json = await wimp.getOptionAsync("system.suspend");
+      if (files !== null) await put("tmp/.session-files", utf8.encode(files));
+      expect(await ask(`${files === null ? "same" : "seal"} 1 Work`)).toBe("1 ");
+      for (const part of ["files", "details"]) if (await get(`${dir}/${part}.new`)) await root.renameAtAsync(`${dir}/${part}.new`, `${dir}/${part}`);
+      await wimp.setOptionAsync("system.suspend-state", "done");
+      await until(async () => !(await wimp.getOptionAsync("system.suspend")));
+      return json;
+    };
+    const json = await keepOnce("OSSYS-FILES 1\nfirst\n");
+    // session.json is given nothing of the user's work: format 3, what ran by its programs' names alone.
+    expect(JSON.parse(json)).toMatchObject({ format: 3, tasks: ["Terminal", "Edit"], checkpoint: true });
+    expect(json).not.toMatch(/secret|hunter2|resume|layout/);
+    // (But each desktop program's pid, with a program of the system image's path, without arguments: so that Edit and
+    // the Filer know which Edit's recovery copies the kept session holds, without the key.)
+    expect(JSON.parse(json).programs).toEqual(["program\t42\t/apps/!Edit/!RunImage", "program\t43"]);
+    // The details, sealed (nothing of them readable), opened at a resume whole, naming the files kept with them.
+    expect(Buffer.from((await get(`${dir}/details`))!).includes("hunter2")).toBe(false);
+    expect(await ask("details 2 Work")).toBe("2 ");
+    expect(JSON.parse(new TextDecoder().decode((await get("tmp/.session-details"))!))).toMatchObject({ resume: ["terminal\t/home/secret", "run\t/apps/!Edit/!Run\t/home/secret/plan.txt", "program\t42\t/apps/!Edit/!RunImage\t/home/secret/plan.txt", "program\t43\t/home/secret/!Mine/!Run"], layout: [{ text: "password: hunter2" }] });
+    expect(await ask("open 3 Work")).toBe("3 ");
+    expect(new TextDecoder().decode((await get("tmp/.session-files"))!)).toBe("OSSYS-FILES 1\nfirst\n");
+    // A second keeping with other files; then the first keeping's files put back in their place: refused, and so are
+    // the first keeping's details beside the second's files.
+    const first = { files: (await get(`${dir}/files`))!, details: (await get(`${dir}/details`))! };
+    await keepOnce("OSSYS-FILES 1\nsecond\n");
+    expect(await ask("open 4 Work")).toBe("4 ");
+    const second = (await get(`${dir}/files`))!;
+    await put(`${dir}/files`, first.files);
+    expect(await ask("open 5 Work")).toBe("5 they are not those kept with the rest of it (another keeping's)");
+    await put(`${dir}/files`, second);
+    await put(`${dir}/details`, first.details);
+    expect(await ask("open 6 Work")).toBe("6 they are not those kept with the rest of it (another keeping's)");
+    // (A keeping whose files are the same as the last writes none, and its details stay those that name them.)
+    await put(`${dir}/details`, first.details);
+    await put(`${dir}/files`, first.files);
+    expect(await ask("open 7 Work")).toBe("7 ");
   });
 
   it("before the session ends, programs with work to lose are asked; an objection stops it", async () => {

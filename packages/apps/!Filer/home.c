@@ -638,7 +638,7 @@ static bool welcomed, told;
 
 /* Whether an Edit's copies ("e<mark>-<window>") are left over, as Edit itself decides (recover.c in !Edit): its mark
    ".e<mark>.live" gone, or not renewed for five of its intervals and its Edit (by pid) on no `program` line of a kept
-   suspended session's session.json. False for a name that is not a copy's. */
+   suspended session's session.json (in `resume`, or `programs` where the rest is in its sealed details). False for a name that is not a copy's. */
 static bool edit_left_over(const char *name) {
   const char *dash = strrchr(name, '-');
   size_t n = dash ? (size_t)(dash - name - 1) : 0;

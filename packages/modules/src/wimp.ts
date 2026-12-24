@@ -5,7 +5,7 @@
 import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFormOptions, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand } from "./screen.ts";
-import { checkpointOf, NOT_SEALED, snapshotKey, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
+import { checkpointOf, NOT_SEALED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
 import { readFile } from "./launch.ts";
 import { createTerminal, deviceNumber, terminalsOf, TTY_INO, type Terminal } from "./tty.ts";
 
@@ -82,11 +82,17 @@ function programOf(args: readonly string[]): string {
 const QUIET_EVENTS = new Set(["pointer", "theme-values", "rasterised", "time-zone", "system", "options", "applet-size", "starting-over", "update-ready", "frame-state", "window-tasks"]);
 /** Where suspended sessions are kept; each session's frozen processes are `processes` in its directory, sealed. */
 const SNAPSHOTS = "/home/!Boot/snapshots";
-/** A session's parts sealed under the account's key. */
-const SEALED_PARTS = ["processes", "files"] as const;
+/**
+ * A session's parts sealed under the account's key: its frozen processes (a table, its pages in `packs/` beside it), the
+ * Filer's archive of its files, and what session.json would otherwise say of the user's work (`details`: the `resume`
+ * lines, the windows' layout with terminals' text and directories and windows' titles, what ran in words), ADR 0106.
+ */
+const SEALED_PARTS = ["processes", "files", "details"] as const;
 type SealedPart = (typeof SEALED_PARTS)[number];
 /** Where the Filer's archive of a session's files is, unsealed, while the Wimp seals it or once it has opened it: a memory volume's, never /home's (the Filer leaves it out of the archive). */
 const FILES_PLAIN = "/tmp/.session-files";
+/** Where a session's `details`, opened at a resume, are for the Filer to read (as JSON), removed once read. */
+const DETAILS_PLAIN = "/tmp/.session-details";
 /** How "seal" is answered with no key for suspended sessions, before why: the session is kept without its files. */
 const UNKEPT = "unkept ";
 /** Where the system's Filer service is declared from (the image's, read-only): only its process may ask FILES_OPTION. */
@@ -121,7 +127,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.40.4", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.41.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.36.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1400,7 +1406,8 @@ export default {
       if (!root.ok) return async () => {};
       const bytes = await readFile(root.value, `${SNAPSHOTS}/${name}/session.json`.slice(1)).finally(() => void root.value.dropAsync().catch(() => {}));
       let lines: string[];
-      try { lines = ((JSON.parse(new TextDecoder().decode(bytes ?? new Uint8Array())) as { resume?: unknown }).resume as string[] | undefined ?? []).filter((l) => typeof l === "string" && l.startsWith("service\t")); } catch { return async () => {}; }
+      // (Format 3 keeps them as `services`, its `resume` lines being in the sealed details; 2 among its `resume` lines.)
+      try { const j = JSON.parse(new TextDecoder().decode(bytes ?? new Uint8Array())) as { resume?: unknown; services?: unknown }; lines = [...(j.resume as string[] | undefined ?? []), ...(j.services as string[] | undefined ?? [])].filter((l) => typeof l === "string" && l.startsWith("service\t")); } catch { return async () => {}; }
       if (lines.length === 0) return async () => {};
       let admin: SystemServiceAdmin;
       try { admin = await ctx.lookup("ossys:system/service-admin@0.3"); } catch { ctx.log("resume: the services cannot be given back (no Services module)"); return async () => {}; }
@@ -1463,57 +1470,177 @@ export default {
      * (session.c, "Beside"). Known as `processes` is, so that an unchanged checkpoint is still not written: by its
      * size and time, which a rename keeps (not its inode number, which a host folder's does not).
      */
-    const beside = (api: CheckpointApi, name: string, key: Uint8Array): SnapshotStore => {
-      const kept = api.sealed(`${SNAPSHOTS}/${name}/processes`, key, `${name}/processes`);
-      const next = api.sealed(`${SNAPSHOTS}/${name}/processes.new`, key, `${name}/processes`);
+    const beside = (api: CheckpointApi, name: string, key: Uint8Array, id: string): SnapshotStore => {
+      const packs = `${SNAPSHOTS}/${name}/packs`;
+      const kept = api.sealed(`${SNAPSHOTS}/${name}/processes`, key, `${name}/processes`, { packs });
+      const next = api.sealed(`${SNAPSHOTS}/${name}/processes.new`, key, `${name}/processes`, { packs, id });
       return {
         write: (bytes) => next.write(bytes),
         read: () => kept.read(),
         ...(kept.id ? { id: kept.id } : {}),
+        ...(next.packs ? { packs: next.packs } : {}),
         stamp: async () => { const s = (await next.stamp?.()) ?? (await kept.stamp?.()) ?? null; return s && s.slice(s.indexOf(" ") + 1); },
       };
     };
+    /** The tables kept beside a session's packs (each that is there names packs that must stay). */
+    const tablesOf = (api: CheckpointApi, name: string, key: Uint8Array): SnapshotStore[] =>
+      ["processes", "processes.new"].map((n) => api.sealed(`${SNAPSHOTS}/${name}/${n}`, key, `${name}/processes`));
     /**
      * A session's sealed part (its frozen processes, or its files) as a thaw or the Filer reads it: `processes`, or, where
      * that will not open, `processes.renamed` (sealed for this name by `reseal` and not yet put in its place when a
      * rename stopped).
      */
     const keptOf = (api: CheckpointApi, name: string, key: Uint8Array, part: SealedPart = "processes"): SnapshotStore => {
-      const kept = api.sealed(`${SNAPSHOTS}/${name}/${part}`, key, `${name}/${part}`);
-      const renamed = api.sealed(`${SNAPSHOTS}/${name}/${part}.renamed`, key, `${name}/${part}`);
-      return { write: (bytes) => kept.write(bytes), read: () => kept.read().catch((e: unknown) => renamed.read().catch(() => { throw e; })) };
+      const packs = part === "processes" ? { packs: `${SNAPSHOTS}/${name}/packs` } : {};
+      const kept = api.sealed(`${SNAPSHOTS}/${name}/${part}`, key, `${name}/${part}`, packs);
+      const renamed = api.sealed(`${SNAPSHOTS}/${name}/${part}.renamed`, key, `${name}/${part}`, packs);
+      return {
+        write: (bytes) => kept.write(bytes),
+        read: () => kept.read().catch((e: unknown) => renamed.read().catch(() => { throw e; })),
+        opened: () => kept.opened!().catch((e: unknown) => renamed.opened!().catch(() => { throw e; })),
+        ...(kept.packs ? { packs: kept.packs } : {}),
+      };
+    };
+    /** Whether a session has a part (`processes`, or the one a rename left beside it). */
+    const hasPart = async (name: string, part: SealedPart): Promise<boolean> => {
+      const root = await fs.rootAsync();
+      if (!root.ok) return false;
+      try { return (await root.value.statAtAsync(`${SNAPSHOTS}/${name}/${part}`.slice(1))).ok || (await root.value.statAtAsync(`${SNAPSHOTS}/${name}/${part}.renamed`.slice(1))).ok; } finally { void root.value.dropAsync().catch(() => {}); }
+    };
+    /**
+     * Which keeping's files and details a session's other parts must be (ADR 0106): what its frozen processes' table
+     * names, where it has them; else what its details name of its files. Null: a session an OSSys before 1.4 kept, whose
+     * parts name nothing (read as they are), or one with neither.
+     */
+    const expected = async (api: CheckpointApi, name: string, key: Uint8Array): Promise<{ files: string | null; details: string | null } | null> => {
+      // (A table an OSSys before 1.4 kept, sealed as 1 or not at all, names no parts: what it is decides nothing here, as
+      // it is never thawed beside parts of 1.4. One sealed as 1.4 seals it that does not open refuses.)
+      if (await hasPart(name, "processes")) {
+        const b = await api.bound(keptOf(api, name, key)).catch((e: unknown) => { if (e instanceof Error && e.message === NOT_SEALED) return null; throw e; });
+        if (b) return { files: b.files, details: b.session };
+      }
+      if (!(await hasPart(name, "details"))) return null;
+      const d = await keptOf(api, name, key, "details").opened!();
+      return { files: (JSON.parse(new TextDecoder().decode(d.bytes)) as { filesId?: string | null }).filesId ?? null, details: d.id };
     };
     /**
      * A session's `files` (the Filer's archive of the memory volumes) sealed as its `processes` are, under the account's
-     * key with "<name>/files" as associated data, since no process may have the key: "seal" takes the archive the Filer
-     * wrote to FILES_PLAIN and writes it sealed beside the last (`files.new`, stored before this answers), for the Filer to
-     * put in place with the rest; "open" opens `files` (or `files.renamed`) whole, so that one changed is refused before
-     * anything is put back, into FILES_PLAIN for the Filer to read. FILES_PLAIN is removed once read. "" or why not. An
-     * archive kept unsealed (before OSSys 1.4) is refused, as a snapshot of an earlier format is. With no key, "seal"
-     * keeps nothing (never the files unsealed): UNKEPT and why, which the suspend's card says (`filesUnkept`).
+     * key with "<name>/files" and the keeping's id as associated data, since no process may have the key; and the rest
+     * of a keeping that needed to know whether the files changed (ADR 0106). "seal" takes the archive the Filer wrote to
+     * FILES_PLAIN and writes it sealed beside the last (`files.new`, stored before this answers); "same" says the files
+     * are as last kept; "none" that none are kept. Then, for the keeping under way, its `details` are written beside the
+     * last (`details.new`) where they changed, and its table is made, naming the ids of both (so a resume takes no part
+     * from another keeping), and stored, before this answers. "open" opens `files` (or `files.renamed`) whole, so that one
+     * changed is refused before anything is put back, into FILES_PLAIN for the Filer to read; "details" opens `details`
+     * into DETAILS_PLAIN; each refused if it is not the keeping's that the rest names. FILES_PLAIN and DETAILS_PLAIN are
+     * removed once read. "" or why not. An archive kept unsealed (before OSSys 1.4) is refused, as a snapshot of an
+     * earlier format is. With no key, "seal" keeps nothing (never the files unsealed): UNKEPT and why, which the
+     * suspend's card says (`filesUnkept`).
      */
     const sessionFiles = async (how: string, name: string): Promise<string> => {
       if (!SESSION_NAME.test(name)) return "it has no name a session may have";
-      const key = await snapshotKey(ctx.host);
+      // (The keeping under way asked for the key once, at its start.)
+      const key = pending?.name === name && pending.key ? pending.key : await snapshotKey(ctx.host);
       if (typeof key === "string" && how === "seal") { await unlink(FILES_PLAIN); filesUnkept = key; return `${UNKEPT}${key}`; }
-      if (typeof key === "string") return key;
+      if (typeof key === "string") return how === "same" || how === "none" ? `${UNKEPT}${key}` : key;
       const api = await checkpoint();
       if (typeof api === "string") return api;
       try {
-        if (how === "seal") {
-          const bytes = await api.plain(FILES_PLAIN).read().finally(() => unlink(FILES_PLAIN));
-          await api.sealed(`${SNAPSHOTS}/${name}/files.new`, key, `${name}/files`).write(bytes);
-        } else {
-          const bytes = await keptOf(api, name, key, "files").read();
-          await unlink(FILES_PLAIN);
-          await api.plain(FILES_PLAIN).write(bytes);
+        if (how === "seal" || how === "same" || how === "none") {
+          let files: string | null = null;
+          if (how === "seal") {
+            files = pending?.name === name ? pending.keeping : freshId();
+            const bytes = await api.plain(FILES_PLAIN).read().finally(() => unlink(FILES_PLAIN));
+            await api.sealed(`${SNAPSHOTS}/${name}/files.new`, key, `${name}/files`, { id: files }).write(bytes);
+            filesKept.set(name, files);
+          } else if (how === "same") files = filesKept.get(name) ?? (await keptOf(api, name, key, "files").opened!()).id;
+          return await keepRest(api, key, name, files);
         }
+        const want = await expected(api, name, key);
+        if (how === "details") {
+          const d = await keptOf(api, name, key, "details").opened!();
+          if (want && d.id !== want.details) return "its details are not those kept with the rest of it (another keeping's)";
+          await unlink(DETAILS_PLAIN);
+          await api.plain(DETAILS_PLAIN).write(d.bytes);
+          return "";
+        }
+        // (None kept with the rest, by what the rest names: "none", whatever session.json says.)
+        if (want && want.files === null) return "none";
+        const f = await keptOf(api, name, key, "files").opened!();
+        if (want && f.id !== want.files) return "they are not those kept with the rest of it (another keeping's)";
+        await unlink(FILES_PLAIN);
+        await api.plain(FILES_PLAIN).write(f.bytes);
         return "";
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
         return why === NOT_SEALED ? "they were kept unsealed, by an OSSys before 1.4, and are not put back" : why;
       }
     };
+    /**
+     * The rest of the keeping under way once its files are known (`files`: their id, or null for none): its details
+     * written beside the last if they changed (else the last's id kept), then its table made with both ids and stored.
+     * "" or why not (the keeping fails then, and the last session stays as it was).
+     */
+    const keepRest = async (api: CheckpointApi, key: Uint8Array, name: string, files: string | null): Promise<string> => {
+      const k = pending;
+      if (!k || k.name !== name) return "";
+      const text = JSON.stringify({ ...k.details, filesId: files });
+      const last = detailsKept.get(name);
+      let details = last?.id ?? null;
+      if (!last || last.text !== text || !(await hasPart(name, "details"))) {
+        details = k.keeping;
+        await api.sealed(`${SNAPSHOTS}/${name}/details.new`, key, `${name}/details`, { id: details }).write(new TextEncoder().encode(text));
+        detailsKept.set(name, { text, id: details });
+      }
+      if (!k.bind) return "";
+      k.bind({ files, session: details });
+      try { await k.writing; } catch (e) { return `its frozen programs could not be kept: ${e instanceof Error ? e.message : String(e)}`; }
+      return "";
+    };
+    /** A keeping under way: its name and id, the details it keeps, and (where it froze processes) what makes and stores its table once told the parts' ids. */
+    let pending: { name: string; keeping: string; key?: Uint8Array; details: Record<string, unknown>; bind?: (b: Bound | null) => void; writing?: Promise<number> } | null = null;
+    /**
+     * What of the page's session.json is the user's work, taken out of it for the keeping's `details` (sealed): the
+     * `resume` lines, the layout (terminals' text and directories, windows' titles) and what ran in words; session.json
+     * keeps what the chooser shows, what ran by its programs' names, and each desktop program's pid with (a program of the
+     * system image's) its path, without arguments (`programs`: so a kept session's Edits are known), with each process of
+     * the system image's frozen in a Terminal's shell's tree (`inTrees`, so lined). With no key (`keyed` false) nothing of it is kept
+     * sealed, so session.json keeps only what is not the user's: each `resume` line's program without its arguments (a
+     * terminal in /home, no viewer), the layout without text, directories or titles.
+     */
+    const privateOf = (page: Record<string, unknown>, keyed: boolean, inTrees: string[] = []): Record<string, unknown> => {
+      const resume = page.resume as string[] | undefined, layout = page.layout as Record<string, unknown>[] | undefined, tasks = page.tasks as string[] | undefined;
+      if (tasks) page.tasks = tasks.map((t) => t.split(/ in |: /)[0]);
+      // (Format 3: session.json with its user's work in `details`; 2 as before, without what is the user's.)
+      // (A service's line names the service and its process alone, and is read before the details are opened: kept as `services`.)
+      if (keyed) {
+        const services = (resume ?? []).filter((l) => l.startsWith("service\t"));
+        if (services.length) page.services = services;
+        // (And each desktop program by its pid and, for a program of the system image, its path alone, as `programs`: how
+        // Edit and the Filer know which Edit's recovery copies a kept session holds without the key (recover.c in !Edit).)
+        const programs = (resume ?? []).flatMap((l) => {
+          const w = l.split("\t");
+          return w[0] === "program" ? [["program", w[1] ?? "0", ...(SYSTEM_PROGRAM.test(w[2] ?? "") ? [w[2]!] : [])].join("\t")] : [];
+        });
+        programs.push(...inTrees);
+        if (programs.length) page.programs = programs;
+        delete page.resume; delete page.layout; page.format = 3;
+      } else {
+        if (resume) {
+          page.resume = resume.flatMap((l) => {
+            const w = l.split("\t");
+            if (w[0] === "viewer") return [];
+            if (w[0] === "terminal") return [["terminal", "/home", ...w.slice(2, 3)].join("\t")];
+            return [w.slice(0, w[0] === "program" ? 3 : 2).join("\t")];
+          });
+        }
+        if (layout) page.layout = layout.map((l) => { const rest = { ...l }; delete rest.text; delete rest.cwd; delete rest.title; return rest; });
+      }
+      return { resume: resume ?? [], layout: layout ?? [], tasks: tasks ?? [] };
+    };
+    /** What was last kept of each session's files and details in this run: their ids (and the details' text), so that the same are not written again. */
+    const filesKept = new Map<string, string>(), detailsKept = new Map<string, { text: string; id: string }>();
+    const freshId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
     /** Removes a file, if it is there. */
     const unlink = async (path: string) => {
       const root = await fs.rootAsync();
@@ -1585,7 +1712,6 @@ export default {
       const laid = heard(10_000);
       display.send({ type: "option", name: "system.suspend", value: JSON.stringify({ name, resume: plan.resume, windows: plan.windows, exact: trees, programs, top: exact?.held.top ?? 0, system: OSSYS_VERSION }) });
       let snapshot = await laid;
-      let released = false;
       if (snapshot.startsWith("failed")) { exact?.held.release(true); state(snapshot); return ok(false); }
       if (exact) {
         const page = JSON.parse(snapshot) as { screens?: Record<string, string>; records?: Record<string, unknown>; exact?: unknown[] };
@@ -1596,23 +1722,39 @@ export default {
         delete page.records;
         // (A seal for this name left by a rename that stopped is not the session's any more.)
         await unlink(`${SNAPSHOTS}/${name}/processes.renamed`);
-        try {
-          await exact.held.write(beside(exact.api, name, exact.key), ends ? undefined : () => exact.held.release(true), !ends);
-        } catch (e) {
-          // Not kept: the shells carry on, and are started again at a resume from their command lines.
-          ctx.log(`suspend: the frozen processes could not be kept: ${e instanceof Error ? e.message : String(e)}`);
-          exact.held.release(true);
-          released = true;
-          page.exact = [];
-        }
+        // The table is made once the Filer has said whether the files changed (`keepRest`), naming the ids of the parts
+        // kept with it; the processes carry on (a checkpoint's) as soon as all is taken, which is at once.
+        // (Its packs are stored before the Filer is told, as the whole snapshot was: the card's bar says so, and the
+        // files' upload follows, not beside them. The table is asked for its binding once they are.)
+        const keeping = freshId();
+        let bind: (b: Bound | null) => void = () => {}, packed: () => void = () => {};
+        const bound = new Promise<Bound | null>((resolve) => { bind = resolve; });
+        const stored = new Promise<void>((resolve) => { packed = resolve; });
+        const writing = exact.held.write(beside(exact.api, name, exact.key, keeping), ends ? undefined : () => exact.held.release(true), !ends, () => { packed(); return bound; });
+        writing.catch((e: unknown) => ctx.log(`suspend: the frozen processes could not be kept: ${e instanceof Error ? e.message : String(e)}`));
+        pending = { name, keeping, key: exact.key, details: {}, bind, writing };
+        await Promise.race([stored, writing.then(() => {}, () => {})]);
         snapshot = JSON.stringify(page);
-        // (A checkpoint's processes carried on once all was taken, before it was compressed and stored; here at the latest.)
-        if (!ends && !released) exact.held.release(true);
+      } else {
+        // (What the page had of the windows goes only into the sealed snapshot, never into session.json.)
+        const page = JSON.parse(snapshot) as { screens?: unknown; records?: unknown };
+        delete page.screens;
+        delete page.records;
+        snapshot = JSON.stringify(page);
+        const key = await snapshotKey(ctx.host);
+        pending = { name, keeping: freshId(), ...(typeof key === "string" ? {} : { key }), details: {} };
       }
-      // (What the page had of the windows goes only into the sealed snapshot, never into session.json.)
-      else { const page = JSON.parse(snapshot) as { screens?: unknown; records?: unknown }; delete page.screens; delete page.records; snapshot = JSON.stringify(page); }
+      {
+        // (The user's work goes into the sealed details, never into session.json.)
+        const page = JSON.parse(snapshot) as Record<string, unknown>;
+        // (And the processes frozen in a Terminal's shell's tree, as Edit started there, which no `program` line names.)
+        const named = new Set(plan.resume.flatMap((l) => (l.startsWith("program\t") ? [Number(l.split("\t")[1])] : [])));
+        const inTrees = exact ? (await procs.listAsync().catch(() => [])).filter((p) => still.has(p.pid) && !named.has(p.pid) && SYSTEM_PROGRAM.test(p.args[0] ?? "")).map((p) => `program\t${p.pid}\t${p.args[0]}`) : [];
+        pending.details = privateOf(page, !!pending.key, inTrees);
+        snapshot = JSON.stringify(page);
+      }
       // (None now: none written beside, for the Filer to put in place; the last session's goes once the new one is kept.)
-      const none = !exact || !(JSON.parse(snapshot) as { exact?: unknown[] }).exact?.length;
+      const none = !exact;
       if (none) await unlink(`${SNAPSHOTS}/${name}/processes.new`);
       // (A checkpoint's, said so: the Filer writes none of it that is the same as it last wrote there.)
       if (!ends) snapshot = JSON.stringify({ ...JSON.parse(snapshot) as object, checkpoint: true });
@@ -1625,16 +1767,23 @@ export default {
         if (word !== "writing") state(word);
       }
       options.delete("system.suspend");
+      const kept = pending;
+      pending = null;
+      // (A table not yet made is not made now; the processes carry on, a checkpoint's already.)
+      kept?.bind?.(null);
       if (word !== "done") {
-        if (ends) exact?.held.release(true);
+        exact?.held.release(true);
         state(word);
         return ok(false);
       }
+      if (!ends) exact?.held.release(true);
       if (none) { await unlink(`${SNAPSHOTS}/${name}/processes`); await unlink(`${SNAPSHOTS}/${name}/processes.renamed`); }
+      // Packs that no table kept beside them names any more go, now that the new table is in its place.
+      if (exact) await exact.api.collect(beside(exact.api, name, exact.key, freshId()), tablesOf(exact.api, name, exact.key)).catch(() => 0);
       if (!ends) return ok(true);
       // What of the session was not kept as it was, for the page to say with the session's name, a line each: every task of
       // the form that was not frozen, but for the programs started again for their kind alone.
-      const thawable = released ? new Set<number>() : still;
+      const thawable = still;
       const again = new Set([...plan.shells.keys(), ...plan.resume.flatMap((l) => (l.startsWith("program\t") ? [Number(l.split("\t")[1])] : []))]);
       const lost = plan.report.filter((t) => !thawable.has(t.pid) && !plan.ordinary.has(t.pid)).map((t) => `${t.name} (${again.has(t.pid) ? "started again" : "not resumed"})`);
       if (filesUnkept) lost.push(`the files in memory, such as /tmp's (not kept at all: there is no key to seal them, as ${filesUnkept})`);
@@ -2020,7 +2169,7 @@ export default {
             // Services runs as the service declared from FILER_SERVICE; anyone else is not answered.)
             if (name === FILES_OPTION) {
               const [how, n, ...rest] = value.split(" ");
-              if ((how !== "seal" && how !== "open") || !n) return;
+              if (!how || !["seal", "same", "none", "open", "details"].includes(how) || !n) return;
               if (caller.kind === "process" && !(await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === caller.id)) return;
               options.set(name, `${n} ${await sessionFiles(how, rest.join(" "))}`);
               optionSet(name);
@@ -2295,8 +2444,9 @@ export default {
             if (typeof api === "string") return ok(api);
             for (const part of parts) {
               try {
-                const bytes = await keptOf(api, name, key, part).read();
-                await api.sealed(`${SNAPSHOTS}/${name}/${part}.renamed`, key, `${newName}/${part}`).write(bytes);
+                // (Under the id it had: what names it, names it still.)
+                const { bytes, id } = await keptOf(api, name, key, part).opened!();
+                await api.sealed(`${SNAPSHOTS}/${name}/${part}.renamed`, key, `${newName}/${part}`, id ? { id } : {}).write(bytes);
               } catch (e) {
                 const why = e instanceof Error ? e.message : String(e);
                 // (Files an earlier OSSys kept unsealed move as they are: a resume refuses them wherever they are.)

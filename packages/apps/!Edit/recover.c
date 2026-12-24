@@ -18,8 +18,9 @@
    renewed (ms since the epoch) and how often it is renewed (LIVE_EVERY), every LIVE_EVERY. Another Edit (the same
    /home in another browser, or this browser after a crash) offers a copy only when its owner's mark is gone or stale
    by a clear margin (LIVE_STALE renewals missed, so ten minutes by default, well beyond clocks that differ); and
-   not then if a kept suspended session holds that Edit (its pid on a `program` line of the session's session.json):
-   the copy is that session's, its Edit carrying on with it when the session is resumed.
+   not then if a kept suspended session holds that Edit (its pid on a `program` line of the session's session.json:
+   among its `resume` lines, or, where the rest is sealed in the session's details, its `programs`, which the Wimp
+   keeps without arguments for this): the copy is that session's, its Edit carrying on with it when it is resumed.
 
    A copy is one file: a header, a blank line, then the text (UTF-8, lines ending in \n, as the window has it):
        OSSys Edit recovery 1
@@ -369,7 +370,8 @@ static bool owner_of(const char *name, char *owner, size_t size) {
   return true;
 }
 
-/* Whether a kept suspended session holds the Edit of this pid (a `program` line of its session.json naming it). */
+/* Whether a kept suspended session holds the Edit of this pid (a `program` line of its session.json naming it,
+   in `resume` or `programs`). */
 static bool kept_by_session(int pid) {
   DIR *dir = opendir(SNAPSHOTS);
   if (!dir) return false;

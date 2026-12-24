@@ -538,7 +538,9 @@ test("Recovery copies: kept while changes are unsaved, gone when discarded; afte
   const R = "/home/!Boot/Recovery";
   const live = (alive: string) => `printf 'OSSys Edit live 1\\npid 4242\\nalive %s\\nevery 60000\\n' ${alive} > '${R}/.e1234abc.live'`;
   await run(`printf 'OSSys Edit recovery 1\\npath \\nmtime 0.0\\nwritten 0\\n\\nfrom elsewhere' > '${R}/e1234abc-1'; ${live("$(($(date +%s)*1000))")}`);
-  for (const step of ["", `mkdir -p '/home/!Boot/snapshots/kept' && printf '{"resume":["program\\\\t4242\\\\t/apps/!Edit/!RunImage"]}' > '/home/!Boot/snapshots/kept/session.json'; ${live("1000")}`]) {
+  for (const step of ["", `mkdir -p '/home/!Boot/snapshots/kept' && printf '{"resume":["program\\\\t4242\\\\t/apps/!Edit/!RunImage"]}' > '/home/!Boot/snapshots/kept/session.json'; ${live("1000")}`,
+    // (A session whose details are sealed: its desktop programs by pid and path alone, as the Wimp keeps them in session.json.)
+    `printf '{"format":3,"tasks":["Edit"],"programs":["program\\\\t4242\\\\t/apps/!Edit/!RunImage"]}' > '/home/!Boot/snapshots/kept/session.json'`]) {
     if (step) await run(step);
     await run("/apps/!Edit/!Run --recover");
     await expect(offer).toContainText("There are no documents to recover");
