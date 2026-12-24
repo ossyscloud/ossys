@@ -9,6 +9,7 @@
 #                           strings: links to it
 #   usr/bin/flang           flang, after wasm-opt -Os (if it was built)
 #   usr/bin/mlir-opt, mlir-translate   MLIR's tools, after wasm-opt -Os (if they were built)
+#   usr/bin/cc, c++         launchers for clang and clang++ (what make, CMake and configure look for)
 #   usr/bin/*.cfg           what ossys-cc and ossys-c++ say, for clang, clang++ and flang
 #   usr/libexec/ossys-ld    the linker clang runs (ossys-ld.c, built here by ossys-cc): wasm-ld, and for -pthread
 #                           or C++ exceptions what ossys-cc does after linking
@@ -94,6 +95,13 @@ mkdir -p "$root/usr/bin" "$root/usr/lib/clang/23/lib/wasm32-unknown-unknown"
 ln "$stage/opt/llvm" "$root/usr/bin/llvm"
 for name in clang clang++ wasm-ld llvm-ar llvm-nm llvm-objdump llvm-objcopy llvm-strip llvm-strings strings; do ln -s llvm "$root/usr/bin/$name"; done
 cp "$here/clang.cfg" "$here/clang++.cfg" "$root/usr/bin/"
+# cc and c++, the names make, CMake and configure scripts look for: launchers, not links, as the multi-call program tells
+# its tools by the name it was started as, and clang reads its configuration by that name too (neither knows "cc").
+# OSSys has no gcc or g++ of its own: in the group linux those are Debian's, after these on PATH.
+for pair in cc:clang c++:clang++; do
+  printf '#!/bin/sh\nexec /usr/bin/%s "$@"\n' "${pair#*:}" > "$root/usr/bin/${pair%%:*}"
+  chmod 755 "$root/usr/bin/${pair%%:*}"
+done
 mkdir -p "$root/usr/libexec"
 cp "$stage/ossys-ld" "$root/usr/libexec/ossys-ld"
 chmod 755 "$root/usr/libexec/ossys-ld"

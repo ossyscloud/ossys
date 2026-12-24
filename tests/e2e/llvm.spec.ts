@@ -161,6 +161,7 @@ test.describe("the compiler in the browser", () => {
     const have = await sh(page, "test -x /usr/bin/llvm && test -x /usr/bin/cmake && echo yes");
     test.skip(have !== "yes\n", `the image has no compiler or no cmake (${JSON.stringify(have)})`);
     expect(await sh(page, "cmake --version | head -1")).toBe("cmake version 4.5.1\n");
+    expect(await sh(page, "command -v cc c++ clang")).toBe("/usr/bin/cc\n/usr/bin/c++\n/usr/bin/clang\n"); // OSSys's own, ahead of any Linux root's
     // (Never cd: the prompt would change.)
     await sh(page, "mkdir -p proj");
     await sh(page, String.raw`printf 'cmake_minimum_required(VERSION 3.20)\nproject(hello VERSION 1.2 LANGUAGES C)\nconfigure_file(config.h.in config.h)\nadd_library(greet greet.c)\nadd_executable(hello main.c)\ntarget_include_directories(hello PRIVATE ${"$"}{CMAKE_CURRENT_BINARY_DIR})\ntarget_link_libraries(hello PRIVATE greet)\n' > proj/CMakeLists.txt`);

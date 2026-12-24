@@ -193,7 +193,7 @@ describe("Env, in a worker of its own", () => {
     }
   });
 
-  it("never puts Linux's programs on PATH, not even for the group linux's members (OSSys's programs must not find them)", async () => {
+  it("puts Linux's programs on PATH, after every native directory (OSSys's cc first), for the group linux's members alone", async () => {
     const path = async (args: string) => {
       const host = createTestHost({ env: envModule });
       host.startModule = moduleWorkers(host.logs);
@@ -203,7 +203,7 @@ describe("Env, in a worker of its own", () => {
       try { await kernel.runCommand("*show PATH", { write: async (t: string) => { said += t; } }); } finally { await kernel.kill("Env"); }
       return said;
     };
-    expect(await path("user=ann:1000:1000 groups=users.100+linux.1001")).toBe("PATH : /bin:/usr/bin:/home/.npm-global/bin\n");
+    expect(await path("user=ann:1000:1000 groups=users.100+linux.1001")).toBe("PATH : /bin:/usr/bin:/home/.npm-global/bin:/usr/systems/linux/usr/bin\n");
     expect(await path("user=ann:1000:1000 groups=users.100+riscos.1002")).toBe("PATH : /bin:/usr/bin:/home/.npm-global/bin\n");
   });
 });

@@ -17,13 +17,12 @@ const DEFAULTS: [string, string][] = [
   ["TERM", "xterm-256color"],
   ["USER", "user"],
 ];
-// (Not Linux's programs, /usr/systems/linux/usr/bin, even for the group linux's members: a program of OSSys's own that
-// searches PATH, as CMake does for `cc`, must not find the Linux root's. A member who wants them by name puts the
-// directory on PATH, as ~/.bashrc's line does: ADR 0090's note of 24 Dec 2026.)
+/** Linux's programs (ossys-linux's root), on PATH after every native directory, OSSys's own winning a clash (its `cc` is the compiler), for the members of the group linux, whose directory it is. */
+const LINUX_PATH = "/usr/systems/linux/usr/bin";
 
 export default {
   manifest: {
-    title: "Env", version: "1.1.7", kind: "js", entry: "modules/env", isolation: "worker",
+    title: "Env", version: "1.1.8", kind: "js", entry: "modules/env", isolation: "worker",
     exports: ["ossys:system/env@1.1.0"], imports: [],
     commands: [
       { name: "set", syntax: "*set <name> <value>", help: "Sets a system variable." },
@@ -36,6 +35,8 @@ export default {
     // Who is using OSSys: `user=<name>:<uid>:<gid>` in the boot arguments; `user` without.
     const name = /(?:^|\s)user=([a-z][a-z0-9_-]{0,31}):/.exec(args)?.[1];
     if (name) vars.set("USER", name);
+    // And their groups (`groups=<name>.<gid>+...`): a member of linux finds Linux's programs by name, OSSys's winning a clash.
+    if (/(?:^|\s)groups=(?:\S*\+)?linux\.\d/.test(args)) vars.set("PATH", `${vars.get("PATH")}:${LINUX_PATH}`);
     const all = (): [string, string][] => [...vars].sort(([a], [b]) => (a < b ? -1 : 1));
     return {
       exports: {
