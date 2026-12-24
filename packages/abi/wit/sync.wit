@@ -1,4 +1,4 @@
-package ossys:sync@0.5.0;
+package ossys:sync@0.6.0;
 
 /// Named semaphores shared between processes, as POSIX's sem_open gives them.
 /// Processes do not share memory, so a
@@ -52,6 +52,12 @@ interface semaphores {
 /// personality reaches a region it holds a handle on through imports of its own (ossys.shared_*),
 /// checked against the region's place. A forked child inherits the handle; another process opens
 /// the region by its token. A region goes when its last handle is closed.
+///
+/// Since sync 0.6.0 also regions known by a name within the caller's scope (`keyed`) and System V's shared memory
+/// (shmget and its fellows), which Blink maps into a Linux program's memory. A scope is a confined program's tree (each
+/// start of a confined program from outside is one: ADR 0108), or everything unconfined: names, keys and ids are seen
+/// only within the scope that made them, and a region made within a confined scope is not opened by its token from
+/// outside it, nor one made outside from within it.
 interface regions {
   enum region-error {
     /// A size past the largest, or a token that cannot be one (EINVAL).
@@ -62,6 +68,26 @@ interface regions {
     not-found,
     /// There is no shared buffer here (ENOSYS).
     unsupported,
+    /// (0.6.0) `shm-get` with `exclusive`: there is one by that key already (EEXIST).
+    exists,
+    /// (0.6.0) The segment's mode does not allow it (EACCES).
+    access,
+  }
+
+  /// (0.6.0) What shmctl(IPC_STAT) tells of a System V segment: `size` as asked at its making, times in seconds since
+  /// 1970, `attached` how many attachments there are, `removed` once IPC_RMID marked it (it goes with its last
+  /// attachment).
+  record shm-state {
+    key: s32,
+    size: u32,
+    mode: u32,
+    cpid: s32,
+    lpid: s32,
+    attached: u32,
+    atime: s64,
+    dtime: s64,
+    ctime: s64,
+    removed: bool,
   }
 
   /// Where a region lies in the shared buffer: `offset` and `size` in bytes (the offset a multiple
@@ -81,8 +107,34 @@ interface regions {
 
   /// A new region of `size` bytes, all zero.
   create: func(size: u32) -> result<region, region-error>;
-  /// Another handle on the region with that token.
+  /// Another handle on the region with that token (`not-found` across a scope's edge, as if there were none).
   open: func(token: string) -> result<region, region-error>;
+
+  /// (0.6.0) The region called `key` within the caller's scope, made of `size` bytes, all zero, if there is none (a
+  /// smaller `size` than the one there takes the one there). It is the name's while it lives: it goes with its last
+  /// handle, and the name with it, unless `keep` was asked of it, when it stays (with no handle) until `unkeep` or
+  /// the end of the scope. Blink names a file it maps shared by its device and inode, and keeps those of /dev/shm.
+  keyed: func(key: string, size: u32, keep: bool) -> result<region, region-error>;
+  /// (0.6.0) The region called `key` is kept no longer: it goes with its last handle (shm_unlink).
+  unkeep: func(key: string);
+  /// (0.6.0) The caller's scope's own name: 32 hexadecimal digits, the same for every process of the scope while the
+  /// system runs (Blink's /dev/shm is a directory named by it).
+  scope: func() -> string;
+  /// (0.6.0) shmget, within the caller's scope: the segment with `key` (0, IPC_PRIVATE: a new one always) of `size`
+  /// bytes (a page at least; 0 for one that exists); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000) and the mode's low
+  /// 9 bits. Gives its id. A segment holds its region (rounded up to whole pages of 4096 bytes) until it is removed
+  /// and has no attachment left.
+  shm-get: func(key: s32, size: u32, %flags: s32) -> result<s32, region-error>;
+  /// (0.6.0) shmat: a handle on the segment's region, counted as an attachment until it goes (`write`: the mode must
+  /// allow writing). A removed segment may still be attached while it lives, as on Linux.
+  shm-attach: func(id: s32, write: bool) -> result<region, region-error>;
+  shm-stat: func(id: s32) -> result<shm-state, region-error>;
+  /// (0.6.0) shmctl(IPC_SET): the mode's low 9 bits.
+  shm-set: func(id: s32, mode: u32) -> result<_, region-error>;
+  /// (0.6.0) shmctl(IPC_RMID): its key is free at once; it goes when its last attachment does.
+  shm-remove: func(id: s32) -> result<_, region-error>;
+  /// (0.6.0) The ids of the caller's scope's segments (SHM_STAT walks them; ipcs lists them).
+  shm-list: func() -> list<s32>;
 }
 
 /// Descriptors that count and that time (sync 0.3.0; the timer's clock, sync 0.4.0): Linux's eventfd and timerfd, as the POSIX personality gives

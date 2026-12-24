@@ -71,6 +71,9 @@ export const CONFINABLE: Record<string, string[]> = {
   "ossys:fs/locks": ["new-owner"],
   "ossys:kernel/modules": ["run-command", "areas"],
   "ossys:system/personalities": ["list", "recognise", "refused"],
+  // (Not `open`: a token is the one way into a region from outside the tree, and Sync refuses it across a scope's edge
+  // anyway; keyed regions and System V's segments are seen only within the tree: ADR 0109.)
+  "ossys:sync/regions": ["create", "keyed", "unkeep", "scope", "shm-get", "shm-attach", "shm-stat", "shm-set", "shm-remove", "shm-list"],
 };
 /** What `network` adds (not the redirects, which are the sign-in's), `clipboard` (to the Wimp, if named) and `print` (a file there is printed). */
 const NETWORK: [string, string[]] = ["ossys:net/network", ["create-socket", "resolve", "websocket-open", "http-request", "create-upload", "echo", "status"]];
@@ -152,7 +155,7 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.2.8", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    title: "Personalities", version: "0.2.9", kind: "js", entry: "modules/personalities", isolation: "kernel",
     exports: ["ossys:system/personalities@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },

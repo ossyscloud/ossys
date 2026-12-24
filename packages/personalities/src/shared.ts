@@ -11,11 +11,16 @@
 //   shared_write(handle, offset, from, length) -> 0, or -errno: the other way
 //   shared_load32(handle, offset) -> the word; shared_store32(handle, offset, value) -> value
 //   shared_add32(handle, offset, value) -> the word before; shared_cas32(handle, offset, expected, value) -> the word before
-// The four atomic ones take an offset that is a multiple of 4, inside the region: anything else is a fault (a trap,
+//   shared_lock(handle, offset, owner, ms) -> 0 once the word was 0 and is now `owner` (above 0, below 2^30), else after
+//     `ms` milliseconds of waiting the word's holder; shared_unlock(handle, offset) -> 0: the word back to 0, a waiter woken
+//     (Blink's lock of a confinement tree's shared memory, held for one instruction: ADR 0109)
+// The atomic ones take an offset that is a multiple of 4, inside the region: anything else is a fault (a trap,
 // as a bad pointer would be). Making, opening, closing, waiting and waking are OSSys's system call 1103 (posix.ts).
 import { REGION_HEADER } from "@ossys/abi/process";
 
 const EBADF = 9, EFAULT = 14, EINVAL = 22;
+/** shared_lock's word: its holder, and a bit set while someone sleeps waiting for it (so that an unlock wakes only then). A woken waiter takes it without the bit: others still asleep then wait out their 5 ms. */
+const LOCK_WAITED = 0x40000000, LOCK_HOLDER = 0x3fffffff;
 
 export interface HeldRegion { id: number; at: number; size: number }
 
@@ -90,6 +95,25 @@ export class SharedRegions {
       shared_store32: (h, offset, value) => { const i = this.#word(h, offset); return Atomics.store(this.#i32!, i, value); },
       shared_add32: (h, offset, value) => { const i = this.#word(h, offset); return Atomics.add(this.#i32!, i, value); },
       shared_cas32: (h, offset, expected, value) => { const i = this.#word(h, offset); return Atomics.compareExchange(this.#i32!, i, expected, value); },
+      shared_lock: (h, offset, owner, ms) => {
+        const i = this.#word(h, offset), words = this.#i32!;
+        if (Atomics.compareExchange(words, i, 0, owner) === 0) return 0;
+        const until = performance.now() + ms;
+        for (let spins = 0; ; spins++) {
+          const was = Atomics.compareExchange(words, i, 0, owner);
+          if (was === 0) return 0;
+          // (Held for one instruction: some tries first, then a sleep on the word, marked as waited on, until it changes.)
+          if (spins < 200) continue;
+          const left = until - performance.now();
+          if (left <= 0) return was & LOCK_HOLDER;
+          if (was & LOCK_WAITED || Atomics.compareExchange(words, i, was, was | LOCK_WAITED) === was) Atomics.wait(words, i, was | LOCK_WAITED, Math.min(left, 5));
+        }
+      },
+      shared_unlock: (h, offset) => {
+        const i = this.#word(h, offset);
+        if (Atomics.exchange(this.#i32!, i, 0) & LOCK_WAITED) Atomics.notify(this.#i32!, i, 1);
+        return 0;
+      },
     };
   }
 }

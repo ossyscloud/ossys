@@ -207,8 +207,10 @@ const SEM = { OPEN: 0, CLOSE: 1, UNLINK: 2, WAIT: 3, POST: 4, VALUE: 5 } as cons
 /** The Semaphores' errors as Linux's. */
 const SEM_ERRNO: Record<SyncSemaphoreError, number> = { exists: E.EXIST, "not-found": E.NOENT, invalid: E.INVAL, again: E.AGAIN, intr: E.INTR, overflow: E.OVERFLOW };
 /** The operations of OSSys's own system call for shared regions (SYS_RARE.ossys_shared; packages/c/include/ossys/shared.h). */
-const REGION = { CREATE: 0, OPEN: 1, CLOSE: 2, TOKEN: 3, SIZE: 4, WAIT: 5, WAKE: 6 } as const;
-const REGION_ERRNO: Record<SyncRegionError, number> = { invalid: E.INVAL, "no-space": E.NOMEM, "not-found": E.NOENT, unsupported: E.NOSYS };
+const REGION = { CREATE: 0, OPEN: 1, CLOSE: 2, TOKEN: 3, SIZE: 4, WAIT: 5, WAKE: 6, KEYED: 7, UNKEEP: 8, SCOPE: 9, SHMGET: 10, SHMAT: 11, SHMCTL: 12, SHMLIST: 13 } as const;
+/** SHMCTL's commands (as Linux's IPC_RMID, IPC_SET and IPC_STAT). */
+const SHMCTL = { RMID: 0, SET: 1, STAT: 2 } as const;
+const REGION_ERRNO: Record<SyncRegionError, number> = { invalid: E.INVAL, "no-space": E.NOMEM, "not-found": E.NOENT, unsupported: E.NOSYS, exists: E.EXIST, access: E.ACCES };
 /** The Sync module's ipc errors as errno values (ossys:sync/ipc). */
 const IPC_ERRNO: Record<SyncIpcError, number> = {
   access: E.ACCES, again: E.AGAIN, exists: E.EXIST, "not-found": E.NOENT, invalid: E.INVAL, intr: E.INTR, "no-space": E.NOSPC, removed: E.IDRM,
@@ -2768,12 +2770,21 @@ export class Posix {
    * expected, milliseconds or negative for ever: 0 when woken, EAGAIN if the word was not the value,
    * ETIMEDOUT, EINTR); WAKE (handle, offset, how many; negative: all) gives how many were woken.
    * The Sync module keeps the regions; this process keeps their handles and places.
+   *
+   * What Blink asks of the regions for a Linux program's shared memory (sync 0.6.0, ADR 0109), each within the caller's
+   * scope: KEYED (a key's C string, size, keep) and SHMAT (id, write) give a handle as CREATE does; UNKEEP (a key's C
+   * string); SCOPE (a buffer of 33 bytes for the scope's name); SHMGET (key, size, flags) gives an id; SHMCTL (id, one of
+   * SHMCTL, IPC_SET's mode or IPC_STAT's buffer of 56 bytes: key, size, mode, cpid, lpid, attachments, removed, 0 as
+   * 32-bit words, then atime, dtime, ctime as 64-bit); SHMLIST (a buffer of 32-bit words, how many fit) gives how many
+   * segments there are and writes the ids of as many as fit.
    */
   #shared(op: number, a: number, b: number, c: number, d: number): number {
-    if (op === REGION.CREATE || op === REGION.OPEN) {
+    if (op >= REGION.UNKEEP && op <= REGION.SHMLIST && op !== REGION.SHMAT) return this.#segments(op, a, b, c);
+    if (op === REGION.CREATE || op === REGION.OPEN || op === REGION.KEYED || op === REGION.SHMAT) {
       const regions = this.#o.regions?.() ?? null;
       if (!regions || !this.#regions.words()) return -E.NOSYS;
-      const r = op === REGION.CREATE ? regions.create(a >>> 0) : regions.open(this.#cstring(a));
+      const r = op === REGION.CREATE ? regions.create(a >>> 0) : op === REGION.OPEN ? regions.open(this.#cstring(a))
+        : op === REGION.KEYED ? regions.keyed(this.#cstring(a), b >>> 0, c !== 0) : regions.shmAttach(a, b !== 0);
       if (!r.ok) return -REGION_ERRNO[r.error];
       const place = r.value.place();
       const handle = (r.value as unknown as { handle: number }).handle;
@@ -2805,6 +2816,36 @@ export class Posix {
         const at = this.#regions.where(a, b, 4);
         if (at < 0 || (b & 3)) return at < 0 ? at : -E.INVAL;
         return Atomics.notify(this.#regions.words()!, at >>> 2, c < 0 ? Infinity : c);
+      }
+      default: return -E.INVAL;
+    }
+  }
+
+  /** The operations of #shared that give no handle: keyed regions' keeping, the scope's name, System V's segments. */
+  #segments(op: number, a: number, b: number, c: number): number {
+    const regions = this.#o.regions?.() ?? null;
+    if (!regions) return -E.NOSYS;
+    switch (op) {
+      case REGION.UNKEEP: regions.unkeep(this.#cstring(a)); return 0;
+      case REGION.SCOPE: this.#bytes(a, 33).set([...utf8.encode(regions.scope()), 0]); return 0;
+      case REGION.SHMGET: { const r = regions.shmGet(a, b >>> 0, c); return r.ok ? r.value : -REGION_ERRNO[r.error]; }
+      case REGION.SHMCTL: {
+        if (b === SHMCTL.RMID || b === SHMCTL.SET) {
+          const r = b === SHMCTL.RMID ? regions.shmRemove(a) : regions.shmSet(a, c >>> 0);
+          return r.ok ? 0 : -REGION_ERRNO[r.error];
+        }
+        if (b !== SHMCTL.STAT) return -E.INVAL;
+        const r = regions.shmStat(a);
+        if (!r.ok) return -REGION_ERRNO[r.error];
+        const s = r.value, v = new DataView(this.#bytes(c, 56).buffer, c, 56);
+        [s.key, s.size, s.mode, s.cpid, s.lpid, s.attached, s.removed ? 1 : 0, 0].forEach((x, i) => v.setInt32(i * 4, x | 0, true));
+        [s.atime, s.dtime, s.ctime].forEach((x, i) => v.setBigInt64(32 + i * 8, x, true));
+        return 0;
+      }
+      case REGION.SHMLIST: {
+        const ids = regions.shmList(), n = Math.min(ids.length, Math.max(0, b));
+        if (n) { const v = new DataView(this.#bytes(a, n * 4).buffer, a, n * 4); for (let i = 0; i < n; i++) v.setInt32(i * 4, ids[i]!, true); }
+        return ids.length;
       }
       default: return -E.INVAL;
     }

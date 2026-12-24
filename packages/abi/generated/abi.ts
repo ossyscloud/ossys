@@ -2522,7 +2522,7 @@ export interface DesktopSessionImpl {
   reseal(name: string, newName: string, caller: Caller): MaybePromise<Result<string, DesktopError>>;
 }
 
-// ---- ossys:sync/semaphores@0.5.0 -----------------------------------------------------
+// ---- ossys:sync/semaphores@0.6.0 -----------------------------------------------------
 
 export type SyncSemaphoreError = "exists" | "not-found" | "invalid" | "again" | "intr" | "overflow";
 const T_sync_semaphores_semaphore_error: TypeDesc = { k: "enum", cases: ["exists", "not-found", "invalid", "again", "intr", "overflow"], name: "semaphore-error" };
@@ -2570,10 +2570,25 @@ export interface SyncSemaphoresImpl {
   unlink(name: string, caller: Caller): MaybePromise<Result<void, SyncSemaphoreError>>;
 }
 
-// ---- ossys:sync/regions@0.5.0 --------------------------------------------------------
+// ---- ossys:sync/regions@0.6.0 --------------------------------------------------------
 
-export type SyncRegionError = "invalid" | "no-space" | "not-found" | "unsupported";
-const T_sync_regions_region_error: TypeDesc = { k: "enum", cases: ["invalid", "no-space", "not-found", "unsupported"], name: "region-error" };
+export type SyncRegionError = "invalid" | "no-space" | "not-found" | "unsupported" | "exists" | "access";
+const T_sync_regions_region_error: TypeDesc = { k: "enum", cases: ["invalid", "no-space", "not-found", "unsupported", "exists", "access"], name: "region-error" };
+
+/** (0.6.0) What shmctl(IPC_STAT) tells of a System V segment: `size` as asked at its making, times in seconds since 1970, `attached` how many attachments there are, `removed` once IPC_RMID marked it (it goes with its last attachment). */
+export interface SyncShmState {
+  key: number;
+  size: number;
+  mode: number;
+  cpid: number;
+  lpid: number;
+  attached: number;
+  atime: bigint;
+  dtime: bigint;
+  ctime: bigint;
+  removed: boolean;
+}
+const T_sync_regions_shm_state: TypeDesc = { k: "record", fields: [["key", "s32"], ["size", "u32"], ["mode", "u32"], ["cpid", "s32"], ["lpid", "s32"], ["attached", "u32"], ["atime", "s64"], ["dtime", "s64"], ["ctime", "s64"], ["removed", "bool"]], name: "shm-state" };
 
 /** Where a region lies in the shared buffer: `offset` and `size` in bytes (the offset a multiple of 16), and `id`, the number written in the 16 bytes before it while it lives (0 once it is gone). */
 export interface SyncRegionPlace {
@@ -2600,23 +2615,66 @@ export interface SyncRegionImpl {
   drop?(): MaybePromise<void>;
 }
 
-/** Memory shared between processes, explicitly. Processes share no memory; the system shares one buffer, which every process's worker is given at its start, and this hands out regions of it. A program never sees the buffer: the POSIX personality reaches a region it holds a handle on through imports of its own (ossys.shared_*), checked against the region's place. A forked child inherits the handle; another process opens the region by its token. A region goes when its last handle is closed. */
+/** Memory shared between processes, explicitly. Processes share no memory; the system shares one buffer, which every process's worker is given at its start, and this hands out regions of it. A program never sees the buffer: the POSIX personality reaches a region it holds a handle on through imports of its own (ossys.shared_*), checked against the region's place. A forked child inherits the handle; another process opens the region by its token. A region goes when its last handle is closed.  Since sync 0.6.0 also regions known by a name within the caller's scope (`keyed`) and System V's shared memory (shmget and its fellows), which Blink maps into a Linux program's memory. A scope is a confined program's tree (each start of a confined program from outside is one: ADR 0108), or everything unconfined: names, keys and ids are seen only within the scope that made them, and a region made within a confined scope is not opened by its token from outside it, nor one made outside from within it. */
 export interface SyncRegions extends Handle {
   /** A new region of `size` bytes, all zero. */
   create(size: number): Result<SyncRegion, SyncRegionError>;
   createAsync(size: number): Promise<Result<SyncRegion, SyncRegionError>>;
-  /** Another handle on the region with that token. */
+  /** Another handle on the region with that token (`not-found` across a scope's edge, as if there were none). */
   open(token: string): Result<SyncRegion, SyncRegionError>;
   openAsync(token: string): Promise<Result<SyncRegion, SyncRegionError>>;
+  /** (0.6.0) The region called `key` within the caller's scope, made of `size` bytes, all zero, if there is none (a smaller `size` than the one there takes the one there). It is the name's while it lives: it goes with its last handle, and the name with it, unless `keep` was asked of it, when it stays (with no handle) until `unkeep` or the end of the scope. Blink names a file it maps shared by its device and inode, and keeps those of /dev/shm. */
+  keyed(key: string, size: number, keep: boolean): Result<SyncRegion, SyncRegionError>;
+  keyedAsync(key: string, size: number, keep: boolean): Promise<Result<SyncRegion, SyncRegionError>>;
+  /** (0.6.0) The region called `key` is kept no longer: it goes with its last handle (shm_unlink). */
+  unkeep(key: string): void;
+  unkeepAsync(key: string): Promise<void>;
+  /** (0.6.0) The caller's scope's own name: 32 hexadecimal digits, the same for every process of the scope while the system runs (Blink's /dev/shm is a directory named by it). */
+  scope(): string;
+  scopeAsync(): Promise<string>;
+  /** (0.6.0) shmget, within the caller's scope: the segment with `key` (0, IPC_PRIVATE: a new one always) of `size` bytes (a page at least; 0 for one that exists); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000) and the mode's low 9 bits. Gives its id. A segment holds its region (rounded up to whole pages of 4096 bytes) until it is removed and has no attachment left. */
+  shmGet(key: number, size: number, flags: number): Result<number, SyncRegionError>;
+  shmGetAsync(key: number, size: number, flags: number): Promise<Result<number, SyncRegionError>>;
+  /** (0.6.0) shmat: a handle on the segment's region, counted as an attachment until it goes (`write`: the mode must allow writing). A removed segment may still be attached while it lives, as on Linux. */
+  shmAttach(id: number, write: boolean): Result<SyncRegion, SyncRegionError>;
+  shmAttachAsync(id: number, write: boolean): Promise<Result<SyncRegion, SyncRegionError>>;
+  shmStat(id: number): Result<SyncShmState, SyncRegionError>;
+  shmStatAsync(id: number): Promise<Result<SyncShmState, SyncRegionError>>;
+  /** (0.6.0) shmctl(IPC_SET): the mode's low 9 bits. */
+  shmSet(id: number, mode: number): Result<void, SyncRegionError>;
+  shmSetAsync(id: number, mode: number): Promise<Result<void, SyncRegionError>>;
+  /** (0.6.0) shmctl(IPC_RMID): its key is free at once; it goes when its last attachment does. */
+  shmRemove(id: number): Result<void, SyncRegionError>;
+  shmRemoveAsync(id: number): Promise<Result<void, SyncRegionError>>;
+  /** (0.6.0) The ids of the caller's scope's segments (SHM_STAT walks them; ipcs lists them). */
+  shmList(): number[];
+  shmListAsync(): Promise<number[]>;
 }
 export interface SyncRegionsImpl {
   /** A new region of `size` bytes, all zero. */
   create(size: number, caller: Caller): MaybePromise<Result<SyncRegionImpl | SyncRegion, SyncRegionError>>;
-  /** Another handle on the region with that token. */
+  /** Another handle on the region with that token (`not-found` across a scope's edge, as if there were none). */
   open(token: string, caller: Caller): MaybePromise<Result<SyncRegionImpl | SyncRegion, SyncRegionError>>;
+  /** (0.6.0) The region called `key` within the caller's scope, made of `size` bytes, all zero, if there is none (a smaller `size` than the one there takes the one there). It is the name's while it lives: it goes with its last handle, and the name with it, unless `keep` was asked of it, when it stays (with no handle) until `unkeep` or the end of the scope. Blink names a file it maps shared by its device and inode, and keeps those of /dev/shm. */
+  keyed(key: string, size: number, keep: boolean, caller: Caller): MaybePromise<Result<SyncRegionImpl | SyncRegion, SyncRegionError>>;
+  /** (0.6.0) The region called `key` is kept no longer: it goes with its last handle (shm_unlink). */
+  unkeep(key: string, caller: Caller): MaybePromise<void>;
+  /** (0.6.0) The caller's scope's own name: 32 hexadecimal digits, the same for every process of the scope while the system runs (Blink's /dev/shm is a directory named by it). */
+  scope(caller: Caller): MaybePromise<string>;
+  /** (0.6.0) shmget, within the caller's scope: the segment with `key` (0, IPC_PRIVATE: a new one always) of `size` bytes (a page at least; 0 for one that exists); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000) and the mode's low 9 bits. Gives its id. A segment holds its region (rounded up to whole pages of 4096 bytes) until it is removed and has no attachment left. */
+  shmGet(key: number, size: number, flags: number, caller: Caller): MaybePromise<Result<number, SyncRegionError>>;
+  /** (0.6.0) shmat: a handle on the segment's region, counted as an attachment until it goes (`write`: the mode must allow writing). A removed segment may still be attached while it lives, as on Linux. */
+  shmAttach(id: number, write: boolean, caller: Caller): MaybePromise<Result<SyncRegionImpl | SyncRegion, SyncRegionError>>;
+  shmStat(id: number, caller: Caller): MaybePromise<Result<SyncShmState, SyncRegionError>>;
+  /** (0.6.0) shmctl(IPC_SET): the mode's low 9 bits. */
+  shmSet(id: number, mode: number, caller: Caller): MaybePromise<Result<void, SyncRegionError>>;
+  /** (0.6.0) shmctl(IPC_RMID): its key is free at once; it goes when its last attachment does. */
+  shmRemove(id: number, caller: Caller): MaybePromise<Result<void, SyncRegionError>>;
+  /** (0.6.0) The ids of the caller's scope's segments (SHM_STAT walks them; ipcs lists them). */
+  shmList(caller: Caller): MaybePromise<number[]>;
 }
 
-// ---- ossys:sync/events@0.5.0 ---------------------------------------------------------
+// ---- ossys:sync/events@0.6.0 ---------------------------------------------------------
 
 /** A timer's setting, in nanoseconds: how long until it expires next (0: not armed) and the interval after that (0: once). What `set-timer` takes and what it and `get-timer` give back (the time left, as timerfd_gettime says). */
 export interface SyncTimerSetting {
@@ -2665,7 +2723,7 @@ export interface SyncEventsImpl {
   setNonblocking(d: FsDescriptor, on: boolean, caller: Caller): MaybePromise<Result<void, FsErrno>>;
 }
 
-// ---- ossys:sync/ipc@0.5.0 ------------------------------------------------------------
+// ---- ossys:sync/ipc@0.6.0 ------------------------------------------------------------
 
 export type SyncIpcError = "access" | "again" | "exists" | "not-found" | "invalid" | "intr" | "no-space" | "removed" | "no-message" | "too-big" | "range" | "timed-out" | "too-long" | "too-many" | "bad";
 const T_sync_ipc_ipc_error: TypeDesc = { k: "enum", cases: ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"], name: "ipc-error" };
@@ -3473,14 +3531,14 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:sync/semaphores@0.5.0": {
-    id: "ossys:sync/semaphores@0.5.0",
+  "ossys:sync/semaphores@0.6.0": {
+    id: "ossys:sync/semaphores@0.6.0",
     funcs: [
-      { name: "open", js: "open", params: ["string", "bool", "bool", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/semaphores@0.5.0#semaphore" }, err: T_sync_semaphores_semaphore_error }, names: ["name", "create", "exclusive", "mode", "value"] },
+      { name: "open", js: "open", params: ["string", "bool", "bool", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/semaphores@0.6.0#semaphore" }, err: T_sync_semaphores_semaphore_error }, names: ["name", "create", "exclusive", "mode", "value"] },
       { name: "unlink", js: "unlink", params: ["string"], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: ["name"] },
     ],
     resources: {
-      "semaphore": { key: "ossys:sync/semaphores@0.5.0#semaphore", methods: [
+      "semaphore": { key: "ossys:sync/semaphores@0.6.0#semaphore", methods: [
         { name: "wait", js: "wait", params: ["s32"], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: ["timeout-ms"] },
         { name: "post", js: "post", params: [], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: [] },
         { name: "value", js: "value", params: [], result: "u32", names: [] },
@@ -3488,21 +3546,30 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:sync/regions@0.5.0": {
-    id: "ossys:sync/regions@0.5.0",
+  "ossys:sync/regions@0.6.0": {
+    id: "ossys:sync/regions@0.6.0",
     funcs: [
-      { name: "create", js: "create", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.5.0#region" }, err: T_sync_regions_region_error }, names: ["size"] },
-      { name: "open", js: "open", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.5.0#region" }, err: T_sync_regions_region_error }, names: ["token"] },
+      { name: "create", js: "create", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["size"] },
+      { name: "open", js: "open", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["token"] },
+      { name: "keyed", js: "keyed", params: ["string", "u32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["key", "size", "keep"] },
+      { name: "unkeep", js: "unkeep", params: ["string"], result: null, names: ["key"] },
+      { name: "scope", js: "scope", params: [], result: "string", names: [] },
+      { name: "shm-get", js: "shmGet", params: ["s32", "u32", "s32"], result: { k: "result", ok: "s32", err: T_sync_regions_region_error }, names: ["key", "size", "flags"] },
+      { name: "shm-attach", js: "shmAttach", params: ["s32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["id", "write"] },
+      { name: "shm-stat", js: "shmStat", params: ["s32"], result: { k: "result", ok: T_sync_regions_shm_state, err: T_sync_regions_region_error }, names: ["id"] },
+      { name: "shm-set", js: "shmSet", params: ["s32", "u32"], result: { k: "result", ok: null, err: T_sync_regions_region_error }, names: ["id", "mode"] },
+      { name: "shm-remove", js: "shmRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_regions_region_error }, names: ["id"] },
+      { name: "shm-list", js: "shmList", params: [], result: { k: "list", t: "s32" }, names: [] },
     ],
     resources: {
-      "region": { key: "ossys:sync/regions@0.5.0#region", methods: [
+      "region": { key: "ossys:sync/regions@0.6.0#region", methods: [
         { name: "place", js: "place", params: [], result: T_sync_regions_region_place, names: [] },
         { name: "token", js: "token", params: [], result: "string", names: [] },
       ] },
     },
   },
-  "ossys:sync/events@0.5.0": {
-    id: "ossys:sync/events@0.5.0",
+  "ossys:sync/events@0.6.0": {
+    id: "ossys:sync/events@0.6.0",
     funcs: [
       { name: "counter", js: "counter", params: ["u64", "bool"], result: { k: "own", res: "ossys:fs/types@0.9.0#descriptor" }, names: ["value", "semaphore"] },
       { name: "timer", js: "timer", params: [], result: { k: "own", res: "ossys:fs/types@0.9.0#descriptor" }, names: [] },
@@ -3514,8 +3581,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:sync/ipc@0.5.0": {
-    id: "ossys:sync/ipc@0.5.0",
+  "ossys:sync/ipc@0.6.0": {
+    id: "ossys:sync/ipc@0.6.0",
     funcs: [
       { name: "queue-get", js: "queueGet", params: ["s32", "s32"], result: { k: "result", ok: "s32", err: T_sync_ipc_ipc_error }, names: ["key", "flags"] },
       { name: "queue-send", js: "queueSend", params: ["s32", T_sync_ipc_message, "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "msg", "timeout-ms"] },
@@ -3525,7 +3592,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "queue-remove", js: "queueRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id"] },
       { name: "queues", js: "queues", params: [], result: { k: "list", t: "s32" }, names: [] },
       { name: "set-get", js: "setGet", params: ["s32", "s32", "s32"], result: { k: "result", ok: "s32", err: T_sync_ipc_ipc_error }, names: ["key", "nsems", "flags"] },
-      { name: "semaphore-user", js: "semaphoreUser", params: [], result: { k: "own", res: "ossys:sync/ipc@0.5.0#semaphore-user" }, names: [] },
+      { name: "semaphore-user", js: "semaphoreUser", params: [], result: { k: "own", res: "ossys:sync/ipc@0.6.0#semaphore-user" }, names: [] },
       { name: "set-stat", js: "setStat", params: ["s32"], result: { k: "result", ok: T_sync_ipc_set_state, err: T_sync_ipc_ipc_error }, names: ["id"] },
       { name: "set-set", js: "setSet", params: ["s32", "u32", "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "uid", "gid", "mode"] },
       { name: "set-remove", js: "setRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id"] },
@@ -3540,7 +3607,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "queue-notify", js: "queueNotify", params: [{ k: "borrow", res: "ossys:fs/types@0.9.0#descriptor" }, "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["queue", "signal", "value"] },
     ],
     resources: {
-      "semaphore-user": { key: "ossys:sync/ipc@0.5.0#semaphore-user", methods: [
+      "semaphore-user": { key: "ossys:sync/ipc@0.6.0#semaphore-user", methods: [
         { name: "op", js: "op", params: ["s32", { k: "list", t: T_sync_ipc_semaphore_op }, "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "ops", "timeout-ms"] },
       ] },
     },
@@ -3764,34 +3831,38 @@ export interface InterfaceMap {
   "ossys:desktop/session@0.4": DesktopSession;
   "ossys:desktop/session@0.5": DesktopSession;
   "ossys:desktop/session@0.6": DesktopSession;
-  "ossys:sync/semaphores@0.5.0": SyncSemaphores;
+  "ossys:sync/semaphores@0.6.0": SyncSemaphores;
   "ossys:sync/semaphores@0.0": SyncSemaphores;
   "ossys:sync/semaphores@0.1": SyncSemaphores;
   "ossys:sync/semaphores@0.2": SyncSemaphores;
   "ossys:sync/semaphores@0.3": SyncSemaphores;
   "ossys:sync/semaphores@0.4": SyncSemaphores;
   "ossys:sync/semaphores@0.5": SyncSemaphores;
-  "ossys:sync/regions@0.5.0": SyncRegions;
+  "ossys:sync/semaphores@0.6": SyncSemaphores;
+  "ossys:sync/regions@0.6.0": SyncRegions;
   "ossys:sync/regions@0.0": SyncRegions;
   "ossys:sync/regions@0.1": SyncRegions;
   "ossys:sync/regions@0.2": SyncRegions;
   "ossys:sync/regions@0.3": SyncRegions;
   "ossys:sync/regions@0.4": SyncRegions;
   "ossys:sync/regions@0.5": SyncRegions;
-  "ossys:sync/events@0.5.0": SyncEvents;
+  "ossys:sync/regions@0.6": SyncRegions;
+  "ossys:sync/events@0.6.0": SyncEvents;
   "ossys:sync/events@0.0": SyncEvents;
   "ossys:sync/events@0.1": SyncEvents;
   "ossys:sync/events@0.2": SyncEvents;
   "ossys:sync/events@0.3": SyncEvents;
   "ossys:sync/events@0.4": SyncEvents;
   "ossys:sync/events@0.5": SyncEvents;
-  "ossys:sync/ipc@0.5.0": SyncIpc;
+  "ossys:sync/events@0.6": SyncEvents;
+  "ossys:sync/ipc@0.6.0": SyncIpc;
   "ossys:sync/ipc@0.0": SyncIpc;
   "ossys:sync/ipc@0.1": SyncIpc;
   "ossys:sync/ipc@0.2": SyncIpc;
   "ossys:sync/ipc@0.3": SyncIpc;
   "ossys:sync/ipc@0.4": SyncIpc;
   "ossys:sync/ipc@0.5": SyncIpc;
+  "ossys:sync/ipc@0.6": SyncIpc;
   "ossys:system/env@1.1.0": SystemEnv;
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
@@ -3823,10 +3894,10 @@ export interface ImplMap {
   "ossys:system/services@0.4.0": SystemServicesImpl;
   "ossys:system/service-admin@0.4.0": SystemServiceAdminImpl;
   "ossys:desktop/session@0.6.0": DesktopSessionImpl;
-  "ossys:sync/semaphores@0.5.0": SyncSemaphoresImpl;
-  "ossys:sync/regions@0.5.0": SyncRegionsImpl;
-  "ossys:sync/events@0.5.0": SyncEventsImpl;
-  "ossys:sync/ipc@0.5.0": SyncIpcImpl;
+  "ossys:sync/semaphores@0.6.0": SyncSemaphoresImpl;
+  "ossys:sync/regions@0.6.0": SyncRegionsImpl;
+  "ossys:sync/events@0.6.0": SyncEventsImpl;
+  "ossys:sync/ipc@0.6.0": SyncIpcImpl;
   "ossys:system/env@1.1.0": SystemEnvImpl;
   "ossys:system/supervisor@1.1.0": SystemSupervisorImpl;
   "ossys:desktop/windows@0.1.0": DesktopWindowsImpl;
