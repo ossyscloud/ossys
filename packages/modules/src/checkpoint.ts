@@ -111,7 +111,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.11.3", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.11.4", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-p] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -p: its pages in packs in <file>.packs, only those changed since the last written there added. -t: how long each has to come to a wait.", trusted: true },
@@ -627,6 +627,10 @@ async function object(ctx: Ctx, hooks: CheckpointHooks, h: FrozenProcess["handle
     if (st.ok && st.value.kind === "regular" && file?.path) {
       const at = await d.seekAsync(0n, "cur");
       if (!at.ok) throw new Error(`${file.path}: its place could not be read (${at.error})`);
+      // A file open for writing where the filing system saves behind (CloudFS: a /home kept in Dropbox) is saved now: it
+      // would be saved at its last writer's close, which a frozen program makes only after a resume, if one ever comes.
+      // (Where it cannot be, offline, it waits as it did; a filing system that writes at once has no sync.)
+      if (file.flags & (O_WRONLY | O_RDWR)) await d.syncAsync(false).catch(() => null);
       // A file deleted while open: its bytes go with the snapshot.
       let bytes: Uint8Array | undefined;
       if (st.value.nlink === 0) {
