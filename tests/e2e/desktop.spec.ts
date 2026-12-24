@@ -706,22 +706,48 @@ test("notify-send puts up a box in the corner, as text, that leaves the keyboard
   await boot(page);
   const term = await openTerminal(page);
   const notice = page.locator("#notices .notice");
-  expect(await sh(page, term, "notify-send -t 1500 'Build <b>done</b>' 'All 3 passed' && echo ok")).toBe("ok\n");
+  expect(await sh(page, term, "/bin/notify-send -t 1500 'Build <b>done</b>' 'All 3 passed' && echo ok")).toBe("ok\n");
   await expect(notice).toHaveCount(1);
   await expect(notice.locator("b")).toHaveText("Build <b>done</b>");
   await expect(notice.locator("p")).toHaveText("All 3 passed");
-  await expect(notice.locator("small")).toHaveText("notify-send");
+  // (The system's own, marked so.)
+  await expect(notice.locator("small")).toHaveText("OSSys: notify-send");
+  await expect(notice).toHaveClass(/system/);
   await page.evaluate(() => { (document.activeElement as HTMLElement).dataset.had = "keys"; });
   await notice.click();
   await expect(notice).toHaveCount(0);
   expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.had)).toBe("keys");
   expect(await sh(page, term, "notify-send -u low again; notify-send -u wrong x; echo $?")).toBe("notify-send: unknown urgency 'wrong' (low, normal or critical)\n2\n");
   await expect(notice).toHaveText(/again/);
+  // (Found by PATH, its place is not known: named, not marked.)
+  await expect(notice.locator("small")).toHaveText("notify-send");
+  await expect(notice).not.toHaveClass(/system/);
   await expect(notice).toHaveCount(0, { timeout: 10_000 });
   // Both are in the session's list, newest first, from the OSSys menu.
   await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
   await page.locator('.menu .entry[data-text="Notifications..."]').click();
   await expect(page.locator("#notice-history .notice-row b")).toHaveText(["again", "Build <b>done</b>"]);
+  await page.keyboard.press("Escape");
+  await term.locator(".titlebar .title").click();
+  // A program elsewhere that names itself after a system task is shown with where it is, unmarked.
+  expect(await sh(page, term, "mkdir -p '/tmp/!Storage' && cp /bin/notify-send '/tmp/!Storage/!Run' && '/tmp/!Storage/!Run' -t 1500 'Dropbox expired' && echo ok")).toBe("ok\n");
+  await expect(notice.locator("small")).toHaveText("Storage, /tmp/!Storage/!Run");
+  await expect(notice).not.toHaveClass(/system/);
+  await expect(notice).toHaveCount(0, { timeout: 10_000 });
+  // While the tab is hidden, the browser's notifications (allowed): one sender's tagged alike, and at most three a minute.
+  await sh(page, term, `python -c "from ossys import wimp; wimp.set_option('desktop.notifications', 'on')"`);
+  await page.evaluate(() => {
+    const made: string[] = [];
+    (window as unknown as { made: string[] }).made = made;
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    (window as unknown as { Notification: unknown }).Notification = class { static permission = "granted"; onclick = null; constructor(_: string, o: { tag?: string }) { made.push(o.tag ?? ""); } close() {} };
+  });
+  expect(await sh(page, term, "for i in 1 2 3 4 5 6 7 8; do notify-send loop$i; done; echo ok")).toBe("ok\n");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { made: string[] }).made.length)).toBe(3);
+  await page.waitForTimeout(500);
+  const tags = await page.evaluate(() => (window as unknown as { made: string[] }).made);
+  expect(tags).toHaveLength(3);
+  expect(new Set(tags).size).toBe(1);
 });
 
 // Suspended sessions are kept in /home/!Boot/snapshots, so /home here is a stand-in for Dropbox served

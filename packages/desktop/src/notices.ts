@@ -4,8 +4,18 @@
 // session's, listed by Notifications... on the OSSys menu (the Wimp passes on the unstored option system.notifications).
 // Copyright (c) 2026, the OSSys authors. BSD-3-Clause.
 
-/** One notification, as the Wimp sends it: its texts are plain text, and are only ever shown as text. */
-export interface Notice { from: string; summary: string; body: string; urgency: number; timeout: number }
+/**
+ * One notification, as the Wimp sends it: its texts are plain text, and are only ever shown as text. `program`: the
+ * sender's program; `system`: one of the system image's (the Wimp 0.40.4), shown marked so, so that a program elsewhere
+ * that names itself after a system task ("/tmp/!Storage/!Run" is "Storage") is seen for what it is.
+ */
+export interface Notice { from: string; summary: string; body: string; urgency: number; timeout: number; program?: string; system?: boolean }
+
+/** Who sent it, as shown: always a name; the system's marked so; any other program's with where it is. */
+export function senderOf(n: Notice): string {
+  const name = n.from || "(unknown program)";
+  return n.system ? `OSSys: ${name}` : n.program ? `${name}, ${n.program}` : name;
+}
 
 /** At most so many boxes at once; more wait their turn, at most WAITING of them (the oldest waiting go first). */
 const SHOWN = 3;
@@ -16,6 +26,8 @@ const STAY_MS = [4000, 6000, 0];
 const HISTORY = 50;
 /** How long a box takes to fade (none where motion is reduced: the style sheet says so). */
 const FADE_MS = 250;
+/** The browser's notifications (the tab hidden) from one sender: at most so many a minute, the rest only in the list. */
+const OS_PER_MINUTE = 3;
 
 export class Notices {
   readonly #root: HTMLElement;
@@ -26,6 +38,8 @@ export class Notices {
   #listed: HTMLElement | null = null;
   /** Whether the user has allowed the browser's notifications (Configure's tick). */
   allowed = false;
+  /** When each sender's last browser notifications were made (ms), for OS_PER_MINUTE. */
+  readonly #sent = new Map<string, number[]>();
 
   constructor(root: HTMLElement) {
     this.#root = root;
@@ -40,10 +54,17 @@ export class Notices {
     if (this.#past.push({ n, at: new Date() }) > HISTORY) this.#past.shift();
     if (this.#listed?.isConnected) this.#fill();
     if (document.visibilityState === "hidden" && this.allowed && typeof Notification === "function" && Notification.permission === "granted") {
+      // Tagged by sender, so that one sender's replaces its last rather than piling up in the system's centre; and at most
+      // OS_PER_MINUTE a minute from one (a loop of notify-send, a job failing each minute): the rest are in the list only.
+      const key = `${n.system ? "system" : "program"}:${n.from}:${n.program ?? ""}`, now = Date.now();
+      const recent = (this.#sent.get(key) ?? []).filter((t) => now - t < 60_000);
+      if (recent.length >= OS_PER_MINUTE) { this.#sent.set(key, recent); return; }
       try {
-        const shown = new Notification(n.summary, { body: n.from ? `${n.body}${n.body ? "\n" : ""}(${n.from})` : n.body, silent: n.urgency === 0, requireInteraction: n.urgency === 2 });
+        const shown = new Notification(n.summary, { body: `${n.body}${n.body ? "\n" : ""}(${senderOf(n)})`, tag: `ossys ${key}`, silent: n.urgency === 0, requireInteraction: n.urgency === 2 });
         // A click brings OSSys's tab forward.
         shown.onclick = () => { window.focus(); shown.close(); };
+        recent.push(now);
+        this.#sent.set(key, recent);
         return;
       } catch { /* (Where the page may not make one itself, a box as when the tab is in view.) */ }
     }
@@ -105,7 +126,8 @@ export class Notices {
       const summary = document.createElement("b");
       summary.textContent = n.summary;
       const when = document.createElement("small");
-      when.textContent = `${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}${n.from ? ` · ${n.from}` : ""}`;
+      when.textContent = `${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${senderOf(n)}`;
+      if (n.system) row.classList.add("system");
       row.append(summary);
       if (n.body) { const body = document.createElement("p"); body.textContent = n.body; row.append(body); }
       row.append(when);
@@ -131,11 +153,10 @@ export class Notices {
       body.textContent = n.body;
       box.append(body);
     }
-    if (n.from) {
-      const from = document.createElement("small");
-      from.textContent = n.from;
-      box.append(from);
-    }
+    if (n.system) box.classList.add("system");
+    const from = document.createElement("small");
+    from.textContent = senderOf(n);
+    box.append(from);
     // A click puts it away; it never takes the keyboard (a press on it leaves the focus where it was).
     box.addEventListener("mousedown", (event) => event.preventDefault());
     box.addEventListener("click", (event) => { event.stopPropagation(); this.#close(box); });

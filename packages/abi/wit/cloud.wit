@@ -1,4 +1,4 @@
-package ossys:fs@0.4.1;
+package ossys:fs@0.4.2;
 
 /// The user's storage as /home: the CloudFS module. Connecting is done by the page
 /// (the provider's own sign-in page, its tokens kept by the page, never by a program); once connected,
@@ -31,7 +31,8 @@ interface cloud {
   /// Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no
   /// window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it
   /// asks first if the user did not just act). Answers at once, false for a provider not known;
-  /// `status` says how it goes.
+  /// `status` says how it goes. (0.4.2) Only Configure (or a module) may call it, `connect-folders` or `disconnect`, as
+  /// `use-keys`: any other caller is answered false.
   connect: func(provider: string, remembered: bool) -> bool;
   /// Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this
   /// browser forget the connection. False if none was connected.

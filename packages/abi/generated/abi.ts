@@ -131,7 +131,7 @@ export interface AudioOutputImpl {
   status(caller: Caller): MaybePromise<AudioStatus>;
 }
 
-// ---- ossys:fs/cloud@0.4.1 ------------------------------------------------------------
+// ---- ossys:fs/cloud@0.4.2 ------------------------------------------------------------
 
 /** How the user's storage stands. */
 export interface FsCloudStatus {
@@ -149,7 +149,7 @@ const T_fs_cloud_cloud_status: TypeDesc = { k: "record", fields: [["provider", "
 export interface FsCloud extends Handle {
   status(): FsCloudStatus;
   statusAsync(): Promise<FsCloudStatus>;
-  /** Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it asks first if the user did not just act). Answers at once, false for a provider not known; `status` says how it goes. */
+  /** Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it asks first if the user did not just act). Answers at once, false for a provider not known; `status` says how it goes. (0.4.2) Only Configure (or a module) may call it, `connect-folders` or `disconnect`, as `use-keys`: any other caller is answered false. */
   connect(provider: string, remembered: boolean): boolean;
   connectAsync(provider: string, remembered: boolean): Promise<boolean>;
   /** Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this browser forget the connection. False if none was connected. */
@@ -176,7 +176,7 @@ export interface FsCloud extends Handle {
 }
 export interface FsCloudImpl {
   status(caller: Caller): MaybePromise<FsCloudStatus>;
-  /** Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it asks first if the user did not just act). Answers at once, false for a provider not known; `status` says how it goes. */
+  /** Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it asks first if the user did not just act). Answers at once, false for a provider not known; `status` says how it goes. (0.4.2) Only Configure (or a module) may call it, `connect-folders` or `disconnect`, as `use-keys`: any other caller is answered false. */
   connect(provider: string, remembered: boolean, caller: Caller): MaybePromise<boolean>;
   /** Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this browser forget the connection. False if none was connected. */
   disconnect(caller: Caller): MaybePromise<boolean>;
@@ -3016,8 +3016,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:fs/cloud@0.4.1": {
-    id: "ossys:fs/cloud@0.4.1",
+  "ossys:fs/cloud@0.4.2": {
+    id: "ossys:fs/cloud@0.4.2",
     funcs: [
       { name: "status", js: "status", params: [], result: T_fs_cloud_cloud_status, names: [] },
       { name: "connect", js: "connect", params: ["string", "bool"], result: "bool", names: ["provider", "remembered"] },
@@ -3591,7 +3591,7 @@ export interface InterfaceMap {
   "ossys:audio/output@0.1.0": AudioOutput;
   "ossys:audio/output@0.0": AudioOutput;
   "ossys:audio/output@0.1": AudioOutput;
-  "ossys:fs/cloud@0.4.1": FsCloud;
+  "ossys:fs/cloud@0.4.2": FsCloud;
   "ossys:fs/cloud@0.0": FsCloud;
   "ossys:fs/cloud@0.1": FsCloud;
   "ossys:fs/cloud@0.2": FsCloud;
@@ -3804,7 +3804,7 @@ export interface InterfaceMap {
 /** Maps full interface ids to the type a module implements to export them. */
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
-  "ossys:fs/cloud@0.4.1": FsCloudImpl;
+  "ossys:fs/cloud@0.4.2": FsCloudImpl;
   "ossys:desktop/wimp@0.36.0": DesktopWimpImpl;
   "ossys:fs/types@0.9.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.9.0": FsFileswitchImpl;

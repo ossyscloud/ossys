@@ -76,6 +76,7 @@ struct run {           /* what is known of a key: its last start and end this se
   char key[9];
   time_t start, last, seen;
   char status[48];
+  bool told;           /* its failure told to the desktop, and it has not succeeded since */
 };
 
 struct running { pid_t pid; int fd; bool ended; char key[9]; char words[40]; char line[1024]; size_t have; };
@@ -187,11 +188,24 @@ static void offer(void) {
   ossys_release();
 }
 
-/* A job that failed (a status other than 0, or a signal) is told to the desktop as a notification, if there is one. */
-static void tell_failed(const char *words, const char *how) {
-  if (!wimp) return;
-  char body[512];
-  snprintf(body, sizeof body, "'%s' %s. Its output is in the system log (*services cron).", words, how);
+/* A job that failed (a status other than 0, or a signal) is told to the desktop as a notification, if there is one: once,
+   until it next succeeds (one failing every minute is not told every minute), and by its program's name alone, never its
+   command line, which may hold a password or a token, and which a browser's notification would keep beyond the session. */
+static void tell_failed(struct run *r, const char *words, const char *how) {
+  if (!wimp || (r && r->told)) return;
+  if (r) r->told = true;
+  /* (The first word that is not a variable's setting, FOO=bar, which may itself be the secret; none known: no name.) */
+  char program[40] = "";
+  for (const char *w = words; *w && !*program;) {
+    size_t n = strcspn(w, " \t");
+    if (n && !memchr(w, '=', n)) snprintf(program, sizeof program, "%.*s", (int)n, w);
+    w += n;
+    w += strspn(w, " \t");
+  }
+  const char *slash = strrchr(program, '/');
+  char body[256];
+  if (*program) snprintf(body, sizeof body, "A task running '%s' %s. Its output is in the system log (*services cron).", slash ? slash + 1 : program, how);
+  else snprintf(body, sizeof body, "A task %s. Its output is in the system log (*services cron).", how);
   ossys_desktop_wimp_notify(wimp, "A scheduled task failed", body, 1, 0);
   ossys_release();
 }
@@ -475,14 +489,14 @@ static void reap(void) {
         if (WEXITSTATUS(status)) {
           char how[32];
           snprintf(how, sizeof how, "ended with status %d", WEXITSTATUS(status));
-          tell_failed(x->words, how);
-        }
+          tell_failed(r, x->words, how);
+        } else if (r) r->told = false;
       } else {
         if (r) snprintf(r->status, sizeof r->status, "signal %d", WTERMSIG(status));
         syslog(LOG_WARNING, "'%s' (pid %d) ended by signal %d", x->words, (int)pid, WTERMSIG(status));
         char how[32];
         snprintf(how, sizeof how, "was ended by signal %d", WTERMSIG(status));
-        tell_failed(x->words, how);
+        tell_failed(r, x->words, how);
       }
       save_runs();
       break;

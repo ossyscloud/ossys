@@ -52,6 +52,9 @@ test("Dropbox connected from Configure's Storage section is /home, and is there 
     await expect(pane).toContainText(/Now: Dropbox.*connected/, { timeout: 30_000 });
     await sh("echo kept in dropbox > /home/note.txt");
     await expect.poll(() => dropbox.text("/note.txt"), { timeout: 20_000 }).toBe("kept in dropbox\n");
+    // (A program other than Configure may not disconnect it, nor connect another: before, any could.)
+    expect(await sh(`python -c 'import ossys; c = ossys.lookup("ossys:fs/cloud@0.4"); print(c.disconnect(), c.connect("gdrive", True), c.connect_folders("gdrive"))'`)).toBe("False False False\n");
+    await expect(pane).toContainText(/Now: Dropbox.*connected/);
     // Its space is Dropbox's own figures (users/get_space_usage: the stand-in's 2 GiB), in df and in the Filer's Free space.
     expect(await sh("df -k --output=size /home | tail -1")).toMatch(/^ *2097152\n$/);
     await page.locator('#iconbar .icon[data-icon-name="Files"]').click({ button: "right" });

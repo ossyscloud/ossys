@@ -11,6 +11,7 @@ import net, { checkRelayAddress, shownAddress } from "../src/net.ts";
 import servedfs, { atProblem } from "../src/servedfs.ts";
 import { buildQuery, parseQuery } from "../src/net-dns.ts";
 import { formatIp, parseIp } from "../src/net-types.ts";
+import { clearKept, findKept, keepResponse } from "../src/net-keep.ts";
 import { NodeRelay as FakeRelay, WINDOW } from "../src/node/relay.ts";
 import { startWsServer, type WsServer } from "../src/node/ws-server.ts";
 import { moduleWorkers } from "../src/node/workers.ts";
@@ -38,7 +39,7 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((s) => new Promise((r) => s.close(r))));
 });
 
-async function boot(options: [string, string][] = [["network.token", "sesame"]], setup?: (r: FakeRelay) => void, way?: NetPort | ((r: FakeRelay) => NetPort)) {
+async function boot(options: [string, string][] = [["network.token", "sesame"]], setup?: (r: FakeRelay) => void, way?: NetPort | ((r: FakeRelay) => NetPort), args = "") {
   relay = new FakeRelay();
   setup?.(relay);
   // Net runs as it does in the system, in a worker of its own: the relay and the fetch here are
@@ -49,7 +50,7 @@ async function boot(options: [string, string][] = [["network.token", "sesame"]],
   const workers = moduleWorkers(host.logs, () => host.net);
   host.startModule = (start, onCrash) => { crash = onCrash; return workers(start, onCrash); };
   kernel = new Kernel(host);
-  expect(await kernel.load("net")).toMatchObject({ ok: true, value: { isolation: "worker" } });
+  expect(await kernel.load("net", args)).toMatchObject({ ok: true, value: { isolation: "worker" } });
   await kernel.install({
     manifest: { title: "Setup", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:net/network@0.2", "ossys:net/local@0.2", "ossys:kernel/process@0.2"] },
     init: (ctx) => { client = ctx.client; return {}; },
@@ -110,6 +111,30 @@ describe("addresses, DNS messages and HTTP requests", () => {
     expect(checkRelayAddress("ws://relay.example/x")).toMatch(/wss/);
     expect(checkRelayAddress("http://x")).toMatch(/ws:\/\//);
     expect(shownAddress("wss://u:p@relay.example/x?token=abc")).toBe("wss://relay.example/x?…");
+  });
+});
+
+describe("kept downloads", () => {
+  it("are each account's own: what one kept is not answered to another, nor cleared by it", async () => {
+    // (The browser's Cache API, as far as net-keep.ts uses it.)
+    const stores = new Map<string, Map<string, Response>>();
+    const caches = {
+      open: async (name: string) => {
+        const m = stores.get(name) ?? stores.set(name, new Map()).get(name)!;
+        return { match: async (url: string) => m.get(url)?.clone(), put: async (url: string, r: Response) => { m.set(url, r); }, delete: async (url: string) => m.delete(url) };
+      },
+      delete: async (name: string) => stores.delete(name),
+    };
+    (globalThis as { caches?: unknown }).caches = caches;
+    try {
+      const url = "https://example.test/private.json", body = new TextEncoder().encode("{}");
+      await keepResponse("alice:5001", url, new Response(body), body, { immutable: true });
+      expect(new TextDecoder().decode((await findKept("alice:5001", url, { immutable: true }))!.body)).toBe("{}");
+      // (Before: one store for everyone, so bob had alice's.)
+      expect(await findKept("bob:5002", url, { immutable: true })).toBeNull();
+      expect(await clearKept("bob:5002")).toBe(0);
+      expect(await findKept("alice:5001", url, { immutable: true })).not.toBeNull();
+    } finally { delete (globalThis as { caches?: unknown }).caches; }
   });
 });
 
@@ -713,6 +738,15 @@ describe("programs' WebSockets", () => {
     expect(await net5.websocketOpenAsync(at("/echo"), ["a b"], [], 0)).toEqual({ ok: false, error: "invalid" });
     // Nobody there.
     expect(await net5.websocketOpenAsync(`ws://127.0.0.1:${await freePort()}/`, [], [], 0)).toEqual({ ok: false, error: "connection-refused" });
+  });
+
+  it("never opens a program's WebSocket to this site's own host in the browser, whatever the port: its handshake would carry the site's cookies", async () => {
+    echo = await startWsServer();
+    await boot([["network.mode", "Browser only"]], (r) => { r.up = false; }, undefined, "site=127.0.0.1");
+    const net5 = await client.lookupAsync<NetNetwork>("ossys:net/network@0.5");
+    // (Before: opened, as to any other host.)
+    expect(await net5.websocketOpenAsync(at("/echo"), [], [], 0)).toEqual({ ok: false, error: "network-unreachable" });
+    await expect.poll(() => host.logs.join("\n")).toMatch(/this site's own address \(127\.0\.0\.1:\d+\) goes only through the ossys-netd helper/);
   });
 
   it("in the browser alone, a reader that falls 4 MiB behind loses the connection (1008), and keeps what came before", async () => {

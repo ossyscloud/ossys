@@ -180,7 +180,7 @@ void doc_check(struct doc *d) {
   d->checking = false;
   /* (Reading the text has the Wimp tell of the next change.) */
   const char *text = text_now(d);
-  size_t n = strlen(text);
+  size_t n = d->known_len = strlen(text);
   bool modified = n != d->saved_len || hash_of(text, n) != d->saved_hash;
   if (modified != d->modified) set_modified(d, modified);
 }

@@ -2448,9 +2448,9 @@ const KEYS_REFUSED = "Only Configure's Storage section may give a bucket's keys.
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.12.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.12.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     // (A process started, and the system's variables, only for an SSH folder's sshfs: looked up when one is first wanted.)
-    exports: ["ossys:fs/cloud@0.4.1"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
+    exports: ["ossys:fs/cloud@0.4.2"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
   },
   async init(ctx) {
     const fileswitch = await ctx.lookup("ossys:fs/fileswitch@0.3");
@@ -2982,9 +2982,11 @@ export default {
 
     return {
       exports: {
-        "ossys:fs/cloud@0.4.1": {
+        "ossys:fs/cloud@0.4.2": {
           status: () => ({ provider, state: state(), account, pending: pending(), suggested, failed: tree.takeFailures(), unsaved }),
-          connect: (to, remembered) => {
+          // (connect, connect-folders, disconnect, test-keys and use-keys: Configure's or a module's alone, since 0.4.2.)
+          connect: async (to, remembered, caller) => {
+            if (!await fromConfigure(caller)) return false;
             const known = HOME_PROVIDERS.find((p) => p.id === to);
             if (!known || known.connects === "none" || !port || guest || !offers().includes(to)) return false;
             // (Another provider is connected: Disconnect comes first, as the section does.)
@@ -2995,7 +2997,8 @@ export default {
             publish();
             return true;
           },
-          connectFolders: (to) => {
+          connectFolders: async (to, caller) => {
+            if (!await fromConfigure(caller)) return false;
             // (SSH folders that could not connect, or whose connection ended: sshfs started again for each, at once.)
             if (to === "ssh") {
               if (!wanted.some((f) => f.kind === "ssh")) return false;
@@ -3055,7 +3058,10 @@ export default {
             return t?.waitingList() ?? "";
           },
           corsRule: async (to, preset) => to === "s3" ? (await s3Code()).s3CorsRule((globalThis as { location?: { origin?: string } }).location?.origin ?? "", preset) : "",
-          disconnect: async () => {
+          // (Any other program could otherwise have this browser forget the connection, its tokens revoked, and changes
+          // the provider refused, held here, dropped.)
+          disconnect: async (caller) => {
+            if (!await fromConfigure(caller)) return false;
             if (connection === "none" && !refused) return false;
             const was = provider;
             if (connection === "mounted") {

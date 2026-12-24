@@ -1143,7 +1143,8 @@ describe("Wimp", () => {
     expect(host.displayed.slice(-2)).toEqual([{ type: "window-help", id: await win.value.idAsync(), text: "This is Chars." }, { type: "type-text", text: "é" }]);
     // A notification goes to the screen as it is, its texts cut short and its numbers kept in range.
     await wimp.notifyAsync("Done", "x".repeat(2000), 7, 999_999);
-    expect(host.displayed.at(-1)).toEqual({ type: "notify", from: "", summary: "Done", body: "x".repeat(1000), urgency: 2, timeout: 60_000 });
+    expect(host.displayed.at(-1)).toEqual({ type: "notify", from: "", summary: "Done", body: "x".repeat(1000), urgency: 2, timeout: 60_000, program: "", system: false });
+    expect(await wimp.getOptionAsync("system.display")).toBe("on");
     // Once nobody is watching, the screen is told to stop.
     await watch.value.dropAsync();
     expect(host.displayed.at(-1)).toEqual({ type: "help-watch", on: false });
@@ -1269,5 +1270,7 @@ describe("Wimp", () => {
     expect(await w.createIconAsync("A", "a", "right")).toEqual({ ok: false, error: "no-display" });
     expect(await w.createTerminalAsync("A", 80, 24)).toEqual({ ok: false, error: "no-display" });
     expect(await w.showAsync(true)).toEqual({ ok: false, error: "no-display" });
+    // (notify-send asks this first, and says there is no desktop: before, it was told nothing and said it had shown it.)
+    expect(await w.getOptionAsync("system.display")).toBe("");
   });
 });

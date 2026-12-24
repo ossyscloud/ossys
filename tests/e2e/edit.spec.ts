@@ -532,15 +532,45 @@ test("Recovery copies: kept while changes are unsaved, gone when discarded; afte
   await doc("/home/b.txt").locator(".close").click();
   await box(page).locator("button", { hasText: "Discard" }).click();
   await expect.poll(copies, { timeout: 10_000 }).toBe(2);
-  // The file changed elsewhere since the copy was made; then the tab is gone, as by a crash.
+  // Copies of another Edit still running (the same /home in another browser: its mark renewed a moment ago) are not
+  // offered; nor, once its mark is stale, those of one a kept suspended session holds (by its pid); then they are.
+  const offer = box(page).filter({ has: page.locator(".title", { hasText: "Message from Edit" }) });
+  const R = "/home/!Boot/Recovery";
+  const live = (alive: string) => `printf 'OSSys Edit live 1\\npid 4242\\nalive %s\\nevery 60000\\n' ${alive} > '${R}/.e1234abc.live'`;
+  await run(`printf 'OSSys Edit recovery 1\\npath \\nmtime 0.0\\nwritten 0\\n\\nfrom elsewhere' > '${R}/e1234abc-1'; ${live("$(($(date +%s)*1000))")}`);
+  for (const step of ["", `mkdir -p '/home/!Boot/snapshots/kept' && printf '{"resume":["program\\\\t4242\\\\t/apps/!Edit/!RunImage"]}' > '/home/!Boot/snapshots/kept/session.json'; ${live("1000")}`]) {
+    if (step) await run(step);
+    await run("/apps/!Edit/!Run --recover");
+    await expect(offer).toContainText("There are no documents to recover");
+    await offer.locator("button", { hasText: "OK" }).click();
+    await expect(offer).toHaveCount(0);
+  }
+  await run("rm -r '/home/!Boot/snapshots/kept'; /apps/!Edit/!Run --recover");
+  await expect(offer).toContainText("An untitled document had changes that were not saved");
+  await offer.locator("button", { hasText: "Discard" }).click();
+  await expect.poll(copies, { timeout: 10_000 }).toBe(2);
+  // (Its owner's mark goes with its last copy, at the next offer.)
+  await run("/apps/!Edit/!Run --recover");
+  await expect(offer).toContainText("There are no documents to recover");
+  await offer.locator("button", { hasText: "OK" }).click();
+  expect(await run(`ls -a '${R}' | grep -c e1234abc`)).toBe("0\n");
+  // A copy of a document outside /home (here /tmp) is never made: its text stays where the user put it.
+  await run("printf 'scratch\\n' > /tmp/s.txt; /apps/!Edit/!Run /tmp/s.txt");
+  await doc("/tmp/s.txt").locator("textarea").fill("scratch, changed");
+  await page.waitForTimeout(2000);
+  expect(await copies()).toBe(2);
+  await doc("/tmp/s.txt").locator(".close").click();
+  await box(page).locator("button", { hasText: "Discard" }).click();
+  // The file changed elsewhere since the copy was made; then the tab is gone, as by a crash (and kept so a moment, so
+  // that this Edit's mark, renewed every 0.6 s here, is stale when OSSys starts again: five renewals, but never under 5 s).
   await run("sleep 1; echo elsewhere > /home/a.txt");
-  await page.reload();
+  await page.goto("about:blank");
+  await page.waitForTimeout(6000);
   await boot(page);
   const filer = box(page).filter({ has: page.locator(".title", { hasText: "Message from Filer" }) });
   await expect(filer).toContainText("Edit kept copies of 2 documents", { timeout: 60_000 });
   await filer.locator("button", { hasText: "Open Edit" }).click();
   // (One box at a time: the next comes as the one before is answered.)
-  const offer = box(page).filter({ has: page.locator(".title", { hasText: "Message from Edit" }) });
   for (let i = 0, was = ""; i < 2; i++) {
     await expect.poll(async () => (await offer.count()) === 1 && (await offer.locator("p").innerText()) !== was, { timeout: 60_000 }).toBe(true);
     was = await offer.locator("p").innerText();
@@ -557,6 +587,19 @@ test("Recovery copies: kept while changes are unsaved, gone when discarded; afte
   await expect(doc("Untitled")).toHaveCount(0);
   // (The recovered document's copy carried on as its own; the untitled one's discarded.)
   expect(await copies()).toBe(1);
+  // Changed again and copied again, it still holds the file's time from before it changed elsewhere, so that another
+  // crash before a save still says so (before: the file's new time, and no warning).
+  const copyText = () => page.evaluate(async () => {
+    let at = await (await navigator.storage.getDirectory()).getDirectoryHandle("edit-home");
+    for (const name of ["!Boot", "Recovery"]) at = await at.getDirectoryHandle(name);
+    for await (const [name, h] of (at as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries()) if (!name.startsWith(".")) return (await h.getFile()).text();
+    return "";
+  });
+  const before = /^mtime .*$/m.exec(await copyText())?.[0];
+  await doc("/home/a.txt").locator("textarea").fill("first\nchanged here\nand again\n");
+  // (This Edit, started by the Filer, has the usual pause: 30 s.)
+  await expect.poll(copyText, { timeout: 45_000 }).toContain("and again");
+  expect(/^mtime .*$/m.exec(await copyText())?.[0]).toBe(before);
   // Save does not write over the file changed elsewhere: it asks where.
   await doc("/home/a.txt").locator("textarea").focus();
   await page.keyboard.press("Control+s");

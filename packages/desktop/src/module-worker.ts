@@ -20,9 +20,17 @@ performance.mark = (name, options) => {
 // What a module has of the host here (the rest of HostServices belongs to the kernel's worker). The network is this
 // worker's own, as the kernel worker's is its own: the relay is a WebSocket, and the browser-only tier is fetch, under
 // the same origin and the same cross-origin isolation as the page. Only the Net module uses it.
+// (Nothing the Net module opens goes to the Node sandbox's host, a release's own other address: a program's WebSocket
+// there would carry what cookies that host has. The site's own host the Net module refuses itself, as its relay may be
+// there. On the dev server there is no such address: the sandbox is this machine's other name.)
+const SANDBOX_ORIGIN = String(import.meta.env.OSSYS_SANDBOX_ORIGIN ?? "");
+const SANDBOX_HOST = SANDBOX_ORIGIN ? new URL(SANDBOX_ORIGIN).hostname : "";
 const host: Pick<HostServices, "net" | "audio"> & { files?: HostFilesPort; cloud?: CloudFilesPort } = {
   net: {
-    webSocket: (url, protocols) => new WebSocket(url, protocols) as unknown as WebSocketLike,
+    webSocket: (url, protocols) => {
+      if (SANDBOX_HOST && new URL(url).hostname === SANDBOX_HOST) throw new Error("that is the address of OSSys's own sandbox, which no program reaches");
+      return new WebSocket(url, protocols) as unknown as WebSocketLike;
+    },
     fetch: (url, init) => fetch(url, init),
     secure: self.location.protocol === "https:",
   },

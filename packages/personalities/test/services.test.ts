@@ -154,7 +154,7 @@ describe.skipIf(!cronReady)("the cron service and crontab", () => {
     // Restarted, it does not run @reboot again in this session.
     expect(await s.run("svstop cron")).toBe("");
     expect(await s.run("svstart cron")).toBe("");
-    await expect.poll(() => s.run("services cron"), { timeout: 15_000 }).toMatch(/^cron +0\.2\.0 +running +\d+/m);
+    await expect.poll(() => s.run("services cron"), { timeout: 15_000 }).toMatch(/^cron +0\.2\.1 +running +\d+/m);
     // A crontab changed is read at once (crontab tells the service); removed, nothing more runs.
     await write("tmp/tab2", "* * * * * echo second >> /tmp/second\n");
     expect(await sh("crontab /tmp/tab2")).toBe("");
@@ -182,6 +182,20 @@ describe.skipIf(!cronReady)("the cron service and crontab", () => {
     await new Promise((r) => setTimeout(r, 2000));
     expect(await read("tmp/caught")).toBe("caught\n");
     expect(await read("tmp/missed")).toBe("");
+    expect(await s.run("svkill cron")).toBe("");
+  }, 120_000);
+
+  it("tells the desktop of a job that fails once until it next succeeds, by its program alone, never its command line", async () => {
+    if (!(await s.kernel.load("wimp")).ok) throw new Error("no Wimp");
+    await write("tmp/tab4", "* * * * * false secret-token\n");
+    expect(await sh("crontab /tmp/tab4")).toBe("");
+    expect(await s.run("svload /tmp/cron.json")).toBe("");
+    const told = () => (s.host.displayed as unknown as { type: string; body: string }[]).filter((d) => d.type === "notify");
+    await expect.poll(async () => (await read("tmp/.cron-runs")).match(/\texit 1$/gm)?.length ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+    // (A minute a second: it has failed again by now, and is not told again.)
+    await new Promise((r) => setTimeout(r, 3000));
+    expect(told()).toHaveLength(1);
+    expect(told()[0]!.body).toBe("A task running 'false' ended with status 1. Its output is in the system log (*services cron).");
     expect(await s.run("svkill cron")).toBe("");
   }, 120_000);
 });

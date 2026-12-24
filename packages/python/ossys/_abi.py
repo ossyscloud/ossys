@@ -30,7 +30,7 @@ INTERFACES = {
             },
         },
     },
-    "ossys:fs/cloud@0.4.1": {
+    "ossys:fs/cloud@0.4.2": {
         "funcs": {
             "status": ("status", [], ("record", [("provider", "string"), ("state", "string"), ("account", "string"), ("pending", "u32"), ("suggested", "string"), ("failed", ("list", "string")), ("unsaved", "bool")])),
             "connect": ("connect", ["string", "bool"], "bool"),

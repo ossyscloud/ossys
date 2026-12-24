@@ -57,6 +57,16 @@ export const AHEAD_UP_TO = 256 * 1024;
 export const AHEAD_BYTES = 16 << 20;
 /** A blob read ahead and not taken in this long is let go. */
 export const AHEAD_FOR_MS = 60_000;
+/**
+ * A request of the lane's not answered whole in this long is given up (aborted): one on a connection that died (a network
+ * changed) would otherwise hold its place among AHEAD_AT_ONCE, and a reader waiting on it, until TCP gave up, minutes later.
+ */
+export const AHEAD_TIMEOUT_MS = 10_000;
+/**
+ * A reader that wants a blob the lane has on the wire waits this long for it, then asks for it itself, at a reader's
+ * priority, and takes whichever comes first (the lane's is low priority, which a browser defers behind others).
+ */
+export const AHEAD_GRACE_MS = 50;
 /** A piece's contents: its directory, and the files, links, bundles and pieces under it. */
 export interface ManifestPiece { format: 5; piece: string; files: Record<string, ManifestFile>; links: Record<string, string>; bundles: Record<string, ManifestBundle>; pieces: Record<string, ManifestPieceRef> }
 
@@ -153,9 +163,9 @@ async function sha256(data: Uint8Array): Promise<string> {
  * page was built with (a production build's; none on the dev server or in Node). Online the manifest served is used, as
  * ever; with no network only that one: the page and the kernel it runs are that build's, and a newer image's programs
  * need what only a newer kernel has. It is the copy kept here if that is the one, else the service worker's own copy of
- * its build's (vite.config.ts), else none at all.
+ * its build's (vite.config.ts), else none at all. `aheadTimeout`: AHEAD_TIMEOUT_MS in its place (for tests).
  */
-export interface ImageOptions { base: string; cache: BlobCache; fetch: typeof fetch; log(message: string): void; keepManifest?: boolean; image?: string }
+export interface ImageOptions { base: string; cache: BlobCache; fetch: typeof fetch; log(message: string): void; keepManifest?: boolean; image?: string; aheadTimeout?: number }
 
 /** Where a production build's service worker keeps its build's manifest (vite.config.ts), in its cache of the app's files. */
 export const keptManifestKey = (base: string, image: string): string => new URL(`manifest.json?image=${image}`, base).href;
@@ -178,7 +188,7 @@ export class ImageStore {
   #aheadBytes = 0;
   /** The start lists begun this session; the blobs on their way from the network, by hash; those that came this session. */
   readonly #lists = new Set<string>();
-  readonly #wire = new Map<string, { fetching: Promise<Uint8Array>; quiet: boolean }>();
+  readonly #wire = new Map<string, Wire>();
   readonly #came = new Set<string>();
   manifest!: Manifest;
   /** True if the manifest came from the cache because the network was unreachable. */
@@ -411,11 +421,12 @@ export class ImageStore {
       const part = await bundle.then((parts) => parts.get(file.hash), () => undefined);
       if (part && part.length === file.size) return part;
     }
-    // (Read ahead by a start list: taken. Should that have failed, it is had as below, which reports what it meets.)
+    // (Read ahead by a start list: taken. Should that fail, or not come within a moment, the reader asks for it itself,
+    // and reports what it meets: #joined.)
     const early = this.#ahead.size ? this.#take(file.hash) : undefined;
     if (early) {
-      const data = await early.catch(() => undefined);
-      if (data && data.length === file.size) { this.#startList(file); return data; }
+      const data = await this.#joined(file, early);
+      if (data.length === file.size) { this.#startList(file); return data; }
     }
     const kept = await this.#kept(file);
     if (kept) return kept;
@@ -446,22 +457,70 @@ export class ImageStore {
    */
   #network(file: BlobRef, quiet: boolean): Promise<Uint8Array> {
     const under = this.#wire.get(file.hash);
-    // (A reader that joined a quiet request which failed asks again itself, and so reports what it meets.)
-    if (under) return quiet || !under.quiet ? under.fetching : under.fetching.catch(() => this.#download(file, false));
-    const fetching = this.#download(file, quiet);
-    this.#wire.set(file.hash, { fetching, quiet });
+    if (under) return quiet || !under.quiet ? under.fetching : this.#joined(file, under.fetching);
+    return this.#request(file, quiet).fetching;
+  }
+
+  /** A request of the network's for `file`, on the wire under its hash; a reader's counted among readers'. */
+  #request(file: BlobRef, quiet: boolean): Wire {
+    const abort = new AbortController();
+    const fetching = this.#download(file, quiet, abort);
+    const wire: Wire = { fetching, quiet, abort };
+    this.#wire.set(file.hash, wire);
     if (!quiet) {
       this.#reading++;
       void fetching.catch(() => {}).finally(() => { this.#reading--; this.#pump(); });
     }
-    fetching.then(() => { this.#wire.delete(file.hash); this.#came.add(file.hash); }, () => this.#wire.delete(file.hash));
-    return fetching;
+    // (Only its own entry is cleared: a reader's request may have taken the place of a quiet one.)
+    const done = () => { if (this.#wire.get(file.hash) === wire) this.#wire.delete(file.hash); };
+    fetching.then(() => { done(); this.#came.add(file.hash); }, done);
+    return wire;
   }
 
-  async #download(file: BlobRef, quiet: boolean): Promise<Uint8Array> {
+  /**
+   * What a reader has of a blob the lane is having (taken from #ahead, or a quiet request on the wire): it, if it comes
+   * within AHEAD_GRACE_MS; else the reader asks for it itself, at a reader's priority, the lane's quiet request (if that is
+   * what is on the wire) given up, and whichever comes first is had. The lane's failing has the reader ask at once, so that
+   * it reports what it meets.
+   */
+  #joined(file: BlobRef, lane: Promise<Uint8Array>): Promise<Uint8Array> {
+    return new Promise<Uint8Array>((resolve, reject) => {
+      let own = false;
+      const ask = () => {
+        if (own) return;
+        own = true;
+        clearTimeout(timer);
+        const under = this.#wire.get(file.hash);
+        if (under && !under.quiet) { under.fetching.then(resolve, reject); return; }
+        // (The lane's request makes way: its place among AHEAD_AT_ONCE comes free now, not when it ends.)
+        under?.abort.abort();
+        this.#request(file, false).fetching.then(resolve, reject);
+      };
+      const timer = setTimeout(ask, AHEAD_GRACE_MS);
+      lane.then((data) => { clearTimeout(timer); resolve(data); }, ask);
+    });
+  }
+
+  async #download(file: BlobRef, quiet: boolean, abort: AbortController): Promise<Uint8Array> {
     // (A packed blob is unpacked when it has come, and kept unpacked: a later read needs no unpacking.)
     const url = new URL(`blobs/${file.hash}${file.packed ? ".gzip" : ""}`, this.#o.base);
-    const res = await (quiet ? this.#o.fetch(url, { priority: "low" } as RequestInit) : this.#o.fetch(url));
+    if (!quiet) return this.#checked(file, await this.#o.fetch(url));
+    // The lane's: given up after AHEAD_TIMEOUT_MS, body and all (aborted, and failed even where a fetch ignores its signal),
+    // or when a reader asks for the blob itself (#joined).
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => { reject(new Error(`blob ${file.hash}: not had in time`)); abort.abort(); }, this.#o.aheadTimeout ?? AHEAD_TIMEOUT_MS);
+      (timer as { unref?: () => void }).unref?.();
+      abort.signal.addEventListener("abort", () => reject(new Error(`blob ${file.hash}: given up`)), { once: true });
+    });
+    late.catch(() => {});
+    try {
+      return await Promise.race([this.#o.fetch(url, { priority: "low", signal: abort.signal } as RequestInit).then((res) => this.#checked(file, res, true)), late]);
+    } finally { clearTimeout(timer); }
+  }
+
+  /** A response's blob, checked against its hash, and kept. */
+  async #checked(file: BlobRef, res: Response, quiet = false): Promise<Uint8Array> {
     if (quiet ? endedBy(res) : signedOut(res)) throw new SignedOutError();
     if (!res.ok) throw new Error(`blob ${file.hash}: HTTP ${res.status}`);
     let data = new Uint8Array(await res.arrayBuffer());
@@ -490,7 +549,8 @@ export class ImageStore {
    * Reads ahead what a start list names: its blobs are had (the cache, else the network) side by side (#pump), in the
    * list's order, and held in #ahead until a reader asks for one (#fetchBlob, for files, bundles and pieces alike), for
    * AHEAD_FOR_MS at most. A reader never waits behind the lane: one asking for a blob still waiting its turn has it
-   * itself, at once, and one connection of AHEAD_AT_ONCE is always left to readers. Only blobs of AHEAD_UP_TO or less,
+   * itself, at once, one on the wire is asked for by the reader too after AHEAD_GRACE_MS (#joined), a request of the
+   * lane's is given up after AHEAD_TIMEOUT_MS, and one connection of AHEAD_AT_ONCE is always left to readers. Only blobs of AHEAD_UP_TO or less,
    * AHEAD_BYTES held at most, none this session has had from the network or is having. Nothing is applied: a piece read ahead joins the tree only when a lookup asks for it, as before, so
    * HTTPFS's numbering of what is in the tree (which a checkpoint keeps) does not change. Every failure is silent:
    * the reader then asks for the blob itself, and reports what it meets as ever.
@@ -508,8 +568,8 @@ export class ImageStore {
       if (this.#aheadBytes + size > AHEAD_BYTES) break;
       this.#aheadBytes += size;
       const ref: BlobRef = { hash: h, size, ...(packed ? { packed } : {}) };
-      let start!: () => void;
-      const promise = new Promise<Uint8Array>((resolve, reject) => { start = () => { this.#obtain(ref).then(resolve, reject); }; });
+      let start!: (free: () => void) => void;
+      const promise = new Promise<Uint8Array>((resolve, reject) => { start = (free) => { this.#obtain(ref, free).then(resolve, reject); }; });
       promise.catch(() => {});
       const ahead: Ahead = { ref, promise, started: false, start };
       this.#ahead.set(h, ahead);
@@ -522,9 +582,16 @@ export class ImageStore {
     timer.unref?.();
   }
 
-  /** A blob for the lane: the cache's, else the network's, asked quietly. */
-  async #obtain(ref: BlobRef): Promise<Uint8Array> {
-    return (await this.#kept(ref)) ?? this.#network(ref, true);
+  /**
+   * A blob for the lane: the cache's, else the network's, asked quietly. One a reader already has on the wire is joined,
+   * and its place in the lane given back at once (`free`): that request is counted among readers', not twice.
+   */
+  async #obtain(ref: BlobRef, free: () => void): Promise<Uint8Array> {
+    const kept = await this.#kept(ref);
+    if (kept) return kept;
+    const under = this.#wire.get(ref.hash);
+    if (under && !under.quiet) { free(); return under.fetching; }
+    return this.#network(ref, true);
   }
 
   /** Starts the lane's next blobs: as many as leave one of AHEAD_AT_ONCE free beside the readers' downloads. */
@@ -534,10 +601,15 @@ export class ImageStore {
       if (next.started) continue;
       next.started = true;
       this.#running++;
-      next.start();
-      void next.promise.catch(() => {}).finally(() => { this.#running--; this.#pump(); });
+      let freed = false;
+      const free = () => { if (freed) return; freed = true; this.#running--; this.#pump(); };
+      next.start(free);
+      void next.promise.catch(() => {}).finally(free);
     }
   }
+
+  /** How many of the lane's are under way, and readers' own downloads (for tests). */
+  get underWay(): { lane: number; readers: number } { return { lane: this.#running, readers: this.#reading }; }
 
   /**
    * Takes a blob read ahead, or undefined if none is held. One still waiting its turn is taken off the lane and left to
@@ -560,4 +632,7 @@ export class ImageStore {
 }
 
 /** A blob of a start list: what it is, whether it has been started, and what it gives. */
-interface Ahead { ref: BlobRef; promise: Promise<Uint8Array>; started: boolean; start(): void }
+interface Ahead { ref: BlobRef; promise: Promise<Uint8Array>; started: boolean; start(free: () => void): void }
+
+/** A request on the wire: what it gives, whether it is the lane's (quiet), and how it is given up. */
+interface Wire { fetching: Promise<Uint8Array>; quiet: boolean; abort: AbortController }

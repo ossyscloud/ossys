@@ -10,7 +10,7 @@ import { strip } from "../../quickjs/tools/strip.ts";
 import { buildImage, collect, type ImageGroup, type ImageInput } from "./build.ts";
 import { readComponents } from "./components.ts";
 import { readStartLists } from "./start-lists.ts";
-import { buildNumber, componentsText } from "./version.ts";
+import { buildNumber, componentsText, imageTime } from "./version.ts";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const programs = join(repo, ".cache/programs");
@@ -240,11 +240,9 @@ for (const c of components) {
 }
 // The start lists (packages/image/start-lists.ts): the base's, and those of the components that are here.
 const along = Object.assign({}, readStartLists(join(repo, "packages/image")), ...components.map((c) => readStartLists(c.dir!)));
-// When the image was built, every file's time: SOURCE_DATE_EPOCH (seconds) when it is set, as for any reproducible build,
-// else now. (Two builds of the same tree then differ only there, in manifest.json: no blob changes.)
-const epoch = process.env.SOURCE_DATE_EPOCH;
-if (epoch !== undefined && !/^\d+$/.test(epoch)) throw new Error(`image: SOURCE_DATE_EPOCH is not a number of seconds: '${epoch}'`);
-const built = epoch !== undefined ? Number(epoch) : Math.floor(Date.now() / 1000);
+// When the image was built, every file's time: SOURCE_DATE_EPOCH when it is set, else the last commit's time in a
+// repository, else now (version.ts's imageTime). (Two builds of one commit then give the same manifest.json.)
+const { built, from: builtFrom } = imageTime();
 const manifest = buildImage(inputs, out, bundles, kept, { alone: iconsetNames.map((n) => `usr/iconsets/${n}`), viewed: components.flatMap((c) => c.manifest!.viewed) }, groups, { built, along });
 writeFileSync(join(out, "../img-access.json"), `${JSON.stringify(manifest.groupMap)}\n`);
 if (Object.keys(groups).length) console.log(`image: ${Object.keys(groups).length} group directories, ${Object.keys(manifest.groupMap.blobs).length} blobs for their members alone (map: ${join(out, "../img-access.json")})`);
@@ -256,5 +254,5 @@ console.log(`image: ${Object.keys(manifest.files).length} files, ${Object.keys(m
 const top = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")) as typeof manifest;
 const listed = (l: typeof manifest) => Object.keys(l.files).length + Object.keys(l.links).length;
 console.log(`image: manifest.json lists ${listed(top)} of ${manifest.whole.entries} entries, ${(statSync(join(out, "manifest.json")).size / 1024).toFixed(0)} KiB; ${Object.keys(manifest.pieces).length} pieces, fetched when their directory is first looked in`);
-console.log(`image: built ${new Date(built * 1000).toISOString()}${epoch !== undefined ? " (SOURCE_DATE_EPOCH)" : ""}; ${Object.keys(manifest.along ?? {}).length} start lists of ${Object.keys(along).length} recorded`);
+console.log(`image: built ${new Date(built * 1000).toISOString()} (from ${builtFrom}); ${Object.keys(manifest.along ?? {}).length} start lists of ${Object.keys(along).length} recorded`);
 for (const [dir, b] of Object.entries(manifest.bundles)) console.log(`image: bundle ${dir}: ${Object.values(manifest.files).filter((f) => f.bundle === dir).length} files, ${(b.size / 1024).toFixed(0)} KiB (served as ${((b.packed ?? b.size) / 1024).toFixed(0)} KiB)`);
