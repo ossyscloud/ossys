@@ -4,7 +4,7 @@
 // that a program hands over (the wimp interface's `supply`), holding
 //
 //   theme.json   the facts that are not CSS (below);
-//   theme.css    a style sheet over the desktop's named variables (index.html lists them),
+//   theme.css    a style sheet over the desktop's named variables (page.css lists them),
 //                with any rules the look needs beyond them. It is confined to the desktop and
 //                cleaned before it is applied (theme.ts): no @import, no url() but
 //                url(theme:pictures/<file>), nothing outside #desktop;

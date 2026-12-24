@@ -11,7 +11,7 @@ import { TerminalView } from "./console.ts";
 import { LiveCanvas } from "./live-canvas.ts";
 import { WorkArea, fineFor, fineOf, sizeCanvas, unfine } from "./extent.ts";
 import { TextLayer } from "./textlayer.ts";
-import { cleanInto, DOCUMENT_SANDBOX, documentSrcdoc, SITE_SANDBOX } from "./document.ts";
+import { cleanInto, DOCUMENT_SANDBOX, DOCUMENT_STYLE, documentSrcdoc, SITE_SANDBOX } from "./document.ts";
 import { BACKDROPS_DIR, BASE_THEME_DIR, backdropNames, CLASSIC_THEME, filesIn, iconsetDir, MAX_KEPT, MAX_SUPPLY, pack, pictureType, readIconset, readTheme, themeDir, unpack, type Files, type Picture, type Theme, type ThemeFacts } from "./look.ts";
 import { cleanThemeCss, kindOfSprite } from "./theme.ts";
 import { posixZone } from "./zones.ts";
@@ -19,6 +19,7 @@ import { HostFiles } from "./host.ts";
 import { Notices } from "./notices.ts";
 import { DragOut, dragOutOffered, OWN_DRAG } from "./dragout.ts";
 import { FormEdit, keepTo, layoutForm, remakeControl, type Made } from "./placed.ts";
+import { adoptSheet } from "./sheets.ts";
 
 const OPTIONS_KEY = "ossys-options";
 /** How long a submenu is kept open after each move towards it across its siblings (#aim). */
@@ -2155,7 +2156,7 @@ export class Desktop {
    * The bar always holds its icons and their names: a height too small for them (the theme's, or one chosen) is
    * raised to fit, and "fit" is exactly that. Room for names is a line of the small font and 14 pixels (30 for
    * Classic's 12 pixel font, as its 64 pixel bar has for its 34 pixel icons); without names, 14 pixels (as
-   * index.html's no-bar-names rule, which makes the theme's icons as large as the bar allows, a chosen size winning).
+   * page.css's no-bar-names rule, which makes the theme's icons as large as the bar allows, a chosen size winning).
    */
   #barSize(): void {
     const root = this.#root;
@@ -3828,6 +3829,7 @@ export class Desktop {
     reader.addEventListener("load", () => {
       const d = reader.contentDocument;
       if (!d) return;
+      adoptSheet(d, DOCUMENT_STYLE);
       this.#listenToDocument(id, win, d);
       loaded(d);
     }, { once: true });
@@ -4143,7 +4145,12 @@ export class Desktop {
       value.textContent = r.value;
       const bar = document.createElement("span");
       bar.className = "bar";
-      if (r.bar >= 0) bar.innerHTML = `<i style="width:${Math.min(100, Math.max(1, r.bar))}%"></i>`;
+      if (r.bar >= 0) {
+        // (Its width by the CSSOM: the page's policy allows no style attribute from markup.)
+        const fill = document.createElement("i");
+        fill.style.width = `${Math.min(100, Math.max(1, r.bar))}%`;
+        bar.append(fill);
+      }
       el.append(label, value, bar);
       if (extras) {
         const extra = document.createElement("span");
@@ -5248,7 +5255,7 @@ export class Desktop {
     const applet: Applet = { el, canvas, picture: "", text };
     this.#applets.set(id, applet);
     this.#appletWidth(applet, width);
-    // On the left after what is always there; on the right before the running tasks; at the far right before the system's icon (index.html orders them).
+    // On the left after what is always there; on the right before the running tasks; at the far right before the system's icon (page.css orders them).
     (side === "left" ? this.#icons : side === "right" ? this.#appIcons : this.#systemIcons).append(el);
     // The picture follows its size, and the owner is told the size (to draw again to suit).
     new ResizeObserver(() => this.#sizeApplet(id, applet)).observe(el);

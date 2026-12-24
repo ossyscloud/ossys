@@ -9,7 +9,8 @@ import { noticesPlugins } from "../sandbox/notices.ts";
 // (The build number OSSys's version carries as `_<n>`, computed where the image builder computes it.)
 import { buildNumber } from "../image/src/version.ts";
 import { formatGroups, groupsWithoutGate } from "../abi/src/owners.ts";
-import { CHANGELOG_OFFLINE, CHANGELOG_POLICY, changelogHtml } from "./changelog.ts";
+import { CHANGELOG_OFFLINE, changelogHtml } from "./changelog.ts";
+import { OFFLINE_PAGE_POLICY, PAGES_POLICY, pagePolicy } from "./policy.ts";
 import { parseSources, SOURCE_OFFLINE, sourceFiles, sourceHtml } from "./source.ts";
 
 // Every response must carry these, or SharedArrayBuffer is unavailable.
@@ -22,20 +23,11 @@ const isolation = {
 };
 
 /**
- * What the page and its workers may load and run (Content-Security-Policy; DEPLOY.md): scripts of its
- * own origin alone, none written into a page, and compiled WebAssembly. Connections and frames are wide, since programs
- * and Browse reach any secure site. A site's web server sends the same; here the dev server and `vite preview` enforce
- * it, so every test tries it.
+ * What the page and its workers may load and run (Content-Security-Policy): `pagePolicy` in policy.ts, its one source,
+ * which a site's server sends too (docs/ref/gate-interface.md). Here the dev server and `vite preview` enforce it, with
+ * `http:` added (a developer's machine serves the sandbox and the tests' sites so), so that every test tries it.
  */
-const policy = [
-  "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "worker-src 'self'", "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:", "font-src 'self' data: blob:", "media-src 'self' data: blob:", "manifest-src 'self'",
-  "connect-src 'self' data: blob: https: wss: ws://localhost:* ws://127.0.0.1:*", "frame-src 'self' blob: https:",
-  "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'",
-].join("; ");
-/** The same with http: a developer's machine serves the sandbox and the tests' sites so (from an https page a browser refuses it anyway). */
-const localPolicy = policy.replace(/(connect-src|frame-src)/g, "$1 http:");
-const csp = { "Content-Security-Policy": localPolicy };
+const csp = { "Content-Security-Policy": pagePolicy(true) };
 
 // The system image, built by `pnpm image` into a container volume and served as /img/.
 // Stands in for the site's /img/.
@@ -152,11 +144,11 @@ function image(): Plugin {
 /**
  * "What's new" (ADR 0107): `changelog.html`, made from the base's `CHANGELOG.md` (changelog.ts), written into the build
  * without `## Unreleased`, and made afresh for each request by the dev server, with it. It loads nothing and runs no
- * script: its own policy allows its inline style alone. Neither precached nor fetched at boot: the service worker
- * fetches it when it is opened, keeps the copy, and answers from that offline (else with a short page saying so).
+ * script: its own policy allows its inline style alone (PAGES_POLICY, and in itself that style by its hash). Neither
+ * precached nor fetched at boot: the service worker fetches it when it is opened, keeps the copy, and answers from that
+ * offline (else with a short page saying so).
  */
 const CHANGELOG = fileURLToPath(new URL("../../CHANGELOG.md", import.meta.url));
-const changelogPolicy = `${CHANGELOG_POLICY}; frame-ancestors 'none'`;
 function changelog(): Plugin {
   return {
     name: "ossys-changelog",
@@ -166,7 +158,7 @@ function changelog(): Plugin {
         readFile(CHANGELOG, "utf8").then((text) => {
           res.setHeader("Content-Type", "text/html; charset=utf-8");
           res.setHeader("Cache-Control", "no-cache");
-          res.setHeader("Content-Security-Policy", changelogPolicy);
+          res.setHeader("Content-Security-Policy", PAGES_POLICY);
           res.end(changelogHtml(text, true));
         }, () => next());
       });
@@ -198,7 +190,7 @@ function source(): Plugin {
         if (path === "/source.html") {
           res.setHeader("Content-Type", "text/html; charset=utf-8");
           res.setHeader("Cache-Control", "no-cache");
-          res.setHeader("Content-Security-Policy", changelogPolicy);
+          res.setHeader("Content-Security-Policy", PAGES_POLICY);
           res.end(sourceHtml(parseSources(readOr(SOURCES)), systemVersion()));
           return;
         }
@@ -343,7 +335,7 @@ self.addEventListener("fetch", (event) => {
           if (response.ok && response.type === "basic" && !response.redirected) { const copy = response.clone(); void caches.open(CACHE).then((cache) => cache.put(url.pathname, copy)).catch(() => {}); }
           return response;
         })
-        .catch(() => caches.match(url.pathname, { cacheName: CACHE }).then((hit) => hit ?? new Response(offline, { headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" } }))),
+        .catch(() => caches.match(url.pathname, { cacheName: CACHE }).then((hit) => hit ?? new Response(offline, { headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": ${JSON.stringify(OFFLINE_PAGE_POLICY)} } }))),
     );
     return;
   }

@@ -8,6 +8,7 @@
 import { isCloudKind, STORAGE_KINDS } from "@ossys/abi";
 import { keyIsAnothers } from "./account.ts";
 import type { Exact, LaidOut } from "./desktop.ts";
+import { adoptSheet } from "./sheets.ts";
 
 declare const __OSSYS_BUILD__: string | undefined;
 /** The build this page is (the number of commits it was built from), and the image it was built with (none in development). */
@@ -146,12 +147,10 @@ html[data-reduced-motion="on"] .card .progress .fill { transition: none; }
 #sessions .buttons .gap { flex: 1; }
 `;
 
+/** Its style sheet, once: a constructed one (the page's policy allows no inline style; sheets.ts). */
+let sheet: CSSStyleSheet | null = null;
 function styled(): void {
-  if (document.getElementById("sessions-style")) return;
-  const style = document.createElement("style");
-  style.id = "sessions-style";
-  style.textContent = STYLE;
-  document.head.append(style);
+  sheet ??= adoptSheet(document, STYLE);
 }
 
 /** A stage of a long wait: its id, its word under the bar, and its share of the bar where every stage comes. */

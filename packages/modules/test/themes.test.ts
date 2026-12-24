@@ -44,9 +44,9 @@ describe("theme.json", () => {
   });
 
   it("Classic's style sheet sets exactly the variables the page starts with, to the same values", () => {
-    const page = readFileSync(new URL("../../desktop/index.html", import.meta.url), "utf8");
+    const page = readFileSync(new URL("../../desktop/src/page.css", import.meta.url), "utf8");
     const vars = (css: string) => Object.fromEntries([...css.matchAll(/^\s*(--[\w-]+):\s*(.+?);\s*$/gm)].map((m) => [m[1], m[2]]));
-    const block = /#desktop \{\n((?:\s+--.*\n)+)\s+\}/.exec(page)![1]!;
+    const block = /#desktop \{\n((?:\s+--.*\n)+)\s*\}/.exec(page)![1]!;
     const classic = vars(real("usr/themes/Classic/theme.css").toString());
     expect(Object.keys(classic).length).toBeGreaterThan(50);
     expect(classic).toEqual(vars(block));

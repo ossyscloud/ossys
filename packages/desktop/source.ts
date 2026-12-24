@@ -11,7 +11,7 @@
  * The build also writes `source-files.txt`, the files a mirror must hold: `<sha256>  <path under .cache>` a line (the
  * format `sha256sum -c` reads, run in `.cache`), each archive once.
  */
-import { CHANGELOG_POLICY, escapeHtml, linkTarget, STYLE } from "./changelog.ts";
+import { escapeHtml, linkTarget, ownPolicy, STYLE } from "./changelog.ts";
 
 export const SOURCE_TITLE = "Source code of OSSys";
 
@@ -159,7 +159,7 @@ export function sourceHtml(sources: Sources | null, version: string): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="${CHANGELOG_POLICY}">
+<meta http-equiv="Content-Security-Policy" content="${ownPolicy(PAGE_STYLE)}">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>${escapeHtml(SOURCE_TITLE)}</title>

@@ -4,12 +4,14 @@
 // version) into packages/sandbox/dist/<version>/, which the page's build carries as sandbox/<version>/ and a release
 // serves on a name of its own: under the site's, or a registrable domain of its own.
 //
-// This file imports only Node's own modules and build-env.ts: it is loaded by the desktop's Vite, and this directory
-// has no node_modules.
+// This file imports only Node's own modules, build-env.ts, notices.ts and the policies' one source
+// (packages/desktop/policy.ts, which imports nothing): it is loaded by the desktop's Vite, and this directory has no
+// node_modules.
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { SANDBOX_DIST, sandboxVersion, siteOrigins } from "./build-env.ts";
 import { noticesPlugins } from "./notices.ts";
+import { sandboxPolicy } from "../desktop/policy.ts";
 
 const root = new URL(".", import.meta.url).pathname;
 const repo = new URL("../..", import.meta.url).pathname;
@@ -18,22 +20,35 @@ const PORT = 5175;
 /**
  * Every response's headers: cross-origin isolated (SharedArrayBuffer and Atomics.wait for the processes' call
  * buffers), embeddable by the page alone (CORP cross-origin, as the page's COEP requires; frame-ancestors its origins),
- * a CSP that lets its scripts load only its own code, eval what they are given (a Node program is code the runtime
- * compiles: `'unsafe-eval'`, and `blob:` for the ES modules it makes) and connect nowhere: the processes reach the
- * system only through their call buffers. (A release's web server says the same; its service worker alone may fetch its own
- * origin.)
+ * a CSP (`sandboxPolicy` in packages/desktop/policy.ts) that lets its scripts load only its own code, eval what they are
+ * given (a Node program is code the runtime compiles: `'unsafe-eval'`, and `blob:` for the ES modules it makes) and
+ * connect nowhere: the processes reach the system only through their call buffers. (A release's web server says the
+ * same; its service worker alone may fetch its own origin, SANDBOX_WORKER_POLICY.)
  */
 export function sandboxHeaders(parents: string[]): Record<string, string> {
   return {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Embedder-Policy": "require-corp",
     "Cross-Origin-Resource-Policy": "cross-origin",
-    "Content-Security-Policy": `default-src 'none'; script-src 'self' blob: 'unsafe-eval'; worker-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${parents.join(" ")}`,
+    "Content-Security-Policy": sandboxPolicy(parents),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     // (An agent cluster of its own origin, never its site's: document.domain can join it to nothing.
     // Cross-origin isolation implies it; said outright all the same.)
     "Origin-Agent-Cluster": "?1",
+  };
+}
+
+/**
+ * The dev server's page without Vite's client: it would open a WebSocket to the server, which the frame's policy refuses
+ * (`connect-src 'none'`), and nothing here reloads by it (no HMR; the frame is made again with the page). Only its module
+ * of `define`'s values, which the client would have loaded (the workers load it themselves).
+ */
+function noDevClient() {
+  return {
+    name: "ossys-sandbox-no-dev-client",
+    apply: "serve" as const,
+    transformIndexHtml: { order: "post" as const, handler: (html: string) => html.replace('<script type="module" src="/@vite/client"></script>', '<script type="module" src="/@vite/env"></script>') },
   };
 }
 
@@ -105,7 +120,7 @@ export default ({ command }: { command: string }) => {
       // (The hash is the content's, as the page's are: what a server may keep for ever.)
       assetsDir: "assets",
     },
-    plugins: [notices.plugin, serviceWorker(version)],
+    plugins: [notices.plugin, serviceWorker(version), noDevClient()],
     optimizeDeps: { noDiscovery: true, include: [] },
   };
 };

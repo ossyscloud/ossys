@@ -5,17 +5,21 @@
 //   1. Containment. The document is shown in an iframe sandboxed with `allow-same-origin` and
 //      nothing else: no scripts run in it at all (not inline, not handlers, not javascript:
 //      URLs), and it cannot submit forms, open windows, navigate the page, or use plugins. A
-//      Content-Security-Policy in it forbids every fetch except data: pictures. Same origin
-//      lets the desktop build its contents and hear its clicks; that is safe only because the
-//      frame can never run script, so `allow-scripts` must never be added to it.
+//      Content-Security-Policy in it forbids every fetch except data: pictures (its style sheet is
+//      the desktop's, adopted). Same origin lets the desktop build its contents and hear its
+//      clicks; that is safe only because the frame can never run script, so `allow-scripts` must
+//      never be added to it.
 //   2. Cleaning. The HTML is parsed by DOMParser (an inert document) and a new tree is built
 //      from an allow-list of elements and attributes, node by node, in the frame's document.
 //      Nothing is ever serialised and parsed again, so there is no mutation-XSS round trip.
 //      Links keep no href: their target, made whole, sits in data-href for the desktop to act
 //      on. Pictures are kept only from data: URLs. No style or class comes from the page.
 
-/** What the frame's document may do: only show data: pictures and its own style sheet. */
-export const DOCUMENT_POLICY = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'";
+/**
+ * What the frame's document may do: only show data: pictures. (It inherits the page's policy too, which allows no inline
+ * style: its style sheet, DOCUMENT_STYLE, is a constructed one the desktop adopts into it.)
+ */
+export const DOCUMENT_POLICY = "default-src 'none'; img-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'";
 
 /** The frame's sandbox. Never add allow-scripts (see above). */
 export const DOCUMENT_SANDBOX = "allow-same-origin";
@@ -23,7 +27,8 @@ export const DOCUMENT_SANDBOX = "allow-same-origin";
 /** The frame a framed site is shown in: its own origin made opaque, so a redirect to ours gains nothing. */
 export const SITE_SANDBOX = "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox";
 
-const STYLE = `
+/** The frame's style sheet, adopted into its document by the desktop once it has loaded (sheets.ts, adoptSheet). */
+export const DOCUMENT_STYLE = `
 html { font: 16px/1.5 var(--font, sans-serif); color: #111; background: #fff; scrollbar-width: none; overflow-wrap: break-word; }
 html::-webkit-scrollbar { display: none; }
 html.inverted { color: #e8e8e8; background: #161616; }
@@ -56,9 +61,9 @@ hr { border: 0; border-top: 1px solid #999; }
 figure { margin: 0.8em 0; }
 `;
 
-/** The frame's starting document: the policy first, then the style sheet, and an empty body. */
+/** The frame's starting document: the policy first, and an empty body. */
 export function documentSrcdoc(): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${DOCUMENT_POLICY}"><meta name="referrer" content="no-referrer"><style>${STYLE}</style></head><body></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${DOCUMENT_POLICY}"><meta name="referrer" content="no-referrer"></head><body></body></html>`;
 }
 
 /** Elements kept as they are. Anything not named here or in DROP is replaced by its contents. */

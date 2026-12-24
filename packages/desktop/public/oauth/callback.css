@@ -1,0 +1,4 @@
+/* The page the storage providers' sign-in sends the browser back to (callback.html): its style beside it, as its script
+   is, since the page's policy allows nothing inline (packages/desktop/policy.ts). */
+body { font: 16px/1.5 system-ui, sans-serif; margin: 3em auto; max-width: 34em; padding: 0 16px; color: #111; background: #fff; }
+@media (prefers-color-scheme: dark) { body { color: #e8e8e8; background: #161616; } }

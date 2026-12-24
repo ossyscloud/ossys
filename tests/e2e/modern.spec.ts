@@ -314,8 +314,9 @@ body { background: red !important; color: red !important; }
   expect(away).toEqual([]);
   expect(await outside()).toEqual(was);
   expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
-  // What was applied: rules confined to the desktop, nothing that names an address.
-  const applied = await page.evaluate(() => document.adoptedStyleSheets.flatMap((sheet) => [...sheet.cssRules].map((r) => r.cssText)));
+  // What was applied: rules confined to the desktop, nothing that names an address. (The theme's sheet is the last
+  // adopted: the page's own constructed sheets, a terminal's, go before it, packages/desktop/src/sheets.ts.)
+  const applied = await page.evaluate(() => [...document.adoptedStyleSheets.at(-1)!.cssRules].map((r) => r.cssText));
   expect(applied.length).toBeGreaterThan(0);
   for (const rule of applied) {
     expect(rule).toMatch(/^#desktop:is\(/);
@@ -332,7 +333,7 @@ body { background: red !important; color: red !important; }
   await page.reload();
   await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 20_000 });
   await expect(desktop).toHaveAttribute("data-theme", "Hostile");
-  for (const rule of await page.evaluate(() => document.adoptedStyleSheets.flatMap((sheet) => [...sheet.cssRules].map((r) => r.cssText)))) expect(rule).toMatch(/^#desktop:is\(/);
+  for (const rule of await page.evaluate(() => [...document.adoptedStyleSheets.at(-1)!.cssRules].map((r) => r.cssText))) expect(rule).toMatch(/^#desktop:is\(/);
   expect(away).toEqual([]);
   expect(await outside()).toEqual(was);
   await bar(page, "Terminal").click();

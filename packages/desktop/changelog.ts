@@ -9,13 +9,15 @@
  * release's heading is an anchor named by its version (`## 1.3 (...)` is `#1.3`), which the OSSys menu's
  * "What's new..." opens at.
  */
+import { createHash } from "node:crypto";
 // (The words under `## Unreleased` that say it is not shown: left out of every page.)
 import { UNRELEASED_NOTE } from "../image/src/release-notes.ts";
+import { pagesPolicy } from "./policy.ts";
 
 /** The page's title, whatever the file's own heading says. */
 export const CHANGELOG_TITLE = "What's new in OSSys";
-/** What the page may do: nothing but its own inline style (set by the server as well, and carried in the page). */
-export const CHANGELOG_POLICY = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+/** What a page with one inline style sheet carries in itself: that sheet alone, by its hash (policy.ts; a server sends PAGES_POLICY). */
+export const ownPolicy = (style: string): string => pagesPolicy(createHash("sha256").update(style, "utf8").digest("base64"));
 
 export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -133,7 +135,7 @@ export function changelogHtml(markdown: string, unreleased = false): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="${CHANGELOG_POLICY}">
+<meta http-equiv="Content-Security-Policy" content="${ownPolicy(STYLE)}">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>${escapeHtml(CHANGELOG_TITLE)}</title>

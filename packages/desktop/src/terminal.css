@@ -1,0 +1,3 @@
+/* xterm.js's style sheet, after the page's (page.css), as its import by console.ts once put it: a style sheet of the
+   page's own, never a <style> made by script (policy.ts). */
+@import "@xterm/xterm/css/xterm.css";

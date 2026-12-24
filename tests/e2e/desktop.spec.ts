@@ -3591,7 +3591,9 @@ test("Configure ▸ System lists the personalities, POSIX always on; one turned 
   await row("pers-on", /^POSIX programs/).dispatchEvent("click");
   await expect(disable).toBeDisabled();
   // (A list scrolled down stays where it is when a row is clicked and the form's controls are made again.)
-  await page.addStyleTag({ content: ".form-body .side-by-side > fieldset.control.radio { max-height: 2.5em !important; min-height: 0 !important; }" });
+  // (As a constructed style sheet: the page's policy allows no inline <style>.)
+  await page.evaluate((css) => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; },
+    ".form-body .side-by-side > fieldset.control.radio { max-height: 2.5em !important; min-height: 0 !important; }");
   const enabled = pane.locator("fieldset.control.radio").first();
   // (Laid out, and overflowing the small height, before it is scrolled.)
   await expect.poll(() => enabled.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(12);

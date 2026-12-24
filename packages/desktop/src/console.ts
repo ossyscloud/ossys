@@ -3,9 +3,9 @@
 // and signals are the terminal device's business (the Console module, or the Wimp for a
 // Terminal window), as on any Unix terminal.
 import { Terminal } from "@xterm/xterm";
-import "@xterm/xterm/css/xterm.css";
 import type { TerminalStyle } from "@ossys/kernel";
 import type { ToKernel } from "./protocol.ts";
+import { routeStyleAttributes, withSheetsForStyles } from "./sheets.ts";
 
 const utf8 = new TextEncoder();
 // The system console's size before it is first fitted to the page (and while it cannot be).
@@ -72,7 +72,10 @@ export class TerminalView {
       if (event.type === "keydown") { if (key === "c") options.onCopy(this.#term.getSelection()); else options.onKey?.(`Ctrl+Shift+${key}`); }
       return false;
     });
-    this.#term.open(el);
+    // (Its style sheets as constructed ones, and its cells' colours by the CSSOM: the page's policy allows no inline
+    // style. Its own style sheet, xterm.css, is the page's: terminal.css.)
+    routeStyleAttributes();
+    withSheetsForStyles(() => this.#term.open(el));
     this.#term.onData((data) => options.onInput(utf8.encode(data)));
     this.#term.onResize(({ rows, cols }) => options.onSize?.(rows, cols));
     // Refresh the text copy once the emulator has finished taking in what was written.

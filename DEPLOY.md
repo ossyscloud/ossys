@@ -62,10 +62,12 @@ Origin-Agent-Cluster: ?1
 ```
 
 Without them the page has no `SharedArrayBuffer` and refuses to start. (`dist/_headers` lists them for hosts that
-read such a file.) Also recommended, as the dev server and `pnpm preview` enforce it:
+read such a file.) Also recommended, as the dev server and `pnpm preview` enforce it (`packages/desktop/policy.ts`, its one
+source; `docs/ref/gate-interface.md`; `changelog.html` and `source.html` get `default-src 'none'; style-src
+'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` in its place):
 
 ```
-Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; manifest-src 'self'; connect-src 'self' data: blob: https: wss: ws://localhost:* ws://127.0.0.1:*; frame-src 'self' blob: https:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' blob: https: wss: ws://localhost:* ws://127.0.0.1:*; frame-src blob: https:; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```
