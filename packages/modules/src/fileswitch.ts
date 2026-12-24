@@ -14,7 +14,8 @@ import { CallError, err, FsOpenFlags, NO_GROUP, ok, parseGroups, userBits, type 
 import type { ModuleDefinition } from "@ossys/kernel";
 import { createFifos } from "./fifos.ts";
 import { createLocks } from "./locks.ts";
-import { Watcher, type Resolve } from "./watches.ts";
+import { Watcher, type Resolve, type WatcherSaved } from "./watches.ts";
+import type { ModulePart } from "./checkpoint-api.ts";
 import { formatMtab, type MountRow } from "./mounttable.ts";
 
 interface Mount { path: string[]; filesystem: string; readOnly: boolean }
@@ -665,7 +666,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.9.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.9.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.9.0", "ossys:fs/locks@0.9.0"], imports: [],
     // The zone Configure chose, from the Wimp, for /etc/localtime and /etc/timezone.
     events: ["ossys:system/time-zone"],
@@ -729,8 +730,20 @@ export default {
       if (!mount(path, filesystem, option === "ro").ok) throw new Error(`bad boot mount '${spec}'`);
     }
     fsw.bootMounts.push(...fsw.mounts);
+    const resolveWatch: Resolve = (path, follow, caller) => tree.resolveWatch(path, follow, caller);
+    // Its part of a suspended session: an inotify instance a process holds is made again with its watches and what was
+    // waiting in it (Watcher.remake); its other descriptors are files and directories, which the Checkpoint module keeps.
+    const part: ModulePart = {
+      descriptors: (rep) => rep instanceof Watcher,
+      keeps: () => "",
+      describe: (rep) => (rep instanceof Watcher ? rep.saved() : undefined),
+      remake: (data) => Watcher.remake(data as WatcherSaved, resolveWatch),
+      save: () => null,
+      restore: () => {},
+    };
 
     return {
+      checkpoint: () => part,
       exports: {
         "ossys:fs/fileswitch@0.9.0": {
           root: () => ok(new TreeDir(fsw, [])),
@@ -760,7 +773,7 @@ export default {
           getDir: () => show(current),
           setDir,
           // An inotify instance.
-          watcher: () => new Watcher((path, follow, caller) => tree.resolveWatch(path, follow, caller)) as never,
+          watcher: () => new Watcher(resolveWatch) as never,
         },
         // Advisory locks, for every filing system, by file identity.
         "ossys:fs/locks@0.9.0": createLocks(),

@@ -119,6 +119,9 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
       const frames = e instanceof Error && e.stack ? e.stack.split("\n").filter((l) => l.includes("wasm://")).slice(0, 8).map((l) => l.trim().split(" ")[1]).join(" < ") : "";
       const what = (e instanceof Error ? e.message : String(e)) + (frames && !frames.includes("wasm-function") ? ` (in ${frames})` : "");
       stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: ${what}\n`));
+      // (And to the host, for the system's log: a standard error nobody reads, a thawed program's whose console was left
+      // out at the freeze, say, would otherwise lose it.)
+      self.postMessage({ type: "trap", message: what });
       return true;
     };
     try {

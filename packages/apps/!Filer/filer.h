@@ -261,6 +261,8 @@ void session_pids(void);
 void session_booted(void);
 /* Whether a session is being resumed in this start (from the choice until it is done). */
 bool session_resuming(void);
+/* A child has ended: said in the log if it was thawed at the last resume, a short while before. */
+void session_child_ended(uint32_t pid, uint32_t code, uint32_t sig);
 void session_suspend(void);
 double session_due(void);
 void session_tick(void);

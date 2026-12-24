@@ -1106,6 +1106,20 @@ static char token[33];
 
 bool session_resuming(void) { return resuming.json != NULL; }
 
+/* The desktop programs thawed at the last resume, and when: one that ends within THAWED_WATCH_MS of it is said in the
+   system's log, with how it ended, as its own console (left out at the freeze) can no longer show why. */
+#define THAWED_WATCH_MS 60000
+static struct { uint32_t pids[64]; int n; double at; } thawed;
+void session_child_ended(uint32_t pid, uint32_t code, uint32_t sig) {
+  for (int i = 0; i < thawed.n; i++) {
+    if (thawed.pids[i] != pid) continue;
+    double ms = now_ms() - thawed.at;
+    if (ms < THAWED_WATCH_MS) say("the resumed program %u ended %.1f s after its thaw: %s", pid, ms / 1000, sig ? text("killed by signal %u", sig) : text("exit status %u", code));
+    thawed.pids[i] = thawed.pids[--thawed.n];
+    return;
+  }
+}
+
 /* Marks the session taken and checks the mark is this resume's: NULL, or why not. */
 static const char *take(const char *name) {
   unsigned char random_[16];
@@ -1334,7 +1348,11 @@ void session_booted(void) {
   static ossys_handle session;
   ossys_u32_list_t back = { 0 };
   if ((session || ossys_lookup(OSSYS_DESKTOP_SESSION, &session) == 0) && ossys_desktop_session_resume_programs(session, resuming.name, &back, NULL) == 0)
-    for (uint32_t i = 0; i < back.len; i++) list_add(&resuming.programs, text("%u", back.items[i]));
+    for (uint32_t i = 0; i < back.len; i++) {
+      list_add(&resuming.programs, text("%u", back.items[i]));
+      if (i == 0) { thawed.n = 0; thawed.at = now_ms(); }
+      if (thawed.n < 64) thawed.pids[thawed.n++] = back.items[i];
+    }
   /* (The Terminal only if a shell was frozen: a "terminal" line with its pid.) */
   bool shells = false;
   for (int k = 0; k < resuming.lines.n && !shells; k++) {

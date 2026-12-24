@@ -160,6 +160,18 @@ describe("a bash tree frozen and thawed in a new system", () => {
     expect(shown).not.toContain(".thaw-");
   }, 60_000);
 
+  it("an inotify instance (tail -f's) is made again with its watch: what is added to the file after the thaw is followed", async () => {
+    await write(a.root, "tmp/log", "one\n");
+    await start("tail -f /tmp/log & sleep 1; echo ready; read x; echo two >> /tmp/log; sleep 1; kill $!; echo done", "ready\n");
+    const { b, frozen, thawed } = await freezeAndThaw(["tmp/log"]);
+    expect(frozen).toMatch(/^Frozen: /);
+    expect(thawed.match(/Thawed/g)?.length).toBeGreaterThanOrEqual(2);
+    const at = b.host.output().length;
+    b.host.type("\r");
+    await wait(() => b.host.output().slice(at).includes("done\n"), "the script did not finish", b);
+    expect(b.host.output().slice(at)).toMatch(/two\n[^]*done\n/);
+  }, 60_000);
+
   it("refuses a tree that does not come to a wait, saying why, and leaves it running", async () => {
     await start("echo spinning; while :; do :; done", "spinning\n");
     const pids = tree(a);
@@ -446,6 +458,40 @@ describe("a process with threads frozen as a group", () => {
     await wait(() => b.host.output().slice(bt).includes("done"), "the thawed Python did not finish", b, 30_000);
     expect(b.host.output().slice(bt)).toContain(`worker saw hello ${worker}`);
   }, 180_000);
+
+  it("a file the first thread opens after the thaw is that file for the other threads too, not one opened before the freeze", async () => {
+    if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
+    pythonFiles(files);
+    a = await shared.replace(await bootStack(files));
+    if (!(await a.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    await write(a.root, "tmp/before", "opened before\n");
+    await write(a.root, "tmp/after", "opened after\n");
+    await write(a.root, "tmp/t.py", [
+      "import os, sys, threading",
+      "ev, box = threading.Event(), []",
+      "def work():",
+      "    ev.wait()",
+      "    print('the thread read', sorted(set(os.read(fd, 100) for fd in box)), flush=True)",
+      "t = threading.Thread(target=work); t.start()",
+      // (Files opened and closed before the freeze: numbers the first thread gave, which those it opens after must not take.)
+      "for _ in range(40): os.close(os.open('/tmp/before', os.O_RDONLY))",
+      "kept = [os.open('/tmp/before', os.O_RDONLY) for _ in range(3)]",
+      "print('ready', flush=True)",
+      "sys.stdin.readline()",
+      "box.extend(os.open('/tmp/after', os.O_RDONLY) for _ in range(60)); ev.set(); t.join()",
+      "print('done', flush=True)",
+    ].join("\n") + "\n");
+    const at = a.host.output().length;
+    a.host.type("/bin/python /tmp/t.py\r");
+    await wait(() => a.host.output().slice(at).includes("ready"), "t.py did not start", a, 30_000);
+    await write(a.root, "tmp/s.sh", "");
+    const { b } = await freezeAndThaw(["tmp/t.py", "tmp/before", "tmp/after"]);
+    const bt = b.host.output().length;
+    b.host.type("\r");
+    await wait(() => b.host.output().slice(bt).includes("done"), "the thawed Python did not finish", b, 30_000);
+    expect(b.host.output().slice(bt)).toContain("the thread read [b'opened after\\n']");
+  }, 180_000);
+
 });
 
 describe("what the Net module held", () => {

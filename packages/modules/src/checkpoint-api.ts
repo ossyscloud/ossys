@@ -12,8 +12,12 @@ export type { Bound, PackStore } from "./checkpoint-blocks.ts";
  * (Checkpoint 0.10.0; the kernel only hands the part over, so these are the Checkpoint module's alone).
  */
 export interface ModulePart extends CheckpointPart {
-  /** Its descriptors of ossys:fs/types are its own to describe (`keeps`, `describe`), not by what their stat says: the Sync module's eventfds, timerfds and POSIX queues. */
-  descriptors?: boolean;
+  /**
+   * Its descriptors of ossys:fs/types are its own to describe (`keeps`, `describe`), not by what their stat says: the Sync
+   * module's eventfds, timerfds and POSIX queues. A function: those for which it says so (FileSwitch's inotify
+   * instances); the others are files and directories, kept by the Checkpoint module's own rules.
+   */
+  descriptors?: boolean | ((rep: object) => boolean);
   /**
    * At a thaw, once the pipes are made and before any object is: what the part keeps module-wide put back (the Sync
    * module's queues and sets, under their own ids), `pids` being the processes about to be thawed. Called again for each
