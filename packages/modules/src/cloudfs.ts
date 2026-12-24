@@ -197,7 +197,10 @@ export interface CloudCache {
   put(account: string, hash: string, data: Uint8Array): Promise<void>;
   /** Forgets every kept content but these. */
   keep(account: string, hashes: Set<string>): Promise<void>;
-  /** Forgets everything kept for the account: its contents, listing and cursor (Disconnect). */
+  /**
+   * Forgets everything kept for the account: its contents, listing and cursor (Disconnect). Never the changes waiting
+   * (`waiting/`), which go only once the provider has taken them (ADR 0102): those stay for the next connection.
+   */
   forget(account: string): Promise<void>;
   /** The changes waiting (ADR 0102), if any were kept; a file's bytes by the name the list gives. */
   loadWaiting?(account: string): Promise<Waiting | null>;
@@ -214,7 +217,10 @@ export async function opfsCache(): Promise<CloudCache | null> {
   if (!storage?.getDirectory) return null;
   let top: FileSystemDirectoryHandle;
   try { top = await (await storage.getDirectory()).getDirectoryHandle("ossys-cloud", { create: true }); } catch { return null; }
-  const named = (account: string) => account.replace(/[^\w.-]/g, "_") || "_";
+  // (A bucket's account names a host, a bucket and a folder in it, which may hold "_" and "/" alike: written so that two
+  // never share a directory, "_" itself escaped. The other providers' names are as they always were.)
+  const named = (account: string) => account.startsWith("s3:") ? `s3_${[...new TextEncoder().encode(account.slice(3))].map((b) => /[A-Za-z0-9.-]/.test(String.fromCharCode(b)) ? String.fromCharCode(b) : `_${b.toString(16).padStart(2, "0")}`).join("")}`
+    : account.replace(/[^\w.-]/g, "_") || "_";
   const dir = async (account: string, blobs = false) => {
     const a = await top.getDirectoryHandle(named(account), { create: true });
     return blobs ? a.getDirectoryHandle("blobs", { create: true }) : a;
@@ -238,7 +244,15 @@ export async function opfsCache(): Promise<CloudCache | null> {
         for (const name of gone) await d.removeEntry(name).catch(() => {});
       } catch { /* nothing kept */ }
     },
-    async forget(account) { await top.removeEntry(named(account), { recursive: true }).catch(() => {}); },
+    async forget(account) {
+      // (All but what waits: the changes kept here are not lost by a Disconnect.)
+      try {
+        const a = await top.getDirectoryHandle(named(account));
+        const gone: string[] = [];
+        for await (const name of (a as unknown as { keys(): AsyncIterable<string> }).keys()) if (name !== "waiting") gone.push(name);
+        for (const name of gone) await a.removeEntry(name, { recursive: true }).catch(() => {});
+      } catch { /* nothing kept */ }
+    },
     // (The changes waiting: `waiting/list.json` and each file's bytes beside it. Written without catching: full is said.)
     async loadWaiting(account) {
       try { return JSON.parse(new TextDecoder().decode(await read(await (await dir(account)).getDirectoryHandle("waiting"), "list.json"))) as Waiting; } catch { return null; }
@@ -375,6 +389,8 @@ export class CloudTree {
   #synced = 0;
   /** Looks that brought the listing up to date (a provider polled for its changes is not asked again soon after one). */
   #looks = 0;
+  /** Sync now: the whole listing is asked for again (a provider with no list of changes), the cursor kept until it has come. */
+  #relist = false;
   #tried = 0;
   #syncing: Promise<void> | null = null;
   #mutating = 0;
@@ -453,6 +469,8 @@ export class CloudTree {
   readonly #keepTag = Math.random().toString(36).slice(2, 10);
   /** Conflict copies made (Sync now says how many it made). */
   #conflicts = 0;
+  /** Changes kept here that could not be put back (their bytes shorter than kept): carried in each list written, never deleted. */
+  readonly #orphans: Waiting["files"] = [];
   /** Why objects cannot be read now (the storage's download limit), as last logged. */
   #readsWhy = "";
 
@@ -493,13 +511,19 @@ export class CloudTree {
     this.#timer = this.#saveTimer = null;
   }
 
-  /** Disconnected: closed, and everything this browser kept of the account (contents, listing, cursor) forgotten. */
+  /**
+   * Disconnected: closed, and everything this browser kept of the account (contents, listing, cursor) forgotten, but the
+   * changes kept waiting (ADR 0102), which the cache never forgets: brought up to date here first if this tree holds them,
+   * and left as they are, unread, by a tree never started in this visit.
+   */
   async forget(): Promise<void> {
     this.close();
+    if (this.#account && this.#keeping) await this.#keepNow(true);
     if (this.#account) await this.#o.cache?.forget(this.#account);
-    // (Changes kept here for a provider that refused them are not lost by a Disconnect: kept again, for the next connection.)
-    if (this.#account && this.#keeping && this.pending > 0) { this.#keptNames.clear(); this.#keptText = ""; await this.#keepNow(true); }
   }
+
+  /** Whose account this tree is (the provider's word for it: for a bucket, its endpoint, bucket and folder), "" before a token says. */
+  get account(): string { return this.#account; }
 
   /** Keeps contents in the browser by hash (not once disconnected, when what was kept is being forgotten). */
   #keepBlob(hash: string, data: Uint8Array): void {
@@ -701,7 +725,7 @@ export class CloudTree {
       this.#tried = this.#now();
       const dbx = this.#api!;
       try {
-        if (this.#cursor && dbx.listDir) this.#takeDir(this.root, await dbx.listDir(""));
+        if (this.#cursor && dbx.listDir && !this.#relist) this.#takeDir(this.root, await dbx.listDir(""));
         else if (this.#cursor) {
           try {
             for (let more = true; more;) {
@@ -715,7 +739,7 @@ export class CloudTree {
             this.#cursor = null;
           }
         }
-        if (!this.#cursor) {
+        if (!this.#cursor || this.#relist) {
           const seen = new Set<Node>([this.root]);
           let page = await dbx.listAll();
           for (;;) {
@@ -724,6 +748,7 @@ export class CloudTree {
             page = await dbx.listMore(page.cursor);
           }
           this.#cursor = page.cursor;
+          this.#relist = false;
           this.#listedAt = this.#now();
           this.#sweep(this.root, seen);
           const hashes = new Set<string>();
@@ -881,7 +906,9 @@ export class CloudTree {
       walk(this.root);
       w.deletes = [...this.#deletes.values()].map((d) => [d.path, d.tag, d.rev]);
       try {
-        if (w.files.length + w.folders.length + w.deletes.length === 0 || this.pending === 0) {
+        // (Only once nothing at all waits: a file still open for writing, or one the provider refused, keeps its bytes.)
+        w.files.push(...this.#orphans);
+        if (w.files.length + w.folders.length + w.deletes.length === 0) {
           await cache.saveWaiting!(account, null);
           this.#keptText = "";
           this.#keeping = false;
@@ -940,21 +967,41 @@ export class CloudTree {
     };
     for (const path of w.folders) { const d = dirAt(path); if (d && d !== this.root && !d.remote) this.#queue.add(d); }
     let lost = 0;
-    for (const [path, base, modified, mode, name, size] of w.files) {
-      const at = path.lastIndexOf("/"), parent = dirAt(path.slice(0, at));
-      const data = parent ? await cache.getWaiting(this.#account, name) : null;
-      if (!parent || !data || data.length < size) { lost += 1; this.#o.log(`${path}: what this browser kept to save to ${this.#who} is gone`, 3); continue; }
-      let f = parent.children.get(key(path.slice(at + 1)));
-      if (f?.kind === "directory") { lost += 1; continue; }
-      if (!f) { f = this.#file(path.slice(at + 1), parent); parent.children.set(key(f.name), f); }
+    for (const entry of w.files) {
+      const [path, base, modified, mode, name, size] = entry;
+      const data = await cache.getWaiting(this.#account, name);
+      if (!data) { lost += 1; this.#o.log(`${path}: what this browser kept to save to ${this.#who} is gone`, 3); continue; }
+      if (data.length < size) {
+        // (Shorter than it was kept: never sent as it is, and never deleted either: it stays kept, and is said where.)
+        this.#orphans.push(entry);
+        this.#o.log(`${path}: what this browser kept to save to ${this.#who} is shorter than it was (${data.length} of ${size} bytes): not sent, and still kept in this browser's storage as ${name}`, 3);
+        continue;
+      }
+      // Its place: where it was, or, where a file is now on the way or a directory at the name, beside it under a conflict
+      // name in the nearest directory that is there. Never dropped for want of a place.
+      let at = path.lastIndexOf("/"), parent = dirAt(path.slice(0, at));
+      let leaf = path.slice(at + 1);
+      if (!parent || parent.children.get(key(leaf))?.kind === "directory") {
+        const parts = path.split("/").filter(Boolean);
+        let d: DirNode = this.root;
+        for (const p of parts.slice(0, -1)) { const next = d.children.get(key(p)); if (next?.kind !== "directory") break; d = next; }
+        parent = d;
+        leaf = conflictName(`/${parts.at(-1)!}`, this.#now()).slice(1);
+        for (let i = 2; parent.children.has(key(leaf)); i++) leaf = conflictName(`/${parts.at(-1)!}`, this.#now()).slice(1).replace(/\)(\.[^.]*)?$/, ` ${i})$1`);
+        this.#o.log(`${path} has no place now (a file or a directory is in the way): what this browser kept goes as ${this.pathOf(parent)}/${leaf}`, 3);
+        at = -1;
+      }
+      let f = parent.children.get(key(leaf));
+      if (f?.kind === "directory") { this.#orphans.push(entry); continue; }
+      if (!f) { f = this.#file(leaf, parent); parent.children.set(key(f.name), f); }
       this.#letGo(f);
-      Object.assign(f, { data, size, rev: base, mtimeMs: modified, mode, dirty: true, changedAt: -Infinity });
+      Object.assign(f, { data, size, rev: at < 0 ? null : base, mtimeMs: modified, mode, dirty: true, changedAt: -Infinity });
       f.version += 1;
       this.#keptNames.set(f, name);
       this.#queue.add(f);
     }
     this.#keeping = true;
-    this.#keptAll = lost === 0;
+    this.#keptAll = lost === 0 && this.#orphans.length === 0;
     this.#heldWhy = "";
     this.#o.log(`${w.files.length + w.folders.length + w.deletes.length - lost} change(s) kept in this browser since ${new Date(w.at).toISOString().slice(0, 16).replace("T", " ")} go to ${this.#who} now${w.why ? ` (they waited because ${w.why})` : ""}`, 3);
     if (lost) this.#keepSoon(true);
@@ -979,10 +1026,14 @@ export class CloudTree {
     if (this.state === "offline") { this.#synced = 0; this.#tried = 0; }
     // (Offline: a look first, which finds whether it can be reached again.)
     if (this.state === "offline") await this.#sync();
+    // (Files the provider refused, kept here for that: tried again too.)
+    const walk = (d: DirNode) => { for (const c of d.children.values()) if (c.kind === "directory") walk(c); else if (c.dirty && !c.gone && !c.uploading && c.writers === 0 && !this.#queue.has(c)) { c.lost = false; this.#queue.add(c); } };
+    walk(this.root);
     const left = await this.flush();
     let looked = "";
     if (this.state === "online") {
-      if (this.#api.listDir) this.#cursor = null;
+      // (The whole listing again for a provider with no list of changes; the one kept stands until it has come.)
+      if (this.#api.listDir) this.#relist = true;
       await this.#sync();
       looked = (this.state as State) === "online" ? ` Brought up to date with ${this.#who}.` : "";
     }
@@ -1008,9 +1059,12 @@ export class CloudTree {
     return [`${why}\t${this.#keeping && this.#keptAll ? "kept" : "page"}`, ...lines].join("\n");
   }
 
-  /** A change of ours to Dropbox: never while the tree is being brought up to date (whose changes would then cross ours). */
+  /**
+   * A change of ours to Dropbox: never while the tree is being brought up to date, or a directory is being listed (whose
+   * answer, asked before the change, would cross it: a file just saved shown gone or as it was, one just deleted back).
+   */
   async #mutate<T>(f: () => Promise<T>): Promise<T> {
-    while (this.#syncing) await this.#syncing;
+    while (this.#syncing || this.#looking.size) await (this.#syncing ?? Promise.allSettled([...this.#looking.values()]));
     this.#mutating += 1;
     try { return await f(); } finally {
       if (--this.#mutating === 0) for (const done of this.#drained.splice(0)) done();
@@ -1410,8 +1464,14 @@ export class CloudTree {
     const it = this.#begin(f);
     try {
       const entry = await this.#mutate(async () => {
-        try { return await this.#api!.upload(it.path, it.data, it.base ? { update: it.base } : "add", it.modified, false, (n) => { it.sent = n; this.#report(); }); } catch (e) {
+        const send = (base: string | null) => this.#api!.upload(it.path, it.data, base ? { update: base } : "add", it.modified, false, (n) => { it.sent = n; this.#report(); });
+        try { return await send(it.base); } catch (e) {
           if (!conflicted(e)) throw e;
+          // (Deleted elsewhere since it was read: nothing there to keep beside, so it is saved again as a new file at its
+          // name, on the condition that the name is still free; one made there meanwhile makes it a conflict as any.)
+          if (e instanceof CloudError && e.summary === "path/conflict/gone") {
+            try { return await send(null); } catch (again) { if (!conflicted(again)) throw again; }
+          }
           return null;
         }
       });
@@ -1515,9 +1575,16 @@ export class CloudTree {
       if (e.kind === "busy") { this.#busyUntil = this.#now() + 5000; this.#kick(5000); }
     } else {
       // (Not to be tried again: Dropbox refuses it. It stays here, unsaved, for the session; the next fsync says so.)
-      f.dirty = false;
-      f.lost = true;
       const why = e instanceof CloudError ? e.summary : String(e);
+      f.lost = true;
+      // A change kept in this browser's storage keeps its bytes there: nothing but the provider taking it, or the user
+      // removing it, lets them go. It is tried again at the next start and by Sync now.
+      if (this.#keeping && this.#keptNames.has(f)) {
+        this.#failed.push(`${it.path}: ${why} (still kept in this browser, tried again at the next start or by Sync now)`);
+        this.#o.log(`${it.path} could not be saved to ${this.#who}: ${why}: it stays kept in this browser, and is tried again at the next start or by Sync now`, 3);
+        return;
+      }
+      f.dirty = false;
       this.#failed.push(`${it.path}: ${why}`);
       this.#o.log(`${it.path} could not be saved to ${this.#who}: ${why}`, 3);
     }
@@ -2374,13 +2441,16 @@ const CLOUD_DEVS: Record<string, bigint> = { dropbox: 9n, gdrive: 10n, onedrive:
 const FOLDERS_FROM = 1000n;
 /** A memory folder's size when none is given. */
 const FOLDER_MEMORY = 256 * 1024 * 1024;
+/** The only program that may hand over a bucket's keys (use-keys, test-keys), and what any other is told. */
+const CONFIGURE_PROGRAM = "/apps/!Configure/!RunImage.py";
+const KEYS_REFUSED = "Only Configure's Storage section may give a bucket's keys.";
 
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.11.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.12.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     // (A process started, and the system's variables, only for an SSH folder's sshfs: looked up when one is first wanted.)
-    exports: ["ossys:fs/cloud@0.4.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
+    exports: ["ossys:fs/cloud@0.4.1"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
   },
   async init(ctx) {
     const fileswitch = await ctx.lookup("ossys:fs/fileswitch@0.3");
@@ -2403,6 +2473,23 @@ export default {
       saveWaiting: async (a, w) => { const c = await kept(); if (!c?.saveWaiting) throw new Error("this browser has no private storage"); await c.saveWaiting(a, w); },
     };
     const nameOf = (kind: string) => STORAGE_KINDS.find((k) => k.id === kind)?.name ?? kind;
+    /**
+     * Whether a call comes from Configure (`/apps/!Configure/!RunImage.py`, of the read-only image, run by Python), or from
+     * a module: the only callers that may hand over a bucket's keys. By the program the process runs, as lookup grants
+     * know a program, and never a confined one.
+     */
+    const fromConfigure = async (caller: Caller): Promise<boolean> => {
+      if (caller.kind !== "process") return true;
+      if (caller.confined) return false;
+      const sys = await startable();
+      const p = sys ? (await sys.procs.listAsync().catch(() => [])).find((x) => x.pid === caller.id) : undefined;
+      if (!p) return false;
+      const [first = "", second = ""] = p.args;
+      const program = /^(python|python3)$/.test(first.slice(first.lastIndexOf("/") + 1)) ? second : first;
+      return program.replace(/\/(\.?\/)+/g, "/") === CONFIGURE_PROGRAM;
+    };
+    /** Origins a bucket's endpoint may not be: this site's own (its sandbox's is refused by the page, which knows it). */
+    const ownOrigins = () => { const o = (globalThis as { location?: { origin?: string } }).location?.origin; return o && o !== "null" ? [o] : []; };
     /**
      * A provider's tree: /home's (the provider named by the page's first token), or, given `kind`, one connected for
      * further folders only (another, or nothing, holds /home), with a device of its own.
@@ -2895,7 +2982,7 @@ export default {
 
     return {
       exports: {
-        "ossys:fs/cloud@0.4.0": {
+        "ossys:fs/cloud@0.4.1": {
           status: () => ({ provider, state: state(), account, pending: pending(), suggested, failed: tree.takeFailures(), unsaved }),
           connect: (to, remembered) => {
             const known = HOME_PROVIDERS.find((p) => p.id === to);
@@ -2932,22 +3019,30 @@ export default {
             return true;
           },
           // A provider connected by keys (an S3-compatible bucket): Test, the keys handed over (tested first: the page then
-          // keeps them, and a connect follows), and the CORS rule for this site. Its code is fetched only now.
-          testKeys: async (to, settings) => {
+          // keeps them, asks the user once for a bucket this browser has not used, and a connect follows), and the CORS rule
+          // for this site. Its code is fetched only now. Only Configure may give keys: any other program could otherwise
+          // move /home to a bucket of its own choosing.
+          testKeys: async (to, settings, caller) => {
             if (to !== "s3") return `${nameOf(to)} is not connected by keys`;
+            if (!await fromConfigure(caller)) return KEYS_REFUSED;
             const fetcher: Fetch = (url, init) => net ? net.fetch(url, init) : fetch(url, init);
-            return (await (await s3Code()).probeBucket(fetcher, settings)).report;
+            return (await (await s3Code()).probeBucket(fetcher, settings, Date.now, ownOrigins())).report;
           },
-          useKeys: async (to, settings) => {
+          useKeys: async (to, settings, caller) => {
             if (to !== "s3" || !port || guest) return `${nameOf(to)} cannot be connected here`;
+            if (!await fromConfigure(caller)) return KEYS_REFUSED;
             const code = await s3Code();
-            const parsed = code.parseS3Settings(settings);
+            const parsed = code.parseS3Settings(settings, ownOrigins());
             if (typeof parsed === "string") return `Not connected: ${parsed}, please.`;
-            const fetcher: Fetch = (url, init) => net ? net.fetch(url, init) : fetch(url, init);
-            const probe = await code.probeBucket(fetcher, settings);
-            if (!probe.ok) return probe.report;
             const who = code.s3Account(parsed);
-            port.post({ op: "keys", provider: to, settings: JSON.stringify({ ...parsed, conditional: probe.conditional }), account: who.account, name: who.name });
+            // (One bucket a browser: another connected now is disconnected first, so that its listing, its revisions and
+            // what waits for it are never sent to this one.)
+            const held = [isCloudKind(provider) && tree.kind === "s3" ? tree : null, others.get("s3") ?? null].find((t) => t?.account && t.account !== who.account);
+            if (held) return `Not connected: another bucket is connected (${held.account.replace(/^s3:/, "")}). Disconnect it first, then connect this one.`;
+            const fetcher: Fetch = (url, init) => net ? net.fetch(url, init) : fetch(url, init);
+            const probe = await code.probeBucket(fetcher, settings, Date.now, ownOrigins());
+            if (!probe.ok) return probe.report;
+            port.post({ op: "keys", provider: to, settings: JSON.stringify({ ...parsed, conditional: probe.conditional, ifMatch: probe.ifMatch, ifNoneMatch: probe.ifNoneMatch }), account: who.account, name: who.name });
             return "";
           },
           // Sync now, and what waits, for Configure ▸ Storage: the tree of `to` (/home's, or one for its folders).

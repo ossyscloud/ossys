@@ -1,4 +1,4 @@
-package ossys:fs@0.4.0;
+package ossys:fs@0.4.1;
 
 /// The user's storage as /home: the CloudFS module. Connecting is done by the page
 /// (the provider's own sign-in page, its tokens kept by the page, never by a program); once connected,
@@ -45,12 +45,15 @@ interface cloud {
   connect-folders: func(provider: string) -> bool;
   /// (0.4) A provider connected by keys typed in Configure ("s3", an S3-compatible bucket): `settings` is its JSON
   /// (endpoint, region, bucket, prefix, style, keyId, secret, preset). Test: a signed listing, a small object written
-  /// twice on the condition that it is not there (so whether the bucket honours conditional writes is found) and deleted;
-  /// what was found, or exactly what went wrong, in a sentence or two. The secret is never logged or kept here.
+  /// twice on the condition that it is not there, once on If-Match with a tag it does not have (so whether the bucket
+  /// honours each conditional write is found) and deleted; what was found, or exactly what went wrong, in a sentence or
+  /// two. The secret is never logged or kept here. (0.4.1) Only Configure (or a module) may call it or `use-keys`: any
+  /// other caller is answered with why not; the endpoint may not be this site's own address.
   test-keys: func(provider: string, settings: string) -> string;
   /// (0.4) The same test, then the settings handed to the page, which keeps them in this browser alone (never in /home's
   /// Choices, never at the gate) as a connection's token: "" when they work (a `connect`, or `connect-folders`, follows),
-  /// else what is wrong. Nothing is connected until then.
+  /// else what is wrong. Nothing is connected until then, and the page asks the user once before a bucket this browser
+  /// has not used before becomes the storage. (0.4.1) Refused while another bucket is connected: Disconnect first.
   use-keys: func(provider: string, settings: string) -> string;
   /// (0.4) The CORS rule the bucket needs for this site's origin, in the form `preset`'s provider takes ("b2": Backblaze's
   /// own; any other: S3's, which R2 and the others take): JSON.

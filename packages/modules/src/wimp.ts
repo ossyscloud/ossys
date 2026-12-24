@@ -112,7 +112,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.40.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.40.3", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.36.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -181,6 +181,8 @@ export default {
       scrolled = 0;
       /** For a form: each control's value as last heard. */
       values = new Map<string, string>();
+      /** For a form: its fields with the option `secret` (a password, a key), whose text a snapshot never holds. */
+      secrets: string[] = [];
       /** In a form of placed controls: each radio of a group, by name, and its group (so that values follow the group). */
       groups = new Map<string, string>();
       /** Whether the owner is asked before the window closes (and so before the session ends). */
@@ -392,7 +394,7 @@ export default {
       setToolbar(controls: DesktopControl[]) {
         if (!this.open) return;
         // (The toolbar's values sit with a form's: a window is one or the other.)
-        if (this.kind !== "form") this.values = valuesOf(controls);
+        if (this.kind !== "form") { this.values = valuesOf(controls); this.secrets = secretsOf(controls); }
         display?.send({ type: "window-toolbar", id: this.number, controls: plainControls(controls) });
       }
       setStatus(text: string) { if (this.open) display?.send({ type: "window-status", id: this.number, text }); }
@@ -471,6 +473,7 @@ export default {
         if (!this.open || this.kind !== "form") return;
         controls = this.untold(controls);
         this.values = valuesOf(controls);
+        this.secrets = secretsOf(controls);
         display?.send({ type: "window-controls", id: this.number, controls: plainControls(controls) });
       }
       /** A form of placed controls (create-form-with): replaced whole; in edit mode the page keeps the selection. */
@@ -479,6 +482,7 @@ export default {
         const kept = this.untold(controls.map((p) => p.control));
         controls = controls.map((p, i) => (kept[i] === p.control ? p : { ...p, control: kept[i]! }));
         this.values = valuesOf(controls.map((p) => p.control));
+        this.secrets = secretsOf(controls.map((p) => p.control));
         this.groups = groupsOf(controls, this.values);
         display?.send({ type: "window-controls", id: this.number, controls: placedControls(controls, options), layout: formLayout(options) });
       }
@@ -486,6 +490,7 @@ export default {
       updateControls(controls: DesktopControl[]) {
         if (!this.open || this.kind !== "form" || controls.length === 0) return;
         for (const [name, value] of valuesOf(controls)) if (this.values.has(name)) { this.values.set(name, value); if (value === "on") this.chose(name); }
+        this.secrets = [...new Set([...this.secrets, ...secretsOf(controls)])];
         display?.send({ type: "form-update", id: this.number, controls: plainControls(controls) });
       }
       /** A radio of a group put on: the page puts the others of its group off, and so do the values kept here. */
@@ -766,6 +771,9 @@ export default {
     const formLayout = (o: DesktopFormOptions) => ({ absolute: o.absolute, width: Math.min(8192, o.width), height: Math.min(8192, o.height), closable: o.closable });
     /** What a form's get-values answers: each control the user can set (or a display field shows), by name. */
     const valuesOf = (controls: DesktopControl[]) => new Map(controls.filter((c) => !UNVALUED.has(c.kind)).map((c) => [c.name, c.value]));
+    const secretsOf = (controls: DesktopControl[]) => controls.filter((c) => c.kind === "field" && c.options[0] === "secret").map((c) => c.name);
+    /** The processes that have been given text typed into a secret field: never frozen into a snapshot, which could hold it in their memory. */
+    const secretTyped = new Set<number>();
     /** While programs are being asked whether the session may end: takes each one's answer. */
     let quitAnswer: ((owner: number, agree: boolean) => void) | null = null;
     /** The window holding the pointer grab, if any. */
@@ -1178,6 +1186,7 @@ export default {
           post(win.owner, event("window-scrolled", e.id, { x: e.x, y: e.y }));
         } else if (e.type === "form-changed") {
           win.values.set(e.name, e.value);
+          if (e.value && win.secrets.includes(e.name)) secretTyped.add(win.owner);
           // The owner is told which control, once until it collects that (typing in a field is many changes).
           const waiting = queue(win.owner).events.at(-1);
           if (!(waiting?.kind === "form-changed" && waiting.target === e.id && waiting.text === e.name)) post(win.owner, event("form-changed", e.id, { text: e.name }));
@@ -1905,6 +1914,7 @@ export default {
             win.kind = "form";
             register(win, title, caller);
             win.values = valuesOf(controls);
+            win.secrets = secretsOf(controls);
             display.send({ type: "window-open", id: win.number, title, kind: "form", controls: plainControls(controls) });
             return ok(win);
           },
@@ -1914,6 +1924,7 @@ export default {
             win.kind = "form";
             register(win, title, caller);
             win.values = valuesOf(controls.map((p) => p.control));
+            win.secrets = secretsOf(controls.map((p) => p.control));
             win.groups = groupsOf(controls, win.values);
             // Where it opens (desktop 0.21.0): beside one of the caller's own windows, or at a place; then it hears where it is moved to.
             const beside = options.beside === undefined ? undefined : windows.get(options.beside);
@@ -2391,7 +2402,7 @@ export default {
       },
       // What a frozen program holds here, in a module of its own, loaded only for a suspend or a resume.
       checkpoint: async () => (part ??= (await import("./wimp-checkpoint.ts")).wimpPart({
-        display: display ?? null, windows, icons, queues, queue, pages,
+        display: display ?? null, windows, icons, queues, queue, pages, secretTyped,
         grabbing: () => grabbing,
         grab: (w) => { const win = windows.get(w.number); if (display && win?.open && win.raw && !(grabbing && grabbing.open)) { grabbing = win; display.send({ type: "pointer-grab", id: win.number, on: true }); } },
         isWindow: (rep): rep is Window => rep instanceof Window,

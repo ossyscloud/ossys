@@ -522,9 +522,9 @@ export class Desktop {
   /** Where files may be dragged out of viewers onto the computer: the reading ahead their drags need. */
   readonly #dragOut = dragOutOffered() ? new DragOut(this.#host) : null;
   /** A box asking the user before something the page does for a program (the button pressed is the user's own gesture). */
-  ask(title: string, message: string, go: string, then: () => void, cancel = "Cancel"): void {
+  ask(title: string, message: string, go: string, then: () => void, cancel = "Cancel", declined?: () => void): void {
     const id = this.#nextLocal--;
-    this.#openBox(id, title, message, null, [go, cancel], (index) => { if (index === 0) then(); });
+    this.#openBox(id, title, message, null, [go, cancel], (index) => { if (index === 0) then(); else declined?.(); });
     this.#open.get(id)?.el.classList.add("ask-open");
   }
   /** A box that only says something (the page's own: what could not be saved to the user's storage). */
@@ -1091,6 +1091,11 @@ export class Desktop {
     if (command.type === "window-controls") for (const k of [...r.keys()]) if (k.startsWith("form-update")) r.delete(k);
     const key = command.type === "form-update" ? `form-update ${++this.#recorded}` : command.type;
     r.delete(key);
+    // (A secret field's text, should its owner have set one, is not kept with the rest.)
+    const controls = (command as { controls?: { kind?: string; options?: string[]; value?: string }[] }).controls;
+    if (Array.isArray(controls) && controls.some((c) => c.kind === "field" && c.options?.[0] === "secret" && c.value)) {
+      command = { ...command, controls: controls.map((c) => (c.kind === "field" && c.options?.[0] === "secret" ? { ...c, value: "" } : c)) } as DisplayCommand;
+    }
     r.set(key, command);
   }
 
@@ -1100,7 +1105,8 @@ export class Desktop {
     const win = this.#open.get(id);
     if (!win) return { commands };
     const area = win.content.querySelector("textarea");
-    const fields = [...win.content.querySelectorAll<HTMLInputElement>("input, select, textarea")].map((f) => ({ value: f.value, checked: f.checked === true }));
+    // (Never what a password field holds: a snapshot is kept in /home.)
+    const fields = [...win.content.querySelectorAll<HTMLInputElement>("input, select, textarea")].map((f) => ({ value: f.type === "password" ? "" : f.value, checked: f.checked === true }));
     const canvas = win.content.querySelector("canvas");
     return {
       commands, fields, scroll: [win.content.scrollTop, win.content.scrollLeft],

@@ -486,8 +486,10 @@ test("a new browser asks to connect the home the gate names, then runs /home/!Bo
 });
 
 // An S3-compatible bucket, against a stand-in served here that checks each request's signature and answers CORS
-// preflights: chosen in Configure's Storage section, its settings and key typed in its window, Test says it works and that
-// writes may be conditional, Connect makes it /home; a file written is in the bucket, one changed in the bucket meanwhile
+// preflights only as the CORS rule Configure shows allows (so that rule is the one tried): chosen in Configure's Storage
+// section, its settings and key typed in its window, Test says it works and that writes may be conditional (the secret
+// field emptied at once), Connect asks once on the page whether /home is to be kept in that bucket, and makes it /home
+// (no other program may hand over keys); a file written is in the bucket, one changed in the bucket meanwhile
 // is kept beside as a "(conflict ...)" copy, a reload connects again by itself from what this browser keeps, and a bucket
 // over its cap keeps what waits in this browser, says why, keeps it over a reload, and Sync now sends it.
 test("An S3-compatible bucket chosen in Configure's Storage section is /home: Test, a conflict kept beside, again after a reload, and over its cap kept in this browser and sent by Sync now", async ({ page, browserName }) => {
@@ -497,6 +499,8 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
   try {
     await page.goto("http://localhost:5173/");
     let { sh, pane, open } = await storageDesk(page);
+    // (Any program but Configure is refused the keys.)
+    expect(await sh(`python -c 'import ossys; print(ossys.lookup("ossys:fs/cloud@0.4").use_keys("s3", "{}"))'`)).toBe("Only Configure's Storage section may give a bucket's keys.\n");
     await open();
     await expect(pane.locator('select[data-name="provider"] option', { hasText: "S3-compatible bucket" })).toHaveCount(1, { timeout: 30_000 });
     await pickFrom(pane.locator('select[data-name="provider"]'), "S3-compatible bucket");
@@ -504,16 +508,23 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
     const bucket = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "S3-compatible bucket" }) });
     await expect(bucket).toBeVisible({ timeout: 20_000 });
     await pickFrom(bucket.locator('select[data-name="preset"]'), "Other");
-    await expect(bucket.locator('input[data-name="cors"]')).toHaveValue(/"AllowedOrigins": \["http:\/\/localhost:5173"\].*"ExposeHeaders": \["ETag"\]/);
+    await expect(bucket.locator('input[data-name="cors"]')).toHaveValue(/"AllowedOrigins": \["http:\/\/localhost:5173"\].*"AllowedHeaders": \["authorization", .*"ExposeHeaders": \["ETag", /);
+    // (The stand-in now allows only what that rule allows.)
+    s3.corsRule = JSON.parse(await bucket.locator('input[data-name="cors"]').inputValue())[0];
     await bucket.locator('input[data-name="endpoint"]').fill(`http://localhost:${port}`);
     await bucket.locator('input[data-name="bucket"]').fill("ossys-test");
     await bucket.locator('input[data-name="keyId"]').fill("AKIDTEST");
     await expect(bucket.locator('input[data-name="secret"]')).toHaveAttribute("type", "password");
     await bucket.locator('input[data-name="secret"]').fill("secret/test+key");
     await bucket.locator('button[data-name="test"]').click();
-    await expect(bucket).toContainText(/It works.*Conditional writes: yes/, { timeout: 30_000 });
+    await expect(bucket).toContainText(/It works.*Conditional writes: yes, both If-Match and If-None-Match.*not kept: type it again/, { timeout: 30_000 });
+    await expect(bucket.locator('input[data-name="secret"]')).toHaveValue("");
+    await bucket.locator('input[data-name="secret"]').fill("secret/test+key");
     await bucket.locator('button[data-name="connect"]').click();
     await expect(bucket).toBeHidden({ timeout: 30_000 });
+    const asked = page.locator(".window.ask-open", { hasText: `Keep your home folder in the bucket ossys-test at http://localhost:${port}?` });
+    await expect(asked).toBeVisible({ timeout: 30_000 });
+    await asked.locator("button", { hasText: "Connect" }).click();
     await expect(pane).toContainText(/Now: S3-compatible bucket.*connected/, { timeout: 30_000 });
     await sh("echo kept in the bucket > /home/note.txt");
     await expect.poll(() => s3.text("note.txt"), { timeout: 20_000 }).toBe("kept in the bucket\n");
@@ -551,6 +562,7 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
     await pane.locator('button[data-name="sync-s3"]').click();
     await expect(pane).toContainText(/Sent 1 change\. Nothing waits\. Brought up to date/, { timeout: 30_000 });
     expect(s3.text("held.txt")).toBe("held here\n");
+    expect(s3.refusedPreflights).toEqual([]);
   } finally {
     server.close();
   }

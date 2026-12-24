@@ -43,6 +43,7 @@
 // While anything waits to be saved the page shows "Saving to <provider>…", warns before the tab is closed, and
 // holds Restart and Shutdown until it is saved (`flush`, ten seconds at most).
 import { GATE_GDRIVE_TOKEN, type BaseStore } from "./base.ts";
+import { sandboxOrigin } from "./sandbox.ts";
 import {
   CloudError, DROPBOX, dropboxOAuth, FOLDERS_OPTION, KEEP_WAITING_OPTION, GDRIVE, GDRIVE_SCOPES, gdriveOAuth, HOME_PROVIDERS, ONEDRIVE, onedriveOAuth, parseFolders, pkce,
   type CloudClient, type CloudEndpoints, type CloudOAuth, type CloudTokens, type DropboxEndpoints, type FromCloudFs, type HandedFolder, type StorageFolder, type ToCloudFs,
@@ -121,6 +122,14 @@ const CLOUDS: Record<string, () => Cloud | null> = {
     return id ? { oauth: onedriveOAuth, client: { id, ...(tenant ? { tenant } : {}) }, endpoints: ONEDRIVE, asks } : null;
   },
 };
+
+/**
+ * The buckets (their accounts: endpoint, bucket and folder) this browser has kept the user's files in: one not among them
+ * is asked about once before it becomes the storage. In the page's own storage, which no program reaches.
+ */
+const KEYED_USED = "ossys-storage-keyed";
+const usedKeyed = (): string[] => { try { const v = JSON.parse(localStorage.getItem(KEYED_USED) ?? "[]") as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } };
+const useKeyed = (account: string) => { const was = usedKeyed(); if (!was.includes(account)) localStorage.setItem(KEYED_USED, JSON.stringify([...was, account].slice(-50))); };
 
 /** The providers connected by keys typed in Configure (STORAGE_KINDS' `connects: "keys"`): their settings are the token. */
 const KEYED = new Set(["s3"]);
@@ -496,6 +505,7 @@ export class Storage {
     // (Made with the gate's Google client: that client again, before the gate has answered.)
     if (id === "gdrive" && kept.gateClient && !gateGoogle) gateGoogle = kept.gateClient;
     if (!CLOUDS[id]?.() && !KEYED.has(id)) return false;
+    if (KEYED.has(id) && kept.account) useKeyed(kept.account);
     this.#conns.set(id, { access: null, refresh: kept.refresh, name: kept.name, kept: kept.account, renewing: null, home, ...(kept.gateClient ? { gateClient: kept.gateClient } : {}) });
     if (home) this.#cloud = id;
     await this.#renew(id);
@@ -604,6 +614,24 @@ export class Storage {
     const k = this.#keys.get(id);
     if (!k) return this.#none("cancelled", id, undefined, false, !home);
     this.#keys.delete(id);
+    let at = "", bucket = "";
+    try { const s = JSON.parse(k.settings) as { endpoint?: string; bucket?: string; prefix?: string }; at = new URL(s.endpoint ?? "").origin; bucket = `${s.bucket ?? ""}${s.prefix ? `/${s.prefix}` : ""}`; } catch { /* refused below */ }
+    // (Never this site's own address, or its sandbox's: a bucket's requests go only to a storage provider.)
+    if (!at || at === location.origin || at === sandboxOrigin()) {
+      this.#ui.tell("Storage", "Not connected: the bucket's endpoint is this site's own address, not a storage provider's.");
+      return this.#none("cancelled", id, undefined, false, !home);
+    }
+    // A bucket this browser has not kept the user's files in: asked once, here, where no program can answer for the
+    // user, before /home (or the bucket's folders) moves there.
+    if (!usedKeyed().includes(k.account)) {
+      const asked = home ? `Keep your home folder in the bucket ${bucket} at ${at}?` : `Keep your S3 folders in the bucket ${bucket} at ${at}?`;
+      const why = " Every file saved there goes to that bucket, and what is in it is what your files are. Connect only a bucket you set up yourself in Configure's Storage section.";
+      return this.#ui.ask("Storage", asked + why, "Connect", () => { useKeyed(k.account); void this.#keysTaken(id, home, k); }, "Cancel", () => this.#none("cancelled", id, undefined, false, !home));
+    }
+    return this.#keysTaken(id, home, k);
+  }
+
+  async #keysTaken(id: string, home: boolean, k: { settings: string; account: string; name: string }): Promise<void> {
     const conn: Conn = { access: null, refresh: k.settings, name: k.name, kept: k.account, renewing: null, home: home || (this.#conns.get(id)?.home ?? false) };
     this.#conns.set(id, conn);
     if (conn.home) this.#cloud = id;
