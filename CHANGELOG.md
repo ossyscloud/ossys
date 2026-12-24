@@ -21,6 +21,7 @@ Not yet released. This section is not shown on the public page.
 - Submenus stay open while the pointer crosses other entries on its way to them.
 - Opening a new document in Edit while Edit is running uses the Edit that is already open.
 - Edit's recovery copies of untitled documents are encrypted with your account's key, so your storage never holds them as plain text; without a sign-in, untitled documents get no copy. AbiWord no longer keeps backups of untitled documents.
+- Applications start sooner the first time when you have looked at their folder for a moment: OSSys fetches the applications in sight in the background (never on Data Saver, a slow or mobile connection, or offline).
 
 ### Storage
 

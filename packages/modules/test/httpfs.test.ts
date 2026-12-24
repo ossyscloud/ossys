@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { AHEAD_AT_ONCE, AHEAD_BYTES, FsOpenFlags, SESSION_CHANNEL, SignedOutError, TRUSTED_KEPT } from "@ossys/abi";
+import { AHEAD_AT_ONCE, AHEAD_BYTES, FAR_AT_ONCE, FsOpenFlags, SESSION_CHANNEL, SignedOutError, TRUSTED_KEPT } from "@ossys/abi";
 import { HttpFs, type BlobCache } from "../src/httpfs.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -349,6 +349,36 @@ describe("start lists", () => {
       expect(heard).toBe(1);
       expect(w.state.fetched.filter((n) => n === hash("small file 2") || n === hash("small file 3"))).toHaveLength(4);
     } finally { channel.close(); }
+  });
+
+  it("fetches ahead for an application's directory its program and its list's blobs, low and two at a time, keeping none; not a kept program; stops when told", async () => {
+    const w = started({ "bin/prog": "the program", ...small }, listed);
+    const fs = w.make();
+    await fs.load();
+    const planned = await fs.fetchAhead(["bin"], new AbortController().signal);
+    expect(planned).toBe(enc("the program").length + listed.reduce((n, p) => n + w.file(p).size, 0));
+    expect(w.state.fetched.sort()).toEqual([w.list, hash("the program"), ...listed.map((p) => w.file(p).hash)].sort());
+    expect(w.state.quiet.length).toBe(w.state.fetched.length);
+    expect(w.state.most).toBeLessThanOrEqual(FAR_AT_ONCE);
+    expect([...w.store.keys()].filter((n) => n !== "manifest.json")).toEqual([w.list]);
+    // Once a session; a program the cache keeps (its start reads nothing ahead) is passed over.
+    w.state.fetched.length = 0;
+    expect(await fs.fetchAhead(["bin"], new AbortController().signal)).toBe(0);
+    const k = started({ "bin/prog": "the program", ...small }, listed);
+    k.store.set(hash("the program"), enc("the program"));
+    const kept = k.make();
+    await kept.load();
+    expect([await kept.fetchAhead(["bin"], new AbortController().signal), k.state.fetched]).toEqual([0, []]);
+    // Stopped (the viewer closed, a start began): what was not yet asked for is never asked for.
+    const s = started({ "bin/prog": "the program", ...small }, listed);
+    const stopped = s.make();
+    await stopped.load();
+    const stop = new AbortController();
+    const going = stopped.fetchAhead(["bin"], stop.signal);
+    setTimeout(() => stop.abort(), 8);
+    await going;
+    await s.settled();
+    expect(s.state.fetched.length).toBeLessThan(listed.length);
   });
 
   it("applies a piece read ahead only when a lookup asks for it: the tree's numbers are those of a visit without the list", async () => {

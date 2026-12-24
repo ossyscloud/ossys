@@ -20,6 +20,7 @@ import { Notices } from "./notices.ts";
 import { DragOut, dragOutOffered, OWN_DRAG } from "./dragout.ts";
 import { FormEdit, keepTo, layoutForm, remakeControl, type Made } from "./placed.ts";
 import { adoptSheet } from "./sheets.ts";
+import { FetchAhead } from "./ahead.ts";
 
 const OPTIONS_KEY = "ossys-options";
 /** How long a submenu is kept open after each move towards it across its siblings (#aim). */
@@ -552,6 +553,8 @@ export class Desktop {
    * the page cannot read for itself, whole or still arriving.
    */
   #image: Promise<ImageStore | null> = Promise.resolve(null);
+  /** What the applications a viewer shows would download as they start, fetched ahead (ahead.ts, ADR 0113). */
+  readonly #ahead = new FetchAhead(() => this.#image);
   /** Done when the first screen has been shown (boot.ts says so), or five seconds on. */
   #shown: Promise<void> = Promise.resolve();
   lookShown: () => void = () => {};
@@ -629,6 +632,7 @@ export class Desktop {
     })());
     if (busy.on === on) return;
     busy.on = on;
+    if (on) this.#ahead.starting();
     if (busy.timer) clearTimeout(busy.timer);
     busy.timer = null;
     if (!on) {
@@ -1521,7 +1525,7 @@ export class Desktop {
         if (pinned) pinned.textContent = command.title;
         return;
       }
-      case "window-close": return this.#remove(command.id);
+      case "window-close": this.#ahead.closed(command.id); return this.#remove(command.id);
       case "window-size": {
         const win = this.#open.get(command.id);
         if (!win) return;
@@ -4125,6 +4129,7 @@ export class Desktop {
     // The same as text, for screen readers and tests.
     const text = win.el.querySelector(".window-text");
     if (text) text.textContent = items.map((i) => i.name).join("\n");
+    if (!pinboard) this.#ahead.shown(id, win.el, win.content);
   }
 
   #setRows(id: number, rows: { label: string; value: string; bar: number; heading: boolean; extra: string }[]): void {

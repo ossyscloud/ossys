@@ -67,6 +67,13 @@ export const AHEAD_TIMEOUT_MS = 10_000;
  * priority, and takes whichever comes first (the lane's is low priority, which a browser defers behind others).
  */
 export const AHEAD_GRACE_MS = 50;
+/**
+ * Fetching ahead for the applications a viewer shows (ImageStore's fetchAhead, ADR 0113): the bytes on the wire one call
+ * may fetch, the bytes a session may, and how many of its requests go at once.
+ */
+export const FAR_BYTES = 24 << 20;
+export const FAR_SESSION_BYTES = 64 << 20;
+export const FAR_AT_ONCE = 2;
 /** A piece's contents: its directory, and the files, links, bundles and pieces under it. */
 export interface ManifestPiece { format: 5; piece: string; files: Record<string, ManifestFile>; links: Record<string, string>; bundles: Record<string, ManifestBundle>; pieces: Record<string, ManifestPieceRef> }
 
@@ -217,6 +224,9 @@ export class ImageStore {
   readonly #came = new Set<string>();
   /** The image's programs asked for (isProgram), by hash: each is downloaded by its programUrl. */
   readonly #programs = new Set<string>();
+  /** Blobs fetched ahead for applications this session (fetchAhead), by hash, and the bytes that took on the wire. */
+  readonly #far = new Set<string>();
+  #farBytes = 0;
   manifest!: Manifest;
   /** True if the manifest came from the cache because the network was unreachable. */
   offline = false;
@@ -643,6 +653,101 @@ export class ImageStore {
       const free = () => { if (freed) return; freed = true; this.#running--; this.#pump(); };
       next.start(free);
       void next.promise.catch(() => {}).finally(free);
+    }
+  }
+
+  /**
+   * Fetches ahead, at the lowest priority, what a first start of the applications in `dirs` (application directories,
+   * from the image's root) would download: each file directly in one that has a start list (its program; the list says
+   * what it reads as it starts), and the blobs its list names, each by the URL a reader would ask, so that the start finds
+   * them in the browser's HTTP cache (every blob is immutable). The bytes only pass through: nothing is held, hashed or
+   * kept here (the start reads, checks and keeps them as ever), bar the small list itself. Left out: everything when the
+   * store is offline; a directory of a group's (the gate gives its blobs to members only); a program the cache keeps (its
+   * start reads nothing ahead); blobs this session has had, is having, or has fetched ahead. At most FAR_BYTES a call and
+   * FAR_SESSION_BYTES a session on the wire, FAR_AT_ONCE requests at once and one program at a time (in the viewer's
+   * order, so the first comes whole soonest), each given up when `signal` aborts or after AHEAD_TIMEOUT_MS and a second a
+   * 128 KiB. Every failure is silent. Answers the bytes on the wire it planned.
+   */
+  async fetchAhead(dirs: string[], signal: AbortSignal): Promise<number> {
+    if (this.offline || signal.aborted) return 0;
+    const along = this.manifest.along ?? {};
+    let kept: Set<string> | null = null;
+    try { kept = this.#o.cache.names ? new Set(await this.#o.cache.names()) : null; } catch { /* (asked of every blob, then) */ }
+    const has = async (ref: BlobRef) => (kept ? kept.has(ref.hash) : (await this.#kept(ref)) !== null);
+    const plan: { ref: BlobRef; url: string }[] = [];
+    const room = () => Math.min(FAR_BYTES, FAR_SESSION_BYTES - this.#farBytes);
+    let planned = 0;
+    /** Adds a blob to fetch; false once the bytes allowed are used. */
+    const add = async (ref: BlobRef, url: string): Promise<boolean> => {
+      const h = ref.hash;
+      if (this.#far.has(h) || this.#came.has(h) || this.#wire.has(h) || this.#loaded.has(h) || this.#ahead.has(h) || plan.some((p) => p.ref.hash === h) || (await has(ref))) return true;
+      const wire = ref.packed ?? ref.size;
+      if (planned + wire > room()) return false;
+      planned += wire;
+      plan.push({ ref, url });
+      return true;
+    };
+    const blobUrl = (ref: BlobRef) => new URL(`blobs/${ref.hash}${ref.packed ? ".gzip" : ""}`, this.#o.base).href;
+    try {
+      outer: for (const dir of dirs) {
+        if (signal.aborted) break;
+        if (this.#grouped(dir)) continue;
+        for (const name of await this.list(dir)) {
+          const file = this.manifest.files[`${dir}/${name}`];
+          const list = file && Object.hasOwn(along, file.hash.slice(0, 16)) ? along[file.hash.slice(0, 16)] : undefined;
+          if (!file || typeof list !== "string" || !BLOB_NAME.test(list) || this.#lists.has(list) || (await has(file))) continue;
+          if (!(await add(file, isProgram(file) ? programUrl(this.#o.base, file) : blobUrl(file)))) break outer;
+          const cached = await this.#o.cache.get(list);
+          const data = cached && (await sha256(cached)) === list ? cached : await this.#network({ hash: list, size: 0 }, true);
+          const blobs = (JSON.parse(new TextDecoder().decode(data)) as StartList)?.blobs;
+          for (const entry of Array.isArray(blobs) ? blobs : []) {
+            const [h, size, packed] = Array.isArray(entry) ? entry : [];
+            if (typeof h !== "string" || !BLOB_NAME.test(h) || typeof size !== "number" || !(size >= 0 && size <= AHEAD_UP_TO) || (packed !== undefined && typeof packed !== "number")) continue;
+            const ref: BlobRef = { hash: h, size, ...(packed ? { packed } : {}) };
+            if (!(await add(ref, blobUrl(ref)))) break outer;
+          }
+        }
+      }
+    } catch { /* (A piece or a list that could not be had: what was planned is fetched.) */ }
+    if (signal.aborted || !plan.length) return 0;
+    this.#farBytes += planned;
+    for (const { ref } of plan) this.#far.add(ref.hash);
+    let program: Promise<void> = Promise.resolve();
+    const next = async (): Promise<void> => {
+      for (let p = plan.shift(); p && !signal.aborted; p = plan.shift()) {
+        const wire = p.ref.packed ?? p.ref.size;
+        const going = (p.ref.size > AHEAD_UP_TO ? program : Promise.resolve()).then(() => (signal.aborted ? undefined : this.#passThrough(p.url, wire, signal))).catch(() => {});
+        if (p.ref.size > AHEAD_UP_TO) program = going;
+        await going;
+      }
+    };
+    await Promise.all(Array.from({ length: FAR_AT_ONCE }, next));
+    return planned;
+  }
+
+  /** Whether a path lies in a group's directory (fetchAhead leaves those alone). */
+  #grouped(path: string): boolean {
+    const pieces = this.manifest.pieces ?? {};
+    const parts = path.split("/");
+    for (let i = 1; i <= parts.length; i++) { const dir = parts.slice(0, i).join("/"); if (Object.hasOwn(pieces, dir) && pieces[dir]!.group) return true; }
+    return false;
+  }
+
+  /** A blob's URL fetched at the lowest priority and its body read and let go (fetchAhead), until `signal` or its time is up. */
+  async #passThrough(url: string, wire: number, signal: AbortSignal): Promise<void> {
+    const abort = new AbortController();
+    const stop = () => abort.abort();
+    signal.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(stop, AHEAD_TIMEOUT_MS + wire / 128);
+    (timer as { unref?: () => void }).unref?.();
+    try {
+      const res = await this.#o.fetch(url, { priority: "low", signal: abort.signal } as RequestInit);
+      const reader = res.ok ? res.body?.getReader() : undefined;
+      if (!reader) return;
+      while (!(await reader.read()).done) { /* (passing through) */ }
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
     }
   }
 
