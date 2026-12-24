@@ -494,7 +494,7 @@ test("Latin-1 and CR LF: a file that is not UTF-8 is read a byte a character and
 
 // Recovery copies (recover.c): while a document has unsaved changes, Edit keeps a copy in /home/!Boot/Recovery (here /home is
 // a host folder, which a development build stands in for with a folder of OPFS: storage.spec.ts), gone once it is saved or
-// discarded. After a reload the Filer says once that there are some; Open Edit offers each, one box at a time: Recover opens
+// discarded; an untitled document's sealed. After a reload the Filer says once that there are some; Open Edit offers each, one box at a time: Recover opens
 // it unsaved under its name (saying the file has changed since, so that Save asks where), Discard deletes the copy.
 test("Recovery copies: kept while changes are unsaved, gone when discarded; after a reload offered, and Recover or Discard", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "a host folder as /home is Chromium's");
@@ -528,6 +528,17 @@ test("Recovery copies: kept while changes are unsaved, gone when discarded; afte
   await doc("Untitled").locator("textarea").fill("never saved");
   await doc("/home/b.txt").locator("textarea").fill("b, changed");
   await expect.poll(copies, { timeout: 30_000 }).toBe(3);
+  // The untitled document's copy is sealed (with the account's key: here the development one): no plain text of it.
+  const texts = () => page.evaluate(async () => {
+    let at = await (await navigator.storage.getDirectory()).getDirectoryHandle("edit-home");
+    for (const name of ["!Boot", "Recovery"]) at = await at.getDirectoryHandle(name);
+    const out: string[] = [];
+    for await (const [name, h] of (at as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries()) if (!name.startsWith(".")) out.push(await (await h.getFile()).text());
+    return out;
+  });
+  const sealedCopies = (await texts()).filter((t) => t.startsWith("OSSYS-SEALED 2\n"));
+  expect(sealedCopies.length).toBe(1);
+  expect((await texts()).some((t) => t.includes("never saved"))).toBe(false);
   // Discarded: its copy goes at once.
   await doc("/home/b.txt").locator(".close").click();
   await box(page).locator("button", { hasText: "Discard" }).click();
@@ -576,7 +587,7 @@ test("Recovery copies: kept while changes are unsaved, gone when discarded; afte
   for (let i = 0, was = ""; i < 2; i++) {
     await expect.poll(async () => (await offer.count()) === 1 && (await offer.locator("p").innerText()) !== was, { timeout: 60_000 }).toBe(true);
     was = await offer.locator("p").innerText();
-    if (/untitled document/.test(was)) await offer.locator("button", { hasText: "Discard" }).click();
+    if (/untitled document/.test(was)) await offer.locator("button", { hasText: "Recover" }).click();
     else {
       expect(was).toContain("'a.txt' (/home/a.txt) had changes that were not saved");
       expect(was).toContain("The file has changed since the copy was made");
@@ -586,15 +597,16 @@ test("Recovery copies: kept while changes are unsaved, gone when discarded; afte
   await expect(offer).toHaveCount(0);
   await expect(doc("/home/a.txt").locator(".title")).toHaveText("* /home/a.txt (changed since)");
   await expect(doc("/home/a.txt").locator("textarea")).toHaveValue("first\nchanged here\n");
-  await expect(doc("Untitled")).toHaveCount(0);
-  // (The recovered document's copy carried on as its own; the untitled one's discarded.)
-  expect(await copies()).toBe(1);
+  // (The untitled document opened again from its sealed copy, which carries on as its own, still sealed.)
+  await expect(doc("Untitled").locator("textarea")).toHaveValue("never saved");
+  expect(await copies()).toBe(2);
+  expect((await texts()).filter((t) => t.startsWith("OSSYS-SEALED 2\n")).length).toBe(1);
   // Changed again and copied again, it still holds the file's time from before it changed elsewhere, so that another
   // crash before a save still says so (before: the file's new time, and no warning).
   const copyText = () => page.evaluate(async () => {
     let at = await (await navigator.storage.getDirectory()).getDirectoryHandle("edit-home");
     for (const name of ["!Boot", "Recovery"]) at = await at.getDirectoryHandle(name);
-    for await (const [name, h] of (at as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries()) if (!name.startsWith(".")) return (await h.getFile()).text();
+    for await (const [name, h] of (at as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle]> }).entries()) if (!name.startsWith(".")) { const t = await (await h.getFile()).text(); if (t.includes("path /home/a.txt")) return t; }
     return "";
   });
   const before = /^mtime .*$/m.exec(await copyText())?.[0];

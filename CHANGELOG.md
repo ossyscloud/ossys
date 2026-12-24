@@ -19,12 +19,16 @@ Not yet released. This section is not shown on the public page.
 - AbiWord now saves a backup of documents in your home folder every two minutes into the same recovery folder, and the Filer points you to it after a crash.
 - Submenus stay open while the pointer crosses other entries on its way to them.
 - Opening a new document in Edit while Edit is running uses the Edit that is already open.
+- Edit's recovery copies of untitled documents are encrypted with your account's key, so your storage never holds them as plain text; without a sign-in, untitled documents get no copy. AbiWord no longer keeps backups of untitled documents.
 
 ### Storage
 
 - An S3-compatible bucket (Backblaze B2, Cloudflare R2, Amazon S3 and others) can hold your home folder, set up in Configure's Storage section.
 - Changes that a storage provider cannot take for now are kept in the browser and sent later, and Configure's Storage section lists them and has a Sync now button. This is on by default for S3 buckets and optional for Dropbox, Google Drive and OneDrive, where it also allows saving while offline.
 - Before your home folder first moves to an S3 bucket that is new to this browser, the page asks you to confirm.
+- Log out now makes the browser forget your storage: its connection, the copy of your files kept for offline use, and any changes not yet sent. It asks first, saying how many changes would be lost and offering Sync now. The same happens when a different account signs in on that browser.
+- The box saying that changes are kept in this browser while the storage refuses them appears once, not again each time it tries later.
+- Configure's Storage section has a Discard waiting changes button beside Sync now, which asks first and then puts your files back to what the storage holds.
 
 ### Applications and tools
 

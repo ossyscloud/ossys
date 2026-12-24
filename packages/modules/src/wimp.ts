@@ -122,14 +122,17 @@ const SESSION_NUMBERS = 1_000_000;
  */
 const who = (caller: Caller): number => (caller.kind === "process" ? caller.id : -1 - caller.id);
 
+/** What a recovery copy is sealed as (`seal-copy`): a role, never a session's "<name>/<part>". */
+const RECOVERY_LABEL = "recovery";
+
 /** A menu's entries as the screen takes them. */
 const menuEntries = (entries: { text: string; info: string[]; parent: number; disabled: boolean; field?: string; ticked: boolean; keys: string; separator: boolean }[]) =>
   entries.map((e) => ({ text: e.text, info: [...e.info], parent: e.parent, disabled: e.disabled, field: e.field ?? null, ticked: e.ticked, keys: e.keys, separator: e.separator }));
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.41.3", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.36.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.42.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.37.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -1849,7 +1852,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.36.0": {
+        "ossys:desktop/wimp@0.37.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -2396,6 +2399,19 @@ export default {
             namedTasks.set(owner, now);
             if (now.name !== was?.name || now.sprite !== was?.sprite) for (const w of windows.values()) if (w.owner === owner) announce(w, "task");
             return ok(undefined);
+          },
+          // Recovery copies of untitled documents (Edit), sealed with the account's key as a session's parts are, bound
+          // to the role "recovery" (no session's label lacks a "/"), never for a confined program; seal.ts is loaded only now.
+          async sealCopy(data, caller) {
+            const key = caller.confined ? "" : await snapshotKey(ctx.host);
+            if (typeof key === "string") return err("invalid");
+            const { seal, freshId } = await import("./seal.ts");
+            return ok(await seal(data, key, RECOVERY_LABEL, freshId()));
+          },
+          async openCopy(data, caller) {
+            const key = caller.confined ? "" : await snapshotKey(ctx.host);
+            if (typeof key === "string") return err("invalid");
+            try { return ok((await (await import("./seal.ts")).unseal(data, key, RECOVERY_LABEL)).bytes); } catch { return err("invalid"); }
           },
         },
         [SESSION_ID]: {

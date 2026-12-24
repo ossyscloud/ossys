@@ -9,9 +9,10 @@
 // (a pid taken, its program changed) is not made at all, and is reported so.
 import { err, FsOpenFlags, NetReadiness, ok, type AudioOutput, type AudioSampleFormat, type AudioStream, type FsDescriptor, type FsFileswitch, type IoConsole, type KernelModules, type KernelProcess, type NetAddress, type NetLocal, type NetSocket, type NetWebsocket, type NetWebsocketInfo, type Stub, type SystemServiceAdmin } from "@ossys/abi";
 import { KERNEL_VERSION, OSSYS_VERSION, pairContents, pipeContents, type CheckpointHooks, type FrozenProcess, type ModuleDefinition, type ProcessState } from "@ossys/kernel";
-import { NOT_SEALED, offerCheckpoint, type CheckpointApi, type Held, type ModulePart, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
+import { offerCheckpoint, type CheckpointApi, type Held, type ModulePart, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
 import { digestOf, gunzip, gzip, keep, PAGE, reference, STORED, unmatched, whole, type KeptMemory, type Reference } from "./checkpoint-memory.ts";
-import { BIG, collect, hex, knownAfter, parseTable, perPageOf, randomId, readTable, TABLE_FORMAT, TABLE_MAGIC, tableKeys, tableSums, writeTable, type Bound, type Known, type PackStore, type Parts } from "./checkpoint-blocks.ts";
+import { BIG, collect, knownAfter, parseTable, perPageOf, randomId, readTable, TABLE_FORMAT, TABLE_MAGIC, tableKeys, tableSums, writeTable, type Bound, type Known, type PackStore, type Parts } from "./checkpoint-blocks.ts";
+import { seal, unseal } from "./seal.ts";
 import { ptyOfMaster, ptysOf, type PtySaved } from "./pty.ts";
 import { deviceNumber, terminalOf, terminalsOf, type TerminalSaved } from "./tty.ts";
 
@@ -25,7 +26,6 @@ const STAND_IN_MS = 10_000;
 /** How long a process has to come to a wait, by default. */
 const WAIT_MS = 500;
 /** A sealed file as OSSys before 1.4 wrote it (a nonce, then the sealed bytes, bound to its label alone), and as it writes it now (an id first, bound to the label and the id). */
-const SEALED_1 = "OSSYS-SEALED 1\n", SEALED = "OSSYS-SEALED 2\n";
 /** The format a snapshot is written in (checkpoint-blocks.ts); 3 and 2 are read and brought up to it (`decode`). */
 const FORMAT = TABLE_FORMAT;
 /** The open flags the POSIX personality keeps (O_ACCMODE, O_APPEND): how a file is opened again. */
@@ -1047,47 +1047,7 @@ async function remake(ctx: Ctx, o: Saved, dir: FsDescriptor, ends: { r: FsDescri
   }
 }
 
-// ---- Sealing -----------------------------------------------------------------------------------------------------
-// SEALED ("OSSYS-SEALED 2\n"), the part's id (16 bytes: the keeping that wrote it, or a pack's own id), a 12-byte nonce
-// (fresh for each write), then the bytes sealed with AES-256-GCM under the account's key, with SEALED, the label (the
-// session's name and the part's; for a pack, the session's id and "pack") and the id as associated data: a file moved to
-// another session's place or another part's name, one put back from another keeping where what names it says which
-// keeping's it must be (ADR 0106), and a pack under another's id, are refused as surely as one changed or sealed under
-// another key. A file sealed by OSSys 1.2.0 to 1.3.5, or by a development build before this one (SEALED_1: a nonce,
-// the label alone bound), is read as it was, and has no id.
-
-const encode = (t: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(t);
-const importKey = (key: Uint8Array) => crypto.subtle.importKey("raw", key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt", "decrypt"]);
-
-/** `bytes` sealed under `key`, bound to `label` and `id` (32 hex digits). */
-export async function seal(bytes: Uint8Array, key: Uint8Array, label: string, id: string): Promise<Uint8Array> {
-  if (key.length !== 32) throw new Error("the key is not 256 bits");
-  if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("a sealed part's id is 128 bits");
-  const head = encode(SEALED), ident = Uint8Array.from(id.match(/../g)!, (h) => parseInt(h, 16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encode(`${SEALED}${label}\n${id}`) }, await importKey(key), bytes as Uint8Array<ArrayBuffer>));
-  const out = new Uint8Array(head.length + 16 + 12 + shut.length);
-  out.set(head);
-  out.set(ident, head.length);
-  out.set(iv, head.length + 16);
-  out.set(shut, head.length + 28);
-  return out;
-}
-
-/** A sealed file opened: its bytes and its id (null for one of SEALED_1). Throws NOT_SEALED for one not sealed at all. */
-export async function unseal(all: Uint8Array, key: Uint8Array, label: string): Promise<{ bytes: Uint8Array; id: string | null }> {
-  const mark = new TextDecoder().decode(all.subarray(0, SEALED.length));
-  if (mark !== SEALED && mark !== SEALED_1) throw new Error(NOT_SEALED);
-  const id = mark === SEALED ? hex(all.subarray(SEALED.length, SEALED.length + 16)) : null;
-  const at = SEALED.length + (id ? 16 : 0);
-  const data = id ? encode(`${SEALED}${label}\n${id}`) : encode(label);
-  try {
-    const bytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.slice(at, at + 12), additionalData: data }, await importKey(key), all.subarray(at + 12) as Uint8Array<ArrayBuffer>));
-    return { bytes, id };
-  } catch {
-    throw new Error("it could not be opened with this account's key");
-  }
-}
+// ---- Sealing: seal.ts (shared with the Wimp's recovery copies) ----------------------------------------------
 
 /** A store whose bytes are sealed under `key` on their way out (as `id`, or a fresh one each time) and opened on their way in; its packs too. */
 export function sealed(store: SnapshotStore, key: Uint8Array, label: string, id?: string): SnapshotStore {

@@ -7,7 +7,7 @@
 // and shuts the first one down. Independent instances side by side are a later
 // feature.
 import { parseGroups, SESSION_CHANNEL } from "@ossys/abi";
-import { askAccount, forgetEverything } from "./account.ts";
+import { askAccount, forgetAccount, forgetEverything, forgetIfAnotherAccount } from "./account.ts";
 import { AudioHalf } from "./audio.ts";
 import { gateBase } from "./base.ts";
 import { ConsoleView } from "./console.ts";
@@ -213,8 +213,14 @@ function graphicsOfThisBrowser(): string {
   }
 }
 
-/** Settled once nothing more about the service worker needs doing before workers are made. */
-const beforeWorkers = takeUpdate().catch(() => {});
+/**
+ * Another account signing in on this browser: what the last one left here (its storage's connections, the copy of its
+ * files, its changes waiting, its look and Choices' copy) is forgotten first, as at Log out (account.ts). Its local
+ * storage at once, before the desktop reads it; the rest before any worker is made.
+ */
+const anotherAccountForgotten = forgetIfAnotherAccount(whoIsUsing());
+/** Settled once nothing more about the service worker needs doing before workers are made (nor about what another account left). */
+const beforeWorkers = Promise.all([takeUpdate().catch(() => {}), anotherAccountForgotten]).then(() => {});
 void beforeWorkers.then(() => {
   try { sessionStorage.removeItem("ossys-update-reload"); } catch { /* none */ }
   if (!self.crossOriginIsolated || !navigator.locks) return;
@@ -490,16 +496,11 @@ function startKernel(): Worker {
       if (reply.command.type === "power") {
         // Restart starts everything afresh; Shutdown stops, and says so; Log out signs this browser out of the site's gate,
         // which ends the sign-in and says so on a page that leads back to signing in. (What waits to be saved to the user's storage goes first.)
+        // Log out also has this browser forget the user's storage (account.ts), once the kernel, which holds it, has gone.
         const { restart, logOut } = reply.command;
         void storage.flush().then(() => {
-          if (logOut) {
-            // (A form's POST, as the gate's own sign-out page sends it: from this origin, so the gate takes it.)
-            const form = document.createElement("form");
-            form.method = "post";
-            form.action = "/logout";
-            document.body.append(form);
-            form.submit();
-          } else if (restart) location.reload();
+          if (logOut) logOutNow();
+          else if (restart) location.reload();
           else shutDown?.();
         });
         return;
@@ -590,10 +591,28 @@ async function runWhileHolding(): Promise<void> {
       const name = suspendedName;
       suspendedName = "";
       setState("off", `Session '${name}' suspended.`);
-      void loadChooser().then((m) => m.showSuspended(name, !!accountSummary, suspendedLost));
-    } else if (off) setState("off", "OSSys has shut down.");
+      void loadChooser().then((m) => m.showSuspended(name, accountSummary ? { logOut: logOutNow, waiting: storage.waitingCount, to: storage.provider } : null, suspendedLost));
+    } else if (off) setState("off", loggingOut ? "Logging out…" : "OSSys has shut down.");
   }
 }
+
+/**
+ * Logging out: the kernel let go (CloudFS among it, which writes the copy of the files), what this browser kept of the
+ * user forgotten (forgetAccount: the storage's connections, the copy, what waits to be sent), then the gate's sign-out,
+ * a form's POST, as the gate's own sign-out page sends it: from this origin, so the gate takes it.
+ */
+function logOutNow(): void {
+  loggingOut = true;
+  shutDown?.();
+  void forgetAccount().then(() => {
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = "/logout";
+    document.body.append(form);
+    form.submit();
+  });
+}
+let loggingOut = false;
 
 function superseded(error: unknown) {
   if (error instanceof DOMException && error.name === "AbortError") {
@@ -646,7 +665,12 @@ function renewSession() {
 // account no longer active has this browser delete what it kept, and the gate's page then says so. With no gate (a
 // 404), offline, or a session that merely ended, nothing happens. Never asked in development (`pnpm dev` has no gate).
 function checkAccount(again = false): void {
-  if (import.meta.env.DEV || (accountAsked && !again)) return;
+  // (In development, a test may stand in for the gate's answer: `account` in localStorage["ossys-storage-dev"].)
+  if (import.meta.env.DEV) {
+    try { const a = (JSON.parse(localStorage.getItem("ossys-storage-dev") ?? "null") as { account?: unknown } | null)?.account; if (a) accountSummary = JSON.stringify(a); } catch { /* none */ }
+    return;
+  }
+  if (accountAsked && !again) return;
   accountAsked = true;
   void askAccount().then(async (answer) => {
     if (answer?.kind === "summary") {

@@ -1060,6 +1060,56 @@ export class CloudTree {
   }
 
   /**
+   * Discard waiting changes (Configure ▸ Storage, after asking): what waits is dropped, never sent, in this page and in
+   * this browser's storage, and the tree is brought back to what the provider has (its whole listing again). A file
+   * still open for writing, or being sent now, is left alone. What came of it, in a sentence.
+   */
+  async discardWaiting(): Promise<string> {
+    const why = await this.#start();
+    if (why || !this.#api) return `${this.#who} cannot be asked now (${why ?? "not connected"}).`;
+    while (this.#mutating > 0) await new Promise<void>((done) => this.#drained.push(done));
+    let n = this.#deletes.size, kept = 0;
+    this.#deletes.clear();
+    this.#orphans.length = 0;
+    const walk = (d: DirNode) => {
+      for (const c of [...d.children.values()]) {
+        if (c.kind === "directory") {
+          walk(c);
+          if (!c.remote) { if (this.#queue.has(c)) n += 1; this.#detach(c); }
+          continue;
+        }
+        if (!c.dirty || c.gone || c.uploading || c.writers > 0) { if (c.dirty && !c.gone) kept += 1; continue; }
+        n += 1;
+        if (c.rev === null) { this.#detach(c); continue; }
+        // (Back to the provider's revision: its bytes fetched again when next read.)
+        this.#queue.delete(c);
+        this.#letGo(c);
+        Object.assign(c, { dirty: false, lost: false, data: null, size: c.rsize, mtimeMs: c.rmtime });
+        c.version += 1;
+        told(c, K.modify);
+      }
+    };
+    walk(this.root);
+    if (this.#keeping) {
+      await this.#keepWriting;
+      await this.#o.cache?.saveWaiting?.(this.#account, null).catch(() => {});
+      this.#keeping = false;
+      this.#keptNames.clear();
+      this.#keptText = "";
+      this.#keptAll = false;
+    }
+    this.#heldWhy = "";
+    this.#failed = [];
+    this.#o.log(`${n} change(s) waiting for ${this.#who} discarded`, 3);
+    // (The provider's listing again, so that what was deleted here comes back: offline, a look finds whether it can be reached.)
+    if (this.state === "offline") { this.#synced = 0; this.#tried = 0; }
+    if (this.#api.listDir) this.#relist = true; else this.#cursor = null;
+    if (this.state !== "reconnect") await this.#sync();
+    this.#report();
+    return `Discarded ${n} change${n === 1 ? "" : "s"}.${kept ? ` ${kept} still being written or sent ${kept === 1 ? "was" : "were"} left.` : ""}${this.state === "online" ? ` Brought up to date with ${this.#who}.` : ` ${this.#who} cannot be reached: brought up to date once it can.`}`;
+  }
+
+  /**
    * A change of ours to Dropbox: never while the tree is being brought up to date, or a directory is being listed (whose
    * answer, asked before the change, would cross it: a file just saved shown gone or as it was, one just deleted back).
    */
@@ -2448,9 +2498,9 @@ const KEYS_REFUSED = "Only Configure's Storage section may give a bucket's keys.
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.12.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.13.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     // (A process started, and the system's variables, only for an SSH folder's sshfs: looked up when one is first wanted.)
-    exports: ["ossys:fs/cloud@0.4.2"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
+    exports: ["ossys:fs/cloud@0.5.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
   },
   async init(ctx) {
     const fileswitch = await ctx.lookup("ossys:fs/fileswitch@0.3");
@@ -2982,7 +3032,7 @@ export default {
 
     return {
       exports: {
-        "ossys:fs/cloud@0.4.2": {
+        "ossys:fs/cloud@0.5.0": {
           status: () => ({ provider, state: state(), account, pending: pending(), suggested, failed: tree.takeFailures(), unsaved }),
           // (connect, connect-folders, disconnect, test-keys and use-keys: Configure's or a module's alone, since 0.4.2.)
           connect: async (to, remembered, caller) => {
@@ -3056,6 +3106,13 @@ export default {
           waiting: (to) => {
             const t = isCloudKind(provider) && tree.kind === to && connection === "mounted" ? tree : others.get(to);
             return t?.waitingList() ?? "";
+          },
+          // Discard waiting changes (0.5): Configure's alone, after it has asked the user; any other program could
+          // otherwise throw away changes no provider has yet.
+          discardWaiting: async (to, caller) => {
+            if (!await fromConfigure(caller)) return "Only Configure's Storage section may discard waiting changes.";
+            const t = isCloudKind(provider) && tree.kind === to && connection === "mounted" ? tree : others.get(to);
+            return t ? t.discardWaiting() : `${nameOf(to)} is not connected.`;
           },
           corsRule: async (to, preset) => to === "s3" ? (await s3Code()).s3CorsRule((globalThis as { location?: { origin?: string } }).location?.origin ?? "", preset) : "",
           // (Any other program could otherwise have this browser forget the connection, its tokens revoked, and changes

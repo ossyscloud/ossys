@@ -1,4 +1,4 @@
-package ossys:desktop@0.36.0;
+package ossys:desktop@0.37.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -1104,4 +1104,15 @@ interface wimp {
   /// name only a sprite of its personality's prefix (its name and "_"); `invalid` otherwise, and
   /// for a name longer than 64 characters (desktop 0.34.0).
   name-task: func(name: string, sprite: string) -> result<_, error>;
+
+  /// A recovery copy sealed (desktop 0.37.0): `data` sealed with the account's key for suspended sessions, as a
+  /// session's sealed parts are (ADR 0106's sealing 2, AES-256-GCM, a fresh nonce each time), bound to the role
+  /// "recovery" so that it opens as nothing else and nothing else opens as it. For a copy of a document with no file
+  /// (Edit's untitled documents), which would otherwise go to the user's storage as plain text. `invalid` where there is
+  /// no key (no sign-in, offline: then no copy is kept), and for a confined caller.
+  seal-copy: func(data: list<u8>) -> result<list<u8>, error>;
+
+  /// A copy sealed by `seal-copy` opened: its bytes. `invalid` if it was not sealed so, was changed, was sealed under
+  /// another account's key, or there is no key now; and for a confined caller.
+  open-copy: func(data: list<u8>) -> result<list<u8>, error>;
 }

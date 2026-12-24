@@ -495,11 +495,13 @@ test("a new browser asks to connect the home the gate names, then runs /home/!Bo
 // (no other program may hand over keys); a file written is in the bucket, one changed in the bucket meanwhile
 // is kept beside as a "(conflict ...)" copy, a reload connects again by itself from what this browser keeps, and a bucket
 // over its cap keeps what waits in this browser, says why, keeps it over a reload, and Sync now sends it.
-test("An S3-compatible bucket chosen in Configure's Storage section is /home: Test, a conflict kept beside, again after a reload, and over its cap kept in this browser and sent by Sync now", async ({ page, browserName }) => {
+test("An S3-compatible bucket chosen in Configure's Storage section is /home: Test, a conflict kept beside, again after a reload, over its cap kept in this browser and sent by Sync now, Discard waiting changes, and Log out forgets it all", async ({ page, browserName }) => {
   test.setTimeout(180_000);
   const s3 = new FakeS3(), port = browserName === "firefox" ? 4195 : 4194;
   const server = await s3.listen(port);
   try {
+    // (Behind a gate, as the development page is told to be, for Log out at the end.)
+    await page.addInitScript(() => { if (location.pathname === "/") localStorage.setItem("ossys-storage-dev", JSON.stringify({ account: { login: "ann", name: "Ann", email: "ann@example.invalid", role: "user", networking: false, expires: null, url: "/account" } })); });
     await page.goto("http://localhost:5173/");
     let { sh, pane, open } = await storageDesk(page);
     // (Any program but Configure is refused the keys.)
@@ -566,6 +568,49 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
     await expect(pane).toContainText(/Sent 1 change\. Nothing waits\. Brought up to date/, { timeout: 30_000 });
     expect(s3.text("held.txt")).toBe("held here\n");
     expect(s3.refusedPreflights).toEqual([]);
+    // Discard waiting changes: asked first, naming how many; then nothing waits, and the file made here is gone.
+    s3.capped = true;
+    const keptBox = page.locator('.window[data-kind="box"]', { hasText: "only in this browser" });
+    const waitingOne = async (line: string) => {
+      await sh(line);
+      await expect(page.locator("#saving")).toContainText(/1 change waiting for S3-compatible bucket/, { timeout: 30_000 });
+      await keptBox.locator("button", { hasText: "OK" }).click();
+    };
+    await waitingOne("echo discard me > /home/gone.txt");
+    await pane.locator(".titlebar .title").click();
+    await pane.locator('button[data-name="discard-s3"]').click();
+    const sure = page.locator('.window[data-kind="box"]', { hasText: "Discard the 1 change waiting for S3-compatible bucket? It is lost" });
+    await sure.locator("button", { hasText: "Discard" }).click();
+    await expect(pane).toContainText(/Discarded 1 change\./, { timeout: 30_000 });
+    expect(await sh(`ls /home/gone.txt 2>/dev/null; python -c 'import ossys; print(repr(ossys.lookup("ossys:fs/cloud@0.5").waiting("s3")))'`)).toBe("''\n");
+    await expect(page.locator("#saving")).toBeHidden();
+    // Log out with a change waiting: the box says what this browser forgets and that the change is lost; Cancel keeps
+    // everything; Log out leaves no connection, offline copy or waiting change in the browser's stores.
+    await waitingOne("echo pending > /home/p.txt");
+    const stores = () => page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory(), top: string[] = [], waiting: string[] = [];
+      for await (const name of (root as unknown as { keys(): AsyncIterable<string> }).keys()) top.push(name);
+      if (top.includes("ossys-cloud")) {
+        const cloud = await root.getDirectoryHandle("ossys-cloud");
+        for await (const [name, h] of (cloud as unknown as { entries(): AsyncIterable<[string, FileSystemDirectoryHandle]> }).entries()) {
+          try { for await (const n of (await h.getDirectoryHandle("waiting") as unknown as { keys(): AsyncIterable<string> }).keys()) waiting.push(`${name}/${n}`); } catch { /* none */ }
+        }
+      }
+      return { cloud: top.includes("ossys-cloud"), waiting: waiting.length, tokens: (await indexedDB.databases()).some((d) => d.name === "ossys-storage"), options: localStorage.getItem("ossys-options") !== null };
+    });
+    await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
+    await page.locator('.menu .entry[data-text="Log out"]').click();
+    const leave = page.locator('.window[data-kind="box"]', { hasText: "Are you sure you want to log out?" });
+    await expect(leave).toContainText("forgets your storage: its connection to the S3-compatible bucket, the copy of your files kept here");
+    await expect(leave).toContainText("1 change waiting for the S3-compatible bucket has not been sent and will be lost. Sync now tries to send them first.");
+    await expect(leave.locator(".buttons button")).toHaveText(["Cancel", "Sync now", "Log out"]);
+    await leave.locator("button", { hasText: "Cancel" }).click();
+    expect(await stores()).toEqual({ cloud: true, waiting: 2, tokens: true, options: true });
+    await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
+    await page.locator('.menu .entry[data-text="Log out"]').click();
+    await leave.locator("button", { hasText: "Log out" }).click();
+    await page.waitForURL(/\/logout$/, { timeout: 30_000 });
+    expect(await stores()).toEqual({ cloud: false, waiting: 0, tokens: false, options: false });
   } finally {
     server.close();
   }

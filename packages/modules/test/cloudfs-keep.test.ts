@@ -117,4 +117,25 @@ describe("Dropbox with the choice made", () => {
     for (let i = 0; i < 100 && b.cache.waiting.has("dbid:fake"); i++) await settle();
     expect(b.cache.waiting.has("dbid:fake")).toBe(false);
   });
+
+  it("Discard waiting changes: what waits is dropped, in the page and in this browser's storage, and the files are the provider's again", async () => {
+    const dropbox = new FakeDropbox();
+    dropbox.touch("/here.txt", "here");
+    const t = setUp(dropbox, true);
+    await value(t.root.readDir(caller));
+    dropbox.down = true;
+    for (let i = 0; i < 3 && t.tree.state !== "offline"; i++) { t.clock.t += 300_000; await t.root.openAt("here.txt", F.read, 0, caller); await settle(); }
+    await t.write("new.txt", "made here\n");
+    await t.write("here.txt", "changed here\n");
+    for (let i = 0; i < 100 && t.cache.waiting.get("dbid:fake")?.files.length !== 2; i++) await settle();
+    expect(t.tree.waitingList()).toMatch(/\/here\.txt\tchanged/);
+    dropbox.down = false;
+    expect(await t.tree.discardWaiting()).toMatch(/^Discarded 2 changes\. Brought up to date with Dropbox\.$/);
+    expect(t.tree.waitingList()).toBe("");
+    expect(t.cache.waiting.has("dbid:fake")).toBe(false);
+    expect(await errorOf(t.root.openAt("new.txt", F.read, 0, caller))).toBe("noent");
+    const f = await value<FsDescriptorImpl>(t.root.openAt("here.txt", F.read, 0, caller));
+    expect(new TextDecoder().decode(await value<Uint8Array>(f.read(100, caller)))).toBe("here");
+    expect(dropbox.text("/new.txt")).toBeUndefined();
+  });
 });

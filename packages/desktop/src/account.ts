@@ -28,13 +28,72 @@ export async function askAccount(): Promise<AccountAnswer> {
   }
 }
 
+/** The account this browser last ran OSSys as (the gate's `<name>:<uid>`), in local storage. */
+const ACCOUNT_KEY = "ossys-account";
 /**
- * Deletes what this browser kept of OSSys: the service worker and its caches (the offline copy, and the Net module's
- * kept downloads), the private file system (the image's blobs, the look, the cloud cache, host folders' stand-ins),
- * IndexedDB (the storage tokens and folder handles) and local storage. Each part is tried whatever the others do.
+ * Notes that only say whether suspended sessions are kept, which the Filer puts right at its next start: kept through
+ * a Log out, so that a kept session with frozen programs still holds back an update at the next start (boot.ts).
+ */
+const NOTES_KEPT = ["ossys-sessions", "ossys-exact-sessions"];
+
+/**
+ * Deletes what this browser kept of the user, as against the system (Log out; another account signing in here): the
+ * storage's connections (IndexedDB `ossys-storage`: tokens, a bucket's keys, host folders' handles, and `ossys-host`
+ * of before), the copy of the files kept for offline use and the changes waiting to be sent (OPFS `ossys-cloud`, and
+ * `ossys-home` of OPFSFS), the look drawn before the Choices are read (`ossys-look`: theme, icons, backdrop picture), and
+ * local storage (the Choices' copy, the buckets agreed to, and the rest) but the notes above. Kept: the system's own
+ * (the image's blobs, `ossys-image`; the service worker and its caches; the Node sandbox's), which are the same for
+ * every user, and the Net module's kept downloads, each account's own already (net-keep.ts). Each part is tried
+ * whatever the others do; to be run while no kernel worker holds any of it.
+ */
+export async function forgetAccount(): Promise<void> {
+  forgetLocal();
+  const jobs: Promise<unknown>[] = [];
+  if (navigator.storage?.getDirectory) {
+    // (A file a worker just let go may refuse for a moment: tried once more.)
+    const remove = (root: FileSystemDirectoryHandle, name: string) => root.removeEntry(name, { recursive: true })
+      .catch((e: unknown) => (e as { name?: string } | null)?.name === "NotFoundError" ? undefined : new Promise((later) => setTimeout(later, 300)).then(() => root.removeEntry(name, { recursive: true })))
+      .catch(() => {});
+    jobs.push(navigator.storage.getDirectory().then((root) => Promise.all(["ossys-cloud", "ossys-home", "ossys-look"].map((name) => remove(root, name)))));
+  }
+  if (typeof indexedDB !== "undefined") jobs.push(...["ossys-storage", "ossys-host"].map(deleteDatabase));
+  await Promise.allSettled(jobs);
+}
+/** Local storage cleared but for the notes kept (synchronous: at the page's start, before anything reads it). */
+function forgetLocal(): void {
+  try {
+    const kept = NOTES_KEPT.map((k) => [k, localStorage.getItem(k)] as const);
+    localStorage.clear();
+    for (const [k, v] of kept) if (v !== null) localStorage.setItem(k, v);
+  } catch { /* nothing to clear */ }
+}
+const deleteDatabase = (name: string) => new Promise<void>((resolve) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => resolve(); });
+
+/**
+ * At the page's start, before anything reads what the browser kept: if the gate's cookie names another account than
+ * the one this browser last ran OSSys as, what that one left is forgotten first (forgetAccount: its local storage at
+ * once, the rest by the promise, which the start waits for before any worker is made). With no cookie (no gate, or
+ * offline after the cookie went) nothing is compared, so that a session that merely ended loses nothing.
+ */
+export function forgetIfAnotherAccount(who: { name: string; uid: number } | undefined): Promise<void> {
+  if (!who) return Promise.resolve();
+  const now = `${who.name}:${who.uid}`;
+  let was: string | null;
+  try { was = localStorage.getItem(ACCOUNT_KEY); } catch { return Promise.resolve(); }
+  if (was === now) return Promise.resolve();
+  const done = was === null ? Promise.resolve() : forgetAccount();
+  try { localStorage.setItem(ACCOUNT_KEY, now); } catch { /* not kept */ }
+  return done;
+}
+
+/**
+ * Deletes what this browser kept of OSSys, the system's as well as the user's (an account no longer active): the
+ * service worker and its caches (the offline copy, and the Net module's kept downloads), the private file system (the
+ * image's blobs, the look, the cloud cache, host folders' stand-ins), IndexedDB (the storage tokens and folder handles)
+ * and local storage. Each part is tried whatever the others do.
  */
 export async function forgetEverything(): Promise<void> {
-  const jobs: Promise<unknown>[] = [];
+  const jobs: Promise<unknown>[] = [forgetAccount()];
   if ("serviceWorker" in navigator) jobs.push(navigator.serviceWorker.getRegistrations().then((all) => Promise.all(all.map((r) => r.unregister()))));
   if (typeof caches !== "undefined") jobs.push(caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))));
   if (navigator.storage?.getDirectory) {
@@ -44,11 +103,7 @@ export async function forgetEverything(): Promise<void> {
       await Promise.all(names.map((name) => root.removeEntry(name, { recursive: true })));
     }));
   }
-  if (typeof indexedDB !== "undefined") {
-    const remove = (name: string) => new Promise<void>((resolve) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => resolve(); });
-    jobs.push((indexedDB.databases ? indexedDB.databases().then((all) => all.map((d) => d.name ?? "")) : Promise.resolve([] as string[]))
-      .then((names) => Promise.all([...new Set([...names, "ossys-storage"])].filter(Boolean).map(remove))));
-  }
+  if (typeof indexedDB !== "undefined" && indexedDB.databases) jobs.push(indexedDB.databases().then((all) => Promise.all(all.map((d) => d.name ?? "").filter(Boolean).map(deleteDatabase))));
   try { localStorage.clear(); sessionStorage.clear(); } catch { /* nothing to clear */ }
   await Promise.allSettled(jobs);
 }
