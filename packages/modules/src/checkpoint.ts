@@ -10,7 +10,8 @@
 import { err, FsOpenFlags, NetReadiness, ok, type AudioOutput, type AudioSampleFormat, type AudioStream, type FsDescriptor, type FsFileswitch, type IoConsole, type KernelModules, type KernelProcess, type NetAddress, type NetLocal, type NetSocket, type NetWebsocket, type NetWebsocketInfo, type Stub, type SystemServiceAdmin } from "@ossys/abi";
 import { KERNEL_VERSION, OSSYS_VERSION, pairContents, pipeContents, type CheckpointHooks, type FrozenProcess, type ModuleDefinition, type ProcessState } from "@ossys/kernel";
 import { NOT_SEALED, offerCheckpoint, type CheckpointApi, type Held, type ModulePart, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
-import { digestOf, gunzip, gzip, keep, reference, unmatched, whole, type KeptMemory, type Reference } from "./checkpoint-memory.ts";
+import { digestOf, gunzip, gzip, keep, PAGE, reference, STORED, unmatched, whole, type KeptMemory, type Reference } from "./checkpoint-memory.ts";
+import { BIG, collect, hex, knownAfter, parseTable, perPageOf, randomId, readTable, TABLE_FORMAT, TABLE_MAGIC, tableKeys, tableSums, writeTable, type Bound, type Known, type PackStore, type Parts } from "./checkpoint-blocks.ts";
 import { ptyOfMaster, ptysOf, type PtySaved } from "./pty.ts";
 import { deviceNumber, terminalOf, terminalsOf, type TerminalSaved } from "./tty.ts";
 
@@ -23,12 +24,10 @@ const STAND_IN = "/bin/standin";
 const STAND_IN_MS = 10_000;
 /** How long a process has to come to a wait, by default. */
 const WAIT_MS = 500;
-const SEALED = "OSSYS-SEALED 1\n";
-const FORMAT = 3;
-/** What a snapshot begins with, uncompressed: its format's number, then the rest gzipped. */
-const MAGIC = `OSSYS-SNAPSHOT ${FORMAT}\n`;
-/** What a snapshot of format 1 or 2 began with, after a 32-bit length: those kept memory uncompressed, as its pages not all zero. */
-const EARLIER = "OSSYS-SNAPSHOT\n";
+/** A sealed file as OSSys before 1.4 wrote it (a nonce, then the sealed bytes, bound to its label alone), and as it writes it now (an id first, bound to the label and the id). */
+const SEALED_1 = "OSSYS-SEALED 1\n", SEALED = "OSSYS-SEALED 2\n";
+/** The format a snapshot is written in (checkpoint-blocks.ts); 3 and 2 are read and brought up to it (`decode`). */
+const FORMAT = TABLE_FORMAT;
 /** The open flags the POSIX personality keeps (O_ACCMODE, O_APPEND): how a file is opened again. */
 const O_WRONLY = 1, O_RDWR = 2, O_APPEND = 0o2000;
 const DESCRIPTOR = "ossys:fs/types@0.9.0#descriptor";
@@ -73,11 +72,14 @@ type StandIn = { program: string; hash: string; image: Image };
 /** A frozen process's memory as it was handed over, to be kept (`keep`) once the snapshot is written. */
 class Raw {
   readonly buffer: ArrayBufferLike; readonly hash: string; readonly program: string; readonly carried?: Uint8Array;
-  constructor(buffer: ArrayBufferLike, hash: string, program: string, carried?: Uint8Array) { this.buffer = buffer; this.hash = hash; this.program = program; if (carried) this.carried = carried; }
+  /** Whose memory it is: "<pid> <program's hash>", by which the next keeping finds what this one kept of it. */
+  readonly id: string;
+  constructor(buffer: ArrayBufferLike, hash: string, program: string, id: string, carried?: Uint8Array) { this.buffer = buffer; this.hash = hash; this.program = program; this.id = id; if (carried) this.carried = carried; }
 }
 interface Image { memory: Raw | KeptMemory; globals: Record<string, number>; asyncify: number; state: { exe?: string; files: { handle: number; flags: number; path: string | null }[] } }
 interface Snapshot {
-  format: typeof FORMAT;
+  /** Its format as written (2, 3 or 4); in memory, once read, every snapshot is as format 4's reads. */
+  format: number;
   /** The system that made it: a thaw needs the same, and when, on both clocks. */
   build: { ossys: string; kernel: string };
   time: { wall: number; uptime: number };
@@ -109,10 +111,10 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.10.1", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.11.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
-      { name: "freeze", syntax: "*freeze [-k] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -t: how long each has to come to a wait.", trusted: true },
+      { name: "freeze", syntax: "*freeze [-k] [-p] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -p: its pages in packs in <file>.packs, only those changed since the last written there added. -t: how long each has to come to a wait.", trusted: true },
       { name: "thaw", syntax: "*thaw <file>", help: "Makes the processes of a snapshot again, under their own pids, and lets them carry on.", trusted: true },
     ],
   },
@@ -120,20 +122,39 @@ export default {
     const hooks = ctx.checkpoint;
     if (!hooks) throw new Error("the kernel gave no checkpoint hooks");
     const files = async () => ctx.lookup("ossys:fs/fileswitch@0.3");
-    const fileStore = (path: string): SnapshotStore => ({
+    /** A file of the snapshot's; `packs`, the directory its packs are kept in (none: a table holds all its pages). */
+    const fileStore = (path: string, packs?: string): SnapshotStore => ({
       // (Written by anything but a snapshot's own write, the file is no longer known: a rename's new seal, say.)
       write: async (bytes) => { forgetWritten(path); await writeFile(await root(await files()), path, bytes); },
       read: async () => readFile(await root(await files()), path),
       id: path,
       stamp: async () => stampOf(await root(await files()), path),
+      ...(packs ? { packs: packStore(packs) } : {}),
     });
+    /** A directory of packs, each a file named by its id. */
+    const packStore = (dir: string): PackStore => {
+      const within = async <T>(f: (r: FsDescriptor) => Promise<T>): Promise<T> => { const r = await root(await files()); try { return await f(r); } finally { await r.dropAsync().catch(() => {}); } };
+      return {
+        dir,
+        write: (id, bytes) => within((r) => writeFile(r, `${dir}/${id}`, bytes)),
+        read: (id) => within((r) => readFile(r, `${dir}/${id}`)),
+        list: () => within(async (r) => {
+          const d = await r.openAtAsync(dir.replace(/^\/+/, ""), FsOpenFlags.read | FsOpenFlags.directory, 0);
+          if (!d.ok) return [];
+          try { const l = await d.value.readDirAsync(); return l.ok ? l.value.map((e) => e.name) : []; } finally { await d.value.dropAsync().catch(() => {}); }
+        }),
+        remove: (id) => within(async (r) => { await r.unlinkAtAsync(`${dir}/${id}`.replace(/^\/+/, "")); }),
+      };
+    };
     const api: CheckpointApi = {
       check: (pids) => check(ctx, hooks, pids),
       apart: (pids) => apart(ctx, hooks, pids),
       freeze: (roots, how) => freeze(ctx, hooks, roots, how),
       thaw: (store, how) => thaw(ctx, hooks, store, how),
-      sealed: (path, key, label) => sealed(fileStore(path), key, label),
-      plain: fileStore,
+      sealed: (path, key, label, how) => sealed(fileStore(path, how?.packs), key, label, how?.id),
+      plain: (path) => fileStore(path),
+      collect: (store, tables) => sweep(store, tables),
+      bound: async (store) => boundOf(await store.read()),
     };
     offerCheckpoint(ctx.host, api);
     return {
@@ -143,7 +164,7 @@ export default {
           if (words.length !== 1) { await out.write("Syntax: *thaw <file>\n"); return 1; }
           let done: Thawed;
           try {
-            done = await thaw(ctx, hooks, fileStore(words[0]!), {});
+            done = await thaw(ctx, hooks, fileStore(words[0]!, `${words[0]!}.packs`), {});
           } catch (e) {
             await out.write(`Not thawed: ${words[0]}: ${e instanceof Error ? e.message : String(e)}\n`);
             return 1;
@@ -151,10 +172,12 @@ export default {
           for (const line of done.report) await out.write(`${line}\n`);
           return 0;
         }
-        const keep = words[0] === "-k" ? !!words.shift() : false;
-        const ms = words[0] === "-t" ? (words.shift(), Number(words.shift())) : WAIT_MS;
+        let keep = false, packs = false, ms = WAIT_MS;
+        for (;;) {
+          if (words[0] === "-k") { keep = true; words.shift(); } else if (words[0] === "-p") { packs = true; words.shift(); } else if (words[0] === "-t") { words.shift(); ms = Number(words.shift()); } else break;
+        }
         const [file, ...pids] = words;
-        if (!file || pids.length === 0 || pids.some((p) => !/^\d+$/.test(p)) || !(ms >= 0)) { await out.write("Syntax: *freeze [-k] [-t <ms>] <file> <pid>...\n"); return 1; }
+        if (!file || pids.length === 0 || pids.some((p) => !/^\d+$/.test(p)) || !(ms >= 0)) { await out.write("Syntax: *freeze [-k] [-p] [-t <ms>] <file> <pid>...\n"); return 1; }
         const held = await freeze(ctx, hooks, pids.map(Number), { ms });
         const report = [
           ...held.again.map((a) => `Will be started again: pid ${a.pid} (${a.args[0] ?? "?"}): ${a.why}`),
@@ -162,8 +185,11 @@ export default {
           ...held.exact.flatMap((t) => t.lost.map((l) => `Left out: pid ${l.pid}: ${l.why}`)),
         ];
         try {
-          const size = await held.write(fileStore(file));
-          report.push(`Snapshot: ${held.exact.reduce((n, t) => n + t.pids.length, 0)} processes, ${size} bytes`);
+          const store = fileStore(file, packs ? `${file}.packs` : undefined);
+          const size = await held.write(store);
+          // (With packs: those the table now in place no longer names are removed at once.)
+          const swept = packs ? await sweep(store, [store]) : 0;
+          report.push(`Snapshot: ${held.exact.reduce((n, t) => n + t.pids.length, 0)} processes, ${size} bytes${packs ? `, ${(await store.packs!.list()).length} packs (${swept} removed)` : ""}`);
           held.release(keep);
         } catch (e) {
           held.release(true);
@@ -285,7 +311,7 @@ function standIn(ctx: Ctx, hooks: CheckpointHooks): Promise<StandIn | string> {
       for (const h of f.value.handles) void ctx.client.wrap(h.type, h.handle).dropAsync().catch(() => {});
       hooks.release(f.value.state.pid, false);
       const { hash } = f.value.state;
-      return { program: STAND_IN, hash, image: { ...f.value.image, memory: new Raw(f.value.image.memory, hash, STAND_IN) } as Image };
+      return { program: STAND_IN, hash, image: { ...f.value.image, memory: new Raw(f.value.image.memory, hash, STAND_IN, `standin ${hash}`) } as Image };
     } finally {
       await child.value.killAsync(9).catch(() => {});
       await child.value.waitAsync().catch(() => {});
@@ -419,7 +445,7 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
     again: snap.again,
     top: Math.max(0, ...frozen, ...snap.processes.flatMap((p) => p.tids ?? [])),
     release,
-    async write(store, captured, unchanged) {
+    async write(store, captured, unchanged, bind) {
       // The terminals as they are now (what was typed meanwhile is input not yet read), and what the caller says of each.
       snap.terminals = [];
       for (const rdev of terminals) {
@@ -443,16 +469,34 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
       const taken = take(snap);
       captured?.();
       const parts = await kept(taken, await ctx.lookup("ossys:fs/fileswitch@0.3") as FsFileswitch);
+      // What the last table written beside these packs kept, by which pages not changed since keep their names and
+      // pages stored already are not stored again: this module's own note of it, else that table read (not its packs).
+      const where = store.packs?.dir ?? store.id ?? null;
+      let before = where ? knownBy.get(where) ?? null : null;
+      if (!before && store.packs) before = await store.read().then((b) => knownFrom(b), () => null);
+      // (Only packs still there count as stored: a session deleted after its resume, its packs with it, say.)
+      if (before && store.packs && before.packs.size) {
+        const there = new Set(await store.packs.list());
+        for (const id of [...before.packs.keys()]) if (!there.has(id)) before.packs.delete(id);
+        for (const [k, id] of before.where) if (!before.packs.has(id)) before.where.delete(k);
+      }
+      // (What the caller binds this table to, the ids of the parts kept with it, asked for once the packs are stored.)
+      // (Packs stored for a keeping given up, or that failed, are named by no table: swept after the next.)
+      const table = await writeTable(parts, before, store.packs, bind).catch((e: unknown) => { if (store.packs) unswept.add(store.packs.dir); throw e; });
       // A checkpoint the same as the last written to this file, which is still as it was written, is not written again.
       const id = store.id && store.stamp ? store.id : null;
-      const same = id ? await digestOf([reduced(taken.json), ...parts.slice(2)]) : "";
+      const same = id ? await digestOf([reduced(taken.json), ...table.parts.slice(2)]) : "";
       const last = id ? written.get(id) : undefined;
       if (unchanged && last && last.digest === same && last.stamp === await store.stamp!()) return 0;
-      const bytes = await pack(parts);
+      const bytes = await pack(table.parts);
       await store.write(bytes);
+      const all = bytes.length + table.packBytes;
+      if (where) knownBy.set(where, table.known);
+      // (Packs that may no longer be named: removed by `collect` once the table is in its place, by the caller.)
+      if (store.packs && (table.dropped || !collected.has(store.packs.dir))) unswept.add(store.packs.dir);
       const stamp = id ? await store.stamp!() : null;
       if (id && stamp) written.set(id, { digest: same, stamp });
-      return bytes.length;
+      return all;
     },
   };
 }
@@ -484,7 +528,7 @@ async function describe(ctx: Ctx, hooks: CheckpointHooks, f: FrozenProcess, snap
   if (!program.startsWith("/")) throw new Error(`pid ${f.state.pid}: where its program is, is not known`);
   const { image, tids } = threaded(f);
   // A program from a memory volume (or one deleted since) goes with the snapshot: the kernel kept its bytes.
-  return { state: f.state, program, ...(f.program ? { bytes: f.program } : {}), image: { ...image, memory: new Raw(image.memory, f.state.hash, program, f.program) } as Image, handles, ...(tids.length ? { tids } : {}) };
+  return { state: f.state, program, ...(f.program ? { bytes: f.program } : {}), image: { ...image, memory: new Raw(image.memory, f.state.hash, program, `${f.state.pid} ${f.state.hash}`, f.program) } as Image, handles, ...(tids.length ? { tids } : {}) };
 }
 
 type ThreadFrozen = { thread: { tid: number }; group?: { header: Uint8Array } };
@@ -667,7 +711,7 @@ function droppedRep(o: Extract<Saved, { kind: "dropped" }>): object {
 
 /** Makes the trees of the snapshot in `store` again, each whole or not at all. */
 export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStore, how: { parent?: number; terminal?(rdev: bigint, described: unknown): Promise<bigint | null>; tag?: string; progress?(done: number, all: number): void }): Promise<Thawed> {
-  const snap = await decode(await store.read());
+  const snap = await decode(await store.read(), store.packs);
   const all = snap.processes.length;
   // (Only the trees of the tag asked for: a tree without one is a Terminal window's shell's.)
   if (how.tag !== undefined) {
@@ -1004,81 +1048,118 @@ async function remake(ctx: Ctx, o: Saved, dir: FsDescriptor, ends: { r: FsDescri
 }
 
 // ---- Sealing -----------------------------------------------------------------------------------------------------
-// SEALED, a 12-byte nonce (fresh for each write), then the snapshot sealed with AES-256-GCM under the account's key,
-// `label` (the session's and the file's names) as associated data: a file moved to another session's place, or another
-// name, is refused as surely as one changed or sealed under another key.
+// SEALED ("OSSYS-SEALED 2\n"), the part's id (16 bytes: the keeping that wrote it, or a pack's own id), a 12-byte nonce
+// (fresh for each write), then the bytes sealed with AES-256-GCM under the account's key, with SEALED, the label (the
+// session's name and the part's; for a pack, the session's id and "pack") and the id as associated data: a file moved to
+// another session's place or another part's name, one put back from another keeping where what names it says which
+// keeping's it must be (ADR 0106), and a pack under another's id, are refused as surely as one changed or sealed under
+// another key. A file sealed by OSSys 1.2.0 to 1.3.5, or by a development build before this one (SEALED_1: a nonce,
+// the label alone bound), is read as it was, and has no id.
 
-/** A store whose bytes are sealed under `key` on their way out and opened on their way in. */
-export function sealed(store: SnapshotStore, key: Uint8Array, label: string): SnapshotStore {
-  const head = new TextEncoder().encode(SEALED);
-  const data = new TextEncoder().encode(label);
-  const imported = () => crypto.subtle.importKey("raw", key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt", "decrypt"]);
+const encode = (t: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(t);
+const importKey = (key: Uint8Array) => crypto.subtle.importKey("raw", key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt", "decrypt"]);
+
+/** `bytes` sealed under `key`, bound to `label` and `id` (32 hex digits). */
+export async function seal(bytes: Uint8Array, key: Uint8Array, label: string, id: string): Promise<Uint8Array> {
+  if (key.length !== 32) throw new Error("the key is not 256 bits");
+  if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("a sealed part's id is 128 bits");
+  const head = encode(SEALED), ident = Uint8Array.from(id.match(/../g)!, (h) => parseInt(h, 16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encode(`${SEALED}${label}\n${id}`) }, await importKey(key), bytes as Uint8Array<ArrayBuffer>));
+  const out = new Uint8Array(head.length + 16 + 12 + shut.length);
+  out.set(head);
+  out.set(ident, head.length);
+  out.set(iv, head.length + 16);
+  out.set(shut, head.length + 28);
+  return out;
+}
+
+/** A sealed file opened: its bytes and its id (null for one of SEALED_1). Throws NOT_SEALED for one not sealed at all. */
+export async function unseal(all: Uint8Array, key: Uint8Array, label: string): Promise<{ bytes: Uint8Array; id: string | null }> {
+  const mark = new TextDecoder().decode(all.subarray(0, SEALED.length));
+  if (mark !== SEALED && mark !== SEALED_1) throw new Error(NOT_SEALED);
+  const id = mark === SEALED ? hex(all.subarray(SEALED.length, SEALED.length + 16)) : null;
+  const at = SEALED.length + (id ? 16 : 0);
+  const data = id ? encode(`${SEALED}${label}\n${id}`) : encode(label);
+  try {
+    const bytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: all.slice(at, at + 12), additionalData: data }, await importKey(key), all.subarray(at + 12) as Uint8Array<ArrayBuffer>));
+    return { bytes, id };
+  } catch {
+    throw new Error("it could not be opened with this account's key");
+  }
+}
+
+/** A store whose bytes are sealed under `key` on their way out (as `id`, or a fresh one each time) and opened on their way in; its packs too. */
+export function sealed(store: SnapshotStore, key: Uint8Array, label: string, id?: string): SnapshotStore {
   return {
     ...(store.id && store.stamp ? { id: `${store.id}\n${label}`, stamp: () => store.stamp!() } : {}),
-    async write(bytes) {
-      if (key.length !== 32) throw new Error("the key is not 256 bits");
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: data }, await imported(), bytes as Uint8Array<ArrayBuffer>));
-      const out = new Uint8Array(head.length + iv.length + shut.length);
-      out.set(head);
-      out.set(iv, head.length);
-      out.set(shut, head.length + iv.length);
-      await store.write(out);
-    },
-    async read() {
-      const all = await store.read();
-      if (new TextDecoder().decode(all.subarray(0, head.length)) !== SEALED) throw new Error(NOT_SEALED);
-      const iv = all.slice(head.length, head.length + 12);
-      try {
-        return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: data }, await imported(), all.subarray(head.length + 12) as Uint8Array<ArrayBuffer>));
-      } catch {
-        throw new Error("it could not be opened with this account's key");
-      }
+    ...(store.packs ? { packs: sealedPacks(store.packs, key) } : {}),
+    async write(bytes) { await store.write(await seal(bytes, key, label, id ?? randomId())); },
+    async read() { return (await unseal(await store.read(), key, label)).bytes; },
+    async opened() { return unseal(await store.read(), key, label); },
+  };
+}
+
+/** Packs sealed as a table is, each bound to its session's id and its own. */
+function sealedPacks(packs: PackStore, key: Uint8Array): PackStore {
+  return {
+    dir: packs.dir, list: () => packs.list(), remove: (id) => packs.remove(id),
+    write: async (id, bytes, session) => packs.write(id, await seal(bytes, key, `${session}/pack`, id), session),
+    async read(id, session) {
+      const o = await unseal(await packs.read(id, session), key, `${session}/pack`);
+      if (o.id !== id) throw new Error("it is sealed as another pack");
+      return o.bytes;
     },
   };
 }
 
 // ---- The snapshot's format ------------------------------------------------------------------------------------
-// MAGIC ("OSSYS-SNAPSHOT 3\n"), then the rest gzipped: a 32-bit length and the snapshot as JSON, with every byte array
-// replaced by {"$b": n} and every process's memory by {"$m": n}; a 32-bit length and the memories as JSON (each a
-// `KeptMemory`, its arrays {"$b": n} too); then the arrays one after another, each a 32-bit length and its bytes.
+// Written in format 4 (checkpoint-blocks.ts: a table, with packs beside it). Each earlier format that a release wrote is
+// read and brought up to the latest a step at a time (`decode`), so that every 1.x format stays readable:
+// - format 3 (OSSys 1.3.3 to 1.3.5): "OSSYS-SNAPSHOT 3\n", then gzipped: a 32-bit length and the snapshot as JSON (every byte array
+//   {"$b": n}, every memory {"$m": n}), a 32-bit length and the memories as JSON (each a `KeptMemory`, its arrays
+//   {"$b": n}), then the arrays, each a 32-bit length and its bytes. Its memories are what a table of format 4 reads as
+//   once its pages are in place, so it is brought up by nothing more than being read;
+// - format 2 (OSSys 1.2.0 to 1.3.2): a 32-bit length, EARLIER and the snapshot as JSON (format 2 in it), then the arrays,
+//   none of it compressed, a memory as the numbers of its pages not all zero and their bytes: brought to format 3 by
+//   making those pages STORED and the rest ZERO;
+// - format 1 was in no release (development builds of 8 and 9 Dec 2026 alone, before 1.2.0) and is refused.
+// What a snapshot read so can then be is the thaw's rules', as for any: one from a release before this build is from
+// another build, so its trees are started again (`other`), never thawed.
 
-const EARLIER_WHY = "it was made by an earlier OSSys and cannot be resumed";
+/** What a snapshot of format 1 or 2 began with, after a 32-bit length. */
+const EARLIER = "OSSYS-SNAPSHOT\n";
+const EARLIER_WHY = "it was made by a development build of OSSys before 1.2.0, and cannot be resumed";
 
-/** A snapshot taken as it is at one moment: its JSON, and the arrays and memories it names, to be kept after. */
-interface Taken { json: string; blobs: Uint8Array[]; memories: Raw[] }
+/** A snapshot taken as it is at one moment: its JSON, and the arrays (small ones and those of BIG or more) and memories it names, to be kept after. */
+interface Taken { json: string; blobs: Uint8Array[]; bigs: Uint8Array[]; memories: Raw[] }
 
 function take(snap: Snapshot): Taken {
-  const blobs: Uint8Array[] = [], memories: Raw[] = [];
+  const blobs: Uint8Array[] = [], bigs: Uint8Array[] = [], memories: Raw[] = [];
   // (Arrays copied: a module's part may hand over its own, which go on changing once the processes carry on.)
-  const json = JSON.stringify(snap, (_k, v: unknown) => (v instanceof Uint8Array ? { $b: blobs.push(v.slice()) - 1 } : v instanceof Raw ? { $m: memories.push(v) - 1 } : v));
-  return { json, blobs, memories };
+  const json = JSON.stringify(snap, (_k, v: unknown) => (v instanceof Uint8Array ? (v.length >= BIG ? { $k: bigs.push(v.slice()) - 1 } : { $b: blobs.push(v.slice()) - 1 }) : v instanceof Raw ? { $m: memories.push(v) - 1 } : v));
+  return { json, blobs, bigs, memories };
 }
 
-/** A taken snapshot's parts, uncompressed: each memory kept against its program's own data. */
-async function kept(t: Taken, fs: FsFileswitch): Promise<Uint8Array[]> {
+/** A taken snapshot's parts for its table: each memory kept against its program's own data. */
+async function kept(t: Taken, fs: FsFileswitch): Promise<Parts> {
   const used = new Set<string>();
-  const kept: KeptMemory[] = [];
+  const memories: Parts["memories"] = [];
   const dir = t.memories.length ? await root(fs) : null;
   try {
     for (const raw of t.memories) {
       const ref = await referenceAt(dir!, raw);
       if (ref) used.add(raw.hash);
-      kept.push(await keep(raw.buffer, ref));
+      memories.push({ id: raw.id, kept: await keep(raw.buffer, ref) });
     }
   } finally { await dir?.dropAsync().catch(() => {}); }
   forget(used);
-  const blobs = [...t.blobs];
-  const enc = new TextEncoder();
-  const main = enc.encode(t.json), memories = enc.encode(JSON.stringify(kept, (_k, v: unknown) => (v instanceof Uint8Array ? { $b: blobs.push(v) - 1 } : v)));
-  const parts: Uint8Array[] = [u32(main.length), main, u32(memories.length), memories];
-  for (const b of blobs) parts.push(u32(b.length), b);
-  return parts;
+  return { json: t.json, blobs: t.blobs, bigs: t.bigs, memories };
 }
 
-/** A snapshot's bytes: its parts compressed. */
+/** A table's bytes: its parts compressed. */
 async function pack(parts: Uint8Array[]): Promise<Uint8Array> {
-  const head = new TextEncoder().encode(MAGIC), body = await gzip(parts);
+  const head = new TextEncoder().encode(TABLE_MAGIC), body = await gzip(parts);
   const out = new Uint8Array(head.length + body.length);
   out.set(head);
   out.set(body, head.length);
@@ -1101,6 +1182,10 @@ function reduced(json: string): Uint8Array {
 
 /** What this module last wrote to each file (`SnapshotStore.id`): its digest (`reduced`), and the file's stamp after. */
 const written = new Map<string, { digest: string; stamp: string }>();
+/** What the last table written or read beside each directory of packs (or, without packs, to each file) left known. */
+const knownBy = new Map<string, Known>();
+/** Directories of packs where a table written since may have left packs no table names, and those swept since this module was loaded. */
+const unswept = new Set<string>(), collected = new Set<string>();
 
 function forgetWritten(path: string): void {
   for (const id of written.keys()) if (id === path || id.startsWith(`${path}\n`)) written.delete(id);
@@ -1113,22 +1198,101 @@ async function stampOf(dir: FsDescriptor, path: string): Promise<string | null> 
   } finally { await dir.dropAsync().catch(() => {}); }
 }
 
-const u32 = (n: number): Uint8Array => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
-
-async function decode(bytes: Uint8Array): Promise<Snapshot> {
+/** A snapshot read, of any format a release wrote, as the latest: its pages from `packs` where it is a table that has them. */
+async function decode(bytes: Uint8Array, packs?: PackStore): Promise<Snapshot> {
   // (A snapshot cut short, as one written to a volume that was full, is refused whole: never thawed in part.)
   const short = () => new Error(`it is not whole (${bytes.length} bytes; cut short, as by a full volume)`);
   const text = new TextDecoder();
   const head = /^OSSYS-SNAPSHOT (\d+)\n/.exec(text.decode(bytes.subarray(0, 32)));
   if (!head) {
-    // (Formats 1 and 2 began with a length, then their mark, and kept memory another way.)
-    if (bytes.length >= 4 + EARLIER.length && text.decode(bytes.subarray(4, 4 + EARLIER.length)) === EARLIER) throw new Error(EARLIER_WHY);
+    if (bytes.length >= 4 + EARLIER.length && text.decode(bytes.subarray(4, 4 + EARLIER.length)) === EARLIER) return from2(decode2(bytes, short));
     throw new Error("not a snapshot");
   }
-  const format = Number(head[1]);
-  if (format !== FORMAT) throw new Error(format < FORMAT ? EARLIER_WHY : "it was made by a later OSSys and cannot be resumed by this one");
+  const format = Number(head[1]), body = bytes.subarray(head[0].length);
+  if (format > FORMAT) throw new Error("it was made by a later OSSys and cannot be resumed by this one");
+  if (format === 4) return decode4(body, packs, short);
+  if (format === 3) return decode3(body, short);
+  throw new Error(EARLIER_WHY);
+}
+
+/** For tests: a snapshot's bytes read as the latest, as a thaw reads them. */
+export const decodeSnapshot = (bytes: Uint8Array, packs?: PackStore): Promise<unknown> => decode(bytes, packs);
+
+/** Format 4: the table, its pages from its packs and tail; what it leaves known noted for the next keeping beside the same packs. */
+async function decode4(body: Uint8Array, packs: PackStore | undefined, short: () => Error): Promise<Snapshot> {
+  const t = await readTable(body, packs, short);
+  const snap = JSON.parse(t.main, (_k, v: unknown) => {
+    if (!(v && typeof v === "object")) return v;
+    if ("$b" in v) { const b = t.blobs[(v as { $b: number }).$b]; if (!b) throw short(); return b; }
+    if ("$k" in v) { const b = t.bigs[(v as { $k: number }).$k]; if (!b) throw short(); return b; }
+    if ("$m" in v) { const m = t.memories[(v as { $m: number }).$m]; if (!m) throw short(); return m; }
+    return v;
+  }) as Snapshot;
+  if (snap.format !== 4) throw short();
+  if (packs) knownBy.set(packs.dir, knownAfter(t, memoryIds(snap, (m) => t.memories.indexOf(m as KeptMemory), t.memories.length)));
+  return snap;
+}
+
+/** Each memory's "<pid> <hash>" (as `Raw.id`), by its index (`indexOf`). */
+function memoryIds(snap: Snapshot, indexOf: (memory: unknown) => number, n: number): string[] {
+  const ids = new Array<string>(n).fill("");
+  for (const p of snap.processes) { const i = indexOf(p.image.memory); if (i >= 0) ids[i] = `${p.state.pid} ${p.state.hash}`; }
+  if (snap.standIn) { const i = indexOf(snap.standIn.image.memory); if (i >= 0) ids[i] = `standin ${snap.standIn.hash}`; }
+  return ids;
+}
+
+/** What a table of format 4 (its bytes, opened) leaves known for the next keeping, without reading its packs; null for anything else. */
+async function knownFrom(bytes: Uint8Array): Promise<Known | null> {
+  if (new TextDecoder().decode(bytes.subarray(0, TABLE_MAGIC.length)) !== TABLE_MAGIC) return null;
+  const p = await parseTable(bytes.subarray(TABLE_MAGIC.length), () => new Error("not whole")).catch(() => null);
+  if (!p) return null;
+  const snap = JSON.parse(p.main) as Snapshot;
+  const ids = memoryIds(snap, (m) => (m && typeof m === "object" && "$m" in m ? (m as { $m: number }).$m : -1), p.tables.length);
+  p.tables.forEach((t, i) => { if (ids[i]) p.known.memories.set(ids[i]!, perPageOf(t.kinds, tableKeys(t), tableSums(t))); });
+  return p.known;
+}
+
+/** What a snapshot's table binds the session's other sealed parts to (format 4), or null (an earlier format, or none). */
+async function boundOf(bytes: Uint8Array): Promise<Bound | null> {
+  if (new TextDecoder().decode(bytes.subarray(0, TABLE_MAGIC.length)) !== TABLE_MAGIC) return null;
+  const p = await parseTable(bytes.subarray(TABLE_MAGIC.length), () => new Error("its table is not whole"));
+  return p.known.keeping ?? null;
+}
+
+/** The packs each table of `tables` that is there names (a table that is there and cannot be read: null, so that nothing is removed). */
+async function namedBy(tables: SnapshotStore[]): Promise<Set<string> | null> {
+  const live = new Set<string>();
+  for (const t of tables) {
+    if (t.stamp && await t.stamp() === null) continue;
+    const bytes = await t.read().catch(() => null);
+    if (!bytes) return null;
+    if (new TextDecoder().decode(bytes.subarray(0, TABLE_MAGIC.length)) !== TABLE_MAGIC) continue;
+    const p = await parseTable(bytes.subarray(TABLE_MAGIC.length), () => new Error("not whole")).catch(() => null);
+    if (!p) return null;
+    for (const id of p.known.packs.keys()) live.add(id);
+  }
+  return live;
+}
+
+/**
+ * Removes the packs beside `store` that none of `tables` (the tables kept beside them: the one in place, and any written
+ * beside it and not yet put in place) names, where a table written since the last sweep may have left some. Returns how
+ * many; none if a table there could not be read.
+ */
+async function sweep(store: SnapshotStore, tables: SnapshotStore[]): Promise<number> {
+  const packs = store.packs;
+  if (!packs || !unswept.has(packs.dir)) return 0;
+  const live = await namedBy(tables);
+  if (!live) return 0;
+  unswept.delete(packs.dir);
+  collected.add(packs.dir);
+  return collect(packs, live);
+}
+
+/** Format 3, as it was written. */
+async function decode3(body: Uint8Array, short: () => Error): Promise<Snapshot> {
   let all: Uint8Array;
-  try { all = await gunzip(bytes.subarray(head[0].length)); } catch { throw short(); }
+  try { all = await gunzip(body); } catch { throw short(); }
   const view = new DataView(all.buffer, all.byteOffset, all.byteLength);
   let at = 0;
   const piece = (): Uint8Array => {
@@ -1140,6 +1304,7 @@ async function decode(bytes: Uint8Array): Promise<Snapshot> {
     at += 4 + n;
     return b;
   };
+  const text = new TextDecoder();
   const main = text.decode(piece()), mem = text.decode(piece());
   const blobs: Uint8Array[] = [];
   while (at < all.length) blobs.push(piece());
@@ -1151,7 +1316,45 @@ async function decode(bytes: Uint8Array): Promise<Snapshot> {
     if ("$m" in v) { const m = memories[(v as { $m: number }).$m]; if (!m) throw short(); return m; }
     return v;
   }) as Snapshot;
-  if (snap.format !== FORMAT) throw new Error(EARLIER_WHY);
+  if (snap.format !== 3) throw short();
+  return snap;
+}
+
+/** A process's memory as format 2 kept it: the numbers of its pages not all zero, and their bytes. */
+interface Memory2 { size: number; pages: number[]; bytes: Uint8Array }
+
+/** Format 2, as it was written (its memories as `Memory2`). */
+function decode2(bytes: Uint8Array, short: () => Error): Snapshot {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const len = view.getUint32(0, true);
+  if (4 + len > bytes.length) throw short();
+  const text = new TextDecoder().decode(bytes.subarray(4, 4 + len));
+  const blobs: Uint8Array[] = [];
+  for (let at = 4 + len; at < bytes.length;) {
+    if (at + 4 > bytes.length) throw short();
+    const n = view.getUint32(at, true);
+    if (at + 4 + n > bytes.length) throw short();
+    blobs.push(bytes.slice(at + 4, at + 4 + n));
+    at += 4 + n;
+  }
+  const snap = JSON.parse(text.slice(EARLIER.length), (_k, v: unknown) => {
+    if (!(v && typeof v === "object" && "$b" in v)) return v;
+    const blob = blobs[(v as { $b: number }).$b];
+    if (!blob) throw short();
+    return blob;
+  }) as Snapshot;
+  if (snap.format !== 2) throw new Error(EARLIER_WHY);
+  return snap;
+}
+
+/** Format 2 brought to format 3: each memory's pages not all zero STORED, the rest ZERO. */
+function from2(snap: Snapshot): Snapshot {
+  for (const p of snap.processes) {
+    const m = p.image.memory as unknown as Memory2;
+    const kinds = new Uint8Array(Math.ceil(m.size / PAGE));
+    for (const page of m.pages) kinds[page] = STORED;
+    p.image.memory = { size: m.size, kinds, bytes: m.bytes };
+  }
   return snap;
 }
 

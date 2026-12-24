@@ -18,8 +18,12 @@ export const ZERO = 0, PROGRAM = 1, STORED = 2;
 /** A program's own data, by page: each page as its data segments leave it in memory that was all zero. */
 export type Reference = Map<number, Uint8Array>;
 
-/** A memory as a snapshot keeps it. `program`: the SHA-256 of the reference's pages used, in order (absent if none is). */
-export interface KeptMemory { size: number; kinds: Uint8Array; bytes: Uint8Array; program?: string }
+/**
+ * A memory as a snapshot keeps it. `program`: the SHA-256 of the reference's pages used, in order (absent if none is).
+ * `sums` (as `keep` makes it, never written as such): each stored page's fast hash (`fastHash`), two numbers a page, by
+ * which the next keeping knows the pages that have not changed without reading them twice.
+ */
+export interface KeptMemory { size: number; kinds: Uint8Array; bytes: Uint8Array; program?: string; sums?: Uint32Array }
 
 /**
  * The pages a program's data segments fill, from its bytes: an active segment at a constant address (`i32.const`) where
@@ -155,7 +159,30 @@ export async function keep(memory: ArrayBufferLike, ref: Reference | null): Prom
   }
   const bytes = new Uint8Array(stored.length * PAGE);
   stored.forEach((p, i) => bytes.set(all.subarray(p * PAGE, (p + 1) * PAGE), i * PAGE));
-  return { size: all.length, kinds, bytes, ...(used.length ? { program: await digest(used) } : {}) };
+  // (Each stored page's fast hash, from the copy: a page of a memory that goes on changing is hashed as it was kept.)
+  const sums = new Uint32Array(stored.length * 2), copy = new Uint32Array(bytes.buffer, 0, bytes.length >>> 2);
+  for (let i = 0; i < stored.length; i++) fastHash(copy, i * (PAGE >>> 2), sums, i * 2);
+  return { size: all.length, kinds, bytes, sums, ...(used.length ? { program: await digest(used) } : {}) };
+}
+
+/**
+ * A 64-bit hash of one page (`words` from `at`, a page's worth), into `out` at `o` and `o + 1`: two lanes of 32 bits,
+ * each a multiply-and-rotate over every word with its own constants (as xxHash's and MurmurHash's mixing are). For
+ * knowing a page unchanged since the last keeping only, never as the name a page is stored by (that is its SHA-256):
+ * two different contents of the same page of the same process that hashed alike would keep the older, which can only
+ * give that program its own stale page back.
+ */
+export function fastHash(words: Uint32Array, at: number, out: Uint32Array, o: number): void {
+  let a = 0x9e3779b1 | 0, b = 0x85ebca77 | 0;
+  for (let i = at, end = at + (PAGE >>> 2); i < end; i++) {
+    const w = words[i]! | 0;
+    a = Math.imul((a ^ w) << 13 | (a ^ w) >>> 19, 0x9e3779b1) + 0x7f4a7c15 | 0;
+    b = Math.imul((b + w) << 17 | (b + w) >>> 15, 0xc2b2ae3d) ^ (i - at) | 0;
+  }
+  a = Math.imul(a ^ (a >>> 15), 0x85ebca77); a ^= a >>> 13;
+  b = Math.imul(b ^ (b >>> 16), 0x27d4eb2f); b ^= b >>> 15;
+  out[o] = a >>> 0;
+  out[o + 1] = b >>> 0;
 }
 
 /** Why a kept memory cannot be made again with `ref` (its program's pages are not those it was kept against), or "". */

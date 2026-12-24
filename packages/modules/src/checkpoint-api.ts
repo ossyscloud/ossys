@@ -3,6 +3,9 @@
 // from. Kept apart, and small, so that the Wimp can name these without the Checkpoint module's code coming with it.
 
 import type { CheckpointPart } from "@ossys/kernel";
+import type { Bound, PackStore } from "./checkpoint-blocks.ts";
+
+export type { Bound, PackStore } from "./checkpoint-blocks.ts";
 
 /**
  * A module's part of a snapshot with what the Checkpoint module asks of it beyond the kernel's `CheckpointPart`
@@ -31,6 +34,10 @@ export interface SnapshotStore {
    */
   id?: string;
   stamp?(): Promise<string | null>;
+  /** Where the snapshot's packs are (format 4): none, and a table holds all its pages. */
+  packs?: PackStore;
+  /** A sealed store's bytes opened, with the id they were sealed as (null: sealed by an OSSys before 1.4's format 2 seal). */
+  opened?(): Promise<{ bytes: Uint8Array; id: string | null }>;
 }
 
 /** Trees frozen and held at rest (none of their processes runs) until `release`. */
@@ -49,9 +56,11 @@ export interface Held {
    * called once all of it has been taken, before it is compressed and stored: the processes may carry on from then.
    * `unchanged` (a checkpoint's): nothing is written, and 0 answered, if the snapshot is the same as the last this module
    * wrote to the same file and that file is still as it was written. The same: every byte but the time it was taken
-   * and each process's processor time.
+   * and each process's processor time. `bind`, asked once all is taken and before the table is made: the ids of the
+   * session's other sealed parts kept with it, which the table names (ADR 0106); null: the keeping was given up, and
+   * nothing is written.
    */
-  write(store: SnapshotStore, captured?: () => void, unchanged?: boolean): Promise<number>;
+  write(store: SnapshotStore, captured?: () => void, unchanged?: boolean, bind?: () => Promise<Bound | null>): Promise<number>;
   /** The processes carry on (`carryOn`), or are ended. */
   release(carryOn: boolean): void;
 }
@@ -78,10 +87,21 @@ export interface CheckpointApi {
    * many have been in this thaw, and how many the snapshot has (of every tag).
    */
   thaw(store: SnapshotStore, how: { parent?: number; terminal?(rdev: bigint, described: unknown): Promise<bigint | null>; tag?: string; progress?(done: number, all: number): void }): Promise<Thawed>;
-  /** A file of the snapshot, sealed with AES-256-GCM under `key`: a fresh nonce for each write, `label` as associated data. */
-  sealed(path: string, key: Uint8Array, label: string): SnapshotStore;
+  /**
+   * A file of the snapshot, sealed with AES-256-GCM under `key`: a fresh nonce for each write, `label` and its id as
+   * associated data (`how.id`, the keeping's, or a fresh one each write). `how.packs`: the directory its packs are kept
+   * in, sealed the same way.
+   */
+  sealed(path: string, key: Uint8Array, label: string, how?: { packs?: string; id?: string }): SnapshotStore;
   /** A file as it is, unsealed (where the Wimp takes the Filer's archive of a session's files from, and puts it back). */
   plain(path: string): SnapshotStore;
+  /**
+   * Removes the packs beside `store` that none of `tables` names (each table kept beside them that is there), once a new
+   * table is in its place: only where a keeping since the last may have left any. How many were removed.
+   */
+  collect(store: SnapshotStore, tables: SnapshotStore[]): Promise<number>;
+  /** What the table in `store` binds the session's other sealed parts to; null for a snapshot of an earlier format. */
+  bound(store: SnapshotStore): Promise<Bound | null>;
 }
 
 /** What a sealed store's read says of a file that is not sealed (as a session's `files` was before OSSys 1.4). */

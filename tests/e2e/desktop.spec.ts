@@ -913,18 +913,23 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).toContain('"name":"Test session"');
     expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).toMatch(/"modules": \["OPFSFS [\d.]+"\]/);
     // The memory volumes' files, sealed as the processes are: nothing of them can be read, but with the key and this name.
-    expect(dropbox.text("/!Boot/snapshots/Test session/files")).toMatch(/^OSSYS-SEALED 1\n/);
+    expect(dropbox.text("/!Boot/snapshots/Test session/files")).toMatch(/^OSSYS-SEALED 2\n/);
     expect(dropbox.text("/!Boot/snapshots/Test session/files")).not.toContain("notes.txt");
     expect(new TextDecoder().decode((await openDev(dropbox.files.get("/!boot/snapshots/test session/files")!.data, "Test session/files")).subarray(0, 14))).toBe("OSSYS-FILES 1\n");
     // The frozen processes, sealed under the account's key (the development server's own here); the screens only there.
-    expect(dropbox.text("/!Boot/snapshots/Test session/processes")).toMatch(/^OSSYS-SEALED 1\n/);
+    expect(dropbox.text("/!Boot/snapshots/Test session/processes")).toMatch(/^OSSYS-SEALED 2\n/);
     expect(dropbox.text("/!Boot/snapshots/Test session/processes")).not.toContain("count-3");
-    // (Compressed in the kernel's worker before it was sealed: opened with the development server's key, a snapshot of format 3.)
-    const sealed = dropbox.files.get("/!boot/snapshots/test session/processes")!.data, devKey = Buffer.from("b3NzeXMtZGV2ZWxvcG1lbnQta2V5LW5vdC1zZWNyZXQ", "base64url");
-    const opened = await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.slice(15, 27), additionalData: new TextEncoder().encode("Test session/processes") }, await crypto.subtle.importKey("raw", devKey, "AES-GCM", false, ["decrypt"]), sealed.slice(27));
-    expect(new TextDecoder().decode(new Uint8Array(opened, 0, 17))).toBe("OSSYS-SNAPSHOT 3\n");
-    expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).not.toContain("count-3");
-    expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).not.toContain("unsaved");
+    // (Compressed in the kernel's worker before it was sealed: opened with the development server's key, a table of
+    // format 4, its pages in packs beside it, each sealed too.)
+    const opened = await openDev(dropbox.files.get("/!boot/snapshots/test session/processes")!.data, "Test session/processes");
+    expect(new TextDecoder().decode(opened.subarray(0, 17))).toBe("OSSYS-SNAPSHOT 4\n");
+    const packs = [...dropbox.files.keys()].filter((k) => k.startsWith("/!boot/snapshots/test session/packs/"));
+    expect(packs.length).toBeGreaterThan(0);
+    for (const k of packs) expect(dropbox.text(k)).toMatch(/^OSSYS-SEALED 2\n/);
+    // session.json has nothing of the user's work (a script's output, unsaved text, directories, what ran with what):
+    // that is in the sealed details beside it, opened with the key and this name.
+    for (const secret of ["count-3", "unsaved", "/tmp/proj"]) expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).not.toContain(secret);
+    expect(new TextDecoder().decode(await openDev(dropbox.files.get("/!boot/snapshots/test session/details")!.data, "Test session/details"))).toMatch(/"Edit: \/tmp\/proj\/notes\.txt"[^]*Terminal in \/tmp\/proj/);
     // A session suspended by another build (a copy, older): offered as files and windows only.
     const older = dropbox.text("/!Boot/snapshots/Test session/session.json")!.replace(/"system":"[^"]*"/, '"system":"0.9.9_1"').replace(/"time":\d+/, '"time":1000');
     dropbox.touch("/!Boot/snapshots/Old build/session.json", older);
@@ -943,8 +948,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(session("Test session")).toContainText("Suspended ");
     // Its size is all that its directory keeps, the frozen programs among it (Configure's Checkpointing shows the same).
     await expect(session("Test session").locator(".about")).toHaveText(new RegExp(`, ${sizeText(keptBytes(dropbox, "Test session"))}\\.$`));
-    // (Each entry its name and that line alone; what was running is in session.json, which Configure's Checkpointing shows.)
-    expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).toMatch(/"Edit: \/tmp\/proj\/notes\.txt"[^]*Terminal in \/tmp\/proj/);
+    // (Each entry its name and that line alone; what was running, by its programs' names, is in session.json, which Configure's Checkpointing shows.)
+    expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).toMatch(/"tasks":\[[^\]]*"Edit"[^\]]*"Terminal"/);
     // The newest first, marked so, and chosen; the arrow keys move the choice; Delete asks on the card first, and Delete there deletes it.
     await expect(session("Test session")).toHaveAttribute("aria-selected", "true");
     await expect(listed.locator(".recent-label")).toHaveCount(1);
@@ -964,7 +969,7 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await chooser.locator('.buttons button[data-do="new"]').click();
     await expect(chooser).toHaveCount(0, { timeout: 20_000 });
     const fresh = await openTerminal(page);
-    expect(await sh(page, fresh, "filer session rename 'Test session' Renamed && python -c \"from ossys import wimp; wimp.set_option('sessions.keep', 'on')\" && ls -1 '/home/!Boot/snapshots/Renamed'")).toBe("files\nprocesses\nsession.json\n");
+    expect(await sh(page, fresh, "filer session rename 'Test session' Renamed && python -c \"from ossys import wimp; wimp.set_option('sessions.keep', 'on')\" && ls -1 '/home/!Boot/snapshots/Renamed'")).toBe("details\nfiles\npacks\nprocesses\nsession.json\n");
     expect(dropbox.text("/!Boot/snapshots/Renamed/session.json")).toContain('"name":"Renamed"');
     await expect.poll(() => `${dropbox.text("/!Boot/Choices/Boot.json")}${dropbox.text("/!Boot/Choices/Desktop.json")}`, { timeout: 30_000 }).toContain('"sessions.keep"');
     // Another browser's marker: the session is shown as taken, and Resume asks first.
@@ -1116,8 +1121,12 @@ const sealDev = async (text: string, label: string) => {
   const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(label) }, await devKey(), new TextEncoder().encode(text)));
   return Buffer.concat([Buffer.from("OSSYS-SEALED 1\n"), iv, shut]);
 };
-const openDev = async (sealed: Uint8Array, label: string) =>
-  new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.slice(15, 27), additionalData: new TextEncoder().encode(label) }, await devKey(), sealed.slice(27)));
+/** A part sealed as OSSys 1.4 seals it ("OSSYS-SEALED 2\n", its 16-byte id, a nonce; bound to the label and the id), or as before (1). */
+const openDev = async (sealed: Uint8Array, label: string) => {
+  const two = new TextDecoder().decode(sealed.subarray(0, 15)) === "OSSYS-SEALED 2\n", at = two ? 31 : 15;
+  const id = Buffer.from(sealed.subarray(15, 31)).toString("hex");
+  return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.slice(at, at + 12), additionalData: new TextEncoder().encode(two ? `OSSYS-SEALED 2\n${label}\n${id}` : label) }, await devKey(), sealed.slice(at + 12)));
+};
 
 /** What a suspended session keeps in the stand-in for Dropbox: every file of its directory. */
 const keptBytes = (dropbox: FakeDropbox, name: string) =>
@@ -1207,15 +1216,24 @@ test("a checkpoint the same as the last writes nothing; one after a change in /t
     await expect.poll(() => revs().every(Boolean), { timeout: 60_000 }).toBe(true);
     const first = revs();
     await desktop();
+    // (What a keeping stored in Dropbox: each file of the session written since, by its revision.)
+    const kept = () => new Map([...dropbox.files].filter(([k]) => k.startsWith("/!boot/snapshots/t/")).map(([k, f]) => [k, f.rev]));
+    const since = (was: Map<string, unknown>) => [...kept()].filter(([k, rev]) => was.get(k) !== rev).map(([k]) => k.slice("/!boot/snapshots/t/".length)).sort();
+    const before = kept();
     await checkpoint();
     await expect(async () => { await supervisor("services Filer"); await expect(con).toContainText("the checkpoint 'T' is as it was last kept", { timeout: 1000 }); }).toPass({ timeout: 60_000 });
     expect(revs()).toEqual(first);
+    // (Nothing stored at all.)
+    expect(since(before)).toEqual([]);
     await desktop();
     await term.locator(".content").click();
     await sh(page, term, "echo two > /tmp/two");
     await checkpoint();
     await expect.poll(() => revs()[1], { timeout: 60_000 }).not.toBe(first[1]);
     await expect.poll(() => revs()[2], { timeout: 60_000 }).not.toBe(first[2]);
+    // A file written and the shell's few pages changed: the files, the details naming them, the table naming both and
+    // session.json stored, and no pack (the shell's changed pages are in the table's tail).
+    await expect.poll(() => since(before), { timeout: 30_000 }).toEqual(["details", "files", "processes", "session.json"]);
     await supervisor("filer session delete T");
     await expect.poll(() => revs().some(Boolean), { timeout: 30_000 }).toBe(false);
     await desktop();

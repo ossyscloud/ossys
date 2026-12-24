@@ -100,8 +100,13 @@
 /* How the Wimp answers "seal" with no key for suspended sessions: the files are not kept, and the session is kept
    without them (session.json's "files": false), the suspend's card saying so. */
 #define UNKEPT "unkept "
-/* The parts the Wimp seals under the account's key, under "<session>/<part>": sealed again for a rename. */
-static const char *const SEALED[] = { PROCESSES, "files" };
+/* The parts the Wimp seals under the account's key, under "<session>/<part>": sealed again for a rename. "details":
+   what session.json would otherwise say of the user's work (the resume lines, the layout with terminals' text and
+   directories and windows' titles, what ran in words), written by the Wimp beside the last (details.new) during a
+   keeping and opened by it at a resume into DETAILS for this program to read (session.json format 3; ADR 0106). */
+#define DETAILS "details"
+#define DETAILS_PLAIN "/tmp/.session-details"
+static const char *const SEALED[] = { PROCESSES, "files", DETAILS };
 /* How long the Terminal windows' shells may take to be thawed before the rest is started without them. */
 #define RESUME_WAIT_MS 30000
 #define RESUME_POLL_MS 200
@@ -730,6 +735,7 @@ static void settle(const char *dir) {
   if (stat(json, &st) != 0) {
     if (stat(next, &st) == 0) {
       rename(text("%s" BESIDE, files), files);
+      rename(text("%s/" DETAILS BESIDE, dir), text("%s/" DETAILS, dir));
       rename(text("%s" BESIDE, procs), procs);
       unlink(text("%s/" TAKEN, dir));
       if (rename(next, json) != 0) say("%s could not be put in place (%s)", json, strerror(errno));
@@ -737,6 +743,7 @@ static void settle(const char *dir) {
   } else {
     unlink(next);
     unlink(text("%s" BESIDE, files));
+    unlink(text("%s/" DETAILS BESIDE, dir));
     if (stat(procs, &st) != 0 && stat(text("%s" BESIDE, procs), &st) == 0) {
       char *was = read_whole(json, JSON_MOST);
       const char *exact = was ? member(was, "exact") : NULL;
@@ -782,6 +789,14 @@ static const char *keep_snapshot(const char *page) {
      the Wimp seals into files.new.) */
   FILE *out = why || same || unkept ? NULL : fopen(PLAIN, "w");
   if (!why && !same && !unkept && !out) why = text("%s could not be written (%s)", PLAIN, strerror(errno));
+  /* (Files the same as last kept, or none to keep: the Wimp is told all the same, and finishes the keeping (its
+     details, and the frozen processes' table naming which files and details are this keeping's) before answering.) */
+  if (!why && (same || unkept)) {
+    const char *said = sealing(same ? "same" : "none", name);
+    if (said && !strncmp(said, UNKEPT, strlen(UNKEPT))) { keyless = true; said = NULL; }
+    else if (!said && unkept) keyless = false;
+    if (said) why = text("it could not be kept: %s", said);
+  }
   if (out) {
     setvbuf(out, NULL, _IOFBF, 1 << 20);
     const char *wrong = files_to(out, name, &kept, fsum);
@@ -826,17 +841,23 @@ static const char *keep_snapshot(const char *page) {
      finishes this if it stops (a session.json.new with nothing to replace). */
   struct stat pst;
   bool procs_next = !why && stat(text("%s" BESIDE, procs), &pst) == 0;
+  bool details_next = !why && stat(text("%s/" DETAILS BESIDE, dir), &pst) == 0;
   if (written) {
     if (unlink(json) != 0 && errno != ENOENT) why = text("%s could not be replaced (%s)", json, strerror(errno));
     else {
       /* (A session kept without files has none: an older session's go with the rest of it.) */
       if (unkept) unlink(files);
       else if (!same && rename(files_next, files) != 0) why = text("%s could not be put in place (%s)", files, strerror(errno));
+      if (!why && details_next && rename(text("%s/" DETAILS BESIDE, dir), text("%s/" DETAILS, dir)) != 0) why = text("%s/" DETAILS " could not be put in place (%s)", dir, strerror(errno));
       if (!why && procs_next && rename(text("%s" BESIDE, procs), procs) != 0) why = text("%s could not be put in place (%s)", procs, strerror(errno));
       unlink(text("%s/" TAKEN, dir));
       if (!why && rename(json_next, json) != 0) why = text("%s could not be put in place (%s)", json, strerror(errno));
     }
-  } else if (procs_next && rename(text("%s" BESIDE, procs), procs) != 0) why = text("%s could not be put in place (%s)", procs, strerror(errno));
+  } else {
+    /* (A keeping that changed only the frozen processes or the details, or both: those put in place.) */
+    if (!why && details_next && rename(text("%s/" DETAILS BESIDE, dir), text("%s/" DETAILS, dir)) != 0) why = text("%s/" DETAILS " could not be put in place (%s)", dir, strerror(errno));
+    if (!why && procs_next && rename(text("%s" BESIDE, procs), procs) != 0) why = text("%s could not be put in place (%s)", procs, strerror(errno));
+  }
   telling = false;
   /* (What is kept now, for the next checkpoint; nothing, if it could not all be kept.) */
   forget_kept();
@@ -946,7 +967,7 @@ static void list_kept(void) {
     uint64_t size = kept_size(text("%s/%s", SNAPSHOTS, e->d_name));
     const char *format = member(json, "format");
     long fmt = format ? strtol(format, NULL, 10) : 0;
-    k.readable = fmt == 1 || fmt == 2;
+    k.readable = fmt >= 1 && fmt <= 3;
     const char *t = member(json, "time");
     k.time = t ? strtod(t, NULL) : 0;
     struct list tasks = { 0 };
@@ -1123,7 +1144,7 @@ static void resume(const char *name) {
   free(path);
   const char *format = json ? member(json, "format") : NULL;
   long fmt = format ? strtol(format, NULL, 10) : 0;
-  if (fmt != 1 && fmt != 2) {
+  if (fmt < 1 || fmt > 3) {
     untake(name);
     message(text("The session '%s' could not be read: a new session starts.", name));
     free(json);
@@ -1131,10 +1152,12 @@ static void resume(const char *name) {
   }
   /* (Opened whole by the Wimp first: one changed, or sealed under another key or name, puts nothing back. A session
      kept without files, as with no key, has none to put back, and is whole.) */
+  /* (Format 3: whether it has files is what its sealed parts say, not session.json: "none" from the Wimp.) */
   const char *none = member(json, "files");
-  bool unkept = none && !strncmp(none, "false", 5);
+  bool unkept = fmt < 3 && none && !strncmp(none, "false", 5);
   const char *said = unkept ? NULL : sealing("open", name);
   char *refused = said ? keep(said) : NULL;
+  if (refused && !strcmp(refused, "none")) { free(refused); refused = NULL; unkept = true; }
   FILE *in = refused || unkept ? NULL : fopen(PLAIN, "r");
   struct restored r = { 0 };
   bool read = unkept || (in && read_files(in, &r));
@@ -1142,6 +1165,24 @@ static void resume(const char *name) {
   unlink(PLAIN);
   tell_progress("settings", 0, 0);
   say("session '%s': %u files put back%s%s", name, r.files, r.skipped ? text(", %u left as they were", r.skipped) : "", read ? "" : refused ? text(" (its files were refused: %s)", refused) : " (its files could not all be read)");
+  /* Format 3: what it ran and its windows are in its sealed details, opened by the Wimp (only if they are this keeping's)
+     and taken in beside session.json's own members. */
+  if (fmt == 3) {
+    const char *no = sealing(DETAILS, name);
+    char *d = no ? NULL : read_whole(DETAILS_PLAIN, JSON_MOST);
+    unlink(DETAILS_PLAIN);
+    const char *open = d ? strchr(d, '{') : NULL, *close = d ? strrchr(d, '}') : NULL, *end = strrchr(json, '}');
+    if (open && close && end && close > open) {
+      struct buf b = { 0 };
+      buf_addn(&b, json, (size_t)(end - json));
+      buf_add(&b, ",\n ");
+      buf_addn(&b, open + 1, (size_t)(close - open - 1));
+      buf_add(&b, "\n}\n");
+      free(json);
+      json = b.data;
+    } else message(text("The session '%s' is resumed without the programs it ran or its windows' places: they could not be opened (%s).", name, no ? no : "they could not be read"));
+    free(d);
+  }
   resuming.name = keep(name);
   resuming.json = json;
   if (!read || r.failed || r.volumes_not.n) {
@@ -1514,6 +1555,18 @@ static const char *copy_file(const char *from, const char *to) {
   return why ? text("%s could not be copied (%s)", from, why) : NULL;
 }
 
+/* A directory of files (a session's packs) copied into a new one: NULL, or why not. */
+static const char *copy_dir(const char *from, const char *to) {
+  if (mkdir(to, 0755) != 0 && errno != EEXIST) return text("%s could not be made (%s)", to, strerror(errno));
+  DIR *d = opendir(from);
+  if (!d) return text("%s could not be read (%s)", from, strerror(errno));
+  const char *why = NULL;
+  for (struct dirent *e; !why && (e = readdir(d));)
+    if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) why = copy_file(text("%s/%s", from, e->d_name), text("%s/%s", to, e->d_name));
+  closedir(d);
+  return why;
+}
+
 /* Where a directory cannot be renamed (a host folder): the session copied whole into the new one, session.json last
    (only then is it offered), then the old one removed, session.json first (so it is not offered half gone). Stopped
    while copying: the old session is as it was, beside a directory without a session.json, which is not offered.
@@ -1528,6 +1581,8 @@ static const char *copy_session(const char *from, const char *to) {
   for (struct dirent *e; d && !why && (e = readdir(d));) {
     const char *n = e->d_name, *dot = strrchr(n, '.');
     if (!strcmp(n, ".") || !strcmp(n, "..") || !strcmp(n, "session.json") || !strcmp(n, TAKEN)) continue;
+    /* (The frozen processes' packs, each a file named by its id, bound to the session's id and not its name: copied as they are.) */
+    if (!strcmp(n, "packs")) { why = copy_dir(text("%s/%s", a, n), text("%s/%s", b, n)); continue; }
     if (dot && !strcmp(dot, ".renamed")) why = copy_file(text("%s/%s", a, n), text("%s/%.*s", b, (int)(dot - n), n));
     else if (lstat(text("%s/%s.renamed", a, n), &st) != 0) why = copy_file(text("%s/%s", a, n), text("%s/%s", b, n));
   }

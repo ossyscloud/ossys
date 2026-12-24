@@ -4,11 +4,12 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { SystemServiceAdmin } from "@ossys/abi";
+import { FsOpenFlags, type SystemServiceAdmin } from "@ossys/abi";
 import { checkpointOf } from "@ossys/modules";
 import type { ModuleDefinition } from "@ossys/kernel";
-import { freeze, thaw } from "../../modules/src/checkpoint.ts";
-import { keep, PROGRAM, reference, ZERO } from "../../modules/src/checkpoint-memory.ts";
+import { decodeSnapshot, freeze, thaw } from "../../modules/src/checkpoint.ts";
+import { keep, PROGRAM, reference, whole, ZERO } from "../../modules/src/checkpoint-memory.ts";
+import { KERNEL_VERSION, OSSYS_VERSION } from "@ossys/kernel";
 import { install } from "../conformance/harness.ts";
 import { NodeRelay as FakeRelay } from "@ossys/modules/node";
 import { ETC, loopbackServers } from "./net-helpers.ts";
@@ -253,7 +254,7 @@ print("rc", p.wait(), flush=True)'`, "ready ");
     held.release(false);
     await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
     const sealedBytes = await read(a.root, "tmp/sealed");
-    expect(new TextDecoder().decode(sealedBytes.subarray(0, 15))).toBe("OSSYS-SEALED 1\n");
+    expect(new TextDecoder().decode(sealedBytes.subarray(0, 15))).toBe("OSSYS-SEALED 2\n");
     // (Nothing of the program's memory can be read in it: bash's own name is not there to be found.)
     expect(Buffer.from(sealedBytes).includes("/bin/bash")).toBe(false);
     const b = await bootStack(files);
@@ -996,14 +997,16 @@ describe("each frozen memory comes back byte for byte", () => {
     }
   }, 120_000);
 
-  it("a snapshot made by an earlier OSSys is refused, saying so, and nothing is made", async () => {
-    // (Formats 1 and 2: a 32-bit length, then the mark and the JSON, then the memory's pages uncompressed.)
-    const json = new TextEncoder().encode('OSSYS-SNAPSHOT\n{"format":2,"trees":[],"processes":[]}');
+  it("a snapshot of format 1 (in no release) or of a later OSSys is refused, saying so, and nothing is made", async () => {
+    // (Format 1: a 32-bit length, then the mark and the JSON, then the memory's pages uncompressed, as format 2.)
+    const json = new TextEncoder().encode('OSSYS-SNAPSHOT\n{"format":1,"trees":[],"processes":[]}');
     const old = new Uint8Array(4 + json.length);
     new DataView(old.buffer).setUint32(0, json.length, true);
     old.set(json, 4);
     await write(a.root, "tmp/old", old);
-    expect(await command(a, "thaw /tmp/old")).toBe("Not thawed: /tmp/old: it was made by an earlier OSSys and cannot be resumed\n");
+    expect(await command(a, "thaw /tmp/old")).toBe("Not thawed: /tmp/old: it was made by a development build of OSSys before 1.2.0, and cannot be resumed\n");
+    await write(a.root, "tmp/new", "OSSYS-SNAPSHOT 5\n");
+    expect(await command(a, "thaw /tmp/new")).toBe("Not thawed: /tmp/new: it was made by a later OSSys and cannot be resumed by this one\n");
   }, 30_000);
 });
 
@@ -1044,4 +1047,131 @@ describe("the desktop's C programs with a wait-path list, started from a shell",
     for (const p of tree(two).slice(1)) two.kernel.signal(p, 9);
     await wait(() => two.host.output().slice(mark).includes("finished"), "the shell did not finish", two, 20_000);
   }, 120_000);
+});
+
+describe("snapshots of format 4: pages in packs, only what changed written; earlier formats brought up to date", () => {
+  /** What a freeze printed of its snapshot: its size in bytes, and its packs (with -p). */
+  const said = (text: string) => { const m = /Snapshot: \d+ processes, (\d+) bytes(?:, (\d+) packs \((\d+) removed\))?/.exec(text); if (!m) throw new Error(`no snapshot: ${text}`); return { bytes: Number(m[1]), packs: Number(m[2] ?? 0), removed: Number(m[3] ?? 0) }; };
+  const packsOf = async (s: Stack, dir: string) => { const d = await s.root.openAtAsync(dir, FsOpenFlags.read | FsOpenFlags.directory, 0); if (!d.ok) return []; const l = await d.value.readDirAsync(); await d.value.dropAsync(); return l.ok ? l.value.map((e) => e.name).sort() : []; };
+  /** A second stack with the first one's files at `paths` and the snapshot's packs. */
+  const second = async (paths: string[], packs?: string) => {
+    const b = await bootStack(files);
+    stacks.push(b);
+    if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    for (const path of paths) await write(b.root, path, await read(a.root, path));
+    if (packs) await b.root.createDirAtAsync(packs, 0o755);
+    if (packs) for (const n of await packsOf(a, packs)) await write(b.root, `${packs}/${n}`, await read(a.root, `${packs}/${n}`));
+    return b;
+  };
+
+  it("keeps a shell's pages in packs: a second keeping adds no pack and writes a table of a few pages, and the third thaws byte for byte", async () => {
+    // (Two megabytes the shell holds that do not compress, so that its pages pass the tail's 1 MiB and go into packs.)
+    const from = await start('x=$(head -c 1500000 /dev/urandom | base64 -w0); echo "ready $(printf %s "$x" | cksum) end"; read y; echo "sum $(printf %s "$x" | cksum) end"; echo "got [$y]"', " end");
+    const before = /ready (\d+ \d+) end/.exec(a.host.output().slice(from))![1];
+    const pids = tree(a);
+    const first = said(await command(a, `freeze -k -p -t 2000 /tmp/snap ${pids[0]}`));
+    expect(first.packs).toBeGreaterThanOrEqual(1);
+    const second1 = said(await command(a, `freeze -k -p -t 2000 /tmp/snap ${pids[0]}`));
+    // Nothing the shell holds changed: no new pack, and a table far smaller than the first.
+    expect(second1.packs).toBe(first.packs);
+    expect(second1.bytes).toBeLessThan(first.bytes / 4);
+    const third = said(await command(a, `freeze -p -t 2000 /tmp/snap ${pids[0]}`));
+    expect(third.packs).toBe(first.packs);
+    await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+    const b = await second(["tmp/s.sh", "tmp/snap"], "tmp/snap.packs");
+    expect(await command(b, "thaw /tmp/snap")).toContain(`Thawed: ${pids[0]}`);
+    const at = b.host.output().length;
+    b.host.type("hi\r");
+    await wait(() => b.host.output().slice(at).includes("got [hi]"), "the thawed shell did not finish", b, 20_000);
+    // (What it held, by its sum, as it was: 1.5 MB in base64 is 2,000,000 characters.)
+    expect(b.host.output().slice(at)).toContain(`sum ${before} end`);
+    expect(before).toMatch(/ 2000000$/);
+  }, 120_000);
+
+  it("a pack missing, or not what it was, refuses the thaw whole, saying why, and nothing is made", async () => {
+    await start('x=$(head -c 1500000 /dev/urandom | base64 -w0); echo "ready ${#x}"; read y; echo "got [$y]"', "ready ");
+    const pids = tree(a);
+    expect(said(await command(a, `freeze -p -t 2000 /tmp/snap ${pids[0]}`)).packs).toBeGreaterThanOrEqual(1);
+    await wait(() => a.host.output().endsWith("\n*"), "the first stack's prompt did not come back", a);
+    const names = await packsOf(a, "tmp/snap.packs");
+    const b = await second(["tmp/s.sh", "tmp/snap"]);
+    expect(await command(b, "thaw /tmp/snap")).toMatch(/^Not thawed: \/tmp\/snap: its pack [0-9a-f]{32} could not be read/);
+    expect(b.kernel.processes().filter((p) => p.running && p.ppid === 0)).toEqual([]);
+    // (One whose bytes are another pack's: refused as not whole, or as pages not what was stored.)
+    const bytes = await read(a.root, `tmp/snap.packs/${names[0]!}`);
+    bytes[bytes.length - 9]! ^= 0xff;
+    await b.root.createDirAtAsync("tmp/snap.packs", 0o755);
+    await write(b.root, `tmp/snap.packs/${names[0]!}`, bytes);
+    expect(await command(b, "thaw /tmp/snap")).toMatch(/^Not thawed: \/tmp\/snap: its pack [0-9a-f]{32} is not whole|is not what was stored/);
+    expect(b.kernel.processes().filter((p) => p.running && p.ppid === 0)).toEqual([]);
+  }, 120_000);
+
+  it("a snapshot of format 3, written by Checkpoint 0.10.1 (fixtures/snapshot-format-3: /bin/threadfreeze 0 frozen), is read and thawed, and its next keeping is of format 4", async () => {
+    const fixture = await readFile(new URL("./fixtures/snapshot-format-3", import.meta.url));
+    const b = await bootStack(files);
+    stacks.push(b);
+    if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    await write(b.root, "tmp/snap", fixture);
+    const thawed = await command(b, "thaw /tmp/snap");
+    // (Exact only on the build that made it, as for any snapshot: Node's tests are "1.3.5" and the kernel's version;
+    // once either moves on, the tree is started again by the build rule, which is what a release always meets.)
+    const snap = await decodeSnapshot(new Uint8Array(fixture)) as { build: { ossys: string; kernel: string } };
+    if (snap.build.ossys !== OSSYS_VERSION || snap.build.kernel !== KERNEL_VERSION) {
+      expect(thawed).toContain(`Not thawed: pid 2: it was made by OSSys ${snap.build.ossys}`);
+      return;
+    }
+    expect(thawed).toContain("Thawed: 2");
+    // (Its next keeping is of format 4.)
+    expect(await command(b, "freeze -k -t 4000 /tmp/snap2 2")).toMatch(/^Frozen: 2/);
+    expect(new TextDecoder().decode((await read(b.root, "tmp/snap2")).subarray(0, 17))).toBe("OSSYS-SNAPSHOT 4\n");
+    const at = b.host.output().length;
+    b.host.type("hello\r");
+    await wait(() => b.host.output().slice(at).includes("done 2"), "the thawed threads did not finish", b, 30_000);
+    expect(b.host.output().slice(at)).toMatch(/reader \d+ read \[hello\] \(its own 1\)/);
+  }, 60_000);
+
+  /** The format 3 fixture as format 2 kept it (each memory whole, then its pages not all zero; uncompressed), after `change`. */
+  const asFormat2 = async (change: (snap: { build: { ossys: string; kernel: string }; processes: { bytes?: Uint8Array; program: string }[] }) => void = () => {}) => {
+    const snap = await decodeSnapshot(new Uint8Array(await readFile(new URL("./fixtures/snapshot-format-3", import.meta.url)))) as { format: number; build: { ossys: string; kernel: string }; processes: { bytes?: Uint8Array; program: string; state: { hash: string }; image: { memory: unknown } }[] };
+    for (const p of snap.processes) {
+      const m = p.image.memory as Parameters<typeof whole>[0];
+      const all = new Uint8Array(whole(m, m.program === undefined ? null : reference(p.bytes!)));
+      const pages: number[] = [];
+      for (let i = 0; i * 4096 < all.length; i++) if (all.subarray(i * 4096, (i + 1) * 4096).some((x) => x !== 0)) pages.push(i);
+      const bytes = new Uint8Array(pages.length * 4096);
+      pages.forEach((pg, i) => bytes.set(all.subarray(pg * 4096, (pg + 1) * 4096), i * 4096));
+      p.image.memory = { size: all.length, pages, bytes };
+    }
+    snap.format = 2;
+    change(snap);
+    const blobs: Uint8Array[] = [];
+    const json = new TextEncoder().encode("OSSYS-SNAPSHOT\n" + JSON.stringify(snap, (_k, v: unknown) => (v instanceof Uint8Array ? { $b: blobs.push(v) - 1 } : v)));
+    const parts = [new Uint8Array(new Uint32Array([json.length]).buffer), json, ...blobs.flatMap((x) => [new Uint8Array(new Uint32Array([x.length]).buffer), x])];
+    const b = await bootStack(files);
+    stacks.push(b);
+    if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    await write(b.root, "tmp/snap", new Uint8Array(Buffer.concat(parts)));
+    return { b, build: snap.build };
+  };
+
+  it("a snapshot of format 2, as OSSys 1.2.0 to 1.3.2 wrote it, is brought to format 3 and thawed", async () => {
+    const { b, build } = await asFormat2();
+    if (build.ossys !== OSSYS_VERSION || build.kernel !== KERNEL_VERSION) return;
+    expect(await command(b, "thaw /tmp/snap")).toContain("Thawed: 2");
+    const at = b.host.output().length;
+    b.host.type("hello\r");
+    await wait(() => b.host.output().slice(at).includes("done 2"), "the thawed threads did not finish", b, 30_000);
+  }, 60_000);
+
+  it("a frozen program whose program changed, or whose system did (another build of OSSys or the kernel), is not thawed: it is to be started again", async () => {
+    // (Its program's bytes not those it ran: never thawed into another program.)
+    let t = await asFormat2((snap) => { const p = snap.processes[0]!; p.bytes = p.bytes!.slice(); p.bytes[p.bytes.length - 1]! ^= 1; });
+    expect(await command(t.b, "thaw /tmp/snap")).toBe(`Not thawed: pid 2: ${"/bin/threadfreeze"} has changed since the snapshot\n`);
+    expect(t.b.kernel.processes().filter((p) => p.running && p.ppid === 0)).toEqual([]);
+    // (Another build: the personality and the kernel are the build's, so its tables are not read by this one.)
+    t = await asFormat2((snap) => { snap.build.ossys = "1.3.2_250"; });
+    expect(await command(t.b, "thaw /tmp/snap")).toBe("Not thawed: pid 2: it was made by OSSys 1.3.2_250 (kernel " + t.build.kernel + ")\n");
+    t = await asFormat2((snap) => { snap.build.kernel = "0.0.1"; });
+    expect(await command(t.b, "thaw /tmp/snap")).toBe(`Not thawed: pid 2: it was made by OSSys ${t.build.ossys} (kernel 0.0.1)\n`);
+  }, 60_000);
 });
