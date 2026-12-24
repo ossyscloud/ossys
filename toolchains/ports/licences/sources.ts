@@ -1,6 +1,5 @@
 // What each recipe fetched, gathered into one list: /usr/share/doc/SOURCES.json, from which the page's build makes the
-// Source code page and the list of files a site's mirror of the releases must hold (packages/desktop/source.ts, ADR
-// 0111). Run by the licences recipe (build.sh beside this file), after every other recipe:
+// Source code page (packages/desktop/source.ts, ADR 0111). Run by the licences recipe (build.sh beside this file), after every other recipe:
 //
 //   node toolchains/ports/licences/sources.ts <output.json>
 //
@@ -53,7 +52,7 @@ if (!output) { console.error("usage: sources.ts <output.json> | --notes <dir>");
 const CACHES = [ports, join(ports, "debian"), join(root, ".cache/riscos/dl")];
 const SKIP = new Set(["common", "licences", "lib.sh", "ports.json"]);
 
-interface Fetched { file: string; cache: string; url: string; sha256: string; size: number; noted: boolean; binary?: boolean; name: string; version: string }
+interface Fetched { file: string; cache: string; url: string; sha256: string; size: number; noted: boolean; binary?: boolean; optional?: string; name: string; version: string }
 interface Recipe { recipe: string; component: string; path: string; licence: string; fetched: Fetched[]; patches: string[]; unmatched: string[] }
 
 // ---- The download cache, by SHA-256 (kept in .cache/ports/sources/.hashes.json by name, size and time).
@@ -137,6 +136,14 @@ function release(file: string, url: string): { name: string; version: string } {
   return m ? { name: m[1]!, version: m[2]! } : { name: stem, version: "" };
 }
 
+// ---- Archives a recipe may use but nothing shipped is made from, by SHA-256: listed with what they are for, not as an
+// upstream release (they have no address to fetch from). RISC OS Open's IOMD development source tree: since the
+// ossys-riscos component's commit ee11c54 the add-on's licence texts are kept in its ports/riscos/notices, and the
+// archive, put in .cache/riscos/dl by hand, gives only the 26-bit test programs of the personality's tests.
+const OPTIONAL: Record<string, string> = {
+  "2d40f7b082323f15951becb4f018f9c010a88bda07bd9ce40e0e97bbc658cfaf": "RISC OS Open's development source tree (IOMD), optional: used only for the 26-bit test programs of the personality's tests, put in the build's cache by hand; nothing in OSSys is made from it",
+};
+
 // ---- Each recipe.
 const recipes: Recipe[] = [];
 const missingLicence: string[] = [];
@@ -187,7 +194,7 @@ for (const dir of path) {
         }
         if (!url) url = fromTemplate(texts, sha, file) ?? "";
       }
-      fetched.push({ file, cache: relative(join(root, ".cache"), cached), url, sha256: sha, size: statSync(cached).size, noted, ...(file.endsWith(".deb") ? { binary: true } : {}), ...release(file, url) });
+      fetched.push({ file, cache: relative(join(root, ".cache"), cached), url, sha256: sha, size: statSync(cached).size, noted, ...(file.endsWith(".deb") ? { binary: true } : {}), ...(OPTIONAL[sha] ? { optional: OPTIONAL[sha] } : {}), ...release(file, url) });
     }
     const patches = files.concat(walk(here)).filter((f, i, a) => /\.(patch|diff)$/.test(f) && a.indexOf(f) === i).map((f) => relative(here, f)).sort();
     const licence = licences.get(recipe) ?? "";
@@ -258,8 +265,8 @@ if (missingLicence.length) {
 }
 const list = { format: 1, components, recipes, debian };
 writeFileSync(output, JSON.stringify(list, null, 1) + "\n");
-const archives = recipes.reduce((n, r) => n + r.fetched.filter((f) => !f.binary).length, 0);
+const archives = recipes.reduce((n, r) => n + r.fetched.filter((f) => !f.binary && !f.optional).length, 0);
 const unnoted = recipes.reduce((n, r) => n + r.fetched.filter((f) => !f.noted).length, 0);
-const nourl = recipes.flatMap((r) => r.fetched.filter((f) => !f.url).map((f) => `${r.recipe}: ${f.file}`));
+const nourl = recipes.flatMap((r) => r.fetched.filter((f) => !f.url && !f.optional).map((f) => `${r.recipe}: ${f.file}`));
 console.log(`sources: ${recipes.length} recipes, ${archives} archives (${unnoted} not yet noted by lib.sh, their addresses read from the recipes), ${recipes.reduce((n, r) => n + r.unmatched.length, 0)} SHA-256 named with no file in the cache${debian ? `, ${(debian as { sources: unknown[] }).sources.length} Debian source packages` : ""}`);
 if (nourl.length) console.log(`sources: no address found for ${nourl.join(", ")}`);

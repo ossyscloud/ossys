@@ -105,6 +105,42 @@ export function keyIsAnothers(said: unknown, runningAs: string | null): boolean 
 }
 
 /**
+ * The account's session key, kept in this page's memory for the session once the gate has given it, so that sealing and
+ * opening (Edit's recovery copies, suspended sessions) reuse it rather than asking at each copy. Never written to any
+ * store; dropped by forgetSessionKey (Log out, Restart, a key refused as another account's).
+ */
+let keptKey: Uint8Array | null = null;
+let askingKey: Promise<Uint8Array | string> | null = null;
+/** (Counted up by each forgetting, so that an answer still on its way then is not kept after it.) */
+let keyEra = 0;
+export function forgetSessionKey(): void { keptKey = null; keyEra++; }
+
+/**
+ * The session key: the one kept, else one asked of the gate by `ask` (a key, or why there is none and the gate's status),
+ * asked once more if the gate answers 401 or 403 (a session renewed meanwhile). `fresh` (a kept key failed to open a
+ * copy) drops the kept one and asks. Asks made together share one request.
+ */
+export function sessionKey(ask: () => Promise<{ key: Uint8Array } | { why: string; status?: number }>, fresh = false): Promise<Uint8Array | string> {
+  if (fresh) keptKey = null;
+  if (keptKey) return Promise.resolve(keptKey);
+  return askingKey ??= (async () => {
+    const era = keyEra;
+    try {
+      for (let tries = 0; ; tries++) {
+        const got = await ask();
+        if ("key" in got) {
+          if (era === keyEra) keptKey = got.key;
+          return got.key;
+        }
+        if ((got.status === 401 || got.status === 403) && tries === 0) continue;
+        keptKey = null;
+        return got.why;
+      }
+    } finally { askingKey = null; }
+  })();
+}
+
+/**
  * Deletes what this browser kept of OSSys, the system's as well as the user's (an account no longer active): the
  * service worker and its caches (the offline copy, and the Net module's kept downloads), the private file system (the
  * image's blobs, the look, the cloud cache, host folders' stand-ins), IndexedDB (the storage tokens and folder handles)

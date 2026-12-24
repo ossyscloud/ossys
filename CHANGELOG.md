@@ -44,7 +44,7 @@ Not yet released. This section is not shown on the public page.
 
 ### Linux programs
 
-- The Linux compatibility layer (offered to users in the `linux` group) now carries a set of ready-to-use tools without needing `apt`: `man` with manual pages, `htop`, and gcc for compiling C, as well as the libraries X programs need.
+- The Linux compatibility layer (offered to users in the `linux` group) now carries a set of ready-to-use tools without needing `apt`: `man` with manual pages, `htop`, and gcc for compiling C, as well as the libraries X programs need. They are in `/usr/systems/linux/usr/bin`, which is not searched by default, so OSSys's own tools (CMake looking for a C compiler, say) never pick them up by mistake: to run them by name, add `export PATH="$PATH:/usr/systems/linux/usr/bin"` to your `~/.bashrc`.
 - Linux programs can run OSSys's own commands, such as `sed` or `ls`, so their scripts and makefiles work.
 - Linux programs, and anything they start, run apart from the rest of the system: they see only their own processes and terminals. They can still read and write your home folder.
 - X programs under Linux start in about a tenth of a second instead of a second, using a ready-made font cache.

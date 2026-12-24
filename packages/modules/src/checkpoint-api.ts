@@ -113,10 +113,11 @@ export const offerCheckpoint = (host: object, api: CheckpointApi): void => { api
 export const checkpointOf = (host: object): CheckpointApi | undefined => apis.get(host);
 
 /**
- * The account's key for snapshots, or why there is none: the host asks the page, which asks the sign-in gate (or, in
- * development without one, uses a fixed key). Asked each time it is needed, and never kept: it reaches no process, file
- * or local storage.
+ * The account's key for snapshots, or why there is none: the host asks the page, which keeps it in its memory for the
+ * session once the sign-in gate gave it (or, in development without one, uses a fixed key). Asked each time it is
+ * needed, and never kept here: it reaches no process, file or local storage. `fresh`: the key given failed to open
+ * something sealed, so the page is to ask the gate again rather than give the one it keeps.
  */
-const keys = new WeakMap<object, () => Promise<Uint8Array | string>>();
-export const keySource = (host: object, ask: () => Promise<Uint8Array | string>): void => { keys.set(host, ask); };
-export const snapshotKey = (host: object): Promise<Uint8Array | string> => keys.get(host)?.() ?? Promise.resolve("this system has no key for suspended sessions");
+const keys = new WeakMap<object, (fresh?: boolean) => Promise<Uint8Array | string>>();
+export const keySource = (host: object, ask: (fresh?: boolean) => Promise<Uint8Array | string>): void => { keys.set(host, ask); };
+export const snapshotKey = (host: object, fresh = false): Promise<Uint8Array | string> => keys.get(host)?.(fresh) ?? Promise.resolve("this system has no key for suspended sessions");

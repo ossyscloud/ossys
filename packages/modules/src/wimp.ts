@@ -131,7 +131,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.42.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.42.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.37.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -2409,9 +2409,15 @@ export default {
             return ok(await seal(data, key, RECOVERY_LABEL, freshId()));
           },
           async openCopy(data, caller) {
-            const key = caller.confined ? "" : await snapshotKey(ctx.host);
-            if (typeof key === "string") return err("invalid");
-            try { return ok((await (await import("./seal.ts")).unseal(data, key, RECOVERY_LABEL)).bytes); } catch { return err("invalid"); }
+            if (caller.confined) return err("invalid");
+            const { unseal } = await import("./seal.ts");
+            // (The page keeps the key for the session: one that fails to open the copy is asked for afresh, once.)
+            for (const fresh of [false, true]) {
+              const key = await snapshotKey(ctx.host, fresh);
+              if (typeof key === "string") return err("invalid");
+              try { return ok((await unseal(data, key, RECOVERY_LABEL)).bytes); } catch { /* asked afresh, once */ }
+            }
+            return err("invalid");
           },
         },
         [SESSION_ID]: {

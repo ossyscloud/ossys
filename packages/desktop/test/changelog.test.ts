@@ -66,11 +66,27 @@ describe("a session key is the signed-in account's (account.ts)", () => {
     expect(keyIsAnothers(undefined, running)).toBe(false);
     expect(keyIsAnothers("bob:1003", null)).toBe(false);
   });
+
+  it("keeps the key for the session, asks again once at a 401 or 403 and when it fails to open, and drops it when told", async () => {
+    const { forgetSessionKey, sessionKey } = await import("../src/account.ts");
+    const k1 = new Uint8Array(32).fill(1), k2 = new Uint8Array(32).fill(2);
+    const answers: ({ key: Uint8Array } | { why: string; status?: number })[] = [];
+    let asked = 0;
+    const ask = () => { asked++; return Promise.resolve(answers.shift() ?? { why: "none" }); };
+    answers.push({ why: "renewing", status: 401 }, { key: k1 });
+    expect(await Promise.all([sessionKey(ask), sessionKey(ask)])).toEqual([k1, k1]);
+    expect([await sessionKey(ask), asked]).toEqual([k1, 2]); // (kept: the gate is not asked at each copy)
+    answers.push({ key: k2 });
+    expect([await sessionKey(ask, true), asked]).toEqual([k2, 3]); // (it failed to open: asked afresh)
+    forgetSessionKey();
+    answers.push({ why: "signed out", status: 403 }, { why: "you are not signed in to the site", status: 401 });
+    expect([await sessionKey(ask), asked]).toEqual(["you are not signed in to the site", 5]); // (once more, no further)
+  });
 });
 
 describe("the Source code page (source.ts)", () => {
-  it("lists each recipe's archives escaped, links only https:, and gives the mirror's list each archive once", async () => {
-    const { parseSources, sourceFiles, sourceHtml } = await import("../source.ts");
+  it("lists each recipe's archives escaped, links them upstream and each recipe at its component's commit, with no mirror", async () => {
+    const { parseSources, sourceHtml } = await import("../source.ts");
     const sha = "a".repeat(64), deb = "b".repeat(64);
     const list = parseSources(JSON.stringify({
       format: 1, components: { "ossys-gnu": { repository: "https://github.com/example/ossys-gnu", commit: "c".repeat(40), licence: "GPL-3.0-or-later" } },
@@ -79,19 +95,26 @@ describe("the Source code page (source.ts)", () => {
           fetched: [{ file: "bash-5.2.tar.gz", cache: "ports/bash-5.2.tar.gz", url: "http://ftp.example/bash-5.2.tar.gz", sha256: sha, size: 2048, noted: true, name: "bash", version: "5.2" }] },
         { recipe: "tmux", component: "ossys-gnu", path: "ports/tmux", licence: "ISC", patches: [], unmatched: [],
           fetched: [{ file: "bash-5.2.tar.gz", cache: "ports/bash-5.2.tar.gz", url: "", sha256: sha, size: 2048, noted: false, name: "bash", version: "5.2" },
-            { file: "x.deb", cache: "ports/debian/x.deb", url: "https://snapshot.example/x.deb", sha256: deb, size: 9, noted: false, binary: true, name: "x", version: "1" }] },
+            { file: "x.deb", cache: "ports/debian/x.deb", url: "https://snapshot.example/x.deb", sha256: deb, size: 9, noted: false, binary: true, name: "x", version: "1" },
+            { file: "tree.tar.bz2", cache: "riscos/dl/tree.tar.bz2", url: "", sha256: "d".repeat(64), size: 9, noted: false, optional: "A source tree, optional, for tests", name: "tree", version: "" }] },
+        { recipe: "evil", component: "ossys-gnu", path: "ports/evil", licence: "MIT", patches: [], unmatched: [],
+          fetched: [{ file: "e.tgz", cache: "ports/e.tgz", url: "javascript:alert(1)", sha256: "e".repeat(64), size: 9, noted: false, name: "e", version: "" }] },
       ],
       debian: null,
     }));
     const html = sourceHtml(list, "1.4.0");
     expect(html).toContain("GPL-3.0-or-later &#60;b&#62;");
     expect(html).not.toContain("<b>");
-    expect(html).toContain("<code>http://ftp.example/bash-5.2.tar.gz</code>");
-    expect(html).toContain(`href="source/${sha}/bash-5.2.tar.gz"`);
+    expect(html).toContain('<a href="http://ftp.example/bash-5.2.tar.gz" rel="noopener noreferrer">http://ftp.example/bash-5.2.tar.gz</a>');
+    expect(html).toContain(`SHA-256 <code>${sha}</code>`);
+    expect(html).not.toMatch(/href="\/?source\//);
+    expect(html).toContain(`href="https://github.com/example/ossys-gnu/tree/${"c".repeat(40)}/ports/bash"`);
+    expect(html).toContain("A source tree, optional, for tests (<code>tree.tar.bz2</code>");
+    expect(html).toContain("<code>javascript:alert(1)</code>");
+    expect(html).not.toContain('href="javascript');
     expect(html).toContain('<a href="https://github.com/example/ossys-gnu" rel="noopener noreferrer">ossys-gnu</a>');
     expect(html).toContain("<code>v1.4.0</code>");
     expect(html).not.toMatch(/<script/i);
-    expect(sourceFiles(list)).toBe(`${sha}  ports/bash-5.2.tar.gz\n`);
     expect(parseSources("{")).toBeNull();
   });
 });

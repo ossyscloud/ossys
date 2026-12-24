@@ -192,14 +192,14 @@ const BUILT_IMAGE = (import.meta.env as Record<string, string | undefined>).OSSY
 const kernel = new Kernel(host);
 /**
  * The account's key for suspended sessions: asked of the page each time the Checkpoint module needs it
- * (the page asks the sign-in gate), handed to it, and never kept here.
+ * (the page keeps it for the session, else asks the sign-in gate), handed to it, and never kept here.
  */
 const keysAsked = new Map<number, (answer: Uint8Array | string) => void>();
 let keyRequest = 0;
-keySource(host, () => new Promise((resolve) => {
+keySource(host, (fresh) => new Promise((resolve) => {
   const request = ++keyRequest;
   keysAsked.set(request, resolve);
-  send({ type: "snapshot-key-wanted", request });
+  send({ type: "snapshot-key-wanted", request, ...(fresh ? { fresh } : {}) });
   setTimeout(() => { if (keysAsked.delete(request)) resolve("the page did not answer for the account's key"); }, 30_000);
 }));
 async function boot(supervisor: string): Promise<void> {

@@ -7,7 +7,7 @@
 // and shuts the first one down. Independent instances side by side are a later
 // feature.
 import { parseGroups, SESSION_CHANNEL } from "@ossys/abi";
-import { accountRunningAs, askAccount, forgetAccount, forgetEverything, forgetIfAnotherAccount } from "./account.ts";
+import { accountRunningAs, askAccount, forgetAccount, forgetEverything, forgetIfAnotherAccount, forgetSessionKey } from "./account.ts";
 import { AudioHalf } from "./audio.ts";
 import { gateBase } from "./base.ts";
 import { ConsoleView } from "./console.ts";
@@ -475,9 +475,10 @@ function startKernel(): Worker {
     if (reply.type === "audio") return audio.handle(reply.command);
     if (reply.type === "host-port") return desktop.hostPort(reply.port);
     if (reply.type === "cloud-port") return storage.attach(reply.port);
-    // The account's key for suspended sessions, from the gate, handed to the kernel worker and kept nowhere.
+    // The account's key for suspended sessions and sealed copies, from the gate once a session (kept in memory alone,
+    // account.ts), handed to the kernel worker; asked afresh when a kept one failed to open a copy.
     if (reply.type === "snapshot-key-wanted") {
-      void import("./sessions.ts").then((m) => m.snapshotKey(runningAs, anotherAccount)).then((answer) => {
+      void import("./sessions.ts").then((m) => m.snapshotKey(runningAs, anotherAccount, reply.fresh === true)).then((answer) => {
         worker.postMessage({ type: "snapshot-key", request: reply.request, ...(typeof answer === "string" ? { why: answer } : { key: answer }) } satisfies ToKernel);
       });
       return;
@@ -502,7 +503,7 @@ function startKernel(): Worker {
         const { restart, logOut } = reply.command;
         void storage.flush().then(() => {
           if (logOut) logOutNow();
-          else if (restart) location.reload();
+          else if (restart) { forgetSessionKey(); location.reload(); }
           else shutDown?.();
         });
         return;
@@ -605,6 +606,7 @@ async function runWhileHolding(): Promise<void> {
  */
 function logOutNow(): void {
   loggingOut = true;
+  forgetSessionKey();
   shutDown?.();
   void forgetAccount().then(() => {
     const form = document.createElement("form");
@@ -623,13 +625,14 @@ let loggingOut = false;
  */
 let anotherAccountTold = false;
 function anotherAccount(account: string): void {
+  forgetSessionKey();
   if (anotherAccountTold) return;
   anotherAccountTold = true;
   const name = account.split(":")[0] ?? "";
   desktop.ask("Signed in as another account",
     `This site is now signed in as ${name ? `"${name}"` : "another account"}, not as the account OSSys is running as here. ` +
     "Suspended sessions cannot be kept or opened until you log out, or restart OSSys as that account.",
-    "Log out", () => void storage.flush().then(logOutNow), "Restart", () => void storage.flush().then(() => location.reload()));
+    "Log out", () => void storage.flush().then(logOutNow), "Restart", () => void storage.flush().then(() => { forgetSessionKey(); location.reload(); }));
 }
 
 function superseded(error: unknown) {

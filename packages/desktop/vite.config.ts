@@ -11,7 +11,7 @@ import { buildNumber } from "../image/src/version.ts";
 import { formatGroups, groupsWithoutGate } from "../abi/src/owners.ts";
 import { CHANGELOG_OFFLINE, changelogHtml } from "./changelog.ts";
 import { OFFLINE_PAGE_POLICY, PAGES_POLICY, pagePolicy } from "./policy.ts";
-import { parseSources, SOURCE_OFFLINE, sourceFiles, sourceHtml } from "./source.ts";
+import { parseSources, SOURCE_OFFLINE, sourceHtml } from "./source.ts";
 
 // Every response must carry these, or SharedArrayBuffer is unavailable.
 // In production the site's web server must send the same (public/_headers lists them for hosts that read one).
@@ -171,10 +171,9 @@ function changelog(): Plugin {
 
 /**
  * "Source code" (ADR 0111): `source.html`, made from the image's list of what each recipe fetched
- * (`.cache/ports/out/usr/share/doc/SOURCES.json`, written by the licences recipe; source.ts), and `source-files.txt`,
- * the archives a site's mirror must hold. Like What's new: neither precached nor fetched at boot, kept by the service
- * worker when opened, made afresh for each request by the dev server. The dev server also serves each archive the list
- * names from the build's cache at `source/<sha256>/<file>`, as a site's mirror would (and nothing else).
+ * (`.cache/ports/out/usr/share/doc/SOURCES.json`, written by the licences recipe; source.ts). Like What's new: neither
+ * precached nor fetched at boot, kept by the service worker when opened, made afresh for each request by the dev
+ * server. No archive is served: the page links each to its upstream address (no mirror, ADR 0111's note of 24 Dec).
  */
 const CACHE_DIR = fileURLToPath(new URL("../../.cache/", import.meta.url));
 const SOURCES = join(CACHE_DIR, "ports/out/usr/share/doc/SOURCES.json");
@@ -194,22 +193,13 @@ function source(): Plugin {
           res.end(sourceHtml(parseSources(readOr(SOURCES)), systemVersion()));
           return;
         }
-        const m = /^\/source\/([0-9a-f]{64})\/[^/]+$/.exec(path);
-        if (!m) return next();
-        // (Only a file the list names, by its SHA-256: the path under the cache comes from the list, never the request.)
-        const line = sourceFiles(parseSources(readOr(SOURCES))).split("\n").find((l) => l.startsWith(`${m[1]}  `));
-        if (!line) { res.statusCode = 404; res.end(); return; }
-        readFile(join(CACHE_DIR, line.slice(66))).then((bytes) => {
-          res.setHeader("Content-Type", "application/octet-stream");
-          res.end(bytes);
-        }, () => { res.statusCode = 404; res.end(); });
+        next();
       });
     },
     generateBundle() {
       const sources = parseSources(readOr(SOURCES));
       if (!sources) this.warn(`no ${relative(CACHE_DIR, SOURCES)}: source.html lists no parts (run pnpm image first)`);
       this.emitFile({ type: "asset", fileName: "source.html", source: sourceHtml(sources, systemVersion()) });
-      this.emitFile({ type: "asset", fileName: "source-files.txt", source: sourceFiles(sources) });
     },
   };
 }
@@ -221,8 +211,8 @@ function serviceWorker(): Plugin {
     generateBundle(_options, bundle) {
       // (Not the sandbox's files: they are served by its own origin, whose service worker keeps them.)
       // (Nor the changelog: it is fetched only when opened, and kept then.)
-      // (Nor the Source code page and its mirror's list, alike.)
-      const files = Object.keys(bundle).filter((f) => !f.startsWith("img/") && !f.startsWith("sandbox/") && !["index.html", "changelog.html", "source.html", "source-files.txt"].includes(f)).sort();
+      // (Nor the Source code page, alike.)
+      const files = Object.keys(bundle).filter((f) => !f.startsWith("img/") && !f.startsWith("sandbox/") && !["index.html", "changelog.html", "source.html"].includes(f)).sort();
       // (The manifest carried must be the one the page was told of.)
       const carried = bundle["img/manifest.json"];
       const image = carried?.type === "asset" ? createHash("sha256").update(carried.source).digest("hex") : "";
@@ -322,8 +312,7 @@ const GATE = /^[/](login|recover|logout|inactive|account|admin|check)$|^[/](enro
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  // (The mirror of the releases, source/, is the server's alone, as the image is.)
-  if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/img/") || url.pathname.startsWith("/source/") || url.pathname.startsWith("/oauth/") || GATE.test(url.pathname)) return;
+  if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/img/") || url.pathname.startsWith("/oauth/") || GATE.test(url.pathname)) return;
   // What's new (/changelog.html) and the Source code page (/source.html): from the network, a copy kept; offline the
   // copy, or a page saying it is not to be had. (Never the kept page, as a navigation would have: it would boot a
   // second OSSys in that tab.)

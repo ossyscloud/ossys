@@ -6,7 +6,7 @@
 // is first shown where sessions may be kept, offering those the Filer lists; the Filer deletes and resumes them. This
 // file is loaded only when a session is suspended, or at a start where sessions may be kept or the Filer finds some.
 import { isCloudKind, STORAGE_KINDS } from "@ossys/abi";
-import { keyIsAnothers } from "./account.ts";
+import { forgetSessionKey, keyIsAnothers, sessionKey } from "./account.ts";
 import type { Exact, LaidOut } from "./desktop.ts";
 import { adoptSheet } from "./sheets.ts";
 
@@ -22,31 +22,36 @@ const FORMAT = 2;
 const DEV_KEY = "b3NzeXMtZGV2ZWxvcG1lbnQta2V5LW5vdC1zZWNyZXQ";
 
 /**
- * The account's key for suspended sessions' processes: asked of the sign-in gate each time it is
- * wanted, and given to the kernel worker, never kept. Or why there is none (no gate, offline, signed out, or a key
- * the gate says is another account's than `runningAs`, the `<name>:<uid>` this page runs as: then `anothers` is called).
+ * The account's key for suspended sessions and sealed copies: asked of the sign-in gate once a session and then kept in
+ * this page's memory (sessionKey in account.ts: never in any store, dropped at Log out, Restart and an account change),
+ * and given to the kernel worker. `fresh` (a kept key failed to open a copy) asks the gate again. Or why there is none
+ * (no gate, offline, signed out, or a key the gate says is another account's than `runningAs`, the `<name>:<uid>` this
+ * page runs as: then `anothers` is called and nothing is kept).
  */
-export async function snapshotKey(runningAs: string | null = null, anothers?: (account: string) => void): Promise<Uint8Array | string> {
+export async function snapshotKey(runningAs: string | null = null, anothers?: (account: string) => void, fresh = false): Promise<Uint8Array | string> {
   // (A test may take the development key away, as a system with no gate is: `noSessionKey` in
   // localStorage["ossys-storage-dev"], read only here, which a production build leaves out with the branch.)
   if (!import.meta.env.PROD) return devNoKey() ? "this development page was given no key for suspended sessions" : base64url(DEV_KEY);
-  try {
-    const r = await fetch("/gate/api/session-key", { method: "POST", headers: { "content-type": "application/json" }, body: "{}", credentials: "same-origin", cache: "no-store" });
-    if (r.status === 404) return "this site's sign-in gate keeps no keys for suspended sessions";
-    if (r.status === 401) return "you are not signed in to the site";
-    if (!r.ok) return `the site's sign-in gate answered ${r.status}`;
-    const said = (await r.json()) as { key?: unknown; account?: unknown };
-    // (A key the gate says is another account's than the one this page runs as, as when another signed in in another
-    // tab, is never used: an account change, which the page tells the user about. A gate that does not say: as before.)
-    if (keyIsAnothers(said.account, runningAs)) {
-      anothers?.(String(said.account));
-      return "this site is now signed in as another account";
+  return sessionKey(async () => {
+    try {
+      const r = await fetch("/gate/api/session-key", { method: "POST", headers: { "content-type": "application/json" }, body: "{}", credentials: "same-origin", cache: "no-store" });
+      if (r.status === 404) return { why: "this site's sign-in gate keeps no keys for suspended sessions" };
+      if (r.status === 401) return { why: "you are not signed in to the site", status: 401 };
+      if (!r.ok) return { why: `the site's sign-in gate answered ${r.status}`, status: r.status };
+      const said = (await r.json()) as { key?: unknown; account?: unknown };
+      // (A key the gate says is another account's than the one this page runs as, as when another signed in in another
+      // tab, is never used: an account change, which the page tells the user about. A gate that does not say: as before.)
+      if (keyIsAnothers(said.account, runningAs)) {
+        forgetSessionKey();
+        anothers?.(String(said.account));
+        return { why: "this site is now signed in as another account" };
+      }
+      const key = base64url(String(said.key ?? ""));
+      return key.length === 32 ? { key } : { why: "the site's sign-in gate gave no key" };
+    } catch {
+      return { why: "the site's sign-in gate could not be reached" };
     }
-    const key = base64url(String(said.key ?? ""));
-    return key.length === 32 ? key : "the site's sign-in gate gave no key";
-  } catch {
-    return "the site's sign-in gate could not be reached";
-  }
+  }, fresh);
 }
 
 /** Whether a test has told this development page to have no key for suspended sessions. */

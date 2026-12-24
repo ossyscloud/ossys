@@ -16,7 +16,7 @@
 #   /usr/share/doc/SOURCES.json   every archive each recipe fetched (name, version, address, SHA-256), its licence
 #                                 (from the base's or its component's NOTICE), its patches, and its component's
 #                                 repository and pinned commit (sources.ts beside this file, which says how): the
-#                                 page's build makes the Source code page and a site's mirror list from it (ADR 0111).
+#                                 page's build makes the Source code page from it (ADR 0111).
 #                                 Every SOURCE note in the staged tree is also given, as its last lines, where
 #                                 OSSys's recipe it names is kept (its component's repository and pinned commit).
 #   /usr/share/doc/ossys-source/  ossys-ports.tar.xz, OSSys's build scripts (the recipes and their patches, the

@@ -54,5 +54,6 @@ export type FromKernel =
   | { type: "cloud-port"; port: MessagePort }
   /** A Node process to start in the sandbox; `port` leads to its relay here, and goes on to the sandbox's frame. */
   | { type: "node-process"; pid: number; start: NodeStart; port: MessagePort }
-  /** The Checkpoint module wants the account's key for suspended sessions: the page asks the gate, and answers `snapshot-key`. */
-  | { type: "snapshot-key-wanted"; request: number };
+  /** The Checkpoint module wants the account's key for suspended sessions: the page gives the one it keeps for the session,
+   *  or asks the gate (`fresh`: the kept one failed to open a copy), and answers `snapshot-key`. */
+  | { type: "snapshot-key-wanted"; request: number; fresh?: boolean };
