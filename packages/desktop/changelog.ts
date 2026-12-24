@@ -17,10 +17,10 @@ export const CHANGELOG_TITLE = "What's new in OSSys";
 /** What the page may do: nothing but its own inline style (set by the server as well, and carried in the page). */
 export const CHANGELOG_POLICY = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
-const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** An address a link may have: https: alone, with no user or password. */
-function linkTarget(url: string): string | null {
+export function linkTarget(url: string): string | null {
   try {
     const u = new URL(url);
     return u.protocol === "https:" && !u.username && !u.password ? u.href : null;
@@ -106,7 +106,8 @@ export function changelogBody(markdown: string, unreleased: boolean): string {
   return out.join("\n");
 }
 
-const STYLE = `
+/** The page's look, which the Source code page shares (source.ts). */
+export const STYLE = `
 :root { color-scheme: light dark; --ink: #1a2233; --soft: #4a5568; --rule: #d5dbe5; --back: #ffffff; --accent: #0a3d8f; --code: #eef1f6; }
 @media (prefers-color-scheme: dark) { :root { --ink: #e4e8ef; --soft: #a7b0bf; --rule: #3a4252; --back: #161a21; --accent: #8fb4ff; --code: #242a35; } }
 html { background: var(--back); color: var(--ink); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }

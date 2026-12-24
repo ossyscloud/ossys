@@ -17,7 +17,7 @@
    with the keyboard; a task's windows are those the window list names by its task); on a service, Stop and Restart, or
    Start; on a module, Details: Interfaces (each one the module exports, described in a window of
    its own from what the kernel knows of it), and RMKill, or RMReinit for one unplugged. The
-   icon's menu has Info, System info (with a link to What's new), What's new (the release notes, the page's
+   icon's menu has Info, System info (with links to What's new, the Source code page and the page's notices), What's new (the release notes, the page's
    changelog.html, in a new tab of the browser, at this version's release), Check for updates (the page looks for a new version now, and a box
    says what it found), Show log, New task, the Supervisor's console, Configure, Welcome, Notifications (the page's list of this session's),
    Restart (which asks first), Suspend... (the session kept in /home/!Boot/snapshots under a name, to
@@ -810,6 +810,10 @@ static void icon_menu(void) {
     "System information", text("System: OSSys %s", version),
     /* (A link the page opens in a new tab, to What's new at this version's release: one of its own files.) */
     text("What's new: in OSSys %s\t/changelog.html#%s\tlink", minor(), minor()),
+    /* (And, alike, where the source of every part is (the page's source.html, made from the build's records), and
+       the notices of others' work in the page; the programs' licences are in /usr/share/doc/LICENCES.) */
+    "Source code: of every part\t/source.html\tlink",
+    "Notices: of others' work in the page\t/THIRD-PARTY-NOTICES.txt\tlink",
     text("Browser: %s", browser && *browser ? browser : "unknown"),
     processors > 0 ? text("Processors: %ld", processors) : "Processors: ?", text("Load average: %s", loads(stats.load)),
     text("Tasks: %u", tasks.len), text("Kernel modules: %u", loaded.len), "Personalities: " PERSONALITIES,

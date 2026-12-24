@@ -70,3 +70,56 @@ quietly() {
   local log="$1"; shift
   "$@" >"$log" 2>&1 || { tail -40 "$log" >&2; echo "port: failed; full log in $log" >&2; exit 1; }
 }
+# ---- not hashed ----
+# What follows changes no recipe's build. up_to_date, defined again here, keys a build by this file only down to the
+# line above (so the text above must not change unless every recipe is to be rebuilt); what is added below rebuilds
+# nothing.
+up_to_date() {
+  local name="$1"; shift
+  want="$(cat "$(port "$name")/build.sh" <(sed '/^# ---- not hashed ----$/,$d' "$repo/toolchains/ports/lib.sh") "$repo/.cache/sysroot/.built-from" "$@" | sha256sum | cut -d' ' -f1) $(grep -v '^#' "$repo/toolchains/musl/revision")"
+  [ -f "$ports/.$name.built" ] && [ "$(cat "$ports/.$name.built")" = "$want" ]
+}
+
+# What each recipe fetched: .cache/ports/sources/<recipe>.tsv, a line an archive, "<url> <sha256> <file>" (tabs
+# between), noted each time a recipe's fetch step runs (fetch, fetch_file, and a recipe's own `curl -o`, below). The
+# licences recipe gathers these, with what it reads of the recipes themselves for those built before this was noted,
+# into /usr/share/doc/SOURCES.json (toolchains/ports/licences/sources.ts). The recipe is the directory of the script
+# that was run.
+fetch_recipe="$(basename "$(dirname "$0")")"
+note_fetched() {
+  local notes="$ports/sources/$fetch_recipe.tsv"
+  mkdir -p "$ports/sources"
+  # (One line an archive: a line for the same SHA-256 under an older address is replaced.)
+  { grep -v -F "	$2	" "$notes" 2>/dev/null || true; printf '%s\t%s\t%s\n' "$1" "$2" "$(basename "$3")"; } > "$notes.new"
+  mv "$notes.new" "$notes"
+}
+# fetch_file <url> <sha256>: downloads (once) into .cache/ports and checks the file against its SHA-256 (a file that
+# is not that is deleted, so that the next run fetches it again), notes it, and prints its path; fails, saying so,
+# otherwise. Unpacks nothing.
+fetch_file() {
+  local file="$ports/$(basename "$1")"
+  [ -f "$file" ] || curl -fsSL -o "$file" "$1" || { rm -f "$file"; echo "port: could not fetch $1" >&2; return 1; }
+  echo "$2  $file" | sha256sum -c - >/dev/null 2>&1 || { rm -f "$file"; echo "port: $1 is not the release pinned (SHA-256 $2): deleted" >&2; return 1; }
+  note_fetched "$1" "$2" "$file"
+  printf '%s\n' "$file"
+}
+# fetch, as above, but its check of the SHA-256 now stops the recipe: it runs in a command substitution, where a
+# failing command did not stop it before (bash leaves set -e out of a substitution).
+eval "fetch_unchecked() $(declare -f fetch | tail -n +2)"
+fetch() {
+  fetch_file "$1" "$2" >/dev/null || exit 1
+  fetch_unchecked "$@"
+}
+# A recipe's own download (`[ -f "$file" ] || curl -fsSL -o "$file" <url>`, checked by its SHA-256 on the next line)
+# is noted with the file's SHA-256; the licences recipe keeps only those the recipe names.
+curl() {
+  command curl "$@" || return
+  local a prev="" file="" url=""
+  for a in "$@"; do
+    [ "$prev" = -o ] && file="$a"
+    case "$a" in http://*|https://*) url="$a" ;; esac
+    prev="$a"
+  done
+  if [ -n "$file" ] && [ -n "$url" ] && [ -f "$file" ]; then note_fetched "$url" "$(sha256sum "$file" | cut -d' ' -f1)" "$file"; fi
+  return 0
+}

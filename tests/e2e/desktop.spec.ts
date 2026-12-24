@@ -3123,7 +3123,10 @@ test("the OSSys menu has System info; a message box shows whose message it is", 
   await expect(entry.locator(".menu-info")).toContainText(/Graphics: (OpenGL ES 3\.0 on WebGL 2( \(.+\))?|software \(no OpenGL\))/);
   // What's new: a link beside the version, and an entry of the menu, each opening the release notes in a new tab at this
   // version's release (the development server's page shows what is not yet released too).
-  await expect(entry.locator(".menu-info a")).toHaveAttribute("href", /\/changelog\.html#1\.3$/);
+  await expect(entry.locator(".menu-info a").first()).toHaveAttribute("href", /\/changelog\.html#1\.3$/);
+  // And the Source code page and the page's notices of others' work (ADR 0111), links alike.
+  await expect(entry.locator(".menu-info a").nth(1)).toHaveAttribute("href", /\/source\.html$/);
+  await expect(entry.locator(".menu-info a").nth(2)).toHaveAttribute("href", /\/THIRD-PARTY-NOTICES\.txt$/);
   const tab = page.context().waitForEvent("page");
   await page.locator('.menu .entry[data-text="What\'s new..."]').click();
   const notes = await tab;

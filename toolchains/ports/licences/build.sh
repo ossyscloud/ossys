@@ -13,6 +13,12 @@
 #   /usr/share/doc/ossys/LICENSE  OSSys's own licence (BSD-3-Clause).
 #   /usr/share/doc/LICENCES       the index: every component of the image, its licence, where its text is
 #                                 (LICENCES beside this file).
+#   /usr/share/doc/SOURCES.json   every archive each recipe fetched (name, version, address, SHA-256), its licence
+#                                 (from the base's or its component's NOTICE), its patches, and its component's
+#                                 repository and pinned commit (sources.ts beside this file, which says how): the
+#                                 page's build makes the Source code page and a site's mirror list from it (ADR 0111).
+#                                 Every SOURCE note in the staged tree is also given, as its last lines, where
+#                                 OSSys's recipe it names is kept (its component's repository and pinned commit).
 #   /usr/share/doc/ossys-source/  ossys-ports.tar.xz, OSSys's build scripts (the recipes and their patches, the
 #                                 C library's port and the compiler wrappers, the steps after linking), which the
 #                                 SOURCE notes name, and a README saying what it is. Made reproducibly (names
@@ -27,7 +33,7 @@ work="$ports/licences"
 # component whose recipes are on the path (OSSYS_PORTS_PATH) in this tree, its ports/, component.json, LICENSE and NOTICE.
 archived=(toolchains/ports toolchains/musl toolchains/wasi-sdk toolchains/binaryen toolchains/README.md
   packages/cli/src/freeze-build.ts packages/cli/src/freeze-section.ts scripts/build-programs.sh
-  packages/c packages/quickjs packages/python/_ossysmodule.c packages/desktop/src/zones.ts LICENSE components.json)
+  packages/c packages/quickjs packages/python/_ossysmodule.c packages/desktop/src/zones.ts LICENSE NOTICE components.json)
 IFS=: read -ra path_dirs <<< "$OSSYS_PORTS_PATH"
 for d in "${path_dirs[@]}"; do
   case "$d" in "$repo/toolchains/ports") ;; "$repo"/*) c="$(dirname "${d#"$repo"/}")"; archived+=("$c/ports" "$c/component.json" "$c/LICENSE" "$c/NOTICE") ;; esac
@@ -42,7 +48,12 @@ list_files() {
 }
 mapfile -t files < <(list_files)
 [ "${#files[@]}" -gt 100 ] || { echo "licences: only ${#files[@]} files to archive" >&2; exit 1; }
-up_to_date licences "${files[@]/#/$repo/}" && [ -f "$docs/LICENCES" ] && [ -f "$docs/ossys-source/ossys-ports.tar.xz" ] && exit 0
+# (Each SOURCE note says where its recipe is kept, every time: a recipe run since may have written its note again.)
+node "$here/sources.ts" --notes "$out"
+# (What the recipes noted they fetched counts as input too: sources.ts reads it.)
+noted=()
+for f in "$ports"/sources/*.tsv; do [ -f "$f" ] && noted+=("$f"); done
+up_to_date licences "${files[@]/#/$repo/}" "${noted[@]}" && [ -f "$docs/LICENCES" ] && [ -f "$docs/SOURCES.json" ] && [ -f "$docs/ossys-source/ossys-ports.tar.xz" ] && exit 0
 
 rm -rf "$work" && mkdir -p "$work"
 # The directories this recipe made last time, which it makes again; any other that is there is a recipe's own.
@@ -232,6 +243,12 @@ install -m 644 "$repo/LICENSE" "$docs/ossys/LICENSE"
 
 # The index.
 install -m 644 "$here/LICENCES" "$docs/LICENCES"
+
+# What each recipe fetched, with its licence and its component's repository and commit.
+node "$here/sources.ts" "$docs/SOURCES.json"
+chmod 644 "$docs/SOURCES.json"
+# (And the notes written above end the same way as the recipes' own.)
+node "$here/sources.ts" --notes "$out"
 
 # ---- The build scripts ----
 src="$docs/ossys-source"

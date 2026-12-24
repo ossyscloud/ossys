@@ -19,7 +19,7 @@ OSSys itself
     OSSys's, the ossys Python package, the Node
     personality, themes, icon sets but Elementary,
     the Xcursor theme, Mechanism, Scrapyard)
-  Elementary icon set                              GPL-3.0                              /usr/share/doc/iconset-elementary/
+  Elementary icon set                              GPL-3.0-only                         /usr/share/doc/iconset-elementary/
   RISC OS personality's modules, when the image    their own                            /usr/systems/riscos/system/LICENCE
     carries them
   RISC OS 5's file-type sprites, converted to      Apache-2.0                           /usr/systems/riscos/riscos/!Boot/LICENCE
@@ -184,3 +184,13 @@ Games
   Yamagi Quake II 8.80 (no game data)              GPL-2.0-or-later                     /apps/Games/!Quake2/doc/
   Vanilla Conquer 9103a8e, modified (no game data) GPL-3.0 with section 7 terms         /apps/Games/!VanillaTD/doc/, !VanillaRA/doc/
   Box2D 2.4.2 (in Mechanism)                       MIT                                  /apps/Games/!Mechanism/doc/LICENSE.Box2D
+
+Libraries inside single programs
+  libxml++ 5.6.1, fmt 11.2.0 (in LinCity-NG)       LGPL-2.1-or-later; MIT               /apps/Games/!LinCity/doc/libraries/
+  Boost 1.92.0's headers (in AbiWord)              BSL-1.0 (no notice asked of programs)
+  asio 1.28.0 (in Widelands)                       BSL-1.0                              /apps/Games/!Widelands/doc/libraries/asio.LICENSE_1_0.txt
+  gcem, commit 012ae73 (in FluidSynth)             Apache-2.0                           /usr/share/doc/fluidsynth/gcem-LICENSE
+  LunaSVG 3.5.0 with PlutoVG, libwebp 1.6.0        MIT (PlutoVG also FTL); BSD-3-Clause /usr/share/doc/webdog/libraries/
+    (in WebDog)
+  SharedUnixLibrary 1.16-1 (in RISC OS's           UnixLib's own (BSD-style)            /usr/systems/riscos/system/Licences/SharedUnixLibrary
+    modules, when the image carries them)

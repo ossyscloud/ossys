@@ -15,6 +15,7 @@ Not yet released. This section is not shown on the public page.
 - Every notification names the program that sent it, and the system's own are marked as such. The browser's notifications are limited to three a minute from any one program.
 - Notifications... on the OSSys menu lists the session's last fifty notices.
 - What's new... on the OSSys menu opens these notes in a new browser tab.
+- A Source code page lists every program OSSys is built from, with its licence and where its source is, and System info links to it and to the page's notices of others' work.
 - Edit keeps recovery copies of documents in your home folder that have unsaved changes, while your home folder is kept, and offers to recover them at its next start. Copies belonging to an Edit still running in another browser, or kept with a suspended session, are left alone.
 - AbiWord now saves a backup of documents in your home folder every two minutes into the same recovery folder, and the Filer points you to it after a crash.
 - Submenus stay open while the pointer crosses other entries on its way to them.

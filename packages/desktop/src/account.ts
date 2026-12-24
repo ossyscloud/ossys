@@ -87,6 +87,24 @@ export function forgetIfAnotherAccount(who: { name: string; uid: number } | unde
 }
 
 /**
+ * The account this page runs as, `<name>:<uid>`, taken once at its start: the gate's cookie's, or with none (offline
+ * after the cookie went) the one this browser last ran as; null where neither says (no gate).
+ */
+export function accountRunningAs(who: { name: string; uid: number } | undefined): string | null {
+  if (who) return `${who.name}:${who.uid}`;
+  try { return localStorage.getItem(ACCOUNT_KEY); } catch { return null; }
+}
+
+/**
+ * Whether the gate's word on whose a session key is (`account` beside `key`, `<name>:<uid>` as its cookie gives them)
+ * names another account than the one this page runs as. A gate that does not say, or a page that does not know, is
+ * taken at its word, as before.
+ */
+export function keyIsAnothers(said: unknown, runningAs: string | null): boolean {
+  return typeof said === "string" && runningAs !== null && said !== runningAs;
+}
+
+/**
  * Deletes what this browser kept of OSSys, the system's as well as the user's (an account no longer active): the
  * service worker and its caches (the offline copy, and the Net module's kept downloads), the private file system (the
  * image's blobs, the look, the cloud cache, host folders' stand-ins), IndexedDB (the storage tokens and folder handles)

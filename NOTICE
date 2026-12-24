@@ -20,7 +20,9 @@ components/<name>
     (ossys-riscos's being this one); a patch, or a file derived from a
     program or compiled into it as part of it, is under that program's
     licence. ossys-iconsets is the icon set Elementary, pictures from the
-    elementary-add icon theme under the GNU GPL, version 3: a separate
+    elementary-add icon theme, taken (as the owner records) from Ubuntu's
+    source package elementary-icon-theme, under the GNU GPL, version 3 only
+    (GPL-3.0-only; the package gives GPL-3.0-or-later): a separate
     work, only aggregated with OSSys, which shows its pictures as icons; the
     image carries it as /usr/iconsets/Elementary, with its licence in
     /usr/share/doc/iconset-elementary.
@@ -66,9 +68,127 @@ toolchains/ports
     edit toolchains/ports/column/build.sh makes in place to util-linux's
     lib/fileutils.c (that file's terms: it is in the public domain), and the
     edits toolchains/ports/less/build.sh makes in place to less's less.h
-    and os.c (less's licence: GPL-3.0-or-later or the Less Licence). toolchains/ports/ffmpeg/main.c is OSSys's own.
+    and os.c (less's licence: GPL-3.0-or-later or the Less Licence); the
+    edit toolchains/ports/vim/build.sh makes in place to Vim's src/ui.c,
+    its one change to Vim (Vim's licence, which asks that a changed Vim say
+    so and offer its changes: the recipe and the SOURCE note in
+    /usr/share/doc/vim do). toolchains/ports/ffmpeg/main.c is OSSys's own.
     The image carries each program's licence and notices in /usr/share/doc
     (/usr/share/doc/LICENCES lists them).
+toolchains/ports/curl (Mozilla's CA certificates)
+    The recipe installs Mozilla's bundle of CA certificates, as the curl
+    project publishes it (cacert-2026-11-05.pem), unchanged, as the image's
+    /etc/ssl/certs/ca-certificates.crt: under the Mozilla Public License,
+    version 2.0 (MPL-2.0), as its header says, a file-level copyleft that
+    reaches no other file. Its source is that file itself, at the address
+    the recipe names.
 xterm.js and the page's other dependencies
     Bundled into the page by its build, which serves their licences in
     THIRD-PARTY-NOTICES.txt beside the page.
+
+
+Programs' licences, by recipe
+
+The licence of what each recipe of toolchains/ports builds, as the image
+carries it (the program's own; several where a recipe builds several, or
+links in another's). The base's licences recipe reads this list, with each
+component's in its own NOTICE, into /usr/share/doc/SOURCES.json and the
+Source code page; a recipe missing from it stops that recipe.
+
+    alpine            Apache-2.0
+    awk               MIT-like (The One True Awk's LICENSE); byacc, used only while building: public domain
+    bc                BSD-2-Clause
+    blink             ISC; its zlib Zlib
+    box2d             MIT
+    bzip2             bzip2-1.0.6
+    cmake             BSD-3-Clause; bundled libraries their own
+    column            BSD-4-Clause-UC (column); LGPL-2.1-or-later (libsmartcols, linked statically)
+    curl              curl; Mozilla's CA certificates MPL-2.0
+    dash              BSD-3-Clause (and as its COPYING says)
+    dropbear          MIT; libtomcrypt and libtommath public domain
+    ffmpeg            LGPL-2.1-or-later
+    file              BSD-2-Clause
+    fonts-noto        OFL-1.1
+    freetype          FTL OR GPL-2.0-or-later
+    gles              BSD-3-Clause (OSSys's); Khronos headers Apache-2.0 and MIT
+    icu               Unicode-3.0 (ICU)
+    images            BSD-3-Clause (OSSys's own)
+    jq                MIT; Oniguruma BSD-2-Clause; decNumber ICU
+    less              Less licence OR GPL-3.0-or-later
+    libarchive        BSD-2-Clause
+    libcxx            Apache-2.0 WITH LLVM-exception
+    libedit           BSD-3-Clause; ncurses X11-style (MIT)
+    libevent          BSD-3-Clause
+    libfontenc        MIT/X11
+    libgl             BSD-3-Clause (OSSys's own)
+    libice            MIT/X11
+    libjpeg           IJG
+    libogg            BSD-3-Clause
+    libpng            libpng-2.0
+    libsm             MIT/X11
+    libvorbis         BSD-3-Clause
+    libx11            MIT/X11
+    libxau            MIT/X11
+    libxaw            MIT/X11
+    libxcb            MIT/X11
+    libxcursor        MIT/X11
+    libxext           MIT/X11
+    libxfixes         MIT/X11
+    libxfont2         MIT/X11
+    libxi             MIT/X11
+    libxkbfile        MIT/X11
+    libxml2           MIT
+    libxmu            MIT/X11
+    libxpm            MIT/X11
+    libxrandr         MIT/X11
+    libxrender        MIT/X11
+    libxt             MIT/X11
+    libxtst           MIT/X11
+    llvm              Apache-2.0 WITH LLVM-exception
+    lua               MIT
+    matplotlib        PSF-based (matplotlib's LICENSE); NumPy's and the others' bundled: their own; Pillow MIT-CMU; fontTools, pyparsing, six MIT; packaging Apache-2.0 OR BSD-2-Clause; python-dateutil BSD-3-Clause; contourpy, kiwisolver, cycler BSD-3-Clause; zlib Zlib
+    mbedtls           Apache-2.0 OR GPL-2.0-or-later
+    mechanism         BSD-3-Clause (OSSys's own); DejaVu fonts Bitstream-Vera
+    ncurses           X11-style (MIT)
+    ncurses-progs     X11-style (MIT)
+    ninja             Apache-2.0
+    npm               Artistic-2.0; bundled packages their own
+    numpy             BSD-3-Clause; bundled: their own; Cython, used only while building: Apache-2.0
+    openmp            Apache-2.0 WITH LLVM-exception
+    openssh           OpenSSH (BSD-style)
+    openssl           Apache-2.0
+    physfs            Zlib
+    pixman            MIT/X11
+    python            PSF-2.0 and the terms its LICENSE lists
+    python-sci        PSF-2.0 and the terms its LICENSE lists
+    qpdf              Apache-2.0
+    quickjs           MIT
+    scrapyard         BSD-3-Clause (OSSys's own)
+    sdl2              Zlib
+    sdl2-gfx          Zlib
+    sdl2-image        Zlib
+    sdl2-libs         Zlib; DejaVu fonts (test data) Bitstream-Vera
+    sdl2-mixer        Zlib
+    sdl2-ttf          Zlib
+    sjlj-libs         libpng-2.0; FTL OR GPL-2.0-or-later
+    sqlite            public domain
+    tmux              ISC; ncurses X11-style (MIT)
+    twm               MIT/X11; byacc, used only while building: public domain
+    tzdata            public domain
+    unzip             Info-ZIP
+    vim               Vim licence (modified); xxd MIT OR GPL-2.0
+    x11-clients       MIT/X11
+    xbitmaps          MIT/X11
+    xcb-proto         MIT/X11
+    xcursor-theme     BSD-3-Clause (OSSys's own)
+    xfonts            public domain and as each font's COPYING says
+    xkbcomp           MIT/X11 and HPND
+    xorg-server       MIT/X11
+    xorgproto         MIT/X11
+    xossys            MIT/X11 (the X server); its display driver BSD-3-Clause (OSSys's own)
+    xterm             MIT/X11
+    xtrans            MIT/X11
+    xz                0BSD
+    xz-utils          0BSD
+    zip               Info-ZIP
+    zlib              Zlib

@@ -7,7 +7,7 @@
 // and shuts the first one down. Independent instances side by side are a later
 // feature.
 import { parseGroups, SESSION_CHANNEL } from "@ossys/abi";
-import { askAccount, forgetAccount, forgetEverything, forgetIfAnotherAccount } from "./account.ts";
+import { accountRunningAs, askAccount, forgetAccount, forgetEverything, forgetIfAnotherAccount } from "./account.ts";
 import { AudioHalf } from "./audio.ts";
 import { gateBase } from "./base.ts";
 import { ConsoleView } from "./console.ts";
@@ -219,6 +219,8 @@ function graphicsOfThisBrowser(): string {
  * storage at once, before the desktop reads it; the rest before any worker is made.
  */
 const anotherAccountForgotten = forgetIfAnotherAccount(whoIsUsing());
+/** The account this page runs as (`<name>:<uid>`), whose session key alone it takes (sessions.ts); null without a gate. */
+const runningAs = accountRunningAs(whoIsUsing());
 /** Settled once nothing more about the service worker needs doing before workers are made (nor about what another account left). */
 const beforeWorkers = Promise.all([takeUpdate().catch(() => {}), anotherAccountForgotten]).then(() => {});
 void beforeWorkers.then(() => {
@@ -475,7 +477,7 @@ function startKernel(): Worker {
     if (reply.type === "cloud-port") return storage.attach(reply.port);
     // The account's key for suspended sessions, from the gate, handed to the kernel worker and kept nowhere.
     if (reply.type === "snapshot-key-wanted") {
-      void import("./sessions.ts").then((m) => m.snapshotKey()).then((answer) => {
+      void import("./sessions.ts").then((m) => m.snapshotKey(runningAs, anotherAccount)).then((answer) => {
         worker.postMessage({ type: "snapshot-key", request: reply.request, ...(typeof answer === "string" ? { why: answer } : { key: answer }) } satisfies ToKernel);
       });
       return;
@@ -613,6 +615,22 @@ function logOutNow(): void {
   });
 }
 let loggingOut = false;
+
+/**
+ * The gate gave a session key for another account than the one this page runs as (another signed in, in another tab
+ * or in the "Sign in again" window): the key is not used, and the user is told once, and offered to log out or to start
+ * again (as that account, when what this one left here is forgotten first: forgetIfAnotherAccount).
+ */
+let anotherAccountTold = false;
+function anotherAccount(account: string): void {
+  if (anotherAccountTold) return;
+  anotherAccountTold = true;
+  const name = account.split(":")[0] ?? "";
+  desktop.ask("Signed in as another account",
+    `This site is now signed in as ${name ? `"${name}"` : "another account"}, not as the account OSSys is running as here. ` +
+    "Suspended sessions cannot be kept or opened until you log out, or restart OSSys as that account.",
+    "Log out", () => void storage.flush().then(logOutNow), "Restart", () => void storage.flush().then(() => location.reload()));
+}
 
 function superseded(error: unknown) {
   if (error instanceof DOMException && error.name === "AbortError") {
