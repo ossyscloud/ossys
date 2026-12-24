@@ -67,6 +67,7 @@ Not yet released. This section is not shown on the public page.
 - Checkpoints write only what has changed since the last one, so a steady checkpoint stores a small fraction of what it did before.
 - What a suspended session keeps of your work (the text in its terminals, their folders, window titles and the commands that ran) is now encrypted as well.
 - Geany and Mousepad come back from a suspended session exactly as they were, unsaved text and undo history included, also with a dialog open, after a file chooser has been used, or during a build in Geany.
+- AbiWord, Gnumeric, Claws Mail and HexChat now come back from a suspended session exactly as they were, also with a dialog open, and their programs are half the size they were. A file held open for writing in a `/home` kept in Dropbox is saved when the session is suspended.
 - A session suspended by an earlier release comes back with its files, windows and layout, its programs started afresh.
 - Suspending without a key (for example, offline or without sign-in) now keeps the session's windows and programs instead of failing, and says which files could not be kept.
 - Programs that load libraries while running (Quake II, for one) now carry on after a resume.

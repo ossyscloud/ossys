@@ -4,7 +4,9 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { FsOpenFlags, type SystemServiceAdmin } from "@ossys/abi";
+import { DROPBOX, FsOpenFlags, type Client, type FsFileswitch, type SystemServiceAdmin } from "@ossys/abi";
+import { CloudDir, CloudTree } from "../../modules/src/cloudfs.ts";
+import { FakeDropbox } from "../../modules/test/fake-dropbox.ts";
 import { checkpointOf } from "@ossys/modules";
 import type { ModuleDefinition } from "@ossys/kernel";
 import { decodeSnapshot, freeze, thaw } from "../../modules/src/checkpoint.ts";
@@ -158,6 +160,34 @@ describe("a bash tree frozen and thawed in a new system", () => {
     expect(shown).toContain("then: line two\nthe deleted file's bytes\nnull-ok\n");
     expect(shown).not.toContain("gone");
     expect(shown).not.toContain(".thaw-");
+  }, 60_000);
+
+  it("a file held open for writing on a /home kept in a Dropbox is sent to it at the freeze, not at a close that may never come", async () => {
+    let client!: Client;
+    await a.kernel.install({
+      manifest: { title: "Mounter", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+      init: (ctx) => { client = ctx.client; return {}; },
+    });
+    const fsw = await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3");
+    const dropbox = new FakeDropbox(), endpoints = { ...DROPBOX, api: "https://api.test", content: "https://content.test" };
+    const cloud: CloudTree = new CloudTree({
+      fetch: dropbox.fetch, cache: null, log: () => {},
+      post: (m) => { if (m.op === "token-please") queueMicrotask(() => cloud.receive({ op: "token", token: "good-token", account: "dbid:fake", name: "Ann", endpoints })); },
+    });
+    expect((await fsw.registerAsync("keptcloud", new CloudDir(cloud, cloud.root) as never)).ok).toBe(true);
+    expect((await fsw.mountAsync("/home", "keptcloud", false)).ok).toBe(true);
+    try {
+      await start("exec 3>/home/kept.txt; echo 'written before the freeze' >&3; echo ready; read x", "ready\n");
+      // (Long past the quiet time a file waits after its last close: while it is open, nothing is sent.)
+      await new Promise((r) => setTimeout(r, 1500));
+      expect([...dropbox.files.keys()]).toEqual([]);
+      expect(await command(a, `freeze -t 2000 /tmp/snap ${tree(a)[0]}`)).toMatch(/^Frozen: /);
+      expect([...dropbox.files.values()].map((f) => [f.path, new TextDecoder().decode(f.data)])).toEqual([["/kept.txt", "written before the freeze\n"]]);
+    } finally {
+      cloud.close();
+      await fsw.unmountAsync("/home");
+      await fsw.unregisterAsync("keptcloud");
+    }
   }, 60_000);
 
   it("an inotify instance (tail -f's) is made again with its watch: what is added to the file after the thaw is followed", async () => {
