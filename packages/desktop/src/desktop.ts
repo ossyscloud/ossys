@@ -1496,6 +1496,20 @@ export class Desktop {
       }
       case "window-items": return this.#setItems(command.id, command.items);
       case "menu-show": return this.#showMenu(command.title, command.entries);
+      case "window-mark": {
+        // A confined personality's program's window: marked with its personality's label, in its title bar, or at its corner if it has none.
+        const win = this.#open.get(command.id);
+        if (!win || win.el.querySelector(".confined-mark")) return;
+        const mark = document.createElement("span"), bar = win.el.querySelector(".titlebar .title");
+        mark.className = "confined-mark";
+        mark.textContent = command.mark;
+        mark.title = `A ${command.mark} program's window (it runs confined)`;
+        mark.style.cssText = "font-size: 75%; padding: 0 0.4em; margin: 0 0.3em; border-radius: 0.6em; background: rgba(0, 0, 0, 0.55); color: #fff; white-space: nowrap; pointer-events: none;";
+        if (bar) bar.before(mark);
+        else { mark.style.position = "absolute"; mark.style.top = "2px"; mark.style.right = "2px"; mark.style.zIndex = "1"; win.el.append(mark); }
+        win.el.classList.add("confined");
+        return;
+      }
       case "window-title": {
         const win = this.#open.get(command.id);
         const title = win?.el.querySelector(".title");

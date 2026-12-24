@@ -130,6 +130,7 @@ export type DisplayCommand =
   /** Selects every item of an icons window (or all the text of a terminal), or none. */
   | { type: "window-select"; id: number; all: boolean }
   | { type: "window-title"; id: number; title: string }
+  | { type: "window-mark"; id: number; mark: string }
   /** The window keeps its size: no adjust size or toggle size icons, no scroll bars. */
   | { type: "window-fixed"; id: number; fixed: boolean }
   /** Put window `id` into the frame of window `with` as a tab, in front. The page may refuse (a window it cannot group). */

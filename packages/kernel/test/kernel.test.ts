@@ -246,7 +246,7 @@ describe("module manager", () => {
     expect(await modules.runCommandAsync("nonsense", out.value)).toEqual({ ok: false, error: "not-found" });
     // The lent handle is still the caller's afterwards.
     expect(await modules.runCommandAsync("modules", out.value)).toEqual({ ok: true, value: 0 });
-    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.14\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
+    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.15\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
     expect(written()).toMatch(/\d TestFS\s+0\.1\.0\s+kernel\s+ossys:fs\/filesystem@0\.9\.0/);
     expect(written()).toMatch(/\d Echo\s+0\.1\.0\s+kernel\s+-\n/);
 
@@ -638,7 +638,7 @@ describe("processes", () => {
     expect(asked).toEqual(["node", "node"]);
   });
 
-  it("holds a program marked as a confined personality's, and what it starts, to its reach; others as before", async () => {
+  it("holds a program marked as a confined personality's, and what it starts, to its reach and its own tree; others as before", async () => {
     const { host, kernel, client, procs, handles } = await spawnOne();
     const PROCESS = "ossys:kernel/process@0.7.0";
     // WASI_BINARY with the custom section "ossys.confine" naming "tst" (as a confined personality's recipe marks its program).
@@ -696,6 +696,12 @@ describe("processes", () => {
     expect((await theirs.listAsync()).map((p) => p.pid)).toEqual([free.pid, held.pid, held.pid + 1]);
     expect((await mine.listAsync()).map((p) => p.pid)).toEqual([held.pid, held.pid + 1]);
     expect(await theirs.killAsync(held.pid, 0)).toEqual({ ok: true, value: undefined });
+    // A second entry into the same personality is a tree of its own: the two neither see nor signal each other.
+    const fresh: FsDescriptor[] = [];
+    for (let i = 0; i < 3; i++) { const r = await (await client.lookupAsync<FsFilesystem>("ossys:fs/filesystem@0.3")).rootAsync(); if (r.ok) fresh.push(r.value); }
+    const second = await spawned(marked, fresh);
+    expect((await mine.listAsync()).map((p) => p.pid)).toEqual([held.pid, held.pid + 1]);
+    expect(await mine.killAsync(second.pid, 0)).toEqual({ ok: false, error: "not-found" });
     // A personality with no description is not started at all.
     files["bin/nameless"] = Uint8Array.from([...WASI_BINARY, 0, 1 + name.length + 3, name.length, ...name, ...new TextEncoder().encode("zzz")]);
     expect(await procs.spawnAsync(files["bin/nameless"]!, ["p"], [], [], [])).toMatchObject({ ok: false });

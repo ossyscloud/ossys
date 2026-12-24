@@ -1108,8 +1108,8 @@ export class Kernel {
       const p = caller as Principal;
       return p.kind === "process" ? this.#procs.get(p.id) : undefined;
     };
-    // A confined process sees only the processes of its own confinement.
-    const sees = (caller: unknown, p: Proc | undefined) => (!(caller as Principal).confined || p?.principal.confined?.name === (caller as Principal).confined!.name ? p : undefined);
+    // A confined process sees only the processes of its own confinement: of its own entry into the personality, which they all share.
+    const sees = (caller: unknown, p: Proc | undefined) => (!(caller as Principal).confined || p?.principal.confined === (caller as Principal).confined ? p : undefined);
     return {
       list: (caller) => [...this.#procs.values()].filter((p) => p.status === null && sees(caller, p)).map((p) => ({
         pid: p.pid, ppid: p.ppid, name: taskName(p.program.args.length > 0 ? p.program.args : [p.name]), stopped: p.stopped === true,
@@ -1847,8 +1847,8 @@ export class Kernel {
     const group = pid === 0 ? sender?.pgid : pid < -1 ? -pid : undefined;
     const targets = pid > 0 ? [this.#procs.get(pid)].filter((p): p is Proc => !!p)
       : group !== undefined ? [...this.#procs.values()].filter((p) => p.pgid === group) : [];
-    // (A confined sender reaches only its own confinement's processes.)
-    const live = targets.filter((p) => !p.status && (!sender?.principal.confined || p.principal.confined?.name === sender.principal.confined.name));
+    // (A confined sender reaches only its own confinement's processes: those of its own entry into the personality.)
+    const live = targets.filter((p) => !p.status && (!sender?.principal.confined || p.principal.confined === sender.principal.confined));
     if (live.length === 0) return err("not-found");
     if (signal !== 0) {
       for (const p of live) {

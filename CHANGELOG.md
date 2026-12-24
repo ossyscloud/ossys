@@ -42,6 +42,8 @@ Not yet released. This section is not shown on the public page.
 - Linux programs can run OSSys's own commands, such as `sed` or `ls`, so their scripts and makefiles work.
 - Linux programs are confined: they, and anything they start, can reach only what the compatibility layer allows.
 - X programs under Linux start in about a tenth of a second instead of a second, using a ready-made font cache.
+- apt runs confined as a Linux program does, refuses an old or forged index and any path outside ~/linux, and keeps Debian's signed index (about 10 MB more in ~/linux/var/lib/apt).
+- Linux and RISC OS programs are held more tightly: they can no longer change your start-up files in `!Boot` or see your suspended sessions and recovery copies, see only their own processes and terminals, cannot send keys to other X programs' windows, and their windows are marked with their system's name.
 
 ### RISC OS programs
 

@@ -30,7 +30,7 @@ export const CORE_ID = "ossys:kernel/core@0.7.0";
  * The kernel's own version (the Kernel module's, `uname -r`), at least that of its interfaces (CORE_ID): it moves on for
  * a change of the kernel that changes none of them. Here so that the kernel, the POSIX personality and node:os share it.
  */
-export const KERNEL_RELEASE = "0.7.14";
+export const KERNEL_RELEASE = "0.7.15";
 
 const utf8 = new TextDecoder();
 

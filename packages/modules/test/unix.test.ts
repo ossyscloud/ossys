@@ -65,6 +65,19 @@ describe("named Unix-domain sockets", () => {
     expect(tries).toEqual([true, false, false, false, true, false]);
     expect(asked).toEqual(["linux"]);
   });
+
+  it("from a confined personality's names, reach there only the task its rule names, and are named as the personality's to it", async () => {
+    const personalities = async () => ({ confinementAsync: async () => ok({ interfaces: [["ossys:net/local", ["connect@", "connect-out=/tmp/.X11-unix/=Xossys"]]], files: [], starts: [], commands: [] }) }) as never;
+    const procs = Object.assign(kernel().procs, { listAsync: async () => [{ pid: 3, name: "Xossys" }, { pid: 4, name: "spy" }] });
+    const local = createLocal(async () => procs, personalities);
+    const l = (await local.listen("fs:16:1", bytes("/tmp/.X11-unix/X0\0"), 1, 4, as(3))) as { ok: true; value: FsDescriptorImpl };
+    expect((await local.listen("fs:16:2", bytes("/tmp/.X11-unix/X1\0"), 1, 4, as(4))).ok).toBe(true);
+    const x = await local.connect("linux\0fs:16:1", bytes(""), 1, false, as(7));
+    expect(x.ok).toBe(true);
+    expect((await local.connect("linux\0fs:16:2", bytes(""), 1, false, as(7))).ok).toBe(false);
+    const a = await l.value.accept!(false, as(3));
+    expect(a.ok && str({ ok: true, value: a.value.peerName })).toBe("\0ossys-confined:linux");
+  });
 });
 
 describe("pseudo-terminals", () => {

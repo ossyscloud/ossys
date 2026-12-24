@@ -20,7 +20,8 @@
 // instrumented, so after every call it returns if __asyncify_state says an unwind is under way). System calls and
 // other precious instructions are never in a path, so fork never finds generated code on the stack.
 //
-// What is translated: only 64-bit code, from pages that are executable and not writable. Code in writable pages
+// What is translated: only 64-bit code, from pages that are executable and not writable and not shared (a writable
+// alias of a shared page would change it unseen). Code in writable pages
 // (programs that make code themselves) is interpreted, as Blink compares an instruction's bytes before each use.
 // When a page that was executable is unmapped, made non-executable or made writable, or a program is replaced by
 // execve, every thread throws away its translations (an epoch, compared at each entry from the interpreter and each
@@ -237,7 +238,9 @@ static int DecodePath(struct Machine *m, u64 ip, struct Ins *out) {
   nexgen32e_f op;
   if (m->mode.omode != XED_MODE_LONG) return 0;
   entry = FindPageTableEntry(m, ip & -4096);
-  if (!entry || !(entry & PAGE_V) || (entry & PAGE_XD) || (entry & PAGE_RW) || (entry & PAGE_RSRV)) {
+  // (Not from a page mapped from the host on its own, as every shared mapping is: another mapping of the same object,
+  // writable, could change it with nothing here told, so code there is interpreted, never kept translated.)
+  if (!entry || !(entry & PAGE_V) || (entry & PAGE_XD) || (entry & PAGE_RW) || (entry & PAGE_RSRV) || (entry & PAGE_MUG)) {
     if (g_stats) fprintf(g_stats, "wasmjit: not translated at %#llx: entry %#llx\n", (unsigned long long)ip, (unsigned long long)entry);
     return 0;
   }

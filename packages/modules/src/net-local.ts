@@ -8,7 +8,10 @@
 // A confined personality's program has its keys put within that personality's names by the kernel ("<name>\0<key>"),
 // so it reaches only its own kind's listeners; but where its reach names a directory for `sockets` (the Personalities
 // module passes it as the rule "connect-out=<dir>/"), a connect that finds no one there reaches a listener of an
-// unconfined program bound at a path under that directory (the X display's, /tmp/.X11-unix/X0), asked once a personality.
+// unconfined program bound at a path under that directory (the X display's, /tmp/.X11-unix/X0), asked once a personality;
+// with "connect-out=<dir>/=<task>", only a listener of a process of that task's name (Xossys: no other X server, and no
+// other OSSys program's socket there). Its connection carries the peer name "\0ossys-confined:<personality>" in place
+// of whatever the connecting socket is bound to, so the listener (Xossys) knows it is a confined program's.
 //
 // A datagram socket with a name is a Receiver here, bound under its key the same
 // way: datagrams are sent to the key (`send-datagram`), each with its sender's address, and wait in
@@ -227,7 +230,15 @@ export function createLocal(procs: () => Promise<KernelProcess>, personalities: 
     const at = key.indexOf("\0"), l = at > 0 ? table.get(key.slice(at + 1)) : undefined;
     const path = l ? new TextDecoder().decode(l.name).replace(/\0[^]*$/, "") : "";
     if (!l || !path.startsWith("/") || path.split("/").some((c) => c === "." || c === "..")) return undefined;
-    return (await dirsOf(key.slice(0, at))).some((dir) => path.startsWith(dir)) ? l : undefined;
+    let task: string | undefined;
+    for (const rule of await dirsOf(key.slice(0, at))) {
+      const [dir = "", only] = rule.split("=");
+      if (!path.startsWith(dir)) continue;
+      if (only === undefined) return l;
+      task ??= (await (await procs()).listAsync().catch(() => [])).find((p) => p.pid === l.pid)?.name ?? "";
+      if (task === only) return l;
+    }
+    return undefined;
   };
   return {
     bindDatagram(key): Result<FsDescriptorImpl, NetError> {
@@ -259,8 +270,11 @@ export function createLocal(procs: () => Promise<KernelProcess>, personalities: 
       return ok(l);
     },
     async connect(key, name, kind, wait, caller): Promise<Result<FsConnection, NetError>> {
-      let l = table.get(key) ?? (key.includes("\0") ? await reachedOut(key) : undefined);
+      let l = table.get(key);
+      const outside = !l && key.includes("\0") ? await reachedOut(key) : undefined;
+      l ??= outside;
       if (!l) return err("connection-refused");
+      if (outside) name = new TextEncoder().encode(`\0ossys-confined:${key.slice(0, key.indexOf("\0"))}`);
       key = l.key;
       if (l.kind !== kind) return err("invalid");
       while (l.full) {

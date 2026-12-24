@@ -35,36 +35,37 @@ echo "2ca566adec81d9e0002c2a50366c3a139236bfc9b5763165fd02809613bab568  $tarball
 tar -xzf "$tarball" -C "$t/alpine" 2>/dev/null
 
 fails=0
-run() { node "$repo/packages/cli/src/main.ts" run --mount "$t:/x86" "$@" 2>&1 < /dev/null; }
+# (Mounted under /tmp, which Blink's reach has: Blink is confined as Linux's program, ADR 0098.)
+run() { node "$repo/packages/cli/src/main.ts" run --mount "$t:/tmp/x86" "$@" 2>&1 < /dev/null; }
 check() { # check <name> <expected> <actual>
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "  expected: $(printf '%q' "$2")"; echo "  got:      $(printf '%q' "$3")"; fails=$((fails + 1)); fi
 }
-check "static hello" "hello from x86-64, argc=2 there" "$(run /x86/blink /x86/hello there)"
+check "static hello" "hello from x86-64, argc=2 there" "$(run /tmp/x86/blink /tmp/x86/hello there)"
 check "fork, pipe, exec, SA_SIGINFO, threads, mappings" "ok fork and pipe: read 4 'ping', child status 3
 exec'd with an argument
 ok exec, status 7
 ok SA_SIGINFO handler: signal 10
 ok four threads counted 4000
 ok 64 MiB mapped and touched: 16384 pages
-ok its own file mapped: ELF" "$(run /x86/blink /x86/procs)"
-check "dynamic hello (glibc's loader under BLINK_OVERLAYS)" "hello from x86-64, argc=1" "$(run --env BLINK_OVERLAYS=/x86/root: /x86/blink /x86/hello-dyn)"
+ok its own file mapped: ELF" "$(run /tmp/x86/blink /tmp/x86/procs)"
+check "dynamic hello (glibc's loader under BLINK_OVERLAYS)" "hello from x86-64, argc=1" "$(run --env BLINK_OVERLAYS=/tmp/x86/root: /tmp/x86/blink /tmp/x86/hello-dyn)"
 check "Alpine's busybox (dynamic, musl): a pipeline in its sh" "2
-hello" "$(run --env BLINK_OVERLAYS=/x86/alpine: /x86/blink /x86/alpine/bin/busybox sh -c 'echo one two | wc -w; echo hello | cat')"
+hello" "$(run --env BLINK_OVERLAYS=/tmp/x86/alpine: /tmp/x86/blink /tmp/x86/alpine/bin/busybox sh -c 'echo one two | wc -w; echo hello | cat')"
 rm -f "$t/futex.log"
 futex="$("$t/futex")"
 case "$futex" in *FAIL*) echo "FAIL futex natively:"; echo "$futex"; fails=$((fails + 1)) ;; esac
-check "futexes: glibc's waits and the futex calls, as natively" "$futex" "$(run --env BLINK_LOG_FILENAME=/x86/futex.log /x86/blink /x86/futex)"
+check "futexes: glibc's waits and the futex calls, as natively" "$futex" "$(run --env BLINK_LOG_FILENAME=/tmp/x86/futex.log /tmp/x86/blink /tmp/x86/futex)"
 check "and nothing about futexes in blink's log" 0 "$(cat "$t/futex.log" 2>/dev/null | grep -c futex)"
 calls="$("$t/calls")"
-check "calls blink had wrong: a thread stopped and restarted by signals, preadv2, FIONBIO, as natively" "$calls" "$(run /x86/blink /x86/calls)"
-start=$(date +%s%N); run /x86/blink /x86/exitwait; st=$?; took=$(( ($(date +%s%N) - start) / 1000000 < 1800 ))
+check "calls blink had wrong: a thread stopped and restarted by signals, preadv2, FIONBIO, as natively" "$calls" "$(run /tmp/x86/blink /tmp/x86/calls)"
+start=$(date +%s%N); run /tmp/x86/blink /tmp/x86/exitwait; st=$?; took=$(( ($(date +%s%N) - start) / 1000000 < 1800 ))
 check "exit_group ends a thread blocked in epoll_pwait: status 3, not SIGKILL's 137 after two seconds" "3 1" "$st $took"
-check "pread on a descriptor a parent and its child share, each reading its own block (3000 times), as natively" "$("$t/pread")" "$(run /x86/blink /x86/pread)"
-check "pwrite on a descriptor a parent and its child share, each writing its own block, the position kept, an appending file's pwrite at its end, as natively" "$("$t/pwrite")" "$(run /x86/blink /x86/pwrite)"
-check "dup3 onto a number another thread may take (six threads, Blink's overlay open), as natively" "$("$t/dup3")" "$(run /x86/blink /x86/dup3)"
-check "OSS ioctls reach the host (ENOTTY on a file, not Blink's EINVAL), as natively" "$("$t/oss" | head -3)" "$(run /x86/blink /x86/oss | head -3)"
-check "SSE compares (cmpsd, cmpss, cmppd, cmpps with each predicate, on numbers and a NaN) store masks, as natively" "$("$t/sse")" "$(run /x86/blink /x86/sse)"
-check "pop to a memory operand addressed by rsp stores above the popped slot, as natively" "$("$t/pop")" "$(run /x86/blink /x86/pop)"
+check "pread on a descriptor a parent and its child share, each reading its own block (3000 times), as natively" "$("$t/pread")" "$(run /tmp/x86/blink /tmp/x86/pread)"
+check "pwrite on a descriptor a parent and its child share, each writing its own block, the position kept, an appending file's pwrite at its end, as natively" "$("$t/pwrite")" "$(run /tmp/x86/blink /tmp/x86/pwrite)"
+check "dup3 onto a number another thread may take (six threads, Blink's overlay open), as natively" "$("$t/dup3")" "$(run /tmp/x86/blink /tmp/x86/dup3)"
+check "OSS ioctls reach the host (ENOTTY on a file, not Blink's EINVAL), as natively" "$("$t/oss" | head -3)" "$(run /tmp/x86/blink /tmp/x86/oss | head -3)"
+check "SSE compares (cmpsd, cmpss, cmppd, cmpps with each predicate, on numbers and a NaN) store masks, as natively" "$("$t/sse")" "$(run /tmp/x86/blink /tmp/x86/sse)"
+check "pop to a memory operand addressed by rsp stores above the popped slot, as natively" "$("$t/pop")" "$(run /tmp/x86/blink /tmp/x86/pop)"
 check "chdir into a directory only a later root has, getcwd as the guest sees it, a relative open there" "chdir /only2: 0
 getcwd: /only2
 file: from root2
@@ -75,16 +76,16 @@ getcwd: /only2
 chdir /: 0
 getcwd: /
 chdir /nowhere: -1 No such file or directory
-chdir /only2/file: -1 No such file or directory" "$(run --env BLINK_OVERLAYS=:/x86/root2 /x86/blink /x86/chdir)"
+chdir /only2/file: -1 No such file or directory" "$(run --env BLINK_OVERLAYS=:/tmp/x86/root2 /tmp/x86/blink /tmp/x86/chdir)"
 sel="$("$t/select")"
-check "select on a pipe whose writer has exited: end of file reported (POLLHUP alone), as natively" "$sel" "$(run /x86/blink /x86/select)"
+check "select on a pipe whose writer has exited: end of file reported (POLLHUP alone); poll of negative and closed descriptors; as natively" "$sel" "$(run /tmp/x86/blink /tmp/x86/select)"
 alu="$("$t/alu")"
-check "translated arithmetic, flags and branches" "$alu" "$(run /x86/blink /x86/alu)"
-check "the same, every path translated" "$alu" "$(run --env BLINK_WASMJIT_HOT=1 /x86/blink /x86/alu)"
-check "the same, interpreted" "$alu" "$(run --env BLINK_WASMJIT=0 /x86/blink /x86/alu)"
-check "./hello by the personality linux-x86_64, piped to wc" "5" "$(run /bin/sh -c 'cd /x86 && ./hello a | wc -w')"
+check "translated arithmetic, flags and branches" "$alu" "$(run /tmp/x86/blink /tmp/x86/alu)"
+check "the same, every path translated" "$alu" "$(run --env BLINK_WASMJIT_HOT=1 /tmp/x86/blink /tmp/x86/alu)"
+check "the same, interpreted" "$alu" "$(run --env BLINK_WASMJIT=0 /tmp/x86/blink /tmp/x86/alu)"
+check "./hello by the personality linux-x86_64, piped to wc" "5" "$(run /bin/sh -c 'cd /tmp/x86 && ./hello a | wc -w')"
 # the ossys command itself in the background (not the function run, whose subshell a signal would end alone)
-node "$repo/packages/cli/src/main.ts" run --mount "$t:/x86" /x86/blink /x86/procs sleep > /dev/null 2>&1 < /dev/null & pid=$!
+node "$repo/packages/cli/src/main.ts" run --mount "$t:/tmp/x86" /tmp/x86/blink /tmp/x86/procs sleep > /dev/null 2>&1 < /dev/null & pid=$!
 sleep 4; kill -TERM "$pid"; wait "$pid"; st=$?
 check "SIGTERM ends it with 143" 143 "$st"
 [ "$fails" = 0 ] && echo PASS || echo FAIL

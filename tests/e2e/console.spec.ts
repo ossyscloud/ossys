@@ -61,12 +61,12 @@ test("*modules lists modules, and one can be loaded and killed at run time", asy
   await boot(page);
   const listing = await run(page, "*modules");
   expect(listing).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports/);
-  expect(listing).toMatch(/1 Kernel\s+0\.7\.14\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
-  expect(listing).toMatch(/2 FileSwitch\s+0\.9\.0\s+kernel\s+ossys:fs\/fileswitch@0\.9\.0/);
+  expect(listing).toMatch(/1 Kernel\s+0\.7\.15\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
+  expect(listing).toMatch(/2 FileSwitch\s+0\.9\.1\s+kernel\s+ossys:fs\/fileswitch@0\.9\.0/);
   expect(listing).toMatch(/3 HTTPFS\s+0\.9\.2\s+kernel\s+ossys:fs\/filesystem@0\.9\.0/);
   expect(listing).toMatch(/4 MemFS\s+0\.9\.1\s+kernel\s+ossys:fs\/filesystem@0\.9\.0/);
   expect(listing).toMatch(/5 Console\s+0\.4\.2\s+kernel\s+ossys:io\/console@0\.2\.0, ossys:io\/terminals@0\.2\.0/);
-  expect(listing).toMatch(/6 DevFS\s+0\.3\.3/);
+  expect(listing).toMatch(/6 DevFS\s+0\.3\.4/);
   // Those with a worker of their own say so.
   expect(listing).toMatch(/\d ProcFS\s+[\d.]+\s+worker\s/);
   expect(listing).toMatch(/\d Net\s+[\d.]+\s+worker\s+ossys:net\/network/);
@@ -74,13 +74,13 @@ test("*modules lists modules, and one can be loaded and killed at run time", asy
   // Kill a module while the system runs: what it provided goes away, and nothing else does.
   expect(await run(page, "cat /dev")).toMatch(/^Dir\. \/dev\nconsole\s+0\ndsp\s+0\nfull\s+0\nlog\s+0\nnull\s+0\n/);
   expect(await run(page, "*rmkill DevFS")).toBe("");
-  expect(await run(page, "*modules")).toMatch(/DevFS\s+0\.3\.3\s+Unplugged/);
+  expect(await run(page, "*modules")).toMatch(/DevFS\s+0\.3\.4\s+Unplugged/);
   expect(await run(page, "cat /dev")).toBe("'/dev' not found\n");
   expect(await run(page, "*rmkill DevFS")).toBe("Module 'DevFS' is not loaded\n");
   expect(await run(page, "cat /etc")).toMatch(/^Dir\. \/etc\n/);
   // Load it again and it is back, last in the list.
   expect(await run(page, "*rmload devfs")).toBe("");
-  expect(await run(page, "*modules")).toMatch(/1[78] DevFS\s+0\.3\.3/);
+  expect(await run(page, "*modules")).toMatch(/1[78] DevFS\s+0\.3\.4/);
   expect(await run(page, "cat /dev")).toMatch(/^Dir\. \/dev\nconsole\s+0\n/);
   expect(await run(page, "*rmload devfs")).toBe("Module 'devfs' is already loaded\n");
   expect(await run(page, "help commands")).toBe("Kernel: modules, rmload, rmkill, rmreinit, rmensure, sessionpids, help\nFileSwitch: mounts, mount, unmount, dir, cat, type, up, info, cdir, copy, rename, delete\nEnv: set, unset, show\nPersonalities: personalities\nAudio: audio\nNet: net\nWimp: desktop, iconsprites\nServices: services, svload, svkill, svensure, svstart, svstop, svreinit, grant, grants\nSupervisor: exit\nServedFS: servefs\n");

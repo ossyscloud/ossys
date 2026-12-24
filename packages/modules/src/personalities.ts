@@ -152,7 +152,7 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.2.7", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    title: "Personalities", version: "0.2.8", kind: "js", entry: "modules/personalities", isolation: "kernel",
     exports: ["ossys:system/personalities@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },
@@ -198,7 +198,7 @@ export default {
       // (The personalities' settings: only its own, personalities.<name>.)
       const own = (rule: string) => rule.replace(/\|personalities\.$/, `|personalities.${m.name}.`);
       const interfaces = (r.interfaces ?? []).map((id): [string, string[]] => [id, [...CONFINABLE[id]!.map(own), ...(id === "ossys:desktop/wimp" && r.clipboard ? CLIPBOARD : []),
-        ...(id === "ossys:net/local" ? (r.sockets ?? []).map((dir) => `${CONNECT_OUT}${dir}/`) : [])]]);
+        ...(id === "ossys:net/local" ? (r.sockets ?? []).map((s) => s.includes("=") ? `${CONNECT_OUT}${s.slice(0, s.indexOf("="))}/=${s.slice(s.indexOf("=") + 1)}` : `${CONNECT_OUT}${s}/`) : [])]]);
       if (r.network) interfaces.push(NETWORK);
       const files = new Map<string, boolean>(Object.entries(r.files ?? {}).map(([path, how]) => [path, how === "rw"]));
       for (const path of [...DEVICES, ...(r.interfaces?.includes("ossys:audio/output") ? ["/dev/dsp"] : [])]) if (!files.has(path)) files.set(path, true);

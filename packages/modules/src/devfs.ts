@@ -59,7 +59,7 @@ function device(name: Exclude<Name, "tty" | "console" | "ptmx">): FsDescriptorIm
 
 export default {
   manifest: {
-    title: "DevFS", version: "0.3.3", kind: "js", entry: "modules/devfs", isolation: "kernel",
+    title: "DevFS", version: "0.3.4", kind: "js", entry: "modules/devfs", isolation: "kernel",
     exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:io/console@0.1", "ossys:kernel/process@0.2"],
   },
   async init(ctx) {
@@ -72,7 +72,10 @@ export default {
     const ptsDir: FsStat = { kind: "directory", size: 0n, mtimeNs: 0n, mode: 0o755, ino: PTS_DIR_INO, dev: DEV, nlink: 1 };
     // Each one's mode, as chmod left it (0620 to begin with: xterm, like other terminal programs, sets its own).
     const ptsModes = new Map<number, number>();
-    const ptsEntry = (n: number): FsStat => ({ kind: "character-device", size: 0n, mtimeNs: 0n, mode: ptsModes.get(n) ?? 0o620, ino: PTS_INO + BigInt(n), dev: DEV, nlink: 1 });
+    // And when each was made, as its time (each one's its own: FileSwitch tells a number used again from the one a confined program made).
+    const ptsBorn = new Map<number, bigint>();
+    let made = 0n;
+    const ptsEntry = (n: number): FsStat => ({ kind: "character-device", size: 0n, mtimeNs: ptsBorn.get(n) ?? 0n, mode: ptsModes.get(n) ?? 0o620, ino: PTS_INO + BigInt(n), dev: DEV, nlink: 1 });
     // The desktop's terminal windows, /dev/ttyN (the Wimp numbers them in the table of terminals).
     const terminals = terminalsOf(ctx.host);
     const ttyEntry = (n: number): FsStat => ({ kind: "character-device", size: 0n, mtimeNs: 0n, mode: 0o620, ino: TTY_INO + BigInt(n), dev: DEV, nlink: 1 });
@@ -84,9 +87,10 @@ export default {
     const makePty = (n: number): Pty => {
       const pty = new Pty(n, procs, (m) => ctx.log(m), (gone) => {
         terminals.remove(deviceNumber(136, gone.n), gone.terminal);
-        if (ptys.get(gone.n) === gone) { ptys.delete(gone.n); ptsModes.delete(gone.n); }
+        if (ptys.get(gone.n) === gone) { ptys.delete(gone.n); ptsModes.delete(gone.n); ptsBorn.delete(gone.n); }
       });
       ptys.set(n, pty);
+      ptsBorn.set(n, BigInt(Date.now()) * 1_000_000n + (made++ % 1_000_000n));
       terminals.add(deviceNumber(136, n), `/dev/pts/${n}`, pty.terminal);
       return pty;
     };

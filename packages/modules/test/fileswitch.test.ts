@@ -3,7 +3,7 @@ import { err, FsChangeKinds, FsOpenFlags, FsWatchOptions, ok, type Client, type 
 import { Kernel, type ModuleDefinition } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import consoleModule from "../src/console.ts";
-import fileswitch, { splitAbsolute } from "../src/fileswitch.ts";
+import fileswitch, { leadsToOwn, reachOf, splitAbsolute } from "../src/fileswitch.ts";
 import memfs from "../src/memfs.ts";
 import { ChangeQueue, QUEUE_LIMIT } from "../src/watches.ts";
 
@@ -244,6 +244,23 @@ describe("FileSwitch", () => {
     expect(host.output()).toContain("Nothing is mounted at /nowhere");
     expect(await modules.runCommandAsync("unmount /tmp", tty)).toEqual({ ok: true, value: 0 });
     expect((await fsw.mountsAsync()).map((m) => m.path)).toEqual(["/", "/sys"]);
+  });
+});
+
+describe("a confined caller's reach", () => {
+  it("holds /home/!Boot read-only and its sessions and Recovery away from every confined caller, by any spelling a store that ignores case would find", () => {
+    const linux = { confined: { name: "l", files: [["/home", true], ["/tmp", true]] as [string, boolean][] } } as never;
+    const riscos = { confined: { name: "r", files: [["/home", true], ["/home/!Boot/Choices/emulators/RISCOS", true]] as [string, boolean][] } } as never;
+    const at = (caller: never, path: string) => reachOf(caller, splitAbsolute(path)!);
+    expect([at(linux, "/home/x"), at(linux, "/home/!Boot"), at(linux, "/home/!Boot/!Run"), at(linux, "/home/!BOOT/!Run"), at(linux, "/home/!boot./!Run"), at(linux, "/home/!Bo\u200bot/!Run"), at(linux, "/home/\uff01Boot/x")])
+      .toEqual(["rw", "ro", "ro", "ro", "ro", "ro", "ro"]);
+    expect([at(linux, "/home/!Boot/snapshots"), at(linux, "/home/!boot/SNAPSHOTS/s/session.json"), at(linux, "/home/!Boot/Recovery/doc"), at(linux, "/etc/passwd")]).toEqual([null, null, null, null]);
+    // (A personality's own choices, as its manifest spells them, stay its own; another's, and another spelling, do not.)
+    expect([at(riscos, "/home/!Boot/Choices/emulators/RISCOS/x"), at(riscos, "/home/!Boot/Choices/emulators/riscos/x"), at(linux, "/home/!Boot/Choices/emulators/RISCOS/x"), at(riscos, "/home/!Boot/Choices/Boot.json")])
+      .toEqual(["rw", "ro", "ro", "ro"]);
+    expect(at(undefined as never, "/home/!Boot/!Run")).toBe("rw");
+    // (The directories on the way to its own may be made by it, nothing beside them.)
+    expect([leadsToOwn(riscos, ["home", "!Boot", "Choices", "emulators"]), leadsToOwn(riscos, ["home", "!Boot", "Choices", "other"]), leadsToOwn(linux, ["home", "!Boot", "Choices", "emulators"])]).toEqual([true, false, false]);
   });
 });
 

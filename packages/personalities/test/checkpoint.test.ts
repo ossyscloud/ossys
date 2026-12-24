@@ -1165,7 +1165,8 @@ describe("snapshots of format 4: pages in packs, only what changed written; earl
 
   it("a frozen program whose program changed, or whose system did (another build of OSSys or the kernel), is not thawed: it is to be started again", async () => {
     // (Its program's bytes not those it ran: never thawed into another program.)
-    let t = await asFormat2((snap) => { const p = snap.processes[0]!; p.bytes = p.bytes!.slice(); p.bytes[p.bytes.length - 1]! ^= 1; });
+    // (Said as this build's, so that a kernel's version bumped since the fixture was made is not what stops it.)
+    let t = await asFormat2((snap) => { snap.build = { ...snap.build, ossys: OSSYS_VERSION, kernel: KERNEL_VERSION }; const p = snap.processes[0]!; p.bytes = p.bytes!.slice(); p.bytes[p.bytes.length - 1]! ^= 1; });
     expect(await command(t.b, "thaw /tmp/snap")).toBe(`Not thawed: pid 2: ${"/bin/threadfreeze"} has changed since the snapshot\n`);
     expect(t.b.kernel.processes().filter((p) => p.running && p.ppid === 0)).toEqual([]);
     // (Another build: the personality and the kernel are the build's, so its tables are not read by this one.)
