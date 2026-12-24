@@ -71,7 +71,7 @@ Referrer-Policy: no-referrer
 ```
 
 Caching: `img/blobs/*` are named by their content's hash and never change (`Cache-Control: public, max-age=31536000,
-immutable`); `img/manifest.json`, `sw.js` and `index.html` must be revalidated (`no-cache`). A blob named `<hash>.gzip`
+immutable`); `img/manifest.json`, `sw.js`, `index.html` and `changelog.html` (What's new, the release notes) must be revalidated (`no-cache`). A blob named `<hash>.gzip`
 is gzip data the page unpacks itself: serve it as `application/octet-stream`, with or without `Content-Encoding`.
 Serve `.js` files as JavaScript (the workers are modules). `oauth/callback.html` must be reachable by anyone: the
 storage providers' sign-in pages send the browser back there.

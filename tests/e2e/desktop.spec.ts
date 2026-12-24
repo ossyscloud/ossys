@@ -646,7 +646,7 @@ test("the OSSys menu: Info shows the version, Shutdown stops everything, Restart
   await openTerminal(page);
   const ossys = page.locator('#iconbar .icon[data-icon-name="OSSys"]');
   await ossys.click({ button: "right" });
-  await expect(page.locator(".menu .entry")).toHaveText([/^Info/, /^System info/, "Check for updates", "Show log", /^New task/, "SupervisorF12", "Configure...", "Welcome...", "Notifications...", "Restart", "Suspend...", "Shutdown^⇑F12"]);
+  await expect(page.locator(".menu .entry")).toHaveText([/^Info/, /^System info/, "What's new...", "Check for updates", "Show log", /^New task/, "SupervisorF12", "Configure...", "Welcome...", "Notifications...", "Restart", "Suspend...", "Shutdown^⇑F12"]);
   // Info leads to a box, shown while the pointer is on it.
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeHidden();
   await page.locator('.menu .entry[data-text="Info"]').hover();
@@ -3121,6 +3121,17 @@ test("the OSSys menu has System info; a message box shows whose message it is", 
   await expect(entry.locator(".menu-info")).toContainText(/Time zone: \S+/);
   // (Headless Chromium has SwiftShader; headless Firefox here has llvmpipe through the container's X display, or none.)
   await expect(entry.locator(".menu-info")).toContainText(/Graphics: (OpenGL ES 3\.0 on WebGL 2( \(.+\))?|software \(no OpenGL\))/);
+  // What's new: a link beside the version, and an entry of the menu, each opening the release notes in a new tab at this
+  // version's release (the development server's page shows what is not yet released too).
+  await expect(entry.locator(".menu-info a")).toHaveAttribute("href", /\/changelog\.html#1\.3$/);
+  const tab = page.context().waitForEvent("page");
+  await page.locator('.menu .entry[data-text="What\'s new..."]').click();
+  const notes = await tab;
+  await expect(notes).toHaveURL(/\/changelog\.html#1\.3$/);
+  await expect(notes.locator("h1")).toHaveText("What's new in OSSys");
+  await expect(notes.locator("h2.unreleased")).toContainText("not yet released");
+  await notes.close();
+  await page.locator('#iconbar-system .icon').click({ button: "right" });
   // Check for updates: the dev server has no service worker, and the box says so plainly.
   await page.locator('.menu .entry[data-text="Check for updates"]').click();
   await expect(box(page).locator("p")).toHaveText("Could not check for updates: this page has no service worker to update (as under the development server).");

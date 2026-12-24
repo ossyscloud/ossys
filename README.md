@@ -55,6 +55,19 @@ Also: `pnpm lint`, `pnpm typecheck`, `pnpm test` (Vitest, in Node), `pnpm test:e
 `pnpm build` (the production page), `pnpm check:full` (everything, in both browsers). To run the check before
 each commit: `git config core.hooksPath .githooks`.
 
+## Releases
+
+What each release brings is in [CHANGELOG.md](CHANGELOG.md), in plain words for users: a change a user would notice
+adds its line under `## Unreleased`. The build makes the page's "What's new" from it (`changelog.html`, without
+Unreleased), which the OSSys menu opens. For a release, after the version in `packages/image/root/sys/version` is
+bumped:
+
+```sh
+pnpm release-notes --check                  # Unreleased says something, and the version has no notes yet
+pnpm release-notes --cut 1.4.0 2027-01-05   # Unreleased's notes become 1.4's (a patch is folded into its minor)
+git tag v1.4.0                              # from 1.4 on, each release is tagged on its version's commit
+```
+
 ## Components
 
 `components.json` names each component: its repository, the commit it is pinned at, its licence, whether the

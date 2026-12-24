@@ -1335,5 +1335,6 @@ describe("Wimp", () => {
     expect(await w.showAsync(true)).toEqual({ ok: false, error: "no-display" });
     // (notify-send asks this first, and says there is no desktop: before, it was told nothing and said it had shown it.)
     expect(await w.getOptionAsync("system.display")).toBe("");
+    expect(await w.getOptionAsync("system.origin")).toBe("");
   });
 });

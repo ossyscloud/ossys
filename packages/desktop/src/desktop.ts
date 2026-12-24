@@ -4336,7 +4336,19 @@ export class Desktop {
               const [words = "", picture, how] = (m ? m[2]! : line).split("\t");
               value.textContent = words;
               // ("beside": a small picture before the words, as a file's icon before its type.)
-              if (picture && how === "beside") {
+              // ("link": the words a link, opened in a new tab, to one of the page's own files (a path from the root, such
+              // as What's new's /changelog.html#1.3): never an address elsewhere, which a program asks for by open-url.)
+              if (picture && how === "link") {
+                const href = /^\/(?!\/)[\w./-]*(#[\w.-]*)?$/.test(picture) ? new URL(picture, location.origin) : null;
+                if (href && href.origin === location.origin) {
+                  const a = document.createElement("a");
+                  a.href = href.href;
+                  a.target = "_blank";
+                  a.rel = "noopener noreferrer";
+                  a.textContent = words;
+                  value.replaceChildren(a);
+                }
+              } else if (picture && how === "beside") {
                 value.classList.add("with-icon");
                 value.innerHTML = `${spriteOf(picture)}<span>${value.innerHTML}</span>`;
               } else if (picture) {

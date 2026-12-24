@@ -27,7 +27,8 @@
     "image": "./toolchains/musl/build.sh && ./scripts/build-programs.sh && pnpm ports && pnpm --filter @ossys/image build",
     "sysroot": "./toolchains/musl/build.sh",
     "ports": "node scripts/components.ts run",
-    "components": "node scripts/components.ts"
+    "components": "node scripts/components.ts",
+    "release-notes": "node scripts/release-notes.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
