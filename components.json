@@ -60,7 +60,7 @@
   },
   "ossys-iconsets": {
     "repository": "https://github.com/ossyscloud/ossys-iconsets",
-    "commit": "4163328443d9e85bb94f0ab906470204fef2e2ae",
+    "commit": "cbf3bcfb7c9924fb32ca78c789746fa16d110836",
     "licence": "GPL-3.0-only",
     "required": false,
     "needs": [
