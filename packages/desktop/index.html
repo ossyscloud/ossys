@@ -448,6 +448,8 @@
       #notices { position: absolute; right: 10px; bottom: calc(var(--bar-height) + 10px); z-index: 100001; display: flex; flex-direction: column; gap: 6px; width: 300px; max-width: calc(100% - 20px); pointer-events: none; }
       #notices .notice { pointer-events: auto; padding: 6px 10px 7px; background: var(--menu-bg); background-image: var(--texture); color: var(--text-colour); border: 1px solid var(--edge-colour); border-radius: var(--menu-radius); box-shadow: var(--menu-shadow); font: var(--font-size)/1.4 var(--font, var(--desktop-font)), sans-serif; cursor: default; overflow-wrap: anywhere; transition: opacity .25s ease-out; }
       #notices .notice.critical { border-left: 4px solid #d02020; }
+      /* (The system's own, marked: a program elsewhere may name itself after a system task, never take this.) */
+      #notices .notice.system, #notice-history .notice-row.system { border-top: 3px solid #0a3d8f; }
       #notices .notice.going { opacity: 0; }
       #notices .notice b { display: block; font-weight: var(--menu-title-weight); }
       #notices .notice p { margin: 2px 0 0; white-space: pre-line; max-height: 8.4em; overflow: hidden; }

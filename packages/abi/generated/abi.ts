@@ -131,7 +131,7 @@ export interface AudioOutputImpl {
   status(caller: Caller): MaybePromise<AudioStatus>;
 }
 
-// ---- ossys:fs/cloud@0.4.0 ------------------------------------------------------------
+// ---- ossys:fs/cloud@0.4.2 ------------------------------------------------------------
 
 /** How the user's storage stands. */
 export interface FsCloudStatus {
@@ -149,7 +149,7 @@ const T_fs_cloud_cloud_status: TypeDesc = { k: "record", fields: [["provider", "
 export interface FsCloud extends Handle {
   status(): FsCloudStatus;
   statusAsync(): Promise<FsCloudStatus>;
-  /** Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it asks first if the user did not just act). Answers at once, false for a provider not known; `status` says how it goes. */
+  /** Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it asks first if the user did not just act). Answers at once, false for a provider not known; `status` says how it goes. (0.4.2) Only Configure (or a module) may call it, `connect-folders` or `disconnect`, as `use-keys`: any other caller is answered false. */
   connect(provider: string, remembered: boolean): boolean;
   connectAsync(provider: string, remembered: boolean): Promise<boolean>;
   /** Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this browser forget the connection. False if none was connected. */
@@ -158,10 +158,10 @@ export interface FsCloud extends Handle {
   /** Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it asks first if the user did not just act). /home stays where it is. Answers at once, false for a provider that cannot be offered here; how each folder stands is the option system.folders. "ssh" (0.3): the SSH folders that could not connect, or whose connection ended, are tried again (false if none is listed). */
   connectFolders(provider: string): boolean;
   connectFoldersAsync(provider: string): Promise<boolean>;
-  /** (0.4) A provider connected by keys typed in Configure ("s3", an S3-compatible bucket): `settings` is its JSON (endpoint, region, bucket, prefix, style, keyId, secret, preset). Test: a signed listing, a small object written twice on the condition that it is not there (so whether the bucket honours conditional writes is found) and deleted; what was found, or exactly what went wrong, in a sentence or two. The secret is never logged or kept here. */
+  /** (0.4) A provider connected by keys typed in Configure ("s3", an S3-compatible bucket): `settings` is its JSON (endpoint, region, bucket, prefix, style, keyId, secret, preset). Test: a signed listing, a small object written twice on the condition that it is not there, once on If-Match with a tag it does not have (so whether the bucket honours each conditional write is found) and deleted; what was found, or exactly what went wrong, in a sentence or two. The secret is never logged or kept here. (0.4.1) Only Configure (or a module) may call it or `use-keys`: any other caller is answered with why not; the endpoint may not be this site's own address. */
   testKeys(provider: string, settings: string): string;
   testKeysAsync(provider: string, settings: string): Promise<string>;
-  /** (0.4) The same test, then the settings handed to the page, which keeps them in this browser alone (never in /home's Choices, never at the gate) as a connection's token: "" when they work (a `connect`, or `connect-folders`, follows), else what is wrong. Nothing is connected until then. */
+  /** (0.4) The same test, then the settings handed to the page, which keeps them in this browser alone (never in /home's Choices, never at the gate) as a connection's token: "" when they work (a `connect`, or `connect-folders`, follows), else what is wrong. Nothing is connected until then, and the page asks the user once before a bucket this browser has not used before becomes the storage. (0.4.1) Refused while another bucket is connected: Disconnect first. */
   useKeys(provider: string, settings: string): string;
   useKeysAsync(provider: string, settings: string): Promise<string>;
   /** (0.4) The CORS rule the bucket needs for this site's origin, in the form `preset`'s provider takes ("b2": Backblaze's own; any other: S3's, which R2 and the others take): JSON. */
@@ -176,15 +176,15 @@ export interface FsCloud extends Handle {
 }
 export interface FsCloudImpl {
   status(caller: Caller): MaybePromise<FsCloudStatus>;
-  /** Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it asks first if the user did not just act). Answers at once, false for a provider not known; `status` says how it goes. */
+  /** Connects `provider` ("dropbox"). With `remembered`, only by what this browser remembers (no window opens: at start-up); otherwise by the provider's own page, in a window the page opens (it asks first if the user did not just act). Answers at once, false for a provider not known; `status` says how it goes. (0.4.2) Only Configure (or a module) may call it, `connect-folders` or `disconnect`, as `use-keys`: any other caller is answered false. */
   connect(provider: string, remembered: boolean, caller: Caller): MaybePromise<boolean>;
   /** Saves what waits (a few seconds at most), takes /home back to the memory volume, and has this browser forget the connection. False if none was connected. */
   disconnect(caller: Caller): MaybePromise<boolean>;
   /** Connects `provider` (a cloud provider's word: "gdrive") for the further folders of it that are listed (storage.folders), whatever holds /home: by its own page, in a window the page opens (it asks first if the user did not just act). /home stays where it is. Answers at once, false for a provider that cannot be offered here; how each folder stands is the option system.folders. "ssh" (0.3): the SSH folders that could not connect, or whose connection ended, are tried again (false if none is listed). */
   connectFolders(provider: string, caller: Caller): MaybePromise<boolean>;
-  /** (0.4) A provider connected by keys typed in Configure ("s3", an S3-compatible bucket): `settings` is its JSON (endpoint, region, bucket, prefix, style, keyId, secret, preset). Test: a signed listing, a small object written twice on the condition that it is not there (so whether the bucket honours conditional writes is found) and deleted; what was found, or exactly what went wrong, in a sentence or two. The secret is never logged or kept here. */
+  /** (0.4) A provider connected by keys typed in Configure ("s3", an S3-compatible bucket): `settings` is its JSON (endpoint, region, bucket, prefix, style, keyId, secret, preset). Test: a signed listing, a small object written twice on the condition that it is not there, once on If-Match with a tag it does not have (so whether the bucket honours each conditional write is found) and deleted; what was found, or exactly what went wrong, in a sentence or two. The secret is never logged or kept here. (0.4.1) Only Configure (or a module) may call it or `use-keys`: any other caller is answered with why not; the endpoint may not be this site's own address. */
   testKeys(provider: string, settings: string, caller: Caller): MaybePromise<string>;
-  /** (0.4) The same test, then the settings handed to the page, which keeps them in this browser alone (never in /home's Choices, never at the gate) as a connection's token: "" when they work (a `connect`, or `connect-folders`, follows), else what is wrong. Nothing is connected until then. */
+  /** (0.4) The same test, then the settings handed to the page, which keeps them in this browser alone (never in /home's Choices, never at the gate) as a connection's token: "" when they work (a `connect`, or `connect-folders`, follows), else what is wrong. Nothing is connected until then, and the page asks the user once before a bucket this browser has not used before becomes the storage. (0.4.1) Refused while another bucket is connected: Disconnect first. */
   useKeys(provider: string, settings: string, caller: Caller): MaybePromise<string>;
   /** (0.4) The CORS rule the bucket needs for this site's origin, in the form `preset`'s provider takes ("b2": Backblaze's own; any other: S3's, which R2 and the others take): JSON. */
   corsRule(provider: string, preset: string, caller: Caller): MaybePromise<string>;
@@ -3016,8 +3016,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:fs/cloud@0.4.0": {
-    id: "ossys:fs/cloud@0.4.0",
+  "ossys:fs/cloud@0.4.2": {
+    id: "ossys:fs/cloud@0.4.2",
     funcs: [
       { name: "status", js: "status", params: [], result: T_fs_cloud_cloud_status, names: [] },
       { name: "connect", js: "connect", params: ["string", "bool"], result: "bool", names: ["provider", "remembered"] },
@@ -3591,7 +3591,7 @@ export interface InterfaceMap {
   "ossys:audio/output@0.1.0": AudioOutput;
   "ossys:audio/output@0.0": AudioOutput;
   "ossys:audio/output@0.1": AudioOutput;
-  "ossys:fs/cloud@0.4.0": FsCloud;
+  "ossys:fs/cloud@0.4.2": FsCloud;
   "ossys:fs/cloud@0.0": FsCloud;
   "ossys:fs/cloud@0.1": FsCloud;
   "ossys:fs/cloud@0.2": FsCloud;
@@ -3804,7 +3804,7 @@ export interface InterfaceMap {
 /** Maps full interface ids to the type a module implements to export them. */
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
-  "ossys:fs/cloud@0.4.0": FsCloudImpl;
+  "ossys:fs/cloud@0.4.2": FsCloudImpl;
   "ossys:desktop/wimp@0.36.0": DesktopWimpImpl;
   "ossys:fs/types@0.9.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.9.0": FsFileswitchImpl;

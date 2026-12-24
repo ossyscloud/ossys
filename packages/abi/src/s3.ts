@@ -32,14 +32,20 @@ export interface S3Settings {
   style: "path" | "virtual";
   keyId: string;
   secret: string;
-  /** Whether the bucket honours If-Match and If-None-Match on writes (found by Test; absent: tried, and given up if refused). */
+  /** Whether the bucket honours both If-Match and If-None-Match on writes (what Test found before it told them apart). */
   conditional?: boolean;
+  /** Whether it honours If-Match (an update on the revision it was made from) and If-None-Match: * (a new file), each as Test found (absent: tried, and given up if refused). */
+  ifMatch?: boolean;
+  ifNoneMatch?: boolean;
   /** The preset chosen in Configure (b2, r2, aws, wasabi, hetzner, scaleway, other): only for what is said. */
   preset?: string;
 }
 
-/** The settings from their JSON (the page hands them to CloudFS as a token), or why not. */
-export function parseS3Settings(text: string): S3Settings | string {
+/**
+ * The settings from their JSON (the page hands them to CloudFS as a token), or why not. `refused`: origins that may not
+ * be the endpoint (the site's own and its sandbox's: a bucket's requests are never sent there).
+ */
+export function parseS3Settings(text: string, refused: readonly string[] = []): S3Settings | string {
   let o: Record<string, unknown>;
   try { o = JSON.parse(text) as Record<string, unknown>; } catch { return "the bucket's settings are not readable"; }
   const str = (k: string) => typeof o[k] === "string" ? (o[k] as string).trim() : "";
@@ -48,6 +54,7 @@ export function parseS3Settings(text: string): S3Settings | string {
   try { url = new URL(endpoint); } catch { return "the endpoint is an address such as https://s3.example.com"; }
   if (url.protocol !== "https:" && !(url.protocol === "http:" && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname))) return "the endpoint begins with https://";
   if (url.pathname !== "/" || url.search || url.username) return "the endpoint is a host alone, such as https://s3.example.com";
+  if (refused.includes(url.origin)) return "the endpoint is a storage provider's address, not this site's own";
   const bucket = str("bucket"), region = str("region") || "us-east-1", keyId = str("keyId"), secret = typeof o.secret === "string" ? o.secret : "";
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket)) return "the bucket's name (3 to 63 small letters, digits, dots and dashes)";
   if (!/^[\w-]+$/.test(region)) return "the region, such as us-east-1 or auto";
@@ -55,7 +62,8 @@ export function parseS3Settings(text: string): S3Settings | string {
   if (!secret) return "the secret key";
   const prefix = str("prefix").split("/").filter((p) => p && p !== "." && p !== "..").join("/");
   const style = o.style === "virtual" ? "virtual" : "path";
-  return { endpoint: url.origin, region, bucket, prefix, style, keyId, secret, ...(typeof o.conditional === "boolean" ? { conditional: o.conditional } : {}), ...(str("preset") ? { preset: str("preset") } : {}) };
+  const flag = (k: string) => typeof o[k] === "boolean" ? { [k]: o[k] as boolean } : {};
+  return { endpoint: url.origin, region, bucket, prefix, style, keyId, secret, ...flag("conditional"), ...flag("ifMatch"), ...flag("ifNoneMatch"), ...(str("preset") ? { preset: str("preset") } : {}) };
 }
 
 // --- Signature Version 4 ---------------------------------------------------------------------------------------
@@ -156,7 +164,9 @@ const base64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 
 // --- XML, the little S3 answers with (no DOMParser in a worker) --------------------------------------------------
 
-const unxml = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, e: string) => e[0] === "#" ? String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" } as Record<string, string>)[e.toLowerCase()]!);
+// (A numeric reference beyond Unicode, or to a surrogate, is U+FFFD rather than a RangeError that would fail a whole listing.)
+const codePoint = (n: number) => (Number.isInteger(n) && n >= 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : "\ufffd");
+const unxml = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, e: string) => e[0] === "#" ? codePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" } as Record<string, string>)[e.toLowerCase()]!);
 const xmlEsc = (s: string) => s.replace(/[&<>"']/g, (c) => `&${({ "&": "amp", "<": "lt", ">": "gt", '"': "quot", "'": "apos" } as Record<string, string>)[c]};`);
 const tag = (xml: string, name: string) => { const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(xml); return m ? unxml(m[1]!) : undefined; };
 const tags = (xml: string, name: string) => [...xml.matchAll(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`, "g"))].map((m) => m[1]!);
@@ -179,7 +189,9 @@ const CALL_MS = 60_000;
 const HOLD_FIRST_MS = 60_000, HOLD_MOST_MS = 60 * 60_000;
 
 /** What the user is told when the browser could read no answer at all (fetch's TypeError): offline, a wrong endpoint, or no CORS rule for this site. */
-export const S3_UNREACHED = "the bucket could not be reached: this computer is offline, the endpoint is wrong, or the bucket does not allow this site (add the CORS rule Configure shows)";
+export const S3_UNREACHED = "the bucket could not be reached: this computer is offline, the endpoint or region is wrong, or the bucket does not allow this site (add the CORS rule Configure shows)";
+/** A HEAD refused (403, or 400) says nothing of why, having no body: the look is made again as a listing, whose refusal does. */
+const HEAD_REFUSED = "head/refused";
 
 /** A refusal from S3 as CloudFS's words; `over` marks the storage being full or over a cap (held, tried again later). */
 interface Refusal { kind: CloudError["kind"]; summary: string; over?: boolean; reads?: boolean; skew?: number }
@@ -192,7 +204,7 @@ export function s3Refusal(status: number, code: string, message: string, bucket:
     return { kind: "call", summary: `clock: this computer's clock is too far from the bucket's (${said}): set the clock right`, ...(Number.isFinite(server) ? { skew: server - now } : {}) };
   }
   if (code === "InvalidAccessKeyId" || code === "SignatureDoesNotMatch" || code === "InvalidToken" || code === "ExpiredToken") return { kind: "auth", summary: `key: the key is not accepted (${code}): check the access key id and the secret key` };
-  if (code === "AuthorizationHeaderMalformed" || code === "IllegalLocationConstraintException" || code === "PermanentRedirect") return { kind: "auth", summary: `region: the region or the endpoint is not the bucket's (${said})` };
+  if (code === "AuthorizationHeaderMalformed" || code === "IllegalLocationConstraintException" || code === "PermanentRedirect" || code === "TemporaryRedirect") return { kind: "auth", summary: `region: the region or the endpoint is not the bucket's (${said})` };
   if (code === "NoSuchBucket") return { kind: "auth", summary: `bucket: there is no bucket named ${bucket} at this endpoint` };
   // (A download cap holds reads alone: what is saved still goes, and what this browser keeps can still be read.)
   if (/download/i.test(message) && /cap|quota|exceed|limit/i.test(`${code} ${message}`) && (status === 403 || status === 429 || status === 503)) return { kind: "busy", summary: `download_limit: the storage's download limit for today is reached (${said})`, over: true, reads: true };
@@ -203,6 +215,17 @@ export function s3Refusal(status: number, code: string, message: string, bucket:
   if (code === "AccessDenied" || status === 403) return { kind: "call", summary: `no_write_permission: the key may not do this (${said}); a key limited to this bucket needs listing, reading, writing and deleting` };
   if (code === "EntityTooLarge") return { kind: "call", summary: `path/insufficient_space: ${said}` };
   return { kind: "call", summary: said };
+}
+
+/**
+ * An error S3 put in a 200's body (CopyObject, CompleteMultipartUpload): as the status it stands for. InternalError,
+ * SlowDown and ServiceUnavailable are busy (tried again later, never a refusal that drops a change).
+ */
+function bodyError(xml: string, bucket: string, who: string): CloudError {
+  const code = tag(xml, "Code") ?? "", message = tag(xml, "Message") ?? "";
+  const status = code === "SlowDown" || code === "ServiceUnavailable" ? 503 : code === "InternalError" || !code ? 500 : 400;
+  const r = s3Refusal(status, code, message, bucket);
+  return new CloudError(r.kind === "busy" || status >= 500 ? "busy" : r.kind, r.summary, status, who);
 }
 
 type Answer = { res: Response; text: string };
@@ -226,8 +249,9 @@ export class S3Bucket implements CloudProvider {
   /** Over its download limit: no object is read before this (lists, writes and deletes still go); why. */
   #readsHeldUntil = 0;
   #readsHeldWhy = "";
-  /** Conditional writes: as Test found, else tried until the bucket refuses the headers. */
-  #conditional: boolean | null = null;
+  /** Conditional writes, each header apart: as Test found, else tried until the bucket refuses the header. */
+  #ifMatch: boolean | null = null;
+  #ifNoneMatch: boolean | null = null;
   /** DeleteObjects refused by this bucket: deletes go one at a time. */
   #multiDelete = true;
   /** Sync now: the bucket is asked again at once, whatever the pause after a cap (the next refusal starts another). */
@@ -248,7 +272,8 @@ export class S3Bucket implements CloudProvider {
     const s = parseS3Settings(text);
     if (typeof s === "string") throw new CloudError("auth", `settings: ${s}`, 0, this.name);
     this.#parsed = { text, s };
-    this.#conditional = s.conditional ?? this.#conditional;
+    this.#ifMatch = s.ifMatch ?? s.conditional ?? this.#ifMatch;
+    this.#ifNoneMatch = s.ifNoneMatch ?? s.conditional ?? this.#ifNoneMatch;
     return s;
   }
   /** The key of a path ("" the prefix itself; `dir`: with the slash a directory's marker and listing take). */
@@ -274,9 +299,11 @@ export class S3Bucket implements CloudProvider {
     const reading = (method === "GET" || method === "HEAD") && key !== "" && !o.query?.length;
     if (reading && this.#now() < this.#readsHeldUntil) throw new CloudError("busy", this.#readsHeldWhy, 0, this.name);
     const url = new URL(s.endpoint);
-    const host = s.style === "virtual" ? `${s.bucket}.${url.host}` : url.host;
+    // (A bucket with a dot in its name goes path-style: `my.bucket.host` is not covered by the host's wildcard certificate.)
+    const virtual = s.style === "virtual" && !s.bucket.includes(".");
+    const host = virtual ? `${s.bucket}.${url.host}` : url.host;
     // (The bucket itself, for a listing or DeleteObjects: "/bucket" path-style, "/" virtual-hosted.)
-    const path = s.style === "virtual" ? `/${uriEncode(key, true)}` : key ? `/${s.bucket}/${uriEncode(key, true)}` : `/${s.bucket}`;
+    const path = virtual ? `/${uriEncode(key, true)}` : key ? `/${s.bucket}/${uriEncode(key, true)}` : `/${s.bucket}`;
     const query = o.query ?? [];
     const body = o.body;
     const payloadHash = await sha256Hex(body ?? new Uint8Array(0));
@@ -291,8 +318,10 @@ export class S3Bucket implements CloudProvider {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<never>((_, no) => { timer = setTimeout(() => { stop.abort(); no(new Error("no answer")); }, CALL_MS + (body?.length ?? 0) / 20); });
         try {
-          // (No host header: the browser sets it, as signed.)
-          res = await Promise.race([this.#fetch(target, { method, headers, ...(body ? { body: body as Uint8Array<ArrayBuffer> } : {}), signal: stop.signal }), late]);
+          // (No host header: the browser sets it, as signed. No cookie or other credential of this site's goes with it, no
+          // answer comes from the browser's cache, which could be an object's old ETag, and a redirect is not followed:
+          // it means the endpoint or the region is not the bucket's.)
+          res = await Promise.race([this.#fetch(target, { method, headers, ...(body ? { body: body as Uint8Array<ArrayBuffer> } : {}), signal: stop.signal, credentials: "omit", cache: "no-store", redirect: "manual" }), late]);
         } finally { clearTimeout(timer); }
       } catch {
         throw new CloudError("offline", S3_UNREACHED, 0, this.name);
@@ -301,6 +330,15 @@ export class S3Bucket implements CloudProvider {
         this.#holdMs = HOLD_FIRST_MS;
         return { res, text: "" };
       }
+      if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+        throw new CloudError("auth", `region: the bucket answered from another address (a redirect): the endpoint or the region is not the bucket's`, res.status, this.name);
+      }
+      // (Where the CORS rule exposes it, the bucket's own region: said when it is not the one given.)
+      const region = res.headers.get("x-amz-bucket-region");
+      if (region && region !== s.region && (res.status === 301 || res.status === 400 || res.status === 403)) {
+        throw new CloudError("auth", `region: the bucket is in the region ${region}, not ${s.region}: set the region to ${region}`, res.status, this.name);
+      }
+      if (method === "HEAD" && (res.status === 403 || res.status === 400)) throw new CloudError("call", HEAD_REFUSED, res.status, this.name);
       const text = method === "HEAD" ? "" : await res.text().catch(() => "");
       const r = s3Refusal(res.status, tag(text, "Code") ?? "", tag(text, "Message") ?? "", s.bucket, tag(text, "ServerTime"), this.#now() + this.#skew);
       if (r.skew !== undefined && !skewTried) { skewTried = true; this.#skew += r.skew; this.onNote?.(`the bucket's clock and this computer's differ by ${Math.round(r.skew / 1000)} s: requests are dated by the bucket's`); continue; }
@@ -392,20 +430,29 @@ export class S3Bucket implements CloudProvider {
       data = new Uint8Array(size);
       for (let at = 0, i = 0; i < pieces.length; at += pieces[i]!.length, i++) data.set(pieces[i]!, at);
     } else data = new Uint8Array(await res.arrayBuffer());
+    // (A gateway that passed over the Range gives the whole object: the slice asked for is cut from it.)
+    if (start !== undefined && res.status === 200) data = data.slice(start, end !== undefined ? end : undefined);
     const etag = etagOf(res.headers.get("ETag"));
     if (!etag || start !== undefined) return { data, entry: null };
     return { data, entry: { tag: "file", path, name: path.slice(path.lastIndexOf("/") + 1), rev: etag, hash: etag, size: data.length, modified: Date.parse(res.headers.get("Last-Modified") ?? "") || this.#now() } };
   }
 
-  /** The object's ETag now (null: none). */
+  /**
+   * The object's ETag now (null: none). A HEAD refused says nothing of why (it has no body): a cap reached (Backblaze
+   * B2's 403), a clock that differs or a key that may not read look alike. So it is asked again as a listing of that one
+   * key, whose refusal is read as any other (a cap holds what waits, and it is tried again later), and whose answer, if
+   * the listing is allowed, does as well.
+   */
   async #head(key: string): Promise<{ etag: string; size: number; modified: number } | null> {
     try {
       const { res } = await this.#call("HEAD", key);
       return { etag: etagOf(res.headers.get("ETag")), size: Number(res.headers.get("Content-Length") ?? 0), modified: Date.parse(res.headers.get("Last-Modified") ?? "") || 0 };
     } catch (e) {
       if (e instanceof CloudError && e.kind === "call" && e.summary === "path/not_found") return null;
-      throw e;
+      if (!(e instanceof CloudError && e.summary === HEAD_REFUSED)) throw e;
     }
+    const f = (await this.#list(key, false, 1)).files.find((x) => x.key === key);
+    return f ? { etag: f.etag, size: f.size, modified: f.modified } : null;
   }
 
   async metadata(path: string): Promise<CloudEntry | null> {
@@ -418,32 +465,41 @@ export class S3Bucket implements CloudProvider {
 
   // --- Writing ---
 
-  /** Whether a write may carry If-Match / If-None-Match here (null: not known yet: tried). */
-  get conditional(): boolean | null { return this.#conditional; }
-  #noConditions(why: string): void {
-    if (this.#conditional === false) return;
-    this.#conditional = false;
-    this.onNote?.(`the bucket refuses conditional writes (${why}): each write asks for the object's tag first, so a change made elsewhere in that moment can be overwritten`);
+  /** Whether a write may carry If-Match, and If-None-Match, here (null: not known yet: tried). */
+  get ifMatch(): boolean | null { return this.#ifMatch; }
+  get ifNoneMatch(): boolean | null { return this.#ifNoneMatch; }
+  #noConditions(header: "If-Match" | "If-None-Match", why: string): void {
+    if ((header === "If-Match" ? this.#ifMatch : this.#ifNoneMatch) === false) return;
+    if (header === "If-Match") this.#ifMatch = false; else this.#ifNoneMatch = false;
+    this.onNote?.(`the bucket refuses ${header} on writes (${why}): such a write asks for the object's tag first, so a change made elsewhere in that moment can be overwritten`);
   }
   /** A refusal of the conditional headers themselves (not a condition unmet): NotImplemented, or a header said to be wrong. */
   static #refusesHeaders(e: unknown): boolean {
     return e instanceof CloudError && e.kind === "call" && (e.status === 501 || (e.status === 400 && /If-None-Match|If-Match|header|NotImplemented|InvalidArgument|InvalidRequest/i.test(e.summary)));
   }
 
-  /** A PutObject (or `send`'s own write) on the condition asked: by the headers where the bucket honours them, else by a look just before. */
+  /**
+   * A PutObject (or `send`'s own write) on the condition asked: by the header where the bucket honours it, else by a look
+   * just before. An update of an object no longer there (deleted elsewhere: Amazon S3 answers an If-Match with 404) is
+   * `path/conflict/gone`, a conflict like any other, never a refusal: the caller saves the bytes again as a new file.
+   */
   async #conditionally<T>(key: string, cond: { match?: string; none?: boolean }, send: (headers: Record<string, string>) => Promise<T>): Promise<T> {
     if (!cond.match && !cond.none) return send({});
-    if (this.#conditional !== false) {
+    const header = cond.match ? "If-Match" : "If-None-Match";
+    if ((cond.match ? this.#ifMatch : this.#ifNoneMatch) !== false) {
       try {
         return await send(cond.match ? { "if-match": `"${cond.match}"` } : { "if-none-match": "*" });
       } catch (e) {
+        if (cond.match && e instanceof CloudError && e.kind === "call" && e.summary === "path/not_found") throw new CloudError("call", "path/conflict/gone", 412, this.name);
         if (!S3Bucket.#refusesHeaders(e)) throw e;
-        this.#noConditions(e instanceof CloudError ? e.summary : String(e));
+        this.#noConditions(header, e instanceof CloudError ? e.summary : String(e));
       }
     }
     // (No conditional write here: the object is looked at first, and the moment between is a window.)
     const now = await this.#head(key);
-    if (cond.none ? now !== null : now?.etag !== cond.match) throw new CloudError("call", "path/conflict/file", 412, this.name);
+    if (cond.none && now !== null) throw new CloudError("call", "path/conflict/file", 412, this.name);
+    if (cond.match && now === null) throw new CloudError("call", "path/conflict/gone", 412, this.name);
+    if (cond.match && now!.etag !== cond.match) throw new CloudError("call", "path/conflict/file", 412, this.name);
     return send({});
   }
 
@@ -455,13 +511,19 @@ export class S3Bucket implements CloudProvider {
       const at = i === 0 ? path : `${stem} (${i})${ext}`;
       const key = this.#key(s, at);
       const cond = typeof mode === "object" ? { match: mode.update } : mode === "add" ? { none: true } : {};
+      let etag: string;
       try {
-        const etag = await this.#conditionally(key, cond, (headers) => data.length <= S3_SINGLE ? this.#put(key, data, headers) : this.#multipart(key, data, headers, sent));
-        sent?.(data.length);
-        return { tag: "file", path: at, name: at.slice(at.lastIndexOf("/") + 1), rev: etag, hash: etag, size: data.length, modified };
+        etag = await this.#conditionally(key, cond, (headers) => data.length <= S3_SINGLE ? this.#put(key, data, headers) : this.#multipart(key, data, headers, sent));
       } catch (e) {
-        if (!(autorename && mode === "add" && e instanceof CloudError && e.summary === "path/conflict/file") || i > 100) throw e;
+        // (Refused on its condition, but what is there now is these very bytes: an earlier try of this write was stored,
+        // its answer lost, and a retry met it. Saved, not a conflict, and no copy is made of it.)
+        const mine = e instanceof CloudError && e.summary === "path/conflict/file" && data.length <= S3_SINGLE ? await this.#head(key).catch(() => null) : null;
+        if (mine && mine.etag === hex(md5(data))) etag = mine.etag;
+        else if (!(autorename && mode === "add" && e instanceof CloudError && e.summary === "path/conflict/file") || i > 100) throw e;
+        else continue;
       }
+      sent?.(data.length);
+      return { tag: "file", path: at, name: at.slice(at.lastIndexOf("/") + 1), rev: etag, hash: etag, size: data.length, modified };
     }
   }
 
@@ -488,16 +550,26 @@ export class S3Bucket implements CloudProvider {
         sent?.(Math.min(data.length, at + part));
       }
       const body = enc.encode(`<CompleteMultipartUpload>${etags.map((e, i) => `<Part><PartNumber>${i + 1}</PartNumber><ETag>"${xmlEsc(e)}"</ETag></Part>`).join("")}</CompleteMultipartUpload>`);
-      const { res } = await this.#call("POST", key, { query: [["uploadId", id]], headers: { "content-type": "application/xml", ...headers }, body });
+      let res: Response;
+      try {
+        ({ res } = await this.#call("POST", key, { query: [["uploadId", id]], headers: { "content-type": "application/xml", ...headers }, body }));
+      } catch (e) {
+        if (!(e instanceof CloudError && e.kind === "call" && e.summary === "path/not_found")) throw e;
+        // (NoSuchUpload: a completion tried again after a server's error whose first try was made. The object there is
+        // this upload if its tag is the one S3 gives these parts; else the upload is begun again, later: never a refusal.)
+        const expected = `${hex(md5(new Uint8Array(etags.flatMap((t) => (t.match(/../g) ?? []).map((b) => parseInt(b, 16))))))}-${etags.length}`;
+        const now = await this.#head(key).catch(() => null);
+        if (now?.etag === expected) return expected;
+        throw new CloudError("busy", "the multipart upload was lost by the bucket: it is sent again", 503, this.name);
+      }
       const xml = await res.text();
       // (S3 may answer 200 and say the error in the body.)
-      if (/<Error>/.test(xml)) {
-        const r = s3Refusal(500, tag(xml, "Code") ?? "", tag(xml, "Message") ?? "", "");
-        throw new CloudError(r.kind === "busy" ? "busy" : "call", r.summary, 0, this.name);
-      }
+      if (/<Error>/.test(xml)) throw bodyError(xml, "", this.name);
       return etagOf(tag(xml, "ETag")) || etagOf(res.headers.get("ETag"));
     } catch (e) {
       await this.#call("DELETE", key, { query: [["uploadId", id]] }).catch(() => {});
+      // (A part's NoSuchUpload: the upload was ended elsewhere. Sent again later, never taken for the object being gone.)
+      if (e instanceof CloudError && e.kind === "call" && e.summary === "path/not_found") throw new CloudError("busy", "the multipart upload was ended by the bucket: it is sent again", 503, this.name);
       throw e;
     }
   }
@@ -548,6 +620,10 @@ export class S3Bucket implements CloudProvider {
       return;
     }
     const under = await this.#list(`${key}/`, false);
+    // (Never what the folder holds that OSSys does not show, keys with an empty, "." or ".." part written by another
+    // tool: they were not seen, so not chosen to go. The folder is kept, and shown again.)
+    const hidden = under.files.filter((f) => f.key !== `${key}/` && this.#path(s, f.key) === null);
+    if (hidden.length) throw new CloudError("call", `path/hidden: it holds ${hidden.length} object${hidden.length === 1 ? "" : "s"} OSSys does not show (such as ${hidden[0]!.key}), written by another tool`, 409, this.name);
     await this.#deleteKeys(under.files.length ? [...under.files.map((f) => f.key), ...(under.files.some((f) => f.key === `${key}/`) ? [] : [`${key}/`])] : [key, `${key}/`]);
   }
 
@@ -588,10 +664,7 @@ export class S3Bucket implements CloudProvider {
     const s = await this.#s();
     const { res } = await this.#call("PUT", to, { headers: { "x-amz-copy-source": `/${s.bucket}/${uriEncode(from, true)}` } });
     const xml = await res.text();
-    if (/<Error>/.test(xml)) {
-      const r = s3Refusal(500, tag(xml, "Code") ?? "", tag(xml, "Message") ?? "", s.bucket);
-      throw new CloudError(r.kind === "busy" ? "busy" : "call", r.summary, 0, this.name);
-    }
+    if (/<Error>/.test(xml)) throw bodyError(xml, s.bucket, this.name);
     return etagOf(tag(xml, "ETag"));
   }
 
@@ -642,18 +715,23 @@ export class S3Bucket implements CloudProvider {
 
 // --- Test, and the CORS rule -----------------------------------------------------------------------------------
 
-/** What Test found: whether the bucket can be used, what to say, and whether writes can be conditional. */
-export interface S3Probe { ok: boolean; report: string; conditional: boolean }
+/** What Test found: whether the bucket can be used, what to say, and which conditional writes it honours. */
+export interface S3Probe { ok: boolean; report: string; conditional: boolean; ifMatch: boolean; ifNoneMatch: boolean }
 
 /**
- * Test: a signed listing, then a small object written (If-None-Match), written again on the same condition (which must
- * be refused: that is how conditional writes are found), and deleted. What goes wrong is said as exactly as S3 says it.
+ * Test: a signed listing, then a small object written (If-None-Match: *), written again on the same condition (which
+ * must be refused: so If-None-Match is found honoured), written on If-Match with a tag it does not have (which must be
+ * refused too: so If-Match is), and deleted. Each condition is kept apart: a bucket may honour one and pass over the
+ * other, and a write uses the look before it for whichever is not honoured. (The condition on completing a multipart
+ * upload, files over 16 MiB, is taken to follow If-Match's and If-None-Match's: trying it would cost a 5 MiB part.)
+ * What goes wrong is said as exactly as S3 says it.
  */
-export async function probeBucket(fetch: Fetch, settings: string, now: () => number = Date.now): Promise<S3Probe> {
-  const parsed = parseS3Settings(settings);
-  if (typeof parsed === "string") return { ok: false, report: `Not tried: ${parsed}, please.`, conditional: false };
+export async function probeBucket(fetch: Fetch, settings: string, now: () => number = Date.now, refused: readonly string[] = []): Promise<S3Probe> {
+  const no = { ok: false, conditional: false, ifMatch: false, ifNoneMatch: false };
+  const parsed = parseS3Settings(settings, refused);
+  if (typeof parsed === "string") return { ...no, report: `Not tried: ${parsed}, please.` };
   const notes: string[] = [];
-  const b = new S3Bucket(fetch, async () => JSON.stringify({ ...parsed, conditional: true }), async () => {}, now);
+  const b = new S3Bucket(fetch, async () => JSON.stringify({ ...parsed, conditional: undefined, ifMatch: undefined, ifNoneMatch: undefined }), async () => {}, now);
   b.onNote = (n) => notes.push(n);
   const says = (e: unknown) => {
     const s = e instanceof CloudError ? e.summary : String(e);
@@ -662,40 +740,48 @@ export async function probeBucket(fetch: Fetch, settings: string, now: () => num
   };
   try { await b.listDir(""); } catch (e) {
     if (e instanceof CloudError && e.kind === "offline") {
-      return { ok: false, conditional: false, report: `No answer the browser could read from ${parsed.endpoint}. If you are online and the endpoint is right, the bucket does not allow this site: add the CORS rule below to the bucket, then Test again.` };
+      return { ...no, report: `No answer the browser could read from ${parsed.endpoint}. If you are online, either the endpoint or the region is not the bucket's (a bucket asked at the wrong region's address answers without this site's CORS rule), or the bucket does not allow this site: add the CORS rule below to the bucket, check the endpoint and region, then Test again.` };
     }
-    return { ok: false, conditional: false, report: `Listing the bucket failed: ${says(e)}.` };
+    return { ...no, report: `Listing the bucket failed: ${says(e)}.` };
   }
   const probe = `/.ossys-test-${crypto.getRandomValues(new Uint32Array(2)).join("")}`;
-  let conditional = true;
+  let ignoresNone = false, ignoresMatch = false;
   try {
     try { await b.upload(probe, enc.encode("OSSys's test of this bucket: deleted at once.\n"), "add", now()); } catch (e) {
       if (e instanceof CloudError && e.summary.startsWith("cors:")) throw e;
-      if (e instanceof CloudError && e.kind === "call" && e.summary.startsWith("no_write_permission")) return { ok: false, conditional: false, report: `Listing works, but writing failed: ${says(e)}.` };
+      if (e instanceof CloudError && e.kind === "call" && e.summary.startsWith("no_write_permission")) return { ...no, report: `Listing works, but writing failed: ${says(e)}.` };
       throw e;
     }
-    if (b.conditional === false) conditional = false;
-    else {
+    if (b.ifNoneMatch !== false) {
       try {
         await b.upload(probe, enc.encode("again\n"), "add", now());
         // (Written again although it was there: the condition is passed over.)
-        conditional = false;
-        notes.push("the bucket ignores If-None-Match: each write asks for the object's tag first, so a change made elsewhere in that moment can be overwritten");
+        ignoresNone = true;
+        notes.push("the bucket ignores If-None-Match: a new file's write asks first whether the name is taken, so one made elsewhere in that moment can be overwritten");
       } catch (e) {
         if (!(e instanceof CloudError && e.summary === "path/conflict/file")) throw e;
       }
-      if ((b.conditional as boolean | null) === false) conditional = false;
+    }
+    try {
+      await b.upload(probe, enc.encode("If-Match, on a tag it does not have\n"), { update: "0".repeat(32) }, now());
+      // (Written over although its tag was another: If-Match is passed over.)
+      ignoresMatch = true;
+      notes.push("the bucket ignores If-Match: an update asks for the object's tag first, so a change made elsewhere in that moment can be overwritten");
+    } catch (e) {
+      if (!(e instanceof CloudError && e.summary === "path/conflict/file")) throw e;
     }
   } catch (e) {
     await b.remove(probe, null).catch(() => {});
-    return { ok: false, conditional: false, report: `Listing works, but writing a test object failed: ${says(e)}.` };
+    return { ...no, report: `Listing works, but writing a test object failed: ${says(e)}.` };
   }
+  const ifNoneMatch = b.ifNoneMatch !== false && !ignoresNone, ifMatch = b.ifMatch !== false && !ignoresMatch, conditional = ifMatch && ifNoneMatch;
   try { await b.remove(probe, null); } catch (e) {
-    return { ok: false, conditional, report: `Listing and writing work, but deleting the test object (${probe.slice(1)}) failed: ${says(e)}. Delete it by hand.` };
+    return { ok: false, conditional, ifMatch, ifNoneMatch, report: `Listing and writing work, but deleting the test object (${probe.slice(1)}) failed: ${says(e)}. Delete it by hand.` };
   }
-  const how = conditional ? "Conditional writes: yes (a change made elsewhere is never overwritten: both are kept)."
-    : "Conditional writes: no (OSSys looks at each object just before writing it; a change made elsewhere in that moment can be overwritten).";
-  return { ok: true, conditional, report: `It works: the bucket was listed, and a test object written and deleted. ${how}${notes.length ? ` Note: ${notes.join("; ")}.` : ""}` };
+  const how = conditional ? "Conditional writes: yes, both If-Match and If-None-Match (a change made elsewhere is never overwritten: both are kept)."
+    : !ifMatch && !ifNoneMatch ? "Conditional writes: no (OSSys looks at each object just before writing it; a change made elsewhere in that moment can be overwritten)."
+    : `Conditional writes: ${ifMatch ? "If-Match" : "If-None-Match"} only (for ${ifMatch ? "a new file" : "an update"}, OSSys looks just before writing; a change made elsewhere in that moment can be overwritten).`;
+  return { ok: true, conditional, ifMatch, ifNoneMatch, report: `It works: the bucket was listed, and a test object written and deleted. ${how}${notes.length ? ` Note: ${notes.join("; ")}.` : ""}` };
 }
 
 /** The presets Configure offers, the endpoint pattern each fills ({region}, {account}), its addressing, and how its CORS rule is set. */
@@ -717,15 +803,20 @@ export const S3_PRESETS: Record<string, { name: string; endpoint: string; region
 };
 
 /**
- * The CORS rule the bucket needs for this site, in the form the preset's provider takes (S3's, which R2 and the others
- * take too; B2's own). Exposed: ETag alone, which is all OSSys reads beyond what a browser always lets it read.
+ * The headers OSSys sends that a browser asks the bucket about first (a preflight), named one by one: a provider that
+ * answers a rule's `*` with a literal `*` does not cover Authorization by it (the Fetch standard's rule).
  */
+export const S3_CORS_HEADERS = ["authorization", "content-type", "content-md5", "range", "if-match", "if-none-match", "x-amz-date", "x-amz-content-sha256", "x-amz-copy-source"];
+/** What OSSys reads of an answer beyond what a browser always lets it: the tag, and what a refusal or a range tells. */
+export const S3_CORS_EXPOSED = ["ETag", "Content-Range", "Retry-After", "x-amz-bucket-region", "x-amz-request-id"];
+
+/** The CORS rule the bucket needs for this site, in the form the preset's provider takes (S3's, which R2 and the others take too; B2's own). */
 export function s3CorsRule(origin: string, preset: string): string {
   const form = S3_PRESETS[preset]?.cors ?? "s3";
   if (form === "b2") {
-    return JSON.stringify([{ corsRuleName: "ossys", allowedOrigins: [origin], allowedOperations: ["s3_get", "s3_head", "s3_put", "s3_post", "s3_delete"], allowedHeaders: ["*"], exposeHeaders: ["ETag"], maxAgeSeconds: 3600 }], null, 2);
+    return JSON.stringify([{ corsRuleName: "ossys", allowedOrigins: [origin], allowedOperations: ["s3_get", "s3_head", "s3_put", "s3_post", "s3_delete"], allowedHeaders: S3_CORS_HEADERS, exposeHeaders: S3_CORS_EXPOSED, maxAgeSeconds: 3600 }], null, 2);
   }
-  return JSON.stringify([{ AllowedOrigins: [origin], AllowedMethods: ["GET", "HEAD", "PUT", "POST", "DELETE"], AllowedHeaders: ["*"], ExposeHeaders: ["ETag"], MaxAgeSeconds: 3600 }], null, 2);
+  return JSON.stringify([{ AllowedOrigins: [origin], AllowedMethods: ["GET", "HEAD", "PUT", "POST", "DELETE"], AllowedHeaders: S3_CORS_HEADERS, ExposeHeaders: S3_CORS_EXPOSED, MaxAgeSeconds: 3600 }], null, 2);
 }
 
 /** Who the bucket is, for the cache's directory and for messages. */

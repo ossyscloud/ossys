@@ -9,6 +9,7 @@ import { noticesPlugins } from "../sandbox/notices.ts";
 // (The build number OSSys's version carries as `_<n>`, computed where the image builder computes it.)
 import { buildNumber } from "../image/src/version.ts";
 import { formatGroups, groupsWithoutGate } from "../abi/src/owners.ts";
+import { CHANGELOG_OFFLINE, CHANGELOG_POLICY, changelogHtml } from "./changelog.ts";
 
 // Every response must carry these, or SharedArrayBuffer is unavailable.
 // In production the site's web server must send the same (public/_headers lists them for hosts that read one).
@@ -111,6 +112,8 @@ function image(): Plugin {
 //     page boots without asking it.
 //   - /oauth/ (where sign-in pages send the browser back) is left alone as well: offline,
 //     the kept page must never stand in for it (it would boot a second OSSys in that tab).
+//   - What's new (/changelog.html) is not precached, so a version installs and starts offline as before: fetched when
+//     opened, a copy kept in the version's cache, and offline that copy, or a short page saying it is not available.
 //   - A new version never takes over a running session: it waits, installed, until no page of the old one is
 //     left, or until a page asks it to take over at a moment when nothing of OSSys runs. Chromium, replacing the
 //     active worker while a session made process workers, could restart the old one and leave a fetch event of
@@ -126,13 +129,42 @@ function image(): Plugin {
 //     Atomics.wait (a running process always is), and a worker still "activating" holds every fetch it
 //     controls, so a claim landing after the first process started hung the page.
 // Cached responses keep their headers, so the page stays cross-origin isolated offline.
+/**
+ * "What's new" (ADR 0107): `changelog.html`, made from the base's `CHANGELOG.md` (changelog.ts), written into the build
+ * without `## Unreleased`, and made afresh for each request by the dev server, with it. It loads nothing and runs no
+ * script: its own policy allows its inline style alone. Neither precached nor fetched at boot: the service worker
+ * fetches it when it is opened, keeps the copy, and answers from that offline (else with a short page saying so).
+ */
+const CHANGELOG = fileURLToPath(new URL("../../CHANGELOG.md", import.meta.url));
+const changelogPolicy = `${CHANGELOG_POLICY}; frame-ancestors 'none'`;
+function changelog(): Plugin {
+  return {
+    name: "ossys-changelog",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if ((req.url ?? "").split(/[?#]/)[0] !== "/changelog.html") return next();
+        readFile(CHANGELOG, "utf8").then((text) => {
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.setHeader("Cache-Control", "no-cache");
+          res.setHeader("Content-Security-Policy", changelogPolicy);
+          res.end(changelogHtml(text, true));
+        }, () => next());
+      });
+    },
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "changelog.html", source: changelogHtml(readFileSync(CHANGELOG, "utf8"), false) });
+    },
+  };
+}
+
 function serviceWorker(): Plugin {
   return {
     name: "ossys-service-worker",
     apply: "build",
     generateBundle(_options, bundle) {
       // (Not the sandbox's files: they are served by its own origin, whose service worker keeps them.)
-      const files = Object.keys(bundle).filter((f) => !f.startsWith("img/") && !f.startsWith("sandbox/") && f !== "index.html").sort();
+      // (Nor the changelog: it is fetched only when opened, and kept then.)
+      const files = Object.keys(bundle).filter((f) => !f.startsWith("img/") && !f.startsWith("sandbox/") && f !== "index.html" && f !== "changelog.html").sort();
       // (The manifest carried must be the one the page was told of.)
       const carried = bundle["img/manifest.json"];
       const image = carried?.type === "asset" ? createHash("sha256").update(carried.source).digest("hex") : "";
@@ -144,6 +176,8 @@ const FILES = ${JSON.stringify(["/", ...files.map((f) => `/${f}`)])};
 /** The SHA-256 of the image manifest this version was built with ("" for a build with no image), and where it is kept. */
 const IMAGE = "${image}";
 const MANIFEST = "/img/manifest.json?image=" + IMAGE;
+/** What What's new's tab shows offline when no copy was kept. */
+const CHANGELOG_OFFLINE = ${JSON.stringify(CHANGELOG_OFFLINE)};
 
 const hex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -231,6 +265,19 @@ const GATE = /^[/](login|recover|logout|inactive|account|admin|check)$|^[/](enro
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/img/") || url.pathname.startsWith("/oauth/") || GATE.test(url.pathname)) return;
+  // What's new (/changelog.html): from the network, a copy kept; offline the copy, or a page saying it is not to be had.
+  // (Never the kept page, as a navigation would have: it would boot a second OSSys in that tab.)
+  if (url.pathname === "/changelog.html") {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response.ok && response.type === "basic" && !response.redirected) { const copy = response.clone(); void caches.open(CACHE).then((cache) => cache.put("/changelog.html", copy)).catch(() => {}); }
+          return response;
+        })
+        .catch(() => caches.match("/changelog.html", { cacheName: CACHE }).then((hit) => hit ?? new Response(CHANGELOG_OFFLINE, { headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" } }))),
+    );
+    return;
+  }
   if (event.request.mode === "navigate") {
     // The page: fresh if possible, so an update is seen at once; cached if offline. (Only the page
     // itself is kept: a redirect comes back opaque and not ok, and is handed on, not kept.)
@@ -328,7 +375,7 @@ export default defineConfig(({ command }) => {
   // sandbox's files, carried as sandbox/<version>/, have their own.)
   const notices = noticesPlugins("the page", ["packages/desktop"]);
   return {
-    plugins: [image(), sandbox(sandboxBuilt), notices.plugin, serviceWorker(), updatesForTests()],
+    plugins: [image(), sandbox(sandboxBuilt), notices.plugin, changelog(), serviceWorker(), updatesForTests()],
     // (Only a build is tied to an image: the dev server serves whatever `pnpm image` last made. And to a sandbox build.)
     define: {
       "import.meta.env.OSSYS_IMAGE": JSON.stringify(command === "build" ? builtImage() : ""), __OSSYS_BUILD__: JSON.stringify(buildNumber()),

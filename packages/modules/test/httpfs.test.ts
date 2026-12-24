@@ -235,7 +235,7 @@ describe("HttpFs", () => {
  * An image with a program whose start list names `listed` (paths of `files`), served with a delay, counting the requests
  * under way at once and the cache's gets; `along: false` serves it without its list.
  */
-function started(files: Record<string, string>, listed: string[], options: { along?: boolean; refuse?: (path: string) => number } = {}) {
+function started(files: Record<string, string>, listed: string[], options: { along?: boolean; refuse?: (path: string) => number; hang?: (path: string, quiet: boolean) => boolean; aheadTimeout?: number } = {}) {
   const entries = Object.fromEntries(Object.entries(files).map(([p, c]) => [p, { hash: hash(c), size: enc(c).length, mode: 0o644 }]));
   const list = JSON.stringify({ format: 1, blobs: listed.map((p) => [entries[p]!.hash, entries[p]!.size]) });
   const manifest = { format: 5, files: entries, ...(options.along === false ? {} : { along: { [entries["bin/prog"]!.hash.slice(0, 16)]: hash(list) } }) };
@@ -249,6 +249,8 @@ function started(files: Record<string, string>, listed: string[], options: { alo
     const name = path.replace("/img/blobs/", "");
     state.fetched.push(name);
     if (init?.priority === "low") state.quiet.push(name);
+    // (A request that never answers, nor heeds its signal: a connection that died under it.)
+    if (options.hang?.(name, init?.priority === "low")) return new Promise<Response>(() => {});
     state.most = Math.max(state.most, ++state.now);
     await new Promise((r) => setTimeout(r, 5));
     state.now--;
@@ -256,7 +258,7 @@ function started(files: Record<string, string>, listed: string[], options: { alo
     return status !== 200 ? new Response("", { status }) : new Response(blobs.get(name) ?? "");
   }) as typeof fetch;
   const logs: string[] = [];
-  const make = () => new HttpFs({ base: "http://img.test/img/", cache, fetch: fetcher, log: (m) => logs.push(m) });
+  const make = () => new HttpFs({ base: "http://img.test/img/", cache, fetch: fetcher, log: (m) => logs.push(m), ...(options.aheadTimeout ? { aheadTimeout: options.aheadTimeout } : {}) });
   const file = (path: string) => entries[path]!;
   // (Settled once nothing has been under way for 50 ms: between one fetch and the next the lane hashes and asks the cache.)
   const settled = async () => { for (let i = 0, quiet = 0; i < 1000 && quiet < 10; i++) { await new Promise((r) => setTimeout(r, 5)); quiet = state.now > 0 ? 0 : quiet + 1; } };
@@ -304,6 +306,29 @@ describe("start lists", () => {
     await w.settled();
     expect(w.state.most).toBe(AHEAD_AT_ONCE - 1);
     expect(w.state.quiet.length - 1).toBe(Math.floor(AHEAD_BYTES / (250 * 1024)));
+  });
+
+  it("gives up a lane request that hangs: a reader of its blob asks for it itself, at a reader's priority, after a moment; the lane's places come back", async () => {
+    const stuck = hash("small file 0");
+    const w = started({ "bin/prog": "the program", ...small }, listed, { hang: (name, quiet) => quiet && name === stuck, aheadTimeout: 300 });
+    const fs = w.make();
+    await fs.load();
+    await fs.blob(w.file("bin/prog"));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(w.state.quiet).toContain(stuck);
+    // (Before: the reader joined the lane's request and waited as long as it did, here for ever.)
+    const at = Date.now();
+    expect(new TextDecoder().decode(await fs.blob(w.file("usr/f0")))).toBe("small file 0");
+    expect(Date.now() - at).toBeLessThan(250);
+    expect(w.state.fetched.filter((n) => n === stuck)).toHaveLength(2);
+    // Another hangs with no reader: given up in time, its place in the lane free again (before: held for good).
+    const w2 = started({ "bin/prog": "the program", ...small }, listed, { hang: (name, quiet) => quiet && name === stuck, aheadTimeout: 300 });
+    const fs2 = w2.make();
+    await fs2.load();
+    await fs2.blob(w2.file("bin/prog"));
+    await new Promise((r) => setTimeout(r, 450));
+    expect(fs2.underWay).toEqual({ lane: 0, readers: 0 });
+    expect(w2.state.quiet.filter((n) => n !== w2.list).sort()).toEqual(listed.map((p) => w2.file(p).hash).sort());
   });
 
   it("fails silently: a refused blob is not told of, and the reader then asks for it itself and reports as ever", async () => {

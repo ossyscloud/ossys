@@ -1,0 +1,206 @@
+# What's new in OSSys
+
+OSSys is an operating system that runs in a web browser: a desktop in the style of RISC OS, with POSIX programs, bash and the GNU tools, Python and many applications underneath.
+
+The newest release comes first. A "compatibility layer" below means the part of OSSys that lets programs made for another system (Linux on x86-64 PCs, or RISC OS) run unchanged.
+
+## Unreleased
+
+Not yet released. This section is not shown on the public page.
+
+### Desktop
+
+- A Welcome window at the first start explains the mouse buttons, the icon bar, the Filer, connecting your home folder, Apps, the Terminal and Help; Welcome... on the OSSys menu brings it back.
+- Notifications: programs can show a small notice in a corner of the screen, or the browser's own notification while the tab is hidden (if you allow it in Configure). Alarm uses them, failed scheduled tasks report through them, and the `notify-send` command is there for scripts.
+- Every notification names the program that sent it, and the system's own are marked as such. The browser's notifications are limited to three a minute from any one program.
+- Notifications... on the OSSys menu lists the session's last fifty notices.
+- What's new... on the OSSys menu opens these notes in a new browser tab.
+- Edit keeps recovery copies of documents in your home folder that have unsaved changes, while your home folder is kept, and offers to recover them at its next start. Copies belonging to an Edit still running in another browser, or kept with a suspended session, are left alone.
+- AbiWord now saves a backup of documents in your home folder every two minutes into the same recovery folder, and the Filer points you to it after a crash.
+- Submenus stay open while the pointer crosses other entries on its way to them.
+- Opening a new document in Edit while Edit is running uses the Edit that is already open.
+
+### Storage
+
+- An S3-compatible bucket (Backblaze B2, Cloudflare R2, Amazon S3 and others) can hold your home folder, set up in Configure's Storage section.
+- Changes that a storage provider cannot take for now are kept in the browser and sent later, and Configure's Storage section lists them and has a Sync now button. This is on by default for S3 buckets and optional for Dropbox, Google Drive and OneDrive, where it also allows saving while offline.
+- Before your home folder first moves to an S3 bucket that is new to this browser, the page asks you to confirm.
+
+### Applications and tools
+
+- New command-line tools: nano, Perl, jq, bc (with dc), tmux and GNU Screen.
+- NumPy and matplotlib are now in the standard `python`, with figures shown in desktop windows. They are fetched only when first used.
+- On a first visit, programs such as Configure, Edit, Geany and WebDog open a little sooner: the files each needs to start are fetched together rather than one after another.
+- Geany and Mousepad are less than half their former size and open their windows sooner, by a quarter of a second or more on a first start.
+- WebDog lays out large pages much faster, and fills many gaps in layout, styles and scripts: fixed boxes stay put while scrolling, animations are more complete, styles apply to inline SVG pictures, check boxes and radio buttons keep their state as web pages expect, and hidden frames load.
+- Games: Quake II (Yamagi Quake II, with your own game data, and its music from your own tracks), and Vanilla Conquer, which runs the engines of two classic strategy games of 1995 and 1996 with your own game data.
+- Games written with SDL can ask for their window to be scaled to fit.
+
+### Linux programs
+
+- The Linux compatibility layer (offered to users in the `linux` group) now carries a set of ready-to-use tools without needing `apt`: `man` with manual pages, `htop`, and gcc for compiling C, as well as the libraries X programs need.
+- Linux programs can run OSSys's own commands, such as `sed` or `ls`, so their scripts and makefiles work.
+- Linux programs are confined: they, and anything they start, can reach only what the compatibility layer allows.
+- X programs under Linux start in about a tenth of a second instead of a second, using a ready-made font cache.
+
+### RISC OS programs
+
+- The RISC OS compatibility layer (offered to users in the `riscos` group) runs programs much faster: frequently used ARM code is translated as it runs, for both 32-bit and old 26-bit programs.
+- RISC OS programs can print, through the browser's print dialog.
+- Pointer shapes, the desktop font, and text files sent to a running StrongED or Zap, as they are sent to Edit.
+- Zap and !MemNow now run.
+
+### Suspended sessions
+
+- A suspended session's in-memory files, such as those in `/tmp`, are now encrypted where they are kept, as its programs already were.
+- A suspended session also keeps `/run`, and programs' timers, event counters, message queues and semaphores, so programs that use them carry on instead of being started again.
+- Checkpoints write only what has changed since the last one, so a steady checkpoint stores a small fraction of what it did before.
+- What a suspended session keeps of your work (the text in its terminals, their folders, window titles and the commands that ran) is now encrypted as well.
+- A session suspended by an earlier release comes back with its files, windows and layout, its programs started afresh.
+- Suspending without a key (for example, offline or without sign-in) now keeps the session's windows and programs instead of failing, and says which files could not be kept.
+- Programs that load libraries while running (Quake II, for one) now carry on after a resume.
+- Suspending a program with a thread asleep no longer fails from time to time.
+
+### Under the bonnet
+
+- The system's files now show the date the system was built, instead of 1 January 1970.
+- More of what Linux programs expect: `/var`, `/run`, `/etc/localtime`, and time zones by name (`TZ=Europe/London`), following the zone chosen in Configure; event, timer and signal descriptors; message queues and semaphores between processes; resizable pipes; file change times; and very large sparse files in memory.
+- Programs can send UDP to the machine's own address, without the network.
+- Terminal programs can use packet mode on pseudo-terminals.
+- Programs can load libraries while their other threads keep running.
+- The browser's cache of the system no longer grows with every release: files no release needs any more are removed while the desktop is idle.
+- OpenGL programs in Chromium no longer leak memory with each frame.
+
+## 1.3 (14 to 19 December 2026)
+
+### New
+
+- Linux programs: x86-64 Linux programs run through a compatibility layer (offered to users in the `linux` group), with a translator to WebAssembly of OSSys's own. A trimmed Debian system provides their libraries, and `apt` installs Debian's packages into your home folder (where the network relay is available).
+- Archives as folders: double-click a zip or tar file in the Filer to open it as a folder, change it, and have it written back; Extract on its menu unpacks it.
+- RISC OS programs (offered to users in the `riscos` group): RISC OS's own Paint, Draw, WinEd and Edit run on the desktop, with sound, and many more applications start.
+
+### Storage
+
+- Your home folder, and mounted folders, can be kept in Google Drive or OneDrive as well as Dropbox.
+- Dropbox storage is quicker: deletes take effect at once, small files are saved in batches, files are fetched ahead while a folder is read, and the saving notice shows its progress.
+- Copying a file on cloud storage is done by the storage service itself where it can.
+- Programs can serve a folder tree that is then mounted for others to use.
+- Fixes to suspending programs with threads.
+
+### Desktop
+
+- Edit opens text that is not UTF-8 (such as RISC OS's Latin-1) and saves it back unchanged, keeps line endings, and opens BBC BASIC programs as listings, coloured, saving them tokenised again.
+- Sharper icons on dense screens (icons may have double-resolution versions), and a mark on folders where storage is mounted.
+- A small icon size for the Filer.
+- Chinese, Japanese and Korean text and colour emoji, with the fonts fetched only when needed.
+- A mounted or unmounted folder shows at once in open Filer windows.
+- Where the browser has no WebGL 2, graphics fall back to software, and a program that needs OpenGL says why.
+
+### Applications
+
+- X2Go sessions fill their window.
+- WebDog gains canvas, web workers, container queries, MutationObserver and ResizeObserver, web fonts loaded later, better flex and grid layout, and many other fixes.
+
+### Fixes and smaller changes
+
+- Suspend and Resume show a progress bar naming the stage (1.3.4).
+- Configure ▸ Checkpointing gains Default, Cancel and Set, a choice of session to resume at start, and each session's true size (1.3.3).
+- Suspended sessions take less space (compressed), and a checkpoint that has not changed is not written again (1.3.3).
+- Folders from Dropbox, Google Drive or OneDrive can be mounted anywhere, whichever service holds your home folder (1.3.5).
+- A folder on an SSH server can be mounted (from the command line, or as an SSH folder in Configure ▸ Storage), and reconnects by itself after a drop, asking for the password when it must (1.3.5).
+- Storage folders can be connected, disconnected and removed; the Filer has Mount..., Disconnect, and a folder can be added by dragging its icon (1.3.5).
+- Large programs start faster from a cloud or computer folder (1.3.5).
+- OneDrive's files can be read again, and its sign-in always asks which account to use (1.3.5).
+- Ctrl-S saves in Edit, Draw, Paint, WinEd, ResEd and Mail (1.3.5).
+- Alt-T opens a new tab in Terminal and Edit (the browser keeps Ctrl-T) (1.3.5).
+- A program's window can be scaled to fit, keeping its shape, and programs can leave out window furniture they do not need (1.3.5).
+- A Filer window is titled by its directory's own name (1.3.5).
+- Tasks are named after the application they run (1.3.5).
+- Sound for Linux programs (1.3.5).
+- Many fixes that let more Debian programs run, among them `man`, `bash` and Node.js (1.3.5).
+- The RISC OS compatibility layer gains sockets, nested windows, task windows, three mouse buttons, an optional RISC OS desktop font and many smaller fixes (1.3.5).
+- The sound device takes 24-bit and 32-bit samples (1.3.5).
+- Fixes to threads waking for signals and to file writes at an offset (1.3.5).
+- More of the desktop's own programs (Clock, CPU, Volume, Tasks, Storage) carry on exactly after a resume; a shell is suspended even when some of its programs cannot be, and you are told which did not come back as they were (1.3.4).
+- A waiting update is now taken at the next start, whatever sessions are kept (1.3.4).
+- The task list's buttons can take the icon bar's colour or your own, and a new window's button goes last (1.3.3).
+- Applications can be kept resident or not (1.3.2).
+- The task list has its own section in Configure and a Settings entry on its menu, with options for flat buttons, grouped windows, icons only and spacing; a grouped button gives a menu of its windows (1.3.2).
+- A program whose threads change their signal masks together no longer locks up (1.3.1).
+- WebDog lays out pages such as the BBC News front page as other browsers do (flex order, stretched columns, heights) (1.3.1).
+
+## 1.2 (10 to 12 December 2026)
+
+The first releases built from OSSys's public source repositories: the base under the BSD licence, with the parts under other licences (the GNU tools, WebDog, the GTK applications, the games and others) each in a repository of its own.
+
+### Desktop
+
+- Suspend... on the OSSys menu keeps your session under a name, to be resumed at a later start, wherever your home folder is connected. Programs carry on exactly where they were where they can; sessions can be renamed in Configure.
+- Frost, a new optional theme with rounded corners and frosted-glass menus and icon bar.
+- A resumed Terminal window keeps its text's colours and styles.
+
+### Applications
+
+- X2Go lists a server's sessions to resume, suspend or end, and shows the session in a window.
+- Widelands is smaller and handles errors properly.
+- A `lua` command.
+- RISC OS programs (an optional compatibility layer): RISC OS programs and desktop applications such as Paint run in OSSys windows, and can pass files to one another.
+
+### Under the bonnet
+
+- Programs can talk to each other over TCP within OSSys (never reached from outside the browser).
+- Python supports IPv6.
+- Compatibility layers can be added as separate parts, and the programs they run are confined to what each allows.
+- ELinks now uses GnuTLS for secure sites.
+
+### Fixes and smaller changes
+
+- Sharp on high-density screens: drawings, applets, matplotlib figures, X programs, X2Go, WebDog and the media player (1.2.1).
+- The busy indicator shows while a program is fetched for its first run (1.2.1).
+- Images, a new picture viewer: PNG, JPEG, animated GIF, WebP, TIFF and more (1.2.4).
+- The PDF viewer fits its page to the window and has Zoom (1.2.4), and a scroll bar (1.2.7).
+- Mail can sign in to read mail only, or mail without the calendar, for organisations that allow no more (1.2.4).
+- An X2Go session follows its window's size (1.2.4), also against a real X2Go server (1.2.7).
+- Very large program windows (up to 8192 pixels a side) can be shown (1.2.4).
+- Picture thumbnails in the Filer at their own size (set in Configure), including for large pictures, made in the background (1.2.5).
+- A Large icon size for the Filer (1.2.5).
+- Checkpoints while you work: every 1, 2, 5 or 10 minutes, set in Configure ▸ Checkpointing, made only if you have done something (1.2.6).
+- Optionally ask before leaving the page: the reload and Back keys bring up a box offering Suspend... or Leave (1.2.6).
+- The icon bar can take any colour, be partly see-through, and have its icons packed as tightly as you like (1.2.6).
+- Filer items line up in neat columns, and smaller icons sit closer together (1.2.6).
+
+## 1.0 (7 December 2026)
+
+The first release. OSSys 1.0 is:
+
+### Desktop
+
+- A RISC OS-style desktop, in Classic and Modern styles, with themes and icon sets: icon bar, menus on the second mouse button, window switcher, workspaces, a task list, and applets for the clock, processor load (by task) and volume.
+- The Filer for files and applications: copy and paste, drag and drop, thumbnails, files dragged in from and out to your computer, and printing through the browser.
+- Configure for every setting, and a Help application.
+- A sign-in screen, and your home folder kept in Dropbox or a folder on your own computer, so your files and settings follow you.
+- Works offline once loaded, and updates itself when nothing is running.
+
+### Applications
+
+- Edit, Paint, Draw, Alarm, Chars, SciCalc, Scribble, Mail with Calendar (Microsoft accounts), Browse, Git, X2Go, a Terminal, WinEd and ResEd for window design, and games (Patience, Puzzle, Scrapyard, Mechanism).
+- WebDog, a web browser based on NetSurf, with JavaScript, and the text browsers ELinks and Lynx.
+- From other projects: Geany, Mousepad, AbiWord, Gnumeric, Claws Mail, HexChat, a media player (mpv), a PDF viewer (MuPDF), gnuplot, Graphviz, calc, and the games OpenTTD, LinCity-NG, Widelands, Doom (with Freedoom) and XPlanet.
+
+### Programs and languages
+
+- bash with the GNU tools, OpenSSH, cron and scheduled tasks, NeoMutt, and many more command-line programs.
+- Python as the built-in language, with threads, virtual environments, and scientific Python (NumPy, matplotlib) in a separate interpreter.
+- Node.js programs and npm, in a sandbox of their own; QuickJS for small scripts.
+- C and C++ programs compiled for OSSys; clang, make, Ninja and CMake can also run inside it when the compilers are built in.
+- X programs, OpenGL ES, SDL and sound.
+
+### Under the bonnet
+
+- Networking through a relay: programs reach the internet, including WebSockets, through a small helper on your computer or one provided with the sign-in.
+- One browser tab runs OSSys at a time; another tab can take over.
+
+### Fixes and smaller changes
+
+- Restart on the OSSys menu asks first (1.0.1).
+- Log out on the OSSys menu when OSSys is used with sign-in (1.0.1).

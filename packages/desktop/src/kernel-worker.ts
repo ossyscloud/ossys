@@ -223,7 +223,8 @@ async function boot(supervisor: string): Promise<void> {
     // Sound: before the desktop, so that it works without one.
     "audio",
     // Sockets and names. Before the desktop, so that it works without one.
-    "net",
+    // (Who uses it, for its kept downloads; and this site's host, which no program's WebSocket reaches through the browser.)
+    ["net", `site=${self.location.hostname}${userArg()}`],
     // The desktop: the window manager first.
     "wimp",
     // Services and lookup grants: after Net and the Wimp, which it uses if

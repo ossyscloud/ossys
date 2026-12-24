@@ -11,19 +11,31 @@
 //
 // What is kept is at most KEEP_LIMIT bytes; the longest unused goes first. Where there is no Cache
 // API (Node, a page that is not a secure context) nothing is kept and requests pass as they are.
+//
+// Kept for each account apart (24 Dec 2026, Net 0.5.6): a store of its own for the user the page runs as (the gate's
+// login, `user=` in Net's boot arguments; "user" without a gate), so that what one account's program kept, which may have
+// been fetched with its Authorization header, is never answered to another's on the same browser. The one store of
+// before, shared, is deleted when Net starts.
 
 export const KEEP_HEADER = "ossys-keep";
 /** How much may be kept, in bytes, in all. */
 export const KEEP_LIMIT = 1024 * 1024 * 1024;
 const STORE = "ossys-net-kept";
+/** The store of one account (`user` the Env module's form, name:uid:gid; its name and uid name the store). */
+export const storeOf = (user: string): string => `${STORE} ${user.split(":").slice(0, 2).join(":") || "user"}`;
 /** The index of what is kept (url, size, last use), itself kept under a name no request can have. */
 const INDEX = "https://ossys.invalid/kept-index";
 
 type Entry = { url: string; size: number; used: number };
 
-function store(): Promise<Cache> | null {
+function store(user: string): Promise<Cache> | null {
   const c = (globalThis as { caches?: CacheStorage }).caches;
-  return c ? c.open(STORE) : null;
+  return c ? c.open(storeOf(user)) : null;
+}
+
+/** The shared store of before accounts were kept apart, deleted (once a start). */
+export async function forgetShared(): Promise<void> {
+  await (globalThis as { caches?: CacheStorage }).caches?.delete(STORE).catch(() => false);
 }
 
 async function readIndex(cache: Cache): Promise<Entry[]> {
@@ -49,18 +61,18 @@ export function keepWanted(headers: { name: string; value: string }[]): { sha256
   return m ? { sha256: m[1]! } : null;
 }
 
-/** Forgets everything kept; how many responses there were. */
-export async function clearKept(): Promise<number> {
-  const open = store();
+/** Forgets everything the account kept; how many responses there were. */
+export async function clearKept(user: string): Promise<number> {
+  const open = store(user);
   if (!open) return 0;
   const n = (await readIndex(await open)).length;
-  await (globalThis as { caches?: CacheStorage }).caches!.delete(STORE);
+  await (globalThis as { caches?: CacheStorage }).caches!.delete(storeOf(user));
   return n;
 }
 
 /** A kept response for `url` that is what `want` asks (its SHA-256 checked again now), or null. */
-export async function findKept(url: string, want: { sha256?: string; immutable?: true }): Promise<{ response: Response; body: Uint8Array } | null> {
-  const open = store();
+export async function findKept(user: string, url: string, want: { sha256?: string; immutable?: true }): Promise<{ response: Response; body: Uint8Array } | null> {
+  const open = store(user);
   if (!open) return null;
   const cache = await open;
   const hit = await cache.match(url);
@@ -74,8 +86,8 @@ export async function findKept(url: string, want: { sha256?: string; immutable?:
 }
 
 /** Keeps a fetched response's body under `url` if it is what `want` asks, making room as needed. */
-export async function keepResponse(url: string, r: Response, body: Uint8Array, want: { sha256?: string; immutable?: true }): Promise<void> {
-  const open = store();
+export async function keepResponse(user: string, url: string, r: Response, body: Uint8Array, want: { sha256?: string; immutable?: true }): Promise<void> {
+  const open = store(user);
   if (!open || r.status !== 200 || body.length > KEEP_LIMIT) return;
   if (want.sha256 && (await sha256(body)) !== want.sha256) return;
   const cache = await open;

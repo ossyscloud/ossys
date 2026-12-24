@@ -163,16 +163,17 @@ export function collect(dir: string, prefix = "", mode?: number): ImageInput[] {
 /**
  * Writes a blob (whole or not at all: by a new name, then renamed) unless the last build left it,
  * and says how large it is packed, if it is. A blob is only ever written under its own hash, so
- * one already there is kept: a large compiler is gzipped once, not at every build.
+ * one already there is kept: a large compiler is gzipped once, not at every build. `pack` false: never packed (a start
+ * list, which `along` names by its hash alone, so that its reader fetches `blobs/<hash>` whatever its size).
  */
-function writeBlob(dir: string, hash: string, data: Uint8Array): number | undefined {
+function writeBlob(dir: string, hash: string, data: Uint8Array, pack = true): number | undefined {
   const put = (name: string, bytes: Uint8Array) => {
     writeFileSync(join(dir, `${name}.part`), bytes);
     renameSync(join(dir, `${name}.part`), join(dir, name));
   };
-  if (existsSync(join(dir, `${hash}.gzip`))) return statSync(join(dir, `${hash}.gzip`)).size;
+  if (pack && existsSync(join(dir, `${hash}.gzip`))) return statSync(join(dir, `${hash}.gzip`)).size;
   if (existsSync(join(dir, hash))) return undefined;
-  if (data.length >= PACK_FROM) {
+  if (pack && data.length >= PACK_FROM) {
     const packed = gzipSync(data, { level: 9 });
     if (packed.length <= data.length * 0.9) {
       put(`${hash}.gzip`, packed);
@@ -330,7 +331,7 @@ export function buildImage(inputs: ImageInput[], outDir: string, bundles: readon
   const groupMap = groupBlobs(groups, files, bundled, pieces);
   const along = startLists(extras.along ?? {}, files, links, bundled, pieces, groups, (data) => {
     const hash = createHash("sha256").update(data).digest("hex");
-    if (!written.has(hash)) written.set(hash, writeBlob(blobs, hash, data));
+    if (!written.has(hash)) written.set(hash, writeBlob(blobs, hash, data, false));
     return hash;
   });
   const wanted = new Set(["FORMAT", ...[...written].map(([hash, packed]) => (packed === undefined ? hash : `${hash}.gzip`))]);

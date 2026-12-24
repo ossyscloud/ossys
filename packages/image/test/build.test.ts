@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { gunzipSync } from "node:zlib";
 import { BUNDLE_UP_TO, buildImage, collect, PACK_FROM } from "../src/build.ts";
+import { imageTime } from "../src/version.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
@@ -171,6 +172,21 @@ describe("image builder", () => {
     // Without lists or a time, the manifest is as before.
     buildImage(inputs, out, ["inc"], ["bin", "etc"], { from: 4, upTo: 6 }, { g: { group: "g" } });
     expect(Object.keys(JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")))).not.toContain("along");
+  });
+
+  it("never packs a start list, however long (along names it by its hash alone); the image's time is the same build to build", () => {
+    const out = mkdtempSync(join(tmpdir(), "img-"));
+    const many = Array.from({ length: 1000 }, (_, i) => ({ path: `usr/f${i}`, data: enc(`file ${i}`), mode: 0o644 }));
+    const top = buildImage([{ path: "bin/prog", data: enc("prog"), mode: 0o755 }, ...many], out, [], [], {}, {}, { along: { "bin/prog": many.map((m) => m.path) } });
+    const name = top.along![createHash("sha256").update("prog").digest("hex").slice(0, 16)]!;
+    const list = readFileSync(join(out, "blobs", name));
+    expect(list.length).toBeGreaterThan(PACK_FROM);
+    expect(JSON.parse(list.toString()).blobs).toHaveLength(1000);
+    expect(readdirSync(join(out, "blobs"))).not.toContain(`${name}.gzip`);
+    // (SOURCE_DATE_EPOCH when set; else, here in a repository, the last commit's time, not the clock's.)
+    expect(imageTime({ SOURCE_DATE_EPOCH: "1798000000" }).built).toBe(1_798_000_000);
+    expect(imageTime({})).toEqual(imageTime({}));
+    expect(imageTime({}).from).toBe("the last commit");
   });
 
   it("rejects bad and duplicate paths", () => {

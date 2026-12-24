@@ -31,6 +31,8 @@ export interface WimpInside {
   makeWatch(set: string, owner: number, data: { names?: string[]; types?: string[]; send?: boolean; receive?: boolean }): Watch;
   /** What the page said of each window and icon kept (set by the suspend, from the page's answer). */
   pages: Map<number, unknown>;
+  /** Processes that were given text typed into a secret field (a password, a bucket's key): not kept exactly. */
+  secretTyped: Set<number>;
   /** The window holding the pointer grab; and the grab given to a window again. */
   grabbing(): Win | null;
   grab(win: Win): void;
@@ -52,6 +54,9 @@ export function wimpPart(w: WimpInside): CheckpointPart {
       if (w.isWindow(rep)) {
         if (!rep.open || rep.tty) return undefined;
         const fields = Object.fromEntries(Object.entries(rep).filter(([k, v]) => !SKIP.has(k) && typeof v !== "function").map(([k, v]) => [k, plain(v)]));
+        // (Never the text of a secret field.)
+        const secrets = (rep as unknown as { secrets?: string[] }).secrets ?? [];
+        if (secrets.length && fields.values) fields.values = { $map: (fields.values as { $map: [string, string][] }).$map.map(([k, v]) => [k, secrets.includes(k) ? "" : v]) };
         const d: Record<string, unknown> = { what: "window", n: rep.number, owner: rep.owner, fields, ...(w.grabbing() === rep ? { grabbed: true } : {}) };
         described.set(rep.number, d);
         return d;
@@ -70,6 +75,9 @@ export function wimpPart(w: WimpInside): CheckpointPart {
       return undefined;
     },
     keeps(rep) {
+      // (A program given a secret typed in one of its windows may hold it in its memory, which a snapshot would keep in /home:
+      // it is started again at the resume instead.)
+      if ((w.isWindow(rep) || w.isIcon(rep)) && w.secretTyped.has(rep.owner)) return "it was given a secret typed in one of its windows (a key or a password), which a snapshot does not keep";
       if (w.isWindow(rep)) return !rep.open ? "it holds a window it has closed" : rep.tty ? "it has a terminal window of its own" : "";
       if (w.isIcon(rep)) return rep.giver !== null ? "it holds an icon another program handed it" : !w.icons.has(rep.number) ? "it holds an icon it has removed" : "";
       return "";

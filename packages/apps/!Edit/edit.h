@@ -101,9 +101,10 @@ struct doc {
   /* Its recovery copy (recover.c): the copy's path (NULL: none written), what it holds (length and hash), when the text last
      changed, when it first changed since the copy was written (0: the copy holds it), and when the copy was last written (ms,
      now_ms); its file's modification time when last opened or saved; and whether it was recovered from a copy made before
-     its file changed elsewhere (Save then asks where). */
+     its file changed elsewhere (Save then asks where); and the text's length when last read (doc_check), so that a text too
+     large to copy is not read again for that. */
   char *copy;
-  size_t copy_len;
+  size_t copy_len, known_len;
   uint64_t copy_hash;
   long long changed_at, unwritten_at, written_at, mtime_s;
   long mtime_ns;

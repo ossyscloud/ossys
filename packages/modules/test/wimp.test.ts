@@ -948,7 +948,7 @@ describe("Wimp", () => {
       const from = host.displayed.length;
       await wimp.setOptionAsync("system.checkpoint", "Work");
       await until(() => host.displayed.slice(from).some((d) => d.type === "option" && d.name === "system.suspend"));
-      host.user({ type: "system", name: "system.suspend", value: JSON.stringify({ format: 2, name: "Work", tasks: ["Terminal in /home/secret", "Edit: /home/secret/plan.txt"], resume: ["terminal\t/home/secret", "run\t/apps/!Edit/!Run\t/home/secret/plan.txt"], layout: [{ id: 1, kind: "terminal", title: "secret", text: "password: hunter2", cwd: "/home/secret" }] }) });
+      host.user({ type: "system", name: "system.suspend", value: JSON.stringify({ format: 2, name: "Work", tasks: ["Terminal in /home/secret", "Edit: /home/secret/plan.txt"], resume: ["terminal\t/home/secret", "run\t/apps/!Edit/!Run\t/home/secret/plan.txt", "program\t42\t/apps/!Edit/!RunImage\t/home/secret/plan.txt", "program\t43\t/home/secret/!Mine/!Run"], layout: [{ id: 1, kind: "terminal", title: "secret", text: "password: hunter2", cwd: "/home/secret" }] }) });
       await until(async () => !!(await wimp.getOptionAsync("system.suspend")));
       const json = await wimp.getOptionAsync("system.suspend");
       if (files !== null) await put("tmp/.session-files", utf8.encode(files));
@@ -962,10 +962,13 @@ describe("Wimp", () => {
     // session.json is given nothing of the user's work: format 3, what ran by its programs' names alone.
     expect(JSON.parse(json)).toMatchObject({ format: 3, tasks: ["Terminal", "Edit"], checkpoint: true });
     expect(json).not.toMatch(/secret|hunter2|resume|layout/);
+    // (But each desktop program's pid, with a program of the system image's path, without arguments: so that Edit and
+    // the Filer know which Edit's recovery copies the kept session holds, without the key.)
+    expect(JSON.parse(json).programs).toEqual(["program\t42\t/apps/!Edit/!RunImage", "program\t43"]);
     // The details, sealed (nothing of them readable), opened at a resume whole, naming the files kept with them.
     expect(Buffer.from((await get(`${dir}/details`))!).includes("hunter2")).toBe(false);
     expect(await ask("details 2 Work")).toBe("2 ");
-    expect(JSON.parse(new TextDecoder().decode((await get("tmp/.session-details"))!))).toMatchObject({ resume: ["terminal\t/home/secret", "run\t/apps/!Edit/!Run\t/home/secret/plan.txt"], layout: [{ text: "password: hunter2" }] });
+    expect(JSON.parse(new TextDecoder().decode((await get("tmp/.session-details"))!))).toMatchObject({ resume: ["terminal\t/home/secret", "run\t/apps/!Edit/!Run\t/home/secret/plan.txt", "program\t42\t/apps/!Edit/!RunImage\t/home/secret/plan.txt", "program\t43\t/home/secret/!Mine/!Run"], layout: [{ text: "password: hunter2" }] });
     expect(await ask("open 3 Work")).toBe("3 ");
     expect(new TextDecoder().decode((await get("tmp/.session-files"))!)).toBe("OSSYS-FILES 1\nfirst\n");
     // A second keeping with other files; then the first keeping's files put back in their place: refused, and so are
@@ -1203,7 +1206,8 @@ describe("Wimp", () => {
     expect(host.displayed.slice(-2)).toEqual([{ type: "window-help", id: await win.value.idAsync(), text: "This is Chars." }, { type: "type-text", text: "é" }]);
     // A notification goes to the screen as it is, its texts cut short and its numbers kept in range.
     await wimp.notifyAsync("Done", "x".repeat(2000), 7, 999_999);
-    expect(host.displayed.at(-1)).toEqual({ type: "notify", from: "", summary: "Done", body: "x".repeat(1000), urgency: 2, timeout: 60_000 });
+    expect(host.displayed.at(-1)).toEqual({ type: "notify", from: "", summary: "Done", body: "x".repeat(1000), urgency: 2, timeout: 60_000, program: "", system: false });
+    expect(await wimp.getOptionAsync("system.display")).toBe("on");
     // Once nobody is watching, the screen is told to stop.
     await watch.value.dropAsync();
     expect(host.displayed.at(-1)).toEqual({ type: "help-watch", on: false });
@@ -1329,5 +1333,8 @@ describe("Wimp", () => {
     expect(await w.createIconAsync("A", "a", "right")).toEqual({ ok: false, error: "no-display" });
     expect(await w.createTerminalAsync("A", 80, 24)).toEqual({ ok: false, error: "no-display" });
     expect(await w.showAsync(true)).toEqual({ ok: false, error: "no-display" });
+    // (notify-send asks this first, and says there is no desktop: before, it was told nothing and said it had shown it.)
+    expect(await w.getOptionAsync("system.display")).toBe("");
+    expect(await w.getOptionAsync("system.origin")).toBe("");
   });
 });

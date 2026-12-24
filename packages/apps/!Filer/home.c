@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include "filer.h"
 #include "plain.h"
@@ -635,15 +636,59 @@ void home_online(void) { if (writing && write_failed) write_choices(); }
 #define RECOVERY BOOT_DIR "/Recovery"
 static bool welcomed, told;
 
+/* Whether an Edit's copies ("e<mark>-<window>") are left over, as Edit itself decides (recover.c in !Edit): its mark
+   ".e<mark>.live" gone, or not renewed for five of its intervals and its Edit (by pid) on no `program` line of a kept
+   suspended session's session.json (in `resume`, or `programs` where the rest is in its sealed details). False for a name that is not a copy's. */
+static bool edit_left_over(const char *name) {
+  const char *dash = strrchr(name, '-');
+  size_t n = dash ? (size_t)(dash - name - 1) : 0;
+  if (name[0] != 'e' || !n || n > 20 || !dash[1] || strspn(name + 1, "0123456789abcdef") != n || strspn(dash + 1, "0123456789") != strlen(dash + 1)) return false;
+  FILE *f = fopen(text(RECOVERY "/.e%.*s.live", (int)n, name + 1), "r");
+  if (!f) return true;
+  char line[128];
+  long long alive = 0, every = 0;
+  int pid = 0;
+  while (fgets(line, sizeof line, f)) {
+    if (!strncmp(line, "pid ", 4)) pid = atoi(line + 4);
+    else if (!strncmp(line, "alive ", 6)) alive = atoll(line + 6);
+    else if (!strncmp(line, "every ", 6)) every = atoll(line + 6);
+  }
+  fclose(f);
+  every = every < 1000 ? 1000 : every > 3600000 ? 3600000 : every;
+  struct timespec t;
+  clock_gettime(CLOCK_REALTIME, &t);
+  if (t.tv_sec * 1000LL + t.tv_nsec / 1000000 - alive <= 5 * every) return false;
+  DIR *dir = pid > 0 ? opendir(BOOT_DIR "/snapshots") : NULL;
+  bool held = false;
+  const char *needle = text("\"program\\t%d\\t", pid);
+  for (struct dirent *e; dir && !held && (e = readdir(dir));) {
+    FILE *j = e->d_name[0] == '.' ? NULL : fopen(text(BOOT_DIR "/snapshots/%s/session.json", e->d_name), "rb");
+    if (!j) continue;
+    struct buf b = { 0 };
+    char chunk[65536];
+    for (size_t got; (got = fread(chunk, 1, sizeof chunk, j)) > 0;) buf_addn(&b, chunk, got);
+    fclose(j);
+    buf_add(&b, "");
+    for (char *at = strstr(b.data, needle); at && !held; at = strstr(at + 1, needle)) {
+      char *end = strchr(at + 1, '"'), *edit = strstr(at, "/!Edit/");
+      held = edit && end && edit < end;
+    }
+    free(b.data);
+  }
+  if (dir) closedir(dir);
+  return !held;
+}
+
 /* Edit's recovery copies left by a closed tab or a crash (recover.c in !Edit): said once a start, unless Edit is running
-   (it offers them itself when it starts, or has). */
+   (it offers them itself when it starts, or has); not those of an Edit running in another browser on the same /home, nor
+   of one a kept suspended session holds. */
 static void tell_recovered(void) {
   DIR *dir = opendir(RECOVERY);
   if (!dir) return;
   /* Edit's copies ("e<mark>-<window>"), and AbiWord's backups ("abiword-..."), which it offers nothing for at its next start. */
   int edit = 0, abiword = 0;
   for (struct dirent *e; (e = readdir(dir));) {
-    if (e->d_name[0] == 'e') edit++;
+    if (edit_left_over(e->d_name)) edit++;
     else if (!strncmp(e->d_name, "abiword-", 8)) abiword++;
   }
   closedir(dir);

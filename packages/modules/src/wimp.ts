@@ -70,6 +70,15 @@ const WINDOWS_ID = "ossys:desktop/windows@0.1.0";
 /** Ending the session: also granted, not for every process. */
 const SESSION_ID = "ossys:desktop/session@0.6.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
+/** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
+const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
+const INTERPRETERS = new Set(["python", "python3", "python-sci", "qjs", "node", "bash", "sh", "dash"]);
+/** A process's program by its arguments, as the kernel's lookup grants take it: the script an interpreter runs, else the program; "" unless a whole, plain path. */
+function programOf(args: readonly string[]): string {
+  let path = args[0] ?? "";
+  if (INTERPRETERS.has(path.slice(path.lastIndexOf("/") + 1)) && args[1] && !args[1].startsWith("-")) path = args[1];
+  return path.startsWith("/") && !path.split("/").slice(1).some((p) => p === "" || p === "." || p === "..") ? path : "";
+}
 const QUIET_EVENTS = new Set(["pointer", "theme-values", "rasterised", "time-zone", "system", "options", "applet-size", "starting-over", "update-ready", "frame-state", "window-tasks"]);
 /** Where suspended sessions are kept; each session's frozen processes are `processes` in its directory, sealed. */
 const SNAPSHOTS = "/home/!Boot/snapshots";
@@ -118,7 +127,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.41.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.41.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.36.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -187,6 +196,8 @@ export default {
       scrolled = 0;
       /** For a form: each control's value as last heard. */
       values = new Map<string, string>();
+      /** For a form: its fields with the option `secret` (a password, a key), whose text a snapshot never holds. */
+      secrets: string[] = [];
       /** In a form of placed controls: each radio of a group, by name, and its group (so that values follow the group). */
       groups = new Map<string, string>();
       /** Whether the owner is asked before the window closes (and so before the session ends). */
@@ -398,7 +409,7 @@ export default {
       setToolbar(controls: DesktopControl[]) {
         if (!this.open) return;
         // (The toolbar's values sit with a form's: a window is one or the other.)
-        if (this.kind !== "form") this.values = valuesOf(controls);
+        if (this.kind !== "form") { this.values = valuesOf(controls); this.secrets = secretsOf(controls); }
         display?.send({ type: "window-toolbar", id: this.number, controls: plainControls(controls) });
       }
       setStatus(text: string) { if (this.open) display?.send({ type: "window-status", id: this.number, text }); }
@@ -477,6 +488,7 @@ export default {
         if (!this.open || this.kind !== "form") return;
         controls = this.untold(controls);
         this.values = valuesOf(controls);
+        this.secrets = secretsOf(controls);
         display?.send({ type: "window-controls", id: this.number, controls: plainControls(controls) });
       }
       /** A form of placed controls (create-form-with): replaced whole; in edit mode the page keeps the selection. */
@@ -485,6 +497,7 @@ export default {
         const kept = this.untold(controls.map((p) => p.control));
         controls = controls.map((p, i) => (kept[i] === p.control ? p : { ...p, control: kept[i]! }));
         this.values = valuesOf(controls.map((p) => p.control));
+        this.secrets = secretsOf(controls.map((p) => p.control));
         this.groups = groupsOf(controls, this.values);
         display?.send({ type: "window-controls", id: this.number, controls: placedControls(controls, options), layout: formLayout(options) });
       }
@@ -492,6 +505,7 @@ export default {
       updateControls(controls: DesktopControl[]) {
         if (!this.open || this.kind !== "form" || controls.length === 0) return;
         for (const [name, value] of valuesOf(controls)) if (this.values.has(name)) { this.values.set(name, value); if (value === "on") this.chose(name); }
+        this.secrets = [...new Set([...this.secrets, ...secretsOf(controls)])];
         display?.send({ type: "form-update", id: this.number, controls: plainControls(controls) });
       }
       /** A radio of a group put on: the page puts the others of its group off, and so do the values kept here. */
@@ -772,6 +786,9 @@ export default {
     const formLayout = (o: DesktopFormOptions) => ({ absolute: o.absolute, width: Math.min(8192, o.width), height: Math.min(8192, o.height), closable: o.closable });
     /** What a form's get-values answers: each control the user can set (or a display field shows), by name. */
     const valuesOf = (controls: DesktopControl[]) => new Map(controls.filter((c) => !UNVALUED.has(c.kind)).map((c) => [c.name, c.value]));
+    const secretsOf = (controls: DesktopControl[]) => controls.filter((c) => c.kind === "field" && c.options[0] === "secret").map((c) => c.name);
+    /** The processes that have been given text typed into a secret field: never frozen into a snapshot, which could hold it in their memory. */
+    const secretTyped = new Set<number>();
     /** While programs are being asked whether the session may end: takes each one's answer. */
     let quitAnswer: ((owner: number, agree: boolean) => void) | null = null;
     /** The window holding the pointer grab, if any. */
@@ -1184,6 +1201,7 @@ export default {
           post(win.owner, event("window-scrolled", e.id, { x: e.x, y: e.y }));
         } else if (e.type === "form-changed") {
           win.values.set(e.name, e.value);
+          if (e.value && win.secrets.includes(e.name)) secretTyped.add(win.owner);
           // The owner is told which control, once until it collects that (typing in a field is many changes).
           const waiting = queue(win.owner).events.at(-1);
           if (!(waiting?.kind === "form-changed" && waiting.target === e.id && waiting.text === e.name)) post(win.owner, event("form-changed", e.id, { text: e.name }));
@@ -1584,11 +1602,13 @@ export default {
     /**
      * What of the page's session.json is the user's work, taken out of it for the keeping's `details` (sealed): the
      * `resume` lines, the layout (terminals' text and directories, windows' titles) and what ran in words; session.json
-     * keeps what the chooser shows, what ran by its programs' names. With no key (`keyed` false) nothing of it is kept
+     * keeps what the chooser shows, what ran by its programs' names, and each desktop program's pid with (a program of the
+     * system image's) its path, without arguments (`programs`: so a kept session's Edits are known), with each process of
+     * the system image's frozen in a Terminal's shell's tree (`inTrees`, so lined). With no key (`keyed` false) nothing of it is kept
      * sealed, so session.json keeps only what is not the user's: each `resume` line's program without its arguments (a
      * terminal in /home, no viewer), the layout without text, directories or titles.
      */
-    const privateOf = (page: Record<string, unknown>, keyed: boolean): Record<string, unknown> => {
+    const privateOf = (page: Record<string, unknown>, keyed: boolean, inTrees: string[] = []): Record<string, unknown> => {
       const resume = page.resume as string[] | undefined, layout = page.layout as Record<string, unknown>[] | undefined, tasks = page.tasks as string[] | undefined;
       if (tasks) page.tasks = tasks.map((t) => t.split(/ in |: /)[0]);
       // (Format 3: session.json with its user's work in `details`; 2 as before, without what is the user's.)
@@ -1596,6 +1616,14 @@ export default {
       if (keyed) {
         const services = (resume ?? []).filter((l) => l.startsWith("service\t"));
         if (services.length) page.services = services;
+        // (And each desktop program by its pid and, for a program of the system image, its path alone, as `programs`: how
+        // Edit and the Filer know which Edit's recovery copies a kept session holds without the key (recover.c in !Edit).)
+        const programs = (resume ?? []).flatMap((l) => {
+          const w = l.split("\t");
+          return w[0] === "program" ? [["program", w[1] ?? "0", ...(SYSTEM_PROGRAM.test(w[2] ?? "") ? [w[2]!] : [])].join("\t")] : [];
+        });
+        programs.push(...inTrees);
+        if (programs.length) page.programs = programs;
         delete page.resume; delete page.layout; page.format = 3;
       } else {
         if (resume) {
@@ -1719,7 +1747,10 @@ export default {
       {
         // (The user's work goes into the sealed details, never into session.json.)
         const page = JSON.parse(snapshot) as Record<string, unknown>;
-        pending.details = privateOf(page, !!pending.key);
+        // (And the processes frozen in a Terminal's shell's tree, as Edit started there, which no `program` line names.)
+        const named = new Set(plan.resume.flatMap((l) => (l.startsWith("program\t") ? [Number(l.split("\t")[1])] : [])));
+        const inTrees = exact ? (await procs.listAsync().catch(() => [])).filter((p) => still.has(p.pid) && !named.has(p.pid) && SYSTEM_PROGRAM.test(p.args[0] ?? "")).map((p) => `program\t${p.pid}\t${p.args[0]}`) : [];
+        pending.details = privateOf(page, !!pending.key, inTrees);
         snapshot = JSON.stringify(page);
       }
       // (None now: none written beside, for the Filer to put in place; the last session's goes once the new one is kept.)
@@ -1878,10 +1909,14 @@ export default {
           typeText(text) { display?.send({ type: "type-text", text }); },
           // A notification (desktop 0.36.0): to the page as it is, with the task that sent it, its texts cut short; the page
           // shows them as text, in a box of its own while the tab is in view, else as the browser's notification if allowed.
+          // (With no display, ?shell or the ossys command, there is nowhere to show it: system.display says so, which
+          // notify-send asks first. The page shows the task's name and, for a program not of the system image, where it is.)
           async notify(summary, body, urgency, timeout, caller) {
             if (!display) return;
-            const { task } = await taskOf(caller);
-            screen({ type: "notify", from: task ?? "", summary: summary.slice(0, 200), body: body.slice(0, 1000), urgency: Math.min(urgency, 2), timeout: Math.min(timeout, 60_000) });
+            const info = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id) : undefined;
+            const program = info ? programOf(info.args) : "";
+            screen({ type: "notify", from: info?.name ?? "", summary: summary.slice(0, 200), body: body.slice(0, 1000), urgency: Math.min(urgency, 2), timeout: Math.min(timeout, 60_000),
+              program, system: SYSTEM_PROGRAM.test(program) });
           },
           measureText(text, size, family) {
             // Measured here where there is a canvas to measure with (a browser's worker); guessed otherwise.
@@ -2041,6 +2076,7 @@ export default {
             win.kind = "form";
             register(win, title, caller);
             win.values = valuesOf(controls);
+            win.secrets = secretsOf(controls);
             display.send({ type: "window-open", id: win.number, title, kind: "form", controls: plainControls(controls) });
             return ok(win);
           },
@@ -2050,6 +2086,7 @@ export default {
             win.kind = "form";
             register(win, title, caller);
             win.values = valuesOf(controls.map((p) => p.control));
+            win.secrets = secretsOf(controls.map((p) => p.control));
             win.groups = groupsOf(controls, win.values);
             // Where it opens (desktop 0.21.0): beside one of the caller's own windows, or at a place; then it hears where it is moved to.
             const beside = options.beside === undefined ? undefined : windows.get(options.beside);
@@ -2069,6 +2106,9 @@ export default {
             : name.startsWith("theme.") ? themeValues.get(name.slice(6)) ?? ""
             : name === "system.activity" ? String(activity)
             : name === "system.browser" ? browser()
+            : name === "system.display" ? (display ? "on" : "")
+            // (The page's origin, where its own files are, such as What's new's changelog.html: "" with no screen.)
+            : name === "system.origin" ? (display ? (globalThis as { location?: { origin?: string } }).location?.origin ?? "" : "")
             // (Connecting a folder of the computer: Chromium's showDirectoryPicker. Not Firefox's or Safari's.)
             : name === "system.host-folders" ? (/^(Chrome|Edge) /.test(browser()) ? "on" : "off")
             : name === "system.storage" ? storage()
@@ -2528,7 +2568,7 @@ export default {
       },
       // What a frozen program holds here, in a module of its own, loaded only for a suspend or a resume.
       checkpoint: async () => (part ??= (await import("./wimp-checkpoint.ts")).wimpPart({
-        display: display ?? null, windows, icons, queues, queue, pages,
+        display: display ?? null, windows, icons, queues, queue, pages, secretTyped,
         grabbing: () => grabbing,
         grab: (w) => { const win = windows.get(w.number); if (display && win?.open && win.raw && !(grabbing && grabbing.open)) { grabbing = win; display.send({ type: "pointer-grab", id: win.number, on: true }); } },
         isWindow: (rep): rep is Window => rep instanceof Window,

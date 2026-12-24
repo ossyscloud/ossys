@@ -44,7 +44,9 @@ int main(int argc, char **argv) {
   }
   if (optind >= argc || argc - optind > 2) return usage();
   ossys_handle wimp;
-  if (ossys_lookup(OSSYS_DESKTOP_WIMP, &wimp) != 0) {
+  const char *display = "";
+  /* (The Wimp is there without a screen under ?shell and in the ossys command: system.display says whether one is.) */
+  if (ossys_lookup(OSSYS_DESKTOP_WIMP, &wimp) != 0 || ossys_desktop_wimp_get_option(wimp, "system.display", &display) != 0 || !display || strcmp(display, "on")) {
     fprintf(stderr, "notify-send: there is no desktop to show it on\n");
     return 1;
   }

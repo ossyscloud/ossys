@@ -252,7 +252,7 @@ const desktop = new Desktop(
 // (Their Choices are kept in /home/!Boot by the Filer; where /home is kept is the base record, base.ts.)
 // (While the chooser of suspended sessions covers the desktop waiting for /home, the storage's questions are asked on its card.)
 const storage = new Storage({
-  ask: (title, message, go, then, cancel, declined) => { if (!chooserPage?.coverAsk(title, message, go, then, cancel, declined)) desktop.ask(title, message, go, then, cancel); },
+  ask: (title, message, go, then, cancel, declined) => { if (!chooserPage?.coverAsk(title, message, go, then, cancel, declined)) desktop.ask(title, message, go, then, cancel, declined); },
   tell: (title, message) => desktop.tell(title, message), options: () => desktop.storedOptions(),
   homeless: (forgotten) => { if (forgotten) noteSessions(false); chooserPage?.homeless(); },
 }, gateBase());

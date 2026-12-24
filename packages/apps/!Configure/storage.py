@@ -31,6 +31,7 @@ KINDS is the section's half of the one table of kinds of storage (STORAGE_KINDS 
 adding one is a line here, beside its entry there, its way of connecting on the page and its filing system.
 """
 
+import gc
 import json
 import os
 import subprocess
@@ -362,6 +363,11 @@ class Adder:
             pass
 
 
+def forget():
+    """Lets go of what is no longer referred to now (a secret key handed over), rather than whenever Python next would."""
+    gc.collect()
+
+
 class Bucket:
     """The S3-compatible bucket window: a preset that fills the endpoint and addressing, the region, bucket, a folder
     inside it, the key's id and secret, the CORS rule to add for this site with how, Test (what CloudFS finds, or exactly
@@ -471,12 +477,20 @@ class Bucket:
                 self.result = "The secret key, please (it is not kept here: type it each time)."
                 self.redo()
                 return True
+            # The secret goes to CloudFS once, and is then forgotten here: the field is emptied at once (it is never sent
+            # back to the window), and nothing of this program holds it, so that a suspended session, which keeps the
+            # windows' fields (never a secret one's) and the programs' memory, cannot keep it either. (The Wimp does not
+            # freeze a program given a secret: it is started again at the resume.)
+            asked = json.dumps(s)
+            s["secret"] = self.v["secret"] = ""
             try:
                 if event["text"] == "test":
-                    self.result = self.cloud.test_keys("s3", json.dumps(s))
+                    self.result = self.cloud.test_keys("s3", asked) + " (The secret key is not kept: type it again to Connect.)"
                 else:
-                    why = self.cloud.use_keys("s3", json.dumps(s))
+                    why = self.cloud.use_keys("s3", asked)
                     if not why:
+                        del asked
+                        forget()
                         kept = {k: s[k] for k in ("endpoint", "region", "bucket", "prefix", "style", "keyId", "preset")}
                         if self.v["account"]:
                             kept["account"] = self.v["account"].strip()
@@ -486,7 +500,8 @@ class Bucket:
                     self.result = why
             except Exception as e:
                 self.result = f"Storage cannot be asked now: {e}"
-            self.v["secret"] = s["secret"]
+            asked = None
+            forget()
             self.redo()
         elif kind == "form-button" and event["text"] == "cancel":
             self.done("cancelled")

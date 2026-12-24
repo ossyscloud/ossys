@@ -36,7 +36,7 @@ import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl,
 import type { ModuleDefinition, NetPort } from "@ossys/kernel";
 import { Browser, RELAY_NEEDED } from "./net-browser.ts";
 import { buildAnswer, parseQuery, RCODE, TYPE } from "./net-dns.ts";
-import { clearKept, findKept, keepResponse, keepWanted } from "./net-keep.ts";
+import { clearKept, findKept, forgetShared, keepResponse, keepWanted } from "./net-keep.ts";
 import { createLocal } from "./net-local.ts";
 import { Redirects } from "./net-redirect.ts";
 import { Relay, type SiteTicket } from "./net-relay.ts";
@@ -389,9 +389,13 @@ export class Net {
     return this.#openOn(relay, u, protocols, headers, deadline, caller);
   }
 
-  /** Whether the browser itself may open a WebSocket to `u`: not ws: from an https: page, nor a port it refuses. */
+  /**
+   * Whether the browser itself may open a WebSocket to `u`: not ws: from an https: page, nor a port it refuses, nor this
+   * site's own host (`#ownHost`).
+   */
   #browserMay(u: URL): boolean {
     if (u.protocol === "ws:" && this.#port!.secure) return false;
+    if (ownHost(u)) return false;
     return !BAD_PORTS.has(Number(u.port || (u.protocol === "wss:" ? 443 : 80)));
   }
 
@@ -411,6 +415,14 @@ export class Net {
         else ws.events.closed(1006, "", false, r.error);
       });
     } else {
+      // A program's WebSocket to this site's own host is never the browser's: its handshake would carry the site's
+      // cookies, the sign-in gate's session among them, and a WebSocket's answers are not held back as a fetch's are by
+      // CORS. (The relay carries one there, without them. The sandbox's host: the worker's port refuses it.)
+      if (ownHost(u)) {
+        this.say(`a program's WebSocket to this site's own address (${u.host}) goes only through the ossys-netd helper: the browser would send it the site's cookies`);
+        ws.drop();
+        return err("network-unreachable");
+      }
       let socket;
       try { socket = this.#port!.webSocket(u.href, protocols); } catch (e) {
         this.say(`the browser would not open a WebSocket to ${u.href}: ${e instanceof Error ? e.message : String(e)}`);
@@ -919,13 +931,25 @@ const FORBIDDEN_REQUEST = new Set(["host", "connection", "content-length", "tran
 /** A body from bytes in hand. */
 const bodyOf = (bytes: Uint8Array) => new Body(new Response(bytes as Uint8Array<ArrayBuffer>).body!.getReader()) as unknown as NetHttpBody;
 
+/** This site's own host name, as the kernel's worker names it in Net's boot arguments (`site=`), else where this worker was loaded from. */
+let site = "";
+/** Whether `u` is this site's own host: its cookies are the site's whatever the port. */
+function ownHost(u: URL): boolean {
+  const here = site || (globalThis as { location?: { hostname?: string } }).location?.hostname;
+  return !!here && u.hostname.toLowerCase() === here.toLowerCase();
+}
+
 export default {
   manifest: {
-    title: "Net", version: "0.5.5", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.5.6", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
-  init(ctx) {
+  init(ctx, args = "") {
+    // Who is using OSSys (`user=<name>:<uid>:<gid>`, as the Env module is told): kept downloads are that account's alone.
+    const user = /(?:^|\s)user=([a-z][a-z0-9_-]{0,31}:\d+):/.exec(args)?.[1] ?? "user";
+    site = /(?:^|\s)site=([^\s]+)/.exec(args)?.[1] ?? "";
+    void forgetShared();
     let procs: Promise<KernelProcess> | undefined;
     // Named Unix-domain sockets (net-local.ts): nothing to do with the transports, but the browser-only one reaches its service by one.
     let personas: Promise<SystemPersonalities | null> | undefined;
@@ -939,13 +963,13 @@ export default {
       // (A response the caller asked to have kept, or to forget all kept: net-keep.ts.)
       const keep = keepWanted(request.headers);
       if (keep?.clear) {
-        try { return ok({ status: 200, statusText: "OK", url: request.url, headers: [], body: bodyOf(new TextEncoder().encode(String(await clearKept()))) }); }
+        try { return ok({ status: 200, statusText: "OK", url: request.url, headers: [], body: bodyOf(new TextEncoder().encode(String(await clearKept(user)))) }); }
         catch { return err("not-supported"); }
       }
       if (!ctx.host.net) return err("network-down");
       const method0 = request.method.toUpperCase() || "GET";
       if (keep && method0 === "GET") {
-        const hit = await findKept(request.url, keep).catch(() => null);
+        const hit = await findKept(user, request.url, keep).catch(() => null);
         if (hit) {
           const headers: NetHttpHeader[] = [];
           hit.response.headers.forEach((value, name) => headers.push({ name, value }));
@@ -970,7 +994,7 @@ export default {
         r.headers.forEach((value, name) => headers.push({ name, value }));
         if (keep && method === "GET" && r.status === 200) {
           const bytes = new Uint8Array(await r.arrayBuffer());
-          await keepResponse(request.url, r, bytes, keep).catch((e: unknown) => ctx.log(`could not keep ${request.url}: ${e instanceof Error ? e.message : String(e)}`));
+          await keepResponse(user, request.url, r, bytes, keep).catch((e: unknown) => ctx.log(`could not keep ${request.url}: ${e instanceof Error ? e.message : String(e)}`));
           return ok({ status: r.status, statusText: r.statusText, url: r.url || request.url, headers, body: bodyOf(bytes) });
         }
         return ok({ status: r.status, statusText: r.statusText, url: r.url || request.url, headers, body: new Body(r.body ? r.body.getReader() : null) as unknown as NetHttpBody });

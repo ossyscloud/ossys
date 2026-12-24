@@ -646,7 +646,7 @@ test("the OSSys menu: Info shows the version, Shutdown stops everything, Restart
   await openTerminal(page);
   const ossys = page.locator('#iconbar .icon[data-icon-name="OSSys"]');
   await ossys.click({ button: "right" });
-  await expect(page.locator(".menu .entry")).toHaveText([/^Info/, /^System info/, "Check for updates", "Show log", /^New task/, "SupervisorF12", "Configure...", "Welcome...", "Notifications...", "Restart", "Suspend...", "Shutdown^⇑F12"]);
+  await expect(page.locator(".menu .entry")).toHaveText([/^Info/, /^System info/, "What's new...", "Check for updates", "Show log", /^New task/, "SupervisorF12", "Configure...", "Welcome...", "Notifications...", "Restart", "Suspend...", "Shutdown^⇑F12"]);
   // Info leads to a box, shown while the pointer is on it.
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeHidden();
   await page.locator('.menu .entry[data-text="Info"]').hover();
@@ -706,22 +706,48 @@ test("notify-send puts up a box in the corner, as text, that leaves the keyboard
   await boot(page);
   const term = await openTerminal(page);
   const notice = page.locator("#notices .notice");
-  expect(await sh(page, term, "notify-send -t 1500 'Build <b>done</b>' 'All 3 passed' && echo ok")).toBe("ok\n");
+  expect(await sh(page, term, "/bin/notify-send -t 1500 'Build <b>done</b>' 'All 3 passed' && echo ok")).toBe("ok\n");
   await expect(notice).toHaveCount(1);
   await expect(notice.locator("b")).toHaveText("Build <b>done</b>");
   await expect(notice.locator("p")).toHaveText("All 3 passed");
-  await expect(notice.locator("small")).toHaveText("notify-send");
+  // (The system's own, marked so.)
+  await expect(notice.locator("small")).toHaveText("OSSys: notify-send");
+  await expect(notice).toHaveClass(/system/);
   await page.evaluate(() => { (document.activeElement as HTMLElement).dataset.had = "keys"; });
   await notice.click();
   await expect(notice).toHaveCount(0);
   expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.had)).toBe("keys");
   expect(await sh(page, term, "notify-send -u low again; notify-send -u wrong x; echo $?")).toBe("notify-send: unknown urgency 'wrong' (low, normal or critical)\n2\n");
   await expect(notice).toHaveText(/again/);
+  // (Found by PATH, its place is not known: named, not marked.)
+  await expect(notice.locator("small")).toHaveText("notify-send");
+  await expect(notice).not.toHaveClass(/system/);
   await expect(notice).toHaveCount(0, { timeout: 10_000 });
   // Both are in the session's list, newest first, from the OSSys menu.
   await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
   await page.locator('.menu .entry[data-text="Notifications..."]').click();
   await expect(page.locator("#notice-history .notice-row b")).toHaveText(["again", "Build <b>done</b>"]);
+  await page.keyboard.press("Escape");
+  await term.locator(".titlebar .title").click();
+  // A program elsewhere that names itself after a system task is shown with where it is, unmarked.
+  expect(await sh(page, term, "mkdir -p '/tmp/!Storage' && cp /bin/notify-send '/tmp/!Storage/!Run' && '/tmp/!Storage/!Run' -t 1500 'Dropbox expired' && echo ok")).toBe("ok\n");
+  await expect(notice.locator("small")).toHaveText("Storage, /tmp/!Storage/!Run");
+  await expect(notice).not.toHaveClass(/system/);
+  await expect(notice).toHaveCount(0, { timeout: 10_000 });
+  // While the tab is hidden, the browser's notifications (allowed): one sender's tagged alike, and at most three a minute.
+  await sh(page, term, `python -c "from ossys import wimp; wimp.set_option('desktop.notifications', 'on')"`);
+  await page.evaluate(() => {
+    const made: string[] = [];
+    (window as unknown as { made: string[] }).made = made;
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    (window as unknown as { Notification: unknown }).Notification = class { static permission = "granted"; onclick = null; constructor(_: string, o: { tag?: string }) { made.push(o.tag ?? ""); } close() {} };
+  });
+  expect(await sh(page, term, "for i in 1 2 3 4 5 6 7 8; do notify-send loop$i; done; echo ok")).toBe("ok\n");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { made: string[] }).made.length)).toBe(3);
+  await page.waitForTimeout(500);
+  const tags = await page.evaluate(() => (window as unknown as { made: string[] }).made);
+  expect(tags).toHaveLength(3);
+  expect(new Set(tags).size).toBe(1);
 });
 
 // Suspended sessions are kept in /home/!Boot/snapshots, so /home here is a stand-in for Dropbox served
@@ -929,6 +955,11 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     // session.json has nothing of the user's work (a script's output, unsaved text, directories, what ran with what):
     // that is in the sealed details beside it, opened with the key and this name.
     for (const secret of ["count-3", "unsaved", "/tmp/proj"]) expect(dropbox.text("/!Boot/snapshots/Test session/session.json")).not.toContain(secret);
+    // (But its programs by pid and path, without arguments, Edit the Filer started and the xclock started in the
+    // Terminal's shell among them: by these Edit and the Filer know a kept session's Edits' recovery copies.)
+    const programsKept = (JSON.parse(dropbox.text("/!Boot/snapshots/Test session/session.json")!) as { programs?: string[] }).programs ?? [];
+    expect(programsKept.some((l) => l.startsWith(`program\t${/\d+/.exec(editPid)![0]}\t/apps/!Edit/`))).toBe(true);
+    expect(programsKept.some((l) => xPids.trim().split("\n").slice(2).some((x) => l.startsWith(`program\t${x}\t/usr/bin/`)))).toBe(true);
     expect(new TextDecoder().decode(await openDev(dropbox.files.get("/!boot/snapshots/test session/details")!.data, "Test session/details"))).toMatch(/"Edit: \/tmp\/proj\/notes\.txt"[^]*Terminal in \/tmp\/proj/);
     // A session suspended by another build (a copy, older): offered as files and windows only.
     const older = dropbox.text("/!Boot/snapshots/Test session/session.json")!.replace(/"system":"[^"]*"/, '"system":"0.9.9_1"').replace(/"time":\d+/, '"time":1000');
@@ -3090,6 +3121,17 @@ test("the OSSys menu has System info; a message box shows whose message it is", 
   await expect(entry.locator(".menu-info")).toContainText(/Time zone: \S+/);
   // (Headless Chromium has SwiftShader; headless Firefox here has llvmpipe through the container's X display, or none.)
   await expect(entry.locator(".menu-info")).toContainText(/Graphics: (OpenGL ES 3\.0 on WebGL 2( \(.+\))?|software \(no OpenGL\))/);
+  // What's new: a link beside the version, and an entry of the menu, each opening the release notes in a new tab at this
+  // version's release (the development server's page shows what is not yet released too).
+  await expect(entry.locator(".menu-info a")).toHaveAttribute("href", /\/changelog\.html#1\.3$/);
+  const tab = page.context().waitForEvent("page");
+  await page.locator('.menu .entry[data-text="What\'s new..."]').click();
+  const notes = await tab;
+  await expect(notes).toHaveURL(/\/changelog\.html#1\.3$/);
+  await expect(notes.locator("h1")).toHaveText("What's new in OSSys");
+  await expect(notes.locator("h2.unreleased")).toContainText("not yet released");
+  await notes.close();
+  await page.locator('#iconbar-system .icon').click({ button: "right" });
   // Check for updates: the dev server has no service worker, and the box says so plainly.
   await page.locator('.menu .entry[data-text="Check for updates"]').click();
   await expect(box(page).locator("p")).toHaveText("Could not check for updates: this page has no service worker to update (as under the development server).");

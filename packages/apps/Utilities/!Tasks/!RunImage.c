@@ -17,7 +17,8 @@
    with the keyboard; a task's windows are those the window list names by its task); on a service, Stop and Restart, or
    Start; on a module, Details: Interfaces (each one the module exports, described in a window of
    its own from what the kernel knows of it), and RMKill, or RMReinit for one unplugged. The
-   icon's menu has Info, System info, Check for updates (the page looks for a new version now, and a box
+   icon's menu has Info, System info (with a link to What's new), What's new (the release notes, the page's
+   changelog.html, in a new tab of the browser, at this version's release), Check for updates (the page looks for a new version now, and a box
    says what it found), Show log, New task, the Supervisor's console, Configure, Welcome, Notifications (the page's list of this session's),
    Restart (which asks first), Suspend... (the session kept in /home/!Boot/snapshots under a name, to
    be resumed at a later start, wherever /home is connected) and Log out (behind the site's sign-in gate: programs are asked, every one ends, and
@@ -97,7 +98,7 @@ static char row_module[MAX_ROWS][NAME];
 static uint32_t row_count;
 
 /* What each entry of the menu that is up does. */
-enum action { NOTHING, BRING_TO_FRONT, CHECK_UPDATES, SHOW_LOG, NEW_TASK, CONSOLE, CONFIGURE, WELCOME, NOTIFICATIONS, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN, QUIT, KILL, STOP_SERVICE, RESTART_SERVICE, START_SERVICE, DESCRIBE, RMKILL, RMREINIT };
+enum action { NOTHING, BRING_TO_FRONT, WHATS_NEW, CHECK_UPDATES, SHOW_LOG, NEW_TASK, CONSOLE, CONFIGURE, WELCOME, NOTIFICATIONS, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN, QUIT, KILL, STOP_SERVICE, RESTART_SERVICE, START_SERVICE, DESCRIBE, RMKILL, RMREINIT };
 #define MENU 40
 static struct { enum action what; uint32_t pid; char name[NAME]; } menu[MENU];
 
@@ -716,6 +717,21 @@ static void show_menu(const char *title, ossys_desktop_menu_entry_t *entries, ui
   if (ossys_desktop_wimp_show_menu(ossys_wimp(), title, (ossys_desktop_menu_entry_list_t){ entries, n }, NULL)) complain("menu");
 }
 
+/* This version's minor release ("1.3" of "1.3.5_594"), which names its section of What's new. */
+static const char *minor(void) {
+  int major = 0, minor_ = 0;
+  return sscanf(version, "%d.%d", &major, &minor_) == 2 ? text("%d.%d", major, minor_) : "";
+}
+
+/* What's new: the page's changelog.html in a new tab, at this version's release. A menu choice is the user's act, so
+   the page opens it at once (open-url). The page's origin is the Wimp's option system.origin. */
+static void whats_new(void) {
+  const char *origin = "";
+  ossys_desktop_wimp_get_option(ossys_wimp(), "system.origin", &origin);
+  if (!origin || !*origin) { box("What's new cannot be opened here: there is no page to open it from.", false); return; }
+  if (ossys_desktop_wimp_open_url(ossys_wimp(), text("%s/changelog.html%s%s", origin, *minor() ? "#" : "", minor()), NULL) != 0) complain("open-url");
+}
+
 static void icon_menu(void) {
   /* (An info box: its title and perhaps a sprite, then a row to a line, "Label: value"; a value
      followed by a tab and a sprite's name is shown as that picture.) */
@@ -743,7 +759,10 @@ static void icon_menu(void) {
   for (uint32_t i = 0; i < areas.len; i++) held += areas.items[i].bytes;
   long processors = sysconf(_SC_NPROCESSORS_ONLN);
   const char *system[] = {
-    "System information", text("System: OSSys %s", version), text("Browser: %s", browser && *browser ? browser : "unknown"),
+    "System information", text("System: OSSys %s", version),
+    /* (A link the page opens in a new tab, to What's new at this version's release: one of its own files.) */
+    text("What's new: in OSSys %s\t/changelog.html#%s\tlink", minor(), minor()),
+    text("Browser: %s", browser && *browser ? browser : "unknown"),
     processors > 0 ? text("Processors: %ld", processors) : "Processors: ?", text("Load average: %s", loads(stats.load)),
     text("Tasks: %u", tasks.len), text("Kernel modules: %u", loaded.len), "Personalities: " PERSONALITIES,
     text("Graphics: %s", graphics && *graphics ? graphics : "unknown"),
@@ -755,35 +774,37 @@ static void icon_menu(void) {
   const char *update = "";
   ossys_desktop_wimp_get_option(ossys_wimp(), "system.update", &update);
   bool ready = update && !strcmp(update, "ready");
-  ossys_desktop_menu_entry_t e[14];
-  static const enum action does[14] = { NOTHING, NOTHING, CHECK_UPDATES, SHOW_LOG, NOTHING, NEW_TASK, CONSOLE, CONFIGURE, WELCOME, NOTIFICATIONS, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN };
+  ossys_desktop_menu_entry_t e[15];
+  static const enum action does[15] = { NOTHING, NOTHING, WHATS_NEW, CHECK_UPDATES, SHOW_LOG, NOTHING, NEW_TASK, CONSOLE, CONFIGURE, WELCOME, NOTIFICATIONS, RESTART, RESTART_ASKED, SUSPEND, SHUTDOWN };
   e[0] = ossys_menu_entry("Info");
   e[0].info = (ossys_string_list_t){ about, COUNT(about) };
   e[1] = ossys_menu_entry("System info");
   e[1].info = (ossys_string_list_t){ system, COUNT(system) };
-  e[2] = ossys_menu_entry("Check for updates");
-  e[3] = ossys_menu_entry("Show log");
-  e[4] = ossys_menu_entry("New task");
-  e[5] = ossys_menu_entry("");
-  e[5].parent = 4;
-  e[5].field = (ossys_string_option_t){ true, "" };
-  e[6] = ossys_menu_entry("Supervisor");
-  e[6].keys = "F12";
-  e[7] = ossys_menu_entry("Configure...");
-  e[7].separator = true;
+  /* (The release notes, in a new tab of the browser: the page's changelog.html, at this version's release.) */
+  e[2] = ossys_menu_entry("What's new...");
+  e[3] = ossys_menu_entry("Check for updates");
+  e[4] = ossys_menu_entry("Show log");
+  e[5] = ossys_menu_entry("New task");
+  e[6] = ossys_menu_entry("");
+  e[6].parent = 5;
+  e[6].field = (ossys_string_option_t){ true, "" };
+  e[7] = ossys_menu_entry("Supervisor");
+  e[7].keys = "F12";
+  e[8] = ossys_menu_entry("Configure...");
+  e[8].separator = true;
   /* (The few words for someone new that the first start showed: !Welcome.) */
-  e[8] = ossys_menu_entry("Welcome...");
+  e[9] = ossys_menu_entry("Welcome...");
   /* (This session's notifications, which the page keeps and lists: asked for by an option it does not store.) */
-  e[9] = ossys_menu_entry("Notifications...");
-  e[10] = ossys_menu_entry("An update is ready: Restart to use it");
-  e[11] = ossys_menu_entry("Restart");
-  e[12] = ossys_menu_entry("Suspend...");
-  e[13] = ossys_menu_entry(gated() ? "Log out" : "Shutdown");
-  e[13].keys = "^⇑F12";
+  e[10] = ossys_menu_entry("Notifications...");
+  e[11] = ossys_menu_entry("An update is ready: Restart to use it");
+  e[12] = ossys_menu_entry("Restart");
+  e[13] = ossys_menu_entry("Suspend...");
+  e[14] = ossys_menu_entry(gated() ? "Log out" : "Shutdown");
+  e[14].keys = "^⇑F12";
   /* (Without an update the entry is not there, and those after it move up.) */
   uint32_t n = 0;
-  for (uint32_t i = 0; i < 14; i++) {
-    if (i == 10 && !ready) continue;
+  for (uint32_t i = 0; i < 15; i++) {
+    if (i == 11 && !ready) continue;
     e[n] = e[i];
     menu[n++].what = does[i];
   }
@@ -905,6 +926,7 @@ static void act(uint32_t index, const char *typed) {
     case NOTHING: return;
     case BRING_TO_FRONT: bring_to_front(name); return;
     case SHOW_LOG: show_log(); return;
+    case WHATS_NEW: whats_new(); return;
     case CHECK_UPDATES: check_updates(); return;
     case NEW_TASK: new_task(typed); break;
     case CONSOLE: ossys_desktop_wimp_show(ossys_wimp(), false, NULL); break;

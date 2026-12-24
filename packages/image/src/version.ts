@@ -27,6 +27,22 @@ export function buildNumber(repo = REPO): string {
   return /^\d+$/.test(count) ? String(Number(count) + versionOffset(repo)) : "";
 }
 
+/**
+ * The image's time (manifest.json's `built`, seconds since 1970), and what it was taken from: SOURCE_DATE_EPOCH when it is
+ * set, as for any reproducible build; else, in a repository, the time of the base's last commit, so that two builds of
+ * the same source give the same manifest (a redeploy of one release is no update to a page that has it); else the clock.
+ */
+export function imageTime(env: Record<string, string | undefined> = process.env, repo = REPO): { built: number; from: string } {
+  const epoch = env.SOURCE_DATE_EPOCH;
+  if (epoch !== undefined) {
+    if (!/^\d+$/.test(epoch)) throw new Error(`image: SOURCE_DATE_EPOCH is not a number of seconds: '${epoch}'`);
+    return { built: Number(epoch), from: "SOURCE_DATE_EPOCH" };
+  }
+  let commit = "";
+  try { commit = git(repo, "log", "-1", "--format=%ct"); } catch { /* no repository */ }
+  return /^\d+$/.test(commit) ? { built: Number(commit), from: "the last commit" } : { built: Math.floor(Date.now() / 1000), from: "the clock" };
+}
+
 /** One component as the root `components.json` names it (`commit` null while it still lives in the base's tree). */
 interface Component { repository?: string; commit?: string | null; licence?: string; required?: boolean; path?: string }
 

@@ -5,7 +5,7 @@
 // Calculations for the Authorization Header", examplebucket, 20130524T000000Z, the documentation's example key). They were
 // written here from memory of those documents, not fetched, and pass, which an error in either would not.
 import { describe, expect, it } from "vitest";
-import { canonicalQuery, md5, parseS3Settings, s3CorsRule, s3Refusal, signV4, uriEncode } from "../src/s3.ts";
+import { canonicalQuery, md5, parseS3Settings, S3Bucket, s3CorsRule, s3Refusal, signV4, uriEncode } from "../src/s3.ts";
 
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 const sig = (auth: string) => /Signature=([0-9a-f]{64})/.exec(auth)?.[1];
@@ -52,6 +52,10 @@ describe("settings and refusals", () => {
       .toMatchObject({ endpoint: "https://s3.example.com", bucket: "my-bucket", prefix: "a/b", style: "path" });
     expect(parseS3Settings(JSON.stringify({ endpoint: "http://s3.example.com", bucket: "my-bucket", keyId: "k", secret: "s" }))).toBe("the endpoint begins with https://");
     expect(parseS3Settings(JSON.stringify({ endpoint: "https://s3.example.com", bucket: "B", keyId: "k", secret: "s" }))).toMatch(/bucket/);
+    // (Never the site's own address, nor its sandbox's; http only for this computer.)
+    expect(parseS3Settings(JSON.stringify({ endpoint: "https://os.example", bucket: "my-bucket", keyId: "k", secret: "s" }), ["https://os.example"])).toMatch(/not this site's own/);
+    expect(parseS3Settings(JSON.stringify({ endpoint: "http://localhost:4194", bucket: "my-bucket", keyId: "k", secret: "s" }))).toMatchObject({ endpoint: "http://localhost:4194" });
+    expect(parseS3Settings(JSON.stringify({ endpoint: "https://s3.example.com", bucket: "my-bucket", keyId: "k", secret: "s", ifMatch: false, ifNoneMatch: true }))).toMatchObject({ ifMatch: false, ifNoneMatch: true });
   });
   it("says each refusal in CloudFS's words", () => {
     expect(s3Refusal(403, "SignatureDoesNotMatch", "m", "b")).toMatchObject({ kind: "auth" });
@@ -62,8 +66,24 @@ describe("settings and refusals", () => {
     expect(s3Refusal(404, "NoSuchBucket", "", "b")).toMatchObject({ kind: "auth" });
     expect(s3Refusal(403, "RequestTimeTooSkewed", "", "b", "2026-12-23T10:00:00Z", Date.parse("2026-12-23T09:50:00Z")).skew).toBe(600_000);
   });
-  it("gives the CORS rule for the site in each form", () => {
-    expect(JSON.parse(s3CorsRule("https://os.example", "r2"))[0]).toMatchObject({ AllowedOrigins: ["https://os.example"], ExposeHeaders: ["ETag"] });
-    expect(JSON.parse(s3CorsRule("https://os.example", "b2"))[0]).toMatchObject({ allowedOrigins: ["https://os.example"], exposeHeaders: ["ETag"] });
+  it("gives the CORS rule for the site in each form, every header named (a literal * does not cover Authorization)", () => {
+    const s3 = JSON.parse(s3CorsRule("https://os.example", "r2"))[0], b2 = JSON.parse(s3CorsRule("https://os.example", "b2"))[0];
+    expect(s3).toMatchObject({ AllowedOrigins: ["https://os.example"], ExposeHeaders: expect.arrayContaining(["ETag", "x-amz-bucket-region"]) });
+    expect(b2).toMatchObject({ allowedOrigins: ["https://os.example"], exposeHeaders: expect.arrayContaining(["ETag"]) });
+    for (const h of ["authorization", "content-type", "content-md5", "range", "if-match", "if-none-match", "x-amz-date", "x-amz-content-sha256", "x-amz-copy-source"]) {
+      expect(s3.AllowedHeaders).toContain(h);
+      expect(b2.allowedHeaders).toContain(h);
+    }
+    expect(s3.AllowedHeaders).not.toContain("*");
+  });
+  it("reads a listing whose names hold references beyond Unicode, says a wrong region, and takes a redirect as one", async () => {
+    const settings = async () => JSON.stringify({ endpoint: "https://s3.example.com", region: "us-east-1", bucket: "my-bucket", keyId: "k", secret: "s" });
+    const xml = `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a&#x110000;&#xD800;b&amp;.txt</Key><ETag>"e"</ETag><Size>1</Size><LastModified>2026-12-23T00:00:00Z</LastModified></Contents></ListBucketResult>`;
+    const listed = await new S3Bucket(async () => new Response(xml), settings, async () => {}).listDir("");
+    expect(listed.map((e) => e.name)).toEqual(["a\ufffd\ufffdb&.txt"]);
+    const wrong = new S3Bucket(async () => new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403, headers: { "x-amz-bucket-region": "eu-west-2" } }), settings, async () => {});
+    await expect(wrong.listDir("")).rejects.toMatchObject({ kind: "auth", summary: expect.stringMatching(/region eu-west-2, not us-east-1/) });
+    const moved = new S3Bucket(async () => new Response(null, { status: 301 }), settings, async () => {});
+    await expect(moved.metadata("/a.txt")).rejects.toMatchObject({ kind: "auth", summary: expect.stringMatching(/^region: /) });
   });
 });
