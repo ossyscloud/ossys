@@ -445,7 +445,11 @@ export class MemDescriptor implements FsDescriptorImpl {
       } catch {
         return err("nospc");
       }
-    } else if (to < n.size) n.data.fill(0, to, n.size);
+    } else if (to < n.size) {
+      // (Shrunk well below what the array holds: a smaller array, so that memory the volume no longer counts is let go.)
+      if (n.data.length - to > this.#fs.chunk && n.data.length > 2 * to) n.data = n.data.slice(0, to);
+      else n.data.fill(0, to, n.size);
+    }
     if (counted) this.#fs.used += to - n.size;
     n.size = to;
     n.ctime = n.mtime = now();
@@ -693,7 +697,7 @@ export class MemDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "MemFS", version: "0.9.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
+    title: "MemFS", version: "0.9.1", kind: "js", entry: "modules/memfs", isolation: "kernel",
     exports: ["ossys:fs/filesystem@0.9.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {

@@ -1,4 +1,4 @@
-package ossys:sync@0.3.0;
+package ossys:sync@0.5.0;
 
 /// Named semaphores shared between processes, as POSIX's sem_open gives them.
 /// Processes do not share memory, so a
@@ -85,7 +85,7 @@ interface regions {
   open: func(token: string) -> result<region, region-error>;
 }
 
-/// Descriptors that count and that time (sync 0.3.0): Linux's eventfd and timerfd, as the POSIX personality gives
+/// Descriptors that count and that time (sync 0.3.0; the timer's clock, sync 0.4.0): Linux's eventfd and timerfd, as the POSIX personality gives
 /// them. Each is a descriptor of ossys:fs/types kept here, so that what a program does with any descriptor works
 /// on it (read, write, poll, select and epoll; dup, fork, exec without close-on-exec, passing with SCM_RIGHTS), and a
 /// forked child and its parent share the one object, as on Linux.
@@ -110,12 +110,31 @@ interface events {
   /// has expired. Writes are `inval`.
   timer: func() -> descriptor;
 
+  /// The clock a timer counts on (sync 0.4.0). It matters only when a suspended session comes back: a `realtime`
+  /// timer's deadline is the time of day, so one that passed meanwhile has expired (with those intervals missed
+  /// counted); a `monotonic` one keeps the time it had left, as the monotonic clock goes on from the snapshot.
+  /// `boottime` keeps its deadline, as `realtime` does: CLOCK_BOOTTIME counts the time a session was suspended (the
+  /// Sync module 0.4.1; before, it kept its time left).
+  enum timer-clock {
+    realtime,
+    monotonic,
+    boottime,
+  }
+
+  /// A timer on `clock`, not armed (timerfd_create's clock; sync 0.4.0): otherwise as `timer`, which is one on `monotonic`.
+  timer-on: func(clock: timer-clock) -> descriptor;
+
   /// Arms `timer`, or disarms it if `setting.value-ns` is 0, and gives its setting before. Its count goes back to 0.
   /// `inval` if `timer` is not one of these timers.
   set-timer: func(timer: borrow<descriptor>, setting: timer-setting) -> result<timer-setting, errno>;
 
   /// `timer`'s setting now: the time left until it expires next, and its interval.
   get-timer: func(timer: borrow<descriptor>) -> result<timer-setting, errno>;
+
+  /// Whether reads and writes of `d`, a counter or a timer, wait (sync 0.5.0): with `on`, a read with nothing to take, or
+  /// a write that would take the count past 2^64 - 2, is `again` at once rather than waiting, as O_NONBLOCK has it (the
+  /// POSIX personality says so at eventfd2 and timerfd_create and at fcntl's F_SETFL). `inval` if `d` is not one of these.
+  set-nonblocking: func(d: borrow<descriptor>, on: bool) -> result<_, errno>;
 }
 
 /// Message queues and semaphores between processes that share no memory (sync 0.3.0): System V's (msgget, semget)

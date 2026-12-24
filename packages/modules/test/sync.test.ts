@@ -1,8 +1,11 @@
-// The Sync module's eventfd and timerfd (sync-events.ts) and its message queues and semaphore sets (sync-ipc.ts).
+// The Sync module's eventfd and timerfd (sync-events.ts), its message queues and semaphore sets (sync-ipc.ts), and its
+// part of a suspended session (sync-checkpoint.ts).
 import { describe, expect, it } from "vitest";
 import { FsReadiness, type Caller, type FsDescriptor, type FsDescriptorImpl, type KernelProcess, type SyncSemaphoreUserImpl } from "@ossys/abi";
-import { createEvents, Counter, Timer } from "../src/sync-events.ts";
-import { createIpc } from "../src/sync-ipc.ts";
+import { createSemaphores, SemStore } from "../src/sync.ts";
+import { syncPart } from "../src/sync-checkpoint.ts";
+import { createEvents, Counter, Events, Timer } from "../src/sync-events.ts";
+import { createIpc, IpcStore } from "../src/sync-ipc.ts";
 
 /** A caller whose waits a signal (`signal()`) can interrupt. */
 function caller(pid = 1) {
@@ -134,5 +137,240 @@ describe("System V queues and semaphores, POSIX queues", () => {
     // (Still usable through the descriptor open on it.)
     expect((await ipc.queuePut(q, text("after"), 0, 0, c)).ok).toBe(true);
     d.value.drop!();
+  });
+});
+
+describe("what the review of 23 Dec 2026 found", () => {
+  it("a non-blocking counter or timer says `again` rather than wait: a write past the most, a read with nothing there", async () => {
+    const { c } = caller();
+    const events = createEvents();
+    const e = events.counter(0xffff_ffff_ffff_fffen, false, c) as Counter;
+    expect((await events.setNonblocking(borrowed(e), true, c)).ok).toBe(true);
+    expect(await e.write(u64(1n), c)).toEqual({ ok: false, error: "again" });
+    expect(num((await e.read(8, c) as { value: Uint8Array }).value)).toBe(0xffff_ffff_ffff_fffen);
+    expect(await e.read(8, c)).toEqual({ ok: false, error: "again" });
+    const t = events.timerOn("monotonic", c) as Timer;
+    await events.setNonblocking(borrowed(t), true, c);
+    expect(await t.read(8, c)).toEqual({ ok: false, error: "again" });
+    expect(await events.setNonblocking({ statAsync: async () => ({ ok: false, error: "badf" }) } as unknown as FsDescriptor, true, c)).toEqual({ ok: false, error: "inval" });
+    e.drop(); t.drop();
+  });
+
+  it("a timer 40 days ahead never asks JavaScript for a delay past 2^31 - 1 ms", () => {
+    const delays: number[] = [];
+    const was = globalThis.setTimeout;
+    globalThis.setTimeout = ((_f: () => void, ms?: number) => { delays.push(ms ?? 0); return 0; }) as unknown as typeof setTimeout;
+    let t: Timer | undefined;
+    try {
+      t = createEvents().timerOn("monotonic", caller().c) as Timer;
+      t.set({ valueNs: 40n * 86_400_000_000_000n, intervalNs: 0n });
+    } finally { globalThis.setTimeout = was; }
+    t!.drop();
+    expect(delays.length).toBe(1);
+    expect(delays[0]).toBe(0x7fffffff);
+  });
+
+  it("msgget and semget by the owner with more mode bits than the object has are granted (ipcperms); only the owner's bits refuse", () => {
+    const { c } = caller();
+    const ipc = createIpc(async () => null);
+    const q = ipc.queueGet(77, 0o1600, c) as { ok: true; value: number };
+    expect(ipc.queueGet(77, 0o666, c)).toEqual(q);
+    const s = ipc.setGet(78, 1, 0o1600, c) as { ok: true; value: number };
+    expect(ipc.setGet(78, 1, 0o666, c)).toEqual(s);
+    // (A queue of mode 0400: a write asked for, in any class, is refused.)
+    ipc.queueGet(79, 0o1400, c);
+    expect(ipc.queueGet(79, 0o002, c)).toEqual({ ok: false, error: "access" });
+  });
+
+  it("mq_notify's registration goes with its owner: cleared by its close, and one whose process has ended is taken over", async () => {
+    const p7 = caller(7), p8 = caller(8);
+    let living = [7, 8];
+    const process = { queueSignalAsync: async () => ({ ok: true, value: undefined }), listAsync: async () => living.map((pid) => ({ pid })) } as unknown as KernelProcess;
+    const ipc = createIpc(async () => process);
+    const d = (await ipc.queueOpen("n", true, true, 0o600, 2, 16, true, true, p7.c) as { ok: true; value: FsDescriptorImpl }).value;
+    const q = borrowed(d);
+    expect((await ipc.queueNotify(q, 10, 0, p7.c)).ok).toBe(true);
+    expect(await ipc.queueNotify(q, 10, 0, p8.c)).toEqual({ ok: false, error: "exists" });
+    // (The personality's close of the owner's descriptor: signal 0.)
+    await ipc.queueNotify(q, 0, 0, p7.c);
+    expect((await ipc.queueNotify(q, 10, 0, p8.c)).ok).toBe(true);
+    living = [7];
+    expect((await ipc.queueNotify(q, 12, 0, p7.c)).ok).toBe(true);
+    d.drop!();
+  });
+});
+
+describe("kept in a suspended session (sync-checkpoint.ts): described, saved, and made again in another system", () => {
+  /** One system's Sync, with a clock of the test's (`now` as performance.now(), `wall` the time of day). */
+  function system(now = 1000, wall = 1_800_000_000_000) {
+    const clock = { now, wall };
+    const sent: [number, number, number][] = [];
+    const process = { queueSignalAsync: async (pid: number, sig: number, value: number) => { sent.push([pid, sig, value]); return { ok: true, value: undefined }; } } as unknown as KernelProcess;
+    const stores = { sems: new SemStore(), events: new Events({ now: () => clock.now, wall: () => clock.wall }), ipc: new IpcStore() };
+    const ipc = createIpc(async () => process, stores.ipc);
+    return { clock, sent, ipc, events: createEvents(stores.events), semaphores: createSemaphores(stores.sems), part: syncPart(stores), stores };
+  }
+  const text = (s: string) => new TextEncoder().encode(s);
+  const left = (t: Timer) => Number(t.setting().valueNs) / 1e6;
+
+  it("a monotonic timer keeps the time it had left; realtime and boottime ones their deadlines; one overdue by 3.5 intervals has expired 4 times more", async () => {
+    const { c } = caller();
+    const a = system();
+    const mono = a.events.timerOn("monotonic", c) as Timer, real = a.events.timerOn("realtime", c) as Timer, boot = a.events.timerOn("boottime", c) as Timer;
+    mono.set({ valueNs: 10_000_000_000n, intervalNs: 1_000_000_000n });
+    real.set({ valueNs: 1_000_000_000n, intervalNs: 1_000_000_000n });
+    boot.set({ valueNs: 5_000_000_000n, intervalNs: 1_000_000_000n });
+    real.expired = 2n;
+    a.clock.now += 3000;
+    const saved = [mono, real, boot].map((t) => a.part.describe!(t));
+    for (const t of [mono, real, boot]) t.drop();
+    // Five hours later, in a system booted a second ago: the monotonic clock went on from the snapshot; the boot-time
+    // clock counted the five hours, as the time of day did.
+    const b = system(50, a.clock.wall + 5 * 3600_000);
+    const [m, r, o] = saved.map((d) => b.part.remake!(d) as Timer);
+    expect(left(m!)).toBeCloseTo(7000, 0);
+    expect(m!.setting().intervalNs).toBe(1_000_000_000n);
+    expect(o!.clock).toBe("boottime");
+    // (2 s were left: then every second of the five hours less those 2 s counted, the next a whole second away.)
+    expect(o!.expired).toBe(1n + BigInt(Math.floor((5 * 3600_000 - 2000) / 1000)));
+    expect(left(o!)).toBeCloseTo(1000, 0);
+    expect(r!.clock).toBe("realtime");
+    // (Due 2 s before the freeze and not yet seen to, then five hours: each second counted.)
+    expect(r!.expired).toBe(2n + 1n + BigInt(Math.floor((5 * 3600_000 + 2000) / 1000)));
+    // Overdue by exactly 3.5 intervals: 4 expiries, the next half an interval away.
+    const c2 = system(0, 1_000_000);
+    const t = c2.events.timerOn("realtime", c) as Timer;
+    t.set({ valueNs: 1_000_000_000n, intervalNs: 1_000_000_000n });
+    const d = c2.part.describe!(t);
+    t.drop();
+    const c3 = system(0, 1_000_000 + 1000 + 3500);
+    const again = c3.part.remake!(d) as Timer;
+    expect(again.expired).toBe(4n);
+    expect(left(again)).toBeCloseTo(500, 0);
+    expect(again.ready() & FsReadiness.readable).toBeTruthy();
+    // A counter keeps its count and its kind.
+    const n = c3.part.remake!(c2.part.describe!(new Counter(9n, true))) as Counter;
+    expect([n.count, n.semaphore]).toEqual([9n, true]);
+    for (const x of [m, r, o, again]) x!.drop();
+  });
+
+  it("System V queues and sets come back under their own ids and keys, with their messages, values, modes and times", async () => {
+    const { c } = caller(5);
+    const a = system();
+    const q = (a.ipc.queueGet(42, 0o1640, c) as { value: number }).value;
+    await a.ipc.queueSend(q, { mtype: 2n, text: text("two") }, -1, c);
+    await a.ipc.queueSend(q, { mtype: 1n, text: text("one") }, -1, c);
+    a.ipc.queueSet(q, 1000, 1000, 0o600, 8192, c);
+    const s = (a.ipc.setGet(43, 3, 0o1600, c) as { value: number }).value;
+    await a.ipc.setValue(s, -1, [4, 5, 6], c);
+    // (A queue no frozen process used is not kept.)
+    const other = (a.ipc.queueGet(44, 0o1600, caller(77).c) as { value: number }).value;
+    const before = [a.ipc.queueStat(q, c), a.ipc.setStat(s, c), a.ipc.setValues(s, c)];
+    const data = a.part.save(new Set([5]));
+    const b = system();
+    expect(b.part.before!(data, new Set([5]))).toBeUndefined();
+    expect([b.ipc.queueStat(q, c), b.ipc.setStat(s, c), b.ipc.setValues(s, c)]).toEqual(before);
+    expect(b.ipc.queueGet(42, 0, c)).toEqual({ ok: true, value: q });
+    expect(b.ipc.setGet(43, 0, 0, c)).toEqual({ ok: true, value: s });
+    expect(b.ipc.queueStat(other, c)).toEqual({ ok: false, error: "invalid" });
+    const got = await b.ipc.queueReceive(q, 64, 0n, 0, -1, c);
+    expect(got.ok && new TextDecoder().decode(got.value.text)).toBe("two");
+    // A second thaw of the same snapshot (another tag's trees) puts nothing back twice.
+    expect(b.part.before!(data, new Set([5]))).toBeUndefined();
+    expect((b.ipc.queueStat(q, c) as { value: { qnum: number } }).value.qnum).toBe(1);
+  });
+
+  it("an id or key taken in the new system refuses the whole part, naming the processes that used System V", async () => {
+    const { c } = caller(5);
+    const a = system();
+    a.ipc.queueGet(42, 0o1600, c);
+    const data = a.part.save(new Set([5, 6]));
+    const b = system();
+    b.ipc.queueGet(42, 0o1600, caller(9).c);
+    const no = b.part.before!(data, new Set([5, 6]));
+    expect(no).toMatchObject({ pids: [5] });
+    expect((no as { why: string }).why).toMatch(/key 42/);
+    // (Again the same answer for a second thaw of it.)
+    expect(b.part.before!(data, new Set([5, 6]))).toEqual(no);
+  });
+
+  it("SEM_UNDO: a frozen process's user comes back with what it would undo, undone when it goes unheld; an outsider's is undone at once", async () => {
+    const p5 = caller(5), p8 = caller(8);
+    const a = system();
+    const s = (a.ipc.setGet(0, 2, 0o1600, p5.c) as { value: number }).value;
+    const u5 = a.ipc.semaphoreUser(p5.c) as SyncSemaphoreUserImpl, u8 = a.ipc.semaphoreUser(p8.c) as SyncSemaphoreUserImpl;
+    expect((await u5.op(s, [{ num: 0, op: 3, flags: 0x1000 }], -1, p5.c)).ok).toBe(true);
+    expect((await u8.op(s, [{ num: 1, op: 2, flags: 0x1000 }], -1, p8.c)).ok).toBe(true);
+    const described = a.part.describe!(u5);
+    const data = a.part.save(new Set([5]));
+    const b = system();
+    expect(b.part.before!(data, new Set([5]))).toBeUndefined();
+    const values = () => (b.ipc.setValues(s, p5.c) as { value: { value: number; pid: number }[] }).value.map((x) => [x.value, x.pid]);
+    // Pid 8 was not frozen: it has ended, as far as the set knows, and its +2 is undone.
+    expect(values()).toEqual([[3, 5], [0, 8]]);
+    const user = b.part.remake!(described) as SyncSemaphoreUserImpl & { drop(): void };
+    expect((await user.op(s, [{ num: 0, op: 1, flags: 0x1000 }], -1, p5.c)).ok).toBe(true);
+    // Its tree did not come back, so nobody holds it: what it would undo (its +3 and the +1 since) is undone.
+    user.drop();
+    expect(values()).toEqual([[0, 5], [0, 8]]);
+  });
+
+  it("SEM_UNDO of a frozen process whose tree does not come back, its user never made again, is undone at restore", async () => {
+    const p5 = caller(5);
+    const a = system();
+    const s = (a.ipc.setGet(0, 1, 0o1600, p5.c) as { value: number }).value;
+    const u5 = a.ipc.semaphoreUser(p5.c) as SyncSemaphoreUserImpl;
+    expect((await u5.op(s, [{ num: 0, op: 4, flags: 0x1000 }], -1, p5.c)).ok).toBe(true);
+    const data = a.part.save(new Set([5]));
+    const b = system();
+    expect(b.part.before!(data, new Set([5]))).toBeUndefined();
+    const values = () => (b.ipc.setValues(s, p5.c) as { value: { value: number }[] }).value.map((x) => x.value);
+    expect(values()).toEqual([4]);
+    // (Its tree failed before its objects were made: nobody came back, and restore is still called.)
+    b.part.restore(data, {} as never, new Set());
+    expect(values()).toEqual([0]);
+  });
+
+  it("POSIX queues keep their order, limits, name and notification (dropped for a process that did not come back); named semaphores their id, name and count", async () => {
+    const { c } = caller(7);
+    const a = system();
+    const d = (await a.ipc.queueOpen("q", true, true, 0o600, 4, 16, true, true, c) as { ok: true; value: FsDescriptorImpl }).value;
+    const q = borrowed(d);
+    for (const [s, prio] of [["a", 1], ["b", 5], ["c", 1]] as const) await a.ipc.queuePut(q, text(s), prio, -1, c);
+    await a.ipc.queueNotify(q, 10, 99, c);
+    const sem = (a.semaphores.open("s", true, false, 0o600, 2, c) as { ok: true; value: object }).value;
+    const described = [a.part.describe!(d), a.part.describe!(sem)];
+    const data = a.part.save(new Set([7]));
+    const b = system();
+    expect(b.part.before!(data, new Set([7]))).toBeUndefined();
+    const d2 = b.part.remake!(described[0]) as FsDescriptorImpl, q2 = borrowed(d2);
+    expect(await b.ipc.queueAttributes(q2, c)).toEqual({ ok: true, value: { maxmsg: 4, msgsize: 16, curmsgs: 3 } });
+    const take = async () => { const r = await b.ipc.queueTake(q2, 16, 0, c); return r.ok ? `${new TextDecoder().decode(r.value[0])}:${r.value[1]}` : r.error; };
+    expect([await take(), await take(), await take()]).toEqual(["b:5", "a:1", "c:1"]);
+    expect(b.ipc.queueOpen("q", true, true, 0o600, 0, 0, true, true, c)).toEqual({ ok: false, error: "exists" });
+    b.part.restore(data, undefined as never, new Set([7]));
+    await b.ipc.queuePut(q2, text("d"), 0, -1, c);
+    await sleep(1);
+    expect(b.sent).toEqual([[7, 10, 99]]);
+    const s2 = b.part.remake!(described[1]) as { id(): bigint; value(): number };
+    expect([s2.id(), s2.value()]).toEqual([(sem as { id(): bigint }).id(), 2]);
+    expect((b.semaphores.open("s", false, false, 0, 0, c) as { ok: true; value: { id(): bigint } }).value.id()).toBe(s2.id());
+    // Thawed again elsewhere, its process not coming back: the notification goes.
+    const e = system();
+    e.part.before!(data, new Set([7]));
+    const d3 = e.part.remake!(described[0]) as FsDescriptorImpl;
+    e.part.restore(data, undefined as never, new Set());
+    for (let i = 0; i < 3; i++) await e.ipc.queueTake(borrowed(d3), 16, 0, c);
+    await e.ipc.queuePut(borrowed(d3), text("x"), 0, -1, c);
+    await sleep(1);
+    expect(e.sent).toEqual([]);
+  });
+
+  it("a region of shared memory is said to be what cannot be kept; nothing used means nothing saved", () => {
+    const a = system();
+    expect(a.part.keeps!({})).toMatch(/shared memory/);
+    expect(a.part.describe!({})).toBeUndefined();
+    expect(a.part.keeps!(new Counter(0n, false))).toBe("");
+    expect(a.part.save(new Set([1]))).toBeNull();
   });
 });

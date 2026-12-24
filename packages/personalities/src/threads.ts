@@ -372,6 +372,8 @@ export interface ThreadImage {
   start: { fn: number; arg: number; tp: number; tls: number; sp: number; ptid: number; ctid: number };
   /** The libraries its creator has loaded, which it loads again. */
   dl?: SavedLinker;
+  /** The time the process has spent frozen that the monotonic clock did not count (ms), which CLOCK_BOOTTIME adds. */
+  asleep?: number;
 }
 
 /**

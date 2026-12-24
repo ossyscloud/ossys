@@ -29,7 +29,8 @@ static const char *program;
 static int worst = 7;
 static bool kernel;
 static char hostname[64] = "ossys";
-/* The real time less the boot clock: what a time on the boot clock (the kernel's) was in real time. */
+/* The real time less the kernel's clock (the monotonic clock, which counts from the system's start but not the time a
+   suspended session was away: CLOCK_BOOTTIME does, in a process brought back from one): what a kernel time was in real time. */
 static double boot_offset;
 /* The last kernel message printed, by its time (strictly increasing), when following. */
 static double kernel_seen = -1;
@@ -158,7 +159,7 @@ int main(int argc, char **argv) {
   gethostname(hostname, sizeof hostname - 1);
   struct timespec real, boot;
   clock_gettime(CLOCK_REALTIME, &real);
-  clock_gettime(CLOCK_BOOTTIME, &boot);
+  clock_gettime(CLOCK_MONOTONIC, &boot);
   boot_offset = (double)real.tv_sec + real.tv_nsec / 1e9 - ((double)boot.tv_sec + boot.tv_nsec / 1e9);
 
   int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);

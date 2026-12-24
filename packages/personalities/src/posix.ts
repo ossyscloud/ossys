@@ -199,7 +199,7 @@ export const E = {
   NODEV: 19, NOTDIR: 20, ISDIR: 21, INVAL: 22, MFILE: 24, NOTTY: 25, NOSPC: 28, SPIPE: 29, ROFS: 30, PIPE: 32, RANGE: 34,
   NAMETOOLONG: 36, NOSYS: 38, NOTEMPTY: 39, LOOP: 40, NXIO: 6, NOTSOCK: 88, DESTADDRREQ: 89, MSGSIZE: 90, NOPROTOOPT: 92, PROTONOSUPPORT: 93, SOCKTNOSUPPORT: 94, OPNOTSUPP: 95,
   AFNOSUPPORT: 97, ADDRINUSE: 98, ADDRNOTAVAIL: 99, NETDOWN: 100, NETUNREACH: 101, CONNABORTED: 103, CONNRESET: 104, ISCONN: 106,
-  NOTCONN: 107, PROTOTYPE: 91, TIMEDOUT: 110, TOOBIG: 7, FBIG: 27, NOMSG: 42, IDRM: 43, CONNREFUSED: 111, HOSTUNREACH: 113, ALREADY: 114, INPROGRESS: 115, OVERFLOW: 75,
+  NOTCONN: 107, PROTOTYPE: 91, TIMEDOUT: 110, TOOBIG: 7, FBIG: 27, NOMSG: 42, IDRM: 43, CONNREFUSED: 111, HOSTUNREACH: 113, ALREADY: 114, INPROGRESS: 115, OVERFLOW: 75, CANCELED: 125,
 } as const;
 
 /** The operations of OSSys's own system call for named semaphores (SYS_RARE.ossys_sem; toolchains/musl/overlay-threads/src/internal/ossys_sem.h). */
@@ -238,6 +238,8 @@ const NET_ERRNO: Record<NetError, number> = {
 };
 const netFail = (e: NetError) => -NET_ERRNO[e];
 /** The system calls that wait, where a recording run (OSSYS_FREEZE_RECORD) rehearses a freeze. */
+/** The longest wait an interface call's `timeout-ms` (an s32) can say: a farther deadline is waited for in pieces. */
+const MOST_MS = 0x7fffffff;
 const WAITS = new Set([422 /* futex_time64: a thread's wait */, SYS.read, SYS.readv, SYS.write, SYS.writev /* (sound's device, a full pipe) */, SYS.recvfrom, SYS.recvmsg, SYS.accept, SYS.accept4, SYS.nanosleep, SYS.clock_nanosleep_time64, SYS.rt_sigsuspend,
   SYS.pselect6_time64, SYS.ppoll_time64, SYS_RARE.epoll_pwait, SYS_RARE.epoll_pwait2, SYS.waitid] as number[]);
 
@@ -504,6 +506,13 @@ interface OpenFile {
   anon?: "eventfd" | "timerfd" | "signalfd" | "mqueue";
   /** A timerfd's clock (timerfd_create's clockid). */
   clock?: number;
+  /**
+   * A timerfd set with TFD_TIMER_ABSTIME and TFD_TIMER_CANCEL_ON_SET on the time of day (`cancelOnSet`), and one such
+   * thawed from a suspended session (`cancelled`): the time of day has jumped, so, as Linux's timerfd_resume() has it, its
+   * next read is ECANCELED, once, its count let go, and it is readable until then.
+   */
+  cancelOnSet?: boolean;
+  cancelled?: boolean;
   /** A signalfd's signals: 1 to 32, and 33 to 64. */
   sigmask?: [number, number];
   /** In a process with threads: what the thread group knows it by. */
@@ -610,9 +619,10 @@ interface SavedFile {
   events?: true;
   /** A pidfd's process. */
   pidfd?: number;
-  /** An eventfd, timerfd, signalfd or POSIX queue, a timerfd's clock and a signalfd's mask. */
+  /** An eventfd, timerfd, signalfd or POSIX queue, a timerfd's clock (and TFD_TIMER_CANCEL_ON_SET) and a signalfd's mask. */
   anon?: NonNullable<OpenFile["anon"]>;
   clock?: number;
+  cancelOnSet?: 1;
   sigmask?: [number, number];
   /** An epoll descriptor's interest list: descriptor, events, data (a decimal string), reported if EPOLLONESHOT (1). */
   epoll?: [fd: number, events: number, data: string, off: number][];
@@ -660,6 +670,8 @@ interface SavedState {
   entry?: "thread";
   /** Fork only: the named semaphores open (their handles, and each semaphore's id). Exec closes them. */
   sems?: [handle: number, id: string][];
+  /** The time the process has spent frozen that the monotonic clock did not count (ms; absent: none): fork, exec and posix_spawn pass it on. */
+  asleep?: number;
   /** Fork only: the shared regions held (their handles, ids, places and sizes). Exec closes them. */
   regions?: [handle: number, id: number, at: number, size: number][];
   /** Fork only: the libraries loaded, which the child loads again at the same places. */
@@ -677,6 +689,13 @@ interface SavedState {
  */
 interface Frozen {
   wide: number; sleepLeft: number | null; alarm: [left: number, every: number] | null; timers: [number, Timer][]; origin: [number, Origin][];
+  /** The sleep cut short was a relative one on the boot-time clock. */
+  sleepBoot?: true;
+  /**
+   * Put in by the Checkpoint module at a thaw, never by a freeze: the time away that the monotonic clock did not count,
+   * which CLOCK_BOOTTIME adds, and all the boot-time clock gained across the gap (ms).
+   */
+  away?: [slept: number, passed: number];
   blockedHigh: number; highUsed: boolean; altStack: { sp: number; size: number } | null; scratch: number; copyBuffer: number;
   nice: number; name: string; anonymous: number; jumpId: number;
   /** Its pixel surfaces: made again under their tokens before the program goes on. */
@@ -946,6 +965,13 @@ export class Posix {
   #sleepLeft: number | null = null;
   /** When the last relative sleep was to end (performance.now() terms), for a freeze that cuts it short. */
   #sleptTo = 0;
+  /** The sleep a freeze cut short was a relative one on the boot-time clock. */
+  #sleepBoot = false;
+  /**
+   * The time this process has spent frozen that the monotonic clock did not count, summed over every thaw (ms): what
+   * CLOCK_BOOTTIME reads beyond CLOCK_MONOTONIC, as Linux's counts suspend. 0 for a process never thawed.
+   */
+  #asleep = 0;
   /** The reply to the last native interface call, until the program collects it. */
   #reply: Uint8Array = new Uint8Array(0);
   /**
@@ -1050,6 +1076,7 @@ export class Posix {
     this.#cwd = saved.cwd;
     this.#exe = saved.exe ?? this.#exe;
     this.#umask = saved.umask;
+    this.#asleep = saved.asleep ?? 0;
     this.#free = saved.free ?? [];
     this.#heapEnd = saved.heapEnd ?? 0;
     for (const [id, env, sp, stack] of saved.jumps ?? []) { this.#jumps.set(id, { env, sp, stack, depth: 0 }); this.#jumpId = Math.max(this.#jumpId, id); }
@@ -1073,6 +1100,8 @@ export class Posix {
     for (const [h, id, at, size] of saved.regions ?? []) this.#regions.table.set(h, { id, at, size });
     const files = saved.files.map((f) => this.#fileFrom(f));
     saved.files.forEach((f, i) => { if (f.lock !== undefined && options.wrapLock) files[i]!.lock = options.wrapLock(f.lock); });
+    // (A thaw: the time of day has jumped, which a timerfd set to be cancelled by that is told at its next read.)
+    if (saved.frozen) for (const f of files) if (f.cancelOnSet) f.cancelled = true;
     for (const [fd, file, cloexec] of saved.fds) {
       files[file]!.refs++;
       this.#fds.set(fd, { file: files[file]!, cloexec });
@@ -1095,8 +1124,13 @@ export class Posix {
     const now = performance.now();
     this.#wide = f.wide;
     this.#sleepLeft = f.sleepLeft;
+    // The time away: the boot-time clock counts it (the first thread adds it to the process's sum, the others are given
+    // that); its timers keep their deadlines and a relative sleep on it is shortened by it, the rest keep their time left.
+    const passed = f.away?.[1] ?? 0;
+    if (f.away && !this.#o.thread) this.#asleep += f.away[0];
+    if (f.sleepBoot && this.#sleepLeft !== null) this.#sleepLeft = Math.max(0, this.#sleepLeft - passed);
     if (f.alarm) { this.#alarmAt = now + f.alarm[0]; this.#alarmEvery = f.alarm[1]; }
-    for (const [id, t] of f.timers) this.#timers.set(id, { ...t, at: t.at && t.clock === "real" ? now + t.at : t.at });
+    for (const [id, t] of f.timers) this.#timers.set(id, { ...t, at: t.at && t.clock === "real" ? (now + t.at - (t.clockId === 7 || t.clockId === 9 ? passed : 0)) || 1e-3 : t.at });
     this.#origin = new Map(f.origin);
     this.#blockedHigh = f.blockedHigh; this.#highUsed = f.highUsed; this.#altStack = f.altStack;
     this.#scratch = f.scratch; this.#copyBuffer = f.copyBuffer; this.#nice = f.nice; this.#name = f.name; this.#anonymous = f.anonymous;
@@ -1115,7 +1149,7 @@ export class Posix {
   #frozenState(): Frozen {
     const now = performance.now();
     return {
-      wide: this.#wide ?? 0, sleepLeft: this.#sleepLeft, alarm: this.#alarmAt ? [this.#alarmAt - now, this.#alarmEvery] : null,
+      wide: this.#wide ?? 0, sleepLeft: this.#sleepLeft, ...(this.#sleepBoot && this.#sleepLeft !== null ? { sleepBoot: true as const } : {}), alarm: this.#alarmAt ? [this.#alarmAt - now, this.#alarmEvery] : null,
       timers: [...this.#timers].map(([id, t]): [number, Timer] => [id, { ...t, at: t.at && t.clock === "real" ? t.at - now : t.at }]),
       origin: [...this.#origin], blockedHigh: this.#blockedHigh, highUsed: this.#highUsed, altStack: this.#altStack,
       scratch: this.#scratch, copyBuffer: this.#copyBuffer, nice: this.#nice, name: this.#name, anonymous: this.#anonymous, jumpId: this.#jumpId,
@@ -1264,7 +1298,7 @@ export class Posix {
     const actions = [...this.#actions].filter(([, a]) => !forExec || a.handler === SIG_IGN)
       .map(([sig, a]): [number, number, number, number] => [sig, a.handler, a.flags, a.mask]);
     return {
-      cwd: this.#cwd, umask: this.#umask, fds, close, actions, blocked: this.#blocked, ...(exe ? { exe } : {}),
+      cwd: this.#cwd, umask: this.#umask, fds, close, actions, blocked: this.#blocked, ...(exe ? { exe } : {}), ...(this.#asleep ? { asleep: this.#asleep } : {}),
       ...(this.#limitsChanged() ? { limits: [...this.#limits].map(([res, [soft, hard]]): [number, string, string] => [res, String(soft), String(hard)]) } : {}),
       ...(this.#ctty ? { ctty: files.indexOf(this.#ctty) } : {}),
       files: files.map((f) => (f.lock ? { ...this.#describe(f), lock: handleOf(f.lock) } : this.#describe(f))),
@@ -1315,7 +1349,7 @@ export class Posix {
       ...(f.borrowed ? { borrowed: true } : {}),
       ...(f.events ? { events: true as const } : {}),
       ...(f.pidfd ? { pidfd: f.pidfd } : {}),
-      ...(f.anon ? { anon: f.anon, ...(f.clock !== undefined ? { clock: f.clock } : {}), ...(f.sigmask ? { sigmask: [...f.sigmask] as [number, number] } : {}) } : {}),
+      ...(f.anon ? { anon: f.anon, ...(f.clock !== undefined ? { clock: f.clock } : {}), ...(f.cancelOnSet ? { cancelOnSet: 1 as const } : {}), ...(f.sigmask ? { sigmask: [...f.sigmask] as [number, number] } : {}) } : {}),
       ...(f.epoll ? { epoll: [...f.epoll.items.values()].map((i): [number, number, string, number] => [i.fd, i.events, String(i.data), i.off ? 1 : 0]) } : {}),
       ...(f.sock ? { sock: [f.sock.family, f.sock.type, f.sock.protocol] as [number, number, number], ...(f.sock.ws ? { ws: f.sock.ws.binary ? 1 : 0 } : {}) } : {}),
       ...(u ? { unix: [u.type, u.state, u.name ? [...u.name] : null, u.key ?? null, u.peer ? [...u.peer] : null, u.peerPid ?? 0, u.dest ?? null] as SavedFile["unix"], ...(u.inet ? { inet: u.inet } : {}) } : {}),
@@ -1329,7 +1363,7 @@ export class Posix {
     if (f.borrowed) file.borrowed = true;
     if (f.events) file.events = true;
     if (f.pidfd) file.pidfd = f.pidfd;
-    if (f.anon) { file.anon = f.anon; if (f.clock !== undefined) file.clock = f.clock; if (f.sigmask) file.sigmask = [...f.sigmask]; }
+    if (f.anon) { file.anon = f.anon; if (f.clock !== undefined) file.clock = f.clock; if (f.cancelOnSet) file.cancelOnSet = true; if (f.sigmask) file.sigmask = [...f.sigmask]; }
     if (f.epoll) {
       file.epoll = { items: new Map(f.epoll.map(([fd, events, data, off]) => [fd, { fd, file: null, events, data: BigInt(data), off: off === 1, seen: 0 }])), next: 0 };
       if (f.epoll.some(([, events]) => events & EPOLL.ET)) this.#edged = true;
@@ -2323,7 +2357,7 @@ export class Posix {
       if (ctty && !files.includes(ctty)) files.push(ctty);
       const defaulted = (sig: number) => (flags & SPAWN.SETSIGDEF) !== 0 && ((sig <= 32 ? defLow >>> (sig - 1) : defHigh >>> (sig - 33)) & 1) !== 0;
       const state: SavedState = {
-        cwd, umask: this.#umask, fds, close: [], ...(program.exePath ? { exe: program.exePath } : {}),
+        cwd, umask: this.#umask, fds, close: [], ...(program.exePath ? { exe: program.exePath } : {}), ...(this.#asleep ? { asleep: this.#asleep } : {}),
         // Handlers go back to the default; what is ignored stays ignored, unless the attributes say otherwise.
         actions: [...this.#actions].filter(([sig, a]) => a.handler === SIG_IGN && !defaulted(sig)).map(([sig, a]): [number, number, number, number] => [sig, a.handler, a.flags, a.mask]),
         blocked: flags & SPAWN.SETSIGMASK ? (maskLow & ~(bit(SIGKILL) | bit(SIGSTOP))) >>> 0 : this.#blocked,
@@ -2714,7 +2748,7 @@ export class Posix {
     for (;;) {
       // The interval timer and timer_create's timers are this process's: the wait ends for them, too.
       const until = Math.min(deadline, this.#nextWake());
-      const ms = until === Infinity ? -1 : Math.min(0x7fffffff, Math.max(0, Math.ceil(until - performance.now())));
+      const ms = until === Infinity ? -1 : Math.min(MOST_MS, Math.max(0, Math.ceil(until - performance.now())));
       const r = s.wait(ms);
       if (r.ok) return 0;
       if (r.error !== "again") return -SEM_ERRNO[r.error];
@@ -2868,6 +2902,7 @@ export class Posix {
       (this.#exports.__indirect_function_table as WebAssembly.Table).set(0, this.#freezer() as never);
       const n = q.call[0];
       this.#sleepLeft = (n === SYS.nanosleep || n === SYS.clock_nanosleep_time64) && this.#sleptTo ? Math.max(0, this.#sleptTo - performance.now()) : null;
+      this.#sleepBoot = n === SYS.clock_nanosleep_time64 && (q.call[1] === 7 || q.call[1] === 9);
       return kind;
     }
     this.#blocked = q.mask;
@@ -3137,7 +3172,7 @@ export class Posix {
       t.every = every;
       t.overrun = 0;
       // TIMER_ABSTIME: a moment on the timer's own clock, which may already have passed.
-      const reading = t.clock === "cpu" ? now : [0, 5, 8, 11].includes(t.clockId) ? Date.now() : this.#uptime();
+      const reading = t.clock === "cpu" ? now : [0, 5, 8, 11].includes(t.clockId) ? Date.now() : this.#uptime() + (t.clockId >= 7 ? this.#asleep : 0);
       t.at = value === 0 ? 0 : flags & 1 ? now + Math.max(value - reading, 0.001) : now + value;
     }
     return 0;
@@ -3189,7 +3224,11 @@ export class Posix {
     // An epoll descriptor: readable while it has something to report (never waited on here: see #waitsFor).
     if (f.epoll) return wantIn && this.#epollReady(f.epoll) ? POLL.IN : 0;
     // A signalfd: readable while a signal of its mask is pending (waited for in #awaitReady).
-    if (f.anon === "signalfd") return wantIn && this.#signalPending(f.sigmask!) ? POLL.IN : 0;
+    // (And a timerfd cancelled by a thaw: readable, its read saying ECANCELED.)
+    if (f.anon) {
+      if (f.anon === "signalfd") return wantIn && this.#signalPending(f.sigmask!) ? POLL.IN : 0;
+      if (f.cancelled) return wantIn ? POLL.IN : 0;
+    }
     // An AF_UNIX socket neither connected nor listening: writable, and (a stream) hung up, as on Linux.
     if (f.unix?.state === "fresh") return (wantOut ? POLL.OUT : 0) | (f.unix.type !== SOCK_DGRAM ? POLL.HUP : 0);
     if (f.sock) {
@@ -3358,7 +3397,8 @@ export class Posix {
   #awaitLoop(list: { fd: number; in: boolean; out: boolean }[], deadline: number, check: () => Map<number, number>, slice: number | null): Map<number, number> | number {
     for (;;) {
       const until = Math.min(deadline, this.#nextWake());
-      let ms = until === Infinity ? -1 : Math.max(0, Math.ceil(until - performance.now()));
+      // (A wait is an s32 of milliseconds: a farther deadline waits the most it can, and the loop goes round again.)
+      let ms = until === Infinity ? -1 : Math.min(MOST_MS, Math.max(0, Math.ceil(until - performance.now())));
       if (slice !== null && (ms < 0 || ms > slice)) ms = slice;
       let interrupted = false;
       if (slice === null && list.length === 1 && !this.#fds.get(list[0]!.fd)!.file.epoll) {
@@ -3511,7 +3551,9 @@ export class Posix {
     if (!entry) return -E.BADF;
     if (request === FIONBIO) {
       // Non-blocking or not, for any descriptor (Python's socket.setblocking uses this).
+      const was = entry.file.flags & O.NONBLOCK;
       entry.file.flags = this.#view().getInt32(arg, true) ? entry.file.flags | O.NONBLOCK : entry.file.flags & ~O.NONBLOCK;
+      this.#anonBlocking(entry.file, was);
       return 0;
     }
     if (request === FIOCLEX || request === FIONCLEX) { entry.cloexec = request === FIOCLEX; return 0; }
@@ -3782,6 +3824,8 @@ export class Posix {
     const entry = this.#fds.get(fd);
     if (!entry) return -E.BADF;
     this.#fds.delete(fd);
+    // (Closing a descriptor on a POSIX queue gives up the process's mq_notify registration on it, as on Linux.)
+    if (entry.file.anon === "mqueue") this.#o.ipc?.()?.queueNotify(entry.file.desc, 0, 0);
     this.#unref(entry);
     return 0;
   }
@@ -4194,6 +4238,9 @@ export class Posix {
   // sigtimedwait does and whose readiness is whether one is pending. Each is looked up only by a program that makes one.
 
   #anonFile(desc: FsDescriptor, flags: number, anon: NonNullable<OpenFile["anon"]>, kind: FsFileType): OpenFile {
+    // (O_NONBLOCK is the object's too, so that a read or write that would wait says EAGAIN there, never waiting
+    // after a look that said it would not: sync 0.5.)
+    if (flags & O.NONBLOCK && (anon === "eventfd" || anon === "timerfd")) this.#o.events?.()?.setNonblocking(desc, true);
     return { ...this.#open(desc, O.RDWR | (flags & O.NONBLOCK), kind, null), anon };
   }
 
@@ -4217,14 +4264,15 @@ export class Posix {
     if (!events) return -E.NOSYS;
     const fd = this.#newFd();
     if (fd < 0) return fd;
-    const file = this.#anonFile(events.timer(), flags, "timerfd", "fifo");
+    // (Its clock is the Sync module's too, for a suspended session: a timer on the time of day keeps its deadline.)
+    const file = this.#anonFile(events.timerOn(clock === 0 || clock === 8 ? "realtime" : clock === 1 ? "monotonic" : "boottime"), flags, "timerfd", "fifo");
     file.clock = clock;
     return this.#install(fd, { cloexec: (flags & O.CLOEXEC) !== 0, file });
   }
 
-  /** What a clock reads now, in nanoseconds: the time of day for CLOCK_REALTIME (and its alarm form), else time since the system started. */
+  /** What a clock reads now, in nanoseconds: the time of day for CLOCK_REALTIME (and its alarm form), else time since the system started (with the time spent frozen, for CLOCK_BOOTTIME and its alarm form). */
   #clockNs(clock: number): bigint {
-    return clock === 0 || clock === 8 ? BigInt(Date.now()) * 1_000_000n : BigInt(Math.round(this.#uptime() * 1e6));
+    return clock === 0 || clock === 8 ? BigInt(Date.now()) * 1_000_000n : BigInt(Math.round((this.#uptime() + (clock >= 7 ? this.#asleep : 0)) * 1e6));
   }
 
   /** Writes a timer setting as struct itimerspec (it_interval, then it_value; 64-bit seconds). */
@@ -4246,10 +4294,14 @@ export class Posix {
     if (is < 0n || vs < 0n || ins < 0n || vns < 0n || ins >= 1_000_000_000n || vns >= 1_000_000_000n) return -E.INVAL;
     let valueNs = vs * 1_000_000_000n + vns;
     // An absolute time is made the time left on the timer's clock; one already past expires at once.
-    // (TFD_TIMER_CANCEL_ON_SET is accepted: the time of day is never set here, so it never cancels.)
+    // (TFD_TIMER_CANCEL_ON_SET: the time of day is never set here, but it jumps when a suspended session comes back,
+    // which cancels such a timer on it, as Linux does at a resume: see `cancelled`.)
     if (valueNs > 0n && flags & TFD_TIMER_ABSTIME) { valueNs -= this.#clockNs(f.clock ?? 1); if (valueNs <= 0n) valueNs = 1n; }
     const r = this.#o.events!()!.setTimer(f.desc, { valueNs, intervalNs: is * 1_000_000_000n + ins });
     if (!r.ok) return fail(r.error);
+    const cancels = (flags & (TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET)) === (TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET) && (f.clock === 0 || f.clock === 8);
+    if (cancels) f.cancelOnSet = true; else delete f.cancelOnSet;
+    delete f.cancelled;
     if (old) this.#putItimerspec(old, r.value);
     return 0;
   }
@@ -4282,6 +4334,15 @@ export class Posix {
     const file = this.#anonFile(SIGNALFD_DESC, flags, "signalfd", "unknown");
     file.sigmask = mask;
     return this.#install(n, { cloexec: (flags & O.CLOEXEC) !== 0, file });
+  }
+
+  /** A cancelled timerfd's read: ECANCELED, once, what it had counted let go without waiting (as Linux sets its count to 0). */
+  #readCancelled(f: OpenFile, len: number): number {
+    if (len < 8) return -E.INVAL;
+    delete f.cancelled;
+    const p = f.desc.poll(FsReadiness.readable, 0);
+    if (p.ok && p.value.ready & FsReadiness.readable) f.desc.read(8);
+    return -E.CANCELED;
   }
 
   /** Whether a signal of a signalfd's mask is pending for this thread (its own, or the process's). */
@@ -4333,8 +4394,8 @@ export class Posix {
   #ipcWait<T>(deadline: number, call: (ms: number) => Result<T, SyncIpcError>, timedOut = -E.TIMEDOUT): T | number {
     for (;;) {
       const until = Math.min(deadline, this.#nextWake());
-      const ms = until === Infinity ? -1 : Math.max(0, Math.ceil(until - performance.now()));
-      // (0 asks not to wait at all: a timer's moment that has come waits 1 ms rather.)
+      const ms = until === Infinity ? -1 : Math.min(MOST_MS, Math.max(0, Math.ceil(until - performance.now())));
+      // (0 asks not to wait at all: a timer's moment that has come waits 1 ms rather; a deadline past MOST_MS goes round again.)
       const r = call(deadline === 0 ? 0 : ms === 0 && until !== deadline ? 1 : ms);
       if (r.ok) return r.value;
       if (r.error !== "timed-out") return -IPC_ERRNO[r.error];
@@ -4503,6 +4564,7 @@ export class Posix {
       }
       case SETVAL: {
         if (arg < 0 || arg > 32767) return -E.RANGE;
+        if (num < 0) return -E.INVAL; // (setValue takes a negative number as SETALL's)
         const r = ipc.setValue(id, num, [arg]);
         return r.ok ? 0 : -IPC_ERRNO[r.error];
       }
@@ -4778,7 +4840,10 @@ export class Posix {
     if (entry.file.dsp) return -E.BADF; // (there is no recording)
     if (entry.file.events) return this.#readEvents(fd, entry.file, ptr, len);
     // (A signalfd's reads are the personality's; a POSIX queue's are mq_receive, and Linux's line about the queue is not given.)
-    if (entry.file.anon && entry.file.anon !== "eventfd" && entry.file.anon !== "timerfd") return entry.file.anon === "signalfd" ? this.#readSignalfd(entry.file, ptr, len) : -E.BADF;
+    if (entry.file.anon) {
+      if (entry.file.anon !== "eventfd" && entry.file.anon !== "timerfd") return entry.file.anon === "signalfd" ? this.#readSignalfd(entry.file, ptr, len) : -E.BADF;
+      if (entry.file.cancelled) return this.#readCancelled(entry.file, len);
+    }
     if (entry.file.flags & O.NONBLOCK) {
       // A pipe or a terminal with nothing to read: EAGAIN rather than wait. (Files never wait.)
       const kind = this.#kind(entry.file);
@@ -4813,8 +4878,9 @@ export class Posix {
     if (entry.file.sock) return this.#sockSend(fd, entry.file.sock, this.#bytes(ptr, len), 0, null);
     if (entry.file.unix) return this.#unixSend(fd, this.#bytes(ptr, len), 0);
     if (entry.file.dsp) return this.#dspWrite(entry.file, ptr, len);
-    if (entry.file.flags & O.NONBLOCK && this.#kind(entry.file) === "fifo") {
-      // A full pipe: EAGAIN rather than wait; what fits, if there is room (all or nothing up to PIPE_BUF).
+    if (entry.file.flags & O.NONBLOCK && this.#kind(entry.file) === "fifo" && entry.file.anon !== "eventfd") {
+      // A full pipe: EAGAIN rather than wait; what fits, if there is room (all or nothing up to PIPE_BUF). (An eventfd
+      // says EAGAIN itself, being told it is non-blocking.)
       const room = this.#room(entry.file, 0);
       if (room === "intr") return -E.INTR;
       if (room === 0 || (room !== null && room > 0 && room < len && len <= PIPE_BUF)) return -E.AGAIN;
@@ -4831,8 +4897,14 @@ export class Posix {
       }
       if (r.value === 0) break;
       done += r.value;
+      if (entry.file.anon === "eventfd") break; // (one number a write, as on Linux, however many bytes are given)
     }
     return done;
+  }
+
+  /** An eventfd's or timerfd's O_NONBLOCK, changed from `was`, told to its object (sync 0.5). */
+  #anonBlocking(f: OpenFile, was: number): void {
+    if ((f.anon === "eventfd" || f.anon === "timerfd") && was !== (f.flags & O.NONBLOCK)) this.#o.events?.()?.setNonblocking(f.desc, !was);
   }
 
   /**
@@ -5262,7 +5334,12 @@ export class Posix {
       case F.SETFD: entry.cloexec = (arg & 1) !== 0; return 0;
       case F.GETFL: return entry.file.flags;
       // (The access mode and O_SYNC cannot be changed after opening.)
-      case F.SETFL: entry.file.flags = (entry.file.flags & (3 | O.SYNC)) | (arg & (O.APPEND | O.NONBLOCK)); return 0;
+      case F.SETFL: {
+        const was = entry.file.flags & O.NONBLOCK;
+        entry.file.flags = (entry.file.flags & (3 | O.SYNC)) | (arg & (O.APPEND | O.NONBLOCK));
+        this.#anonBlocking(entry.file, was);
+        return 0;
+      }
       // The owner of the file for SIGIO, and the signal: kept and reported, though no SIGIO is sent (there is no O_ASYNC).
       case F.SETOWN: entry.file.owner = arg; return 0;
       case F.GETOWN: return entry.file.owner ?? 0;
@@ -5322,7 +5399,7 @@ export class Posix {
   #lockWait<T>(call: (timeoutMs: number) => Result<T, FsLockError>, wait: boolean): { value: T } | number | null {
     for (;;) {
       const until = wait ? this.#nextWake() : 0;
-      const ms = !wait ? 0 : until === Infinity ? -1 : Math.max(1, Math.ceil(until - performance.now()));
+      const ms = !wait ? 0 : until === Infinity ? -1 : Math.min(MOST_MS, Math.max(1, Math.ceil(until - performance.now())));
       let r: Result<T, FsLockError>;
       try { r = call(ms); } catch (e) { if (e instanceof CallError) return null; throw e; }
       if (r.ok) return { value: r.value };
@@ -6943,6 +7020,7 @@ export class Posix {
     const g = new ThreadGroup(image.group, this.#o.meter ?? this.#o.signals);
     this.#group = g;
     this.#slot = image.slot;
+    this.#asleep = image.asleep ?? 0;
     [this.#blocked, this.#blockedHigh] = image.mask;
     g.name(image.slot, this.#tid);
     g.lock();
@@ -6962,7 +7040,7 @@ export class Posix {
     const zero = { fn: 0, arg: 0, tp: 0, tls: 0, sp: 0, ptid: 0, ctid: 0 };
     for (const t of frozen.threads ?? []) {
       const slot = t.frozen.thread!.slot;
-      this.#o.sendThread!({ memory: this.#memory, group: g.sab, slot, mask: g.mask(slot), start: zero, thaw: t, ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}) });
+      this.#o.sendThread!({ memory: this.#memory, group: g.sab, slot, mask: g.mask(slot), start: zero, thaw: t, asleep: this.#asleep, ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}) });
       const r = this.#o.process.startThread();
       if (!r.ok) throw new Error(`a thread could not be started again (${r.error})`);
     }
@@ -6980,7 +7058,7 @@ export class Posix {
     const slot = g.reserve(this.#blocked, this.#blockedHigh);
     g.unlock();
     if (slot < 0) return -E.AGAIN;
-    this.#o.sendThread({ memory: this.#memory, group: g.sab, slot, mask: [this.#blocked, this.#blockedHigh], start, ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}) });
+    this.#o.sendThread({ memory: this.#memory, group: g.sab, slot, mask: [this.#blocked, this.#blockedHigh], start, ...(this.#asleep ? { asleep: this.#asleep } : {}), ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}) });
     const r = this.#o.process.startThread();
     if (!r.ok) { g.release(slot); return -E.AGAIN; }
     g.name(slot, r.value);
@@ -7857,7 +7935,7 @@ export class Posix {
       case SYS.sysinfo: {
         const stats = this.#o.process.stats();
         this.#bytes(a, 64).fill(0);
-        v().setUint32(a, Number(stats.uptime / 1_000_000n), true); // seconds since the system started
+        v().setUint32(a, Math.floor((Number(stats.uptime) / 1000 + this.#asleep) / 1000), true); // seconds since the system started, as CLOCK_BOOTTIME counts them
         // The load averages, already in sysinfo's own form (multiplied by 65536).
         stats.load.forEach((load, i) => v().setUint32(a + 4 + i * 4, load, true));
         // A page is not told how much memory the machine has. The total is a nominal 1 GiB,
@@ -7932,13 +8010,13 @@ export class Posix {
       }
       case SYS.clock_gettime64: {
         if (a < 0 || a > 11 || a === 10) return -E.INVAL;
-        // 0 and 5 are the time of day; 2 and 3 the processor time of the process and of its
-        // (one) thread, which it measures itself (packages/abi/src/ring.ts); the rest
-        // (monotonic, boot time) count from when the system started.
-        const ns = a === 0 || a === 5 ? BigInt(Date.now()) * 1_000_000n
+        // 0, 5, 8 and 11 are the time of day (TAI as UTC: no leap seconds are kept); 2 and 3 the processor time of the
+        // process and of its (one) thread, which it measures itself (packages/abi/src/ring.ts); the rest count from when
+        // the system started, boot time (7, 9) with the time this process spent frozen added (0 if it never was).
+        const ns = a === 0 || a === 5 || a === 8 || a === 11 ? BigInt(Date.now()) * 1_000_000n
           : a === 2 && this.#group ? this.#o.process.times().user * 1000n // (every thread's, which the kernel adds up)
           : a === 2 || a === 3 ? BigInt(cpuTime()) * 1000n
-            : BigInt(Math.round(this.#uptime() * 1e6));
+            : BigInt(Math.round((this.#uptime() + (a >= 7 ? this.#asleep : 0)) * 1e6));
         v().setBigInt64(b, ns / 1_000_000_000n, true);
         v().setBigInt64(b + 8, ns % 1_000_000_000n, true);
         return 0;
@@ -8312,7 +8390,7 @@ export class Posix {
         const ms = Number(sec) * 1000 + Number(nsec) / 1e6;
         // With TIMER_ABSTIME the time given is a clock reading, not a duration.
         const absolute = n === SYS.clock_nanosleep_time64 && (b & 1) !== 0;
-        const start = absolute ? (a === 0 || a === 8 || a === 11 ? Date.now() : this.#uptime()) : 0;
+        const start = absolute ? (a === 0 || a === 8 || a === 11 ? Date.now() : this.#uptime() + (a >= 7 ? this.#asleep : 0)) : 0;
         // (What was left of a relative sleep a freeze cut short, when it is made again.)
         const deadline = performance.now() + (absolute ? ms - start : this.#sleepLeft ?? ms);
         this.#sleepLeft = null;

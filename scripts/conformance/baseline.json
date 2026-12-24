@@ -1749,6 +1749,12 @@
  "sweep/ipc#ipc/mq_getattr": {
   "status": "pass"
  },
+ "sweep/ipc#ipc/mq_notify-after-owners-close": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_notify-after-owners-exit": {
+  "status": "pass"
+ },
  "sweep/ipc#ipc/mq_notify-signal": {
   "status": "pass"
  },
@@ -1764,6 +1770,9 @@
  "sweep/ipc#ipc/mq_send-long-EMSGSIZE": {
   "status": "pass"
  },
+ "sweep/ipc#ipc/mq_timedreceive-40-days-EINTR": {
+  "status": "pass"
+ },
  "sweep/ipc#ipc/mq_timedreceive-ETIMEDOUT": {
   "status": "pass"
  },
@@ -1773,6 +1782,9 @@
  "sweep/ipc#ipc/mq_unlink": {
   "status": "pass"
  },
+ "sweep/ipc#ipc/msgget-owner-0666-on-0600": {
+  "status": "pass"
+ },
  "sweep/ipc#ipc/msgrcv-EINTR-by-timer": {
   "status": "pass"
  },
@@ -1780,6 +1792,18 @@
   "status": "pass"
  },
  "sweep/ipc#ipc/sem-undo-at-exit": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/semctl-SETVAL-negative-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/semget-owner-0666-on-0600": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/semop-undo-past-32767-ERANGE": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/semtimedop-40-days-EINTR": {
   "status": "pass"
  },
  "sweep/ipc#ipc/semtimedop-EAGAIN": {
@@ -2761,6 +2785,9 @@
  "sweep/time#time/adjtimex": {
   "status": "pass"
  },
+ "sweep/time#time/boottime-not-behind-monotonic": {
+  "status": "pass"
+ },
  "sweep/time#time/clock()": {
   "status": "pass"
  },
@@ -2860,6 +2887,9 @@
  "sweep/time#time/eventfd-nonblock-EAGAIN": {
   "status": "pass"
  },
+ "sweep/time#time/eventfd-nonblock-overflow-EAGAIN": {
+  "status": "pass"
+ },
  "sweep/time#time/eventfd-poll-writable-not-readable": {
   "status": "pass"
  },
@@ -2870,6 +2900,9 @@
   "status": "pass"
  },
  "sweep/time#time/eventfd-semaphore": {
+  "status": "pass"
+ },
+ "sweep/time#time/eventfd-write-16-adds-one": {
   "status": "pass"
  },
  "sweep/time#time/eventfd-write-max-EINVAL": {
@@ -2894,6 +2927,9 @@
   "status": "pass"
  },
  "sweep/time#time/nanosleep-negative-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/time#time/realtime-alarm-is-the-time-of-day": {
   "status": "pass"
  },
  "sweep/time#time/realtime-is-this-century": {

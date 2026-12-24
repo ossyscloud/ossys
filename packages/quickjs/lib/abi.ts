@@ -1402,7 +1402,7 @@ export interface DesktopSession extends Handle {
   reseal(name: string, newName: string): string;
 }
 
-// ---- ossys:sync/semaphores@0.3.0 -----------------------------------------------------
+// ---- ossys:sync/semaphores@0.5.0 -----------------------------------------------------
 
 export type SyncSemaphoreError = "exists" | "not-found" | "invalid" | "again" | "intr" | "overflow";
 
@@ -1425,7 +1425,7 @@ export interface SyncSemaphores extends Handle {
   unlink(name: string): void;
 }
 
-// ---- ossys:sync/regions@0.3.0 --------------------------------------------------------
+// ---- ossys:sync/regions@0.5.0 --------------------------------------------------------
 
 export type SyncRegionError = "invalid" | "no-space" | "not-found" | "unsupported";
 
@@ -1451,7 +1451,7 @@ export interface SyncRegions extends Handle {
   open(token: string): SyncRegion;
 }
 
-// ---- ossys:sync/events@0.3.0 ---------------------------------------------------------
+// ---- ossys:sync/events@0.5.0 ---------------------------------------------------------
 
 /** A timer's setting, in nanoseconds: how long until it expires next (0: not armed) and the interval after that (0: once). What `set-timer` takes and what it and `get-timer` give back (the time left, as timerfd_gettime says). */
 export interface SyncTimerSetting {
@@ -1459,19 +1459,26 @@ export interface SyncTimerSetting {
   intervalNs: number;
 }
 
-/** Descriptors that count and that time (sync 0.3.0): Linux's eventfd and timerfd, as the POSIX personality gives them. Each is a descriptor of ossys:fs/types kept here, so that what a program does with any descriptor works on it (read, write, poll, select and epoll; dup, fork, exec without close-on-exec, passing with SCM_RIGHTS), and a forked child and its parent share the one object, as on Linux. */
+/** The clock a timer counts on (sync 0.4.0). It matters only when a suspended session comes back: a `realtime` timer's deadline is the time of day, so one that passed meanwhile has expired (with those intervals missed counted); a `monotonic` one keeps the time it had left, as the monotonic clock goes on from the snapshot. `boottime` keeps its deadline, as `realtime` does: CLOCK_BOOTTIME counts the time a session was suspended (the Sync module 0.4.1; before, it kept its time left). */
+export type SyncTimerClock = "realtime" | "monotonic" | "boottime";
+
+/** Descriptors that count and that time (sync 0.3.0; the timer's clock, sync 0.4.0): Linux's eventfd and timerfd, as the POSIX personality gives them. Each is a descriptor of ossys:fs/types kept here, so that what a program does with any descriptor works on it (read, write, poll, select and epoll; dup, fork, exec without close-on-exec, passing with SCM_RIGHTS), and a forked child and its parent share the one object, as on Linux. */
 export interface SyncEvents extends Handle {
   /** A counter holding `value` (eventfd). A read of 8 bytes or more takes the count and leaves 0, or with `semaphore` takes 1, as a 64-bit number; with the count at 0 it waits for one (a signal ends the wait: `intr`). A write of 8 bytes adds that number, waiting while the count would pass 2^64 - 2 (`inval` for 2^64 - 1 itself, or for a read or write of fewer than 8 bytes). Readable while the count is above 0, writable while 1 more fits. */
   counter(value: number, semaphore: boolean): FsDescriptor;
   /** A timer, not armed (timerfd). A read of 8 bytes or more gives how many times it has expired since it was last read or set, as a 64-bit number, and starts the count again; with none it waits for one. Readable once it has expired. Writes are `inval`. */
   timer(): FsDescriptor;
+  /** A timer on `clock`, not armed (timerfd_create's clock; sync 0.4.0): otherwise as `timer`, which is one on `monotonic`. */
+  timerOn(clock: SyncTimerClock): FsDescriptor;
   /** Arms `timer`, or disarms it if `setting.value-ns` is 0, and gives its setting before. Its count goes back to 0. `inval` if `timer` is not one of these timers. */
   setTimer(timer: FsDescriptor, setting: SyncTimerSetting): SyncTimerSetting;
   /** `timer`'s setting now: the time left until it expires next, and its interval. */
   getTimer(timer: FsDescriptor): SyncTimerSetting;
+  /** Whether reads and writes of `d`, a counter or a timer, wait (sync 0.5.0): with `on`, a read with nothing to take, or a write that would take the count past 2^64 - 2, is `again` at once rather than waiting, as O_NONBLOCK has it (the POSIX personality says so at eventfd2 and timerfd_create and at fcntl's F_SETFL). `inval` if `d` is not one of these. */
+  setNonblocking(d: FsDescriptor, on: boolean): void;
 }
 
-// ---- ossys:sync/ipc@0.3.0 ------------------------------------------------------------
+// ---- ossys:sync/ipc@0.5.0 ------------------------------------------------------------
 
 export type SyncIpcError = "access" | "again" | "exists" | "not-found" | "invalid" | "intr" | "no-space" | "removed" | "no-message" | "too-big" | "range" | "timed-out" | "too-long" | "too-many" | "bad";
 
@@ -1835,26 +1842,34 @@ export interface InterfaceMap {
   "ossys:desktop/session@0.4": DesktopSession;
   "ossys:desktop/session@0.5": DesktopSession;
   "ossys:desktop/session@0.6": DesktopSession;
-  "ossys:sync/semaphores@0.3.0": SyncSemaphores;
+  "ossys:sync/semaphores@0.5.0": SyncSemaphores;
   "ossys:sync/semaphores@0.0": SyncSemaphores;
   "ossys:sync/semaphores@0.1": SyncSemaphores;
   "ossys:sync/semaphores@0.2": SyncSemaphores;
   "ossys:sync/semaphores@0.3": SyncSemaphores;
-  "ossys:sync/regions@0.3.0": SyncRegions;
+  "ossys:sync/semaphores@0.4": SyncSemaphores;
+  "ossys:sync/semaphores@0.5": SyncSemaphores;
+  "ossys:sync/regions@0.5.0": SyncRegions;
   "ossys:sync/regions@0.0": SyncRegions;
   "ossys:sync/regions@0.1": SyncRegions;
   "ossys:sync/regions@0.2": SyncRegions;
   "ossys:sync/regions@0.3": SyncRegions;
-  "ossys:sync/events@0.3.0": SyncEvents;
+  "ossys:sync/regions@0.4": SyncRegions;
+  "ossys:sync/regions@0.5": SyncRegions;
+  "ossys:sync/events@0.5.0": SyncEvents;
   "ossys:sync/events@0.0": SyncEvents;
   "ossys:sync/events@0.1": SyncEvents;
   "ossys:sync/events@0.2": SyncEvents;
   "ossys:sync/events@0.3": SyncEvents;
-  "ossys:sync/ipc@0.3.0": SyncIpc;
+  "ossys:sync/events@0.4": SyncEvents;
+  "ossys:sync/events@0.5": SyncEvents;
+  "ossys:sync/ipc@0.5.0": SyncIpc;
   "ossys:sync/ipc@0.0": SyncIpc;
   "ossys:sync/ipc@0.1": SyncIpc;
   "ossys:sync/ipc@0.2": SyncIpc;
   "ossys:sync/ipc@0.3": SyncIpc;
+  "ossys:sync/ipc@0.4": SyncIpc;
+  "ossys:sync/ipc@0.5": SyncIpc;
   "ossys:system/env@1.1.0": SystemEnv;
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
@@ -1886,10 +1901,10 @@ export const INTERFACES: Readonly<Record<string, string>> = {
   "ossys:system/services@0.4.0": "{\"types\":[[\"list\",\"string\"],[\"record\",[[\"name\",\"string\"],[\"version\",\"string\"],[\"program\",\"string\"],[\"provides\",0],[\"needs\",0],[\"start\",\"string\"],[\"restart\",\"string\"],[\"state\",\"string\"],[\"pid\",\"u32\"],[\"restarts\",\"u32\"],[\"ended\",\"string\"],[\"origin\",\"string\"]]],[\"list\",1],[\"own\",\"ossys:fs/types@0.9.0#descriptor\"],[\"enum\",[\"not-found\",\"invalid\",\"exists\",\"failed\"]],[\"result\",0,4]],\"funcs\":{\"list\":[\"list\",[],2],\"watch\":[\"watch\",[],3],\"output\":[\"output\",[\"string\"],5]},\"resources\":{}}",
   "ossys:system/service-admin@0.4.0": "{\"types\":[[\"list\",\"string\"],[\"record\",[[\"name\",\"string\"],[\"version\",\"string\"],[\"program\",\"string\"],[\"provides\",0],[\"needs\",0],[\"start\",\"string\"],[\"restart\",\"string\"],[\"state\",\"string\"],[\"pid\",\"u32\"],[\"restarts\",\"u32\"],[\"ended\",\"string\"],[\"origin\",\"string\"]]],[\"enum\",[\"not-found\",\"invalid\",\"exists\",\"failed\"]],[\"result\",1,2],[\"result\",null,2],[\"own\",\"ossys:fs/types@0.9.0#descriptor\"],[\"tuple\",[5,5]]],\"funcs\":{\"declare\":[\"declare\",[\"string\",\"string\"],3],\"remove\":[\"remove\",[\"string\"],4],\"start\":[\"start\",[\"string\"],4],\"startWith\":[\"start-with\",[\"string\",0],4],\"stop\":[\"stop\",[\"string\"],4],\"restart\":[\"restart\",[\"string\"],4],\"adopt\":[\"adopt\",[\"string\",\"u32\"],4],\"outputFor\":[\"output-for\",[\"u32\"],6]},\"resources\":{}}",
   "ossys:desktop/session@0.6.0": "{\"types\":[[\"enum\",[\"no-display\",\"invalid\",\"closed\",\"interrupted\"]],[\"result\",\"bool\",0],[\"record\",[[\"pid\",\"u32\"],[\"name\",\"string\"],[\"resumes\",\"bool\"],[\"why\",\"string\"]]],[\"list\",2],[\"result\",3,0],[\"own\",\"ossys:desktop/wimp@0.36.0#window\"],[\"record\",[[\"window\",5],[\"shell\",\"u32\"]]],[\"list\",6],[\"result\",7,0],[\"list\",\"u32\"],[\"result\",9,0],[\"result\",\"string\",0]],\"funcs\":{\"power\":[\"power\",[\"bool\"],1],\"logOut\":[\"log-out\",[],1],\"suspendReport\":[\"suspend-report\",[],4],\"suspend\":[\"suspend\",[\"string\"],1],\"resumeTerminals\":[\"resume-terminals\",[\"string\"],8],\"resumePrograms\":[\"resume-programs\",[\"string\"],10],\"reseal\":[\"reseal\",[\"string\",\"string\"],11]},\"resources\":{}}",
-  "ossys:sync/semaphores@0.3.0": "{\"types\":[[\"own\",\"ossys:sync/semaphores@0.3.0#semaphore\"],[\"enum\",[\"exists\",\"not-found\",\"invalid\",\"again\",\"intr\",\"overflow\"]],[\"result\",0,1],[\"result\",null,1]],\"funcs\":{\"open\":[\"open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\"],2],\"unlink\":[\"unlink\",[\"string\"],3]},\"resources\":{\"semaphore\":{\"wait\":[\"wait\",[\"s32\"],3],\"post\":[\"post\",[],3],\"value\":[\"value\",[],\"u32\"],\"id\":[\"id\",[],\"u64\"]}}}",
-  "ossys:sync/regions@0.3.0": "{\"types\":[[\"own\",\"ossys:sync/regions@0.3.0#region\"],[\"enum\",[\"invalid\",\"no-space\",\"not-found\",\"unsupported\"]],[\"result\",0,1],[\"record\",[[\"offset\",\"u32\"],[\"size\",\"u32\"],[\"id\",\"u32\"]]]],\"funcs\":{\"create\":[\"create\",[\"u32\"],2],\"open\":[\"open\",[\"string\"],2]},\"resources\":{\"region\":{\"place\":[\"place\",[],3],\"token\":[\"token\",[],\"string\"]}}}",
-  "ossys:sync/events@0.3.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.9.0#descriptor\"],[\"borrow\",\"ossys:fs/types@0.9.0#descriptor\"],[\"record\",[[\"valueNs\",\"u64\"],[\"intervalNs\",\"u64\"]]],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",2,3]],\"funcs\":{\"counter\":[\"counter\",[\"u64\",\"bool\"],0],\"timer\":[\"timer\",[],0],\"setTimer\":[\"set-timer\",[1,2],4],\"getTimer\":[\"get-timer\",[1],4]},\"resources\":{}}",
-  "ossys:sync/ipc@0.3.0": "{\"types\":[[\"enum\",[\"access\",\"again\",\"exists\",\"not-found\",\"invalid\",\"intr\",\"no-space\",\"removed\",\"no-message\",\"too-big\",\"range\",\"timed-out\",\"too-long\",\"too-many\",\"bad\"]],[\"result\",\"s32\",0],[\"list\",\"u8\"],[\"record\",[[\"mtype\",\"s64\"],[\"text\",2]]],[\"result\",null,0],[\"result\",3,0],[\"record\",[[\"key\",\"s32\"],[\"uid\",\"u32\"],[\"gid\",\"u32\"],[\"cuid\",\"u32\"],[\"cgid\",\"u32\"],[\"mode\",\"u32\"],[\"seq\",\"u32\"]]],[\"record\",[[\"perm\",6],[\"stime\",\"s64\"],[\"rtime\",\"s64\"],[\"ctime\",\"s64\"],[\"cbytes\",\"u32\"],[\"qnum\",\"u32\"],[\"qbytes\",\"u32\"],[\"lspid\",\"s32\"],[\"lrpid\",\"s32\"]]],[\"result\",7,0],[\"list\",\"s32\"],[\"own\",\"ossys:sync/ipc@0.3.0#semaphore-user\"],[\"record\",[[\"perm\",6],[\"otime\",\"s64\"],[\"ctime\",\"s64\"],[\"nsems\",\"u32\"]]],[\"result\",11,0],[\"record\",[[\"value\",\"u32\"],[\"pid\",\"s32\"],[\"ncount\",\"u32\"],[\"zcount\",\"u32\"]]],[\"list\",13],[\"result\",14,0],[\"list\",\"u16\"],[\"own\",\"ossys:fs/types@0.9.0#descriptor\"],[\"result\",17,0],[\"borrow\",\"ossys:fs/types@0.9.0#descriptor\"],[\"tuple\",[2,\"u32\"]],[\"result\",20,0],[\"record\",[[\"maxmsg\",\"u32\"],[\"msgsize\",\"u32\"],[\"curmsgs\",\"u32\"]]],[\"result\",22,0],[\"record\",[[\"num\",\"u16\"],[\"op\",\"s16\"],[\"flags\",\"s16\"]]],[\"list\",24]],\"funcs\":{\"queueGet\":[\"queue-get\",[\"s32\",\"s32\"],1],\"queueSend\":[\"queue-send\",[\"s32\",3,\"s32\"],4],\"queueReceive\":[\"queue-receive\",[\"s32\",\"u32\",\"s64\",\"s32\",\"s32\"],5],\"queueStat\":[\"queue-stat\",[\"s32\"],8],\"queueSet\":[\"queue-set\",[\"s32\",\"u32\",\"u32\",\"u32\",\"u32\"],4],\"queueRemove\":[\"queue-remove\",[\"s32\"],4],\"queues\":[\"queues\",[],9],\"setGet\":[\"set-get\",[\"s32\",\"s32\",\"s32\"],1],\"semaphoreUser\":[\"semaphore-user\",[],10],\"setStat\":[\"set-stat\",[\"s32\"],12],\"setSet\":[\"set-set\",[\"s32\",\"u32\",\"u32\",\"u32\"],4],\"setRemove\":[\"set-remove\",[\"s32\"],4],\"setValues\":[\"set-values\",[\"s32\"],15],\"setValue\":[\"set-value\",[\"s32\",\"s32\",16],4],\"sets\":[\"sets\",[],9],\"queueOpen\":[\"queue-open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\",\"u32\",\"bool\",\"bool\"],18],\"queueUnlink\":[\"queue-unlink\",[\"string\"],4],\"queuePut\":[\"queue-put\",[19,2,\"u32\",\"s32\"],4],\"queueTake\":[\"queue-take\",[19,\"u32\",\"s32\"],21],\"queueAttributes\":[\"queue-attributes\",[19],23],\"queueNotify\":[\"queue-notify\",[19,\"u32\",\"u32\"],4]},\"resources\":{\"semaphore-user\":{\"op\":[\"op\",[\"s32\",25,\"s32\"],4]}}}",
+  "ossys:sync/semaphores@0.5.0": "{\"types\":[[\"own\",\"ossys:sync/semaphores@0.5.0#semaphore\"],[\"enum\",[\"exists\",\"not-found\",\"invalid\",\"again\",\"intr\",\"overflow\"]],[\"result\",0,1],[\"result\",null,1]],\"funcs\":{\"open\":[\"open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\"],2],\"unlink\":[\"unlink\",[\"string\"],3]},\"resources\":{\"semaphore\":{\"wait\":[\"wait\",[\"s32\"],3],\"post\":[\"post\",[],3],\"value\":[\"value\",[],\"u32\"],\"id\":[\"id\",[],\"u64\"]}}}",
+  "ossys:sync/regions@0.5.0": "{\"types\":[[\"own\",\"ossys:sync/regions@0.5.0#region\"],[\"enum\",[\"invalid\",\"no-space\",\"not-found\",\"unsupported\"]],[\"result\",0,1],[\"record\",[[\"offset\",\"u32\"],[\"size\",\"u32\"],[\"id\",\"u32\"]]]],\"funcs\":{\"create\":[\"create\",[\"u32\"],2],\"open\":[\"open\",[\"string\"],2]},\"resources\":{\"region\":{\"place\":[\"place\",[],3],\"token\":[\"token\",[],\"string\"]}}}",
+  "ossys:sync/events@0.5.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.9.0#descriptor\"],[\"enum\",[\"realtime\",\"monotonic\",\"boottime\"]],[\"borrow\",\"ossys:fs/types@0.9.0#descriptor\"],[\"record\",[[\"valueNs\",\"u64\"],[\"intervalNs\",\"u64\"]]],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",3,4],[\"result\",null,4]],\"funcs\":{\"counter\":[\"counter\",[\"u64\",\"bool\"],0],\"timer\":[\"timer\",[],0],\"timerOn\":[\"timer-on\",[1],0],\"setTimer\":[\"set-timer\",[2,3],5],\"getTimer\":[\"get-timer\",[2],5],\"setNonblocking\":[\"set-nonblocking\",[2,\"bool\"],6]},\"resources\":{}}",
+  "ossys:sync/ipc@0.5.0": "{\"types\":[[\"enum\",[\"access\",\"again\",\"exists\",\"not-found\",\"invalid\",\"intr\",\"no-space\",\"removed\",\"no-message\",\"too-big\",\"range\",\"timed-out\",\"too-long\",\"too-many\",\"bad\"]],[\"result\",\"s32\",0],[\"list\",\"u8\"],[\"record\",[[\"mtype\",\"s64\"],[\"text\",2]]],[\"result\",null,0],[\"result\",3,0],[\"record\",[[\"key\",\"s32\"],[\"uid\",\"u32\"],[\"gid\",\"u32\"],[\"cuid\",\"u32\"],[\"cgid\",\"u32\"],[\"mode\",\"u32\"],[\"seq\",\"u32\"]]],[\"record\",[[\"perm\",6],[\"stime\",\"s64\"],[\"rtime\",\"s64\"],[\"ctime\",\"s64\"],[\"cbytes\",\"u32\"],[\"qnum\",\"u32\"],[\"qbytes\",\"u32\"],[\"lspid\",\"s32\"],[\"lrpid\",\"s32\"]]],[\"result\",7,0],[\"list\",\"s32\"],[\"own\",\"ossys:sync/ipc@0.5.0#semaphore-user\"],[\"record\",[[\"perm\",6],[\"otime\",\"s64\"],[\"ctime\",\"s64\"],[\"nsems\",\"u32\"]]],[\"result\",11,0],[\"record\",[[\"value\",\"u32\"],[\"pid\",\"s32\"],[\"ncount\",\"u32\"],[\"zcount\",\"u32\"]]],[\"list\",13],[\"result\",14,0],[\"list\",\"u16\"],[\"own\",\"ossys:fs/types@0.9.0#descriptor\"],[\"result\",17,0],[\"borrow\",\"ossys:fs/types@0.9.0#descriptor\"],[\"tuple\",[2,\"u32\"]],[\"result\",20,0],[\"record\",[[\"maxmsg\",\"u32\"],[\"msgsize\",\"u32\"],[\"curmsgs\",\"u32\"]]],[\"result\",22,0],[\"record\",[[\"num\",\"u16\"],[\"op\",\"s16\"],[\"flags\",\"s16\"]]],[\"list\",24]],\"funcs\":{\"queueGet\":[\"queue-get\",[\"s32\",\"s32\"],1],\"queueSend\":[\"queue-send\",[\"s32\",3,\"s32\"],4],\"queueReceive\":[\"queue-receive\",[\"s32\",\"u32\",\"s64\",\"s32\",\"s32\"],5],\"queueStat\":[\"queue-stat\",[\"s32\"],8],\"queueSet\":[\"queue-set\",[\"s32\",\"u32\",\"u32\",\"u32\",\"u32\"],4],\"queueRemove\":[\"queue-remove\",[\"s32\"],4],\"queues\":[\"queues\",[],9],\"setGet\":[\"set-get\",[\"s32\",\"s32\",\"s32\"],1],\"semaphoreUser\":[\"semaphore-user\",[],10],\"setStat\":[\"set-stat\",[\"s32\"],12],\"setSet\":[\"set-set\",[\"s32\",\"u32\",\"u32\",\"u32\"],4],\"setRemove\":[\"set-remove\",[\"s32\"],4],\"setValues\":[\"set-values\",[\"s32\"],15],\"setValue\":[\"set-value\",[\"s32\",\"s32\",16],4],\"sets\":[\"sets\",[],9],\"queueOpen\":[\"queue-open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\",\"u32\",\"bool\",\"bool\"],18],\"queueUnlink\":[\"queue-unlink\",[\"string\"],4],\"queuePut\":[\"queue-put\",[19,2,\"u32\",\"s32\"],4],\"queueTake\":[\"queue-take\",[19,\"u32\",\"s32\"],21],\"queueAttributes\":[\"queue-attributes\",[19],23],\"queueNotify\":[\"queue-notify\",[19,\"u32\",\"u32\"],4]},\"resources\":{\"semaphore-user\":{\"op\":[\"op\",[\"s32\",25,\"s32\"],4]}}}",
   "ossys:system/env@1.1.0": "{\"types\":[[\"option\",\"string\"],[\"tuple\",[\"string\",\"string\"]],[\"list\",1]],\"funcs\":{\"get\":[\"get\",[\"string\"],0],\"set\":[\"set\",[\"string\",\"string\"],null],\"unset\":[\"unset\",[\"string\"],null],\"all\":[\"all\",[],2]},\"resources\":{}}",
   "ossys:system/supervisor@1.1.0": "{\"types\":[[\"borrow\",\"ossys:fs/types@0.9.0#descriptor\"]],\"funcs\":{\"run\":[\"run\",[0],\"s32\"]},\"resources\":{}}",
   "ossys:desktop/windows@0.1.0": "{\"types\":[[\"record\",[[\"id\",\"u32\"],[\"title\",\"string\"],[\"task\",\"string\"],[\"kind\",\"string\"],[\"sprite\",\"string\"],[\"workspace\",\"s32\"],[\"iconised\",\"bool\"],[\"focused\",\"bool\"],[\"group\",\"u32\"],[\"front\",\"bool\"],[\"x\",\"s32\"],[\"y\",\"s32\"],[\"width\",\"u32\"],[\"height\",\"u32\"],[\"z\",\"s32\"]]],[\"list\",0],[\"own\",\"ossys:desktop/windows@0.1.0#watch\"],[\"enum\",[\"no-display\",\"invalid\",\"closed\",\"interrupted\"]],[\"result\",2,3],[\"own\",\"ossys:desktop/windows@0.1.0#presenter\"],[\"result\",5,3]],\"funcs\":{\"list\":[\"list\",[],1],\"watch\":[\"watch\",[],4],\"presentIconised\":[\"present-iconised\",[],6],\"raise\":[\"raise\",[\"u32\"],\"bool\"],\"iconise\":[\"iconise\",[\"u32\"],\"bool\"],\"restore\":[\"restore\",[\"u32\"],\"bool\"],\"close\":[\"close\",[\"u32\"],\"bool\"],\"moveToWorkspace\":[\"move-to-workspace\",[\"u32\",\"s32\"],\"bool\"],\"workspace\":[\"workspace\",[],\"u32\"],\"workspaceCount\":[\"workspace-count\",[],\"u32\"],\"switchWorkspace\":[\"switch-workspace\",[\"u32\"],\"bool\"]},\"resources\":{\"watch\":{},\"presenter\":{}}}",
