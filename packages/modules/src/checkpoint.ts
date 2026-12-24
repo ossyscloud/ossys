@@ -111,7 +111,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.11.0", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.11.4", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-p] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -p: its pages in packs in <file>.packs, only those changed since the last written there added. -t: how long each has to come to a wait.", trusted: true },
@@ -323,6 +323,9 @@ function standIn(ctx: Ctx, hooks: CheckpointHooks): Promise<StandIn | string> {
   return taking;
 }
 
+/** Whether a module's part describes this descriptor of its itself (ModulePart.descriptors). */
+const ownDescriptor = (own: ModulePart | null, rep: object): boolean => (typeof own?.descriptors === "function" ? own.descriptors(rep) : !!own?.descriptors);
+
 /** Why one object a process holds could not be put back, or "": `object`'s rules, without what the process's personality says of it. */
 async function keeps(ctx: Ctx, hooks: CheckpointHooks, h: FrozenProcess["handles"][number], masters: Set<number>): Promise<string> {
   if (h.service || pipeContents(h.rep) || ptyOfMaster(h.rep)) return "";
@@ -339,7 +342,7 @@ async function keeps(ctx: Ctx, hooks: CheckpointHooks, h: FrozenProcess["handles
   if (h.type.endsWith("#descriptor")) {
     // (A module whose descriptors are its own to describe: the Sync module's eventfds, timerfds and queues.)
     const own = await hooks.part(h.owner) as ModulePart | null;
-    if (own?.descriptors) return own.keeps?.(h.rep) ?? `${h.owner} holds a descriptor that cannot be put back`;
+    if (ownDescriptor(own, h.rep)) return own!.keeps?.(h.rep) ?? `${h.owner} holds a descriptor that cannot be put back`;
     const st = await (ctx.client.wrap(DESCRIPTOR, h.handle) as unknown as FsDescriptor).statAsync();
     return st.ok && (st.value.kind === "directory" || st.value.kind === "regular" || st.value.kind === "character-device" && h.owner === "DevFS") ? "" : `${h.owner} holds a descriptor that cannot be put back (${st.ok ? st.value.kind : st.error})`;
   }
@@ -443,7 +446,8 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
   return {
     exact: snap.trees.map((t) => ({ root: t.root, pids: [...t.pids], lost: gone.get(t.root) ?? [] })),
     again: snap.again,
-    top: Math.max(0, ...frozen, ...snap.processes.flatMap((p) => p.tids ?? [])),
+    // (The members left out too: a stand-in takes each one's pid at the thaw, for its parent to see it end.)
+    top: Math.max(0, ...frozen, ...snap.processes.flatMap((p) => p.tids ?? []), ...[...gone.values()].flat().map((l) => l.pid)),
     release,
     async write(store, captured, unchanged, bind) {
       // The terminals as they are now (what was typed meanwhile is input not yet read), and what the caller says of each.
@@ -607,7 +611,7 @@ async function object(ctx: Ctx, hooks: CheckpointHooks, h: FrozenProcess["handle
   }
   if (h.type.endsWith("#descriptor")) {
     const own = await hooks.part(h.owner) as ModulePart | null;
-    if (own?.descriptors) {
+    if (own && ownDescriptor(own, h.rep)) {
       const data = own.describe?.(h.rep);
       if (data !== undefined) return { kind: "module", module: h.owner, type: h.type, data };
       throw new Error(`${h.owner} holds a descriptor that cannot be put back`);

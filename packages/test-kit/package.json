@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./e2e": "./src/e2e.ts",
-    "./checkpoint": "./src/checkpoint.ts"
+    "./checkpoint": "./src/checkpoint.ts",
+    "./dropbox": "./src/dropbox.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

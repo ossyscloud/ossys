@@ -124,6 +124,8 @@ const host: KernelHost = {
     worker.onerror = (event) => onCrash(event.message || "the process worker failed to start");
     worker.onmessage = (event: MessageEvent<{ type?: string; message?: string; image?: ForkImage; token?: number; buffer?: SharedArrayBuffer; port?: MessagePort }>) => {
       if (event.data?.type === "crash") onCrash(event.data.message ?? "unknown error");
+      // (A trap that ends the program, said on its standard error too: kept in the kernel's log, for dmesg.)
+      else if (event.data?.type === "trap") kernel.note("Kernel", `pid ${init.pid}${init.thread ? ` thread ${init.thread.tid}` : ""} (${init.args[0] ?? "program"}) trapped: ${event.data.message ?? "?"}`, 3);
       else if (event.data?.type === "surface") surfaces.offer(init.pid, worker, event.data.token, event.data.buffer, event.data.port);
       else if (event.data?.type === "surface-free") surfaces.free(init.pid, event.data.token);
       else if (event.data?.type === "fork-image" && event.data.image) kernel.forkImage(init.pid, event.data.image);

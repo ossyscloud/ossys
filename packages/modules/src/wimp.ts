@@ -102,6 +102,10 @@ const FILER_SERVICE = "/sys/services/filer.json";
 const FILES_OPTION = "system.session-files";
 /** How long a Terminal's processes have to come to a wait when a session is suspended. */
 const FREEZE_MS = 2000;
+/** How many times a suspend tries to freeze a desktop program it found busy (BUSY), and how long it waits between. */
+const FREEZE_TRIES = 5, FREEZE_AGAIN_MS = 250;
+/** What a freeze says of a program caught mid-work: at a wait its wait-path list does not name (freeze.ts), or at none in FREEZE_MS. */
+const BUSY = /at a wait its wait-path list does not name|did not come to a wait in time/;
 /** A session's name: a leaf name of SNAPSHOTS. */
 // eslint-disable-next-line no-control-regex -- control characters are what is refused
 const SESSION_NAME = /^[^/.\0-\x1f][^/\0-\x1f]{0,99}$/;
@@ -131,7 +135,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.42.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.42.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.37.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1381,7 +1385,8 @@ export default {
           // (An X program connected to the X service: frozen with the server's tree, if that can be.
           // Its windows are the server's, so it has none of its own.)
           const X = /^pid \d+: it is connected to the X server \(pid (\d+)\)/;
-          if (exact && why === "it has no windows") { const c = await exact.check(tree(t.pid)); if (X.test(c)) why = c; }
+          // (Less the members a freeze would leave out, as for any program: a compiler it runs, busy, says nothing of the X connection.)
+          if (exact && why === "it has no windows") { const c = await exact.check(keep = await keptOf(t.pid)); if (X.test(c)) why = c; }
           const x = exact && X.exec(why);
           const service = x ? services.find((v) => v.pid === Number(x[1])) : undefined;
           if (exact && x && service) {
@@ -1466,13 +1471,22 @@ export default {
       if (typeof key === "string") return { why: key };
       const api = await checkpoint();
       if (typeof api === "string") return { why: api };
-      const screens: Record<string, string> = {};
+      let screens: Record<string, string> = {};
       // (The desktop programs too: tagged, for the Filer to have them thawed before the Terminal's shells.)
       // (And the services they are connected to: thawed with them, in one thaw, as a connection is kept only between
       // processes made again together.)
       const tags = new Map<number, string>([...programs, ...servers.keys()].map((pid) => [pid, "program"] as const));
       // (The servers first: a program is frozen only with the X server it is connected to frozen already.)
-      const held = await api.freeze([...servers.keys(), ...shells.keys(), ...programs], { ms: FREEZE_MS, terminal: (rdev) => describeTerminal(rdev, screens, shells), tags });
+      const freeze = () => { screens = {}; return api.freeze([...servers.keys(), ...shells.keys(), ...programs], { ms: FREEZE_MS, terminal: (rdev) => describeTerminal(rdev, screens, shells), tags }); };
+      let held = await freeze();
+      // A program caught busy, at a wait its list does not name (a GTK program's round trip to the X server as it draws)
+      // or at none in time: everything carries on and the freeze is tried again a moment later, when it is likely at rest.
+      for (let tries = 1; tries < FREEZE_TRIES && held.again.some((a) => (programs.has(a.pid) || servers.has(a.pid)) && BUSY.test(a.why)); tries++) {
+        held.release(true);
+        ctx.log(`suspend: ${held.again.filter((a) => BUSY.test(a.why)).map((a) => a.pid).join(", ")} found busy; trying again`);
+        await new Promise((r) => setTimeout(r, FREEZE_AGAIN_MS));
+        held = await freeze();
+      }
       if (held.exact.length === 0) { held.release(true); return { why: held.again[0]?.why ?? "nothing could be frozen" }; }
       for (const a of held.again) ctx.log(`suspend: ${programs.has(a.pid) ? "the program" : servers.has(a.pid) ? "the service's process" : "the shell"} ${a.pid} will be started again: ${a.why}`);
       for (const l of held.exact.flatMap((t) => t.lost)) ctx.log(`suspend: pid ${l.pid} is left out, and will not resume: ${l.why}`);

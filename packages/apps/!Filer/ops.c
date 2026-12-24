@@ -575,6 +575,7 @@ void reap(void) {
   ossys_kernel_wait_status_t ended;
   while (ossys_kernel_process_wait_for(procs, -1, OSSYS_KERNEL_WAIT_OPTIONS_NOHANG | OSSYS_KERNEL_WAIT_OPTIONS_EXITED, &ended, NULL) == 0 && ended.pid) {
     boot_ended(ended.pid);
+    session_child_ended(ended.pid, (uint32_t)ended.code, ended.signal_);
     view_thumbnails_made(ended.pid);
     for (struct console *c = consoles; c; c = c->next) {
       bool unused = false;

@@ -963,6 +963,8 @@ export class Posix {
   #sampled = performance.now() + 2000;
   #busy = false;
   #recordFrom = 0;
+  /** OSSYS_FREEZE_RECORD's "wait=<ms>": how long a call must have waited to be rehearsed (10 ms unless said), so that a recording of a program at rest leaves out its short waits. */
+  #recordWait = 10;
   #stashed: { status: string; payload: Uint8Array } | null = null;
   #sleepLeft: number | null = null;
   /** When the last relative sleep was to end (performance.now() terms), for a freeze that cuts it short. */
@@ -1050,10 +1052,12 @@ export class Posix {
     this.#exe = options.args[0]?.startsWith("/") ? resolvePath("/", options.args[0]) : null;
     this.#name = (options.args[0] ?? "").split("/").pop()!.slice(0, 15);
     this.#record = options.env.some(([k]) => k === "OSSYS_FREEZE_RECORD");
-    // ("busy", and "from=<time>": nothing rehearsed before then (Date.now()), so that a program's start is left out.)
+    // ("busy", and "from=<time>": nothing rehearsed before then (Date.now()), so that a program's start is left out;
+    // "wait=<ms>": only waits as long.)
     const how = options.env.find(([k]) => k === "OSSYS_FREEZE_RECORD")?.[1].split(",") ?? [];
     this.#busy = how.includes("busy");
     this.#recordFrom = Number(how.find((w) => w.startsWith("from="))?.slice(5) ?? 0);
+    this.#recordWait = Number(how.find((w) => w.startsWith("wait="))?.slice(5) ?? 10);
     if (options.thread) {
       // Another thread of a process: everything per process comes from the thread group.
       this.#joinGroup(options.thread.image);
@@ -1210,7 +1214,7 @@ export class Posix {
     const r = this.syscall(n, a, b, c, d, e, f);
     const now = performance.now();
     if (this.#recordFrom && r !== SIGNALLED && !this.#rehearse && Date.now() < this.#recordFrom) return r;
-    const waited = now - from >= 10 && WAITS.has(n);
+    const waited = now - from >= this.#recordWait && WAITS.has(n);
     // (And with OSSYS_FREEZE_RECORD=busy, every 50 ms the next of the calls a main loop makes, whether it waited or not: a program busy drawing, paced by its screen,
     // may never wait in a system call, and a freeze is then taken at the first call it makes.
     // So the stacks at the calls it makes most are seen too.)
@@ -1233,7 +1237,7 @@ export class Posix {
     // (A sample of the calls that did not wait too, with OSSYS_FREEZE_RECORD=busy: a freeze due is taken after one.)
     // (And, as outside a recording, after any call while a freeze is due: the end of a recording run tries one.)
     const due = reply.status !== "signalled" && (Atomics.load(this.#o.signals, SIGNAL_WORD) & 0x80000000) !== 0;
-    if (!again && (((now - from >= 10 || (this.#busy && now - this.#sampled >= 50)) && Date.now() >= this.#recordFrom) || due) && typeof this.#exports.__ossys_call_signalled === "function") {
+    if (!again && (((now - from >= this.#recordWait || (this.#busy && now - this.#sampled >= 50)) && Date.now() >= this.#recordFrom) || due) && typeof this.#exports.__ossys_call_signalled === "function") {
       this.#sampled = now;
       this.#stashed = reply;
       this.#rehearse = true;
@@ -7389,6 +7393,9 @@ export class Posix {
     for (const m of this.#maps) note(m.file);
     note(this.#ctty);
     const byUid = new Map<number, OpenFile>();
+    // (This thread's numbering goes on past every file it numbered: a thread thawed starts counting again, and a file
+    // it opened after the thaw must not take the number of one opened before, which another thread knows by it.)
+    for (const sf of s.files) if (Math.floor(sf.uid / 0x100000) === this.#tid) this.#uids = Math.max(this.#uids, sf.uid % 0x100000);
     for (const sf of s.files) {
       const f = known.get(sf.uid) ?? (sf.virtual
         ? { ...this.#open(sf.kind === "directory" ? this.#fdDirectory() : GONE, sf.flags, sf.kind, sf.path), virtual: true }

@@ -38,6 +38,9 @@ export class ChangeQueue {
 
   get bytes(): number { return this.#bytes; }
 
+  /** What is waiting, as a suspended session keeps it. */
+  saved(): FsChange[] { return this.#items.map((c) => ({ ...c })); }
+
   push(c: FsChange): void {
     if (this.ended) return;
     const last = this.#items[this.#items.length - 1];
@@ -121,9 +124,12 @@ export abstract class NotAFile {
  * one object however it is reached), and how to ask its filing system for a watch on it (null: it
  * never changes).
  */
-export type Resolve = (path: string, follow: boolean, caller: Caller) => Promise<Result<{ st: FsStat; key: string; watch: (kinds: number) => Promise<Result<FsDescriptor | null, FsErrno>> }, FsErrno>>;
+export type Resolve = (path: string, follow: boolean, caller?: Caller) => Promise<Result<{ st: FsStat; key: string; watch: (kinds: number) => Promise<Result<FsDescriptor | null, FsErrno>> }, FsErrno>>;
 
-interface Entry { wd: number; key: string; kinds: number; oneshot: boolean; watch: FsDescriptor | null }
+interface Entry { wd: number; key: string; kinds: number; oneshot: boolean; watch: FsDescriptor | null; path: string; follow: boolean }
+
+/** A watcher as a suspended session keeps it: its watches by the paths they were added with, and what was waiting in it. */
+export interface WatcherSaved { next: number; watches: { wd: number; path: string; follow: boolean; kinds: number; oneshot: boolean }[]; waiting: FsChange[] }
 
 /** The kinds every watch reports whatever it asked for (as Linux). */
 const ALWAYS = FsChangeKinds.ignored | FsChangeKinds.unmount | FsChangeKinds.overflow;
@@ -137,15 +143,43 @@ export class Watcher extends NotAFile {
 
   constructor(resolve: Resolve) { super(); this.#resolve = resolve; }
 
+  saved(): WatcherSaved {
+    return {
+      next: this.#next, waiting: this.#queue.saved(),
+      watches: [...this.#entries.values()].map((e) => ({ wd: e.wd, path: e.path, follow: e.follow, kinds: e.kinds, oneshot: e.oneshot })),
+    };
+  }
+
+  /**
+   * A watcher made again at a resume: each watch added again under its own number, by its path, as the system the
+   * watcher's owner was given (it had been allowed to add it); one whose path names nothing now reports `ignored`, as a
+   * watch does whose object has gone. What changed while the session was suspended is not reported.
+   */
+  static async remake(saved: WatcherSaved, resolve: Resolve): Promise<Watcher> {
+    const w = new Watcher(resolve);
+    w.#next = saved.next;
+    for (const c of saved.waiting) w.#queue.push(c);
+    for (const s of saved.watches) {
+      const found = await resolve(s.path, s.follow);
+      const made = found.ok ? await found.value.watch(s.kinds) : found;
+      if (!found.ok || !made.ok) { w.#queue.push({ watch: s.wd, kinds: FsChangeKinds.ignored, cookie: 0, name: "", isDir: false }); continue; }
+      const entry: Entry = { wd: s.wd, key: found.value.key, kinds: s.kinds, oneshot: s.oneshot, watch: made.value, path: s.path, follow: s.follow };
+      w.#entries.set(s.wd, entry);
+      if (entry.watch) void w.#pump(entry, entry.watch);
+    }
+    return w;
+  }
+
   async addWatch(path: string, kinds: number, options: number, caller: Caller): Promise<Result<number, FsErrno>> {
     kinds &= ~ALWAYS & ~FsChangeKinds.reserved;
     if (kinds === 0) return err("inval");
-    const found = await this.#resolve(path, !(options & FsWatchOptions.noFollow), caller);
+    const follow = !(options & FsWatchOptions.noFollow);
+    const found = await this.#resolve(path, follow, caller);
     if (!found.ok) return found;
     const { st, key } = found.value;
     if (options & FsWatchOptions.onlyDir && st.kind !== "directory") return err("notdir");
     const old = [...this.#entries.values()].find((e) => e.key === key);
-    const entry: Entry = old ?? { wd: this.#next++, key, kinds: 0, oneshot: false, watch: null };
+    const entry: Entry = old ?? { wd: this.#next++, key, kinds: 0, oneshot: false, watch: null, path, follow };
     entry.kinds = options & FsWatchOptions.add ? entry.kinds | kinds : kinds;
     entry.oneshot = (options & FsWatchOptions.oneshot) !== 0;
     // The filing system's watch, for these kinds; one there already is taken over (what it holds is kept).

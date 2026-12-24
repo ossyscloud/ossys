@@ -1,7 +1,7 @@
 // Records a desktop C program's wait-path list: the functions on its stack at its waits, which a
 // wait-path build (OSSYS_CC_FREEZE_LIST) instruments with Asyncify, and by which its stack is checked at a freeze.
 //
-//   node packages/cli/src/freeze-list.ts <program> [--check | --fresh] [--seconds <n>] [--type <lines>] [-- <args>...]
+//   node packages/cli/src/freeze-list.ts <program> [--check | --fresh] [--seconds <n>] [--type <lines>] [--keys <keys>] [--rest <ms>] [-- <args>...]
 //
 // <program> is an application in C (packages/apps/!Edit, packages/apps/Utilities/!CPU) or a test program
 // (programs/posix/freezetest.c). It is compiled as scripts/build-programs.sh compiles it, keeping function names and
@@ -9,10 +9,11 @@
 // OSSYS_FREEZE_RECORD set: the personality rehearses a freeze at each of its waits, down to the C library's freeze
 // function, and notes the stack there. Every icon it puts on the bar is clicked once, and every window it opens gets
 // the focus (--type: these lines, "|" between them, are typed at its terminal one by one, so that waits in read end
-// and are seen); then it is ended. The list is written beside it (!RunImage.freeze, or <name>.freeze), what it had kept
-// unless --fresh (so that runs with other arguments add the waits they reach), or with --check
-// compared with the one there: a list that misses a function now on a wait's stack, or names one the program no
-// longer has, is stale (exit status 1). Run in the build environment.
+// and are seen; --keys: these keys, "|" between them, are pressed in its newest window, below); then it is ended.
+// The list is written beside it (!RunImage.freeze, or <name>.freeze), what it had kept unless --fresh (so that runs
+// with other arguments add the waits they reach), or with --check compared with the one there: a list that misses a
+// function now on a wait's stack, or names one the program no longer has, is stale (exit status 1). Run in the build
+// environment.
 //
 //   node packages/cli/src/freeze-list.ts <program.wasm> --list <file> --as <path> [--check | --fresh] [--seconds <n>] -- <command>...
 //
@@ -27,6 +28,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { FsOpenFlags, type FsFileswitch, type IoConsole, type KernelProcess } from "@ossys/abi";
+import type { DisplayEvent, RawInputKind } from "@ossys/kernel";
 import { boot } from "./system.ts";
 import { SURFACE, SURFACE_STATE, surfaceOf } from "../../abi/src/pixel-surface.ts";
 import { FakeAudio } from "../../modules/test/fake-audio.ts";
@@ -37,11 +39,14 @@ const rest = argv.includes("--") ? argv.splice(argv.indexOf("--")).slice(1) : []
 const check = argv.includes("--check");
 const seconds = argv.includes("--seconds") ? Number(argv[argv.indexOf("--seconds") + 1]) : 3;
 const option = (name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
-const target = argv.find((a, i) => !a.startsWith("--") && !["--seconds", "--list", "--as", "--type", "--from"].includes(argv[i - 1]!));
+const target = argv.find((a, i) => !a.startsWith("--") && !["--seconds", "--list", "--as", "--type", "--from", "--keys", "--rest"].includes(argv[i - 1]!));
 // (--from <seconds>: nothing is noted in the program's first seconds, its start, whose waits a suspend seldom meets and
 // whose functions (an allocator, a file's parser) would cost in use if instrumented.)
 const from = option("--from");
-const record = [argv.includes("--busy") ? "busy" : "1", ...(from ? [`from=${Date.now() + Number(from) * 1000}`] : [])].join(",");
+// (--rest <ms>: only waits that lasted as long are noted, those of a program at rest, not its round trips on the way
+// there: a dialog's own main loop, reached with --keys, without what made the dialog.)
+const atRest = option("--rest");
+const record = [argv.includes("--busy") ? "busy" : "1", ...(from ? [`from=${Date.now() + Number(from) * 1000}`] : []), ...(atRest ? [`wait=${Number(atRest)}`] : [])].join(",");
 if (!target) { console.error("usage: freeze-list <packages/apps/!App | components/<name>/apps/!App | programs/posix/name.c> [--check] [--seconds <n>] [-- <args>...]"); process.exit(2); }
 
 // What to compile, and where it runs from.
@@ -190,6 +195,36 @@ for (const c of [...host.displayed]) if (c.type === "icon-add") host.user({ type
 await pause(seconds * 250);
 for (const c of [...host.displayed]) if (c.type === "window-open") host.user({ type: "window-focus", id: c.id });
 await pause(seconds * 250);
+// --keys: what the user does in its newest window (given the focus first), "|" between the steps, so that waits reached
+// only so are seen too (a modal dialog's own main loop, a menu's): a key by its code ("Escape", "KeyW", "F10"), after
+// "Ctrl+", "Shift+" or "Alt+" for those held with it; "click:<x>,<y>", a click there; "close", the window's close icon;
+// "pause:<ms>" waits. Each is followed by a pause of a tenth of --seconds.
+const HELD = { Ctrl: ["ControlLeft", 2], Shift: ["ShiftLeft", 1], Alt: ["AltLeft", 4] } as const;
+for (const step of option("--keys")?.split("|") ?? []) {
+  if (step.startsWith("pause:")) { await pause(Number(step.slice(6))); continue; }
+  const shut = new Set(host.displayed.flatMap((c) => (c.type === "window-close" ? [c.id] : [])));
+  const win = [...host.displayed].reverse().find((c) => c.type === "window-open" && c.kind === "canvas" && !shut.has(c.id));
+  if (!win || win.type !== "window-open") { console.error(`freeze-list: no window for ${step}`); continue; }
+  host.user({ type: "window-focus", id: win.id });
+  const parts = step.split("+"), code = parts.pop()!, held = parts.map((p) => HELD[p as keyof typeof HELD]).filter(Boolean);
+  const mods = held.reduce((m, [, bit]) => m | bit, 0);
+  const input = (kind: RawInputKind, more: Partial<Extract<DisplayEvent, { type: "input" }>>) => host.user({ type: "input", id: win.id, kind, code: "", key: "", mods, x: 0, y: 0, button: 0, buttons: 0, clicks: 0, location: 0, repeat: false, dx: 0, dy: 0, time: Date.now() >>> 0, text: "", ...more });
+  const key = (kind: "key-down" | "key-up", code: string) => input(kind, { code, key: code.replace(/^Key/, "").toLowerCase() });
+  if (step === "close") host.user({ type: "window-close-request", id: win.id });
+  else if (step.startsWith("click:")) {
+    const [x, y] = step.slice(6).split(",").map(Number) as [number, number];
+    input("pointer-move", { x, y });
+    input("pointer-down", { x, y, button: 1, buttons: 1, clicks: 1 });
+    await pause(50);
+    input("pointer-up", { x, y, button: 1 });
+  } else {
+    for (const [c] of held) key("key-down", c);
+    key("key-down", code);
+    key("key-up", code);
+    for (const [c] of [...held].reverse()) key("key-up", c);
+  }
+  await pause(seconds * 100);
+}
 // A freeze tried, as Suspend tries one: every wait of every thread is cut short, and in a recording run each comes to
 // the freeze function, which notes its stack (a wait that had not ended by itself, a thread parked for good, is seen so).
 // It never completes (nothing is unwound), and is given up after its time.
@@ -218,10 +253,10 @@ const imported = WebAssembly.Module.imports(new WebAssembly.Module(readFileSync(
 const found = [...new Set([...seen].filter((i) => i >= imported).map((i) => names.get(i) ?? `#${i}`))].sort();
 if (found.length === 0) { console.error(`freeze-list: no wait of ${exe} was seen`); process.exit(1); }
 
-const typed = `${option("--seconds") ? ` --seconds ${seconds}` : ""}${option("--type") ? ` --type '${option("--type")}'` : ""}`;
+const typed = `${option("--seconds") ? ` --seconds ${seconds}` : ""}${option("--type") ? ` --type '${option("--type")}'` : ""}${option("--keys") ? ` --keys '${option("--keys")}'` : ""}`;
 /** An argument as a shell would need it written. */
 const quoted = (a: string) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
-const how = prebuilt ? `${target}${argv.includes("--busy") ? " --busy" : ""}${from ? ` --from ${from}` : ""}${typed} --list ${option("--list")} --as ${exe} -- ${rest.map(quoted).join(" ")}` : target;
+const how = prebuilt ? `${target}${argv.includes("--busy") ? " --busy" : ""}${from ? ` --from ${from}` : ""}${atRest ? ` --rest ${atRest}` : ""}${typed} --list ${option("--list")} --as ${exe} -- ${rest.map(quoted).join(" ")}` : target;
 const header = `# The wait-path list of ${prebuilt ? basename(exe) : relative(repo, at)}: the functions on its stack at its waits, recorded by\n# node packages/cli/src/freeze-list.ts ${how}. Only these are instrumented with Asyncify.\n`;
 if (check) {
   const had = existsSync(listFile) ? readFileSync(listFile, "utf8").split("\n").map((l) => l.replace(/#.*/, "").trim()).filter(Boolean) : [];
