@@ -19,6 +19,13 @@
 import { err, FsReadiness, ok, type Caller, type FsConnection, type FsDescriptor, type FsDescriptorImpl, type FsErrno, type FsMessage, type FsPollState, type FsStat, type KernelProcess, type NetError, type NetLocalImpl, type Result, type SystemPersonalities } from "@ossys/abi";
 
 const SOCK_STREAM = 1;
+/**
+ * The WireGuard tunnel's service socket (net-tunnel.ts): only modules (the Net module, and Services, which listens for
+ * the service) may listen or connect there. A program that could would reach past the routing, or, listening while the
+ * service is stopped, be handed the private key.
+ */
+const TUNNEL_SOCKET = "@ossys-tunnel";
+
 /** As Linux: `listen(fd, n)` lets n + 1 connections wait. */
 const MOST_BACKLOG = 4096;
 
@@ -264,12 +271,14 @@ export function createLocal(procs: () => Promise<KernelProcess>, personalities: 
     },
     listen(key, name, kind, backlog, caller): Result<FsDescriptorImpl, NetError> {
       if (key === "") return err("invalid");
+      if (key.startsWith(TUNNEL_SOCKET) && caller.kind !== "module") return err("access");
       if (table.has(key)) return err("address-in-use");
       const l = new Listener(table, key, name, kind, backlog, caller.kind === "process" ? caller.id : 0);
       table.set(key, l);
       return ok(l);
     },
     async connect(key, name, kind, wait, caller): Promise<Result<FsConnection, NetError>> {
+      if (key.startsWith(TUNNEL_SOCKET) && caller.kind !== "module") return err("access");
       let l = table.get(key);
       const outside = !l && key.includes("\0") ? await reachedOut(key) : undefined;
       l ??= outside;

@@ -1,7 +1,7 @@
 // The Node personality's networking on the whole stack in Node: net, dns, dgram and http over the Net
 // module and the fake relay (packages/modules/src/node/relay.ts) to real servers on this machine; a server on a Unix
 // socket; fetch, https and WebSocket through the Net module's http-request and WebSockets.
-import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import { NODE_STUB } from "../src/stub.ts";
 
 const out = new URL("../../../.cache/ports/out/", import.meta.url);
 const ready = existsSync(new URL("bin/bash", out));
+const internet = ready && !!process.env.OSSYS_FULL && (await fetch("https://www.cloudflare.com/cdn-cgi/trace", { signal: AbortSignal.timeout(8000) }).then((r) => r.ok, () => false));
 const dir = mkdtempSync(join(tmpdir(), "ossys-node-net-"));
 writeFileSync(join(dir, "node.wasm"), NODE_STUB);
 
@@ -180,6 +181,56 @@ srv.listen(0, "localhost", async () => {
     expect(got).toBe("127.0.0.1 IPv4 true\nGET /a from IPv4\n200 GET /b from IPv4\n200 GET /c from IPv4\n:: IPv6 echo 127.0.0.1\nclosed\n");
   }, 60_000);
 
+  it("http2: a server and a client in one program over loopback (compatibility and core APIs, flow control, trailers, ping), and the client against the host's nghttp2", async () => {
+    // The host's own HTTP/2 server (nghttp2: Huffman strings, its dynamic table, its window updates), reached through the relay.
+    const { createServer: createH2 } = await import("node:http2");
+    const host = createH2((req, res) => {
+      let n = 0;
+      req.on("data", (d: Buffer) => { n += d.length; });
+      req.on("end", () => { res.setHeader("set-cookie", ["a=1", "b=2"]); res.setHeader("x-long", "v".repeat(300)); res.end(`${req.method} ${req.url} ${n} ${req.headers["x-test"]}`); });
+    });
+    await new Promise<void>((r) => host.listen(0, "127.0.0.1", r));
+    const hostPort = (host.address() as { port: number }).port;
+    const got = await node("h2.js", `
+const http2 = require("http2");
+const big = Buffer.alloc(200000, 7);
+const srv = http2.createServer((req, res) => {
+  if (req.url === "/core") return;
+  let n = 0; req.on("data", (d) => n += d.length);
+  req.on("end", () => {
+    if (req.url === "/trailers") { res.addTrailers({ "x-sum": String(n) }); }
+    res.setHeader("content-type", "text/plain");
+    res.end(req.url === "/big" ? big : req.method + " " + req.url + " " + n + " " + req.httpVersion + " " + req.headers["x-a"]);
+  });
+});
+srv.on("stream", (s, h) => { if (h[":path"] === "/core") { s.respond({ ":status": 201, "x-core": "yes" }); s.end("core"); } });
+const read = (r) => new Promise((ok) => { const p = []; let head; r.on("response", (h) => head = h); r.on("trailers", (t) => head.trailer = t["x-sum"]); r.on("data", (d) => p.push(d)); r.on("end", () => ok([head, Buffer.concat(p)])); });
+srv.listen(0, "127.0.0.1", async () => {
+  const c = http2.connect("http://127.0.0.1:" + srv.address().port);
+  c.on("remoteSettings", (s) => console.log("settings", s.initialWindowSize));
+  let [h, b] = await read(c.request({ ":path": "/a", "x-a": "b" }));
+  console.log(h[":status"], h["content-type"], b.toString());
+  const post = c.request({ ":method": "POST", ":path": "/up" }); post.end(big);
+  [h, b] = await read(post); console.log(b.toString());
+  [h, b] = await read(c.request({ ":path": "/big" })); console.log("big", b.length, b.every((x) => x === 7));
+  const t = c.request({ ":method": "PUT", ":path": "/trailers" }); t.end("12345");
+  [h, b] = await read(t); console.log("trailer", h.trailer);
+  [h, b] = await read(c.request({ ":path": "/core" })); console.log(h[":status"], h["x-core"], b.toString());
+  await new Promise((ok) => c.ping((e, ms, p) => { console.log("ping", e, typeof ms, p.length); ok(); }));
+  const all = await Promise.all([1, 2, 3].map((i) => read(c.request({ ":path": "/p" + i }))));
+  console.log(all.map(([, x]) => x.toString().split(" ")[1]).join(","));
+  const o = http2.connect("http://127.0.0.1:${hostPort}");
+  [h, b] = await read(o.request({ ":method": "POST", ":path": "/host", "x-test": "t" }, { endStream: false }).end("xyz"));
+  console.log(h[":status"], h["set-cookie"].join("|"), h["x-long"].length, b.toString());
+  const again = await read(o.request({ ":path": "/two", "x-test": "u" }));
+  console.log(again[1].toString()); o.close();
+  c.close(() => { console.log("client closed"); srv.close(() => console.log("server closed")); });
+});
+`);
+    host.close();
+    expect(got).toBe("settings 65535\n200 text/plain GET /a 0 2.0 b\nPOST /up 200000 2.0 undefined\nbig 200000 true\ntrailer 5\n201 yes core\nping null number 8\n/p1,/p2,/p3\n200 a=1|b=2 300 POST /host 3 t\nGET /two 0 u\nclient closed\nserver closed\n");
+  }, 60_000);
+
   it("fetch, https and WebSocket go through the Net module; tls.connect to a name that is not there fails as Node does", async () => {
     const ws = await startWsServer();
     try {
@@ -219,4 +270,22 @@ w.onclose = (e) => console.log("ws closed", e.code, e.wasClean);
       ].join("\n"));
     } finally { await ws.close(); }
   }, 60_000);
+
+  // (The real internet: only in the full check, and skipped when it cannot be reached.)
+  it.skipIf(!internet)("[internet] http2.connect to a real site over TLS, h2 by ALPN", async () => {
+    (relay as { system: boolean }).system = true;
+    await put("etc/ssl/certs/ca-certificates.crt", readFileSync(new URL("etc/ssl/certs/ca-certificates.crt", out), "latin1"));
+    const got = await node("h2real.js", `
+const c = require("http2").connect("https://www.cloudflare.com");
+c.on("error", (e) => console.log("error", e.code, e.message));
+c.on("connect", () => console.log("alpn", c.alpnProtocol, c.socket.alpnProtocol));
+const r = c.request({ ":path": "/cdn-cgi/trace" });
+let t = ""; r.setEncoding("utf8");
+r.on("response", (h) => console.log("status", h[":status"]));
+r.on("data", (d) => t += d);
+r.on("end", () => { console.log(t.includes("\\nhttp=http/2\\n") ? "served as http/2" : t); c.close(); });
+`, "", 60_000);
+    (relay as { system: boolean }).system = false;
+    expect(got).toBe("alpn h2 h2\nstatus 200\nserved as http/2\n");
+  }, 90_000);
 });

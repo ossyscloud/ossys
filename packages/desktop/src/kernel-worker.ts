@@ -112,7 +112,7 @@ const host: KernelHost = {
   startProcess(init, onCrash) {
     // A Node program runs in the sandbox, on an origin of its own, never in a worker of this one.
     // (Not one whose personality is turned off: that only says so, in a worker here, and the sandbox is never made for it.)
-    if (init.personality === "node" && !init.refused) return startNodeProcess(init, onCrash, processUser, (image) => kernel.threadImage(init.pid, image));
+    if (init.personality === "node" && !init.refused) return startNodeProcess(init, onCrash, processUser, (image) => kernel.threadImage(init.pid, image), surfaces);
     // (Not for a thread: threads made together should start together, and in Firefox a worker that loads while
     // another runs or loads is some 100 ms late, so the first of two on the spare would be done before the second began.)
     const spared = init.thread ? null : spareProcess;

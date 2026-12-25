@@ -9,6 +9,9 @@ import type { TestHost } from "@ossys/kernel/testing";
 import { loadCoreModule } from "@ossys/modules";
 import { COMPILE_CACHE, moduleWorkers } from "@ossys/modules/node";
 
+/** Whether a spare process worker is kept ready (below). */
+const SPARE_WORKER = true;
+
 export interface NodeKernelOptions {
   /** The way out to the network for the Net module (a test's stand-in, or a relay in this process). */
   net?: NetPort;
@@ -29,13 +32,30 @@ export interface NodeKernelOptions {
 export function nodeKernel(host: TestHost, options: NodeKernelOptions = {}): { kernel: Kernel; workers(): number } {
   let workers = 0;
   const surfaces = new SurfaceTable();
+  // A spare worker, its process worker loaded and waiting (unref'd: it keeps nobody's Node running), taken by the next
+  // start, which makes the next spare: so a start does not wait for a worker thread to load the personality's modules.
+  // Node only (the browser's process workers are the page's; its kernel worker keeps no spare).
+  let spare: { worker: Worker; ready: boolean } | null = null;
+  const fresh = () => {
+    const made = { worker: new Worker(new URL("./process-thread.ts", import.meta.url), { env: { ...process.env, NODE_COMPILE_CACHE: COMPILE_CACHE } }), ready: false };
+    made.worker.unref();
+    made.worker.on("message", (m: { type: string }) => { if (m.type === "ready") made.ready = true; });
+    made.worker.on("error", () => { if (spare === made) spare = null; });
+    made.worker.on("exit", () => { if (spare === made) spare = null; });
+    return made;
+  };
   host.startProcess = (init, onCrash) => {
-    const worker = new Worker(new URL("./process-thread.ts", import.meta.url), { env: { ...process.env, NODE_COMPILE_CACHE: COMPILE_CACHE } });
+    const taken = spare ?? fresh();
+    spare = SPARE_WORKER ? fresh() : null;
+    const worker = taken.worker;
+    worker.ref();
+    const start = () => worker.postMessage({ ...init, shared: host.shared, ...(options.user ? { user: { uid: options.user.uid, gid: options.user.gid, groups: options.user.groups ?? [] } } : {}) });
+    if (taken.ready) start();
     workers++;
     worker.on("exit", () => { workers--; });
     worker.on("error", (e: Error) => onCrash(e.message));
     worker.on("message", (m: { type: string; message?: string; image?: ForkImage; token?: number; buffer?: SharedArrayBuffer }) => {
-      if (m.type === "ready") worker.postMessage({ ...init, shared: host.shared, ...(options.user ? { user: { uid: options.user.uid, gid: options.user.gid, groups: options.user.groups ?? [] } } : {}) });
+      if (m.type === "ready") start();
       // Pixel surfaces, kept as the page's host keeps them: the buffer goes with the surface-attach command.
       else if (m.type === "surface") surfaces.offer(init.pid, worker, m.token, m.buffer);
       else if (m.type === "surface-free") surfaces.free(init.pid, m.token);

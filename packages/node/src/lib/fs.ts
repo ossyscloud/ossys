@@ -820,6 +820,17 @@ export function makeFs(timers: { setInterval(fn: () => void, ms: number): { unre
     if (base === "exists") continue;
     fs[base] = callbackOf(base, fn as (...a: unknown[]) => unknown, results[name]);
   }
+  // fs.read of a pipe, socket or terminal with nothing to read yet waits in the loop, not in the call: the program's
+  // timers, its other descriptors and what it writes go on meanwhile (as libuv's thread pool leaves them; esbuild-wasm's
+  // service reads its requests so). A file is read at once, as before.
+  const readNow = fs.read as (...a: unknown[]) => void;
+  fs.read = function read(...args: unknown[]) {
+    const f = typeof args[0] === "number" ? (files.get(args[0]) ?? (args[0] <= 2 ? { desc: sys().stdio[args[0]] } : undefined)) : undefined;
+    const st = f?.desc ? f.desc.stat() : null;
+    if (!st?.ok || st.value.kind === "regular" || st.value.kind === "directory" || typeof args[args.length - 1] !== "function") { readNow(...args); return; }
+    const w: Watch = { desc: f!.desc!, want: FsReadiness.readable, refed: true, ready: () => { loop.unwatch(w); readNow(...args); } };
+    loop.watch(w);
+  };
   fs.realpath = Object.assign(fs.realpath as object, { native: fs.realpath });
   fs.exists = (p: unknown, cb: (v: boolean) => void) => { const v = sync.existsSync(p); loop.defer(() => cb(v)); };
   // (Optional arguments before the callback, as Node allows: fs.readFile(path, cb), fs.mkdir(path, cb).)

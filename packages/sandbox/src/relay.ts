@@ -13,7 +13,7 @@
 // of the last signals it was sent, so the kernel's half clears in the kernel's copy only what the process has taken
 // since those were sent (one the kernel raises again meanwhile is not lost).
 import { Ring } from "../../abi/src/ring.ts";
-import { REPORT, REPORT_BYTES, type PortControl } from "./protocol.ts";
+import { REPORT, REPORT_BYTES, type PortControl, type SurfaceOp } from "./protocol.ts";
 
 const SIGNALS = 4;
 /** How often the sandbox's half looks at the header words when no call carries them (ms). */
@@ -57,7 +57,7 @@ async function readEach(ring: Ring, each: (frame: Uint8Array) => void, stopped: 
  * The sandbox's half, beside the process's worker (in the frame). `onEnd` is told when the kernel has ended the
  * process (its worker is then to be ended). Returns what stops it; `crash` sends why the process's worker failed.
  */
-export function sandboxHalf(sab: SharedArrayBuffer, port: MessagePort, onEnd: () => void): { stop(): void; crash(why: string): void; thread(image: unknown): void } {
+export function sandboxHalf(sab: SharedArrayBuffer, port: MessagePort, onEnd: () => void, onWords: (words: [number, number, number, number, number]) => void = () => {}): { stop(): void; crash(why: string): void; thread(image: unknown): void; surface(op: SurfaceOp): void } {
   const header = new Int32Array(sab, 0, 8);
   const requests = new Ring(sab, "request");
   const replies = new Writer(new Ring(sab, "reply"));
@@ -85,7 +85,7 @@ export function sandboxHalf(sab: SharedArrayBuffer, port: MessagePort, onEnd: ()
     } else if ("end" in data) {
       stop();
       onEnd();
-    }
+    } else if ("surfaceWords" in data && Array.isArray(data.surfaceWords)) onWords(data.surfaceWords);
   };
   const now = new Int32Array(REPORT.length + 1);
   const timer = setInterval(() => {
@@ -108,14 +108,17 @@ export function sandboxHalf(sab: SharedArrayBuffer, port: MessagePort, onEnd: ()
     crash(why) { if (!stopped) port.postMessage({ crash: why } satisfies PortControl); stop(); },
     // (On the same port as the calls, so before the start-thread that follows it.)
     thread(image) { if (!stopped) port.postMessage({ thread: image } satisfies PortControl); },
+    surface(op) { if (!stopped) port.postMessage({ surface: op } satisfies PortControl, op.op === "present" ? [op.pixels.buffer] : []); },
   };
 }
 
 /**
  * The kernel's half, in the kernel worker, on the call buffer the kernel serves (`sab`). `onCrash` is told why the
- * process's worker failed, as the sandbox said; `onThread` what a Worker hands over for a thread it is about to start. Returns what stops it (and tells the sandbox to end the process).
+ * process's worker failed, as the sandbox said; `onThread` what a Worker hands over for a thread it is about to start;
+ * `onSurface` a pixel surface's making, presents and end, with how to send its words back. Returns what stops it (and
+ * tells the sandbox to end the process).
  */
-export function kernelHalf(sab: SharedArrayBuffer, port: MessagePort, onCrash: (why: string) => void, onThread: (image: unknown) => void = () => {}): () => void {
+export function kernelHalf(sab: SharedArrayBuffer, port: MessagePort, onCrash: (why: string) => void, onThread: (image: unknown) => void = () => {}, onSurface: (op: SurfaceOp, words: (w: [number, number, number, number, number]) => void) => void = () => {}): () => void {
   const header = new Int32Array(sab, 0, 8);
   const requests = new Writer(new Ring(sab, "request"));
   const replies = new Ring(sab, "reply");
@@ -137,6 +140,8 @@ export function kernelHalf(sab: SharedArrayBuffer, port: MessagePort, onCrash: (
       onCrash(data.crash);
     } else if ("thread" in data) {
       onThread(data.thread);
+    } else if ("surface" in data && data.surface && typeof data.surface === "object") {
+      onSurface(data.surface, (w) => { if (!stopped) port.postMessage({ surfaceWords: w } satisfies PortControl); });
     }
   };
 

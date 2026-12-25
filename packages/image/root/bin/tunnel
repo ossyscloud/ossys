@@ -1,0 +1,72 @@
+#!/bin/python
+# tunnel: the WireGuard tunnel (ADR 0114), as Configure > Network shows it.
+#   tunnel [status]        how it stands: on or off, the last handshake, bytes each way, AllowedIPs, DNS
+#   tunnel up | down       turns it on (and makes the handshake now) or off (AllowedIPs go as without it)
+#   tunnel import <file>   reads a standard WireGuard configuration file and sets it, off until `tunnel up`;
+#                          says what of the file was not used
+#   tunnel key             makes a new key pair here and prints its public key, for the server's [Peer]
+#   tunnel forget          forgets the configuration and its key
+# The configuration is the Net module's, kept sealed in this browser; no private key is ever printed.
+import sys
+
+import ossys
+
+USAGE = "usage: tunnel [status] | up | down | import <file> | key | forget"
+args = sys.argv[1:] or ["status"]
+try:
+    t = ossys.lookup("ossys:tunnel/tunnel@0.2")
+except LookupError:
+    print("tunnel: the Net module's tunnel interface is not there for this program", file=sys.stderr)
+    sys.exit(1)
+
+
+def status():
+    s = t.status()
+    if s["state"] == "none":
+        print("No tunnel is set. Import a WireGuard configuration file: tunnel import <file> (or Configure > Network).")
+        return 1
+    age = s["handshake_age_ms"]
+    print(f"State:          {s['state']}")
+    print(f"Endpoint:       {s['endpoint']}")
+    print(f"Last handshake: {'none yet' if age < 0 else f'{age / 1000:.0f} s ago'}")
+    print(f"Sent, received: {s['sent']} bytes, {s['received']} bytes")
+    print(f"AllowedIPs:     {', '.join(s['allowed_ips'])}")
+    print(f"DNS:            {', '.join(s['dns']) or 'none: names are looked up outside the tunnel'}")
+    key = t.public_key()
+    if key:
+        print(f"Public key:     {key}")
+    if s["message"]:
+        print(s["message"])
+    return 0
+
+
+try:
+    if args == ["status"]:
+        sys.exit(status())
+    elif args in (["up"], ["down"]):
+        t.set_on(args[0] == "up")
+        sys.exit(status())
+    elif len(args) == 2 and args[0] == "import":
+        try:
+            with open(args[1], encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"tunnel: {args[1]}: {getattr(e, 'strerror', None) or e}", file=sys.stderr)
+            sys.exit(1)
+        notes = t.import_config(text)
+        text = None
+        for n in notes:
+            print(f"Note: {n}")
+        print("Imported. The tunnel is off: tunnel up turns it on.")
+    elif args == ["key"]:
+        print(t.new_key())
+        print("A new key pair: give this public key to the server (its [Peer] PublicKey). The private key stays here.")
+    elif args == ["forget"]:
+        t.clear()
+        print("The tunnel and its key are forgotten.")
+    else:
+        print(USAGE, file=sys.stderr)
+        sys.exit(2)
+except ossys.Error as e:
+    print(f"tunnel: {e.code}", file=sys.stderr)
+    sys.exit(1)

@@ -51,11 +51,11 @@ try { ossys.lookup("ossys:fs/fileswitch@0.3").root().openAt("no/such/file", ossy
 try { ossys.lookup("ossys:no/such@1"); } catch (e) { console.log(e.name); }
 console.log(ossys.start(["/bin/true"]).wait().status ?? "ended");
 console.log(require("module").builtinModules.includes("ossys"), typeof require("ossys/wimp").poll, typeof require("ossys/templates").load);
-try { new (require("ossys/wimp").Surface)(); } catch (e) { console.log(e.message); }
+try { new (require("ossys/wimp").Surface)(); } catch (e) { console.log(e.message); } // (a surface needs a size: sandbox.spec.ts draws in one)
 console.log(ossys.lookup("ossys:kernel/process@0.2").list().find((p) => p.pid === process.pid).name);
 `);
     expect(await s.run("/usr/bin/node /tmp/calls.js", 30_000)).toMatch(
-      /^\/home\ntrue noent\nOssysError\n.+\nfalse function function\npixel surfaces are not available to Node programs: nosys\ncalls\.js\n$/);
+      /^\/home\ntrue noent\nOssysError\n.+\nfalse function function\nsurface-create: errno 22\ncalls\.js\n$/);
   }, 60_000);
 
   it("waits for the desktop in the loop's one wait with a child's pipe, and an event that comes there is read whole", async () => {

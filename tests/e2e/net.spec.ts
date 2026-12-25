@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
 import { startWsServer, type WsServer } from "../../packages/modules/src/node/ws-server.ts";
+import { keyPair, WgPeer } from "../../packages/personalities/test/wg-peer.ts";
+import { typeCommand } from "@ossys/test-kit/e2e";
 
 // Networking in the browser: the Net module in a worker of its own, sockets in the
 // POSIX layer, and the tools in the image.
@@ -175,6 +177,70 @@ test.describe("with the ossys-netd helper", () => {
     const out = await sh(page, "ping -c 2 -i 0.3 127.0.0.1");
     expect(out).toMatch(/^PING 127\.0\.0\.1 \(127\.0\.0\.1\) 56\(84\) bytes of data\.\n64 bytes from 127\.0\.0\.1: icmp_seq=1 (ttl=\d+ )?time=[\d.]+ ms\n64 bytes from 127\.0\.0\.1: icmp_seq=2 (ttl=\d+ )?time=[\d.]+ ms\n/);
     expect(out).toContain("2 packets transmitted, 2 received, 0% packet loss");
+  });
+
+  test("a WireGuard tunnel from Configure's Network section: a file imported, on, up against a peer here, kept across a reload, forgotten at Log out", async ({ page }) => {
+    test.setTimeout(240_000);
+    const own = keyPair();
+    const peer = new WgPeer(own.publicKey, "10.9.0.1");
+    peer.names.set("inside.test", "10.9.0.1");
+    await peer.start();
+    try {
+      // (Behind a gate, as the development page is told to be, for Log out at the end.)
+      await page.addInitScript((o) => {
+        if (location.pathname !== "/") return;
+        localStorage.setItem("ossys-options", JSON.stringify(o));
+        localStorage.setItem("ossys-storage-dev", JSON.stringify({ account: { login: "ann", name: "Ann", email: "ann@example.invalid", role: "user", networking: false, expires: null, url: "/account" } }));
+      }, relayOptions());
+      await page.goto("http://localhost:5173/");
+      const desk = async () => {
+        await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 30_000 });
+        await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+        const term = page.locator('.window[data-kind="terminal"]').last();
+        await expect(term.locator(".window-text")).toHaveText(/\$ $/, { timeout: 30_000 });
+        return async (line: string, timeout = 30_000) => { await term.locator(".titlebar .title").click(); return typeCommand(page, term.locator(".window-text"), line, timeout); };
+      };
+      let run = await desk();
+      const secret = Buffer.from(own.privateKey).toString("base64");
+      const conf = `[Interface]\nPrivateKey = ${secret}\nAddress = 10.9.0.2/32\nDNS = 10.9.0.1\n[Peer]\nPublicKey = ${Buffer.from(peer.keys.publicKey).toString("base64")}\nEndpoint = 127.0.0.1:${peer.port}\nAllowedIPs = 10.9.0.0/24\nPersistentKeepalive = 1\nColour = blue\n`;
+      await run(`printf '${conf.replace(/\n/g, "\\n")}' > /tmp/wg.conf`);
+      await run("/apps/!Configure/!Run Network >/dev/null 2>&1 &");
+      const pane = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Network configuration" }) });
+      await expect(pane).toContainText("No tunnel is set", { timeout: 60_000 });
+      await expect(pane).toContainText("What the browser itself sends does not go through it");
+      await pane.locator('input[data-name="tunnel-file"]').fill("/tmp/wg.conf");
+      await pane.locator('button[data-name="tunnel-import"]').click();
+      await expect(pane).toContainText("Not used: Colour (line 10) is not a key of [Peer] that OSSys knows: ignored", { timeout: 20_000 });
+      await expect(pane).toContainText("Imported, off");
+      await pane.locator('input[data-name="tunnel-on"]').check();
+      await expect(async () => {
+        await pane.locator('button[data-name="tunnel-refresh"]').click();
+        await expect(pane).toContainText(/Up\. Endpoint 127\.0\.0\.1:\d+; AllowedIPs 10\.9\.0\.0\/24; DNS 10\.9\.0\.1\. Last handshake: \d+ s ago; sent \d+ bytes, received \d+\./, { timeout: 3000 });
+      }).toPass({ timeout: 30_000 });
+      await expect(pane.locator('input[data-name="tunnel-public"]')).toHaveValue(Buffer.from(own.publicKey).toString("base64"));
+      // Through it: ping and a name; a program's WebSocket there is refused; the command prints no private key.
+      expect(await run("ping -c 1 10.9.0.1")).toContain("1 packets transmitted, 1 received");
+      expect(await run("python -c \"import socket; print(socket.gethostbyname('inside.test'))\"")).toBe("10.9.0.1\n");
+      expect(await run("wscat -w 0 ws://10.9.0.1:7/ < /dev/null; echo status=$?")).toMatch(/status=[1-9]/);
+      const status = await run("tunnel status");
+      expect(status).toMatch(/^State: +up\n/);
+      expect(status).not.toContain(secret);
+      expect([peer.seen.handshakes, peer.seen.echoes, peer.seen.questions]).toEqual([1, 1, ["inside.test"]]);
+      // Kept across a reload, as it was (on), and used again at the first need.
+      await page.reload();
+      run = await desk();
+      expect(await run("ping -c 1 10.9.0.1")).toContain("1 received");
+      expect(await run("tunnel status")).toMatch(/^State: +up\n/);
+      expect(await page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "ossys-tunnel"))).toBe(true);
+      // Log out forgets it.
+      await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
+      await page.locator('.menu .entry[data-text="Log out"]').click();
+      await page.locator('.window[data-kind="box"]', { hasText: "Are you sure you want to log out?" }).locator("button", { hasText: "Log out" }).click();
+      await page.waitForURL(/\/logout$/, { timeout: 30_000 });
+      expect(await page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "ossys-tunnel"))).toBe(false);
+    } finally {
+      peer.close();
+    }
   });
 });
 

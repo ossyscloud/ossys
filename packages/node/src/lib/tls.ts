@@ -80,14 +80,14 @@ export class SecureContext {
   constructor(options: SecureOptions = {}) {
     this.context = { ...options };
     if (options.pfx !== undefined) throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "PKCS #12 (pfx) is not available in OSSys's Node: give cert and key in PEM");
-    // Roots: those given (instead of the default ones), or the default.
-    if (options.ca !== undefined) {
+    // Roots: those given (instead of the default ones), or the default (as for Node, null is the default: npm's agent gives it).
+    if (options.ca !== undefined && options.ca !== null) {
       const store = new TrustStore();
       for (const c of [options.ca].flat()) store.addText(textOf(c));
       this._store = store;
     } else this._store = null;
     // The client's own certificate and key.
-    if (options.cert !== undefined || options.key !== undefined) {
+    if ((options.cert !== undefined && options.cert !== null) || (options.key !== undefined && options.key !== null)) {
       const chain: Uint8Array[] = [];
       for (const c of [options.cert ?? []].flat()) for (const m of textOf(c).match(PEM_CERT) ?? []) chain.push(A.pemDecode(m)!.der);
       const keys = [options.key ?? []].flat();

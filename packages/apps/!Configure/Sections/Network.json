@@ -5,6 +5,7 @@
   "style": "both",
   "live": false,
   "status": "network",
+  "part": "tunnel",
   "controls": [
     ["radio", "network.mode", "Mode", "Automatic", ["Automatic", "Relay only", "Browser only", "Off"]],
     ["field", "network.relay", "Relay address", "ws://127.0.0.1:7677/ossys-net/1", null],

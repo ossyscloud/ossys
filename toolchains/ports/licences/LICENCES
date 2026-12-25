@@ -110,6 +110,8 @@ Network and security
   Mozilla's CA certificates, 2026-11-05            MPL-2.0                              /etc/ssl/certs/ca-certificates.crt (its header)
   OpenSSH 10.6p2 (client tools)                    OpenSSH (BSD-style)                  /usr/share/doc/openssh/
   Dropbear 2026.94 (client)                        MIT; libtom*: public domain          /usr/share/doc/dropbear/LICENSE
+  lwIP 2.2.1, wireguard-lwip (modified) and        BSD-3-Clause; RFC 7693's BLAKE2s:    /usr/share/doc/tunneld/
+    Monocypher 4.0.2, in /bin/tunneld              BSD-2-Clause; CC0-1.0 or BSD-2-Clause
   ELinks 0.20.0                                    GPL-2.0-only                         /usr/share/doc/elinks/
   Lynx 2.9.3                                       GPL-2.0-only, OpenSSL permitted      /usr/share/doc/lynx/
   NeoMutt 20260616                                 GPL-2.0-or-later                     /usr/share/doc/neomutt/

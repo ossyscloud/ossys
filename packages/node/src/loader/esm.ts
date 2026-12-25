@@ -11,7 +11,7 @@ import { builtin, builtinName, isLater, notYet } from "../registry.ts";
 import { sys } from "../sys.ts";
 import { esmHooks, Module, requireFile } from "./cjs.ts";
 import { hasModuleSyntax, lex, type Lexed } from "./lexer.ts";
-import { exportsResolve, formatOf, importsResolve, join, kindOf, packageScope, parent, readPackage, readText, realPath, splitPackage } from "./resolve.ts";
+import { addonError, exportsResolve, formatOf, importsResolve, join, kindOf, packageScope, parent, readPackage, readText, realPath, splitPackage } from "./resolve.ts";
 
 export const IMPORT_CONDITIONS = ["node", "import", "module-sync"];
 const REGISTRY = Symbol.for("ossys.node.esm");
@@ -136,7 +136,7 @@ function linkTarget(t: Target, from: string, type?: string): string {
     linked.set(key, { url });
     return url;
   }
-  if (format === "addon") throw nodeError("ERR_DLOPEN_FAILED", `Cannot load ${file}: native addons (.node files) are not supported by OSSys's Node`);
+  if (format === "addon") throw addonError(file);
   if (format === "wasm") throw nodeError("ERR_UNKNOWN_FILE_EXTENSION", `Unknown file extension ".wasm" for ${file}`, TypeError);
   if (format === "commonjs" || format === "unknown") {
     const key = `cjs:${file}`;

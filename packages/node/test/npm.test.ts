@@ -2,18 +2,22 @@
 // in .cache/ports/npm/root) against a registry of the test's own on this machine, reached over plain http through the
 // Net module and the fake relay. Packages and their packuments are made here; nothing comes from the internet.
 import { createHash } from "node:crypto";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { FsOpenFlags } from "../../abi/src/index.ts";
+import { DROPBOX, FsOpenFlags, type Client, type FsFileswitch } from "../../abi/src/index.ts";
+import { CloudDir, CloudTree } from "../../modules/src/cloudfs.ts";
+import { FakeDropbox } from "../../modules/test/fake-dropbox.ts";
 import { NodeRelay } from "../../modules/src/node/relay.ts";
 import { bootStack, type Stack } from "../../personalities/test/stack.ts";
 import { NODE_STUB } from "../src/stub.ts";
+import { EKU_SERVER, makeCert } from "./tls-certs.ts";
 
 const out = new URL("../../../.cache/ports/out/", import.meta.url);
 const npmRoot = new URL("../../../.cache/ports/npm/root/", import.meta.url);
@@ -24,7 +28,9 @@ writeFileSync(join(dir, "node.wasm"), NODE_STUB);
 let s: Stack;
 let relay: NodeRelay;
 let registry: Server;
+let secure: Server;
 let base = "";
+let securePort = 0;
 
 async function put(path: string, data: string | Uint8Array, mode = 0o644): Promise<void> {
   const parts = path.split("/");
@@ -75,9 +81,21 @@ const fetched: Record<string, string>[] = [];
 
 describe.skipIf(!ready)("npm on the Node personality", () => {
   beforeAll(async () => {
-    registry = createServer((req, res) => {
+    const serve = (req: IncomingMessage, res: ServerResponse) => {
       const url = decodeURIComponent(req.url ?? "/");
       asked.push(`${req.method} ${url}`);
+      // npm audit's question (a gzipped JSON body of names and versions): one advisory, for left-pad.
+      if (req.method === "POST" && url === "/-/npm/v1/security/advisories/bulk") {
+        const parts: Buffer[] = [];
+        req.on("data", (d: Buffer) => parts.push(d));
+        req.on("end", () => {
+          const body = Buffer.concat(parts);
+          const asked = JSON.parse((/gzip/.test(String(req.headers["content-encoding"])) ? gunzipSync(body) : body).toString()) as Record<string, string[]>;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(asked["left-pad"] ? { "left-pad": [{ id: 1, url: "https://advisories.test/1", title: "Pads too much", severity: "high", vulnerable_versions: "<2.0.0", cwe: [], cvss: { score: 7.5, vectorString: null } }] } : {}));
+        });
+        return;
+      }
       const tgz = tarballs.get(url);
       if (tgz) { res.setHeader("content-type", "application/octet-stream"); res.end(tgz); return; }
       const doc = packuments.get(url.slice(1));
@@ -90,21 +108,34 @@ describe.skipIf(!ready)("npm on the Node personality", () => {
         return;
       }
       res.statusCode = 404; res.setHeader("content-type", "application/json"); res.end('{"error":"Not found"}');
-    });
+    };
+    registry = createServer(serve);
     await new Promise<void>((r) => registry.listen(0, "127.0.0.1", r));
+    // The same registry over TLS as registry.test, for what goes by our own TLS through the relay (npm audit's POST).
+    const ca = makeCert({ cn: "OSSys npm test CA", ca: true, keyType: "ec", keyUsage: 0x0600 });
+    const leaf = makeCert({ cn: "registry.test", issuer: ca, keyType: "ec", dns: ["registry.test"], eku: [EKU_SERVER] });
+    secure = createHttpsServer({ cert: leaf.cert, key: leaf.keyPem }, (req, res) => { req.headers["x-origin"] ??= `https://registry.test:${securePort}`; serve(req, res); });
+    await new Promise<void>((r) => secure.listen(0, "127.0.0.1", r));
+    securePort = (secure.address() as { port: number }).port;
     base = `http://127.0.0.1:${(registry.address() as { port: number }).port}`;
     publish({ name: "left-pad", version: "1.3.0", files: { "index.js": "module.exports = (s, n, c = ' ') => String(s).padStart(n, c);\n" } });
     publish({ name: "shout", version: "2.0.0", dependencies: { "left-pad": "^1.0.0" }, bin: { shout: "cli.js" }, files: {
       "index.js": "const pad = require('left-pad');\nmodule.exports = (s) => pad(String(s).toUpperCase() + '!', 12, '.');\n",
       "cli.js": "#!/usr/bin/env node\nconsole.log(require('./index.js')(process.argv.slice(2).join(' ')));\n",
     } });
+    // (A package with a binding.gyp and no install script: npm runs node-gyp rebuild for it.)
+    publish({ name: "native-thing", version: "1.0.0", files: { "binding.gyp": "{ 'targets': [{ 'target_name': 'thing', 'sources': ['thing.cc'] }] }\n", "thing.cc": "", "index.js": "module.exports = require('./build/Release/thing.node');\n" } });
     relay = new NodeRelay();
+    relay.names["registry.test"] = ["127.0.0.1"];
     // https://registry.test/ is the same registry by the https path, as a browser has it (the Net module's http-request).
     relay.fetch = (url, init) => {
       const u = new URL(url);
       if (u.hostname !== "registry.test") return Promise.reject(new TypeError("no such host"));
       const headers = Object.fromEntries(new Headers(init?.headers as HeadersInit).entries());
       fetched.push(headers);
+      // (As a browser: a body that is not a form or plain text, or compressed, is asked about first, and the registry refuses.)
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method !== "GET" && method !== "HEAD" && (method !== "POST" || headers["content-encoding"] || !/^(text\/plain|application\/x-www-form-urlencoded|multipart\/form-data)/.test(headers["content-type"] ?? "text/plain"))) return Promise.reject(new TypeError("Failed to fetch (the preflight was refused)"));
       return fetch(`${base}${u.pathname}${u.search}`, { ...init, headers: { ...headers, "x-origin": "https://registry.test" } });
     };
     const files: Record<string, URL> = { "usr/bin/node": pathToFileURL(join(dir, "node.wasm")), "bin/bash": new URL("bin/bash", out), "bin/sh": new URL("bin/dash", out), "bin/grep": new URL("bin/grep", out), "bin/sed": new URL("bin/sed", out), "usr/bin/env": new URL("bin/coreutils", out) };
@@ -117,11 +148,13 @@ describe.skipIf(!ready)("npm on the Node personality", () => {
     // (A failure fails at once, not after npm's retries; no spinner on the terminal.)
     await s.run("*set npm_config_fetch_retries 0");
     await s.run("*set npm_config_progress false");
+    await put("etc/test-ca.pem", ca.cert);
   }, 240_000);
-  afterAll(() => { relay?.kill(); registry?.close(); });
+  afterAll(() => { relay?.kill(); registry?.close(); secure?.close(); });
 
-  it("says its version, and init writes a package.json", async () => {
+  it("says its version, and init writes a package.json; npm help shows a page by OSSys's man", async () => {
     expect(await bash("/usr/bin/npm --version")).toBe("11.6.2\n");
+    expect(await bash("npm help install | head -4; npm help package.json | sed -n 4p")).toBe("NPM-INSTALL(1)                                                  NPM-INSTALL(1)\n\nNAME\n       npm-install - Install a package\n       package.json - Specifics of npm's package.json handling\n");
     const made = await bash("mkdir -p /home/app && cd /home/app && npm init -y >/dev/null && node -p \"const p = require('./package.json'); [p.name, p.version, p.license].join(' ')\"");
     expect(made).toBe("app 1.0.0 ISC\n");
   }, 120_000);
@@ -153,6 +186,13 @@ describe.skipIf(!ready)("npm on the Node personality", () => {
     expect(out).toBe("../lib/node_modules/shout/cli.js\n.....GLOBAL!\n/home/.npm-global/lib\n`-- shout@2.0.0\n\n");
   }, 120_000);
 
+  it("a package that needs a native addon built fails at once, saying why (node-gyp builds nothing here)", async () => {
+    const out = await bash("mkdir -p /home/gyp && cd /home/gyp && npm init -y >/dev/null && npm install native-thing --no-audit --no-fund; echo status $?");
+    expect(out).toContain("gyp ERR! native-thing@1.0.0 needs a native addon built (node-gyp rebuild).\n");
+    expect(out).toContain("OSSys's Node runs in a browser, where native machine code cannot be loaded, so none can be built.");
+    expect(out).toMatch(/status [1-9]\d*\n$/);
+  }, 120_000);
+
   it("installs over https as a browser would: npm's own headers left out, a gzipped answer read once", async () => {
     fetched.length = 0;
     const out = await bash("mkdir -p /home/web && cd /home/web && npm init -y >/dev/null && npm install shout --registry https://registry.test/ --no-audit --no-fund && node_modules/.bin/shout web");
@@ -161,4 +201,38 @@ describe.skipIf(!ready)("npm on the Node personality", () => {
     expect(fetched.length).toBeGreaterThanOrEqual(2); // (the packuments: the tarballs are in the cache by now)
     for (const h of fetched) expect(Object.keys(h).filter((k) => /^(npm-|pacote-|user-agent$)/.test(k))).toEqual([]);
   }, 120_000);
+
+  it("npm audit over https: the POST a browser would ask about first goes by our own TLS through the relay", async () => {
+    asked.length = 0;
+    const out = await bash(`cd /home/web && NODE_EXTRA_CA_CERTS=/etc/test-ca.pem npm audit --registry https://registry.test:${securePort}/; echo status $?`);
+    expect(out).toContain("# npm audit report\n\nleft-pad  *\nSeverity: high\nPads too much - https://advisories.test/1");
+    expect(out).toContain("2 high severity vulnerabilities"); // (left-pad, and shout through it)
+    expect(out).toContain("status 1\n");
+    expect(asked).toContain("POST /-/npm/v1/security/advisories/bulk");
+  }, 120_000);
+
+  it("installs into a folder kept in a Dropbox (no links there): the bins are launchers, which run, and survive another install", async () => {
+    // CloudFS as Configure mounts a Dropbox folder (a host folder is CloudFS on the host's tree: the same rules).
+    let client!: Client;
+    await s.kernel.install({
+      manifest: { title: "Mounter", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+      init: (ctx) => { client = ctx.client; return {}; },
+    });
+    const fsw = await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3");
+    const dropbox = new FakeDropbox();
+    const endpoints = { ...DROPBOX, api: "https://api.test", content: "https://content.test" };
+    const tree: CloudTree = new CloudTree({ fetch: dropbox.fetch, cache: null, log: () => {}, post: (m) => { if (m.op === "token-please") queueMicrotask(() => tree.receive({ op: "token", token: "good-token", account: "dbid:fake", name: "Ann", endpoints })); } });
+    expect((await fsw.registerAsync("npmcloud", new CloudDir(tree, tree.root) as never)).ok).toBe(true);
+    expect((await s.root.createDirAtAsync("home/drop", 0o755)).ok).toBe(true);
+    expect((await fsw.mountAsync("/home/drop", "npmcloud", false)).ok).toBe(true);
+    try {
+      const out = await bash([
+        "cd /home/drop && npm init -y >/dev/null && npm install shout --no-audit --no-fund >/dev/null || echo INSTALL FAILED",
+        "head -2 node_modules/.bin/shout | tail -1; node_modules/.bin/shout cloud; npx shout by npx",
+        "npm install shout --no-audit --no-fund >/dev/null && npm install left-pad --no-audit --no-fund >/dev/null && shout=$(node_modules/.bin/shout again) && echo \"$shout\"",
+        "npm uninstall shout --no-audit --no-fund >/dev/null; ls node_modules/.bin | wc -l",
+      ].join("\n"));
+      expect(out).toBe("# npm launcher (OSSys): ../shout/cli.js\n......CLOUD!\n.....BY NPX!\n......AGAIN!\n0\n");
+    } finally { await tree.flush(); tree.close(); await fsw.unmountAsync("/home/drop"); }
+  }, 240_000);
 });

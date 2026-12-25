@@ -54,7 +54,8 @@
     "tmux",
     "alpine",
     "npm",
-    "blink"
+    "blink",
+    "tunneld"
   ],
   "last": [
     "licences"

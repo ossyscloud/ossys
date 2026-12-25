@@ -3,7 +3,9 @@
 // Ctrl-C ends a Node program as it ends Node.
 import { argType, nodeError, sysError } from "../errors.ts";
 import { loop } from "../loop.ts";
-import { signalName, sys, SIGNALS } from "../sys.ts";
+import { addonError } from "../loader/resolve.ts";
+import { builtin } from "../registry.ts";
+import { resolvePath, signalName, sys, SIGNALS } from "../sys.ts";
 import { EventEmitter, hooks as eventHooks } from "./events.ts";
 import { inspect } from "./inspect.ts";
 import { FdReadStream, FdWriteStream, isatty, ReadStream, restoreTerminals, WriteStream } from "./tty.ts";
@@ -258,9 +260,17 @@ export function makeProcess(m: Made): NodeProcess {
     setuid: notPermitted("setuid"), seteuid: notPermitted("seteuid"), setgid: notPermitted("setgid"), setegid: notPermitted("setegid"),
     setgroups: () => { throw sysError("EPERM", "setgroups"); },
     initgroups: () => { throw sysError("EPERM", "initgroups"); },
-    binding: (name: string) => { throw nodeError("ERR_INVALID_MODULE", `No such module: ${name}`); },
+    // (Only 'constants', which Emscripten's file system reads for the open flags: what os, fs, crypto and zlib give.)
+    binding: (name: string) => {
+      if (name !== "constants") throw nodeError("ERR_INVALID_MODULE", `No such module: ${name}`);
+      const c = (m: string) => (builtin(m) as { constants?: Record<string, unknown> }).constants ?? {};
+      return { os: c("os"), fs: c("fs"), crypto: c("crypto"), zlib: c("zlib"), trace: {} };
+    },
     _linkedBinding: (name: string) => { throw nodeError("ERR_INVALID_MODULE", `No such binding: ${name}`); },
-    dlopen: () => { throw nodeError("ERR_DLOPEN_FAILED", "Native addons (.node files) are not supported by OSSys's Node"); },
+    dlopen: (_module: unknown, filename: unknown) => {
+      if (typeof filename !== "string") throw argType("filename", "of type string", filename);
+      throw addonError(resolvePath(s.cwd, filename));
+    },
     setUncaughtExceptionCaptureCallback(fn: ((e: unknown) => void) | null) {
       if (fn !== null && captureCallback !== null) throw nodeError("ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET", "`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active");
       captureCallback = fn;

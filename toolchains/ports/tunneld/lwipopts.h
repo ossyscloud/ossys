@@ -1,0 +1,62 @@
+/* lwIP's options for tunneld (OSSys): no operating system (one thread, timers polled), IPv4 with TCP, UDP, raw
+   sockets for ICMP and the DNS client, on the one interface there is, wg0 (WireGuard, wireguard-lwip). Memory is
+   malloc's. Windows of 256 KiB each way, as the relay's, scaled. BSD-3-Clause, as OSSys. */
+#ifndef LWIPOPTS_H
+#define LWIPOPTS_H
+#define NO_SYS 1
+#define SYS_LIGHTWEIGHT_PROT 0
+#define LWIP_NETCONN 0
+#define LWIP_SOCKET 0
+#define LWIP_IPV4 1
+#define LWIP_IPV6 0
+#define LWIP_TCP 1
+#define LWIP_UDP 1
+#define LWIP_RAW 1
+#define LWIP_ICMP 1
+#define LWIP_DNS 1
+#define LWIP_DHCP 0
+#define LWIP_AUTOIP 0
+#define LWIP_IGMP 0
+#define LWIP_ARP 0
+#define LWIP_ETHERNET 0
+#define IP_REASSEMBLY 1
+#define IP_FRAG 1
+#define IP_FORWARD 0
+#define LWIP_WND_SCALE 1
+#define TCP_RCV_SCALE 3
+#define TCP_MSS 1380
+#define TCP_WND (256 * 1024)
+#define TCP_SND_BUF (256 * 1024)
+#define TCP_SND_QUEUELEN 1024
+/* (lwIP wants the low-water mark below a u16_t with room for four segments.) */
+#define TCP_SNDLOWAT (0xffff - 4 * TCP_MSS - 1)
+#define MEMP_NUM_TCP_SEG 1024
+#define TCP_QUEUE_OOSEQ 1
+#define TCP_OOSEQ_MAX_BYTES (512 * 1024)
+#define LWIP_TCP_KEEPALIVE 1
+#define MEMP_NUM_TCP_PCB 256
+#define MEMP_NUM_UDP_PCB 64
+#define MEMP_NUM_RAW_PCB 16
+#define MEMP_NUM_REASSDATA 16
+#define MEMP_NUM_SYS_TIMEOUT 32
+#define PBUF_POOL_SIZE 64
+#define MEM_LIBC_MALLOC 1
+#define MEMP_MEM_MALLOC 1
+#define MEM_ALIGNMENT 4
+#define LWIP_STATS 0
+#define LWIP_NETIF_STATUS_CALLBACK 0
+#define LWIP_NETIF_LINK_CALLBACK 0
+#define LWIP_HAVE_LOOPIF 0
+#define LWIP_NETIF_LOOPBACK 0
+#define LWIP_SINGLE_NETIF 1
+#define LWIP_TIMERS 1
+#define CHECKSUM_GEN_IP 1
+#define CHECKSUM_CHECK_IP 1
+#define CHECKSUM_CHECK_TCP 1
+#define CHECKSUM_CHECK_UDP 1
+#define DNS_TABLE_SIZE 8
+#define DNS_MAX_SERVERS 2
+/* Random numbers (initial sequence numbers, ports, DNS ids) from the system's (getentropy). */
+unsigned int tunneld_random(void);
+#define LWIP_RAND() ((u32_t)tunneld_random())
+#endif

@@ -6,7 +6,7 @@ import { sources } from "../lib/process.ts";
 import { builtin, builtinModules, builtinName, isBuiltin, loaderHooks } from "../registry.ts";
 import { sys } from "../sys.ts";
 import { hasModuleSyntax, lex } from "./lexer.ts";
-import { exportsResolve, forgetKinds, formatOf, importsResolve, join, kindOf, nodeModulesPaths, packageScope, parent, readPackage, readText, realPath, splitPackage, type PackageJson } from "./resolve.ts";
+import { addonError, exportsResolve, forgetKinds, formatOf, importsResolve, join, kindOf, nodeModulesPaths, packageScope, parent, readPackage, readText, realPath, splitPackage, type PackageJson } from "./resolve.ts";
 
 export const REQUIRE_CONDITIONS = ["node", "require", "module-sync"];
 
@@ -140,7 +140,7 @@ Module._extensions[".json"] = (m, filename) => {
   try { m.exports = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { (e as Error).message = `${filename}: ${(e as Error).message}`; throw e; }
 };
 Module._extensions[".node"] = (_m, filename) => {
-  throw nodeError("ERR_DLOPEN_FAILED", `Cannot load ${filename}: native addons (.node files) are not supported by OSSys's Node`);
+  throw addonError(filename);
 };
 function extensionOf(file: string): string {
   const base = file.slice(file.lastIndexOf("/") + 1);

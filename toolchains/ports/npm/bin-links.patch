@@ -1,0 +1,115 @@
+diff -ruN a/lib/check-bin.js b/lib/check-bin.js
+--- a/lib/check-bin.js	2026-12-25 00:49:12.970356111 +0000
++++ b/lib/check-bin.js	2026-12-25 00:49:27.419929377 +0000
+@@ -6,6 +6,7 @@
+ const { resolve, dirname } = require('path')
+ const readCmdShim = require('read-cmd-shim')
+ const { readlink } = require('fs/promises')
++const { launcherTarget } = require('./launcher.js')
+ 
+ const checkBin = async ({ bin, path, top, global, force }) => {
+   // always ok to clobber when forced
+@@ -21,9 +22,10 @@
+ }
+ 
+ // only enoent is allowed.  anything else is a problem.
++// (OSSys: or a launcher, which stands for a link where none can be made)
+ const handleReadLinkError = async ({ er, target }) =>
+   er.code === 'ENOENT' ? null
+-  : failEEXIST({ target })
++  : er.code === 'EINVAL' && await launcherTarget(target) || failEEXIST({ target })
+ 
+ const checkLink = async ({ target, path }) => {
+   const current = await readlink(target)
+diff -ruN a/lib/launcher.js b/lib/launcher.js
+--- a/lib/launcher.js	1970-01-01 01:00:00.000000000 +0100
++++ b/lib/launcher.js	2026-12-25 00:49:27.404129558 +0000
+@@ -0,0 +1,36 @@
++// OSSys: where no symbolic link can be made (a folder kept in a Dropbox or on the host: EPERM), a bin is a launcher of
++// a few bytes in the link's place, which runs what the link would have led to, and a man page a copy. Both are known
++// again by what they hold, as the link would be by where it leads.
++const { dirname, resolve } = require('path')
++const { copyFile, open, writeFile } = require('fs/promises')
++
++const MARK = '# npm launcher (OSSys): '
++const NO_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'])
++const quote = s => `'${s.replace(/'/g, `'\\''`)}'`
++const isMan = to => /\/man[0-9]+\/[^/]+\.[0-9]+(\.gz)?$/.test(to)
++
++// what a link would have led to (relative, as from), or null if `to` is no launcher
++const launcherTarget = async to => {
++  let fh
++  try {
++    fh = await open(to, 'r')
++    const { buffer, bytesRead } = await fh.read(Buffer.alloc(512), 0, 512, 0)
++    const line = buffer.subarray(0, bytesRead).toString('utf8').split('\n')[1] || ''
++    return line.startsWith(MARK) ? line.slice(MARK.length) : null
++  } catch {
++    return null
++  } finally {
++    await fh?.close()
++  }
++}
++
++// the link if it can be made, else the launcher (or the copy, for a man page)
++const linkOrLaunch = (symlink, from, to) => symlink(from, to, 'file').catch(er => {
++  if (!NO_LINKS.has(er.code)) {
++    throw er
++  }
++  return isMan(to) ? copyFile(resolve(dirname(to), from), to)
++    : writeFile(to, `#!/bin/sh\n${MARK}${from}\nexec "\${0%/*}"/${quote(from)} "$@"\n`, { mode: 0o755 })
++})
++
++module.exports = { launcherTarget, linkOrLaunch, isMan }
+diff -ruN a/lib/link-gently.js b/lib/link-gently.js
+--- a/lib/link-gently.js	2026-12-25 00:49:12.970356111 +0000
++++ b/lib/link-gently.js	2026-12-25 00:49:33.955771321 +0000
+@@ -7,6 +7,7 @@
+ const { resolve, dirname } = require('path')
+ const { lstat, mkdir, readlink, rm, symlink } = require('fs/promises')
+ const { log } = require('proc-log')
++const { launcherTarget, linkOrLaunch, isMan } = require('./launcher.js')
+ const throwSignificant = er => {
+   if (er.code === 'ENOENT') {
+     return
+@@ -53,11 +54,7 @@
+ 
+     // exists! maybe clobber if we can
+     if (stTo) {
+-      if (!stTo.isSymbolicLink()) {
+-        return force && rm(to, rmOpts).then(() => CLOBBER)
+-      }
+-
+-      return readlink(to).then(target => {
++      const sameAs = target => {
+         if (target === from) {
+           return SKIP
+         } // skip it, already set up like we want it.
+@@ -68,7 +65,14 @@
+         }
+         // neither skip nor clobber
+         return false
+-      })
++      }
++      if (!stTo.isSymbolicLink()) {
++        // (OSSys: a launcher stands for a link, and a man page copied is copied again: launcher.js)
++        return launcherTarget(to).then(target => target !== null ? sameAs(target)
++          : isMan(to) || force ? rm(to, rmOpts).then(() => CLOBBER) : false)
++      }
++
++      return readlink(to).then(sameAs)
+     } else {
+       // doesn't exist, dir might not either
+       return mkdir(dirname(to), { recursive: true })
+@@ -78,9 +82,9 @@
+       if (skipOrClobber === SKIP) {
+         return false
+       }
+-      return symlink(from, to, 'file').catch(er => {
++      return linkOrLaunch(symlink, from, to).catch(er => {
+         if (skipOrClobber === CLOBBER || force) {
+-          return rm(to, rmOpts).then(() => symlink(from, to, 'file'))
++          return rm(to, rmOpts).then(() => linkOrLaunch(symlink, from, to))
+         }
+         throw er
+       }).then(() => true)

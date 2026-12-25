@@ -206,6 +206,10 @@ export class Socket extends Duplex {
   }
 
   /** Connected: over `channel` from now on. */
+  /** A loopback TCP connection's two addresses as the kernel gave them (handed on with the socket to another process). */
+  _peerName?: Uint8Array;
+  /** The descriptor of a connection to a server here (one of the kernel's socket pairs), else null. */
+  _descriptor(): FsDescriptor | null { return this.#channel instanceof UnixChannel ? this.#channel.desc : null; }
   _attach(channel: Channel, unix: boolean): void {
     this.#unix = unix;
     this.#channel = channel;
@@ -384,7 +388,11 @@ export class Server extends EventEmitter {
     this.pauseOnConnect = options?.pauseOnConnect ?? false;
     if (listener) this.on("connection", listener);
   }
-  get listening(): boolean { return this.#listener !== null; }
+  get listening(): boolean { return this.#listener !== null || this.#shared !== null; }
+  /** Listening through cluster's primary (a worker's server): what to tell it when closed. */
+  #shared: { release: () => void } | null = null;
+  /** (cluster's primary.) Takes each accepted connection's end instead of making a Socket of it. */
+  _handoff: ((end: FsDescriptor, peerName: Uint8Array) => void) | null = null;
 
   listen(...args: unknown[]): this {
     const cb = args.find((x) => typeof x === "function") as (() => void) | undefined;
@@ -400,7 +408,8 @@ export class Server extends EventEmitter {
       if (typeof rest[0] === "string") o.host = rest.shift() as string;
       if (typeof rest[0] === "number") o.backlog = rest[0];
     }
-    if (this.#listener) throw nodeError("ERR_SERVER_ALREADY_LISTEN", "Listen method has been called more than once without closing.");
+    if (this.#listener || this.#shared) throw nodeError("ERR_SERVER_ALREADY_LISTEN", "Listen method has been called more than once without closing.");
+    if (clusterHook.listen && !(o as { exclusive?: boolean }).exclusive && clusterHook.listen(this, o)) return this;
     if (o.path === undefined) {
       const port = o.port === undefined || o.port === null ? 0 : Number(o.port);
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw nodeError("ERR_SOCKET_BAD_PORT", `options.port should be >= 0 and < 65536. Received ${String(o.port)}.`, RangeError);
@@ -488,15 +497,19 @@ export class Server extends EventEmitter {
       const r = l.accept(false);
       if (!r.ok) { if (r.error !== "again" && r.error !== "intr") this.emit("error", netError(r.error, "accept", this.#path)); return; }
       if (this.maxConnections !== undefined && this.#connections.size >= this.maxConnections) { r.value.end.drop(); continue; }
-      const s = new Socket({ allowHalfOpen: this.allowHalfOpen });
-      s._attach(new UnixChannel(r.value.end), !this.#tcp);
-      if (this.#tcp && r.value.peerName.length >= 32) this.#ends(s, r.value.peerName);
-      (s as unknown as { server: Server }).server = this;
-      this.#connections.add(s);
-      s.once("close", () => { this.#connections.delete(s); this.#maybeClosed(); });
-      if (this.pauseOnConnect) s.pause();
-      this.emit("connection", s);
+      if (this._handoff) { this._handoff(r.value.end, r.value.peerName); continue; }
+      this.#take(r.value.end, r.value.peerName);
     }
+  }
+  #take(end: FsDescriptor, peerName: Uint8Array): void {
+    const s = new Socket({ allowHalfOpen: this.allowHalfOpen });
+    s._attach(new UnixChannel(end), !this.#tcp);
+    if (this.#tcp && peerName.length >= 32) { this.#ends(s, peerName); s._peerName = peerName; }
+    (s as unknown as { server: Server }).server = this;
+    this.#connections.add(s);
+    s.once("close", () => { this.#connections.delete(s); this.#maybeClosed(); });
+    if (this.pauseOnConnect) s.pause();
+    this.emit("connection", s);
   }
   #unlink(): void {
     if (!this.#file) return;
@@ -504,10 +517,32 @@ export class Server extends EventEmitter {
     try { s.root.unlinkAt(s.walk(this.#file)); } catch { /* gone */ }
     this.#file = null;
   }
+  /** (A cluster worker's server.) Listening where the primary listens for it: `where` is its address or path. */
+  _listenShared(where: { address: string; family: string; port: number } | string, release: () => void): void {
+    this.#shared = { release };
+    if (typeof where === "string") this.#path = where; else this.#tcp = where;
+    this.#ref.hold();
+    loop.nextTick(() => this.emit("listening"), []);
+  }
+  /** (A cluster worker's server.) A connection the primary accepted and handed over. */
+  _adopt(end: FsDescriptor, peerName?: Uint8Array): void {
+    if (!this.#shared) { end.drop(); return; }
+    this.#take(end, peerName ?? new Uint8Array(0));
+  }
   close(cb?: (err?: Error) => void): this {
     if (cb) {
-      if (!this.#listener) loop.nextTick(() => cb(nodeError("ERR_SERVER_NOT_RUNNING", "Server is not running.")), []);
+      if (!this.#listener && !this.#shared) loop.nextTick(() => cb(nodeError("ERR_SERVER_NOT_RUNNING", "Server is not running.")), []);
       else this.once("close", cb);
+    }
+    if (this.#shared) {
+      const { release } = this.#shared;
+      this.#shared = null;
+      this.#tcp = null;
+      this.#ref.release();
+      release();
+      this.#closing = true;
+      this.#maybeClosed();
+      return this;
     }
     if (!this.#listener) return this;
     if (this.#watch) { loop.unwatch(this.#watch); this.#watch = null; }
@@ -523,7 +558,7 @@ export class Server extends EventEmitter {
   #maybeClosed(): void {
     if (this.#closing && this.#connections.size === 0) { this.#closing = false; loop.nextTick(() => this.emit("close"), []); }
   }
-  address(): string | { address: string; family: string; port: number } | null { return this.#listener ? this.#tcp ? { ...this.#tcp } : this.#path : null; }
+  address(): string | { address: string; family: string; port: number } | null { return this.#listener || this.#shared ? this.#tcp ? { ...this.#tcp } : this.#path : null; }
   getConnections(cb: (err: Error | null, n: number) => void): this { loop.nextTick(() => cb(null, this.#connections.size), []); return this; }
   ref(): this { this.#ref.ref(); return this; }
   unref(): this { this.#ref.unref(); return this; }
@@ -531,6 +566,26 @@ export class Server extends EventEmitter {
   /** (For http.Server.) The connections open now. */
   get _connections(): Set<Socket> { return this.#connections; }
 }
+
+// ---- what cluster and child_process's send(message, socket) use ----
+
+/** Set by node:cluster in a worker: a server's listen() asks the primary, which listens and hands connections over. */
+export const clusterHook: { listen?: (server: Server, o: { path?: string; port?: number | string; host?: string; backlog?: number }) => boolean } = {};
+
+/** A connection's end that came from another process, as a net.Socket (with its addresses, for loopback TCP). */
+export function adoptSocket(end: FsDescriptor, peerName?: Uint8Array): Socket {
+  const s = new Socket();
+  const tcp = !!peerName && peerName.length >= 32;
+  s._attach(new UnixChannel(end), !tcp);
+  if (tcp) {
+    const them = inetParse(peerName), me = inetParse(peerName, them.end);
+    const fam = (ip: Uint8Array) => ip.length === 16 ? "IPv6" : "IPv4";
+    Object.assign(s, { remoteAddress: ipText(them.ip), remotePort: them.port, remoteFamily: fam(them.ip), localAddress: ipText(me.ip), localPort: me.port, localFamily: fam(me.ip), _peerName: peerName });
+  }
+  return s;
+}
+/** The descriptor a net.Socket can be handed to another process by, or null. */
+export function socketDescriptor(x: unknown): FsDescriptor | null { return x instanceof Socket ? x._descriptor() : null; }
 
 // ---- the module ----
 

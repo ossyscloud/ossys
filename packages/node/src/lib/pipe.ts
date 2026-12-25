@@ -94,9 +94,11 @@ export class Inbox {
   #watch: Watch | null = null;
   #refed = true;
   #ended = false;
-  readonly data: (bytes: Uint8Array) => void;
+  readonly data: (bytes: Uint8Array, handles?: FsDescriptor[]) => void;
   readonly end: (e?: Error) => void;
-  constructor(desc: FsDescriptor, data: (bytes: Uint8Array) => void, end: (e?: Error) => void) { this.desc = desc; this.data = data; this.end = end; }
+  /** Whether reads take the handles a socket pair carries (`receive-with`) and give them with the bytes. */
+  readonly withHandles: boolean;
+  constructor(desc: FsDescriptor, data: (bytes: Uint8Array, handles?: FsDescriptor[]) => void, end: (e?: Error) => void, withHandles = false) { this.desc = desc; this.data = data; this.end = end; this.withHandles = withHandles; }
   get reading(): boolean { return this.#watch !== null; }
   start(): void {
     if (this.#watch || this.#ended) return;
@@ -108,6 +110,13 @@ export class Inbox {
   /** Reads what there is now (waits for something if nothing is there yet). */
   readNow(): void {
     if (this.#ended) return;
+    if (this.withHandles) {
+      const m = sys().again(() => this.desc.receiveWith(CHUNK));
+      if (!m.ok) { this.#finish(m.error === "pipe" ? undefined : sysError(m.error, "read")); return; }
+      if (m.value.data.length === 0) { for (const h of m.value.handles) h.drop(); this.#finish(); return; }
+      this.data(m.value.data, m.value.handles.length ? m.value.handles : undefined);
+      return;
+    }
     const r = sys().again(() => this.desc.read(CHUNK));
     if (!r.ok) { this.#finish(r.error === "pipe" ? undefined : sysError(r.error, "read")); return; }
     if (r.value.length === 0) { this.#finish(); return; }

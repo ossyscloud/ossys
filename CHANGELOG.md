@@ -42,6 +42,11 @@ Not yet released. This section is not shown on the public page.
 - WebDog lays out large pages much faster, and fills many gaps in layout, styles and scripts: fixed boxes stay put while scrolling, animations are more complete, styles apply to inline SVG pictures, check boxes and radio buttons keep their state as web pages expect, and hidden frames load.
 - Games: Quake II (Yamagi Quake II, with your own game data, and its music from your own tracks), and Vanilla Conquer, which runs the engines of two classic strategy games of 1995 and 1996 with your own game data.
 - Games written with SDL can ask for their window to be scaled to fit.
+- Node programs gain HTTP/2 (clients, and servers without TLS), `cluster` (workers sharing one port), drawing in a desktop window's pixels from `ossys/wimp`, and `inspector` (with no debugger to connect).
+- `npm help` shows npm's manual pages, and `npm audit` works in the browser when the network helper (ossys-netd) is running.
+- `npm install` in a home folder kept in Dropbox or a folder of your computer now makes working commands in `node_modules/.bin`.
+- A package that needs a native addon built now fails its install at once, saying why, and loading a `.node` file names the file and what it is.
+- A WireGuard VPN for programs: import your server's configuration file in Configure's Network section (or with the `tunnel` command), and programs' connections, pings and name lookups for the addresses it covers go through it, by the relay. Its key is kept encrypted in this browser and forgotten at Log out. What the browser itself fetches, such as Browse's pages, does not go through it.
 
 ### Linux programs
 

@@ -7,9 +7,9 @@
 //     const win = wimp.createText("Notes");
 //     for (;;) if ((await wimp.poll()).kind === "window-closed") break;
 //
-// Pixel surfaces are not there for Node programs: `Surface` throws. (They are the POSIX personality's, and in a browser
-// a Node program's memory is in another origin than the page's.)
-import { OssysError, type DesktopEvent } from "./shared/ossys.ts";
+// Pixel surfaces are QuickJS's `Surface` (attach, `pixels`, present, wait, resize), over surfaces.ts: in a browser each
+// present carries the rows it changed out of the sandbox, a copy more than a C program's.
+import type { DesktopEvent } from "./shared/ossys.ts";
 import * as shared from "./shared/wimp.ts";
 import { waiter } from "./wait.ts";
 
@@ -35,7 +35,3 @@ const inputWaiter = (most: number) => {
 /** The blocking form of pollInput, as QuickJS's. */
 export const pollInputSync = shared.pollInput;
 
-/** Not for Node programs: pixel surfaces are the POSIX personality's (a C program, Python or QuickJS has them). */
-export const Surface = class Surface {
-  constructor() { throw new OssysError("nosys", "pixel surfaces are not available to Node programs"); }
-} as unknown as typeof shared.Surface;

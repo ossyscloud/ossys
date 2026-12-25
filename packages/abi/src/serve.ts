@@ -28,7 +28,7 @@
 //   worker has spent answering calls, in microseconds (the low 32 bits): each call from its arrival
 //   to where its method first waits, and from the method's answer to the reply, which is how the
 //   kernel times a module in its own worker. What the module does on its own events is not in it.
-import { interfaces } from "../generated/abi.ts";
+import { interfaces } from "../generated/abi-runtime.ts";
 import { CallError, Client, RingConn, Stub, type Reply } from "./client.ts";
 import { CodecError, decode, encode, Reader, Writer, type HandleSink, type HandleSource } from "./codec.ts";
 import type { Caller, FuncDesc, MaybePromise } from "./desc.ts";

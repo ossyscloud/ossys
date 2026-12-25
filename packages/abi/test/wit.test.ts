@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { generate } from "../tools/gen.ts";
+import { generate, generateBoth } from "../tools/gen.ts";
 import { parseWit } from "../tools/wit.ts";
 
 describe("WIT parser", () => {
@@ -61,8 +61,9 @@ describe("bindings generator", () => {
     expect(generate(sources)).not.toMatch(/[^\t\n -~]/);
   });
 
-  it("matches the checked-in generated/abi.ts", () => {
+  it("matches the checked-in generated/abi.ts and abi-runtime.ts", () => {
     expect(generate(sources)).toBe(readFileSync(new URL("../generated/abi.ts", import.meta.url), "utf8"));
+    expect(generateBoth(sources).runtime).toBe(readFileSync(new URL("../generated/abi-runtime.ts", import.meta.url), "utf8"));
   });
 
   it("reports unknown types and interfaces", () => {

@@ -78,6 +78,15 @@ describe("named Unix-domain sockets", () => {
     const a = await l.value.accept!(false, as(3));
     expect(a.ok && str({ ok: true, value: a.value.peerName })).toBe("\0ossys-confined:linux");
   });
+
+  it("the WireGuard tunnel's socket is the modules' alone: a program may neither listen nor connect there", async () => {
+    const local = createLocal(async () => kernel().procs);
+    const module: Caller = { id: 1, kind: "module", name: "Services", onInterrupt: () => () => {} };
+    expect(await local.listen("@ossys-tunnel", bytes("\0ossys-tunnel"), 1, 4, as(3))).toEqual(err("access"));
+    expect((await local.listen("@ossys-tunnel", bytes("\0ossys-tunnel"), 1, 4, module)).ok).toBe(true);
+    expect(await local.connect("@ossys-tunnel", bytes(""), 1, false, as(7))).toEqual(err("access"));
+    expect((await local.connect("@ossys-tunnel", bytes(""), 1, false, { ...module, name: "Net" })).ok).toBe(true);
+  });
 });
 
 describe("pseudo-terminals", () => {

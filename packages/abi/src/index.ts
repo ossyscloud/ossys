@@ -4,7 +4,7 @@ export * from "./ring.ts";
 export * from "./client.ts";
 export * from "./endpoint.ts";
 export * from "./serve.ts";
-export * from "../generated/abi.ts";
+export * from "../generated/abi-runtime.ts";
 export * from "./sample-ring.ts";
 export * from "./bar.ts";
 export * from "./styles.ts";
