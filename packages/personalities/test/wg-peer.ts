@@ -97,9 +97,23 @@ const IDENTIFIER = new TextEncoder().encode("WireGuard v1 zx2c4 Jason@zx2c4.com"
 const LABEL_MAC1 = new TextEncoder().encode("mac1----");
 
 interface Session { local: number; remote: number; send: Uint8Array; recv: Uint8Array; sent: bigint; confirmed: boolean }
-interface Tcb { rport: number; rcvNxt: number; dataStart: number; sndNxt: number; sndWnd: number; shift: number; buf: Buffer; finRecv: boolean; finSeq: number | null; progress: number; self: Uint8Array }
+interface Tcb { rport: number; rcvNxt: number; dataStart: number; sndNxt: number; sndWnd: number; shift: number; buf: Buffer; store: Buffer; finRecv: boolean; finSeq: number | null; progress: number; self: Uint8Array }
 
 const seqLt = (a: number, b: number) => ((a - b) | 0) < 0;
+/** Data received, put after what waits to be echoed: in the room after it, else in a new store twice the size (not a copy of all of it each time). */
+function append(t: Tcb, data: Uint8Array): void {
+  const start = t.buf.length ? t.buf.byteOffset - t.store.byteOffset : 0, end = start + t.buf.length;
+  if (end + data.length <= t.store.length) {
+    t.store.set(data, end);
+    t.buf = t.store.subarray(start, end + data.length);
+    return;
+  }
+  const store = Buffer.allocUnsafe(Math.max(2 * (t.buf.length + data.length), 1 << 19));
+  t.buf.copy(store);
+  store.set(data, t.buf.length);
+  t.store = store;
+  t.buf = store.subarray(0, t.buf.length + data.length);
+}
 function checksum(...parts: Uint8Array[]): number {
   const b = cat(...parts);
   let sum = 0;
@@ -113,7 +127,12 @@ export class WgPeer {
   readonly keys = keyPair();
   readonly inner: Uint8Array;
   /** What it has seen: handshakes made, keepalives, echoes answered, TCP connections, and every inner destination. */
-  readonly seen = { handshakes: 0, keepalives: 0, echoes: 0, connections: 0, datagrams: 0, destinations: new Set<string>(), questions: [] as string[] };
+  readonly seen = { handshakes: 0, keepalives: 0, echoes: 0, connections: 0, datagrams: 0, destinations: new Set<string>(), questions: [] as string[], largest: 0 };
+  /** The MTU inside the tunnel: what it sends larger is cut into IPv4 fragments (and fragments it receives are put together). */
+  mtu = 1420;
+  readonly #fragments = new Map<number, { parts: Map<number, Buffer>; end: number }>();
+  /** Whether it answers nothing at all, as an endpoint out of reach. */
+  silent = false;
   /** Whether it answers at any address, not only at `inner`. */
   exit = false;
   /** The names its DNS answers, with their IPv4 addresses. */
@@ -144,8 +163,11 @@ export class WgPeer {
     return this.port;
   }
   close(): void { clearInterval(this.#timer); this.#socket.close(); }
+  /** As if it had restarted: every session and connection forgotten (the keys and the port kept). */
+  forget(): void { this.#sessions = []; this.#tcbs.clear(); this.#to = null; }
 
   #packet(m: Uint8Array, from: { address: string; port: number }): void {
+    if (this.silent) return;
     if (m[0] === 1 && m.length === 148) this.#initiation(m, from);
     else if (m[0] === 4 && m.length >= 32) this.#data(m, from);
   }
@@ -198,6 +220,7 @@ export class WgPeer {
     s.confirmed = true;
     this.#to = from;
     if (plain.length === 0) { this.seen.keepalives++; return; }
+    this.#owed ||= Date.now();
     this.#ip(Buffer.from(plain));
   }
 
@@ -213,10 +236,49 @@ export class WgPeer {
     head.writeBigUInt64LE(s.sent, 8);
     const out = cat(head, seal(s.send, s.sent++, padded, new Uint8Array(0)));
     this.#socket.send(out, this.#to.port, this.#to.address);
+    this.#owed = 0;
+  }
+  /** When data came with nothing sent back since: WireGuard's passive keepalive goes 10 s after (as Linux's and wireguard-go's). */
+  #owed = 0;
+
+  /** An IP packet out, cut into fragments if it is larger than the MTU. */
+  #out(p: Buffer): void {
+    if (p.length <= this.mtu) { this.#send(p); return; }
+    const body = p.subarray(20), step = (this.mtu - 20) & ~7, id = randomBytes(2).readUInt16BE(0);
+    for (let at = 0; at < body.length; at += step) {
+      const h = Buffer.from(p.subarray(0, 20)), piece = body.subarray(at, at + step);
+      h.writeUInt16BE(20 + piece.length, 2);
+      h.writeUInt16BE(id, 4);
+      h.writeUInt16BE((at + step < body.length ? 0x2000 : 0) | (at >> 3), 6);
+      h.writeUInt16BE(0, 10);
+      h.writeUInt16BE(checksum(h), 10);
+      this.#send(cat(h, piece));
+    }
+  }
+
+  /** A fragment kept; the whole packet once every piece is in (by IP id; no timeouts: test code). */
+  #reassemble(p: Buffer): Buffer | null {
+    const flags = p.readUInt16BE(6), at = (flags & 0x1fff) * 8, id = p.readUInt16BE(4);
+    const f = this.#fragments.get(id) ?? { parts: new Map<number, Buffer>(), end: -1 };
+    this.#fragments.set(id, f);
+    const piece = p.subarray(20, p.readUInt16BE(2));
+    f.parts.set(at, Buffer.from(piece));
+    if (!(flags & 0x2000)) f.end = at + piece.length;
+    let have = 0;
+    for (const b of f.parts.values()) have += b.length;
+    if (f.end < 0 || have < f.end) return null;
+    this.#fragments.delete(id);
+    const body = Buffer.concat([...f.parts].sort((a, b) => a[0] - b[0]).map(([, b]) => b));
+    const h = Buffer.from(p.subarray(0, 20));
+    h.writeUInt16BE(20 + body.length, 2);
+    h.writeUInt16BE(0, 6);
+    return cat(h, body);
   }
 
   #ip(p: Buffer): void {
     if (p[0]! >> 4 !== 4 || p.length < 20) return;
+    this.seen.largest = Math.max(this.seen.largest, p.length);
+    if (p.readUInt16BE(6) & 0x3fff) { const whole = this.#reassemble(p); if (!whole) return; p = whole; }
     const hl = (p[0]! & 15) * 4, total = p.readUInt16BE(2), proto = p[9]!;
     const src = p.subarray(12, 16), dst = p.subarray(16, 20);
     this.seen.destinations.add([...dst].join("."));
@@ -229,16 +291,16 @@ export class WgPeer {
       reply.writeUInt16BE(0, 2);
       reply.writeUInt16BE(checksum(reply), 2);
       this.seen.echoes++;
-      this.#send(this.#ipv4(1, src, reply));
+      this.#out(this.#ipv4(1, src, reply));
     } else if (proto === 17 && body.readUInt16BE(2) === 53) {
       this.#dns(src, body);
     } else if (proto === 17 && body.readUInt16BE(2) === 7) {
       this.seen.datagrams++;
-      const u = Buffer.from(body);
+      const u = Buffer.from(body.subarray(0, body.readUInt16BE(4)));
       u.writeUInt16BE(body.readUInt16BE(2), 0);
       u.writeUInt16BE(body.readUInt16BE(0), 2);
       u.writeUInt16BE(0, 6);
-      this.#send(this.#ipv4(17, src, u));
+      this.#out(this.#ipv4(17, src, u));
     } else if (proto === 6) this.#tcp(src, body);
   }
 
@@ -337,7 +399,7 @@ export class WgPeer {
         i += s[i + 1]! || 1;
       }
       const iss = randomBytes(4).readUInt32BE(0);
-      const t: Tcb = { rport, rcvNxt: (seq + 1) >>> 0, dataStart: (iss + 1) >>> 0, sndNxt: (iss + 1) >>> 0, sndWnd: win, shift: Math.max(shift, 0), buf: Buffer.alloc(0), finRecv: false, finSeq: null, progress: Date.now(), self: this.#self };
+      const t: Tcb = { rport, rcvNxt: (seq + 1) >>> 0, dataStart: (iss + 1) >>> 0, sndNxt: (iss + 1) >>> 0, sndWnd: win, shift: Math.max(shift, 0), buf: Buffer.alloc(0), store: Buffer.alloc(0), finRecv: false, finSeq: null, progress: Date.now(), self: this.#self };
       this.#tcbs.set(rport, t);
       this.seen.connections++;
       this.#segment(src, t, iss, 0x02, new Uint8Array(0), shift >= 0 ? Uint8Array.of(2, 4, 1380 >> 8, 1380 & 0xff, 1, 3, 3, 3) : Uint8Array.of(2, 4, 1380 >> 8, 1380 & 0xff));
@@ -357,7 +419,7 @@ export class WgPeer {
     if (data.length || flags & 0x01) {
       ackNow = true;
       if (seq === t.rcvNxt) {
-        t.buf = Buffer.concat([t.buf, data]);
+        append(t, data);
         t.rcvNxt = (t.rcvNxt + data.length) >>> 0;
         if (flags & 0x01) { t.rcvNxt = (t.rcvNxt + 1) >>> 0; t.finRecv = true; }
       }
@@ -371,6 +433,7 @@ export class WgPeer {
 
   /** Anything sent and not acknowledged for 300 ms is sent again from the first byte not acknowledged. */
   #resend(): void {
+    if (this.#owed && Date.now() - this.#owed >= 10_000) this.#send(new Uint8Array(0));
     for (const [port, t] of this.#tcbs) {
       if (t.sndNxt === t.dataStart || Date.now() - t.progress < 300) continue;
       t.sndNxt = t.dataStart;

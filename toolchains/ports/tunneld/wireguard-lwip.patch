@@ -155,7 +155,7 @@
  }
  
  static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr, struct wireguard_peer *peer) {
-@@ -750,6 +755,16 @@
+@@ -750,6 +755,26 @@
  }
  
  
@@ -169,10 +169,20 @@
 +	return result;
 +}
 +
++// OSSys: a keepalive to the peer now (the program sends WireGuard's passive keepalive: data came, nothing went back).
++err_t wireguardif_keepalive(struct netif *netif, u8_t peer_index) {
++	struct wireguard_peer *peer;
++	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
++	if (result == ERR_OK) {
++		wireguardif_send_keepalive((struct wireguard_device *)netif->state, peer);
++	}
++	return result;
++}
++
  err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t *peer_index) {
  	LWIP_ASSERT("netif != NULL", (netif != NULL));
  	LWIP_ASSERT("state != NULL", (netif->state != NULL));
-@@ -939,17 +954,17 @@
+@@ -939,17 +964,17 @@
  		if (wireguard_base64_decode(init_data->private_key, private_key, &private_key_len)
  				&& (private_key_len == WIREGUARD_PRIVATE_KEY_LEN)) {
  
@@ -198,7 +208,7 @@
  						device->udp_pcb = udp;
  						// Per-wireguard netif/device setup
  						if (wireguard_device_init(device, private_key)) {
-@@ -968,8 +983,6 @@
+@@ -968,8 +993,6 @@
  							// NETIF_FLAG_LINK_UP is automatically set/cleared when at least one peer is connected
  							netif->flags = 0;
  
@@ -207,7 +217,7 @@
  							// Start a periodic timer for this wireguard device
  							sys_timeout(WIREGUARDIF_TIMER_MSECS, wireguardif_tmr, device);
  
-@@ -977,19 +990,12 @@
+@@ -977,19 +1000,12 @@
  						} else {
  							mem_free(device);
  							device = NULL;
@@ -229,7 +239,7 @@
  			result = ERR_ARG;
 --- a/src/wireguardif.h
 +++ b/src/wireguardif.h
-@@ -116,6 +116,12 @@
+@@ -116,6 +116,15 @@
   *
   */
  
@@ -238,6 +248,9 @@
 +
 +// OSSys: another allowed ip/netmask for the given peer.
 +err_t wireguardif_add_allowed_ip(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, const ip_addr_t *mask);
++
++// OSSys: sends a keepalive to the given peer now.
++err_t wireguardif_keepalive(struct netif *netif, u8_t peer_index);
 +
  // Initialise a new WireGuard network interface (netif)
  err_t wireguardif_init(struct netif *netif);

@@ -17,9 +17,13 @@
      C "key value" lines    the control connection, with the configuration: private, public, psk (base64 keys),
                             address a.b.c.d/n, mtu, keepalive (seconds, 0 none), allowed a.b.c.d/n (one a line),
                             endpoint a.b.c.d:port (the peer's, as the module resolved it). Answered K, or E.
-       then, from the module: P packet (an encrypted packet from the peer), S (status wanted)
+       then, from the module: P packet (an encrypted packet from the peer), S (status wanted), R (the relay was
+                              lost and the module's UDP to the endpoint is a new one: a handshake now, so that
+                              the peer learns the new address at once)
              to the module:   P packet (an encrypted packet for the peer), S "key value" lines (up 0|1,
-                              handshake <ms since the last, or -1>, sent, received)
+                              handshake <ms since the last, or -1>, sent, received, streams <connections open>,
+                              tcp <TCP connections lwIP holds, those closing included>, memory <bytes>), as an
+                              answer and unasked whenever up changes
      T "a.b.c.d port"       a TCP connection to that address inside the tunnel. Answered K when connected, or E;
                             then D bytes and F (no more will be sent) both ways
      I "a.b.c.d seq size timeout-ms"
@@ -53,6 +57,7 @@
 #include "lwip/icmp.h"
 #include "lwip/raw.h"
 #include "lwip/tcp.h"
+#include "lwip/priv/tcp_priv.h"
 #include "lwip/timeouts.h"
 #include "lwip/udp.h"
 #include "wireguard.h"
@@ -71,6 +76,13 @@ void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, cons
 #define TX_HELD (128 * 1024)
 /* How long a connection or an echo waits for the first handshake. */
 #define HANDSHAKE_WAIT_MS 15000
+/* Data sent with nothing back for this long means the peer has lost the session (it restarted, or the path changed):
+   a new handshake, as WireGuard's own (KEEPALIVE_TIMEOUT + REKEY_TIMEOUT). wireguard-lwip has no such rule, and
+   would otherwise go on sending into the lost session until REKEY_AFTER_TIME, two minutes. */
+#define UNANSWERED_MS ((KEEPALIVE_TIMEOUT + REKEY_TIMEOUT) * 1000)
+/* Handshake initiations from the peer (it may start one: we answer) taken at most this often, before the costly part
+   (X25519) and after the cheap one (mac1): a flood of them with our public key costs little. */
+#define INITIATION_GAP_MS 500
 
 /* ---- The platform, for lwIP and wireguard-lwip ------------------------------------------------- */
 
@@ -146,6 +158,16 @@ static u16_t endpoint_port;
 static uint64_t sent_bytes, received_bytes;
 static struct raw_pcb *icmp;
 static u16_t next_ident;
+/* When data first went to the peer with nothing back since (0: none waits); when data first came from it with nothing
+   sent back since (WireGuard's passive keepalive is owed 10 s after: the peer's own rule above needs it); when an
+   initiation was last taken. */
+static u32_t unanswered_since, owed_since, last_initiation;
+/* Milliseconds since one of those (kept odd, so that 0 means none: it may be a moment ahead of the clock). */
+static int32_t since(u32_t then) { return (int32_t)(sys_now() - then); }
+
+static struct wireguard_peer *the_peer(void) {
+  return peer == WIREGUARDIF_INVALID_INDEX ? NULL : peer_lookup_by_peer_index((struct wireguard_device *)wg.state, peer);
+}
 
 static bool grow(unsigned char **buf, size_t *cap, size_t want) {
   if (want <= *cap) return true;
@@ -201,6 +223,9 @@ err_t wireguardif_outer_output(struct pbuf *q) {
   unsigned char *p = control->out + at;
   p[1] = (unsigned char)q->tot_len, p[2] = (unsigned char)(q->tot_len >> 8), p[3] = p[4] = 0;
   sent_bytes += q->tot_len;
+  /* (Data, not a keepalive, which is a header and a tag alone: an answer is due. Anything sent answers the peer.) */
+  if (!unanswered_since && q->tot_len > 32 && control->out[at + 5] == 4) unanswered_since = sys_now() | 1;
+  owed_since = 0;
   return ERR_OK;
 }
 
@@ -253,6 +278,7 @@ static const char *configure(char *text) {
   if (ip_addr_isany(&endpoint)) return "no endpoint";
   if (mtu < 1280 || mtu > 1420) return "the MTU must be from 1280 to 1420";
   if (keepalive < 0 || keepalive > 65535) return "the keepalive must be from 0 to 65535 seconds";
+  if (keepalive == WIREGUARDIF_KEEPALIVE_DEFAULT) keepalive--; /* (that number means "10 s" to wireguard-lwip) */
   struct wireguardif_init_data init = { .private_key = private_key, .listen_port = 0, .bind_netif = NULL };
   ip_addr_t gateway;
   ip_addr_set_zero(&gateway);
@@ -280,12 +306,13 @@ static const char *configure(char *text) {
 
 static void status(struct conn *c) {
   long long age = -1;
-  if (peer != WIREGUARDIF_INVALID_INDEX) {
-    struct wireguard_device *device = wg.state;
-    struct wireguard_peer *p = peer_lookup_by_peer_index(device, peer);
-    if (p && p->last_session_millis) age = (long long)(u32_t)(sys_now() - p->last_session_millis);
-  }
-  say(c, 'S', "up %d\nhandshake %lld\nsent %llu\nreceived %llu\n", tunnel_up(), age, (unsigned long long)sent_bytes, (unsigned long long)received_bytes);
+  struct wireguard_peer *p = the_peer();
+  if (p && p->last_session_millis) age = (long long)(u32_t)(sys_now() - p->last_session_millis);
+  int tcp = 0;
+  for (struct tcp_pcb *t = tcp_active_pcbs; t; t = t->next) tcp++;
+  for (struct tcp_pcb *t = tcp_tw_pcbs; t; t = t->next) tcp++;
+  say(c, 'S', "up %d\nhandshake %lld\nsent %llu\nreceived %llu\nstreams %d\ntcp %d\nmemory %lu\n", tunnel_up(), age,
+      (unsigned long long)sent_bytes, (unsigned long long)received_bytes, nconns - 1, tcp, (unsigned long)__builtin_wasm_memory_size(0) * 65536ul);
 }
 
 /* ---- Streams: TCP inside the tunnel ------------------------------------------------------------ */
@@ -505,12 +532,30 @@ static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
   }
   if (c->kind == CONTROL) {
     if (type == 'P' && len) {
+      if (len > 0xffff) return;
+      if (len == sizeof(struct message_handshake_initiation) && data[0] == MESSAGE_HANDSHAKE_INITIATION) {
+        const struct message_handshake_initiation *m = (const void *)data;
+        if (!wireguard_check_mac1(wg.state, data, len - 2 * WIREGUARD_COOKIE_LEN, m->mac1)) return;
+        if (last_initiation && since(last_initiation) < INITIATION_GAP_MS) return;
+        last_initiation = sys_now() | 1;
+      }
       struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)len, PBUF_RAM);
-      if (!p || len > 0xffff) { if (p) pbuf_free(p); return; }
+      if (!p) return;
       memcpy(p->payload, data, len);
       received_bytes += len;
+      struct wireguard_peer *w = the_peer();
+      u32_t heard = w ? w->last_rx : 0;
       wireguardif_network_rx(wg.state, NULL, p, &endpoint, endpoint_port);
+      /* (Something authentic came back: what was sent is answered; if it was data, an answer is owed.) */
+      if (w && w->last_rx != heard) {
+        unanswered_since = 0;
+        if (len > 32 && data[0] == MESSAGE_TRANSPORT_DATA && !owed_since) owed_since = sys_now() | 1;
+      }
     } else if (type == 'S') status(c);
+    else if (type == 'R') {
+      struct wireguard_peer *w = the_peer();
+      if (w) w->send_handshake = true;
+    }
     return;
   }
   if (c->kind == DGRAM) {
@@ -538,30 +583,42 @@ static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
   }
 }
 
-/* Reads what is waiting and acts on each whole frame. False at the end (or an error). */
+/* Reads what is waiting and acts on each whole frame. False at the end (or an error). What is read goes into one
+   buffer shared by every connection; a connection keeps only the start of a frame not yet whole (so a thousand idle
+   connections hold no read buffer each). */
+static unsigned char shared_in[256 * 1024 + 1];
 static bool take(struct conn *c) {
-  if (!grow(&c->in, &c->in_cap, c->in_len + 65536 + 1)) return false;
-  ssize_t r = read(c->fd, c->in + c->in_len, 65536);
-  if (r < 0) return errno == EAGAIN || errno == EINTR;
-  if (r == 0) return false;
-  c->in_len += (size_t)r;
+  unsigned char *buf;
+  size_t have;
+  if (c->in_len) {
+    if (!grow(&c->in, &c->in_cap, c->in_len + 65536 + 1)) return false;
+    ssize_t r = read(c->fd, c->in + c->in_len, 65536);
+    if (r < 0) return errno == EAGAIN || errno == EINTR;
+    if (r == 0) return false;
+    buf = c->in, have = c->in_len + (size_t)r;
+  } else {
+    ssize_t r = read(c->fd, shared_in, sizeof shared_in - 1);
+    if (r < 0) return errno == EAGAIN || errno == EINTR;
+    if (r == 0) return false;
+    buf = shared_in, have = (size_t)r;
+  }
   size_t at = 0;
-  while (c->in_len - at >= 5 && !c->dead) {
-    unsigned char *h = c->in + at;
+  while (have - at >= 5 && !c->dead) {
+    unsigned char *h = buf + at;
     size_t len = h[1] | (size_t)h[2] << 8 | (size_t)h[3] << 16 | (size_t)h[4] << 24;
     if (len > FRAME_LIMIT) return false;
-    if (c->in_len - at < 5 + len) {
-      if (!grow(&c->in, &c->in_cap, at + 5 + len + 1)) return false;
-      break;
-    }
-    /* (A zero after the bytes for the text frames: there is room, as `in` is kept one byte larger.) */
+    if (have - at < 5 + len) break;
+    /* (A zero after the bytes for the text frames: there is room, as either buffer is kept one byte larger.) */
     unsigned char keep = h[5 + len];
     frame(c, (char)h[0], h + 5, len);
     h[5 + len] = keep;
     at += 5 + len;
   }
-  memmove(c->in, c->in + at, c->in_len - at);
-  c->in_len -= at;
+  size_t left = have - at;
+  if (buf == shared_in) {
+    if (left && (!grow(&c->in, &c->in_cap, left + 1) || !memcpy(c->in, shared_in + at, left))) return false;
+  } else memmove(c->in, c->in + at, left);
+  c->in_len = left;
   return true;
 }
 
@@ -625,6 +682,7 @@ int main(void) {
   raw_recv(icmp, on_icmp, NULL);
   fcntl(3, F_SETFL, fcntl(3, F_GETFL) | O_NONBLOCK);
   struct pollfd polls[MOST_CONNS + 1];
+  bool was_up = false;
   for (;;) {
     int n = 0;
     bool waiting = false;
@@ -657,9 +715,23 @@ int main(void) {
       }
     }
     sys_check_timeouts();
+    struct wireguard_peer *w = the_peer();
+    if (w && unanswered_since && since(unanswered_since) >= UNANSWERED_MS) {
+      w->send_handshake = true;
+      unanswered_since = 0;
+    }
+    if (w && owed_since && since(owed_since) >= KEEPALIVE_TIMEOUT * 1000) {
+      owed_since = 0;
+      wireguardif_keepalive(&wg, peer);
+    }
     /* Those waiting for the first handshake go on once it is made, or fail when their time is up; echoes not answered in time fail. */
     bool up = tunnel_up();
     uint64_t now = now_us();
+    /* (Told unasked when it comes up or goes down: the module refuses at once while it is down, until it is up again.) */
+    if (control && up != was_up) {
+      was_up = up;
+      status(control);
+    }
     for (int i = 0; i < nconns; i++) {
       struct conn *c = conns[i];
       if (c->dead || c->closing) continue;

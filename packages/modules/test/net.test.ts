@@ -151,6 +151,12 @@ ${extra}`;
     const keyed = parseConf(conf().replace(/PrivateKey.*\n/, ""), own);
     expect(typeof keyed !== "string" && [keyed.config.privateKey[0], keyed.notes.at(-1)]).toEqual([9, "no PrivateKey in the file: the key made by New key is used"]);
     expect(parseConf(conf().replace(k(2), "short"), null)).toBe("PublicKey (line 10) is not a key: 44 characters of base64");
+    // Hostile files: too large, a key named as an object's own property, numbers that are not plain digits.
+    expect(parseConf(conf(`# ${"x".repeat(65536)}`), null)).toBe("the file is larger than 64 KiB: not a WireGuard configuration");
+    const odd = parseConf(conf("Constructor = 1"), null);
+    expect(typeof odd !== "string" && odd.notes.at(-1)).toBe("Constructor (line 15) is not a key of [Peer] that OSSys knows: ignored");
+    expect(parseConf(conf().replace("0.0.0.0/0", "0.0.0.0/1e1"), null)).toBe('AllowedIPs (line 13): "0.0.0.0/1e1" is not an address with a prefix');
+    expect(parseConf(conf().replace("MTU = 1380", "MTU = 0x564"), null)).toBe("MTU (line 6) is not a number");
   });
 
   it("routes AllowedIPs but never the machine's own addresses or the endpoint itself; IPv6 there is routed to be refused", () => {

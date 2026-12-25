@@ -535,8 +535,14 @@ static void log_out(void) {
 /* What Log out has this browser forget (the page does it, as when another account signs in here): the storage's
    connection, the copy of the files kept here and the changes waiting to be sent. Said in the question only when
    there is any; with changes waiting, how many and that they are lost, and Sync now first while the storage can be
-   reached. (`said`: what a Sync now just came to, put first.) */
-static ossys_handle cloud_;
+   reached. (`said`: what a Sync now just came to, put first.) A WireGuard tunnel kept here is forgotten too, its key
+   with it: said when there is one (the Net module's tunnel interface, which tasks.json's `needs` grants this program
+   for that alone). */
+static ossys_handle cloud_, tunnel_;
+static bool tunnel_kept(void) {
+  ossys_tunnel_tunnel_status_t t = { 0 };
+  return (tunnel_ || ossys_lookup(OSSYS_TUNNEL_TUNNEL, &tunnel_) == 0) && ossys_tunnel_tunnel_status(tunnel_, &t) == 0 && t.state && strcmp(t.state, "none");
+}
 static bool logout_sync;             /* whether the log out question offers Sync now */
 static const char *const PROVIDERS[][2] = { { "dropbox", "Dropbox" }, { "gdrive", "Google Drive" }, { "onedrive", "OneDrive" }, { "s3", "the S3-compatible bucket" } };
 static const char *provider_name(const char *id) {
@@ -562,6 +568,7 @@ static void logout_asked(const char *said) {
   }
   logout_sync = waiting && home && !strcmp(st.state, "online");
   const char *message = "Are you sure you want to log out? Every program is ended, and this browser is signed out of OSSys.";
+  const char *vpn = tunnel_kept() ? "\n\nIt also forgets the VPN tunnel set here, with its configuration and private key: import the configuration again to use it." : "";
   if (home || (folders && *folders) || waiting)
     message = text("%s%sAre you sure you want to log out? Every program is ended, this browser is signed out of OSSys, and it forgets your storage: "
                    "its connection to %s, the copy of your files kept here and anything not yet sent. Your files in %s are not touched, and suspended sessions "
@@ -569,6 +576,7 @@ static void logout_asked(const char *said) {
                    said ? said : "", said ? "\n\n" : "", to, to,
                    !waiting ? "" : text("\n\n%u change%s waiting for %s %s not been sent and will be lost.%s", waiting, waiting == 1 ? "" : "s", to,
                                          waiting == 1 ? "has" : "have", logout_sync ? " Sync now tries to send them first." : ""));
+  if (*vpn) message = text("%s%s", message, vpn);
   ask(message, logout_sync ? sync_first : sure, logout_sync ? 3 : 2);
   asked_logout = asked != 0;
 }

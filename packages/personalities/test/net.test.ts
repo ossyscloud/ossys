@@ -3,7 +3,7 @@
 // helper if it is in the tree), with real loopback servers on this machine.
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { Client, KernelProcess, TunnelTunnel, TunnelTunnelConfig } from "@ossys/abi";
 import { NodeRelay as FakeRelay, startWsServer } from "@ossys/modules/node";
 import { ETC, helper, loopbackServers, nodeNet, startHelper } from "./net-helpers.ts";
@@ -143,7 +143,7 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(await tunnel.statusAsync()).toMatchObject({ state: "idle", allowedIps: ["10.9.0.0/24"], dns: ["10.9.0.1"] });
     expect(await tunnel.publicKeyAsync()).toBe(Buffer.from(own.publicKey).toString("base64"));
     expect(tunneldPid()).toBe(undefined);
-    expect(await s.run("services Tunnel")).toMatch(/^Tunnel +0\.2\.0 +declared/m);
+    expect(await s.run("services Tunnel")).toMatch(/^Tunnel +0\.2\.1 +declared/m);
   }, 60_000);
 
   it("pings, carries TCP both ways and UDP, and looks names up, through the tunnel; elsewhere goes by the relay untouched", async () => {
@@ -188,14 +188,55 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(await s.run("/bin/tunneltest name echo.test", 30_000)).toBe("name 127.0.0.1\n");
   }, 60_000);
 
-  it("refuses, never leaks, while it is on and not working: no handshake means connections and names fail, saying why", async () => {
-    expect(await tunnel.setConfigAsync({ ...config, publicKey: keyPair().publicKey })).toEqual({ ok: true, value: undefined });
+  it("goes on through the relay lost and back (the same service, a handshake at once), and through a peer that restarts", async () => {
+    expect(await tunnel.setOnAsync(true)).toEqual({ ok: true, value: undefined });
+    const pid = tunneldPid(), shakes = peer.seen.handshakes, connects = relay.connects;
+    const run = s.run("/bin/tunneltest echo 10.9.0.1 7 4000000", 60_000);
+    setTimeout(() => relay.kill(), 150);
+    expect(await run).toMatch(/^echo ok 4000000 /);
+    expect([relay.connects > connects, tunneldPid()]).toEqual([true, pid]);
+    await expect.poll(() => peer.seen.handshakes, { timeout: 5000 }).toBe(shakes + 1);
+    // Restarted, the peer drops what comes in the session it forgot: 15 s of data unanswered make a new handshake.
+    peer.forget();
+    const forgot = Date.now();
+    expect(await s.run("/bin/tunneltest echo 10.9.0.1 7 1000", 60_000)).toMatch(/^echo ok 1000 /);
+    if (process.env.TUNNEL_SHOW) console.log(`through a peer that restarted: ${Date.now() - forgot} ms`);
+    expect(peer.seen.handshakes).toBe(shakes + 2);
+  }, 120_000);
+
+  it("keeps to the MTU, fragments a large datagram both ways, and 2,000 connections leave nothing behind in tunneld", async () => {
+    expect(await tunnel.setConfigAsync({ ...config, mtu: 1280 })).toEqual({ ok: true, value: undefined });
+    peer.seen.largest = 0;
+    expect(await s.run("/bin/tunneltest udp 10.9.0.1 7 30000", 30_000)).toMatch(/^udp echo ok /);
+    expect(await s.run("/bin/tunneltest echo 10.9.0.1 7 200000", 30_000)).toMatch(/^echo ok 200000 /);
+    expect(peer.seen.largest).toBe(1280);
+    const service = async (): Promise<[number, number, number]> => { const m = /tunneld: (\d+) connections, (\d+) TCP, (\d+) KiB/.exec(await s.run("net"))!; return [Number(m[1]), Number(m[2]), Number(m[3])]; };
+    expect(await s.run("/bin/tunneltest many 10.9.0.1 7 1000 100", 120_000)).toMatch(/^many ok 1000 /);
+    const [, , first] = await service();
+    expect(await s.run("/bin/tunneltest many 10.9.0.1 7 1000 100", 120_000)).toMatch(/^many ok 1000 /);
+    await expect.poll(async () => (await service())[0]).toBe(0);
+    const [connections, tcp, memory] = await service();
+    if (process.env.TUNNEL_SHOW) console.log(`tunneld after 1,000 and 2,000 connections: ${first} KiB, ${memory} KiB, ${tcp} TCP`);
+    expect([connections, tcp <= 2010, memory <= first + 1024]).toEqual([0, true, true]);
+  }, 300_000);
+
+  it("refuses, never leaks, while it is on and not working: at once once it is known, saying why, until a handshake in the background", async () => {
+    peer.silent = true;
+    onTestFinished(() => { peer.silent = false; });
+    expect(await tunnel.setConfigAsync(config)).toEqual({ ok: true, value: undefined });
     const asked = resolves(), questions = peer.seen.questions.length;
     expect(await s.run("/bin/tunneltest echo 10.9.0.1 7 10", 40_000)).toMatch(/^echo: connect: (Connection timed out|Operation timed out)/);
     expect(await tunnel.statusAsync()).toMatchObject({ state: "failed", message: expect.stringMatching(/^no handshake with the tunnel's peer/) });
-    expect(await s.run("/bin/tunneltest name echo.test", 60_000)).toMatch(/^name: /);
-    expect([resolves() - asked, peer.seen.questions.length - questions, peer.seen.handshakes]).toEqual([0, 0, 2]);
-    expect(s.host.logs.some((l) => /10\.9\.0\.1 is in the tunnel's AllowedIPs, and the tunnel is not working|no DNS server through the tunnel answered/.test(l))).toBe(true);
+    const t0 = Date.now();
+    expect(await s.run("/bin/tunneltest echo 10.9.0.1 7 10", 30_000)).toMatch(/^echo: connect: Network unreachable/);
+    const t1 = Date.now();
+    expect(await s.run("/bin/tunneltest name echo.test", 30_000)).toMatch(/^name: /);
+    if (process.env.TUNNEL_SHOW) console.log(`refused at once: a connection ${t1 - t0} ms, a name ${Date.now() - t1} ms`);
+    expect(t1 - t0).toBeLessThan(3000);
+    expect([resolves() - asked, peer.seen.questions.length - questions]).toEqual([0, 0]);
+    expect(s.host.logs.some((l) => /10\.9\.0\.1 is in the tunnel's AllowedIPs, and the tunnel is not working/.test(l))).toBe(true);
+    peer.silent = false;
+    await expect.poll(() => s.run("/bin/tunneltest echo 10.9.0.1 7 10", 30_000), { timeout: 15_000, interval: 500 }).toMatch(/^echo ok 10 /);
   }, 120_000);
 
   it("with AllowedIPs 0.0.0.0/0 carries everything but the machine's own addresses", async () => {
