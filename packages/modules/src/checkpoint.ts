@@ -111,7 +111,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.11.5", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.11.6", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-p] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -p: its pages in packs in <file>.packs, only those changed since the last written there added. -t: how long each has to come to a wait.", trusted: true },
@@ -435,6 +435,13 @@ export async function freeze(ctx: Ctx, hooks: CheckpointHooks, roots: number[], 
     const stand = list.flatMap((p) => (lost.has(p.pid) && pids.includes(p.ppid) ? [{ pid: p.pid, ppid: p.ppid, pgid: p.group, sid: p.session, args: p.args }] : []));
     snap.trees.push({ root, pids, ...(how.tags?.has(root) ? { tag: how.tags.get(root)! } : {}), ...(stand.length ? { lost: stand } : {}) });
     gone.set(root, [...lost].map(([pid, why]) => ({ pid, why })));
+  }
+  // What waits in each pipe and socket pair is taken again now that every tree is at rest: a tree frozen later may have
+  // written into one after an earlier tree holding its other end was described (an X client's request to its server).
+  for (const [rep, i] of objects) {
+    const o = snap.objects[i], pipe = o?.kind === "pipe" ? pipeContents(rep) : null, pair = o?.kind === "pair" ? pairContents(rep) : null;
+    if (pipe) Object.assign(snap.pipes[(o as { pipe: number }).pipe]!, { bytes: pipe.bytes, readerOpen: pipe.readerOpen, writerOpen: pipe.writerOpen });
+    if (pair) snap.pairs![(o as { pair: number }).pair]!.chunks[pair.side] = pair.chunks;
   }
   let released = false;
   const release = (carryOn: boolean) => {

@@ -244,6 +244,38 @@ describe("a bash tree frozen and thawed in a new system", () => {
     expect(b.host.output().slice(bt)).toMatch(new RegExp(`v=kept\n.*line 1: +${spin} Hangup +/tmp/plaincat.*\nspin=129\nnap=143\n`));
   }, 60_000);
 
+  it("what a tree frozen later writes into a pipe whose reader's tree was frozen first is kept: no line is lost across the thaw", async () => {
+    // (The reader, cat, is frozen and described first; the writer runs on, writing a line at a time, until its own tree is
+    // frozen. What it wrote meanwhile is in the pipe, and must come back with it: an X client's request written after its
+    // server was frozen was lost so, and the client waited for ever for the reply.)
+    const size = async (s: Stack) => (await read(s.root, "tmp/out").catch(() => new Uint8Array())).length;
+    const until = async (test: () => Promise<boolean>, what: string) => {
+      for (const end = Date.now() + 20_000; !(await test());) { if (Date.now() > end) throw new Error(what); await new Promise((r) => setTimeout(r, 20)); }
+    };
+    await write(a.root, "tmp/w.sh", "i=0; while :; do echo $i; i=$((i+1)); done\n");
+    await start("/bin/bash /tmp/w.sh | /bin/cat > /tmp/out & echo ready; wait", "ready\n");
+    await until(async () => (await size(a)) > 2000, "the writer did not start");
+    const [root, ...below] = tree(a);
+    const all = a.kernel.processes().filter((p) => p.running && below.includes(p.pid));
+    const cat = all.find((p) => /cat$/.test(p.name))!.pid, writer = all.find((p) => p.ppid === root && p.pid !== cat)!.pid;
+    const frozen = await command(a, `freeze -t 2000 /tmp/snap ${cat} ${writer}`);
+    expect(frozen).toMatch(/^Frozen: /);
+    const b = await bootStack(files);
+    stacks.push(b);
+    if (!(await b.kernel.load("checkpoint")).ok) throw new Error("could not load checkpoint");
+    for (const path of ["tmp/w.sh", "tmp/snap", "tmp/out"]) await write(b.root, path, await read(a.root, path));
+    const thawed = await command(b, "thaw /tmp/snap");
+    expect(thawed).toContain(`Thawed: ${cat}`);
+    expect(thawed).toContain(`Thawed: ${writer}`);
+    const before = await size(b);
+    await until(async () => (await size(b)) > before + 2000, "the pipeline did not go on after the thaw");
+    b.kernel.signal(writer, 9);
+    await wait(() => !b.kernel.processes().some((p) => p.running && p.pid === cat), "cat did not end", b);
+    const lines = new TextDecoder().decode(await read(b.root, "tmp/out")).split("\n").slice(0, -1);
+    const gap = lines.findIndex((l, i) => l !== String(i));
+    expect(gap === -1 ? "none" : `line ${gap}: ${lines[gap]}`).toBe("none");
+  }, 60_000);
+
   it("a pseudo-terminal's tree (python's pty.spawn running bash) carries on, its pseudo-terminal under its own number", async () => {
     if (!pythonBuilt) throw new Error("The Python port is not built. Run: pnpm image");
     pythonFiles(files);

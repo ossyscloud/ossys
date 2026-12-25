@@ -72,6 +72,7 @@ Not yet released. This section is not shown on the public page.
 - Suspending without a key (for example, offline or without sign-in) now keeps the session's windows and programs instead of failing, and says which files could not be kept.
 - Programs that load libraries while running (Quake II, for one) now carry on after a resume.
 - Suspending a program with a thread asleep no longer fails from time to time.
+- A program drawing to X while it was suspended (Geany during a build, for one) no longer comes back unable to go on: nothing it wrote to the X server as the session was suspended is lost.
 - If some programs, or a Terminal's command, cannot be frozen at the moment you suspend, Suspend now stops and lists them all in one window, so you can cancel, try again, or suspend anyway, with each listed program first asking you to save your work (a Terminal comes back with a new shell, its screen kept).
 - A program's window that had set a pointer shape of its own (a GTK program's, often) now comes back from a suspended session where it was, with its picture and the keyboard if it had it.
 - Windows no longer come back from a suspended session a little larger each time, and a Terminal's first output after a resume no longer overwrites the line above its prompt.
