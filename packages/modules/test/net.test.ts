@@ -11,7 +11,7 @@ import net, { checkRelayAddress, shownAddress } from "../src/net.ts";
 import servedfs, { atProblem } from "../src/servedfs.ts";
 import { buildQuery, parseQuery } from "../src/net-dns.ts";
 import { formatIp, parseIp } from "../src/net-types.ts";
-import { parseConf, publicKeyOf, newKeyPair, Tunnel } from "../src/net-tunnel.ts";
+import { control, parseConf, publicKeyOf, newKeyPair, Tunnel } from "../src/net-tunnel.ts";
 import { clearKept, findKept, keepResponse } from "../src/net-keep.ts";
 import { NodeRelay as FakeRelay, WINDOW } from "../src/node/relay.ts";
 import { startWsServer, type WsServer } from "../src/node/ws-server.ts";
@@ -136,10 +136,10 @@ ${extra}`;
   it("reads a standard file, and says what it did not use; refuses what it cannot carry", () => {
     const r = parseConf(conf("Colour = blue"), null);
     if (typeof r === "string") throw new Error(r);
-    expect(r.config).toMatchObject({ mtu: 1380, keepalive: 25, endpoint: "vpn.example:51820", addresses: [{ ip: Uint8Array.of(10, 8, 0, 2), bits: 32 }], dns: [Uint8Array.of(10, 8, 0, 1)] });
+    expect(r.config).toMatchObject({ mtu: 1380, keepalive: 25, endpoint: "vpn.example:51820", dns: [Uint8Array.of(10, 8, 0, 1)] });
+    expect(r.config.addresses.map((a) => `${formatIp(a.ip)}/${a.bits}`)).toEqual(["10.8.0.2/32", "fd00::2/128"]);
     expect(r.config.allowedIps.map((a) => `${formatIp(a.ip)}/${a.bits}`)).toEqual(["0.0.0.0/0", "::/0"]);
     expect(r.notes).toEqual([
-      "Address fd00::2/128 is not used: IPv6 inside the tunnel is not built yet (IPv6 destinations in AllowedIPs are refused, never sent outside it)",
       "DNS corp.example is not used: search domains are not kept",
       "ListenPort (line 7) is not used: OSSys does not listen for the peer: it always starts the handshake",
       "PostUp (line 8) is not used: scripts are not run",
@@ -166,10 +166,50 @@ ${extra}`;
     if (typeof t === "string") throw new Error(t);
     const routes = (a: string) => t.routes(parseIp(a)!);
     expect(["8.8.8.8", "10.8.0.1", "2001:db8::1", "192.0.2.1", "127.0.0.1", "127.0.0.53", "::1", "0.0.0.0"].map(routes)).toEqual([true, true, true, false, false, false, false, false]);
-    expect(t.resolves).toBe(true);
+    expect([t.resolves, t.carries6]).toEqual([true, true]);
     void t.setOn(false);
     expect(routes("8.8.8.8")).toBe(false);
     t.close();
+    // 0.0.0.0/0 and no IPv6 range: every IPv6 destination but the machine's own is routed to be refused; a range alone routes only itself.
+    const only = (allowed: string) => { const c = parseConf(conf().replace("vpn.example", "192.0.2.1").replace("0.0.0.0/0, ::/0", allowed), null); if (typeof c === "string") throw new Error(c); const u = Tunnel.make(c.config, { transport: async () => ({ ok: false, error: "network-down" }), log: () => {} }, {} as never); if (typeof u === "string") throw new Error(u); return u; };
+    for (const [allowed, want] of [["0.0.0.0/0", [true, true, false, false]], ["0.0.0.0/0, fd00::/8", [false, true, false, false]], ["10.0.0.0/8", [false, false, false, false]]] as const) {
+      const u = only(allowed);
+      expect(["2001:db8::1", "fd00::5", "::1", "::"].map((a) => u.routes(parseIp(a)!))).toEqual(want);
+      expect(u.carries6).toBe(allowed.includes("fd00"));
+      u.close();
+    }
+  });
+
+  it("refuses a program's HTTP request to an address the tunnel carries, said once; elsewhere lets it go", async () => {
+    const r = parseConf(conf().replace("vpn.example", "192.0.2.1").replace("0.0.0.0/0, ::/0", "10.0.0.0/8"), null);
+    if (typeof r === "string") throw new Error(r);
+    const logs: string[] = [];
+    const t = Tunnel.make(r.config, { transport: async () => ({ ok: false, error: "network-down" }), log: (m) => logs.push(m) }, {} as never);
+    if (typeof t === "string") throw new Error(t);
+    const names: Record<string, Uint8Array[]> = { "intranet.example": [Uint8Array.of(10, 1, 2, 3)], "example.com": [Uint8Array.of(93, 184, 215, 14)] };
+    const resolve = async (h: string) => (names[h] ? { ok: true as const, value: names[h] } : { ok: false as const, error: "name-unavailable" as const });
+    const refuses = (u: string) => t.refusesFetch(u, resolve);
+    expect(await Promise.all(["http://10.9.9.9/", "https://intranet.example/a", "https://intranet.example/b", "http://[::ffff:10.0.0.1]/", "https://unknown.example/", "https://example.com/", "http://127.0.0.1:8080/"].map(refuses)))
+      .toEqual([true, true, true, true, true, false, false]);
+    expect(logs.filter((l) => l.includes("HTTP request to intranet.example is refused: the address is in the tunnel's AllowedIPs")).length).toBe(1);
+    void t.setOn(false);
+    expect(await refuses("http://10.9.9.9/")).toBe(false);
+    t.close();
+  });
+
+  it("an import while the tunnel is on leaves it on, swapped in one step", async () => {
+    const text = conf().replace("vpn.example", "192.0.2.1");
+    const net = { tunnel: null as Tunnel | null, forgetNames: () => {}, transport: async () => ({ ok: false as const, error: "network-down" as const }), log: () => {} };
+    const c = control(net, {} as never);
+    expect((await c.importConfig(text)).ok).toBe(true);
+    expect(net.tunnel!.on).toBe(false);
+    await c.setOn(true);
+    const before = net.tunnel!;
+    expect((await c.importConfig(text.replace("MTU = 1380", "MTU = 1300"))).ok).toBe(true);
+    expect([net.tunnel !== before, net.tunnel!.on, net.tunnel!.config.mtu, before.on]).toEqual([true, true, 1300, false]);
+    await c.setOn(false);
+    expect((await c.importConfig(text)).ok && net.tunnel!.on).toBe(false);
+    await c.clear();
   });
 
   it("makes key pairs here, and knows a private key's public key", async () => {

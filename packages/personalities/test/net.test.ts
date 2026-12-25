@@ -4,7 +4,7 @@
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import type { Client, KernelProcess, TunnelTunnel, TunnelTunnelConfig } from "@ossys/abi";
+import type { Client, KernelProcess, NetNetwork, TunnelTunnel, TunnelTunnelConfig } from "@ossys/abi";
 import { NodeRelay as FakeRelay, startWsServer } from "@ossys/modules/node";
 import { ETC, helper, loopbackServers, nodeNet, startHelper } from "./net-helpers.ts";
 import { bootStack, type Stack } from "./stack.ts";
@@ -109,29 +109,34 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
   let peer: WgPeer;
   let tunnel: TunnelTunnel;
   let procs: KernelProcess;
+  let net: NetNetwork;
   const own = keyPair(), psk = new Uint8Array(32).map((_, i) => i * 11 + 3);
   const tunneldPid = () => s.kernel.processes().find((p) => p.name.includes("tunneld"))?.pid;
   const v4 = (t: string) => Uint8Array.from(t.split(".").map(Number));
+  /** fd00:9::<last>: the tunnel's IPv6 network (the peer at ::1, OSSys at ::2). */
+  const v6 = (last: number) => Uint8Array.of(0xfd, 0, 0, 9, ...new Uint8Array(11), last);
   let config: TunnelTunnelConfig;
   const resolves = () => relay.received.filter((f) => f.op === 0x08).length;
 
   beforeAll(async () => {
     relay = new FakeRelay();
     servers = await loopbackServers();
-    peer = new WgPeer(own.publicKey, "10.9.0.1", psk);
+    peer = new WgPeer(own.publicKey, "10.9.0.1", psk, v6(1));
     peer.names.set("inside.test", "10.9.0.1");
+    peer.names6.set("inside.test", v6(1));
     await peer.start();
     config = {
-      privateKey: own.privateKey, addresses: [{ ip: v4("10.9.0.2"), bits: 32 }], dns: [v4("10.9.0.1")], mtu: 1420, publicKey: peer.keys.publicKey,
-      presharedKey: psk, endpoint: `127.0.0.1:${peer.port}`, allowedIps: [{ ip: v4("10.9.0.0"), bits: 24 }], keepalive: 1,
+      privateKey: own.privateKey, addresses: [{ ip: v4("10.9.0.2"), bits: 32 }, { ip: v6(2), bits: 64 }], dns: [v4("10.9.0.1")], mtu: 1420, publicKey: peer.keys.publicKey,
+      presharedKey: psk, endpoint: `127.0.0.1:${peer.port}`, allowedIps: [{ ip: v4("10.9.0.0"), bits: 24 }, { ip: v6(0), bits: 64 }], keepalive: 1,
     };
     s = await bootStack({ "bin/tunneltest": new URL("posix/tunneltest.wasm", programs), "bin/tunneld": tunneld, "sys/services/tunnel.json": new URL("../../image/root/sys/services/tunnel.json", import.meta.url), ...ETC },
       { net: relay.port(), options: [["network.token", relay.token]] });
     expect((await s.kernel.load("services")).ok).toBe(true);
     let client!: Client;
-    await s.kernel.install({ manifest: { title: "TunnelTest", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.2", "ossys:kernel/process@0.2"] }, init: (ctx) => { client = ctx.client; return {}; } });
+    await s.kernel.install({ manifest: { title: "TunnelTest", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.2", "ossys:kernel/process@0.2", "ossys:net/network@0.5"] }, init: (ctx) => { client = ctx.client; return {}; } });
     tunnel = await client.lookupAsync<TunnelTunnel>("ossys:tunnel/tunnel@0.2");
     procs = await client.lookupAsync<KernelProcess>("ossys:kernel/process@0.2");
+    net = await client.lookupAsync<NetNetwork>("ossys:net/network@0.5");
   }, 30_000);
   afterAll(async () => { relay?.kill(); peer?.close(); await servers?.close(); });
 
@@ -140,10 +145,10 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(await s.run(`/bin/tunneltest echo 127.0.0.1 ${servers.tcp} 1000`, 30_000)).toMatch(/^echo ok 1000 /);
     expect(await tunnel.setConfigAsync({ ...config, privateKey: new Uint8Array(31) })).toEqual({ ok: false, error: "the private key must be 32 bytes" });
     expect(await tunnel.setConfigAsync(config)).toEqual({ ok: true, value: undefined });
-    expect(await tunnel.statusAsync()).toMatchObject({ state: "idle", allowedIps: ["10.9.0.0/24"], dns: ["10.9.0.1"] });
+    expect(await tunnel.statusAsync()).toMatchObject({ state: "idle", allowedIps: ["10.9.0.0/24", "fd00:9::/64"], dns: ["10.9.0.1"] });
     expect(await tunnel.publicKeyAsync()).toBe(Buffer.from(own.publicKey).toString("base64"));
     expect(tunneldPid()).toBe(undefined);
-    expect(await s.run("services Tunnel")).toMatch(/^Tunnel +0\.2\.1 +declared/m);
+    expect(await s.run("services Tunnel")).toMatch(/^Tunnel +0\.3\.0 +declared/m);
   }, 60_000);
 
   it("pings, carries TCP both ways and UDP, and looks names up, through the tunnel; elsewhere goes by the relay untouched", async () => {
@@ -163,9 +168,15 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(await s.run("/bin/tunneltest name inside.test", 30_000)).toBe("name 10.9.0.1\n");
     expect(await s.run("/bin/tunneltest name echo.test", 30_000)).toMatch(/^name: /);
     expect(await s.run("/bin/tunneltest name localhost")).toBe("name 127.0.0.1\n");
-    expect([resolves() - asked, peer.seen.questions]).toEqual([0, ["inside.test", "echo.test"]]);
+    expect([resolves() - asked, peer.seen.questions]).toEqual([0, ["inside.test", "inside.test AAAA", "echo.test"]]);
     // Nothing for 127.0.0.1 went into the tunnel; a port nothing listens on is refused from inside it.
     expect([...peer.seen.destinations]).toEqual(["10.9.0.1"]);
+    // IPv6, an IPv6 range covering it: ping6, TCP, UDP and an AAAA answer, all through the tunnel.
+    expect(await s.run("/bin/tunneltest ping fd00:9::1", 30_000)).toMatch(/^ping ok \d+ us/);
+    expect(await s.run("/bin/tunneltest echo fd00:9::1 7 400000", 60_000)).toMatch(/^echo ok 400000 /);
+    expect(await s.run("/bin/tunneltest udp fd00:9::1 7", 30_000)).toMatch(/^udp echo ok \d+ us from \[fd00:9::1\]:7\n/);
+    expect(await s.run("/bin/tunneltest name6 inside.test", 30_000)).toBe("name6 fd00:9::1\n");
+    expect([...peer.seen.destinations6]).toEqual(["fd000009000000000000000000000001"]);
     expect(await s.run("/bin/tunneltest echo 10.9.0.1 9 10", 30_000)).toMatch(/^echo: connect: Connection refused/);
   }, 120_000);
 
@@ -196,12 +207,18 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(await run).toMatch(/^echo ok 4000000 /);
     expect([relay.connects > connects, tunneldPid()]).toEqual([true, pid]);
     await expect.poll(() => peer.seen.handshakes, { timeout: 5000 }).toBe(shakes + 1);
+    // (IPv6 likewise: the relay lost during an echo over IPv6, which goes on.)
+    const run6 = s.run("/bin/tunneltest echo fd00:9::1 7 2000000", 60_000);
+    setTimeout(() => relay.kill(), 150);
+    expect(await run6).toMatch(/^echo ok 2000000 /);
+    await expect.poll(() => peer.seen.handshakes, { timeout: 5000 }).toBe(shakes + 2);
     // Restarted, the peer drops what comes in the session it forgot: 15 s of data unanswered make a new handshake.
     peer.forget();
     const forgot = Date.now();
     expect(await s.run("/bin/tunneltest echo 10.9.0.1 7 1000", 60_000)).toMatch(/^echo ok 1000 /);
     if (process.env.TUNNEL_SHOW) console.log(`through a peer that restarted: ${Date.now() - forgot} ms`);
-    expect(peer.seen.handshakes).toBe(shakes + 2);
+    expect(peer.seen.handshakes).toBe(shakes + 3);
+    expect(await s.run("/bin/tunneltest echo fd00:9::1 7 1000", 60_000)).toMatch(/^echo ok 1000 /);
   }, 120_000);
 
   it("keeps to the MTU, fragments a large datagram both ways, and 2,000 connections leave nothing behind in tunneld", async () => {
@@ -233,6 +250,8 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(await s.run("/bin/tunneltest name echo.test", 30_000)).toMatch(/^name: /);
     if (process.env.TUNNEL_SHOW) console.log(`refused at once: a connection ${t1 - t0} ms, a name ${Date.now() - t1} ms`);
     expect(t1 - t0).toBeLessThan(3000);
+    expect(await s.run("/bin/tunneltest echo fd00:9::1 7 10", 30_000)).toMatch(/^echo: connect: Network unreachable/);
+    expect(peer.seen.destinations6.size).toBe(1);
     expect([resolves() - asked, peer.seen.questions.length - questions]).toEqual([0, 0]);
     expect(s.host.logs.some((l) => /10\.9\.0\.1 is in the tunnel's AllowedIPs, and the tunnel is not working/.test(l))).toBe(true);
     peer.silent = false;
@@ -245,7 +264,17 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(await s.run("/bin/tunneltest echo 192.0.2.10 7 100000", 30_000)).toMatch(/^echo ok 100000 /);
     expect(await s.run("/bin/tunneltest udp 198.51.100.7 7", 30_000)).toMatch(/^udp echo ok \d+ us from 198\.51\.100\.7:7\n/);
     expect(await s.run(`/bin/tunneltest echo 127.0.0.1 ${servers.tcp} 1000`, 30_000)).toMatch(/^echo ok 1000 /);
+    expect(await s.run("/bin/tunneltest udp 2001:db8::7 7", 30_000)).toMatch(/^udp echo ok \d+ us from \[2001:db8::7\]:7\n/);
     expect([...peer.seen.destinations].sort()).toEqual(["10.9.0.1", "192.0.2.10", "198.51.100.7"]);
+    // Without an IPv6 range, IPv6 is refused (said once), never sent outside; a program's HTTP request too (the browser's, which the tunnel cannot carry).
+    expect(await tunnel.setConfigAsync({ ...config, dns: [], allowedIps: [{ ip: v4("0.0.0.0"), bits: 0 }] })).toEqual({ ok: true, value: undefined });
+    const udp6 = await net.createSocketAsync(true, "datagram");
+    if (!udp6.ok) throw new Error(udp6.error);
+    const to6 = { ip: Uint8Array.of(0x20, 1, 0xd, 0xb8, ...new Uint8Array(11), 1), port: 7 };
+    for (let i = 0; i < 2; i++) expect(await udp6.value.sendToAsync(Uint8Array.of(1), to6, false)).toEqual({ ok: false, error: "network-unreachable" });
+    expect(s.host.logs.filter((l) => l.includes("IPv6 destinations are refused while the tunnel is on")).length).toBe(1);
+    for (const url of ["http://192.0.2.10/", "http://[2001:db8::1]/"]) expect(await net.httpRequestAsync({ method: "GET", url, headers: [], body: new Uint8Array(0), timeoutMs: 5000 })).toEqual({ ok: false, error: "network-unreachable" });
+    expect(s.host.logs.some((l) => l.includes("a program's HTTP request to 192.0.2.10 is refused: the address is in the tunnel's AllowedIPs"))).toBe(true);
     await tunnel.clearAsync();
     expect(await tunnel.statusAsync()).toMatchObject({ state: "none" });
     await expect.poll(tunneldPid, { timeout: 10_000 }).toBe(undefined);

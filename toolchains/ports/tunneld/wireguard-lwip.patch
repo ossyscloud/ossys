@@ -132,7 +132,45 @@
  	uint32_t local_index; // This is the index we generated for our end
 --- a/src/wireguardif.c
 +++ b/src/wireguardif.c
-@@ -78,13 +78,18 @@
+@@ -53,7 +53,27 @@
+ 	peer->port = port;
+ }
+ 
+-static struct wireguard_peer *peer_lookup_by_allowed_ip(struct wireguard_device *device, const ip4_addr_t *ipaddr) {
++// OSSys: whether an address is in an allowed prefix, of either family (an IPv4 address never matches an IPv6 prefix, nor
++// the reverse; lwIP's ip_addr_netcmp compares IPv6 by /64 alone).
++static bool wireguardif_in_prefix(const ip_addr_t *ip, const ip_addr_t *net, const ip_addr_t *mask) {
++	if (IP_GET_TYPE(ip) != IP_GET_TYPE(net) || IP_GET_TYPE(net) != IP_GET_TYPE(mask)) {
++		return false;
++	}
++#if LWIP_IPV6
++	if (IP_IS_V6(ip)) {
++		int i;
++		for (i = 0; i < 4; i++) {
++			if ((ip_2_ip6(ip)->addr[i] & ip_2_ip6(mask)->addr[i]) != (ip_2_ip6(net)->addr[i] & ip_2_ip6(mask)->addr[i])) {
++				return false;
++			}
++		}
++		return true;
++	}
++#endif
++	return ip4_addr_netcmp(ip_2_ip4(ip), ip_2_ip4(net), ip_2_ip4(mask));
++}
++
++static struct wireguard_peer *peer_lookup_by_allowed_ip(struct wireguard_device *device, const ip_addr_t *ipaddr) {
+ 	struct wireguard_peer *result = NULL;
+ 	struct wireguard_peer *tmp;
+ 	int x;
+@@ -62,7 +82,7 @@
+ 		tmp = &device->peers[x];
+ 		if (tmp->valid) {
+ 			for (y=0; y < WIREGUARD_MAX_SRC_IPS; y++) {
+-				if ((tmp->allowed_source_ips[y].valid) && ip_addr_netcmp(ipaddr, &tmp->allowed_source_ips[y].ip, &tmp->allowed_source_ips[y].mask)) {
++				if ((tmp->allowed_source_ips[y].valid) && wireguardif_in_prefix(ipaddr, &tmp->allowed_source_ips[y].ip, &tmp->allowed_source_ips[y].mask)) {
+ 					result = tmp;
+ 					break;
+ 				}
+@@ -78,16 +98,21 @@
  
  static err_t wireguardif_peer_output(struct netif *netif, struct pbuf *q, struct wireguard_peer *peer) {
  	struct wireguard_device *device = (struct wireguard_device *)netif->state;
@@ -146,16 +184,80 @@
 +	return wireguardif_outer_output(q);
  }
  
- static err_t wireguardif_device_output(struct wireguard_device *device, struct pbuf *q, const ip4_addr_t *ipaddr, u16_t port) {
+-static err_t wireguardif_device_output(struct wireguard_device *device, struct pbuf *q, const ip4_addr_t *ipaddr, u16_t port) {
 -	return udp_sendto(device->udp_pcb, q, ipaddr, port);
++static err_t wireguardif_device_output(struct wireguard_device *device, struct pbuf *q, const ip_addr_t *ipaddr, u16_t port) {
 +	LWIP_UNUSED_ARG(device);
 +	LWIP_UNUSED_ARG(ipaddr);
 +	LWIP_UNUSED_ARG(port);
 +	return wireguardif_outer_output(q);
  }
  
- static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr, struct wireguard_peer *peer) {
-@@ -750,6 +755,26 @@
+-static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr, struct wireguard_peer *peer) {
++static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, const ip_addr_t *ipaddr, struct wireguard_peer *peer) {
+ 	// The LWIP IP layer wants to send an IP packet out over the interface - we need to encrypt and send it to the peer
+ 	struct message_transport_data *hdr;
+ 	struct pbuf *pbuf;
+@@ -187,7 +212,7 @@
+ 
+ // This is used as the output function for the Wireguard netif
+ // The ipaddr here is the one inside the VPN which we use to lookup the correct peer/endpoint
+-static err_t wireguardif_output(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr) {
++static err_t wireguardif_output_ip(struct netif *netif, struct pbuf *q, const ip_addr_t *ipaddr) {
+ 	struct wireguard_device *device = (struct wireguard_device *)netif->state;
+ 	// Send to peer that matches dest IP
+ 	struct wireguard_peer *peer = peer_lookup_by_allowed_ip(device, ipaddr);
+@@ -198,6 +223,20 @@
+ 	}
+ }
+ 
++// OSSys: lwIP's output for each family, through the one above.
++static err_t wireguardif_output(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr) {
++	ip_addr_t a;
++	ip_addr_copy_from_ip4(a, *ipaddr);
++	return wireguardif_output_ip(netif, q, &a);
++}
++#if LWIP_IPV6
++static err_t wireguardif_output_ip6(struct netif *netif, struct pbuf *q, const ip6_addr_t *ipaddr) {
++	ip_addr_t a;
++	ip_addr_copy_from_ip6(a, *ipaddr);
++	return wireguardif_output_ip(netif, q, &a);
++}
++#endif
++
+ static void wireguardif_send_keepalive(struct wireguard_device *device, struct wireguard_peer *peer) {
+ 	// Send a NULL packet as a keep-alive
+ 	wireguardif_output_to_peer(device->netif, NULL, NULL, peer);
+@@ -322,7 +361,7 @@
+ 								ip_addr_copy_from_ip4(src_ip, iphdr->src);
+ 								for (x=0; x < WIREGUARD_MAX_SRC_IPS; x++) {
+ 									if (peer->allowed_source_ips[x].valid) {
+-										if (ip_addr_netcmp(&src_ip, &peer->allowed_source_ips[x].ip, &peer->allowed_source_ips[x].mask)) {
++										if (wireguardif_in_prefix(&src_ip, &peer->allowed_source_ips[x].ip, &peer->allowed_source_ips[x].mask)) {
+ 											src_ok = true;
+ 											header_len = PP_NTOHS(IPH_LEN(iphdr));
+ 											break;
+@@ -335,11 +374,14 @@
+ 							if ((IP_HDR_GET_VERSION(pbuf->payload) == 6) && (pbuf->tot_len >= IP6_HLEN)) {
+ 								struct ip6_hdr *ip6hdr = (struct ip6_hdr *)pbuf->payload;
+ 								ip_addr_copy_from_ip6_packed(src_ip, ip6hdr->src);
+-								// match src_ip against the peer's IPv6 allowed prefixes, then:
+-								header_len = IP6H_PLEN(ip6hdr) + IP6_HLEN;
+-
+-								// TODO: IPV6 support for route filtering - drop everything until support is added
+-								src_ok = false;
++								// OSSys: the source must be in the peer's IPv6 AllowedIPs, as an IPv4 one in its IPv4 ones.
++								for (x=0; x < WIREGUARD_MAX_SRC_IPS; x++) {
++									if (peer->allowed_source_ips[x].valid && wireguardif_in_prefix(&src_ip, &peer->allowed_source_ips[x].ip, &peer->allowed_source_ips[x].mask)) {
++										src_ok = true;
++										header_len = IP6H_PLEN(ip6hdr) + IP6_HLEN;
++										break;
++									}
++								}
+ 							}
+ #endif /* LWIP_IPV6 */
+ 							if (header_len <= pbuf->tot_len) {
+@@ -750,6 +792,26 @@
  }
  
  
@@ -182,7 +284,7 @@
  err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t *peer_index) {
  	LWIP_ASSERT("netif != NULL", (netif != NULL));
  	LWIP_ASSERT("state != NULL", (netif->state != NULL));
-@@ -939,17 +964,17 @@
+@@ -939,17 +1001,17 @@
  		if (wireguard_base64_decode(init_data->private_key, private_key, &private_key_len)
  				&& (private_key_len == WIREGUARD_PRIVATE_KEY_LEN)) {
  
@@ -208,7 +310,17 @@
  						device->udp_pcb = udp;
  						// Per-wireguard netif/device setup
  						if (wireguard_device_init(device, private_key)) {
-@@ -968,8 +993,6 @@
+@@ -961,6 +1023,9 @@
+ 							netif->name[0] = 'w';
+ 							netif->name[1] = 'g';
+ 							netif->output = wireguardif_output;
++#if LWIP_IPV6
++							netif->output_ip6 = wireguardif_output_ip6;
++#endif
+ 							netif->linkoutput = NULL;
+ 							netif->hwaddr_len = 0;
+ 							netif->mtu = WIREGUARDIF_MTU;
+@@ -968,8 +1033,6 @@
  							// NETIF_FLAG_LINK_UP is automatically set/cleared when at least one peer is connected
  							netif->flags = 0;
  
@@ -217,7 +329,7 @@
  							// Start a periodic timer for this wireguard device
  							sys_timeout(WIREGUARDIF_TIMER_MSECS, wireguardif_tmr, device);
  
-@@ -977,19 +1000,12 @@
+@@ -977,19 +1040,12 @@
  						} else {
  							mem_free(device);
  							device = NULL;
@@ -237,6 +349,21 @@
  			}
  		} else {
  			result = ERR_ARG;
+@@ -1008,11 +1064,11 @@
+ 	memset(peer, 0, sizeof(struct wireguardif_peer));
+ 	// Caller must provide 'public_key'
+ 	peer->public_key = NULL;
+-	ip4_addr_set_any(&peer->endpoint_ip);
++	ip_addr_set_zero_ip4(&peer->endpoint_ip);
+ 	peer->endport_port = WIREGUARDIF_DEFAULT_PORT;
+ 	peer->keep_alive = WIREGUARDIF_KEEPALIVE_DEFAULT;
+-	ip4_addr_set_any(&peer->allowed_ip);
+-	ip4_addr_set_any(&peer->allowed_mask);
++	ip_addr_set_zero_ip4(&peer->allowed_ip);
++	ip_addr_set_zero_ip4(&peer->allowed_mask);
+ 	memset(peer->greatest_timestamp, 0, sizeof(peer->greatest_timestamp));
+ 	peer->preshared_key = NULL;
+ }
 --- a/src/wireguardif.h
 +++ b/src/wireguardif.h
 @@ -116,6 +116,15 @@

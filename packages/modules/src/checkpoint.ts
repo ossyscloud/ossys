@@ -67,7 +67,7 @@ type Saved =
 
 type Lost = { pid: number; ppid: number; pgid: number; sid: number; args: string[] };
 /** The stand-in's image, taken once by a freeze that leaves something out (`standIn`), and its program. */
-type StandIn = { program: string; hash: string; image: Image };
+type StandIn = { program: string; hash: string; image: Image; root?: number };
 
 /** A frozen process's memory as it was handed over, to be kept (`keep`) once the snapshot is written. */
 class Raw {
@@ -111,7 +111,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.11.6", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.11.7", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-p] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -p: its pages in packs in <file>.packs, only those changed since the last written there added. -t: how long each has to come to a wait.", trusted: true },
@@ -311,7 +311,9 @@ function standIn(ctx: Ctx, hooks: CheckpointHooks): Promise<StandIn | string> {
       for (const h of f.value.handles) void ctx.client.wrap(h.type, h.handle).dropAsync().catch(() => {});
       hooks.release(f.value.state.pid, false);
       const { hash } = f.value.state;
-      return { program: STAND_IN, hash, image: { ...f.value.image, memory: new Raw(f.value.image.memory, hash, STAND_IN, `standin ${hash}`) } as Image };
+      // (Its root directory's handle, as it had it: given it again at the thaw, which a POSIX program needs to start.)
+      const root = f.value.state.preopens.find((p) => p.name === "/")?.handle;
+      return { program: STAND_IN, hash, image: { ...f.value.image, memory: new Raw(f.value.image.memory, hash, STAND_IN, `standin ${hash}`) } as Image, ...(root ? { root } : {}) };
     } finally {
       await child.value.killAsync(9).catch(() => {});
       await child.value.waitAsync().catch(() => {});
@@ -747,14 +749,14 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
   const refs = new Map<number, Reference>();
   const ok = new Set<number>();
   // (The stand-in for those left out: its program read once, the first time a tree has any.)
-  let stand: { image: Image; ref: Reference | null; program: Uint8Array } | null = null;
+  let stand: { image: Image; ref: Reference | null; program: Uint8Array; root?: number } | null = null;
   const standing = async (s?: StandIn): Promise<string> => {
     const bytes = s ? await readFile(dir, s.program).catch(() => null) : null;
     if (!s || !bytes || await sha256(bytes) !== s.hash) return `the stand-in for the programs left out (${s?.program ?? STAND_IN}) is not there as it was`;
     const kept = s.image.memory as KeptMemory, ref = kept.program === undefined ? null : referenceOf(s.hash, bytes);
     const not = await unmatched(kept, ref);
     if (not) return `the stand-in for the programs left out: ${not}`;
-    stand = { image: s.image, ref, program: bytes };
+    stand = { image: s.image, ref, program: bytes, ...(s.root ? { root: s.root } : {}) };
     return "";
   };
   for (const t of snap.trees) {
@@ -881,13 +883,14 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
     // Those left out first, as stand-ins that do nothing (stopped, holding nothing, their stop already told), so that
     // each parent finds its child there; hung up once the tree is made, the parent hears of it as of any child's end.
     for (const l of t.lost ?? []) {
-      const { image, ref, program } = stand!;
+      const { image, ref, program, root: n } = stand!;
+      // (Given the root directory, as it had it when its image was taken: without one it would trap at once.)
       const state: ProcessState = {
-        pid: l.pid, ppid: l.ppid, pgid: l.pgid, sid: l.sid, name: l.args[0] ?? STAND_IN, args: l.args, detached: false, env: [], stdio: [], preopens: [], hash: snap.standIn!.hash,
+        pid: l.pid, ppid: l.ppid, pgid: l.pgid, sid: l.sid, name: l.args[0] ?? STAND_IN, args: l.args, detached: false, env: [], stdio: [], preopens: n ? [{ name: "/", handle: n }] : [], hash: snap.standIn!.hash,
         caught: 0, ignored: 0, blocked: 0, caughtHigh: 0, ignoredHigh: 0, blockedHigh: 0, noChildWait: false, pending: 0, origins: [], queue: [],
         stopped: true, stopSignal: 19, stopReported: true, continuedUnreported: false, started: Date.now(), cpu: 0, childUser: 0, childSystem: 0,
       };
-      const r = await hooks.thaw({ state, image: { ...image, memory: whole(image.memory as KeptMemory, ref) }, program, handles: [] });
+      const r = await hooks.thaw({ state, image: { ...image, memory: whole(image.memory as KeptMemory, ref) }, program, handles: n ? [[n, (dir as unknown as Stub).handle]] : [] });
       if (!r.ok) { ok.delete(t.root); trees.find((x) => x.root === t.root)!.why = `pid ${l.pid}: ${r.error}`; break; }
       thawed.push(l.pid);
     }

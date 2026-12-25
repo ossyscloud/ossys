@@ -125,7 +125,13 @@ export class Tunnel implements Transport {
   readonly #local: NetLocalImpl;
   readonly #config: TunnelTunnelConfig;
   readonly #routes: Route[];
-  readonly #address: Uint8Array;
+  /** AllowedIPs has 0.0.0.0/0: every address is the tunnel's (a name is refused even when it cannot be looked up). */
+  readonly #everything: boolean;
+  /** 0.0.0.0/0 and no IPv6 range: every IPv6 destination is routed here to be refused, never sent outside the tunnel. */
+  readonly #allV6: boolean;
+  /** The tunnel's IPv4 and IPv6 addresses (the first of each family in Address; either may be absent, not both). */
+  readonly #address: Uint8Array | null;
+  readonly #address6: Uint8Array | null;
   /** The endpoint's address, once known: never routed into the tunnel (its own packets go to it outside). */
   #endpointIp: Uint8Array | null;
   #on = true;
@@ -142,8 +148,9 @@ export class Tunnel implements Transport {
     if (!key(config.privateKey)) return "the private key must be 32 bytes";
     if (!key(config.publicKey)) return "the peer's public key must be 32 bytes";
     if (config.presharedKey.length && !key(config.presharedKey)) return "the preshared key must be 32 bytes";
-    const v4 = config.addresses.find((a) => a.ip.length === 4 && a.bits <= 32);
-    if (!v4) return "the tunnel needs an IPv4 address (Address); IPv6 inside the tunnel is not built yet";
+    if (config.addresses.some((a) => (a.ip.length !== 4 && a.ip.length !== 16) || a.bits > a.ip.length * 8)) return "an Address entry is not an address with a prefix";
+    const v4 = config.addresses.find((a) => a.ip.length === 4), v6 = config.addresses.find((a) => a.ip.length === 16);
+    if (!v4 && !v6) return "the tunnel needs an address (Address)";
     if (config.mtu && (config.mtu < 1280 || config.mtu > 1420)) return "the MTU must be from 1280 to 1420";
     if (!hostPort(config.endpoint)) return "the endpoint must be host:port";
     if (!config.allowedIps.length) return "no AllowedIPs";
@@ -152,15 +159,18 @@ export class Tunnel implements Transport {
     if (config.dns.some((d) => d.length !== 4 && d.length !== 16)) return "a DNS entry is not an address";
     if (config.dns.length > 16 || config.addresses.length > 16) return "at most 16 addresses and 16 DNS servers";
     if (config.endpoint.length > 261) return "the endpoint is too long for a host name and port";
-    return new Tunnel(config, host, local, v4.ip);
+    return new Tunnel(config, host, local, v4?.ip ?? null, v6?.ip ?? null);
   }
 
-  private constructor(config: TunnelTunnelConfig, host: TunnelHost, local: NetLocalImpl, address: Uint8Array) {
+  private constructor(config: TunnelTunnelConfig, host: TunnelHost, local: NetLocalImpl, address: Uint8Array | null, address6: Uint8Array | null) {
     this.#config = { ...config, privateKey: config.privateKey.slice(), presharedKey: config.presharedKey.slice() };
     this.#host = host;
     this.#local = local;
     this.#address = address;
+    this.#address6 = address6;
     this.#routes = config.allowedIps.map((a) => ({ net: a.ip.slice(), bits: a.bits }));
+    this.#everything = this.#routes.some((r) => r.net.length === 4 && r.bits === 0);
+    this.#allV6 = this.#everything && !this.#routes.some((r) => r.net.length === 16);
     this.#endpointIp = parseIp(hostPort(config.endpoint)!.host);
   }
 
@@ -174,20 +184,59 @@ export class Tunnel implements Transport {
   /** The configuration, as kept (keys and all: for the sealed store alone). */
   get config(): TunnelTunnelConfig { return this.#config; }
   get on(): boolean { return this.#on; }
-  /** Whether names are looked up through the tunnel: while it is on and its configuration names DNS servers. */
-  get resolves(): boolean { return this.#on && this.#config.dns.some((d) => d.length === 4); }
+  /** Whether names are looked up through the tunnel: while it is on and its configuration names DNS servers it can reach. */
+  get resolves(): boolean { return this.#on && this.#config.dns.some((d) => d.length === 4 || this.carries6); }
+  /** Whether IPv6 goes through the tunnel: it has an IPv6 address and AllowedIPs an IPv6 range (else IPv6 routed here is refused). */
+  get carries6(): boolean { return this.#address6 !== null && !this.#allV6 && this.#routes.some((r) => r.net.length === 16); }
 
   /**
    * Whether a connection to `ip` goes through the tunnel: in AllowedIPs while the tunnel is on. Never the machine's
    * own addresses (127.0.0.0/8, ::1, the any-address), whatever AllowedIPs says. An IPv6 address there is routed
-   * here to be refused (IPv6 inside the tunnel is not built): never sent outside the tunnel.
+   * here, carried when the tunnel has an IPv6 Address (`carries6`), else refused: never sent outside the tunnel; every
+   * IPv6 address is routed here to be refused while AllowedIPs has 0.0.0.0/0 and no IPv6 range (a full tunnel would
+   * otherwise leave IPv6 outside it).
    */
   routes(ip: Uint8Array): boolean {
     if (!this.#on) return false;
     if (ip.length === 4 ? ip[0] === 127 || ip.every((b) => b === 0) : ip.every((b, i) => b === (i === 15 ? 1 : 0)) || ip.every((b) => b === 0)) return false;
     if (this.#endpointIp && sameIp(ip, this.#endpointIp)) return false;
-    return this.#routes.some((r) => inPrefix(ip, r));
+    return (ip.length === 16 && this.#allV6) || this.#routes.some((r) => inPrefix(ip, r));
   }
+
+  /** The refusal of an IPv6 destination routed here that the tunnel cannot carry, logged once. */
+  refuse6<T>(): Result<T, NetError> {
+    if (!this.#told6) this.#host.log(`tunnel: IPv6 destinations ${this.#allV6 ? "are refused while the tunnel is on (AllowedIPs has 0.0.0.0/0 and no IPv6 range)" : "in AllowedIPs are refused, as the tunnel has no IPv6 Address"}: they are never sent outside it`);
+    this.#told6 = true;
+    return err("network-unreachable");
+  }
+  #told6 = false;
+
+  /**
+   * Whether a program's HTTP request (Net's http-request, an upload, a kept download: carried by the browser, which the
+   * tunnel cannot carry) to `url` is refused: its host is, or is looked up as, an address the tunnel carries, or its name
+   * cannot be looked up. Looked up through the tunnel's DNS or the relay, never the browser alone, whose lookups are
+   * HTTP requests themselves (the service Fetch's); with neither the tunnel cannot be working, and a name is refused only
+   * under 0.0.0.0/0. Each refusal logged once, as a WebSocket's is. OSSys's own requests (the image, the gate, storage,
+   * updates) are the page's and its modules', which never come here.
+   */
+  async refusesFetch(url: string, resolve: (name: string) => Promise<Result<Uint8Array[], NetError>>): Promise<boolean> {
+    if (!this.#on) return false;
+    let host: string;
+    try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return false; }
+    const ip = parseIp(host);
+    let found: Result<Uint8Array[], NetError> | null = ip ? ok([ip.length === 16 && ip.subarray(0, 12).every((b, i) => b === (i < 10 ? 0 : 0xff)) ? ip.slice(12) : ip]) : null;
+    if (!found && !this.resolves) {
+      const t = await this.#host.transport();
+      if (!t.ok || t.value.kind !== "relay") found = this.#everything ? err("network-unreachable") : ok([]);
+    }
+    found ??= await resolve(host);
+    if (found.ok && !found.value.some((a) => this.routes(a))) return false;
+    const line = `a program's HTTP request to ${host} is refused: ${found.ok ? "the address is in the tunnel's AllowedIPs, and HTTP requests carried by the browser do not go through the tunnel" : `its name could not be looked up${this.resolves ? " through the tunnel" : ""}, so it may be an address the tunnel carries`}`;
+    if (!this.#told.has(line)) this.#host.log(line);
+    this.#told.add(line);
+    return true;
+  }
+  readonly #told = new Set<string>();
 
   #fail(message: string): void {
     this.#problem = message;
@@ -222,8 +271,9 @@ export class Tunnel implements Transport {
       wire = new Wire(c.value.end);
       const lines = [`private ${b64(this.#config.privateKey)}`, `public ${b64(this.#config.publicKey)}`,
         ...(this.#config.presharedKey.length ? [`psk ${b64(this.#config.presharedKey)}`] : []),
-        `address ${formatIp(this.#address)}/32`, `mtu ${this.#config.mtu || 1420}`, `keepalive ${this.#config.keepalive}`,
-        ...this.#routes.filter((r) => r.net.length === 4).map((r) => `allowed ${prefixText(r)}`), `endpoint ${formatIp(ip)}:${at.port}`];
+        ...(this.#address ? [`address ${formatIp(this.#address)}/32`] : []), ...(this.carries6 ? [`address ${formatIp(this.#address6!)}/128`] : []),
+        `mtu ${this.#config.mtu || 1420}`, `keepalive ${this.#config.keepalive}`,
+        ...this.#routes.filter((r) => r.net.length === 4 || this.carries6).map((r) => `allowed ${prefixText(r)}`), `endpoint ${formatIp(ip)}:${at.port}`];
       const configText = utf8.encode(`${lines.join("\n")}\n`);
       wire.write("C", configText);
       configText.fill(0);
@@ -324,11 +374,11 @@ export class Tunnel implements Transport {
   }
 
   async openStream(remote: Endpoint, events: StreamEvents): Promise<Result<{ conn: StreamConn; local: Endpoint }, NetError>> {
-    if (remote.ip.length !== 4) { this.#host.log("tunnel: IPv6 inside the tunnel is not built yet: refused, not sent outside it"); return err("network-unreachable"); }
+    if (remote.ip.length !== 4 ? !this.carries6 : !this.#address) return remote.ip.length !== 4 ? this.refuse6() : err("network-unreachable");
     const w = await this.#ask("T", `${formatIp(remote.ip)} ${remote.port}`);
     if (!w.ok) { this.#refused(formatIp(remote.ip)); return w; }
     const f = await w.value.read();
-    if (f?.type === "K") return ok({ conn: new Tunnelled(w.value, events), local: { ip: this.#address, port: 0 } });
+    if (f?.type === "K") return ok({ conn: new Tunnelled(w.value, events), local: { ip: (remote.ip.length === 4 ? this.#address : this.#address6)!, port: 0 } });
     w.value.close();
     // (A connection that fails is the program's to hear of, not the tunnel's state: logged, not kept as its problem.)
     if (f?.type === "E") { const e = this.#heard(f.bytes); if (e.message) this.#host.log(`tunnel: ${formatIp(remote.ip)}:${remote.port}: ${e.message}`); return err(e.error); }
@@ -350,19 +400,19 @@ export class Tunnel implements Transport {
   }
   #lastRefusal = "";
 
-  /** A UDP socket inside the tunnel (IPv4: an IPv6 destination is refused by `send`, never sent outside). */
-  async openDatagram(_ipv6: boolean, _localPort: number, events: DatagramEvents): Promise<Result<{ conn: DatagramConn; local: Endpoint }, NetError>> {
+  /** A UDP socket inside the tunnel, both families (an IPv6 destination it cannot carry is refused before: never sent outside). */
+  async openDatagram(ipv6: boolean, _localPort: number, events: DatagramEvents): Promise<Result<{ conn: DatagramConn; local: Endpoint }, NetError>> {
     const w = await this.#ask("U", "");
     if (!w.ok) { this.#refused("UDP"); return w; }
     const f = await w.value.read();
     if (f?.type !== "K") { w.value.close(); return err(f?.type === "E" ? said(f.bytes).error : "network-down"); }
     const conn = new TunnelDatagrams(w.value, events, (bytes) => this.#heard(bytes));
-    return ok({ conn, local: { ip: this.#address, port: Number(text.decode(f.bytes)) || 0 } });
+    return ok({ conn, local: { ip: (ipv6 && this.#address6) || this.#address || this.#address6!, port: Number(text.decode(f.bytes)) || 0 } });
   }
 
   /**
-   * The addresses of a name, asked of the configuration's DNS servers through the tunnel (IPv4's alone: IPv6 inside
-   * the tunnel is not built, so an AAAA answer could only be refused). Two tries of each server, 2 s each.
+   * The addresses of a name, asked of the configuration's DNS servers through the tunnel: A, and AAAA while the tunnel
+   * carries IPv6 (an IPv6 address it could not carry would only be refused). Two tries of each server, 2 s each.
    */
   async resolve(name: string): Promise<Result<Uint8Array[], NetError>> {
     let answered: ((r: Result<Uint8Array[], NetError> | null) => void) | null = null;
@@ -372,20 +422,28 @@ export class Tunnel implements Transport {
       closed: (e) => answered?.(err(e ?? "name-unavailable")),
     });
     if (!d.ok) return err(d.error === "network-unreachable" || d.error === "network-down" ? "name-unavailable" : d.error);
+    const ask = async (server: Uint8Array, type: number): Promise<Result<Uint8Array[], NetError> | null> => {
+      for (let tries = 0; tries < 2; tries++) {
+        id = crypto.getRandomValues(new Uint16Array(1))[0]!;
+        const query = buildQuery(id, name, type);
+        const r = await new Promise<Result<Uint8Array[], NetError> | null>((resolve) => {
+          answered = resolve;
+          setTimeout(() => resolve(null), 2000);
+          d.value.conn.send(query, { ip: server, port: 53 });
+        });
+        if (r) return r;
+      }
+      return null;
+    };
     try {
-      for (const server of this.#config.dns.filter((s) => s.length === 4)) {
-        for (let tries = 0; tries < 2; tries++) {
-          id = crypto.getRandomValues(new Uint16Array(1))[0]!;
-          if (name.split(".").some((l) => l.length > 63)) return err("no-name");
-          const query = buildQuery(id, name, TYPE.A);
-          const r = await new Promise<Result<Uint8Array[], NetError> | null>((resolve) => {
-            answered = resolve;
-            setTimeout(() => resolve(null), 2000);
-            d.value.conn.send(query, { ip: server, port: 53 });
-          });
-          if (r && (r.ok || r.error === "no-name")) return r;
-          if (r) break; // (this server failed: the next)
-        }
+      if (name.split(".").some((l) => l.length > 63)) return err("no-name");
+      for (const server of this.#config.dns.filter((s) => s.length === 4 || this.carries6)) {
+        const a = await ask(server, TYPE.A);
+        if (!a || !(a.ok || a.error === "no-name")) continue; // (this server failed: the next)
+        // (AAAA too, unless the name does not exist at all.)
+        const aaaa = this.carries6 && a.ok ? await ask(server, TYPE.AAAA) : null;
+        const all = [...(a.ok ? a.value : []), ...(aaaa?.ok ? aaaa.value : [])];
+        return all.length ? ok(all) : err("no-name");
       }
       this.#host.log(`tunnel: no DNS server through the tunnel answered for ${name}${this.#problem ? ` (${this.#problem})` : ""}`);
       return err("name-unavailable");
@@ -395,7 +453,8 @@ export class Tunnel implements Transport {
   }
 
   async echo(_host: string, ip: Uint8Array | null, sequence: number, size: number, timeoutMs: number): Promise<Result<NetEchoReply, NetError>> {
-    if (!ip || ip.length !== 4) return err("network-unreachable");
+    if (!ip) return err("network-unreachable");
+    if (ip.length === 16 ? !this.carries6 : !this.#address) return ip.length === 16 ? this.refuse6() : err("network-unreachable");
     const w = await this.#ask("I", `${formatIp(ip)} ${sequence} ${Math.min(size, 1400)} ${timeoutMs}`);
     if (!w.ok) { this.#refused(formatIp(ip)); return w; }
     const f = await w.value.read();
@@ -503,7 +562,7 @@ class Tunnelled implements StreamConn {
   }
 }
 
-/** A UDP socket inside the tunnel: each D frame one datagram, the other end's address and port before the data. */
+/** A UDP socket inside the tunnel: each D frame one datagram, the other end's address (its length first) and port before the data. */
 class TunnelDatagrams implements DatagramConn {
   readonly #wire: Wire;
   #closed = false;
@@ -514,19 +573,21 @@ class TunnelDatagrams implements DatagramConn {
       for (;;) {
         const f = await wire.read();
         if (this.#closed) return;
-        if (f?.type === "D" && f.bytes.length >= 6) events.datagram(f.bytes.slice(6), { ip: f.bytes.slice(0, 4), port: (f.bytes[4]! << 8) | f.bytes[5]! });
+        const n = f?.type === "D" ? f.bytes[0]! : 0;
+        if ((n === 4 || n === 16) && f!.bytes.length >= 3 + n) events.datagram(f!.bytes.slice(3 + n), { ip: f!.bytes.slice(1, 1 + n), port: (f!.bytes[1 + n]! << 8) | f!.bytes[2 + n]! });
         else if (f?.type !== "D") { this.close(); events.closed(f?.type === "E" ? heard(f.bytes).error : null); return; }
       }
     })();
   }
 
   send(data: Uint8Array, to: Endpoint): void {
-    if (this.#closed || to.ip.length !== 4) return; // (IPv6 inside the tunnel is not built: lost, never sent outside)
-    const frame = new Uint8Array(6 + data.length);
-    frame.set(to.ip);
-    frame[4] = to.port >> 8;
-    frame[5] = to.port & 0xff;
-    frame.set(data, 6);
+    if (this.#closed) return;
+    const n = to.ip.length, frame = new Uint8Array(3 + n + data.length);
+    frame[0] = n;
+    frame.set(to.ip, 1);
+    frame[1 + n] = to.port >> 8;
+    frame[2 + n] = to.port & 0xff;
+    frame.set(data, 3 + n);
     this.#wire.write("D", frame);
   }
 
@@ -539,7 +600,7 @@ class TunnelDatagrams implements DatagramConn {
 
 // ---- DNS through the tunnel ------------------------------------------------------------------------
 
-/** The IPv4 addresses in an answer to question `id`; null if it is not that answer. */
+/** The addresses (A and AAAA records) in an answer to question `id`; null if it is not that answer. */
 function parseDnsAnswer(m: Uint8Array, id: number): Result<Uint8Array[], NetError> | null {
   if (m.length < 12 || ((m[0]! << 8) | m[1]!) !== id || !(m[2]! & 0x80)) return null;
   const rcode = m[3]! & 0x0f;
@@ -561,10 +622,10 @@ function parseDnsAnswer(m: Uint8Array, id: number): Result<Uint8Array[], NetErro
     at = skipName(at);
     if (at + 10 > m.length) break;
     const type = (m[at]! << 8) | m[at + 1]!, length = (m[at + 8]! << 8) | m[at + 9]!;
-    if (type === 1 && length === 4 && at + 14 <= m.length) found.push(m.slice(at + 10, at + 14));
+    if (((type === 1 && length === 4) || (type === 28 && length === 16)) && at + 10 + length <= m.length) found.push(m.slice(at + 10, at + 10 + length));
     at += 10 + length;
   }
-  return found.length ? ok(found) : err("no-name");
+  return ok(found); // (none, for a name with no records of this type: the caller says "no-name" if no type has any)
 }
 
 // ---- A WireGuard configuration file ---------------------------------------------------------------
@@ -589,7 +650,7 @@ function prefixOf(text: string): TunnelPrefix | null {
 
 /**
  * A standard WireGuard configuration file ([Interface] and one [Peer]) as a configuration, with what was not used of it
- * (keys OSSys knows and does not use, unknown keys, IPv6 addresses for the tunnel, search domains), or what is wrong.
+ * (keys OSSys knows and does not use, unknown keys, search domains), or what is wrong.
  * `key` is the private key made by New key, for a file without a PrivateKey.
  */
 export function parseConf(textIn: string, key: Uint8Array | null): { config: TunnelTunnelConfig; notes: string[] } | string {
@@ -626,15 +687,13 @@ export function parseConf(textIn: string, key: Uint8Array | null): { config: Tun
         for (const a of list) {
           const p = prefixOf(a);
           if (!p) return `Address (line ${i + 1}): "${a}" is not an address`;
-          if (p.ip.length === 16) notes.push(`Address ${a} is not used: IPv6 inside the tunnel is not built yet (IPv6 destinations in AllowedIPs are refused, never sent outside it)`);
-          else config.addresses.push(p);
+          config.addresses.push(p);
         }
         break;
       case "dns":
         for (const a of list) {
           const ip = parseIp(a);
           if (!ip) notes.push(`DNS ${a} is not used: search domains are not kept`);
-          else if (ip.length === 16) notes.push(`DNS ${a} is not used: IPv6 inside the tunnel is not built yet`);
           else config.dns.push(ip);
         }
         break;
@@ -832,7 +891,9 @@ export function control(net: TunnelNet, local: NetLocalImpl) {
       const t = Tunnel.make(p.config, net, local);
       p.config.privateKey.fill(0);
       if (typeof t === "string") return err(t);
-      await t.setOn(false);
+      // (On if the tunnel it replaces was: swapped in one step, nothing awaited between, so no address either carries is
+      // ever routed outside meanwhile. Its handshake is made at the first use, as at a start from the kept configuration.)
+      await t.setOn(net.tunnel?.on ?? false, false);
       use(t);
       key?.fill(0);
       key = null;

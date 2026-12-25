@@ -1,9 +1,10 @@
 // A WireGuard peer for tests (ADR 0114), in Node: the responder's side of the handshake (Noise IKpsk2, as the
 // WireGuard paper and wireguard.com/protocol give it) on Node's OpenSSL (X25519, ChaCha20-Poly1305) and a BLAKE2s of
 // its own (RFC 7693: Node has no keyed BLAKE2s, which mac1 is), so a different implementation from tunneld's; and
-// inside the tunnel at `inner` (or at any address, as an exit to the internet would, with `exit`) the least of IPv4:
-// ICMP echo, a UDP echo and a TCP echo on port 7 (in order only, sent again from the first byte not acknowledged after
-// 300 ms), and DNS on port 53 answering the A records in `names`. Test code only.
+// inside the tunnel at `inner` and `inner6` (or at any address, as an exit to the internet would, with `exit`) the least
+// of IPv4 and IPv6: ICMP and ICMPv6 echo, a UDP echo and a TCP echo on port 7 (in order only, sent again from the first
+// byte not acknowledged after 300 ms), and DNS on port 53 answering the A records in `names` and the AAAA records in
+// `names6`. Test code only.
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes } from "node:crypto";
 import { createSocket, type Socket } from "node:dgram";
 
@@ -127,7 +128,7 @@ export class WgPeer {
   readonly keys = keyPair();
   readonly inner: Uint8Array;
   /** What it has seen: handshakes made, keepalives, echoes answered, TCP connections, and every inner destination. */
-  readonly seen = { handshakes: 0, keepalives: 0, echoes: 0, connections: 0, datagrams: 0, destinations: new Set<string>(), questions: [] as string[], largest: 0 };
+  readonly seen = { handshakes: 0, keepalives: 0, echoes: 0, connections: 0, datagrams: 0, destinations: new Set<string>(), destinations6: new Set<string>(), questions: [] as string[], largest: 0 };
   /** The MTU inside the tunnel: what it sends larger is cut into IPv4 fragments (and fragments it receives are put together). */
   mtu = 1420;
   readonly #fragments = new Map<number, { parts: Map<number, Buffer>; end: number }>();
@@ -137,6 +138,10 @@ export class WgPeer {
   exit = false;
   /** The names its DNS answers, with their IPv4 addresses. */
   readonly names = new Map<string, string>();
+  /** The names its DNS answers with IPv6 addresses (as 16 bytes). */
+  readonly names6 = new Map<string, Uint8Array>();
+  /** Its IPv6 address inside the tunnel, if it has one. */
+  readonly inner6: Uint8Array | null;
   /** The address the packet being answered was sent to: the replies' source. */
   #self: Uint8Array = new Uint8Array(4);
   readonly #socket: Socket;
@@ -148,10 +153,11 @@ export class WgPeer {
   readonly #timer: ReturnType<typeof setInterval>;
   port = 0;
 
-  constructor(initiatorPublic: Uint8Array, inner: string, psk: Uint8Array = new Uint8Array(32)) {
+  constructor(initiatorPublic: Uint8Array, inner: string, psk: Uint8Array = new Uint8Array(32), inner6: Uint8Array | null = null) {
     this.#initiator = initiatorPublic;
     this.#psk = psk;
     this.inner = Uint8Array.from(inner.split(".").map(Number));
+    this.inner6 = inner6;
     this.#socket = createSocket("udp4");
     this.#socket.on("message", (m, from) => this.#packet(new Uint8Array(m), from));
     this.#timer = setInterval(() => this.#resend(), 100);
@@ -243,7 +249,7 @@ export class WgPeer {
 
   /** An IP packet out, cut into fragments if it is larger than the MTU. */
   #out(p: Buffer): void {
-    if (p.length <= this.mtu) { this.#send(p); return; }
+    if (p.length <= this.mtu || p[0]! >> 4 === 6) { this.#send(p); return; }
     const body = p.subarray(20), step = (this.mtu - 20) & ~7, id = randomBytes(2).readUInt16BE(0);
     for (let at = 0; at < body.length; at += step) {
       const h = Buffer.from(p.subarray(0, 20)), piece = body.subarray(at, at + step);
@@ -276,6 +282,7 @@ export class WgPeer {
   }
 
   #ip(p: Buffer): void {
+    if (p[0]! >> 4 === 6) { this.#ip6(p); return; }
     if (p[0]! >> 4 !== 4 || p.length < 20) return;
     this.seen.largest = Math.max(this.seen.largest, p.length);
     if (p.readUInt16BE(6) & 0x3fff) { const whole = this.#reassemble(p); if (!whole) return; p = whole; }
@@ -284,14 +291,29 @@ export class WgPeer {
     this.seen.destinations.add([...dst].join("."));
     if (!this.exit && Buffer.compare(dst, this.inner) !== 0) return;
     this.#self = Uint8Array.from(dst);
-    const body = p.subarray(hl, total);
-    if (proto === 1 && body[0] === 8) {
+    this.#serve(proto, src, p.subarray(hl, total));
+  }
+
+  /** An IPv6 packet (no extension headers: test code), answered as IPv4's are. */
+  #ip6(p: Buffer): void {
+    if (p.length < 40) return;
+    const proto = p[6]!, src = p.subarray(8, 24), dst = p.subarray(24, 40);
+    this.seen.destinations6.add(Buffer.from(dst).toString("hex"));
+    if (!this.exit && (!this.inner6 || Buffer.compare(dst, this.inner6) !== 0)) return;
+    this.#self = Uint8Array.from(dst);
+    this.#serve(proto === 58 ? 1 : proto, Uint8Array.from(src), p.subarray(40, 40 + p.readUInt16BE(4)));
+  }
+
+  /** What came to `#self` from `src`: ICMP (or ICMPv6, given as 1) echo, DNS, the UDP and TCP echoes. */
+  #serve(proto: number, src: Uint8Array, body: Buffer): void {
+    const v6 = src.length === 16;
+    if (proto === 1 && body[0] === (v6 ? 128 : 8)) {
       const reply = Buffer.from(body);
-      reply[0] = 0;
+      reply[0] = v6 ? 129 : 0;
       reply.writeUInt16BE(0, 2);
-      reply.writeUInt16BE(checksum(reply), 2);
+      if (!v6) reply.writeUInt16BE(checksum(reply), 2);
       this.seen.echoes++;
-      this.#out(this.#ipv4(1, src, reply));
+      this.#out(this.#ipv4(v6 ? 58 : 1, src, reply));
     } else if (proto === 17 && body.readUInt16BE(2) === 53) {
       this.#dns(src, body);
     } else if (proto === 17 && body.readUInt16BE(2) === 7) {
@@ -310,15 +332,16 @@ export class WgPeer {
     const labels: string[] = [];
     let at = 12;
     while (at < q.length && q[at]) { labels.push(q.subarray(at + 1, at + 1 + q[at]!).toString()); at += 1 + q[at]!; }
-    const name = labels.join("."), question = q.subarray(12, at + 5);
-    this.seen.questions.push(name);
-    const ip = this.names.get(name);
+    const name = labels.join("."), question = q.subarray(12, at + 5), aaaa = q.readUInt16BE(at + 1) === 28;
+    this.seen.questions.push(aaaa ? `${name} AAAA` : name);
+    const v4 = this.names.get(name), v6 = this.names6.get(name), known = v4 !== undefined || v6 !== undefined;
+    const ip = aaaa ? v6 : v4 && Uint8Array.from(v4.split(".").map(Number));
     const head = Buffer.alloc(12);
     q.copy(head, 0, 0, 2);
-    head.writeUInt16BE(ip ? 0x8180 : 0x8183, 2);
+    head.writeUInt16BE(known ? 0x8180 : 0x8183, 2);
     head.writeUInt16BE(1, 4);
     head.writeUInt16BE(ip ? 1 : 0, 6);
-    const answer = ip ? cat(Uint8Array.of(0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4), Uint8Array.from(ip.split(".").map(Number))) : new Uint8Array(0);
+    const answer = ip ? cat(Uint8Array.of(0xc0, 12, 0, aaaa ? 28 : 1, 0, 1, 0, 0, 0, 60, 0, ip.length), ip) : new Uint8Array(0);
     const dns = cat(head, question, answer);
     const u = Buffer.alloc(8);
     u.writeUInt16BE(53, 0);
@@ -327,7 +350,21 @@ export class WgPeer {
     this.#send(this.#ipv4(17, src, cat(u, dns)));
   }
 
+  /** An IP packet to `to`: IPv4's, or IPv6's for an IPv6 address (with its checksums over the pseudo-header). */
   #ipv4(proto: number, to: Uint8Array, body: Uint8Array, from: Uint8Array = this.#self): Buffer {
+    if (to.length === 16) {
+      const h = Buffer.alloc(40);
+      h[0] = 0x60;
+      h.writeUInt16BE(body.length, 4);
+      h[6] = proto;
+      h[7] = 64;
+      Buffer.from(from).copy(h, 8);
+      Buffer.from(to).copy(h, 24);
+      const b = Buffer.from(body), at = proto === 6 ? 16 : proto === 17 ? 6 : 2;
+      b.writeUInt16BE(0, at);
+      b.writeUInt16BE(checksum(from, to, Uint8Array.of(0, 0, body.length >> 8, body.length & 0xff, 0, 0, 0, proto), b) || (proto === 17 ? 0xffff : 0), at);
+      return cat(h, b);
+    }
     const h = Buffer.alloc(20);
     h[0] = 0x45;
     h.writeUInt16BE(20 + body.length, 2);

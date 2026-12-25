@@ -2,8 +2,8 @@
 # tunnel: the WireGuard tunnel (ADR 0114), as Configure > Network shows it.
 #   tunnel [status]        how it stands: on or off, the last handshake, bytes each way, AllowedIPs, DNS
 #   tunnel up | down       turns it on (and makes the handshake now) or off (AllowedIPs go as without it)
-#   tunnel import <file>   reads a standard WireGuard configuration file and sets it, off until `tunnel up`;
-#                          says what of the file was not used
+#   tunnel import <file>   reads a standard WireGuard configuration file and sets it, on if the tunnel it
+#                          replaces was, else off until `tunnel up`; says what of the file was not used
 #   tunnel key             makes a new key pair here and prints its public key, for the server's [Peer]
 #   tunnel forget          forgets the configuration and its key
 # The configuration is the Net module's, kept sealed in this browser; no private key is ever printed.
@@ -57,7 +57,8 @@ try:
         text = None
         for n in notes:
             print(f"Note: {n}")
-        print("Imported. The tunnel is off: tunnel up turns it on.")
+        print("Imported. The tunnel is off: tunnel up turns it on." if t.status()["state"] == "off"
+              else "Imported. The tunnel is on, as the one it replaces was.")
     elif args == ["key"]:
         print(t.new_key())
         print("A new key pair: give this public key to the server (its [Peer] PublicKey). The private key stays here.")

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # tunneld (/bin/tunneld): the WireGuard tunnel the Net module hands connections to (ADR 0114), OSSys's own program
 # (tunneld.c beside this, BSD-3-Clause) built with three permissively licensed pieces, statically:
-#   lwIP 2.2.1 (BSD-3-Clause), TCP/IP: IPv4, TCP, UDP, raw sockets for ICMP, the DNS client (lwipopts.h, arch/cc.h);
+#   lwIP 2.2.1 (BSD-3-Clause), TCP/IP: IPv4 and IPv6, TCP, UDP, raw sockets for ICMP and ICMPv6, the DNS client
+#     (lwipopts.h, arch/cc.h);
 #   wireguard-lwip at a pinned commit (BSD-3-Clause; its blake2s.c from RFC 7693, Simplified BSD), WireGuard as an
 #     lwIP interface, changed by wireguard-lwip.patch: RFC 6479's replay window of 8192 in place of 32, its encrypted
-#     packets handed to the program in place of a UDP socket of lwIP's, 64 AllowedIPs, and X25519 and
+#     packets handed to the program in place of a UDP socket of lwIP's, 64 AllowedIPs, IPv6 inside the tunnel, and X25519 and
 #     (X)ChaCha20-Poly1305 from
 #   Monocypher 4.0.2 (CC0-1.0 or BSD-2-Clause), through wg-monocypher.h (OSSys's). wireguard-lwip's own X25519,
 #     ChaCha20 and Poly1305 are not compiled.
@@ -27,7 +28,7 @@ work="$ports/tunneld-build"
 rm -rf "$work" && mkdir -p "$work"
 L="$lwip/src"
 sources=("$here/tunneld.c" "$L"/core/{init,def,dns,inet_chksum,ip,mem,memp,netif,pbuf,raw,stats,sys,tcp,tcp_in,tcp_out,timeouts,udp}.c
-  "$L"/core/ipv4/*.c "$wg"/src/{wireguard,wireguardif,crypto}.c "$wg/src/crypto/refc/blake2s.c" "$mono/src/monocypher.c")
+  "$L"/core/ipv4/*.c "$L"/core/ipv6/*.c "$wg"/src/{wireguard,wireguardif,crypto}.c "$wg/src/crypto/refc/blake2s.c" "$mono/src/monocypher.c")
 export OSSYS_CC_NOASYNCIFY=1
 # (-Os: 156 KiB where -O2 made 233; the crypto is far from the limit either way.)
 quietly "$work/build.log" "$CC" -Os -flto -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--strip-all \
@@ -49,7 +50,8 @@ statically linked with:
   wireguard-lwip by Daniel Hope (https://github.com/smartalock/wireguard-lwip), commit $wg_commit,
     BSD-3-Clause (LICENSE.wireguard-lwip); its BLAKE2s is RFC 7693's (NOTICE.blake2s). Changed by OSSys
     (wireguard-lwip.patch): a replay window of 8192 packets (RFC 6479) in place of 32; encrypted packets handed to
-    the program, not to a UDP socket of lwIP's; 64 AllowedIPs; X25519 and (X)ChaCha20-Poly1305 from Monocypher (its
+    the program, not to a UDP socket of lwIP's; 64 AllowedIPs; IPv6 inside the tunnel (its AllowedIPs matched both
+    ways, lwIP's IPv6 output); X25519 and (X)ChaCha20-Poly1305 from Monocypher (its
     own are not built in).
     Source: $wg_url
     SHA-256: $wg_sha

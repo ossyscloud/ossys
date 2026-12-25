@@ -84,6 +84,10 @@ static bool relay(void) {
 
 static char *net_error(ossys_net_error_t e) {
   const char *code = ossys_net_error_name(e), *message = "";
+  /* (The Net module refuses the browser's fetch of an address a WireGuard tunnel carries, which it would send outside the
+     tunnel; it fails so too when a site does not allow cross-origin requests. The log says which.) */
+  if (e == OSSYS_NET_ERROR_NETWORK_UNREACHABLE)
+    return keepf("%s: refused, or not allowed by the site: an address the WireGuard tunnel carries is never fetched outside it (see the log, or tunnel status)", code);
   ossys_net_status_t st;
   if (e != OSSYS_NET_ERROR_NO_NAME && e != OSSYS_NET_ERROR_INTR && e != OSSYS_NET_ERROR_TIMED_OUT && e != OSSYS_NET_ERROR_INVALID &&
       net && ossys_net_network_status(net, &st) == 0)

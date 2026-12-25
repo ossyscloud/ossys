@@ -326,7 +326,7 @@ export class Net {
     if (this.tunnel) {
       // (A name is looked up first: if it is in AllowedIPs the echo goes through the tunnel, never outside it.)
       const found = ip ? ok([unmap(ip)]) : await this.resolve(host, 0);
-      const to = found.ok ? found.value.find((a) => this.tunnel!.routes(a)) : undefined;
+      const to = found.ok ? found.value.find((a) => a.length === 4 && this.tunnel!.routes(a)) ?? found.value.find((a) => this.tunnel!.routes(a)) : undefined;
       if (to) return this.tunnel.echo(host, to, sequence, size, timeoutMs);
     }
     const t = await this.transport();
@@ -662,6 +662,7 @@ export class Socket implements NetSocketImpl {
     }
     if (data.length > 65507) return err("message-size");
     if (this.#net.tunnel?.routes(to.ip)) {
+      if (to.ip.length === 16 && !this.#net.tunnel.carries6) return this.#net.tunnel.refuse6();
       this.#tunnelled ??= this.#net.tunnel.openDatagram(this.ipv6, 0, {
         datagram: (bytes, from) => this.#deliver({ data: bytes, size: bytes.length, sender: toAddress(from), ttl: 0 }),
         closed: (e) => { if (e) this.#error = e; this.#tunnelled = null; this.#wake(); },
@@ -982,7 +983,7 @@ function ownHost(u: URL): boolean {
 
 export default {
   manifest: {
-    title: "Net", version: "0.7.1", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.8.0", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.2.0"], grantOnly: ["ossys:tunnel/tunnel@0.2.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
@@ -1021,6 +1022,7 @@ export default {
       net.refresh();
       if (net.config.mode === "Off") return err("network-down");
       if (!/^https?:\/\//i.test(request.url)) return err("invalid");
+      if (net.tunnel?.on && await net.tunnel.refusesFetch(request.url, (h) => net.resolve(h, 0))) return err("network-unreachable");
       const abort = new AbortController();
       const timer = request.timeoutMs > 0 ? setTimeout(() => abort.abort(), request.timeoutMs) : undefined;
       let interrupted = false;

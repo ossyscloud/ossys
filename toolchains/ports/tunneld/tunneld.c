@@ -15,8 +15,9 @@
    Each connection carries frames both ways: a type (one byte), a length (four bytes, low first), that many bytes.
    The first frame says what the connection is:
      C "key value" lines    the control connection, with the configuration: private, public, psk (base64 keys),
-                            address a.b.c.d/n, mtu, keepalive (seconds, 0 none), allowed a.b.c.d/n (one a line),
-                            endpoint a.b.c.d:port (the peer's, as the module resolved it). Answered K, or E.
+                            address a.b.c.d/n or an IPv6 one (one of each family at most), mtu, keepalive (seconds,
+                            0 none), allowed a.b.c.d/n or an IPv6 prefix (one a line), endpoint a.b.c.d:port (the
+                            peer's, as the module resolved it: IPv4 for now). Answered K, or E.
        then, from the module: P packet (an encrypted packet from the peer), S (status wanted), R (the relay was
                               lost and the module's UDP to the endpoint is a new one: a handshake now, so that
                               the peer learns the new address at once)
@@ -24,13 +25,13 @@
                               handshake <ms since the last, or -1>, sent, received, streams <connections open>,
                               tcp <TCP connections lwIP holds, those closing included>, memory <bytes>), as an
                               answer and unasked whenever up changes
-     T "a.b.c.d port"       a TCP connection to that address inside the tunnel. Answered K when connected, or E;
-                            then D bytes and F (no more will be sent) both ways
-     I "a.b.c.d seq size timeout-ms"
-                            one ICMP echo; answered D "round-trip-us ttl", or E
-     U ""                   a UDP socket inside the tunnel, on a port of its own; answered K "port", then D frames
-                            both ways, each one datagram: the other end's address (four bytes) and port (two, high
-                            first), then the data. Datagrams sent before the first handshake wait for it (16 at most);
+     T "address port"       a TCP connection to that address (IPv4 or IPv6) inside the tunnel. Answered K when
+                            connected, or E; then D bytes and F (no more will be sent) both ways
+     I "address seq size timeout-ms"
+                            one ICMP (or ICMPv6) echo; answered D "round-trip-us ttl", or E
+     U ""                   a UDP socket inside the tunnel, on a port of its own, both families; answered K "port",
+                            then D frames both ways, each one datagram: the length of the other end's address (one
+                            byte, 4 or 16), the address, its port (two bytes, high first), then the data. Datagrams sent before the first handshake wait for it (16 at most);
                             if none is made in time the connection ends with E timed-out.
    E "error message": an error of the Net interface by name, and what to tell the user. */
 #define _GNU_SOURCE
@@ -55,6 +56,9 @@
 #include "lwip/netif.h"
 #include "lwip/pbuf.h"
 #include "lwip/icmp.h"
+#include "lwip/icmp6.h"
+#include "lwip/ip6.h"
+#include "lwip/prot/ip6.h"
 #include "lwip/raw.h"
 #include "lwip/tcp.h"
 #include "lwip/priv/tcp_priv.h"
@@ -156,7 +160,7 @@ static u8_t peer = WIREGUARDIF_INVALID_INDEX;
 static ip_addr_t endpoint;
 static u16_t endpoint_port;
 static uint64_t sent_bytes, received_bytes;
-static struct raw_pcb *icmp;
+static struct raw_pcb *icmp, *icmp6;
 static u16_t next_ident;
 /* When data first went to the peer with nothing back since (0: none waits); when data first came from it with nothing
    sent back since (WireGuard's passive keepalive is owed 10 s after: the peer's own rule above needs it); when an
@@ -231,11 +235,21 @@ err_t wireguardif_outer_output(struct pbuf *q) {
 
 /* ---- Configuration ----------------------------------------------------------------------------- */
 
+/* An address with a prefix, of either family, and its mask (of the same family). */
 static bool prefix(const char *text, ip_addr_t *ip, ip_addr_t *mask) {
-  char a[32];
-  int bits = 32;
-  if (sscanf(text, "%31[0-9.]/%d", a, &bits) < 1 || bits < 0 || bits > 32 || !ipaddr_aton(a, ip)) return false;
-  ip4_addr_set_u32(mask, bits ? lwip_htonl(0xffffffffu << (32 - bits)) : 0);
+  char a[64];
+  int bits = -1;
+  if (sscanf(text, "%63[0-9a-fA-F.:]/%d", a, &bits) < 1 || !ipaddr_aton(a, ip)) return false;
+  int most = IP_IS_V6(ip) ? 128 : 32;
+  if (bits == -1) bits = most;
+  if (bits < 0 || bits > most) return false;
+  if (IP_IS_V6(ip)) {
+    ip_addr_copy_from_ip6(*mask, *IP6_ADDR_ANY6);
+    for (int i = 0; i < 4; i++) {
+      int b = bits - 32 * i;
+      ip_2_ip6(mask)->addr[i] = b >= 32 ? 0xffffffffu : b <= 0 ? 0 : lwip_htonl(0xffffffffu << (32 - b));
+    }
+  } else ip_addr_set_ip4_u32_val(*mask, bits ? lwip_htonl(0xffffffffu << (32 - bits)) : 0);
   return true;
 }
 
@@ -244,10 +258,12 @@ static const char *configure(char *text) {
   static char private_key[64], public_key[64];
   static uint8_t psk[32];
   bool have_psk = false;
-  ip_addr_t address, netmask, allowed[WIREGUARD_MAX_SRC_IPS], masks[WIREGUARD_MAX_SRC_IPS];
+  ip_addr_t address, netmask, address6, allowed[WIREGUARD_MAX_SRC_IPS], masks[WIREGUARD_MAX_SRC_IPS];
   int nallowed = 0;
   int mtu = WIREGUARDIF_MTU, keepalive = 0;
-  ip_addr_set_zero(&address);
+  ip_addr_set_zero_ip4(&address);
+  ip_addr_set_zero_ip4(&netmask);
+  ip_addr_set_zero_ip6(&address6);
   for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
     char *value = strchr(line, ' ');
     if (!value) continue;
@@ -259,12 +275,15 @@ static const char *configure(char *text) {
       if (!wireguard_base64_decode(value, psk, &n) || n != 32) return "the preshared key is not 32 bytes of base64";
       have_psk = true;
     } else if (!strcmp(line, "address")) {
-      if (!prefix(value, &address, &netmask)) return "the address is not an IPv4 address with a prefix";
+      ip_addr_t a, m;
+      if (!prefix(value, &a, &m)) return "the address is not an address with a prefix";
+      if (IP_IS_V6(&a)) address6 = a;
+      else address = a, netmask = m;
     } else if (!strcmp(line, "mtu")) mtu = atoi(value);
     else if (!strcmp(line, "keepalive")) keepalive = atoi(value);
     else if (!strcmp(line, "allowed")) {
       if (nallowed == WIREGUARD_MAX_SRC_IPS) return "too many AllowedIPs (64 at most)";
-      if (!prefix(value, &allowed[nallowed], &masks[nallowed])) return "an AllowedIPs entry is not an IPv4 prefix";
+      if (!prefix(value, &allowed[nallowed], &masks[nallowed])) return "an AllowedIPs entry is not an address with a prefix";
       nallowed++;
     } else if (!strcmp(line, "endpoint")) {
       char a[32];
@@ -273,7 +292,7 @@ static const char *configure(char *text) {
       endpoint_port = (u16_t)port;
     }
   }
-  if (ip_addr_isany(&address)) return "no IPv4 address for the tunnel";
+  if (ip_addr_isany(&address) && ip_addr_isany(&address6)) return "no address for the tunnel";
   if (!nallowed) return "no AllowedIPs";
   if (ip_addr_isany(&endpoint)) return "no endpoint";
   if (mtu < 1280 || mtu > 1420) return "the MTU must be from 1280 to 1420";
@@ -284,6 +303,11 @@ static const char *configure(char *text) {
   ip_addr_set_zero(&gateway);
   if (!netif_add(&wg, ip_2_ip4(&address), ip_2_ip4(&netmask), ip_2_ip4(&gateway), &init, wireguardif_init, ip_input)) return "the private key is not 32 bytes of base64";
   wg.mtu = (u16_t)mtu;
+  if (!ip_addr_isany(&address6)) {
+    /* (Valid at once: a point-to-point interface, no duplicate to detect.) */
+    netif_ip6_addr_set(&wg, 0, ip_2_ip6(&address6));
+    netif_ip6_addr_set_state(&wg, 0, IP6_ADDR_PREFERRED);
+  }
   netif_set_default(&wg);
   netif_set_up(&wg);
   struct wireguardif_peer p;
@@ -383,7 +407,7 @@ static err_t on_connected(void *arg, struct tcp_pcb *pcb, err_t err) {
 }
 
 static void start_stream(struct conn *c) {
-  c->pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
+  c->pcb = tcp_new_ip_type(IP_GET_TYPE(&c->ip));
   if (!c->pcb) { fail(c, "too-many", "tunneld has no memory for another connection"); return; }
   tcp_arg(c->pcb, c);
   tcp_recv(c->pcb, on_recv);
@@ -403,16 +427,19 @@ static void start_stream(struct conn *c) {
 
 static u8_t on_icmp(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *addr) {
   (void)arg, (void)pcb;
-  if (p->len < IP_HLEN) return 0;
+  /* (The packet from its IP header: IPv4's, or IPv6's with no extension headers, as an echo reply has.) */
+  bool v6 = IP_HDR_GET_VERSION(p->payload) == 6;
+  if (p->len < (v6 ? IP6_HLEN : IP_HLEN)) return 0;
   const struct ip_hdr *ip = p->payload;
-  u16_t hlen = (u16_t)(IPH_HL(ip) * 4);
+  u16_t hlen = v6 ? IP6_HLEN : (u16_t)(IPH_HL(ip) * 4);
+  unsigned ttl = v6 ? ((const u8_t *)p->payload)[7] : IPH_TTL(ip);
   if (p->len < hlen + sizeof(struct icmp_echo_hdr)) return 0;
   const struct icmp_echo_hdr *h = (const struct icmp_echo_hdr *)((const u8_t *)p->payload + hlen);
-  if (ICMPH_TYPE(h) != ICMP_ER) return 0;
+  if (ICMPH_TYPE(h) != (v6 ? ICMP6_TYPE_EREP : ICMP_ER)) return 0;
   for (int i = 0; i < nconns; i++) {
     struct conn *c = conns[i];
     if (c->kind == ECHO && c->state == OPEN && !c->closing && lwip_ntohs(h->id) == c->ident && lwip_ntohs(h->seqno) == c->seq && ip_addr_cmp(addr, &c->ip)) {
-      say(c, 'D', "%llu %u", (unsigned long long)(now_us() - c->sent_us), (unsigned)IPH_TTL(ip));
+      say(c, 'D', "%llu %u", (unsigned long long)(now_us() - c->sent_us), ttl);
       c->closing = true;
     }
   }
@@ -423,16 +450,17 @@ static void send_echo(struct conn *c) {
   struct pbuf *p = pbuf_alloc(PBUF_IP, (u16_t)(sizeof(struct icmp_echo_hdr) + c->size), PBUF_RAM);
   if (!p) { fail(c, "too-many", "tunneld has no memory for an echo"); return; }
   struct icmp_echo_hdr *h = p->payload;
-  ICMPH_TYPE_SET(h, ICMP_ECHO);
+  bool v6 = IP_IS_V6(&c->ip);
+  ICMPH_TYPE_SET(h, v6 ? ICMP6_TYPE_EREQ : ICMP_ECHO);
   ICMPH_CODE_SET(h, 0);
   h->id = lwip_htons(c->ident);
   h->seqno = lwip_htons(c->seq);
   h->chksum = 0;
   for (u16_t i = 0; i < c->size; i++) ((u8_t *)(h + 1))[i] = (u8_t)i;
-  h->chksum = inet_chksum(h, p->len);
+  if (!v6) h->chksum = inet_chksum(h, p->len); /* (ICMPv6's covers the addresses: lwIP's raw socket works it out) */
   c->sent_us = now_us();
   c->state = OPEN;
-  if (raw_sendto(icmp, p, &c->ip) != ERR_OK) fail(c, "network-unreachable", "the tunnel's interface would not take it");
+  if (raw_sendto(v6 ? icmp6 : icmp, p, &c->ip) != ERR_OK) fail(c, "network-unreachable", "the tunnel's interface would not take it");
   pbuf_free(p);
 }
 
@@ -441,36 +469,41 @@ static void send_echo(struct conn *c) {
 static void on_udp(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port) {
   struct conn *c = arg;
   (void)pcb;
-  unsigned char head[6];
-  memcpy(head, &ip_2_ip4(addr)->addr, 4);
-  head[4] = (unsigned char)(port >> 8), head[5] = (unsigned char)port;
+  unsigned char head[19];
+  size_t n = IP_IS_V6(addr) ? 16 : 4;
+  head[0] = (unsigned char)n;
+  if (n == 16) memcpy(head + 1, ip_2_ip6(addr)->addr, 16);
+  else memcpy(head + 1, &ip_2_ip4(addr)->addr, 4);
+  head[1 + n] = (unsigned char)(port >> 8), head[2 + n] = (unsigned char)port;
   size_t at = c->out_len;
   /* (A datagram that cannot be held now is dropped, as a full socket buffer drops it.) */
-  if (c->out_len - c->out_at < CONTROL_BACKLOG && put(c, 'D', head, 6) && grow(&c->out, &c->out_cap, c->out_len + p->tot_len)) {
+  if (c->out_len - c->out_at < CONTROL_BACKLOG && put(c, 'D', head, 3 + n) && grow(&c->out, &c->out_cap, c->out_len + p->tot_len)) {
     pbuf_copy_partial(p, c->out + c->out_len, p->tot_len, 0);
     c->out_len += p->tot_len;
-    size_t len = 6 + (size_t)p->tot_len;
+    size_t len = 3 + n + (size_t)p->tot_len;
     unsigned char *h = c->out + at;
     h[1] = (unsigned char)len, h[2] = (unsigned char)(len >> 8), h[3] = h[4] = 0;
   } else if (c->out_len > at) c->out_len = at;
   pbuf_free(p);
 }
 
-/* Sends one datagram (address, port, data) through the tunnel. */
+/* Sends one datagram (the address's length, the address, port, data) through the tunnel. */
 static void send_udp(struct conn *c, const unsigned char *d, size_t len) {
-  if (len < 6 || len - 6 > 0xffff - 28) return;
+  size_t n = len ? d[0] : 0, head = 3 + n;
+  if ((n != 4 && n != 16) || len < head || len - head > 0xffff - 48) return;
   ip_addr_t to;
-  IP_ADDR4(&to, d[0], d[1], d[2], d[3]);
-  struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)(len - 6), PBUF_RAM);
+  if (n == 4) IP_ADDR4(&to, d[1], d[2], d[3], d[4]);
+  else { ip_addr_copy_from_ip6(to, *IP6_ADDR_ANY6); memcpy(ip_2_ip6(&to)->addr, d + 1, 16); }
+  struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)(len - head), PBUF_RAM);
   if (!p) return;
-  memcpy(p->payload, d + 6, len - 6);
-  udp_sendto(c->udp, p, &to, (u16_t)(d[4] << 8 | d[5]));
+  memcpy(p->payload, d + head, len - head);
+  udp_sendto(c->udp, p, &to, (u16_t)(d[1 + n] << 8 | d[2 + n]));
   pbuf_free(p);
 }
 
 static void start_udp(struct conn *c) {
-  c->udp = udp_new_ip_type(IPADDR_TYPE_V4);
-  if (!c->udp || udp_bind(c->udp, IP4_ADDR_ANY, 0) != ERR_OK) { fail(c, "too-many", "tunneld has no memory for another socket"); return; }
+  c->udp = udp_new_ip_type(IPADDR_TYPE_ANY);
+  if (!c->udp || udp_bind(c->udp, IP_ANY_TYPE, 0) != ERR_OK) { fail(c, "too-many", "tunneld has no memory for another socket"); return; }
   udp_recv(c->udp, on_udp, c);
   say(c, 'K', "%u", (unsigned)c->udp->local_port);
 }
@@ -506,13 +539,13 @@ static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
       return;
     }
     if (!control) { fail(c, "network-down", "the tunnel is not configured"); return; }
-    char a[32];
+    char a[64];
     int port = 0, seq = 0, size = 0, timeout = 0;
-    if (type == 'T' && sscanf((char *)data, "%31s %d", a, &port) == 2 && ipaddr_aton(a, &c->ip) && port > 0 && port < 65536) {
+    if (type == 'T' && sscanf((char *)data, "%63s %d", a, &port) == 2 && ipaddr_aton(a, &c->ip) && port > 0 && port < 65536) {
       c->kind = STREAM;
       c->port = (u16_t)port;
       c->deadline = now_us() + HANDSHAKE_WAIT_MS * 1000ull;
-    } else if (type == 'I' && sscanf((char *)data, "%31s %d %d %d", a, &seq, &size, &timeout) == 4 && ipaddr_aton(a, &c->ip) && size >= 0 && size <= 1400) {
+    } else if (type == 'I' && sscanf((char *)data, "%63s %d %d %d", a, &seq, &size, &timeout) == 4 && ipaddr_aton(a, &c->ip) && size >= 0 && size <= 1400) {
       c->kind = ECHO;
       c->ident = ++next_ident;
       c->seq = (u16_t)seq;
@@ -559,7 +592,7 @@ static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
     return;
   }
   if (c->kind == DGRAM) {
-    if (type != 'D' || len < 6 || len > 0xffff) return;
+    if (type != 'D' || len < 7 || len > 0xffff) return;
     if (c->state == OPEN && tunnel_up()) { send_udp(c, data, len); return; }
     /* Before the first handshake (or while a new one is made): held, a few, until it is made or the time is up. */
     if (c->held >= 16 || !grow(&c->tx, &c->tx_cap, c->tx_len + 2 + len)) return;
@@ -678,8 +711,11 @@ int main(void) {
   signal(SIGPIPE, SIG_IGN);
   lwip_init();
   icmp = raw_new(IP_PROTO_ICMP);
-  if (!icmp) return 1;
+  icmp6 = raw_new_ip6(IP6_NEXTH_ICMP6);
+  if (!icmp || !icmp6) return 1;
+  icmp6->chksum_reqd = 1, icmp6->chksum_offset = 2;
   raw_recv(icmp, on_icmp, NULL);
+  raw_recv(icmp6, on_icmp, NULL);
   fcntl(3, F_SETFL, fcntl(3, F_GETFL) | O_NONBLOCK);
   struct pollfd polls[MOST_CONNS + 1];
   bool was_up = false;

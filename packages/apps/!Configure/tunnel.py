@@ -2,7 +2,8 @@
 
 A standard WireGuard configuration file ([Interface] PrivateKey, Address, DNS, MTU; [Peer] PublicKey, PresharedKey,
 Endpoint, AllowedIPs, PersistentKeepalive) is imported by its path: the Net module reads it, says what of it was not
-used, and keeps it sealed in this browser (never in /home, Choices or a log; Log out forgets it). On turns it on at
+used, and keeps it sealed in this browser (never in /home, Choices or a log; Log out forgets it); it is on if the
+tunnel it replaces was, off otherwise. On turns it on at
 once; New key makes a key pair in the Net module, whose private key never leaves it, and shows the public key to give
 to the server. What this part does it does at once, as Checkpointing's Delete does: Set stores nothing of it.
 This program holds a file's text only while it hands it over, and never a private key.
@@ -11,10 +12,12 @@ This program holds a file's text only while it hands it over, and never a privat
 import ossys
 
 INTERFACE = "ossys:tunnel/tunnel@0.2"
-BROWSER = ("The tunnel carries programs' connections to the addresses in its AllowedIPs, through the relay (it needs "
-           "one), and their names while it has DNS servers. What the browser itself sends does not go through it: pages in "
-           "Browse, downloads and the requests the browser makes for programs. A program's WebSocket to an address the "
-           "tunnel carries is refused.")
+BROWSER = ("The tunnel carries programs' connections to the addresses in its AllowedIPs (IPv6 too, with an IPv6 Address "
+           "and range), through the relay (it needs one), and their names while it has DNS servers; Browse fetches pages "
+           "there by curl, through it. What the browser itself sends does not go through it: a program's WebSocket or HTTP "
+           "request made through the browser to an address the tunnel carries is refused, never sent outside it (with "
+           "0.0.0.0/0, every one), and so is IPv6 with 0.0.0.0/0 and no IPv6 range. OSSys's own requests, and sites "
+           "shown in Browse's Framed and Tab views, go as without it.")
 
 state = {"said": "", "notes": [], "file": ""}
 
@@ -102,7 +105,8 @@ def handle(kind, what, values):
                 return True
             state["notes"] = [f"Not used: {n}" for n in t.import_config(text)]
             text = None
-            state["said"] = "Imported, off: tick Tunnel on to start it."
+            state["said"] = ("Imported, off: tick Tunnel on to start it." if t.status()["state"] == "off"
+                             else "Imported, and on, as the tunnel it replaces was.")
         elif what == "tunnel-key":
             t.new_key()
             state["said"] = "A new key pair is made: give the public key above to the server."

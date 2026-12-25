@@ -1,6 +1,6 @@
 {
   "name": "Tunnel",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "program": "/bin/tunneld",
   "provides": ["unix:@ossys-tunnel"],
   "start": "demand",

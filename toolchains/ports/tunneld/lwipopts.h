@@ -1,5 +1,5 @@
-/* lwIP's options for tunneld (OSSys): no operating system (one thread, timers polled), IPv4 with TCP, UDP, raw
-   sockets for ICMP and the DNS client, on the one interface there is, wg0 (WireGuard, wireguard-lwip). Memory is
+/* lwIP's options for tunneld (OSSys): no operating system (one thread, timers polled), IPv4 and IPv6 with TCP, UDP,
+   raw sockets for ICMP and ICMPv6 and the DNS client, on the one interface there is, wg0 (WireGuard, wireguard-lwip). Memory is
    malloc's. Windows of 256 KiB each way, as the relay's, scaled. BSD-3-Clause, as OSSys. */
 #ifndef LWIPOPTS_H
 #define LWIPOPTS_H
@@ -8,7 +8,21 @@
 #define LWIP_NETCONN 0
 #define LWIP_SOCKET 0
 #define LWIP_IPV4 1
-#define LWIP_IPV6 0
+#define LWIP_IPV6 1
+/* IPv6 on a point-to-point interface: addresses set by the configuration, valid at once (no duplicate detection, no
+   router solicitation, no autoconfiguration, no multicast listeners, no zones); fragments both ways, as IPv4's. */
+#define LWIP_IPV6_DUP_DETECT_ATTEMPTS 0
+#define LWIP_IPV6_SEND_ROUTER_SOLICIT 0
+#define LWIP_IPV6_AUTOCONFIG 0
+#define LWIP_IPV6_ADDRESS_LIFETIMES 0
+#define LWIP_IPV6_MLD 0
+#define LWIP_IPV6_DHCP6 0
+#define LWIP_IPV6_SCOPES 0
+#define LWIP_IPV6_FRAG 1
+#define LWIP_IPV6_REASS 1
+#define LWIP_ND6_QUEUEING 0
+#define LWIP_IPV6_NUM_ADDRESSES 3
+#define LWIP_ICMP6 1
 #define LWIP_TCP 1
 #define LWIP_UDP 1
 #define LWIP_RAW 1
