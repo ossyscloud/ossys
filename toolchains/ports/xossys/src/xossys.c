@@ -78,6 +78,9 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <X11/extensions/XIproto.h>
+#include <X11/extensions/XI2proto.h>
+#include <X11/extensions/renderproto.h>
+#include <X11/extensions/compositeproto.h>
 #include <X11/extensions/xtestproto.h>
 #include <X11/fonts/fontstruct.h>
 #include "host.h"
@@ -146,6 +149,9 @@ typedef struct Top {
 } Top;
 
 static Top *tops;
+/* (Of confined clients, below: whose window has the desktop's keyboard, and the grabs that end when another's has it.) */
+static int keyboard_with;
+static void end_confined_grabs(ClientPtr to);
 static Atom atom_wm_protocols, atom_wm_delete, atom_wm_take_focus, atom_net_wm_name, atom_net_type, atom_popup_types[8];
 static int popup_types;
 
@@ -572,6 +578,7 @@ static void rootless_event(const host_event *e) {
   case HOST_FOCUS:
     if (e->down) {
       PropertyPtr p = property(w, XA_WM_HINTS);
+      end_confined_grabs(wClient(w));
       /* A client that takes the focus itself (no input hint, WM_TAKE_FOCUS) is told to. */
       if (p && p->format == 32 && p->size >= 2 && (((CARD32 *) p->data)[0] & HINT_INPUT) && !((CARD32 *) p->data)[1] && holds(w, atom_wm_protocols, atom_wm_take_focus))
         protocol(w, atom_wm_take_focus);
@@ -579,8 +586,10 @@ static void rootless_event(const host_event *e) {
         SetInputFocus(serverClient, inputInfo.keyboard, w->drawable.id, RevertToPointerRoot, CurrentTime, FALSE);
       raise_in_x(t);
     }
-    else if (inputInfo.keyboard->focus && inputInfo.keyboard->focus->win == w)
+    else if (inputInfo.keyboard->focus && inputInfo.keyboard->focus->win == w) {
+      if (keyboard_with == wClient(w)->index) keyboard_with = -1;
       SetInputFocus(serverClient, inputInfo.keyboard, None, RevertToNone, CurrentTime, FALSE);
+    }
     break;
   case HOST_ENTER:
     raise_in_x(t);
@@ -1700,16 +1709,242 @@ void InitOutput(ScreenInfo *pScreenInfo, int argc, char **argv) {
 /* ---- Clients of confined programs ----------------------------------------------------------------------
    A confined personality's program (a Linux program run by Blink) reaches this server only through the Net module,
    which gives its connection the peer name "\0ossys-confined:<personality>" (an abstract name no listener has, so it
-   cannot be mistaken for anyone's). Such a client may not make input for other clients: XTEST's fake input and
-   grabs, events of input sent to another client's window (or to the pointer's or the focus's window), and XInput's
-   sent extension events are refused (BadAccess). What it may still do, as any X client: read other windows' contents
-   (GetImage) and select their events, which only an X server of its own would stop. */
+   cannot be mistaken for anyone's). Such a client may neither make input for other clients nor take theirs:
+
+   - Refused (BadAccess): XTEST but its version; events of input sent to another client's window (or to the pointer's
+     or the focus's window); XInput's sent extension events; a passive grab (GrabKey, GrabButton, XInput 2's passive
+     grab) on a window not its own, the root among them; XInput 1's grabs, focus and key state; a window made in, or
+     moved into, a window not its own but the root (an input-only window laid over another program's would take its
+     keys), or another's window moved; changing the keyboard's or the pointer's mapping (core and XKB's setting
+     requests, which are everyone's); reading another client's drawable (GetImage, CopyArea and CopyPlane from it, a
+     Render picture of it, Composite's requests on it).
+   - Refused as a grab that failed (AlreadyGrabbed, which toolkits expect and get over): an active grab of the keyboard
+     (GrabKeyboard, XInput 2's grab of a keyboard) unless on its own window while the keyboard's focus is in one of its
+     windows; of the pointer, unless on its own window while the focus is, or the pointer is over one of its windows.
+     A menu's or a drag's grab is so; and since the desktop gives the focus to a program's window only when the user
+     turns to it, it then has what the user types for it and nothing more. Its grabs end when the desktop gives the
+     keyboard to another client's window (end_confined_grabs), so one taken while it had the focus is not kept.
+   - Done as if done (nothing changes): SetInputFocus (and XInput 2's) to a window not its own, or while neither the
+     focus is in its windows nor the desktop gave it the keyboard (WM_TAKE_FOCUS); GrabServer; XInput 1's selection on
+     a window not its own. Selecting key, button and pointer events, and XInput 2's (raw events among them, which
+     are only ever the root's), on a window not its own leaves those out of what is selected.
+   - QueryKeymap while the focus is not in its windows: all keys up.
+
+   What it may still do, as any X client: read other windows' properties (titles; GTK reads the XSETTINGS manager's
+   window's) and attributes, draw on other windows, and use the selections (CLIPBOARD and PRIMARY are the desktop's
+   clipboard through this server). Unconfined clients pay one comparison on the requests wrapped. */
 #define CONFINED_PEER "ossys-confined:"
 static DevPrivateKeyRec confined_key;
 static int (*xtest_proc)(ClientPtr), (*xtest_swapped)(ClientPtr), (*xi_proc)(ClientPtr), (*xi_swapped)(ClientPtr);
 static int (*send_event_proc)(ClientPtr), (*send_event_swapped)(ClientPtr);
+/* The core requests wrapped (guard_core) and what they were; the extensions' likewise, by their major opcodes. */
+static int (*core_proc[128])(ClientPtr);
+static int (*ext_proc[256])(ClientPtr), (*ext_swapped[256])(ClientPtr);
+static int xkb_base = -1, render_base = -1, composite_base = -1;
+/* The client whose window the desktop last gave the keyboard (an index of clients[]), or -1. */
+static int keyboard_with = -1;
+/* Device events, which a confined client selects only on its own windows. */
+#define DEVICE_EVENTS (KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask | \
+  PointerMotionMask | PointerMotionHintMask | Button1MotionMask | Button2MotionMask | Button3MotionMask | \
+  Button4MotionMask | Button5MotionMask | ButtonMotionMask | KeymapStateMask)
+/* (Not a result: the request goes on to the server.) */
+#define GO_ON (-1)
 
 static Bool confined_client(ClientPtr c) { return dixLookupPrivate(&c->devPrivates, &confined_key) != NULL; }
+static Bool mine(ClientPtr c, XID id) { return id && CLIENT_ID(id) == c->index; }
+static Bool owns_window(ClientPtr c, WindowPtr w) { return w && w != PointerRootWin && mine(c, w->drawable.id); }
+/* Whether the keyboard's focus is in one of the client's windows (with the focus following the pointer, the pointer's). */
+static Bool has_focus(ClientPtr c) {
+  WindowPtr w = inputInfo.keyboard && inputInfo.keyboard->focus ? inputInfo.keyboard->focus->win : NULL;
+  if (w == PointerRootWin) w = GetSpriteWindow(inputInfo.pointer);
+  return owns_window(c, w);
+}
+static Bool has_pointer(ClientPtr c) { return inputInfo.pointer && owns_window(c, GetSpriteWindow(inputInfo.pointer)); }
+/* Whether `id` is the root or one of the client's own: where its windows may be. */
+static Bool own_or_root(ClientPtr c, XID id) { return mine(c, id) || id == screenInfo.screens[0]->root->drawable.id; }
+
+/* A grab answered as one that failed: `type` X_Reply's status AlreadyGrabbed (the core's and XInput 2's replies alike). */
+static int not_grabbed(ClientPtr c, CARD8 minor) {
+  xGrabKeyboardReply rep = { .type = X_Reply, .status = AlreadyGrabbed, .sequenceNumber = c->sequence, .length = 0 };
+  if (minor) {
+    xXIGrabDeviceReply xi = { .repType = X_Reply, .RepType = minor, .sequenceNumber = c->sequence, .length = 0, .status = AlreadyGrabbed };
+    WriteReplyToClient(c, sizeof xi, &xi);
+  } else WriteReplyToClient(c, sizeof rep, &rep);
+  return Success;
+}
+
+#define LONG_ENOUGH(type) (c->req_len >= bytes_to_int32(sizeof(type)))
+
+/* What a confined client's core request comes to: GO_ON, or the answer. */
+static int confine_core(ClientPtr c, int type) {
+  void *req = c->requestBuffer;
+  switch (type) {
+  case X_CreateWindow:
+    if (LONG_ENOUGH(xCreateWindowReq) && !own_or_root(c, ((xCreateWindowReq *)req)->parent)) return BadAccess;
+    break;
+  case X_ReparentWindow:
+    if (LONG_ENOUGH(xReparentWindowReq) && (!mine(c, ((xReparentWindowReq *)req)->window) || !own_or_root(c, ((xReparentWindowReq *)req)->parent))) return BadAccess;
+    break;
+  case X_ChangeWindowAttributes: {
+    xChangeWindowAttributesReq *r = req;
+    if (!LONG_ENOUGH(xChangeWindowAttributesReq) || mine(c, r->window) || !(r->valueMask & CWEventMask)) break;
+    /* (The event mask is the value after one for each attribute below it.) */
+    unsigned at = Ones(r->valueMask & (CWEventMask - 1));
+    if (c->req_len > bytes_to_int32(sizeof *r) + at) ((CARD32 *)(r + 1))[at] &= ~(CARD32)DEVICE_EVENTS;
+    break;
+  }
+  case X_GrabPointer:
+    if (LONG_ENOUGH(xGrabPointerReq) && !(mine(c, ((xGrabPointerReq *)req)->grabWindow) && (has_focus(c) || has_pointer(c)))) return not_grabbed(c, 0);
+    break;
+  case X_GrabKeyboard:
+    if (LONG_ENOUGH(xGrabKeyboardReq) && !(mine(c, ((xGrabKeyboardReq *)req)->grabWindow) && has_focus(c))) return not_grabbed(c, 0);
+    break;
+  case X_GrabButton:
+    if (LONG_ENOUGH(xGrabButtonReq) && !mine(c, ((xGrabButtonReq *)req)->grabWindow)) return BadAccess;
+    break;
+  case X_GrabKey:
+    if (LONG_ENOUGH(xGrabKeyReq) && !mine(c, ((xGrabKeyReq *)req)->grabWindow)) return BadAccess;
+    break;
+  case X_SetInputFocus:
+    if (LONG_ENOUGH(xSetInputFocusReq) && !(mine(c, ((xSetInputFocusReq *)req)->focus) && (has_focus(c) || keyboard_with == c->index))) return Success;
+    break;
+  case X_GrabServer:
+    return Success;
+  case X_QueryKeymap:
+    if (!has_focus(c)) {
+      xQueryKeymapReply rep = { .type = X_Reply, .sequenceNumber = c->sequence, .length = 2 };
+      WriteReplyToClient(c, sizeof rep, &rep);
+      return Success;
+    }
+    break;
+  case X_GetImage:
+    if (LONG_ENOUGH(xGetImageReq) && !mine(c, ((xGetImageReq *)req)->drawable)) return BadAccess;
+    break;
+  case X_CopyArea:
+  case X_CopyPlane:
+    /* (The source is the first drawable of both.) */
+    if (LONG_ENOUGH(xCopyAreaReq) && !mine(c, ((xCopyAreaReq *)req)->srcDrawable)) return BadAccess;
+    break;
+  case X_ChangeKeyboardMapping:
+  case X_SetModifierMapping:
+  case X_SetPointerMapping:
+    return BadAccess;
+  }
+  return GO_ON;
+}
+static int guard_core(ClientPtr c) {
+  int type = ((xReq *)c->requestBuffer)->reqType, r;
+  if (confined_client(c) && (r = confine_core(c, type)) != GO_ON) return r;
+  return core_proc[type](c);
+}
+
+/* (Only XTEST's version may be asked for.) */
+static int xtest_guard(ClientPtr c, int (*proc)(ClientPtr)) {
+  if (confined_client(c) && c->req_len >= 1 && ((xReq *)c->requestBuffer)->data != X_XTestGetVersion) return BadAccess;
+  return proc(c);
+}
+static int guard_xtest(ClientPtr c) { return xtest_guard(c, xtest_proc); }
+static int guard_xtest_swapped(ClientPtr c) { return xtest_guard(c, xtest_swapped); }
+
+/* XInput 2's event masks for a window not the client's own: only what is no input (devices, hierarchy, crossing, focus). */
+#define XI_NOT_INPUT ((1u << XI_DeviceChanged) | (1u << XI_Enter) | (1u << XI_Leave) | (1u << XI_FocusIn) | (1u << XI_FocusOut) | \
+  (1u << XI_HierarchyChanged) | (1u << XI_PropertyEvent))
+static void xi_not_input(ClientPtr c, xXISelectEventsReq *r) {
+  uint8_t *at = (uint8_t *)(r + 1), *end = (uint8_t *)r + ((size_t)c->req_len << 2);
+  for (int i = 0; i < r->num_masks && at + sizeof(xXIEventMask) <= end; i++) {
+    xXIEventMask *m = (xXIEventMask *)at;
+    uint8_t *bits = (uint8_t *)(m + 1);
+    size_t n = (size_t)m->mask_len * 4;
+    if (bits + n > end) break;
+    for (size_t b = 0; b < n; b++) bits[b] &= b < 4 ? (uint8_t)(XI_NOT_INPUT >> (8 * b)) : 0;
+    at = bits + n;
+  }
+}
+
+static int xi_guard(ClientPtr c, int (*proc)(ClientPtr)) {
+  if (!confined_client(c) || c->req_len < 1) return proc(c);
+  void *req = c->requestBuffer;
+  DeviceIntPtr dev;
+  switch (((xReq *)req)->data) {
+  case X_SendExtensionEvent:
+  case X_GrabDevice:
+  case X_GrabDeviceKey:
+  case X_GrabDeviceButton:
+  case X_SetDeviceFocus:
+  case X_QueryDeviceState:
+    return BadAccess;
+  case X_SelectExtensionEvent:
+    if (c->swapped) return BadAccess;
+    if (LONG_ENOUGH(xSelectExtensionEventReq) && !mine(c, ((xSelectExtensionEventReq *)req)->window)) return Success;
+    break;
+  case X_XISelectEvents:
+    if (c->swapped) return BadAccess;
+    if (LONG_ENOUGH(xXISelectEventsReq) && !mine(c, ((xXISelectEventsReq *)req)->win)) xi_not_input(c, req);
+    break;
+  case X_XIGrabDevice: {
+    xXIGrabDeviceReq *r = req;
+    if (c->swapped) return BadAccess;
+    if (!LONG_ENOUGH(xXIGrabDeviceReq) || dixLookupDevice(&dev, r->deviceid, c, DixGetAttrAccess) != Success) break;
+    if (!(mine(c, r->grab_window) && (has_focus(c) || (has_pointer(c) && !IsKeyboardDevice(dev))))) return not_grabbed(c, X_XIGrabDevice);
+    break;
+  }
+  case X_XIPassiveGrabDevice:
+    if (c->swapped) return BadAccess;
+    if (LONG_ENOUGH(xXIPassiveGrabDeviceReq) && !mine(c, ((xXIPassiveGrabDeviceReq *)req)->grab_window)) return BadAccess;
+    break;
+  case X_XISetFocus:
+    if (c->swapped) return BadAccess;
+    if (LONG_ENOUGH(xXISetFocusReq) && !(mine(c, ((xXISetFocusReq *)req)->focus) && (has_focus(c) || keyboard_with == c->index))) return Success;
+    break;
+  }
+  return proc(c);
+}
+static int guard_xi(ClientPtr c) { return xi_guard(c, xi_proc); }
+static int guard_xi_swapped(ClientPtr c) { return xi_guard(c, xi_swapped); }
+
+/* XKB's requests that change the keyboard (everyone's), Render's picture of a drawable and Composite's requests on a
+   window, for a confined client: what they come to (GO_ON, or the answer). */
+static int confine_ext(ClientPtr c, int major) {
+  void *req = c->requestBuffer;
+  int minor = ((xReq *)req)->data;
+  if (major == xkb_base)
+    switch (minor) {
+    case X_kbLatchLockState: case X_kbSetControls: case X_kbSetMap: case X_kbSetCompatMap: case X_kbSetIndicatorMap:
+    case X_kbSetNamedIndicator: case X_kbSetNames: case X_kbSetGeometry: case X_kbGetKbdByName: case X_kbSetDeviceInfo:
+    case X_kbSetDebuggingFlags:
+      return BadAccess;
+    }
+  if (major == render_base && minor == X_RenderCreatePicture)
+    return c->swapped ? BadAccess : LONG_ENOUGH(xRenderCreatePictureReq) && !mine(c, ((xRenderCreatePictureReq *)req)->drawable) ? BadAccess : GO_ON;
+  if (major == composite_base && minor != X_CompositeQueryVersion) {
+    /* (Each names a window: CreateRegionFromBorderClip's second, after its region.) */
+    CARD32 *words = req;
+    if (c->swapped || c->req_len < 3) return BadAccess;
+    return mine(c, words[minor == X_CompositeCreateRegionFromBorderClip ? 2 : 1]) ? GO_ON : BadAccess;
+  }
+  return GO_ON;
+}
+static int guard_ext(ClientPtr c) {
+  int major = ((xReq *)c->requestBuffer)->reqType, r;
+  if (confined_client(c) && c->req_len >= 1 && (r = confine_ext(c, major)) != GO_ON) return r;
+  return ext_proc[major](c);
+}
+static int guard_ext_swapped(ClientPtr c) {
+  int major = ((xReq *)c->requestBuffer)->reqType, r;
+  if (confined_client(c) && c->req_len >= 1 && (r = confine_ext(c, major)) != GO_ON) return r;
+  return ext_swapped[major](c);
+}
+
+/* The desktop gave the keyboard to `to`'s window: any grab a confined client other than `to` holds ends, so that what
+   the user types for another program never goes to it (a grab taken while it had the focus is not kept after). */
+static void end_confined_grabs(ClientPtr to) {
+  keyboard_with = to ? to->index : -1;
+  for (DeviceIntPtr d = inputInfo.devices; d; d = d->next) {
+    GrabPtr g = d->deviceGrab.grab;
+    ClientPtr holder = g ? clients[CLIENT_ID(g->resource)] : NULL;
+    if (holder && holder != to && confined_client(holder)) (*d->deviceGrab.DeactivateGrab)(d);
+  }
+}
 
 static void note_client(CallbackListPtr *list, void *data, void *call) {
   ClientPtr c = ((NewClientInfoRec *)call)->client;
@@ -1722,21 +1957,6 @@ static void note_client(CallbackListPtr *list, void *data, void *call) {
       a.sun_path[0] == 0 && !memcmp(a.sun_path + 1, CONFINED_PEER, sizeof CONFINED_PEER - 1))
     dixSetPrivate(&c->devPrivates, &confined_key, (void *)1);
 }
-
-/* (Only XTEST's version may be asked for.) */
-static int xtest_guard(ClientPtr c, int (*proc)(ClientPtr)) {
-  if (confined_client(c) && c->req_len >= 1 && ((xReq *)c->requestBuffer)->data != X_XTestGetVersion) return BadAccess;
-  return proc(c);
-}
-static int guard_xtest(ClientPtr c) { return xtest_guard(c, xtest_proc); }
-static int guard_xtest_swapped(ClientPtr c) { return xtest_guard(c, xtest_swapped); }
-
-static int xi_guard(ClientPtr c, int (*proc)(ClientPtr)) {
-  if (confined_client(c) && c->req_len >= 1 && ((xReq *)c->requestBuffer)->data == X_SendExtensionEvent) return BadAccess;
-  return proc(c);
-}
-static int guard_xi(ClientPtr c) { return xi_guard(c, xi_proc); }
-static int guard_xi_swapped(ClientPtr c) { return xi_guard(c, xi_swapped); }
 
 /* SendEvent of a key, button or motion event to a window that is not the client's own. */
 static int send_event_guard(ClientPtr c, int (*proc)(ClientPtr)) {
@@ -1752,8 +1972,23 @@ static int send_event_guard(ClientPtr c, int (*proc)(ClientPtr)) {
 static int guard_send_event(ClientPtr c) { return send_event_guard(c, send_event_proc); }
 static int guard_send_event_swapped(ClientPtr c) { return send_event_guard(c, send_event_swapped); }
 
-/* Each generation: the key, the callback, and the requests wrapped (the extensions are set up by now). */
+/* An extension's requests wrapped (guard_ext), by its name; its major opcode, or -1 if it is not there. */
+static int wrap_extension(const char *name) {
+  ExtensionEntry *e = CheckExtension(name);
+  if (!e) return -1;
+  if (ProcVector[e->base] != guard_ext) {
+    ext_proc[e->base] = ProcVector[e->base]; ProcVector[e->base] = guard_ext;
+    ext_swapped[e->base] = SwappedProcVector[e->base]; SwappedProcVector[e->base] = guard_ext_swapped;
+  }
+  return e->base;
+}
+
+/* Each generation: the key, the callback, and the requests wrapped (the extensions are set up by now). The core's are
+   wrapped in ProcVector alone: the swapped ones swap and call through it. */
 static void guard_confined(void) {
+  static const int core[] = { X_CreateWindow, X_ReparentWindow, X_ChangeWindowAttributes, X_GrabPointer, X_GrabKeyboard,
+    X_GrabButton, X_GrabKey, X_SetInputFocus, X_GrabServer, X_QueryKeymap, X_GetImage, X_CopyArea, X_CopyPlane,
+    X_ChangeKeyboardMapping, X_SetModifierMapping, X_SetPointerMapping };
   ExtensionEntry *e;
   if (!dixRegisterPrivateKey(&confined_key, PRIVATE_CLIENT, 0) || !AddCallback(&ClientStateCallback, note_client, NULL))
     FatalError("Xossys: cannot mark confined clients\n");
@@ -1761,6 +1996,8 @@ static void guard_confined(void) {
     send_event_proc = ProcVector[X_SendEvent]; ProcVector[X_SendEvent] = guard_send_event;
     send_event_swapped = SwappedProcVector[X_SendEvent]; SwappedProcVector[X_SendEvent] = guard_send_event_swapped;
   }
+  for (size_t i = 0; i < sizeof core / sizeof *core; i++)
+    if (ProcVector[core[i]] != guard_core) { core_proc[core[i]] = ProcVector[core[i]]; ProcVector[core[i]] = guard_core; }
   if ((e = CheckExtension(XTestExtensionName)) && ProcVector[e->base] != guard_xtest) {
     xtest_proc = ProcVector[e->base]; ProcVector[e->base] = guard_xtest;
     xtest_swapped = SwappedProcVector[e->base]; SwappedProcVector[e->base] = guard_xtest_swapped;
@@ -1769,6 +2006,9 @@ static void guard_confined(void) {
     xi_proc = ProcVector[e->base]; ProcVector[e->base] = guard_xi;
     xi_swapped = SwappedProcVector[e->base]; SwappedProcVector[e->base] = guard_xi_swapped;
   }
+  xkb_base = wrap_extension(XkbName);
+  render_base = wrap_extension(RENDER_NAME);
+  composite_base = wrap_extension(COMPOSITE_NAME);
 }
 
 void InitInput(int argc, char **argv) {

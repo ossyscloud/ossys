@@ -83,10 +83,14 @@ const SNAPSHOTS = "/home/!Boot/snapshots";
  */
 const SEALED_PARTS = ["processes", "files", "details"] as const;
 type SealedPart = (typeof SEALED_PARTS)[number];
-/** Where the Filer's archive of a session's files is, unsealed, while the Wimp seals it or once it has opened it: a memory volume's, never /home's (the Filer leaves it out of the archive). */
-const FILES_PLAIN = "/tmp/.session-files";
-/** Where a session's `details`, opened at a resume, are for the Filer to read (as JSON), removed once read. */
-const DETAILS_PLAIN = "/tmp/.session-details";
+/**
+ * How the Wimp answers the Filer with a pipe's end for a session's archive or details, "transfer <number>" (and, for
+ * what the Filer reads, " <bytes>"): the end is take-transfer's, by that number, the Filer's alone. Never a file: /tmp
+ * is read and written by confined programs, which are never frozen and run on through a checkpoint (ADR 0116).
+ */
+const TRANSFER = "transfer ";
+/** What a pipe of a session's holds before a write waits (the most a pipe may: F_SETPIPE_SZ's), and the pieces written. */
+const SESSION_PIPE = 1 << 20;
 /** How "seal" is answered with no key for suspended sessions, before why: the session is kept without its files. */
 const UNKEPT = "unkept ";
 /** Where the system's Filer service is declared from (the image's, read-only): only its process may ask FILES_OPTION. */
@@ -128,7 +132,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.42.5", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.42.6", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.37.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -825,6 +829,22 @@ export default {
      */
     const transfers = new Map<number, { from: number; window: number; to: number; path: string; read: FsDescriptor | null; write: FsDescriptor | null; timer: ReturnType<typeof setTimeout> }>();
     let nextTransfer = 1;
+    /**
+     * Ends of pipes of a session's (its archive on its way to be sealed, or its archive or details opened), by number
+     * among the transfers': each the Filer's to take once (take-transfer), dropped if not taken in TRANSFER_MS.
+     */
+    const sessionEnds = new Map<number, { owner: number; end: FsDescriptor; timer: ReturnType<typeof setTimeout>; taken: (yes: boolean) => void }>();
+    /** One end of a new pipe handed to `owner` as a transfer's number; the other end, and whether it was taken in time. */
+    const sessionPipe = async (owner: number, reads: boolean) => {
+      const [read, write] = await procs.pipeAsync();
+      await write.setPipeCapacityAsync(SESSION_PIPE).catch(() => {});
+      const number = nextTransfer++;
+      let taken!: (yes: boolean) => void;
+      const took = new Promise<boolean>((r) => { taken = r; });
+      const timer = setTimeout(() => { sessionEnds.delete(number); taken(false); void (reads ? read : write).dropAsync().catch(() => {}); }, TRANSFER_MS);
+      sessionEnds.set(number, { owner, end: reads ? read : write, timer, taken });
+      return { number, other: reads ? write : read, took };
+    };
     const dropTransfer = (n: number) => {
       const t = transfers.get(n);
       if (!t) return;
@@ -1554,31 +1574,72 @@ export default {
     /**
      * A session's `files` (the Filer's archive of the memory volumes) sealed as its `processes` are, under the account's
      * key with "<name>/files" and the keeping's id as associated data, since no process may have the key; and the rest
-     * of a keeping that needed to know whether the files changed (ADR 0106). "seal" takes the archive the Filer wrote to
-     * FILES_PLAIN and writes it sealed beside the last (`files.new`, stored before this answers); "same" says the files
-     * are as last kept; "none" that none are kept. Then, for the keeping under way, its `details` are written beside the
-     * last (`details.new`) where they changed, and its table is made, naming the ids of both (so a resume takes no part
-     * from another keeping), and stored, before this answers. "open" opens `files` (or `files.renamed`) whole, so that one
-     * changed is refused before anything is put back, into FILES_PLAIN for the Filer to read; "details" opens `details`
-     * into DETAILS_PLAIN; each refused if it is not the keeping's that the rest names. FILES_PLAIN and DETAILS_PLAIN are
-     * removed once read. "" or why not. An archive kept unsealed (before OSSys 1.4) is refused, as a snapshot of an
-     * earlier format is. With no key, "seal" keeps nothing (never the files unsealed): UNKEPT and why, which the
-     * suspend's card says (`filesUnkept`).
+     * of a keeping that needed to know whether the files changed (ADR 0106). The bytes go between the Filer (`owner`)
+     * and the Wimp through pipes, never a file (ADR 0116): "send" answers TRANSFER and the number of a pipe's write end,
+     * for the Filer to take and write the archive into, which is read meanwhile; "seal" then writes what came, once the
+     * Filer closed its end, sealed beside the last (`files.new`, stored before this answers); "same" says the files are as
+     * last kept; "none" that none are kept. Then, for the keeping under way, its `details` are written beside the last
+     * (`details.new`) where they changed, and its table is made, naming the ids of both (so a resume takes no part from
+     * another keeping), and stored, before this answers. "open" opens `files` (or `files.renamed`) whole, so that one
+     * changed is refused before anything is put back, and "details" opens `details`: each answered TRANSFER, a pipe's
+     * read end and the size, written into once answered; each refused if it is not the keeping's that the rest names.
+     * "" or why not. An archive kept unsealed (before OSSys 1.4) is refused, as a snapshot of an earlier format is. With
+     * no key, "seal" keeps nothing (never the files unsealed): UNKEPT and why, which the suspend's card says
+     * (`filesUnkept`).
      */
-    const sessionFiles = async (how: string, name: string): Promise<string> => {
+    const sessionFiles = async (how: string, name: string, owner: number): Promise<string> => {
       if (!SESSION_NAME.test(name)) return "it has no name a session may have";
+      if (how === "send") {
+        const p = await sessionPipe(owner, false);
+        const chunks: Uint8Array[] = [];
+        sent = { owner, bytes: (async () => {
+          try {
+            for (;;) {
+              const r = await p.other.readAsync(SESSION_PIPE);
+              if (!r.ok) return null;
+              if (r.value.length === 0) break;
+              chunks.push(r.value);
+            }
+          } finally { await p.other.dropAsync().catch(() => {}); }
+          // (An end never taken was dropped: nothing came, which is no archive.)
+          if (!(await p.took)) return null;
+          const all = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+          let at = 0;
+          for (const c of chunks.splice(0)) { all.set(c, at); at += c.length; }
+          return all;
+        })() };
+        return `${TRANSFER}${p.number}`;
+      }
+      // (What the Filer sent, taken once whether or not it is sealed.)
+      const archive = how === "seal" && sent?.owner === owner ? sent.bytes : null;
+      if (how === "seal") sent = null;
       // (The keeping under way asked for the key once, at its start.)
       const key = pending?.name === name && pending.key ? pending.key : await snapshotKey(ctx.host);
-      if (typeof key === "string" && how === "seal") { await unlink(FILES_PLAIN); filesUnkept = key; return `${UNKEPT}${key}`; }
+      if (typeof key === "string" && how === "seal") { filesUnkept = key; return `${UNKEPT}${key}`; }
       if (typeof key === "string") return how === "same" || how === "none" ? `${UNKEPT}${key}` : key;
       const api = await checkpoint();
       if (typeof api === "string") return api;
+      /** `bytes` handed to the Filer through a pipe: TRANSFER, the number of its read end, and the size. */
+      const handBack = async (bytes: Uint8Array) => {
+        const p = await sessionPipe(owner, true);
+        void (async () => {
+          try {
+            for (let at = 0; at < bytes.length;) {
+              const r = await p.other.writeAsync(bytes.subarray(at, at + SESSION_PIPE));
+              if (!r.ok || r.value === 0) break;
+              at += r.value;
+            }
+          } finally { await p.other.dropAsync().catch(() => {}); }
+        })().catch(() => {});
+        return `${TRANSFER}${p.number} ${bytes.length}`;
+      };
       try {
         if (how === "seal" || how === "same" || how === "none") {
           let files: string | null = null;
           if (how === "seal") {
+            const bytes = archive ? await archive : null;
+            if (!bytes) return "the archive did not come whole from the Filer";
             files = pending?.name === name ? pending.keeping : freshId();
-            const bytes = await api.plain(FILES_PLAIN).read().finally(() => unlink(FILES_PLAIN));
             await api.sealed(`${SNAPSHOTS}/${name}/files.new`, key, `${name}/files`, { id: files }).write(bytes);
             filesKept.set(name, files);
           } else if (how === "same") files = filesKept.get(name) ?? (await keptOf(api, name, key, "files").opened!()).id;
@@ -1588,22 +1649,20 @@ export default {
         if (how === "details") {
           const d = await keptOf(api, name, key, "details").opened!();
           if (want && d.id !== want.details) return "its details are not those kept with the rest of it (another keeping's)";
-          await unlink(DETAILS_PLAIN);
-          await api.plain(DETAILS_PLAIN).write(d.bytes);
-          return "";
+          return await handBack(d.bytes);
         }
         // (None kept with the rest, by what the rest names: "none", whatever session.json says.)
         if (want && want.files === null) return "none";
         const f = await keptOf(api, name, key, "files").opened!();
         if (want && f.id !== want.files) return "they are not those kept with the rest of it (another keeping's)";
-        await unlink(FILES_PLAIN);
-        await api.plain(FILES_PLAIN).write(f.bytes);
-        return "";
+        return await handBack(f.bytes);
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
         return why === NOT_SEALED ? "they were kept unsealed, by an OSSys before 1.4, and are not put back" : why;
       }
     };
+    /** The archive the Filer is sending (`sessionFiles`'s "send"), as it comes: null if it did not come whole. */
+    let sent: { owner: number; bytes: Promise<Uint8Array | null> } | null = null;
     /**
      * The rest of the keeping under way once its files are known (`files`: their id, or null for none): its details
      * written beside the last if they changed (else the last's id kept), then its table made with both ids and stored.
@@ -2072,6 +2131,14 @@ export default {
           },
           takeTransfer(number, caller) {
             const t = transfers.get(number), me = who(caller);
+            const s = sessionEnds.get(number);
+            if (s) {
+              if (s.owner !== me) return err("invalid");
+              sessionEnds.delete(number);
+              clearTimeout(s.timer);
+              s.taken(true);
+              return ok(s.end);
+            }
             if (!t) return err("invalid");
             if (me === t.from && t.write) {
               // The sender writes the file into its end: the receiver is offered the other at once, and the save box's closing offers nothing.
@@ -2243,14 +2310,14 @@ export default {
             // (And a checkpoint asked for, by the Filer when one is due: the session kept under this name, and carrying
             // on. Not kept as an option. Anyone may ask: nothing ends, and one is made at a time.)
             if (name === "system.checkpoint") { void keepSession(value, false).catch(() => {}); return; }
-            // (And a session's files sealed or opened for the Filer, "seal|open <n> <name>": answered once done as the
-            // option's value, "<n> " and "" or why not. Not kept as asked. Only the Filer's: a module, or the process
+            // (And a session's files sealed or opened for the Filer, "<how> <n> <name>": answered once done as the
+            // option's value, "<n> " and "", TRANSFER and a pipe's end, or why not (`sessionFiles`). Not kept as asked. Only the Filer's: a module, or the process
             // Services runs as the service declared from FILER_SERVICE; anyone else is not answered.)
             if (name === FILES_OPTION) {
               const [how, n, ...rest] = value.split(" ");
-              if (!how || !["seal", "same", "none", "open", "details"].includes(how) || !n) return;
+              if (!how || !["send", "seal", "same", "none", "open", "details"].includes(how) || !n) return;
               if (caller.kind === "process" && !(await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === caller.id)) return;
-              options.set(name, `${n} ${await sessionFiles(how, rest.join(" "))}`);
+              options.set(name, `${n} ${await sessionFiles(how, rest.join(" "), who(caller))}`);
               optionSet(name);
               return;
             }

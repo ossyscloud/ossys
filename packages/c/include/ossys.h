@@ -106,6 +106,9 @@ uint64_t ossys_r_u64(void);
 float ossys_r_f32(void);
 double ossys_r_f64(void);
 ossys_bytes ossys_r_bytes(void);
+/* The next list<u8> copied into `to`, which has room for `room` bytes (a longer one marks the reply bad), and not kept:
+   its length. For a large read made again and again, whose bytes would otherwise last until ossys_release(). */
+uint32_t ossys_r_bytes_to(void *to, uint32_t room);
 const char *ossys_r_string(void);
 /* A list's length, or 0 (and the reply marked bad) if the rest of the reply could not hold so many. */
 uint32_t ossys_r_count(void);

@@ -52,6 +52,9 @@ test("a Node program runs in the sandbox, on another site, prints and exits with
   expect(src.port).toBe("5175");
   if (origin.startsWith("http")) expect(origin).toBe(src.origin);
   expect(await sh(page, "node -e 'process.exit(7)'; echo status $?")).toBe("status 7\n");
+  // Nothing of the origin's stores or its service worker is left to a program, on the global or its prototypes: the
+  // cache that worker answers from would otherwise let a package replace every later process's runtime.
+  expect(await sh(page, `node -e 'const n = ["caches", "indexedDB", "navigator", "importScripts", "postMessage"], left = []; for (let o = Object.getPrototypeOf(globalThis); o; o = Object.getPrototypeOf(o)) left.push(...n.filter((k) => Object.getOwnPropertyDescriptor(o, k))); console.log("left:", left.join() || "none", typeof caches, typeof indexedDB, typeof navigator.storage, typeof navigator.serviceWorker)'`)).toBe("left: none undefined undefined undefined undefined\n");
 
   // A program that waits for ever, ended by Ctrl-C (SIGINT, its default action).
   // (bash gives up the rest of a line whose program a SIGINT ended: the prompt comes straight back.)
