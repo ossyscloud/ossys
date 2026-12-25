@@ -8,96 +8,76 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
-### Desktop
+## 1.4 (25 December 2026)
 
-- A Welcome window at the first start explains the mouse buttons, the icon bar, the Filer, connecting your home folder, Apps, the Terminal and Help; Welcome... on the OSSys menu brings it back.
-- Notifications: programs can show a small notice in a corner of the screen, or the browser's own notification while the tab is hidden (if you allow it in Configure). Alarm uses them, failed scheduled tasks report through them, and the `notify-send` command is there for scripts.
-- Every notification names the program that sent it, and the system's own are marked as such. The browser's notifications are limited to three a minute from any one program.
-- Notifications... on the OSSys menu lists the session's last fifty notices.
-- What's new... on the OSSys menu opens these notes in a new browser tab.
-- A Source code page lists every program OSSys is built from, with its licence and where its source is, and System info links to it and to the page's notices of others' work.
-- Edit keeps recovery copies of documents with unsaved changes, while your home folder is kept, and offers to recover them at its next start. Copies of untitled documents are encrypted with your account's key, so your storage never holds them as plain text; without a sign-in, untitled documents get no copy. Copies belonging to an Edit still running in another browser, or kept with a suspended session, are left alone.
-- AbiWord saves a backup of each named document in your home folder every two minutes into the same recovery folder, and the Filer points you to it after a crash. Untitled documents get no backup.
-- Submenus stay open while the pointer crosses other entries on its way to them.
-- Opening a new document in Edit while Edit is running uses the Edit that is already open.
-- Applications start sooner the first time when you have looked at their folder for a moment: OSSys fetches the applications in sight in the background (never on Data Saver, a slow or mobile connection, or offline).
+### 1.4.0 (25 December 2026)
 
-### Storage
+#### Desktop
 
-- An S3-compatible bucket (Backblaze B2, Cloudflare R2, Amazon S3 and others) can hold your home folder, set up in Configure's Storage section.
-- Changes that a storage provider cannot take for now are kept in the browser and sent later, and Configure's Storage section lists them and has a Sync now button. This is on by default for S3 buckets and optional for Dropbox, Google Drive and OneDrive, where it also allows saving while offline.
-- Before your home folder first moves to an S3 bucket that is new to this browser, the page asks you to confirm.
-- Log out now makes the browser forget your storage: its connection, the copy of your files kept for offline use, and any changes not yet sent. It asks first, saying how many changes would be lost and offering Sync now. The same happens when a different account signs in on that browser.
-- The box saying that changes are kept in this browser while the storage refuses them appears once, not again each time it tries later.
-- Configure's Storage section has a Discard waiting changes button beside Sync now, which asks first and then puts your files back to what the storage holds.
+- A Welcome window at the first start (Welcome... on the OSSys menu brings it back).
+- Notifications, with the recent ones listed from the OSSys menu and a `notify-send` command for scripts.
+- What's new... on the OSSys menu.
+- A Source code page: every program OSSys is built from, with its licence.
+- Recovery copies of unsaved documents in Edit and AbiWord.
+- Submenus are easier to reach with the pointer.
+- A new document opens in the Edit already running.
+- Applications in sight in the Filer start sooner the first time.
 
-### Applications and tools
+#### Storage
 
-- New command-line tools: nano, Perl, jq, bc (with dc), tmux and GNU Screen.
-- NumPy and matplotlib are now in the standard `python`, with figures shown in desktop windows. They are fetched only when first used.
-- On a first visit, programs such as Configure, Edit, Geany and WebDog open a little sooner: the files each needs to start are fetched together rather than one after another.
-- In Chrome and other Chromium browsers, large programs such as Geany, WebDog and Python start sooner after the first visit: the browser keeps them compiled between visits.
-- Geany and Mousepad are less than half their former size and open their windows sooner, by a quarter of a second or more on a first start.
-- WebDog lays out large pages much faster, and fills many gaps in layout, styles and scripts: fixed boxes stay put while scrolling, animations are more complete, styles apply to inline SVG pictures, check boxes and radio buttons keep their state as web pages expect, and hidden frames load.
-- Games: Quake II (Yamagi Quake II, with your own game data, and its music from your own tracks), and Vanilla Conquer, which runs the engines of two classic strategy games of 1995 and 1996 with your own game data.
-- Games written with SDL can ask for their window to be scaled to fit.
-- Node programs gain HTTP/2 (clients, and servers without TLS), `cluster` (workers sharing one port), drawing in a desktop window's pixels from `ossys/wimp`, and `inspector` (with no debugger to connect).
-- `npm help` shows npm's manual pages, and `npm audit` works in the browser when the network helper (ossys-netd) is running.
-- `npm install` in a home folder kept in Dropbox or a folder of your computer now makes working commands in `node_modules/.bin`.
-- A package that needs a native addon built now fails its install at once, saying why, and loading a `.node` file names the file and what it is.
-- A Node package can no longer reach the browser's stores for Node programs, so it cannot change the copy of the Node runtime that later programs load; that copy is also checked before each use.
-- A WireGuard VPN for programs: import your server's configuration file in Configure's Network section (or with the `tunnel` command), and programs' connections, pings and name lookups for the addresses it covers, IPv4 and IPv6, go through it, by the relay. With a relay, Browse fetches pages at those addresses through it. Its key is kept encrypted in this browser and forgotten at Log out. Importing a new configuration while it is on keeps it on.
-- What the browser itself fetches does not go through the VPN. What programs ask it to fetch from the addresses the tunnel covers is refused rather than sent outside it, and so is IPv6 when the tunnel covers every IPv4 address and no IPv6 one. OSSys's own requests, and sites shown in Browse's Framed and Tab views, go as without it.
-- The VPN tunnel carries on by itself when the connection to the relay drops and comes back, or when the server restarts; while it cannot reach its server, programs are told at once rather than after a wait. Log out says when it will also forget the VPN's key.
-- Help pages in the Docs folder of Apps explain the WireGuard tunnel and each way of keeping your files (in memory, Dropbox, Google Drive, OneDrive, an S3 bucket, a folder on your computer, a folder on an SSH server); double-click one to read it in Browse. Configure's Storage and Network sections, and its window for an S3 bucket, have Help buttons that open the right page, and `tunnel help` says where the tunnel's page is.
+- Your home folder in an S3-compatible bucket (Backblaze B2, Cloudflare R2, Amazon S3 and others).
+- Changes a storage provider cannot take for now are kept in the browser and sent later, with Sync now and Discard waiting changes in Configure. On by default for S3 buckets, optional for Dropbox, Google Drive and OneDrive.
+- Log out makes the browser forget your storage (its connection, the offline copy of your files, changes not yet sent and kept downloads), and asks first. The same happens when a different account signs in.
 
-### Linux programs
+#### Applications and tools
 
-- The Linux compatibility layer (offered to users in the `linux` group) now carries a set of ready-to-use tools without needing `apt`: `man` with manual pages, `htop`, and gcc for compiling C, as well as the libraries X programs need. Members find them by name straight away, after OSSys's own programs. OSSys also has its own `cc` and `c++` now (its compiler, clang), for make, CMake and configure scripts.
-- Linux programs can run OSSys's own commands, such as `sed` or `ls`, so their scripts and makefiles work.
-- Linux programs, and anything they start, run apart from the rest of the system: they see only their own processes and terminals. They can still read and write your home folder.
-- X programs under Linux start in about a tenth of a second instead of a second, using a ready-made font cache.
-- Linux programs can share memory with each other (shared mappings, `shm_open`, System V shared memory, process-shared locks), but never with programs outside the group they were started in.
-- apt runs confined as a Linux program does, refuses an old or forged index and any path outside ~/linux, and keeps Debian's signed index (about 10 MB more in ~/linux/var/lib/apt).
-- Linux and RISC OS programs can no longer change the files in your home folder that other programs run or read when they start (`!Boot`, `.bashrc`, `.profile`, your crontab, Python's and npm's own folders there, `.ssh`, `.gitconfig` and other programs' settings) or see your suspended sessions and recovery copies. They cannot send keys to, grab the keyboard or mouse from, watch the typing in, or read the contents of other X programs' windows (an X program's menus and drags still work in its own windows), and their windows are marked with their system's name.
+- nano, Perl, jq, bc (with dc), tmux and GNU Screen.
+- NumPy and matplotlib in the standard `python`.
+- Faster starts for large programs (Geany, Mousepad, WebDog, Python, Configure, Edit).
+- WebDog: much faster layout of large pages, and many gaps in layout, styles and scripts filled.
+- Games: Quake II (Yamagi Quake II) and Vanilla Conquer, each with your own game data.
+- SDL games can be scaled to fit their window.
+- Node: HTTP/2, `cluster`, drawing in desktop windows, `npm help`, `npm audit`, and working commands in `node_modules/.bin` on cloud storage.
+- A Node package can no longer change the Node runtime that later programs load.
+- A WireGuard VPN for programs, IPv4 and IPv6, set up in Configure's Network section or with the `tunnel` command. What the browser itself fetches does not go through it.
+- Help pages for the WireGuard tunnel and each kind of storage, in the Docs folder of Apps.
 
-### RISC OS programs
+#### Linux programs
 
-- The RISC OS compatibility layer (offered to users in the `riscos` group) runs programs much faster: frequently used ARM code is translated as it runs, for both 32-bit and old 26-bit programs.
-- RISC OS programs can print, through the browser's print dialog.
-- Pointer shapes, the desktop font, and text files sent to a running StrongED or Zap, as they are sent to Edit.
-- Zap and !MemNow now run.
+- Ready-to-use tools without `apt`: `man`, `htop`, gcc and the libraries X programs need.
+- `cc` and `c++` in OSSys itself (clang).
+- Linux programs can run OSSys's own commands.
+- Linux and RISC OS programs are kept further apart from the rest of the system: they see only their own processes and terminals, cannot change the files in your home folder that other programs run when they start, and cannot watch or control other X programs' windows. They can still read and write the rest of your home folder.
+- X programs start in about a tenth of a second instead of a second.
+- Shared memory between Linux programs.
+- apt runs confined and checks Debian's signed index.
 
-### Suspended sessions
+#### RISC OS programs
 
-- A suspended session's in-memory files, such as those in `/tmp`, are now encrypted where they are kept, as its programs already were, and never lie in `/tmp` unencrypted on the way, where Linux programs could have read or changed them.
-- A suspended session also keeps `/run`, and programs' timers, event counters, message queues and semaphores, so programs that use them carry on instead of being started again.
-- Checkpoints write only what has changed since the last one, so a steady checkpoint stores a small fraction of what it did before.
-- What a suspended session keeps of your work (the text in its terminals, their folders, window titles and the commands that ran) is now encrypted as well.
-- Geany and Mousepad come back from a suspended session exactly as they were, unsaved text and undo history included, also with a dialog open, after a file chooser has been used, or during a build in Geany.
-- AbiWord, Gnumeric, Claws Mail and HexChat now come back from a suspended session exactly as they were, also with a dialog open, and their programs are half the size they were. A file held open for writing in a `/home` kept in Dropbox is saved when the session is suspended.
-- A session suspended by an earlier release comes back with its files, windows and layout, its programs started afresh.
-- Suspending without a key (for example, offline or without sign-in) now keeps the session's windows and programs instead of failing, and says which files could not be kept.
-- Programs that load libraries while running (Quake II, for one) now carry on after a resume.
-- Suspending a program with a thread asleep no longer fails from time to time.
-- A program drawing to X while it was suspended (Geany during a build, for one) no longer comes back unable to go on: nothing it wrote to the X server as the session was suspended is lost.
-- If some programs, or a Terminal's command, cannot be frozen at the moment you suspend, Suspend now stops and lists them all in one window, so you can cancel, try again, or suspend anyway, with each listed program first asking you to save your work (a Terminal comes back with a new shell, its screen kept).
-- A program's window that had set a pointer shape of its own (a GTK program's, often) now comes back from a suspended session where it was, with its picture and the keyboard if it had it.
-- Windows no longer come back from a suspended session a little larger each time, and a Terminal's first output after a resume no longer overwrites the line above its prompt.
-- In an X program (a GTK application among them) a header or button the pointer has passed over no longer stays lit once the pointer has left its window.
+- Much faster: ARM code is translated as it runs, 32-bit and 26-bit.
+- Printing.
+- Pointer shapes, the desktop font, and text files sent to a running StrongED or Zap.
+- Zap and !MemNow run.
 
-### Under the bonnet
+#### Suspended sessions
 
-- The system's files now show the date the system was built, instead of 1 January 1970.
-- More of what Linux programs expect: `/var`, `/run`, `/etc/localtime`, and time zones by name (`TZ=Europe/London`), following the zone chosen in Configure; event, timer and signal descriptors; message queues and semaphores between processes; resizable pipes; file change times; and very large sparse files in memory.
-- Programs can send UDP to the machine's own address, without the network.
-- Terminal programs can use packet mode on pseudo-terminals.
-- Programs can load libraries while their other threads keep running.
-- The browser's cache of the system no longer grows with every release: files no release needs any more are removed while the desktop is idle.
-- OpenGL programs in Chromium no longer leak memory with each frame.
-- A program can no longer gain the system's own rights, or have its notifications marked as the system's, by giving itself the name of one of the system's programs: rights go by the program file actually running.
-- Each time the WireGuard tunnel's configuration is set or cleared, a notification says so and names where its traffic goes.
-- Logging out, or another account signing in, now also deletes the downloads the browser kept for the account, and a browser an older release used is cleared when the first account signs in.
+- Everything a suspended session keeps is now encrypted.
+- Geany, Mousepad, AbiWord, Gnumeric, Claws Mail and HexChat come back exactly as they were.
+- More is kept: `/run`, timers, message queues, semaphores, and libraries loaded while running.
+- Smaller checkpoints: only what has changed is written.
+- Sessions suspended by an earlier release come back with their files, windows and layout.
+- Suspending without a key keeps the session's windows and programs.
+- Suspend lists the programs that cannot be frozen and lets you cancel, try again or go on.
+- Fixes to windows, pointers and X programs after a resume.
+
+#### Under the bonnet
+
+- More of what Linux programs expect: `/var`, `/run`, time zones by name, event, timer and signal descriptors, message queues and semaphores.
+- UDP to the machine's own address, and packet mode on pseudo-terminals.
+- The browser's cache of the system no longer grows with every release.
+- OpenGL programs in Chromium no longer leak memory.
+- A program's rights go by the program file actually running, not by the name it gives itself.
+- A notification whenever the WireGuard tunnel's configuration is set or cleared.
 
 ## 1.3 (14 to 19 December 2026)
 
@@ -173,7 +153,6 @@ Not yet released. This section is not shown on the public page.
 
 ## 1.2 (10 to 12 December 2026)
 
-
 The first releases built from OSSys's public source repositories: the base under the BSD licence, with the parts under other licences (the GNU tools, WebDog, the GTK applications, the games and others) each in a repository of its own.
 
 ### 1.2.7 (12 December 2026)
@@ -230,7 +209,6 @@ The first releases built from OSSys's public source repositories: the base under
 
 ## 1.0 (7 December 2026)
 
-
 The first release. OSSys 1.0 is:
 
 ### 1.0.1 (7 December 2026)
@@ -266,4 +244,3 @@ The first release. OSSys 1.0 is:
 
 - Networking through a relay: programs reach the internet, including WebSockets, through a small helper on your computer or one provided with the sign-in.
 - One browser tab runs OSSys at a time; another tab can take over.
-
