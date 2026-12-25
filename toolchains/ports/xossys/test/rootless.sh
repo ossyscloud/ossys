@@ -31,6 +31,7 @@ said "configure alpha 300 260" && ok "alpha heard where it went" || fail "alpha 
 step 3 "focus"
 said "focus beta" && ok "the desktop window with the keyboard has X's focus" || fail "beta was not focused: $(cat /tmp/wm.out)"
 said "key beta q" && ok "typing reached the focused window" || fail "beta did not hear the key: $(cat /tmp/wm.out)"
+said "leave beta" && ok "the pointer leaving beta's desktop window left beta in X" || fail "beta did not hear the pointer leave: $(cat /tmp/wm.out)"
 step 4 "menu"
 said "popup " && ok "the menu button opened the popup" || fail "no popup: $(cat /tmp/wm.out)"
 set -- $(sed -n 's/^popup \([0-9]*\) \([0-9]*\)$/\1 \2/p' /tmp/wm.out)

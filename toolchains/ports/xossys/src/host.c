@@ -17,7 +17,7 @@
    key code is 8 more); the page's repeats are dropped (XKB repeats keys itself); buttons 1, 2 and 3 are
    X's 1, 2 and 3, back and forward are 8 and 9, wheel notches are presses and releases of 4 and 5
    (vertical) and 6 and 7 (horizontal). Positions are in the window's contents (xossys.c adds where the
-   window is). Every key and button still held is released when the keyboard leaves the server's
+   window is); a pointer that leaves a window is put just outside it, so that X sees it go. Every key and button still held is released when the keyboard leaves the server's
    windows. The Caps Lock and Num Lock states the browser reports come with each key, for the server to
    follow. A change of the theme's values (watch-options on "theme.", among them the desktop's size when
    the browser's window is resized) is passed on, for a rootless server to follow the desktop's size.
@@ -313,6 +313,20 @@ static void translate(const ossys_desktop_input_event_t *in) {
   case OSSYS_DESKTOP_EVENT_KIND_POINTER_MOVE:
     motion(n, we->x, we->y);
     break;
+  case OSSYS_DESKTOP_EVENT_KIND_POINTER_LEAVE: {
+    /* Out of the window: the pointer goes where the page says it went, outside it (a place on its edge put just past
+       the nearest side), so that X sees it leave and a client lights nothing under it any more (a header, a button).
+       Not while a button is held or the pointer is grabbed: X's grab keeps it. */
+    int x = we->x, y = we->y;
+    if (held_buttons || grabbing) break;
+    if (x >= 0 && y >= 0 && x < wins[n].ask_w && y < wins[n].ask_h) {
+      int d[4] = { x, wins[n].ask_w - 1 - x, y, wins[n].ask_h - 1 - y }, k = 0;
+      for (int i = 1; i < 4; i++) if (d[i] < d[k]) k = i;
+      if (k == 0) x = -1; else if (k == 1) x = wins[n].ask_w; else if (k == 2) y = -1; else y = wins[n].ask_h;
+    }
+    motion(n, x, y);
+    break;
+  }
   case OSSYS_DESKTOP_EVENT_KIND_POINTER_DOWN:
   case OSSYS_DESKTOP_EVENT_KIND_POINTER_UP: {
     /* The page's 1 left, 2 middle, 3 right, 4 back, 5 forward: X's 1, 2, 3, 8, 9. */

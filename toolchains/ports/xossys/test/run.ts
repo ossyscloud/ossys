@@ -249,6 +249,8 @@ const rootless = async () => {
     await move(20, 20, 0, beta);
     await act("key-down", { code: "KeyQ", key: "q" }, beta);
     await act("key-up", { code: "KeyQ", key: "q" }, beta);
+    // (The pointer leaves its window, for the title bar above it: X hears it leave.)
+    await act("leave", { x: 20, y: -6 }, beta);
   });
   await step("r4", async () => {
     // The keyboard leaves beta for no window of the server's. The menu button in alpha (now at 300, 260): xwmtest
