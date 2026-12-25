@@ -328,6 +328,9 @@ export class Net {
       const found = ip ? ok([unmap(ip)]) : await this.resolve(host, 0);
       const to = found.ok ? found.value.find((a) => a.length === 4 && this.tunnel!.routes(a)) ?? found.value.find((a) => this.tunnel!.routes(a)) : undefined;
       if (to) return this.tunnel.echo(host, to, sequence, size, timeoutMs);
+      // (A name that could not be looked up while the tunnel is on is not handed to the relay or the browser, which
+      // would look it up and reach it outside the tunnel.)
+      if (!found.ok && this.tunnel.on) return err<NetError>(found.error);
     }
     const t = await this.transport();
     if (!t.ok) return t;
@@ -983,7 +986,7 @@ function ownHost(u: URL): boolean {
 
 export default {
   manifest: {
-    title: "Net", version: "0.8.1", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.8.2", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.2.0"], grantOnly: ["ossys:tunnel/tunnel@0.2.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
@@ -1031,8 +1034,11 @@ export default {
         const method = request.method.toUpperCase() || "GET";
         const r = await ctx.host.net.fetch(request.url, {
           method, headers: request.headers.filter((h) => !FORBIDDEN_REQUEST.has(h.name.toLowerCase())).map((h): [string, string] => [h.name, h.value]),
-          body: method === "GET" || method === "HEAD" ? undefined : new Uint8Array(body), redirect: "follow", credentials: "omit", signal: abort.signal,
+          body: method === "GET" || method === "HEAD" ? undefined : new Uint8Array(body), redirect: net.tunnel?.on ? "manual" : "follow", credentials: "omit", signal: abort.signal,
         });
+        // (While a tunnel is on a redirect is not followed: the browser does not say where one leads, and would follow
+        // it to an address the tunnel carries from outside the tunnel.)
+        if (r.type === "opaqueredirect") { net.say(`a program's request to ${new URL(request.url).host} was redirected, and redirects are not followed by the browser while the tunnel is on: it is refused`); return err("network-unreachable"); }
         const headers: NetHttpHeader[] = [];
         r.headers.forEach((value, name) => headers.push({ name, value }));
         if (keep && method === "GET" && r.status === 200) {

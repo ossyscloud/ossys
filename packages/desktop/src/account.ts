@@ -45,9 +45,11 @@ const NOTES_KEPT = ["ossys-sessions", "ossys-exact-sessions"];
  * local storage (the Choices' copy, the buckets agreed to, and the rest) but the notes above. Kept: the system's own
  * (the image's blobs, `ossys-image`; the service worker and its caches; the Node sandbox's), which are the same for
  * every user, and the Net module's kept downloads, each account's own already (net-keep.ts). Each part is tried
- * whatever the others do; to be run while no kernel worker holds any of it.
+ * whatever the others do; to be run while no kernel worker holds any of it. The note of whose it all was goes last,
+ * once the rest has been tried: a forgetting cut short (the tab closed during a Log out) leaves it, so that another
+ * account signing in here finishes the job (forgetIfAnotherAccount, which writes its own note and says `noted`).
  */
-export async function forgetAccount(): Promise<void> {
+export async function forgetAccount(noted = false): Promise<void> {
   forgetLocal();
   const jobs: Promise<unknown>[] = [];
   if (navigator.storage?.getDirectory) {
@@ -59,11 +61,12 @@ export async function forgetAccount(): Promise<void> {
   }
   if (typeof indexedDB !== "undefined") jobs.push(...["ossys-storage", "ossys-host", "ossys-tunnel"].map(deleteDatabase));
   await Promise.allSettled(jobs);
+  if (!noted) try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* nothing kept */ }
 }
-/** Local storage cleared but for the notes kept (synchronous: at the page's start, before anything reads it). */
+/** Local storage cleared but for the notes kept and whose it was (synchronous: at the page's start, before anything reads it). */
 function forgetLocal(): void {
   try {
-    const kept = NOTES_KEPT.map((k) => [k, localStorage.getItem(k)] as const);
+    const kept = [...NOTES_KEPT, ACCOUNT_KEY].map((k) => [k, localStorage.getItem(k)] as const);
     localStorage.clear();
     for (const [k, v] of kept) if (v !== null) localStorage.setItem(k, v);
   } catch { /* nothing to clear */ }
@@ -82,8 +85,8 @@ export function forgetIfAnotherAccount(who: { name: string; uid: number } | unde
   let was: string | null;
   try { was = localStorage.getItem(ACCOUNT_KEY); } catch { return Promise.resolve(); }
   if (was === now) return Promise.resolve();
-  const done = was === null ? Promise.resolve() : forgetAccount();
   try { localStorage.setItem(ACCOUNT_KEY, now); } catch { /* not kept */ }
+  const done = was === null ? Promise.resolve() : forgetAccount(true);
   return done;
 }
 

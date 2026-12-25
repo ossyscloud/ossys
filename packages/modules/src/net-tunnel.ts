@@ -198,6 +198,8 @@ export class Tunnel implements Transport {
    */
   routes(ip: Uint8Array): boolean {
     if (!this.#on) return false;
+    // (An IPv4 address mapped into IPv6, ::ffff:a.b.c.d, is the IPv4 address: a literal so written is not a way round.)
+    if (ip.length === 16 && ip[10] === 0xff && ip[11] === 0xff && ip.subarray(0, 10).every((b) => b === 0)) ip = ip.subarray(12);
     if (ip.length === 4 ? ip[0] === 127 || ip.every((b) => b === 0) : ip.every((b, i) => b === (i === 15 ? 1 : 0)) || ip.every((b) => b === 0)) return false;
     if (this.#endpointIp && sameIp(ip, this.#endpointIp)) return false;
     return (ip.length === 16 && this.#allV6) || this.#routes.some((r) => inPrefix(ip, r));
