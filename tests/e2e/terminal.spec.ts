@@ -461,3 +461,34 @@ for (const style of ["Classic", "Modern"] as const) {
     await opened("/home/sub");
   });
 }
+
+// A Terminal window's screen as a suspended session keeps it (`TerminalView.screen`), put into a new terminal that has
+// another number of rows by the time it takes it in (its window fitted meanwhile, as at a resume): the cursor is where it
+// was, after the prompt, and what is typed next goes there, not over the line above.
+test("a kept screen puts the cursor back after its prompt in a terminal that has grown by the time it takes it in", async ({ page }) => {
+  await boot(page);
+  const lines = await page.evaluate(async () => {
+    const { TerminalView } = await import(/* @vite-ignore */ `${location.origin}/src/console.ts`) as typeof import("../../packages/desktop/src/console.ts");
+    const make = (rows: number) => {
+      const el = document.createElement("div"), mirror = document.createElement("div");
+      Object.assign(el.style, { position: "fixed", left: "0", top: "0", zIndex: "99999" });
+      document.body.append(el, mirror);
+      return { el, view: new TerminalView(el, mirror, { cols: 40, rows, onInput: () => {} }) };
+    };
+    const a = make(24);
+    a.view.write(new TextEncoder().encode(`${Array.from({ length: 40 }, (_, i) => i + 1).join("\r\n")}\r\n$ `));
+    const kept = await a.view.screen();
+    const cell = a.view.cell!;
+    const b = make(24);
+    b.view.write(new TextEncoder().encode(kept));
+    // (Fitted to a room of 25 rows before it has taken the screen in.)
+    Object.assign(b.el.style, { width: `${cell.w * 40 + 0.5}px`, height: `${cell.h * 25 + 0.5}px` });
+    b.view.fit();
+    b.view.write(new TextEncoder().encode("typed"));
+    await b.view.screen();
+    const out = [b.view.rows, ...b.view.text().split("\n").slice(-2)];
+    a.view.dispose(); b.view.dispose(); a.el.remove(); b.el.remove();
+    return out;
+  });
+  expect(lines).toEqual([25, "40", "$ typed"]);
+});

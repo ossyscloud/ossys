@@ -329,7 +329,7 @@ const spriteOf = (name: string) => `<img class="sprite${isThumb(name) ? " thumb"
 /** The Wimp's words of a suspended session to the page, as unstored options. */
 /** What the page does not keep of a window or icon for a resume: what adds to what is there, or passes. */
 const UNRECORDED = new Set(["text-insert", "text-undo", "text-select", "terminal-output", "terminal-paste", "terminal-clear", "terminal-style", "window-select", "window-act",
-  "window-raise", "document-find", "window-draw", "applet-draw", "pointer-grab", "pointer-lock", "surface-attach", "window-group", "window-workspace", "window-thawed", "icon-thawed"]);
+  "window-raise", "document-find", "window-draw", "applet-draw", "pointer-grab", "pointer-lock", "surface-attach", "window-group", "window-workspace", "window-thawed", "icon-thawed", "canvas-drag"]);
 
 const SESSION_WORDS = ["system.suspend", "system.suspend-state", "system.suspended", "system.resume-layout", "system.exact-sessions", "system.sessions-kept"];
 
@@ -1106,7 +1106,8 @@ export class Desktop {
 
   /** What a frozen program's window or icon is, for its snapshot: what it was told, and what its elements hold. */
   #pageOf(id: number): unknown {
-    const commands = [...(this.#records.get(id)?.values() ?? [])];
+    // (As JSON carries it to the Wimp: a pointer's picture as a list of numbers, not as a typed array, which JSON makes an object.)
+    const commands = [...(this.#records.get(id)?.values() ?? [])].map((c) => (c.type === "window-pointer-image" ? { ...c, rgba: [...c.rgba] } : c));
     const win = this.#open.get(id);
     if (!win) return { commands };
     const area = win.content.querySelector("textarea");
@@ -1123,7 +1124,12 @@ export class Desktop {
   /** A frozen program's window or icon made again at a resume, and its window put where it was. */
   #thawed(id: number, page: unknown, window: boolean): void {
     const p = page as { commands: DisplayCommand[]; fields?: { value: string; checked: boolean }[]; scroll?: [number, number]; text?: string; selection?: [number, number]; textScroll?: [number, number]; focused?: boolean; pixels?: string; fine?: number } | null;
-    for (const c of p?.commands ?? []) { this.#handleCommand(c); this.#record(c); }
+    for (let c of p?.commands ?? []) {
+      // (A pointer's picture comes as numbers; one kept by an earlier build, as the object JSON made of its bytes, is read as that.)
+      if (c.type === "window-pointer-image") { const rgba = c.rgba as unknown; c = { ...c, rgba: Uint8Array.from(Array.isArray(rgba) ? rgba as number[] : Object.values(rgba ?? {}) as number[]) }; }
+      // (One that will not do is passed over: the window is still put where it was, with what it held.)
+      try { this.#handleCommand(c); this.#record(c); } catch (e) { console.warn(`resume: window ${id}: ${c.type} not made again (${String(e)})`); }
+    }
     const win = window ? this.#open.get(id) : undefined;
     if (!win || !p) return;
     const fields = [...win.content.querySelectorAll<HTMLInputElement>("input, select, textarea")];
@@ -1202,7 +1208,10 @@ export class Desktop {
       if (!win) return [];
       const lead = win.group?.active ?? id;
       const el = this.#open.get(lead)?.el ?? win.el;
-      const width = win.content.offsetWidth || parseFloat(win.content.style.width) || 0, height = win.content.offsetHeight || parseFloat(win.content.style.height) || 0;
+      // (Its size as `#placeResumed` sets it, the content's own, without its padding and border: measured with them, a
+      // window put back grew by them at each resume, and a Terminal's rows changed every other one.)
+      const style = getComputedStyle(win.content);
+      const width = parseFloat(style.width) || parseFloat(win.content.style.width) || 0, height = parseFloat(style.height) || parseFloat(win.content.style.height) || 0;
       return [{
         id, task, kind, shell, title: win.el.querySelector(".titlebar .title")?.textContent ?? "", x: Math.round(parseFloat(el.style.left) || 0), y: Math.round(parseFloat(el.style.top) || 0),
         width, height, z: Number(el.style.zIndex) || 0, workspace: Number(el.dataset.workspace ?? 0), iconised: this.#open.get(lead)?.iconised === true, group: win.group?.id ?? 0,

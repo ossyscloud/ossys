@@ -5,6 +5,7 @@
      configure <name> <x> <y> <w> <h>   the window is now there (root coordinates), that size
      key <name> <keysym>                a key was pressed with the window focused
      focus <name>                       the window has X's input focus
+     leave <name>                       the pointer left the window (LeaveNotify, not a grab's)
      popup <x> <y>                      the menu button (3) in alpha opened a popup (override-redirect,
                                         80x60, grabbing the pointer and the keyboard) at that place on the root
      popup-key <keysym>                 a key while the popup held the keyboard grab
@@ -33,7 +34,7 @@ static Window make(const char *name, int x, int y, int w, int h, unsigned long c
   XSetWMNormalHints(d, win, &hints);
   XStoreName(d, win, name);
   XSetWMProtocols(d, win, &delete_window, 1);
-  XSelectInput(d, win, KeyPressMask | ButtonPressMask | StructureNotifyMask | FocusChangeMask | ExposureMask);
+  XSelectInput(d, win, KeyPressMask | ButtonPressMask | StructureNotifyMask | FocusChangeMask | ExposureMask | LeaveWindowMask);
   XMapWindow(d, win);
   return win;
 }
@@ -60,6 +61,9 @@ int main(void) {
       break;
     case FocusIn:
       printf("focus %s\n", name);
+      break;
+    case LeaveNotify:
+      if (e.xcrossing.mode == NotifyNormal) printf("leave %s\n", name);
       break;
     case KeyPress: {
       KeySym sym = XLookupKeysym(&e.xkey, 0);

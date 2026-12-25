@@ -171,7 +171,10 @@ export class TerminalView {
     };
     const at = (buffer: Buffer) => `\x1b[${buffer.cursorY + 1};${buffer.cursorX + 1}H`;
     const { normal, alternate } = this.#term.buffer;
-    let out = lines(normal, 0, normal.length) + at(normal);
+    // (The cursor put back counted from the last line written, where writing leaves it, not from the top of the screen:
+    // the new terminal may have more or fewer rows by the time it takes this in, its window fitted meanwhile.)
+    const up = normal.length - 1 - (normal.baseY + normal.cursorY);
+    let out = lines(normal, 0, normal.length) + (up > 0 ? `\x1b[${up}A` : "") + `\x1b[${normal.cursorX + 1}G`;
     if (this.#term.buffer.active.type === "alternate") {
       out += "\x1b[?1049h";
       for (let y = 0; y < alternate.length; y++) out += `\x1b[${y + 1};1H${row(alternate.getLine(y))}`;

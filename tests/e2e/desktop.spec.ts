@@ -798,6 +798,9 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && mkdir '!Wait' && printf '#!/bin/sh\\nsleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run' && ln -s notes.txt link && truncate -s 1T sparse && echo marker-$((6*7))")).toBe("marker-42\n");
     expect(await sh(page, term, "echo run-kept > /run/kept")).toBe("");
     await sh(page, term, "mkdir '/tmp/proj/!Hello' && printf '#!/bin/sh\\nexec xclock >/dev/null 2>&1\\n' > '/tmp/proj/!Hello/!Run' && chmod +x '/tmp/proj/!Hello/!Run'");
+    // (A Python application that draws once in a canvas whose pointer has a picture of its own, then waits: what the page
+    // kept of its window, the picture among it, makes it again at the resume.)
+    await sh(page, term, String.raw`mkdir '/tmp/proj/!Pointer' && printf '%s\n' 'from ossys import wimp' 'win = wimp.create_canvas("Pointer", 60, 40)' 'win.set_pointer_image({"width": 2, "height": 2, "data": bytes([255, 0, 0, 255] * 4)}, 0, 0)' 'wimp.Picture().clear("blue").draw_on(win)' 'while True: wimp.poll()' > '/tmp/proj/!Pointer/!RunImage.py' && printf '#!/bin/sh\nexec python /tmp/proj/!Pointer/!RunImage.py\n' > '/tmp/proj/!Pointer/!Run' && chmod +x '/tmp/proj/!Pointer/!Run'`);
     await sh(page, term, `printf '%s' '${JSON.stringify({ format: "ossys-templates", version: 1, windows: { main: { title: "Main", layout: "absolute", width: 200, height: 80, gadgets: [] } } })}' > /tmp/proj/Templates`);
     // A module loaded in the session at the Supervisor's prompt (boot does not load OPFSFS): what a command there printed.
     const supervisor = async (win: Locator, line: string) => {
@@ -872,6 +875,12 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     const clock = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: /^xclock$/ }) });
     await expect(clock).toBeVisible({ timeout: 120_000 });
     await clock.locator(".titlebar .back").click();
+    await item(viewer(page, "/tmp/proj"), "!Pointer").dblclick();
+    const pointer = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: /^Pointer$/ }) });
+    const blue = () => pointer.locator("canvas").evaluate((c) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(5, 5, 1, 1).data.slice(0, 3)].join(","));
+    await expect.poll(blue, { timeout: 60_000 }).toBe("0,0,255");
+    await expect(pointer.locator("canvas")).toHaveCSS("cursor", /^url\(/);
+    await pointer.locator(".titlebar .back").click();
     await viewer(page, "/tmp/proj").locator(".close").click();
     await term.locator(".titlebar .back").click();
     // Unsaved text in the first, the caret after it.
@@ -921,6 +930,7 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(form).toContainText("Paint: resumes as it is");
     await expect(form).toContainText("Scrapyard: resumes as it is");
     await expect(form).toContainText("xclock: resumes as it is");
+    await expect(form).toContainText("Pointer: resumes as it is");
     await expect(form).not.toContainText("connected to the X server");
     await expect(form).not.toContainText("xclock: started again");
     await expect(form).toContainText("Wait: started again (it has no windows)");
@@ -1039,6 +1049,9 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     expect(await notes.locator("textarea").evaluate((a: HTMLTextAreaElement) => [a.selectionStart, a.selectionEnd])).toEqual([17, 17]);
     // Paint's picture is back with its line, the same process.
     await expect.poll(() => pixelOf(61, 101), { timeout: 30_000 }).toBe("221,0,0");
+    // The Python application's window is made again whole, its pointer's picture and what it drew (which it does not draw again).
+    await expect.poll(blue, { timeout: 30_000 }).toBe("0,0,255");
+    await expect(pointer.locator("canvas")).toHaveCSS("cursor", /^url\(/);
     // The X servers and the X programs are back with their windows, the X service's server given back to Services.
     await expect(clock).toHaveCount(2, { timeout: 30_000 });
     // Scrapyard's title screen is back and goes on moving.
@@ -1048,7 +1061,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     const again = page.locator('.window[data-kind="terminal"]').filter({ has: page.locator(".title", { hasText: /^Terminal$/ }) });
     await expect(textOf(again)).toContainText("count-3", { timeout: 30_000 });
     await expect(textOf(again)).toContainText("marker-42");
-    await expect.poll(async () => { const b = (await again.boundingBox())!; return [Math.round(b.x), Math.round(b.y)]; }, { timeout: 10_000 }).toEqual([Math.round(termPlaced.x), Math.round(termPlaced.y)]);
+    // (Its size too: kept as its padding and border left out, which it once grew by at each resume, and its rows with it.)
+    await expect.poll(async () => { const b = (await again.boundingBox())!; return [b.x, b.y, b.width, b.height].map(Math.round); }, { timeout: 10_000 }).toEqual([termPlaced.x, termPlaced.y, termPlaced.width, termPlaced.height].map(Math.round));
     // The keyboard is where it was, with Edit's first window, once the Terminal window is back too.
     await expect(notes).toHaveClass(/\bfocused\b/);
     await page.keyboard.type("!");
@@ -1146,7 +1160,8 @@ test("with no key, Suspend keeps the session without its files in memory, saying
 });
 
 // Programs promised to resume exactly that will not freeze even after the retries (freezetest run as an application's
-// !RunImage, told to wait where its list names nothing): Suspend stops and asks, in one form naming them all.
+// !RunImage, told to wait where its list names nothing), and a Terminal's shell in a busy loop: Suspend stops and asks,
+// in one form naming them all.
 test("Suspend stops and asks in one form when programs will not freeze: Cancel leaves them running, Try again lists those still busy, Suspend anyway has each asked first and started again at the resume, the rest exact", async ({ page }) => {
   test.setTimeout(240_000);
   const dropbox = new FakeDropbox();
@@ -1174,6 +1189,15 @@ test("Suspend stops and asks in one form when programs will not freeze: Cancel l
       await viewer(page, "/tmp/proj").locator(".close").dispatchEvent("click");
       await expect(viewer(page, "/tmp/proj")).toHaveCount(0);
     }
+    // A second Terminal, its shell in a loop that never comes to a wait.
+    const loop = await openTerminal(page);
+    await loop.locator("textarea").focus();
+    await page.keyboard.type("echo loop-$$");
+    await page.keyboard.press("Enter");
+    await expect(textOf(loop)).toHaveText(/\nloop-\d+\n[^]*\$ $/, { timeout: 20_000 });
+    const looping = /\nloop-(\d+)\n/.exec((await textOf(loop).textContent()) ?? "")![1]!;
+    await page.keyboard.type("while :; do :; done");
+    await page.keyboard.press("Enter");
     await term.locator("textarea").focus();
     const pids = await sh(page, term, "pgrep -x BusyA; pgrep -x BusyB");
     expect(pids).toMatch(/^\d+\n\d+\n$/);
@@ -1195,6 +1219,7 @@ test("Suspend stops and asks in one form when programs will not freeze: Cancel l
     await suspend();
     await expect(question).toContainText("BusyA: would be started again when the session is resumed, losing its unsaved work", { timeout: 30_000 });
     await expect(question).toContainText("BusyB: would be started again");
+    await expect(question).toContainText("Terminal (bash): would be started again as a new shell in its directory, its screen kept, losing the command running in it");
     await expect(question).toHaveCount(1);
     await expect(page.locator("#suspend-wait")).toHaveCount(0);
     await question.locator("button", { hasText: "Cancel" }).click();
@@ -1202,6 +1227,9 @@ test("Suspend stops and asks in one form when programs will not freeze: Cancel l
     for (const name of ["BusyA", "BusyB"]) await expect(busy(name).locator('input[data-name="text"]')).toHaveValue(`text of ${name}`);
     await term.locator("textarea").focus();
     expect(await sh(page, term, "pgrep -x BusyA; pgrep -x BusyB")).toBe(pids);
+    // (The loop still running: its shell there, no prompt after it.)
+    expect(await sh(page, term, `kill -0 ${looping} && echo running`)).toBe("running\n");
+    await expect(textOf(loop)).toHaveText(/while :; do :; done\s*$/);
     expect(dropbox.text("/!Boot/snapshots/Busy/session.json") ?? null).toBeNull();
     // Asked again; BusyA comes to rest meanwhile (its file removed in the Terminal, which still takes typing): Try again lists BusyB alone.
     await suspend();
@@ -1209,17 +1237,21 @@ test("Suspend stops and asks in one form when programs will not freeze: Cancel l
     await term.locator("textarea").focus();
     expect(await sh(page, term, "rm /tmp/stall-BusyA; sleep 1")).toBe("");
     await question.locator("button", { hasText: "Try again" }).click();
-    await expect(question).toContainText("This program could not be frozen just now:", { timeout: 30_000 });
+    // (The form goes while the freeze is tried again, the busy shell's tries a few seconds long, and comes back.)
+    await expect(question).toHaveCount(0);
+    await expect(question).toContainText("These programs could not be frozen just now:", { timeout: 30_000 });
     await expect(question).toContainText("BusyB: would be started again");
+    await expect(question).toContainText("Terminal (bash): would be started again");
     await expect(question).not.toContainText("BusyA");
-    // Suspend anyway: BusyB asks about its text in its own way, and once answered the session is suspended.
+    // Suspend anyway: BusyB asks about its text in its own way (the shell has nothing to ask), and once answered the session is suspended.
     await question.locator("button", { hasText: "Suspend anyway" }).click();
     await expect(box(page)).toContainText("Discard the text typed here?", { timeout: 20_000 });
     await box(page).locator(".buttons button", { hasText: "Discard" }).click();
     await expect(page.locator("#status")).toHaveText("Session 'Busy' suspended.", { timeout: 60_000 });
     await expect(page.locator("#sessions .lost")).toContainText("BusyB (started again)");
     await expect(page.locator("#sessions .lost")).not.toContainText("BusyA");
-    // Resumed: BusyA and the Terminal's shell exactly (the same processes, BusyA's text kept), BusyB started afresh.
+    // Resumed: BusyA and the first Terminal's shell exactly (the same processes, BusyA's text kept), BusyB started afresh,
+    // and the second Terminal with a new shell below its screen as it was.
     await page.reload();
     const chooser = page.locator("#sessions.chooser");
     await expect(chooser.locator(".list li")).toHaveCount(1, { timeout: 60_000 });
@@ -1227,12 +1259,17 @@ test("Suspend stops and asks in one form when programs will not freeze: Cancel l
     await expect(chooser).toHaveCount(0, { timeout: 90_000 });
     await expect(busy("BusyA").locator('input[data-name="text"]')).toHaveValue("text of BusyA", { timeout: 30_000 });
     await expect(busy("BusyB").locator('input[data-name="text"]')).toHaveValue("", { timeout: 30_000 });
-    const again = page.locator('.window[data-kind="terminal"]').filter({ has: page.locator(".title", { hasText: /^Terminal$/ }) });
+    const terminals = page.locator('.window[data-kind="terminal"]').filter({ has: page.locator(".title", { hasText: /^Terminal$/ }) });
+    await expect(terminals).toHaveCount(2, { timeout: 30_000 });
+    const again = terminals.filter({ hasText: `shell-${shell}` }), fresh = terminals.filter({ hasText: `loop-${looping}` });
     await expect(textOf(again)).toContainText(`shell-${shell}`, { timeout: 30_000 });
     await again.locator("textarea").focus();
     const [a, b] = pids.trim().split("\n");
     expect(await sh(page, again, "echo $$; pgrep -x BusyA")).toBe(`${shell}\n${a}\n`);
     expect(await sh(page, again, "pgrep -x BusyB")).not.toBe(`${b}\n`);
+    await expect(textOf(fresh)).toContainText("while :; do :; done", { timeout: 30_000 });
+    await fresh.locator("textarea").focus();
+    expect(await sh(page, fresh, "echo $$")).not.toBe(`${looping}\n`);
   } finally {
     server.close();
   }
