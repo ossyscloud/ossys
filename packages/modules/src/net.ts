@@ -983,7 +983,7 @@ function ownHost(u: URL): boolean {
 
 export default {
   manifest: {
-    title: "Net", version: "0.8.0", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.8.1", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.2.0"], grantOnly: ["ossys:tunnel/tunnel@0.2.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },

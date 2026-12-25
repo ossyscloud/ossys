@@ -211,6 +211,14 @@ export class Tunnel implements Transport {
   }
   #told6 = false;
 
+  /** The refusal of an IPv4 destination routed here when the configuration's Address is IPv6 alone, logged once. */
+  refuse4<T>(): Result<T, NetError> {
+    if (!this.#told4) this.#host.log("tunnel: IPv4 destinations in AllowedIPs are refused, as the tunnel has no IPv4 Address: they are never sent outside it");
+    this.#told4 = true;
+    return err("network-unreachable");
+  }
+  #told4 = false;
+
   /**
    * Whether a program's HTTP request (Net's http-request, an upload, a kept download: carried by the browser, which the
    * tunnel cannot carry) to `url` is refused: its host is, or is looked up as, an address the tunnel carries, or its name
@@ -374,7 +382,7 @@ export class Tunnel implements Transport {
   }
 
   async openStream(remote: Endpoint, events: StreamEvents): Promise<Result<{ conn: StreamConn; local: Endpoint }, NetError>> {
-    if (remote.ip.length !== 4 ? !this.carries6 : !this.#address) return remote.ip.length !== 4 ? this.refuse6() : err("network-unreachable");
+    if (remote.ip.length !== 4 ? !this.carries6 : !this.#address) return remote.ip.length !== 4 ? this.refuse6() : this.refuse4();
     const w = await this.#ask("T", `${formatIp(remote.ip)} ${remote.port}`);
     if (!w.ok) { this.#refused(formatIp(remote.ip)); return w; }
     const f = await w.value.read();
@@ -454,7 +462,7 @@ export class Tunnel implements Transport {
 
   async echo(_host: string, ip: Uint8Array | null, sequence: number, size: number, timeoutMs: number): Promise<Result<NetEchoReply, NetError>> {
     if (!ip) return err("network-unreachable");
-    if (ip.length === 16 ? !this.carries6 : !this.#address) return ip.length === 16 ? this.refuse6() : err("network-unreachable");
+    if (ip.length === 16 ? !this.carries6 : !this.#address) return ip.length === 16 ? this.refuse6() : this.refuse4();
     const w = await this.#ask("I", `${formatIp(ip)} ${sequence} ${Math.min(size, 1400)} ${timeoutMs}`);
     if (!w.ok) { this.#refused(formatIp(ip)); return w; }
     const f = await w.value.read();

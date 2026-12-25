@@ -50,6 +50,7 @@ pre mark { background: #dbe6fa; color: #1a3d80; }
 html.inverted pre ins { background: #17391a; color: #a9e6a9; }
 html.inverted pre del { background: #441a1a; color: #f0b4b4; }
 html.inverted pre mark { background: #1d2c4a; color: #b6ccf5; }
+dt { font-weight: bold; margin-top: 0.6em; }
 blockquote { margin: 0.8em 0; padding: 0 0 0 14px; border-left: 3px solid #bbb; color: #444; }
 html.inverted blockquote { color: #bbb; }
 table { border-collapse: collapse; margin: 0.6em 0; display: block; overflow-x: auto; max-width: 100%; }

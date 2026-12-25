@@ -31,6 +31,9 @@ async function boot(page: Page, style?: "Modern"): Promise<{ desktop: number; ok
       if (b.dataset.view === "desktop" && !w.__t.desktop && document.querySelector('#iconbar .icon[data-icon-name="Terminal"]')) w.__t.desktop = performance.now();
     }).observe(document, { subtree: true, attributes: true, childList: true });
   });
+  // (A browser that has seen the Welcome window, as every start but a browser's first is: opening after a Terminal, it
+  // took the keyboard from the commands typed here, and its start was in the boot figures.)
+  await page.addInitScript(() => localStorage.setItem("ossys-welcome", "seen"));
   await page.goto("/");
   await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 120_000 });
   await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();
@@ -65,7 +68,10 @@ async function sh(page: Page, win: Locator, line: string, timeout = 240_000): Pr
     const at = text.lastIndexOf(mark);
     expect(at).toBeGreaterThanOrEqual(0);
     expect(text.slice(at + mark.length)).toMatch(/^[^\n]*\$ $/);
-  }).toPass({ timeout });
+  }).toPass({ timeout }).catch(async (e: unknown) => {
+    // (Says what the Terminal showed, so a command that never ended can be told from a screen misread.)
+    throw new Error(`${String(e)}\nThe Terminal's last text: ${JSON.stringify(((await textOf(win).textContent()) ?? "").slice(-600))}`);
+  });
   const now = (await textOf(win).textContent()) ?? "";
   return now.slice(0, now.lastIndexOf(mark) + 1);
 }

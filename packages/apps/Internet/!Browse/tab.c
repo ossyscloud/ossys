@@ -174,6 +174,14 @@ static void error_page(struct tab *t, const char *url, const struct strings *rea
   buf_add(&b, "</ul><p>A browser tab can fetch only from sites that allow it, and this one does not. "
               "Press <strong>Tab</strong> on the toolbar to open it in a tab of your browser; or run the "
               "ossys-netd helper (Configure &#9656; Network) so that Browse can fetch any site.</p>");
+  /* (A fetch the Net module refused for a WireGuard tunnel reads the same here as one the site did not allow.) */
+  for (size_t i = 0; i < reasons->len; i++)
+    if (strstr(reasons->items[i], "WireGuard tunnel")) {
+      buf_add(&b, "<p>While a WireGuard tunnel is on, mind that <strong>Tab</strong> opens the page in your browser, "
+                  "outside the tunnel: if the tunnel carries this address, <code>tunnel status</code> in a Terminal "
+                  "says why it was not reached.</p>");
+      break;
+    }
   set_document(t, b.data, url, "");
   free(b.data);
   toolbar(t, url);
