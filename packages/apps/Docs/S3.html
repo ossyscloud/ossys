@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>An S3-compatible bucket</title></head>
+<body>
+<h1>An S3-compatible bucket</h1>
+<p><a href="Index.html">All help pages</a> &middot; <a href="Storage.html">Storage</a></p>
+
+<p>An S3-compatible bucket is storage you rent from a provider such as Backblaze B2, Cloudflare R2, Amazon S3, Wasabi,
+Hetzner or Scaleway. With one, <code>/home</code> is the bucket (or a folder in it), the same in every browser you
+connect. Configure says of it: <i>nothing is shared and no history is kept.</i> You set the bucket up yourself, at the
+provider; OSSys needs four things from it: its <b>endpoint</b> (the provider's address), its <b>region</b>, its
+<b>name</b>, and an <b>access key</b> (an id and a secret).</p>
+
+<h2>At the provider, first</h2>
+<ol>
+<li>Make a bucket. Keep it private.</li>
+<li>Make an access key limited to that one bucket, allowed to list, read, write and delete. Note its id and its
+secret (most providers show the secret only once).</li>
+<li>Add the bucket's <b>CORS rule</b>: without it the browser is not allowed to read the bucket's answers, and nothing
+works. The rule names this site's address, so copy it from OSSys's bucket window (below), which shows it in the form
+your provider takes, and how to add it at that provider.</li>
+<li>For Backblaze B2: in the bucket's Lifecycle Settings choose "Keep only the last version of the file". Backblaze
+keeps every version by default, and each counts as stored; OSSys cannot see or set this for you.</li>
+</ol>
+
+<h2>Connecting</h2>
+<ol>
+<li>Open Configure, then <b>Storage</b>.</li>
+<li>In <b>Keep Home in</b>, choose <b>S3-compatible bucket</b>, and press <b>Connect</b>. The window
+<b>S3-compatible bucket</b> opens.</li>
+<li><b>Provider</b>: choose yours, or <b>Other</b>. This fills in the endpoint, region and addressing it usually
+has.</li>
+<li>For Cloudflare R2, type your <b>Account id (R2)</b>.</li>
+<li>Check <b>Endpoint</b> (an address beginning <code>https://</code>, the host alone) and <b>Region</b> against what
+your provider shows for the bucket. For every provider but Other, typing the region changes the endpoint to
+match.</li>
+<li><b>Addressing</b>: leave it as the preset has it, unless your provider says otherwise:
+<i>Path (https://host/bucket)</i> or <i>Virtual-hosted (https://bucket.host)</i>.</li>
+<li><b>Bucket</b>: the bucket's name.</li>
+<li><b>Folder in it (blank: all of it)</b>: a folder inside the bucket to be <code>/home</code>, or nothing.</li>
+<li><b>Access key id</b> and <b>Secret key</b>: the key you made.</li>
+<li>Copy the text in <b>CORS rule</b> and add it to the bucket as the line above it says, if you have not yet.</li>
+<li>Press <b>Test</b>. OSSys lists the bucket, writes a small test object and deletes it, and says what it found: at
+best <i>It works: the bucket was listed, and a test object written and deleted.</i> followed by what it found of
+conditional writes (below).</li>
+<li>The secret key field is now empty (<i>The secret key is not kept: type it again to Connect.</i>). Type it again
+and press <b>Connect</b>.</li>
+<li>The page asks once, the first time this browser uses that bucket: <i>Keep your home folder in the bucket
+&lt;name&gt; at &lt;endpoint&gt;? Every file saved there goes to that bucket, and what is in it is what your files
+are. Connect only a bucket you set up yourself in Configure's Storage section.</i> Press <b>Connect</b>.</li>
+<li>Configure's line then reads <i>Now: S3-compatible bucket, ...: connected.</i></li>
+</ol>
+
+<h3>A worked example: Backblaze B2</h3>
+<p>Say your bucket is called <code>my-ossys-home</code> and Backblaze shows its endpoint as
+<code>s3.us-west-004.backblazeb2.com</code>. In the window: Provider <b>Backblaze B2</b>; Region
+<code>us-west-004</code> (the Endpoint becomes <code>https://s3.us-west-004.backblazeb2.com</code>); Addressing
+<i>Path</i>; Bucket <code>my-ossys-home</code>; Folder in it left blank; your application key's id and secret. In
+Backblaze's web pages, open the bucket's CORS Rules, choose custom rules, and paste the rule from the window (or use
+<code>b2 bucket update --cors-rules '&lt;the rule&gt;' my-ossys-home</code>). Then Test and Connect as above.</p>
+
+<h3>The CORS rule</h3>
+<p>For providers that take S3's form it reads as follows, with this site's address in place of the placeholder (copy
+the window's own, which has it filled in; Backblaze B2 has a form of its own, which the window shows when B2 is
+chosen):</p>
+<pre>[{"AllowedOrigins": ["&lt;this site's address&gt;"],
+  "AllowedMethods": ["GET", "HEAD", "PUT", "POST", "DELETE"],
+  "AllowedHeaders": ["authorization", "content-type", "content-md5", "range", "if-match",
+                     "if-none-match", "x-amz-date", "x-amz-content-sha256", "x-amz-copy-source"],
+  "ExposeHeaders": ["ETag", "Content-Range", "Retry-After", "x-amz-bucket-region", "x-amz-request-id"],
+  "MaxAgeSeconds": 3600}]</pre>
+
+<h2>A bucket folder elsewhere</h2>
+<p>In <b>Add a folder</b>, Kind <b>S3 bucket folder</b> mounts a folder of the bucket at a path of your own, whatever
+holds <code>/home</code>. Type its name in <b>Folder in S3-compatible bucket</b>, add it, then press <b>Connect</b> in
+the list: the same bucket window opens. One bucket can be connected in a browser at a time, for Home and folders
+together.</p>
+
+<h2>What is kept where, and who can read it</h2>
+<ul>
+<li>Your files are in the bucket, where the provider and anyone holding a key to it can read them.</li>
+<li>The browser talks to the bucket itself, signing each request with your key.</li>
+<li>The secret key is kept in this browser alone, sealed with a key that cannot be read out of the browser: never in
+your files, your Choices or on the server OSSys came from. The secret key field is emptied as soon as Test or Connect
+has handed it over. Another browser asks for it again.</li>
+<li>The other settings (endpoint, region, bucket, folder, key id) are kept with your Choices.</li>
+<li>Only Configure's Storage section can give OSSys a bucket's keys: another program that tries is refused (<i>Only
+Configure's Storage section may give a bucket's keys.</i>).</li>
+<li>A copy of your files is kept in this browser. Log out forgets it, and the secret with it.</li>
+</ul>
+
+<h2>How it behaves</h2>
+<ul>
+<li>A bucket has no list of changes. OSSys looks again at a folder when you use it and its last look is more than 30
+seconds old, so a change made elsewhere shows at your next use of that folder; an open directory viewer does not
+change by itself. <b>Sync now</b> takes the whole bucket's listing again.</li>
+<li><b>Conflicts.</b> Test finds out whether the bucket honours conditional writes (<i>Conditional writes: yes, both
+If-Match and If-None-Match</i>, <i>... only</i>, or <i>no</i>). Where it does, a file changed elsewhere is never
+written over: both are kept, one as <code>name (conflict DATE).ext</code>. Where it does not, OSSys looks just before
+each write, and a change made elsewhere in that moment can be written over.</li>
+<li><b>Limits and caps.</b> If the bucket is full or over a limit for the day, the page says <i>Waiting to save to
+S3-compatible bucket… (full or over its limit for today: kept here, tried again later)</i>, or <i>N changes waiting
+for S3-compatible bucket's limit: kept in this browser, sent later</i>, and asks again after a minute, then less and
+less often, up to an hour. Changes are kept in this browser meanwhile (the <b>Saving later</b> choice starts on for a
+bucket). A download cap stops reading files you have not fetched before: <i>the storage's download limit for today is
+reached</i>.</li>
+<li>Renaming a folder copies each file and then deletes the old ones, so a large folder takes a while.</li>
+<li>Free space cannot be known: <b>Free...</b> and <code>df</code> say so.</li>
+</ul>
+
+<h2>Limits</h2>
+<ul>
+<li>One bucket in a browser at a time.</li>
+<li>Links (symbolic links) cannot be made; file permissions last only for the session; a file's time after a reload is
+when it was saved.</li>
+<li>Names that differ only in case show as one. Keys with an empty, <code>.</code> or <code>..</code> part (made by
+other tools) are not shown.</li>
+<li>No history: a file written over or deleted is gone, unless your provider keeps versions.</li>
+<li>OSSys's tests use a stand-in for S3. What it does at each provider's caps and limits follows the providers' own
+documents, and has not been tried against each of them.</li>
+</ul>
+
+<h2>When something goes wrong</h2>
+<dl>
+<dt>No answer the browser could read from &lt;endpoint&gt;. ...</dt>
+<dd>Most often the CORS rule is missing or does not name this site's address, or the endpoint or region is not the
+bucket's (a bucket asked at the wrong region's address answers without the CORS rule). Add the rule exactly as the
+window shows it, check the endpoint and region, then Test again.</dd>
+<dt>Not tried: ..., please.</dt>
+<dd>A field is missing or not in the right form, for instance <i>Not tried: the endpoint begins with https://,
+please.</i> or <i>Not tried: the bucket's name (3 to 63 small letters, digits, dots and dashes), please.</i></dd>
+<dt>Listing the bucket failed: ...</dt>
+<dd>The bucket answered with an error, said as the provider says it: a wrong key, a wrong region, no such
+bucket.</dd>
+<dt>Listing works, but writing failed: ...</dt>
+<dd>The key may read but not write: make a key that may write to the bucket.</dd>
+<dt>Listing and writing work, but deleting the test object (...) failed: .... Delete it by hand.</dt>
+<dd>The key may not delete. Make a key that may, and delete the test object named in the message with your provider's
+tools.</dd>
+<dt>The secret key, please (it is not kept here: type it each time).</dt>
+<dd>Type the secret key again before Test or Connect.</dd>
+<dt>Not connected: another bucket is connected (...). Disconnect it first, then connect this one.</dt>
+<dd>One bucket in a browser at a time: disconnect the other (Home, or its folders in the list) first.</dd>
+<dt>Not connected: the bucket's endpoint is this site's own address, not a storage provider's.</dt>
+<dd>The endpoint must be your storage provider's address.</dd>
+<dt>Now: S3-compatible bucket, ...: refuses the connection: Reconnect.</dt>
+<dd>The key, region or endpoint is no longer right (a key deleted at the provider, say). Press <b>Reconnect</b>: the
+bucket window opens.</dd>
+</dl>
+</body>
+</html>

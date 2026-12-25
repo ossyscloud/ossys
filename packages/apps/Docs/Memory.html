@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Memory only</title></head>
+<body>
+<h1>Memory only</h1>
+<p><a href="Index.html">All help pages</a> &middot; <a href="Storage.html">Storage</a></p>
+
+<p><b>Memory only</b> is where <code>/home</code> is kept until you choose somewhere else. Configure &#9656; Storage
+says of it: <i>Your files are kept in memory: they are lost when the page is reloaded.</i></p>
+
+<h2>What that means</h2>
+<ul>
+<li>Everything in <code>/home</code> goes when the page is reloaded, closed, or the browser ends. Nothing is kept in
+the browser or anywhere else.</li>
+<li>Your settings (Configure's choices) are still remembered by this browser for its first screen, but there is no
+<code>/home/!Boot</code> and no Choices files: those need <code>/home</code> kept somewhere.</li>
+<li>Some things need <code>/home</code> kept, and are not done while it is in memory: suspending a session (Suspend
+stores it in <code>/home/!Boot/snapshots</code>), and Edit's recovery copies of unsaved documents.</li>
+</ul>
+
+<h2>Keeping your files</h2>
+<p>Choose another place in <b>Keep Home in</b> and press <b>Connect</b> (see <a href="Storage.html">Storage</a>).
+What you made in memory meanwhile is put in <code>/home/.unsaved</code>, and <b>Save to &lt;provider&gt;</b>
+copies it in.</p>
+<p>To take a file out of OSSys without any storage, use <b>Download</b> on the Filer's menu: it goes to your
+browser's downloads.</p>
+
+<h2>Memory folders</h2>
+<p><b>Add a folder</b> can also mount a volume in memory of its own at a path you choose: Kind <b>Memory</b>, then
+<b>Size (k, m or g)</b> (256m unless you say), then <b>Mounted at</b>. It is useful for scratch space of a set size.
+<i>A volume in memory of its own: what is in it is lost when the page is reloaded.</i> Disconnect keeps its files
+until the page is reloaded; Remove loses them at once.</p>
+</body>
+</html>

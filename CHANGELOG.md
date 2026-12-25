@@ -48,6 +48,7 @@ Not yet released. This section is not shown on the public page.
 - A package that needs a native addon built now fails its install at once, saying why, and loading a `.node` file names the file and what it is.
 - A WireGuard VPN for programs: import your server's configuration file in Configure's Network section (or with the `tunnel` command), and programs' connections, pings and name lookups for the addresses it covers go through it, by the relay. Its key is kept encrypted in this browser and forgotten at Log out. What the browser itself fetches, such as Browse's pages, does not go through it.
 - The VPN tunnel carries on by itself when the connection to the relay drops and comes back, or when the server restarts; while it cannot reach its server, programs are told at once rather than after a wait. Log out says when it will also forget the VPN's key.
+- Help pages in the Docs folder of Apps explain the WireGuard tunnel and each way of keeping your files (in memory, Dropbox, Google Drive, OneDrive, an S3 bucket, a folder on your computer, a folder on an SSH server); double-click one to read it in Browse. Configure's Storage and Network sections have Help buttons that open the right page, and `tunnel help` says where the tunnel's page is.
 
 ### Linux programs
 

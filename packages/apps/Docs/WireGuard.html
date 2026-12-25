@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A WireGuard tunnel</title></head>
+<body>
+<h1>A WireGuard tunnel</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p>OSSys can send your programs' network connections through a WireGuard tunnel: to a VPN server of your own, or
+to a VPN provider that gives you a WireGuard configuration file. Use it to reach machines on a private network behind
+your VPN server (a home or office network, say), or to have programs' traffic leave from the VPN server's address
+instead of the relay's.</p>
+<p>The tunnel is set in <b>Configure &#9656; Network</b>, in its part <b>Tunnel (WireGuard)</b>, or with the
+<code>tunnel</code> command in a Terminal. Both do the same things. That part's <b>Help</b> button opens this page, and
+<code>tunnel help</code> says where it is.</p>
+
+<h2>What you need</h2>
+<ol>
+<li><b>A relay.</b> A web page cannot send the kind of network packets (UDP) WireGuard uses, so the tunnel's packets
+go through a relay: either the relay helper on your computer (<code>ossys-netd</code>), or the site's relay where
+OSSys is served behind a sign-in and your account is allowed networking. Without a relay the tunnel cannot work. See
+<a href="#relay">Is a relay there?</a> below.</li>
+<li><b>A WireGuard server.</b> Either a VPN provider that offers WireGuard (it gives you a <code>.conf</code> file),
+or a server of your own running WireGuard that you can add a peer to.</li>
+</ol>
+
+<h3 id="relay">Is a relay there?</h3>
+<ul>
+<li>In <b>Configure &#9656; Network</b>, press <b>Test</b>. The line beginning <i>Now:</i> says what carries
+traffic. <i>Using ... at ...</i> means a relay is there. <i>No relay at ..., so the browser alone</i>, or
+<i>Browser only</i>, means there is none: the tunnel cannot work.</li>
+<li>In a Terminal, run <code>netstatus</code>. <i>Transport: relay</i> means a relay is there; <i>Transport:
+browser</i> means there is none.</li>
+<li>To use the relay helper on your computer: run <code>python3 ossys-netd.py --origin</code> followed by this
+page's address as your browser shows it, enter the pairing token it prints in Configure &#9656; Network's
+<b>Token</b> field, leave <b>Relay address</b> as it is, and press <b>Set</b>. <b>Mode</b> must be Automatic or
+Relay only.</li>
+</ul>
+<p>The site's relay reaches only public addresses on the internet, so with it your WireGuard server's endpoint must be
+a public address. The relay helper on your computer sends from your computer, so it can also reach a server on your
+own network.</p>
+
+<h2>Getting a configuration</h2>
+
+<h3>From a VPN provider</h3>
+<p>Download the WireGuard configuration file (a <code>.conf</code> file) from your provider's web pages. It holds
+everything: your private key, your address in the tunnel, the provider's public key and endpoint, and which addresses
+go through the tunnel. Then <a href="#import">import it</a>.</p>
+
+<h3>Your own server</h3>
+<p>Make the key pair in OSSys, so that the private key never leaves this browser:</p>
+<ol>
+<li>In Configure &#9656; Network, press <b>New key</b> (or run <code>tunnel key</code>). <b>Your public key</b>
+shows the new public key; <code>tunnel key</code> prints it.</li>
+<li>On the server, add a <code>[Peer]</code> with that public key. Do not give this peer an Endpoint: OSSys always
+starts the handshake, and it arrives from the relay's address, which may change.</li>
+<li>Write a configuration file for OSSys <b>without</b> a PrivateKey line: the key made by New key is used.</li>
+<li><a href="#import">Import it</a>.</li>
+</ol>
+
+<h3>A worked example</h3>
+<p>The server is <code>vpn.example</code>, listening on UDP port 51820, with the address 10.66.0.1 in the tunnel's
+network 10.66.0.0/24. OSSys is given 10.66.0.2. The keys are shown as placeholders in angle brackets: never copy keys
+from an example.</p>
+<p>The server's file (for instance <code>/etc/wireguard/wg0.conf</code> on the server):</p>
+<pre>[Interface]
+Address = 10.66.0.1/24
+ListenPort = 51820
+PrivateKey = &lt;the server's private key&gt;
+
+[Peer]
+# OSSys in my browser
+PublicKey = &lt;the public key New key showed&gt;
+AllowedIPs = 10.66.0.2/32</pre>
+<p>OSSys's file (for instance <code>/home/wg-vpn.conf</code>):</p>
+<pre>[Interface]
+Address = 10.66.0.2/32
+DNS = 10.66.0.1
+
+[Peer]
+PublicKey = &lt;the server's public key&gt;
+Endpoint = vpn.example:51820
+AllowedIPs = 10.66.0.0/24
+PersistentKeepalive = 25</pre>
+<p>Leave out the <code>DNS</code> line unless a name server answers at that address in the tunnel (see
+<a href="#names">Names</a>). The server must let UDP port 51820 in through its firewall. To send more than the
+tunnel's own network through it (all traffic, say), the server must also be set up to pass that traffic on (IP
+forwarding and NAT); that is the server's side, outside OSSys.</p>
+<p>OSSys reads these keys: in <code>[Interface]</code>, PrivateKey, Address, DNS and MTU; in <code>[Peer]</code>,
+PublicKey, PresharedKey, Endpoint, AllowedIPs and PersistentKeepalive. Anything else (ListenPort, PostUp and the other
+scripts, Table, unknown keys, IPv6 addresses, search domains) is listed after the import as not used.</p>
+
+<h2 id="import">Importing the configuration</h2>
+<p>First put the file in OSSys: for instance in a directory viewer of <code>/home</code>, choose
+<b>Upload &#9656; Files...</b> on the menu and pick the file on your computer.</p>
+<p>In Configure:</p>
+<ol>
+<li>Open Configure, then <b>Network</b>.</li>
+<li>Type the whole path of the file in <b>Configuration file</b>, such as <code>/home/wg-vpn.conf</code>.</li>
+<li>Press <b>Import</b>. It says <i>Imported, off: tick Tunnel on to start it.</i>, and lists, each after
+<i>Not used:</i>, what of the file OSSys did not use.</li>
+</ol>
+<p>In a Terminal: <code>tunnel import /home/wg-vpn.conf</code>. It prints <i>Note:</i> lines for what was not used,
+then <i>Imported. The tunnel is off: tunnel up turns it on.</i></p>
+<p>An imported tunnel is always off until you turn it on. Importing a file replaces the tunnel set before.
+<b>Then delete the file</b>: once imported, OSSys keeps the configuration itself, and the file still holds your
+private key (if it had one) wherever <code>/home</code> is kept.</p>
+
+<h2>Turning it on and off</h2>
+<ul>
+<li>Configure &#9656; Network: tick <b>Tunnel on</b> to turn it on (<i>The tunnel is on: its handshake is
+made.</i>); untick it to turn it off (<i>The tunnel is off: its AllowedIPs go as without it.</i>). Each acts at once:
+there is no need to press Set.</li>
+<li>A Terminal: <code>tunnel up</code> and <code>tunnel down</code>. Each prints the status afterwards.</li>
+</ul>
+<p>Whether it is on is kept in this browser with the configuration: after a reload it is as you left it.</p>
+
+<h2>Reading the status</h2>
+<p>Configure &#9656; Network shows a line such as:</p>
+<pre>Up. Endpoint vpn.example:51820; AllowedIPs 10.66.0.0/24; DNS 10.66.0.1. Last handshake: 12 s ago; sent 4212 bytes, received 3980.</pre>
+<p>Press <b>Refresh</b> to see it again. It begins with one of:</p>
+<ul>
+<li><b>No tunnel is set: import a WireGuard configuration file.</b></li>
+<li><b>Off</b>: set, but turned off.</li>
+<li><b>On, not used yet</b>: on; it connects when a program first uses an address it carries (as after a reload).</li>
+<li><b>On, connecting</b>: the handshake with the server is under way, or has not been made yet.</li>
+<li><b>Up</b>: a handshake has been made, and traffic goes through.</li>
+<li><b>Not working</b>: followed by why (see <a href="#trouble">When it does not work</a>).</li>
+</ul>
+<p><code>tunnel status</code> (or <code>tunnel</code> alone) prints the same in lines: <i>State</i> (none, off,
+idle, connecting, up or failed), <i>Endpoint</i>, <i>Last handshake</i>, <i>Sent, received</i>, <i>AllowedIPs</i>,
+<i>DNS</i>, <i>Public key</i>, and the reason if there is one. The bytes are the encrypted bytes each way. To try it,
+ping an address inside the tunnel: <code>ping 10.66.0.1</code>.</p>
+
+<h2>What goes through it, and what does not</h2>
+<p>While the tunnel is on, these go through it when their address is in the configuration's AllowedIPs:</p>
+<ul>
+<li>programs' TCP connections (ssh, git, curl, Python's sockets, and so on);</li>
+<li>programs' UDP;</li>
+<li><code>ping</code>;</li>
+<li>and, while the configuration names DNS servers, the looking up of names (below).</li>
+</ul>
+<p>These never go through it:</p>
+<ul>
+<li>what your browser itself fetches: Browse's Framed and Tab views, files downloaded by the browser, and requests a
+program makes through the browser (Python's <code>ossys.net</code>, for one). These go from your own network as they
+would without a tunnel. (Browse's Reader view fetches pages with curl when a relay is there, so those go through the
+tunnel like any program's; if curl fails, Browse tries the browser's own fetch, which does not.)</li>
+<li>a program's WebSocket: one to an address the tunnel carries is refused while the tunnel is on, never sent outside
+it.</li>
+<li>your own machine's addresses (127.0.0.0/8) and the server's own endpoint address, whatever AllowedIPs says.</li>
+</ul>
+
+<h3>AllowedIPs</h3>
+<p>AllowedIPs lists the addresses that go through the tunnel, each with the length of its prefix:
+<code>10.66.0.0/24</code> is 10.66.0.0 to 10.66.0.255, <code>192.168.1.20/32</code> is that one address. Separate
+several with commas. Everything else goes as it would without a tunnel.</p>
+<p><code>AllowedIPs = 0.0.0.0/0</code> sends every IPv4 address through the tunnel (but your own machine's and the
+endpoint's), so your programs' traffic leaves from the VPN server. The server must be set up to pass it on.</p>
+
+<h3 id="names">Names</h3>
+<p>If the configuration has a <code>DNS</code> line, then while the tunnel is on every name any program looks up
+is asked of those servers, through the tunnel, never of the relay. That includes names whose addresses are outside
+the tunnel, so the name server must answer for those too. Without a DNS line, names are looked up outside the tunnel
+as usual (the status says <i>no DNS (names are looked up outside the tunnel)</i>).</p>
+
+<!-- IPV6: revise after merge -->
+<h3>IPv6</h3>
+<p>The tunnel carries IPv4 only for now. An IPv6 address in AllowedIPs is refused while the tunnel is on, never sent
+outside it; IPv6 addresses in Address and DNS are listed as not used; names are asked only for their IPv4 addresses
+through the tunnel. With <code>0.0.0.0/0</code> but no <code>::/0</code>, IPv6 destinations still go outside the
+tunnel, as they would without one.</p>
+
+<h2>Where the key is kept</h2>
+<ul>
+<li>The configuration, its private key and whether it is on are kept in this browser's own storage, sealed with a key
+that cannot be read out of the browser. They are never in <code>/home</code>, your Choices, a suspended session or
+the log.</li>
+<li>The private key is never shown: not in Configure, not by <code>tunnel</code>. Only <b>Your public key</b> is
+shown, which is safe to give out.</li>
+<li><b>Log out</b> forgets the tunnel and its key (its question says so when a tunnel is set), and so does another
+account signing in on this browser. To use the tunnel again afterwards, import the configuration again.</li>
+<li><b>Forget the tunnel</b> (or <code>tunnel forget</code>) forgets it at once: <i>The tunnel and its key are
+forgotten.</i></li>
+<li>Another browser has no tunnel until you import the configuration there too. A key made by New key cannot be moved
+to another browser: make one there and add its public key to the server as another peer.</li>
+<li>Any program you run can run <code>tunnel</code>, so it can turn the tunnel on or off, import a file or make a new
+key, but no program can read the private key.</li>
+</ul>
+
+<h2 id="trouble">When it does not work</h2>
+<p>While the tunnel is on and cannot carry traffic, what would go through it is <b>refused</b>, never sent outside
+it: a connection fails, and a name looked up through the tunnel's DNS is not found. Once it is <i>Not working</i>,
+new connections are refused at once while OSSys keeps trying the handshake in the background; when one succeeds it
+says <i>Up</i> again by itself. If the relay drops, OSSys opens the tunnel's path again as soon as the relay is back,
+for up to 2 minutes, and connections go on.</p>
+<p>The reasons are in the status, and in the log (most lines begin <i>tunnel:</i>; <code>dmesg</code> in a
+Terminal, or Show log on the task manager's OSSys menu). What each means:</p>
+<dl>
+<dt>the tunnel sends UDP, which needs the ossys-netd helper or the site's relay (Configure &gt; Network)</dt>
+<dd>There is no relay. See <a href="#relay">Is a relay there?</a></dd>
+<dt>no handshake with the tunnel's peer (is its endpoint reachable through the relay, and are the keys right?)</dt>
+<dd>The server did not answer within 15 seconds. Check the Endpoint's name and port, that the server's firewall lets
+that UDP port in, that the server's <code>[Peer]</code> has exactly the public key Configure shows, and that your file's
+<code>[Peer]</code> PublicKey is the server's. With the site's relay, the endpoint must be a public address. On the
+server, <code>wg show</code> says whether a handshake was made.</dd>
+<dt>&lt;address&gt; is in the tunnel's AllowedIPs, and the tunnel is not working, so it is refused (never sent outside the tunnel): see Configure &gt; Network or `tunnel status`</dt>
+<dd>A program tried an address the tunnel carries while it was not working. The status says why.</dd>
+<dt>the endpoint vpn.example has no IPv4 address</dt>
+<dd>The Endpoint's name has no IPv4 address, or could not be looked up. Use a name with an IPv4 address, or the
+address itself.</dd>
+<dt>the relay would not carry UDP to the endpoint</dt>
+<dd>The relay refused to carry the tunnel's UDP; the reason in brackets is the relay's.</dd>
+<dt>the service Tunnel (/bin/tunneld), which carries the WireGuard tunnel, is not running (*services Tunnel says why)</dt>
+<dd>The program that carries the tunnel stopped. It is started again when next needed; turn the tunnel off and on to
+try at once.</dd>
+<dt>the relay's UDP stream to the endpoint was lost: opening it again</dt>
+<dd>The relay dropped. <i>the relay is back: the tunnel goes on</i> follows when it returns. If it does not return
+within 2 minutes: <i>the relay's UDP stream to the endpoint was lost, and the relay did not come back</i>.</dd>
+<dt>no DNS server through the tunnel answered for &lt;name&gt;</dt>
+<dd>The DNS servers in your file did not answer through the tunnel. Remove the DNS line, or give the address of a
+name server inside the tunnel.</dd>
+<dt>IPv6 inside the tunnel is not built yet: refused, not sent outside it</dt>
+<dd>A program tried an IPv6 address in AllowedIPs.</dd>
+<dt>a program's WebSocket to &lt;host&gt; is refused: the address is in the tunnel's AllowedIPs, and WebSockets do not go through the tunnel</dt>
+<dd>As it says: WebSockets cannot go through the tunnel.</dd>
+<dt>this browser keeps a tunnel, but it could not be read, so none is set: import its configuration again (Configure &gt; Network)</dt>
+<dd>As it says. Until then, the addresses go as without a tunnel.</dd>
+</dl>
+<p>When an import is refused, Configure says <i>Not done:</i> and <code>tunnel</code> says <i>tunnel:</i>,
+followed by the reason, such as:</p>
+<ul>
+<li><i>the file has no PrivateKey: press New key first (its public key goes to the server), or add one</i></li>
+<li><i>the file has more than one [Peer]: OSSys's tunnel has one peer</i></li>
+<li><i>the [Peer] has no Endpoint: OSSys always starts the handshake, so it needs one</i></li>
+<li><i>the tunnel needs an IPv4 address (Address); IPv6 inside the tunnel is not built yet</i></li>
+<li><i>the MTU must be from 1280 to 1420</i></li>
+<li><i>PublicKey (line 7) is not a key: 44 characters of base64</i> (a key copied wrongly)</li>
+</ul>
+<p>If Configure says <i>'...' could not be read</i>, the path is wrong: type the whole path, beginning with
+<code>/</code>. <code>tunnel up</code> with nothing imported says <i>no tunnel is set: import a configuration file
+first</i>.</p>
+
+<h2>What is not supported</h2>
+<ul>
+<li>One tunnel, with one peer (one <code>[Peer]</code> in the file).</li>
+<li>The endpoint is reached by IPv4 only.</li>
+<li>IPv4 inside the tunnel only (see IPv6 above).</li>
+<li>Nothing can connect in to OSSys through the tunnel: programs cannot listen for connections there.</li>
+<li>No kill switch while it is off: turned off, the addresses in AllowedIPs go as they would without a tunnel, as when
+a VPN is disconnected. (While it is on and not working, they are refused.)</li>
+<li>WebSockets, and what the browser itself fetches, do not go through it.</li>
+<li>Traffic through the tunnel is slower than through the relay alone.</li>
+</ul>
+<!-- INTEROP: ADR 0114 says no real WireGuard implementation has been tried yet; remove this paragraph once one has. -->
+<p>So far the tunnel has been tested against a WireGuard peer written for OSSys's own tests, not yet against a real
+WireGuard server or provider.</p>
+</body>
+</html>

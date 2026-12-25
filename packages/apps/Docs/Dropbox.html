@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Dropbox</title></head>
+<body>
+<h1>Dropbox</h1>
+<p><a href="Index.html">All help pages</a> &middot; <a href="Storage.html">Storage</a></p>
+
+<p>With Dropbox, <code>/home</code> is the folder <b>Apps/OSSys</b> in your Dropbox, the same in every browser you
+connect. You need a Dropbox account, and this OSSys must be set up for Dropbox: if it is not, Configure lists it under
+<i>Not offered here:</i>.</p>
+
+<h2>Connecting</h2>
+<ol>
+<li>Open Configure, then <b>Storage</b>.</li>
+<li>In <b>Keep Home in</b>, choose <b>Dropbox</b>. The line under it says <i>Your files are kept in the folder
+Apps/OSSys in your Dropbox, the same in every browser you connect. Connect opens Dropbox's own page in a new
+window.</i></li>
+<li>Press <b>Connect</b>. (If OSSys asks first, in a box headed <i>Connect Dropbox</i>, press <b>Connect...</b>
+there.)</li>
+<li>A new window shows Dropbox's own page. Sign in to Dropbox if it asks, and allow OSSys its folder.</li>
+<li>The window says <i>Signed in. OSSys has it now; this tab can be closed.</i> and closes itself. Configure's line
+then reads <i>Now: Dropbox, &lt;your account&gt;: connected.</i></li>
+</ol>
+<p>The folder Apps/OSSys is made in your Dropbox the first time. Your <code>/home/!Boot</code> is made there, and your
+settings are kept in it from then on.</p>
+
+<h2>A folder of Dropbox elsewhere</h2>
+<p>In <b>Add a folder</b>, Kind <b>Dropbox folder</b> mounts a folder inside Apps/OSSys at a path of your own, whatever
+holds <code>/home</code>. Type its name in <b>Folder in Dropbox</b> (it is made if it is not there) and where it goes in
+<b>Mounted at</b>. If Dropbox is not connected in this browser yet, press <b>Connect</b> in the list afterwards.</p>
+
+<h2>What is kept where, and who can read it</h2>
+<ul>
+<li>Your files are in your Dropbox, where Dropbox and whoever you share them with can read them. OSSys reaches only
+its own folder, Apps/OSSys.</li>
+<li>The browser talks to Dropbox itself. The sign-in Dropbox gives OSSys is kept in this browser only, sealed with a
+key that cannot be read out of the browser; it is never sent to the server OSSys came from.</li>
+<li>A copy of your files is kept in this browser (files up to 64 MiB each), so that a second visit fetches only what
+changed. Log out forgets it.</li>
+<li><b>Disconnect</b> saves what waits, then withdraws OSSys's sign-in at Dropbox, and <code>/home</code> is in memory
+again. Your files stay in Dropbox.</li>
+</ul>
+
+<h2>How it behaves</h2>
+<ul>
+<li>A change made elsewhere (in Dropbox's site, or another browser) is seen as soon as Dropbox tells OSSys, and open
+directory viewers show it.</li>
+<li>Changes are saved shortly after a file is closed; the page shows <i>Saving to Dropbox…</i> meanwhile.</li>
+<li>If a file was changed in Dropbox while you changed it here, both are kept, one as <code>name (conflict
+DATE).ext</code>.</li>
+<li>Offline, <code>/home</code> is the copy kept in this browser, read-only, until Dropbox can be reached again.</li>
+<li>Free space (the Files icon's <b>Free...</b>, or <code>df /home</code>) is Dropbox's own figure for your
+account.</li>
+</ul>
+
+<h2>Limits</h2>
+<ul>
+<li>Names are not case sensitive: <code>Notes.txt</code> and <code>notes.txt</code> are the same file.</li>
+<li>Links (symbolic links) cannot be made.</li>
+<li>File permissions (<code>chmod</code>) last only for the session; scripts and programs you keep there still run
+after a reload.</li>
+<li>Changes that Dropbox refuses for a while are kept in this browser only if you tick <b>Keep changes in this browser
+when Dropbox cannot take them, and send them later</b> under <b>Saving later</b> (off unless you tick it).</li>
+</ul>
+
+<h2>When something goes wrong</h2>
+<dl>
+<dt>No window opens when you press Connect</dt>
+<dd>The browser blocked it. Allow pop-up windows for this site, then press Connect again.</dd>
+<dt>Signing in did not work (...). OSSys has been told. This tab can be closed.</dt>
+<dd>Dropbox refused, or you pressed Cancel there. Press Connect to try again.</dd>
+<dt>Now: Dropbox, ...: refuses the connection: Reconnect.</dt>
+<dd>Dropbox no longer accepts OSSys's sign-in (you withdrew it at Dropbox, say). Press <b>Reconnect</b>.</dd>
+<dt>Now: Dropbox, ...: offline. /home is the copy kept in this browser, read-only, until it can be reached.</dt>
+<dd>This computer is offline, or Dropbox cannot be reached. Nothing to do: it connects again by itself.</dd>
+<dt>Dropbox cannot be connected here.</dt>
+<dd>This OSSys is not set up for Dropbox, or you are a guest.</dd>
+<dt>These could not be saved to Dropbox: ...</dt>
+<dd>Dropbox refused the files listed. Put right what it objected to, then save them again.</dd>
+<dt>&lt;path&gt;: not deleted in Dropbox (...); it is shown again</dt>
+<dd>Dropbox refused the delete, and the file is shown again as Dropbox has it.</dd>
+</dl>
+<p>A new browser: see <a href="Storage.html">Storage</a>, "A new browser".</p>
+</body>
+</html>

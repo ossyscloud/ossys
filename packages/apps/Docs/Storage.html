@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Storage: your home folder and other folders</title></head>
+<body>
+<h1>Storage: your home folder and other folders</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p>Your own files live in your home folder, <code>/home</code>. OSSys runs inside a browser tab, and unless you choose
+somewhere to keep <code>/home</code>, it is kept in memory only: <b>everything in it is lost when the page is
+reloaded or closed</b>. Choose where to keep it in <b>Configure &#9656; Storage</b>.</p>
+
+<h2>The Storage section</h2>
+<p>Open Configure (in Apps, or Configure... on the task manager's menu), then <b>Storage</b>. It has three parts, each
+with its buttons beside what they act on. Its <b>Help</b> buttons open these pages.</p>
+
+<h3>Home</h3>
+<p><b>Keep Home in</b> chooses where <code>/home</code> is kept. It offers what this OSSys can use:</p>
+<ul>
+<li><a href="Memory.html">Memory only</a>: the default; lost when the page is reloaded.</li>
+<li><a href="Dropbox.html">Dropbox</a>: the folder Apps/OSSys in your Dropbox.</li>
+<li><a href="GoogleDrive.html">Google Drive</a>: the folder OSSys at the top of your My Drive.</li>
+<li><a href="OneDrive.html">OneDrive</a>: the folder Apps/OSSys in your OneDrive.</li>
+<li><a href="S3.html">S3-compatible bucket</a>: a bucket you set up with a storage provider.</li>
+<li><a href="HostFolder.html">A host folder</a>: a folder on this computer (Chrome, Edge and other Chromium browsers
+only).</li>
+</ul>
+<p>What is not offered here is listed after <i>Not offered here:</i>, with why: for instance <i>Dropbox: this OSSys
+is not set up for it, or your account keeps its files elsewhere.</i> A guest has no storage of their own.</p>
+<p>The part ends with a line saying how <code>/home</code> stands now, and its buttons:</p>
+<ul>
+<li><b>Connect</b> connects what <b>Keep Home in</b> shows.</li>
+<li><b>Disconnect</b> saves what is waiting, then puts <code>/home</code> back in memory.</li>
+<li><b>Reconnect</b> appears when the storage refuses the connection (a sign-in that has run out) or the browser wants
+a host folder allowed again.</li>
+</ul>
+<p>The line reads, for instance, <i>Now: Dropbox, &lt;your account&gt;: connected. Everything is saved.</i>, or
+<i>... 3 changes waiting to be saved.</i>, or <i>Now: in memory.</i></p>
+
+<h3>Saving later</h3>
+<p>Shown while a cloud provider is connected. Its tick, <b>Keep changes in this browser when &lt;provider&gt; cannot
+take them, and send them later</b>, chooses what happens when the provider refuses your changes for a while (busy,
+full, over a daily limit): with it on, they are kept in this browser and sent by themselves later; with it off, they
+wait in the page alone, and the page asks you to keep it open. It starts on for an S3-compatible bucket and off for
+the others. <b>Sync now</b> sends whatever waits at once and then brings your files up to date with the provider.
+<b>Discard waiting changes</b> (shown while changes wait) asks first, then drops them: your files here go back to what
+the provider has.</p>
+<p>Changes kept in this browser are only in this browser until they are sent: another browser does not see them, and
+clearing this browser's data loses them.</p>
+
+<h3 id="folders">Other folders, and Add a folder</h3>
+<p>Besides Home you can mount further folders at paths of your own, such as <code>/home/Work</code>. <b>Add...</b>
+opens the window <b>Add a folder</b>; the Filer's menu has <b>Mount...</b>, which opens the same window for the
+directory you are looking at. Its <b>Kind</b> offers:</p>
+<ul>
+<li><b>Memory</b>: a volume in memory of its own, of the <b>Size (k, m or g)</b> you give (256m unless you say);
+lost when the page is reloaded. See <a href="Memory.html">Memory</a>.</li>
+<li><b>Host folder, read and write</b> and <b>Host folder, read only</b>: a folder on this computer, chosen with
+<b>Choose...</b>. See <a href="HostFolder.html">A host folder</a>.</li>
+<li><b>Dropbox folder</b>, <b>Google Drive folder</b>, <b>OneDrive folder</b>, <b>S3 bucket folder</b>: a folder of
+that provider, given in <b>Folder in ...</b> and made there if it is not. A provider need not hold
+<code>/home</code> to give a folder: a Google Drive folder can sit at <code>/home/Shared</code> while
+<code>/home</code> is in Dropbox.</li>
+<li><b>SSH folder, read and write</b> and <b>SSH folder, read only</b>: a directory on an SSH server. See
+<a href="SSHFolder.html">A folder on an SSH server</a>.</li>
+</ul>
+<p>Then type the path in <b>Mounted at</b> and press <b>Add</b>, or drag the icon under it to a directory viewer to
+add it there. A folder is mounted only at a name not yet used. If it is refused, the window says <i>Not added:</i>
+and why, for instance:</p>
+<ul>
+<li><i>/home/Work is there already: a folder is mounted at a name not yet used</i></li>
+<li><i>/usr is the system's</i> (the system's own top-level directories cannot be used)</li>
+<li><i>/home itself is chosen above, as Home</i></li>
+<li><i>a folder's path begins with /</i></li>
+</ul>
+<p>Folders are listed under <b>Other folders</b>, each with how it stands (<i>connected</i>, <i>disconnected</i>,
+<i>waits to be allowed again</i>, <i>connecting ...</i>, or why it is not connected). Choose one in the list, then:</p>
+<ul>
+<li><b>Disconnect</b>: unmounts it, keeping it in the list (also Disconnect on its directory's menu in the Filer).</li>
+<li><b>Connect</b>: mounts it again, or does what it waits for: a host folder allowed again, or its provider
+connected in this browser.</li>
+<li><b>Remove</b>: disconnects it and takes it out of the list. Its files stay where they are (a memory folder's are
+lost).</li>
+</ul>
+<p>The list is one of your settings, so it is in your Choices and comes with <code>/home</code> to another browser,
+where a host folder must be added again (<i>not in this browser: add it again here</i>).
+Folders under <code>/home</code> are mounted again when <code>/home</code> moves to another provider.</p>
+
+<h2>A new browser</h2>
+<p>The connection to your storage is kept in each browser, never on a server. In a browser you have not used before:</p>
+<ul>
+<li>Where OSSys is served behind a sign-in that knows where your home is kept, a box asks after the first screen, for
+instance <i>Your home is kept in Dropbox. Connect this browser to it?</i> <b>Connect</b> opens the provider's page;
+<b>Not now</b> leaves <code>/home</code> in memory, and Configure's Storage section then offers <b>Reconnect</b>.
+For a bucket, the box tells you to enter its settings and key in Configure; for a host folder it offers
+<b>Choose...</b>.</li>
+<li>Otherwise <code>/home</code> starts in memory: choose it in Configure &#9656; Storage and press <b>Connect</b>.</li>
+</ul>
+<p>Once connected, your <code>/home/!Boot</code> runs and your Choices (in <code>/home/!Boot/Choices</code>) are applied,
+so the desktop is set out as you left it.</p>
+
+<h2>Files made before you connected</h2>
+<p>Files you made in <code>/home</code> while it was in memory are not lost when you connect: they are put in
+<code>/home/.unsaved</code>, and the Home part says how many are not yet in the storage, with a button <b>Save to
+&lt;provider&gt;</b> that copies them in (it never replaces a file the storage already has). They are still only in
+memory until then.</p>
+
+<h2>Saving, offline, and closing the page</h2>
+<ul>
+<li>Changes are saved to a cloud provider shortly after a program closes the file. While anything waits, the page shows
+<i>Saving to &lt;provider&gt;…</i>, with how far it has got, and the browser warns you if you close the tab.</li>
+<li><i>Waiting to save to &lt;provider&gt;…</i> means nothing can be sent at present (offline, or the connection
+needs renewing); it is sent when it can.</li>
+<li>If a file was changed elsewhere while you changed it here, both are kept: one of them as <code>name (conflict
+DATE).ext</code> beside the other.</li>
+<li>Offline, <code>/home</code> is the copy kept in this browser, and it is read-only until the storage can be reached
+(<i>Now: ...: offline.</i>).</li>
+<li>Restart and Shut down save what waits first.</li>
+</ul>
+
+<h2>Free space</h2>
+<p>On the icon bar, the Files icon's menu has <b>Free...</b>, which shows where <code>/home</code> is kept and how full
+it is; <code>df /home</code> in a Terminal says the same. Dropbox, Google Drive and OneDrive report their space. A host
+folder's, a bucket's and an SSH folder's free space cannot be known, and says so.</p>
+
+<h2>Changing where Home is kept</h2>
+<p>Choose another place in <b>Keep Home in</b> and press <b>Connect</b>: the provider connected before is
+disconnected first (what waits for it is saved). Your files are <b>not</b> moved: they stay in the old place, and
+<code>/home</code> shows what the new place holds. To bring files across, add the old place as a further folder (Add a
+folder) and copy them in the Filer. To go back to memory, press <b>Disconnect</b>.</p>
+
+<h2>What Log out forgets</h2>
+<p>Log out (and another account signing in on this browser) makes this browser forget your storage: its connection to
+the provider, the copy of your files kept here, and changes not yet sent. The task manager's question says so first,
+and offers Sync now when changes are waiting. Your files in the provider are not touched; connect again to use them.</p>
+
+<h2>Applets</h2>
+<p>The Storage applet shows how <code>/home</code> stands on the icon bar (Memory, Dropbox, Saving, Offline,
+Reconnect...); a click opens this section. It is not on the icon bar at first: add it in Configure's Icon bar
+section.</p>
+</body>
+</html>

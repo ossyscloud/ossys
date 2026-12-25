@@ -39,6 +39,8 @@ import subprocess
 import ossys
 from ossys import wimp
 
+import helppage
+
 HOME, OFFERS = "system.home", "system.home-offers"
 # A bucket's settings but its secret key (JSON), so that the window asks only for the key again; a stored option, so in
 # $CHOICES/Boot.json. The secret key never goes in an option.
@@ -83,6 +85,10 @@ KINDS = {
     "ssh": ("SSH", "", "", "SSH folder"),
 }
 PROVIDERS = KINDS
+# Each kind's help page in /apps/Docs (helppage.py): Home's Help opens the one chosen in Keep Home in; the Add a folder
+# part's Help opens the overview, Storage.html.
+HELP_PAGES = {"memory": "Memory.html", "dropbox": "Dropbox.html", "gdrive": "GoogleDrive.html", "onedrive": "OneDrive.html",
+              "s3": "S3.html", "folder": "HostFolder.html", "ssh": "SSHFolder.html"}
 # The cloud providers: connected by their own pages (or, KEYED, by keys typed here); a folder of one may be mounted whatever holds /home.
 CLOUDS = ("dropbox", "gdrive", "onedrive", "s3")
 KEYED = ("s3",)
@@ -739,6 +745,7 @@ class Form:
         if state == "reconnect":
             out.append({"kind": "button", "name": "reconnect", "label": "Reconnect", "options": ["here"]})
         out.append({"kind": "button", "name": "connect", "label": "Connect", "value": "" if can_connect else "disabled", "options": ["here"]})
+        out.append({"kind": "button", "name": "help", "label": "Help", "options": ["here"]})
         return out
 
     def folders_part(self):
@@ -760,6 +767,7 @@ class Form:
         out.append({"kind": "heading", "name": "add-heading", "label": "Add a folder"})
         out.append({"kind": "label", "name": "add-about", "label": "Another folder beside Home, at a path you choose: from a cloud provider, from this computer, or in memory."})
         out.append({"kind": "button", "name": "add", "label": "Add...", "options": ["here"]})
+        out.append({"kind": "button", "name": "folders-help", "label": "Help", "options": ["here"]})
         return out
 
     def picked(self, folders, states):
@@ -855,6 +863,9 @@ class Form:
             wimp.create_box("Message from Configure", f"{name_of('s3')} cannot be connected here.")
 
     def act(self, what):
+        if what in ("help", "folders-help"):
+            helppage.open_page(HELP_PAGES.get(self.chosen, "Storage.html") if what == "help" else "Storage.html")
+            return
         if what.startswith("sync-"):
             self.synced[what[5:]] = "Syncing..."
             self.refresh()

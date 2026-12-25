@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>OneDrive</title></head>
+<body>
+<h1>OneDrive</h1>
+<p><a href="Index.html">All help pages</a> &middot; <a href="Storage.html">Storage</a></p>
+
+<p>With OneDrive, <code>/home</code> is the folder <b>Apps/OSSys</b> in your OneDrive, the same in every browser you
+connect. A personal Microsoft account or a work or school account (Microsoft 365) will do, and this OSSys must be set
+up for OneDrive: if it is not, Configure lists it under <i>Not offered here:</i>.</p>
+
+<h2>Connecting</h2>
+<ol>
+<li>Open Configure, then <b>Storage</b>.</li>
+<li>In <b>Keep Home in</b>, choose <b>OneDrive</b>. The line under it says <i>Your files are kept in the folder
+Apps/OSSys in your OneDrive (Microsoft 365, or a personal account), the same in every browser you connect. Microsoft
+asks for it to be connected again once a day. Connect opens Microsoft's own page in a new window.</i></li>
+<li>Press <b>Connect</b>. (If OSSys asks first, in a box headed <i>Connect OneDrive</i>, press <b>Connect...</b>
+there.)</li>
+<li>A new window shows Microsoft's own page. Sign in and allow OSSys your files.</li>
+<li>The window says <i>Signed in. OSSys has it now; this tab can be closed.</i> and closes itself. Configure's line
+then reads <i>Now: OneDrive, &lt;your account&gt;: connected.</i></li>
+</ol>
+<p>A work or school account may need its administrator's consent, and some organisations refuse applications whose
+publisher Microsoft has not verified; if Microsoft's page says so, ask your administrator.</p>
+
+<h2>Once a day: Reconnect</h2>
+<p>Microsoft lets a web page's sign-in last 24 hours. After that Configure's line says <i>Now: OneDrive, ...: refuses
+the connection: Reconnect.</i> Press <b>Reconnect</b>: Microsoft's page opens again, as when you first
+connected.</p>
+
+<h2>A folder of OneDrive elsewhere</h2>
+<p>In <b>Add a folder</b>, Kind <b>OneDrive folder</b> mounts a folder inside Apps/OSSys at a path of your own,
+whatever holds <code>/home</code>. Type its name in <b>Folder in OneDrive</b>. If OneDrive is not connected in this
+browser yet, press <b>Connect</b> in the list afterwards.</p>
+
+<h2>What is kept where, and who can read it</h2>
+<ul>
+<li>Your files are in your OneDrive, where Microsoft and whoever you share them with can read them.</li>
+<li>The browser talks to Microsoft itself. The sign-in is kept in this browser only, sealed with a key that cannot be
+read out of the browser.</li>
+<li>A copy of your files is kept in this browser, so that a second visit fetches only what changed. Log out forgets
+it.</li>
+<li><b>Disconnect</b> saves what waits and puts <code>/home</code> back in memory. Microsoft offers no way for OSSys to
+withdraw its own sign-in: to withdraw it at once, remove OSSys from the applications allowed in your Microsoft
+account's settings; otherwise it ends by itself within a day.</li>
+</ul>
+
+<h2>How it behaves</h2>
+<ul>
+<li>A change made elsewhere is seen within about 30 seconds, or at once when you next use that folder.</li>
+<li>Files you delete go to OneDrive's recycle bin.</li>
+<li>Two files whose names differ only in case are both shown: one as <code>name (&lt;end of its id&gt;).ext</code>.</li>
+<li>If a file was changed elsewhere while you changed it here, both are kept, one as <code>name (conflict
+DATE).ext</code>.</li>
+<li>Offline, <code>/home</code> is the copy kept in this browser, read-only.</li>
+<li>Free space is your OneDrive's own figure.</li>
+</ul>
+
+<h2>Limits</h2>
+<ul>
+<li>Links (symbolic links) cannot be made; file permissions last only for the session.</li>
+<li>Changes OneDrive refuses for a while are kept in this browser only if you tick the choice under <b>Saving
+later</b>.</li>
+</ul>
+
+<h2>When something goes wrong</h2>
+<dl>
+<dt>No window opens when you press Connect</dt>
+<dd>The browser blocked it. Allow pop-up windows for this site, then press Connect again.</dd>
+<dt>Signing in did not work (...). OSSys has been told. This tab can be closed.</dt>
+<dd>Microsoft refused, or you cancelled. The reason in brackets is Microsoft's (an organisation that needs an
+administrator's consent says so there). Press Connect to try again.</dd>
+<dt>Now: OneDrive, ...: refuses the connection: Reconnect.</dt>
+<dd>The day's sign-in has run out. Press <b>Reconnect</b>.</dd>
+<dt>OneDrive cannot be connected here.</dt>
+<dd>This OSSys is not set up for OneDrive, or you are a guest.</dd>
+</dl>
+</body>
+</html>

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A folder on an SSH server</title></head>
+<body>
+<h1>A folder on an SSH server</h1>
+<p><a href="Index.html">All help pages</a> &middot; <a href="Storage.html">Storage</a></p>
+
+<p>A directory on a computer you can reach with <code>ssh</code> can be mounted as a further folder, read and written
+there (or read only). It cannot be Home. ssh needs a network connection a browser cannot make by itself, so it needs a
+relay: the relay helper on your computer (<code>ossys-netd</code>) or the site's relay (Configure &#9656; Network; see
+<a href="WireGuard.html#relay">Is a relay there?</a>).</p>
+
+<h2>Adding one</h2>
+<ol>
+<li>In Configure &#9656; Storage, under <b>Add a folder</b>, press <b>Add...</b> (or choose <b>Mount...</b> on the
+Filer's menu).</li>
+<li>In <b>Kind</b>, choose <b>SSH folder, read and write</b> or <b>SSH folder, read only</b>.</li>
+<li><b>Server</b>: the computer's name or address.</li>
+<li><b>User (blank: as ~/.ssh/config says)</b>: your user name there.</li>
+<li><b>Port (blank: 22)</b>.</li>
+<li><b>Directory there (blank: home)</b>: the directory to mount.</li>
+<li>Check <b>Mounted at</b> (it starts from the directory's last name), and press <b>Add</b>.</li>
+</ol>
+<p>It is reached by ssh with your keys in <code>~/.ssh</code> and your <code>~/.ssh/config</code>. A password, or a
+key's passphrase, is asked each time it connects, in a window titled <b>SSH folder</b> (<i>What you type goes to ssh
+alone and is not kept.</i>): type it and press <b>Connect</b>. The first time, the same window asks whether to trust
+the server's key: <b>Yes</b> or <b>No</b>.</p>
+
+<h2>How it behaves</h2>
+<ul>
+<li>While it connects the list says <i>connecting...</i>; once mounted, <i>connected</i>.</li>
+<li>If the connection ends (the network changed, the computer slept), OSSys connects it again by itself, after 2, 5,
+15 and 30 seconds and then each minute, and the list says <i>reconnecting: &lt;why&gt;</i>. It stops trying for a
+reason another try would not mend (a password refused or not given, the server's key, the directory not there):
+then press <b>Connect</b>.</li>
+<li><b>Disconnect</b> (in the list, or Disconnect on its directory's menu in the Filer) ends the connection and keeps
+it in the list.</li>
+<li>Free space cannot be known; the Filer's Info says <i>Mount type: SSH</i>.</li>
+</ul>
+
+<h2>When something goes wrong</h2>
+<dl>
+<dt>(not connected: &lt;why&gt;: Connect tries again)</dt>
+<dd>The first connection failed; the reason is ssh's own. Put it right and press <b>Connect</b>.</dd>
+<dt>no password given</dt>
+<dd>You pressed Cancel in the password window. Press <b>Connect</b> to be asked again.</dd>
+<dt>OSSys: this connection needs the ossys-netd helper running on your computer</dt>
+<dd>There is no relay. See <a href="WireGuard.html#relay">Is a relay there?</a></dd>
+<dt>Not added: the server's name, please</dt>
+<dd>Fill in Server. Other refusals say what is wrong: <i>a port is a number, such as 22</i>, <i>a server's name and a
+user's, plain, please</i>.</dd>
+</dl>
+</body>
+</html>
