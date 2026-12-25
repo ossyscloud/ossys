@@ -73,13 +73,6 @@ const SESSION_ID = "ossys:desktop/session@0.6.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
 /** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
 const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
-const INTERPRETERS = new Set(["python", "python3", "python-sci", "qjs", "node", "bash", "sh", "dash"]);
-/** A process's program by its arguments, as the kernel's lookup grants take it: the script an interpreter runs, else the program; "" unless a whole, plain path. */
-function programOf(args: readonly string[]): string {
-  let path = args[0] ?? "";
-  if (INTERPRETERS.has(path.slice(path.lastIndexOf("/") + 1)) && args[1] && !args[1].startsWith("-")) path = args[1];
-  return path.startsWith("/") && !path.split("/").slice(1).some((p) => p === "" || p === "." || p === "..") ? path : "";
-}
 const QUIET_EVENTS = new Set(["pointer", "theme-values", "rasterised", "time-zone", "system", "options", "applet-size", "starting-over", "update-ready", "frame-state", "window-tasks"]);
 /** Where suspended sessions are kept; each session's frozen processes are `processes` in its directory, sealed. */
 const SNAPSHOTS = "/home/!Boot/snapshots";
@@ -135,7 +128,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.42.4", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.42.5", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.37.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1989,12 +1982,15 @@ export default {
           // shows them as text, in a box of its own while the tab is in view, else as the browser's notification if allowed.
           // (With no display, ?shell or the ossys command, there is nowhere to show it: system.display says so, which
           // notify-send asks first. The page shows the task's name and, for a program not of the system image, where it is.)
+          // The program and the system's mark are the kernel's account of what the process runs (caller.program, ADR 0115:
+          // only a program a grant covers has one, each service's among them), never its arguments, which it chose; a module
+          // (Net, of the tunnel) is the system's. Any other sender is shown by its task's name alone, unmarked.
           async notify(summary, body, urgency, timeout, caller) {
             if (!display) return;
             const info = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id) : undefined;
-            const program = info ? programOf(info.args) : "";
-            screen({ type: "notify", from: info?.name ?? "", summary: summary.slice(0, 200), body: body.slice(0, 1000), urgency: Math.min(urgency, 2), timeout: Math.min(timeout, 60_000),
-              program, system: SYSTEM_PROGRAM.test(program) });
+            const program = caller.kind === "process" ? (caller.program ?? "") : "";
+            screen({ type: "notify", from: caller.kind === "module" ? caller.name : (info?.name ?? ""), summary: summary.slice(0, 200), body: body.slice(0, 1000), urgency: Math.min(urgency, 2), timeout: Math.min(timeout, 60_000),
+              program, system: caller.kind !== "process" || SYSTEM_PROGRAM.test(program) });
           },
           measureText(text, size, family) {
             // Measured here where there is a canvas to measure with (a browser's worker); guessed otherwise.

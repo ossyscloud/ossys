@@ -36,7 +36,7 @@
 // A WireGuard tunnel (ossys:tunnel, ADR 0114) carries what is sent to the peer's AllowedIPs, once one is set, and
 // the lookups of names while its configuration names DNS servers: net-tunnel.ts, loaded only then (or at the start,
 // when this browser keeps one). Until then `net.tunnel` is null, and testing it is all it costs.
-import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result, type TunnelTunnelStatus } from "@ossys/abi";
+import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type DesktopWimp, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result, type TunnelTunnelStatus } from "@ossys/abi";
 import type { ModuleDefinition, NetPort } from "@ossys/kernel";
 import { Browser, RELAY_NEEDED } from "./net-browser.ts";
 import { buildAnswer, parseQuery, RCODE, TYPE } from "./net-dns.ts";
@@ -986,8 +986,9 @@ function ownHost(u: URL): boolean {
 
 export default {
   manifest: {
-    title: "Net", version: "0.8.2", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.2.0"], grantOnly: ["ossys:tunnel/tunnel@0.2.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2"],
+    // (The Wimp, optional, only to say that the tunnel's configuration was changed: looked up then, ADR 0030.)
+    title: "Net", version: "0.8.3", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.2.0"], grantOnly: ["ossys:tunnel/tunnel@0.2.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   async init(ctx, args = "") {
@@ -1063,15 +1064,32 @@ export default {
     const control = async () => (tunnels ??= (await tunnelCode()).control(net, local));
     for (const program of ["/apps/!Configure", "/bin/tunnel"]) ctx.grant?.(program, "ossys:tunnel/tunnel@0.2");
     if (await keepsTunnel()) await (await control()).restore();
+    // Any program may run /bin/tunnel, so each change of the configuration is said, as the system's, naming where the
+    // traffic now goes and which program changed it (as the kernel found it: only a granted one can), and logged.
+    let wimp: Promise<DesktopWimp | null> | undefined;
+    const told = (summary: string, body: string, caller: Caller) => {
+      const by = caller.kind === "process" ? ` By ${caller.program ?? `process ${caller.id}`}.` : "";
+      ctx.log(`tunnel: ${summary.toLowerCase()}. ${body}${by}`);
+      void (wimp ??= (ctx.lookup("ossys:desktop/wimp@0.36") as Promise<DesktopWimp>).catch(() => null))
+        .then((w) => w?.notifyAsync(summary, `${body}${by}`, 1, 0)).catch(() => {});
+    };
+    const set = <T,>(r: Result<T, string>, caller: Caller) => {
+      if (r.ok && net.tunnel) told("The tunnel's configuration was set", `Traffic to the tunnel's addresses now goes to ${net.tunnel.config.endpoint}; if you did not ask for this, clear it in Configure > Network.`, caller);
+      return r;
+    };
     return {
       exports: {
         "ossys:net/local@0.5.0": local,
         "ossys:tunnel/tunnel@0.2.0": {
-          setConfig: async (config) => (await control()).setConfig(config),
-          clear: async () => (await control()).clear(),
+          setConfig: async (config, caller) => set(await (await control()).setConfig(config), caller),
+          clear: async (caller) => {
+            const had = net.tunnel?.config.endpoint;
+            await (await control()).clear();
+            if (had) told("The tunnel's configuration was cleared", `No traffic goes to ${had} any more.`, caller);
+          },
           setOn: async (on) => (await control()).setOn(on),
           status: () => net.tunnel?.status() ?? NO_TUNNEL,
-          importConfig: async (text) => (await control()).importConfig(text),
+          importConfig: async (text, caller) => set(await (await control()).importConfig(text), caller),
           newKey: async () => (await control()).newKey(),
           publicKey: async () => (await control()).publicKey(),
         },

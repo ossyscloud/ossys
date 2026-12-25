@@ -627,8 +627,11 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
           try { for await (const n of (await h.getDirectoryHandle("waiting") as unknown as { keys(): AsyncIterable<string> }).keys()) waiting.push(`${name}/${n}`); } catch { /* none */ }
         }
       }
-      return { cloud: top.includes("ossys-cloud"), waiting: waiting.length, tokens: (await indexedDB.databases()).some((d) => d.name === "ossys-storage"), options: localStorage.getItem("ossys-options") !== null };
+      return { cloud: top.includes("ossys-cloud"), waiting: waiting.length, tokens: (await indexedDB.databases()).some((d) => d.name === "ossys-storage"), options: localStorage.getItem("ossys-options") !== null,
+        kept: (await caches.keys()).includes("ossys-net-kept user:1000") };
     });
+    // (The Net module's kept downloads of the account, which may have been fetched with its Authorization header.)
+    await page.evaluate(async () => { await (await caches.open("ossys-net-kept user:1000")).put("https://example.invalid/x", new Response("x")); });
     await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
     await page.locator('.menu .entry[data-text="Log out"]').click();
     const leave = page.locator('.window[data-kind="box"]', { hasText: "Are you sure you want to log out?" });
@@ -636,12 +639,12 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
     await expect(leave).toContainText("1 change waiting for the S3-compatible bucket has not been sent and will be lost. Sync now tries to send them first.");
     await expect(leave.locator(".buttons button")).toHaveText(["Cancel", "Sync now", "Log out"]);
     await leave.locator("button", { hasText: "Cancel" }).click();
-    expect(await stores()).toEqual({ cloud: true, waiting: 2, tokens: true, options: true });
+    expect(await stores()).toEqual({ cloud: true, waiting: 2, tokens: true, options: true, kept: true });
     await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
     await page.locator('.menu .entry[data-text="Log out"]').click();
     await leave.locator("button", { hasText: "Log out" }).click();
     await page.waitForURL(/\/logout$/, { timeout: 30_000 });
-    expect(await stores()).toEqual({ cloud: false, waiting: 0, tokens: false, options: false });
+    expect(await stores()).toEqual({ cloud: false, waiting: 0, tokens: false, options: false, kept: false });
   } finally {
     server.close();
   }

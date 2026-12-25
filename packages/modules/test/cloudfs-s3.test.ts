@@ -361,13 +361,13 @@ describe("what the review found", () => {
   it("keys with spaces, +, %, Unicode and ~ are signed as AWS reads them; keys with // are passed over; names differing in case show once; nothing cached or credentialed", async () => {
     const s3 = new FakeS3();
     const inits: RequestInit[] = [];
-    const { write, read, names, saved, root } = setUp(s3, settingsOf({ prefix: "my home+%" }), null, (url, init) => { inits.push(init ?? {}); return s3.fetch(url, init); });
-    s3.touch("my home+%/odd/x//y.txt", "hidden\n");
-    s3.touch("my home+%/odd/Case.txt", "one\n");
-    s3.touch("my home+%/odd/case.txt", "two\n");
+    const { write, read, names, saved, root } = setUp(s3, settingsOf({ prefix: "my+home%" }), null, (url, init) => { inits.push(init ?? {}); return s3.fetch(url, init); });
+    s3.touch("my+home%/odd/x//y.txt", "hidden\n");
+    s3.touch("my+home%/odd/Case.txt", "one\n");
+    s3.touch("my+home%/odd/case.txt", "two\n");
     await write("odd/a b+c%d é~日本.txt", "odd\n");
     await saved();
-    expect(s3.text("my home+%/odd/a b+c%d é~日本.txt")).toBe("odd\n");
+    expect(s3.text("my+home%/odd/a b+c%d é~日本.txt")).toBe("odd\n");
     const listed = await names("odd");
     expect(listed.filter((n) => n.toLowerCase() === "case.txt")).toHaveLength(1);
     expect(listed).toContain("a b+c%d é~日本.txt");
@@ -375,8 +375,8 @@ describe("what the review found", () => {
     expect(await read("odd/a b+c%d é~日本.txt")).toBe("odd\n");
     await value(root.unlinkAt("odd/a b+c%d é~日本.txt", caller));
     await saved();
-    expect(s3.objects.has("my home+%/odd/a b+c%d é~日本.txt")).toBe(false);
-    expect(s3.text("my home+%/odd/x//y.txt")).toBe("hidden\n");
+    expect(s3.objects.has("my+home%/odd/a b+c%d é~日本.txt")).toBe(false);
+    expect(s3.text("my+home%/odd/x//y.txt")).toBe("hidden\n");
     expect(inits.length).toBeGreaterThan(3);
     for (const i of inits) expect(i).toMatchObject({ credentials: "omit", cache: "no-store", redirect: "manual" });
   });

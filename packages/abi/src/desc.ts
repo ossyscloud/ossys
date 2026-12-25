@@ -69,6 +69,11 @@ export interface Caller {
    * in a worker of its own is not told): FileSwitch, which checks it, is always there.
    */
   readonly confined?: { readonly name: string; readonly files: readonly (readonly [string, boolean])[] };
+  /**
+   * A process whose program a grant covers: the program's real path, as the kernel found it from the file it
+   * loaded when the process started, never from its arguments (ADR 0115). Absent for every other caller.
+   */
+  readonly program?: string;
 }
 
 /** What every client-side handle has, whatever its interface. */

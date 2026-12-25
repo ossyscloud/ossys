@@ -3,7 +3,7 @@ import { err, FsChangeKinds, FsOpenFlags, FsWatchOptions, ok, type Client, type 
 import { Kernel, type ModuleDefinition } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import consoleModule from "../src/console.ts";
-import fileswitch, { leadsToOwn, reachOf, splitAbsolute } from "../src/fileswitch.ts";
+import fileswitch, { leadsToOwn, leadsToStartup, reachOf, splitAbsolute } from "../src/fileswitch.ts";
 import memfs from "../src/memfs.ts";
 import { ChangeQueue, QUEUE_LIMIT } from "../src/watches.ts";
 
@@ -261,6 +261,12 @@ describe("a confined caller's reach", () => {
     expect(at(undefined as never, "/home/!Boot/!Run")).toBe("rw");
     // (The directories on the way to its own may be made by it, nothing beside them.)
     expect([leadsToOwn(riscos, ["home", "!Boot", "Choices", "emulators"]), leadsToOwn(riscos, ["home", "!Boot", "Choices", "other"]), leadsToOwn(linux, ["home", "!Boot", "Choices", "emulators"])]).toEqual([true, false, false]);
+    // The start-up files unconfined programs act on are read-only too, by any spelling; the directories on the way to them
+    // may be made as directories and nothing more; the rest of /home is as the manifest says (ADR 0115).
+    expect([at(linux, "/home/.config/cron/crontab"), at(linux, "/home/.BashRC"), at(linux, "/home/.local/lib/python3.14/site-packages/x.pth"), at(linux, "/home/.ssh/config"), at(linux, "/home/.config")])
+      .toEqual(["ro", "ro", "ro", "ro", "ro"]);
+    expect([at(linux, "/home/.config/app/rc"), at(linux, "/home/.local/share/x"), at(linux, "/home/linux/usr/bin/x"), at(linux, "/home/.bashrc2"), at(undefined as never, "/home/.bashrc")]).toEqual(["rw", "rw", "rw", "rw", "rw"]);
+    expect([leadsToStartup(linux, ["home", ".config"]), leadsToStartup(linux, ["home", ".local", "lib"]), leadsToStartup(linux, ["home", ".config", "cron"]), leadsToStartup(undefined, ["home", ".config"])]).toEqual([true, true, false, false]);
   });
 });
 

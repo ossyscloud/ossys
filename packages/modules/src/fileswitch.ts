@@ -86,8 +86,50 @@ const BOOT = ["home", "!boot"];
 const HIDDEN = [["home", "!boot", "snapshots"], ["home", "!boot", "recovery"]];
 const OWN = [["home", "!boot", "choices", "emulators"], ["home", "!boot", "resources", "emulators"]];
 const under = (path: readonly string[], prefix: readonly string[]) => prefix.length <= path.length && prefix.every((p, i) => path[i] === p);
+/**
+ * And, read-only as !Boot is, the start-up files in /home that OSSys's own unconfined programs read and act on without
+ * being asked to (ADR 0115), so that a confined program cannot have unconfined code run for it: the cron service's
+ * crontab; bash's, sh's and readline's start-up files; Python's user site-packages (its .pth files run in every Python,
+ * Configure's too) and pip's scripts and configuration; matplotlib's (a backend is a module to import); npm's
+ * configuration and its global packages (on PATH); ssh's configuration and keys; git's configuration (commands it runs);
+ * Vim's; NeoMutt's and mailcap (commands); GTK's settings (modules to load) and its applications' that load plugins at
+ * the start (HexChat, Geany, Claws Mail). A name ending in "*" is any name beginning so. A directory on the way to one
+ * (`.config`, `.local`, `.local/lib`) may be made, as a directory (`leadsToStartup`), and nothing else done to it (no
+ * link put there, no rename, no removal), so that what is below it cannot be swapped for something else. The rest of
+ * /home (`~/linux`, the rest of `.config` and `.local`) is as the manifest says. Kept by the name after /home, so a
+ * confined caller's open costs a map lookup more, and at most a few comparisons for a dot-file.
+ */
+const STARTUP = new Map<string, string[][]>();
+for (const path of [
+  ".config/cron", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".inputrc",
+  ".local/lib/python*", ".local/bin", ".config/pip", ".pip", ".config/matplotlib", ".npmrc", ".npm-global",
+  ".ssh", ".gitconfig", ".config/git", ".vimrc", ".vim", ".exrc", ".muttrc", ".neomuttrc", ".config/neomutt", ".config/mutt", ".mailcap",
+  ".gtkrc-2.0", ".config/gtk-2.0", ".config/gtk-3.0", ".config/hexchat", ".config/geany", ".claws-mail",
+]) {
+  const parts = ["home", ...path.split("/")].map(foldName);
+  STARTUP.set(parts[1]!, [...(STARTUP.get(parts[1]!) ?? []), parts]);
+}
+/** Whether a folded path is within one of STARTUP ("in"), a directory on the way to one ("above"), or neither. */
+function startupOf(folded: readonly string[]): "in" | "above" | null {
+  const rules = folded[0] === "home" ? STARTUP.get(folded[1] ?? "") : undefined;
+  if (!rules) return null;
+  let above = false;
+  for (const rule of rules) {
+    const n = Math.min(rule.length, folded.length);
+    let i = 2;
+    while (i < n && (rule[i]!.endsWith("*") ? folded[i]!.startsWith(rule[i]!.slice(0, -1)) : folded[i] === rule[i])) i++;
+    if (i < n) continue;
+    if (folded.length >= rule.length) return "in";
+    above = true;
+  }
+  return above ? "above" : null;
+}
+/** Whether a confined caller may make `abs` as a directory though it may change nothing else there: one on the way to a start-up file (STARTUP). */
+export function leadsToStartup(caller: Caller | undefined, abs: readonly string[]): boolean {
+  return !!caller?.confined && startupOf(abs.map(foldName)) === "above";
+}
 function capOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: readonly string[]): Reach {
-  if (!under(folded, BOOT)) return "rw";
+  if (!under(folded, BOOT)) return startupOf(folded) === null ? "rw" : "ro";
   if (HIDDEN.some((h) => under(folded, h))) return null;
   for (const [path, writable] of files) {
     const parts = partsOf(path);
@@ -714,8 +756,8 @@ class TreeDir implements FsDescriptorImpl {
       if (this.#fsw.mounts.some((m) => startsWith(m.path, p.abs))) return err("busy");
       if (this.#fsw.isMade(p.abs)) return err("rofs");
       if (!p.at) return err("noent");
-      // (A directory on the way to one a confined caller's manifest names read-write may be made, nothing else there.)
-      if (p.at.mount.readOnly || (reachOf(caller, p.abs) !== "rw" && !(making && leadsToOwn(caller, p.abs)))) return this.#readOnly(p);
+      // (A directory on the way to one a confined caller's manifest names read-write, or to a start-up file, may be made, nothing else there.)
+      if (p.at.mount.readOnly || (reachOf(caller, p.abs) !== "rw" && !(making && (leadsToOwn(caller, p.abs) || leadsToStartup(caller, p.abs))))) return this.#readOnly(p);
       return guard(op(p.at.root, p.rel));
     }, throughLinks)).r;
   }
@@ -811,7 +853,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.9.2", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.9.3", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.9.0", "ossys:fs/locks@0.9.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     optional: ["ossys:kernel/process@0.2", "ossys:io/terminals@0.2"],

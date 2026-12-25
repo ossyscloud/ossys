@@ -49,6 +49,8 @@ export class Principal implements Caller {
   /** Interface names this principal may look up, or "all" (a confined process's are its reach's). */
   grants: readonly string[] | "all";
   confined?: Confinement;
+  /** For a process: the program it runs as the kernel found it when starting it, for one a grant covers (ADR 0115); else absent. */
+  program?: string;
   readonly handles = new Map<number, KObject>();
   /** Objects this principal implements. */
   readonly objects = new Set<KObject>();

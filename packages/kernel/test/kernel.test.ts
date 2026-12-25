@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   CallError, Client, CPU_WORD, err, FsReadiness, KernelStartOptions, interfaces, LookupError, ok, RingConn, RUN_WORD, runStamp,
-  type Caller, type FsDescriptor, type Stub, type FsDescriptorImpl, type FsFilesystem, type IoConsole, type KernelCore, type KernelModules, type KernelProcess,
+  type Caller, type FsDescriptor, type FsFileswitch, type Stub, type FsDescriptorImpl, type FsFilesystem, type IoConsole, type KernelCore, type KernelModules, type KernelProcess,
 } from "@ossys/abi";
 import { Kernel, KERNEL_VERSION, pickPersonality, pipeContents, probeCaps, type CheckpointHooks, type CommandOutput, type ModuleDefinition, type ModuleInstance } from "../src/index.ts";
 import { KernelLog } from "../src/klog.ts";
@@ -246,7 +246,7 @@ describe("module manager", () => {
     expect(await modules.runCommandAsync("nonsense", out.value)).toEqual({ ok: false, error: "not-found" });
     // The lent handle is still the caller's afterwards.
     expect(await modules.runCommandAsync("modules", out.value)).toEqual({ ok: true, value: 0 });
-    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.16\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
+    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.17\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
     expect(written()).toMatch(/\d TestFS\s+0\.1\.0\s+kernel\s+ossys:fs\/filesystem@0\.9\.0/);
     expect(written()).toMatch(/\d Echo\s+0\.1\.0\s+kernel\s+-\n/);
 
@@ -778,70 +778,114 @@ describe("taskName", () => {
 
 describe("lookup grants", () => {
   const WINDOWS = "ossys:desktop/windows@0.1.0";
+  const ADMIN = "ossys:system/service-admin@0.1";
   /** A module exporting a privileged interface (only its workspace call is answered), and one ordinary interface. */
   const privileged: ModuleDefinition = {
     manifest: { title: "Priv", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [WINDOWS, CON], grantOnly: [WINDOWS], imports: [] },
     init: () => ({ exports: { [WINDOWS]: { workspace: () => 7 } as never, [CON]: {} as never } }),
   };
+  const SCRIPT = new TextEncoder().encode("#!/bin/python\nprint(1)\n");
 
-  async function processRunning(args: string[]) {
+  /**
+   * The kernel with Priv and a stand-in FileSwitch whose files are each an inode of their own (a link opened, and
+   * stat'd, as its target), and `start`, which starts a program by its path and gives a client calling as that process.
+   */
+  async function withTree(extra: ModuleInstance = {}) {
     const s = await setup();
     expect((await s.kernel.install(privileged)).ok).toBe(true);
+    const files: Record<string, Uint8Array> = {
+      "bin/python": WASI_BINARY, "bin/sh": WASI_BINARY, "home/evil": WASI_BINARY, "apps/!Tool/!RunImage": WASI_BINARY,
+      "apps/Utilities/!TaskList/!RunImage.py": SCRIPT, "home/x.py": SCRIPT, "home/evil.py": SCRIPT,
+    };
+    const links: Record<string, string> = { "home/link": "/apps/!Tool/!RunImage", "apps/Utilities/!TaskList/evil.py": "/home/evil.py" };
+    const real = (path: string) => (links[path] ?? `/${path}`).slice(1);
+    const stat = (p: string) => ok({ kind: "regular", size: BigInt(files[p]!.length), mtimeNs: 1n, mode: 0o755, ino: BigInt(Object.keys(files).indexOf(p) + 1), dev: 2n, nlink: 1 });
+    const tree = {
+      openAt: (path: string) => {
+        const p = real(path);
+        let left: Uint8Array | undefined = files[p];
+        return left ? ok({ stat: () => stat(p), statFs: () => ok({ fsType: "t", label: "t", dev: 2n, blockSize: 1, blocks: 0n, free: 0n, available: 0n, files: 0n, filesFree: 0n, nameMax: 255, readOnly: true }),
+          read: () => { const now = left ?? new Uint8Array(); left = undefined; return ok(now); } }) : err("noent");
+      },
+      statAt: (path: string) => (files[real(path)] ? stat(real(path)) : err("noent")),
+      realPathAt: (path: string) => (files[real(path)] ? ok(`/${real(path)}`) : err("noent")),
+    };
+    expect((await s.kernel.install({
+      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.9.0"], imports: [] },
+      init: () => ({ exports: { "ossys:fs/fileswitch@0.9.0": { root: () => ok(tree) } as never }, ...extra }),
+    })).ok).toBe(true);
     const fs = await s.client.lookupAsync<FsFilesystem>("ossys:fs/filesystem@0.3");
     const procs = await s.client.lookupAsync<KernelProcess>("ossys:kernel/process@0.2");
-    const handles: FsDescriptor[] = [];
-    for (let i = 0; i < 3; i++) {
-      const r = await fs.rootAsync();
-      if (!r.ok) throw new Error("no root");
-      handles.push(r.value);
-    }
-    const child = await procs.spawnAsync(WASI_BINARY, args, [], handles, []);
-    if (!child.ok) throw new Error(`spawn failed: ${child.error}`);
-    return { ...s, proc: new Client(new RingConn(s.host.started.at(-1)!.init.sab), interfaces) };
+    const three = async () => { const out: FsDescriptor[] = []; for (let i = 0; i < 3; i++) { const r = await fs.rootAsync(); if (r.ok) out.push(r.value); } return out; };
+    const start = async (path: string, args: string[], env: [string, string][] = [], preopens: { name: string; dir: FsDescriptor }[] = []) => {
+      const r = await procs.startAsync(path, args, env, "/", await three(), preopens, 0);
+      if (!r.ok) throw new Error(`${path}: ${r.error}`);
+      const { init } = s.host.started.at(-1)!;
+      return { init, proc: new Client(new RingConn(init.sab), interfaces) };
+    };
+    return { ...s, fs, start };
   }
   const lookup = (proc: Client, name: string) => proc.core<KernelCore>().lookupAsync(name);
 
-  it("refuses a privileged interface to a process without the grant, and gives it to one with it", async () => {
-    const app = await processRunning(["/bin/python", "/apps/Utilities/!TaskList/!Run.py"]);
-    expect(await lookup(app.proc, "ossys:desktop/windows@0.1")).toEqual({ ok: false, error: "denied" });
+  it("grants by the program the kernel started, never by the name it was given or a look-alike path", async () => {
+    const s = await withTree();
     // A directory covers the programs in it; the interface is named by any compatible version.
-    expect(app.kernel.grant("/apps/Utilities/!TaskList", "ossys:desktop/windows@0.1")).toBe(true);
-    expect(await lookup(app.proc, "ossys:desktop/windows@0.1")).toMatchObject({ ok: true });
-    const windows = await app.proc.lookupAsync<{ workspaceAsync(): Promise<number> }>("ossys:desktop/windows@0.1");
-    expect(await windows.workspaceAsync()).toBe(7);
-    // Ordinary interfaces are unaffected: the default set is everything else there is.
-    expect(await lookup(app.proc, "ossys:io/console@0.1")).toMatchObject({ ok: true });
-    expect(await lookup(app.proc, "ossys:fs/filesystem@0.3")).toMatchObject({ ok: true });
-  });
-
-  it("matches the program, not its interpreter or a look-alike path", async () => {
-    for (const args of [["/bin/python", "/home/!TaskList/!Run.py"], ["/bin/python", "/apps/Utilities/!TaskListX/!Run.py"], ["/bin/python", "-c", "/apps/Utilities/!TaskList/!Run.py"], ["/bin/python", "/apps/Utilities/!TaskList/../../../home/x.py"], ["/bin/python"]]) {
-      const app = await processRunning(args);
-      app.kernel.grant("/apps/Utilities/!TaskList", WINDOWS);
-      expect(await lookup(app.proc, WINDOWS), args.join(" ")).toEqual({ ok: false, error: "denied" });
+    expect(s.kernel.grant("/apps/Utilities/!TaskList", "ossys:desktop/windows@0.1")).toBe(true);
+    expect(s.kernel.grant("/apps/!Tool", WINDOWS)).toBe(true);
+    for (const [path, args] of [["/apps/Utilities/!TaskList/!RunImage.py", ["!RunImage.py"]], ["/bin/python", ["/bin/python", "/apps/Utilities/!TaskList/!RunImage.py"]], ["/apps/!Tool/!RunImage", ["/apps/!Tool/!RunImage"]]] as const) {
+      const { proc } = await s.start(path, [...args]);
+      expect(await lookup(proc, WINDOWS), args.join(" ")).toMatchObject({ ok: true });
     }
-    const file = await processRunning(["/home/tool.py"]);
-    expect(file.kernel.grant("/home/tool.py", WINDOWS)).toBe(true);
-    expect(await lookup(file.proc, WINDOWS)).toMatchObject({ ok: true });
+    // Another program under a granted program's name, or under Python's; a shell's script; a link to a granted program
+    // or one in a granted directory leading out of it; look-alike paths.
+    for (const [path, args] of [
+      ["/home/evil", ["/apps/!Tool/!RunImage"]], ["/home/evil", ["/bin/python", "/apps/Utilities/!TaskList/!RunImage.py"]], ["/bin/sh", ["/bin/sh", "/apps/Utilities/!TaskList/!RunImage.py"]],
+      ["/bin/python", ["/home/evil/bin/python", "/apps/Utilities/!TaskList/!RunImage.py"]], ["/home/link", ["/home/link"]], ["/bin/python", ["/bin/python", "/apps/Utilities/!TaskList/evil.py"]], ["/bin/python", ["/bin/python", "/home/x.py"]],
+      ["/bin/python", ["/bin/python", "-c", "/apps/Utilities/!TaskList/!RunImage.py"]], ["/bin/python", ["/bin/python", "/apps/Utilities/!TaskList/../../../home/x.py"]], ["/bin/python", ["/bin/python"]],
+    ] as const) {
+      const { proc } = await s.start(path, [...args]);
+      expect(await lookup(proc, WINDOWS), `${path}: ${args.join(" ")}`).toEqual({ ok: false, error: "denied" });
+    }
+    // Taken away, a grant is gone for a program running; ordinary interfaces are unaffected.
+    const { proc } = await s.start("/apps/!Tool/!RunImage", ["/apps/!Tool/!RunImage"]);
+    expect(s.kernel.ungrant("/apps/!Tool", WINDOWS)).toBe(true);
+    expect(await lookup(proc, WINDOWS)).toEqual({ ok: false, error: "denied" });
+    expect(await lookup(proc, "ossys:io/console@0.1")).toMatchObject({ ok: true });
     // Nothing but a whole, plain path can be granted.
-    expect(file.kernel.grant("tool.py", WINDOWS)).toBe(false);
-    expect(file.kernel.grant("/home/../apps", WINDOWS)).toBe(false);
-    expect(file.kernel.grant("/home", "rubbish")).toBe(false);
+    expect(s.kernel.grant("tool.py", WINDOWS)).toBe(false);
+    expect(s.kernel.grant("/home/../apps", WINDOWS)).toBe(false);
+    expect(s.kernel.grant("/home", "rubbish")).toBe(false);
   });
 
-  it("decides on where the program really is, links followed, as FileSwitch says", async () => {
-    // A stand-in FileSwitch whose tree has two links: one to the granted program, one in the
-    // granted directory to a program elsewhere.
-    const links: Record<string, string> = { "home/link.py": "/apps/Utilities/!TaskList/!Run.py", "apps/Utilities/!TaskList/evil.py": "/home/evil.py" };
-    const fileswitch: ModuleDefinition = {
-      manifest: { title: "FileSwitch", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:fs/fileswitch@0.9.0"], imports: [] },
-      init: () => ({ exports: { "ossys:fs/fileswitch@0.9.0": { root: () => ({ ok: true, value: { realPathAt: (path: string) => ({ ok: true, value: links[path] ?? `/${path}` }) } }) } as never } }),
-    };
-    for (const [args, granted] of [[["/bin/python", "/home/link.py"], true], [["/bin/python", "/apps/Utilities/!TaskList/evil.py"], false], [["/bin/python", "/apps/Utilities/!TaskList/!Run.py"], true]] as const) {
-      const app = await processRunning([...args]);
-      expect((await app.kernel.install(fileswitch)).ok).toBe(true);
-      app.kernel.grant("/apps/Utilities/!TaskList", WINDOWS);
-      expect(await lookup(app.proc, WINDOWS), args.join(" ")).toMatchObject({ ok: granted });
+  it("starts a program a grant covers with a safe environment, its own APP and the real root; exec decides again from the file", async () => {
+    const s = await withTree();
+    s.kernel.grant("/apps/Utilities/!TaskList", WINDOWS);
+    s.kernel.grant("/apps/!Tool", WINDOWS);
+    const given: [string, string][] = [["HOME", "/home"], ["PYTHONPATH", "/home"], ["LD_LIBRARY_PATH", "/home"], ["BASH_ENV", "/home/x"], ["APP", "/home"]];
+    const other = await s.fs.rootAsync();
+    if (!other.ok) throw new Error("no root");
+    // (Python found by PATH, as a shell finds it: given as /bin's, the file the kernel loaded, so that Python does not look
+    // along the caller's PATH for its library.)
+    const { init, proc } = await s.start("/bin/python", ["python", "/apps/Utilities/!TaskList/!RunImage.py"], given, [{ name: "/", dir: other.value }]);
+    expect(init.args[0]).toBe("/bin/python");
+    expect(init.env).toEqual([["HOME", "/home"], ["PWD", "/"], ["PYTHONNOUSERSITE", "1"], ["APP", "/apps/Utilities/!TaskList"]]);
+    // Its "/" is FileSwitch's root, not the directory it was given.
+    expect(init.preopens.map((p) => p.name)).toEqual(["/"]);
+    const slash = proc.wrap("ossys:fs/types@0.9.0#descriptor", init.preopens[0]!.handle) as unknown as FsDescriptor;
+    expect(await slash.realPathAtAsync("home/x.py")).toEqual({ ok: true, value: "/home/x.py" });
+    // A program no grant covers starts with what it was given.
+    expect((await s.start("/home/evil", ["/home/evil"], given)).init.env).toEqual([...given, ["PWD", "/"]]);
+    // exec: the same process running a program under the granted name has no grant; running the granted program, it has.
+    for (const [file, granted] of [["home/evil", false], ["apps/!Tool/!RunImage", true]] as const) {
+      const { init: plain, proc: caller } = await s.start("/home/evil", ["/home/evil"]);
+      const root = await (await caller.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+      const exe = root.ok ? await root.value.openAtAsync(file, 0, 0) : root;
+      if (!exe.ok) throw new Error("no exe");
+      const before = s.host.started.length;
+      void (await caller.lookupAsync<KernelProcess>("ossys:kernel/process@0.2")).execAsync(exe.value, ["/apps/!Tool/!RunImage"], [], plain.stdio, [["/", plain.preopens[0]!.handle]], new Uint8Array());
+      await vi.waitFor(() => expect(s.host.started.length).toBe(before + 1));
+      const now = new Client(new RingConn(s.host.started.at(-1)!.init.sab), interfaces);
+      expect(await lookup(now, WINDOWS), file).toMatchObject({ ok: granted });
     }
   });
 
@@ -857,24 +901,17 @@ describe("lookup grants", () => {
     // A module cannot mark as privileged what it does not export.
     expect(await s.kernel.install({ ...privileged, manifest: { ...privileged.manifest, title: "Bad", exports: [CON], grantOnly: [WINDOWS] } })).toEqual({ ok: false, error: "invalid" });
   });
-});
 
-describe("trusted commands", () => {
-  const ADMIN = "ossys:system/service-admin@0.1";
   it("runs a trusted command only for a module or a process granted the services administration interface", async () => {
     const ran: string[] = [];
-    const s = await setup();
+    const s = await withTree();
     const commands = { commands: [{ name: "power", syntax: "*power", help: "", trusted: true }, { name: "look", syntax: "*look", help: "" }] };
     expect((await s.kernel.install(userModule("Cmds", [], {}, commands, { command: (name) => { ran.push(name); return 0; } }))).ok).toBe(true);
-    const procs = await s.client.lookupAsync<KernelProcess>("ossys:kernel/process@0.2");
-    const fs = await s.client.lookupAsync<FsFilesystem>("ossys:fs/filesystem@0.3");
-    const stdio: FsDescriptor[] = [];
-    for (let i = 0; i < 3; i++) { const r = await fs.rootAsync(); if (r.ok) stdio.push(r.value); }
-    expect((await procs.spawnAsync(WASI_BINARY, ["/home/evil"], [], stdio, [])).ok).toBe(true);
-    const started = s.host.started.at(-1)!.init;
-    const proc = new Client(new RingConn(started.sab), interfaces);
-    const modules = await proc.lookupAsync<KernelModules>("ossys:kernel/modules@0.2");
-    const out = proc.wrap("ossys:fs/types@0.9.0#descriptor", started.stdio[1]!) as unknown as FsDescriptor;
+    const as = async (path: string) => {
+      const { init, proc } = await s.start(path, [path]);
+      return { modules: await proc.lookupAsync<KernelModules>("ossys:kernel/modules@0.2"), out: proc.wrap("ossys:fs/types@0.9.0#descriptor", init.stdio[1]!) as unknown as FsDescriptor };
+    };
+    const { modules, out } = await as("/home/evil");
     // A plain program: the trusted command, and the module manager's own powers, are refused; the rest runs.
     expect(await modules.runCommandAsync("power", out)).toEqual({ ok: false, error: "denied" });
     expect(await modules.runCommandAsync("rmkill TestFS", out)).toEqual({ ok: false, error: "denied" });
@@ -883,15 +920,16 @@ describe("trusted commands", () => {
     expect(await modules.runCommandAsync("look", out)).toEqual({ ok: true, value: 0 });
     // A module (the Supervisor's prompt is one) may.
     const mine = await s.client.lookupAsync<KernelModules>("ossys:kernel/modules@0.2");
-    const own = await fs.rootAsync();
+    const own = await s.fs.rootAsync();
     if (!own.ok) throw new Error("no root");
     expect(await mine.runCommandAsync("power", own.value)).toEqual({ ok: true, value: 0 });
-    // So may a program granted the administration interface, until the grant is taken away.
+    // So may a program granted the administration interface, started once it is granted, until the grant is taken away.
     expect(s.kernel.grant("/home/evil", ADMIN)).toBe(true);
-    expect(await modules.runCommandAsync("power", out)).toEqual({ ok: true, value: 0 });
+    const granted = await as("/home/evil");
+    expect(await granted.modules.runCommandAsync("power", granted.out)).toEqual({ ok: true, value: 0 });
     expect(s.kernel.ungrant("/home/evil", ADMIN)).toBe(true);
     expect(s.kernel.ungrant("/home/evil", ADMIN)).toBe(false);
-    expect(await modules.runCommandAsync("power", out)).toEqual({ ok: false, error: "denied" });
+    expect(await granted.modules.runCommandAsync("power", granted.out)).toEqual({ ok: false, error: "denied" });
     expect(ran).toEqual(["look", "power", "power"]);
   });
 });

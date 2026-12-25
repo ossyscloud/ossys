@@ -6,8 +6,9 @@
 
 /**
  * One notification, as the Wimp sends it: its texts are plain text, and are only ever shown as text. `program`: the
- * sender's program; `system`: one of the system image's (the Wimp 0.40.4), shown marked so, so that a program elsewhere
- * that names itself after a system task ("/tmp/!Storage/!Run" is "Storage") is seen for what it is.
+ * sender's program as the kernel recorded it, only for one a grant covers (ADR 0115); `system`: a module, or such a
+ * program of the system image's (the Wimp 0.42.5), shown marked so, so that a program that names itself after a system
+ * task ("/tmp/!Storage/!Run" is "Storage") is seen for what it is, unmarked.
  */
 export interface Notice { from: string; summary: string; body: string; urgency: number; timeout: number; program?: string; system?: boolean }
 
@@ -56,7 +57,9 @@ export class Notices {
     if (document.visibilityState === "hidden" && this.allowed && typeof Notification === "function" && Notification.permission === "granted") {
       // Tagged by sender, so that one sender's replaces its last rather than piling up in the system's centre; and at most
       // OS_PER_MINUTE a minute from one (a loop of notify-send, a job failing each minute): the rest are in the list only.
-      const key = `${n.system ? "system" : "program"}:${n.from}:${n.program ?? ""}`, now = Date.now();
+      // A sender is its program as the kernel found it, or a module; every program the kernel did not name is one sender,
+      // since its name is its own to change (ADR 0115).
+      const key = n.program ? `program:${n.program}` : n.system ? `system:${n.from}` : "unnamed", now = Date.now();
       const recent = (this.#sent.get(key) ?? []).filter((t) => now - t < 60_000);
       if (recent.length >= OS_PER_MINUTE) { this.#sent.set(key, recent); return; }
       try {

@@ -546,6 +546,27 @@ describe("Net over a relay", () => {
     expect(kernel!.stats().kernelTime).toBeGreaterThanOrEqual(used);
   });
 
+  it("says, as the system's notification and in the log, each time the tunnel's configuration is set or cleared, and where its traffic goes", async () => {
+    await boot();
+    const said: { summary: string; body: string; from: string }[] = [];
+    await kernel!.install({
+      manifest: { title: "Desk", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:desktop/wimp@0.37.0"], imports: [] },
+      init: () => ({ exports: { "ossys:desktop/wimp@0.37.0": { notify: (summary: string, body: string, _u: number, _t: number, caller: { name: string }) => { said.push({ summary, body, from: caller.name }); } } as never } }),
+    });
+    let tunnel!: { importConfigAsync(text: string): Promise<{ ok: boolean }>; clearAsync(): Promise<void> };
+    await kernel!.install({
+      manifest: { title: "Changer", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.2"] },
+      init: async (ctx) => { tunnel = await ctx.lookup("ossys:tunnel/tunnel@0.2") as never; return {}; },
+    });
+    const k = (n: number) => Buffer.alloc(32, n).toString("base64");
+    expect((await tunnel.importConfigAsync(`[Interface]\nPrivateKey = ${k(1)}\nAddress = 10.8.0.2/32\n[Peer]\nPublicKey = ${k(2)}\nEndpoint = 192.0.2.1:51820\nAllowedIPs = 0.0.0.0/0\n`)).ok).toBe(true);
+    await tunnel.clearAsync();
+    await tunnel.clearAsync();
+    await expect.poll(() => said.length).toBe(2);
+    expect(said.map((n) => [n.from, n.summary, n.body.includes("192.0.2.1:51820")])).toEqual([["Net", "The tunnel's configuration was set", true], ["Net", "The tunnel's configuration was cleared", true]]);
+    expect(host.logs.join("\n")).toMatch(/tunnel: the tunnel's configuration was set\. Traffic to the tunnel's addresses now goes to 192\.0\.2\.1:51820/);
+  });
+
   it("is off when it is told to be", async () => {
     await boot([["network.mode", "Off"]]);
     const s = await open();

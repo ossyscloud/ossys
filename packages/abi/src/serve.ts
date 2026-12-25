@@ -64,13 +64,16 @@ export function methodsOf(type: string): readonly FuncDesc[] | undefined {
 export function writeCaller(w: Writer, call: number, caller: Caller): void {
   w.u32(call);
   w.u32(caller.id);
-  w.u8(KINDS.indexOf(caller.kind));
+  // (The top bit of the kind: the program follows the name, as only a process a grant covers has one.)
+  w.u8(KINDS.indexOf(caller.kind) | (caller.program ? 0x80 : 0));
   w.string(caller.name);
+  if (caller.program) w.string(caller.program);
 }
 
 /** The caller as the module is told of it (after the call's number). `onInterrupt` is the module's end's to give: the kernel says when (INTERRUPT). */
 export function readCaller(r: Reader, onInterrupt: Caller["onInterrupt"]): Caller {
-  return { id: r.u32(), kind: KINDS[r.u8()] ?? "process", name: r.string(), onInterrupt };
+  const id = r.u32(), kind = r.u8(), name = r.string();
+  return { id, kind: KINDS[kind & 0x7f] ?? "process", name, onInterrupt, ...(kind & 0x80 ? { program: r.string() } : {}) };
 }
 
 /** As much of a module's definition and instance as its worker uses (the kernel's ModuleDefinition fits). */

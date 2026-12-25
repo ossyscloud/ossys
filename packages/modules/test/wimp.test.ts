@@ -1204,9 +1204,16 @@ describe("Wimp", () => {
     await win.value.setHelpAsync("This is Chars.");
     await wimp.typeTextAsync("é");
     expect(host.displayed.slice(-2)).toEqual([{ type: "window-help", id: await win.value.idAsync(), text: "This is Chars." }, { type: "type-text", text: "é" }]);
-    // A notification goes to the screen as it is, its texts cut short and its numbers kept in range.
+    // A notification goes to the screen as it is, its texts cut short and its numbers kept in range; a module's is the system's.
     await wimp.notifyAsync("Done", "x".repeat(2000), 7, 999_999);
-    expect(host.displayed.at(-1)).toEqual({ type: "notify", from: "", summary: "Done", body: "x".repeat(1000), urgency: 2, timeout: 60_000, program: "", system: false });
+    expect(host.displayed.at(-1)).toEqual({ type: "notify", from: "App", summary: "Done", body: "x".repeat(1000), urgency: 2, timeout: 60_000, program: "", system: true });
+    // A process's program and mark are what the kernel found it running (caller.program), never the name it gave itself.
+    const notify = (wimpImpl.exports as Record<string, { notify(s: string, b: string, u: number, t: number, c: unknown): Promise<void> }>)["ossys:desktop/wimp@0.37.0"]!.notify;
+    const as = (program?: string) => ({ id: 999, kind: "process", name: "/bin/crond", onInterrupt: () => () => {}, ...(program ? { program } : {}) });
+    await notify("Hi", "", 1, 0, as());
+    expect(host.displayed.at(-1)).toMatchObject({ type: "notify", program: "", system: false });
+    await notify("Hi", "", 1, 0, as("/bin/crond"));
+    expect(host.displayed.at(-1)).toMatchObject({ type: "notify", program: "/bin/crond", system: true });
     expect(await wimp.getOptionAsync("system.display")).toBe("on");
     // Once nobody is watching, the screen is told to stop.
     await watch.value.dropAsync();

@@ -42,14 +42,16 @@ const NOTES_KEPT = ["ossys-sessions", "ossys-exact-sessions"];
  * of before), the copy of the files kept for offline use and the changes waiting to be sent (OPFS `ossys-cloud`, and
  * `ossys-home` of OPFSFS), the look drawn before the Choices are read (`ossys-look`: theme, icons, backdrop picture), the
  * WireGuard tunnel's configuration and key (IndexedDB `ossys-tunnel`, sealed by the Net module: net-tunnel.ts), and
- * local storage (the Choices' copy, the buckets agreed to, and the rest) but the notes above. Kept: the system's own
- * (the image's blobs, `ossys-image`; the service worker and its caches; the Node sandbox's), which are the same for
- * every user, and the Net module's kept downloads, each account's own already (net-keep.ts). Each part is tried
+ * local storage (the Choices' copy, the buckets agreed to, and the rest) but the notes above, and the Net module's kept
+ * downloads of the account (`whose`, the note's `<name>:<uid>`: Cache Storage `ossys-net-kept <name>:<uid>`,
+ * net-keep.ts), which may have been fetched with its Authorization header; every account's where it is not known whose
+ * it all was (a browser OSSys 1.3 left, which wrote no note). Kept: the system's own (the image's blobs, `ossys-image`;
+ * the service worker and its caches; the Node sandbox's), which are the same for every user. Each part is tried
  * whatever the others do; to be run while no kernel worker holds any of it. The note of whose it all was goes last,
  * once the rest has been tried: a forgetting cut short (the tab closed during a Log out) leaves it, so that another
  * account signing in here finishes the job (forgetIfAnotherAccount, which writes its own note and says `noted`).
  */
-export async function forgetAccount(noted = false): Promise<void> {
+export async function forgetAccount(noted = false, whose: string | null = note()): Promise<void> {
   forgetLocal();
   const jobs: Promise<unknown>[] = [];
   if (navigator.storage?.getDirectory) {
@@ -60,9 +62,17 @@ export async function forgetAccount(noted = false): Promise<void> {
     jobs.push(navigator.storage.getDirectory().then((root) => Promise.all(["ossys-cloud", "ossys-home", "ossys-look"].map((name) => remove(root, name)))));
   }
   if (typeof indexedDB !== "undefined") jobs.push(...["ossys-storage", "ossys-host", "ossys-tunnel"].map(deleteDatabase));
+  if (typeof caches !== "undefined") {
+    const kept = whose ? Promise.resolve([`${NET_KEPT}${whose}`]) : caches.keys().then((names) => names.filter((n) => n.startsWith(NET_KEPT)));
+    jobs.push(kept.then((names) => Promise.all(names.map((n) => caches.delete(n)))));
+  }
   await Promise.allSettled(jobs);
   if (!noted) try { localStorage.removeItem(ACCOUNT_KEY); } catch { /* nothing kept */ }
 }
+/** The Net module's kept downloads of an account are the Cache Storage store of this name and `<name>:<uid>` (net-keep.ts, storeOf). */
+const NET_KEPT = "ossys-net-kept ";
+/** The note of whose it all is, if there is one. */
+const note = (): string | null => { try { return localStorage.getItem(ACCOUNT_KEY); } catch { return null; } };
 /** Local storage cleared but for the notes kept and whose it was (synchronous: at the page's start, before anything reads it). */
 function forgetLocal(): void {
   try {
@@ -75,9 +85,11 @@ const deleteDatabase = (name: string) => new Promise<void>((resolve) => { const 
 
 /**
  * At the page's start, before anything reads what the browser kept: if the gate's cookie names another account than
- * the one this browser last ran OSSys as, what that one left is forgotten first (forgetAccount: its local storage at
- * once, the rest by the promise, which the start waits for before any worker is made). With no cookie (no gate, or
- * offline after the cookie went) nothing is compared, so that a session that merely ended loses nothing.
+ * the one this browser last ran OSSys as, or there is no note of one (a browser OSSys 1.3 left, which wrote none: its
+ * last user's tokens and offline copy must not pass to whoever signs in first), what was left is forgotten first
+ * (forgetAccount: its local storage at once, the rest by the promise, which the start waits for before any worker is
+ * made). With no cookie (no gate, or offline after the cookie went) nothing is compared, so that a session that merely
+ * ended loses nothing.
  */
 export function forgetIfAnotherAccount(who: { name: string; uid: number } | undefined): Promise<void> {
   if (!who) return Promise.resolve();
@@ -86,8 +98,7 @@ export function forgetIfAnotherAccount(who: { name: string; uid: number } | unde
   try { was = localStorage.getItem(ACCOUNT_KEY); } catch { return Promise.resolve(); }
   if (was === now) return Promise.resolve();
   try { localStorage.setItem(ACCOUNT_KEY, now); } catch { /* not kept */ }
-  const done = was === null ? Promise.resolve() : forgetAccount(true);
-  return done;
+  return forgetAccount(true, was);
 }
 
 /**

@@ -36,8 +36,10 @@ export default defineConfig({
   ...(process.env.CI ? { workers: 4 } : {}),
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   // (Every browser is one that has seen the Welcome window, which the first start of a new one shows: the Welcome's own
-  // test starts without it. See !Welcome, and desktop.ts.)
-  use: { baseURL: DEV, storageState: { cookies: [], origins: [DEV, PREVIEW].map((origin) => ({ origin, localStorage: [{ name: "ossys-welcome", value: "seen" }] })) } },
+  // test starts without it. See !Welcome, and desktop.ts. And one that last ran as the dev server's user, `user:1000`, as
+  // its `ossys-who` cookie says: otherwise the first start would forget, as a browser with no note is, what a test set
+  // before it, account.ts.)
+  use: { baseURL: DEV, storageState: { cookies: [], origins: [DEV, PREVIEW].map((origin) => ({ origin, localStorage: [{ name: "ossys-welcome", value: "seen" }, { name: "ossys-account", value: "user:1000" }] })) } },
   webServer: [
     {
       command: "pnpm dev",

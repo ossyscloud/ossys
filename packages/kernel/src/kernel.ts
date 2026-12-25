@@ -214,14 +214,21 @@ export function taskName(args: readonly string[]): string {
 }
 
 /**
- * The program a process runs, as lookup grants know it: the script for an
- * interpreter, else the program itself. "" unless it is a whole, plain path (no "." or "..").
+ * The program a process's arguments name: the script for an interpreter, else the program itself. "" unless it is a
+ * whole, plain path (no "." or ".."). For grants only a first guess, which `#identify` checks against the file loaded.
  */
 export function programPath(args: readonly string[]): string {
   let path = args[0] ?? "";
   if (INTERPRETERS.has(path.slice(path.lastIndexOf("/") + 1)) && args[1] && !args[1].startsWith("-")) path = args[1];
   return plainPath(path);
 }
+/** Interpreters whose script a grant never covers: their variables (BASH_ENV, ENV) run other code before it. */
+const SHELLS = new Set(["bash", "sh", "dash"]);
+/**
+ * Variables a program a grant covers is not given (ADR 0115), as Linux's secure mode drops LD_* for a setuid program:
+ * those that make the dynamic loader, Python, Node or a shell run code other than the program's own.
+ */
+const UNSAFE_VARIABLE = /^(LD_|PYTHON|NODE_OPTIONS$|NODE_PATH$|BASH_ENV$|ENV$)/;
 const plainPath = (path: string): string => {
   const trimmed = path.length > 1 ? path.replace(/\/+$/, "") : path;
   return trimmed.startsWith("/") && !trimmed.split("/").slice(1).some((p) => p === "" || p === "." || p === "..") ? trimmed : "";
@@ -438,7 +445,7 @@ export class Kernel {
     return best?.obj ?? null;
   }
 
-  #granted(p: Principal, name: string): boolean | Promise<boolean> {
+  #granted(p: Principal, name: string): boolean {
     const base = parseId(name)?.base;
     if (!base) return false;
     // A privileged interface: only for a process whose program has been granted it.
@@ -446,32 +453,88 @@ export class Kernel {
     return p.grants === "all" || base === parseId(CORE_ID)!.base || p.grants.some((g) => parseId(g)?.base === base);
   }
 
-  /** Whether a process's program has been granted the interface `base`. */
-  #holds(p: Principal, base: string): boolean | Promise<boolean> {
-    const program = programPath(this.#procs.get(p.id)?.program.args ?? []);
-    const covered = (path: string) => [...this.#grantTable].some(([granted, bases]) => bases.has(base) && (path === granted || path.startsWith(granted === "/" ? "/" : `${granted}/`)));
-    // Decided on where the program really is: a symbolic link to a
-    // granted program, or one that makes a path look as if it were in a granted directory, grants nothing.
-    return !!program && this.#realPath(program).then((real) => real !== null && covered(real));
+  /**
+   * Whether a process's program has been granted the interface `base`: by the program the kernel found it running when
+   * it started (Principal.program, `#identify`), never by its arguments, which it chose.
+   */
+  #holds(p: Principal, base: string): boolean {
+    return !!p.program && this.#covered(p.program, base);
+  }
+
+  /** Whether a grant (of `base`, or of anything) covers a whole, plain path. */
+  #covered(path: string, base?: string): boolean {
+    for (const [granted, bases] of this.#grantTable) {
+      if ((base === undefined || bases.has(base)) && (path === granted || path.startsWith(granted === "/" ? "/" : `${granted}/`))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The program a process about to start runs, for grants (ADR 0115): the path its arguments name (programPath) if a
+   * grant covers it and, links followed, still does, and the file the kernel loaded (`file`, its device and inode) is
+   * that path's own; for a script given to an interpreter, if the interpreter is named by its path in /bin or its bare
+   * name and the file loaded is /bin's (then `args[0]` is made that path). Null
+   * otherwise, asking nothing more of a path no grant covers. A shell's script is never one. `python`: the script's
+   * interpreter is Python. (Once a start, when a grant could apply; lookups then compare only.)
+   */
+  async #identify(args: string[], file: string): Promise<{ program: string; python: boolean } | null> {
+    const program = programPath(args);
+    if (!program || !file || !this.#covered(program)) return null;
+    const leaf = (args[0] ?? "").slice((args[0] ?? "").lastIndexOf("/") + 1);
+    const script = program !== plainPath(args[0] ?? "");
+    // (An interpreter named as /bin has it, or by its bare name, as a shell found it along PATH, which is then made /bin's:
+    // Python finds its library from its own name, or along the caller's PATH for a bare one.)
+    if (script && (SHELLS.has(leaf) || (args[0] !== leaf && args[0] !== `/bin/${leaf}`))) return null;
+    const root = await this.#root();
+    if (!root) return null;
+    try {
+      const real = await root.realPathAtAsync(program.slice(1));
+      if (!real.ok || !this.#covered(real.value)) return null;
+      const st = await root.statAtAsync(script ? `bin/${leaf}` : real.value.slice(1) || ".");
+      if (!st.ok || `${st.value.dev}:${st.value.ino}` !== file) return null;
+      if (script) args[0] = `/bin/${leaf}`;
+      return { program: real.value, python: script && leaf.startsWith("python") };
+    } catch {
+      return null;
+    } finally {
+      void root.dropAsync().catch(() => {});
+    }
+  }
+
+  /**
+   * What a program a grant covers starts with: its environment without UNSAFE_VARIABLE, with Python's user
+   * site-packages off and APP its own application's directory, by its real path.
+   */
+  #secureEnv(env: [string, string][], who: { program: string; python: boolean }): [string, string][] {
+    // (A script's !RunImage.py or !Run.js is its application's as much.)
+    const app = applicationDirectory(who.program.replace(/\.(py|js)$/, ""));
+    return [...env.filter(([k]) => !UNSAFE_VARIABLE.test(k) && k !== "APP"), ...(who.python ? [["PYTHONNOUSERSITE", "1"] as [string, string]] : []), ...(app === null ? [] : [["APP", app] as [string, string]])];
+  }
+
+  /**
+   * For exec and start-child: what a program a grant covers is started with (`who`; null: none is), a safe environment
+   * and the real root as its "/" (`give` puts the root in its table, `drop` lets it go); null if there is no root.
+   */
+  async #secure(who: { program: string; python: boolean } | null, env: [string, string][], preopens: [string, number][]) {
+    const none = { env, preopens, give: (() => {}) as (p: Proc) => void, drop: () => {} };
+    if (!who) return none;
+    const root = await this.#root();
+    if (!root) return null;
+    const h = (root as unknown as Stub).handle;
+    return {
+      env: this.#secureEnv(env, who), preopens: preopens.filter(([name]) => name !== "/"),
+      give: (p: Proc) => {
+        p.program.preopens.unshift({ name: "/", handle: p.principal.add(this.#self.handles.get(h)!) });
+        this.#self.remove(h);
+        p.principal.program = who.program;
+      },
+      drop: () => { this.#self.remove(h); },
+    };
   }
 
   /** Who may run a trusted *command or change modules: the kernel, a module (the Supervisor's prompt is one), or a process granted the services administration interface. */
   async #trusted(caller?: Caller): Promise<boolean> {
-    return !caller || caller.kind !== "process" || (await this.#holds(caller as Principal, SERVICE_ADMIN));
-  }
-
-  /** Where a path really leads, every symbolic link followed, as FileSwitch says; the path itself if there is no FileSwitch (nor any link); null if it is not there. */
-  async #realPath(path: string): Promise<string | null> {
-    if (!this.#resolve("ossys:fs/fileswitch@0.3.0")) return path;
-    try {
-      const root = await this.#root();
-      if (!root) return null;
-      const real = await root.realPathAtAsync(path.slice(1) || ".");
-      await root.dropAsync().catch(() => {});
-      return real.ok ? real.value : null;
-    } catch {
-      return null;
-    }
+    return !caller || caller.kind !== "process" || this.#holds(caller as Principal, SERVICE_ADMIN);
   }
 
   /** The root of the file tree, from FileSwitch (the caller drops it); null if there is none. */
@@ -656,15 +719,10 @@ export class Kernel {
   #coreImpl(): KernelCoreImpl {
     return {
       lookup: (name, caller) => {
-        const answer = (granted: boolean) => {
-          if (!granted) return err("denied" as const);
-          const obj = this.#resolve(name);
-          // The kernel may return the object itself; dispatch adds it to the caller's table. (A confined process, its stand-in.)
-          return obj ? ok(((caller as Principal).confined ? this.#facade((caller as Principal).confined!, obj) : obj) as never) : err("not-found" as const);
-        };
-        const granted = this.#granted(caller as Principal, name);
-        // (Only a privileged interface waits, for FileSwitch to say where the program is.)
-        return typeof granted === "boolean" ? answer(granted) : granted.then(answer);
+        if (!this.#granted(caller as Principal, name)) return err("denied" as const);
+        const obj = this.#resolve(name);
+        // The kernel may return the object itself; dispatch adds it to the caller's table. (A confined process, its stand-in.)
+        return obj ? ok(((caller as Principal).confined ? this.#facade((caller as Principal).confined!, obj) : obj) as never) : err("not-found" as const);
       },
       bind: (iface, method, caller) => {
         // A confined process binds only the functions its reach names; a resource's methods, of what it holds, are its own.
@@ -699,7 +757,7 @@ export class Kernel {
     if (proc && Atomics.load(proc.signals, SIGNAL_WORD) & proc.caught & ~proc.blocked) return Promise.resolve(err("interrupted"));
     return new Promise((resolve) => {
       const stops = new Set<() => void>();
-      const each: Caller = { id: p.id, kind: p.kind, name: p.name, confined: p.confined, onInterrupt: (stop) => { stops.add(stop); return () => { stops.delete(stop); }; } };
+      const each: Caller = { id: p.id, kind: p.kind, name: p.name, confined: p.confined, program: p.program, onInterrupt: (stop) => { stops.add(stop); return () => { stops.delete(stop); }; } };
       let timer: ReturnType<typeof setTimeout> | undefined;
       let done = false;
       const finish = (r: Result<KernelAnswer | undefined, KernelError>) => {
@@ -1257,8 +1315,10 @@ export class Kernel {
    * (Python is 16 MB) must not stop the kernel while it comes in. A script is returned as the
    * words of its "#!" line when `scripts` allows.
    */
-  async #loadFile(file: FsDescriptor, scripts = false, name = "", only?: Set<string>): Promise<Result<Compiled | string[], KernelError>> {
+  async #loadFile(file: FsDescriptor, scripts = false, name = "", only?: Set<string>, seen?: { file: string }): Promise<Result<Compiled | string[], KernelError>> {
     const st = await file.statAsync();
+    // (What file it is, for grants: `#identify`.)
+    if (seen) seen.file = st.ok ? `${st.value.dev}:${st.value.ino}` : "";
     // A confined process starts only the programs its reach names, by what the file is.
     if (only && !(st.ok && only.has(`${st.value.dev}:${st.value.ino}`))) return err("denied");
     const fs = st.ok ? await file.statFsAsync() : st;
@@ -1385,10 +1445,11 @@ export class Kernel {
     if (!root) return discard("not-found");
     let loaded: Result<Compiled | string[], KernelError> = err("not-found");
     let app: string | null = null;
+    const seen = { file: "" };
     for (let hops = 0; hops <= 4; hops++) {
       const rel = path.replace(/^\/+/, "") || ".";
       const file = await root.openAtAsync(rel, FsOpenFlags.read, 0);
-      loaded = file.ok ? await this.#loadFile(file.value, true, rel.slice(rel.lastIndexOf("/") + 1), caller.confined?.starts) : err("not-found");
+      loaded = file.ok ? await this.#loadFile(file.value, true, rel.slice(rel.lastIndexOf("/") + 1), caller.confined?.starts, seen) : err("not-found");
       if (file.ok) await file.value.dropAsync().catch(() => {});
       // An application's own program is given its directory as APP, by its real path: asked only of a script or of one so named.
       if (hops === 0 && loaded.ok && (Array.isArray(loaded.value) || applicationDirectory(`/${rel}`))) {
@@ -1408,13 +1469,20 @@ export class Kernel {
       env = service ? await this.#vars!.client.allAsync() : [];
     }
     env = [...env.filter(([k]) => k !== "PWD" && (app === null || k !== "APP")), ["PWD", cwd || "/"], ...(app === null ? [] : [["APP", app] as [string, string]])];
+    // A program a grant covers starts with a safe environment and the real root as its "/", whatever it was given.
+    const who = (loaded.value as Compiled).confine || caller.confined ? null : await this.#identify(args, seen.file);
+    if (who) {
+      env = this.#secureEnv(env, who);
+      for (const p of preopens) if (p.name === "/") this.#self.remove((p.dir as unknown as Stub).handle);
+      preopens = preopens.filter((p) => p.name !== "/");
+    }
     if (!preopens.some((p) => p.name === "/")) preopens = [{ name: "/", dir: root }, ...preopens];
     else await root.dropAsync().catch(() => {});
-    return this.#spawn(loaded as Result<Compiled, KernelError>, args, env, stdio, preopens, caller, (options & KernelStartOptions.newSession) !== 0);
+    return this.#spawn(loaded as Result<Compiled, KernelError>, args, env, stdio, preopens, caller, (options & KernelStartOptions.newSession) !== 0, who?.program);
   }
 
   async #spawn(
-    image: Uint8Array | Result<Compiled, KernelError>, args: string[], env: [string, string][], stdio: FsDescriptor[], preopens: KernelPreopen[], caller: Principal, newSession = false,
+    image: Uint8Array | Result<Compiled, KernelError>, args: string[], env: [string, string][], stdio: FsDescriptor[], preopens: KernelPreopen[], caller: Principal, newSession = false, program?: string,
   ): Promise<Result<KernelChildImpl, KernelError>> {
     // The handles arrived in the kernel's own table. Whatever happens, they must leave it.
     const given = [...stdio, ...preopens.map((p) => p.dir)] as unknown as Stub[];
@@ -1432,6 +1500,7 @@ export class Kernel {
 
     const proc = this.#newProc(caller.kind === "process" ? caller.id : 0, { module, personality, args, env, stdio: [], preopens: [], ...(memory ? { memory } : {}), hash, ...(refused ? { refused } : {}) }, undefined, enter);
     if (newSession) proc.pgid = proc.sid = proc.pid;
+    if (program) proc.principal.program = program;
     const move = (s: Stub): number => {
       const n = proc.principal.add(this.#self.handles.get(s.handle)!);
       this.#self.remove(s.handle);
@@ -1565,6 +1634,8 @@ export class Kernel {
         const { module, personality, memory, hash } = loaded.value;
         const { args, env, stdio, preopens } = state;
         const proc = this.#newProc(state.ppid, { module, personality, args, env, stdio, preopens, ...(memory ? { memory } : {}), hash }, state.pid);
+        // What the kernel found it running when it started, from the sealed snapshot, never from its arguments.
+        if (typeof state.program === "string" && state.program) proc.principal.program = state.program;
         for (const key of KEPT) (proc as unknown as Record<string, unknown>)[key] = state[key];
         proc.cpuShown = state.cpu;
         if (tids?.length) { proc.thawTids = [...tids]; this.#nextPid = Math.max(this.#nextPid, ...tids.map((t) => t + 1)); }
@@ -1606,7 +1677,7 @@ export class Kernel {
     const kept = Object.fromEntries(KEPT.map((key) => [key, p[key]])) as Pick<ProcessState, (typeof KEPT)[number]>;
     const { args, env, stdio, preopens } = p.program;
     return {
-      ...kept, pid: p.pid, args, env, stdio, preopens, hash, cpu: this.#user(p),
+      ...kept, pid: p.pid, args, env, stdio, preopens, hash, cpu: this.#user(p), ...(p.principal.program ? { program: p.principal.program } : {}),
       pending: Atomics.load(p.signals, SIGNAL_WORD) & ~RT_WAITING, origins: [...p.origins], queue: (p.queue ?? []).map((q) => ({ ...q })),
     };
   }
@@ -1699,6 +1770,8 @@ export class Kernel {
       return new Promise((resolve) => { f.go.push(resolve); f.done(image); });
     }
     const child = this.#newProc(parent.pid, { ...parent.program });
+    // (The same program, memory and all: what the kernel found it to be goes with it.)
+    child.principal.program = parent.principal.program;
     child.caught = parent.caught; child.ignored = parent.ignored; child.blocked = parent.blocked; child.noChildWait = parent.noChildWait;
     child.caughtHigh = parent.caughtHigh; child.ignoredHigh = parent.ignoredHigh; child.blockedHigh = parent.blockedHigh;
     // Same handle numbers, same objects: an open file is shared, position and all.
@@ -1722,21 +1795,26 @@ export class Kernel {
   async #startChild(
     parent: Proc, exe: FsDescriptor, args: string[], env: [string, string][], stdio: number[], preopens: [string, number][], handles: number[], state: Uint8Array, options: number,
   ): Promise<Result<number, KernelError>> {
-    const loaded = (await this.#loadFile(exe, false, "", parent.principal.confined?.starts)) as Result<Compiled, KernelError>;
+    const seen = { file: "" };
+    const loaded = (await this.#loadFile(exe, false, "", parent.principal.confined?.starts, seen)) as Result<Compiled, KernelError>;
     if (!loaded.ok) return loaded;
     const { module, personality, memory, hash, confine } = loaded.value;
     // Entering a confinement, the child is given its standard streams and preopens only, and starts afresh.
     const enter = confine && !parent.principal.confined ? await this.#confinement(confine) : undefined;
     if (enter === null) return err("denied");
+    const secure = await this.#secure(enter || parent.principal.confined ? null : await this.#identify(args, seen.file), env, preopens);
+    if (secure === null) return err("failed");
+    ({ env, preopens } = secure);
     const named = new Set([...stdio, ...preopens.map((p) => p[1]), ...(enter ? [] : handles)]);
-    if (stdio.length !== 3 || [...named].some((n) => n === 0 || !parent.principal.handles.has(n))) return err("invalid");
+    if (stdio.length !== 3 || [...named].some((n) => n === 0 || !parent.principal.handles.has(n))) { secure.drop(); return err("invalid"); }
     const refused = await this.#refused(personality);
-    if (parent.status) return err("failed");
+    if (parent.status) { secure.drop(); return err("failed"); }
     const child = this.#newProc(parent.pid, { module, personality, args, env, stdio, preopens: preopens.map(([name, handle]) => ({ name, handle })), ...(memory ? { memory } : {}), hash, ...(refused ? { refused } : {}) }, undefined, enter);
     if (options & KernelStartOptions.newSession) child.pgid = child.sid = child.pid;
     // What is ignored and blocked stays so until the child's personality says for itself.
     child.ignored = parent.ignored; child.blocked = parent.blocked; child.ignoredHigh = parent.ignoredHigh; child.blockedHigh = parent.blockedHigh;
     for (const n of named) child.principal.adopt(n, parent.principal.handles.get(n)!);
+    secure.give(child);
     try {
       this.#start(child, enter ? {} : { state });
     } catch (e) {
@@ -1751,14 +1829,18 @@ export class Kernel {
   async #exec(
     proc: Proc, exe: FsDescriptor, args: string[], env: [string, string][], stdio: number[], preopens: [string, number][], state: Uint8Array,
   ): Promise<Result<void, KernelError>> {
-    const loaded = (await this.#loadFile(exe, false, "", proc.principal.confined?.starts)) as Result<Compiled, KernelError>;
+    const seen = { file: "" };
+    const loaded = (await this.#loadFile(exe, false, "", proc.principal.confined?.starts, seen)) as Result<Compiled, KernelError>;
     if (!loaded.ok) return loaded;
     const { module, personality, memory, hash, confine } = loaded.value;
     if (stdio.length !== 3 || [...stdio, ...preopens.map((p) => p[1])].some((n) => !proc.principal.handles.has(n))) return err("invalid");
     const refused = await this.#refused(personality);
     const enter = confine && !proc.principal.confined ? await this.#confinement(confine) : undefined;
     if (enter === null) return err("denied");
-    if (proc.status) return err("failed");
+    const secure = await this.#secure(enter || proc.principal.confined ? null : await this.#identify(args, seen.file), env, preopens);
+    if (secure === null) return err("failed");
+    ({ env, preopens } = secure);
+    if (proc.status) { secure.drop(); return err("failed"); }
     // Entering a confinement: every handle but its standard streams and preopens goes, and it starts afresh.
     if (enter) {
       const keep = new Set([0, ...stdio, ...preopens.map((p) => p[1])]);
@@ -1785,6 +1867,8 @@ export class Kernel {
     proc.name = args[0] ?? proc.name;
     proc.names = undefined;
     proc.program = { module, personality, args, env, stdio, preopens: preopens.map(([name, handle]) => ({ name, handle })), ...(memory ? { memory } : {}), hash, ...(refused ? { refused } : {}) };
+    proc.principal.program = undefined;
+    secure.give(proc);
     try {
       this.#start(proc, enter ? {} : { state });
     } catch (e) {

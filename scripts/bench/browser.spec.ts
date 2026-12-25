@@ -33,7 +33,8 @@ async function boot(page: Page, style?: "Modern"): Promise<{ desktop: number; ok
   });
   // (A browser that has seen the Welcome window, as every start but a browser's first is: opening after a Terminal, it
   // took the keyboard from the commands typed here, and its start was in the boot figures.)
-  await page.addInitScript(() => localStorage.setItem("ossys-welcome", "seen"));
+  // (And one that last ran as the dev server's user, as a browser does after its first start: account.ts.)
+  await page.addInitScript(() => { localStorage.setItem("ossys-welcome", "seen"); localStorage.setItem("ossys-account", "user:1000"); });
   await page.goto("/");
   await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 120_000 });
   await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();

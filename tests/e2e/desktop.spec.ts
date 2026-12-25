@@ -700,6 +700,13 @@ test.describe("the Welcome window", () => {
     await page.locator('.menu .entry[data-text="Welcome..."]').click();
     await expect(welcome).toBeVisible({ timeout: 30_000 });
   });
+
+  // (A browser an OSSys before 1.4 left has no note of whose it was: the first account signed in must not inherit it.)
+  test("what a browser kept with no note of whose it was is forgotten when an account signs in, and the note written", async ({ page }) => {
+    await page.addInitScript(() => { if (!sessionStorage.getItem("set")) { localStorage.setItem("ossys-test-left", "1"); sessionStorage.setItem("set", "1"); } });
+    await boot(page);
+    expect(await page.evaluate(() => [localStorage.getItem("ossys-test-left"), localStorage.getItem("ossys-account")])).toEqual([null, "user:1000"]);
+  });
 });
 
 test("notify-send puts up a box in the corner, as text, that leaves the keyboard where it was and goes by itself", async ({ page }) => {
@@ -710,9 +717,10 @@ test("notify-send puts up a box in the corner, as text, that leaves the keyboard
   await expect(notice).toHaveCount(1);
   await expect(notice.locator("b")).toHaveText("Build <b>done</b>");
   await expect(notice.locator("p")).toHaveText("All 3 passed");
-  // (The system's own, marked so.)
-  await expect(notice.locator("small")).toHaveText("OSSys: notify-send");
-  await expect(notice).toHaveClass(/system/);
+  // (Not marked as the system's, though notify-send is the image's: anyone may run it to say anything, and the mark is only
+  // for a program the kernel found running under a grant, ADR 0115.)
+  await expect(notice.locator("small")).toHaveText("notify-send");
+  await expect(notice).not.toHaveClass(/system/);
   await page.evaluate(() => { (document.activeElement as HTMLElement).dataset.had = "keys"; });
   await notice.click();
   await expect(notice).toHaveCount(0);
@@ -729,9 +737,9 @@ test("notify-send puts up a box in the corner, as text, that leaves the keyboard
   await expect(page.locator("#notice-history .notice-row b")).toHaveText(["again", "Build <b>done</b>"]);
   await page.keyboard.press("Escape");
   await term.locator(".titlebar .title").click();
-  // A program elsewhere that names itself after a system task is shown with where it is, unmarked.
+  // A program elsewhere that names itself after a system task is shown by that name, unmarked.
   expect(await sh(page, term, "mkdir -p '/tmp/!Storage' && cp /bin/notify-send '/tmp/!Storage/!Run' && '/tmp/!Storage/!Run' -t 1500 'Dropbox expired' && echo ok")).toBe("ok\n");
-  await expect(notice.locator("small")).toHaveText("Storage, /tmp/!Storage/!Run");
+  await expect(notice.locator("small")).toHaveText("Storage");
   await expect(notice).not.toHaveClass(/system/);
   await expect(notice).toHaveCount(0, { timeout: 10_000 });
   // While the tab is hidden, the browser's notifications (allowed): one sender's tagged alike, and at most three a minute.

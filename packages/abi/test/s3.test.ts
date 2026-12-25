@@ -52,6 +52,9 @@ describe("settings and refusals", () => {
       .toMatchObject({ endpoint: "https://s3.example.com", bucket: "my-bucket", prefix: "a/b", style: "path" });
     expect(parseS3Settings(JSON.stringify({ endpoint: "http://s3.example.com", bucket: "my-bucket", keyId: "k", secret: "s" }))).toBe("the endpoint begins with https://");
     expect(parseS3Settings(JSON.stringify({ endpoint: "https://s3.example.com", bucket: "B", keyId: "k", secret: "s" }))).toMatch(/bucket/);
+    // (The folder in the bucket is plain names, which the page's question shows: no words, no other characters, not too long.)
+    for (const prefix of ["my files are safe here", "a/<b>", "x".repeat(257)]) expect(parseS3Settings(JSON.stringify({ endpoint: "https://s3.example.com", bucket: "my-bucket", keyId: "k", secret: "s", prefix }))).toMatch(/^the folder in the bucket/);
+    expect(parseS3Settings(JSON.stringify({ endpoint: "https://s3.example.com", bucket: "my-bucket", keyId: "k", secret: "s", prefix: "ossys/home_1.2-x+%~" }))).toMatchObject({ prefix: "ossys/home_1.2-x+%~" });
     // (Never the site's own address, nor its sandbox's; http only for this computer.)
     expect(parseS3Settings(JSON.stringify({ endpoint: "https://os.example", bucket: "my-bucket", keyId: "k", secret: "s" }), ["https://os.example"])).toMatch(/not this site's own/);
     expect(parseS3Settings(JSON.stringify({ endpoint: "http://localhost:4194", bucket: "my-bucket", keyId: "k", secret: "s" }))).toMatchObject({ endpoint: "http://localhost:4194" });

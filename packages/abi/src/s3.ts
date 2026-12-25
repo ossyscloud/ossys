@@ -61,6 +61,8 @@ export function parseS3Settings(text: string, refused: readonly string[] = []): 
   if (!keyId || /\s/.test(keyId)) return "the access key id";
   if (!secret) return "the secret key";
   const prefix = str("prefix").split("/").filter((p) => p && p !== "." && p !== "..").join("/");
+  // (Plain names only: the page names the folder in its question before /home moves there, which must not read as anything else.)
+  if (!/^[A-Za-z0-9._+%~/-]{0,256}$/.test(prefix)) return "the folder in the bucket (at most 256 letters, digits and . _ - + % ~, with / between folders, and no spaces)";
   const style = o.style === "virtual" ? "virtual" : "path";
   const flag = (k: string) => typeof o[k] === "boolean" ? { [k]: o[k] as boolean } : {};
   return { endpoint: url.origin, region, bucket, prefix, style, keyId, secret, ...flag("conditional"), ...flag("ifMatch"), ...flag("ifNoneMatch"), ...(str("preset") ? { preset: str("preset") } : {}) };

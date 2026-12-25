@@ -2498,7 +2498,7 @@ const KEYS_REFUSED = "Only Configure's Storage section may give a bucket's keys.
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.13.0", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.13.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     // (A process started, and the system's variables, only for an SSH folder's sshfs: looked up when one is first wanted.)
     exports: ["ossys:fs/cloud@0.5.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
   },
@@ -2525,19 +2525,11 @@ export default {
     const nameOf = (kind: string) => STORAGE_KINDS.find((k) => k.id === kind)?.name ?? kind;
     /**
      * Whether a call comes from Configure (`/apps/!Configure/!RunImage.py`, of the read-only image, run by Python), or from
-     * a module: the only callers that may hand over a bucket's keys. By the program the process runs, as lookup grants
-     * know a program, and never a confined one.
+     * a module: the only callers that may hand over a bucket's keys. By the program the kernel found the process running
+     * (caller.program, ADR 0115: Configure is granted the tunnel, so it has one), never by its arguments, which it chose;
+     * a confined process never has one.
      */
-    const fromConfigure = async (caller: Caller): Promise<boolean> => {
-      if (caller.kind !== "process") return true;
-      if (caller.confined) return false;
-      const sys = await startable();
-      const p = sys ? (await sys.procs.listAsync().catch(() => [])).find((x) => x.pid === caller.id) : undefined;
-      if (!p) return false;
-      const [first = "", second = ""] = p.args;
-      const program = /^(python|python3)$/.test(first.slice(first.lastIndexOf("/") + 1)) ? second : first;
-      return program.replace(/\/(\.?\/)+/g, "/") === CONFIGURE_PROGRAM;
-    };
+    const fromConfigure = (caller: Caller): boolean => caller.kind !== "process" || caller.program === CONFIGURE_PROGRAM;
     /** Origins a bucket's endpoint may not be: this site's own (its sandbox's is refused by the page, which knows it). */
     const ownOrigins = () => { const o = (globalThis as { location?: { origin?: string } }).location?.origin; return o && o !== "null" ? [o] : []; };
     /**
@@ -3036,7 +3028,7 @@ export default {
           status: () => ({ provider, state: state(), account, pending: pending(), suggested, failed: tree.takeFailures(), unsaved }),
           // (connect, connect-folders, disconnect, test-keys and use-keys: Configure's or a module's alone, since 0.4.2.)
           connect: async (to, remembered, caller) => {
-            if (!await fromConfigure(caller)) return false;
+            if (!fromConfigure(caller)) return false;
             const known = HOME_PROVIDERS.find((p) => p.id === to);
             if (!known || known.connects === "none" || !port || guest || !offers().includes(to)) return false;
             // (Another provider is connected: Disconnect comes first, as the section does.)
@@ -3048,7 +3040,7 @@ export default {
             return true;
           },
           connectFolders: async (to, caller) => {
-            if (!await fromConfigure(caller)) return false;
+            if (!fromConfigure(caller)) return false;
             // (SSH folders that could not connect, or whose connection ended: sshfs started again for each, at once.)
             if (to === "ssh") {
               if (!wanted.some((f) => f.kind === "ssh")) return false;
@@ -3077,13 +3069,13 @@ export default {
           // move /home to a bucket of its own choosing.
           testKeys: async (to, settings, caller) => {
             if (to !== "s3") return `${nameOf(to)} is not connected by keys`;
-            if (!await fromConfigure(caller)) return KEYS_REFUSED;
+            if (!fromConfigure(caller)) return KEYS_REFUSED;
             const fetcher: Fetch = (url, init) => net ? net.fetch(url, init) : fetch(url, init);
             return (await (await s3Code()).probeBucket(fetcher, settings, Date.now, ownOrigins())).report;
           },
           useKeys: async (to, settings, caller) => {
             if (to !== "s3" || !port || guest) return `${nameOf(to)} cannot be connected here`;
-            if (!await fromConfigure(caller)) return KEYS_REFUSED;
+            if (!fromConfigure(caller)) return KEYS_REFUSED;
             const code = await s3Code();
             const parsed = code.parseS3Settings(settings, ownOrigins());
             if (typeof parsed === "string") return `Not connected: ${parsed}, please.`;
@@ -3110,7 +3102,7 @@ export default {
           // Discard waiting changes (0.5): Configure's alone, after it has asked the user; any other program could
           // otherwise throw away changes no provider has yet.
           discardWaiting: async (to, caller) => {
-            if (!await fromConfigure(caller)) return "Only Configure's Storage section may discard waiting changes.";
+            if (!fromConfigure(caller)) return "Only Configure's Storage section may discard waiting changes.";
             const t = isCloudKind(provider) && tree.kind === to && connection === "mounted" ? tree : others.get(to);
             return t ? t.discardWaiting() : `${nameOf(to)} is not connected.`;
           },
@@ -3118,7 +3110,7 @@ export default {
           // (Any other program could otherwise have this browser forget the connection, its tokens revoked, and changes
           // the provider refused, held here, dropped.)
           disconnect: async (caller) => {
-            if (!await fromConfigure(caller)) return false;
+            if (!fromConfigure(caller)) return false;
             if (connection === "none" && !refused) return false;
             const was = provider;
             if (connection === "mounted") {

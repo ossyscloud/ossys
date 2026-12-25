@@ -480,6 +480,8 @@ export interface ProcessState {
   pending: number; origins: [number, { pid: number; value: number; queued: boolean }][]; queue: { signal: number; pid: number; value: number; queued: boolean }[];
   stopped: boolean; stopSignal: number; stopReported: boolean; continuedUnreported: boolean;
   started: number; cpu: number; childUser: number; childSystem: number;
+  /** The program the kernel found it running, for grants (Principal.program, ADR 0115): absent if none was. */
+  program?: string;
 }
 
 /** A process brought to rest by `CheckpointHooks.freeze`: its state, its image, and each of its handles lent to the module that asked. */

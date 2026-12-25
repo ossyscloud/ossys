@@ -58,7 +58,7 @@ Not yet released. This section is not shown on the public page.
 - X programs under Linux start in about a tenth of a second instead of a second, using a ready-made font cache.
 - Linux programs can share memory with each other (shared mappings, `shm_open`, System V shared memory, process-shared locks), but never with programs outside the group they were started in.
 - apt runs confined as a Linux program does, refuses an old or forged index and any path outside ~/linux, and keeps Debian's signed index (about 10 MB more in ~/linux/var/lib/apt).
-- Linux and RISC OS programs can no longer change your start-up files in `!Boot` or see your suspended sessions and recovery copies, cannot send keys to other X programs' windows, and their windows are marked with their system's name.
+- Linux and RISC OS programs can no longer change the files in your home folder that other programs run or read when they start (`!Boot`, `.bashrc`, `.profile`, your crontab, Python's and npm's own folders there, `.ssh`, `.gitconfig` and other programs' settings) or see your suspended sessions and recovery copies, cannot send keys to other X programs' windows, and their windows are marked with their system's name.
 
 ### RISC OS programs
 
@@ -94,6 +94,9 @@ Not yet released. This section is not shown on the public page.
 - Programs can load libraries while their other threads keep running.
 - The browser's cache of the system no longer grows with every release: files no release needs any more are removed while the desktop is idle.
 - OpenGL programs in Chromium no longer leak memory with each frame.
+- A program can no longer gain the system's own rights, or have its notifications marked as the system's, by giving itself the name of one of the system's programs: rights go by the program file actually running.
+- Each time the WireGuard tunnel's configuration is set or cleared, a notification says so and names where its traffic goes.
+- Logging out, or another account signing in, now also deletes the downloads the browser kept for the account, and a browser an older release used is cleared when the first account signs in.
 
 ## 1.3 (14 to 19 December 2026)
 
