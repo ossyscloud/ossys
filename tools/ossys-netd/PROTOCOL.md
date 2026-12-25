@@ -34,7 +34,7 @@ An **address** is: one byte of kind (4: four bytes of IPv4 follow; 6: sixteen by
 |---|---|---|---|
 | 0x01 | HELLO | u8 protocol version (1), then the token as UTF-8 | WELCOME or ERROR |
 | 0x02 | OPEN_TCP | u16 port, address | OPENED or ERROR |
-| 0x03 | OPEN_UDP | u16 local port to bind (0: any), u8 family (4 or 6) | OPENED or ERROR |
+| 0x03 | OPEN_UDP | u16 local port to bind (0: any; the site's relay always binds 0), u8 family (4 or 6) | OPENED or ERROR |
 | 0x04 | DATA | TCP: the bytes. UDP: u16 port, address, then the datagram. WebSocket: a flag byte (0x01 binary, else text; 0x02 more of this message follows), then the bytes | none |
 | 0x05 | CLOSE | none: the stream is finished with | CLOSED |
 | 0x06 | SHUTDOWN | none: no more will be sent on this TCP stream (half close) | none |
@@ -48,7 +48,7 @@ An **address** is: one byte of kind (4: four bytes of IPv4 follow; 6: sixteen by
 
 | Op | Name | Payload |
 |---|---|---|
-| 0x81 | WELCOME | UTF-8 JSON: `{"version":1,"name":"ossys-netd 0.3","features":["tcp","udp","dns","websocket","icmp"]}` (only what this relay can do); the site's relay adds `"limits": {"connections": n, "bytes-day": n, "used-today": n}` |
+| 0x81 | WELCOME | UTF-8 JSON: `{"version":1,"name":"ossys-netd 0.4","features":["tcp","udp","dns","websocket","icmp"]}` (only what this relay can do); the site's relay adds `"limits": {"connections": n, "bytes-day": n, "used-today": n}` |
 | 0x82 | OPENED | u16 local port, address (the local end; kind 4 with zeros if unknown) |
 | 0x84 | DATA | as DATA above (for UDP, the port and address are the sender's) |
 | 0x85 | CLOSED | u16 error code (0: closed in the ordinary way). The stream number is free again |
@@ -106,6 +106,14 @@ services (169.254.169.254, fd00:ec2::254 and their like), IPv6 addresses carryin
 Teredo; NAT64 is refused whole), the server's own addresses (`--own-address`) and port 25, after name resolution and
 for every address tried.
 
+A UDP stream on the site's relay is bound to a port the relay chooses, whatever OPEN_UDP asked (OPENED names it), and
+hears a datagram only from an address and port it has itself sent to, as behind a NAT: anything else is dropped
+without a word (counted, and the count logged when the stream closes), so no account can run a UDP listener on the
+server's address and no stream hears another's peers. A stream remembers at most 64 such peers, the one least
+recently used forgotten first, each for 180 seconds after the last datagram either way. The helper a user runs on their
+own computer does neither: it binds the port asked for and hears whoever sends to it, as a program's own socket there
+would.
+
 It reports to the gate, over a Unix socket opened with a secret of their own: each connection opened (destination
 host and port, the address reached), each destination refused, each connection closed (bytes each way, how long), and
 every minute the bytes each account moved; the gate may log them and adds the bytes to the account's day. Through a
@@ -157,7 +165,8 @@ the stream. Datagrams have no credit: a relay that cannot keep up drops them.
 ## What a relay must not do
 
 - Listen on anything but loopback (the helper), or accept without TLS (a remote relay).
-- Accept incoming connections on a user's behalf: there is no listen operation.
+- Accept incoming connections on a user's behalf: there is no listen operation. (A UDP stream of the helper hears any
+  sender on its port; the site's relay's hears only those it has sent to, see "Tickets".)
 - Act before HELLO has been accepted.
 - Keep a stream's connection open after the WebSocket closes: everything belonging to it is
   closed at once.

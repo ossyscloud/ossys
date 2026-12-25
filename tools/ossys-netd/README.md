@@ -105,6 +105,9 @@ behind the web server's `/relay` (on 127.0.0.1, or a Unix socket with `--unix-so
 - refuses what is not the public internet (as `--no-private`, and also CGNAT, reserved and documentation ranges, the
   clouds' metadata services, IPv6 that carries such an IPv4 address, NAT64), this server's own addresses
   (`--own-address`, repeatable) and port 25, after every name lookup;
+- binds each UDP stream to a port it chooses, never the one asked for, and lets through only datagrams from an address
+  and port the stream has sent to (at most 64 remembered a stream, each for 180 s after its last datagram), as a NAT
+  would, so nothing outside reaches in;
 - reports each connection opened, refused and closed (destination, bytes, how long) and each account's bytes every
   minute to the gate's Unix socket (`--report-socket`), which may log them; and drops an account when the
   gate says so through its own Unix socket (`--control-socket`). Both are opened with a secret (`--report-secret-file`;
@@ -120,8 +123,8 @@ The ticket and the reports are described in PROTOCOL.md, "Tickets".
 - One WebSocket message is at most 65541 bytes (a 5-byte header and 65536 bytes); a TCP stream
   has 256 KiB of credit each way, so a fast transfer needs the client to hand out credit promptly.
 - UDP sockets bind to all interfaces on the port the page asks for (0: any), as any program's
-  would, so other machines can send datagrams to them while they are open. Datagrams the relay
-  cannot keep up with are dropped.
+  would, so other machines can send datagrams to them while they are open (not with `--tickets`:
+  see above). Datagrams the relay cannot keep up with are dropped.
 - IPv6 link-local addresses given as raw bytes carry no scope and so usually cannot be reached;
   names that resolve to them work.
 - Tested on Linux. macOS and Windows code paths follow the Python documentation but have not

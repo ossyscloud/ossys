@@ -14,7 +14,9 @@ ON A SITE'S SERVER (--tickets)
   pairing token; each account is held to its limits (connections at once, bytes a
   day), only public destinations are reached (never private, local, CGNAT,
   multicast, cloud metadata or the server's own addresses, nor port 25), and every
-  connection is reported to the gate. See PROTOCOL.md, "Tickets".
+  connection is reported to the gate. A UDP stream there is bound to a port the
+  relay chooses and hears only from addresses and ports it has sent to, as behind
+  a NAT, so nothing outside reaches in. See PROTOCOL.md, "Tickets".
 
 WHAT IT LETS A WEB PAGE DO
   A page that has the pairing token, and is served from an allowed origin, can
@@ -22,7 +24,9 @@ WHAT IT LETS A WEB PAGE DO
   any host and port your computer can reach (including your own LAN, unless
   --no-private), open WebSockets (ws: and wss:) to them with headers of its
   choosing, resolve names, and ping. It cannot listen for incoming
-  connections, read or write files, or run commands. Port 25 is refused.
+  connections, read or write files, or run commands. Port 25 is refused. A UDP
+  stream it opens hears from any sender on its port, as a program's own UDP
+  socket on this computer would (your firewall applies).
 
 HOW TO STOP IT
   Press Ctrl-C in the window it runs in (or kill the process). Everything it
@@ -54,7 +58,7 @@ import sys
 import time
 import urllib.parse
 
-VERSION = "0.3"
+VERSION = "0.4"
 NAME = "ossys-netd " + VERSION
 PROTOCOL_VERSION = 1
 URL_PATH = "/ossys-net/1"
@@ -74,6 +78,8 @@ RESOLVE_TIMEOUT = 10.0
 MAX_REQUESTS = 16                # RESOLVE and ECHO requests in flight at once
 UDP_QUEUE = 64                   # datagrams waiting to go to OSSys; more are dropped
 WS_BACKLOG = 1 << 20             # drop datagrams while this much is unsent to OSSys
+UDP_PEERS = 64                   # --tickets: the addresses and ports a UDP stream has sent to, heard from (oldest go first)
+UDP_PEER_AGE = 180.0             # --tickets: and for how long after the last datagram either way
 AUTH_FAIL_DELAY = 1.0            # seconds before answering a wrong token
 WS_MESSAGE_LIMIT = 16 << 20      # a program's WebSocket: the largest message either way
 WS_HANDSHAKE_LIMIT = 16384       # bytes of the server's answer to the opening handshake
@@ -729,8 +735,37 @@ class UdpStream(Stream):
         self.dests = []      # the first few destinations datagrams went to, for the gate's log (--tickets)
         self.more = 0        # and how many others
         self.refused = set()  # destinations refused, each reported once
+        # The site's relay (--tickets) hears a datagram only from an address and port this stream has sent to, as a NAT
+        # does, so nothing outside reaches in: (packed address, port) -> when last used, at most UDP_PEERS of them.
+        self.peers = collections.OrderedDict() if session.cfg.tickets else None
+        self.unasked = 0     # datagrams dropped for coming from anywhere else
+
+    def heard(self, ip, port):
+        """--tickets: may a datagram from ip, port go to OSSys? Refreshes the peer if so."""
+        try:
+            key = (socket.inet_pton(socket.AF_INET if self.family == 4 else socket.AF_INET6, ip), port)
+        except OSError:
+            return False
+        when = self.peers.get(key)
+        now = time.monotonic()
+        if when is None or now - when > UDP_PEER_AGE:
+            self.unasked += 1
+            return False
+        self.peers[key] = now
+        self.peers.move_to_end(key)
+        return True
 
     def went_to(self, ip, port):
+        if self.peers is not None:
+            try:
+                key = (socket.inet_pton(socket.AF_INET if self.family == 4 else socket.AF_INET6, ip), port)
+            except OSError:
+                key = None  # (a scoped address, which the site's policy has refused already)
+            if key is not None:
+                self.peers[key] = time.monotonic()
+                self.peers.move_to_end(key)
+                if len(self.peers) > UDP_PEERS:
+                    self.peers.popitem(last=False)
         where = endpoint(ip, port)
         if where in self.dests:
             return
@@ -754,6 +789,8 @@ class UdpStream(Stream):
 
         class Receiver(asyncio.DatagramProtocol):
             def datagram_received(self, data, addr):
+                if stream.peers is not None and not stream.heard(addr[0], addr[1]):
+                    return  # (--tickets) from no one this stream sent to: dropped, counted
                 try:
                     stream.queue.put_nowait((data, addr[0], addr[1]))
                 except asyncio.QueueFull:
@@ -1153,7 +1190,8 @@ class Session:
     def finish(self, stream, why):
         del self.streams[stream.sid]
         stream.stop()
-        log.info("%s close %s sent=%d received=%d (%s)", stream.kind, stream.desc, stream.tx, stream.rx, why)
+        log.info("%s close %s sent=%d received=%d%s (%s)", stream.kind, stream.desc, stream.tx, stream.rx,
+                 " dropped-unasked=%d" % stream.unasked if getattr(stream, "unasked", 0) else "", why)
         self.report_close(stream)
 
     def spawn(self, coro):
@@ -1367,6 +1405,8 @@ class Session:
         if await self._over_limit(sid):
             return
         (port,), family = struct.unpack_from("<H", p), p[2]
+        if self.cfg.tickets:
+            port = 0  # the site's relay: never a port the account chooses (OPENED says which it got)
         sock = socket.socket(socket.AF_INET if family == 4 else socket.AF_INET6, socket.SOCK_DGRAM)
         try:
             sock.setblocking(False)

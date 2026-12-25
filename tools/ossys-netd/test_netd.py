@@ -474,11 +474,18 @@ class UdpTests(Base):
         await c.send(netd.OPEN_UDP, 1, u16(0) + bytes([4]))
         op, sid, payload = await c.recv()
         self.assertEqual(op, netd.OPENED)
-        self.assertNotEqual(struct.unpack("<H", payload[:2])[0], 0)
+        bound = struct.unpack("<H", payload[:2])[0]
+        self.assertNotEqual(bound, 0)
         await c.send(netd.DATA, 1, u16(port) + addr4() + b"ping")
         op, sid, payload = await c.recv()
         self.assertEqual((op, sid), (netd.R_DATA, 1))
         self.assertEqual(payload, u16(port) + addr4() + b"PING")
+        # The helper on the user's own computer is a computer's socket: it hears whoever sends to its port.
+        stranger = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(stranger.close)
+        stranger.bind(("127.0.0.1", 0))
+        stranger.sendto(b"unasked", ("127.0.0.1", bound))
+        self.assertEqual(await c.recv(), (netd.R_DATA, 1, u16(stranger.getsockname()[1]) + addr4() + b"unasked"))
         await c.send(netd.CLOSE, 1)
         self.assertEqual((await c.recv())[0], netd.CLOSED)
 
@@ -850,6 +857,51 @@ class TicketTests(Base):
         refused = (await self.gate.wait_for("refused"))[0]
         self.assertEqual((refused["u"], refused["proto"], refused["dest"]), ("acct1", "tcp", "127.0.0.1:%d" % self.echo.port))
         self.assertEqual(self.echo.opened, 0)
+
+    async def test_udp_hears_only_where_it_sent(self):
+        """No public UDP listener on the site's server: a port the relay chooses, datagrams only from where it sent."""
+        self.srv.policy = self.open_policy
+        loop = asyncio.get_running_loop()
+
+        class Echo(asyncio.DatagramProtocol):
+            def connection_made(self, transport):
+                self.transport = transport
+
+            def datagram_received(self, data, addr):
+                self.transport.sendto(data.upper(), addr)
+
+        echo, _ = await loop.create_datagram_endpoint(Echo, local_addr=("127.0.0.1", 0))
+        stranger, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, local_addr=("127.0.0.1", 0))
+        held = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        held.bind(("0.0.0.0", 0))  # the port asked for is taken: only a relay that ignores the ask can open
+        for x in (echo, stranger, held):
+            self.addCleanup(x.close)
+        asked, port = held.getsockname()[1], echo.get_extra_info("sockname")[1]
+        c = await self.client(authed=False)
+        self.assertEqual((await c.hello(ticket()))[0], netd.WELCOME)
+        await c.send(netd.OPEN_UDP, 1, u16(asked) + bytes([4]))
+        op, _, payload = await c.recv()
+        self.assertEqual(op, netd.OPENED, payload)
+        bound = struct.unpack("<H", payload[:2])[0]
+        self.assertNotEqual(bound, asked)
+        stream = next(iter(self.srv.accounts["acct1"].sessions)).streams[1]
+        # Before it has sent anything, and from anyone it has not sent to after, nothing is heard.
+        stranger.sendto(b"in", ("127.0.0.1", bound))
+        await asyncio.sleep(0.05)
+        await c.send(netd.DATA, 1, u16(port) + addr4() + b"ping")
+        self.assertEqual(await c.recv(), (netd.R_DATA, 1, u16(port) + addr4() + b"PING"))
+        stranger.sendto(b"in", ("127.0.0.1", bound))
+        await asyncio.sleep(0.05)
+        self.assertEqual(stream.unasked, 2)
+        # Past its age a peer is forgotten; and the set is bounded, the oldest going first.
+        with unittest.mock.patch.object(netd, "UDP_PEER_AGE", -1):
+            echo.sendto(b"late", ("127.0.0.1", bound))
+            await asyncio.sleep(0.05)
+        self.assertEqual(stream.unasked, 3)
+        for n in range(netd.UDP_PEERS + 1):
+            stream.went_to("192.0.2.%d" % n, 9)
+        self.assertEqual(len(stream.peers), netd.UDP_PEERS)
+        self.assertNotIn((socket.inet_aton("192.0.2.0"), 9), stream.peers)
 
     def test_site_policy(self):
         p = netd.Policy(True, None, {25}, [netd.ipaddress.ip_network("198.51.100.7/32"), netd.ipaddress.ip_network("2001:4860:4860::8888/128")])
