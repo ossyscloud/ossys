@@ -3,10 +3,10 @@
 //
 //   pnpm release-notes --check                 fails if `## Unreleased` says nothing, or if the version of OSSys
 //                                              (packages/image/root/sys/version) has its notes already (not bumped)
-//   pnpm release-notes --cut <version> <date>  makes Unreleased's notes that version's (a minor's own section; a
-//                                              patch folded into its minor's "Fixes and smaller changes", each line
-//                                              marked with the version), and leaves Unreleased empty. The date is
-//                                              2026-12-24 or 24 December 2026.
+//   pnpm release-notes --cut <version> <date>  makes Unreleased's notes that version's: a part of its own
+//                                              ("### 1.4.1 (date)") in its minor's section, which a minor begins,
+//                                              and leaves Unreleased empty. The date is 2026-12-24 or
+//                                              24 December 2026.
 //
 // A release is then tagged in git, from 1.4 on: `git tag v1.4.0` on the commit that bumps the version.
 import { readFileSync, writeFileSync } from "node:fs";

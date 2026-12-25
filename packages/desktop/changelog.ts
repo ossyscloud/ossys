@@ -1,6 +1,6 @@
 /**
  * "What's new" (ADR 0107): the page `changelog.html`, made from `CHANGELOG.md` at the base's root by a Markdown converter
- * of its own, for the subset that file is written in: `#`, `##` and `###` headings, `-` lists (a line indented under an
+ * of its own, for the subset that file is written in: `#`, `##`, `###` and `####` headings (a `###` that is a release, "1.3.5 (...)", an anchor `#1.3.5`), `-` lists (a line indented under an
  * item continues it), paragraphs, `**bold**`, `` `code` `` and links. Every piece of text is escaped; a link is made
  * only to an `https:` address, else its words stand alone. The page is self-contained: its style inline, following the
  * system's light or dark preference, no script, nothing loaded, readable on a phone.
@@ -79,7 +79,7 @@ export function changelogBody(markdown: string, unreleased: boolean): string {
   };
   for (const raw of markdown.replace(/\r\n?/g, "\n").split("\n")) {
     const line = raw.trimEnd();
-    const h = /^(#{1,3}) +(.*)$/.exec(line);
+    const h = /^(#{1,4}) +(.*)$/.exec(line);
     if (h) {
       flush();
       const level = h[1]!.length, text = h[2]!.trim();
@@ -88,7 +88,11 @@ export function changelogBody(markdown: string, unreleased: boolean): string {
         skipping = anchor === "unreleased" && !unreleased;
         if (skipping) continue;
         out.push(anchor === "unreleased" ? `<h2 id="unreleased" class="unreleased">${inline(text)} <small>not yet released</small></h2>` : `<h2 id="${escapeHtml(anchor)}"><a href="#${escapeHtml(anchor)}">${inline(text)}</a></h2>`);
-      } else if (!skipping) out.push(level === 1 ? `<h1>${escapeHtml(CHANGELOG_TITLE)}</h1>` : `<h3>${inline(text)}</h3>`);
+      } else if (!skipping) {
+        // (A release within its minor, "### 1.3.5 (19 December 2026)", is an anchor too; its groups are a level down.)
+        const release = level === 3 && /^\d+\.\d+\.\d+$/.test(anchorOf(text)) ? anchorOf(text) : null;
+        out.push(level === 1 ? `<h1>${escapeHtml(CHANGELOG_TITLE)}</h1>` : release ? `<h3 id="${escapeHtml(release)}" class="release"><a href="#${escapeHtml(release)}">${inline(text)}</a></h3>` : `<h${level}>${inline(text)}</h${level}>`);
+      }
       continue;
     }
     if (skipping) continue;
@@ -121,6 +125,10 @@ h2 a { color: inherit; text-decoration: none; }
 h2 a:hover, h2 a:focus { text-decoration: underline; }
 h2 small { font-size: .65em; font-weight: normal; color: var(--soft); margin-left: .4em; }
 h3 { font-size: 1.05em; margin: 1.4em 0 .3em; color: var(--soft); }
+h3.release { font-size: 1.15em; color: inherit; margin-top: 1.8em; }
+h3 a { color: inherit; text-decoration: none; }
+h3 a:hover, h3 a:focus { text-decoration: underline; }
+h4 { font-size: 1em; margin: 1.2em 0 .3em; color: var(--soft); }
 ul { padding-left: 1.3em; margin: .3em 0 .8em; }
 li { margin: .25em 0; }
 a { color: var(--accent); }

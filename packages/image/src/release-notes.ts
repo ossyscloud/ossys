@@ -1,16 +1,15 @@
 /**
  * The release notes, `CHANGELOG.md` at the base's root (ADR 0107): what `scripts/release-notes.ts` checks and cuts.
  *
- * The file is a title and its words, then `## Unreleased` (what the next release has so far, never on the page), then
- * a section a minor release, newest first: `## 1.3 (14 to 19 December 2026)`, its `###` groups of `-` lines. A patch
- * release is folded into its minor's section, each of its lines under "### Fixes and smaller changes" ending with its
- * version in brackets: "(1.3.5)".
+ * The file is a title and its words, then `## Unreleased` (what the next release has so far, in `###` groups of `-`
+ * lines, never on the page), then a section a minor release, newest first: `## 1.3 (14 to 19 December 2026)`. Within
+ * a minor's section each release has its own part, newest first: `### 1.3.5 (19 December 2026)` and its `-` lines for
+ * a patch, and last `### 1.3.0 (14 December 2026)` with the minor's own notes in `####` groups.
  */
 
 export const UNRELEASED = "## Unreleased";
 /** The words under `## Unreleased` that say it is not shown (changelog.ts in the desktop leaves them out too). */
 export const UNRELEASED_NOTE = "Not yet released. This section is not shown on the public page.";
-export const FIXES = "### Fixes and smaller changes";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -83,11 +82,15 @@ function content(s: Section): string[] {
 }
 const items = (lines: string[]) => lines.filter((l) => /^- /.test(l));
 
-/** Whether a version has its notes already: x.y.0 its minor's section, x.y.z a line of that section marked "(x.y.z)". */
+/** A release's heading within its minor's section. */
+const releaseHeading = (version: string, day: string) => `### ${version} (${day})`;
+const isRelease = (line: string, version: string) => line.startsWith(`### ${version} `) || line.trim() === `### ${version}`;
+
+/** Whether a version has its notes already: its part ("### x.y.z (...)") in its minor's section. */
 export function released(text: string, version: string): boolean {
-  const [x, y, z] = versionOf(version);
+  const [x, y] = versionOf(version);
   const section = parse(text).sections.find((s) => minorOf(s) === `${x}.${y}`);
-  return !!section && (z === 0 || section.lines.some((l) => l.includes(`(${x}.${y}.${z})`)));
+  return !!section && section.lines.some((l) => isRelease(l, version));
 }
 
 /** What is wrong before a release of `version` (an empty list: nothing). */
@@ -102,9 +105,9 @@ export function check(text: string, version: string): string[] {
 
 /**
  * Unreleased's notes made `version`'s, released on `date`, and an empty Unreleased left. A minor (x.y.0) becomes a new
- * section below Unreleased, its groups as they were; a patch is folded into its minor's section: every line, from
- * whichever group, under "Fixes and smaller changes" (made if missing), first, each ending "(x.y.z)", and the
- * section's dates run to `date`.
+ * section below Unreleased, its notes under "### x.y.0 (date)" with their groups one level down; a patch becomes a
+ * part of its minor's section, "### x.y.z (date)", put first there: every line, from whichever group, in one list,
+ * and the section's dates run to `date`.
  */
 export function cut(text: string, version: string, date: string): string {
   const [x, y, z] = versionOf(version);
@@ -117,24 +120,22 @@ export function cut(text: string, version: string, date: string): string {
   p.sections[at] = { heading: UNRELEASED, lines: ["", UNRELEASED_NOTE, ""] };
   if (z === 0) {
     if (p.sections.some((s) => minorOf(s) === `${x}.${y}`)) throw new Error(`${x}.${y} has a section already`);
-    p.sections.splice(at + 1, 0, { heading: `## ${x}.${y} (${day})`, lines: ["", ...notes, ""] });
+    const own = notes.map((l) => (l.startsWith("### ") ? `#${l}` : l));
+    p.sections.splice(at + 1, 0, { heading: `## ${x}.${y} (${day})`, lines: ["", releaseHeading(version, day), "", ...own, ""] });
     return join(p);
   }
   const section = p.sections.find((s) => minorOf(s) === `${x}.${y}`);
-  if (!section) throw new Error(`${x}.${y} has no section to fold ${version} into: release ${x}.${y}.0 first`);
+  if (!section) throw new Error(`${x}.${y} has no section to put ${version} in: release ${x}.${y}.0 first`);
   // (A line continued on the next, indented, goes with it.)
   const lines: string[] = [];
   for (const l of notes) {
     if (/^- /.test(l)) lines.push(l);
     else if (/^\s+\S/.test(l) && lines.length) lines[lines.length - 1] += ` ${l.trim()}`;
   }
-  const marked = lines.map((l) => (/[.!?]$/.test(l) ? `${l.slice(0, -1)} (${version})${l.slice(-1)}` : `${l} (${version})`));
-  let fixes = section.lines.findIndex((l) => l.trim() === FIXES);
-  if (fixes < 0) { while (section.lines.at(-1) === "") section.lines.pop(); section.lines.push("", FIXES, ""); fixes = section.lines.length - 2; }
-  let first = fixes + 1;
-  while (section.lines[first] === "") first++;
-  section.lines.splice(first, 0, ...marked);
-  if (section.lines[fixes + 1] !== "") section.lines.splice(fixes + 1, 0, "");
+  // (Before the section's first release, after any words of its own.)
+  let first = section.lines.findIndex((l) => l.startsWith("### "));
+  if (first < 0) first = section.lines.length;
+  section.lines.splice(first, 0, releaseHeading(version, day), "", ...lines, "");
   const from = firstDate(section.heading);
   section.heading = `## ${x}.${y} (${from ? range(from, day) : day})`;
   return join(p);
