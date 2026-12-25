@@ -982,7 +982,7 @@ function ownHost(u: URL): boolean {
 
 export default {
   manifest: {
-    title: "Net", version: "0.7.0", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.7.1", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.2.0"], grantOnly: ["ossys:tunnel/tunnel@0.2.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
@@ -1092,7 +1092,7 @@ export default {
         const s = await net.status();
         await out.write(`Transport: ${s.transport}\nMode     : ${s.mode}\nRelay    : ${s.relay}${s.relayName ? ` (${s.relayName})` : ""}\n`);
         if (s.features.length) await out.write(`Features : ${s.features.join(", ")}\n`);
-        if (net.tunnel) { const t = await net.tunnel.status(); await out.write(`Tunnel   : ${t.state}, to ${t.endpoint} (AllowedIPs ${t.allowedIps.join(", ")})${t.message ? `: ${t.message}` : ""}\n`); }
+        if (net.tunnel) { const t = await net.tunnel.status(); await out.write(`Tunnel   : ${t.state}, to ${t.endpoint} (AllowedIPs ${t.allowedIps.join(", ")})${t.message ? `: ${t.message}` : ""}${net.tunnel.service}\n`); }
         await out.write(`${s.message}\n`);
         return 0;
       },

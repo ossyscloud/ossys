@@ -22,6 +22,8 @@ export const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const unb64 = (t: string): Uint8Array | null => { try { return Uint8Array.from(atob(t), (c) => c.charCodeAt(0)); } catch { return null; } };
 /** The refusal of an address the tunnel carries while it cannot: what a user can act on, said once. */
 const DOWN = "is in the tunnel's AllowedIPs, and the tunnel is not working, so it is refused (never sent outside the tunnel): see Configure > Network or `tunnel status`";
+/** How long the relay's UDP to the endpoint is waited for after the relay is lost, the sessions kept meanwhile. */
+const ROAM_MS = 120_000;
 
 /** What the tunnel needs of the Net module. */
 export interface TunnelHost {
@@ -55,12 +57,13 @@ class Wire {
     while (this.#queue.length) {
       const batch = this.#queue;
       this.#queue = [];
-      const all = new Uint8Array(batch.reduce((n, f) => n + f.frame.length, 0));
+      // (One frame alone is written as it is: not copied again.)
+      const all = batch.length === 1 ? batch[0]!.frame : new Uint8Array(batch.reduce((n, f) => n + f.frame.length, 0));
       let at = 0;
-      for (const f of batch) { all.set(f.frame, at); at += f.frame.length; }
+      if (batch.length > 1) for (const f of batch) { all.set(f.frame, at); at += f.frame.length; }
       await this.#end.writeAsync(all).catch(() => {});
-      all.fill(0); // (the configuration's frame holds the private key)
-      for (const f of batch) { this.pending -= f.frame.length - 5; f.then?.(); }
+      // (The configuration's frame holds the private key: wiped, as is the copy that was written.)
+      for (const f of batch) { if (f.frame[0] === 0x43) { f.frame.fill(0); all.fill(0); } this.pending -= f.frame.length - 5; f.then?.(); }
     }
     this.#writing = false;
   }
@@ -147,6 +150,8 @@ export class Tunnel implements Transport {
     if (config.allowedIps.length > 64) return "at most 64 AllowedIPs";
     if (config.allowedIps.some((a) => (a.ip.length !== 4 && a.ip.length !== 16) || a.bits > a.ip.length * 8)) return "an AllowedIPs entry is not an address with a prefix";
     if (config.dns.some((d) => d.length !== 4 && d.length !== 16)) return "a DNS entry is not an address";
+    if (config.dns.length > 16 || config.addresses.length > 16) return "at most 16 addresses and 16 DNS servers";
+    if (config.endpoint.length > 261) return "the endpoint is too long for a host name and port";
     return new Tunnel(config, host, local, v4.ip);
   }
 
@@ -157,6 +162,13 @@ export class Tunnel implements Transport {
     this.#address = address;
     this.#routes = config.allowedIps.map((a) => ({ net: a.ip.slice(), bits: a.bits }));
     this.#endpointIp = parseIp(hostPort(config.endpoint)!.host);
+  }
+
+  /** The service's last status: what *net shows of it (connections, TCP connections, memory), for finding a leak. */
+  #said = new Map<string, string>();
+  get service(): string {
+    const s = this.#said;
+    return this.#wire && s.has("streams") ? `; tunneld: ${s.get("streams")} connections, ${s.get("tcp")} TCP, ${Math.round(Number(s.get("memory")) / 1024)} KiB` : "";
   }
 
   /** The configuration, as kept (keys and all: for the sealed store alone). */
@@ -199,10 +211,11 @@ export class Tunnel implements Transport {
       const endpoint: Endpoint = { ip, port: at.port };
       this.#endpointIp = ip;
       let wire: Wire | null = null;
-      const d = await t.value.openDatagram(false, 0, {
+      const events: DatagramEvents = {
         datagram: (data, from) => { if (sameIp(from.ip, endpoint.ip) && from.port === endpoint.port) wire?.write("P", data); },
-        closed: () => { this.#fail("the relay's UDP stream to the endpoint closed"); this.#stop(); },
-      });
+        closed: () => { if (wire && this.#wire === wire) void this.#roam(wire, events); else { this.#fail("the relay's UDP stream to the endpoint closed"); this.#stop(); } },
+      };
+      const d = await t.value.openDatagram(false, 0, events);
       if (!d.ok) { this.#fail(`the relay would not carry UDP to the endpoint (${ERROR_TEXT[d.error]})`); return err(d.error); }
       const c = await this.#service();
       if (!c.ok) { d.value.conn.close(); this.#fail(GONE); return err("network-down"); }
@@ -224,26 +237,54 @@ export class Tunnel implements Transport {
       this.#wire = wire;
       this.#dgram = d.value.conn;
       this.#problem = "";
-      void this.#serve(wire, d.value.conn, endpoint);
+      void this.#serve(wire, endpoint);
       return ok(wire);
     })().then((r) => { if (!r.ok) { this.#control = null; this.#state = "failed"; } return r; });
     return this.#control;
   }
 
   /** Reads the control connection: packets for the peer go out by the relay; status answers to whoever asked. */
-  async #serve(wire: Wire, dgram: DatagramConn, endpoint: Endpoint): Promise<void> {
+  async #serve(wire: Wire, endpoint: Endpoint): Promise<void> {
     for (;;) {
       const f = await wire.read();
       if (!f) break;
-      if (f.type === "P") dgram.send(f.bytes.slice(), endpoint);
+      if (f.type === "P") this.#dgram?.send(f.bytes.slice(), endpoint);
       else if (f.type === "S") {
         const s = new Map(text.decode(f.bytes).split("\n").filter(Boolean).map((l) => l.split(" ", 2) as [string, string]));
+        this.#said = s;
         this.#state = s.get("up") === "1" ? "up" : this.#state === "failed" ? "failed" : "connecting";
-        if (this.#state === "up") this.#problem = "";
+        if (this.#state === "up") this.#problem = this.#lastRefusal = "";
         this.#statusWaiters.splice(0).forEach((w) => w(s));
       }
     }
     if (this.#wire === wire) { if (this.#on) this.#fail(`the tunnel stopped: ${GONE}`); this.#stop(); }
+  }
+
+  /**
+   * The relay's UDP to the endpoint was lost (the relay dropped, or its connection was made again): opened again as soon
+   * as the relay is back, while the service and its sessions go on, as WireGuard roams. tunneld is told (R), and makes a
+   * handshake at once, so that the peer learns the new address even when it is the one with data to send. Packets for
+   * the peer meanwhile are lost, and TCP inside sends them again. Given up after ROAM_MS: then as when the service ends.
+   */
+  async #roam(wire: Wire, events: DatagramEvents): Promise<void> {
+    this.#dgram = null;
+    this.#host.log("tunnel: the relay's UDP stream to the endpoint was lost: opening it again");
+    for (const until = Date.now() + ROAM_MS; Date.now() < until;) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (this.#wire !== wire) return;
+      const t = await this.#host.transport();
+      if (this.#wire !== wire) return;
+      if (!t.ok || t.value.kind !== "relay") continue;
+      const d = await t.value.openDatagram(false, 0, events);
+      if (this.#wire !== wire) { if (d.ok) d.value.conn.close(); return; }
+      if (!d.ok) continue;
+      this.#dgram = d.value.conn;
+      wire.write("R", new Uint8Array(0));
+      this.#host.log("tunnel: the relay is back: the tunnel goes on");
+      return;
+    }
+    this.#fail("the relay's UDP stream to the endpoint was lost, and the relay did not come back");
+    this.#stop();
   }
 
   /** Lets the service and the relay's stream go (the service then ends); the next use starts them again. */
@@ -266,8 +307,13 @@ export class Tunnel implements Transport {
     }
   }
 
-  /** A connection to the service for one stream, echo or UDP socket, after the control connection. */
+  /**
+   * A connection to the service for one stream, echo or UDP socket, after the control connection. While there has been
+   * no handshake (`failed`, the service trying again in the background), refused at once: not after 15 s more. The
+   * service says when one is made (an S frame unasked), and from then on what is routed goes again.
+   */
   async #ask(type: "T" | "I" | "U", what: string): Promise<Result<Wire, NetError>> {
+    if (this.#state === "failed" && this.#wire) return err("network-unreachable");
     const ctl = await this.#start();
     if (!ctl.ok) return ctl;
     const c = await this.#service();
@@ -280,7 +326,7 @@ export class Tunnel implements Transport {
   async openStream(remote: Endpoint, events: StreamEvents): Promise<Result<{ conn: StreamConn; local: Endpoint }, NetError>> {
     if (remote.ip.length !== 4) { this.#host.log("tunnel: IPv6 inside the tunnel is not built yet: refused, not sent outside it"); return err("network-unreachable"); }
     const w = await this.#ask("T", `${formatIp(remote.ip)} ${remote.port}`);
-    if (!w.ok) { this.#refused(remote.ip); return w; }
+    if (!w.ok) { this.#refused(formatIp(remote.ip)); return w; }
     const f = await w.value.read();
     if (f?.type === "K") return ok({ conn: new Tunnelled(w.value, events), local: { ip: this.#address, port: 0 } });
     w.value.close();
@@ -296,12 +342,18 @@ export class Tunnel implements Transport {
     return e;
   }
 
-  #refused(ip: Uint8Array): void { this.#host.log(`tunnel: ${formatIp(ip)} ${DOWN}${this.#problem ? ` (${this.#problem})` : ""}`); }
+  /** Logs a refusal; the same one again only after the tunnel has worked in between (a program trying again and again logs once). */
+  #refused(what: string): void {
+    const line = `tunnel: ${what} ${DOWN}${this.#problem ? ` (${this.#problem})` : ""}`;
+    if (line !== this.#lastRefusal) this.#host.log(line);
+    this.#lastRefusal = line;
+  }
+  #lastRefusal = "";
 
   /** A UDP socket inside the tunnel (IPv4: an IPv6 destination is refused by `send`, never sent outside). */
   async openDatagram(_ipv6: boolean, _localPort: number, events: DatagramEvents): Promise<Result<{ conn: DatagramConn; local: Endpoint }, NetError>> {
     const w = await this.#ask("U", "");
-    if (!w.ok) { this.#host.log(`tunnel: UDP ${DOWN}${this.#problem ? ` (${this.#problem})` : ""}`); return w; }
+    if (!w.ok) { this.#refused("UDP"); return w; }
     const f = await w.value.read();
     if (f?.type !== "K") { w.value.close(); return err(f?.type === "E" ? said(f.bytes).error : "network-down"); }
     const conn = new TunnelDatagrams(w.value, events, (bytes) => this.#heard(bytes));
@@ -345,7 +397,7 @@ export class Tunnel implements Transport {
   async echo(_host: string, ip: Uint8Array | null, sequence: number, size: number, timeoutMs: number): Promise<Result<NetEchoReply, NetError>> {
     if (!ip || ip.length !== 4) return err("network-unreachable");
     const w = await this.#ask("I", `${formatIp(ip)} ${sequence} ${Math.min(size, 1400)} ${timeoutMs}`);
-    if (!w.ok) { this.#refused(ip); return w; }
+    if (!w.ok) { this.#refused(formatIp(ip)); return w; }
     const f = await w.value.read();
     w.value.close();
     if (f?.type === "D") {
@@ -530,8 +582,9 @@ function prefixOf(text: string): TunnelPrefix | null {
   const [a = "", bits] = text.split("/");
   const ip = parseIp(a.trim());
   if (!ip) return null;
+  if (bits !== undefined && !/^\s*\d{1,3}\s*$/.test(bits)) return null;
   const n = bits === undefined ? ip.length * 8 : Number(bits);
-  return Number.isInteger(n) && n >= 0 && n <= ip.length * 8 ? { ip, bits: n } : null;
+  return n >= 0 && n <= ip.length * 8 ? { ip, bits: n } : null;
 }
 
 /**
@@ -540,6 +593,7 @@ function prefixOf(text: string): TunnelPrefix | null {
  * `key` is the private key made by New key, for a file without a PrivateKey.
  */
 export function parseConf(textIn: string, key: Uint8Array | null): { config: TunnelTunnelConfig; notes: string[] } | string {
+  if (textIn.length > 65536) return "the file is larger than 64 KiB: not a WireGuard configuration";
   const notes: string[] = [];
   const config: TunnelTunnelConfig = { privateKey: new Uint8Array(0), addresses: [], dns: [], mtu: 0, publicKey: new Uint8Array(0), presharedKey: new Uint8Array(0), endpoint: "", allowedIps: [], keepalive: 0 };
   let section = "", peers = 0;
@@ -559,7 +613,7 @@ export function parseConf(textIn: string, key: Uint8Array | null): { config: Tun
     const name = m[1]!.toLowerCase(), value = m[2]!.trim();
     if (section !== "interface" && section !== "peer") { if (!section) return `line ${i + 1}: "${m[1]}" comes before [Interface]`; continue; }
     if (!(READ[section] as string[]).includes(name)) {
-      notes.push(NOT_USED[name] ? `${m[1]} (line ${i + 1}) is not used: ${NOT_USED[name]}` : `${m[1]} (line ${i + 1}) is not a key of [${section === "peer" ? "Peer" : "Interface"}] that OSSys knows: ignored`);
+      notes.push(Object.hasOwn(NOT_USED, name) ? `${m[1]} (line ${i + 1}) is not used: ${NOT_USED[name]}` : `${m[1]} (line ${i + 1}) is not a key of [${section === "peer" ? "Peer" : "Interface"}] that OSSys knows: ignored`);
       continue;
     }
     const list = value.split(",").map((v) => v.trim()).filter(Boolean);
@@ -584,12 +638,12 @@ export function parseConf(textIn: string, key: Uint8Array | null): { config: Tun
           else config.dns.push(ip);
         }
         break;
-      case "mtu": config.mtu = Number(value); if (!Number.isInteger(config.mtu)) return `MTU (line ${i + 1}) is not a number`; break;
+      case "mtu": config.mtu = /^\d{1,5}$/.test(value) ? Number(value) : NaN; if (!Number.isInteger(config.mtu)) return `MTU (line ${i + 1}) is not a number`; break;
       case "endpoint": config.endpoint = value; break;
       case "allowedips":
         for (const a of list) { const p = prefixOf(a); if (!p) return `AllowedIPs (line ${i + 1}): "${a}" is not an address with a prefix`; config.allowedIps.push(p); }
         break;
-      case "persistentkeepalive": config.keepalive = value === "off" ? 0 : Number(value); if (!Number.isInteger(config.keepalive) || config.keepalive < 0 || config.keepalive > 65535) return `PersistentKeepalive (line ${i + 1}) is not a number of seconds`; break;
+      case "persistentkeepalive": config.keepalive = value === "off" ? 0 : /^\d{1,5}$/.test(value) ? Number(value) : NaN; if (!Number.isInteger(config.keepalive) || config.keepalive < 0 || config.keepalive > 65535) return `PersistentKeepalive (line ${i + 1}) is not a number of seconds`; break;
     }
   }
   if (!peers) return "the file has no [Peer]";
@@ -621,15 +675,19 @@ export async function newKeyPair(): Promise<{ privateKey: Uint8Array; publicKey:
   }
 }
 
-/** The public key of a private key, base64; "" where this browser cannot say. */
+/**
+ * The public key of a private key, base64; "" where this browser cannot say. X25519 of the key and the curve's base
+ * point (9), which is the public key: the private key is imported as one that cannot be read out again (exporting it
+ * as JWK, as before, put it in a string, which cannot be wiped).
+ */
 export async function publicKeyOf(privateKey: Uint8Array): Promise<string> {
   const der = new Uint8Array(PKCS8.length + 32);
   der.set(PKCS8);
   der.set(privateKey, PKCS8.length);
   try {
-    const k = await crypto.subtle.importKey("pkcs8", der, { name: "X25519" }, true, ["deriveBits"]);
-    const jwk = await crypto.subtle.exportKey("jwk", k);
-    return jwk.x ? b64(Uint8Array.from(atob(jwk.x.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))) : "";
+    const k = await crypto.subtle.importKey("pkcs8", der, { name: "X25519" }, false, ["deriveBits"]);
+    const base = await crypto.subtle.importKey("raw", Uint8Array.of(9, ...new Uint8Array(31)), { name: "X25519" }, true, []);
+    return b64(new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: base }, k, 256)));
   } catch {
     return "";
   } finally {
@@ -686,7 +744,11 @@ function fromJson(t: string): Kept {
 /** Keeps the tunnel's state (null: forgets it). */
 export async function keep(k: Kept | null): Promise<void> {
   if (!canKeep()) return;
-  if (!k || (!k.config && !k.key)) { await kept("readwrite", (s) => s.delete("tunnel")); return; }
+  if (!k || (!k.config && !k.key)) {
+    // (The whole database, its sealing key with it: so nothing says a tunnel is kept, and the next start opens nothing.)
+    await new Promise<void>((done, fail) => { const r = indexedDB.deleteDatabase(KEPT_DB); r.onsuccess = () => done(); r.onerror = () => fail(r.error); r.onblocked = () => done(); });
+    return;
+  }
   const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plain = utf8.encode(toJson(k));
@@ -695,18 +757,23 @@ export async function keep(k: Kept | null): Promise<void> {
   await kept("readwrite", (s) => s.put({ key, iv, sealed }, "tunnel"));
 }
 
-/** What was kept, or null (nothing, or it will not open). */
-export async function loadKept(): Promise<Kept | null> {
+/** What was kept, null if nothing is, or "unreadable" if something is and it will not open. */
+export async function loadKept(): Promise<Kept | null | "unreadable"> {
   if (!canKeep()) return null;
+  let r: { key: CryptoKey; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer } | undefined;
   try {
-    const r = await kept("readonly", (s) => s.get("tunnel")) as { key: CryptoKey; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer } | undefined;
-    if (!r) return null;
+    r = await kept("readonly", (s) => s.get("tunnel")) as typeof r;
+  } catch {
+    return "unreadable";
+  }
+  if (!r) return null;
+  try {
     const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: r.iv }, r.key, r.sealed));
     const k = fromJson(text.decode(plain));
     plain.fill(0);
     return k;
   } catch {
-    return null;
+    return "unreadable";
   }
 }
 
@@ -726,6 +793,8 @@ export function control(net: TunnelNet, local: NetLocalImpl) {
     /** Sets again what this browser keeps, as it was (on or off), before anything is routed. */
     async restore(): Promise<void> {
       const k = await loadKept();
+      // (Said, not passed over: AllowedIPs then go as without a tunnel, which the user should know.)
+      if (k === "unreadable") { net.log("tunnel: this browser keeps a tunnel, but it could not be read, so none is set: import its configuration again (Configure > Network)"); return; }
       if (!k) return;
       key = k.key;
       if (!k.config) return;
@@ -737,6 +806,8 @@ export function control(net: TunnelNet, local: NetLocalImpl) {
     },
     async setConfig(config: TunnelTunnelConfig): Promise<Result<void, string>> {
       const t = Tunnel.make(config, net, local);
+      config.privateKey.fill(0); // (the tunnel has its own copy; the caller's, as it came, is wiped)
+      config.presharedKey.fill(0);
       if (typeof t === "string") return err(t);
       use(t);
       await save();

@@ -360,13 +360,22 @@ export function showSuspended(name: string, gate: { logOut(): void; waiting: num
       const n = gate.waiting, to = STORAGE_KINDS.find((k) => k.id === gate.to)?.name ?? "your storage";
       const card = root.querySelector(".card")!;
       card.querySelector(".details.lost")?.remove();
-      card.querySelector(".details")!.textContent = `Log out? This browser then forgets your storage: its connection to ${to}, the copy of your files kept here and anything not yet sent. Your files there, and this session, stay in your home folder.${n ? ` ${n} change${n === 1 ? "" : "s"} waiting to be sent will be lost.` : ""}`;
+      const details = card.querySelector(".details")!;
+      details.textContent = `Log out? This browser then forgets your storage: its connection to ${to}, the copy of your files kept here and anything not yet sent. Your files there, and this session, stay in your home folder.${n ? ` ${n} change${n === 1 ? "" : "s"} waiting to be sent will be lost.` : ""}`;
+      // (A VPN tunnel kept here, its key with it, is forgotten too: said when there is one, as the task manager's question says it.)
+      void tunnelKept().then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets the VPN tunnel set here, with its configuration and private key."; });
       card.querySelector(".buttons")!.innerHTML = `<button type="button" data-do="cancel">Cancel</button><button type="button" data-do="logout-now">Log out</button>`;
       card.querySelector<HTMLButtonElement>('[data-do="cancel"]')!.focus();
     } else if (what === "cancel") { root.remove(); showSuspended(name, gate, lost); }
     else if (what === "logout-now" && gate) gate.logOut();
   });
   root.querySelector<HTMLButtonElement>('[data-do="start"]')!.focus();
+}
+
+/** Whether this browser keeps a WireGuard tunnel (the Net module's IndexedDB `ossys-tunnel`, which Log out deletes). */
+async function tunnelKept(): Promise<boolean> {
+  const all = await indexedDB.databases?.().catch(() => null);
+  return !!all?.some((d) => d.name === "ossys-tunnel");
 }
 
 /** What the page's chooser needs of the page (boot.ts). */

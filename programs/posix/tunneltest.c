@@ -4,8 +4,12 @@
    tunneltest echo <a.b.c.d> <port> <bytes>  a TCP connection to an echo server: sends the bytes (a pattern) while it
                                              reads them back, checks them, half-closes, waits for the end:
                                              "echo ok <bytes> <ms> ms"
-   tunneltest udp <a.b.c.d> <port>           one datagram to a UDP echo server, and its echo: "udp echo ok <us> from <a>:<port>",
-                                             "udp refused: <why>" or "udp: no answer" (in 5 s), or "udp: <why>" (a later error)
+   tunneltest udp <a.b.c.d> <port> [bytes]   one datagram (18 bytes, or as many as asked, up to 65507) to a UDP echo server,
+                                             and its echo: "udp echo ok <us> from <a>:<port>", "udp refused: <why>" or
+                                             "udp: no answer" (in 5 s), or "udp: <why>" (a later error)
+   tunneltest many <a.b.c.d> <port> <count> <at once>
+                                             that many TCP connections to an echo server, so many open at once: each sends
+                                             100 bytes, reads them back and closes: "many ok <count> <ms> ms"
    tunneltest name <name>                    its IPv4 addresses (getaddrinfo, so the resolver at 127.0.0.53): "name <a> ...",
                                              or "name: <why>" */
 #include <arpa/inet.h>
@@ -87,21 +91,69 @@ static int echo(const char *ip, int port, long bytes) {
   return 0;
 }
 
-static int udp(const char *ip, int port) {
+static int udp(const char *ip, int port, size_t size) {
   int s = socket(AF_INET, SOCK_DGRAM, 0);
   struct sockaddr_in a = at(ip, port), from;
   socklen_t len = sizeof from;
+  static char out[65507], back[65536];
+  if (size > sizeof out) size = sizeof out;
+  memcpy(out, "a datagram through", 18);
+  for (size_t i = 18; i < size; i++) out[i] = (char)(i * 13);
   double t0 = ms();
-  if (sendto(s, "a datagram through", 18, 0, (struct sockaddr *)&a, sizeof a) != 18) { printf("udp refused: %s\n", strerror(errno)); return 0; }
-  char back[64];
+  if (sendto(s, out, size, 0, (struct sockaddr *)&a, sizeof a) != (ssize_t)size) { printf("udp refused: %s\n", strerror(errno)); return 0; }
   struct pollfd p = { s, POLLIN, 0 };
   if (poll(&p, 1, 5000) != 1) { printf("udp: no answer\n"); return 1; }
   ssize_t n = recvfrom(s, back, sizeof back, 0, (struct sockaddr *)&from, &len);
   if (n < 0) { printf("udp: %s\n", strerror(errno)); return 1; }
-  if (n != 18 || memcmp(back, "a datagram through", 18)) { printf("udp: not the echo (%zd bytes)\n", n); return 1; }
+  if (n != (ssize_t)size || memcmp(back, out, size)) { printf("udp: not the echo (%zd bytes)\n", n); return 1; }
   char shown[32];
   inet_ntop(AF_INET, &from.sin_addr, shown, sizeof shown);
   printf("udp echo ok %d us from %s:%d\n", (int)((ms() - t0) * 1000), shown, ntohs(from.sin_port));
+  return 0;
+}
+
+static int many(const char *ip, int port, int count, int at_once) {
+  enum { MOST = 256 };
+  struct { int fd; int got; bool sent; } c[MOST];
+  if (at_once < 1 || at_once > MOST) at_once = MOST;
+  struct sockaddr_in a = at(ip, port);
+  char data[100], back[200];
+  for (int i = 0; i < 100; i++) data[i] = (char)(i * 3);
+  double t0 = ms();
+  int started = 0, done = 0, open = 0;
+  for (int i = 0; i < at_once; i++) c[i].fd = -1;
+  while (done < count) {
+    for (int i = 0; i < at_once && started < count; i++) {
+      if (c[i].fd >= 0) continue;
+      int s = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0);
+      if (s < 0) { printf("many: socket: %s (%d open)\n", strerror(errno), open); return 1; }
+      if (connect(s, (struct sockaddr *)&a, sizeof a) != 0 && errno != EINPROGRESS) { printf("many: connect %d: %s\n", started, strerror(errno)); return 1; }
+      c[i].fd = s, c[i].got = 0, c[i].sent = false;
+      started++, open++;
+    }
+    struct pollfd p[MOST];
+    for (int i = 0; i < at_once; i++) p[i] = (struct pollfd){ c[i].fd, (short)(c[i].fd < 0 ? 0 : c[i].sent ? POLLIN : POLLOUT), 0 };
+    if (poll(p, (nfds_t)at_once, 20000) < 1) { printf("many: stalled at %d done, %d open\n", done, open); return 1; }
+    for (int i = 0; i < at_once; i++) {
+      if (c[i].fd < 0 || !p[i].revents) continue;
+      if (p[i].revents & (POLLERR | POLLHUP) && !c[i].sent) { int e = 0; socklen_t l = sizeof e; getsockopt(c[i].fd, SOL_SOCKET, SO_ERROR, &e, &l); printf("many: connection %d: %s\n", done, strerror(e)); return 1; }
+      if (!c[i].sent && p[i].revents & POLLOUT) {
+        if (send(c[i].fd, data, sizeof data, 0) != (ssize_t)sizeof data) { printf("many: send: %s\n", strerror(errno)); return 1; }
+        c[i].sent = true;
+      } else if (c[i].sent && p[i].revents & (POLLIN | POLLHUP)) {
+        ssize_t r = recv(c[i].fd, back + c[i].got, sizeof back - (size_t)c[i].got, 0);
+        if (r < 0 && errno == EAGAIN) continue;
+        if (r <= 0) { printf("many: the end came at %d bytes\n", c[i].got); return 1; }
+        c[i].got += (int)r;
+        if (c[i].got >= 100) {
+          if (memcmp(back, data, 100)) { printf("many: not the echo\n"); return 1; }
+          close(c[i].fd);
+          c[i].fd = -1, open--, done++;
+        }
+      }
+    }
+  }
+  printf("many ok %d %d ms\n", count, (int)(ms() - t0));
   return 0;
 }
 
@@ -123,8 +175,9 @@ static int name(const char *host) {
 int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "ping")) return ping(argv[2]);
   if (argc == 5 && !strcmp(argv[1], "echo")) return echo(argv[2], atoi(argv[3]), atol(argv[4]));
-  if (argc == 4 && !strcmp(argv[1], "udp")) return udp(argv[2], atoi(argv[3]));
+  if ((argc == 4 || argc == 5) && !strcmp(argv[1], "udp")) return udp(argv[2], atoi(argv[3]), argc == 5 ? (size_t)atol(argv[4]) : 18);
+  if (argc == 6 && !strcmp(argv[1], "many")) return many(argv[2], atoi(argv[3]), atoi(argv[4]), atoi(argv[5]));
   if (argc == 3 && !strcmp(argv[1], "name")) return name(argv[2]);
-  fprintf(stderr, "usage: tunneltest ping IP | echo IP PORT BYTES | udp IP PORT | name NAME\n");
+  fprintf(stderr, "usage: tunneltest ping IP | echo IP PORT BYTES | udp IP PORT [BYTES] | many IP PORT COUNT AT-ONCE | name NAME\n");
   return 2;
 }

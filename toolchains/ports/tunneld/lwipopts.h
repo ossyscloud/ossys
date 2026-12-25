@@ -34,10 +34,16 @@
 #define TCP_QUEUE_OOSEQ 1
 #define TCP_OOSEQ_MAX_BYTES (512 * 1024)
 #define LWIP_TCP_KEEPALIVE 1
+/* TCP's timers every 100 ms (lwIP's default is 250): a retransmission timeout is counted in steps of twice this, so a
+   packet lost at the end of a burst through the relay is sent again after a few hundred milliseconds, not over one
+   second (measured on 25 Dec 2026: three such stalls in 24 runs of a 4 MB echo before, none of them in 24 after). */
+#define TCP_TMR_INTERVAL 100
 #define MEMP_NUM_TCP_PCB 256
 #define MEMP_NUM_UDP_PCB 64
 #define MEMP_NUM_RAW_PCB 16
 #define MEMP_NUM_REASSDATA 16
+/* A UDP datagram of 64 KiB is about 47 fragments at MTU 1420, 53 at 1280 (lwIP's default, 10, would drop one over 14 KB). */
+#define IP_REASS_MAX_PBUFS 128
 #define MEMP_NUM_SYS_TIMEOUT 32
 #define PBUF_POOL_SIZE 64
 #define MEM_LIBC_MALLOC 1
