@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Google Drive</title></head>
+<body>
+<h1>Google Drive</h1>
+<p><a href="Index.html">All help pages</a> &middot; <a href="Storage.html">Storage</a></p>
+
+<p>With Google Drive, <code>/home</code> is the folder <b>OSSys</b> at the top of your My Drive, the same in every
+browser you connect. You need a Google account, and this OSSys must be set up for Google Drive: if it is not,
+Configure lists it under <i>Not offered here:</i>.</p>
+
+<h2>Connecting</h2>
+<ol>
+<li>Open Configure, then <b>Storage</b>.</li>
+<li>In <b>Keep Home in</b>, choose <b>Google Drive</b>. The line under it says <i>Your files are kept in the folder
+OSSys at the top of your Google Drive, the same in every browser you connect. OSSys sees only the files it made there.
+Connect opens Google's own page in a new window.</i></li>
+<li>Press <b>Connect</b>. (If OSSys asks first, in a box headed <i>Connect Google Drive</i>, press
+<b>Connect...</b> there.)</li>
+<li>A new window shows Google's own page. Choose your account and allow OSSys the files it makes in your Drive. Google
+may warn that the application is not verified; that is for whoever set up this OSSys to settle.</li>
+<li>The window says <i>Signed in. OSSys has it now; this tab can be closed.</i> and closes itself. Configure's line
+then reads <i>Now: Google Drive, &lt;your account&gt;: connected.</i></li>
+</ol>
+
+<h2>A folder of Google Drive elsewhere</h2>
+<p>In <b>Add a folder</b>, Kind <b>Google Drive folder</b> mounts a folder inside OSSys's folder at a path of your own,
+whatever holds <code>/home</code>. Type its name in <b>Folder in Google Drive</b> and the place in <b>Mounted
+at</b>. If Google Drive is not connected in this browser yet, press <b>Connect</b> in the list afterwards: Google's
+page opens, and <code>/home</code> stays where it is.</p>
+
+<h2>What is kept where, and who can read it</h2>
+<ul>
+<li>Your files are in your Google Drive, where Google and whoever you share them with can read them.</li>
+<li><b>OSSys sees only the files it made.</b> A file you put in the OSSys folder through Google Drive's own site or
+app is not seen by OSSys; copy it in through OSSys instead (Upload on the Filer's menu).</li>
+<li>The browser talks to Google itself. The sign-in Google gives OSSys is kept in this browser only, sealed with a key
+that cannot be read out of the browser.</li>
+<li>A copy of your files is kept in this browser, so that a second visit fetches only what changed. Log out forgets
+it.</li>
+<li><b>Disconnect</b> saves what waits, then withdraws OSSys's sign-in at Google. Your files stay in Google
+Drive.</li>
+</ul>
+
+<h2>How it behaves</h2>
+<ul>
+<li>A change made elsewhere is seen within about 30 seconds, or at once when you next use that folder.</li>
+<li>Files you delete go to Google Drive's bin.</li>
+<li>Two files of one name, or of names differing only in case, are both shown: one as <code>name (&lt;end of its
+id&gt;).ext</code>.</li>
+<li>If a file was changed elsewhere while you changed it here, both are kept, one as <code>name (conflict
+DATE).ext</code>.</li>
+<li>Offline, <code>/home</code> is the copy kept in this browser, read-only.</li>
+<li>Free space is Google's own figure for your account.</li>
+</ul>
+
+<h2>Limits</h2>
+<ul>
+<li>Links (symbolic links) cannot be made; file permissions last only for the session.</li>
+<li>Changes Google refuses for a while are kept in this browser only if you tick the choice under <b>Saving
+later</b>.</li>
+</ul>
+
+<h2>When something goes wrong</h2>
+<dl>
+<dt>No window opens when you press Connect</dt>
+<dd>The browser blocked it. Allow pop-up windows for this site, then press Connect again.</dd>
+<dt>Signing in did not work (...). OSSys has been told. This tab can be closed.</dt>
+<dd>Google refused, or you cancelled. Press Connect to try again.</dd>
+<dt>Now: Google Drive, ...: refuses the connection: Reconnect.</dt>
+<dd>Google no longer accepts OSSys's sign-in. Press <b>Reconnect</b>.</dd>
+<dt>A folder cannot be deleted, and the reason says that emptying Drive's bin may let it go</dt>
+<dd>Google refuses to delete a folder while files of it are in Drive's bin that OSSys cannot see. Empty the bin in
+Google Drive, then delete the folder again.</dd>
+<dt>Google Drive cannot be connected here.</dt>
+<dd>This OSSys is not set up for Google Drive, or you are a guest.</dd>
+</dl>
+</body>
+</html>

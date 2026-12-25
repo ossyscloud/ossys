@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>A folder on this computer</title></head>
+<body>
+<h1>A folder on this computer</h1>
+<p><a href="Index.html">All help pages</a> &middot; <a href="Storage.html">Storage</a></p>
+
+<p>A host folder is a folder on the computer your browser runs on. Used as Home, <code>/home</code> is that folder:
+what OSSys writes there is written straight into it, and you can open the same files with the computer's own
+programs. Only Chrome, Edge and other Chromium browsers can keep a folder between visits; Firefox and Safari cannot, and
+Configure then lists it under <i>Not offered here:</i>.</p>
+
+<h2>As Home</h2>
+<ol>
+<li>Open Configure, then <b>Storage</b>.</li>
+<li>In <b>Keep Home in</b>, choose <b>A host folder</b>. The line under it says <i>Your files are kept in a folder
+on this computer that you choose. At the next visit the browser may ask you to allow it again.</i></li>
+<li>Press <b>Connect</b>. The browser's own folder chooser opens. (If OSSys asks first, press <b>Choose...</b> in its
+box.)</li>
+<li>Choose the folder. The browser asks whether this site may see and change its files: allow it.</li>
+<li>Configure's line then reads <i>Now: the host folder '&lt;name&gt;': connected.</i></li>
+</ol>
+
+<h2>As a further folder</h2>
+<ol>
+<li>In Configure &#9656; Storage, under <b>Add a folder</b>, press <b>Add...</b> (or choose <b>Mount...</b> on the
+Filer's menu).</li>
+<li>In <b>Kind</b>, choose <b>Host folder, read and write</b> or <b>Host folder, read only</b>.</li>
+<li>Press <b>Choose...</b>, and choose the folder in the browser's chooser.</li>
+<li>Check <b>Mounted at</b> (it starts as <code>/home/&lt;the folder's name&gt;</code>), then press <b>Add</b>, or
+drag the icon to a directory viewer.</li>
+</ol>
+
+<h2>At the next visit</h2>
+<p>The browser remembers the folder, but may want you to allow it again. Then one box asks for all of them, for
+instance <i>Allow OSSys to use the host folder 'Work' (as /home) again?</i>: press <b>Allow</b>. <b>Not now</b>
+leaves <code>/home</code> in memory, and Configure's line says <i>Now: in memory. The browser wants the host folder
+'Work' allowed again: Reconnect.</i>; press <b>Reconnect</b> when you are ready. A further folder that waits says
+<i>waits to be allowed again</i> in the list; press <b>Connect</b>.</p>
+
+<h2>What is kept where, and who can read it</h2>
+<ul>
+<li>Your files are in the folder on this computer, readable by whoever and whatever can read it there. Nothing is sent
+anywhere.</li>
+<li>The browser keeps a handle to the folder for this site, in this browser alone. Another browser, or another
+computer, must be given a folder of its own (<i>not in this browser: add it again here</i>).</li>
+<li>Log out makes this browser forget the folder; the folder and its files are not touched.</li>
+</ul>
+
+<h2>Limits</h2>
+<ul>
+<li>Chrome, Edge and other Chromium browsers only. Elsewhere, <b>Upload</b> on the Filer's menu brings files in, and
+<b>Download</b> takes them out.</li>
+<li>File permissions (<code>chmod</code>) last only for the session; scripts kept there still run after a reload. A
+folder added read only cannot be written.</li>
+<li>Free space cannot be known: <b>Free...</b> and <code>df</code> say so.</li>
+<li>A host folder is never offline, so OSSys keeps no copy of it in the browser.</li>
+</ul>
+
+<h2>When something goes wrong</h2>
+<dl>
+<dt>This browser cannot mount a host folder: Chrome, Edge and other Chromium browsers can. Upload on the Filer's menu brings files in instead.</dt>
+<dd>As it says.</dd>
+<dt>Not added: a host folder: Choose...</dt>
+<dd>Press <b>Choose...</b> and pick the folder before Add.</dd>
+<dt>Now: in memory. The browser wants the host folder '...' allowed again: Reconnect.</dt>
+<dd>Press <b>Reconnect</b>, and allow the folder in the browser's question.</dd>
+</dl>
+</body>
+</html>

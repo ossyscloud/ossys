@@ -11,6 +11,8 @@ This program holds a file's text only while it hands it over, and never a privat
 
 import ossys
 
+import helppage
+
 INTERFACE = "ossys:tunnel/tunnel@0.2"
 BROWSER = ("The tunnel carries programs' connections to the addresses in its AllowedIPs (IPv6 too, with an IPv6 Address "
            "and range), through the relay (it needs one), and their names while it has DNS servers; Browse fetches pages "
@@ -20,6 +22,8 @@ BROWSER = ("The tunnel carries programs' connections to the addresses in its All
            "shown in Browse's Framed and Tab views, go as without it.")
 
 state = {"said": "", "notes": [], "file": ""}
+# Opens /apps/Docs/WireGuard.html (helppage.py), whatever the tunnel's state.
+HELP = {"kind": "button", "name": "tunnel-help", "label": "Help", "options": ["here"]}
 
 
 def reset():
@@ -52,12 +56,12 @@ def controls(defaults=False):
     t = _tunnel()
     out = [{"kind": "heading", "label": "Tunnel (WireGuard)"}]
     if t is None:
-        return out + [{"kind": "label", "label": "The tunnel is not there for Configure (the Net module's ossys:tunnel interface)."}]
+        return out + [{"kind": "label", "label": "The tunnel is not there for Configure (the Net module's ossys:tunnel interface)."}, HELP]
     try:
         s = t.status()
         key = t.public_key()
     except (ossys.Error, ossys.CallError) as e:
-        return out + [{"kind": "label", "label": f"The tunnel did not answer: {e}"}]
+        return out + [{"kind": "label", "label": f"The tunnel did not answer: {e}"}, HELP]
     finally:
         t.close()
     out += [{"kind": "label", "label": _status_line(s)},
@@ -74,13 +78,17 @@ def controls(defaults=False):
         out.append({"kind": "label", "label": state["said"]})
     out += [{"kind": "label", "label": BROWSER},
             {"kind": "button", "name": "tunnel-refresh", "label": "Refresh", "options": ["here"]},
-            {"kind": "button", "name": "tunnel-forget", "label": "Forget the tunnel", "options": ["here"]}]
+            {"kind": "button", "name": "tunnel-forget", "label": "Forget the tunnel", "options": ["here"]}, HELP]
     return out
 
 
 def handle(kind, what, values):
     """A control of the part changed or pressed: True if the pane is to be set out again."""
     values = dict(values)
+    if what == "tunnel-help" and kind == "form-button":
+        # (True, as for every button of the part: a button no part takes is Configure's own, and closes the pane.)
+        helppage.open_page("WireGuard.html")
+        return True
     if not what.startswith("tunnel-") or kind not in ("form-changed", "form-button") or what in ("tunnel-file", "tunnel-public"):
         if what == "tunnel-file":
             state["file"] = values.get("tunnel-file", "")

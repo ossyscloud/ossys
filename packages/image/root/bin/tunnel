@@ -6,13 +6,20 @@
 #                          replaces was, else off until `tunnel up`; says what of the file was not used
 #   tunnel key             makes a new key pair here and prints its public key, for the server's [Peer]
 #   tunnel forget          forgets the configuration and its key
+#   tunnel help            says where the help page is (/apps/Docs/WireGuard.html)
 # The configuration is the Net module's, kept sealed in this browser; no private key is ever printed.
 import sys
 
 import ossys
 
-USAGE = "usage: tunnel [status] | up | down | import <file> | key | forget"
+USAGE = "usage: tunnel [status] | up | down | import <file> | key | forget | help"
+HELP = "/apps/Docs/WireGuard.html"
 args = sys.argv[1:] or ["status"]
+if args in (["help"], ["--help"], ["-h"]):
+    print(USAGE)
+    print(f"How to set up a tunnel, what goes through it, and what its messages mean: {HELP}")
+    print(f"(double-click it in the Filer, or: browse {HELP})")
+    sys.exit(0)
 try:
     t = ossys.lookup("ossys:tunnel/tunnel@0.2")
 except LookupError:
