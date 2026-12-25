@@ -1,0 +1,602 @@
+/* tunneld: a WireGuard tunnel, for the Net module (OSSys, ADR 0114). BSD-3-Clause, as OSSys.
+
+   The Net module sends a program's connection through the tunnel when its address is in the peer's AllowedIPs. This
+   service is the tunnel: lwIP (TCP/IP) on one interface, wg0, which is wireguard-lwip's WireGuard (with Monocypher's
+   X25519 and ChaCha20-Poly1305). It opens no socket of its own: the encrypted packets go to and come from the Net
+   module, which sends them to the peer's endpoint as UDP through the relay. So the module stays the only party that
+   talks to the network, and the tunnel's packets can never be routed into the tunnel again.
+
+   It is a service started on demand (/sys/services/tunnel.json): the Services module listens on @ossys-tunnel,
+   which only modules may connect to or listen on (net-local.ts), and the first connection, the Net module's, starts
+   this program with the listening socket as descriptor 3. It has one thread: a poll loop over its connections, with
+   lwIP's timers between. When the control connection closes (the tunnel turned off, changed, or the module gone) it
+   exits, and a new one is started by the next connection.
+
+   Each connection carries frames both ways: a type (one byte), a length (four bytes, low first), that many bytes.
+   The first frame says what the connection is:
+     C "key value" lines    the control connection, with the configuration: private, public, psk (base64 keys),
+                            address a.b.c.d/n, mtu, keepalive (seconds, 0 none), allowed a.b.c.d/n (one a line),
+                            endpoint a.b.c.d:port (the peer's, as the module resolved it). Answered K, or E.
+       then, from the module: P packet (an encrypted packet from the peer), S (status wanted)
+             to the module:   P packet (an encrypted packet for the peer), S "key value" lines (up 0|1,
+                              handshake <ms since the last, or -1>, sent, received)
+     T "a.b.c.d port"       a TCP connection to that address inside the tunnel. Answered K when connected, or E;
+                            then D bytes and F (no more will be sent) both ways
+     I "a.b.c.d seq size timeout-ms"
+                            one ICMP echo; answered D "round-trip-us ttl", or E
+   E "error message": an error of the Net interface by name, and what to tell the user. */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <stdarg.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/random.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "lwip/init.h"
+#include "lwip/inet_chksum.h"
+#include "lwip/ip.h"
+#include "lwip/ip4.h"
+#include "lwip/netif.h"
+#include "lwip/pbuf.h"
+#include "lwip/icmp.h"
+#include "lwip/raw.h"
+#include "lwip/tcp.h"
+#include "lwip/timeouts.h"
+#include "lwip/udp.h"
+#include "wireguard.h"
+#include "wireguardif.h"
+#include "wireguard-platform.h"
+
+/* wireguard-lwip's receive function (a UDP callback there, with no socket of lwIP's here: wireguard-lwip.patch). */
+void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port);
+
+#define MOST_CONNS 512
+#define FRAME_LIMIT (1 << 20)
+/* What may wait to be written to the module on the control connection before packets for it are dropped (as a full
+   interface queue drops them: TCP inside the tunnel sends again). */
+#define CONTROL_BACKLOG (4 << 20)
+/* A stream's bytes from the module not yet taken by TCP: reading stops while this many wait. */
+#define TX_HELD (128 * 1024)
+/* How long a connection or an echo waits for the first handshake. */
+#define HANDSHAKE_WAIT_MS 15000
+
+/* ---- The platform, for lwIP and wireguard-lwip ------------------------------------------------- */
+
+static uint64_t now_us(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+u32_t sys_now(void) { return (u32_t)(now_us() / 1000u); }
+uint32_t wireguard_sys_now(void) { return sys_now(); }
+void wireguard_random_bytes(void *bytes, size_t size) {
+  unsigned char *p = bytes;
+  while (size) {
+    size_t n = size > 256 ? 256 : size;
+    if (getentropy(p, n) != 0) abort(); /* no randomness: no keys */
+    p += n;
+    size -= n;
+  }
+}
+unsigned int tunneld_random(void) {
+  unsigned int r;
+  wireguard_random_bytes(&r, sizeof r);
+  return r;
+}
+/* TAI64N: seconds since 1970 plus 2^62 and the 10 s TAI was ahead then, big-endian, then nanoseconds. Only the peer
+   reads it, to refuse an initiation older than one it has seen: the real time keeps it increasing across restarts. */
+void wireguard_tai64n_now(uint8_t *out) {
+  struct timespec t;
+  clock_gettime(CLOCK_REALTIME, &t);
+  uint64_t s = 0x400000000000000aULL + (uint64_t)t.tv_sec;
+  for (int i = 0; i < 8; i++) out[i] = (uint8_t)(s >> (56 - 8 * i));
+  for (int i = 0; i < 4; i++) out[8 + i] = (uint8_t)((uint32_t)t.tv_nsec >> (24 - 8 * i));
+}
+/* Only an initiator here: no cookie replies are sent. */
+bool wireguard_is_under_load(void) { return false; }
+
+/* ---- Connections and frames ------------------------------------------------------------------ */
+
+enum kind { NEW, CONTROL, STREAM, ECHO };
+enum state { NONE, WAITING, CONNECTING, OPEN };
+
+struct conn {
+  int fd;
+  enum kind kind;
+  bool dead, closing;
+  unsigned char *in, *out, *tx;
+  size_t in_len, in_cap, out_len, out_at, out_cap, tx_len, tx_cap;
+  /* A stream or an echo. */
+  enum state state;
+  ip_addr_t ip;
+  u16_t port;
+  uint64_t deadline;
+  /* A stream. */
+  struct tcp_pcb *pcb;
+  bool tx_fin, shut;
+  u32_t unrecved;
+  /* An echo. */
+  u16_t ident, seq, size;
+  uint64_t sent_us;
+};
+
+static struct conn *conns[MOST_CONNS];
+static int nconns;
+static struct conn *control;
+static struct netif wg;
+static u8_t peer = WIREGUARDIF_INVALID_INDEX;
+static ip_addr_t endpoint;
+static u16_t endpoint_port;
+static uint64_t sent_bytes, received_bytes;
+static struct raw_pcb *icmp;
+static u16_t next_ident;
+
+static bool grow(unsigned char **buf, size_t *cap, size_t want) {
+  if (want <= *cap) return true;
+  size_t n = *cap ? *cap : 4096;
+  while (n < want) n *= 2;
+  unsigned char *b = realloc(*buf, n);
+  if (!b) return false;
+  *buf = b;
+  *cap = n;
+  return true;
+}
+
+/* Queues a frame for the connection (written by the loop). False if it could not be held. */
+static bool put(struct conn *c, char type, const void *data, size_t len) {
+  if (c->dead) return false;
+  if (c->out_at && c->out_at == c->out_len) c->out_at = c->out_len = 0;
+  if (!grow(&c->out, &c->out_cap, c->out_len + 5 + len)) return false;
+  unsigned char *p = c->out + c->out_len;
+  p[0] = (unsigned char)type;
+  p[1] = (unsigned char)len, p[2] = (unsigned char)(len >> 8), p[3] = (unsigned char)(len >> 16), p[4] = (unsigned char)(len >> 24);
+  if (len) memcpy(p + 5, data, len);
+  c->out_len += 5 + len;
+  return true;
+}
+
+static void say(struct conn *c, char type, const char *format, ...) __attribute__((format(printf, 3, 4)));
+static void say(struct conn *c, char type, const char *format, ...) {
+  char text[512];
+  va_list args;
+  va_start(args, format);
+  int n = vsnprintf(text, sizeof text, format, args);
+  va_end(args);
+  put(c, type, text, n < 0 ? 0 : (size_t)n >= sizeof text ? sizeof text - 1 : (size_t)n);
+}
+
+/* An error to the module, and the connection is closed once it is written. */
+static void fail(struct conn *c, const char *error, const char *message) {
+  say(c, 'E', "%s %s", error, message);
+  c->closing = true;
+}
+
+static bool tunnel_up(void) {
+  return peer != WIREGUARDIF_INVALID_INDEX && wireguardif_peer_is_up(&wg, peer, NULL, NULL) == ERR_OK;
+}
+
+/* The encrypted packet wireguard-lwip sends to the peer: to the module, which sends it to the endpoint. */
+err_t wireguardif_outer_output(struct pbuf *q) {
+  if (!control || control->dead || control->out_len - control->out_at > CONTROL_BACKLOG) return ERR_MEM;
+  size_t at = control->out_len;
+  if (!put(control, 'P', NULL, 0) || !grow(&control->out, &control->out_cap, control->out_len + q->tot_len)) return ERR_MEM;
+  pbuf_copy_partial(q, control->out + control->out_len, q->tot_len, 0);
+  control->out_len += q->tot_len;
+  unsigned char *p = control->out + at;
+  p[1] = (unsigned char)q->tot_len, p[2] = (unsigned char)(q->tot_len >> 8), p[3] = p[4] = 0;
+  sent_bytes += q->tot_len;
+  return ERR_OK;
+}
+
+/* ---- Configuration ----------------------------------------------------------------------------- */
+
+static bool prefix(const char *text, ip_addr_t *ip, ip_addr_t *mask) {
+  char a[32];
+  int bits = 32;
+  if (sscanf(text, "%31[0-9.]/%d", a, &bits) < 1 || bits < 0 || bits > 32 || !ipaddr_aton(a, ip)) return false;
+  ip4_addr_set_u32(mask, bits ? lwip_htonl(0xffffffffu << (32 - bits)) : 0);
+  return true;
+}
+
+/* Sets the tunnel up from the C frame's lines; NULL, or what was wrong. */
+static const char *configure(char *text) {
+  static char private_key[64], public_key[64];
+  static uint8_t psk[32];
+  bool have_psk = false;
+  ip_addr_t address, netmask, allowed[WIREGUARD_MAX_SRC_IPS], masks[WIREGUARD_MAX_SRC_IPS];
+  int nallowed = 0;
+  int mtu = WIREGUARDIF_MTU, keepalive = 0;
+  ip_addr_set_zero(&address);
+  for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
+    char *value = strchr(line, ' ');
+    if (!value) continue;
+    *value++ = 0;
+    if (!strcmp(line, "private")) snprintf(private_key, sizeof private_key, "%s", value);
+    else if (!strcmp(line, "public")) snprintf(public_key, sizeof public_key, "%s", value);
+    else if (!strcmp(line, "psk")) {
+      size_t n = sizeof psk;
+      if (!wireguard_base64_decode(value, psk, &n) || n != 32) return "the preshared key is not 32 bytes of base64";
+      have_psk = true;
+    } else if (!strcmp(line, "address")) {
+      if (!prefix(value, &address, &netmask)) return "the address is not an IPv4 address with a prefix";
+    } else if (!strcmp(line, "mtu")) mtu = atoi(value);
+    else if (!strcmp(line, "keepalive")) keepalive = atoi(value);
+    else if (!strcmp(line, "allowed")) {
+      if (nallowed == WIREGUARD_MAX_SRC_IPS) return "too many AllowedIPs (64 at most)";
+      if (!prefix(value, &allowed[nallowed], &masks[nallowed])) return "an AllowedIPs entry is not an IPv4 prefix";
+      nallowed++;
+    } else if (!strcmp(line, "endpoint")) {
+      char a[32];
+      int port = 0;
+      if (sscanf(value, "%31[0-9.]:%d", a, &port) != 2 || !ipaddr_aton(a, &endpoint) || port < 1 || port > 65535) return "the endpoint is not an IPv4 address and port";
+      endpoint_port = (u16_t)port;
+    }
+  }
+  if (ip_addr_isany(&address)) return "no IPv4 address for the tunnel";
+  if (!nallowed) return "no AllowedIPs";
+  if (ip_addr_isany(&endpoint)) return "no endpoint";
+  if (mtu < 1280 || mtu > 1420) return "the MTU must be from 1280 to 1420";
+  if (keepalive < 0 || keepalive > 65535) return "the keepalive must be from 0 to 65535 seconds";
+  struct wireguardif_init_data init = { .private_key = private_key, .listen_port = 0, .bind_netif = NULL };
+  ip_addr_t gateway;
+  ip_addr_set_zero(&gateway);
+  if (!netif_add(&wg, ip_2_ip4(&address), ip_2_ip4(&netmask), ip_2_ip4(&gateway), &init, wireguardif_init, ip_input)) return "the private key is not 32 bytes of base64";
+  wg.mtu = (u16_t)mtu;
+  netif_set_default(&wg);
+  netif_set_up(&wg);
+  struct wireguardif_peer p;
+  wireguardif_peer_init(&p);
+  p.public_key = public_key;
+  p.preshared_key = have_psk ? psk : NULL;
+  p.allowed_ip = allowed[0];
+  p.allowed_mask = masks[0];
+  p.endpoint_ip = endpoint;
+  p.endport_port = endpoint_port;
+  p.keep_alive = (u16_t)keepalive;
+  if (wireguardif_add_peer(&wg, &p, &peer) != ERR_OK || peer == WIREGUARDIF_INVALID_INDEX) return "the peer's public key is not 32 bytes of base64";
+  for (int i = 1; i < nallowed; i++) wireguardif_add_allowed_ip(&wg, peer, &allowed[i], &masks[i]);
+  memset(private_key, 0, sizeof private_key);
+  memset(psk, 0, sizeof psk);
+  /* Keeps trying to make a handshake from now on (wireguard-lwip's timer, every 400 ms). */
+  wireguardif_connect(&wg, peer);
+  return NULL;
+}
+
+static void status(struct conn *c) {
+  long long age = -1;
+  if (peer != WIREGUARDIF_INVALID_INDEX) {
+    struct wireguard_device *device = wg.state;
+    struct wireguard_peer *p = peer_lookup_by_peer_index(device, peer);
+    if (p && p->last_session_millis) age = (long long)(u32_t)(sys_now() - p->last_session_millis);
+  }
+  say(c, 'S', "up %d\nhandshake %lld\nsent %llu\nreceived %llu\n", tunnel_up(), age, (unsigned long long)sent_bytes, (unsigned long long)received_bytes);
+}
+
+/* ---- Streams: TCP inside the tunnel ------------------------------------------------------------ */
+
+static void flush_tx(struct conn *c) {
+  if (!c->pcb || c->state != OPEN) return;
+  size_t at = 0;
+  while (at < c->tx_len) {
+    u32_t room = tcp_sndbuf(c->pcb);
+    if (!room || tcp_sndqueuelen(c->pcb) >= TCP_SND_QUEUELEN - 4) break;
+    size_t n = c->tx_len - at;
+    if (n > room) n = room;
+    if (n > 0xffff) n = 0xffff;
+    if (tcp_write(c->pcb, c->tx + at, (u16_t)n, TCP_WRITE_FLAG_COPY) != ERR_OK) break;
+    at += n;
+  }
+  if (at) {
+    memmove(c->tx, c->tx + at, c->tx_len - at);
+    c->tx_len -= at;
+  }
+  if (!c->tx_len && c->tx_fin && !c->shut) {
+    c->shut = true;
+    tcp_shutdown(c->pcb, 0, 1);
+  }
+  tcp_output(c->pcb);
+}
+
+static err_t on_sent(void *arg, struct tcp_pcb *pcb, u16_t len) {
+  (void)pcb, (void)len;
+  flush_tx(arg);
+  return ERR_OK;
+}
+
+static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) {
+  struct conn *c = arg;
+  (void)err;
+  if (!p) { put(c, 'F', NULL, 0); return ERR_OK; }
+  size_t at = c->out_len;
+  if (!put(c, 'D', NULL, 0) || !grow(&c->out, &c->out_cap, c->out_len + p->tot_len)) {
+    /* No memory for it: lwIP keeps it and offers it again. */
+    if (c->out_len > at) c->out_len = at;
+    return ERR_MEM;
+  }
+  pbuf_copy_partial(p, c->out + c->out_len, p->tot_len, 0);
+  c->out_len += p->tot_len;
+  unsigned char *h = c->out + at;
+  h[1] = (unsigned char)p->tot_len, h[2] = (unsigned char)(p->tot_len >> 8), h[3] = h[4] = 0;
+  c->unrecved += p->tot_len;
+  (void)pcb;
+  pbuf_free(p);
+  return ERR_OK;
+}
+
+static void on_err(void *arg, err_t err) {
+  struct conn *c = arg;
+  c->pcb = NULL; /* lwIP has freed it */
+  if (c->state == CONNECTING) fail(c, err == ERR_RST ? "connection-refused" : "timed-out", err == ERR_RST ? "" : "no answer from inside the tunnel");
+  else fail(c, err == ERR_RST ? "connection-reset" : "connection-aborted", "");
+}
+
+static err_t on_connected(void *arg, struct tcp_pcb *pcb, err_t err) {
+  struct conn *c = arg;
+  (void)pcb, (void)err;
+  c->state = OPEN;
+  put(c, 'K', NULL, 0);
+  flush_tx(c);
+  return ERR_OK;
+}
+
+static void start_stream(struct conn *c) {
+  c->pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
+  if (!c->pcb) { fail(c, "too-many", "tunneld has no memory for another connection"); return; }
+  tcp_arg(c->pcb, c);
+  tcp_recv(c->pcb, on_recv);
+  tcp_sent(c->pcb, on_sent);
+  tcp_err(c->pcb, on_err);
+  tcp_nagle_disable(c->pcb);
+  c->state = CONNECTING;
+  err_t e = tcp_connect(c->pcb, &c->ip, c->port, on_connected);
+  if (e != ERR_OK) {
+    tcp_abort(c->pcb);
+    c->pcb = NULL;
+    fail(c, "network-unreachable", "the tunnel's interface would not take it");
+  }
+}
+
+/* ---- Echoes: ICMP inside the tunnel ------------------------------------------------------------ */
+
+static u8_t on_icmp(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *addr) {
+  (void)arg, (void)pcb;
+  if (p->len < IP_HLEN) return 0;
+  const struct ip_hdr *ip = p->payload;
+  u16_t hlen = (u16_t)(IPH_HL(ip) * 4);
+  if (p->len < hlen + sizeof(struct icmp_echo_hdr)) return 0;
+  const struct icmp_echo_hdr *h = (const struct icmp_echo_hdr *)((const u8_t *)p->payload + hlen);
+  if (ICMPH_TYPE(h) != ICMP_ER) return 0;
+  for (int i = 0; i < nconns; i++) {
+    struct conn *c = conns[i];
+    if (c->kind == ECHO && c->state == OPEN && !c->closing && lwip_ntohs(h->id) == c->ident && lwip_ntohs(h->seqno) == c->seq && ip_addr_cmp(addr, &c->ip)) {
+      say(c, 'D', "%llu %u", (unsigned long long)(now_us() - c->sent_us), (unsigned)IPH_TTL(ip));
+      c->closing = true;
+    }
+  }
+  return 0; /* (not taken: lwIP frees it) */
+}
+
+static void send_echo(struct conn *c) {
+  struct pbuf *p = pbuf_alloc(PBUF_IP, (u16_t)(sizeof(struct icmp_echo_hdr) + c->size), PBUF_RAM);
+  if (!p) { fail(c, "too-many", "tunneld has no memory for an echo"); return; }
+  struct icmp_echo_hdr *h = p->payload;
+  ICMPH_TYPE_SET(h, ICMP_ECHO);
+  ICMPH_CODE_SET(h, 0);
+  h->id = lwip_htons(c->ident);
+  h->seqno = lwip_htons(c->seq);
+  h->chksum = 0;
+  for (u16_t i = 0; i < c->size; i++) ((u8_t *)(h + 1))[i] = (u8_t)i;
+  h->chksum = inet_chksum(h, p->len);
+  c->sent_us = now_us();
+  c->state = OPEN;
+  if (raw_sendto(icmp, p, &c->ip) != ERR_OK) fail(c, "network-unreachable", "the tunnel's interface would not take it");
+  pbuf_free(p);
+}
+
+/* ---- The first frame of a connection, and those after it ---------------------------------------- */
+
+static void opened(struct conn *c) {
+  if (c->kind == STREAM) start_stream(c);
+  else send_echo(c);
+}
+
+static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
+  if (c->kind == NEW) {
+    data[len] = 0;
+    if (type == 'C') {
+      if (control) { fail(c, "invalid", "the tunnel is already configured"); return; }
+      const char *why = configure((char *)data);
+      memset(data, 0, len);
+      if (why) { fail(c, "invalid", why); return; }
+      c->kind = CONTROL;
+      control = c;
+      put(c, 'K', NULL, 0);
+      return;
+    }
+    if (!control) { fail(c, "network-down", "the tunnel is not configured"); return; }
+    char a[32];
+    int port = 0, seq = 0, size = 0, timeout = 0;
+    if (type == 'T' && sscanf((char *)data, "%31s %d", a, &port) == 2 && ipaddr_aton(a, &c->ip) && port > 0 && port < 65536) {
+      c->kind = STREAM;
+      c->port = (u16_t)port;
+      c->deadline = now_us() + HANDSHAKE_WAIT_MS * 1000ull;
+    } else if (type == 'I' && sscanf((char *)data, "%31s %d %d %d", a, &seq, &size, &timeout) == 4 && ipaddr_aton(a, &c->ip) && size >= 0 && size <= 1400) {
+      c->kind = ECHO;
+      c->ident = ++next_ident;
+      c->seq = (u16_t)seq;
+      c->size = (u16_t)size;
+      c->deadline = now_us() + (uint64_t)(timeout > 0 ? timeout : 10000) * 1000ull;
+    } else { fail(c, "invalid", "tunneld did not understand what was asked"); return; }
+    c->state = WAITING;
+    if (tunnel_up()) opened(c);
+    return;
+  }
+  if (c->kind == CONTROL) {
+    if (type == 'P' && len) {
+      struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)len, PBUF_RAM);
+      if (!p || len > 0xffff) { if (p) pbuf_free(p); return; }
+      memcpy(p->payload, data, len);
+      received_bytes += len;
+      wireguardif_network_rx(wg.state, NULL, p, &endpoint, endpoint_port);
+    } else if (type == 'S') status(c);
+    return;
+  }
+  if (c->kind == STREAM) {
+    if (type == 'D' && len) {
+      if (!grow(&c->tx, &c->tx_cap, c->tx_len + len)) { fail(c, "too-many", "tunneld has no memory"); return; }
+      memcpy(c->tx + c->tx_len, data, len);
+      c->tx_len += len;
+      flush_tx(c);
+    } else if (type == 'F') {
+      c->tx_fin = true;
+      flush_tx(c);
+    }
+  }
+}
+
+/* Reads what is waiting and acts on each whole frame. False at the end (or an error). */
+static bool take(struct conn *c) {
+  if (!grow(&c->in, &c->in_cap, c->in_len + 65536 + 1)) return false;
+  ssize_t r = read(c->fd, c->in + c->in_len, 65536);
+  if (r < 0) return errno == EAGAIN || errno == EINTR;
+  if (r == 0) return false;
+  c->in_len += (size_t)r;
+  size_t at = 0;
+  while (c->in_len - at >= 5 && !c->dead) {
+    unsigned char *h = c->in + at;
+    size_t len = h[1] | (size_t)h[2] << 8 | (size_t)h[3] << 16 | (size_t)h[4] << 24;
+    if (len > FRAME_LIMIT) return false;
+    if (c->in_len - at < 5 + len) {
+      if (!grow(&c->in, &c->in_cap, at + 5 + len + 1)) return false;
+      break;
+    }
+    /* (A zero after the bytes for the text frames: there is room, as `in` is kept one byte larger.) */
+    unsigned char keep = h[5 + len];
+    frame(c, (char)h[0], h + 5, len);
+    h[5 + len] = keep;
+    at += 5 + len;
+  }
+  memmove(c->in, c->in + at, c->in_len - at);
+  c->in_len -= at;
+  return true;
+}
+
+static void finish(struct conn *c) {
+  if (c->pcb) {
+    tcp_arg(c->pcb, NULL);
+    tcp_recv(c->pcb, NULL);
+    tcp_sent(c->pcb, NULL);
+    tcp_err(c->pcb, NULL);
+    if (tcp_close(c->pcb) != ERR_OK) tcp_abort(c->pcb);
+    c->pcb = NULL;
+  }
+  close(c->fd);
+  if (c->in) memset(c->in, 0, c->in_cap); /* (the configuration may have passed through it) */
+  free(c->in), free(c->out), free(c->tx);
+  if (c == control) {
+    /* The module has finished with the tunnel: so has this program. The next connection starts another. */
+    exit(0);
+  }
+  free(c);
+}
+
+/* Writes what waits for the module; lets TCP take more once it has gone. */
+static void drain(struct conn *c) {
+  while (c->out_at < c->out_len) {
+    ssize_t w = write(c->fd, c->out + c->out_at, c->out_len - c->out_at);
+    if (w < 0) {
+      if (errno == EAGAIN || errno == EINTR) break;
+      c->dead = true;
+      return;
+    }
+    c->out_at += (size_t)w;
+  }
+  if (c->out_at == c->out_len) c->out_at = c->out_len = 0;
+  else if (c->out_at > c->out_cap / 2) {
+    memmove(c->out, c->out + c->out_at, c->out_len - c->out_at);
+    c->out_len -= c->out_at;
+    c->out_at = 0;
+  }
+  if (c->pcb && c->unrecved && c->out_len - c->out_at < TX_HELD) {
+    while (c->unrecved) {
+      u16_t n = c->unrecved > 0xffff ? 0xffff : (u16_t)c->unrecved;
+      tcp_recved(c->pcb, n);
+      c->unrecved -= n;
+    }
+  }
+  if (c->closing && c->out_at == c->out_len) c->dead = true;
+}
+
+int main(void) {
+  const char *fds = getenv("LISTEN_FDS");
+  if (!fds || atoi(fds) < 1) {
+    fputs("tunneld: this is the service Tunnel, started by the Net module through its socket (see *services Tunnel); it is not run by hand\n", stderr);
+    return 2;
+  }
+  signal(SIGPIPE, SIG_IGN);
+  lwip_init();
+  icmp = raw_new(IP_PROTO_ICMP);
+  if (!icmp) return 1;
+  raw_recv(icmp, on_icmp, NULL);
+  fcntl(3, F_SETFL, fcntl(3, F_GETFL) | O_NONBLOCK);
+  struct pollfd polls[MOST_CONNS + 1];
+  for (;;) {
+    int n = 0;
+    bool waiting = false;
+    polls[n++] = (struct pollfd){ .fd = 3, .events = POLLIN };
+    for (int i = 0; i < nconns; i++) {
+      struct conn *c = conns[i];
+      short ev = 0;
+      if (!c->closing && (c->kind != STREAM || c->tx_len < TX_HELD)) ev |= POLLIN;
+      if (c->out_at < c->out_len) ev |= POLLOUT;
+      if (c->state == WAITING || (c->kind == ECHO && c->state == OPEN)) waiting = true;
+      polls[n++] = (struct pollfd){ .fd = c->fd, .events = ev };
+    }
+    u32_t sleep = sys_timeouts_sleeptime();
+    int timeout = waiting ? 20 : sleep == SYS_TIMEOUTS_SLEEPTIME_INFINITE ? -1 : (int)(sleep > 1000 ? 1000 : sleep);
+    if (poll(polls, (nfds_t)n, timeout) < 0 && errno != EINTR) { perror("tunneld: poll"); return 1; }
+    if (polls[0].revents & POLLIN) {
+      int fd;
+      while ((fd = accept(3, NULL, NULL)) >= 0) {
+        struct conn *c = calloc(1, sizeof *c);
+        if (!c || nconns == MOST_CONNS) { free(c); close(fd); continue; }
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+        c->fd = fd;
+        conns[nconns++] = c;
+      }
+    }
+    for (int i = 1; i < n; i++) {
+      struct conn *c = conns[i - 1];
+      if (polls[i].revents & (POLLIN | POLLHUP | POLLERR)) {
+        if (!take(c)) c->dead = true;
+      }
+    }
+    sys_check_timeouts();
+    /* Those waiting for the first handshake go on once it is made, or fail when their time is up; echoes not answered in time fail. */
+    bool up = tunnel_up();
+    uint64_t now = now_us();
+    for (int i = 0; i < nconns; i++) {
+      struct conn *c = conns[i];
+      if (c->dead || c->closing) continue;
+      if (c->state == WAITING && up) opened(c);
+      else if (c->state == WAITING && now > c->deadline) fail(c, "timed-out", "no handshake with the tunnel's peer (is its endpoint reachable through the relay, and are the keys right?)");
+      else if (c->kind == ECHO && c->state == OPEN && now > c->deadline) fail(c, "timed-out", "");
+    }
+    for (int i = 0; i < nconns; i++) drain(conns[i]);
+    for (int i = 0; i < nconns;) {
+      if (conns[i]->dead) {
+        struct conn *c = conns[i];
+        conns[i] = conns[--nconns];
+        finish(c);
+      } else i++;
+    }
+  }
+}

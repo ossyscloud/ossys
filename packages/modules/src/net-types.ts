@@ -1,5 +1,5 @@
-// What the Net module's transports have in common: the relay (net-relay.ts) and the browser
-// alone (net-browser.ts) each carry streams, datagrams, name lookups and echoes this way, so
+// What the Net module's transports have in common: the relay (net-relay.ts), the browser
+// alone (net-browser.ts) and a WireGuard tunnel (net-tunnel.ts) each carry streams, datagrams, name lookups and echoes this way, so
 // that a socket (net.ts) does not know which it is using.
 import type { NetEchoReply, NetError, Result } from "@ossys/abi";
 
@@ -46,7 +46,7 @@ export interface DatagramConn {
 }
 
 export interface Transport {
-  readonly kind: "relay" | "browser";
+  readonly kind: "relay" | "browser" | "tunnel";
   /** Opens a stream. `host` is the name it was looked up by, where known. */
   openStream(remote: Endpoint, events: StreamEvents): Promise<Result<{ conn: StreamConn; local: Endpoint }, NetError>>;
   openDatagram(ipv6: boolean, localPort: number, events: DatagramEvents): Promise<Result<{ conn: DatagramConn; local: Endpoint }, NetError>>;

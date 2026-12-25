@@ -1,0 +1,256 @@
+--- a/src/crypto.h
++++ b/src/crypto.h
+@@ -13,19 +13,13 @@
+ #define wireguard_blake2s_final(ctx,out) blake2s_final(ctx,out)
+ #define wireguard_blake2s(out,outlen,key,keylen,in,inlen) blake2s(out,outlen,key,keylen,in,inlen)
+ 
+-// X25519 IMPLEMENTATION
+-#include "crypto/refc/x25519.h"
+-#define wireguard_x25519(a,b,c)	x25519(a,b,c,1)
+-
+-//#include "crypto/cortex/scalarmult.h"
+-//#define wireguard_x25519(a,b,c)	crypto_scalarmult_curve25519(a,b,c)
+-
+-// CHACHA20POLY1305 IMPLEMENTATION
+-#include "crypto/refc/chacha20poly1305.h"
+-#define wireguard_aead_encrypt(dst,src,srclen,ad,adlen,nonce,key) chacha20poly1305_encrypt(dst,src,srclen,ad,adlen,nonce,key)
+-#define wireguard_aead_decrypt(dst,src,srclen,ad,adlen,nonce,key) chacha20poly1305_decrypt(dst,src,srclen,ad,adlen,nonce,key)
+-#define wireguard_xaead_encrypt(dst,src,srclen,ad,adlen,nonce,key) xchacha20poly1305_encrypt(dst,src,srclen,ad,adlen,nonce,key)
+-#define wireguard_xaead_decrypt(dst,src,srclen,ad,adlen,nonce,key) xchacha20poly1305_decrypt(dst,src,srclen,ad,adlen,nonce,key)
++// OSSys: X25519 and (X)ChaCha20-Poly1305 are Monocypher's (wg-monocypher.h, OSSys's), in place of the reference code.
++#include "wg-monocypher.h"
++#define wireguard_x25519(a,b,c)	wg_x25519(a,b,c)
++#define wireguard_aead_encrypt(dst,src,srclen,ad,adlen,nonce,key) wg_aead_encrypt(dst,src,srclen,ad,adlen,nonce,key)
++#define wireguard_aead_decrypt(dst,src,srclen,ad,adlen,nonce,key) wg_aead_decrypt(dst,src,srclen,ad,adlen,nonce,key)
++#define wireguard_xaead_encrypt(dst,src,srclen,ad,adlen,nonce,key) wg_xaead_encrypt(dst,src,srclen,ad,adlen,nonce,key)
++#define wireguard_xaead_decrypt(dst,src,srclen,ad,adlen,nonce,key) wg_xaead_decrypt(dst,src,srclen,ad,adlen,nonce,key)
+ 
+ 
+ // Endian / unaligned helper macros
+--- a/src/wireguard.c
++++ b/src/wireguard.c
+@@ -327,50 +327,23 @@
+ }
+ 
+ bool wireguard_check_replay(struct wireguard_keypair *keypair, uint64_t seq) {
+-	// Implementation of packet replay window - as per RFC2401
+-	// Adapted from code in Appendix C at https://tools.ietf.org/html/rfc2401
+-	uint64_t diff;
+-	bool result = false;
+-	size_t ReplayWindowSize = sizeof(keypair->replay_bitmap) * CHAR_BIT; // 32 bits
+-
+-	// WireGuard data packet counter starts from 0 but algorithm expects packet numbers to start from 1
+-	seq++;
+-
+-	if (seq != 0) {
+-		if (seq > keypair->replay_counter) {
+-			// new larger sequence number
+-			diff = seq - keypair->replay_counter;
+-			if (diff < ReplayWindowSize) {
+-				// In window
+-				keypair->replay_bitmap <<= diff;
+-				// set bit for this packet
+-				keypair->replay_bitmap |= 1;
+-			} else {
+-				// This packet has a "way larger"
+-				keypair->replay_bitmap = 1;
+-			}
+-			keypair->replay_counter = seq;
+-			// larger is good
+-			result = true;
+-		} else {
+-			diff = keypair->replay_counter - seq;
+-			if (diff < ReplayWindowSize) {
+-				if (keypair->replay_bitmap & ((uint32_t)1 << diff)) {
+-					// already seen
+-				} else {
+-					// mark as seen
+-					keypair->replay_bitmap |= ((uint32_t)1 << diff);
+-					// out of order but good
+-					result = true;
+-				}
+-			} else {
+-				// too old or wrapped
+-			}
+-		}
+-	} else {
+-		// first == 0 or wrapped
+-	}
+-	return result;
++	// OSSys: RFC 6479's sliding window (as Linux's WireGuard has it): a ring of 64-bit words, the newest counter's word
++	// last; a counter more than WIREGUARD_REPLAY_WINDOW behind the newest is refused, as is one seen before.
++	const uint64_t words = WIREGUARD_REPLAY_WORDS;
++	uint64_t index = seq >> 6, current = keypair->replay_counter >> 6;
++	uint64_t bit = (uint64_t)1 << (seq & 63);
++	if (seq >= REJECT_AFTER_MESSAGES) return false;
++	if (seq + WIREGUARD_REPLAY_WINDOW < keypair->replay_counter) return false;
++	if (seq > keypair->replay_counter) {
++		uint64_t diff = index - current;
++		if (diff > words) diff = words;
++		for (uint64_t i = 1; i <= diff; i++) keypair->replay_bitmap[(current + i) % words] = 0;
++		keypair->replay_counter = seq;
++	}
++	uint64_t *word = &keypair->replay_bitmap[index % words];
++	if (*word & bit) return false;
++	*word |= bit;
++	return true;
+ }
+ 
+ struct wireguard_keypair *get_peer_keypair_for_idx(struct wireguard_peer *peer, uint32_t idx) {
+@@ -510,7 +483,7 @@
+ 		wireguard_kdf2(new_keypair.receiving_key, new_keypair.sending_key, handshake->chaining_key, NULL, 0);
+ 	}
+ 
+-	new_keypair.replay_bitmap = 0;
++	memset(new_keypair.replay_bitmap, 0, sizeof(new_keypair.replay_bitmap));
+ 	new_keypair.replay_counter = 0;
+ 
+ 	new_keypair.last_tx = 0;
+--- a/src/wireguard.h
++++ b/src/wireguard.h
+@@ -71,6 +71,10 @@
+ #define REKEY_TIMEOUT				(5)
+ #define KEEPALIVE_TIMEOUT			(10)
+ 
++// OSSys: the replay window, in counters (a multiple of 64), and one word more for the ring (RFC 6479).
++#define WIREGUARD_REPLAY_WINDOW		(8192)
++#define WIREGUARD_REPLAY_WORDS		(WIREGUARD_REPLAY_WINDOW / 64 + 1)
++
+ struct wireguard_keypair {
+ 	bool valid;
+ 	bool initiator; // Did we initiate this session (send the initiation packet rather than sending the response packet)
+@@ -86,7 +90,9 @@
+ 	uint32_t last_tx;
+ 	uint32_t last_rx;
+ 
+-	uint32_t replay_bitmap;
++	// OSSys: RFC 6479's window of WIREGUARD_REPLAY_WINDOW counters (in place of RFC 2401's 32), as Linux's: through
++	// a relay, packets more than 32 behind are ordinary, and dropping them as replays stalls TCP inside the tunnel.
++	uint64_t replay_bitmap[WIREGUARD_REPLAY_WORDS];
+ 	uint64_t replay_counter;
+ 
+ 	uint32_t local_index; // This is the index we generated for our end
+--- a/src/wireguardif.c
++++ b/src/wireguardif.c
+@@ -78,13 +78,18 @@
+ 
+ static err_t wireguardif_peer_output(struct netif *netif, struct pbuf *q, struct wireguard_peer *peer) {
+ 	struct wireguard_device *device = (struct wireguard_device *)netif->state;
+-	// Send to last know port, not the connect port
+-	//TODO: Support DSCP and ECN - lwip requires this set on PCB globally, not per packet
+-	return udp_sendto(device->udp_pcb, q, &peer->ip, peer->port);
++	// OSSys: the encrypted packet goes to the program that carries it (tunneld hands it to the Net module), never to
++	// a UDP socket of lwIP's: the only interface here is this one, inside the tunnel.
++	LWIP_UNUSED_ARG(device);
++	LWIP_UNUSED_ARG(peer);
++	return wireguardif_outer_output(q);
+ }
+ 
+ static err_t wireguardif_device_output(struct wireguard_device *device, struct pbuf *q, const ip4_addr_t *ipaddr, u16_t port) {
+-	return udp_sendto(device->udp_pcb, q, ipaddr, port);
++	LWIP_UNUSED_ARG(device);
++	LWIP_UNUSED_ARG(ipaddr);
++	LWIP_UNUSED_ARG(port);
++	return wireguardif_outer_output(q);
+ }
+ 
+ static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr, struct wireguard_peer *peer) {
+@@ -750,6 +755,16 @@
+ }
+ 
+ 
++// OSSys: another allowed ip/netmask for a peer (a configuration's AllowedIPs may list many).
++err_t wireguardif_add_allowed_ip(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, const ip_addr_t *mask) {
++	struct wireguard_peer *peer;
++	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
++	if ((result == ERR_OK) && !peer_add_ip(peer, *ip, *mask)) {
++		result = ERR_MEM;
++	}
++	return result;
++}
++
+ err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t *peer_index) {
+ 	LWIP_ASSERT("netif != NULL", (netif != NULL));
+ 	LWIP_ASSERT("state != NULL", (netif->state != NULL));
+@@ -939,17 +954,17 @@
+ 		if (wireguard_base64_decode(init_data->private_key, private_key, &private_key_len)
+ 				&& (private_key_len == WIREGUARD_PRIVATE_KEY_LEN)) {
+ 
+-			udp = udp_new();
+-
+-			if (udp) {
+-				result = udp_bind(udp, IP_ADDR_ANY, init_data->listen_port); // Note this listens on all interfaces! Really just want the passed netif
+-				if (result == ERR_OK) {
++			// OSSys: no UDP socket of lwIP's (packets come and go through wireguardif_network_rx and
++			// wireguardif_outer_output): one bound inside the tunnel would take a datagram to that port as WireGuard's.
++			udp = NULL;
++			LWIP_UNUSED_ARG(init_data->listen_port);
++
++			{
++				result = ERR_OK;
++				{
+ 					device = (struct wireguard_device *)mem_calloc(1, sizeof(struct wireguard_device));
+ 					if (device) {
+ 						device->netif = netif;
+-						if (init_data->bind_netif) {
+-							udp_bind_netif(udp, init_data->bind_netif);
+-						}
+ 						device->udp_pcb = udp;
+ 						// Per-wireguard netif/device setup
+ 						if (wireguard_device_init(device, private_key)) {
+@@ -968,8 +983,6 @@
+ 							// NETIF_FLAG_LINK_UP is automatically set/cleared when at least one peer is connected
+ 							netif->flags = 0;
+ 
+-							udp_recv(udp, wireguardif_network_rx, device);
+-
+ 							// Start a periodic timer for this wireguard device
+ 							sys_timeout(WIREGUARDIF_TIMER_MSECS, wireguardif_tmr, device);
+ 
+@@ -977,19 +990,12 @@
+ 						} else {
+ 							mem_free(device);
+ 							device = NULL;
+-							udp_remove(udp);
+ 							result = ERR_ARG;
+ 						}
+ 					} else {
+-						udp_remove(udp);
+ 						result = ERR_MEM;
+ 					}
+-				} else {
+-					udp_remove(udp);
+ 				}
+-
+-			} else {
+-				result = ERR_MEM;
+ 			}
+ 		} else {
+ 			result = ERR_ARG;
+--- a/src/wireguardif.h
++++ b/src/wireguardif.h
+@@ -116,6 +116,12 @@
+  *
+  */
+ 
++// OSSys: sends an encrypted packet to the peer (it must not free q); the program provides it.
++err_t wireguardif_outer_output(struct pbuf *q);
++
++// OSSys: another allowed ip/netmask for the given peer.
++err_t wireguardif_add_allowed_ip(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, const ip_addr_t *mask);
++
+ // Initialise a new WireGuard network interface (netif)
+ err_t wireguardif_init(struct netif *netif);
+ 
+--- a/src/wireguard-platform.h
++++ b/src/wireguard-platform.h
+@@ -39,7 +39,8 @@
+ 
+ // Peers are allocated statically inside the device structure to avoid malloc
+ #define WIREGUARD_MAX_PEERS 1
+-#define WIREGUARD_MAX_SRC_IPS 2
++// OSSys: a provider's configuration may list dozens of AllowedIPs.
++#define WIREGUARD_MAX_SRC_IPS 64
+ 
+ // Per device limit on accepting (valid) initiation requests - per peer
+ #define MAX_INITIATIONS_PER_SECOND	(2)

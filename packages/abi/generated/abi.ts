@@ -2957,6 +2957,66 @@ export interface SystemSupervisorImpl {
   run(terminal: FsDescriptor, caller: Caller): MaybePromise<number>;
 }
 
+// ---- ossys:tunnel/tunnel@0.1.0 -------------------------------------------------------
+
+/** An address and its prefix length (IPv4: 4 bytes, IPv6: 16). */
+export interface TunnelPrefix {
+  ip: Uint8Array;
+  bits: number;
+}
+const T_tunnel_tunnel_prefix: TypeDesc = { k: "record", fields: [["ip", { k: "list", t: "u8" }], ["bits", "u8"]], name: "prefix" };
+
+/** A configuration, as a standard WireGuard .conf has it (one [Interface], one [Peer]). Keys are 32 bytes each. */
+export interface TunnelTunnelConfig {
+  privateKey: Uint8Array;
+  addresses: TunnelPrefix[];
+  dns: Uint8Array[];
+  mtu: number;
+  publicKey: Uint8Array;
+  presharedKey: Uint8Array;
+  endpoint: string;
+  allowedIps: TunnelPrefix[];
+  keepalive: number;
+}
+const T_tunnel_tunnel_tunnel_config: TypeDesc = { k: "record", fields: [["privateKey", { k: "list", t: "u8" }], ["addresses", { k: "list", t: T_tunnel_tunnel_prefix }], ["dns", { k: "list", t: { k: "list", t: "u8" } }], ["mtu", "u16"], ["publicKey", { k: "list", t: "u8" }], ["presharedKey", { k: "list", t: "u8" }], ["endpoint", "string"], ["allowedIps", { k: "list", t: T_tunnel_tunnel_prefix }], ["keepalive", "u16"]], name: "tunnel-config" };
+
+/** How the tunnel stands. */
+export interface TunnelTunnelStatus {
+  state: string;
+  endpoint: string;
+  handshakeAgeMs: bigint;
+  sent: bigint;
+  received: bigint;
+  allowedIps: string[];
+  dns: string[];
+  message: string;
+}
+const T_tunnel_tunnel_tunnel_status: TypeDesc = { k: "record", fields: [["state", "string"], ["endpoint", "string"], ["handshakeAgeMs", "s64"], ["sent", "u64"], ["received", "u64"], ["allowedIps", { k: "list", t: "string" }], ["dns", { k: "list", t: "string" }], ["message", "string"]], name: "tunnel-status" };
+
+/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. What the browser itself carries (http-request, WebSockets the browser opens) never goes through it. A package of its own, so that ossys:net's version is not moved by it. Granted only to Configure and /bin/tunnel (it is a privileged interface): it takes a private key. */
+export interface TunnelTunnel extends Handle {
+  /** Sets the configuration (in place of any before) and turns the tunnel on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
+  setConfig(config: TunnelTunnelConfig): Result<void, string>;
+  setConfigAsync(config: TunnelTunnelConfig): Promise<Result<void, string>>;
+  /** Forgets the configuration: no address is routed through a tunnel any more. */
+  clear(): void;
+  clearAsync(): Promise<void>;
+  /** Turns a configured tunnel on (and makes the handshake now) or off (addresses in AllowedIPs go as they would without a tunnel, as when a VPN is disconnected). */
+  setOn(on: boolean): Result<void, string>;
+  setOnAsync(on: boolean): Promise<Result<void, string>>;
+  status(): TunnelTunnelStatus;
+  statusAsync(): Promise<TunnelTunnelStatus>;
+}
+export interface TunnelTunnelImpl {
+  /** Sets the configuration (in place of any before) and turns the tunnel on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
+  setConfig(config: TunnelTunnelConfig, caller: Caller): MaybePromise<Result<void, string>>;
+  /** Forgets the configuration: no address is routed through a tunnel any more. */
+  clear(caller: Caller): MaybePromise<void>;
+  /** Turns a configured tunnel on (and makes the handshake now) or off (addresses in AllowedIPs go as they would without a tunnel, as when a VPN is disconnected). */
+  setOn(on: boolean, caller: Caller): MaybePromise<Result<void, string>>;
+  status(caller: Caller): MaybePromise<TunnelTunnelStatus>;
+}
+
 // ---- ossys:desktop/windows@0.1.0 -----------------------------------------------------
 
 /** One window, as the desktop has it now. */
@@ -3649,6 +3709,17 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
+  "ossys:tunnel/tunnel@0.1.0": {
+    id: "ossys:tunnel/tunnel@0.1.0",
+    funcs: [
+      { name: "set-config", js: "setConfig", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
+      { name: "clear", js: "clear", params: [], result: null, names: [] },
+      { name: "set-on", js: "setOn", params: ["bool"], result: { k: "result", ok: null, err: "string" }, names: ["on"] },
+      { name: "status", js: "status", params: [], result: T_tunnel_tunnel_tunnel_status, names: [] },
+    ],
+    resources: {
+    },
+  },
   "ossys:desktop/windows@0.1.0": {
     id: "ossys:desktop/windows@0.1.0",
     funcs: [
@@ -3887,6 +3958,9 @@ export interface InterfaceMap {
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
   "ossys:system/supervisor@1": SystemSupervisor;
+  "ossys:tunnel/tunnel@0.1.0": TunnelTunnel;
+  "ossys:tunnel/tunnel@0.0": TunnelTunnel;
+  "ossys:tunnel/tunnel@0.1": TunnelTunnel;
   "ossys:desktop/windows@0.1.0": DesktopWindows;
   "ossys:desktop/windows@0.0": DesktopWindows;
   "ossys:desktop/windows@0.1": DesktopWindows;
@@ -3920,5 +3994,6 @@ export interface ImplMap {
   "ossys:sync/ipc@0.6.0": SyncIpcImpl;
   "ossys:system/env@1.1.0": SystemEnvImpl;
   "ossys:system/supervisor@1.1.0": SystemSupervisorImpl;
+  "ossys:tunnel/tunnel@0.1.0": TunnelTunnelImpl;
   "ossys:desktop/windows@0.1.0": DesktopWindowsImpl;
 }

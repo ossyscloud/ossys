@@ -573,6 +573,16 @@ INTERFACES = {
         "resources": {
         },
     },
+    "ossys:tunnel/tunnel@0.1.0": {
+        "funcs": {
+            "set_config": ("set-config", [("record", [("private_key", ("list", "u8")), ("addresses", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("dns", ("list", ("list", "u8"))), ("mtu", "u16"), ("public_key", ("list", "u8")), ("preshared_key", ("list", "u8")), ("endpoint", "string"), ("allowed_ips", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("keepalive", "u16")])], ("result", None, "string")),
+            "clear": ("clear", [], None),
+            "set_on": ("set-on", ["bool"], ("result", None, "string")),
+            "status": ("status", [], ("record", [("state", "string"), ("endpoint", "string"), ("handshake_age_ms", "s64"), ("sent", "u64"), ("received", "u64"), ("allowed_ips", ("list", "string")), ("dns", ("list", "string")), ("message", "string")])),
+        },
+        "resources": {
+        },
+    },
     "ossys:desktop/windows@0.1.0": {
         "funcs": {
             "list": ("list", [], ("list", ("record", [("id", "u32"), ("title", "string"), ("task", "string"), ("kind", "string"), ("sprite", "string"), ("workspace", "s32"), ("iconised", "bool"), ("focused", "bool"), ("group", "u32"), ("front", "bool"), ("x", "s32"), ("y", "s32"), ("width", "u32"), ("height", "u32"), ("z", "s32")]))),

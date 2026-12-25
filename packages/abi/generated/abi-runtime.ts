@@ -126,6 +126,9 @@ const T_sync_ipc_set_state: TypeDesc = { k: "record", fields: [["perm", T_sync_i
 const T_sync_ipc_semaphore_state: TypeDesc = { k: "record", fields: [["value", "u32"], ["pid", "s32"], ["ncount", "u32"], ["zcount", "u32"]], name: "semaphore-state" };
 const T_sync_ipc_semaphore_op: TypeDesc = { k: "record", fields: [["num", "u16"], ["op", "s16"], ["flags", "s16"]], name: "semaphore-op" };
 const T_sync_ipc_queue_attributes: TypeDesc = { k: "record", fields: [["maxmsg", "u32"], ["msgsize", "u32"], ["curmsgs", "u32"]], name: "queue-attributes" };
+const T_tunnel_tunnel_prefix: TypeDesc = { k: "record", fields: [["ip", { k: "list", t: "u8" }], ["bits", "u8"]], name: "prefix" };
+const T_tunnel_tunnel_tunnel_config: TypeDesc = { k: "record", fields: [["privateKey", { k: "list", t: "u8" }], ["addresses", { k: "list", t: T_tunnel_tunnel_prefix }], ["dns", { k: "list", t: { k: "list", t: "u8" } }], ["mtu", "u16"], ["publicKey", { k: "list", t: "u8" }], ["presharedKey", { k: "list", t: "u8" }], ["endpoint", "string"], ["allowedIps", { k: "list", t: T_tunnel_tunnel_prefix }], ["keepalive", "u16"]], name: "tunnel-config" };
+const T_tunnel_tunnel_tunnel_status: TypeDesc = { k: "record", fields: [["state", "string"], ["endpoint", "string"], ["handshakeAgeMs", "s64"], ["sent", "u64"], ["received", "u64"], ["allowedIps", { k: "list", t: "string" }], ["dns", { k: "list", t: "string" }], ["message", "string"]], name: "tunnel-status" };
 const T_desktop_windows_window_info: TypeDesc = { k: "record", fields: [["id", "u32"], ["title", "string"], ["task", "string"], ["kind", "string"], ["sprite", "string"], ["workspace", "s32"], ["iconised", "bool"], ["focused", "bool"], ["group", "u32"], ["front", "bool"], ["x", "s32"], ["y", "s32"], ["width", "u32"], ["height", "u32"], ["z", "s32"]], name: "window-info" };
 export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
   "ossys:audio/output@0.1.0": {
@@ -710,6 +713,17 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     id: "ossys:system/supervisor@1.1.0",
     funcs: [
       { name: "run", js: "run", params: [{ k: "borrow", res: "ossys:fs/types@0.9.0#descriptor" }], result: "s32", names: ["terminal"] },
+    ],
+    resources: {
+    },
+  },
+  "ossys:tunnel/tunnel@0.1.0": {
+    id: "ossys:tunnel/tunnel@0.1.0",
+    funcs: [
+      { name: "set-config", js: "setConfig", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
+      { name: "clear", js: "clear", params: [], result: null, names: [] },
+      { name: "set-on", js: "setOn", params: ["bool"], result: { k: "result", ok: null, err: "string" }, names: ["on"] },
+      { name: "status", js: "status", params: [], result: T_tunnel_tunnel_tunnel_status, names: [] },
     ],
     resources: {
     },

@@ -32,7 +32,10 @@
 //
 // It also keeps what sign-in pages send back to OSSys's own /oauth/callback.html, for the program that
 // chose its state (net-redirect.ts).
-import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result } from "@ossys/abi";
+//
+// A WireGuard tunnel (ossys:tunnel, ADR 0114) carries what is sent to the peer's AllowedIPs, once one is set:
+// net-tunnel.ts, loaded only then. Until then `net.tunnel` is null, and testing it is all it costs.
+import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result, type TunnelTunnelStatus } from "@ossys/abi";
 import type { ModuleDefinition, NetPort } from "@ossys/kernel";
 import { Browser, RELAY_NEEDED } from "./net-browser.ts";
 import { buildAnswer, parseQuery, RCODE, TYPE } from "./net-dns.ts";
@@ -40,6 +43,7 @@ import { clearKept, findKept, forgetShared, keepResponse, keepWanted } from "./n
 import { createLocal } from "./net-local.ts";
 import { Redirects } from "./net-redirect.ts";
 import { Relay, type SiteTicket } from "./net-relay.ts";
+import type { Tunnel } from "./net-tunnel.ts";
 import { browserWebSocket, checkWebSocket, WebSocket, type WsConn } from "./net-websocket.ts";
 import { DNS_ADDRESS, ERROR_TEXT, formatIp, isAny, localName, parseIp, sameIp, type DatagramConn, type Endpoint, type StreamConn, type Transport } from "./net-types.ts";
 
@@ -155,6 +159,8 @@ export class Net {
   readonly #udp = new Map<number, Map<string, Hear>>();
   #nextUdp = 32768;
   readonly #off = new Set<string>();
+  /** The WireGuard tunnel, while one is set (net-tunnel.ts). */
+  tunnel: Tunnel | null = null;
 
   constructor(port: NetPort | undefined, options: () => [string, string][], log: (message: string) => void, local: NetLocalImpl) {
     this.#port = port;
@@ -312,9 +318,15 @@ export class Net {
   }
 
   async echo(host: string, sequence: number, size: number, timeoutMs: number) {
+    const ip = parseIp(host);
+    if (this.tunnel) {
+      // (A name is looked up first: if it is in AllowedIPs the echo goes through the tunnel, never outside it.)
+      const found = ip ? ok([unmap(ip)]) : await this.resolve(host, 0);
+      const to = found.ok ? found.value.find((a) => this.tunnel!.routes(a)) : undefined;
+      if (to) return this.tunnel.echo(host, to, sequence, size, timeoutMs);
+    }
     const t = await this.transport();
     if (!t.ok) return t;
-    const ip = parseIp(host);
     if (t.value.kind === "relay" && t.value.icmp) return t.value.echo(host, ip ? unmap(ip) : null, sequence, size, timeoutMs);
     if (this.config.mode === "Relay only") return err<NetError>("not-supported");
     return this.browser!.echo(host, ip, sequence, size, timeoutMs);
@@ -572,6 +584,7 @@ export class Socket implements NetSocketImpl {
     void (async () => {
       let r: Result<{ conn: StreamConn; local: Endpoint }, NetError>;
       if (sameIp(to.ip, DNS_ADDRESS)) r = err("connection-refused"); // DNS here is datagrams only
+      else if (this.#net.tunnel?.routes(to.ip)) r = await this.#net.tunnel.openStream(to, events);
       else {
         const t = await this.#net.transport();
         r = t.ok ? await t.value.openStream(to, events) : t;
@@ -636,6 +649,7 @@ export class Socket implements NetSocketImpl {
       }
       return ok(data.length);
     }
+    if (this.#net.tunnel?.routes(to.ip)) return this.#net.tunnel.sendDatagram();
     if (data.length > 65507) return err("message-size");
     if (!this.#local && !this.#claim(new Uint8Array(this.ipv6 ? 16 : 4), 0)) return err("address-in-use");
     const loop = isLoopback(to.ip) || isAny(to.ip);
@@ -931,6 +945,9 @@ const FORBIDDEN_REQUEST = new Set(["host", "connection", "content-length", "tran
 /** A body from bytes in hand. */
 const bodyOf = (bytes: Uint8Array) => new Body(new Response(bytes as Uint8Array<ArrayBuffer>).body!.getReader()) as unknown as NetHttpBody;
 
+let tunnelLoading: Promise<typeof import("./net-tunnel.ts")> | null = null;
+const NO_TUNNEL: TunnelTunnelStatus = { state: "none", endpoint: "", handshakeAgeMs: -1n, sent: 0n, received: 0n, allowedIps: [], dns: [], message: "" };
+
 /** This site's own host name, as the kernel's worker names it in Net's boot arguments (`site=`), else where this worker was loaded from. */
 let site = "";
 /** Whether `u` is this site's own host: its cookies are the site's whatever the port. */
@@ -941,8 +958,8 @@ function ownHost(u: URL): boolean {
 
 export default {
   manifest: {
-    title: "Net", version: "0.5.7", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2"],
+    title: "Net", version: "0.6.0", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.1.0"], grantOnly: ["ossys:tunnel/tunnel@0.1.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   init(ctx, args = "") {
@@ -1007,12 +1024,25 @@ export default {
         if (timer !== undefined) clearTimeout(timer);
       }
     };
+    const tunnelCode = () => (tunnelLoading ??= import("./net-tunnel.ts"));
     return {
       exports: {
         "ossys:net/local@0.5.0": local,
+        "ossys:tunnel/tunnel@0.1.0": {
+          setConfig: async (config) => {
+            const t = (await tunnelCode()).Tunnel.make(config, net, local);
+            if (typeof t === "string") return err(t);
+            net.tunnel?.close();
+            net.tunnel = t;
+            return ok(undefined);
+          },
+          clear: () => { net.tunnel?.close(); net.tunnel = null; },
+          setOn: (on) => (net.tunnel ? net.tunnel.setOn(on) : err("no tunnel is set")),
+          status: () => net.tunnel?.status() ?? NO_TUNNEL,
+        },
         "ossys:net/network@0.5.0": {
           createSocket: async (ipv6, kind) => {
-            if (kind === "icmp") {
+            if (kind === "icmp" && !net.tunnel) {
               const t = await net.transport();
               if (!t.ok || !t.value.icmp) {
                 net.say(`ICMP ${t.ok && t.value.kind === "relay" ? "is not allowed by the relay's system (its WELCOME has no \"icmp\")" : RELAY_NEEDED}`);
@@ -1038,7 +1068,7 @@ export default {
         await out.write(`${s.message}\n`);
         return 0;
       },
-      final() { net.close(); redirects.close(); },
+      final() { net.tunnel?.close(); net.close(); redirects.close(); },
     };
   },
 } satisfies ModuleDefinition;

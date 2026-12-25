@@ -1,0 +1,8 @@
+{
+  "name": "Tunnel",
+  "version": "0.1.0",
+  "program": "/bin/tunneld",
+  "provides": ["unix:@ossys-tunnel"],
+  "start": "demand",
+  "restart": "on-failure"
+}

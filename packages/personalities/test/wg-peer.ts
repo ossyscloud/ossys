@@ -1,0 +1,348 @@
+// A WireGuard peer for tests (ADR 0114), in Node: the responder's side of the handshake (Noise IKpsk2, as the
+// WireGuard paper and wireguard.com/protocol give it) on Node's OpenSSL (X25519, ChaCha20-Poly1305) and a BLAKE2s of
+// its own (RFC 7693: Node has no keyed BLAKE2s, which mac1 is), so a different implementation from tunneld's; and
+// inside the tunnel at `inner` the least of IPv4: ICMP echo, a UDP echo and a TCP echo on port 7 (in order only,
+// sent again from the first byte not acknowledged after 300 ms). Test code only.
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createSocket, type Socket } from "node:dgram";
+
+// ---- BLAKE2s (RFC 7693), HMAC and the KDF over it -------------------------------------------------
+
+const IV = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+const SIGMA = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3], [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4], [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8], [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13], [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9], [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11], [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10], [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5], [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]];
+const rotr = (x: number, n: number) => ((x >>> n) | (x << (32 - n))) >>> 0;
+
+/** BLAKE2s with an `outLen`-byte result, keyed if `key` is not empty. */
+export function blake2s(outLen: number, key: Uint8Array, data: Uint8Array): Uint8Array {
+  const h = IV.slice();
+  h[0] = (h[0]! ^ 0x01010000 ^ (key.length << 8) ^ outLen) >>> 0;
+  const input = key.length ? Buffer.concat([Buffer.alloc(64, 0).fill(Buffer.from(key), 0, key.length), data]) : Buffer.from(data);
+  const blocks = Math.max(1, Math.ceil(input.length / 64));
+  for (let b = 0; b < blocks; b++) {
+    const last = b === blocks - 1;
+    const block = Buffer.alloc(64);
+    input.copy(block, 0, b * 64, Math.min(input.length, b * 64 + 64));
+    const m = Array.from({ length: 16 }, (_, i) => block.readUInt32LE(i * 4));
+    const t = last ? input.length : (b + 1) * 64;
+    const v = [...h, ...IV];
+    v[12] = (v[12]! ^ t) >>> 0;
+    if (last) v[14] = ~v[14]! >>> 0;
+    const g = (a: number, bb: number, c: number, d: number, x: number, y: number) => {
+      v[a] = (v[a]! + v[bb]! + x) >>> 0; v[d] = rotr(v[d]! ^ v[a]!, 16);
+      v[c] = (v[c]! + v[d]!) >>> 0; v[bb] = rotr(v[bb]! ^ v[c]!, 12);
+      v[a] = (v[a]! + v[bb]! + y) >>> 0; v[d] = rotr(v[d]! ^ v[a]!, 8);
+      v[c] = (v[c]! + v[d]!) >>> 0; v[bb] = rotr(v[bb]! ^ v[c]!, 7);
+    };
+    for (const s of SIGMA) {
+      g(0, 4, 8, 12, m[s[0]!]!, m[s[1]!]!); g(1, 5, 9, 13, m[s[2]!]!, m[s[3]!]!); g(2, 6, 10, 14, m[s[4]!]!, m[s[5]!]!); g(3, 7, 11, 15, m[s[6]!]!, m[s[7]!]!);
+      g(0, 5, 10, 15, m[s[8]!]!, m[s[9]!]!); g(1, 6, 11, 12, m[s[10]!]!, m[s[11]!]!); g(2, 7, 8, 13, m[s[12]!]!, m[s[13]!]!); g(3, 4, 9, 14, m[s[14]!]!, m[s[15]!]!);
+    }
+    for (let i = 0; i < 8; i++) h[i] = (h[i]! ^ v[i]! ^ v[i + 8]!) >>> 0;
+  }
+  const out = Buffer.alloc(32);
+  h.forEach((w, i) => out.writeUInt32LE(w, i * 4));
+  return out.subarray(0, outLen);
+}
+
+const cat = (...p: Uint8Array[]) => Buffer.concat(p);
+const HASH = (...p: Uint8Array[]) => new Uint8Array(createHash("blake2s256").update(cat(...p)).digest());
+const MAC = (key: Uint8Array, data: Uint8Array) => blake2s(16, key, data);
+function HMAC(key: Uint8Array, data: Uint8Array): Uint8Array {
+  const k = Buffer.alloc(64);
+  Buffer.from(key).copy(k);
+  const pad = (c: number) => Buffer.from(k.map((b) => b ^ c));
+  return HASH(pad(0x5c), HASH(pad(0x36), data));
+}
+function KDF(n: number, key: Uint8Array, input: Uint8Array): Uint8Array[] {
+  const t0 = HMAC(key, input);
+  const out: Uint8Array[] = [];
+  let prev: Uint8Array = new Uint8Array(0);
+  for (let i = 1; i <= n; i++) { prev = HMAC(t0, cat(prev, Uint8Array.of(i))); out.push(prev); }
+  return out;
+}
+
+// ---- X25519 and the AEAD, Node's ---------------------------------------------------------------
+
+export interface KeyPair { privateKey: Uint8Array; publicKey: Uint8Array }
+export function keyPair(): KeyPair {
+  const { privateKey, publicKey } = generateKeyPairSync("x25519");
+  return { privateKey: Buffer.from(privateKey.export({ format: "jwk" }).d!, "base64url"), publicKey: Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url") };
+}
+function DH(priv: Uint8Array, pub: Uint8Array): Uint8Array {
+  const privateKey = createPrivateKey({ key: cat(Buffer.from("302e020100300506032b656e04220420", "hex"), priv), format: "der", type: "pkcs8" });
+  const publicKey = createPublicKey({ key: cat(Buffer.from("302a300506032b656e032100", "hex"), pub), format: "der", type: "spki" });
+  return new Uint8Array(diffieHellman({ privateKey, publicKey }));
+}
+const nonce = (counter: bigint) => { const n = Buffer.alloc(12); n.writeBigUInt64LE(counter, 4); return n; };
+function seal(key: Uint8Array, counter: bigint, plain: Uint8Array, ad: Uint8Array): Uint8Array {
+  const c = createCipheriv("chacha20-poly1305", key, nonce(counter), { authTagLength: 16 });
+  c.setAAD(ad, { plaintextLength: plain.length });
+  return cat(c.update(plain), c.final(), c.getAuthTag());
+}
+function open(key: Uint8Array, counter: bigint, sealed: Uint8Array, ad: Uint8Array): Uint8Array | null {
+  if (sealed.length < 16) return null;
+  try {
+    const d = createDecipheriv("chacha20-poly1305", key, nonce(counter), { authTagLength: 16 });
+    d.setAAD(ad, { plaintextLength: sealed.length - 16 });
+    d.setAuthTag(sealed.subarray(sealed.length - 16));
+    return cat(d.update(sealed.subarray(0, sealed.length - 16)), d.final());
+  } catch { return null; }
+}
+
+// ---- The peer ----------------------------------------------------------------------------------
+
+const CONSTRUCTION = new TextEncoder().encode("Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s");
+const IDENTIFIER = new TextEncoder().encode("WireGuard v1 zx2c4 Jason@zx2c4.com");
+const LABEL_MAC1 = new TextEncoder().encode("mac1----");
+
+interface Session { local: number; remote: number; send: Uint8Array; recv: Uint8Array; sent: bigint; confirmed: boolean }
+interface Tcb { rport: number; rcvNxt: number; dataStart: number; sndNxt: number; sndWnd: number; shift: number; buf: Buffer; finRecv: boolean; finSeq: number | null; progress: number }
+
+const seqLt = (a: number, b: number) => ((a - b) | 0) < 0;
+function checksum(...parts: Uint8Array[]): number {
+  const b = cat(...parts);
+  let sum = 0;
+  for (let i = 0; i + 1 < b.length; i += 2) sum += (b[i]! << 8) | b[i + 1]!;
+  if (b.length & 1) sum += b[b.length - 1]! << 8;
+  while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+  return ~sum & 0xffff;
+}
+
+export class WgPeer {
+  readonly keys = keyPair();
+  readonly inner: Uint8Array;
+  /** What it has seen: handshakes made, keepalives, echoes answered, TCP connections, and every inner destination. */
+  readonly seen = { handshakes: 0, keepalives: 0, echoes: 0, connections: 0, destinations: new Set<string>() };
+  readonly #socket: Socket;
+  readonly #initiator: Uint8Array;
+  readonly #psk: Uint8Array;
+  #sessions: Session[] = [];
+  #to: { address: string; port: number } | null = null;
+  readonly #tcbs = new Map<number, Tcb>();
+  readonly #timer: ReturnType<typeof setInterval>;
+  port = 0;
+
+  constructor(initiatorPublic: Uint8Array, inner: string, psk: Uint8Array = new Uint8Array(32)) {
+    this.#initiator = initiatorPublic;
+    this.#psk = psk;
+    this.inner = Uint8Array.from(inner.split(".").map(Number));
+    this.#socket = createSocket("udp4");
+    this.#socket.on("message", (m, from) => this.#packet(new Uint8Array(m), from));
+    this.#timer = setInterval(() => this.#resend(), 100);
+  }
+
+  async start(): Promise<number> {
+    await new Promise<void>((r) => this.#socket.bind(0, "127.0.0.1", r));
+    this.port = this.#socket.address().port;
+    return this.port;
+  }
+  close(): void { clearInterval(this.#timer); this.#socket.close(); }
+
+  #packet(m: Uint8Array, from: { address: string; port: number }): void {
+    if (m[0] === 1 && m.length === 148) this.#initiation(m, from);
+    else if (m[0] === 4 && m.length >= 32) this.#data(m, from);
+  }
+
+  #initiation(m: Uint8Array, from: { address: string; port: number }): void {
+    if (Buffer.compare(MAC(HASH(LABEL_MAC1, this.keys.publicKey), m.subarray(0, 116)), m.subarray(116, 132)) !== 0) return;
+    let C: Uint8Array | undefined = HASH(CONSTRUCTION);
+    let H = HASH(HASH(C, IDENTIFIER), this.keys.publicKey);
+    const ePub = m.subarray(8, 40);
+    [C] = KDF(1, C!, ePub);
+    H = HASH(H, ePub);
+    let k: Uint8Array;
+    [C, k] = KDF(2, C!, DH(this.keys.privateKey, ePub)) as [Uint8Array, Uint8Array];
+    const sPub = open(k, 0n, m.subarray(40, 88), H);
+    if (!sPub || Buffer.compare(sPub, this.#initiator) !== 0) return;
+    H = HASH(H, m.subarray(40, 88));
+    [C, k] = KDF(2, C, DH(this.keys.privateKey, sPub)) as [Uint8Array, Uint8Array];
+    if (!open(k, 0n, m.subarray(88, 116), H)) return;
+    H = HASH(H, m.subarray(88, 116));
+    // The response.
+    const e = keyPair();
+    const local = randomBytes(4).readUInt32LE(0), remote = Buffer.from(m).readUInt32LE(4);
+    [C] = KDF(1, C, e.publicKey);
+    H = HASH(H, e.publicKey);
+    [C] = KDF(1, C!, DH(e.privateKey, ePub));
+    [C] = KDF(1, C!, DH(e.privateKey, sPub));
+    const [C3, T, k3] = KDF(3, C!, this.#psk) as [Uint8Array, Uint8Array, Uint8Array];
+    C = C3;
+    k = k3;
+    H = HASH(H, T);
+    const empty = seal(k, 0n, new Uint8Array(0), H);
+    const r = Buffer.alloc(92);
+    r[0] = 2;
+    r.writeUInt32LE(local, 4);
+    r.writeUInt32LE(remote, 8);
+    Buffer.from(e.publicKey).copy(r, 12);
+    Buffer.from(empty).copy(r, 44);
+    Buffer.from(MAC(HASH(LABEL_MAC1, this.#initiator), r.subarray(0, 60))).copy(r, 60);
+    const [recv, send] = KDF(2, C, new Uint8Array(0)) as [Uint8Array, Uint8Array];
+    this.#sessions = [{ local, remote, send, recv, sent: 0n, confirmed: false }, ...this.#sessions].slice(0, 3);
+    this.seen.handshakes++;
+    this.#socket.send(r, from.port, from.address);
+  }
+
+  #data(m: Uint8Array, from: { address: string; port: number }): void {
+    const b = Buffer.from(m);
+    const s = this.#sessions.find((x) => x.local === b.readUInt32LE(4));
+    const plain = s && open(s.recv, b.readBigUInt64LE(8), m.subarray(16), new Uint8Array(0));
+    if (!s || !plain) return;
+    s.confirmed = true;
+    this.#to = from;
+    if (plain.length === 0) { this.seen.keepalives++; return; }
+    this.#ip(Buffer.from(plain));
+  }
+
+  /** Sends an IP packet to the initiator, through the newest confirmed session. */
+  #send(packet: Uint8Array): void {
+    const s = this.#sessions.find((x) => x.confirmed);
+    if (!s || !this.#to) return;
+    const padded = Buffer.alloc(Math.ceil(packet.length / 16) * 16);
+    Buffer.from(packet).copy(padded);
+    const head = Buffer.alloc(16);
+    head[0] = 4;
+    head.writeUInt32LE(s.remote, 4);
+    head.writeBigUInt64LE(s.sent, 8);
+    const out = cat(head, seal(s.send, s.sent++, padded, new Uint8Array(0)));
+    this.#socket.send(out, this.#to.port, this.#to.address);
+  }
+
+  #ip(p: Buffer): void {
+    if (p[0]! >> 4 !== 4 || p.length < 20) return;
+    const hl = (p[0]! & 15) * 4, total = p.readUInt16BE(2), proto = p[9]!;
+    const src = p.subarray(12, 16), dst = p.subarray(16, 20);
+    this.seen.destinations.add([...dst].join("."));
+    if (Buffer.compare(dst, this.inner) !== 0) return;
+    const body = p.subarray(hl, total);
+    if (proto === 1 && body[0] === 8) {
+      const reply = Buffer.from(body);
+      reply[0] = 0;
+      reply.writeUInt16BE(0, 2);
+      reply.writeUInt16BE(checksum(reply), 2);
+      this.seen.echoes++;
+      this.#send(this.#ipv4(1, src, reply));
+    } else if (proto === 17 && body.readUInt16BE(2) === 7) {
+      const u = Buffer.from(body);
+      u.writeUInt16BE(body.readUInt16BE(2), 0);
+      u.writeUInt16BE(body.readUInt16BE(0), 2);
+      u.writeUInt16BE(0, 6);
+      this.#send(this.#ipv4(17, src, u));
+    } else if (proto === 6) this.#tcp(src, body);
+  }
+
+  #ipv4(proto: number, to: Uint8Array, body: Uint8Array): Buffer {
+    const h = Buffer.alloc(20);
+    h[0] = 0x45;
+    h.writeUInt16BE(20 + body.length, 2);
+    h[8] = 64;
+    h[9] = proto;
+    Buffer.from(this.inner).copy(h, 12);
+    Buffer.from(to).copy(h, 16);
+    h.writeUInt16BE(checksum(h), 10);
+    if (proto === 6 || proto === 17) {
+      const pseudo = cat(this.inner, to, Uint8Array.of(0, proto, body.length >> 8, body.length & 0xff));
+      const b = Buffer.from(body);
+      b.writeUInt16BE(checksum(pseudo, b) || (proto === 17 ? 0xffff : 0), proto === 6 ? 16 : 6);
+      return cat(h, b);
+    }
+    return cat(h, body);
+  }
+
+  #segment(to: Uint8Array, t: Tcb, seq: number, flags: number, data: Uint8Array = new Uint8Array(0), options: Uint8Array = new Uint8Array(0)): void {
+    const head = Buffer.alloc(20 + options.length);
+    head.writeUInt16BE(7, 0);
+    head.writeUInt16BE(t.rport, 2);
+    head.writeUInt32BE(seq >>> 0, 4);
+    head.writeUInt32BE(t.rcvNxt >>> 0, 8);
+    head[12] = ((20 + options.length) / 4) << 4;
+    head[13] = flags | 0x10;
+    head.writeUInt16BE(32767, 14); // (scaled by 3: 256 KiB)
+    Buffer.from(options).copy(head, 20);
+    this.#send(this.#ipv4(6, to, cat(head, data)));
+  }
+
+  /** Sends what the window allows, and the FIN once everything is sent. */
+  #push(to: Uint8Array, t: Tcb): void {
+    for (;;) {
+      const sent = (t.sndNxt - t.dataStart) | 0, inFlight = sent;
+      if (sent >= t.buf.length || inFlight >= t.sndWnd) break;
+      const n = Math.min(1380, t.buf.length - sent, t.sndWnd - inFlight);
+      this.#segment(to, t, t.sndNxt, 0x08, t.buf.subarray(sent, sent + n));
+      t.sndNxt = (t.sndNxt + n) >>> 0;
+    }
+    if (t.finRecv && t.finSeq === null && ((t.sndNxt - t.dataStart) | 0) === t.buf.length) {
+      t.finSeq = t.sndNxt;
+      this.#segment(to, t, t.sndNxt, 0x01);
+      t.sndNxt = (t.sndNxt + 1) >>> 0;
+    }
+  }
+
+  #tcp(src: Uint8Array, s: Buffer): void {
+    const rport = s.readUInt16BE(0), seq = s.readUInt32BE(4), ack = s.readUInt32BE(8), off = (s[12]! >> 4) * 4, flags = s[13]!, win = s.readUInt16BE(14);
+    const data = s.subarray(off);
+    if (flags & 0x04) { this.#tcbs.delete(rport); return; }
+    if (s.readUInt16BE(2) !== 7) {
+      // Nothing listens there: refused (RST and ACK).
+      const head = Buffer.alloc(20);
+      head.writeUInt16BE(s.readUInt16BE(2), 0);
+      head.writeUInt16BE(rport, 2);
+      head.writeUInt32BE((seq + data.length + (flags & 0x02 ? 1 : 0)) >>> 0, 8);
+      head[12] = 5 << 4;
+      head[13] = 0x14;
+      this.#send(this.#ipv4(6, src, head));
+      return;
+    }
+    if (flags & 0x02) {
+      let shift = -1;
+      for (let i = 20; i < off;) {
+        const kind = s[i]!;
+        if (kind === 0) break;
+        if (kind === 1) { i++; continue; }
+        if (kind === 3) shift = s[i + 2]!;
+        i += s[i + 1]! || 1;
+      }
+      const iss = randomBytes(4).readUInt32BE(0);
+      const t: Tcb = { rport, rcvNxt: (seq + 1) >>> 0, dataStart: (iss + 1) >>> 0, sndNxt: (iss + 1) >>> 0, sndWnd: win, shift: Math.max(shift, 0), buf: Buffer.alloc(0), finRecv: false, finSeq: null, progress: Date.now() };
+      this.#tcbs.set(rport, t);
+      this.seen.connections++;
+      this.#segment(src, t, iss, 0x02, new Uint8Array(0), shift >= 0 ? Uint8Array.of(2, 4, 1380 >> 8, 1380 & 0xff, 1, 3, 3, 3) : Uint8Array.of(2, 4, 1380 >> 8, 1380 & 0xff));
+      return;
+    }
+    const t = this.#tcbs.get(rport);
+    if (!t) return;
+    t.sndWnd = win << t.shift;
+    if (seqLt(t.dataStart, ack)) {
+      const n = Math.min((ack - t.dataStart) | 0, t.buf.length);
+      t.buf = t.buf.subarray(n);
+      t.dataStart = (t.dataStart + n) >>> 0;
+      t.progress = Date.now();
+      if (t.finSeq !== null && ack === ((t.finSeq + 1) >>> 0)) { this.#tcbs.delete(rport); return; }
+    }
+    let ackNow = false;
+    if (data.length || flags & 0x01) {
+      ackNow = true;
+      if (seq === t.rcvNxt) {
+        t.buf = Buffer.concat([t.buf, data]);
+        t.rcvNxt = (t.rcvNxt + data.length) >>> 0;
+        if (flags & 0x01) { t.rcvNxt = (t.rcvNxt + 1) >>> 0; t.finRecv = true; }
+      }
+    }
+    const before = t.sndNxt;
+    this.#push(src, t);
+    if (ackNow && before === t.sndNxt) this.#segment(src, t, t.sndNxt, 0);
+    this.#peerAddress.set(rport, src);
+  }
+  readonly #peerAddress = new Map<number, Uint8Array>();
+
+  /** Anything sent and not acknowledged for 300 ms is sent again from the first byte not acknowledged. */
+  #resend(): void {
+    for (const [port, t] of this.#tcbs) {
+      if (t.sndNxt === t.dataStart || Date.now() - t.progress < 300) continue;
+      t.sndNxt = t.dataStart;
+      if (t.finSeq !== null && t.buf.length === 0) t.finSeq = null;
+      t.progress = Date.now();
+      this.#push(this.#peerAddress.get(port)!, t);
+    }
+  }
+}

@@ -173,6 +173,7 @@ Source code page; a recipe missing from it stops that recipe.
     sjlj-libs         libpng-2.0; FTL OR GPL-2.0-or-later
     sqlite            public domain
     tmux              ISC; ncurses X11-style (MIT)
+    tunneld           BSD-3-Clause (OSSys's own, with lwIP and wireguard-lwip, modified); RFC 7693's BLAKE2s BSD-2-Clause; Monocypher CC0-1.0 OR BSD-2-Clause
     twm               MIT/X11; byacc, used only while building: public domain
     tzdata            public domain
     unzip             Info-ZIP

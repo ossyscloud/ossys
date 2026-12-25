@@ -1,0 +1,65 @@
+package ossys:tunnel@0.1.0;
+
+/// A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a
+/// connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel,
+/// /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel
+/// needs); anything else goes as it would without one. What the browser itself carries (http-request, WebSockets the
+/// browser opens) never goes through it. A package of its own, so that ossys:net's version is not moved by it.
+/// Granted only to Configure and /bin/tunnel (it is a privileged interface): it takes a private key.
+interface tunnel {
+  /// An address and its prefix length (IPv4: 4 bytes, IPv6: 16).
+  record prefix {
+    ip: list<u8>,
+    bits: u8,
+  }
+
+  /// A configuration, as a standard WireGuard .conf has it (one [Interface], one [Peer]). Keys are 32 bytes each.
+  record tunnel-config {
+    /// [Interface] PrivateKey. Given to the service and forgotten here: never sent back, logged or kept.
+    private-key: list<u8>,
+    /// [Interface] Address: the tunnel's own addresses (an IPv4 one is needed).
+    addresses: list<prefix>,
+    /// [Interface] DNS: name servers inside the tunnel (addresses only).
+    dns: list<list<u8>>,
+    /// [Interface] MTU, from 1280 to 1420 (0: 1420).
+    mtu: u16,
+    /// [Peer] PublicKey.
+    public-key: list<u8>,
+    /// [Peer] PresharedKey; empty for none.
+    preshared-key: list<u8>,
+    /// [Peer] Endpoint: "host:port", or "[v6]:port".
+    endpoint: string,
+    /// [Peer] AllowedIPs, at most 64.
+    allowed-ips: list<prefix>,
+    /// [Peer] PersistentKeepalive, in seconds (0: none).
+    keepalive: u16,
+  }
+
+  /// How the tunnel stands.
+  record tunnel-status {
+    /// "none" (no configuration), "off", "idle" (on, not yet wanted), "connecting", "up" or "failed".
+    state: string,
+    /// The endpoint as configured; "" with none.
+    endpoint: string,
+    /// Milliseconds since the last handshake; -1 if none yet.
+    handshake-age-ms: s64,
+    /// Encrypted bytes sent to the peer and received from it, while the service has run.
+    sent: u64,
+    received: u64,
+    /// AllowedIPs and DNS, as text ("10.0.0.0/24").
+    allowed-ips: list<string>,
+    dns: list<string>,
+    /// What to tell the user (why it failed, what is not yet built), or "".
+    message: string,
+  }
+
+  /// Sets the configuration (in place of any before) and turns the tunnel on: nothing starts until an address in
+  /// AllowedIPs is first used. An error says what is wrong with it.
+  set-config: func(config: tunnel-config) -> result<_, string>;
+  /// Forgets the configuration: no address is routed through a tunnel any more.
+  clear: func();
+  /// Turns a configured tunnel on (and makes the handshake now) or off (addresses in AllowedIPs go as they would
+  /// without a tunnel, as when a VPN is disconnected).
+  set-on: func(on: bool) -> result<_, string>;
+  status: func() -> tunnel-status;
+}
