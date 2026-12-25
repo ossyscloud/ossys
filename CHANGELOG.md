@@ -46,6 +46,7 @@ Not yet released. This section is not shown on the public page.
 - `npm help` shows npm's manual pages, and `npm audit` works in the browser when the network helper (ossys-netd) is running.
 - `npm install` in a home folder kept in Dropbox or a folder of your computer now makes working commands in `node_modules/.bin`.
 - A package that needs a native addon built now fails its install at once, saying why, and loading a `.node` file names the file and what it is.
+- A WireGuard VPN for programs: import your server's configuration file in Configure's Network section (or with the `tunnel` command), and programs' connections, pings and name lookups for the addresses it covers go through it, by the relay. Its key is kept encrypted in this browser and forgotten at Log out. What the browser itself fetches, such as Browse's pages, does not go through it.
 
 ### Linux programs
 

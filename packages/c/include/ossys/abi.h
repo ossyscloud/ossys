@@ -4630,15 +4630,15 @@ static inline int ossys_system_supervisor_run(ossys_handle self, ossys_handle te
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:tunnel/tunnel@0.1.0 ------------------------------------------------------- */
+/* ---- ossys:tunnel/tunnel@0.2.0 ------------------------------------------------------- */
 
-/* A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. What the browser itself carries (http-request, WebSockets the browser opens) never goes through it. A package of its own, so that ossys:net's version is not moved by it. Granted only to Configure and /bin/tunnel (it is a privileged interface): it takes a private key. */
-#define OSSYS_TUNNEL_TUNNEL "ossys:tunnel/tunnel@0.1"
+/* A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. What the browser itself carries (http-request, WebSockets the browser opens) never goes through it; a program's WebSocket to an address the tunnel carries is refused. While its configuration names DNS servers, names are looked up through it. A package of its own, so that ossys:net's version is not moved by it. Granted only to Configure and /bin/tunnel (it is a privileged interface): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it). */
+#define OSSYS_TUNNEL_TUNNEL "ossys:tunnel/tunnel@0.2"
 
 /* Sets the configuration (in place of any before) and turns the tunnel on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
 static inline int ossys_tunnel_tunnel_set_config(ossys_handle self, ossys_tunnel_tunnel_config_t config, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.1.0", "set-config"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.2.0", "set-config"))) return -1;
   ossys_w_reset(); ossys_put_tunnel_tunnel_config(&config);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4648,7 +4648,7 @@ static inline int ossys_tunnel_tunnel_set_config(ossys_handle self, ossys_tunnel
 /* Forgets the configuration: no address is routed through a tunnel any more. */
 static inline int ossys_tunnel_tunnel_clear(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.1.0", "clear"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.2.0", "clear"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -4657,7 +4657,7 @@ static inline int ossys_tunnel_tunnel_clear(ossys_handle self) {
 /* Turns a configured tunnel on (and makes the handshake now) or off (addresses in AllowedIPs go as they would without a tunnel, as when a VPN is disconnected). */
 static inline int ossys_tunnel_tunnel_set_on(ossys_handle self, bool on, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.1.0", "set-on"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.2.0", "set-on"))) return -1;
   ossys_w_reset(); ossys_w_bool(on);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4666,10 +4666,42 @@ static inline int ossys_tunnel_tunnel_set_on(ossys_handle self, bool on, const c
 
 static inline int ossys_tunnel_tunnel_status(ossys_handle self, ossys_tunnel_tunnel_status_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.1.0", "status"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.2.0", "status"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_tunnel_tunnel_status_t got; ossys_get_tunnel_tunnel_status(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.2) Reads a standard WireGuard configuration file and sets it, off (set-on turns it on). A file without a PrivateKey takes the key new-key made. The answer lists what was not used of the file (keys OSSys knows and does not use, unknown keys, IPv6 addresses), each in a sentence; an error says what is wrong. */
+static inline int ossys_tunnel_tunnel_import_config(ossys_handle self, const char *text, ossys_string_list_t *out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.2.0", "import-config"))) return -1;
+  ossys_w_reset(); ossys_w_string(text);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_string_list_t got; ossys_get_string_list(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.2) Makes a new key pair here, in place of the tunnel's private key (or for the next file imported, if none is set), and gives its public key (base64) for the server's [Peer]. The private key never leaves the Net module. */
+static inline int ossys_tunnel_tunnel_new_key(ossys_handle self, const char **out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.2.0", "new-key"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* (0.2) The public key (base64) of the private key in use, or of the one new-key made; "" with neither. */
+static inline int ossys_tunnel_tunnel_public_key(ossys_handle self, const char **out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:tunnel/tunnel@0.2.0", "public-key"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { const char *got; got = ossys_r_string(); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 

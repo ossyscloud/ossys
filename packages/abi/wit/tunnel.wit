@@ -1,11 +1,13 @@
-package ossys:tunnel@0.1.0;
+package ossys:tunnel@0.2.0;
 
 /// A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a
 /// connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel,
 /// /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel
 /// needs); anything else goes as it would without one. What the browser itself carries (http-request, WebSockets the
-/// browser opens) never goes through it. A package of its own, so that ossys:net's version is not moved by it.
-/// Granted only to Configure and /bin/tunnel (it is a privileged interface): it takes a private key.
+/// browser opens) never goes through it; a program's WebSocket to an address the tunnel carries is refused. While
+/// its configuration names DNS servers, names are looked up through it. A package of its own, so that ossys:net's
+/// version is not moved by it. Granted only to Configure and /bin/tunnel (it is a privileged interface): it takes a
+/// private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it).
 interface tunnel {
   /// An address and its prefix length (IPv4: 4 bytes, IPv6: 16).
   record prefix {
@@ -15,7 +17,7 @@ interface tunnel {
 
   /// A configuration, as a standard WireGuard .conf has it (one [Interface], one [Peer]). Keys are 32 bytes each.
   record tunnel-config {
-    /// [Interface] PrivateKey. Given to the service and forgotten here: never sent back, logged or kept.
+    /// [Interface] PrivateKey. Never sent back or logged; kept sealed in this browser alone.
     private-key: list<u8>,
     /// [Interface] Address: the tunnel's own addresses (an IPv4 one is needed).
     addresses: list<prefix>,
@@ -62,4 +64,14 @@ interface tunnel {
   /// without a tunnel, as when a VPN is disconnected).
   set-on: func(on: bool) -> result<_, string>;
   status: func() -> tunnel-status;
+
+  /// (0.2) Reads a standard WireGuard configuration file and sets it, off (set-on turns it on). A file without a
+  /// PrivateKey takes the key new-key made. The answer lists what was not used of the file (keys OSSys knows and does
+  /// not use, unknown keys, IPv6 addresses), each in a sentence; an error says what is wrong.
+  import-config: func(text: string) -> result<list<string>, string>;
+  /// (0.2) Makes a new key pair here, in place of the tunnel's private key (or for the next file imported, if none is
+  /// set), and gives its public key (base64) for the server's [Peer]. The private key never leaves the Net module.
+  new-key: func() -> result<string, string>;
+  /// (0.2) The public key (base64) of the private key in use, or of the one new-key made; "" with neither.
+  public-key: func() -> string;
 }

@@ -24,6 +24,10 @@
                             then D bytes and F (no more will be sent) both ways
      I "a.b.c.d seq size timeout-ms"
                             one ICMP echo; answered D "round-trip-us ttl", or E
+     U ""                   a UDP socket inside the tunnel, on a port of its own; answered K "port", then D frames
+                            both ways, each one datagram: the other end's address (four bytes) and port (two, high
+                            first), then the data. Datagrams sent before the first handshake wait for it (16 at most);
+                            if none is made in time the connection ends with E timed-out.
    E "error message": an error of the Net interface by name, and what to tell the user. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -105,7 +109,7 @@ bool wireguard_is_under_load(void) { return false; }
 
 /* ---- Connections and frames ------------------------------------------------------------------ */
 
-enum kind { NEW, CONTROL, STREAM, ECHO };
+enum kind { NEW, CONTROL, STREAM, ECHO, DGRAM };
 enum state { NONE, WAITING, CONNECTING, OPEN };
 
 struct conn {
@@ -126,6 +130,10 @@ struct conn {
   /* An echo. */
   u16_t ident, seq, size;
   uint64_t sent_us;
+  /* A UDP socket: its datagrams waiting for the first handshake, in `tx` as they came (address, port, data, each
+     after a length of two bytes). */
+  struct udp_pcb *udp;
+  int held;
 };
 
 static struct conn *conns[MOST_CONNS];
@@ -401,11 +409,60 @@ static void send_echo(struct conn *c) {
   pbuf_free(p);
 }
 
+/* ---- UDP inside the tunnel ------------------------------------------------------------------------ */
+
+static void on_udp(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port) {
+  struct conn *c = arg;
+  (void)pcb;
+  unsigned char head[6];
+  memcpy(head, &ip_2_ip4(addr)->addr, 4);
+  head[4] = (unsigned char)(port >> 8), head[5] = (unsigned char)port;
+  size_t at = c->out_len;
+  /* (A datagram that cannot be held now is dropped, as a full socket buffer drops it.) */
+  if (c->out_len - c->out_at < CONTROL_BACKLOG && put(c, 'D', head, 6) && grow(&c->out, &c->out_cap, c->out_len + p->tot_len)) {
+    pbuf_copy_partial(p, c->out + c->out_len, p->tot_len, 0);
+    c->out_len += p->tot_len;
+    size_t len = 6 + (size_t)p->tot_len;
+    unsigned char *h = c->out + at;
+    h[1] = (unsigned char)len, h[2] = (unsigned char)(len >> 8), h[3] = h[4] = 0;
+  } else if (c->out_len > at) c->out_len = at;
+  pbuf_free(p);
+}
+
+/* Sends one datagram (address, port, data) through the tunnel. */
+static void send_udp(struct conn *c, const unsigned char *d, size_t len) {
+  if (len < 6 || len - 6 > 0xffff - 28) return;
+  ip_addr_t to;
+  IP_ADDR4(&to, d[0], d[1], d[2], d[3]);
+  struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, (u16_t)(len - 6), PBUF_RAM);
+  if (!p) return;
+  memcpy(p->payload, d + 6, len - 6);
+  udp_sendto(c->udp, p, &to, (u16_t)(d[4] << 8 | d[5]));
+  pbuf_free(p);
+}
+
+static void start_udp(struct conn *c) {
+  c->udp = udp_new_ip_type(IPADDR_TYPE_V4);
+  if (!c->udp || udp_bind(c->udp, IP4_ADDR_ANY, 0) != ERR_OK) { fail(c, "too-many", "tunneld has no memory for another socket"); return; }
+  udp_recv(c->udp, on_udp, c);
+  say(c, 'K', "%u", (unsigned)c->udp->local_port);
+}
+
 /* ---- The first frame of a connection, and those after it ---------------------------------------- */
 
 static void opened(struct conn *c) {
   if (c->kind == STREAM) start_stream(c);
-  else send_echo(c);
+  else if (c->kind == DGRAM) {
+    /* What waited for the handshake goes now. */
+    for (size_t at = 0; at + 2 <= c->tx_len;) {
+      size_t n = (size_t)c->tx[at] << 8 | c->tx[at + 1];
+      send_udp(c, c->tx + at + 2, n);
+      at += 2 + n;
+    }
+    c->tx_len = 0;
+    c->held = 0;
+    c->state = OPEN;
+  } else send_echo(c);
 }
 
 static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
@@ -434,6 +491,13 @@ static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
       c->seq = (u16_t)seq;
       c->size = (u16_t)size;
       c->deadline = now_us() + (uint64_t)(timeout > 0 ? timeout : 10000) * 1000ull;
+    } else if (type == 'U') {
+      c->kind = DGRAM;
+      c->deadline = now_us() + HANDSHAKE_WAIT_MS * 1000ull;
+      start_udp(c);
+      if (tunnel_up()) c->state = OPEN;
+      else c->state = NONE; /* (WAITING only once a datagram waits) */
+      return;
     } else { fail(c, "invalid", "tunneld did not understand what was asked"); return; }
     c->state = WAITING;
     if (tunnel_up()) opened(c);
@@ -447,6 +511,18 @@ static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
       received_bytes += len;
       wireguardif_network_rx(wg.state, NULL, p, &endpoint, endpoint_port);
     } else if (type == 'S') status(c);
+    return;
+  }
+  if (c->kind == DGRAM) {
+    if (type != 'D' || len < 6 || len > 0xffff) return;
+    if (c->state == OPEN && tunnel_up()) { send_udp(c, data, len); return; }
+    /* Before the first handshake (or while a new one is made): held, a few, until it is made or the time is up. */
+    if (c->held >= 16 || !grow(&c->tx, &c->tx_cap, c->tx_len + 2 + len)) return;
+    if (c->state != WAITING) { c->state = WAITING; c->deadline = now_us() + HANDSHAKE_WAIT_MS * 1000ull; }
+    c->tx[c->tx_len] = (unsigned char)(len >> 8), c->tx[c->tx_len + 1] = (unsigned char)len;
+    memcpy(c->tx + c->tx_len + 2, data, len);
+    c->tx_len += 2 + len;
+    c->held++;
     return;
   }
   if (c->kind == STREAM) {
@@ -498,6 +574,7 @@ static void finish(struct conn *c) {
     if (tcp_close(c->pcb) != ERR_OK) tcp_abort(c->pcb);
     c->pcb = NULL;
   }
+  if (c->udp) udp_remove(c->udp);
   close(c->fd);
   if (c->in) memset(c->in, 0, c->in_cap); /* (the configuration may have passed through it) */
   free(c->in), free(c->out), free(c->tx);

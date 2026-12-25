@@ -40,7 +40,8 @@ const NOTES_KEPT = ["ossys-sessions", "ossys-exact-sessions"];
  * Deletes what this browser kept of the user, as against the system (Log out; another account signing in here): the
  * storage's connections (IndexedDB `ossys-storage`: tokens, a bucket's keys, host folders' handles, and `ossys-host`
  * of before), the copy of the files kept for offline use and the changes waiting to be sent (OPFS `ossys-cloud`, and
- * `ossys-home` of OPFSFS), the look drawn before the Choices are read (`ossys-look`: theme, icons, backdrop picture), and
+ * `ossys-home` of OPFSFS), the look drawn before the Choices are read (`ossys-look`: theme, icons, backdrop picture), the
+ * WireGuard tunnel's configuration and key (IndexedDB `ossys-tunnel`, sealed by the Net module: net-tunnel.ts), and
  * local storage (the Choices' copy, the buckets agreed to, and the rest) but the notes above. Kept: the system's own
  * (the image's blobs, `ossys-image`; the service worker and its caches; the Node sandbox's), which are the same for
  * every user, and the Net module's kept downloads, each account's own already (net-keep.ts). Each part is tried
@@ -56,7 +57,7 @@ export async function forgetAccount(): Promise<void> {
       .catch(() => {});
     jobs.push(navigator.storage.getDirectory().then((root) => Promise.all(["ossys-cloud", "ossys-home", "ossys-look"].map((name) => remove(root, name)))));
   }
-  if (typeof indexedDB !== "undefined") jobs.push(...["ossys-storage", "ossys-host"].map(deleteDatabase));
+  if (typeof indexedDB !== "undefined") jobs.push(...["ossys-storage", "ossys-host", "ossys-tunnel"].map(deleteDatabase));
   await Promise.allSettled(jobs);
 }
 /** Local storage cleared but for the notes kept (synchronous: at the page's start, before anything reads it). */

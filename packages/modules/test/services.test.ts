@@ -340,12 +340,13 @@ describe("the Services module", () => {
       const code = await kernel.runCommand(line, { write: async (t) => { out.push(t); } }, caller as never);
       return [code.ok ? code.value : code.error, out.join("")];
     };
-    // *grant and *grants, as the Grants module had them.
-    expect(await run("grants")).toEqual([0, "No grants\n"]);
+    // *grant and *grants, as the Grants module had them. (The Net module's own come first: its tunnel, Configure's and tunnel's.)
+    const net = "/apps/!Configure  ossys:tunnel/tunnel\n/bin/tunnel  ossys:tunnel/tunnel\n";
+    expect(await run("grants")).toEqual([0, net]);
     expect(await run("grant /apps/Utilities/!TaskList ossys:desktop/windows@0.1")).toEqual([0, ""]);
     expect((await run("grant !TaskList ossys:desktop/windows@0.1"))[0]).toBe(1);
     expect((await run("grant /apps"))[0]).toBe(1);
-    expect(await run("grants")).toEqual([0, "/apps/Utilities/!TaskList  ossys:desktop/windows\n"]);
+    expect(await run("grants")).toEqual([0, `${net}/apps/Utilities/!TaskList  ossys:desktop/windows\n`]);
     // A process (here one the kernel does not know, so with no program) may list but not change anything.
     const plain = { id: 99, kind: "process" as const };
     for (const line of ["grant /home/x ossys:desktop/windows@0.1", "svload /tmp/svc.json", "svkill echo", "svstart echo", "svstop echo", "svreinit echo", "svensure echo", "rmload net", "rmkill Net", "rmreinit Net"]) {
@@ -356,13 +357,13 @@ describe("the Services module", () => {
     expect(await run("svload /tmp/svc.json")).toEqual([0, ""]);
     expect((await run("svload /tmp/svc.json"))[1]).toBe("a service called 'echo' is declared already\n");
     expect((await run("services"))[1]).toMatch(/^Name +Version +State +Pid +Restarts +Provides\necho +1\.2\.0 +declared +- +0 +-\n$/);
-    expect((await run("grants"))[1]).toBe("/apps/Utilities/!TaskList  ossys:desktop/windows\n/bin/svc  ossys:desktop/windows\n");
+    expect((await run("grants"))[1]).toBe(`${net}/apps/Utilities/!TaskList  ossys:desktop/windows\n/bin/svc  ossys:desktop/windows\n`);
     expect(await run("svensure echo 1.3")).toEqual([1, "'1.3' is not a version\n"]);
     expect(await run("svensure echo 1.3.0")).toEqual([1, "Service 'echo' is older than 1.3.0\n"]);
     const listed = await (await c.lookupAsync<SystemServices>("ossys:system/services@0.1")).listAsync();
     expect(listed).toMatchObject([{ name: "echo", state: "declared", origin: "/tmp/svc.json", needs: ["ossys:desktop/windows@0.1"] }]);
     expect(await run("svkill echo")).toEqual([0, ""]);
-    expect((await run("grants"))[1]).toBe("/apps/Utilities/!TaskList  ossys:desktop/windows\n");
+    expect((await run("grants"))[1]).toBe(`${net}/apps/Utilities/!TaskList  ossys:desktop/windows\n`);
     expect(await run("services")).toEqual([0, "No services\n"]);
     await kernel.kill("Services");
     await kernel.kill("Net");

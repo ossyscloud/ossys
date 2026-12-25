@@ -717,13 +717,16 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:tunnel/tunnel@0.1.0": {
-    id: "ossys:tunnel/tunnel@0.1.0",
+  "ossys:tunnel/tunnel@0.2.0": {
+    id: "ossys:tunnel/tunnel@0.2.0",
     funcs: [
       { name: "set-config", js: "setConfig", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
       { name: "clear", js: "clear", params: [], result: null, names: [] },
       { name: "set-on", js: "setOn", params: ["bool"], result: { k: "result", ok: null, err: "string" }, names: ["on"] },
       { name: "status", js: "status", params: [], result: T_tunnel_tunnel_tunnel_status, names: [] },
+      { name: "import-config", js: "importConfig", params: ["string"], result: { k: "result", ok: { k: "list", t: "string" }, err: "string" }, names: ["text"] },
+      { name: "new-key", js: "newKey", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
+      { name: "public-key", js: "publicKey", params: [], result: "string", names: [] },
     ],
     resources: {
     },

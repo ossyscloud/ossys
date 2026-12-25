@@ -1,8 +1,9 @@
 // A WireGuard peer for tests (ADR 0114), in Node: the responder's side of the handshake (Noise IKpsk2, as the
 // WireGuard paper and wireguard.com/protocol give it) on Node's OpenSSL (X25519, ChaCha20-Poly1305) and a BLAKE2s of
 // its own (RFC 7693: Node has no keyed BLAKE2s, which mac1 is), so a different implementation from tunneld's; and
-// inside the tunnel at `inner` the least of IPv4: ICMP echo, a UDP echo and a TCP echo on port 7 (in order only,
-// sent again from the first byte not acknowledged after 300 ms). Test code only.
+// inside the tunnel at `inner` (or at any address, as an exit to the internet would, with `exit`) the least of IPv4:
+// ICMP echo, a UDP echo and a TCP echo on port 7 (in order only, sent again from the first byte not acknowledged after
+// 300 ms), and DNS on port 53 answering the A records in `names`. Test code only.
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes } from "node:crypto";
 import { createSocket, type Socket } from "node:dgram";
 
@@ -96,7 +97,7 @@ const IDENTIFIER = new TextEncoder().encode("WireGuard v1 zx2c4 Jason@zx2c4.com"
 const LABEL_MAC1 = new TextEncoder().encode("mac1----");
 
 interface Session { local: number; remote: number; send: Uint8Array; recv: Uint8Array; sent: bigint; confirmed: boolean }
-interface Tcb { rport: number; rcvNxt: number; dataStart: number; sndNxt: number; sndWnd: number; shift: number; buf: Buffer; finRecv: boolean; finSeq: number | null; progress: number }
+interface Tcb { rport: number; rcvNxt: number; dataStart: number; sndNxt: number; sndWnd: number; shift: number; buf: Buffer; finRecv: boolean; finSeq: number | null; progress: number; self: Uint8Array }
 
 const seqLt = (a: number, b: number) => ((a - b) | 0) < 0;
 function checksum(...parts: Uint8Array[]): number {
@@ -112,7 +113,13 @@ export class WgPeer {
   readonly keys = keyPair();
   readonly inner: Uint8Array;
   /** What it has seen: handshakes made, keepalives, echoes answered, TCP connections, and every inner destination. */
-  readonly seen = { handshakes: 0, keepalives: 0, echoes: 0, connections: 0, destinations: new Set<string>() };
+  readonly seen = { handshakes: 0, keepalives: 0, echoes: 0, connections: 0, datagrams: 0, destinations: new Set<string>(), questions: [] as string[] };
+  /** Whether it answers at any address, not only at `inner`. */
+  exit = false;
+  /** The names its DNS answers, with their IPv4 addresses. */
+  readonly names = new Map<string, string>();
+  /** The address the packet being answered was sent to: the replies' source. */
+  #self: Uint8Array = new Uint8Array(4);
   readonly #socket: Socket;
   readonly #initiator: Uint8Array;
   readonly #psk: Uint8Array;
@@ -213,7 +220,8 @@ export class WgPeer {
     const hl = (p[0]! & 15) * 4, total = p.readUInt16BE(2), proto = p[9]!;
     const src = p.subarray(12, 16), dst = p.subarray(16, 20);
     this.seen.destinations.add([...dst].join("."));
-    if (Buffer.compare(dst, this.inner) !== 0) return;
+    if (!this.exit && Buffer.compare(dst, this.inner) !== 0) return;
+    this.#self = Uint8Array.from(dst);
     const body = p.subarray(hl, total);
     if (proto === 1 && body[0] === 8) {
       const reply = Buffer.from(body);
@@ -222,7 +230,10 @@ export class WgPeer {
       reply.writeUInt16BE(checksum(reply), 2);
       this.seen.echoes++;
       this.#send(this.#ipv4(1, src, reply));
+    } else if (proto === 17 && body.readUInt16BE(2) === 53) {
+      this.#dns(src, body);
     } else if (proto === 17 && body.readUInt16BE(2) === 7) {
+      this.seen.datagrams++;
       const u = Buffer.from(body);
       u.writeUInt16BE(body.readUInt16BE(2), 0);
       u.writeUInt16BE(body.readUInt16BE(0), 2);
@@ -231,17 +242,40 @@ export class WgPeer {
     } else if (proto === 6) this.#tcp(src, body);
   }
 
-  #ipv4(proto: number, to: Uint8Array, body: Uint8Array): Buffer {
+  /** A DNS question answered: an A record from `names`, or "no such name". */
+  #dns(src: Uint8Array, body: Buffer): void {
+    const q = body.subarray(8);
+    const labels: string[] = [];
+    let at = 12;
+    while (at < q.length && q[at]) { labels.push(q.subarray(at + 1, at + 1 + q[at]!).toString()); at += 1 + q[at]!; }
+    const name = labels.join("."), question = q.subarray(12, at + 5);
+    this.seen.questions.push(name);
+    const ip = this.names.get(name);
+    const head = Buffer.alloc(12);
+    q.copy(head, 0, 0, 2);
+    head.writeUInt16BE(ip ? 0x8180 : 0x8183, 2);
+    head.writeUInt16BE(1, 4);
+    head.writeUInt16BE(ip ? 1 : 0, 6);
+    const answer = ip ? cat(Uint8Array.of(0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4), Uint8Array.from(ip.split(".").map(Number))) : new Uint8Array(0);
+    const dns = cat(head, question, answer);
+    const u = Buffer.alloc(8);
+    u.writeUInt16BE(53, 0);
+    u.writeUInt16BE(body.readUInt16BE(0), 2);
+    u.writeUInt16BE(8 + dns.length, 4);
+    this.#send(this.#ipv4(17, src, cat(u, dns)));
+  }
+
+  #ipv4(proto: number, to: Uint8Array, body: Uint8Array, from: Uint8Array = this.#self): Buffer {
     const h = Buffer.alloc(20);
     h[0] = 0x45;
     h.writeUInt16BE(20 + body.length, 2);
     h[8] = 64;
     h[9] = proto;
-    Buffer.from(this.inner).copy(h, 12);
+    Buffer.from(from).copy(h, 12);
     Buffer.from(to).copy(h, 16);
     h.writeUInt16BE(checksum(h), 10);
     if (proto === 6 || proto === 17) {
-      const pseudo = cat(this.inner, to, Uint8Array.of(0, proto, body.length >> 8, body.length & 0xff));
+      const pseudo = cat(from, to, Uint8Array.of(0, proto, body.length >> 8, body.length & 0xff));
       const b = Buffer.from(body);
       b.writeUInt16BE(checksum(pseudo, b) || (proto === 17 ? 0xffff : 0), proto === 6 ? 16 : 6);
       return cat(h, b);
@@ -259,7 +293,7 @@ export class WgPeer {
     head[13] = flags | 0x10;
     head.writeUInt16BE(32767, 14); // (scaled by 3: 256 KiB)
     Buffer.from(options).copy(head, 20);
-    this.#send(this.#ipv4(6, to, cat(head, data)));
+    this.#send(this.#ipv4(6, to, cat(head, data), t.self));
   }
 
   /** Sends what the window allows, and the FIN once everything is sent. */
@@ -303,7 +337,7 @@ export class WgPeer {
         i += s[i + 1]! || 1;
       }
       const iss = randomBytes(4).readUInt32BE(0);
-      const t: Tcb = { rport, rcvNxt: (seq + 1) >>> 0, dataStart: (iss + 1) >>> 0, sndNxt: (iss + 1) >>> 0, sndWnd: win, shift: Math.max(shift, 0), buf: Buffer.alloc(0), finRecv: false, finSeq: null, progress: Date.now() };
+      const t: Tcb = { rport, rcvNxt: (seq + 1) >>> 0, dataStart: (iss + 1) >>> 0, sndNxt: (iss + 1) >>> 0, sndWnd: win, shift: Math.max(shift, 0), buf: Buffer.alloc(0), finRecv: false, finSeq: null, progress: Date.now(), self: this.#self };
       this.#tcbs.set(rport, t);
       this.seen.connections++;
       this.#segment(src, t, iss, 0x02, new Uint8Array(0), shift >= 0 ? Uint8Array.of(2, 4, 1380 >> 8, 1380 & 0xff, 1, 3, 3, 3) : Uint8Array.of(2, 4, 1380 >> 8, 1380 & 0xff));

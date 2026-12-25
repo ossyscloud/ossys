@@ -11,6 +11,7 @@ import net, { checkRelayAddress, shownAddress } from "../src/net.ts";
 import servedfs, { atProblem } from "../src/servedfs.ts";
 import { buildQuery, parseQuery } from "../src/net-dns.ts";
 import { formatIp, parseIp } from "../src/net-types.ts";
+import { parseConf, publicKeyOf, newKeyPair, Tunnel } from "../src/net-tunnel.ts";
 import { clearKept, findKept, keepResponse } from "../src/net-keep.ts";
 import { NodeRelay as FakeRelay, WINDOW } from "../src/node/relay.ts";
 import { startWsServer, type WsServer } from "../src/node/ws-server.ts";
@@ -111,6 +112,64 @@ describe("addresses, DNS messages and HTTP requests", () => {
     expect(checkRelayAddress("ws://relay.example/x")).toMatch(/wss/);
     expect(checkRelayAddress("http://x")).toMatch(/ws:\/\//);
     expect(shownAddress("wss://u:p@relay.example/x?token=abc")).toBe("wss://relay.example/x?…");
+  });
+});
+
+describe("a WireGuard tunnel's configuration (net-tunnel.ts)", () => {
+  const k = (n: number) => Buffer.alloc(32, n).toString("base64");
+  const conf = (extra = "") => `# from the server
+[Interface]
+PrivateKey = ${k(1)}
+Address = 10.8.0.2/32, fd00::2/128
+DNS = 10.8.0.1, corp.example
+MTU = 1380
+ListenPort = 51820
+PostUp = iptables -A FORWARD
+[Peer]
+PublicKey = ${k(2)}
+PresharedKey = ${k(3)}
+Endpoint = vpn.example:51820
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+${extra}`;
+
+  it("reads a standard file, and says what it did not use; refuses what it cannot carry", () => {
+    const r = parseConf(conf("Colour = blue"), null);
+    if (typeof r === "string") throw new Error(r);
+    expect(r.config).toMatchObject({ mtu: 1380, keepalive: 25, endpoint: "vpn.example:51820", addresses: [{ ip: Uint8Array.of(10, 8, 0, 2), bits: 32 }], dns: [Uint8Array.of(10, 8, 0, 1)] });
+    expect(r.config.allowedIps.map((a) => `${formatIp(a.ip)}/${a.bits}`)).toEqual(["0.0.0.0/0", "::/0"]);
+    expect(r.notes).toEqual([
+      "Address fd00::2/128 is not used: IPv6 inside the tunnel is not built yet (IPv6 destinations in AllowedIPs are refused, never sent outside it)",
+      "DNS corp.example is not used: search domains are not kept",
+      "ListenPort (line 7) is not used: OSSys does not listen for the peer: it always starts the handshake",
+      "PostUp (line 8) is not used: scripts are not run",
+      "Colour (line 15) is not a key of [Peer] that OSSys knows: ignored",
+    ]);
+    expect(parseConf(conf("[Peer]\nPublicKey = " + k(4)), null)).toBe("the file has more than one [Peer]: OSSys's tunnel has one peer");
+    expect(parseConf(conf().replace(/PrivateKey.*\n/, ""), null)).toMatch(/^the file has no PrivateKey: press New key first/);
+    const own = Uint8Array.from(Buffer.alloc(32, 9));
+    const keyed = parseConf(conf().replace(/PrivateKey.*\n/, ""), own);
+    expect(typeof keyed !== "string" && [keyed.config.privateKey[0], keyed.notes.at(-1)]).toEqual([9, "no PrivateKey in the file: the key made by New key is used"]);
+    expect(parseConf(conf().replace(k(2), "short"), null)).toBe("PublicKey (line 10) is not a key: 44 characters of base64");
+  });
+
+  it("routes AllowedIPs but never the machine's own addresses or the endpoint itself; IPv6 there is routed to be refused", () => {
+    const r = parseConf(conf().replace("vpn.example", "192.0.2.1"), null);
+    if (typeof r === "string") throw new Error(r);
+    const t = Tunnel.make(r.config, { transport: async () => ({ ok: false, error: "network-down" }), log: () => {} }, {} as never);
+    if (typeof t === "string") throw new Error(t);
+    const routes = (a: string) => t.routes(parseIp(a)!);
+    expect(["8.8.8.8", "10.8.0.1", "2001:db8::1", "192.0.2.1", "127.0.0.1", "127.0.0.53", "::1", "0.0.0.0"].map(routes)).toEqual([true, true, true, false, false, false, false, false]);
+    expect(t.resolves).toBe(true);
+    void t.setOn(false);
+    expect(routes("8.8.8.8")).toBe(false);
+    t.close();
+  });
+
+  it("makes key pairs here, and knows a private key's public key", async () => {
+    const pair = await newKeyPair();
+    if (typeof pair === "string") throw new Error(pair);
+    expect(await publicKeyOf(pair.privateKey)).toBe(Buffer.from(pair.publicKey).toString("base64"));
   });
 });
 

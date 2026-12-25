@@ -4,9 +4,13 @@
    tunneltest echo <a.b.c.d> <port> <bytes>  a TCP connection to an echo server: sends the bytes (a pattern) while it
                                              reads them back, checks them, half-closes, waits for the end:
                                              "echo ok <bytes> <ms> ms"
-   tunneltest udp <a.b.c.d> <port>           one datagram: "udp sent", or "udp refused: <why>" */
+   tunneltest udp <a.b.c.d> <port>           one datagram to a UDP echo server, and its echo: "udp echo ok <us> from <a>:<port>",
+                                             "udp refused: <why>" or "udp: no answer" (in 5 s), or "udp: <why>" (a later error)
+   tunneltest name <name>                    its IPv4 addresses (getaddrinfo, so the resolver at 127.0.0.53): "name <a> ...",
+                                             or "name: <why>" */
 #include <arpa/inet.h>
 #include <errno.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/ip_icmp.h>
 #include <poll.h>
@@ -85,9 +89,34 @@ static int echo(const char *ip, int port, long bytes) {
 
 static int udp(const char *ip, int port) {
   int s = socket(AF_INET, SOCK_DGRAM, 0);
-  struct sockaddr_in a = at(ip, port);
-  if (sendto(s, "datagram", 8, 0, (struct sockaddr *)&a, sizeof a) != 8) { printf("udp refused: %s\n", strerror(errno)); return 0; }
-  printf("udp sent\n");
+  struct sockaddr_in a = at(ip, port), from;
+  socklen_t len = sizeof from;
+  double t0 = ms();
+  if (sendto(s, "a datagram through", 18, 0, (struct sockaddr *)&a, sizeof a) != 18) { printf("udp refused: %s\n", strerror(errno)); return 0; }
+  char back[64];
+  struct pollfd p = { s, POLLIN, 0 };
+  if (poll(&p, 1, 5000) != 1) { printf("udp: no answer\n"); return 1; }
+  ssize_t n = recvfrom(s, back, sizeof back, 0, (struct sockaddr *)&from, &len);
+  if (n < 0) { printf("udp: %s\n", strerror(errno)); return 1; }
+  if (n != 18 || memcmp(back, "a datagram through", 18)) { printf("udp: not the echo (%zd bytes)\n", n); return 1; }
+  char shown[32];
+  inet_ntop(AF_INET, &from.sin_addr, shown, sizeof shown);
+  printf("udp echo ok %d us from %s:%d\n", (int)((ms() - t0) * 1000), shown, ntohs(from.sin_port));
+  return 0;
+}
+
+static int name(const char *host) {
+  struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *found;
+  int e = getaddrinfo(host, NULL, &hints, &found);
+  if (e) { printf("name: %s\n", gai_strerror(e)); return 1; }
+  printf("name");
+  for (struct addrinfo *f = found; f; f = f->ai_next) {
+    char shown[32];
+    inet_ntop(AF_INET, &((struct sockaddr_in *)f->ai_addr)->sin_addr, shown, sizeof shown);
+    printf(" %s", shown);
+  }
+  printf("\n");
+  freeaddrinfo(found);
   return 0;
 }
 
@@ -95,6 +124,7 @@ int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "ping")) return ping(argv[2]);
   if (argc == 5 && !strcmp(argv[1], "echo")) return echo(argv[2], atoi(argv[3]), atol(argv[4]));
   if (argc == 4 && !strcmp(argv[1], "udp")) return udp(argv[2], atoi(argv[3]));
-  fprintf(stderr, "usage: tunneltest ping IP | echo IP PORT BYTES | udp IP PORT\n");
+  if (argc == 3 && !strcmp(argv[1], "name")) return name(argv[2]);
+  fprintf(stderr, "usage: tunneltest ping IP | echo IP PORT BYTES | udp IP PORT | name NAME\n");
   return 2;
 }
