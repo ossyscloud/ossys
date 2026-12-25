@@ -7,10 +7,11 @@
                    /home/!Boot left it), "volumes" (the memory volumes kept) and "left" (what in them was left out);
      files         the memory volumes' files (the MemFS volumes mounted: /tmp, /run, and /home's own while it was moved to
                    /home/.unsaved), in the archive described below, sealed as `processes` is (since 22 Dec 2026, OSSys
-                   1.4): this program writes the archive to PLAIN, on /tmp, and the Wimp seals it into the snapshot's
-                   directory, and at a resume opens it whole into PLAIN for this program to read (sealing(): the key
-                   never reaches a process). An archive kept unsealed, by an earlier OSSys, is refused. With no key
-                   there is none (never the files unsealed): session.json says "files": false, and a resume puts
+                   1.4): this program writes the archive into a pipe the Wimp hands it, and the Wimp seals what
+                   comes into the snapshot's directory, and at a resume opens it whole and hands it back through
+                   another (sealing(): the key never reaches a process; never through a file, ADR 0116, since /tmp
+                   is confined programs' to read and write, and they run on through a checkpoint). An archive
+                   kept unsealed, by an earlier OSSys, is refused. With no key there is none (never the files unsealed): session.json says "files": false, and a resume puts
                    nothing back for them, whole;
      processes     the Terminal windows' shells and what ran in them, frozen, sealed under the account's
                    key: written by the Wimp, read by it when the Terminal asks (resume-terminals), never by this program
@@ -54,7 +55,9 @@
    the volume and the target (a link's text; a hard link's first path), and for a file its pieces, each
    "@<offset> <length>\n<bytes>", ended by "@-\n": blocks of zeros are not written, so a sparse file stays sparse.
    Kinds: d directory, f file, l symbolic link, h a further name of a file. Sockets, named pipes and devices are left
-   out and counted. Putting back merges: what is already there (made since boot) stays.
+   out and counted. Putting back merges: what is already there (made since boot) stays. An archive with a name outside
+   its volume (absolute, or with a ".." part), or one to be put back under a link, is refused there, and no file is
+   written through a link (O_NOFOLLOW): what this program wrote has none of these.
 
    Unchanged: a checkpoint (the Wimp says "checkpoint": true; never a suspend) under the name this program last kept a
    session as, whose files are still as it kept them, writes nothing that is the same: `files` only if the archive
@@ -93,19 +96,19 @@
 #define TAKEN "taken"
 #define PROCESSES "processes"
 #define BESIDE ".new"
-/* Where the archive is, unsealed, while the Wimp seals it or once it has opened it: a memory volume's, left out of the
-   archive itself. And the option by which the Wimp is asked to, and answers (FILES_OPTION in wimp.ts). */
-#define PLAIN "/tmp/.session-files"
+/* The option by which the Wimp is asked to seal or open the archive, and answers (FILES_OPTION in wimp.ts); and how it
+   answers with a pipe's end the archive or the details go through, never a file (TRANSFER in wimp.ts, ADR 0116):
+   "transfer <number>", and for what this program reads " <bytes>", the end take-transfer's, by that number, ours alone. */
 #define FILES_OPTION "system.session-files"
+#define TRANSFER "transfer "
 /* How the Wimp answers "seal" with no key for suspended sessions: the files are not kept, and the session is kept
    without them (session.json's "files": false), the suspend's card saying so. */
 #define UNKEPT "unkept "
 /* The parts the Wimp seals under the account's key, under "<session>/<part>": sealed again for a rename. "details":
    what session.json would otherwise say of the user's work (the resume lines, the layout with terminals' text and
    directories and windows' titles, what ran in words), written by the Wimp beside the last (details.new) during a
-   keeping and opened by it at a resume into DETAILS for this program to read (session.json format 3; ADR 0106). */
+   keeping and opened by it at a resume, handed to this program through a pipe (session.json format 3; ADR 0106). */
 #define DETAILS "details"
-#define DETAILS_PLAIN "/tmp/.session-details"
 static const char *const SEALED[] = { PROCESSES, "files", DETAILS };
 /* How long the Terminal windows' shells may take to be thawed before the rest is started without them. */
 #define RESUME_WAIT_MS 30000
@@ -366,7 +369,7 @@ static int put_entry(const char *path, const struct stat *st, int kind, struct F
   (void)at;
   const char *rel = path + w.root_len;
   while (*rel == '/') rel++;
-  if (!*rel || !strcmp(path, PLAIN)) return 0;
+  if (!*rel) return 0;
   progress(false);
   if (kind == FTW_D) header('d', st, 0, rel, "");
   else if (kind == FTW_DNR || kind == FTW_NS) w.unread++;
@@ -393,7 +396,8 @@ static int put_entry(const char *path, const struct stat *st, int kind, struct F
 
 static int count_entry(const char *path, const struct stat *st, int kind, struct FTW *at) {
   (void)at;
-  if (kind == FTW_F && S_ISREG(st->st_mode) && strcmp(path, PLAIN) && st->st_blocks > 0) w.total += (uint64_t)st->st_size;
+  (void)path;
+  if (kind == FTW_F && S_ISREG(st->st_mode) && st->st_blocks > 0) w.total += (uint64_t)st->st_size;
   return 0;
 }
 
@@ -439,23 +443,110 @@ static void tell_progress(const char *stage, uint64_t done, uint64_t total);
 
 /* How far putting the files back has got, by the archive read, for the page's card: at most ten times a second, once
    it has moved by a hundredth. */
-static void restoring(FILE *in, uint64_t size) {
+static void restoring(uint64_t at, uint64_t size) {
   static double told;
   static uint64_t at_told;
-  long at = ftell(in);
   double now = now_ms();
-  if (at < 0 || now - told < 100 || ((uint64_t)at - at_told) * 100 < size) return;
+  if (now - told < 100 || (at - at_told) * 100 < size) return;
   told = now;
-  at_told = (uint64_t)at;
-  tell_progress("files", (uint64_t)at, size);
+  at_told = at;
+  tell_progress("files", at, size);
 }
 
-/* Puts the archive back, merged. False if it is not an archive this reads. */
-static bool read_files(FILE *in, struct restored *r) {
+/* Whether a name in the archive is one to put back: relative, with no ".." part (an archive puts nothing outside its
+   volume). */
+static bool fit_name(const char *rel) {
+  if (!*rel || *rel == '/') return false;
+  for (const char *p = rel;;) {
+    size_t n = strcspn(p, "/");
+    if (n == 2 && p[0] == '.' && p[1] == '.') return false;
+    if (!p[n]) return true;
+    p += n + 1;
+  }
+}
+
+/* Whether the directory `rel` is in, in `vol`, is reached through no link (nothing is put back through one); `last` the
+   last directory found so (an archive's names come directory by directory, so each is looked at about once). */
+static bool no_link_above(const char *vol, const char *rel, char **last) {
+  const char *slash = strrchr(rel, '/');
+  if (!slash) return true;
+  char *dir = keepf("%s/%.*s", vol, (int)(slash - rel), rel);
+  if (*last && !strcmp(*last, dir)) { free(dir); return true; }
+  bool fine = true;
+  struct stat st;
+  for (char *p = dir + strlen(vol) + 1; fine; p++) {
+    if (*p && *p != '/') continue;
+    char c = *p;
+    *p = 0;
+    /* (One not there yet is no link: what would be made in it fails.) */
+    fine = lstat(dir, &st) != 0 || S_ISDIR(st.st_mode);
+    *p = c;
+    if (!c) break;
+  }
+  if (fine) { free(*last); *last = dir; }
+  else free(dir);
+  return fine;
+}
+
+/* A pipe's end the Wimp handed over (its answer `said`: TRANSFER, the number, and the size, for what is read), as a
+   stream (to read with "r", to write with "w"), whose closing lets go of the end; `at` how far it has gone. */
+struct piped { ossys_handle end; uint64_t at; char *buffer; };
+static ssize_t piped_write(void *cookie, const char *data, size_t n) {
+  struct piped *p = cookie;
+  for (size_t done = 0; done < n;) {
+    uint32_t wrote = 0;
+    if (ossys_fs_descriptor_write(p->end, (ossys_bytes){ (const uint8_t *)data + done, (uint32_t)(n - done) }, &wrote, NULL) != 0 || !wrote) {
+      errno = EPIPE;
+      return done ? (ssize_t)done : -1;
+    }
+    done += wrote;
+    p->at += wrote;
+  }
+  return (ssize_t)n;
+}
+/* (Read into the stream's own buffer, never kept by the runtime: an archive may be large.) */
+static ssize_t piped_read(void *cookie, char *to, size_t n) {
+  static uint32_t method;
+  struct piped *p = cookie;
+  uint32_t most = n > (1u << 20) ? 1u << 20 : (uint32_t)n;
+  if (!method && !(method = ossys_bind("ossys:fs/types@0.9.0", "descriptor.read"))) return -1;
+  ossys_w_reset();
+  ossys_w_u32(most);
+  if (ossys_call(method, p->end) != 0 || ossys_r_u8() != 0) { errno = EIO; return -1; }
+  uint32_t got = ossys_r_bytes_to(to, most);
+  if (!ossys_r_ok()) { errno = EIO; return -1; }
+  p->at += got;
+  return (ssize_t)got;
+}
+static int piped_close(void *cookie) {
+  struct piped *p = cookie;
+  ossys_drop(p->end);
+  free(p->buffer);
+  free(p);
+  return 0;
+}
+static FILE *piped(const char *said, const char *mode, uint64_t *size, struct piped **progress) {
+  unsigned number;
+  unsigned long long n = 0;
+  ossys_handle end;
+  if (!said || strncmp(said, TRANSFER, strlen(TRANSFER)) || sscanf(said + strlen(TRANSFER), "%u %llu", &number, &n) < 1 ||
+      ossys_desktop_wimp_take_transfer(ossys_wimp(), number, &end, NULL) != 0) return NULL;
+  struct piped *p = grab(sizeof *p);
+  *p = (struct piped){ end, 0, grab(1 << 20) };
+  FILE *f = fopencookie(p, mode, (cookie_io_functions_t){ .read = piped_read, .write = piped_write, .close = piped_close });
+  if (!f) { piped_close(p); return NULL; }
+  /* (A buffer of a mebibyte, the most a pipe holds: musl's stream takes a size only with a buffer given.) */
+  setvbuf(f, p->buffer, _IOFBF, 1 << 20);
+  if (size) *size = n;
+  if (progress) *progress = p;
+  return f;
+}
+
+/* Puts the archive back, merged, `size` bytes, read so far as `at` says. False if it is not an archive this reads. */
+static bool read_files(FILE *in, uint64_t size, const uint64_t *at, struct restored *r) {
   static char block[BLOCK];
   char line[256];
-  struct stat whole;
-  uint64_t size = fstat(fileno(in), &whole) == 0 ? (uint64_t)whole.st_size : 0;
+  char *checked = NULL;
   struct list memory = { 0 };
   struct made_dir *dirs = NULL;
   int ndirs = 0;
@@ -463,7 +554,7 @@ static bool read_files(FILE *in, struct restored *r) {
   bool here = false, good = fgets(line, sizeof line, in) && !strcmp(line, MAGIC);
   memory_volumes(&memory);
   while (good && fgets(line, sizeof line, in)) {
-    restoring(in, size);
+    restoring(*at, size);
     if (line[0] == 'e') break;
     if (line[0] == 'v') {
       size_t n = 0;
@@ -483,6 +574,13 @@ static bool read_files(FILE *in, struct restored *r) {
     if (!vol || sscanf(line, "%c %o %lld %ld %llu %zu %zu", &kind, &mode, &sec, &nsec, &size, &plen, &tlen) != 7 || plen > 4096 || tlen > 4096) { good = false; break; }
     char *rel = get_bytes(in, plen), *target = rel ? get_bytes(in, tlen) : NULL;
     if (!target) { free(rel); good = false; break; }
+    /* (A name outside its volume, or under a link, is no archive this program wrote.) */
+    if (!fit_name(rel) || (kind == 'h' && !fit_name(target)) || (here && !no_link_above(vol, rel, &checked))) {
+      free(rel);
+      free(target);
+      good = false;
+      break;
+    }
     char *full = keepf("%s/%s", vol, rel);
     struct timespec times[2] = { { sec, nsec }, { sec, nsec } };
     struct stat st;
@@ -502,7 +600,7 @@ static bool read_files(FILE *in, struct restored *r) {
       else if (there) r->skipped++;
       else if (link(text("%s/%s", vol, target), full) != 0) r->failed++;
     } else if (kind == 'f') {
-      int fd = !here ? -1 : there ? (r->skipped++, -1) : open(full, O_WRONLY | O_CREAT | O_EXCL, 0600);
+      int fd = !here ? -1 : there ? (r->skipped++, -1) : open(full, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
       if (here && !there && fd < 0) r->failed++;
       bool wrote = true;
       while (fgets(line, sizeof line, in) && strcmp(line, "@-\n")) {
@@ -512,7 +610,7 @@ static bool read_files(FILE *in, struct restored *r) {
         while (len > 0) {
           size_t piece = len < BLOCK ? len : BLOCK;
           if (fread(block, 1, piece, in) != piece) { good = false; break; }
-          restoring(in, size);
+          restoring(*at, size);
           if (fd >= 0 && pwrite(fd, block, piece, (off_t)off) != (ssize_t)piece) wrote = false;
           off += piece;
           len -= piece;
@@ -541,6 +639,7 @@ static bool read_files(FILE *in, struct restored *r) {
   }
   free(dirs);
   free(vol);
+  free(checked);
   list_free(&memory);
   return good;
 }
@@ -672,8 +771,9 @@ static void config_apply(const char *config, struct list *not) {
 
 /* ---- Suspending ------------------------------------------------------------------------------------------- */
 
-/* Has the Wimp seal the archive at PLAIN into the session's files.new ("seal": stored, with Dropbox uploaded, once it
-   answers), or open the session's files into PLAIN ("open"). NULL, or why not. */
+/* Asks the Wimp for a pipe to send the archive through ("send"), has it seal what came into the session's files.new
+   ("seal": stored, with Dropbox uploaded, once it answers), or open the session's files or details ("open", "details")
+   and hand them back through a pipe: NULL, TRANSFER and the pipe's end (for piped()), or why not. */
 static const char *sealing(const char *how, const char *name) {
   static unsigned asked;
   if (!asked && getrandom(&asked, sizeof asked, 0) != sizeof asked) asked = (unsigned)now_ms();
@@ -778,17 +878,19 @@ static const char *keep_snapshot(const char *page) {
   bool unkept = false;
   uint8_t fsum[32], jsum[32];
   struct stat st;
-  unlink(PLAIN);
   unlink(text("%s/files.renamed", dir));
   bool known = !why && flag && !strncmp(flag, "true", 4) && last.name && !strcmp(last.name, name) && stands(&last.fst, files) &&
                stands(&last.jst, json) && lstat(text("%s/" TAKEN, dir), &st) != 0;
   bool same = known && !files_to(NULL, name, &kept, fsum) && !memcmp(fsum, last.files, sizeof fsum);
   if (!same) list_free(&kept);
   if (!why && !same && keyless && !telling) unkept = true;
-  /* (Written beside: the last session stays whole until all of this one is stored. The archive to PLAIN first, which
-     the Wimp seals into files.new.) */
-  FILE *out = why || same || unkept ? NULL : fopen(PLAIN, "w");
-  if (!why && !same && !unkept && !out) why = text("%s could not be written (%s)", PLAIN, strerror(errno));
+  /* (Written beside: the last session stays whole until all of this one is stored. The archive into the Wimp's pipe
+     first, which it seals into files.new.) */
+  FILE *out = NULL;
+  if (!why && !same && !unkept) {
+    const char *said = sealing("send", name);
+    if (!(out = piped(said, "w", NULL, NULL))) why = text("its files could not be handed to the Wimp (%s)", said ? said : "no pipe");
+  }
   /* (Files the same as last kept, or none to keep: the Wimp is told all the same, and finishes the keeping (its
      details, and the frozen processes' table naming which files and details are this keeping's) before answering.) */
   if (!why && (same || unkept)) {
@@ -798,7 +900,6 @@ static const char *keep_snapshot(const char *page) {
     if (said) why = text("it could not be kept: %s", said);
   }
   if (out) {
-    setvbuf(out, NULL, _IOFBF, 1 << 20);
     const char *wrong = files_to(out, name, &kept, fsum);
     if (fclose(out) != 0 && !wrong) wrong = strerror(errno);
     /* Stored: with Dropbox, once uploaded (the page shows that it waits). */
@@ -813,7 +914,6 @@ static const char *keep_snapshot(const char *page) {
       list_free(&kept);
     }
     if (wrong) { why = text("its files could not be kept: %s", wrong); unlink(files_next); }
-    unlink(PLAIN);
   }
   bool written = false;
   if (!why) {
@@ -1170,21 +1270,30 @@ static void resume(const char *name) {
   const char *none = member(json, "files");
   bool unkept = fmt < 3 && none && !strncmp(none, "false", 5);
   const char *said = unkept ? NULL : sealing("open", name);
-  char *refused = said ? keep(said) : NULL;
+  uint64_t size = 0;
+  struct piped *p = NULL;
+  FILE *in = said && !strncmp(said, TRANSFER, strlen(TRANSFER)) ? piped(said, "r", &size, &p) : NULL;
+  char *refused = said && !in ? keep(said) : NULL;
   if (refused && !strcmp(refused, "none")) { free(refused); refused = NULL; unkept = true; }
-  FILE *in = refused || unkept ? NULL : fopen(PLAIN, "r");
   struct restored r = { 0 };
-  bool read = unkept || (in && read_files(in, &r));
+  bool read = unkept || (in && read_files(in, size, &p->at, &r));
   if (in) fclose(in);
-  unlink(PLAIN);
   tell_progress("settings", 0, 0);
   say("session '%s': %u files put back%s%s", name, r.files, r.skipped ? text(", %u left as they were", r.skipped) : "", read ? "" : refused ? text(" (its files were refused: %s)", refused) : " (its files could not all be read)");
   /* Format 3: what it ran and its windows are in its sealed details, opened by the Wimp (only if they are this keeping's)
      and taken in beside session.json's own members. */
   if (fmt == 3) {
     const char *no = sealing(DETAILS, name);
-    char *d = no ? NULL : read_whole(DETAILS_PLAIN, JSON_MOST);
-    unlink(DETAILS_PLAIN);
+    uint64_t size = 0;
+    FILE *din = no && !strncmp(no, TRANSFER, strlen(TRANSFER)) ? piped(no, "r", &size, NULL) : NULL;
+    char *d = NULL;
+    if (din && size < JSON_MOST) {
+      d = grab(size + 1);
+      if (fread(d, 1, size, din) != size) { free(d); d = NULL; }
+      else d[size] = 0;
+    }
+    if (din) { fclose(din); no = NULL; }
+    else if (no && !strncmp(no, TRANSFER, strlen(TRANSFER))) no = "the Wimp's pipe could not be taken";
     const char *open = d ? strchr(d, '{') : NULL, *close = d ? strrchr(d, '}') : NULL, *end = strrchr(json, '}');
     if (open && close && end && close > open) {
       struct buf b = { 0 };

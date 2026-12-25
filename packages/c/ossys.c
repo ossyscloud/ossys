@@ -177,6 +177,14 @@ ossys_bytes ossys_r_bytes(void) {
   memcpy(copy, from, n);
   return (ossys_bytes){ copy, n };
 }
+uint32_t ossys_r_bytes_to(void *to, uint32_t room) {
+  uint32_t n = ossys_r_u32();
+  const uint8_t *from = n && n <= room ? take(n) : NULL;
+  if (n > room) { if (!bad) snprintf(failure, sizeof failure, "bad-message: more bytes than room for them"); bad = true; }
+  if (!from) return 0;
+  memcpy(to, from, n);
+  return n;
+}
 const char *ossys_r_string(void) { return (const char *)ossys_r_bytes().data; }
 
 /* ---- Lookup, bind, drop --------------------------------------------------------------------- */

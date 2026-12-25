@@ -81,7 +81,7 @@ export function sandboxOrigin(development = false): string {
 }
 
 /** The files the sandbox's build is made from: its own, the Node runtime's, and the ABI's; and what its THIRD-PARTY-NOTICES.txt is made of. */
-const SOURCES = ["packages/sandbox/index.html", "packages/sandbox/src", "packages/node/src", "packages/abi/src", "packages/abi/generated", "packages/sandbox/notices.ts", "packages/node/NOTICE", "LICENSE"];
+const SOURCES = ["packages/sandbox/index.html", "packages/sandbox/src", "packages/sandbox/vite.config.ts", "packages/node/src", "packages/abi/src", "packages/abi/generated", "packages/sandbox/notices.ts", "packages/node/NOTICE", "LICENSE"];
 
 function walk(path: string, into: string[]): void {
   if (!existsSync(path)) return;

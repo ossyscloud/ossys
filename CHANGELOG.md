@@ -45,6 +45,7 @@ Not yet released. This section is not shown on the public page.
 - `npm help` shows npm's manual pages, and `npm audit` works in the browser when the network helper (ossys-netd) is running.
 - `npm install` in a home folder kept in Dropbox or a folder of your computer now makes working commands in `node_modules/.bin`.
 - A package that needs a native addon built now fails its install at once, saying why, and loading a `.node` file names the file and what it is.
+- A Node package can no longer reach the browser's stores for Node programs, so it cannot change the copy of the Node runtime that later programs load; that copy is also checked before each use.
 - A WireGuard VPN for programs: import your server's configuration file in Configure's Network section (or with the `tunnel` command), and programs' connections, pings and name lookups for the addresses it covers, IPv4 and IPv6, go through it, by the relay. With a relay, Browse fetches pages at those addresses through it. Its key is kept encrypted in this browser and forgotten at Log out. Importing a new configuration while it is on keeps it on.
 - What the browser itself fetches does not go through the VPN. What programs ask it to fetch from the addresses the tunnel covers is refused rather than sent outside it, and so is IPv6 when the tunnel covers every IPv4 address and no IPv6 one. OSSys's own requests, and sites shown in Browse's Framed and Tab views, go as without it.
 - The VPN tunnel carries on by itself when the connection to the relay drops and comes back, or when the server restarts; while it cannot reach its server, programs are told at once rather than after a wait. Log out says when it will also forget the VPN's key.
@@ -58,7 +59,7 @@ Not yet released. This section is not shown on the public page.
 - X programs under Linux start in about a tenth of a second instead of a second, using a ready-made font cache.
 - Linux programs can share memory with each other (shared mappings, `shm_open`, System V shared memory, process-shared locks), but never with programs outside the group they were started in.
 - apt runs confined as a Linux program does, refuses an old or forged index and any path outside ~/linux, and keeps Debian's signed index (about 10 MB more in ~/linux/var/lib/apt).
-- Linux and RISC OS programs can no longer change your start-up files in `!Boot` or see your suspended sessions and recovery copies, cannot send keys to other X programs' windows, and their windows are marked with their system's name.
+- Linux and RISC OS programs can no longer change your start-up files in `!Boot` or see your suspended sessions and recovery copies, cannot send keys to, grab the keyboard or mouse from, watch the typing in, or read the contents of other X programs' windows (an X program's menus and drags still work in its own windows), and their windows are marked with their system's name.
 
 ### RISC OS programs
 
@@ -69,7 +70,7 @@ Not yet released. This section is not shown on the public page.
 
 ### Suspended sessions
 
-- A suspended session's in-memory files, such as those in `/tmp`, are now encrypted where they are kept, as its programs already were.
+- A suspended session's in-memory files, such as those in `/tmp`, are now encrypted where they are kept, as its programs already were, and never lie in `/tmp` unencrypted on the way, where Linux programs could have read or changed them.
 - A suspended session also keeps `/run`, and programs' timers, event counters, message queues and semaphores, so programs that use them carry on instead of being started again.
 - Checkpoints write only what has changed since the last one, so a steady checkpoint stores a small fraction of what it did before.
 - What a suspended session keeps of your work (the text in its terminals, their folders, window titles and the commands that ran) is now encrypted as well.

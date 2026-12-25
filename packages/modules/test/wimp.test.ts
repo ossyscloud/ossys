@@ -865,21 +865,53 @@ describe("Wimp", () => {
     const get = async (path: string) => { const f = await root.openAtAsync(path, FsOpenFlags.read, 0); if (!f.ok) return null; const b = await f.value.readAsync(1 << 16); await f.value.dropAsync(); return (b as { value: Uint8Array }).value; };
     for (const d of ["tmp", "home", "home/!Boot", "home/!Boot/snapshots", dir]) await root.createDirAtAsync(d, 0o755);
     const ask = async (what: string) => { await wimp.setOptionAsync("system.session-files", what); return wimp.getOptionAsync("system.session-files"); };
+    /** What the Filer does: asks for a pipe and writes `bytes` into it. */
+    const send = async (n: number, bytes: Uint8Array) => {
+      const m = /^\d+ transfer (\d+)$/.exec(await ask(`send ${n} Work`));
+      const end = m ? await wimp.takeTransferAsync(Number(m[1])) : null;
+      if (!end?.ok) throw new Error("no pipe");
+      await end.value.writeAsync(bytes);
+      await end.value.dropAsync();
+    };
+    /** What an answer's pipe brings, taken by `by` (the Wimp's client: whoever asked), or null if it is not to be had. */
+    const opened = async (said: string, by = wimp) => {
+      const m = /^\d+ transfer (\d+) (\d+)$/.exec(said);
+      const end = m ? await by.takeTransferAsync(Number(m[1])) : null;
+      if (!end?.ok) return null;
+      const parts: Uint8Array[] = [];
+      for (let r = await end.value.readAsync(1 << 20); r.ok && r.value.length > 0; r = await end.value.readAsync(1 << 20)) parts.push(r.value);
+      await end.value.dropAsync();
+      expect(parts.reduce((n, p) => n + p.length, 0)).toBe(Number(m![2]));
+      return new Uint8Array(Buffer.concat(parts));
+    };
     const archive = utf8.encode("OSSYS-FILES 1\nv 4\n/tmpf 644 0 0 6 6 0\nmarker@0 6\nhello\n@-\ne\n");
-    // Sealed beside the last; nothing of the archive (a name, a file's contents) can be read in it; the plain copy gone.
-    await put("tmp/.session-files", archive);
+    // The archive goes to the Wimp through a pipe whose end only the caller that asked may take (ADR 0116): no file is
+    // made, in /tmp or anywhere a confined program could read or replace it. Sealed beside the last; nothing of the
+    // archive (a name, a file's contents) can be read in it.
+    const said = await ask("send 1 Work");
+    expect(said).toMatch(/^1 transfer \d+$/);
+    const number = Number(said.split(" ")[2]);
+    expect(await other.takeTransferAsync(number)).toEqual({ ok: false, error: "invalid" });
+    const end = await wimp.takeTransferAsync(number);
+    if (!end.ok) throw new Error(end.error);
+    expect(await wimp.takeTransferAsync(number)).toEqual({ ok: false, error: "invalid" });
+    await end.value.writeAsync(archive);
+    await end.value.dropAsync();
+    expect(await get("tmp/.session-files")).toBeNull();
     expect(await ask("seal 1 Work")).toBe("1 ");
     const sealed = (await get(`${dir}/files.new`))!;
     expect(new TextDecoder().decode(sealed.subarray(0, 15))).toBe("OSSYS-SEALED 2\n");
     expect(Buffer.from(sealed).includes("marker") || Buffer.from(sealed).includes("hello")).toBe(false);
-    expect(await get("tmp/.session-files")).toBeNull();
-    // Opened again whole, once put in place; refused under another session's name, with a byte changed, or unsealed.
+    // (A "seal" with nothing sent first seals nothing.)
+    expect(await ask("seal 9 Work")).toBe("9 the archive did not come whole from the Filer");
+    // Opened again whole, once put in place, through a pipe the same way; refused under another session's name, with a
+    // byte changed, or unsealed.
     await root.renameAtAsync(`${dir}/files.new`, `${dir}/files`);
-    expect(await ask("open 2 Work")).toBe("2 ");
-    expect(await get("tmp/.session-files")).toEqual(archive);
+    expect(await opened(await ask("open 2 Work"), other)).toBeNull();
+    expect(await opened(await ask("open 2 Work"))).toEqual(archive);
+    expect(await get("tmp/.session-files")).toBeNull();
     await root.createDirAtAsync("home/!Boot/snapshots/Play", 0o755);
     await put("home/!Boot/snapshots/Play/files", sealed);
-    await root.unlinkAtAsync("tmp/.session-files");
     expect(await ask("open 3 Play")).toBe("3 it could not be opened with this account's key");
     const flipped = sealed.slice();
     flipped[40] = flipped[40]! ^ 1;
@@ -887,7 +919,6 @@ describe("Wimp", () => {
     expect(await ask("open 4 Work")).toBe("4 it could not be opened with this account's key");
     await put(`${dir}/files`, archive);
     expect(await ask("open 5 Work")).toBe("5 they were kept unsealed, by an OSSys before 1.4, and are not put back");
-    expect(await get("tmp/.session-files")).toBeNull();
     // Only the Filer is answered: a process is, only if it is the one Services runs as the service declared from the
     // image's filer.json; anyone else is not, and the option stays as it was. (A module, as above, is.)
     let filer = 0;
@@ -900,17 +931,15 @@ describe("Wimp", () => {
     await put(`${dir}/files`, sealed);
     await setOption("system.session-files", "open 6 Work", as(7));
     expect(await wimp.getOptionAsync("system.session-files")).toBe("5 they were kept unsealed, by an OSSys before 1.4, and are not put back");
-    expect(await get("tmp/.session-files")).toBeNull();
     filer = 7;
     await setOption("system.session-files", "open 6 Work", as(7));
-    expect(await wimp.getOptionAsync("system.session-files")).toBe("6 ");
-    expect(await get("tmp/.session-files")).toEqual(archive);
-    // With no key, "seal" keeps nothing (the plain archive goes, no files.new) and says so; a suspend then keeps the
+    expect(await wimp.getOptionAsync("system.session-files")).toMatch(/^6 transfer \d+ \d+$/);
+    // With no key, "seal" keeps nothing (what was sent is dropped, no files.new) and says so; a suspend then keeps the
     // session without its files, and its card says the files in memory were not kept, and why.
     keySource(host, async () => "you are not signed in to the site");
     await root.unlinkAtAsync(`${dir}/files.new`).catch(() => {});
+    await send(7, archive);
     expect(await ask("seal 7 Work")).toBe("7 unkept you are not signed in to the site");
-    expect(await get("tmp/.session-files")).toBeNull();
     expect(await get(`${dir}/files.new`)).toBeNull();
     await wimp.setOptionAsync("system.home", "dropbox online 0");
     const suspended = (await c.lookupAsync<DesktopSession>("ossys:desktop/session@0.3")).suspendAsync("Work");
@@ -918,7 +947,7 @@ describe("Wimp", () => {
     await until(() => host.displayed.some((d) => d.type === "option" && d.name === "system.suspend"));
     host.user({ type: "system", name: "system.suspend", value: '{"name":"Work"}' });
     for (let i = 0; i < 40 && !(await wimp.getOptionAsync("system.suspend")); i++) await new Promise((r) => setTimeout(r, 5));
-    await put("tmp/.session-files", archive);
+    await send(8, archive);
     expect(await ask("seal 8 Work")).toBe("8 unkept you are not signed in to the site");
     await wimp.setOptionAsync("system.suspend-state", "done");
     expect(await suspended).toEqual({ ok: true, value: true });
@@ -941,6 +970,25 @@ describe("Wimp", () => {
     const get = async (path: string) => { const f = await root.openAtAsync(path, FsOpenFlags.read, 0); if (!f.ok) return null; const b = await f.value.readAsync(1 << 20); await f.value.dropAsync(); return (b as { value: Uint8Array }).value; };
     for (const d of ["tmp", "home", "home/!Boot", "home/!Boot/snapshots", dir]) await root.createDirAtAsync(d, 0o755);
     const ask = async (what: string) => { await wimp.setOptionAsync("system.session-files", what); return wimp.getOptionAsync("system.session-files"); };
+    /** What the Filer does: asks for a pipe and writes `bytes` into it. */
+    const send = async (n: number, bytes: Uint8Array) => {
+      const m = /^\d+ transfer (\d+)$/.exec(await ask(`send ${n} Work`));
+      const end = m ? await wimp.takeTransferAsync(Number(m[1])) : null;
+      if (!end?.ok) throw new Error("no pipe");
+      await end.value.writeAsync(bytes);
+      await end.value.dropAsync();
+    };
+    /** What an answer's pipe brings, taken by `by` (the Wimp's client: whoever asked), or null if it is not to be had. */
+    const opened = async (said: string, by = wimp) => {
+      const m = /^\d+ transfer (\d+) (\d+)$/.exec(said);
+      const end = m ? await by.takeTransferAsync(Number(m[1])) : null;
+      if (!end?.ok) return null;
+      const parts: Uint8Array[] = [];
+      for (let r = await end.value.readAsync(1 << 20); r.ok && r.value.length > 0; r = await end.value.readAsync(1 << 20)) parts.push(r.value);
+      await end.value.dropAsync();
+      expect(parts.reduce((n, p) => n + p.length, 0)).toBe(Number(m![2]));
+      return new Uint8Array(Buffer.concat(parts));
+    };
     const until = async (seen: () => Promise<boolean> | boolean) => { for (let i = 0; i < 100 && !(await seen()); i++) await new Promise((r) => setTimeout(r, 5)); };
     await wimp.setOptionAsync("system.home", "dropbox online 0");
     /** A checkpoint kept as the Filer keeps one, its archive `files` (or the same as last); answers what session.json was given. */
@@ -951,7 +999,7 @@ describe("Wimp", () => {
       host.user({ type: "system", name: "system.suspend", value: JSON.stringify({ format: 2, name: "Work", tasks: ["Terminal in /home/secret", "Edit: /home/secret/plan.txt"], resume: ["terminal\t/home/secret", "run\t/apps/!Edit/!Run\t/home/secret/plan.txt", "program\t42\t/apps/!Edit/!RunImage\t/home/secret/plan.txt", "program\t43\t/home/secret/!Mine/!Run"], layout: [{ id: 1, kind: "terminal", title: "secret", text: "password: hunter2", cwd: "/home/secret" }] }) });
       await until(async () => !!(await wimp.getOptionAsync("system.suspend")));
       const json = await wimp.getOptionAsync("system.suspend");
-      if (files !== null) await put("tmp/.session-files", utf8.encode(files));
+      if (files !== null) await send(1, utf8.encode(files));
       expect(await ask(`${files === null ? "same" : "seal"} 1 Work`)).toBe("1 ");
       for (const part of ["files", "details"]) if (await get(`${dir}/${part}.new`)) await root.renameAtAsync(`${dir}/${part}.new`, `${dir}/${part}`);
       await wimp.setOptionAsync("system.suspend-state", "done");
@@ -967,15 +1015,13 @@ describe("Wimp", () => {
     expect(JSON.parse(json).programs).toEqual(["program\t42\t/apps/!Edit/!RunImage", "program\t43"]);
     // The details, sealed (nothing of them readable), opened at a resume whole, naming the files kept with them.
     expect(Buffer.from((await get(`${dir}/details`))!).includes("hunter2")).toBe(false);
-    expect(await ask("details 2 Work")).toBe("2 ");
-    expect(JSON.parse(new TextDecoder().decode((await get("tmp/.session-details"))!))).toMatchObject({ resume: ["terminal\t/home/secret", "run\t/apps/!Edit/!Run\t/home/secret/plan.txt", "program\t42\t/apps/!Edit/!RunImage\t/home/secret/plan.txt", "program\t43\t/home/secret/!Mine/!Run"], layout: [{ text: "password: hunter2" }] });
-    expect(await ask("open 3 Work")).toBe("3 ");
-    expect(new TextDecoder().decode((await get("tmp/.session-files"))!)).toBe("OSSYS-FILES 1\nfirst\n");
+    expect(JSON.parse(new TextDecoder().decode((await opened(await ask("details 2 Work")))!))).toMatchObject({ resume: ["terminal\t/home/secret", "run\t/apps/!Edit/!Run\t/home/secret/plan.txt", "program\t42\t/apps/!Edit/!RunImage\t/home/secret/plan.txt", "program\t43\t/home/secret/!Mine/!Run"], layout: [{ text: "password: hunter2" }] });
+    expect(new TextDecoder().decode((await opened(await ask("open 3 Work")))!)).toBe("OSSYS-FILES 1\nfirst\n");
     // A second keeping with other files; then the first keeping's files put back in their place: refused, and so are
     // the first keeping's details beside the second's files.
     const first = { files: (await get(`${dir}/files`))!, details: (await get(`${dir}/details`))! };
     await keepOnce("OSSYS-FILES 1\nsecond\n");
-    expect(await ask("open 4 Work")).toBe("4 ");
+    expect(await ask("open 4 Work")).toMatch(/^4 transfer /);
     const second = (await get(`${dir}/files`))!;
     await put(`${dir}/files`, first.files);
     expect(await ask("open 5 Work")).toBe("5 they are not those kept with the rest of it (another keeping's)");
@@ -985,7 +1031,7 @@ describe("Wimp", () => {
     // (A keeping whose files are the same as the last writes none, and its details stay those that name them.)
     await put(`${dir}/details`, first.details);
     await put(`${dir}/files`, first.files);
-    expect(await ask("open 7 Work")).toBe("7 ");
+    expect(await ask("open 7 Work")).toMatch(/^7 transfer /);
   });
 
   it("before the session ends, programs with work to lose are asked; an objection stops it", async () => {
