@@ -134,7 +134,11 @@ export class HttpsRequest extends OutgoingMessage {
       res = await netHttp({ method: this.method, url: this.#url, headers: lines, body: Buffer.concat(this.#parts) });
     } catch (e) {
       if (this.destroyed) return;
-      const err = e instanceof HttpFailed ? Object.assign(new Error(`${e.code === "ENOTFOUND" ? "getaddrinfo ENOTFOUND" : "request to"} ${this.host}: ${e.message}`), { code: e.code }) : (e as Error);
+      let err = e instanceof HttpFailed ? Object.assign(new Error(`${e.code === "ENOTFOUND" ? "getaddrinfo ENOTFOUND" : "request to"} ${this.host}: ${e.message}`), { code: e.code }) : (e as Error);
+      // (What a browser asks the server about first, and the server refused: only OSSys's own TLS can send it, with the relay.)
+      if (e instanceof HttpFailed && e.code !== "ENOTFOUND" && asksFirst({ method: this.method, headers: this._headerLines().flat() })) {
+        err = Object.assign(new Error(`${err.message} (a browser asks the server before sending this request to another site, and it refused; with the ossys-netd helper running, OSSys sends it over its own TLS)`), { code: (err as { code?: string }).code });
+      }
       this.#finish();
       this.emit("error", err);
       this.emit("close");
@@ -191,8 +195,8 @@ export class HttpsRequest extends OutgoingMessage {
  * Most requests go through the Net module's http-request (above), which needs no TLS in the process and works in the
  * browser without the relay helper. A request goes over a TLS connection of our own (tls.connect, through the
  * relay) when it asks what http-request cannot give: roots of its own (ca), a client certificate, its own identity
- * check or rejectUnauthorized: false, given to it or to its agent while the relay is up; a Unix socket (socketPath);
- * or a createConnection of its own.
+ * check or rejectUnauthorized: false, or a body a browser would ask the server about first (asksFirst), given to it or
+ * to its agent while the relay is up; a Unix socket (socketPath); or a createConnection of its own.
  */
 export function request(input: unknown, options?: unknown, cb?: (res: IncomingMessage) => void): HttpsRequest | ClientRequest {
   if (typeof options === "function") { cb = options as typeof cb; options = undefined; }
@@ -201,14 +205,29 @@ export function request(input: unknown, options?: unknown, cb?: (res: IncomingMe
   // Only what http-request cannot give: roots or a certificate of the request's own, no checking, a check of its own.
   // (npm's agent carries rejectUnauthorized: true and null ca, cert and key: those keep to http-request.)
   const given = (k: string) => { const v = o[k] ?? agentOptions[k]; return v !== undefined && v !== null; };
-  const wantsTls = ["ca", "cert", "key", "pfx", "checkServerIdentity", "secureContext"].some(given) || o.rejectUnauthorized === false || agentOptions.rejectUnauthorized === false;
+  const wantsTls = ["ca", "cert", "key", "pfx", "checkServerIdentity", "secureContext"].some(given) || o.rejectUnauthorized === false || agentOptions.rejectUnauthorized === false || asksFirst(o);
   if (o.protocol === "https:" && (o.socketPath || o.createConnection || (wantsTls && relayUp()))) {
     const agent = o.agent === undefined || o.agent === true ? (o.createConnection ? undefined : globalAgent) : o.agent === false ? new Agent() : o.agent;
-    const req = new ClientRequest({ ...o, protocol: "http:", defaultPort: 443, agent }, undefined, cb);
+    // (secureEndpoint: an agent of the program's own, as agent-base's, then makes a TLS connection, not a plain one.)
+    const req = new ClientRequest({ ...o, protocol: "http:", defaultPort: 443, agent, secureEndpoint: true }, undefined, cb);
     req.protocol = "https:";
     return req;
   }
   return new HttpsRequest(o, undefined, cb);
+}
+/**
+ * Whether a browser would ask the server first (a preflight) before sending this request's body to another site: a
+ * method other than GET, HEAD and POST, or a POST whose body is not a form or plain text, or is compressed (npm audit's
+ * gzipped JSON, npm publish's PUT). Servers that never expected browsers refuse the question (the npm registry answers
+ * it 404), so such a request goes over our own TLS while the relay is up, and only then.
+ */
+function asksFirst(o: RequestOptions): boolean {
+  const method = String(o.method ?? "GET").toUpperCase();
+  if (method === "GET" || method === "HEAD") return false;
+  if (method !== "POST") return true;
+  const h = o.headers;
+  const pairs: [string, unknown][] = Array.isArray(h) ? h.flatMap((_, i) => (i % 2 ? [] : [[String(h[i]), h[i + 1]] as [string, unknown]])) : Object.entries(h ?? {});
+  return pairs.some(([k, v]) => /^content-encoding$/i.test(k) || (/^content-type$/i.test(k) && !/^\s*(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\s*(;|$)/i.test(String(v))));
 }
 let relayAt = 0, relayWas = false;
 /** Whether the Net module's transport is the relay (asked at most every five seconds). */

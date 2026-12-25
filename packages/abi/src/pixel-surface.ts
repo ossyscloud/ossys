@@ -138,6 +138,26 @@ export function surfaceTaken(header: Int32Array, seq: number): void {
 }
 
 /**
+ * Copies rectangles (clipped already) of a picture in `src` (`stride` bytes a row, row `firstRow` at its start) into a
+ * surface's pixels, each made opaque, red first. (A Node program's surface: its pixels come as a typed array, in the
+ * sandbox's case by message to the kernel worker. C's, Python's and QuickJS's are copied by the POSIX personality.)
+ */
+export function writeRects(dst: Uint32Array, width: number, src: Uint8Array, stride: number, firstRow: number, rects: SurfaceRect[], bgr: boolean): boolean {
+  for (const [x, y, w, h] of rects) if ((y + h - 1 - firstRow) * stride + (x + w) * 4 > src.length || y < firstRow) return false;
+  for (const [x, y, w, h] of rects) {
+    for (let row = y; row < y + h; row++) {
+      let d = row * width + x;
+      const end = d + w;
+      for (let i = (row - firstRow) * stride + x * 4; d < end; d++, i += 4) {
+        const r = bgr ? src[i + 2]! : src[i]!, b = bgr ? src[i]! : src[i + 2]!;
+        dst[d] = (r | (src[i + 1]! << 8) | (b << 16) | 0xff000000) >>> 0;
+      }
+    }
+  }
+  return true;
+}
+
+/**
  * The host's side (the kernel worker, or a test's stand-in): the buffers processes have posted out, by
  * process and token, until the process's worker ends or the program frees them. A `surface-attach`
  * command from the Wimp names the owner and the token; the host puts the buffer in it on its way to the

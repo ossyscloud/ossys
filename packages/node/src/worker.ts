@@ -4,7 +4,7 @@
 import { startCpuTime } from "../../abi/src/process.ts";
 import { installGlobals } from "./globals.ts";
 import { forgetKinds, kindOf } from "./loader/resolve.ts";
-import { compileFunction, Module, makeRequire, runMain } from "./loader/cjs.ts";
+import { compileFunction, Module, makeRequire, resolveFilename, runMain } from "./loader/cjs.ts";
 import { importFile, importSource, installEsm, setUrlKind } from "./loader/esm.ts";
 import { hasModuleSyntax } from "./loader/lexer.ts";
 import { formatOf, packageScope, parent, readText } from "./loader/resolve.ts";
@@ -13,6 +13,7 @@ import { makeProcess, NODE_VERSION, sources, parseEnv, type NodeProcess } from "
 import { setupChild } from "./lib/child_process.ts";
 import { host as threadHost, setupThread, threadStart } from "./lib/worker_threads.ts";
 import { loop } from "./loop.ts";
+import { surfaceHost } from "./lib/ossys/surfaces.ts";
 import { addBuiltinGlobals, builtin } from "./registry.ts";
 import { startSys, sys, type StartMessage } from "./sys.ts";
 
@@ -92,9 +93,12 @@ export async function runNode(init: StartMessage): Promise<never> {
   // (Kept before the browser's globals go: how a Worker asks for a thread, lib/worker_threads.ts.)
   const scope = (globalThis as { self?: { postMessage?: (m: unknown) => void } }).self ?? (globalThis as { postMessage?: (m: unknown) => void });
   threadHost.post = typeof scope.postMessage === "function" ? scope.postMessage.bind(scope) : null;
+  surfaceHost.post = threadHost.post as typeof surfaceHost.post;
   const thread = threadStart(init);
   const hostProcess = (globalThis as { process?: { versions?: { node?: string }; on?(ev: string, fn: (...a: unknown[]) => void): void } }).process;
   const nodeHost = !!hostProcess?.versions?.node;
+  // (Under Node the runtime shares the kernel's origin and posts its surfaces itself; in the sandbox the kernel worker makes them.)
+  surfaceHost.local = nodeHost;
   const addListener = (globalThis as { addEventListener?: (ev: string, fn: (e: Event) => void) => void }).addEventListener?.bind(globalThis);
   const nativeTimeout = globalThis.setTimeout.bind(globalThis);
   const say = (text: string) => { const d = s.stdio[2]; if (d) d.write(new TextEncoder().encode(text)); };
@@ -123,6 +127,8 @@ export async function runNode(init: StartMessage): Promise<never> {
   installEsm();
   Module._initPaths();
   setupChild(p);
+  // (A cluster worker says it is online at its start, as Node's does, whether or not it requires cluster itself.)
+  if (p.env.NODE_UNIQUE_ID !== undefined) builtin("cluster");
   await setupThread(p);
 
   // Promises rejected and never handled, and errors thrown where nothing catches them (a microtask): as Node's.
@@ -150,10 +156,12 @@ export async function runNode(init: StartMessage): Promise<never> {
     } else if (script === undefined) {
       startRepl(true);
     } else {
-      if (kindOf(script) === null) throw Object.assign(new Error(`Cannot find module '${script}'`), { code: "MODULE_NOT_FOUND", requireStack: [] });
-      if (o.check) { syntaxCheck(readText(script), script, isModule(script)); return p.exit(0); }
-      if (isModule(script)) void loop.hold(importFile(script)).catch((e) => fatal(e));
-      else runMain(script);
+      // (As Node finds its main module: `node install/check` runs install/check.js, a directory its main or index.js.)
+      let main = script;
+      if (kindOf(main) !== "file") { try { main = resolveFilename(script, null); } catch { throw Object.assign(new Error(`Cannot find module '${script}'`), { code: "MODULE_NOT_FOUND", requireStack: [] }); } }
+      if (o.check) { syntaxCheck(readText(main), main, isModule(main)); return p.exit(0); }
+      if (isModule(main)) void loop.hold(importFile(main)).catch((e) => fatal(e));
+      else runMain(main);
     }
     // -i: the prompt after the script or -e has run.
     if (o.interactive && (script !== undefined || o.eval !== undefined || o.stdin)) startRepl(false);

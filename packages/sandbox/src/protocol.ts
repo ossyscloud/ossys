@@ -28,16 +28,31 @@ export type ToFrame =
 
 // On a process's port. From the sandbox: a Uint8Array whose first REPORT_BYTES are the words of its call buffer's
 // header the kernel reads (REPORT), then the call frame, if any (none: only the words changed). Or `{ crash }`, or
-// `{ thread }` (what a Worker hands the kernel's host before it calls start-thread: the kernel's threadImage).
-// From the kernel: a Uint8Array reply frame, `{ sig, seq }` (signals now waiting), `{ unsig }` (no longer), `{ end }`.
+// `{ thread }` (what a Worker hands the kernel's host before it calls start-thread: the kernel's threadImage), or
+// `{ surface }` (a pixel surface made, presented to, or let go).
+// From the kernel: a Uint8Array reply frame, `{ sig, seq }` (signals now waiting), `{ unsig }` (no longer), `{ end }`,
+// `{ surfaceWords }` (a surface's counts, as they change).
 
 /** The header words reported, in this order: signals waiting (4), memory size (5), processor time (6), running since (7); then the last `seq` taken. */
 export const REPORT = [4, 5, 6, 7] as const;
 export const REPORT_BYTES = (REPORT.length + 1) * 4;
 
+/**
+ * A Node program's pixel surface (lib/ossys/surfaces.ts in packages/node): made by the kernel worker, which keeps the
+ * SharedArrayBuffer the page shows; each present carries the rows it changed (`top` the first), red first or blue first
+ * as the surface's format says; `rects` null for the whole surface.
+ */
+export type SurfaceOp =
+  | { op: "create"; token: number; width: number; height: number; format: number }
+  | { op: "present"; token: number; pixels: Uint8Array; stride: number; top: number; rects: [number, number, number, number][] | null }
+  | { op: "free"; token: number };
+
 export type PortControl =
   | { crash: string }
   | { thread: unknown }
+  | { surface: SurfaceOp }
+  /** A surface's words as they are now in the kernel's copy: token, ACK, STATE, FRAMES, TAKEN. */
+  | { surfaceWords: [number, number, number, number, number] }
   | { sig: number; seq: number }
   | { unsig: number }
   | { end: true };

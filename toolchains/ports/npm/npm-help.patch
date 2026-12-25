@@ -1,0 +1,30 @@
+diff -ruN a/lib/commands/help.js b/lib/commands/help.js
+--- a/lib/commands/help.js	2026-12-25 01:47:18.091883858 +0000
++++ b/lib/commands/help.js	2026-12-25 01:47:18.110882705 +0000
+@@ -32,13 +32,14 @@
+     if (opts.conf.argv.remain.length > 2) {
+       return []
+     }
+-    const g = path.resolve(npm.npmRoot, 'man/man[0-9]/*.[0-9]')
++    // (OSSys: its pages are gzipped)
++    const g = path.resolve(npm.npmRoot, 'man/man[0-9]/*.[0-9].gz')
+     let files = await glob(globify(g))
+     // preserve glob@8 behavior
+     files = files.sort((a, b) => a.localeCompare(b, 'en'))
+ 
+     return Object.keys(files.reduce(function (acc, file) {
+-      file = path.basename(file).replace(/\.[0-9]+$/, '')
++      file = path.basename(file).replace(/\.[0-9]+(\.gz)?$/, '')
+       file = file.replace(/^npm-/, '')
+       acc[file] = true
+       return acc
+@@ -90,7 +91,8 @@
+       return openUrl(this.npm, this.htmlMan(man), 'help available at the following URL', true)
+     }
+ 
+-    let args = ['man', [man]]
++    // (OSSys: shown by a man of its own, bin/ossys-man.cjs, there being no groff; Linux's man stays the Linux group's)
++    let args = [process.execPath, [path.resolve(this.npm.npmRoot, 'bin/ossys-man.cjs'), man]]
+     if (viewer === 'woman') {
+       args = ['emacsclient', ['-e', `(woman-find-file '${man}')`]]
+     }

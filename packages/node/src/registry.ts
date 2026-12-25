@@ -7,6 +7,7 @@ import { makeAsyncHooks, makeDiagnosticsChannel } from "./lib/async_hooks.ts";
 import { makeCrypto } from "./lib/crypto.ts";
 import { makeZlib } from "./lib/zlib.ts";
 import { makeChildProcess } from "./lib/child_process.ts";
+import { makeCluster } from "./lib/cluster.ts";
 import { makeWorkerThreads } from "./lib/worker_threads.ts";
 import { makeBuffer } from "./lib/buffer.ts";
 import { Console } from "./lib/console.ts";
@@ -31,6 +32,7 @@ import { makeHttps } from "./lib/https.ts";
 import { makeNet } from "./lib/net.ts";
 import { makeTls } from "./lib/tls.ts";
 import { makeHttp2 } from "./lib/http2.ts";
+import { makeInspector, makeInspectorPromises } from "./lib/inspector.ts";
 import { makeV8 } from "./lib/v8.ts";
 import { makeVm } from "./lib/vm.ts";
 import { makeRepl } from "./lib/repl.ts";
@@ -52,6 +54,7 @@ const FACTORIES: Record<string, Factory> = {
   async_hooks: makeAsyncHooks,
   buffer: makeBuffer,
   child_process: makeChildProcess,
+  cluster: makeCluster,
   worker_threads: makeWorkerThreads,
   console: () => globalThis.console,
   constants: () => ({ ...(builtin("os") as { constants: { signals: object; errno: object; priority: object } }).constants.signals, ...(builtin("os") as { constants: { errno: object } }).constants.errno, ...(builtin("fs") as { constants: object }).constants }),
@@ -90,8 +93,10 @@ const FACTORIES: Record<string, Factory> = {
   sys: () => builtin("util"),
   // Crypto and zlib (lib/crypto.ts and crypto/, lib/zlib.ts and zlib/).
   crypto: makeCrypto, zlib: makeZlib,
-  // In part (lib/vm.ts: no new realm; lib/v8.ts: heap figures, serialize; lib/http2.ts: its constants).
+  // In part (lib/vm.ts: no new realm; lib/v8.ts: heap figures, serialize; lib/http2.ts: no TLS server, no push).
   vm: makeVm, v8: makeV8, http2: makeHttp2, repl: makeRepl,
+  // No debugger to connect (lib/inspector.ts): a Session that answers a few methods and refuses the rest.
+  inspector: makeInspector, "inspector/promises": makeInspectorPromises,
   // Networking (lib/net.ts, dns.ts, dgram.ts, http.ts, https.ts, tls.ts, fetch.ts).
   net: makeNet, dns: makeDns, "dns/promises": makeDnsPromises, dgram: makeDgram, http: makeHttp, https: makeHttps, tls: makeTls,
   _http_agent: () => { const h = builtin("http") as Record<string, unknown>; return { Agent: h.Agent, globalAgent: h.globalAgent }; },
@@ -110,8 +115,7 @@ const OSSYS_MODULES = new Set(["ossys", "ossys/wimp", "ossys/templates", "ossys/
 
 /** Built-ins not here yet, and what will bring them. */
 const LATER: Record<string, string> = {
-  cluster: "not yet planned",
-  inspector: "not planned", "inspector/promises": "not planned", trace_events: "not planned",
+  trace_events: "not planned",
   wasi: "not yet planned", domain: "not yet planned", sea: "not planned", sqlite: "not yet planned",
   test: "not yet planned", "test/reporters": "not yet planned",
   _stream_duplex: "", _stream_passthrough: "", _stream_readable: "", _stream_transform: "", _stream_writable: "", _stream_wrap: "",

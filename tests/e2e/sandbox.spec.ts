@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { boot as bootDesktop, openTerminal, sh as termSh } from "@ossys/test-kit/e2e";
 
 const consoleText = (page: Page) => page.locator("#console-text");
 const PROMPT = "user@ossys:~$ ";
@@ -132,6 +133,40 @@ test("a Node program in the sandbox opens a window on the desktop and waits for 
   await expect(win).toHaveCount(1, { timeout: 30_000 });
   await expect(consoleText(page)).toHaveText(/ticked while waiting: true\nstatus 0\n\S*\$ $/, { timeout: 30_000 });
   await expect(win).toHaveCount(0);
+});
+
+test("a Node program draws in a pixel surface (wimp.Surface), its rows carried out of the sandbox, and hears a press", async ({ page }) => {
+  test.setTimeout(120_000);
+  await bootDesktop(page);
+  const term = await openTerminal(page);
+  const program = [
+    "const wimp = require('ossys/wimp');",
+    "const w = wimp.createCanvas('Node pixels', 64, 48); w.setInput(true, false);",
+    "const s = new wimp.Surface(w, 64, 48);",
+    "s.fill([255, 0, 0]); s.fill([0, 255, 0], 32, 0, 32, 48); s.present(); console.log('taken', s.wait(5000), s.attached);",
+    "(async () => {",
+    "  for (;;) { const l = await wimp.pollInput(20000); const d = l.find((e) => e.kind === 'pointer-down'); if (!l.length || d) { console.log('pressed', d && d.button, d && d.x > 32); break; } }",
+    "  s.fill([0, 0, 255], 0, 0, 32, 48); s.present([0, 0, 32, 48]); console.log('again', s.wait(5000));",
+    "  for (;;) { const l = await wimp.pollInput(20000); if (!l.length || l.some((e) => e.kind === 'window-closed')) break; }",
+    "  s.free(); w.drop();",
+    "})();",
+  ].join("\n");
+  await termSh(page, term, `echo ${Buffer.from(program).toString("base64")} | base64 -d > /tmp/px.js; node /tmp/px.js > /tmp/px.log 2>&1 &`);
+  const win = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: "Node pixels" }) });
+  const canvas = win.locator("canvas");
+  const pixel = (x: number, y: number) => canvas.evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(","), { x, y });
+  await expect(win).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => pixel(10, 10), { timeout: 20_000 }).toBe("255,0,0");
+  expect(await pixel(50, 10)).toBe("0,255,0");
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.75, box.y + box.height / 2);
+  await expect.poll(() => pixel(10, 10), { timeout: 20_000 }).toBe("0,0,255");
+  expect(await pixel(50, 10)).toBe("0,255,0");
+  await win.locator(".close").click();
+  await expect(win).toHaveCount(0, { timeout: 20_000 });
+  await term.locator(".titlebar .title").click();
+  // (bash may say first that the job is done.)
+  expect(await termSh(page, term, "sleep 1; cat /tmp/px.log")).toMatch(/(^|\n)taken true true\npressed 1 true\nagain true\n?$/);
 });
 
 /**

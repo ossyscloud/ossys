@@ -46,6 +46,31 @@ function readRaw(path: string): string {
   } finally { f.value.drop(); }
 }
 
+/**
+ * The error for loading a native addon (`file`, a .node), naming it and saying why, from what its first bytes say
+ * it is: machine code for some system (which a browser cannot run), or not a shared object at all.
+ */
+export function addonError(file: string): Error {
+  let what: string;
+  const s = sys();
+  const f = s.root.openAt(s.walk(file), 1 /* read */, 0);
+  if (!f.ok) what = "not there";
+  else {
+    try {
+      const r = s.again(() => f.value.read(20));
+      const b = r.ok ? r.value : new Uint8Array(0);
+      const word = (i: number) => b[i]! | (b[i + 1]! << 8);
+      if (b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46) what = `a native addon: machine code for ${({ 0x3e: "x86-64", 0xb7: "ARM64", 0x03: "x86", 0x28: "ARM", 0xf3: "RISC-V" } as Record<number, string>)[word(18)] ?? "a processor"} Linux (an ELF shared object)`;
+      else if (b.length >= 4 && [0xcf, 0xce, 0xca].includes(b[0]!) && b[1] === 0xfa && b[2] === 0xed && b[3] === 0xfe || b[0] === 0xca && b[1] === 0xfe) what = "a native addon: machine code for macOS (Mach-O)";
+      else if (b[0] === 0x4d && b[1] === 0x5a) what = "a native addon: machine code for Windows (a DLL)";
+      else if (b[0] === 0 && b[1] === 0x61 && b[2] === 0x73 && b[3] === 0x6d) what = "WebAssembly named .node (load it with WebAssembly.instantiate, or the package's own loader for it)";
+      else what = "not a shared object";
+    } finally { f.value.drop(); }
+  }
+  const why = what === "not there" ? "no such file" : what.startsWith("a native addon") ? `${what}, and OSSys's Node runs in a browser, where native machine code cannot be loaded: use the package's WebAssembly or pure JavaScript build if it has one` : what;
+  return Object.assign(nodeError("ERR_DLOPEN_FAILED", `Cannot load ${file}: ${why}`), { path: file });
+}
+
 /** A file's real path (links followed), as Node keys modules by. */
 export function realPath(path: string): string {
   const r = sys().root.realPathAt(sys().walk(path));

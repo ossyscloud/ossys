@@ -13,6 +13,7 @@ import { Buffer } from "./buffer.ts";
 import { EventEmitter } from "./events.ts";
 import { adoptFd, descriptorOf } from "./fs.ts";
 import { Inbox, Outbox } from "./pipe.ts";
+import { adoptSocket, socketDescriptor } from "./net.ts";
 import { processObject, type NodeProcess } from "./process.ts";
 import { Duplex, Readable, Writable } from "./stream.ts";
 import { FdReadStream } from "./tty.ts";
@@ -248,6 +249,7 @@ class Channel {
   #text = "";
   #decoder = new TextDecoder();
   #open = true;
+  #handles: FsDescriptor[] | null = null;
   readonly owner: EventEmitter & { connected: boolean };
   readonly onClose: () => void;
   constructor(desc: FsDescriptor, fd: number, owner: EventEmitter & { connected: boolean }, onClose: () => void) {
@@ -255,32 +257,47 @@ class Channel {
     this.onClose = onClose;
     this.desc = desc;
     this.fd = fd;
-    this.#in = new Inbox(desc, (b) => this.#data(b), () => this.close());
+    this.#in = new Inbox(desc, (b, h) => this.#data(b, h), () => this.close(), true);
     this.#out = new Outbox(desc, () => this.close());
     this.#in.start();
   }
   get open(): boolean { return this.#open; }
-  #data(b: Uint8Array): void {
+  #data(b: Uint8Array, handles?: FsDescriptor[]): void {
+    // (Handles come with the first byte of the message they were sent with, and a read stops short of them: they
+    // belong to the next line to begin.)
+    if (handles) { if (this.#text.length) for (const h of handles) h.drop(); else this.#handles = handles; }
     this.#text += this.#decoder.decode(b, { stream: true });
     for (let nl = this.#text.indexOf("\n"); nl >= 0; nl = this.#text.indexOf("\n")) {
       const line = this.#text.slice(0, nl);
       this.#text = this.#text.slice(nl + 1);
-      if (!line) continue;
+      const handle = this.#handles?.[0];
+      this.#handles = null;
+      if (!line) { handle?.drop(); continue; }
       let message: unknown;
-      try { message = JSON.parse(line); } catch { continue; }
+      try { message = JSON.parse(line); } catch { handle?.drop(); continue; }
       const cmd = (message as { cmd?: unknown } | null)?.cmd;
-      if (typeof cmd === "string" && cmd.startsWith("NODE_")) this.owner.emit("internalMessage", message);
-      else this.owner.emit("message", message, undefined);
+      if (cmd === "NODE_HANDLE") {
+        const m = message as { type?: string; msg?: unknown; peer?: number[] };
+        this.owner.emit("message", m.msg, handle ? handleObject(m.type ?? "", handle, m.peer) : undefined);
+      } else if (typeof cmd === "string" && cmd.startsWith("NODE_")) this.owner.emit("internalMessage", message, handle);
+      else { handle?.drop(); this.owner.emit("message", message, undefined); }
     }
   }
-  send(message: unknown, cb?: Cb): boolean {
+  /** Sends `message`, and a descriptor with it when `handle` is given (it travels with the message's first byte). */
+  send(message: unknown, cb?: Cb, handle?: FsDescriptor): boolean {
     if (!this.#open) {
       const e = nodeError("ERR_IPC_CHANNEL_CLOSED", "Channel closed");
       if (cb) loop.nextTick(() => cb(e), []); else loop.nextTick(() => this.owner.emit("error", e), []);
       return false;
     }
     if (message === undefined) throw nodeError("ERR_MISSING_ARGS", 'The "message" argument must be specified', TypeError);
-    this.#out.write(new TextEncoder().encode(`${JSON.stringify(message)}\n`), cb);
+    const bytes = new TextEncoder().encode(`${JSON.stringify(message)}\n`);
+    if (!handle) { this.#out.write(bytes, cb); return true; }
+    this.#out.flushSync();
+    const r = sys().again(() => this.desc.sendWith(bytes, [handle], new Uint8Array(0)));
+    if (!r.ok) { const e = sysError(r.error, "sendmsg"); if (cb) loop.nextTick(() => cb(e), []); else loop.nextTick(() => this.owner.emit("error", e), []); return false; }
+    if (r.value < bytes.length) this.#out.write(bytes.subarray(r.value), cb);
+    else if (cb) loop.nextTick(() => cb(null), []);
     return true;
   }
   setRef(on: boolean): void { this.#in.setRef(on); this.#out.setRef(on); }
@@ -293,6 +310,26 @@ class Channel {
     try { this.desc.drop(); } catch { /* gone */ }
     loop.nextTick(() => { this.owner.emit("disconnect"); this.onClose(); }, []);
   }
+}
+
+/** A received descriptor as the object it was sent as: a net.Socket over a connection's end. */
+function handleObject(type: string, handle: FsDescriptor, peer?: number[]): unknown {
+  if (type !== "net.Socket") { handle.drop(); return undefined; }
+  return adoptSocket(handle, peer ? Uint8Array.from(peer) : undefined);
+}
+/**
+ * `send(message, handle)`: a net.Socket over one of the kernel's socket pairs (a connection to a server here, on
+ * loopback or a Unix socket) goes with its descriptor, and the sender's copy is closed unless `keepOpen`. A connection
+ * through the Net module, or a server, cannot be handed over: that says so.
+ */
+function sendHandle(ch: Channel, message: unknown, handle: unknown, options: unknown, cb?: Cb): boolean {
+  if (handle === undefined || handle === null || typeof handle === "function") return ch.send(message, cb);
+  const desc = socketDescriptor(handle);
+  if (!desc) throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "Only a net.Socket connected to a server in OSSys (on loopback or a Unix socket) can be sent to another process in OSSys's Node");
+  const peer = (handle as { _peerName?: Uint8Array })._peerName;
+  const ok = ch.send({ cmd: "NODE_HANDLE", type: "net.Socket", msg: message, ...(peer ? { peer: [...peer] } : {}) }, cb, desc);
+  if (ok && !(options as { keepOpen?: boolean } | undefined)?.keepOpen) (handle as { destroy(): void }).destroy();
+  return ok;
 }
 
 // ---- ChildProcess ----
@@ -461,8 +498,10 @@ export class ChildProcess extends EventEmitter {
     if (typeof handle === "function") cb = handle as Cb;
     else if (typeof options === "function") cb = options as Cb;
     if (!this.#ipc) throw nodeError("ERR_IPC_CHANNEL_CLOSED", "Channel closed");
-    return this.#ipc.send(message, cb);
+    return sendHandle(this.#ipc, message, handle, options, cb);
   }
+  /** (node:cluster.) An internal message, with a descriptor if `handle` is given. */
+  _sendInternal(message: unknown, handle?: FsDescriptor): boolean { return this.#ipc ? this.#ipc.send(message, undefined, handle) : false; }
   disconnect(): void {
     if (!this.#ipc?.open) { this.emit("error", nodeError("ERR_IPC_DISCONNECTED", "IPC channel is already disconnected")); return; }
     this.#ipc.close();
@@ -743,8 +782,9 @@ export function setupChild(p: NodeProcess): void {
     channel: { fd, ref: () => channel.setRef(true), unref: () => channel.setRef(false) },
     send: (message: unknown, handle?: unknown, options?: unknown, cb?: Cb) => {
       if (typeof handle === "function") cb = handle as Cb; else if (typeof options === "function") cb = options as Cb;
-      return channel.send(message, cb);
+      return sendHandle(channel, message, handle, options, cb);
     },
+    _sendInternal: (message: unknown, handle?: FsDescriptor) => channel.send(message, undefined, handle),
     disconnect: () => {
       if (!channel.open) { p.emit("error", nodeError("ERR_IPC_DISCONNECTED", "IPC channel is already disconnected")); return; }
       channel.close();

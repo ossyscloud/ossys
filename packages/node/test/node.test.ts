@@ -103,8 +103,30 @@ describe.skipIf(!ready)("the Node personality", () => {
       "}));",
     ].join("\n"));
     expect(await s.run("/usr/bin/node /home/d/main.cjs")).toBe("function true 3 42 undefined\n");
-    // What is not here yet says so.
-    expect(await s.run("/usr/bin/node -e \"require('cluster').isMaster\"")).toMatch(/ERR_OSSYS_NOT_SUPPORTED[\s\S]*'cluster' is not available in OSSys's Node yet/);
+    // What is not here says so.
+    expect(await s.run("/usr/bin/node -e \"require('trace_events').createTracing\"")).toMatch(/ERR_OSSYS_NOT_SUPPORTED[\s\S]*'trace_events' is not available in OSSys's Node and is not planned/);
+    // inspector: there, with no debugger to connect; a Session answers a few methods and refuses the profilers as V8 does.
+    // A native addon is refused naming the file and what it is.
+    await put("home/d/addon.node", "\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x03\0\x3e\0");
+    await put("home/d/insp.mjs", [
+      'import inspector, { Session } from "node:inspector";',
+      'import { Session as P } from "node:inspector/promises";',
+      "import { createRequire } from 'node:module';",
+      "const s = new Session(); s.connect();",
+      "s.post('Runtime.evaluate', { expression: '6 * 7' }, (e, r) => console.log(inspector.url(), e, r.result.value));",
+      "s.post('Profiler.enable', (e) => console.log(e.code, e.message));",
+      "try { inspector.open(); } catch (e) { console.log(e.code); }",
+      "const p = new P(); p.connect(); console.log((await p.post('Schema.getDomains')).domains.length);",
+      "await p.post('HeapProfiler.takeHeapSnapshot').catch((e) => console.log(e.code));",
+      "for (const f of [() => createRequire(import.meta.url)('./addon.node'), () => process.dlopen({ exports: {} }, 'addon.node')]) try { f(); } catch (e) { console.log(e.code, e.message); }",
+    ].join("\n"));
+    expect(await bash("cd /home/d && /usr/bin/node insp.mjs")).toBe([
+      "undefined null 42",
+      "ERR_INSPECTOR_COMMAND Inspector error -32601: 'Profiler.enable' wasn't found (OSSys's Node has no profiler)",
+      "ERR_INSPECTOR_NOT_AVAILABLE", "4", "ERR_INSPECTOR_COMMAND",
+      ...Array(2).fill("ERR_DLOPEN_FAILED Cannot load /home/d/addon.node: a native addon: machine code for x86-64 Linux (an ELF shared object), and OSSys's Node runs in a browser, where native machine code cannot be loaded: use the package's WebAssembly or pure JavaScript build if it has one"),
+      "",
+    ].join("\n"));
   }, 60_000);
 
   it("runs a #!/usr/bin/env node script, and reads and writes pipes", async () => {
@@ -112,6 +134,10 @@ describe.skipIf(!ready)("the Node personality", () => {
     expect(await bash("echo hello there | /home/upper 2>&1 | cat")).toBe("HELLO THERE\nisTTY false\n");
     await put("home/lines.js", 'const rl = require("readline").createInterface({ input: process.stdin });\nlet n = 0;\nrl.on("line", (l) => { n += Number(l); });\nrl.on("close", () => console.log("sum", n));\n');
     expect(await bash("printf '1\\n2\\n3\\n' | /usr/bin/node /home/lines.js")).toBe("sum 6\n");
+    // fs.read of a pipe with nothing yet waits in the loop (a timer runs meanwhile); the main module found as Node finds it
+    // (no extension given); process.binding("constants"), which Emscripten's file system reads.
+    await put("home/bin/rd.js", 'const fs = require("fs"); let ticks = 0; const t = setInterval(() => ticks++, 10);\nfs.read(0, Buffer.alloc(8), 0, 8, null, (e, n, b) => { clearInterval(t); console.log(e, b.toString("utf8", 0, n).trim(), ticks > 0, typeof process.binding("constants").fs.O_APPEND); });\n');
+    expect(await bash("(sleep 0.3; echo late) | /usr/bin/node bin/rd")).toBe("null late true number\n");
     // On the Supervisor's terminal, stdout is one, with its size.
     expect(await s.run("/usr/bin/node -e \"console.log(process.stdout.isTTY, process.stdout.columns > 0)\"")).toBe("true true\n");
   }, 60_000);

@@ -4,6 +4,7 @@
 // the process's call buffer and worker here, and relays between them (relay.ts, the sandbox's half), on this thread.
 import { createCallBuffer } from "../../abi/src/ring.ts";
 import { sandboxHalf } from "./relay.ts";
+import { SURFACE, SURFACE_HEADER_BYTES } from "../../abi/src/pixel-surface.ts";
 import { TAG, type FromFrame, type NodeStart, type ToFrame } from "./protocol.ts";
 
 declare const __OSSYS_SANDBOX_PARENTS__: string[];
@@ -27,9 +28,16 @@ function start(pid: number, init: NodeStart, port: MessagePort): void {
   const key = init.thread ? `${pid}.${init.thread.tid}` : String(pid);
   running.get(key)?.stop();
   const sab = createCallBuffer();
+  /** The process's pixel surfaces' copies of their headers (its worker's, shared): where the kernel's counts are written. */
+  const mirrors = new Map<number, Int32Array>();
   const worker = new Worker(new URL("./ossys-node-runtime.ts", import.meta.url), { type: "module", name: "ossys-node" });
   const end = () => { worker.terminate(); if (running.get(key)?.worker === worker) running.delete(key); };
-  const relay = sandboxHalf(sab, port, end);
+  const relay = sandboxHalf(sab, port, end, ([token, ack, state, frames, taken]) => {
+    const m = mirrors.get(token);
+    if (!m) return;
+    Atomics.store(m, SURFACE.STATE, state); Atomics.store(m, SURFACE.FRAMES, frames); Atomics.store(m, SURFACE.TAKEN, taken); Atomics.store(m, SURFACE.ACK, ack);
+    Atomics.notify(m, SURFACE.ACK); Atomics.notify(m, SURFACE.TAKEN);
+  });
   const crash = (why: string) => { relay.crash(why); end(); };
   worker.onerror = (event) => { event.preventDefault(); crash(event.message || "the Node process's worker failed"); };
   worker.onmessageerror = () => crash("the Node process's worker sent what could not be read");
@@ -43,7 +51,21 @@ function start(pid: number, init: NodeStart, port: MessagePort): void {
     // A Worker about to start (node:worker_threads): what it hands over goes to the kernel (threadImage), and the kernel's
     // start of the thread comes back here as a start of its own (a worker, call buffer and relay of its own).
     else if (event.data?.type === "thread") relay.thread(event.data.image);
-    // Nothing else is taken from a Node process's worker: no fork images or surfaces.
+    // A pixel surface (wimp.Surface): made by the kernel worker, which this copy of its header hears from; presents carry rows.
+    else if (event.data?.type?.startsWith("surface")) {
+      const d = event.data as { type: string; token?: unknown; width?: unknown; height?: unknown; format?: unknown; mirror?: unknown; pixels?: unknown; stride?: unknown; top?: unknown; rects?: unknown };
+      const token = d.token, int = (v: unknown): v is number => Number.isInteger(v);
+      if (!int(token)) return crash("a surface with no token");
+      if (d.type === "surface" && int(d.width) && int(d.height) && int(d.format) && d.mirror instanceof SharedArrayBuffer && d.mirror.byteLength >= SURFACE_HEADER_BYTES && !mirrors.has(token) && mirrors.size < 256) {
+        mirrors.set(token, new Int32Array(d.mirror, 0, SURFACE_HEADER_BYTES / 4));
+        relay.surface({ op: "create", token, width: d.width, height: d.height, format: d.format });
+      } else if (d.type === "surface-present" && mirrors.has(token) && d.pixels instanceof Uint8Array && int(d.stride) && int(d.top)) {
+        const rects = Array.isArray(d.rects) && d.rects.every((r) => Array.isArray(r) && r.length === 4 && r.every(int)) ? d.rects as [number, number, number, number][] : null;
+        relay.surface({ op: "present", token, pixels: d.pixels, stride: d.stride, top: d.top, rects });
+      } else if (d.type === "surface-free") { if (mirrors.delete(token)) relay.surface({ op: "free", token }); }
+      else crash(`a Node process asked for ${d.type} wrongly`);
+    }
+    // Nothing else is taken from a Node process's worker: no fork images.
     else crash(`a Node process may not ask for ${String(event.data?.type)}`);
   };
   running.set(key, { worker, stop: () => { relay.stop(); end(); } });

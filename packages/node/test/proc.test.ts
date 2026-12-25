@@ -129,6 +129,37 @@ process.on("message", (m) => {
     ].join("\n"));
   }, 90_000);
 
+  it("cluster: workers forked, one port shared by the primary handing connections round-robin, messages, disconnect and exit", async () => {
+    await put("home/cluster.js", `
+const cluster = require("cluster"), http = require("http");
+if (cluster.isPrimary) {
+  const seen = [];
+  let listening = 0;
+  cluster.on("online", (w) => seen.push("online " + w.id));
+  cluster.on("listening", async (w, a) => {
+    if (++listening < 3) return;
+    console.log(seen.sort().join(", "), a.addressType, a.port >= 32768);
+    const ids = [];
+    for (let i = 0; i < 6; i++) ids.push(await new Promise((ok) => http.get({ port: a.port, host: "127.0.0.1", agent: false }, (r) => { let t = ""; r.on("data", (d) => t += d); r.on("end", () => ok(t)); })));
+    console.log("served in turn", new Set(ids.slice(0, 3)).size === 3 && ids.every((x, i) => i < 3 || x === ids[i - 3]));
+    for (const w of Object.values(cluster.workers)) w.send({ ask: w.id });
+  });
+  let replies = 0;
+  cluster.on("message", (w, m) => { if (++replies === 3) { console.log("replies", replies, m.isWorker, m.env); cluster.disconnect(() => { all = true; }); } });
+  // (As in Node, a worker's exit may come before or after the last disconnect: the end is told once both are in.)
+  const exits = [];
+  let all = false;
+  process.on("exit", () => console.log(all ? "all disconnected" : "not disconnected", "exits", exits.sort().join(" ")));
+  cluster.on("exit", (w, code) => exits.push(w.id + ":" + code + ":" + w.exitedAfterDisconnect));
+  for (let i = 0; i < 3; i++) cluster.fork();
+} else {
+  http.createServer((req, res) => res.end(String(cluster.worker.id))).listen(0);
+  process.on("message", (m) => process.send({ got: m.ask, isWorker: cluster.isWorker, env: process.env.NODE_UNIQUE_ID ?? "gone" }));
+}
+`);
+    expect(await s.run("/usr/bin/node /home/cluster.js", 60_000)).toBe("online 1, online 2, online 3 6 true\nserved in turn true\nreplies 3 true gone\nall disconnected exits 1:0:true 2:0:true 3:0:true\n");
+  }, 90_000);
+
   it("runs worker_threads as threads: workerData, messages, transfers, ports, shared memory, errors and exit codes", async () => {
     await put("home/w/worker.mjs", `
 import { parentPort, workerData, isMainThread, threadId } from "node:worker_threads";
@@ -163,7 +194,9 @@ w.on("message", (m) => {
       console.log(v);
       port1.close();
       w.postMessage("sync");
-      console.log("wait", Atomics.wait(ia, 0, 0, 10000), Atomics.load(ia, 0));
+      // (The thread may store before this waits: then not-equal, as in Node.)
+      const waited = Atomics.wait(ia, 0, 0, 10000);
+      console.log("wait", waited === "ok" || waited === "not-equal" ? "woken" : waited, Atomics.load(ia, 0));
       const { port1: a, port2: b } = new MessageChannel();
       b.postMessage({ sync: true });
       console.log("received", JSON.stringify(receiveMessageOnPort(a)), receiveMessageOnPort(a));
@@ -189,7 +222,7 @@ w.on("exit", (code) => {
       "transferred 0",
       "buffer 4 10",
       "via port 3",
-      "wait ok 7",
+      "wait woken 7",
       'received {"message":{"sync":true}} undefined',
       "exit 5",
       "error RangeError in the worker",
