@@ -225,3 +225,21 @@ describe("image builder", () => {
     expect(collect(dir, "sys").map((i) => `${i.path}:${"mode" in i ? i.mode.toString(8) : "link"}`)).toEqual(["sys/etc/motd:644", "sys/top:755"]);
   });
 });
+
+describe("the help pages (packages/apps/Docs)", () => {
+  it("link only to pages beside them, and to ids those pages have; hold no script and no style", () => {
+    const dir = new URL("../../apps/Docs/", import.meta.url).pathname;
+    const pages = new Map(readdirSync(dir).filter((f) => f.endsWith(".html")).map((f) => [f, readFileSync(join(dir, f), "utf8")]));
+    expect(pages.size).toBeGreaterThan(1);
+    const ids = (html: string) => new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+    for (const [name, html] of pages) {
+      expect(html, name).not.toMatch(/<script|<style|\sstyle\s*=|\son[a-z]+\s*=/i);
+      for (const [, href] of html.matchAll(/\shref="([^"]*)"/g)) {
+        const [page = "", id] = href!.split("#");
+        const target = page ? pages.get(page) : html;
+        expect(target, `${name}: ${href}`).toBeDefined();
+        if (id !== undefined) expect(ids(target!).has(id), `${name}: ${href}`).toBe(true);
+      }
+    }
+  });
+});

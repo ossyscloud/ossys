@@ -3,9 +3,8 @@
 A standard WireGuard configuration file ([Interface] PrivateKey, Address, DNS, MTU; [Peer] PublicKey, PresharedKey,
 Endpoint, AllowedIPs, PersistentKeepalive) is imported by its path: the Net module reads it, says what of it was not
 used, and keeps it sealed in this browser (never in /home, Choices or a log; Log out forgets it); it is on if the
-tunnel it replaces was, off otherwise. On turns it on at
-once; New key makes a key pair in the Net module, whose private key never leaves it, and shows the public key to give
-to the server. What this part does it does at once, as Checkpointing's Delete does: Set stores nothing of it.
+tunnel it replaces was, off otherwise. Tunnel on turns it on at once; New key makes a key pair in the Net module, whose
+private key never leaves it, and shows the public key to give to the server. Help opens /apps/Docs/WireGuard.html. What this part does it does at once, as Checkpointing's Delete does: Set stores nothing of it.
 This program holds a file's text only while it hands it over, and never a private key.
 """
 

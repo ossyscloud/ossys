@@ -377,7 +377,7 @@ def forget():
 class Bucket:
     """The S3-compatible bucket window: a preset that fills the endpoint and addressing, the region, bucket, a folder
     inside it, the key's id and secret, the CORS rule to add for this site with how, Test (what CloudFS finds, or exactly
-    what is wrong) and Connect (tested again, then handed to the page, which keeps the secret in this browser alone, and
+    what is wrong), Help (/apps/Docs/S3.html) and Connect (tested again, then handed to the page, which keeps the secret in this browser alone, and
     connected: as Home, or for the S3 folders listed). `cloud` is ossys:fs/cloud; `done(why)` is told how it ended
     ("" connected). The secret is never kept here, nor written anywhere by this program."""
 
@@ -433,7 +433,9 @@ class Bucket:
         ]
         if self.result:
             out.append({"kind": "label", "name": "result", "options": ["wrap"], "label": self.result})
-        out += [{"kind": "button", "name": "cancel", "label": "Cancel"},
+        # (Help first: Return presses the last button, Connect.)
+        out += [{"kind": "button", "name": "help", "label": "Help"},
+                {"kind": "button", "name": "cancel", "label": "Cancel"},
                 {"kind": "button", "name": "test", "label": "Test"},
                 {"kind": "button", "name": "connect", "label": "Connect"}]
         return out
@@ -509,6 +511,8 @@ class Bucket:
             asked = None
             forget()
             self.redo()
+        elif kind == "form-button" and event["text"] == "help":
+            helppage.open_page("S3.html")
         elif kind == "form-button" and event["text"] == "cancel":
             self.done("cancelled")
             return "closed"

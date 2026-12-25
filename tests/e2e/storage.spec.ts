@@ -27,6 +27,37 @@ async function storageDesk(page: Page) {
   return { sh, pane, open };
 }
 
+// The help pages (/apps/Docs): Help in the Home part opens the page of the kind chosen in Browse (Memory only, as
+// nothing else is chosen), its links work, and Configure's pane stays open; the Add a folder part's opens the overview,
+// and the S3-compatible bucket window's its own page, the window staying open.
+test("Configure's Help opens its page in Browse, whose links work, and the pane stays open", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("http://localhost:5173/");
+  const { pane, open } = await storageDesk(page);
+  await open();
+  const browse = page.locator('.window[data-kind="document"]');
+  const titled = (title: string) => browse.filter({ has: page.locator(".title", { hasText: `${title} — Browse` }) });
+  // (Browse's windows are closed after each, so that the pane is not under them.)
+  const closeBrowse = async () => { while (await browse.count()) await browse.first().locator(".titlebar .close").click(); };
+  await pane.locator('button[data-name="help"]').click();
+  await expect(titled("Memory only")).toHaveCount(1, { timeout: 60_000 });
+  await browse.frameLocator("iframe.reader").locator("a", { hasText: "All help pages" }).click();
+  await expect(titled("OSSys help pages")).toHaveCount(1, { timeout: 30_000 });
+  await expect(pane).toBeVisible();
+  await closeBrowse();
+  await pane.locator('button[data-name="folders-help"]').click();
+  await expect(titled("Storage: your home folder and other folders")).toHaveCount(1, { timeout: 30_000 });
+  await expect(pane).toBeVisible();
+  await closeBrowse();
+  // The S3-compatible bucket window's Help: S3.html, the window left open.
+  await pickFrom(pane.locator('select[data-name="provider"]'), "S3-compatible bucket");
+  await pane.locator('button[data-name="connect"]').click();
+  const bucket = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "S3-compatible bucket" }) });
+  await bucket.locator('button[data-name="help"]').click({ timeout: 20_000 });
+  await expect(titled("An S3-compatible bucket")).toHaveCount(1, { timeout: 30_000 });
+  await expect(bucket).toBeVisible();
+});
+
 // The user's storage, against a stand-in for Dropbox served here, on the dev server (where a test may
 // name Dropbox's stand-in): connected from Configure's Storage section (Dropbox's page opens in a window and sends it
 // back to /oauth/callback.html), /home is the app folder; a file written there is in Dropbox, and after a reload the

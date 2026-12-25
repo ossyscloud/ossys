@@ -2709,7 +2709,7 @@ test("Apps holds the standard applications, each with its own sprite", async ({ 
   await boot(page);
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
   // (The optional components' applications may be there or not: Player is ossys-lgpl's, and Office holds only components'.)
-  await expect(viewer(page, "/apps").locator(".window-text")).toHaveText(listing(["!Alarm", "!Chars", "!Clock", "!Configure", "!Draw", "!Edit", "!Filer", "!Help", "!Images", "!Paint", "!Player", "!SciCalc", "!Scribble", "!Terminal", "Games", "Internet", "Office", "Programming", "Utilities"], ["!Player", "Office"]));
+  await expect(viewer(page, "/apps").locator(".window-text")).toHaveText(listing(["!Alarm", "!Chars", "!Clock", "!Configure", "!Draw", "!Edit", "!Filer", "!Help", "!Images", "!Paint", "!Player", "!SciCalc", "!Scribble", "!Terminal", "Docs", "Games", "Internet", "Office", "Programming", "Utilities"], ["!Player", "Office"]));
   for (const name of ["!alarm", "!chars", "!clock", "!configure", "!draw", "!edit", "!help", "!paint", "!scicalc", "!scribble"]) {
     await expect.poll(() => page.locator(`img.sprite[data-sprite-name="${name}"]`).first().evaluate((i) => (i as HTMLImageElement).src.startsWith("blob:"))).toBe(true);
   }

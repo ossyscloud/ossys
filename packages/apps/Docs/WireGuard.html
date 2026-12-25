@@ -86,8 +86,9 @@ PersistentKeepalive = 25</pre>
 tunnel's own network through it (all traffic, say), the server must also be set up to pass that traffic on (IP
 forwarding and NAT); that is the server's side, outside OSSys.</p>
 <p>OSSys reads these keys: in <code>[Interface]</code>, PrivateKey, Address, DNS and MTU; in <code>[Peer]</code>,
-PublicKey, PresharedKey, Endpoint, AllowedIPs and PersistentKeepalive. Anything else (ListenPort, PostUp and the other
-scripts, Table, unknown keys, IPv6 addresses, search domains) is listed after the import as not used.</p>
+PublicKey, PresharedKey, Endpoint, AllowedIPs and PersistentKeepalive. Address, DNS and AllowedIPs may hold IPv6
+addresses as well as IPv4 ones (see <a href="#ipv6">IPv6</a>). Anything else (ListenPort, PostUp and the other scripts,
+Table, unknown keys, search domains) is listed after the import as not used.</p>
 
 <h2 id="import">Importing the configuration</h2>
 <p>First put the file in OSSys: for instance in a directory viewer of <code>/home</code>, choose
@@ -96,12 +97,16 @@ scripts, Table, unknown keys, IPv6 addresses, search domains) is listed after th
 <ol>
 <li>Open Configure, then <b>Network</b>.</li>
 <li>Type the whole path of the file in <b>Configuration file</b>, such as <code>/home/wg-vpn.conf</code>.</li>
-<li>Press <b>Import</b>. It says <i>Imported, off: tick Tunnel on to start it.</i>, and lists, each after
-<i>Not used:</i>, what of the file OSSys did not use.</li>
+<li>Press <b>Import</b>. It says <i>Imported, off: tick Tunnel on to start it.</i> (or, if the tunnel it
+replaces was on, <i>Imported, and on, as the tunnel it replaces was.</i>), and lists, each after <i>Not used:</i>,
+what of the file OSSys did not use.</li>
 </ol>
 <p>In a Terminal: <code>tunnel import /home/wg-vpn.conf</code>. It prints <i>Note:</i> lines for what was not used,
-then <i>Imported. The tunnel is off: tunnel up turns it on.</i></p>
-<p>An imported tunnel is always off until you turn it on. Importing a file replaces the tunnel set before.
+then <i>Imported. The tunnel is off: tunnel up turns it on.</i> (or <i>Imported. The tunnel is on, as the one it
+replaces was.</i>)</p>
+<p>Importing a file replaces the tunnel set before, and is on or off as that one was: the first tunnel you import is
+off until you turn it on, and a file imported while the tunnel is on takes its place at once, so nothing either of
+them carries is sent outside the tunnel in between. The new tunnel's handshake is made when a program first uses it.
 <b>Then delete the file</b>: once imported, OSSys keeps the configuration itself, and the file still holds your
 private key (if it had one) wherever <code>/home</code> is kept.</p>
 
@@ -109,8 +114,10 @@ private key (if it had one) wherever <code>/home</code> is kept.</p>
 <ul>
 <li>Configure &#9656; Network: tick <b>Tunnel on</b> to turn it on (<i>The tunnel is on: its handshake is
 made.</i>); untick it to turn it off (<i>The tunnel is off: its AllowedIPs go as without it.</i>). Each acts at once:
-there is no need to press Set.</li>
-<li>A Terminal: <code>tunnel up</code> and <code>tunnel down</code>. Each prints the status afterwards.</li>
+there is no need to press Set. If the handshake cannot be started (with no relay, say), it says <i>Not done:</i>
+and why; the tunnel stays on, so its addresses are refused rather than sent outside it.</li>
+<li>A Terminal: <code>tunnel up</code> and <code>tunnel down</code>. Each prints the status afterwards, or, if the
+handshake cannot be started, <i>tunnel:</i> and why.</li>
 </ul>
 <p>Whether it is on is kept in this browser with the configuration: after a reload it is as you left it.</p>
 
@@ -131,24 +138,46 @@ idle, connecting, up or failed), <i>Endpoint</i>, <i>Last handshake</i>, <i>Sent
 <i>DNS</i>, <i>Public key</i>, and the reason if there is one. The bytes are the encrypted bytes each way. To try it,
 ping an address inside the tunnel: <code>ping 10.66.0.1</code>.</p>
 
-<h2>What goes through it, and what does not</h2>
-<p>While the tunnel is on, these go through it when their address is in the configuration's AllowedIPs:</p>
+<h2 id="through">What goes through it, and what does not</h2>
+<p>While the tunnel is on, these go through it when their address is in the configuration's AllowedIPs (IPv4, and
+IPv6 when the tunnel has an IPv6 address: see <a href="#ipv6">IPv6</a>):</p>
 <ul>
-<li>programs' TCP connections (ssh, git, curl, Python's sockets, and so on);</li>
+<li>programs' TCP connections (ssh, git, curl, pip, Python's sockets, and so on);</li>
 <li>programs' UDP;</li>
 <li><code>ping</code>;</li>
-<li>and, while the configuration names DNS servers, the looking up of names (below).</li>
+<li>pages Browse's Reader view fetches while a relay is there (<a href="#browse">below</a>);</li>
+<li>and, while the configuration names DNS servers, the looking up of names (<a href="#names">below</a>).</li>
 </ul>
-<p>These never go through it:</p>
+<p>These are <b>refused</b> when their address is one the tunnel carries, never sent outside it, because your browser
+carries them and the browser cannot send anything through the tunnel:</p>
 <ul>
-<li>what your browser itself fetches: Browse's Framed and Tab views, files downloaded by the browser, and requests a
-program makes through the browser (Python's <code>ossys.net</code>, for one). These go from your own network as they
-would without a tunnel. (Browse's Reader view fetches pages with curl when a relay is there, so those go through the
-tunnel like any program's; if curl fails, Browse tries the browser's own fetch, which does not.)</li>
-<li>a program's WebSocket: one to an address the tunnel carries is refused while the tunnel is on, never sent outside
-it.</li>
-<li>your own machine's addresses (127.0.0.0/8) and the server's own endpoint address, whatever AllowedIPs says.</li>
+<li>a program's WebSocket;</li>
+<li>a program's HTTP request made through the browser. Among everyday things that is: Node programs' fetch and their
+https requests (npm's among them); Python's <code>ossys.net</code> (<code>urlopen</code> and
+<code>http_request</code>), and so <code>sci-install</code>; Mail, which reaches its Microsoft account through the
+browser; and Browse's second try at a page (<a href="#browse">below</a>). A name that cannot be looked up (through the
+tunnel's DNS, or the relay) is refused too, since it might be an address the tunnel carries. A download the browser
+already keeps for a program (<code>sci-install</code>'s, for one) is given from what was kept, with nothing sent.</li>
 </ul>
+<p>With <code>AllowedIPs = 0.0.0.0/0</code> that is every such request and WebSocket, except those to your own machine
+and to the endpoint. <code>apt</code> is not stopped by it: when the browser's fetch fails it fetches with curl, which
+goes through the tunnel like any program's connection.</p>
+<p>These go as they would without a tunnel, never through it:</p>
+<ul>
+<li>OSSys's own requests: the system itself and its updates, signing in, your storage (Dropbox and the others), the
+relay itself;</li>
+<li>Browse's Framed and Tab views, where your browser shows the site itself;</li>
+<li>your own machine's addresses (127.0.0.0/8 and ::1) and the server's own endpoint address, whatever AllowedIPs
+says.</li>
+</ul>
+
+<h3 id="browse">Browse</h3>
+<p>Browse's Reader view fetches a page with curl when a relay is there, so a page at an address the tunnel carries
+comes through the tunnel. If curl fails, Browse tries the browser's own fetch, which is refused for such an address,
+never sent outside the tunnel; the page Browse then shows lists what was tried, and the browser's fetch says
+<i>network-unreachable: refused, or not allowed by the site: an address the WireGuard tunnel carries is never fetched
+outside it (see the log, or tunnel status)</i>. That page suggests pressing <b>Tab</b>: a Tab view, like a Framed
+one, is shown by your browser itself, outside the tunnel.</p>
 
 <h3>AllowedIPs</h3>
 <p>AllowedIPs lists the addresses that go through the tunnel, each with the length of its prefix:
@@ -163,12 +192,38 @@ is asked of those servers, through the tunnel, never of the relay. That includes
 the tunnel, so the name server must answer for those too. Without a DNS line, names are looked up outside the tunnel
 as usual (the status says <i>no DNS (names are looked up outside the tunnel)</i>).</p>
 
-<!-- IPV6: revise after merge -->
-<h3>IPv6</h3>
-<p>The tunnel carries IPv4 only for now. An IPv6 address in AllowedIPs is refused while the tunnel is on, never sent
-outside it; IPv6 addresses in Address and DNS are listed as not used; names are asked only for their IPv4 addresses
-through the tunnel. With <code>0.0.0.0/0</code> but no <code>::/0</code>, IPv6 destinations still go outside the
-tunnel, as they would without one.</p>
+<h3 id="ipv6">IPv6</h3>
+<p>The tunnel carries IPv6 as well when the configuration gives it an IPv6 address in <code>Address</code> and an
+IPv6 range in <code>AllowedIPs</code>. For instance, in OSSys's file:</p>
+<pre>[Interface]
+Address = 10.66.0.2/32, fd66::2/128
+DNS = 10.66.0.1
+
+[Peer]
+PublicKey = &lt;the server's public key&gt;
+Endpoint = vpn.example:51820
+AllowedIPs = 10.66.0.0/24, fd66::/64</pre>
+<p>(and on the server, <code>AllowedIPs = 10.66.0.2/32, fd66::2/128</code> in OSSys's <code>[Peer]</code>). Then
+IPv6 addresses in those ranges go through the tunnel as IPv4 ones do: connections, UDP and <code>ping</code>.
+<code>AllowedIPs = 0.0.0.0/0, ::/0</code> sends everything through it.</p>
+<p>While the tunnel carries IPv6, names are asked
+for their IPv6 addresses as well as their IPv4 ones, and a DNS server may be given by an IPv6 address; while it does
+not, an IPv6 DNS server is not asked, and with no other DNS server names are looked up outside the tunnel. A ping to a
+name with both kinds of address uses its IPv4 address when the tunnel carries that.</p>
+<p>IPv6 the tunnel cannot carry is refused, never sent outside it:</p>
+<ul>
+<li>With an IPv6 range in AllowedIPs but no IPv6 address in Address, the addresses in that range are refused. The log
+says <i>tunnel: IPv6 destinations in AllowedIPs are refused, as the tunnel has no IPv6 Address: they are never sent
+outside it</i>.</li>
+<li>With <code>AllowedIPs = 0.0.0.0/0</code> and no IPv6 range, every IPv6 address but your own machine's is refused
+while the tunnel is on, since all your traffic is meant to go through the tunnel and IPv6 would otherwise leave
+outside it. The log says <i>tunnel: IPv6 destinations are refused while the tunnel is on (AllowedIPs has 0.0.0.0/0
+and no IPv6 range): they are never sent outside it</i>. To carry IPv6 instead, add an IPv6 address to Address and
+<code>::/0</code> to AllowedIPs.</li>
+</ul>
+<p>With an IPv6 range smaller than <code>::/0</code>, IPv6 addresses outside the range go as
+they would without a tunnel, even with <code>0.0.0.0/0</code>.</p>
+<p>The endpoint itself is reached by IPv4 only: give it as a name with an IPv4 address, or as an IPv4 address.</p>
 
 <h2>Where the key is kept</h2>
 <ul>
@@ -219,10 +274,17 @@ within 2 minutes: <i>the relay's UDP stream to the endpoint was lost, and the re
 <dt>no DNS server through the tunnel answered for &lt;name&gt;</dt>
 <dd>The DNS servers in your file did not answer through the tunnel. Remove the DNS line, or give the address of a
 name server inside the tunnel.</dd>
-<dt>IPv6 inside the tunnel is not built yet: refused, not sent outside it</dt>
-<dd>A program tried an IPv6 address in AllowedIPs.</dd>
+<dt>IPv6 destinations in AllowedIPs are refused, as the tunnel has no IPv6 Address: they are never sent outside it</dt>
+<dt>IPv6 destinations are refused while the tunnel is on (AllowedIPs has 0.0.0.0/0 and no IPv6 range): they are never sent outside it</dt>
+<dd>A program tried an IPv6 address the tunnel cannot carry. See <a href="#ipv6">IPv6</a>.</dd>
 <dt>a program's WebSocket to &lt;host&gt; is refused: the address is in the tunnel's AllowedIPs, and WebSockets do not go through the tunnel</dt>
-<dd>As it says: WebSockets cannot go through the tunnel.</dd>
+<dd>As it says: WebSockets cannot go through the tunnel. If it ends <i>its name could not be looked up through the
+tunnel</i>, the name was not found, so it was refused in case it is an address the tunnel carries.</dd>
+<dt>a program's HTTP request to &lt;host&gt; is refused: the address is in the tunnel's AllowedIPs, and HTTP requests carried by the browser do not go through the tunnel</dt>
+<dd>A program asked the browser to fetch something from an address the tunnel carries (see
+<a href="#through">What goes through it</a>). If it says <i>its name could not be looked up</i> instead, the name was
+not found, so it was refused in case it is an address the tunnel carries. A program that can make the request over a connection of its own
+(curl, for one) goes through the tunnel instead.</dd>
 <dt>this browser keeps a tunnel, but it could not be read, so none is set: import its configuration again (Configure &gt; Network)</dt>
 <dd>As it says. Until then, the addresses go as without a tunnel.</dd>
 </dl>
@@ -232,7 +294,7 @@ followed by the reason, such as:</p>
 <li><i>the file has no PrivateKey: press New key first (its public key goes to the server), or add one</i></li>
 <li><i>the file has more than one [Peer]: OSSys's tunnel has one peer</i></li>
 <li><i>the [Peer] has no Endpoint: OSSys always starts the handshake, so it needs one</i></li>
-<li><i>the tunnel needs an IPv4 address (Address); IPv6 inside the tunnel is not built yet</i></li>
+<li><i>the tunnel needs an address (Address)</i></li>
 <li><i>the MTU must be from 1280 to 1420</i></li>
 <li><i>PublicKey (line 7) is not a key: 44 characters of base64</i> (a key copied wrongly)</li>
 </ul>
@@ -243,12 +305,12 @@ first</i>.</p>
 <h2>What is not supported</h2>
 <ul>
 <li>One tunnel, with one peer (one <code>[Peer]</code> in the file).</li>
-<li>The endpoint is reached by IPv4 only.</li>
-<li>IPv4 inside the tunnel only (see IPv6 above).</li>
+<li>The endpoint is reached by IPv4 only (inside the tunnel, IPv6 is carried: see <a href="#ipv6">IPv6</a>).</li>
 <li>Nothing can connect in to OSSys through the tunnel: programs cannot listen for connections there.</li>
 <li>No kill switch while it is off: turned off, the addresses in AllowedIPs go as they would without a tunnel, as when
 a VPN is disconnected. (While it is on and not working, they are refused.)</li>
-<li>WebSockets, and what the browser itself fetches, do not go through it.</li>
+<li>WebSockets and HTTP requests carried by the browser do not go through it: to the tunnel's addresses they are
+refused.</li>
 <li>Traffic through the tunnel is slower than through the relay alone.</li>
 </ul>
 <!-- INTEROP: ADR 0114 says no real WireGuard implementation has been tried yet; remove this paragraph once one has. -->

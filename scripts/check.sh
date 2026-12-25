@@ -4,7 +4,8 @@
 #
 #   ./scripts/check.sh          the everyday check, and the gate before a commit. It looks at
 #                               what has changed since the last commit and tests that:
-#                                 - only documents changed: lint, and nothing else;
+#                                 - only documents changed (*.md, and the help pages,
+#                                   packages/apps/Docs/*.html): lint, and nothing else;
 #                                 - only applications changed (packages/apps/!Name, a component's
 #                                   components/<name>/apps/!Name, and their own tests): those
 #                                   applications' tests, and nothing else;
@@ -69,7 +70,8 @@ declare -A touched=() components=()
 while IFS= read -r path; do
   [ -n "$path" ] || continue
   local_path "$path" && continue
-  case "$path" in *.md) continue ;; esac
+  # (The help pages, packages/apps/Docs/*.html, are documents too: plain HTML, packed into the image as they are.)
+  case "$path" in *.md|packages/apps/Docs/*.html) continue ;; esac
   docs_only=""
   app=""
   # (A component whose files changed has its own tests run. Its tests alone changed are like an application's own.)
