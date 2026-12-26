@@ -748,6 +748,18 @@ static void open_with(int which, const char *path) {
   run_program(argv, (uint32_t)p->nlaunch + 1, leaf(path), parent(path));
 }
 
+/* Opens a file by the k'th second way its type has (the menu's entry of `filer openwith`): the program, its arguments and the file. */
+static void open_alt(int k, const char *path) {
+  int n = 0;
+  const struct alt *alt = alt_nth(type_of(leaf(path), 0), k);
+  if (!alt) return;
+  char **action = alt_action(alt, &n);
+  const char **argv = ossys_alloc((size_t)(n + 1) * sizeof *argv);
+  for (int i = 0; i < n; i++) argv[i] = text("%s", action[i]);
+  argv[n++] = path;
+  start(argv, (uint32_t)n, parent(path));
+}
+
 /* Runs a Python program, or a JavaScript one with node. If it prints anything, a console window appears to show it. */
 static void run_python(const char *path) {
   char ext[16];
@@ -1838,6 +1850,12 @@ void item_menu(int under, struct menu_for *subject) {
     menu_field(under, "Set type", dot && dot > entry->name ? dot + 1 : "", NULL, SET_TYPE);
     /* What a double-click on files of this type runs (Python programs and binaries run themselves). */
     if (strcmp(type, "py") && !node_type(type) && strcmp(type, "binary")) menu_add(under, "Set run action...", RUN_ACTION, 0, type);
+    /* The second ways an application gave to open the type (`filer openwith`). */
+    for (int k = 0;; k++) {
+      const struct alt *alt = alt_nth(type, k);
+      if (!alt) break;
+      menu_add(under, alt_label(alt), OPEN_ALT, k, path);
+    }
   }
   menu_add(under, "Stamp", STAMP, 0, NULL);
   if (entry->directory) menu_add(under, "Open terminal here", TERMINAL, 0, path);
@@ -1921,6 +1939,7 @@ static void choose(int index, const char *typed_) {
     case EDIT_TEXT: open_file(c.s, true); break;
     case RUN_ACTION: run_action(c.s); break;
     case OPEN_WITH: open_with(c.a, c.s); break;
+    case OPEN_ALT: open_alt(c.a, c.s); break;
     case COPY_AS: case LINK_AS: {
       bool link = c.what == LINK_AS;
       if (!path) break;

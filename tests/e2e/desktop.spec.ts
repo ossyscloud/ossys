@@ -3077,6 +3077,10 @@ test("file types are the Filer's: !Boot files, the filer command, Set run action
   // From a shell: a type set, listed and taken away; the trusted commands are refused there.
   expect(await sh(page, term, "filer type .Note /bin/echo hello && filer types | tr '\\t' = | grep note")).toBe("note=/bin/echo hello\n");
   expect(await sh(page, term, "filer untype note; filer types | grep -c note")).toBe("0\n");
+  // A second way to open a type (`filer openwith`, an entry of a file's menu): listed (one whose --if file is missing too, which a menu leaves out), taken away.
+  expect(await sh(page, term, "filer openwith .Note 'Say it' /bin/echo hi && filer openwiths | tr '\\t' = | grep note")).toBe("note=Say it=/bin/echo hi\n");
+  expect(await sh(page, term, "filer openwith note Nothing --if /usr/bin/none /bin/echo; filer openwiths | grep -c Nothing")).toBe("1\n");
+  expect(await sh(page, term, "filer unopenwith note; filer openwiths | grep -c note")).toBe("0\n");
   expect(await sh(page, term, "filer grant ossys:desktop/windows@0.1")).toBe("filer: only the !Boot of an application in /apps may grant an interface\n");
   expect(await sh(page, term, "filer service /home/x.json")).toBe("filer: only the !Boot of an application in /apps may declare a service\n");
   // Set run action...: an application dropped on the box runs files of that type from then on.

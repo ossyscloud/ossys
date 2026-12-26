@@ -205,6 +205,11 @@ void boot_apps_in(const char *dir, const struct entries *entries);
 void boot_ended(uint32_t pid);
 /* The run action of a file type (the program and its arguments; NULL if none is set). */
 char **type_action(const char *ext, int *argc);
+/* A second way to open files of a type (`filer openwith`): the menu entry's label, and what it starts (the program, its arguments, the file after). */
+struct alt;
+const struct alt *alt_nth(const char *ext, int k);
+const char *alt_label(const struct alt *a);
+char **alt_action(const struct alt *a, int *argc);
 /* The name an application shows under its icon on the icon bar: what its !Boot set (`filer barname`), else its own name without the "!". */
 const char *bar_name(const char *dir);
 /* The window that sets a type's run action. */
@@ -278,7 +283,7 @@ enum what {
   /* The viewer's (view.c). */
   LAYOUT, SELECT_ALL, CLIP_COPY, CLIP_CUT, CLIP_PASTE, TOGGLE_OPTION, TOGGLE_HIDDEN, FIND, NEW_FILE, NEW_DIRECTORY, TERMINAL, REFRESH,
   /* The item's or the selection's. */
-  COPY_AS, LINK_AS, RENAME, DELETE, ACCESS_PROTECTED, ACCESS_PUBLIC, ACCESS_BIT, COUNT_ALL, STAMP, SET_TYPE, RUN_APP, RUN_PYTHON, RUN_FILE, EDIT_TEXT, EXTRACT, EXTRACT_AS, RUN_ACTION, OPEN_WITH,
+  COPY_AS, LINK_AS, RENAME, DELETE, ACCESS_PROTECTED, ACCESS_PUBLIC, ACCESS_BIT, COUNT_ALL, STAMP, SET_TYPE, RUN_APP, RUN_PYTHON, RUN_FILE, EDIT_TEXT, EXTRACT, EXTRACT_AS, RUN_ACTION, OPEN_WITH, OPEN_ALT,
   DOWNLOAD, UPLOAD, MOUNT, DISCONNECT,
 };
 /* `a`, `b` and `s` are whatever the action needs (a layout, a mask, a path). */

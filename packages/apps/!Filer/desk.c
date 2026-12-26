@@ -15,6 +15,11 @@
        filer type <ext> <program> [args]  files of that type are run by the program
        filer untype <ext>                 ... are no longer
        filer types                        the table: "<ext>\t<program and arguments>" to a line
+       filer openwith <ext> <label> [--if <path>] <program> [args]
+                                          a second way to open files of that type: the file's menu has <label>,
+                                          which starts the program with the file (only while <path> is executable)
+       filer unopenwith <ext> [<label>]   ... no longer (every one of the type, without a label)
+       filer openwiths                    "<ext>\t<label>\t<program and arguments>" to a line
        filer section <name> <file>        Configure shows the section in that file
        filer unsection <name>
        filer sections                     "<name>\t<file>" to a line
@@ -78,6 +83,10 @@ static int types_len;
 struct section { char *name, *file; };
 static struct section *sections;
 static int sections_len;
+/* Second ways to open a type (`filer openwith`): entries of a file's menu, beside the run action a double-click has. */
+struct alt { char *ext, *label, *needs; char **argv; int argc; };
+static struct alt *alts;
+static int alts_len;
 /* Names on the icon bar: an application's directory, and the name under its icon there. */
 static struct section *barnames;
 static int barnames_len;
@@ -102,6 +111,32 @@ char **type_action(const char *ext, int *argc) {
   struct type *t = type_at(ext);
   if (argc) *argc = t ? t->argc : 0;
   return t ? t->argv : NULL;
+}
+
+/* The k'th second way to open files of a type that can be offered now (its `--if` file, when it has one, is executable). */
+const struct alt *alt_nth(const char *ext, int k) {
+  for (int i = 0; i < alts_len; i++) {
+    if (strcmp(alts[i].ext, ext) || (alts[i].needs && access(alts[i].needs, X_OK) != 0)) continue;
+    if (k-- == 0) return &alts[i];
+  }
+  return NULL;
+}
+
+const char *alt_label(const struct alt *a) { return a->label; }
+char **alt_action(const struct alt *a, int *argc) { *argc = a->argc; return a->argv; }
+
+static void alt_unset(const char *ext, const char *label) {
+  for (int i = 0; i < alts_len; i++) {
+    if (strcmp(alts[i].ext, ext) || (label && strcmp(alts[i].label, label))) continue;
+    for (int k = 0; k < alts[i].argc; k++) free(alts[i].argv[k]);
+    free(alts[i].argv);
+    free(alts[i].ext);
+    free(alts[i].label);
+    free(alts[i].needs);
+    memmove(&alts[i], &alts[i + 1], (size_t)(alts_len - i - 1) * sizeof *alts);
+    alts_len--;
+    i--;
+  }
 }
 
 /* A type as the table names it: an extension in lower case, without a dot before it. False if it is not one a file can have. */
@@ -228,6 +263,11 @@ static const char HELP[] =
   "  filer type <ext> <program> [args]   run files of that type with the program\n"
   "  filer untype <ext>                  forget a type's run action\n"
   "  filer types                         list the run actions\n"
+  "  filer openwith <ext> <label> [--if <path>] <program> [args]\n"
+  "                                      a second way to open the type: <label> on a file's menu starts the\n"
+  "                                      program with the file (offered only while <path> is executable)\n"
+  "  filer unopenwith <ext> [<label>]    take them away\n"
+  "  filer openwiths                     list them\n"
   "  filer section <name> <file>         give Configure a section (a JSON file)\n"
   "  filer unsection <name>              take it away\n"
   "  filer sections                      list Configure's sections from applications\n"
@@ -256,7 +296,7 @@ static const char HELP[] =
   "  filer session delete <name>         delete a suspended session\n"
   "  filer session checkpoint [<name>]   keep the session now and carry on (as the session resumed, else Automatic), if anything was done since the last\n"
   "An application's !Boot is a shell script of these, with $APP for its directory.\n"
-  "Types, sections and names set here are not kept when the Filer ends (the !Boot files are read again);\n"
+  "Types, second ways to open them, sections and names set here are not kept when the Filer ends (the !Boot files are read again);\n"
   "the backdrop and the pins are kept, as the desktop's other settings are.\n";
 
 static bool spaced(const char *word) { return word[strcspn(word, " \t\r\n")] != 0; }
@@ -287,6 +327,37 @@ const char *filer_do(char *const words[], int n, const char *real, const char *a
     for (int i = 0; i < types_len; i++) {
       buf_addf(out, "%s\t", types[i].ext);
       for (int k = 0; k < types[i].argc; k++) buf_addf(out, "%s%s", k ? " " : "", types[i].argv[k]);
+      buf_add(out, "\n");
+    }
+    return NULL;
+  }
+  if (!strcmp(verb, "openwith") && n >= 4) {
+    int at = 3;
+    const char *needs = NULL;
+    if (!type_name(words[1], ext)) return text("'%s' is not a file type (an extension: letters and digits)", words[1]);
+    if (!*words[2] || strlen(words[2]) > 40 || strpbrk(words[2], "\t\n")) return "a menu entry is 1 to 40 characters on one line";
+    if (!strcmp(words[3], "--if")) {
+      if (n < 6 || *words[4] != '/' || strpbrk(words[4], "\t\n")) return "--if takes the whole path of a program, then the program to start";
+      needs = words[4];
+      at = 5;
+    }
+    if (!*words[at]) return "no program given";
+    alt_unset(ext, words[2]);
+    alts = regrab(alts, (size_t)(alts_len + 1) * sizeof *alts);
+    struct alt *a = &alts[alts_len++];
+    *a = (struct alt){ keep(ext), keep(words[2]), needs ? keep(needs) : NULL, grab((size_t)(n - at) * sizeof *a->argv), n - at };
+    for (int i = 0; i < n - at; i++) a->argv[i] = keep(words[at + i]);
+    return NULL;
+  }
+  if (!strcmp(verb, "unopenwith") && (n == 2 || n == 3)) {
+    if (!type_name(words[1], ext)) return text("'%s' is not a file type (an extension: letters and digits)", words[1]);
+    alt_unset(ext, n == 3 ? words[2] : NULL);
+    return NULL;
+  }
+  if (!strcmp(verb, "openwiths") && n == 1) {
+    for (int i = 0; i < alts_len; i++) {
+      buf_addf(out, "%s\t%s\t", alts[i].ext, alts[i].label);
+      for (int k = 0; k < alts[i].argc; k++) buf_addf(out, "%s%s", k ? " " : "", alts[i].argv[k]);
       buf_add(out, "\n");
     }
     return NULL;

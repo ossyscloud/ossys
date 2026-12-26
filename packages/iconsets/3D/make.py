@@ -231,6 +231,13 @@ def p_grid(s, head="#3c9a4a"):
     s.rect(14.6, 12.2, 4.4, 2.2, 0, "#ffd75a", stroke=None)
 
 
+def p_slide(s):
+    s.rect(9, 6.6, 15.5, 11.2, 0.8, "#fff", 0.9)
+    s.rect(9.45, 7.05, 14.6, 2.4, 0, "#e8892b", stroke=None)
+    s.line("M11 12h7M11 14.8h9", "#9aa6b4", 1.1)
+    s.rect(20.2, 12.4, 2.6, 4.2, 0, "#2f6fd0", stroke=None)
+
+
 def p_gear(s, cx=16.5, cy=11.2, r=5.2, c="#d4a640"):
     gear(s, cx, cy, r, c, teeth=8, sw=0.8)
 
@@ -348,6 +355,9 @@ SIMPLE = {
     "file_ods": ("ODS", "#3c9a4a", p_grid, "#fff"),
     "file_xls": ("XLS", "#217346", p_grid, "#fff"),
     "file_xlsx": ("XLSX", "#217346", p_grid, "#fff"),
+    "file_odp": ("ODP", "#c25b1b", p_slide, "#fff"),
+    "file_ppt": ("PPT", "#b7472a", p_slide, "#fff"),
+    "file_pptx": ("PPTX", "#b7472a", p_slide, "#fff"),
     "file_cbz": ("CBZ", "#e07a1f", p_picture, "#fff"),
     "file_eps": ("EPS", "#3f5b8a", p_bezier, "#fff"),
     "file_epub": ("EPUB", "#4a9a3a", p_book, "#fff"),
@@ -986,6 +996,33 @@ def _(s):
     s.line("M2.5 16.3h29M2.5 22.6h29M11 10v19M20.5 10v19", "#9aa6b4", 1, "butt")
     s.rect(11.5, 16.8, 8.5, 5.3, 0, "#ffd75a", stroke=None)
     s.p("M4.5 27.5l7.5-5.5 4 2.2 7-9 7 3", "none", 2, "#d9503d")
+
+
+@icon("!write")
+def _(s):
+    notepad(s, x=4, y=3, w=21, h=27)
+    s.rect(4, 3, 21, 4.2, 2, s.body("#1d6fa5"), 1.1)
+    pencil(s, 15, 27, 30.5, 7, "#f2b93b", 4.4)
+
+
+@icon("!sheets")
+def _(s):
+    s.shadow(17, 31.5, 14, 2)
+    s.rect(2.5, 4, 29, 25, 2, "#fff", 1.2)
+    s.p("M2.5 6a2 2 0 0 1 2-2h25a2 2 0 0 1 2 2v4h-29Z", s.body("#1d6f42"), 1.2)
+    s.line("M2.5 16.3h29M10.5 10v19", "#9aa6b4", 1, "butt")
+    s.rect(12.5, 21, 4, 7, 0.6, s.body("#2f6fd0"), 0.9)
+    s.rect(18, 17.5, 4, 10.5, 0.6, s.body("#2f6fd0"), 0.9)
+    s.rect(23.5, 20, 4, 8, 0.6, s.body("#2f6fd0"), 0.9)
+
+
+@icon("!slides")
+def _(s):
+    monitor(s, "#fff")
+    s.rect(5.4, 6.4, 23.2, 4, 0, "#e8892b", stroke=None)
+    s.line("M8 14h8M8 17.5h8", "#8a96a6", 1.5)
+    s.rect(19, 15.5, 3, 5.5, 0.4, s.body("#2f6fd0"), 0.8)
+    s.rect(23.4, 13, 3, 8, 0.4, s.body("#2f6fd0"), 0.8)
 
 
 @icon("!pdf")
