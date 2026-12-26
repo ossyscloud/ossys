@@ -14,7 +14,8 @@
    child of the root is redirected into a pixmap of its own (Composite, manual redirection, by the
    server itself), and each mapped top-level window gets a desktop window of its own, with the desktop's
    title bar and tools, and its own surface and DAMAGE. The server is the window manager: WM_NAME (or
-   _NET_WM_NAME) is the title, WM_DELETE_WINDOW the close tool (a client without it is disconnected),
+   _NET_WM_NAME) is the title, WM_DELETE_WINDOW the close tool (a client without it is disconnected; one
+   with it is asked, and its desktop window goes at once while the client takes its time: see closing),
    WM_TRANSIENT_FOR keeps a dialogue above its window, a fixed WM_NORMAL_HINTS size makes the window fixed,
    and override-redirect windows (menus, tooltips) and windows of a popup _NET_WM_WINDOW_TYPE are popups.
    A window the user moves is moved in X; one a client moves is moved on the desktop. The desktop window
@@ -147,6 +148,7 @@ typedef struct Top {
   int x, y;                /* where the desktop has its contents */
   Bool popup, fixed, whole, seen;
   Bool closed;             /* the desktop closed it: not shown again until it is mapped afresh */
+  CARD32 closing;          /* when its close tool was pressed, its desktop window taken away while the client closes it; 0 if not */
   int min_w, min_h, max_w, max_h;
   char title[256];
 } Top;
@@ -295,6 +297,40 @@ static void disconnect(WindowPtr w) {
 static void close_top(Top *t) {
   if (t->window) host_window_close(t->window);
   t->window = 0;
+}
+
+/* Closing. A client asked to close a window (WM_DELETE_WINDOW) may take a while to take it away: a GTK program
+   saves its settings and frees what it holds first, and the window stays until its connection closes (a
+   fifth to a half of a second, more in Firefox). So the desktop window goes when the close tool is pressed,
+   and the X window is left as it is. It comes back if the client then maps a window of its own (the question
+   whether to save, the X window being still mapped) or still has the window mapped after CLOSING_MS (it did
+   not close it). A window with a dialogue of its client's above it (WM_TRANSIENT_FOR, mapped) is left on the
+   desktop: GTK ignores the request while a modal dialogue is open. */
+#define CLOSING_MS 5000
+
+static Bool has_dialogue(WindowPtr w) {
+  WindowPtr c, under;
+  PropertyPtr p;
+  for (c = w->parent->lastChild; c; c = c->prevSib) {
+    if (c == w || !c->mapped || wClient(c) != wClient(w) || is_popup(c)) continue;
+    p = property(c, XA_WM_TRANSIENT_FOR);
+    if (p && p->format == 32 && p->size >= 1 && dixLookupWindow(&under, ((CARD32 *) p->data)[0], serverClient, DixReadAccess) == Success && under == w) return TRUE;
+  }
+  return FALSE;
+}
+
+static void start_closing(Top *t) {
+  if (t->popup || has_dialogue(t->win)) return;
+  close_top(t);
+  t->closed = TRUE;
+  t->closing = GetTimeInMillis();
+  if (!t->closing) t->closing = 1;
+}
+
+/* Brought back: shown again by the block handler (open_top), where it is in X. */
+static void stop_closing(Top *t) {
+  t->closing = 0;
+  t->closed = FALSE;
 }
 
 static Top *new_top(WindowPtr w) {
@@ -517,7 +553,22 @@ static void rootless_block(ScreenPtr pScreen, void *timeout) {
     t = top_of(w);
     if (!t && (t = new_top(w)) == NULL) continue;
     t->seen = TRUE;
-    if (!t->window && !t->closed) open_top(t);
+    if (!t->window && !t->closed) {
+      /* A window of a client closing one of its windows: that one comes back first (a dialogue is kept above it). */
+      Top *u;
+      if (!is_popup(w))
+        for (u = tops; u; u = u->next)
+          if (u->closing && u->win && u->win->mapped && wClient(u->win) == wClient(w)) { stop_closing(u); open_top(u); }
+      open_top(t);
+    }
+  }
+  /* A window its client did not close in time comes back; until then the server wakes to see. */
+  for (t = tops; t; t = t->next) {
+    CARD32 waited;
+    if (!t->closing || !t->seen) continue;
+    waited = GetTimeInMillis() - t->closing;
+    if (waited >= CLOSING_MS) { stop_closing(t); open_top(t); }
+    else AdjustWaitForDelay(timeout, CLOSING_MS - waited);
   }
   for (t = tops; t; t = next) {
     next = t->next;
@@ -599,7 +650,10 @@ static void rootless_event(const host_event *e) {
     raise_in_x(t);
     break;
   case HOST_CLOSE_REQUEST:
-    if (holds(w, atom_wm_protocols, atom_wm_delete)) protocol(w, atom_wm_delete);
+    if (holds(w, atom_wm_protocols, atom_wm_delete)) {
+      protocol(w, atom_wm_delete);
+      start_closing(t);
+    }
     else disconnect(w);
     break;
   case HOST_CLOSED:

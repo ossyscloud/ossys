@@ -11,7 +11,10 @@
      popup-key <keysym>                 a key while the popup held the keyboard grab
      popup-press <x> <y>                a press while the popup held the grab (it then closes)
      root <w> <h>                       the root is now that size (ConfigureNotify on the root)
-     delete <name>                      the window was asked to close (WM_DELETE_WINDOW); it closes
+     delete <name>                      the window was asked to close (WM_DELETE_WINDOW); it closes, but for
+                                        beta the first time:
+     ask beta                           beta asks first, as a program with unsaved work does: a dialogue
+                                        "ask", transient for beta; asked to close, it closes with beta
 
    It ends when both windows have closed. This file is part of OSSys (BSD-3-Clause). */
 #include <stdio.h>
@@ -22,7 +25,7 @@
 static Display *d;
 static Atom protocols, delete_window;
 
-static Window make(const char *name, int x, int y, int w, int h, unsigned long colour) {
+static Window make(const char *name, int x, int y, int w, int h, unsigned long colour, Window over) {
   XSizeHints hints;
   Window win = XCreateSimpleWindow(d, DefaultRootWindow(d), x, y, (unsigned)w, (unsigned)h, 0, 0, colour);
   memset(&hints, 0, sizeof hints);
@@ -34,26 +37,27 @@ static Window make(const char *name, int x, int y, int w, int h, unsigned long c
   XSetWMNormalHints(d, win, &hints);
   XStoreName(d, win, name);
   XSetWMProtocols(d, win, &delete_window, 1);
+  if (over) XSetTransientForHint(d, win, over);
   XSelectInput(d, win, KeyPressMask | ButtonPressMask | StructureNotifyMask | FocusChangeMask | ExposureMask | LeaveWindowMask);
   XMapWindow(d, win);
   return win;
 }
 
 int main(void) {
-  Window alpha, beta, popup = 0;
+  Window alpha, beta, popup = 0, ask = 0;
   int open = 2;
   if (!(d = XOpenDisplay(NULL))) { fprintf(stderr, "xwmtest: no display\n"); return 1; }
   protocols = XInternAtom(d, "WM_PROTOCOLS", False);
   delete_window = XInternAtom(d, "WM_DELETE_WINDOW", False);
-  alpha = make("alpha", 100, 80, 200, 120, 0xcc2222);
-  beta = make("beta", 400, 80, 160, 100, 0x22aa22);
+  alpha = make("alpha", 100, 80, 200, 120, 0xcc2222, 0);
+  beta = make("beta", 400, 80, 160, 100, 0x22aa22, 0);
   XSelectInput(d, DefaultRootWindow(d), StructureNotifyMask);
   setvbuf(stdout, NULL, _IOLBF, 0);
   while (open > 0) {
     XEvent e;
     const char *name;
     XNextEvent(d, &e);
-    name = e.xany.window == alpha ? "alpha" : e.xany.window == beta ? "beta" : "popup";
+    name = e.xany.window == alpha ? "alpha" : e.xany.window == beta ? "beta" : e.xany.window == ask && ask ? "ask" : "popup";
     switch (e.type) {
     case ConfigureNotify:
       if (e.xconfigure.window == DefaultRootWindow(d)) printf("root %d %d\n", e.xconfigure.width, e.xconfigure.height);
@@ -95,6 +99,12 @@ int main(void) {
     case ClientMessage:
       if (e.xclient.message_type == protocols && (Atom)e.xclient.data.l[0] == delete_window) {
         printf("delete %s\n", name);
+        if (e.xany.window == beta && !ask) {
+          ask = make("ask", 420, 120, 120, 60, 0x2222cc, beta);
+          printf("ask beta\n");
+          break;
+        }
+        if (e.xany.window == ask) XDestroyWindow(d, beta);
         XDestroyWindow(d, e.xany.window);
         open--;
       }
