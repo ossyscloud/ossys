@@ -46,6 +46,19 @@ const BUTTON_OF_BIT: [number, number][] = [[1, 1], [4, 2], [2, 3], [8, 4], [16, 
 export const kept = (e: KeyboardEvent): boolean =>
   e.key === "F12" || (e.ctrlKey && !e.shiftKey && e.key === "F2") || (e.ctrlKey && e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"))
   || (e.code === "Backquote" && (e.ctrlKey || e.altKey));
+/**
+ * The keys the desktop keeps from a window that takes its keys (set-capture-keys, desktop 0.38.0, ADR 0125): only the
+ * window switcher's and Shift-Ctrl-F12, so that the keyboard can always be taken back. Changing what a whole emulated
+ * machine may have is this line alone.
+ */
+export const keptFromCapture = (e: KeyboardEvent): boolean =>
+  (e.code === "Backquote" && (e.ctrlKey || e.altKey)) || (e.ctrlKey && e.shiftKey && e.key === "F12");
+/**
+ * Whether the keyboard is with a window that takes the desktop's keys: the page's own handlers of F12, Ctrl-F2,
+ * Ctrl-Alt-Left and -Right and Ctrl-PageUp and -PageDown then leave them to it. (Marked on the element with the
+ * keyboard, so nothing is looked up for any other.)
+ */
+export const keysTaken = (): boolean => (document.activeElement as HTMLElement | null)?.dataset?.keys === "all";
 
 /** Every live canvas with a surface: looked at once an animation frame. */
 const live = new Set<LiveCanvas>();
@@ -56,12 +69,15 @@ const tick = () => {
   if (live.size > 0) schedule();
 };
 const schedule = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(tick); } };
+// (A browser tab out of sight runs no animation frames: its surfaces are told at once that they are not shown, and when
+// it is seen again the frames that follow say so. LiveHost.hidden counts the tab.)
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => { for (const c of live) c.frame(); });
 
 export interface LiveHost {
   send(event: DisplayEvent): void;
   /** The desktop's magnification (display.scale): pointer positions are divided by it. */
   scale(): number;
-  /** Whether the window can be seen just now. */
+  /** Whether the window can be seen just now (the browser's tab too). */
   hidden(): boolean;
   /** Whether a press in it gives it the keyboard (not for a popup). */
   takesFocus?(): boolean;
@@ -85,6 +101,8 @@ export class LiveCanvas {
   raw = false;
   #wantsText = false;
   #area: HTMLTextAreaElement | null = null;
+  /** The desktop's keys are the owner's while it has the keyboard (set-capture-keys). */
+  #captures = false;
   /** When the middle button was last pressed: a paste the browser makes for it (the primary selection, on Linux) is no typing. */
   #middleAt = -Infinity;
   /** Keys held down (by code), for key-ups when the keyboard goes elsewhere. */
@@ -286,11 +304,27 @@ export class LiveCanvas {
     this.raw = raw;
     this.#wantsText = raw && text;
     if (this.#wantsText && !this.#area) this.#area = this.#textArea();
+    this.#markKeys();
     if (had) this.focusTarget.focus();
     // (A window given the keyboard before it asked for raw input, as a new window is, hears now that it has it.)
     if (raw && !this.#focused && (document.activeElement === this.canvas || (this.#area && document.activeElement === this.#area))) {
       this.#focused = true;
       this.#input("focus-in");
+    }
+  }
+
+  /** Whether the desktop's keys are the owner's while the window has the keyboard (set-capture-keys, ADR 0125). */
+  captureKeys(on: boolean): void {
+    this.#captures = on;
+    this.#markKeys();
+  }
+
+  /** The mark the page's own key handlers look for (keysTaken), on whatever in the window may have the keyboard: only with raw input. */
+  #markKeys(): void {
+    for (const el of [this.canvas, this.#area]) {
+      if (!el) continue;
+      if (this.#captures && this.raw) el.dataset.keys = "all";
+      else delete el.dataset.keys;
     }
   }
 
@@ -487,7 +521,7 @@ export class LiveCanvas {
     const raw = () => this.raw;
     if (el === this.canvas) this.#pointerListeners(el, false);
     el.addEventListener("keydown", (e) => {
-      if (!raw() || kept(e)) return;
+      if (!raw() || (this.#captures ? keptFromCapture(e) : kept(e))) return;
       // Text is left to the text area to compose, where it is wanted; everything else is the program's alone.
       const typing = this.#wantsText && el === this.#area && !e.metaKey && (!e.ctrlKey || e.getModifierState("AltGraph"))
         && (e.key.length === 1 || e.key === "Dead" || e.key === "Process" || e.isComposing);
@@ -498,7 +532,7 @@ export class LiveCanvas {
       this.#input("key-down", { code: e.code, key: e.key, location: e.location, repeat: e.repeat, mods: this.#mods(e), time: Math.round(e.timeStamp) >>> 0 });
     });
     el.addEventListener("keyup", (e) => {
-      if (!raw() || kept(e)) return;
+      if (!raw() || (this.#captures ? keptFromCapture(e) : kept(e))) return;
       e.preventDefault();
       e.stopPropagation();
       if (!this.#held.delete(e.code) && e.isComposing) return;

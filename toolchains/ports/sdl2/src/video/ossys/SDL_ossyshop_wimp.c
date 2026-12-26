@@ -30,6 +30,18 @@
   no resize, and positions come in its own pixels). The user may size such a window whether or not
   the program made it resizable. Without the hint, nothing changes.
 
+  Out of sight. A window the user cannot see (iconised, on another workspace, a tab behind another,
+  or in a browser tab out of sight: the surface's state, which the page keeps, without SHOWN) is
+  told to SDL as minimized, and as restored when it can be seen again (SDL_ossysevents.c). The
+  state is looked at whenever the program looks for events; while a window is out of sight a wait
+  for events ends every HIDDEN_LOOK_MS to look again, so a program paused until it is seen (DOSBox)
+  hears in time. A window in sight costs a wait nothing.
+
+  The desktop's keys. With SDL_OSSYS_CAPTURE_KEYS=1 (the environment, or the hint of that name),
+  the window takes the desktop's keys while it has the keyboard (window.set-capture-keys, ADR 0125:
+  F12, Ctrl-F2, Ctrl-Alt-Left and -Right go to the program; the window switcher and Shift-Ctrl-F12
+  stay the desktop's), as a whole emulated machine wants. Without it, nothing changes.
+
   The clipboard, titles, sizes, closing (asked first, as SDL expects) and focus are real. Files
   dropped on a window (the Wimp's item-drop, from a Filer viewer) become SDL_DROPFILE, one a path;
   a program may show the desktop's menu (SDL_ossys.h), whose choice comes back as an SDL event.
@@ -63,6 +75,8 @@
 #define PACE_MS 50
 /* How long a shown window may wait for its first frame before it is opened anyway (at the program's next look for events). */
 #define OPEN_ANYWAY_MS 5000
+/* How often a wait for events looks again whether a window out of sight can be seen (only while one cannot). */
+#define HIDDEN_LOOK_MS 250
 
 struct OSSYS_HopSurface
 {
@@ -75,6 +89,8 @@ struct OSSYS_HopSurface
     int w, h;          /* the window's canvas, as last heard, in points */
     float density;     /* its pixels to a point (1 for an ordinary window) */
     int32_t pixels;    /* the pixel surface (0: none yet) */
+    int32_t frames;    /* or the frame surface OpenGL ES draws into (0: none) */
+    SDL_bool hidden;   /* out of sight, as last told to SDL */
     int pw, ph;        /* its size */
     int32_t presented; /* the number of its last present */
     SDL_bool gone;     /* closed by the desktop */
@@ -276,6 +292,10 @@ static int open_window(OSSYS_HopSurface *s)
     ossys_desktop_window_set_fixed(s->window, !s->resizable && !s->fit);
     /* Every key, button and movement, and text apart from keys. */
     ossys_desktop_window_set_input(s->window, true, true);
+    if (SDL_GetHintBoolean("SDL_OSSYS_CAPTURE_KEYS", SDL_FALSE)) {
+        bool taken = false;
+        ossys_desktop_window_set_capture_keys(s->window, true, &taken);
+    }
     apply_cursor(s);
     if (s->want_lock) {
         ossys_desktop_window_lock_pointer(s->window, true);
@@ -617,6 +637,32 @@ static void translate(const ossys_desktop_input_event_t *in)
     }
 }
 
+/* Whether a surface's window can be seen: the page's state of the surface shown in it (none shown yet: seen). */
+static SDL_bool out_of_sight(const OSSYS_HopSurface *s)
+{
+    int32_t token = s->frames > 0 ? s->frames : s->pixels, state;
+    if (!s->window || s->gone || token <= 0) {
+        return SDL_FALSE;
+    }
+    state = ossys_surface_state(token);
+    return state > 0 && (state & OSSYS_SURFACE_ATTACHED) && !(state & OSSYS_SURFACE_SHOWN) ? SDL_TRUE : SDL_FALSE;
+}
+
+/* Windows that went out of sight, or came back, since SDL was last told: one event each. Whether any is out of sight now. */
+static SDL_bool look_shown(void)
+{
+    OSSYS_HopSurface *s;
+    SDL_bool any = SDL_FALSE;
+    for (s = surfaces; s; s = s->next) {
+        SDL_bool hidden = out_of_sight(s);
+        if (hidden != s->hidden && push(hidden ? OSSYS_HOP_HIDDEN : OSSYS_HOP_SHOWN, s->id)) {
+            s->hidden = hidden;
+        }
+        any = any || s->hidden;
+    }
+    return any;
+}
+
 static int take(OSSYS_HopEvent *event)
 {
     if (count == 0) {
@@ -648,6 +694,7 @@ static void gather(void)
 static int wimp_events_poll(OSSYS_HopEvent *event)
 {
     open_overdue(SDL_FALSE);
+    look_shown();
     if (take(event)) {
         return 1;
     }
@@ -662,12 +709,18 @@ static int wimp_events_wait(int timeout_ms)
     int which;
     char drain[64];
     int overdue;
+    SDL_bool looking = SDL_FALSE;
     /* A program waiting for the user with a window that has had no frame: it is not loading, so the window opens.
        Otherwise the wait ends when a window waiting for its frame is due to open anyway. */
     open_overdue(timeout_ms < 0 ? SDL_TRUE : SDL_FALSE);
     overdue = until_overdue();
     if (overdue >= 0 && (timeout_ms < 0 || overdue < timeout_ms)) {
         timeout_ms = overdue;
+    }
+    /* (A window out of sight is looked at again before long, to hear when it can be seen.) */
+    if (look_shown() && (timeout_ms < 0 || timeout_ms > HIDDEN_LOOK_MS)) {
+        timeout_ms = HIDDEN_LOOK_MS;
+        looking = SDL_TRUE;
     }
     if (count > 0) {
         return 1;
@@ -691,7 +744,8 @@ static int wimp_events_wait(int timeout_ms)
         while (read(wake_fds[0], drain, sizeof(drain)) > 0) {
         }
     }
-    return which < 0 ? 0 : 1;
+    /* (Woken only to look: SDL looks for events again, and waits on for what is left of its own time.) */
+    return which < 0 && !looking ? 0 : 1;
 }
 
 static void wimp_events_wake(void)
@@ -788,6 +842,7 @@ int OSSYS_WimpAttachFrames(OSSYS_HopSurface *s, Sint32 token)
     if (ossys_surface_attach(s->window, token) != 0) {
         return SDL_SetError("ossys: cannot show OpenGL ES's frames (%s)", ossys_error());
     }
+    s->frames = token;
     return 0;
 }
 

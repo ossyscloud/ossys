@@ -31,6 +31,8 @@ int main(void)
         return 1;
     }
     printf("video %s\n", SDL_GetCurrentVideoDriver());
+    /* (The window takes the desktop's keys: the test checks that the desktop was told.) */
+    SDL_SetHint("SDL_OSSYS_CAPTURE_KEYS", "1");
     win = SDL_CreateWindow("SDL on the Wimp", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, 40, 30, SDL_WINDOW_RESIZABLE);
     r = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE) : NULL;
     if (!r) {
@@ -80,6 +82,8 @@ int main(void)
                 draw(r, e.window.data1, e.window.data2);
             } else if (e.window.event == SDL_WINDOWEVENT_CLOSE) {
                 printf("close\n");
+            } else if (e.window.event == SDL_WINDOWEVENT_MINIMIZED || e.window.event == SDL_WINDOWEVENT_RESTORED) {
+                printf("%s\n", e.window.event == SDL_WINDOWEVENT_MINIMIZED ? "minimized" : "restored");
             }
             break;
         case SDL_QUIT:

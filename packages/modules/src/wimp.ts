@@ -132,8 +132,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.42.6", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.37.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.43.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.38.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -467,6 +467,12 @@ export default {
         if (!this.open || this.kind !== "canvas") return;
         this.raw = raw;
         display?.send({ type: "window-input", id: this.number, raw, text: raw && text });
+      }
+      /** The desktop's keys the owner's too while the window has the keyboard (desktop 0.38.0, ADR 0125): the page keeps only the switcher's and Shift-Ctrl-F12. */
+      setCaptureKeys(capture: boolean): boolean {
+        if (!this.open || this.kind !== "canvas") return false;
+        screen({ type: "window-keys", id: this.number, capture });
+        return true;
       }
       setPointer(shape: string) { if (this.open && this.kind === "canvas") display?.send({ type: "window-pointer", id: this.number, shape }); }
       setPointerImage(image: { width: number; height: number; data: Uint8Array }, hotX: number, hotY: number): Result<void, DesktopError> {
@@ -1968,7 +1974,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.37.0": {
+        "ossys:desktop/wimp@0.38.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)

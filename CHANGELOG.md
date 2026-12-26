@@ -17,6 +17,9 @@ Not yet released. This section is not shown on the public page.
 - WebDog: subgrid layout, `::part()` styling, and script animations that build on one another.
 - A BBC Micro, with your own ROMs (`!BBCMicro`): a start, as far as BASIC's prompt.
 - MS-DOS programs run in a window of their own, for members of the group `dos`.
+- MS-DOS on the desktop: the `!DOS` application and a DOS menu (Ctrl with the menu button) with Send keys. A DOS window has F12, Ctrl-F2 and the desktop's other keys while it has the keyboard, all but the window switcher's.
+- MS-DOS: disc images and DOSBox configurations open with their drives, Open with DOS in the Filer, and drop a disc image or folder on a DOS window to use it there. A game in a read-only place keeps its saves in `~/DOS/Saves`.
+- Sound from SDL programs and MS-DOS follows what happens on the screen more closely: the sound device holds about 20 ms of it, where it held 150 ms. MS-DOS programs play General MIDI music through FluidSynth.
 
 ## 1.4 (25 December 2026)
 

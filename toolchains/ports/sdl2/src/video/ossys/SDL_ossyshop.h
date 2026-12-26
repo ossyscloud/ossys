@@ -50,7 +50,9 @@ typedef enum
     OSSYS_HOP_CLOSED,      /* the window has gone (closed by the desktop): presenting does nothing */
     OSSYS_HOP_QUIT,        /* the session is ending (no surface) */
     OSSYS_HOP_DROP_FILE,   /* data: a file's path, dropped on the surface (one event a file; the last has clicks 1) */
-    OSSYS_HOP_MENU_CHOICE  /* button: the entry chosen of the menu last shown (SDL_OSSYS_ShowMenu); data: what was typed in it, or NULL (no surface) */
+    OSSYS_HOP_MENU_CHOICE, /* button: the entry chosen of the menu last shown (SDL_OSSYS_ShowMenu); data: what was typed in it, or NULL (no surface) */
+    OSSYS_HOP_HIDDEN,      /* the surface's window cannot be seen (iconised, on another workspace, a tab behind another, the browser's tab hidden) */
+    OSSYS_HOP_SHOWN        /* and can be seen again */
 } OSSYS_HopEventKind;
 
 /* Modifiers held, as raw input will report them. */

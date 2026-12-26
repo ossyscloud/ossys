@@ -608,6 +608,11 @@ describe("Wimp", () => {
       { type: "pointer-lock", id, on: true },
     ]);
     expect(await win.value.setPointerImageAsync({ width: 200, height: 2, data: new Uint8Array(1600) }, 0, 0)).toEqual({ ok: false, error: "invalid" });
+    // The desktop's keys taken while it has the keyboard (desktop 0.38.0, ADR 0125): a canvas's to ask, the page's to keep.
+    expect(await win.value.setCaptureKeysAsync(true)).toBe(true);
+    expect(host.displayed.at(-1)).toEqual({ type: "window-keys", id, capture: true });
+    expect(await text.value.setCaptureKeysAsync(true)).toBe(false);
+    expect(host.displayed.at(-1)).toEqual({ type: "window-keys", id, capture: true });
     while ((await wimp.pollAsync(0) as { value: { kind: string } }).value.kind !== "none") { /* (what opening the windows said) */ }
     const input = (kind: string, more: Record<string, unknown> = {}) => host.user({ type: "input", id, kind, x: 5, y: 6, button: 0, buttons: 0, clicks: 0, code: "", key: "", location: 0, mods: 0, repeat: false, dx: 0, dy: 0, time: 1, text: "", ...more } as never);
     input("key-down", { code: "ShiftLeft", key: "Shift", location: 1, mods: 1 });
@@ -927,7 +932,7 @@ describe("Wimp", () => {
       manifest: { title: "Services", version: "0.10.1", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/services@0.4.0"], imports: [] },
       init: () => ({ exports: { "ossys:system/services@0.4.0": { list: () => [{ name: "Filer", version: "", program: "/apps/!Filer/!RunImage", provides: [], needs: [], start: "boot", restart: "", state: "running", pid: filer, restarts: 0, ended: "", origin: "/sys/services/filer.json" }] } } as unknown as ModuleInstance["exports"] }),
     });
-    const setOption = (wimpImpl.exports as Record<string, { setOption(n: string, v: string, c: unknown): Promise<unknown> }>)["ossys:desktop/wimp@0.37.0"]!.setOption;
+    const setOption = (wimpImpl.exports as Record<string, { setOption(n: string, v: string, c: unknown): Promise<unknown> }>)["ossys:desktop/wimp@0.38.0"]!.setOption;
     const as = (id: number) => ({ id, kind: "process", name: "Filer", onInterrupt: () => () => {} });
     await put(`${dir}/files`, sealed);
     await setOption("system.session-files", "open 6 Work", as(7));
@@ -1255,7 +1260,7 @@ describe("Wimp", () => {
     await wimp.notifyAsync("Done", "x".repeat(2000), 7, 999_999);
     expect(host.displayed.at(-1)).toEqual({ type: "notify", from: "App", summary: "Done", body: "x".repeat(1000), urgency: 2, timeout: 60_000, program: "", system: true });
     // A process's program and mark are what the kernel found it running (caller.program), never the name it gave itself.
-    const notify = (wimpImpl.exports as Record<string, { notify(s: string, b: string, u: number, t: number, c: unknown): Promise<void> }>)["ossys:desktop/wimp@0.37.0"]!.notify;
+    const notify = (wimpImpl.exports as Record<string, { notify(s: string, b: string, u: number, t: number, c: unknown): Promise<void> }>)["ossys:desktop/wimp@0.38.0"]!.notify;
     const as = (program?: string) => ({ id: 999, kind: "process", name: "/bin/crond", onInterrupt: () => () => {}, ...(program ? { program } : {}) });
     await notify("Hi", "", 1, 0, as());
     expect(host.displayed.at(-1)).toMatchObject({ type: "notify", program: "", system: false });

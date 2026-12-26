@@ -144,6 +144,36 @@ os.close(fd)
     expect(first.played[49]).toBeCloseTo(49 / 128, 5);
   }, 60_000);
 
+  it("holds what is buffered to the fragments SETFRAGMENT asks for, and says so in GETOSPACE", async () => {
+    audio.stop();
+    const running = python(`
+import os, fcntl, struct, select
+fd = os.open("/dev/dsp", os.O_WRONLY | os.O_NONBLOCK)
+for request, value in ((0xc0045005, 16), (0xc0045006, 2), (0xc0045002, 44100)):
+    fcntl.ioctl(fd, request, struct.pack("i", value))
+# Two fragments of 2048 bytes (0x0002000b); then two of 16 bytes, which the 20 ms floor (3528 bytes here) makes two of 1764.
+for ask in (0x0002000b, 0x00020004):
+    fcntl.ioctl(fd, 0xc004500a, struct.pack("i", ask))
+    print("GETOSPACE", struct.unpack("4i", fcntl.ioctl(fd, 0x8010500c, bytes(16))))
+    total = 0
+    try:
+        while True:
+            total += os.write(fd, bytes(1024))
+    except BlockingIOError:
+        pass
+    print("written", total, "delay", struct.unpack("i", fcntl.ioctl(fd, 0x80045017, bytes(4)))[0])
+p = select.poll()
+p.register(fd, select.POLLOUT)
+print("poll waits", p.poll(30000))
+os.close(fd)
+`);
+    // (Nothing plays meanwhile: the second ask finds the first's 4096 bytes buffered, more than its own hold; poll then
+    // waits until some has played.)
+    await s.host.waitFor("written 0");
+    audio.run(1);
+    expect(await running).toMatch(/^GETOSPACE \(2, 2, 2048, 4096\)\nwritten 4096 delay 4096\nGETOSPACE \(0, 2, 1764, 0\)\nwritten 0 delay 4096\npoll waits \[\(\d+, 4\)\]\n$/);
+  }, 60_000);
+
   it("a write that is not non-blocking waits for the player, and a close waits for it to finish", async () => {
     audio.run(8);
     const shown = await python(`
