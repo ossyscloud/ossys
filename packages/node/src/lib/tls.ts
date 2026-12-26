@@ -17,7 +17,8 @@ import { connect as netConnect, Server as NetServer, Socket } from "./net.ts";
 import { processObject } from "./process.ts";
 import type { Duplex } from "./stream.ts";
 import { GROUPS, groupId, schemeText, SUITES, TlsClient, TlsError, versionName, type Suite } from "./tls/engine.ts";
-import { TlsServer, type Identity } from "./tls/server.ts";
+import { TlsServer, type Identity, type ServerOptions } from "./tls/server.ts";
+import { decodeSession, encodeSession, TicketKeys } from "./tls/session.ts";
 import { hostMatches, ipOf, parseCert, TrustStore, verifyChain, type Cert, type VerifyResult } from "./tls/x509.ts";
 
 type Cb = (err?: Error | null) => void;
@@ -192,6 +193,8 @@ export interface TlsConnectOptions extends SecureOptions {
   /** (A server's socket.) */
   server?: EventEmitter; requestCert?: boolean; SNICallback?: (servername: string, cb: (err: Error | null, ctx?: SecureContext) => void) => void;
   ALPNCallback?: (o: { servername: string | undefined; protocols: string[] }) => string | undefined;
+  /** (A server's socket: its server's ticket keys, sessionTimeout and session store.) */
+  _tickets?: () => TicketKeys | null; _lifetime?: number; _sessions?: ServerOptions["sessions"];
 }
 type Raw = Duplex & Partial<Pick<Socket, "setTimeout" | "setNoDelay" | "setKeepAlive" | "ref" | "unref" | "remoteAddress" | "remotePort" | "remoteFamily" | "localAddress" | "localPort" | "localFamily" | "connecting" | "bytesWritten">>;
 
@@ -237,6 +240,8 @@ export class TLSSocket extends Socket {
   #rawPaused = false;
   #verified: VerifyResult | null = null;
   #ended = false;
+  /** (A client's) the latest session the server gave, as a program keeps it. */
+  #session: Buffer | undefined;
 
   constructor(socket?: Duplex | null, options: TlsConnectOptions = {}) {
     super({ allowHalfOpen: options.allowHalfOpen ?? false });
@@ -280,6 +285,7 @@ export class TLSSocket extends Socket {
       servername: sni && !isIP(sni) ? sni : undefined,
       alpn: alpnList(o.ALPNProtocols),
       minVersion: ctx._min, maxVersion: ctx._max, suites: ctx._suites, groups: ctx._groups, clientCert: ctx._client,
+      session: ArrayBuffer.isView(o.session) ? decodeSession(o.session as Uint8Array) : null,
     }, {
       send: (b) => { const cb = this.#sendCb; this.#sendCb = null; if (this.#raw && !this.#raw.destroyed) this.#raw.write(b, cb ?? undefined); else cb?.(); },
       data: (b) => {
@@ -290,6 +296,7 @@ export class TLSSocket extends Socket {
       close: () => { if (!this.#ended) { this.#ended = true; this.push(null); if (!this.allowHalfOpen && !this.writableEnded) this.end(); } },
       error: (e: TlsError) => this.destroy(e),
       keylog: (line) => { if (this.listenerCount("keylog")) this.emit("keylog", Buffer.from(line)); },
+      session: (s) => { this.#session = Buffer.from(encodeSession(s)); this.emit("session", this.#session); },
     });
     this.#engine.start();
   }
@@ -299,6 +306,7 @@ export class TLSSocket extends Socket {
     const alpn = alpnList(o.ALPNProtocols);
     this.#engine = new TlsServer({
       minVersion: ctx._min, maxVersion: ctx._max, suites: ctx._suites, groups: ctx._groups, requestCert: !!o.requestCert,
+      tickets: o._tickets, lifetime: o._lifetime, sessions: o._sessions,
       identity: (name, done) => {
         if (name) this.servername = name;
         if (!name || !o.SNICallback) { done(own(ctx)); return; }
@@ -461,10 +469,13 @@ export class TLSSocket extends Socket {
     if (!this._secureEstablished || !this.#engine) throw nodeError("ERR_SOCKET_CLOSED", "Socket is closed");
     return Buffer.from(this.#engine.exportKeyingMaterial(length, label, context));
   }
-  getSession(): undefined { return undefined; }
-  getTLSTicket(): undefined { return undefined; }
-  isSessionReused(): boolean { return false; }
-  setSession(): void {}
+  /** (A client's) the session to give a later tls.connect as `session`, once the server has given one. */
+  getSession(): Buffer | undefined { return this.#session; }
+  getTLSTicket(): Buffer | undefined { const s = decodeSession(this.#session); return s?.ticket.length ? Buffer.from(s.ticket) : undefined; }
+  isSessionReused(): boolean { return this.#engine?.resumed ?? false; }
+  setSession(session: string | Uint8Array): void {
+    if (!this.#started) this.#o = { ...this.#o, session: typeof session === "string" ? Buffer.from(session, "latin1") : session };
+  }
   setServername(name: string): void { if (typeof name !== "string") throw argType("name", "of type string", name); if (!this.#started) this.#o = { ...this.#o, servername: name }; }
   setMaxSendFragment(size: number): boolean {
     if (size < 512 || size > 16384) return false;
@@ -516,6 +527,11 @@ export function connect(...args: unknown[]): TLSSocket {
 export interface TlsServerOptions extends SecureOptions {
   requestCert?: boolean; rejectUnauthorized?: boolean; ALPNProtocols?: unknown; ALPNCallback?: TlsConnectOptions["ALPNCallback"];
   SNICallback?: TlsConnectOptions["SNICallback"]; handshakeTimeout?: number; secureContext?: SecureContext; allowHalfOpen?: boolean; pauseOnConnect?: boolean;
+  ticketKeys?: Uint8Array; sessionTimeout?: number;
+}
+function ticketKeysOf(keys: unknown, name: string): Uint8Array {
+  if (!ArrayBuffer.isView(keys) || keys.byteLength !== 48) throw nodeError("ERR_INVALID_ARG_VALUE", `The property '${name}' must be exactly 48 bytes. Received ${keys === undefined ? "undefined" : ArrayBuffer.isView(keys) ? `${keys.byteLength} bytes` : typeof keys}`, TypeError);
+  return new Uint8Array(keys.buffer, keys.byteOffset, 48);
 }
 /**
  * The TLS of a server (tls.Server, https.Server, http2's secure server): its context, the contexts added for names, and
@@ -526,8 +542,14 @@ export class ServerTls {
   ctx: SecureContext;
   readonly o: TlsServerOptions;
   readonly #names: [RegExp, SecureContext][] = [];
+  /** The keys its tickets are sealed with: new at the server's start unless given, until setTicketKeys. */
+  #tickets: TicketKeys;
   constructor(options: TlsServerOptions, alpnDefault?: string[]) {
     this.o = { ...options };
+    this.#tickets = new TicketKeys(options.ticketKeys === undefined ? undefined : ticketKeysOf(options.ticketKeys, "options.ticketKeys"));
+    if (options.sessionTimeout !== undefined && (!Number.isInteger(options.sessionTimeout) || options.sessionTimeout < 0)) {
+      throw nodeError("ERR_OUT_OF_RANGE", `The value of "options.sessionTimeout" is out of range. It must be >= 0 && <= 2147483647. Received ${String(options.sessionTimeout)}`, RangeError);
+    }
     if (alpnDefault && this.o.ALPNProtocols === undefined && !this.o.ALPNCallback) this.o.ALPNProtocols = alpnDefault;
     if (this.o.ALPNCallback && this.o.ALPNProtocols !== undefined) throw nodeError("ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS", "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive", TypeError);
     this.ctx = options.secureContext instanceof SecureContext ? options.secureContext : new SecureContext(options);
@@ -538,6 +560,9 @@ export class ServerTls {
     this.#names.push([re, context instanceof SecureContext ? context : new SecureContext(context)]);
   }
   setSecureContext(options: SecureOptions): void { this.ctx = new SecureContext(options); }
+  getTicketKeys(): Buffer { return Buffer.from(this.#tickets.bytes); }
+  /** New keys: tickets sealed under the old ones no longer open (their connections make full handshakes). */
+  setTicketKeys(keys: Uint8Array): void { this.#tickets = new TicketKeys(ticketKeysOf(keys, "keys")); }
   wrap(server: EventEmitter, raw: Socket, onSecure: (t: TLSSocket) => void): TLSSocket {
     const o = this.o;
     const sni = o.SNICallback ?? ((name: string, cb: (err: Error | null, ctx?: SecureContext) => void) => {
@@ -545,9 +570,19 @@ export class ServerTls {
       for (let i = this.#names.length - 1; i >= 0; i--) if (this.#names[i]![0].test(name)) { cb(null, this.#names[i]![1]); return; }
       cb(null, undefined);
     });
+    // TLS 1.2 session ids, kept by the program when it listens for 'newSession' or 'resumeSession' (Node's external store).
+    const keeps = server.listenerCount("newSession") > 0 || server.listenerCount("resumeSession") > 0;
+    const sessions: ServerOptions["sessions"] = keeps ? {
+      store: (id, data) => { server.emit("newSession", Buffer.from(id), Buffer.from(data), () => {}); },
+      lookup: (id, done) => {
+        if (!server.listenerCount("resumeSession")) { done(null); return; }
+        server.emit("resumeSession", Buffer.from(id), (err: Error | null, data?: Uint8Array | null) => done(!err && ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null));
+      },
+    } : undefined;
     const t = new TLSSocket(raw, {
       isServer: true, server, secureContext: this.ctx, requestCert: !!o.requestCert, rejectUnauthorized: o.rejectUnauthorized ?? true,
       ALPNProtocols: o.ALPNProtocols, ALPNCallback: o.ALPNCallback, SNICallback: sni, allowHalfOpen: o.allowHalfOpen ?? false,
+      _tickets: () => this.#tickets, _lifetime: o.sessionTimeout ?? 300, _sessions: sessions,
     });
     let secure = false;
     const timer = (o.handshakeTimeout ?? 120000) > 0 ? loop.timer(() => {
@@ -578,8 +613,8 @@ export class Server extends NetServer {
   }
   addContext(hostname: string, context: SecureOptions | SecureContext): void { this._tls.addContext(hostname, context); }
   setSecureContext(options: SecureOptions): void { this._tls.setSecureContext(options); }
-  getTicketKeys(): Buffer { return Buffer.alloc(48); }
-  setTicketKeys(keys: Uint8Array): void { if (!ArrayBuffer.isView(keys) || keys.byteLength !== 48) throw nodeError("ERR_INVALID_ARG_VALUE", "Session ticket keys must be a 48-byte buffer", TypeError); }
+  getTicketKeys(): Buffer { return this._tls.getTicketKeys(); }
+  setTicketKeys(keys: Uint8Array): void { this._tls.setTicketKeys(keys); }
 }
 export function createServer(options?: TlsServerOptions | ((s: TLSSocket) => void), listener?: (s: TLSSocket) => void): Server { return new Server(options, listener); }
 

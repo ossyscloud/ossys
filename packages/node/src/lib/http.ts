@@ -511,6 +511,8 @@ export class Agent extends EventEmitter {
     const opts = { ...o, ...this.options } as RequestOptions;
     if (opts.socketPath) opts.path = opts.socketPath;
     const name = this.getName(opts);
+    // (As Node's: https's agent keeps TLS sessions by this name.)
+    opts._agentKey = name;
     let done = false;
     const made = (err: Error | null, s?: Socket): void => {
       if (done) return;

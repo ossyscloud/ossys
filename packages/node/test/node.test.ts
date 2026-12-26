@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FsOpenFlags } from "../../abi/src/index.ts";
 import { bootStack, type Stack } from "../../personalities/test/stack.ts";
 import { NODE_STUB } from "../src/stub.ts";
+import { hasModuleSyntax } from "../src/loader/lexer.ts";
 
 const out = new URL("../../../.cache/ports/out/", import.meta.url);
 const ready = existsSync(new URL("bin/bash", out)) && existsSync(new URL("bin/coreutils", out));
@@ -303,4 +304,14 @@ describe.skipIf(!ready)("the Node personality", () => {
     expect(shown).not.toContain("not available");
     expect(await bash("cat /home/.node_repl_history")).toMatch(/_error\.name\n\.help\n\.exit\n$/);
   }, 120_000);
+});
+
+// What makes `node -e` code and an extensionless file a module: an await in a function's body, a concise arrow's too, is not one.
+describe("the loader's detection of module syntax", () => {
+  it("finds a top-level await, and not one inside a function", () => {
+    expect([
+      "await x()", "f(async (n) => await g(n))", "f(async (n) => { await g(n) })", "const a = [async () => await b, 1]; await c",
+      "x.map(async (n) => w(await r(n)))", "async function f() { await g() }",
+    ].map(hasModuleSyntax)).toEqual([true, false, false, true, false, false]);
+  });
 });

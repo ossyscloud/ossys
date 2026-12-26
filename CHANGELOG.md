@@ -28,6 +28,8 @@ Not yet released. This section is not shown on the public page.
 - A help page for Node.
 - BBC Micro: disc images (`.ssd`, `.dsd`) open from the Filer and boot; what a program saves is written back.
 - Programs can list network interfaces; timers that run a function in a thread work.
+- `npm help-search` finds npm's help pages.
+- Node programs resume TLS sessions.
 
 ## 1.4 (25 December 2026)
 

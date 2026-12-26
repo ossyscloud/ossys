@@ -28,15 +28,44 @@ const CROSS_SITE_UNSENT = /^(npm-|pacote-|user-agent$)/i;
 const TLS_OPTIONS = ["ca", "cert", "key", "pfx", "passphrase", "ciphers", "ecdhCurve", "minVersion", "maxVersion", "secureProtocol", "rejectUnauthorized", "checkServerIdentity", "servername", "secureContext", "ALPNProtocols"] as const;
 
 export class Agent extends HttpAgent {
+  readonly maxCachedSessions: number;
+  /** TLS sessions by connection name, the oldest first (Node's `_sessionCache`). */
+  readonly _sessionCache: { map: Record<string, Buffer>; list: string[] } = { map: Object.create(null) as Record<string, Buffer>, list: [] };
   constructor(options?: ConstructorParameters<typeof HttpAgent>[0]) {
     super(options);
     this.defaultPort = 443;
     this.protocol = "https:";
+    this.maxCachedSessions = typeof options?.maxCachedSessions === "number" ? options.maxCachedSessions : 100;
   }
-  /** A TLS connection of our own (used only when a request goes by tls.connect: see request below). */
+  /**
+   * A TLS connection of our own (used only when a request goes by tls.connect: see request below), resuming the session
+   * last had for the same name; a new session is kept for the next, and one whose connection failed is forgotten.
+   */
   override createConnection(o: RequestOptions): never {
     const host = o.host ?? "localhost";
-    return tlsConnect({ ...o, host, port: Number(o.port ?? 443), path: o.socketPath, servername: o.servername ?? (o.socketPath ? undefined : host) } as never) as never;
+    const key = typeof o._agentKey === "string" ? o._agentKey : undefined;
+    const session = key !== undefined ? this._getSession(key) : undefined;
+    const t = tlsConnect({ ...(session ? { session } : {}), ...o, host, port: Number(o.port ?? 443), path: o.socketPath, servername: o.servername ?? (o.socketPath ? undefined : host) } as never);
+    if (key !== undefined) {
+      t.on("session", (s: Buffer) => this._cacheSession(key, s));
+      t.once("close", (err: boolean) => { if (err) this._evictSession(key); });
+    }
+    return t as never;
+  }
+  _getSession(key: string): Buffer | undefined { return this._sessionCache.map[key]; }
+  _cacheSession(key: string, session: Buffer): void {
+    if (this.maxCachedSessions === 0) return;
+    const c = this._sessionCache;
+    if (c.map[key]) { c.map[key] = session; return; }
+    if (c.list.length >= this.maxCachedSessions) delete c.map[c.list.shift()!];
+    c.list.push(key);
+    c.map[key] = session;
+  }
+  _evictSession(key: string): void {
+    const c = this._sessionCache, i = c.list.indexOf(key);
+    if (i === -1) return;
+    c.list.splice(i, 1);
+    delete c.map[key];
   }
   override getName(o: RequestOptions = {}): string {
     let name = super.getName(o);
@@ -264,6 +293,8 @@ export class Server extends HttpServer {
   }
   addContext(hostname: string, context: SecureOptions | SecureContext): void { this._tls.addContext(hostname, context); }
   setSecureContext(options: SecureOptions): void { this._tls.setSecureContext(options); }
+  getTicketKeys(): Buffer { return this._tls.getTicketKeys(); }
+  setTicketKeys(keys: Uint8Array): void { this._tls.setTicketKeys(keys); }
 }
 export function createServer(options?: TlsServerOptions | ((req: IncomingMessage, res: unknown) => void), listener?: (req: IncomingMessage, res: unknown) => void): Server {
   return new Server(options, listener);

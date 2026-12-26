@@ -28,3 +28,46 @@ diff -ruN a/lib/commands/help.js b/lib/commands/help.js
      if (viewer === 'woman') {
        args = ['emacsclient', ['-e', `(woman-find-file '${man}')`]]
      }
+diff -ruN a/lib/commands/help-search.js b/lib/commands/help-search.js
+--- a/lib/commands/help-search.js
++++ b/lib/commands/help-search.js
+@@ -1,4 +1,5 @@
+ const { readFile } = require('node:fs/promises')
++const { gunzipSync } = require('node:zlib')
+ const path = require('node:path')
+ const { glob } = require('glob')
+ const { output } = require('proc-log')
+@@ -17,8 +18,9 @@
+       throw this.usageError()
+     }
+ 
+-    const docPath = path.resolve(this.npm.npmRoot, 'docs/content')
+-    let files = await glob(`${globify(docPath)}/*/*.md`)
++    // (OSSys: npm's docs/ is not in its image: the man pages made from them, gzipped, are searched as plain text)
++    const manPath = path.resolve(this.npm.npmRoot, 'man')
++    let files = await glob(`${globify(manPath)}/man[0-9]/*.[0-9].gz`)
+     // preserve glob@8 behavior
+     files = files.sort((a, b) => a.localeCompare(b, 'en'))
+     const data = await this.readFiles(files)
+@@ -32,10 +34,10 @@
+   }
+ 
+   async readFiles (files) {
++    const { plainText } = require('../../bin/ossys-man.cjs')
+     const res = {}
+     await Promise.all(files.map(async file => {
+-      res[file] = (await readFile(file, 'utf8'))
+-        .replace(/^---\n(.*\n)*?---\n/, '').trim()
++      res[file] = plainText(gunzipSync(await readFile(file)).toString('utf8')).trim()
+     }))
+     return res
+   }
+@@ -112,7 +114,7 @@
+       }
+ 
+       const cmd = 'npm help ' +
+-        path.basename(file, '.md').replace(/^npm-/, '')
++        path.basename(file).replace(/\.[0-9]+\.gz$/, '').replace(/^npm-/, '')
+       results.push({
+         file,
+         cmd,

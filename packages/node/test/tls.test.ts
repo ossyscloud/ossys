@@ -17,8 +17,10 @@ import { NODE_STUB } from "../src/stub.ts";
 import { duplexPair } from "node:stream";
 import { EKU_CLIENT, EKU_SERVER, makeCert, type Made } from "./tls-certs.ts";
 import { createPrivateKey } from "../src/lib/crypto/keys.ts";
-import { SUITES } from "../src/lib/tls/engine.ts";
+import * as net from "node:net";
+import { SUITES, TlsClient, type ClientOptions } from "../src/lib/tls/engine.ts";
 import { TlsServer, type ServerOptions } from "../src/lib/tls/server.ts";
+import { TicketKeys, type Session } from "../src/lib/tls/session.ts";
 
 const out = new URL("../../../.cache/ports/out/", import.meta.url);
 const ready = existsSync(new URL("bin/bash", out));
@@ -297,6 +299,36 @@ describe.skipIf(!ready)("the Node personality's TLS", () => {
       "v1.1 /one",
     ]);
   }, 180_000);
+
+  it("resumes: an https Agent's second request to the same server, TLS 1.3 and 1.2; not after setTicketKeys", async () => {
+    const l = leaf({ keyType: "ec" });
+    await put("home/res.pem", l.cert); await put("home/res.key", l.keyPem);
+    const got = await node("resume", `
+      const https = require("https"), fs = require("fs"), crypto = require("crypto");
+      const f = (n) => fs.readFileSync("/home/" + n);
+      const one = (o) => new Promise((resolve) => {
+        const srv = https.createServer({ cert: f("res.pem"), key: f("res.key"), ...o }, (req, res) => res.end(String(req.socket.isSessionReused())));
+        srv.listen(0, "127.0.0.1", async () => {
+          const agent = new https.Agent({ keepAlive: false });
+          const get = () => new Promise((r) => https.get({ host: "localhost", port: srv.address().port, ca: f("ca.pem"), agent }, (res) => {
+            const seen = [res.socket.getProtocol(), res.socket.isSessionReused()];
+            let b = ""; res.on("data", (d) => b += d); res.on("end", () => r([...seen, b]));
+          }).on("error", (e) => r(["error", e.message])));
+          const a = await get(), b = await get();
+          const keys = srv.getTicketKeys();
+          srv.setTicketKeys(crypto.randomBytes(48));
+          const c = await get();
+          srv.close();
+          resolve([a, b, c, keys.length, Object.keys(agent._sessionCache.map).length]);
+        });
+      });
+      (async () => { p(await one({})); p(await one({ maxVersion: "TLSv1.2" })); })();
+    `, {});
+    expect(got).toEqual([
+      [["TLSv1.3", false, "false"], ["TLSv1.3", true, "true"], ["TLSv1.3", false, "false"], 48, 1],
+      [["TLSv1.2", false, "false"], ["TLSv1.2", true, "true"], ["TLSv1.2", false, "false"], 48, 1],
+    ]);
+  }, 120_000);
 });
 
 // The server's engine alone, against the host's OpenSSL as client over a pair of streams: every suite, both versions,
@@ -309,7 +341,8 @@ describe("the Node personality's TLS server engine, against the host's OpenSSL",
     ed: makeCert({ cn: "localhost", issuer: ca, dns: ["localhost"], eku: [EKU_SERVER], keyType: "ed25519" }),
   };
   const client = makeCert({ cn: "engine-client", issuer: ca, keyType: "ec", eku: [EKU_CLIENT] });
-  async function talk(id: Made, server: Partial<ServerOptions>, o: tls.ConnectionOptions): Promise<Record<string, unknown>> {
+  /** (With `more`: also the host's session, whether it says it was reused, and whether the engine says so.) */
+  async function talk(id: Made, server: Partial<ServerOptions>, o: tls.ConnectionOptions, more = false): Promise<Record<string, unknown>> {
     const [a, b] = duplexPair();
     const key = createPrivateKey(id.keyPem);
     let engineError = "";
@@ -320,13 +353,16 @@ describe("the Node personality's TLS server engine, against the host's OpenSSL",
     a.on("data", (d: Buffer) => engine.receive(new Uint8Array(d)));
     a.on("error", () => {});
     return new Promise((resolve) => {
+      let session: Buffer | undefined;
       const sock = tls.connect({ socket: b, servername: "localhost", ca: ca.cert, ...o }, () => {
         sock.once("data", (d: Buffer) => {
-          resolve({ v: sock.getProtocol(), cipher: sock.getCipher().name, alpn: sock.alpnProtocol, ok: sock.authorized, kx: (sock.getEphemeralKeyInfo() as { name?: string } | null)?.name, reply: d.toString(), peer: engine.peerCerts.length ? JSON.stringify(engine.peerCerts[0]!.subject) : null, sni: engine.servername });
+          const extra = more ? { session, reused: sock.isSessionReused(), resumed: engine.resumed } : {};
+          resolve({ v: sock.getProtocol(), cipher: sock.getCipher().name, alpn: sock.alpnProtocol, ok: sock.authorized, kx: (sock.getEphemeralKeyInfo() as { name?: string } | null)?.name, reply: d.toString(), peer: engine.peerCerts.length ? JSON.stringify(engine.peerCerts[0]!.subject) : null, sni: engine.servername, ...extra });
           sock.end();
         });
         sock.write("hello");
       });
+      sock.on("session", (s: Buffer) => { session = s; });
       sock.on("error", (e: Error & { code?: string }) => resolve({ error: e.code, engine: engineError }));
     });
   }
@@ -362,5 +398,71 @@ describe("the Node personality's TLS server engine, against the host's OpenSSL",
     ];
     // (OpenSSL 3 names a handshake failure's alert "SSL/TLS" where older ones said "SSLV3".)
     expect(got.map((g) => String(g.error).replace("SSL/TLS", "SSLV3"))).toEqual(["ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION", "ERR_SSL_TLSV1_ALERT_NO_APPLICATION_PROTOCOL", "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE", "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE"]);
+  }, 60_000);
+  it("resumes OpenSSL's sessions: TLS 1.3 and 1.2 tickets, TLS 1.2 session ids looked up later, the client's certificate kept; not under new ticket keys", async () => {
+    const keys = { k: new TicketKeys() };
+    const store = new Map<string, Uint8Array>();
+    const tickets: Partial<ServerOptions> = { tickets: () => keys.k };
+    const ids12: Partial<ServerOptions> = { sessions: { store: (id, d) => store.set(Buffer.from(id).toString("hex"), d), lookup: (id, done) => setTimeout(() => done(store.get(Buffer.from(id).toString("hex")) ?? null), 1) } };
+    const twice = async (server: Partial<ServerOptions>, o: tls.ConnectionOptions) => {
+      const first = await talk(ids.ec!, server, o, true);
+      const second = await talk(ids.ec!, server, { ...o, session: first.session as Buffer }, true);
+      return [first.v, first.reused, second.reused, second.resumed, second.reply, second.peer !== null];
+    };
+    const got = [
+      await twice(tickets, {}),
+      await twice(tickets, { maxVersion: "TLSv1.2" }),
+      await twice(ids12, { maxVersion: "TLSv1.2", secureOptions: hc.constants.SSL_OP_NO_TICKET }),
+      await twice({ ...tickets, requestCert: true }, { cert: client.cert, key: client.keyPem }),
+    ];
+    const first = await talk(ids.ec!, tickets, {}, true);
+    keys.k = new TicketKeys();
+    const later = await talk(ids.ec!, tickets, { session: first.session as Buffer }, true);
+    expect(got).toEqual([
+      ["TLSv1.3", false, true, true, "HELLO", false],
+      ["TLSv1.2", false, true, true, "HELLO", false],
+      ["TLSv1.2", false, true, true, "HELLO", false],
+      ["TLSv1.3", false, true, true, "HELLO", true],
+    ]);
+    expect([later.reused, later.resumed, later.reply]).toEqual([false, false, "HELLO"]);
+  }, 60_000);
+  it("resumes as a client against OpenSSL's server: TLS 1.3 by a ticket's PSK, TLS 1.2 by a ticket and by a session id", async () => {
+    const opened: net.Server[] = [];
+    const serve = async (o: tls.TlsOptions): Promise<number> => {
+      const srv = tls.createServer({ key: ids.rsa!.keyPem, cert: ids.rsa!.cert, ...o }, (sock) => sock.on("data", (d: Buffer) => sock.end(`${d.toString().toUpperCase()} ${sock.isSessionReused()}`)));
+      srv.on("tlsClientError", () => {});
+      // (Node's server keeps TLS 1.2 session ids only through these.)
+      const kept = new Map<string, Buffer>();
+      srv.on("newSession", (id: Buffer, data: Buffer, cb: () => void) => { kept.set(id.toString("hex"), data); cb(); });
+      srv.on("resumeSession", (id: Buffer, cb: (e: Error | null, d: Buffer | null) => void) => cb(null, kept.get(id.toString("hex")) ?? null));
+      await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+      opened.push(srv);
+      return (srv.address() as net.AddressInfo).port;
+    };
+    const dial = (port: number, o: Partial<ClientOptions>) => new Promise<{ v: number; resumed: boolean; reply: string; session: Session | null; peer: number }>((resolve, reject) => {
+      const sock = net.connect(port, "127.0.0.1");
+      let session: Session | null = null;
+      const c: TlsClient = new TlsClient({ servername: "localhost", minVersion: 0x0303, maxVersion: 0x0304, suites: SUITES, ...o }, {
+        send: (b) => { sock.write(b); }, handshake: () => c.write(new TextEncoder().encode("again")), close: () => {}, error: reject, session: (s) => { session = s; },
+        data: (d) => { resolve({ v: c.version, resumed: c.resumed, reply: new TextDecoder().decode(d), session, peer: c.peerCerts.length }); sock.end(); },
+      });
+      sock.on("connect", () => c.start());
+      sock.on("data", (d: Buffer) => c.receive(new Uint8Array(d)));
+      sock.on("error", reject);
+    });
+    try {
+      const got: unknown[] = [];
+      for (const o of [{}, { maxVersion: "TLSv1.2" as const }, { maxVersion: "TLSv1.2" as const, secureOptions: hc.constants.SSL_OP_NO_TICKET }]) {
+        const port = await serve(o);
+        const first = await dial(port, {});
+        const second = await dial(port, { session: first.session });
+        got.push([first.v, first.reply, !!first.session, second.resumed, second.reply, second.peer]);
+      }
+      expect(got).toEqual([
+        [0x0304, "AGAIN false", true, true, "AGAIN true", 1],
+        [0x0303, "AGAIN false", true, true, "AGAIN true", 1],
+        [0x0303, "AGAIN false", true, true, "AGAIN true", 1],
+      ]);
+    } finally { for (const srv of opened) srv.close(); }
   }, 60_000);
 });

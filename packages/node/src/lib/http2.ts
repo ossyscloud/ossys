@@ -856,6 +856,8 @@ export class Http2SecureServer extends Http2Server {
   }
   addContext(hostname: string, context: SecureOptions | SecureContext): void { this._tls.addContext(hostname, context); }
   setSecureContext(options: SecureOptions): void { this._tls.setSecureContext(options); }
+  getTicketKeys(): Buffer { return this._tls.getTicketKeys(); }
+  setTicketKeys(keys: Uint8Array): void { this._tls.setTicketKeys(keys); }
 }
 
 // ---- the compatibility API ----

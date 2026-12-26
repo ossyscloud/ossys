@@ -7,14 +7,18 @@
 //
 // Chosen: the client's first suite we have; X25519, P-256 or P-384 by our order among the key shares the client sent,
 // else a HelloRetryRequest for the first group we both have; the client's first signature scheme our key can make.
-// Not done: session resumption and tickets (none are issued), 0-RTT, renegotiation (refused), PSK.
+// Resumption (session.ts): TLS 1.3 tickets with PSK resumption by psk_dhe_ke (a NewSessionTicket after each
+// handshake, when the client allows psk_dhe_ke; the binder checked; no 0-RTT early data), TLS 1.2 tickets (RFC 5077)
+// and, when the program keeps them, TLS 1.2 session ids. Not done: 0-RTT, renegotiation (refused), external PSKs.
 import { makeHash, type HashState } from "../crypto/hash.ts";
 import { decodePoint, ec, encodePoint, randomBytes } from "../crypto/pk.ts";
 import { dataOf, signDigest, verifyDigest, type KeyObject } from "../crypto/keys.ts";
 import { ALERT, GROUPS, shared as S, TlsError, type Suite } from "./engine.ts";
+import { alive, decodeSession, encodeSession, type Session, type TicketKeys } from "./session.ts";
 import { x25519, x25519Base } from "./x25519.ts";
 import { CertError, parseCert, publicKeyOf, type Cert } from "./x509.ts";
 
+const u32 = (n: number) => Uint8Array.of((n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255);
 const { cat, u8, u16, u24, vec8, vec16, vec24, ascii, equal, hex, fail, hmac, hashLen, hkdfExtract, expandLabel, digest, prf, seqBytes, keyLen, Reader, Protection } = S;
 type Protection = InstanceType<typeof S.Protection>;
 type Reader = InstanceType<typeof S.Reader>;
@@ -33,6 +37,12 @@ export interface ServerOptions {
   alpn?(offered: string[], servername: string | null): string | null | undefined;
   /** Whether to ask the client for its certificate. */
   requestCert?: boolean;
+  /** The keys tickets are sealed with now: tickets are issued and taken only when there are some. */
+  tickets?: () => TicketKeys | null;
+  /** How long a session may be resumed, in seconds (Node's sessionTimeout, 300 by default). */
+  lifetime?: number;
+  /** TLS 1.2 session ids kept by the program (Node's 'newSession' and 'resumeSession'): ids are issued only when given. */
+  sessions?: { store(id: Uint8Array, data: Uint8Array): void; lookup(id: Uint8Array, done: (data: Uint8Array | null) => void): void };
 }
 export interface ServerEvents {
   send(bytes: Uint8Array): void;
@@ -66,7 +76,9 @@ export class TlsServer {
   peerScheme = 0;
   /** The scheme our own signature was made with. */
   ownScheme = 0;
-  readonly certRequested: boolean;
+  certRequested: boolean;
+  /** Whether this connection resumed a session. */
+  resumed = false;
   /** (The server always presents its certificate.) */
   certSent = true;
   identity: Identity | null = null;
@@ -90,6 +102,9 @@ export class TlsServer {
   #sAp: Uint8Array | null = null;
   #exporter: Uint8Array | null = null;
   #master: Uint8Array | null = null;
+  #master13: Uint8Array | null = null;
+  #sid12: Uint8Array = new Uint8Array(0);
+  #ticket12 = false;
   #keys12: { c: Protection; s: Protection } | null = null;
   // records
   #r: Protection | null = null;
@@ -361,7 +376,6 @@ export class TlsServer {
       if (!equal(random, first.random) || !equal(sid, first.sid) || !hello.shares.has(this.#hrrGroup) || hello.shares.size !== 1) fail("bad key share", ALERT.illegalParameter);
       if (!suites.includes(this.suite!.id)) fail("wrong cipher returned", ALERT.illegalParameter);
       this.#hello = hello;
-      this.#add(raw);
       this.#serverHello13(this.#hrrGroup);
       return;
     }
@@ -377,23 +391,34 @@ export class TlsServer {
     this.version = version!;
     this.servername = servername;
     // The identity, chosen by the name asked for: now, or when the program says.
+    this.#wait<[Identity | null, Error | undefined]>((done) => o.identity(servername, (id, err) => done([id, err])), ([id, err]) => {
+      if (err) fail(err.message || "SNI callback failed", ALERT.internalError);
+      if (!id) fail("no shared cipher", ALERT.handshakeFailure);
+      this.identity = id;
+      if (this.version === 0x0304) this.#choose13(); else this.#choose12();
+    });
+  }
+  /** Runs `start`, whose answer may come at once or later; what the client sends meanwhile waits until `then` has run. */
+  #wait<T>(start: (done: (v: T) => void) => void, then: (v: T) => void): void {
     this.#state = "identity";
     let settled = false, sync = true;
-    o.identity(servername, (id, err) => {
+    start((v) => {
       if (settled) return;
       settled = true;
       const go = () => {
         if (this.#state !== "identity") return;
-        if (err) fail(err.message || "SNI callback failed", ALERT.internalError);
-        if (!id) fail("no shared cipher", ALERT.handshakeFailure);
-        this.identity = id;
-        if (this.version === 0x0304) this.#choose13(); else this.#choose12();
-        // (Chosen later: what came meanwhile is read now.)
+        then(v);
+        // (Answered later: what came meanwhile is read now.)
         if (!sync) this.#records();
       };
       if (sync) go(); else this.#guard(go);
     });
     sync = false;
+  }
+  /** The chain a resumed session keeps of the client's certificates. */
+  #restorePeer(s: Session): void {
+    this.peerChain = s.peer;
+    try { this.peerCerts = s.peer.map((d) => parseCert(d)); } catch { this.peerChain = []; this.peerCerts = []; }
   }
 
   /** ALPN: the protocol agreed, as the program chooses it; refused if it chooses none of those offered. */
@@ -416,7 +441,11 @@ export class TlsServer {
   #choose13(): void {
     const h = this.#hello!, o = this.#o;
     let suite: Suite | undefined;
-    for (const id of h.suites) { suite = o.suites.find((s) => s.tls13 && s.id === id); if (suite) break; }
+    // A ticket offered that opens decides the suite's hash, if the client offers one of that hash.
+    const psk = this.#findPsk(h, null);
+    const hashOf = (id: number) => o.suites.find((s) => s.id === id)?.hash;
+    if (psk) for (const id of h.suites) { suite = o.suites.find((s) => s.tls13 && s.id === id && s.hash === hashOf(psk.s.suite)); if (suite) break; }
+    if (!suite) for (const id of h.suites) { suite = o.suites.find((s) => s.tls13 && s.id === id); if (suite) break; }
     if (!suite) fail("no shared cipher", ALERT.handshakeFailure);
     if (!h.groups || !h.schemes) fail("missing extension", ALERT.missingExtension);
     this.suite = suite!;
@@ -427,7 +456,6 @@ export class TlsServer {
     const shared = common.find((g) => h.shares.has(g));
     this.#th = makeHash(suite!.hash)!;
     if (shared !== undefined) {
-      this.#add(h.raw);
       this.#serverHello13(shared);
       return;
     }
@@ -443,18 +471,59 @@ export class TlsServer {
     if (h.sid.length) this.#ccs();
     this.#state = "hello2";
   }
+  /**
+   * The first ticket of those the client offers (pre_shared_key, which must be the last extension) that opens to a TLS
+   * 1.3 session for the same name, of the hash given (any if null), when the client allows psk_dhe_ke; with its
+   * binder and the hello as the binder covers it.
+   */
+  #findPsk(h: Hello, hash: string | null): { s: Session; index: number; binder: Uint8Array; truncated: Uint8Array } | null {
+    const tickets = this.#o.tickets?.();
+    const body = h.ext.get(41), modes = h.ext.get(45);
+    if (!tickets || !body || !modes || !new Reader(modes).vec8().includes(1)) return null;
+    const raw = h.raw, at = raw.length - body.length;
+    if (at < 4 || raw[at - 4] !== 0 || raw[at - 3] !== 41) fail("bad extension", ALERT.illegalParameter);
+    const r = new Reader(body), ir = new Reader(r.vec16());
+    const ids: Uint8Array[] = [];
+    while (ir.left) { ids.push(ir.vec16()); ir.u16(); ir.u16(); }
+    const rest = r.left, br = new Reader(r.vec16());
+    r.end();
+    const binders: Uint8Array[] = [];
+    while (br.left) binders.push(br.vec8());
+    if (!ids.length || ids.length !== binders.length) fail("bad extension", ALERT.illegalParameter);
+    for (let i = 0; i < ids.length && i < 4; i++) {
+      const s = tickets.open(ids[i]!);
+      const suite = s && this.#o.suites.find((x) => x.tls13 && x.id === s.suite);
+      if (s && suite && s.version === 0x0304 && s.servername === (h.servername ?? "") && (hash === null || suite.hash === hash)) {
+        return { s, index: i, binder: binders[i]!, truncated: raw.subarray(0, raw.length - rest) };
+      }
+    }
+    return null;
+  }
   #serverHello13(group: number): void {
     const h = this.#hello!, suite = this.suite!, hash = suite.hash, n = hashLen(hash);
     this.group = group;
+    // Resumption: the binder of the ticket chosen proves the client has its PSK (over the hello as far as the binders).
+    const found = this.#findPsk(h, hash);
+    if (found) {
+      const early = hkdfExtract(hash, new Uint8Array(0), found.s.secret);
+      const bk = expandLabel(hash, early, "res binder", digest(hash, new Uint8Array(0)), n);
+      const th = this.#th!.copy();
+      th.update(found.truncated);
+      if (!equal(hmac(hash, expandLabel(hash, bk, "finished", new Uint8Array(0), n), th.digest()), found.binder)) fail("binder does not verify", ALERT.decryptError);
+      this.resumed = true;
+      this.certRequested = false;
+      this.#restorePeer(found.s);
+    }
+    this.#add(h.raw);
     const shared = this.#agree(group, h.shares.get(group)!);
     const sh = this.#msg(2, cat(u16(0x0303), this.#random, vec8(h.sid), u16(suite.id), u8(0),
-      vec16(cat(u16(43), vec16(u16(0x0304)), u16(51), vec16(cat(u16(group), vec16(this.#share!.pub)))))));
+      vec16(cat(u16(43), vec16(u16(0x0304)), u16(51), vec16(cat(u16(group), vec16(this.#share!.pub))), found ? cat(u16(41), vec16(u16(found.index))) : new Uint8Array(0)))));
     this.#add(sh);
     this.#record(22, sh);
     if (h.sid.length) this.#ccs();
     this.#keyChangeHere();
     // Handshake keys.
-    const early = hkdfExtract(hash, new Uint8Array(0), new Uint8Array(n));
+    const early = hkdfExtract(hash, new Uint8Array(0), found ? found.s.secret : new Uint8Array(n));
     const derived = expandLabel(hash, early, "derived", digest(hash, new Uint8Array(0)), n);
     this.#hs = hkdfExtract(hash, derived, shared);
     let th = this.#transcript();
@@ -473,16 +542,20 @@ export class TlsServer {
       const schemes = S.SCHEMES.filter((s) => s.kind !== "rsa-pkcs1").map((s) => u16(s.id));
       this.#send(13, cat(vec8(new Uint8Array(0)), vec16(cat(u16(13), vec16(vec16(cat(...schemes)))))));
     }
-    const id = this.identity!;
-    this.#send(11, cat(vec8(new Uint8Array(0)), vec24(cat(...id.chain.map((c) => cat(vec24(c), u16(0)))))));
-    const content = cat(new Uint8Array(64).fill(0x20), ascii("TLS 1.3, server CertificateVerify"), u8(0), this.#transcript());
-    this.#send(15, cat(u16(this.ownScheme), vec16(this.#sign(this.ownScheme, content))));
+    // (Resumed: the PSK authenticates; no certificate.)
+    if (!found) {
+      const id = this.identity!;
+      this.#send(11, cat(vec8(new Uint8Array(0)), vec24(cat(...id.chain.map((c) => cat(vec24(c), u16(0)))))));
+      const content = cat(new Uint8Array(64).fill(0x20), ascii("TLS 1.3, server CertificateVerify"), u8(0), this.#transcript());
+      this.#send(15, cat(u16(this.ownScheme), vec16(this.#sign(this.ownScheme, content))));
+    }
     const fin = hmac(hash, expandLabel(hash, this.#sHs, "finished", new Uint8Array(0), n), this.#transcript());
     this.finished = fin;
     this.#send(20, fin);
     // Application keys: ours at once, the client's after its Finished.
     const master = hkdfExtract(hash, expandLabel(hash, this.#hs, "derived", digest(hash, new Uint8Array(0)), n), new Uint8Array(n));
     th = this.#transcript();
+    this.#master13 = master;
     this.#cAp = expandLabel(hash, master, "c ap traffic", th, n);
     this.#sAp = expandLabel(hash, master, "s ap traffic", th, n);
     this.#exporter = expandLabel(hash, master, "exp master", th, n);
@@ -501,8 +574,23 @@ export class TlsServer {
     this.#keyChangeHere();
     this.#r = this.#protect13(this.#cAp!);
     this.#state = "open";
+    this.#newTicket13();
     this.#ev.handshake();
   }
+  /** A NewSessionTicket (one, with no early data) for a client that allows psk_dhe_ke, sealing the resumption PSK. */
+  #newTicket13(): void {
+    const tickets = this.#o.tickets?.(), modes = this.#hello!.ext.get(45);
+    if (!tickets || !modes || !new Reader(modes).vec8().includes(1)) return;
+    const hash = this.suite!.hash, n = hashLen(hash), nonce = new Uint8Array(1);
+    const res = expandLabel(hash, this.#master13!, "res master", this.#transcript(), n);
+    const lifetime = this.#lifetime(), ageAdd = new DataView(randomBytes(4).buffer).getUint32(0);
+    const ticket = tickets.seal(encodeSession({
+      version: 0x0304, suite: this.suite!.id, created: Date.now(), lifetime, secret: expandLabel(hash, res, "resumption", nonce, n), ems: false, ageAdd,
+      ticket: new Uint8Array(0), sid: new Uint8Array(0), servername: this.servername ?? "", alpn: this.alpn ?? "", peer: this.peerChain,
+    }));
+    this.#record(22, this.#msg(4, cat(u32(lifetime), u32(ageAdd), vec8(nonce), vec16(ticket), vec16(new Uint8Array(0)))));
+  }
+  #lifetime(): number { return Math.max(0, Math.min(Math.floor(this.#o.lifetime ?? 300), 604800)); }
   #protect13(secret: Uint8Array): Protection {
     const s = this.suite!;
     return new Protection(s.aead, expandLabel(s.hash, secret, "key", new Uint8Array(0), keyLen(s.aead)), expandLabel(s.hash, secret, "iv", new Uint8Array(0), 12), true);
@@ -531,7 +619,69 @@ export class TlsServer {
   }
 
   // -- TLS 1.2 --
+  /** A session to resume, by the ticket the client presents or else (when the program keeps them) by its session id; or a full handshake. */
   #choose12(): void {
+    const h = this.#hello!, o = this.#o;
+    const usable = (s: Session | null): s is Session => !!s && s.version === 0x0303 && alive(s) && h.sid.length > 0 && s.servername === (h.servername ?? "")
+      && s.ems === h.ext.has(23) && h.suites.includes(s.suite) && o.suites.some((x) => !x.tls13 && x.id === s.suite);
+    const tickets = o.tickets?.(), presented = h.ext.get(35);
+    const s = tickets && presented?.length ? tickets.open(presented) : null;
+    if (usable(s)) { this.#resume12(s); return; }
+    if (h.sid.length && o.sessions) {
+      const sessions = o.sessions;
+      this.#wait<Uint8Array | null>((done) => sessions.lookup(h.sid, done), (data) => { const k = decodeSession(data); if (usable(k)) this.#resume12(k); else this.#full12(); });
+      return;
+    }
+    this.#full12();
+  }
+  /** ServerHello's extensions for TLS 1.2. */
+  #ext12(): Uint8Array {
+    const h = this.#hello!, ext: Uint8Array[] = [];
+    const reneg = h.ext.get(0xff01);
+    if (reneg && (reneg.length !== 1 || reneg[0] !== 0)) fail("renegotiation mismatch", ALERT.handshakeFailure);
+    const pf = h.ext.get(11);
+    if (pf && !new Reader(pf).vec8().includes(0)) fail("ec point formats", ALERT.illegalParameter);
+    if (reneg || h.suites.includes(0x00ff)) ext.push(cat(u16(0xff01), vec16(vec8(new Uint8Array(0)))));
+    if (this.#ems) ext.push(cat(u16(23), vec16(new Uint8Array(0))));
+    if (pf) ext.push(cat(u16(11), vec16(vec8(u8(0)))));
+    if (this.alpn !== null) ext.push(cat(u16(16), vec16(vec16(vec8(ascii(this.alpn))))));
+    if (this.#ticket12) ext.push(cat(u16(35), vec16(new Uint8Array(0))));
+    return ext.length ? vec16(cat(...ext)) : new Uint8Array(0);
+  }
+  /** Our random, marked as a downgrade when TLS 1.3 was ours to give. */
+  #random12(): Uint8Array {
+    if (this.#o.maxVersion >= 0x0304) this.#random.set(S.DOWNGRADE12, 24);
+    return this.#random;
+  }
+  /** The abbreviated handshake: ServerHello (echoing the client's session id), our ChangeCipherSpec and Finished. */
+  #resume12(s: Session): void {
+    const h = this.#hello!;
+    this.suite = this.#o.suites.find((x) => !x.tls13 && x.id === s.suite)!;
+    this.resumed = true;
+    this.certRequested = false;
+    this.#ems = s.ems;
+    this.#master = s.secret;
+    this.#restorePeer(s);
+    this.#alpnChoice();
+    this.#th = makeHash(this.suite.hash)!;
+    this.#add(h.raw);
+    this.#send(2, cat(u16(0x0303), this.#random12(), vec8(h.sid), u16(this.suite.id), u8(0), this.#ext12()));
+    this.#ev.keylog?.(`CLIENT_RANDOM ${hex(this.#clientRandom)} ${hex(this.#master)}\n`);
+    this.#makeKeys12();
+    this.#record(20, u8(1));
+    this.#w = this.#keys12!.s;
+    const fin = prf(this.suite.hash, this.#master, "server finished", this.#transcript(), 12);
+    this.finished = fin;
+    this.#send(20, fin);
+    this.#state = "ccs12";
+  }
+  #makeKeys12(): void {
+    const s = this.suite!, kl = keyLen(s.aead), il = s.aead === "chacha" ? 12 : 4;
+    const kb = prf(s.hash, this.#master!, "key expansion", cat(this.#random, this.#clientRandom), 2 * kl + 2 * il);
+    const ck = kb.subarray(0, kl), sk = kb.subarray(kl, 2 * kl), civ = kb.subarray(2 * kl, 2 * kl + il), siv = kb.subarray(2 * kl + il);
+    this.#keys12 = { c: new Protection(s.aead, ck, civ.slice(), false), s: new Protection(s.aead, sk, siv.slice(), false) };
+  }
+  #full12(): void {
     const h = this.#hello!, o = this.#o;
     const kind = dataOf(this.identity!.key).kind;
     const auth = kind === "ec" || kind === "ed25519" ? "ecdsa" : kind === "rsa" ? "rsa" : null;
@@ -543,24 +693,16 @@ export class TlsServer {
     const group = h.groups ? ours.find((g) => h.groups!.includes(g)) : ours[0];
     if (group === undefined) fail("no shared group", ALERT.handshakeFailure);
     this.group = group!;
-    const pf = h.ext.get(11);
-    if (pf && !new Reader(pf).vec8().includes(0)) fail("ec point formats", ALERT.illegalParameter);
-    const reneg = h.ext.get(0xff01);
-    if (reneg && (reneg.length !== 1 || reneg[0] !== 0)) fail("renegotiation mismatch", ALERT.handshakeFailure);
     this.#ems = h.ext.has(23);
     this.#alpnChoice();
     this.ownScheme = this.#schemeFor(false);
     this.#th = makeHash(suite!.hash)!;
     this.#add(h.raw);
-    // ServerHello: our random marked as a downgrade when TLS 1.3 was ours to give.
-    const random = this.#random;
-    if (o.maxVersion >= 0x0304) random.set(S.DOWNGRADE12, 24);
-    const ext: Uint8Array[] = [];
-    if (reneg || h.suites.includes(0x00ff)) ext.push(cat(u16(0xff01), vec16(vec8(new Uint8Array(0)))));
-    if (this.#ems) ext.push(cat(u16(23), vec16(new Uint8Array(0))));
-    if (pf) ext.push(cat(u16(11), vec16(vec8(u8(0)))));
-    if (this.alpn !== null) ext.push(cat(u16(16), vec16(vec16(vec8(ascii(this.alpn))))));
-    this.#send(2, cat(u16(0x0303), random, vec8(new Uint8Array(0)), u16(suite!.id), u8(0), ext.length ? vec16(cat(...ext)) : new Uint8Array(0)));
+    // A ticket to come if the client asked for one; a session id if the program keeps sessions.
+    this.#ticket12 = !!o.tickets?.() && h.ext.has(35);
+    if (o.sessions) this.#sid12 = randomBytes(32);
+    const random = this.#random12();
+    this.#send(2, cat(u16(0x0303), random, vec8(this.#sid12), u16(suite!.id), u8(0), this.#ext12()));
     this.#send(11, vec24(cat(...this.identity!.chain.map(vec24))));
     this.#makeShare(group!);
     const params = cat(u8(3), u16(group!), vec8(this.#share!.pub));
@@ -582,10 +724,7 @@ export class TlsServer {
       ? prf(hash, pms, "extended master secret", this.#transcript(), 48)
       : prf(hash, pms, "master secret", cat(this.#clientRandom, this.#random), 48);
     this.#ev.keylog?.(`CLIENT_RANDOM ${hex(this.#clientRandom)} ${hex(this.#master)}\n`);
-    const kl = keyLen(s.aead), il = s.aead === "chacha" ? 12 : 4;
-    const kb = prf(hash, this.#master, "key expansion", cat(this.#random, this.#clientRandom), 2 * kl + 2 * il);
-    const ck = kb.subarray(0, kl), sk = kb.subarray(kl, 2 * kl), civ = kb.subarray(2 * kl, 2 * kl + il), siv = kb.subarray(2 * kl + il);
-    this.#keys12 = { c: new Protection(s.aead, ck, civ.slice(), false), s: new Protection(s.aead, sk, siv.slice(), false) };
+    this.#makeKeys12();
     this.#state = this.peerCerts.length ? "cv12" : "ccs12";
   }
   #clientFinished12(body: Uint8Array, raw: Uint8Array): void {
@@ -594,12 +733,20 @@ export class TlsServer {
     if (!equal(want, body)) fail("digest check failed", ALERT.decryptError);
     this.peerFinished = body.slice();
     this.#add(raw);
+    if (this.resumed) { this.#state = "open"; this.#ev.handshake(); return; }
+    // The session, as a ticket (NewSessionTicket comes before our ChangeCipherSpec) and for the program's store.
+    const session = (): Uint8Array => encodeSession({
+      version: 0x0303, suite: this.suite!.id, created: Date.now(), lifetime: this.#lifetime(), secret: this.#master!, ems: this.#ems, ageAdd: 0,
+      ticket: new Uint8Array(0), sid: this.#sid12, servername: this.servername ?? "", alpn: "", peer: this.peerChain,
+    });
+    if (this.#ticket12) this.#send(4, cat(u32(this.#lifetime()), vec16(this.#o.tickets!()!.seal(session()))));
     this.#record(20, u8(1));
     this.#w = this.#keys12!.s;
     const fin = prf(hash, this.#master!, "server finished", this.#transcript(), 12);
     this.finished = fin;
     this.#send(20, fin);
     this.#state = "open";
+    if (this.#sid12.length) this.#o.sessions?.store(this.#sid12, session());
     this.#ev.handshake();
   }
 

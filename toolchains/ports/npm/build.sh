@@ -7,7 +7,9 @@
 #                              finds them so: 205 KB in all, each a blob read only when shown)
 #   usr/lib/node_modules/npm/npmrc   npm's "builtin" settings (OSSys's: below)
 #   .../npm/bin/ossys-man.cjs  a man of OSSys's own (man.cjs, a Node program: there is no groff), which npm help runs
-#                              (npm-help.patch), not installed as /usr/bin/man: that name is Linux's for its group
+#                              (npm-help.patch), not installed as /usr/bin/man: that name is Linux's for its group;
+#                              npm help-search searches the man pages as the plain text it lays them out in (the
+#                              same patch: the Markdown it would search is in docs/, left out)
 #   .../node_modules/bin-links  bin-links/lib/launcher.js added (bin-links.patch): where a symbolic link cannot be made
 #                              (EPERM: a folder kept in a Dropbox or on the host), a bin is a launcher script of a few
 #                              bytes that execs what the link would have led to, and a man page a copy
@@ -78,7 +80,8 @@ scripts; man/'s pages are gzipped. Added: npmrc (OSSys's builtin settings). Chan
 become launcher scripts (and man pages copies) where a symbolic link cannot be made (lib/launcher.js, and its use in
 lib/link-gently.js and lib/check-bin.js); node_modules/node-gyp, of which only package.json and LICENSE are kept, its
 bin/node-gyp.js OSSys's, failing at once (no native addon can be built or loaded here); lib/commands/help.js, whose
-pages are shown by bin/ossys-man.cjs, OSSys's (npm-help.patch). Staged by OSSys's
+pages are shown by bin/ossys-man.cjs, OSSys's, and lib/commands/help-search.js, which searches those pages as plain
+text in place of docs/'s Markdown (npm-help.patch). Staged by OSSys's
 toolchains/ports/npm/build.sh.
 npm's licence is LICENSE here (Artistic-2.0); THIRD-PARTY holds the licences of the packages it bundles.
 EOT

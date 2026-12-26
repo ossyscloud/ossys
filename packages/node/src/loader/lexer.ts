@@ -223,6 +223,7 @@ export function lex(src: string): Lexed {
   const res: Lexed = { imports: [], exports: [], dynamic: [], meta: [], topLevelAwait: false };
   let fnDepth = 0;
   const fnStack: number[] = [];
+  const concise: number[] = [];
   /** The end of the statement whose last token is `i` (its semicolon taken in when there is one). */
   const stmtEnd = (i: number): [number, number] => {
     const next = toks[i + 1];
@@ -311,6 +312,10 @@ export function lex(src: string): Lexed {
     // if's, for's, while's, switch's or catch's) or after =>, up to its close.
     if (t.t === "punct" && t.v === "{" && before?.t === "punct" && ((before.v === ")" && !(before as Token & { kw?: boolean }).kw) || before.v === "=>")) { fnStack.push(t.depth); fnDepth++; }
     else if (t.t === "punct" && t.v === "}" && fnStack.length && fnStack[fnStack.length - 1] === t.depth) { fnStack.pop(); fnDepth--; }
+    // A concise arrow body (=> without a brace) is a function's too, to the end of its expression: a "," or ";" at its
+    // depth, or a bracket closing round it.
+    while (concise.length && (t.depth < concise[concise.length - 1]! || (t.depth === concise[concise.length - 1] && t.t === "punct" && (t.v === "," || t.v === ";")))) { concise.pop(); fnDepth--; }
+    if (before?.t === "punct" && before.v === "=>" && !(t.t === "punct" && t.v === "{")) { concise.push(t.depth); fnDepth++; }
     if (t.t === "name" && t.v === "await" && fnDepth === 0 && !(before?.t === "punct" && (before.v === "." || before.v === "?."))) {
       const next = toks[i + 1];
       if (next && !(next.t === "punct" && [")", "]", "}", ",", ";", ":", "=", "=>", "."].includes(next.v))) res.topLevelAwait = true;

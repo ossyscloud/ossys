@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { boot as bootDesktop, openTerminal, sh as termSh } from "@ossys/test-kit/e2e";
+import { makeCert } from "../../packages/node/test/tls-certs.ts";
 
 const consoleText = (page: Page) => page.locator("#console-text");
 const PROMPT = "user@ossys:~$ ";
@@ -115,6 +116,26 @@ test("loopback TCP in the sandbox: an http server on localhost, fetched by the s
   await page.keyboard.type(`cat > /tmp/loop.js <<'END'\n${program}\nEND\n`);
   await expect(consoleText(page)).toHaveText(/END\n\S*\$ $/, { timeout: 20_000 });
   expect(await sh(page, "node /tmp/loop.js; echo status $?", 60_000)).toBe("served /x\nstatus 0\n");
+});
+
+test("https on loopback in the sandbox: https.createServer read back by https.get, with a module.registerHooks resolve hook", async ({ page }) => {
+  test.setTimeout(120_000);
+  const ca = makeCert({ cn: "Sandbox CA", ca: true, keyType: "ec", keyUsage: 0x0600 });
+  const leaf = makeCert({ cn: "localhost", issuer: ca, dns: ["localhost"], keyType: "ec" });
+  const program = [
+    "const fs = require('fs'), https = require('https');",
+    "fs.writeFileSync('/tmp/greet.js', 'module.exports = `hooked`;');",
+    "require('module').registerHooks({ resolve: (s, c, next) => (s === 'greeting' ? { url: 'file:///tmp/greet.js', shortCircuit: true } : next(s, c)) });",
+    "const word = require('greeting'), f = (n) => fs.readFileSync('/tmp/' + n);",
+    "const srv = https.createServer({ cert: f('srv.pem'), key: f('srv.key') }, (q, r) => r.end(word + ' ' + q.url + ' ' + q.socket.getProtocol()));",
+    "srv.listen(0, 'localhost', () => https.get({ host: 'localhost', port: srv.address().port, path: '/s', ca: f('ca.pem') }, (res) => { let b = ''; res.on('data', (d) => b += d); res.on('end', () => { console.log(b, res.socket.authorized); srv.close(); }); }));",
+  ].join("\n");
+  // (The files come by fetch from a stand-in site: typing them is slow in Firefox.)
+  const files: Record<string, string> = { "ca.pem": ca.cert, "srv.pem": leaf.cert, "srv.key": leaf.keyPem, "tls.js": program };
+  await page.context().route("https://files.test/**", (route) => route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*" }, body: files[new URL(route.request().url()).pathname.slice(1)] ?? "" }));
+  await boot(page);
+  const fetchAll = `node -e 'Promise.all(${JSON.stringify(Object.keys(files))}.map(async (n) => require("fs").writeFileSync("/tmp/" + n, await (await fetch("https://files.test/" + n)).text())))'`;
+  expect(await sh(page, `${fetchAll} && node /tmp/tls.js; echo status $?`, 90_000)).toBe("hooked /s TLSv1.3 true\nstatus 0\n");
 });
 
 test("a Node program in the sandbox opens a window on the desktop and waits for it with its event loop (ossys/wimp)", async ({ page, browserName }) => {

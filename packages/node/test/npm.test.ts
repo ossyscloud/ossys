@@ -152,9 +152,14 @@ describe.skipIf(!ready)("npm on the Node personality", () => {
   }, 240_000);
   afterAll(() => { relay?.kill(); registry?.close(); secure?.close(); });
 
-  it("says its version, and init writes a package.json; npm help shows a page by OSSys's man", async () => {
+  it("says its version, and init writes a package.json; npm help shows a page by OSSys's man, npm help-search searches the pages", async () => {
     expect(await bash("/usr/bin/npm --version")).toBe("11.6.2\n");
     expect(await bash("npm help install | head -4; npm help package.json | sed -n 4p")).toBe("NPM-INSTALL(1)                                                  NPM-INSTALL(1)\n\nNAME\n       npm-install - Install a package\n       package.json - Specifics of npm's package.json handling\n");
+    // (help-search reads the man pages as plain text: npm's Markdown is not in the image.)
+    const found = await bash("npm help-search install");
+    expect(found).toMatch(/^Top hits for "install"\n/);
+    expect(found).toMatch(/^npm help install +install:\d+$/m);
+    expect(found).toMatch(/^npm help ci +install:\d+$/m);
     const made = await bash("mkdir -p /home/app && cd /home/app && npm init -y >/dev/null && node -p \"const p = require('./package.json'); [p.name, p.version, p.license].join(' ')\"");
     expect(made).toBe("app 1.0.0 ISC\n");
   }, 120_000);
