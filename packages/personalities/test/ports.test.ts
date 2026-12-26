@@ -439,6 +439,21 @@ describe("C++: the programs of toolchains/ports/libcxx/test", () => {
   }, 60_000);
 });
 
+describe("the libraries DOSBox Staging is built with (toolchains/ports/iir1, speexdsp, opus and opusfile)", () => {
+  // (Each recipe builds its test into .cache/programs/<recipe>: a filter, a resampler, and an Ogg Opus stream encoded and read back.)
+  it.each([
+    ["iir1", "iir", /^iir1: pass 1\.00 cut 0\.000\d refused\n$/],
+    ["speexdsp", "resample", /^speexdsp: in 49716 out 4\d{4} tone 100\d Hz\n$/],
+    ["opusfile", "opus", /^opusfile: \d+ bytes, 1 channel, 4\d{4} samples, tone 44\d Hz\n$/],
+  ])("%s's test links and runs", async (recipe, name, line) => {
+    const f = await s.root.openAtAsync(`bin/lib-${name}`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(readFileSync(new URL(`../../../.cache/programs/${recipe}/${name}.wasm`, import.meta.url)));
+    await f.value.dropAsync();
+    expect(await s.run(`/bin/lib-${name}`, 60_000)).toMatch(line);
+  }, 60_000);
+});
+
 describe("C++ libraries (ossys-c++ -dynamic -shared) in a C program", () => {
   it("loads libc++.so once for a C++ library a C program with threads loads, as Python does", async () => {
     // (What the library prints is dyn.cpp's first lines: dyn.out.)
