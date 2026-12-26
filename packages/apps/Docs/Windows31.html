@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Windows 3.1</title></head>
+<body>
+<h1>Windows 3.1</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p><b>!Win31</b> (Apps &#9656; Utilities, for members of the group <code>dos</code>) runs Windows 3.1 in a window,
+in the same emulated PC as MS-DOS programs (DOSBox Staging). OSSys has no Windows of its own: you supply yours, as an
+installed machine's hard disc.</p>
+
+<h2 id="supply">What you supply</h2>
+<ul>
+<li><b>A disc image with Windows 3.1 installed</b> in <code>C:\WINDOWS</code>: a whole PC hard disc, with its
+partition table and a FAT12 or FAT16 partition. A raw image (<code>.img</code>, or any name), a RISC OS DOSDisc file,
+or a fixed-size <code>.vhd</code> will do. A disc formatted FAT32, and a dynamically growing <code>.vhd</code>, will
+not. Put it anywhere in your home folder: the Filer's <b>Upload</b> &#9656; <b>Files...</b> brings one from your
+computer.</li>
+<li>Nothing else is needed for Windows' own 16-colour VGA screen, its keyboard and its mouse.</li>
+</ul>
+
+<h2 id="first">The first time</h2>
+<p>Double-click <b>!Win31</b>. It asks where the disc image is (dropping the image on !Win31 fills that in), then:</p>
+<ul>
+<li><b>Copy it</b> (Return) copies the image into <code>~/DOS/Windows/Windows.img</code> and runs Windows from the
+copy. Your original stays exactly as it was, whatever Windows does to its disc. Only a copy can have the
+<a href="#mouse">seamless mouse</a>.</li>
+<li><b>Use it where it is</b> runs Windows from your image itself, which saves the space. If your home folder is
+kept in Dropbox or another storage service, remember that Windows changes its disc each time it runs, and the whole
+image is then sent again.</li>
+</ul>
+<p>After that, double-clicking !Win31 starts Windows at once. Leaving Windows (Program Manager's File &#9656; Exit
+Windows) closes the window. <code>~/DOS/Windows/disc</code> names the image in use; to choose another, run
+<code>/apps/Utilities/!Win31/!Run --setup</code> from a Terminal. <code>~/DOS/Windows/dosbox.conf</code> is that
+machine's settings, which you may edit (DOSBox Staging's manual describes each one).</p>
+<p id="d"><code>~/DOS/Windows/drives/d</code> is drive D: in Windows: put there the files Windows Setup or Control
+Panel asks for (a driver's files, or the files of your Windows disks), then give D:\ as where they are.</p>
+
+<h2 id="programs">Windows programs</h2>
+<p>A Windows 3.1 program (a 16-bit <code>.exe</code>) double-clicked in the Filer, once the machine is made, starts
+Windows with that program: its folder is the next free drive (E:, after <a href="#d">D:</a>). Its name must be a
+DOS one (eight letters, a dot and three). Programs installed inside the disc image are started from Program Manager as usual.</p>
+
+<h2 id="mouse">The mouse</h2>
+<p>Windows' own mouse driver needs the pointer held by the window: click in the window to capture it, and press
+Ctrl-F10 (or click the middle button) to let it go. The seamless mouse driver, VBMOUSE.DRV (part of VBADOS, by Javier S. Pedro, free software under
+the GNU GPL), lets the pointer move in and out of the window freely instead. !Win31 offers it after making a copy,
+and <code>/apps/Utilities/!Win31/!Run --mouse</code> offers it later. It asks first, every time, and then says what
+it changed: it adds <code>C:\WINDOWS\SYSTEM\VBMOUSE.DRV</code>, sets <code>mouse.drv=vbmouse.drv</code> in
+<code>C:\WINDOWS\SYSTEM.INI</code>, and keeps the old file as <code>C:\WINDOWS\SYSTEM.OSS</code> (copy that back
+over <code>SYSTEM.INI</code> to undo it).</p>
+
+<h2 id="display">A better screen</h2>
+<p>Windows' standard VGA driver gives 640&times;480 in 16 colours. For 256 colours and larger screens, the emulated
+PC is an S3 Trio64, for which S3's own Windows 3.1 driver is needed. It is S3's, not OSSys's to give: if you have it,
+put its files (with its <code>OEMSETUP.INF</code>) in <a href="#d"><code>~/DOS/Windows/drives/d</code></a>, start
+Windows, and install it with Windows Setup (Options &#9656; Change System Settings &#9656; Display &#9656; Other
+display (requires disk)), giving <code>D:\</code> as where it is.</p>
+
+<h2 id="sound">Sound</h2>
+<p>The emulated PC has a Sound Blaster 16 and a Roland MPU-401 for MIDI, played through the system's soundfont.
+Windows needs drivers for them, in Control Panel &#9656; Drivers &#9656; Add:</p>
+<ul>
+<li><b>Sound Blaster</b> digital sound: Windows 3.1's own "Creative Labs Sound Blaster 1.5" driver (on your
+Windows disks, as <code>SNDBLST.DRV</code> and <code>VSBD.386</code>), or Creative's Sound Blaster 16 driver for
+16-bit sound, which is Creative's and yours to supply.</li>
+<li><b>MIDI</b>: Windows 3.1's own "Roland MPU-401" driver (<code>MPU401.DRV</code>), then MIDI Mapper set to it.</li>
+</ul>
+<p>Control Panel asks for the Windows disk that holds a driver: copy all your Windows disks' files into
+<a href="#d"><code>~/DOS/Windows/drives/d</code></a> first and give it <code>D:\</code>. A driver of Creative's comes
+with its own <code>OEMSETUP.INF</code>: put its files there and choose "Unlisted or Updated Driver" in Add.</p>
+
+<h2 id="keys">Keys</h2>
+<p>While the window has the keyboard, every key but the window switcher's goes to Windows. Keys the browser keeps
+(Ctrl-Esc for the Task List, Alt-Tab, Alt-F4, Alt-Space for a window's menu, Ctrl-Alt-Del) are sent from the window's own menu: a menu click with
+Ctrl held, or the Menu key, then <b>Send keys</b>. The same menu pauses the machine, sets its speed, captures the
+mouse, takes a screenshot or quits, and <b>Paste as typing</b> types the clipboard's text into Windows (on the US
+keyboard's layout). The machine pauses by itself while its window cannot be seen.</p>
+</body>
+</html>

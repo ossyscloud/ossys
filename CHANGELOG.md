@@ -25,6 +25,8 @@ Not yet released. This section is not shown on the public page.
 - WebDog seeks long videos at once, and plays AV1.
 - WebDog: videos wait for a click before playing with sound (a choice: `autoplay`).
 - Chat, a client for Mattermost: channels, direct messages and threads, live. It signs in with a personal access token or a password and code, and keeps neither once it quits.
+- Windows 3.1 from your own disc image (!Win31), with a pointer that moves freely in and out of its window if you allow its driver.
+- A DOS folder's own dosbox.conf now wins over OSSys's settings.
 
 ## 1.4 (25 December 2026)
 
