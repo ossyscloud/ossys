@@ -79,6 +79,10 @@ PACKAGES=(
   python3 python3-venv                                                      # the build's Python scripts
   gperf flex bison zip unzip xsltproc bzip2                                 # LibreOffice's build (ossys-office)
   "fontconfig=$FONTCONFIG_VERSION.*"                                        # fc-cache, for the Linux root's font cache
+  # (fontconfig wants a font, DejaVu unless another it accepts is named with it. Liberation, which Playwright's
+  # browsers get below anyway, is named here so that DejaVu stays out: with DejaVu Sans Mono the browsers' default
+  # monospace font, a character is a fraction of a pixel wide and the tests that count columns and place windows fail.)
+  fonts-liberation
   xvfb xauth libgl1-mesa-dri libegl1 libglx-mesa0                           # an X display and Mesa's GL for headless browsers
 )
 

@@ -2813,7 +2813,7 @@ test("Apps holds the standard applications, each with its own sprite", async ({ 
   // Internet, a plain directory of Apps, holds the web browsers, the mail programs and Mail's calendar, and X2Go.
   await item(viewer(page, "/apps"), "Internet").dblclick();
   // (Claws Mail and HexChat are ossys-gtk-apps's, WebDog webdog's: there or not.)
-  await expect(viewer(page, "/apps/Internet").locator(".window-text")).toHaveText(listing(["!Browse", "!Calendar", "!ClawsMail", "!HexChat", "!Mail", "!WebDog", "!X2Go"], ["!ClawsMail", "!HexChat", "!WebDog"]));
+  await expect(viewer(page, "/apps/Internet").locator(".window-text")).toHaveText(listing(["!Browse", "!Calendar", "!Chat", "!ClawsMail", "!HexChat", "!Mail", "!WebDog", "!X2Go"], ["!ClawsMail", "!HexChat", "!WebDog"]));
   for (const name of ["!browse", "!x2go"]) {
     await expect.poll(() => page.locator(`img.sprite[data-sprite-name="${name}"]`).first().evaluate((i) => (i as HTMLImageElement).src.startsWith("blob:"))).toBe(true);
   }

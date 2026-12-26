@@ -15,7 +15,7 @@ up_to_date file "$(port zlib)/build.sh" "$(port bzip2)/build.sh" && [ -x "$out/u
 src="$(fetch "https://astron.com/pub/file/file-$version.tar.gz" ed14656883b23a364b4057c05595d93252da9bc473d30106519519d0da141283)"
 # The build machine's file, to compile the database.
 native="$ports/file-host-$version"
-rm -rf "$native" && cp -r "$src" "$native"
+rm -rf "$native" && cp -a "$src" "$native"
 (cd "$native" && quietly configure.log env CC=gcc AR=ar RANLIB=ranlib ./configure --disable-shared --enable-static \
   --disable-zlib --disable-bzlib --disable-xzlib --disable-zstdlib --disable-lzlib --disable-lrziplib --disable-libseccomp \
   && quietly build.log make -j"$(nproc)" -C src)
