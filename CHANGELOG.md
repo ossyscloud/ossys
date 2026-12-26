@@ -42,6 +42,8 @@ Not yet released. This section is not shown on the public page.
 - Windows 3.1 from your own disc image (!Win31), with a pointer that moves freely in and out of its window if you allow its driver.
 - A DOS folder's own dosbox.conf now wins over OSSys's settings.
 - WebDog's video controls show how much has loaded.
+- In full screen in Chrome, Ctrl-T opens a new tab in the window in front and Ctrl-Tab moves between tabs. Alt-T opens a new tab in the Filer too.
+- Window shadows can be turned on or off in Look and feel.
 
 ## 1.4 (25 December 2026)
 

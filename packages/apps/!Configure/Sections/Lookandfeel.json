@@ -26,6 +26,8 @@
     ["choice", "windows.focus-colour", "Focus background", "Cream", [["Cream", "#ffffbb"], ["Yellow", "#ffe680"], ["Blue", "#bcd8ff"], ["Green", "#c8f0c0"], ["White", "#ffffff"]], "Classic"],
     ["tick", "desktop.kind-colours", "Colour names by kind", "on", null, "Modern"],
     ["label", "", "Applications are shown in green, directories in blue and files in black, as the ROX Filer showed them.", "", null, "Modern"],
+    ["tick", "desktop.window-shadows", "Window shadows", "@style.desktop.window-shadows", null],
+    ["label", "", "A soft shadow under each window, the theme's own. Off, Classic keeps its narrow edge and other themes have none.", "", null],
     ["choice", "desktop.reduced-motion", "Reduce motion", "As the browser", [["As the browser", ""], ["On", "on"], ["Off", "off"]]],
     ["label", "", "Less movement on the desktop and in programs that follow it (WebDog's pages among them). As the browser: what the computer is set to.", "", null],
     ["choice", "desktop.reduced-transparency", "Reduce transparency", "As the browser", [["As the browser", ""], ["On", "on"], ["Off", "off"]]],

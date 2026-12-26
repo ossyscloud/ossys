@@ -36,6 +36,8 @@
   --bevel-dark: #c4ccd2;
   --window-bg: #eef2f4;
   --window-shadow: 0 6px 22px rgb(0 0 0 / 30%), 0 1px 3px rgb(0 0 0 / 25%);
+  --window-edge: none;
+  --window-focus-shadow: 0 10px 32px rgb(0 0 0 / 42%), 0 1px 4px rgb(0 0 0 / 30%);
   --window-radius: 8px 8px 0 0;
   --title-height: 22px;
   /* (The title bar's colours as applets and the Wimp are told them: opaque. The bar itself is glass, below.) */
@@ -126,7 +128,7 @@
    gradient on the window, opaque below the title bar, cost about a third more processor time while
    a window was dragged.) Not a program's popup, which has no furniture. */
 .window:not(.popup) { border-color: var(--glass-edge); background: none; }
-.window.focused { box-shadow: 0 10px 32px rgb(0 0 0 / 42%), 0 1px 4px rgb(0 0 0 / 30%); border-color: rgb(10 22 32 / 70%); }
+.window.focused { border-color: rgb(10 22 32 / 70%); }
 
 /* The title bar, and the layer behind it (one sheet that also runs under the tabs): opaque, with a sheen. */
 .titlebar, .window.focused .titlebar { position: relative; background: transparent; border-bottom-color: rgb(18 30 40 / 40%); border-radius: 7px 7px 0 0; }

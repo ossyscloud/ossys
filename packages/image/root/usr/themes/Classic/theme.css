@@ -15,7 +15,8 @@
   --bevel-light: #fff;
   --bevel-dark: #888;
   --window-bg: #ddd;
-  --window-shadow: 2px 3px 0 rgb(0 0 0 / 28%);
+  --window-shadow: 2px 3px 9px rgb(0 0 0 / 40%);
+  --window-edge: 2px 3px 0 rgb(0 0 0 / 28%);
   --window-radius: 0;
   --title-height: 24px;
   --title-bg: #ccc;

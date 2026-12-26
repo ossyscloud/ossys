@@ -55,7 +55,7 @@ export const keptFromCapture = (e: KeyboardEvent): boolean =>
   (e.code === "Backquote" && (e.ctrlKey || e.altKey)) || (e.ctrlKey && e.shiftKey && e.key === "F12");
 /**
  * Whether the keyboard is with a window that takes the desktop's keys: the page's own handlers of F12, Ctrl-F2,
- * Ctrl-Alt-Left and -Right and Ctrl-PageUp and -PageDown then leave them to it. (Marked on the element with the
+ * Ctrl-Alt-Left and -Right, Ctrl-PageUp and -PageDown, Alt-T and (in full screen) Ctrl-T and Ctrl-Tab then leave them to it. (Marked on the element with the
  * keyboard, so nothing is looked up for any other.)
  */
 export const keysTaken = (): boolean => (document.activeElement as HTMLElement | null)?.dataset?.keys === "all";

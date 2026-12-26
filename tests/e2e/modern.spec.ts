@@ -377,6 +377,13 @@ test("every bundled theme keeps all its rules and shows the owner mark, at 75%, 
   expect(said).toEqual([]);
   await expect(page.locator('.window[data-kind="box"]')).toHaveCount(0);
   await expect(term.locator("ossys-owner").first()).toBeVisible();
+  // Window shadows (desktop.window-shadows): Modern's own shadow while on, none while off.
+  const shadow = () => term.evaluate((el) => getComputedStyle(el).boxShadow);
+  for (const [value, want] of [["on", /\) -?\d+px -?\d+px [1-9]\d*px/], ["off", /^none$/]] as const) {
+    await page.keyboard.insertText(`python -c "from ossys import wimp; wimp.set_option('desktop.window-shadows', '${value}')"`);
+    await page.keyboard.press("Enter");
+    await expect.poll(shadow).toMatch(want);
+  }
 });
 
 test("an application supplies a section of its own; one for Classic alone is not shown in Modern", async ({ page }) => {

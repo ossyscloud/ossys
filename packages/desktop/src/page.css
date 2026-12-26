@@ -66,7 +66,8 @@ body[data-console] #console { flex: 1 1 0; min-height: 0; overflow: hidden; }
   --bevel-light: #fff;
   --bevel-dark: #888;
   --window-bg: #ddd;
-  --window-shadow: 2px 3px 0 rgb(0 0 0 / 28%);
+  --window-shadow: 2px 3px 9px rgb(0 0 0 / 40%);
+  --window-edge: 2px 3px 0 rgb(0 0 0 / 28%);
   --window-radius: 0;
   --title-height: 24px;
   --title-bg: #ccc;
@@ -546,7 +547,15 @@ body[data-boot="off"] #console, body[data-boot="off"] #to-desktop { display: non
 /* The bar seen through (the option iconbar.transparency): its colour mixed with nothing, its picture and edge light gone. */
 #desktop[data-bar-through] #iconbar { background-color: color-mix(in srgb, var(--bar-bg) var(--bar-opacity), transparent); background-image: none; box-shadow: none; }
 .menu-title, .menu-panel, .menu-info, .window[data-kind="box"] .content, .window[data-kind="form"] .content, .window[data-kind="save"] .content { background-image: var(--texture); }
-.window { box-shadow: var(--window-shadow); }
+/* Window shadows (the option desktop.window-shadows, set on #desktop by the page as data-window-shadows): while on, a
+   window has the theme's --window-shadow (the focused one its --window-focus-shadow, Frost's, if it has one); off, only
+   the theme's --window-edge (Classic's drop edge, which is Classic's look; none in Modern and Frost). One or the other,
+   never both, and above a theme's own rule for windows; a program's popup has neither, and a window not shown (hidden,
+   iconised, another tab in front) paints none. Menus, the switcher and notices keep --menu-shadow. */
+.window { box-shadow: var(--window-edge); }
+#desktop[data-window-shadows="off"] .window:not(.popup) { box-shadow: var(--window-edge); }
+#desktop[data-window-shadows="on"] .window:not(.popup) { box-shadow: var(--window-shadow); }
+#desktop[data-window-shadows="on"] .window.focused:not(.popup) { box-shadow: var(--window-focus-shadow, var(--window-shadow)); }
 .window:not(.focused) .titlebar .title { color: var(--title-colour); }
 .window.focused .titlebar .title { color: var(--title-focus-colour); }
 /* Window tools: each is a sprite (tool_close, tool_back, ...), so a set of sprites can restyle them. */

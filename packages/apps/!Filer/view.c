@@ -1147,6 +1147,9 @@ bool view_handle(const event_t *e) {
     case EVENT(KEY_PRESS):
       if (!strcmp(e->text, "F5")) view_changed(v->path);
       else if (!strcmp(e->text, "F4")) terminal_here(v->path);
+      /* New tab (Alt-T, and Ctrl-T in full screen, which the page sends as Alt-T): this directory again, in a tab of
+         this window (a window of its own without tabs, as Open in new tab would be; the page sends it only with tabs). */
+      else if (!strcmp(e->text, "Alt+t")) view_show_directory(v->path, v->id, HOW_TAB);
       else if (!strcmp(e->text, "Ctrl+c") || !strcmp(e->text, "Ctrl+x")) {
         /* The selection (the page has told it with every change). */
         const char **names = grab((size_t)(v->selected + 1) * sizeof *names);

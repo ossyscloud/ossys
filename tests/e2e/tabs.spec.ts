@@ -273,6 +273,45 @@ test("Modern: the Terminal's New tab is a second shell in the same frame; each k
   expect(await say(page, second, "$X")).toBe("second");
 });
 
+// A page has Ctrl-T and Ctrl-Tab only in full screen, and only in Chromium (which then gives it the browser's own
+// shortcuts first); Playwright delivers them to the page in any case. Firefox keeps them for itself.
+test("Modern in full screen: Ctrl-T is New tab in the Filer and the Terminal, Ctrl-Tab the next tab; without tabs a terminal's program has ^T", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Firefox never gives a page Ctrl-T");
+  test.setTimeout(120_000);
+  await boot(page);
+  await page.evaluate(() => document.documentElement.requestFullscreen());
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+  await openApps(page);
+  await page.keyboard.press("Control+t");
+  await expect(views(page)).toHaveCount(2);
+  const filer = shown(page);
+  await expect(tabs(filer)).toHaveText(["apps (Thumbs)", "apps (Thumbs)"]);
+  await expect(tabs(filer).nth(1)).toHaveClass(/active/);
+  await page.keyboard.press("Control+Tab");
+  await expect(tabs(filer).first()).toHaveClass(/active/);
+  // (The frame's close tool closes both, out of the Terminal's way.)
+  await filer.locator(":scope > .titlebar .close").click();
+  await expect(views(page)).toHaveCount(0);
+
+  await openTerminal(page);
+  await page.keyboard.press("Control+t");
+  await expect(terminals(page)).toHaveCount(2);
+  const frame = page.locator('.window[data-kind="terminal"]:visible');
+  await expect(tabs(frame)).toHaveText(["Terminal", "Terminal"]);
+  const second = await windowOf(page, tabs(frame).nth(1));
+  await expect(textOf(second)).toHaveText(/\$ $/, { timeout: 20_000 });
+  // Tabs turned off: each is a window again, and Ctrl-T is the program's (bash's transpose of two characters).
+  await python(page, second, 'from ossys import wimp\nwimp.set_option("windows.tabs", "off")');
+  await expect(strips(page)).toHaveCount(0);
+  // (Each a window of its own again, a step apart: the keyboard given back to this one.)
+  await titleOf(second).click();
+  await page.keyboard.type("echo xab");
+  await page.keyboard.press("Control+t");
+  await page.keyboard.press("Enter");
+  await expect(textOf(second)).toHaveText(/^xba$/m, { timeout: 20_000 });
+  await expect(terminals(page)).toHaveCount(2);
+});
+
 test("Modern: Edit's New tab; a tab with unsaved work is asked about, and stays if the user cancels", async ({ page }) => {
   test.setTimeout(150_000);
   await boot(page);

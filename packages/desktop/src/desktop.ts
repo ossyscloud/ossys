@@ -4,7 +4,7 @@
 // Moving, resizing, stacking and closing windows all happen here, at once, without asking the
 // kernel or any program: the desktop is preemptive, and a busy program cannot hold it up. The
 // kernel is told afterwards.
-import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, formatBarLayout, ImageStore, isStoredOption, openBlobCache, parseBarLayout, SAVED_OPTION, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, formatBarLayout, ImageStore, isStoredOption, openBlobCache, parseBarLayout, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
 import type { DisplayCommand, DisplayEvent, FormControl, FormLayout } from "@ossys/kernel";
 import type { ScreenCommand } from "@ossys/modules";
 import { TerminalView } from "./console.ts";
@@ -605,6 +605,8 @@ export class Desktop {
   readonly #groups = new Set<Group>();
   #modern = false;
   #tabsOption = "";
+  /** What desktop.window-shadows says ("" for the style's own: Modern on, Classic off). */
+  #shadowsOption = "";
   /** For a window whose toggle size icon has made it large: where it was, and its size, to put back. */
   readonly #was = new Map<number, { left: string; top: string; width: string; height: string; outer: { w: number; h: number } }>();
   #nextGroup = 1;
@@ -909,6 +911,7 @@ export class Desktop {
     window.addEventListener("pointermove", (e) => this.#pointerAt(e.clientX, e.clientY, false), { capture: true, passive: true });
     window.addEventListener("pointerdown", (e) => this.#pointerAt(e.clientX, e.clientY, true), { capture: true, passive: true });
     root.dataset.style = "classic";
+    root.dataset.windowShadows = "off";
     try { for (const [name, value] of JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? "[]") as [string, string][]) this.#options.set(name, value); } catch { /* none kept */ }
     // (A browser told that it has seen the Welcome window, as the tests' configuration tells theirs, has: !Welcome.)
     if (!this.#options.has("welcome.seen") && localStorage.getItem("ossys-welcome") === "seen") this.#options.set("welcome.seen", "on");
@@ -936,10 +939,13 @@ export class Desktop {
         if (focused?.el.dataset.kind === "text" || focused?.el.dataset.kind === "icons") this.#send({ type: "key", id: this.#focused!, key: "Ctrl+s" });
         return;
       }
-      // Alt-T is New tab where windows share frames (the browsers keep Ctrl-T and Shift-Ctrl-T): a terminal's or a text
-      // window's owner hears it (Terminal, Edit), and a terminal's program does not have it as Esc t.
-      if (this.#tabs && event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && event.code === "KeyT" && !this.#live.get(this.#focused ?? -1)?.raw
-        && ["terminal", "text"].includes(focused?.el.dataset.kind ?? "")) {
+      // Alt-T is New tab where windows share frames: a terminal's, a text window's or a directory viewer's owner hears it
+      // (Terminal, Edit, the Filer), and a terminal's program does not have it as Esc t. So is Ctrl-T, which a page has
+      // only in full screen (Chromium then gives a page every shortcut of its own but leaving full screen and quitting,
+      // and acts on one only if the page lets it pass; Firefox never gives a page Ctrl-T): its owner hears Alt-T, so no
+      // program need know the difference, and a terminal's program does not have it as ^T while tabs are on.
+      if (this.#tabs && event.altKey !== event.ctrlKey && !event.shiftKey && !event.metaKey && event.code === "KeyT" && !this.#live.get(this.#focused ?? -1)?.raw
+        && ["terminal", "text", "icons"].includes(focused?.el.dataset.kind ?? "")) {
         event.preventDefault();
         event.stopImmediatePropagation();
         return this.#send({ type: "key", id: this.#focused!, key: "Alt+t" });
@@ -985,12 +991,14 @@ export class Desktop {
         event.stopImmediatePropagation();
         return this.#showWorkspace((this.#workspace + (event.key === "ArrowLeft" ? -1 : 1) + this.#workspaces) % this.#workspaces);
       }
-      // In a frame of tabs, Ctrl-PageUp and Ctrl-PageDown bring the tab before or after to the front.
+      // In a frame of tabs, Ctrl-PageUp and Ctrl-PageDown bring the tab before or after to the front; so do Shift-Ctrl-Tab
+      // and Ctrl-Tab, which a page has only in full screen (as Ctrl-T above).
       const group = focused?.group;
-      if (group && event.ctrlKey && !event.shiftKey && !event.altKey && (event.key === "PageUp" || event.key === "PageDown")) {
+      const step = event.key === "Tab" ? (event.shiftKey ? -1 : 1) : event.shiftKey ? 0 : event.key === "PageUp" ? -1 : event.key === "PageDown" ? 1 : 0;
+      if (group && event.ctrlKey && !event.altKey && !event.metaKey && step) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        const i = group.members.indexOf(group.active) + (event.key === "PageUp" ? -1 : 1);
+        const i = group.members.indexOf(group.active) + step;
         return this.#focus(group.members[(i + group.members.length) % group.members.length]!);
       }
       if (event.ctrlKey && !event.shiftKey && event.key === "F2" && this.#focused !== null) {
@@ -2098,12 +2106,15 @@ export class Desktop {
         this.#modern = value === "Modern";
         this.#arrangeBar();
         this.#countWorkspaces();
+        this.#shadowsChanged();
         return this.#tabsChanged();
       case "desktop.workspaces": this.#workspacesOption = value; return this.#countWorkspaces();
       case "windows.focus-colour": case "fonts.desktop":
         set(name === "fonts.desktop" ? "--font" : "--focus");
         return this.#themeChanged();
       case "windows.tabs": this.#tabsOption = value; return this.#tabsChanged();
+      // Window shadows (#desktop[data-window-shadows], page.css): on or off, or unset for the style's own.
+      case "desktop.window-shadows": this.#shadowsOption = value; return this.#shadowsChanged();
       case "desktop.kind-colours": root.toggleAttribute("data-kind-colours", value === "on" || (value !== "off" && this.#kindColours)); return;
       case "help.tools": this.#describeTools = value !== "off"; return;
       case "windows.switch-key": this.#switchAlt = value === "alt"; return;
@@ -4702,6 +4713,12 @@ export class Desktop {
   }
 
   // ---- Tabs: windows that share a frame -------------------------------------
+
+  /**
+   * Window shadows on or off: page.css gives a window the theme's --window-shadow while on, and only the theme's
+   * --window-edge while off (Classic's drop edge; none in Modern and Frost), so never two.
+   */
+  #shadowsChanged(): void { this.#root.dataset.windowShadows = shadowsOn(this.#modern ? "Modern" : "Classic", this.#shadowsOption) ? "on" : "off"; }
 
   /** Whether windows can share frames: as windows.tabs says, in either style; unset, as the style has it (the Wimp decides the same way). */
   get #tabs(): boolean { return tabsOn(this.#modern ? "Modern" : "Classic", this.#tabsOption); }
