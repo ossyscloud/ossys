@@ -9,15 +9,16 @@ import { loop } from "../loop.ts";
 import { sources } from "../lib/process.ts";
 import { builtin, builtinName, isLater, notYet } from "../registry.ts";
 import { sys } from "../sys.ts";
-import { esmHooks, Module, requireFile } from "./cjs.ts";
+import { esmHooks, Module, requireFile, runMainWith } from "./cjs.ts";
 import { hasModuleSyntax, lex, type Lexed } from "./lexer.ts";
-import { addonError, exportsResolve, formatOf, importsResolve, join, kindOf, packageScope, parent, readPackage, readText, realPath, splitPackage } from "./resolve.ts";
+import { addonError, exportsResolve, formatOf, refusedPackage, importsResolve, join, kindOf, packageScope, parent, readPackage, readRaw, readText, realPath, splitPackage } from "./resolve.ts";
+import { builtinOfUrl, formatWithTs, hookedLoad, hookedResolve, hooksOn, keyToUrl, pathOf, settle, urlToKey, type Format } from "./hooks.ts";
 
 export const IMPORT_CONDITIONS = ["node", "import", "module-sync"];
 const REGISTRY = Symbol.for("ossys.node.esm");
 
-/** Where a specifier leads: a built-in, or a file and its format. */
-type Target = { builtin: string } | { file: string; format: "module" | "commonjs" | "json" | "wasm" | "addon" | "unknown" };
+/** Where a specifier leads: a built-in, or a file and its format (and, through hooks, its text and the key it is known by). */
+type Target = { builtin: string } | { file: string; format: "module" | "commonjs" | "json" | "wasm" | "addon" | "unknown"; source?: string };
 
 /** Whether module URLs are data: (Node, whose import() takes no blob: URL) or blob: (a browser worker). */
 let useData = false;
@@ -86,11 +87,42 @@ function resolvePackage(spec: string, from: string): string {
   }
   throw notFound(spec, from);
 }
+/**
+ * Where `spec` leads from the module known by `from`: as resolveEsm finds it, or, with module.registerHooks' hooks, as
+ * they resolve and load it (`file` is then the module's key: its path, with any query a hook gave its URL).
+ */
+function locate(spec: string, from: string | undefined, type?: string): Target {
+  const base = from ?? `${sys().cwd === "/" ? "" : sys().cwd}/[eval]`;
+  if (!hooksOn()) return resolveEsm(spec, base);
+  const attrs: Record<string, string> = type ? { type } : {};
+  const r = hookedResolve(spec, { conditions: [...IMPORT_CONDITIONS], importAttributes: attrs, parentURL: from === undefined ? undefined : keyToUrl(from) }, (s, c) => {
+    const t = resolveEsm(s, c.parentURL ? (c.parentURL.startsWith("file:") ? pathOf(urlToKey(c.parentURL)) : base) : base);
+    return "builtin" in t ? { url: `node:${t.builtin}`, format: "builtin" } : { url: keyToUrl(t.file), format: formatWithTs(t.file, t.format) };
+  });
+  return loadTarget(r.url, r.format, attrs);
+}
+/** A module through the load hooks. */
+function loadTarget(url: string, format: string | null | undefined, attrs: Record<string, string>): Target {
+  const name = builtinOfUrl(url);
+  const l = hookedLoad(url, { conditions: [...IMPORT_CONDITIONS], format: name !== null ? "builtin" : format, importAttributes: attrs });
+  if (l.format === "builtin") {
+    const b = builtinOfUrl(url);
+    if (b === null) throw nodeError("ERR_UNKNOWN_BUILTIN_MODULE", `No such built-in module: ${url}`);
+    return { builtin: b };
+  }
+  const key = urlToKey(url);
+  const { format: f, source } = settle(key, l);
+  return { file: key, format: f as Exclude<Format, "builtin" | "module-typescript" | "commonjs-typescript">, ...(source !== undefined ? { source } : {}) };
+}
+
 /** A file's format; a `.js` file outside any "type" that is written as a module is one (as Node 22 and later detect it). */
 function detect(file: string): "module" | "commonjs" | "json" | "wasm" | "addon" | "unknown" {
   const f = formatOf(file);
   if (f === "commonjs" && !file.endsWith(".cjs") && !file.endsWith(".cts") && !packageScope(parent(file))?.type) {
-    if (hasModuleSyntax(readText(file))) return "module";
+    let text: string;
+    // (TypeScript a hook will compile may have what stripping refuses: an enum.)
+    try { text = readText(file); } catch (e) { if (!hooksOn()) throw e; text = readRaw(file); }
+    if (hasModuleSyntax(text)) return "module";
   }
   return f;
 }
@@ -132,7 +164,7 @@ function linkTarget(t: Target, from: string, type?: string): string {
     const key = `json:${file}`;
     const had = linked.get(key);
     if (had) return had.url;
-    const url = moduleUrl(`export default JSON.parse(${JSON.stringify(readText(file))});`, file);
+    const url = moduleUrl(`export default JSON.parse(${JSON.stringify(t.source ?? readText(file))});`, file);
     linked.set(key, { url });
     return url;
   }
@@ -143,14 +175,14 @@ function linkTarget(t: Target, from: string, type?: string): string {
     const had = linked.get(key);
     if (had) return had.url;
     if (format === "unknown") throw nodeError("ERR_UNKNOWN_FILE_EXTENSION", `Unknown file extension "${file.slice(file.lastIndexOf("."))}" for ${file}`, TypeError);
-    const exports = requireFile(file);
+    const exports = requireFile(file, null, t.source);
     const names = exports !== null && (typeof exports === "object" || typeof exports === "function") ? Object.keys(exports) : [];
     const url = moduleUrl(facadeOf(names, `${R()}.cjs(${JSON.stringify(file)})`), file);
     linked.set(key, { url, exportNames: names });
     return url;
   }
   void from;
-  return linkModule(file);
+  return linkModule(file, t.source);
 }
 
 /** The URL of the ES module in `file`, with everything it imports linked first. */
@@ -169,6 +201,8 @@ function linkModule(file: string, given?: string): string {
     }
     return open.stub.url;
   }
+  const refused = refusedPackage(pathOf(file));
+  if (refused) throw refused;
   const source = given ?? readText(file);
   sources.set(file, source);
   let lexed: Lexed;
@@ -177,7 +211,7 @@ function linkModule(file: string, given?: string): string {
   const edits: { start: number; end: number; text: string }[] = [];
   try {
     for (const imp of lexed.imports) {
-      const t = resolveEsm(imp.spec, file);
+      const t = locate(imp.spec, file, imp.type);
       edits.push({ start: imp.specStart, end: imp.specEnd, text: JSON.stringify(linkTarget(t, file, imp.type)) });
       // (What it is was checked here; the module made for it is JavaScript, which the engine would refuse as "json".)
       if (imp.attributes) edits.push({ start: imp.attributes[0], end: imp.attributes[1], text: "" });
@@ -238,18 +272,18 @@ function tail(edits: { start: number; end: number; text: string }[], text: strin
   edits.push({ start: Number.MAX_SAFE_INTEGER, end: Number.MAX_SAFE_INTEGER, text: `\n${text}` });
 }
 /** The names a module exports (its own, and those it re-exports, `export *` followed). */
-function exportNames(file: string, seen: Set<string>): string[] {
+function exportNames(file: string, seen: Set<string>, given?: string): string[] {
   if (seen.has(file)) return [];
   seen.add(file);
-  const lexed = linking.get(file)?.lexed ?? lex(readText(file));
+  const lexed = linking.get(file)?.lexed ?? lex(given ?? readText(file));
   const names = new Set<string>();
   for (const e of lexed.exports) for (const n of e.names) names.add(n.exported);
   for (const imp of lexed.imports) {
     if (imp.kind !== "export") continue;
     if (imp.reexports !== "*") { for (const r of imp.reexports) names.add(r.exported); continue; }
     try {
-      const t = resolveEsm(imp.spec, file);
-      const more = "builtin" in t ? builtinExports(builtin(t.builtin)) : t.format === "module" ? exportNames(t.file, seen) : t.format === "commonjs" ? Object.keys(requireFile(t.file) as object) : [];
+      const t = locate(imp.spec, file);
+      const more = "builtin" in t ? builtinExports(builtin(t.builtin)) : t.format === "module" ? exportNames(t.file, seen, t.source) : t.format === "commonjs" ? Object.keys(requireFile(t.file, null, t.source) as object) : [];
       for (const n of more) if (n !== "default") names.add(n);
     } catch { /* reported when it is linked */ }
   }
@@ -267,6 +301,18 @@ export async function importFile(file: string): Promise<object> {
   return ns;
 }
 
+/**
+ * The program's main file through module.registerHooks' hooks (as Node runs it, by the ES loader, when hooks are
+ * registered): an ES module imported, CommonJS run as the main module, JSON read.
+ */
+export async function importEntry(file: string): Promise<void> {
+  const t = locate(keyToUrl(realPath(file)), undefined);
+  if ("builtin" in t) return;
+  if (t.format === "module") { const ns = (await import(/* @vite-ignore */ linkModule(t.file, t.source))) as object; namespaces.set(t.file, ns); return; }
+  if (t.format === "commonjs") { runMainWith(t.file, t.source); return; }
+  await import(/* @vite-ignore */ linkTarget(t, t.file));
+}
+
 /** Runs `code` as an ES module standing at `file` (-e, -p and standard input with --input-type=module). */
 export async function importSource(code: string, file: string): Promise<object> {
   return (await import(/* @vite-ignore */ linkModule(file, code))) as object;
@@ -281,6 +327,10 @@ const registry = {
       url: fileUrl(file), filename: file, dirname: parent(file),
       main: (globalThis as unknown as { process: { argv: string[] } }).process.argv[1] === file,
       resolve: (spec: string) => {
+        if (hooksOn()) return hookedResolve(spec, { conditions: [...IMPORT_CONDITIONS], importAttributes: {}, parentURL: keyToUrl(file) }, (s) => {
+          const t = resolveEsm(s, pathOf(file));
+          return { url: "builtin" in t ? `node:${t.builtin}` : fileUrl(t.file) };
+        }).url;
         const t = resolveEsm(spec, file);
         return "builtin" in t ? `node:${t.builtin}` : fileUrl(t.file);
       },
@@ -293,9 +343,14 @@ const registry = {
 };
 async function dynamicImportNow(spec: unknown, opts: { with?: { type?: string }; assert?: { type?: string } } | undefined, from: string): Promise<object> {
   const s = String(spec);
-  const t = resolveEsm(s, from);
   const type = opts?.with?.type ?? opts?.assert?.type;
-  if ("file" in t && t.format === "module" && !type) return importFile(t.file);
+  const t = locate(s, from, type);
+  if ("file" in t && t.format === "module" && !type) {
+    if (!hooksOn()) return importFile(t.file);
+    const ns = namespaces.get(t.file) ?? ((await import(/* @vite-ignore */ linkModule(t.file, t.source))) as object);
+    namespaces.set(t.file, ns);
+    return ns;
+  }
   const url = linkTarget(t, from, type);
   return (await import(/* @vite-ignore */ url)) as object;
 }
@@ -357,10 +412,12 @@ const syncNamespaces = new Map<string, object>();
  * taken as it is when it starts (as CommonJS would have it), which differs from an import only where a module changes
  * what it exports after it has run, or within a cycle. A module with a top-level await cannot be required, as in Node.
  */
-export function requireEsm(file: string, from: Module | null): unknown {
+export function requireEsm(file: string, from: Module | null, given?: string): unknown {
   const done = namespaces.get(file) ?? syncNamespaces.get(file);
   if (done) return unwrap(done);
-  const source = readText(file);
+  const refused = refusedPackage(pathOf(file));
+  if (refused) throw refused;
+  const source = given ?? readText(file);
   sources.set(file, source);
   const lexed = lex(source);
   if (lexed.topLevelAwait) {
@@ -397,11 +454,11 @@ export function requireEsm(file: string, from: Module | null): unknown {
   const body = head + apply(source.startsWith("#!") ? `//${source.slice(2)}` : source, edits);
   const fn = (0, eval)(`(function (__ossys$req, __ossys$exports, __ossys$star, __ossys$import, __ossys$meta) {${body}\n})\n//# sourceURL=${file}`) as (...a: unknown[]) => void;
   const req = (spec: string, type: string) => {
-    const t = resolveEsm(spec, file);
+    const t = locate(spec, file, type || undefined);
     if ("builtin" in t) { if (isLater(t.builtin)) throw notYet(t.builtin); const m = builtin(t.builtin) as Record<string, unknown>; const ns: Record<string, unknown> = { default: m }; for (const k of builtinExports(m)) ns[k] = m[k]; return ns; }
-    if (type === "json" || t.format === "json") return { default: JSON.parse(readText(t.file)) };
-    if (t.format === "module") { const r = requireEsm(t.file, from); return namespaces.get(t.file) ?? syncNamespaces.get(t.file) ?? r; }
-    const exports = requireFile(t.file);
+    if (type === "json" || t.format === "json") return { default: JSON.parse(t.source ?? readText(t.file)) };
+    if (t.format === "module") { const r = requireEsm(t.file, from, t.source); return namespaces.get(t.file) ?? syncNamespaces.get(t.file) ?? r; }
+    const exports = requireFile(t.file, null, t.source);
     return exports !== null && typeof exports === "object" ? { ...exports, default: exports } : { default: exports };
   };
   const define = (list: [string, () => unknown][]) => { for (const [name, get] of list) Object.defineProperty(ns, name, { get, enumerable: true, configurable: false }); };

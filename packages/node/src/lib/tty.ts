@@ -112,6 +112,8 @@ export class FdReadStream extends Readable {
   readonly fd: number;
   readonly desc: FsDescriptor | undefined;
   #watch: Watch | null = null;
+  /** Whether a wait for input keeps the process alive: kept apart from the watch, which is made at the first read. */
+  #refed = true;
   #file: boolean;
   constructor(fd: number, desc?: FsDescriptor) {
     super({ highWaterMark: CHUNK });
@@ -125,7 +127,7 @@ export class FdReadStream extends Readable {
     if (!d) { this.push(null); return; }
     if (this.#file) { this.#readNow(); return; }
     if (!this.#watch) {
-      this.#watch = { desc: d, want: FsReadiness.readable, refed: true, ready: () => { this.#stop(); this.#readNow(); } };
+      this.#watch = { desc: d, want: FsReadiness.readable, refed: this.#refed, ready: () => { this.#stop(); this.#readNow(); } };
     }
     loop.watch(this.#watch);
   }
@@ -147,9 +149,10 @@ export class FdReadStream extends Readable {
     if (this.#stop()) this._readableState.reading = false;
     return super.pause();
   }
-  /** Node's handles: stdin keeps the process alive only while read from. */
-  ref(): this { if (this.#watch) loop.setRef(this.#watch, true); return this; }
-  unref(): this { if (this.#watch) loop.setRef(this.#watch, false); return this; }
+  /** Node's handles: stdin keeps the process alive only while read from, and not at all once unref'ed (before its first read too). */
+  ref(): this { this.#refed = true; if (this.#watch) loop.setRef(this.#watch, true); return this; }
+  unref(): this { this.#refed = false; if (this.#watch) loop.setRef(this.#watch, false); return this; }
+  hasRef(): boolean { return this.#refed; }
 }
 
 const ICANON = 0o2, ECHO = 0o10, ISIG = 0o1, IEXTEN = 0o100000;

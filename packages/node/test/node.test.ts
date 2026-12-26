@@ -129,6 +129,40 @@ describe.skipIf(!ready)("the Node personality", () => {
     ].join("\n"));
   }, 60_000);
 
+  it("says what to use for packages that cannot run here: esbuild's native programs, sharp", async () => {
+    await put("home/x/node_modules/esbuild/package.json", JSON.stringify({ name: "esbuild", version: "0.28.2" }));
+    await put("home/x/node_modules/esbuild/install.js", "throw new Error(`Unsupported platform: ${process.platform} ${process.arch} LE`);\n");
+    await put("home/x/node_modules/sharp/package.json", JSON.stringify({ name: "sharp", main: "lib/index.js", exports: { ".": { import: "./lib/index.mjs", default: "./lib/index.js" } } }));
+    await put("home/x/node_modules/sharp/lib/index.js", "module.exports = () => { for (;;); };\n");
+    await put("home/x/node_modules/sharp/lib/index.mjs", "export default () => { for (;;); };\n");
+    await put("home/x/img.mjs", "import { createRequire } from 'node:module';\nlet s; try { s = createRequire(import.meta.url)('sharp'); } catch (e) { console.log(e.code, e.message.includes('jimp')); }\nawait import('sharp').catch((e) => console.log(e.code));\n");
+    expect(await s.run("/usr/bin/node /home/x/img.mjs")).toBe("ERR_OSSYS_NOT_SUPPORTED true\nERR_OSSYS_NOT_SUPPORTED\n");
+    expect(await s.run("/usr/bin/node /home/x/node_modules/esbuild/install.js")).toContain('install.js:1:76)\n\nesbuild\'s native programs do not run in OSSys; its WebAssembly build, esbuild-wasm, does the same work. Add\n  "overrides": { "esbuild": "npm:esbuild-wasm@0.28.2" }\n');
+  }, 30_000);
+
+  it("runs module.registerHooks' resolve and load hooks for import, require and the main file (as tsx uses them)", async () => {
+    await put("home/h/hooks.mjs", [
+      'import { registerHooks } from "node:module";',
+      "const h = registerHooks({",
+      '  resolve(spec, ctx, next) { return spec === "virtual:answer" ? { url: "file:///home/h/answer.js?v=1", format: "commonjs", shortCircuit: true } : next(spec, ctx); },',
+      '  load(url, ctx, next) { const r = next(url, ctx); return r.source ? { ...r, source: String(r.source).replaceAll("__WHO__", JSON.stringify("hooked")) } : r; },',
+      "});",
+      "globalThis.deregister = h.deregister;",
+    ].join("\n"));
+    await put("home/h/answer.js", "module.exports = { who: __WHO__ };\n");
+    await put("home/h/main.mts", [
+      'import a from "virtual:answer";',
+      'import { createRequire } from "node:module";',
+      "const require = createRequire(import.meta.url);",
+      'const b = require("virtual:answer");',
+      "console.log(a.who, b.who, a === b, __WHO__ as string, (globalThis as { deregister?: unknown }).deregister !== undefined);",
+      "(globalThis as unknown as { deregister(): void }).deregister();",
+      'try { require("virtual:other"); } catch (e) { console.log((e as { code: string }).code); }',
+    ].join("\n"));
+    expect(await bash("cd /home/h && /usr/bin/node --import ./hooks.mjs main.mts")).toBe("hooked hooked true hooked true\nMODULE_NOT_FOUND\n");
+    expect(await s.run("/usr/bin/node -e \"require('module').registerHooks({ resolve: () => Promise.resolve({}) }); require('x')\"")).toMatch(/ERR_INVALID_RETURN_VALUE/);
+  }, 30_000);
+
   it("runs a #!/usr/bin/env node script, and reads and writes pipes", async () => {
     await put("home/upper", '#!/usr/bin/env node\nlet t = "";\nprocess.stdin.setEncoding("utf8");\nprocess.stdin.on("data", (d) => { t += d; });\nprocess.stdin.on("end", () => { process.stdout.write(t.toUpperCase()); console.error("isTTY", !!process.stdout.isTTY); });\n', 0o755);
     expect(await bash("echo hello there | /home/upper 2>&1 | cat")).toBe("HELLO THERE\nisTTY false\n");

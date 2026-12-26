@@ -22,6 +22,10 @@ Not yet released. This section is not shown on the public page.
 - MS-DOS on the desktop: the `!DOS` application and a DOS menu (Ctrl with the menu button) with Send keys. A DOS window has F12, Ctrl-F2 and the desktop's other keys while it has the keyboard, all but the window switcher's.
 - MS-DOS: disc images and DOSBox configurations open with their drives, Open with DOS in the Filer, and drop a disc image or folder on a DOS window to use it there. A game in a read-only place keeps its saves in `~/DOS/Saves`.
 - Sound from SDL programs and MS-DOS follows what happens on the screen more closely: the sound device holds about 20 ms of it, where it held 150 ms. MS-DOS programs play General MIDI music through FluidSynth.
+- Node programs end when their children are unref'ed.
+- esbuild-wasm and Vite 7 work in Node, with npm overrides; `tsx` runs TypeScript.
+- Node programs can serve HTTPS and HTTP/2 to programs in OSSys.
+- A help page for Node.
 
 ## 1.4 (25 December 2026)
 

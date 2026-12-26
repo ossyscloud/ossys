@@ -855,8 +855,12 @@ export class Server extends NetServer {
     super({});
     if (typeof options === "function") listener = options;
     if (listener) this.on("request", listener);
-    this.on("connection", (s: Socket) => this.#serve(s));
+    this.on("connection", (s: Socket) => this._connection(s));
   }
+  /** (https.Server wraps each connection in TLS first.) */
+  _connection(s: Socket): void { this.#serve(s); }
+  /** (https.Server's: a connection once secure.) */
+  _serveSocket(s: Socket): void { this.#serve(s); }
   setTimeout(ms: number, cb?: () => void): this { this.timeout = ms; if (cb) this.on("timeout", cb); return this; }
   closeAllConnections(): void { for (const s of [...this._connections]) s.destroy(); }
   closeIdleConnections(): void { for (const s of [...this.#idle]) s.destroy(); }

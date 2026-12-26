@@ -96,6 +96,23 @@ const { promisify } = require("util");
     ].join("\n"));
   }, 90_000);
 
+  it("ends while an unref'ed child still writes to the pipes it reads (esbuild's service)", async () => {
+    await put("home/unref.js", `
+const { spawn } = require("child_process");
+const talk = "setInterval(() => process.stdout.write('x'), 30); setTimeout(() => process.exit(), 20000)";
+const opts = { stdio: ["pipe", "pipe", "ignore"] };
+const unref = (c) => { c.unref(); c.stdout.unref(); if (c.stdin.unref) c.stdin.unref(); };
+const a = spawn("/usr/bin/node", ["-e", talk], opts);
+a.stdout.on("data", () => {});
+unref(a);
+const b = spawn("/usr/bin/node", ["-e", talk], opts);
+b.stdout.once("data", () => { unref(b); console.log("b talks", typeof b.stdin.ref); });
+b.stdout.on("data", () => {});
+process.on("exit", () => console.log("ended"));
+`);
+    expect(await s.run("/usr/bin/node /home/unref.js", 15_000)).toBe("b talks function\nended\n");
+  }, 30_000);
+
   it("forks a Node child with an IPC channel, and reads all of a piped standard input", async () => {
     await put("home/parent.js", `
 const { fork, spawn } = require("child_process");
@@ -212,9 +229,17 @@ w.on("exit", (code) => {
   bad.on("exit", (c) => {
     console.log("bad exit", c);
     const busy = new Worker("for (;;) {}", { eval: true });
-    busy.on("online", () => busy.terminate().then((t) => console.log("terminated", t)));
+    busy.on("online", () => busy.terminate().then((t) => { console.log("terminated", t); first(); }));
   });
 });
+// A SharedArrayBuffer in the first message to a thread not yet online, the sender blocking at once (esbuild's transformSync).
+function first() {
+  const f = new Worker("require('worker_threads').parentPort.on('message', (m) => { const v = new Int32Array(m.sab); Atomics.store(v, 0, 1); Atomics.notify(v, 0); process.exit(0); })", { eval: true });
+  const v = new Int32Array(new SharedArrayBuffer(4));
+  f.postMessage({ sab: v.buffer });
+  const r = Atomics.wait(v, 0, 0, 10000);
+  console.log("first message", r === "ok" || r === "not-equal" ? "woken" : r, Atomics.load(v, 0));
+}
 `);
     expect(await s.run("/usr/bin/node /home/w/main.js", 60_000)).toBe([
       "online",
@@ -228,6 +253,7 @@ w.on("exit", (code) => {
       "error RangeError in the worker",
       "bad exit 1",
       "terminated 1",
+      "first message woken 1",
       "",
     ].join("\n"));
   }, 90_000);

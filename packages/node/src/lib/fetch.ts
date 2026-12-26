@@ -6,6 +6,7 @@ import { nodeError } from "../errors.ts";
 import { loop, type Watch } from "../loop.ts";
 import { Buffer } from "./buffer.ts";
 import { request as httpRequest, type IncomingMessage } from "./http.ts";
+import { request as httpsRequest } from "./https.ts";
 import { FAILED, HANG_UP, ipBytes, listensAt, NoNet, READABLE, Ref, staysHere, tcpConnectKeys, viaNet, viaNetAsync, WRITABLE } from "./netcore.ts";
 import type { FsDescriptor, NetError, NetHttpBody, NetHttpHeader, NetWebsocket } from "../../../abi/src/process.ts";
 
@@ -66,22 +67,26 @@ export async function netHttp(r: NetRequest): Promise<NetResponse> {
   return { status: v.status, statusText: v.statusText, url: v.url, headers: v.headers.map((h) => [h.name, h.value]), body: v.body };
 }
 
-// ---- http: to a program here ----
+// ---- http: and https: to a program here ----
 
-/** Whether a program here listens where an http: URL points (a loopback address, or localhost): then node:http carries it, not the Net module. */
-function listenedHere(url: URL): boolean {
-  if (url.protocol !== "http:") return false;
+/**
+ * Whether a program here listens where an http: or https: URL points (a loopback address, or localhost): then node:http
+ * carries it, or node:https over our own TLS, not the Net module.
+ */
+export function listenedHere(url: URL): boolean {
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  const port = url.port ? Number(url.port) : 80;
+  const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
   const ips = host === "localhost" || host.endsWith(".localhost") ? ["127.0.0.1", "::1"] : staysHere(host, port) ? [host] : [];
   try { return ips.some((a) => tcpConnectKeys(ipBytes(a)!, port).some(listensAt)); } catch { return false; }
 }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
-/** A request to a program here by node:http, following redirects as fetch does (at most 20), with its body read as the Net module's is. */
+/** A request to a program here by node:http or node:https, following redirects as fetch does (at most 20), with its body read as the Net module's is. */
 function hereHttp(r: NetRequest, left = 20): Promise<NetResponse> {
   return new Promise((resolve, reject) => {
-    const req = httpRequest(r.url, { method: r.method, headers: Object.fromEntries(r.headers) }, (res: IncomingMessage) => {
+    const send = r.url.startsWith("https:") ? httpsRequest : httpRequest;
+    const req = send(r.url, { method: r.method, headers: Object.fromEntries(r.headers) }, (res: IncomingMessage) => {
       const status = res.statusCode ?? 0;
       const to = res.headers.location;
       if (REDIRECTS.has(status) && typeof to === "string" && left > 0) {

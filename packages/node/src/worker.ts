@@ -5,7 +5,8 @@ import { startCpuTime } from "../../abi/src/process.ts";
 import { installGlobals } from "./globals.ts";
 import { forgetKinds, kindOf } from "./loader/resolve.ts";
 import { compileFunction, Module, makeRequire, resolveFilename, runMain } from "./loader/cjs.ts";
-import { importFile, importSource, installEsm, setUrlKind } from "./loader/esm.ts";
+import { importEntry, importFile, importSource, installEsm, setUrlKind } from "./loader/esm.ts";
+import { hooksOn } from "./loader/hooks.ts";
 import { hasModuleSyntax } from "./loader/lexer.ts";
 import { formatOf, packageScope, parent, readText } from "./loader/resolve.ts";
 import { inspect } from "./lib/inspect.ts";
@@ -160,7 +161,9 @@ export async function runNode(init: StartMessage): Promise<never> {
       let main = script;
       if (kindOf(main) !== "file") { try { main = resolveFilename(script, null); } catch { throw Object.assign(new Error(`Cannot find module '${script}'`), { code: "MODULE_NOT_FOUND", requireStack: [] }); } }
       if (o.check) { syntaxCheck(readText(main), main, isModule(main)); return p.exit(0); }
-      if (isModule(main)) void loop.hold(importFile(main)).catch((e) => fatal(e));
+      // (With module.registerHooks' hooks registered by a preload, as `tsx` registers them, the main file goes through them.)
+      if (hooksOn()) void loop.hold(importEntry(main)).catch((e) => fatal(e));
+      else if (isModule(main)) void loop.hold(importFile(main)).catch((e) => fatal(e));
       else runMain(main);
     }
     // -i: the prompt after the script or -e has run.

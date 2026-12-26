@@ -3,7 +3,7 @@
 // Ctrl-C ends a Node program as it ends Node.
 import { argType, nodeError, sysError } from "../errors.ts";
 import { loop } from "../loop.ts";
-import { addonError } from "../loader/resolve.ts";
+import { addonError, hintFor } from "../loader/resolve.ts";
 import { builtin } from "../registry.ts";
 import { resolvePath, signalName, sys, SIGNALS } from "../sys.ts";
 import { EventEmitter, hooks as eventHooks } from "./events.ts";
@@ -117,7 +117,7 @@ export function makeProcess(m: Made): NodeProcess {
       text = `${inspect(Object.assign(new Error(`This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason "${inspect(e)}".`), { name: "UnhandledPromiseRejection", code: "ERR_UNHANDLED_REJECTION", stack: undefined as unknown as string }))}\n`;
       text = text.replace(/^\[Error: /, "[UnhandledPromiseRejection: ");
     } else text = `Uncaught ${inspect(e)}\n(Use \`node --trace-uncaught ...\` to show where the exception was thrown)\n`;
-    try { p.stderr.write(`${text}\nNode.js v${NODE_VERSION}\n`); } catch { /* nowhere to say it */ }
+    try { p.stderr.write(`${text}${hintFor(e)}\nNode.js v${NODE_VERSION}\n`); } catch { /* nowhere to say it */ }
   };
   /** An error nothing caught: to uncaughtException's listeners, else said and the process ended with 1. */
   const fatal = (e: unknown, origin: "uncaughtException" | "unhandledRejection" = "uncaughtException"): void => {

@@ -2,15 +2,17 @@
 // tests and the `ossys` command), so that the process needs no TLS of its own. A request is sent whole when it ends,
 // and its response is read as it arrives. What that cannot do as Node does: the browser follows redirects itself and
 // shows only the headers CORS lets a page see, and it reaches only servers that allow requests from other sites.
-// Listening is refused, as for http.
+// A request to a program here listening on loopback goes over our own TLS. https.createServer is an http.Server whose
+// connections are wrapped by our TLS server first (it listens on loopback, as every server here does).
 import { nodeError } from "../errors.ts";
 import { loop } from "../loop.ts";
 import { Buffer } from "./buffer.ts";
 import { EventEmitter } from "./events.ts";
-import { HttpFailed, netHttp, readBody } from "./fetch.ts";
+import { HttpFailed, listenedHere, netHttp, readBody } from "./fetch.ts";
 import { Agent as HttpAgent, ClientRequest, IncomingMessage, OutgoingMessage, requestOptions, Server as HttpServer, type RequestOptions } from "./http.ts";
+import type { Socket } from "./net.ts";
 import { viaNet } from "./netcore.ts";
-import { connect as tlsConnect } from "./tls.ts";
+import { ServerTls, connect as tlsConnect, type SecureContext, type SecureOptions, type TlsServerOptions } from "./tls.ts";
 import type { NetHttpBody } from "../../../abi/src/process.ts";
 
 /**
@@ -86,7 +88,6 @@ export class HttpsRequest extends OutgoingMessage {
     if (typeof options === "function") { cb = options as typeof cb; options = undefined; }
     const o: RequestOptions = requestOptions(input, options, { protocol: "https:", port: 443 });
     if (o.protocol !== "https:") throw nodeError("ERR_INVALID_PROTOCOL", `Protocol "${o.protocol}" not supported. Expected "https:"`, TypeError);
-    if (o.socketPath) throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "https over a Unix socket is not available in OSSys's Node (it has no TLS of its own)");
     this.method = o.method!;
     this.path = o.path!;
     this.host = o.host!;
@@ -196,7 +197,8 @@ export class HttpsRequest extends OutgoingMessage {
  * browser without the relay helper. A request goes over a TLS connection of our own (tls.connect, through the
  * relay) when it asks what http-request cannot give: roots of its own (ca), a client certificate, its own identity
  * check or rejectUnauthorized: false, or a body a browser would ask the server about first (asksFirst), given to it or
- * to its agent while the relay is up; a Unix socket (socketPath); or a createConnection of its own.
+ * to its agent while the relay is up; a Unix socket (socketPath); a createConnection of its own; or a program here
+ * listening where it points (loopback, localhost), relay or not.
  */
 export function request(input: unknown, options?: unknown, cb?: (res: IncomingMessage) => void): HttpsRequest | ClientRequest {
   if (typeof options === "function") { cb = options as typeof cb; options = undefined; }
@@ -206,7 +208,7 @@ export function request(input: unknown, options?: unknown, cb?: (res: IncomingMe
   // (npm's agent carries rejectUnauthorized: true and null ca, cert and key: those keep to http-request.)
   const given = (k: string) => { const v = o[k] ?? agentOptions[k]; return v !== undefined && v !== null; };
   const wantsTls = ["ca", "cert", "key", "pfx", "checkServerIdentity", "secureContext"].some(given) || o.rejectUnauthorized === false || agentOptions.rejectUnauthorized === false || asksFirst(o);
-  if (o.protocol === "https:" && (o.socketPath || o.createConnection || (wantsTls && relayUp()))) {
+  if (o.protocol === "https:" && (o.socketPath || o.createConnection || here(o) || (wantsTls && relayUp()))) {
     const agent = o.agent === undefined || o.agent === true ? (o.createConnection ? undefined : globalAgent) : o.agent === false ? new Agent() : o.agent;
     // (secureEndpoint: an agent of the program's own, as agent-base's, then makes a TLS connection, not a plain one.)
     const req = new ClientRequest({ ...o, protocol: "http:", defaultPort: 443, agent, secureEndpoint: true }, undefined, cb);
@@ -229,6 +231,11 @@ function asksFirst(o: RequestOptions): boolean {
   const pairs: [string, unknown][] = Array.isArray(h) ? h.flatMap((_, i) => (i % 2 ? [] : [[String(h[i]), h[i + 1]] as [string, unknown]])) : Object.entries(h ?? {});
   return pairs.some(([k, v]) => /^content-encoding$/i.test(k) || (/^content-type$/i.test(k) && !/^\s*(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)\s*(;|$)/i.test(String(v))));
 }
+/** Whether a program here listens where the request points. */
+function here(o: RequestOptions): boolean {
+  const host = String(o.hostname ?? o.host ?? "localhost");
+  try { return listenedHere(new URL(`https://${host.includes(":") ? `[${host}]` : host}:${Number(o.port ?? 443)}/`)); } catch { return false; }
+}
 let relayAt = 0, relayWas = false;
 /** Whether the Net module's transport is the relay (asked at most every five seconds). */
 function relayUp(): boolean {
@@ -243,9 +250,25 @@ export function get(input: unknown, options?: unknown, cb?: (res: IncomingMessag
   return req;
 }
 
+/** https.Server: an http.Server whose connections our TLS server wraps first (ALPN "http/1.1" unless told otherwise). */
+export class Server extends HttpServer {
+  readonly _tls: ServerTls;
+  constructor(options?: TlsServerOptions | ((req: IncomingMessage, res: unknown) => void), listener?: (req: IncomingMessage, res: unknown) => void) {
+    if (typeof options === "function") { listener = options; options = {}; }
+    const o = options ?? {};
+    super(o as never, listener as never);
+    this._tls = new ServerTls(o, ["http/1.1"]);
+  }
+  override _connection(raw: Socket): void {
+    this._tls.wrap(this, raw, (t) => { this.emit("secureConnection", t); this._serveSocket(t as unknown as Socket); });
+  }
+  addContext(hostname: string, context: SecureOptions | SecureContext): void { this._tls.addContext(hostname, context); }
+  setSecureContext(options: SecureOptions): void { this._tls.setSecureContext(options); }
+}
+export function createServer(options?: TlsServerOptions | ((req: IncomingMessage, res: unknown) => void), listener?: (req: IncomingMessage, res: unknown) => void): Server {
+  return new Server(options, listener);
+}
+
 export function makeHttps(): Record<string, unknown> {
-  return {
-    Agent, globalAgent, request, get, Server: HttpServer,
-    createServer: () => { throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "https.createServer is not available in OSSys's Node: it has no TLS of its own, and nothing outside connects in (an http server on a Unix socket works)"); },
-  };
+  return { Agent, globalAgent, request, get, Server, createServer };
 }

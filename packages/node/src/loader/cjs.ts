@@ -6,12 +6,13 @@ import { sources } from "../lib/process.ts";
 import { builtin, builtinModules, builtinName, isBuiltin, loaderHooks } from "../registry.ts";
 import { sys } from "../sys.ts";
 import { hasModuleSyntax, lex } from "./lexer.ts";
-import { addonError, exportsResolve, forgetKinds, formatOf, importsResolve, join, kindOf, nodeModulesPaths, packageScope, parent, readPackage, readText, realPath, splitPackage, type PackageJson } from "./resolve.ts";
+import { builtinOfUrl, formatWithTs, hookedLoad, hookedResolve, hooksOn, keyToUrl, pathOf, registerHooks, settle, urlToKey, type Format } from "./hooks.ts";
+import { addonError, exportsResolve, forgetKinds, refusedPackage, formatOf, importsResolve, join, kindOf, nodeModulesPaths, packageScope, parent, readPackage, readText, realPath, splitPackage, type PackageJson } from "./resolve.ts";
 
 export const REQUIRE_CONDITIONS = ["node", "require", "module-sync"];
 
 /** Set by esm.ts: loads an ES module synchronously for require(esm). */
-export const esmHooks: { requireEsm(file: string, from: Module | null): unknown; dynamicImport(spec: unknown, opts: unknown, from: string): Promise<object> } = {
+export const esmHooks: { requireEsm(file: string, from: Module | null, source?: string): unknown; dynamicImport(spec: unknown, opts: unknown, from: string): Promise<object> } = {
   requireEsm: () => { throw new Error("no ES module loader"); },
   dynamicImport: () => Promise.reject(new Error("no ES module loader")),
 };
@@ -86,8 +87,8 @@ export class Module {
   static syncBuiltinESMExports(): void {}
   static findSourceMap(): undefined { return undefined; }
   static SourceMap = class SourceMap {};
-  static register(): void { throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "module.register() (loader hooks) is not available in OSSys's Node"); }
-  static registerHooks(): never { throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "module.registerHooks() is not available in OSSys's Node"); }
+  static register(): void { throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "module.register() (hooks in a thread of their own) is not available in OSSys's Node: module.registerHooks() is"); }
+  static registerHooks(hooks: unknown): { deregister(): void } { return registerHooks(hooks); }
   static enableCompileCache(): { status: number; message: string } { return { status: 3, message: "Disabled: OSSys's Node keeps no compile cache" }; }
   static getCompileCacheDir(): undefined { return undefined; }
   static flushCompileCache(): void {}
@@ -129,6 +130,7 @@ export class Module {
   }
 }
 Module._extensions[".js"] = (m, filename) => {
+  if (hooksOn()) { loadHooked(m, filename); return; }
   if (formatOf(filename) === "module") { m.exports = esmHooks.requireEsm(filename, m); return; }
   m._compile(readText(filename), filename);
 };
@@ -136,12 +138,56 @@ Module._extensions[".ts"] = Module._extensions[".js"];
 Module._extensions[".mts"] = Module._extensions[".js"];
 Module._extensions[".cts"] = Module._extensions[".js"];
 Module._extensions[".json"] = (m, filename) => {
+  if (hooksOn()) { loadHooked(m, filename); return; }
   const text = readText(filename);
   try { m.exports = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { (e as Error).message = `${filename}: ${(e as Error).message}`; throw e; }
 };
 Module._extensions[".node"] = (_m, filename) => {
   throw addonError(filename);
 };
+/** Formats resolve hooks gave, for the load hooks of the same file. */
+const resolvedFormats = new Map<string, string>();
+
+/** A module's file through module.registerHooks' load hooks, then run as the format they say. */
+function loadHooked(m: Module, filename: string, given?: { format: Format; source: string | undefined }): void {
+  let format: Format, source: string | undefined;
+  if (given) ({ format, source } = given);
+  else {
+    const hinted = resolvedFormats.get(filename);
+    resolvedFormats.delete(filename);
+    const own = filename.endsWith(".json") ? "json" : formatOf(pathOf(filename));
+    const l = hookedLoad(keyToUrl(filename), { conditions: [...REQUIRE_CONDITIONS], format: hinted ?? formatWithTs(pathOf(filename), own), importAttributes: {} });
+    ({ format, source } = settle(filename, l));
+  }
+  if (format === "builtin") { m.exports = builtin(builtinOfUrl(filename) ?? filename); return; }
+  if (format === "json") {
+    const text = source ?? readText(pathOf(filename));
+    try { m.exports = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); } catch (e) { (e as Error).message = `${filename}: ${(e as Error).message}`; throw e; }
+    return;
+  }
+  if (format === "module") { m.exports = esmHooks.requireEsm(filename, m, source); return; }
+  if (format === "addon") throw addonError(pathOf(filename));
+  if (format === "wasm" || format === "unknown") throw nodeError("ERR_UNKNOWN_FILE_EXTENSION", `Unknown file extension "${filename.slice(filename.lastIndexOf("."))}" for ${filename}`, TypeError);
+  m._compile(source ?? readText(pathOf(filename)), filename);
+}
+
+/** Module._resolveFilename through module.registerHooks' resolve hooks: the file, or a built-in's name. */
+function resolveHooked(request: string, from: Module | null, isMain: boolean): { builtin: string } | { file: string } {
+  const parentURL = from?.filename ? keyToUrl(from.filename) : undefined;
+  const r = hookedResolve(request, { conditions: [...REQUIRE_CONDITIONS], importAttributes: {}, parentURL }, (spec, ctx) => {
+    const by = ctx.parentURL === parentURL ? from : Object.assign(new Module(pathOf(urlToKey(ctx.parentURL ?? "")), null), { filename: ctx.parentURL ? pathOf(urlToKey(ctx.parentURL)) : null });
+    if (by && by !== from) by.paths = nodeModulesPaths(parent(by.filename as string));
+    const f = Module._resolveFilename(spec, by, isMain);
+    const name = builtinName(f);
+    return name !== null ? { url: `node:${name}`, format: "builtin" } : { url: keyToUrl(f), format: formatWithTs(f, f.endsWith(".json") ? "json" : formatOf(f)) };
+  });
+  const name = builtinOfUrl(r.url);
+  if (name !== null) return { builtin: name };
+  const file = urlToKey(r.url);
+  if (r.format) resolvedFormats.set(file, r.format);
+  return { file };
+}
+
 function extensionOf(file: string): string {
   const base = file.slice(file.lastIndexOf("/") + 1);
   // The longest registered extension that the name ends with (".test.js" before ".js"), else its last.
@@ -178,23 +224,36 @@ export function makeRequire(m: Module): Require {
   return require;
 }
 
-function load(request: string, from: Module | null, isMain: boolean): unknown {
-  const name = builtinName(request);
-  if (name !== null) return builtin(name);
-  if (depth === 0) forgetKinds();
-  const filename = resolveFilename(request, from);
+function load(request: string, from: Module | null, isMain: boolean, given?: { format: Format; source: string | undefined }): unknown {
+  let filename: string;
+  if (given) filename = request;
+  else if (hooksOn()) {
+    if (depth === 0) forgetKinds();
+    const r = resolveHooked(request, from, isMain);
+    if ("builtin" in r) return builtin(r.builtin);
+    filename = r.file;
+  } else {
+    const name = builtinName(request);
+    if (name !== null) return builtin(name);
+    if (depth === 0) forgetKinds();
+    filename = Module._resolveFilename === ownResolveFilename ? resolveFilename(request, from) : Module._resolveFilename(request, from, isMain);
+    const b = builtinName(filename);
+    if (b !== null) return builtin(b);
+  }
   const cached = Module._cache[filename];
   if (cached) {
     if (from && !from.children.includes(cached)) from.children.push(cached);
     return cached.exports;
   }
+  const refused = refusedPackage(pathOf(filename));
+  if (refused) throw refused;
   const m = new Module(filename, from);
   if (isMain) { m.id = "."; mainModule = m; (globalThis as unknown as { process: { mainModule?: Module } }).process.mainModule = m; }
   makeRequire(m);
   if (isMain) (m.require as Require).main = m;
   Module._cache[filename] = m;
   depth++;
-  try { m.load(filename); } catch (e) { delete Module._cache[filename]; if (from) from.children.splice(from.children.indexOf(m), 1); throw e; } finally { depth--; }
+  try { if (given) { m.filename = filename; m.paths = nodeModulesPaths(parent(pathOf(filename))); loadHooked(m, filename, given); m.loaded = true; } else m.load(filename); } catch (e) { delete Module._cache[filename]; if (from) from.children.splice(from.children.indexOf(m), 1); throw e; } finally { depth--; }
   return m.exports;
 }
 
@@ -280,9 +339,17 @@ export function resolveFilename(request: string, from: Module | null, options?: 
 
 /** Runs the program's main file as CommonJS (the entry point, when it is not an ES module). */
 export function runMain(file: string): void { load(file, null, true); }
-/** The CommonJS exports of `file`, loaded if they are not yet (for an ES module importing it). */
-export function requireFile(file: string, from: Module | null = null): unknown { return load(file, from, false); }
+/** The main file as CommonJS, its text given by module.registerHooks' load hooks. */
+export function runMainWith(file: string, source: string | undefined): void { load(file, null, true, { format: "commonjs", source }); }
+/** The CommonJS exports of `file`, loaded if they are not yet (for an ES module importing it; its text given if the load hooks gave it). */
+export function requireFile(file: string, from: Module | null = null, source?: string): unknown {
+  // (Known by its key already: a module a hook gave a query to is not to be resolved again by its path.)
+  const known = Module._cache[file];
+  if (known) return known.exports;
+  return load(file, from, false, source !== undefined ? { format: "commonjs", source } : undefined);
+}
 export function getMainModule(): Module | undefined { return mainModule; }
 
+const ownResolveFilename = Module._resolveFilename;
 Module._initPaths();
 loaderHooks.module = () => Module;

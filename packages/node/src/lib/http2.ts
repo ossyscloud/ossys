@@ -2,15 +2,16 @@
 // streams with flow control both ways, SETTINGS, PING, RST_STREAM and GOAWAY; the core API (connect,
 // ClientHttp2Session.request, a server's 'stream' event and ServerHttp2Stream.respond) and the compatibility API
 // (createServer's (req, res)). A client reaches h2 over TLS by ALPN or h2c over plain TCP; a server serves h2c on
-// loopback or a Unix socket. There is no TLS server in OSSys's Node, so createSecureServer says so; server push is not
+// loopback or a Unix socket, and h2 over our TLS server (createSecureServer, with allowHTTP1). Server push is not
 // offered (a client says SETTINGS_ENABLE_PUSH 0, and pushStream says the peer refused it).
 import { argType, nodeError } from "../errors.ts";
 import { loop } from "../loop.ts";
 import { Buffer } from "./buffer.ts";
 import { EventEmitter } from "./events.ts";
 import { HpackDecoder, HpackEncoder, HpackError, type Header } from "./http2/hpack.ts";
-import { STATUS_CODES } from "./http.ts";
+import { Server as HttpServer, STATUS_CODES } from "./http.ts";
 import { connect as netConnect, Server as NetServer, type Socket } from "./net.ts";
+import { ServerTls, type SecureContext, type SecureOptions, type TlsServerOptions } from "./tls.ts";
 import { Duplex, Readable, Stream } from "./stream.ts";
 import { builtin as requireBuiltin } from "../registry.ts";
 
@@ -798,11 +799,15 @@ export class Http2Server extends NetServer {
     this.#options = (options ?? {}) as ServerOptions;
     if (this.#options.settings) checkSettings(this.#options.settings);
     if (onRequest) this.on("request", onRequest);
-    this.on("connection", (socket: Socket) => this.#serve(socket));
+    this.on("connection", (socket: Socket) => this._connection(socket));
   }
+  /** (The secure server wraps each connection in TLS first.) */
+  _connection(socket: Socket): void { this.#serve(socket); }
+  /** (The secure server's: a connection once secure, with the protocol agreed.) */
+  _serveSocket(socket: Socket, alpn: string): void { this.#serve(socket, alpn); }
   setTimeout(ms: number, cb?: () => void): this { this.timeout = ms; if (cb) this.on("timeout", cb); return this; }
   updateSettings(s: Settings): void { checkSettings(s); this.#options.settings = { ...this.#options.settings, ...s }; for (const x of this.#sessions) x.settings(s); }
-  #serve(socket: Socket): void {
+  #serve(socket: Socket, alpn = "h2c"): void {
     const session = new ServerHttp2Session(socket, this.#options, this);
     this.#sessions.add(session);
     session.on("close", () => this.#sessions.delete(session));
@@ -819,9 +824,38 @@ export class Http2Server extends NetServer {
     });
     if (this.timeout) session.setTimeout(this.timeout, () => { if (!this.emit("timeout", session)) session.close(); });
     this.emit("session", session);
-    session.alpnProtocol = "h2c";
+    session.alpnProtocol = alpn;
     session._start();
   }
+}
+
+/**
+ * http2.createSecureServer: HTTP/2 over our TLS server, agreed by ALPN ("h2"). With allowHTTP1, a client that agrees
+ * "http/1.1" (or none) is served HTTP/1.1, its requests given to the same 'request' listeners, as Node does; without it,
+ * 'unknownProtocol', then the connection is closed.
+ */
+export class Http2SecureServer extends Http2Server {
+  readonly _tls: ServerTls;
+  readonly #http1: HttpServer | null;
+  constructor(options?: Record<string, unknown> | ((req: Http2ServerRequest, res: Http2ServerResponse) => void), onRequest?: (req: Http2ServerRequest, res: Http2ServerResponse) => void) {
+    if (typeof options === "function") { onRequest = options; options = {}; }
+    const o = options ?? {};
+    super(o, onRequest);
+    const h1 = !!o.allowHTTP1;
+    this._tls = new ServerTls(o as TlsServerOptions, h1 ? ["h2", "http/1.1"] : ["h2"]);
+    this.#http1 = h1 ? new HttpServer() : null;
+    if (this.#http1) this.#http1.on("request", (req: unknown, res: unknown) => this.emit("request", req, res));
+  }
+  override _connection(raw: Socket): void {
+    this._tls.wrap(this, raw, (t) => {
+      this.emit("secureConnection", t);
+      if (t.alpnProtocol === "h2") { this._serveSocket(t, "h2"); return; }
+      if (this.#http1) { this.#http1._serveSocket(t); return; }
+      if (!this.emit("unknownProtocol", t)) t.destroy();
+    });
+  }
+  addContext(hostname: string, context: SecureOptions | SecureContext): void { this._tls.addContext(hostname, context); }
+  setSecureContext(options: SecureOptions): void { this._tls.setSecureContext(options); }
 }
 
 // ---- the compatibility API ----
@@ -950,8 +984,8 @@ export class Http2ServerResponse extends Stream {
 export function createServer(options?: Record<string, unknown> | ((req: Http2ServerRequest, res: Http2ServerResponse) => void), onRequest?: (req: Http2ServerRequest, res: Http2ServerResponse) => void): Http2Server {
   return new Http2Server(options, onRequest);
 }
-function noTlsServer(): never {
-  throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "http2.createSecureServer is not available in OSSys's Node: its TLS is a client only. http2.createServer serves HTTP/2 without TLS (h2c)");
+export function createSecureServer(options?: Record<string, unknown> | ((req: Http2ServerRequest, res: Http2ServerResponse) => void), onRequest?: (req: Http2ServerRequest, res: Http2ServerResponse) => void): Http2SecureServer {
+  return new Http2SecureServer(options, onRequest);
 }
 
 export function makeHttp2(): Record<string, unknown> {
@@ -962,7 +996,7 @@ export function makeHttp2(): Record<string, unknown> {
   for (const m of METHODS) constants[`HTTP2_METHOD_${m.replace(/-/g, "_")}`] = m;
   for (const [code, text] of Object.entries(STATUS_CODES)) constants[`HTTP_STATUS_${statusName(text)}`] = Number(code);
   return {
-    constants, connect, createServer, createSecureServer: noTlsServer,
+    constants, connect, createServer, createSecureServer, Http2Server, Http2SecureServer,
     performServerHandshake: (socket: Socket, options?: Record<string, unknown>) => { const s = new ServerHttp2Session(socket, options ?? {}); s.alpnProtocol = "h2c"; s._start(); return s; },
     getDefaultSettings: () => { const d: Settings = defaults(); return d; }, getPackedSettings, getUnpackedSettings, sensitiveHeaders,
     Http2ServerRequest, Http2ServerResponse, Http2Session, Http2Stream, ClientHttp2Session, ServerHttp2Session, ClientHttp2Stream, ServerHttp2Stream,

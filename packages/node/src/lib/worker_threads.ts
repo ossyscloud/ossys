@@ -126,6 +126,12 @@ function encode(value: unknown, transfer: readonly unknown[] = [], from: Message
   return out;
 }
 
+/** The ids of the SharedArrayBuffers an encoded message carries. */
+function sharedIds(body: Uint8Array): string[] {
+  const len = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
+  return (JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + len))) as Header).s;
+}
+
 /** What `body` holds, or the ids of the SharedArrayBuffers it needs that have not come yet. */
 function decode(body: Uint8Array): { value: unknown } | { missing: string[] } {
   const len = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
@@ -261,6 +267,39 @@ export class MessagePort extends EventEmitter {
       if (this.#buf.length === before) return undefined;
     }
   }
+  /**
+   * (A Worker's, before its thread is online.) Reads synchronously until a frame of `type` has come, answering the
+   * thread's WANT frames meanwhile and keeping every other frame, that one included, to be delivered as usual later.
+   * Whether it came.
+   */
+  _awaitFrameSync(type: number): boolean {
+    const kept: Uint8Array[] = [];
+    let seen = false;
+    try {
+      while (!seen) {
+        const f = this.#take();
+        if (f) {
+          if (f[0] === F.WANT) resend(f[1]);
+          else { kept.push(frame(f[0], f[1])); seen = f[0] === type; }
+          continue;
+        }
+        if (this.#closed) break;
+        const before = this.#buf.length;
+        this.#readHeld();
+        if (this.#buf.length === before) break;
+      }
+    } finally {
+      if (kept.length > 0) {
+        const all = new Uint8Array(kept.reduce((n, k) => n + k.length, 0) + this.#buf.length);
+        let at = 0;
+        for (const k of kept) { all.set(k, at); at += k.length; }
+        all.set(this.#buf, at);
+        this.#buf = all;
+        if (this.#started) loop.defer(() => this.#drain());
+      }
+    }
+    return seen;
+  }
   /** Reads synchronously until a frame of `type` is whole (a thread's START). */
   _readFrameSync(type: number): Uint8Array | null {
     for (;;) {
@@ -375,6 +414,7 @@ export class Worker extends EventEmitter {
   #port: MessagePort | null = null;
   #tid = 0;
   #exitCode: number | null = null;
+  #online = false;
   #ending: ((code: number) => void)[] = [];
 
   constructor(filename: unknown, options: WorkerOptions = {}) {
@@ -435,7 +475,7 @@ export class Worker extends EventEmitter {
   #control(type: number, body: Uint8Array): boolean {
     switch (type) {
       case 0: this.#exit(1); return true; // (the socket ended without a word)
-      case F.ONLINE: this.emit("online"); loop.runTicks(); return true;
+      case F.ONLINE: this.#online = true; this.emit("online"); loop.runTicks(); return true;
       case F.ERROR: {
         let e: unknown;
         try { const d = decode(body); e = "value" in d ? d.value : new Error("an error in the worker"); } catch (x) { e = x; }
@@ -472,7 +512,22 @@ export class Worker extends EventEmitter {
     }, []);
   }
 
-  postMessage(value: unknown, transfer?: readonly unknown[]): void { this.#port?.postMessage(value, transfer); }
+  postMessage(value: unknown, transfer?: readonly unknown[]): void {
+    const port = this.#port;
+    if (!port) return;
+    if (this.#online) { port.postMessage(value, transfer); return; }
+    const body = encode(value, transfer ?? [], port);
+    const ids = sharedIds(body);
+    // A SharedArrayBuffer sent before the thread is online went by a BroadcastChannel the thread had not yet opened,
+    // and the thread would ask for it again by a frame this thread reads only in its event loop: but a sender often
+    // blocks in Atomics.wait at once (esbuild's synchronous API, Emscripten's and napi-rs's thread pools). So the
+    // thread's ONLINE is waited for here (it opens its channel before saying so), and the buffers are sent again.
+    if (ids.length > 0 && port._awaitFrameSync(F.ONLINE)) {
+      this.#online = true;
+      for (const id of ids) { const sab = shared.out.get(id); if (sab) shared.bc?.postMessage({ id, sab }); }
+    }
+    port._send(F.MESSAGE, body);
+  }
   terminate(cb?: (err: Error | null, code?: number) => void): Promise<number | undefined> {
     if (this.#exitCode !== null) { if (cb) cb(null, this.#exitCode); return Promise.resolve(undefined); }
     const done = new Promise<number>((resolve) => this.#ending.push(resolve));

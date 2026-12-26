@@ -1,7 +1,8 @@
 // node:tls: a TLS client of our own (tls/engine.ts: TLS 1.3 and 1.2, ECDHE and AEAD only) over the
 // runtime's net.Socket (the Net module's TCP, through the relay helper, or a Unix socket) or any duplex stream a
 // program gives it, with the server's chain checked against the system's roots (tls/x509.ts) and its name against
-// the host's, as Node does. Nothing outside connects in, so there is no server (createServer says so).
+// the host's, as Node does. And a server of our own (tls/server.ts) for programs here to connect to: tls.Server and
+// createServer, and the TLS half of https.createServer and http2.createSecureServer. Nothing outside OSSys connects in.
 import { argType, nodeError } from "../errors.ts";
 import { loop } from "../loop.ts";
 import { sys } from "../sys.ts";
@@ -11,10 +12,12 @@ import { createPrivateKey, type KeyObject } from "./crypto/keys.ts";
 import * as A from "./crypto/asn1.ts";
 import { legacyObject, X509Certificate } from "./crypto/x509.ts";
 import { isIP } from "./netcore.ts";
-import { connect as netConnect, Socket } from "./net.ts";
+import { EventEmitter } from "./events.ts";
+import { connect as netConnect, Server as NetServer, Socket } from "./net.ts";
 import { processObject } from "./process.ts";
 import type { Duplex } from "./stream.ts";
-import { GROUPS, groupId, schemeText, SUITES, TlsClient, versionName, type Suite, type TlsError } from "./tls/engine.ts";
+import { GROUPS, groupId, schemeText, SUITES, TlsClient, TlsError, versionName, type Suite } from "./tls/engine.ts";
+import { TlsServer, type Identity } from "./tls/server.ts";
 import { hostMatches, ipOf, parseCert, TrustStore, verifyChain, type Cert, type VerifyResult } from "./tls/x509.ts";
 
 type Cb = (err?: Error | null) => void;
@@ -186,6 +189,9 @@ export interface TlsConnectOptions extends SecureOptions {
   host?: string; port?: number | string; path?: string; socket?: Duplex; servername?: string; ALPNProtocols?: unknown; rejectUnauthorized?: boolean;
   checkServerIdentity?: (host: string, cert: object) => Error | undefined; secureContext?: SecureContext; timeout?: number; session?: unknown;
   allowHalfOpen?: boolean; signal?: AbortSignal; family?: number; localAddress?: string; lookup?: unknown; isServer?: boolean;
+  /** (A server's socket.) */
+  server?: EventEmitter; requestCert?: boolean; SNICallback?: (servername: string, cb: (err: Error | null, ctx?: SecureContext) => void) => void;
+  ALPNCallback?: (o: { servername: string | undefined; protocols: string[] }) => string | undefined;
 }
 type Raw = Duplex & Partial<Pick<Socket, "setTimeout" | "setNoDelay" | "setKeepAlive" | "ref" | "unref" | "remoteAddress" | "remotePort" | "remoteFamily" | "localAddress" | "localPort" | "localFamily" | "connecting" | "bytesWritten">>;
 
@@ -217,7 +223,8 @@ export class TLSSocket extends Socket {
   servername: string | false = false;
   _secureEstablished = false;
   #raw: Raw | null = null;
-  #engine: TlsClient | null = null;
+  #engine: TlsClient | TlsServer | null = null;
+  readonly #server: boolean;
   #ctx: SecureContext;
   #o: TlsConnectOptions;
   #hostname = "localhost";
@@ -233,7 +240,8 @@ export class TLSSocket extends Socket {
 
   constructor(socket?: Duplex | null, options: TlsConnectOptions = {}) {
     super({ allowHalfOpen: options.allowHalfOpen ?? false });
-    if (options.isServer) throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "A TLS server socket is not available in OSSys's Node: nothing outside connects in");
+    this.#server = !!options.isServer;
+    if (this.#server && options.ALPNCallback && options.ALPNProtocols) throw nodeError("ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS", "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive", TypeError);
     this.#o = options;
     this.#ctx = options.secureContext instanceof SecureContext ? options.secureContext : new SecureContext(options);
     this.connecting = true;
@@ -249,6 +257,8 @@ export class TLSSocket extends Socket {
     raw.on("close", () => { if (!this.destroyed) { if (!this.#ended && this._secureEstablished) { this.#ended = true; this.push(null); } this.destroy(); } });
     raw.on("timeout", () => this.emit("timeout"));
     if (raw.connecting) raw.once("connect", () => { this.#copyAddresses(); if (this.#ownRaw) this.emit("connect"); this._start(); });
+    // (A server's engine is there before the client's first bytes can be.)
+    else if (this.#server) { this.#copyAddresses(); this._start(); }
     else { this.#copyAddresses(); loop.nextTick(() => this._start(), []); }
   }
   #copyAddresses(): void {
@@ -261,6 +271,7 @@ export class TLSSocket extends Socket {
     if (this.#started || this.destroyed || !this.#raw) return;
     this.#started = true;
     const o = this.#o, ctx = this.#ctx;
+    if (this.#server) { this.#startServer(); return; }
     const host = o.host ?? (this.#raw as { _host?: string })._host ?? "localhost";
     this.#hostname = o.servername || host || "localhost";
     const sni = o.servername === "" ? undefined : o.servername ?? (isIP(host) ? undefined : host);
@@ -282,11 +293,62 @@ export class TLSSocket extends Socket {
     });
     this.#engine.start();
   }
+  #startServer(): void {
+    const o = this.#o, ctx = this.#ctx;
+    const own = (c: SecureContext | undefined): Identity | null => c?._client ?? null;
+    const alpn = alpnList(o.ALPNProtocols);
+    this.#engine = new TlsServer({
+      minVersion: ctx._min, maxVersion: ctx._max, suites: ctx._suites, groups: ctx._groups, requestCert: !!o.requestCert,
+      identity: (name, done) => {
+        if (name) this.servername = name;
+        if (!name || !o.SNICallback) { done(own(ctx)); return; }
+        o.SNICallback(name, (err, chosen) => {
+          const c = chosen === undefined || chosen === null ? ctx : chosen instanceof SecureContext ? chosen : new SecureContext(chosen as SecureOptions);
+          done(own(c) ?? own(ctx), err ?? undefined);
+        });
+      },
+      alpn: o.ALPNCallback
+        ? (protocols, servername) => o.ALPNCallback!({ servername: servername ?? undefined, protocols })
+        : alpn ? (protocols) => alpn.find((p) => protocols.includes(p)) : undefined,
+    }, {
+      send: (b) => { const cb = this.#sendCb; this.#sendCb = null; if (this.#raw && !this.#raw.destroyed) this.#raw.write(b, cb ?? undefined); else cb?.(); },
+      data: (b) => {
+        this.bytesRead += b.length;
+        if (!this.push(Buffer.from(b.buffer as ArrayBuffer, b.byteOffset, b.length)) && !this.#rawPaused) { this.#rawPaused = true; this.#raw?.pause(); }
+      },
+      handshake: () => this.#secure(),
+      close: () => { if (!this.#ended) { this.#ended = true; this.push(null); if (!this.allowHalfOpen && !this.writableEnded) this.end(); } },
+      error: (e: TlsError) => this.destroy(e),
+      keylog: (line) => { if (this.listenerCount("keylog")) this.emit("keylog", Buffer.from(line)); },
+    });
+  }
+  /** A server's end of the handshake: the client's certificate checked if it was asked for, then 'secure'. */
+  #secureServer(): void {
+    const e = this.#engine!, o = this.#o;
+    if (o.requestCert) {
+      if (e.peerCerts.length) {
+        this.#verified = verifyChain(e.peerCerts, this.#ctx._store ?? defaultTrust());
+        if (this.#verified.error) this.authorizationError = this.#verified.error.code;
+      } else this.authorizationError = "UNABLE_TO_GET_ISSUER_CERT";
+      this.authorized = this.authorizationError === null;
+      if (!this.authorized && o.rejectUnauthorized !== false) {
+        const err = e.peerCerts.length ? Object.assign(new Error(this.#verified!.error!.message), { code: this.authorizationError }) : new TlsError("peer did not return a certificate");
+        this.destroy(err);
+        return;
+      }
+    }
+    this.emit("secure");
+    if (this.destroyed) return;
+    const queued = this.#queued.splice(0);
+    for (const q of queued) this.#send(q.chunk, q.cb);
+    if (this.#finalCb) { const cb = this.#finalCb; this.#finalCb = null; this._final(cb); }
+  }
   #secure(): void {
     const e = this.#engine!, o = this.#o;
     this.connecting = false;
     this._secureEstablished = true;
     this.alpnProtocol = e.alpn ?? false;
+    if (this.#server) { this.#secureServer(); return; }
     // The server's chain, then its name, as Node checks them.
     this.#verified = verifyChain(e.peerCerts, this.#ctx._store ?? defaultTrust());
     let err: Error | undefined;
@@ -305,7 +367,8 @@ export class TLSSocket extends Socket {
   }
   #rawEnd(): void {
     if (!this._secureEstablished) {
-      const err = Object.assign(new Error("Client network socket disconnected before secure TLS connection was established"), { code: "ECONNRESET", host: this.#o.host, port: this.#o.port });
+      const err = this.#server ? Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })
+        : Object.assign(new Error("Client network socket disconnected before secure TLS connection was established"), { code: "ECONNRESET", host: this.#o.host, port: this.#o.port });
       this.destroy(err);
       return;
     }
@@ -376,11 +439,12 @@ export class TLSSocket extends Socket {
     return objs[0]!;
   }
   getPeerX509Certificate(): X509Certificate | undefined { const c = this.#engine?.peerCerts[0]; return c ? X509Certificate._of(c) : undefined; }
+  #ownLeaf(): Uint8Array | undefined { const e = this.#engine; return e instanceof TlsServer ? e.identity?.chain[0] : this.#ctx._client?.chain[0]; }
   getCertificate(): Record<string, unknown> | null {
-    const c = this.#ctx._client?.chain[0];
+    const c = this.#ownLeaf();
     return c && this.#engine?.certSent ? legacyObject(parseCert(c)) : null;
   }
-  getX509Certificate(): X509Certificate | undefined { const c = this.#ctx._client?.chain[0]; return c ? X509Certificate._of(parseCert(c)) : undefined; }
+  getX509Certificate(): X509Certificate | undefined { const c = this.#ownLeaf(); return c ? X509Certificate._of(parseCert(c)) : undefined; }
   getProtocol(): string | null { return this.#engine?.version ? versionName(this.#engine.version) : null; }
   getCipher(): { name: string; standardName: string; version: string } | null {
     const s = this.#engine?.suite;
@@ -390,7 +454,7 @@ export class TLSSocket extends Socket {
     const g = GROUPS[this.#engine?.group ?? 0];
     return g ? { type: "ECDH", name: g.name, size: g.size } : {};
   }
-  getSharedSigalgs(): string[] { const p = this.#engine?.peerScheme; return p ? [schemeText(p)] : []; }
+  getSharedSigalgs(): string[] { const e = this.#engine; const p = e instanceof TlsServer ? e.ownScheme : e?.peerScheme; return p ? [schemeText(p)] : []; }
   getFinished(): Buffer | undefined { const f = this.#engine?.finished; return f ? Buffer.from(f) : undefined; }
   getPeerFinished(): Buffer | undefined { const f = this.#engine?.peerFinished; return f ? Buffer.from(f) : undefined; }
   exportKeyingMaterial(length: number, label: string, context?: Uint8Array): Buffer {
@@ -448,13 +512,82 @@ export function connect(...args: unknown[]): TLSSocket {
   return t;
 }
 
+// ---- servers ----
+export interface TlsServerOptions extends SecureOptions {
+  requestCert?: boolean; rejectUnauthorized?: boolean; ALPNProtocols?: unknown; ALPNCallback?: TlsConnectOptions["ALPNCallback"];
+  SNICallback?: TlsConnectOptions["SNICallback"]; handshakeTimeout?: number; secureContext?: SecureContext; allowHalfOpen?: boolean; pauseOnConnect?: boolean;
+}
+/**
+ * The TLS of a server (tls.Server, https.Server, http2's secure server): its context, the contexts added for names, and
+ * the wrapping of each connection in a server's TLSSocket. Errors before the handshake ends are the server's
+ * 'tlsClientError'; `onSecure` is given each socket once it is secure.
+ */
+export class ServerTls {
+  ctx: SecureContext;
+  readonly o: TlsServerOptions;
+  readonly #names: [RegExp, SecureContext][] = [];
+  constructor(options: TlsServerOptions, alpnDefault?: string[]) {
+    this.o = { ...options };
+    if (alpnDefault && this.o.ALPNProtocols === undefined && !this.o.ALPNCallback) this.o.ALPNProtocols = alpnDefault;
+    if (this.o.ALPNCallback && this.o.ALPNProtocols !== undefined) throw nodeError("ERR_TLS_ALPN_CALLBACK_WITH_PROTOCOLS", "The ALPNCallback and ALPNProtocols TLS options are mutually exclusive", TypeError);
+    this.ctx = options.secureContext instanceof SecureContext ? options.secureContext : new SecureContext(options);
+  }
+  addContext(hostname: string, context: SecureOptions | SecureContext): void {
+    if (typeof hostname !== "string") throw argType("hostname", "of type string", hostname);
+    const re = new RegExp(`^${hostname.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^.]*")}$`, "i");
+    this.#names.push([re, context instanceof SecureContext ? context : new SecureContext(context)]);
+  }
+  setSecureContext(options: SecureOptions): void { this.ctx = new SecureContext(options); }
+  wrap(server: EventEmitter, raw: Socket, onSecure: (t: TLSSocket) => void): TLSSocket {
+    const o = this.o;
+    const sni = o.SNICallback ?? ((name: string, cb: (err: Error | null, ctx?: SecureContext) => void) => {
+      // (The context added last for a name it matches wins, as Node's.)
+      for (let i = this.#names.length - 1; i >= 0; i--) if (this.#names[i]![0].test(name)) { cb(null, this.#names[i]![1]); return; }
+      cb(null, undefined);
+    });
+    const t = new TLSSocket(raw, {
+      isServer: true, server, secureContext: this.ctx, requestCert: !!o.requestCert, rejectUnauthorized: o.rejectUnauthorized ?? true,
+      ALPNProtocols: o.ALPNProtocols, ALPNCallback: o.ALPNCallback, SNICallback: sni, allowHalfOpen: o.allowHalfOpen ?? false,
+    });
+    let secure = false;
+    const timer = (o.handshakeTimeout ?? 120000) > 0 ? loop.timer(() => {
+      if (secure || t.destroyed) return;
+      t.destroy(nodeError("ERR_TLS_HANDSHAKE_TIMEOUT", "TLS handshake timeout"));
+    }, o.handshakeTimeout ?? 120000, [], false).unref() : null;
+    if (server.listenerCount("keylog")) t.on("keylog", (line: Uint8Array) => server.emit("keylog", line, t));
+    t.on("error", (e: Error) => {
+      if (secure) return;
+      if (timer) loop.clearTimer(timer);
+      if (server.listenerCount("tlsClientError")) server.emit("tlsClientError", e, t);
+    });
+    t.on("secure", () => { secure = true; if (timer) loop.clearTimer(timer); onSecure(t); });
+    return t;
+  }
+}
+
+/** tls.Server: a net.Server whose connections are TLS, given to 'secureConnection' once secure. */
+export class Server extends NetServer {
+  readonly _tls: ServerTls;
+  constructor(options?: TlsServerOptions | ((s: TLSSocket) => void), listener?: (s: TLSSocket) => void) {
+    if (typeof options === "function") { listener = options; options = {}; }
+    const o = options ?? {};
+    super({ allowHalfOpen: o.allowHalfOpen ?? false, pauseOnConnect: o.pauseOnConnect ?? false });
+    this._tls = new ServerTls(o);
+    if (listener) this.on("secureConnection", listener);
+    this.on("connection", (raw: Socket) => this._tls.wrap(this, raw, (t) => this.emit("secureConnection", t)));
+  }
+  addContext(hostname: string, context: SecureOptions | SecureContext): void { this._tls.addContext(hostname, context); }
+  setSecureContext(options: SecureOptions): void { this._tls.setSecureContext(options); }
+  getTicketKeys(): Buffer { return Buffer.alloc(48); }
+  setTicketKeys(keys: Uint8Array): void { if (!ArrayBuffer.isView(keys) || keys.byteLength !== 48) throw nodeError("ERR_INVALID_ARG_VALUE", "Session ticket keys must be a 48-byte buffer", TypeError); }
+}
+export function createServer(options?: TlsServerOptions | ((s: TLSSocket) => void), listener?: (s: TLSSocket) => void): Server { return new Server(options, listener); }
+
 // ---- the module ----
 const api: Record<string, unknown> = {};
 export function makeTls(): Record<string, unknown> {
   Object.assign(api, {
-    TLSSocket, connect, createSecureContext, SecureContext, checkServerIdentity,
-    createServer: () => { throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "tls.createServer is not available in OSSys's Node: nothing outside connects in"); },
-    Server: class { constructor() { throw nodeError("ERR_OSSYS_NOT_SUPPORTED", "tls.Server is not available in OSSys's Node: nothing outside connects in"); } },
+    TLSSocket, connect, createSecureContext, SecureContext, checkServerIdentity, createServer, Server,
     getCiphers: () => ["aes128-gcm-sha256", "aes256-gcm-sha384", "chacha20-poly1305", "ecdhe-ecdsa-aes128-gcm-sha256", "ecdhe-ecdsa-aes256-gcm-sha384", "ecdhe-ecdsa-chacha20-poly1305", "ecdhe-rsa-aes128-gcm-sha256", "ecdhe-rsa-aes256-gcm-sha384", "ecdhe-rsa-chacha20-poly1305", "tls_aes_128_gcm_sha256", "tls_aes_256_gcm_sha384", "tls_chacha20_poly1305_sha256"],
     getCACertificates: (type = "default") => {
       if (type === "default") return defaultCertificates();

@@ -21,14 +21,15 @@ export function kindOf(path: string): Kind {
 export function forgetKinds(): void { kinds.clear(); packages.clear(); }
 
 export function readText(path: string): string {
-  if (/\.[mc]?ts$/.test(path)) {
-    // TypeScript, as Node 24 runs it: types stripped, but not under node_modules.
-    if (path.includes("/node_modules/")) throw nodeError("ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING", `Stripping types is currently unsupported for files under node_modules, for "file://${path}"`);
-    return stripTypes(readRaw(path));
-  }
+  if (/\.[mc]?ts$/.test(path)) return stripText(path, readRaw(path));
   return readRaw(path);
 }
-function readRaw(path: string): string {
+/** TypeScript, as Node 24 runs it: types stripped, but not under node_modules. */
+export function stripText(path: string, source: string): string {
+  if (path.includes("/node_modules/")) throw nodeError("ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING", `Stripping types is currently unsupported for files under node_modules, for "file://${path}"`);
+  return stripTypes(source);
+}
+export function readRaw(path: string): string {
   const s = sys();
   const f = s.root.openAt(s.walk(path), 1 /* read */, 0);
   if (!f.ok) throw Object.assign(new Error(`ENOENT: no such file or directory, open '${path}'`), { code: "ENOENT", errno: -2, syscall: "open", path });
@@ -69,6 +70,32 @@ export function addonError(file: string): Error {
   }
   const why = what === "not there" ? "no such file" : what.startsWith("a native addon") ? `${what}, and OSSys's Node runs in a browser, where native machine code cannot be loaded: use the package's WebAssembly or pure JavaScript build if it has one` : what;
   return Object.assign(nodeError("ERR_DLOPEN_FAILED", `Cannot load ${file}: ${why}`), { path: file });
+}
+
+/** Where the help page for Node programs is (esbuild, Vite, tsx, images). */
+export const NODE_HELP = "/apps/Docs/Node.html";
+
+/**
+ * Packages known not to run in OSSys's Node, refused when their first file is loaded, with what to use instead, rather
+ * than left to fail later or wait for ever. sharp's WebAssembly build loads, but its first operation waits for ever:
+ * its thread pool posts a shared WebAssembly.Memory and a WebAssembly.Module, which our threads cannot yet carry
+ * (`docs/ref/node.md`). Refused at load, a package that tries sharp and falls back (many do) falls back.
+ */
+export function refusedPackage(file: string): Error | null {
+  if (!file.includes("/node_modules/sharp/") || !/\/node_modules\/sharp\/(lib|dist)\/[^/]+$/.test(file)) return null;
+  return Object.assign(nodeError("ERR_OSSYS_NOT_SUPPORTED", `sharp does not run in OSSys's Node yet: its WebAssembly build needs threads that share WebAssembly memory, which OSSys's Node cannot yet give it. For images use jimp (JavaScript) or the @jsquash packages (WebAssembly): see ${NODE_HELP}`), { path: file });
+}
+
+/** A line or two after an error nothing caught, when it is one OSSys can say more about (printed before Node's version). */
+export function hintFor(e: unknown): string {
+  if (!(e instanceof Error) || typeof e.message !== "string") return "";
+  if (/^Unsupported platform: \S+ wasm32\b/.test(e.message) && /\/node_modules\/esbuild\//.test(e.stack ?? "")) {
+    const dir = /(\/\S*?\/node_modules\/esbuild)\//.exec(e.stack ?? "")?.[1];
+    let version = "";
+    try { const v = dir ? readPackage(dir)?.raw.version : undefined; if (typeof v === "string") version = `@${v}`; } catch { /* none */ }
+    return `\nesbuild's native programs do not run in OSSys; its WebAssembly build, esbuild-wasm, does the same work. Add\n  "overrides": { "esbuild": "npm:esbuild-wasm${version}" }\nto package.json and install again (for esbuild as your own dependency: npm install esbuild@npm:esbuild-wasm${version}). See ${NODE_HELP}\n`;
+  }
+  return "";
 }
 
 /** A file's real path (links followed), as Node keys modules by. */

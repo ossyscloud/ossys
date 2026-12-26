@@ -218,6 +218,9 @@ class PipeWritable extends Writable {
   }
   _final(cb: Cb): void { this.#drop(); cb(); }
   _destroy(err: Error | null, cb: Cb): void { this.#out.clear(); this.#drop(); cb(err); }
+  /** As a pipe's handle in Node: writes still waiting for room keep the process alive only while ref'ed. */
+  ref(): this { this.#out.setRef(true); return this; }
+  unref(): this { this.#out.setRef(false); return this; }
   #drop(): void { if (!this.#dropped) { this.#dropped = true; try { this.desc.drop(); } catch { /* gone */ } } }
 }
 

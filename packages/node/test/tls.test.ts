@@ -14,7 +14,11 @@ import { FsOpenFlags } from "../../abi/src/index.ts";
 import { NodeRelay } from "../../modules/src/node/relay.ts";
 import { bootStack, type Stack } from "../../personalities/test/stack.ts";
 import { NODE_STUB } from "../src/stub.ts";
-import { EKU_SERVER, makeCert, type Made } from "./tls-certs.ts";
+import { duplexPair } from "node:stream";
+import { EKU_CLIENT, EKU_SERVER, makeCert, type Made } from "./tls-certs.ts";
+import { createPrivateKey } from "../src/lib/crypto/keys.ts";
+import { SUITES } from "../src/lib/tls/engine.ts";
+import { TlsServer, type ServerOptions } from "../src/lib/tls/server.ts";
 
 const out = new URL("../../../.cache/ports/out/", import.meta.url);
 const ready = existsSync(new URL("bin/bash", out));
@@ -232,4 +236,131 @@ describe.skipIf(!ready)("the Node personality's TLS", () => {
     `, { port });
     expect(got).toEqual([{ status: 200, body: { url: "/a?b=1", tls: "TLSv1.3" }, proto: "TLSv1.3", authorized: true }]);
   }, 120_000);
+
+  it("serves TLS itself: tls.createServer with names and a client certificate, https.createServer for https.get and fetch, http2.createSecureServer", async () => {
+    const other = makeCert({ cn: "other.test", issuer: ca, dns: ["other.test"], keyType: "ed25519" });
+    const srv = leaf({ keyType: "rsa" });
+    await put("home/srv.pem", srv.cert); await put("home/srv.key", srv.keyPem);
+    await put("home/other.pem", other.cert); await put("home/other.key", other.keyPem);
+    await s.run("*set NODE_EXTRA_CA_CERTS /home/ca.pem");
+    const got = await node("serve", `
+      const tls = require("tls"), https = require("https"), http2 = require("http2"), fs = require("fs");
+      const f = (n) => fs.readFileSync("/home/" + n);
+      const ca = f("ca.pem");
+      const srv = tls.createServer({ cert: f("srv.pem"), key: f("srv.key"), ALPNProtocols: ["b", "a"], requestCert: true, rejectUnauthorized: false, ca: f("client.pem") }, (s) => {
+        s.on("data", (d) => s.end(d.toString().toUpperCase() + " " + s.getProtocol() + " " + s.alpnProtocol + " " + (s.servername || "-") + " " + (s.getPeerCertificate().subject?.CN || "-")));
+      });
+      srv.addContext("other.test", { cert: f("other.pem"), key: f("other.key") });
+      const ask = (o) => new Promise((resolve) => {
+        const c = tls.connect({ port: srv.address().port, host: "127.0.0.1", ca, ...o }, () => {
+          let t = ""; c.setEncoding("utf8"); c.on("data", (d) => t += d); c.on("end", () => resolve(t + " " + c.getPeerCertificate().subject.CN + " " + c.authorized));
+          c.write("hi");
+        });
+        c.on("error", (e) => resolve("error " + e.code));
+      });
+      srv.listen(0, async () => {
+        p(await ask({ servername: "localhost", ALPNProtocols: ["a", "b"] }));
+        p(await ask({ servername: "other.test", maxVersion: "TLSv1.2", cert: f("client.pem"), key: f("client.key") }));
+        p(await ask({ servername: "localhost", ca: f("other.pem") }));
+        srv.close();
+        const hs = https.createServer({ cert: f("srv.pem"), key: f("srv.key") }, (req, res) => res.end(req.method + " " + req.url + " " + req.socket.encrypted + " " + req.socket.alpnProtocol));
+        hs.listen(0, "127.0.0.1", async () => {
+          const port = hs.address().port;
+          p(await new Promise((resolve) => https.get("https://localhost:" + port + "/x?y", (res) => { let b = ""; res.on("data", (d) => b += d); res.on("end", () => resolve(res.statusCode + " " + b)); }).on("error", (e) => resolve("error " + e.message))));
+          const r = await fetch("https://127.0.0.1:" + port + "/f", { method: "POST", body: "z" }).catch((e) => ({ status: "error " + (e.cause?.message ?? e.message), text: () => "" }));
+          p(r.status + " " + await r.text());
+          hs.close();
+          const h2 = http2.createSecureServer({ cert: f("srv.pem"), key: f("srv.key"), allowHTTP1: true }, (req, res) => res.end("v" + req.httpVersion + " " + req.url));
+          h2.listen(0, () => {
+            const port = h2.address().port;
+            const session = http2.connect("https://localhost:" + port, { ca });
+            const st = session.request({ ":path": "/two" });
+            let b = ""; st.setEncoding("utf8"); st.on("data", (d) => b += d);
+            st.on("end", () => {
+              p(b + " " + session.alpnProtocol);
+              session.close();
+              https.get({ host: "localhost", port, path: "/one", ca }, (res) => { let t = ""; res.on("data", (d) => t += d); res.on("end", () => { p(t); h2.close(); }); });
+            });
+          });
+        });
+      });
+    `, {});
+    await s.run("*unset NODE_EXTRA_CA_CERTS");
+    expect(got).toEqual([
+      // (The server's order chooses, as OpenSSL's does; https.get offers no ALPN, as Node's does not.)
+      "HI TLSv1.3 b localhost - localhost true",
+      "HI TLSv1.2 false other.test ossys-client other.test true",
+      "error UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+      "200 GET /x?y true false",
+      "200 POST /f true false",
+      "v2.0 /two h2",
+      "v1.1 /one",
+    ]);
+  }, 180_000);
+});
+
+// The server's engine alone, against the host's OpenSSL as client over a pair of streams: every suite, both versions,
+// a retried hello, ALPN, a client certificate, and what OpenSSL says of what is refused.
+describe("the Node personality's TLS server engine, against the host's OpenSSL", () => {
+  const ca = makeCert({ cn: "Engine CA", ca: true, keyType: "ec", keyUsage: 0x0600 });
+  const ids: Record<string, Made> = {
+    rsa: makeCert({ cn: "localhost", issuer: ca, dns: ["localhost"], eku: [EKU_SERVER] }),
+    ec: makeCert({ cn: "localhost", issuer: ca, dns: ["localhost"], eku: [EKU_SERVER], keyType: "ec" }),
+    ed: makeCert({ cn: "localhost", issuer: ca, dns: ["localhost"], eku: [EKU_SERVER], keyType: "ed25519" }),
+  };
+  const client = makeCert({ cn: "engine-client", issuer: ca, keyType: "ec", eku: [EKU_CLIENT] });
+  async function talk(id: Made, server: Partial<ServerOptions>, o: tls.ConnectionOptions): Promise<Record<string, unknown>> {
+    const [a, b] = duplexPair();
+    const key = createPrivateKey(id.keyPem);
+    let engineError = "";
+    const engine: TlsServer = new TlsServer({ minVersion: 0x0303, maxVersion: 0x0304, suites: SUITES, identity: (_n, done) => done({ chain: [id.der], key }), ...server }, {
+      send: (bytes) => { a.write(bytes); }, data: (d) => engine.write(new TextEncoder().encode(new TextDecoder().decode(d).toUpperCase())),
+      handshake: () => {}, close: () => engine.close(), error: (e) => { engineError = e.message; a.end(); },
+    });
+    a.on("data", (d: Buffer) => engine.receive(new Uint8Array(d)));
+    a.on("error", () => {});
+    return new Promise((resolve) => {
+      const sock = tls.connect({ socket: b, servername: "localhost", ca: ca.cert, ...o }, () => {
+        sock.once("data", (d: Buffer) => {
+          resolve({ v: sock.getProtocol(), cipher: sock.getCipher().name, alpn: sock.alpnProtocol, ok: sock.authorized, kx: (sock.getEphemeralKeyInfo() as { name?: string } | null)?.name, reply: d.toString(), peer: engine.peerCerts.length ? JSON.stringify(engine.peerCerts[0]!.subject) : null, sni: engine.servername });
+          sock.end();
+        });
+        sock.write("hello");
+      });
+      sock.on("error", (e: Error & { code?: string }) => resolve({ error: e.code, engine: engineError }));
+    });
+  }
+  it("handshakes with OpenSSL: TLS 1.3 and 1.2, every suite, RSA, ECDSA and Ed25519 keys, a retried hello, ALPN and a client certificate", async () => {
+    const got = [
+      await talk(ids.rsa!, {}, { ciphers: "TLS_AES_128_GCM_SHA256" }),
+      await talk(ids.ec!, {}, { ciphers: "TLS_CHACHA20_POLY1305_SHA256" }),
+      await talk(ids.ed!, { groups: [0x0017] }, {}),
+      await talk(ids.rsa!, { alpn: (offered) => (offered.includes("h2") ? "h2" : undefined) }, { ALPNProtocols: ["h2", "http/1.1"], ecdhCurve: "P-384" }),
+      await talk(ids.ec!, { requestCert: true }, { cert: client.cert, key: client.keyPem }),
+      await talk(ids.rsa!, {}, { maxVersion: "TLSv1.2", ciphers: "ECDHE-RSA-AES256-GCM-SHA384" }),
+      await talk(ids.rsa!, {}, { maxVersion: "TLSv1.2", ciphers: "ECDHE-RSA-CHACHA20-POLY1305" }),
+      await talk(ids.ec!, { requestCert: true }, { maxVersion: "TLSv1.2", ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256", cert: client.cert, key: client.keyPem }),
+    ];
+    const ok = (v: string, cipher: string, kx: string, extra: Record<string, unknown> = {}) => ({ v, cipher, alpn: false, ok: true, kx, reply: "HELLO", peer: null, sni: "localhost", ...extra });
+    expect(got).toEqual([
+      ok("TLSv1.3", "TLS_AES_128_GCM_SHA256", "X25519"),
+      ok("TLSv1.3", "TLS_CHACHA20_POLY1305_SHA256", "X25519"),
+      ok("TLSv1.3", "TLS_AES_256_GCM_SHA384", "prime256v1"),
+      ok("TLSv1.3", "TLS_AES_256_GCM_SHA384", "secp384r1", { alpn: "h2" }),
+      ok("TLSv1.3", "TLS_AES_256_GCM_SHA384", "X25519", { peer: expect.stringContaining("engine-client") }),
+      ok("TLSv1.2", "ECDHE-RSA-AES256-GCM-SHA384", "X25519"),
+      ok("TLSv1.2", "ECDHE-RSA-CHACHA20-POLY1305", "X25519"),
+      ok("TLSv1.2", "ECDHE-ECDSA-AES128-GCM-SHA256", "X25519", { peer: expect.stringContaining("engine-client") }),
+    ]);
+  }, 60_000);
+  it("refuses as a server should, and OpenSSL hears the alert", async () => {
+    const got = [
+      await talk(ids.rsa!, { minVersion: 0x0304 }, { maxVersion: "TLSv1.2" }),
+      await talk(ids.rsa!, { alpn: () => undefined }, { ALPNProtocols: ["spdy/1"] }),
+      await talk(ids.ec!, {}, { maxVersion: "TLSv1.2", ciphers: "ECDHE-RSA-AES128-GCM-SHA256" }),
+      await talk(ids.rsa!, { identity: (_n, done) => done(null) }, {}),
+    ];
+    // (OpenSSL 3 names a handshake failure's alert "SSL/TLS" where older ones said "SSLV3".)
+    expect(got.map((g) => String(g.error).replace("SSL/TLS", "SSLV3"))).toEqual(["ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION", "ERR_SSL_TLSV1_ALERT_NO_APPLICATION_PROTOCOL", "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE", "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE"]);
+  }, 60_000);
 });

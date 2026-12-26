@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Node.js programs: esbuild, Vite, tsx and images</title></head>
+<body>
+<h1>Node.js programs: esbuild, Vite, tsx and images</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p>OSSys runs Node.js programs (<code>node</code>, <code>npm</code>, <code>npx</code>) in a browser, as WebAssembly
+and JavaScript. Packages written in JavaScript work as they do anywhere. A package that brings a native program
+(machine code for Linux, macOS or Windows) cannot run here: many have a WebAssembly build that can. This page says
+what to use for the commonest.</p>
+
+<h2>esbuild</h2>
+<p>esbuild's own package installs a native program, so <code>npm install esbuild</code>, and the install of any
+package that needs esbuild (Vite 7 and older, tsx, tsup and others), fails with <i>Unsupported platform: linux wasm32
+LE</i>. Its WebAssembly build, <code>esbuild-wasm</code>, does the same work, more slowly. Put it in esbuild's place
+with npm's <code>overrides</code> in your project's <code>package.json</code>, then install again:</p>
+<pre>"overrides": {
+  "esbuild": "npm:esbuild-wasm@0.28.2"
+}</pre>
+<p>(Any version of esbuild-wasm will do for a package that uses esbuild's API; the one the failing install names is
+the safest.) If esbuild is your own project's dependency rather than another package's, install it under its own name
+instead: <code>npm install esbuild@npm:esbuild-wasm</code>.</p>
+<p>Both esbuild's API (<code>build</code>, <code>transform</code>, <code>context</code>) and its synchronous forms
+(<code>buildSync</code>, <code>transformSync</code>) work. A project made this way and checked out on another computer
+still works there, with the slower package.</p>
+
+<h2>Vite</h2>
+<p>Vite 7 runs with two overrides: esbuild as above, and rollup's WebAssembly build:</p>
+<pre>"overrides": {
+  "esbuild": "npm:esbuild-wasm@0.28.2",
+  "rollup": "npm:@rollup/wasm-node@4"
+}</pre>
+<p><code>vite build</code> builds, and <code>vite</code> (the development server) serves and transforms your files. The
+server is reachable only from inside OSSys: from another program here (<code>curl</code>, WebDog, a test), not from the
+browser OSSys runs in. Vite 8 does not run yet (its bundler, rolldown, needs threads that share WebAssembly memory).</p>
+
+<h2>TypeScript: node, tsx and tsc</h2>
+<p><code>node file.ts</code> runs TypeScript as Node 24 does, by removing the types: enums, namespaces and parameter
+properties are refused. <code>tsx</code> (with esbuild-wasm, as above) runs the rest, and path aliases from
+<code>tsconfig.json</code>: <code>npx tsx file.ts</code>, or <code>node --import tsx file.ts</code>. TypeScript's own
+compiler, <code>tsc</code>, works up to TypeScript 5 (<code>npx -p typescript@5 tsc</code>): TypeScript 7 is a native
+program.</p>
+
+<h2>Images: sharp</h2>
+<p>sharp does not run in OSSys yet: its WebAssembly build needs threads that share WebAssembly memory. Requiring it
+fails at once with a message saying so (a package that tries sharp and falls back when it is missing falls back).
+Use instead:</p>
+<ul>
+<li><code>jimp</code>: written in JavaScript; reads and writes PNG, JPEG, BMP, GIF and TIFF, resizes, crops, rotates
+and filters. Slow on large images, fine for small ones.</li>
+<li>The <code>@jsquash</code> packages: the codecs of Squoosh as WebAssembly, without threads:
+<code>@jsquash/png</code>, <code>@jsquash/jpeg</code>, <code>@jsquash/webp</code>, <code>@jsquash/avif</code>,
+<code>@jsquash/resize</code> and <code>@jsquash/oxipng</code>. Each decodes to and encodes from plain pixel data, so
+they combine.</li>
+</ul>
+
+<h2>Other native packages</h2>
+<p>A package with a native addon (a <code>.node</code> file) fails plainly when it is loaded, naming the file. Most have
+an alternative in JavaScript or WebAssembly: <code>bcryptjs</code> for <code>bcrypt</code>, <code>sass</code> for
+<code>node-sass</code>, <code>@swc/wasm</code> for <code>@swc/core</code>.</p>
+</body>
+</html>

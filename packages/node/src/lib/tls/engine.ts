@@ -950,3 +950,9 @@ function chooseScheme(key: KeyObject, offered: number[], tls13: boolean): number
 /** A group's id from a name Node accepts in ecdhCurve ("X25519", "P-256", "prime256v1", "secp384r1"...). */
 export function groupId(name: string): number | undefined { return GROUP_IDS[name.trim().toLowerCase()]; }
 export const versionName = (v: number) => (v === 0x0304 ? "TLSv1.3" : v === 0x0303 ? "TLSv1.2" : "unknown");
+
+/** (For the server, tls/server.ts: the pieces of the protocol both ends share.) */
+export const shared = {
+  HRR_RANDOM, DOWNGRADE12, SCHEMES, schemeById, schemeList, chooseScheme, peerAlert, fail, cat, u8, u16, u24, vec8, vec16, vec24, ascii, equal, hex,
+  readExtensions, hmac, hashLen, hkdfExtract, hkdfExpand, expandLabel, digest, prf, seqBytes, keyLen, Reader, Protection,
+};
