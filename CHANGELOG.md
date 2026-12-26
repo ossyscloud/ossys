@@ -24,6 +24,7 @@ Not yet released. This section is not shown on the public page.
 - Sound from SDL programs and MS-DOS follows what happens on the screen more closely: the sound device holds about 20 ms of it, where it held 150 ms. MS-DOS programs play General MIDI music through FluidSynth.
 - WebDog seeks long videos at once, and plays AV1.
 - WebDog: videos wait for a click before playing with sound (a choice: `autoplay`).
+- Chat, a client for Mattermost: channels, direct messages and threads, live. It signs in with a personal access token or a password and code, and keeps neither once it quits.
 
 ## 1.4 (25 December 2026)
 

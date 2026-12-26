@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Chat: Mattermost</title></head>
+<body>
+<h1>Chat: Mattermost</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p><b>Chat</b> (in Apps &#9656; Internet) talks to a <b>Mattermost</b> server: its channels, direct messages and
+threads, live as they are written. It needs an account on a server, and one of the two ways in below. Nothing of
+your token or password is ever written down: it is kept in Chat's memory, and quitting Chat signs you out.</p>
+
+<h2 id="reach">Can Chat reach your server?</h2>
+<p>OSSys runs in a web page, and a web page may talk to a server of another site only if that server says it may.
+A Mattermost server says so only when its administrator has named the site in its settings. So there are two
+ways for Chat to reach a server:</p>
+<ol>
+<li><b>Through the browser</b>, when the server's administrator has added this OSSys's address to the setting
+<i>Allow Cross-origin Requests from</i> (<code>AllowCorsFrom</code>, in the System Console under Web Server). For
+signing in with a password the administrator must also add <code>Token</code> to <code>CorsExposedHeaders</code>.
+Most servers have neither: ask the administrator.</li>
+<li><b>Through the network helper</b>: the relay helper on your computer (<code>ossys-netd</code>), or the site's
+relay where OSSys is served behind a sign-in and your account is allowed networking. Through it any Mattermost
+server can be reached, whatever its settings. See Configure &#9656; Network.</li>
+</ol>
+<p>Chat tries the browser first, then the helper, and its status line says which it is using. When neither works it
+says so, and what the administrator can set. A server on a plain <code>http:</code> address can be reached only
+through the helper when OSSys itself is served over <code>https:</code>.</p>
+
+<h2>Signing in</h2>
+<p>Click Chat's icon, then <b>Sign in...</b>. Give the server's address (such as <code>chat.example.org</code>) and
+one of:</p>
+<ul>
+<li><b>A personal access token</b>, which you make in Mattermost (Profile &#9656; Security &#9656; Personal Access
+Tokens) and paste into the form. This works with every kind of server, including one where you normally sign in
+through your organisation's single sign-on, once its administrator has allowed personal access tokens and given
+you the right to make one.</li>
+<li><b>Your user name (or email address) and password</b>, and, if your account has multi-factor
+authentication, the six-figure code your authenticator app shows. Servers that sign in only through single
+sign-on do not take passwords: use a token there.</li>
+</ul>
+<p>Connection chooses Automatic (the browser, then the helper), Browser only or Network helper only. Chat
+remembers the server's address, your user name and these choices for next time; never the token or the password,
+which you give each time Chat starts.</p>
+
+<h2>Using it</h2>
+<ul>
+<li>The Chat window lists the team's channels: those with unread posts first, with their count, and <b>@n</b> for
+posts that mention you. With several teams, a choice along the top changes team. Type part of someone's user name
+in <b>Message</b> and press <b>Find</b> to start a direct conversation.</li>
+<li>A click on a channel opens it in a window of its own, newest posts at the bottom, kept up to date as posts
+arrive. Type in the field along the top and press Return to send. <b>Older</b> fetches earlier posts.</li>
+<li>A post's time opens its menu: <b>Reply in thread</b> (the thread opens in a window of its own, whose field
+replies in the thread), <b>React</b> (common emoji, or type a short name such as <code>tada</code>),
+<b>Edit...</b> and <b>Delete</b> (your own posts), and <b>Copy text</b>. A click on a reaction adds or takes away
+yours.</li>
+<li>Files dropped on a channel's window are sent, with whatever is typed in its field. A file in a post is saved by
+a click on its name. Chat never opens or runs a file it was sent.</li>
+<li><b>Pictures</b>: the server's own small copies of pictures posted are shown in a channel you have opened here
+before; the first time you open a channel they are not, until you press <b>Show pictures</b>. Pictures from other
+sites are never fetched: a link to one stays a link.</li>
+<li>A direct message, or a post that mentions you, in a channel whose window is not in front, gives a
+notification.</li>
+<li>Links in posts open in a tab of your browser. A link whose text is an address other than where it really leads
+shows the real address; a site's name written in look-alike letters of another script shows as the
+<code>xn--</code> name it really is.</li>
+</ul>
+
+<h2>What Chat does not do yet</h2>
+<p>Calls, interactive buttons of plugins and bots (such posts are shown as their text), search, drafts, scheduled
+posts, making or administering channels, custom status, the collapsed threads view, edit history, and being
+signed in to several servers at once. Signing in through your organisation's sign-in page (OAuth) or with a
+copied session cookie may come later.</p>
+
+<h2>If something goes wrong</h2>
+<ul>
+<li><i>Chat could not reach ...</i>: see <a href="#reach">Can Chat reach your server?</a> above. Start the network
+helper, or ask the administrator to allow this OSSys's address.</li>
+<li><i>The server took the password, but its answer did not let OSSys see the session</i>: the server allows this
+site but not the <code>Token</code> header. Use a personal access token, or the helper.</li>
+<li><i>The connection to the server was lost</i>: Chat tries again by itself (after 1 second, then longer, up to
+30 seconds) and fetches what it missed.</li>
+<li><i>The server no longer takes this sign-in</i>: the token was revoked or the session ended. Sign in
+again.</li>
+</ul>
+</body>
+</html>
