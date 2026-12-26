@@ -84,5 +84,14 @@
     "needs": [
       "ossys"
     ]
+  },
+  "ossys-bbc": {
+    "repository": "https://github.com/ossyscloud/ossys-bbc",
+    "commit": null,
+    "licence": "BSD-3-Clause",
+    "required": false,
+    "needs": [
+      "ossys"
+    ]
   }
 }

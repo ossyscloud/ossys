@@ -15,6 +15,7 @@ Not yet released. This section is not shown on the public page.
 - Linux X programs share the desktop's clipboard.
 - WebDog plays video and audio in pages.
 - WebDog: subgrid layout, `::part()` styling, and script animations that build on one another.
+- A BBC Micro, with your own ROMs (`!BBCMicro`): a start, as far as BASIC's prompt.
 
 ## 1.4 (25 December 2026)
 
