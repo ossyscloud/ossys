@@ -48,6 +48,7 @@ Not yet released. This section is not shown on the public page.
 - Edit's icon menu has Open..., and the BBC Micro's Insert... picks a disc image in the chooser.
 - LibreOffice's Writer, Calc and Impress open in windows on the desktop as Write, Sheets and Slides, where the optional office component is installed. Documents, spreadsheets and presentations open in them with a double-click, and a presentation's menu has View as PDF.
 - A file's menu can offer more ways to open it (`filer openwith`).
+- Linux programs use shared memory at about the speed of their own.
 
 ## 1.4 (25 December 2026)
 
