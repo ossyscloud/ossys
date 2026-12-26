@@ -75,7 +75,7 @@ export const CONFINABLE: Record<string, string[]> = {
     "queue-signal", "set-high-signals", "take-high-signal", "high-pending", "set-no-child-wait", "get-group", "set-group", "get-session", "new-session", "pipe",
     "socket-pair", "start", "start-child", "name-thread"],
   "ossys:desktop/wimp": ["create-canvas", "create-canvas-with", "create-box", "create-icon", "show-menu", "show-menu-at", "poll", "poll-input", "use-transfers",
-    "take-transfer", "answer-quit", "measure-text", "name-task", "get-option=theme.|personalities.", "claim-files"],
+    "take-transfer", "answer-quit", "measure-text", "name-task", "get-option=theme.|personalities.", "claim-files", "choose-file"],
   "ossys:audio/output": ["open-output", "tone", "master-volume", "master-muted", "status"],
   "ossys:net/local": ["listen@", "connect@", "bind-datagram@", "send-datagram@"],
   "ossys:fs/locks": ["new-owner"],
@@ -165,7 +165,7 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.3.0", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    title: "Personalities", version: "0.3.1", kind: "js", entry: "modules/personalities", isolation: "kernel",
     exports: ["ossys:system/personalities@0.3.0"], imports: ["ossys:fs/fileswitch@0.3"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },

@@ -950,6 +950,11 @@ export class Desktop {
         event.stopImmediatePropagation();
         return this.#send({ type: "key", id: this.#focused!, key: "Alt+t" });
       }
+      // (Escape in a viewer's toolbar field is the owner's too: the file chooser cancels with it, ADR 0139.)
+      if (focused?.el.dataset.kind === "icons" && event.key === "Escape" && event.target instanceof HTMLInputElement && event.target.closest(".toolbar") && !this.#menu) {
+        event.preventDefault();
+        return this.#send({ type: "key", id: this.#focused!, key: "Escape" });
+      }
       if (focused?.el.dataset.kind === "icons" && !(event.target instanceof HTMLInputElement)) {
         // In a directory viewer: Ctrl-A selects everything, Escape nothing, and F4 (open a terminal here) and F5 (refresh) are the owner's.
         if (this.#typeToFind(event, focused, this.#focused!)) return;
@@ -1773,8 +1778,10 @@ export class Desktop {
         const target = this.#typing;
         if (!target?.isConnected) return;
         // A terminal's keyboard is a hidden text area: what is typed goes to the terminal itself.
-        const terminal = this.#open.get(Number(target.closest<HTMLElement>(".window")?.dataset.window ?? -1))?.terminal;
+        const into = Number(target.closest<HTMLElement>(".window")?.dataset.window ?? -1), terminal = this.#open.get(into)?.terminal;
         if (terminal) return terminal.type(command.text);
+        // (Never into the system's directory windows, the file chooser among them (ADR 0139): no program types a path there.)
+        if (this.#owners.get(into)?.owner?.system && this.#open.get(into)?.el.dataset.kind === "icons") return;
         target.focus();
         document.execCommand("insertText", false, command.text);
         return;

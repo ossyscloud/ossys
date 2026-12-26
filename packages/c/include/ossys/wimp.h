@@ -32,5 +32,11 @@ ossys_desktop_menu_entry_t ossys_menu_entry(const char *text);
 /* A table row: a label with a value, a bar (0 to 100, -1 for none) and a short extra value; or a heading. */
 ossys_desktop_row_t ossys_row(const char *label, const char *value, int32_t bar, const char *extra);
 ossys_desktop_row_t ossys_heading(const char *label, const char *extra);
+/* Asks the user for a file of OSSys's own in the system's chooser (desktop 0.39.0): `title` says what for ("" or NULL:
+   "a file"), `start` the directory it opens at (NULL: home), `types` the extensions shown, with commas ("ssd,dsd"; NULL:
+   every file). The answer is an event of kind FILE_CHOSEN whose target is *id: its text the paths, one to a line, and
+   its index how many (0: cancelled). The request is open while its handle is held (drop it with ossys_drop once the
+   answer has come; dropping it sooner withdraws it). 0 if there is no chooser, or this program has one open already. */
+ossys_handle ossys_choose_file(const char *title, const char *start, const char *types, bool several, bool directory, uint32_t *id);
 
 #endif

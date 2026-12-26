@@ -26,6 +26,11 @@
           "event": "new"
         },
         {
+          "name": "open",
+          "text": "Open...",
+          "event": "open"
+        },
+        {
           "name": "quit",
           "text": "Quit",
           "submenu": "quit"
@@ -38,7 +43,7 @@
       "purpose": "Text editor",
       "author": "OSSys",
       "licence": "BSD-3-Clause",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "sprite": "!edit"
     },
     "quit": {

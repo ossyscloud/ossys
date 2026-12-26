@@ -17,7 +17,7 @@ program hears about what happened when it next calls poll(). An event is a dict:
              "box-choice", "file-offered", "quit-request", "save-typed", "pointer-down",
              "pointer-up", "pointer-move", "key-press", "window-resized", "form-button", "form-changed",
              "help", "document-link", "frame-state", "option-changed", "windows-changed",
-             "workspace-changed", or "none"
+             "workspace-changed", "file-chosen", or "none"
     target   the id of the window or icon it is about (win.id())
     button   1 select, 2 menu (there are two mouse buttons: no adjust)
     index    which item or menu entry, or -1
@@ -37,7 +37,7 @@ import _ossys
 
 import ossys
 
-__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_toolbar", "create_text", "create_icons", "create_save", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "watch_help", "type_text", "notify", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
+__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_toolbar", "create_text", "create_icons", "create_save", "choose_file", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "watch_help", "type_text", "notify", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
 
 # Events also include "hotkey" (a key kept for the system) for the system's own task.
 _NOTHING = {"kind": "none", "target": 0, "button": 0, "index": -1, "text": "", "shift": False, "x": 0, "y": 0}
@@ -94,6 +94,15 @@ def create_icons(title):
 def create_save(title, name, sprite="text"):
     """Opens a save box. The user drags its icon to a directory; item-sent then carries the path."""
     return _wimp().create_save(title, name, sprite)
+
+
+def choose_file(title="", start="", types=(), several=False, directory=False):
+    """Asks the user for a file of OSSys's own (or several, or a directory) in the system's chooser: title says what
+    for, start the directory it opens at (home if ""), types the extensions shown ("ssd", "dsd"; none: every file).
+    The answer is one file-chosen event whose target is the handle's id(): its text the paths, one to a line, its index
+    how many (0: cancelled). The request is open while the handle is: close it once the answer has come (closing it
+    sooner withdraws it). Raises ossys.Error ("invalid") if there is no chooser or one is open for this program."""
+    return _wimp().choose_file({"title": title, "start": start, "types": list(types), "several": bool(several), "directory": bool(directory)})
 
 
 def create_terminal(title, cols=80, rows=24):

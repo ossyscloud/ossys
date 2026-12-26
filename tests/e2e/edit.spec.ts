@@ -165,10 +165,17 @@ test("Unsaved changes: a star in front of the title, gone when undone back to wh
   await expect(box(page).locator(".title")).toHaveText("Message from Edit");
   await box(page).locator("button", { hasText: "Discard" }).click();
   await expect(editor(page)).toHaveCount(0);
-  // The icon's menu (the Res file's): Info about Edit, and Quit, which with nothing unsaved ends it.
+  // The icon's menu (the Res file's): Info about Edit, Open... (the system's file chooser, ADR 0139: Escape cancels it),
+  // and Quit, which with nothing unsaved ends it.
   const icon = page.locator('#iconbar .icon[data-icon-name="Edit"]');
   await icon.click({ button: "right" });
-  await expect.poll(() => page.locator(".menu > .entry").evaluateAll((es) => es.map((e) => e.getAttribute("data-text")))).toEqual(["Info", "New document", "Quit"]);
+  await expect.poll(() => page.locator(".menu > .entry").evaluateAll((es) => es.map((e) => e.getAttribute("data-text")))).toEqual(["Info", "New document", "Open...", "Quit"]);
+  await page.locator('.menu .entry[data-text="Open..."]').click();
+  const chooser = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^Edit asks for files$/ }) });
+  await expect(chooser).toBeVisible({ timeout: 20_000 });
+  await page.keyboard.press("Escape");
+  await expect(chooser).toHaveCount(0);
+  await icon.click({ button: "right" });
   await page.locator('.menu .entry[data-text="Info"]').hover();
   await expect(page.locator(".menu-info p").first()).toHaveText("About this program");
   await expect(page.locator(".menu-info p", { hasText: "Name:" })).toHaveText("Name: Edit");

@@ -310,7 +310,7 @@ describe("Wimp", () => {
   });
 
   it("lends what the user drops on a confined program's window to its tree: from the page or an unconfined program's window, never a confined one's (ADR 0136)", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.38.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.39.0"]!;
     const mine = { name: "tst", files: [["/home", true]] as [string, boolean][] }, theirs = { name: "tst", files: [["/home", true]] as [string, boolean][] };
     const as = (id: number, confined: object) => ({ id, kind: "process", name: "emu", confined, onInterrupt: () => () => {} });
     const idOf = (r: unknown) => (r as { ok: true; value: { number: number } }).value.number;
@@ -325,8 +325,50 @@ describe("Wimp", () => {
     expect([reach(mine, "/host/a/f"), reach(mine, "/host"), reach(mine, "/host/z"), reach(mine, "/etc/passwd"), reach(theirs, "/host/a")]).toEqual(["rw", "pass", null, null, null]);
   });
 
+  it("passes a request for a file to the chooser (the pinboard's owner) and its answer back, lent to a confined asker; withdrawn, refused, cancelled (ADR 0139)", async () => {
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.39.0"]!;
+    const options = { title: "Insert a disc", start: "/home", types: ["SSD", "dsd"], several: false, directory: false };
+    // With no chooser running (no pinboard), nothing to ask.
+    expect(await wimp.chooseFileAsync(options)).toEqual({ ok: false, error: "invalid" });
+    if (!(await other.createPinboardAsync()).ok) throw new Error("setup");
+    const asked = async () => (await other.pollAsync(0) as { value: { kind: string; target: number; index: number; text: string } }).value;
+    const mine = await wimp.chooseFileAsync(options);
+    if (!mine.ok) throw new Error(mine.error);
+    const number = await mine.value.idAsync();
+    expect(await asked()).toMatchObject({ kind: "file-choice-asked", target: number, index: 0, text: "App\nInsert a disc\n/home\nssd,dsd\n" });
+    // A second request while one is open is refused, and the open one brought forward; nobody but the chooser answers.
+    expect(await wimp.chooseFileAsync(options)).toEqual({ ok: false, error: "invalid" });
+    expect(await asked()).toMatchObject({ kind: "file-choice-asked", target: number, index: 2 });
+    expect(await wimp.answerFileChoiceAsync(number, ["/etc/passwd"])).toEqual({ ok: false, error: "invalid" });
+    expect(await other.answerFileChoiceAsync(number, ["relative"])).toEqual({ ok: false, error: "invalid" });
+    expect(await other.answerFileChoiceAsync(number, ["/home/a.ssd"])).toEqual({ ok: true, value: undefined });
+    expect((await wimp.pollAsync(0) as { value: unknown }).value).toMatchObject({ kind: "file-chosen", target: number, index: 1, text: "/home/a.ssd" });
+    expect(await other.answerFileChoiceAsync(number, ["/home/b.ssd"])).toEqual({ ok: false, error: "invalid" });
+    // Dropped (as at the asker's end) while open: withdrawn from the chooser; a cancel is an answer of nothing.
+    const again = await wimp.chooseFileAsync({ ...options, several: true, directory: true, start: "", types: [] });
+    if (!again.ok) throw new Error(again.error);
+    expect(await asked()).toMatchObject({ kind: "file-choice-asked", index: 0, text: "App\nInsert a disc\n\n\nseveral directory" });
+    const withdrawn = await again.value.idAsync();
+    await again.value.dropAsync();
+    expect(await asked()).toMatchObject({ kind: "file-choice-asked", target: withdrawn, index: 1 });
+    const third = await wimp.chooseFileAsync(options);
+    if (!third.ok) throw new Error(third.error);
+    await asked();
+    await other.answerFileChoiceAsync(await third.value.idAsync(), []);
+    expect((await wimp.pollAsync(0) as { value: unknown }).value).toMatchObject({ kind: "file-chosen", index: 0, text: "" });
+    expect(await wimp.chooseFileAsync({ ...options, start: "home" })).toEqual({ ok: false, error: "invalid" });
+    // A confined asker is lent what the user chose, and nothing else.
+    const held = { name: "tst", files: [["/home", true]] as [string, boolean][] };
+    const asker = { id: 870, kind: "process", name: "emu", confined: held, onInterrupt: () => () => {} };
+    const lent = await api.chooseFile!(options, asker) as { ok: true; value: { number: number } };
+    await asked();
+    await other.answerFileChoiceAsync(lent.value.number, ["/mnt/discs/a.ssd"]);
+    const reach = (path: string) => reachOf({ confined: held as object } as Caller, splitAbsolute(path)!);
+    expect([reach("/mnt/discs/a.ssd"), reach("/mnt/discs/b.ssd"), reach("/mnt")]).toEqual(["rw", null, "pass"]);
+  });
+
   it("marks a personality's window with its label, confined or not, and keeps its icon; a native program's with none (ADR 0138)", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.38.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.39.0"]!;
     const as = (id: number, personality?: string) => ({ id, kind: "process", name: "p", ...(personality ? { personality } : {}), onInterrupt: () => () => {} });
     const idOf = (r: unknown) => (r as { ok: true; value: { number: number } }).value.number;
     const emu = idOf(await api.createCanvas!("Emu", 64, 64, as(890, "tst"))), plain = idOf(await api.createCanvas!("Plain", 64, 64, as(891)));
@@ -966,7 +1008,7 @@ describe("Wimp", () => {
       manifest: { title: "Services", version: "0.10.1", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/services@0.4.0"], imports: [] },
       init: () => ({ exports: { "ossys:system/services@0.4.0": { list: () => [{ name: "Filer", version: "", program: "/apps/!Filer/!RunImage", provides: [], needs: [], start: "boot", restart: "", state: "running", pid: filer, restarts: 0, ended: "", origin: "/sys/services/filer.json" }] } } as unknown as ModuleInstance["exports"] }),
     });
-    const setOption = (wimpImpl.exports as Record<string, { setOption(n: string, v: string, c: unknown): Promise<unknown> }>)["ossys:desktop/wimp@0.38.0"]!.setOption;
+    const setOption = (wimpImpl.exports as Record<string, { setOption(n: string, v: string, c: unknown): Promise<unknown> }>)["ossys:desktop/wimp@0.39.0"]!.setOption;
     const as = (id: number) => ({ id, kind: "process", name: "Filer", onInterrupt: () => () => {} });
     await put(`${dir}/files`, sealed);
     await setOption("system.session-files", "open 6 Work", as(7));
@@ -1299,7 +1341,7 @@ describe("Wimp", () => {
     await wimp.notifyAsync("Done", "x".repeat(2000), 7, 999_999);
     expect(host.displayed.at(-1)).toEqual({ type: "notify", from: "App", summary: "Done", body: "x".repeat(1000), urgency: 2, timeout: 60_000, program: "", system: true });
     // A process's program and mark are what the kernel found it running (caller.program), never the name it gave itself.
-    const notify = (wimpImpl.exports as Record<string, { notify(s: string, b: string, u: number, t: number, c: unknown): Promise<void> }>)["ossys:desktop/wimp@0.38.0"]!.notify;
+    const notify = (wimpImpl.exports as Record<string, { notify(s: string, b: string, u: number, t: number, c: unknown): Promise<void> }>)["ossys:desktop/wimp@0.39.0"]!.notify;
     const as = (program?: string) => ({ id: 999, kind: "process", name: "/bin/crond", onInterrupt: () => () => {}, ...(program ? { program } : {}) });
     await notify("Hi", "", 1, 0, as());
     expect(host.displayed.at(-1)).toMatchObject({ type: "notify", program: "", system: false });
@@ -1315,7 +1357,7 @@ describe("Wimp", () => {
   // program's word: its title, its controls' names, name-task. Only a module, or a program a grant covers in the system
   // image, is the system's; a secret field makes such a window the system asking a secret, and nobody else's.
   it("tells the screen whose each window is by the kernel's account: a program calling its window Sign in is not the system", async () => {
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.38.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.39.0"]!;
     const as = (id: number, program?: string) => ({ id, kind: "process", name: "/tmp/!Configure/!Run", onInterrupt: () => () => {}, ...(program ? { program } : {}) });
     const secret = [{ kind: "field", name: "password", label: "Password", value: "", options: ["secret"] }];
     const owners = (id: number) => (host.displayed as unknown as { type: string; id?: number }[]).filter((d) => d.type === "window-owner" && d.id === id);

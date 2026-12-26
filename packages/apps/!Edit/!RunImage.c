@@ -3,7 +3,7 @@
        edit [file]          (or double-click a text file, or !Edit in Apps)
 
    Edit sits on the icon bar while it runs. A click on its icon starts a new document; the menu on
-   the icon has Info, New document and Quit. The icon, the menus, Info, the save box, the boxes that
+   the icon has Info, New document, Open... (the system's file chooser, ADR 0139) and Quit. The icon, the menus, Info, the save box, the boxes that
    ask and the Find windows are objects of its Res file (the Toolbox); the text
    windows are the Wimp's own. Each document is a window, with the menu RISC OS's Edit had: Misc (Info about
    the file, New tab where the desktop has tabs, Wordwrap), Save (saves a document back to its file, or opens the save box for one that has none), Save as (the
@@ -98,10 +98,22 @@ static bool ends_with(const char *s, const char *end) {
   return a >= b && !strcmp(s + a - b, end);
 }
 
+/* Open... on the icon's menu: the system's file chooser, for files of any type, several at once (ADR 0139). Its answer
+   is a file-chosen event; one asked while one is open brings that one forward. */
+static ossys_handle choosing;
+static uint32_t choosing_id;
+
+static void choose(void) {
+  if (choosing) { ossys_handle again = ossys_choose_file(NULL, NULL, NULL, true, false, NULL); if (again) ossys_drop(again); return; }
+  choosing = ossys_choose_file(NULL, NULL, NULL, true, false, &choosing_id);
+  if (!choosing) say("There is no file chooser on this desktop: double-click a file, or drop it on Edit's icon.");
+}
+
 /* An event named by the Res file. */
 static void toolbox_event(const ossys_toolbox_event_t *e) {
   struct doc *d;
   if (!strcmp(e->name, "new")) doc_open("", 0);
+  else if (!strcmp(e->name, "open")) choose();
   else if (!strcmp(e->name, "icon.dropped")) dropped(e->value);
   /* (Quit, or the session's end, with Discard: what was not saved goes, and so do its recovery copies.) */
   else if (!strcmp(e->name, "quit.quit")) { recovery_remove_all(); exit(0); }
@@ -130,6 +142,10 @@ static void handle(const ossys_desktop_event_t *e) {
     /* ("recover", which is no path: the Filer's message that documents were recovered, through `edit --recover`.) */
     case EVENT(FILE_OFFERED): if (e->index > 0) doc_received((uint32_t)e->index); else if (!strcmp(e->text, "recover")) { if (!recovery_offer()) say("There are no documents to recover."); } else doc_open(e->text, 0); break;
     case EVENT(ITEM_DROP): if (d) dropped(e->text); break;
+    case EVENT(FILE_CHOSEN):
+      if (!choosing || e->target != choosing_id) break;
+      { char *paths = keep(e->text); ossys_drop(choosing); choosing = 0; dropped(paths); free(paths); }
+      break;
     case EVENT(WINDOW_CLOSED):
       /* A document closed over our head because we were too slow to answer, or the Goto box closed by the user. */
       if (d) doc_gone(d);

@@ -135,8 +135,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.44.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.38.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.45.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.39.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -574,6 +574,7 @@ export default {
         if (this.tty) terminals.remove(deviceNumber(4, this.ttyNumber), this.tty);
         if (tasks) void tasks.then((list) => endSession(list, group, this.owner)).catch(() => {});
         if (tell) display?.send({ type: "window-close", id: this.number });
+        if (this.kind === "pinboard") chooserGone(this.owner);
         // A save box that was dropped on another program has now been saved from: that program is told.
         const to = handing.get(this.number);
         handing.delete(this.number);
@@ -1334,6 +1335,22 @@ export default {
       return e;
     };
     const claims = new Set<{ owner: number; types: string[]; confined?: Caller["confined"]; drop(): void }>();
+    /**
+     * Requests to the system's file chooser (choose-file, desktop 0.39.0, ADR 0139), by number: whose, the confinement
+     * of the asker (what the user chooses is lent to its tree, as a drop is: ADR 0136), and the chooser it went to: the
+     * pinboard's owner, the Filer. Nothing is kept or done here for a desktop on which nothing asks.
+     */
+    interface Choice { number: number; owner: number; chooser: number; confined?: Caller["confined"]; id(): number; drop(): void }
+    const choices = new Map<number, Choice>();
+    let choiceNumber = 1;
+    /** A request over: its asker told what was chosen (nothing: cancelled), what is chosen lent to it first if it is confined. */
+    const endChoice = (c: Choice, paths: string[]) => {
+      if (!choices.delete(c.number)) return;
+      if (c.confined) for (const p of paths) { const path = splitAbsolute(p); if (path?.length) lend(c.confined, path, true, c.owner); }
+      post(c.owner, event("file-chosen", c.number, { text: paths.join("\n"), index: paths.length }));
+    };
+    /** The chooser has gone (the Filer's pinboard went with its process): what it was asked is cancelled. */
+    const chooserGone = (chooser: number) => { for (const c of [...choices.values()]) if (c.chooser === chooser) endChoice(c, []); };
     /** Who is watching for help (the !Help application). */
     const helpers = new Set<{ owner: number; drop(): void }>();
     /** `thawed`: a suspended session's window made again: its number if free, the window it was, and its screen. */
@@ -2030,7 +2047,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.38.0": {
+        "ossys:desktop/wimp@0.39.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -2504,6 +2521,33 @@ export default {
             register(win, title, caller);
             display.send({ type: "window-open", id: win.number, title, kind: "text" });
             return ok(win);
+          },
+          async chooseFile(o, caller) {
+            if (!display) return err("no-display");
+            const owner = who(caller);
+            // (A start that is not absolute, or that would make the request's lines more than they are, is refused.)
+            const line = (t: string) => t.replace(/[\n\r\t]/g, " ");
+            if ((o.start && !o.start.startsWith("/")) || o.types.some((t) => !/^[A-Za-z0-9_+-]{1,16}$/.test(t))) return err("invalid");
+            // The chooser is the Filer's: the pinboard's owner, which is the Filer service's process (or a module).
+            const chooser = [...windows.values()].find((w) => w.open && w.kind === "pinboard")?.owner;
+            if (chooser === undefined || (chooser >= 0 && !(await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === chooser))) return err("invalid");
+            // (Named by the kernel's account of the asker, as its windows' mark is: never its own word.)
+            const mark = await markFor(caller);
+            const open = [...choices.values()].find((c) => c.owner === owner);
+            if (open) { post(open.chooser, event("file-choice-asked", open.number, { index: 2 })); return err("invalid"); }
+            const c: Choice = { number: choiceNumber++, owner, chooser, ...(caller.confined ? { confined: caller.confined } : {}), id: () => c.number,
+              drop() { if (choices.has(c.number)) { choices.delete(c.number); post(c.chooser, event("file-choice-asked", c.number, { index: 1 })); } } };
+            choices.set(c.number, c);
+            const name = mark.personality ? `${mark.task} (${mark.personality})` : mark.task || caller.name;
+            const flags = [o.several ? "several" : "", o.directory ? "directory" : ""].filter(Boolean).join(" ");
+            post(chooser, event("file-choice-asked", c.number, { index: 0, text: [line(name), line(o.title), line(o.start), o.types.map((t) => t.toLowerCase()).join(","), flags].join("\n") }));
+            return ok(c);
+          },
+          answerFileChoice(number, paths, caller) {
+            const c = choices.get(number);
+            if (!c || c.chooser !== who(caller) || paths.some((p) => !p.startsWith("/") || p.includes("\n"))) return err("invalid");
+            endChoice(c, paths);
+            return ok(undefined);
           },
           createSave(title, name, sprite, caller) {
             if (!display) return err("no-display");

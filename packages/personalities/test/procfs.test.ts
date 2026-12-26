@@ -1,7 +1,7 @@
 // /proc as the shell, coreutils, Python and a C program see it: whole stack, in Node.
 import { existsSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
-import { FsOpenFlags, type Client, type FsDescriptor, type FsFileswitch, type KernelProcess, type SystemPersonalities } from "@ossys/abi";
+import { FsOpenFlags, type Client, type DesktopWimp, type FsDescriptor, type FsFileswitch, type KernelProcess, type SystemPersonalities } from "@ossys/abi";
 import { pythonBuilt, pythonFiles } from "./python-port.ts";
 import { bootStack, type Stack } from "./stack.ts";
 
@@ -47,7 +47,7 @@ beforeAll(async () => {
   await put("bin/cpython", Buffer.concat([readFileSync(files["bin/python"]!), Uint8Array.of(0, section.length), enc.encode("\x0dossys.confinetsq")]), 0o755);
   await put("usr/lib/personalities/tsq.json", enc.encode(JSON.stringify({
     name: "tsq", title: "Test programs 3", version: "0.1.0", kind: "confined", launch: ["/bin/cpython"], recognise: [{ suffix: [",zzx"] }],
-    reach: { interfaces: ["ossys:kernel/process", "ossys:system/personalities"], files: { "/usr": "ro", "/home": "rw", "/tmp": "rw" }, starts: [] },
+    reach: { interfaces: ["ossys:kernel/process", "ossys:system/personalities", "ossys:desktop/wimp"], files: { "/usr": "ro", "/home": "rw", "/tmp": "rw" }, starts: [] },
   })));
   // (Confined where the user chose it (ADR 0138): these tests are of what confinement does, so the user has.)
   s.host.display.options = [...(s.host.display.options ?? []), ["personalities.confined", "tst,tsp,tsq"]];
@@ -310,5 +310,48 @@ describe("a confined program", () => {
     expect(await bash("/bin/cpython /tmp/lend.py 2>&1", 60_000)).toBe("lend refused\nloans refused\nfileswitch refused\ndone\n");
     // (Unconfined, the same calls are answered.)
     expect(await bash("/bin/python /tmp/lend.py 2>&1", 60_000)).toBe("lend allowed\nloans allowed\nfileswitch allowed\ndone\n");
+  }, 120_000);
+
+  it("is lent the file the user picks in the system's chooser (ADR 0139), and nothing beside it", async () => {
+    // (The Wimp, and a module in the Filer's place: the pinboard's owner, which answers as the user picked.)
+    if (!(await s.kernel.load("wimp")).ok) throw new Error("no wimp");
+    let c!: Client;
+    await s.kernel.install({
+      manifest: { title: `Chooser ${Date.now()}`, version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:desktop/wimp@0.39"] },
+      init: (ctx) => { c = ctx.client; return {}; },
+    });
+    const wimp = await c.lookupAsync<DesktopWimp>("ossys:desktop/wimp@0.39");
+    if (!(await wimp.createPinboardAsync()).ok) throw new Error("no pinboard");
+    const enc = new TextEncoder();
+    await s.root.createDirAtAsync("etc/discs", 0o755);
+    for (const [name, text] of [["a.ssd", "picked\n"], ["b.ssd", "beside\n"]]) {
+      const f = await s.root.openAtAsync(`etc/discs/${name}`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+      if (!f.ok) throw new Error(f.error);
+      await f.value.writeAsync(enc.encode(text));
+      await f.value.dropAsync();
+    }
+    const f = await s.root.openAtAsync("tmp/choose.py", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(enc.encode([
+      "from ossys import wimp",
+      "for p in ('/etc/discs/a.ssd',):",
+      "    try: open(p); print('before: read')",
+      "    except OSError: print('before: not found')",
+      "c = wimp.choose_file('Insert a disc', '/etc/discs', ['ssd'])",
+      "e = wimp.poll()",
+      "while e['kind'] != 'file-chosen': e = wimp.poll()",
+      "print(e['index'], e['text'])",
+      "for p in ('/etc/discs/a.ssd', '/etc/discs/b.ssd'):",
+      "    try: print(open(p).read().strip())",
+      "    except OSError: print('not found')",
+      "c.close()",
+    ].join("\n")));
+    await f.value.dropAsync();
+    const ran = bash("/bin/cpython /tmp/choose.py 2>&1", 60_000);
+    let asked = { kind: "none", target: 0, text: "" };
+    for (let i = 0; i < 600 && asked.kind !== "file-choice-asked"; i++) asked = ((await wimp.pollAsync(100)) as { value: typeof asked }).value;
+    expect(asked.text).toBe("cpython (tsq)\nInsert a disc\n/etc/discs\nssd\n");
+    expect(await wimp.answerFileChoiceAsync(asked.target, ["/etc/discs/a.ssd"])).toEqual({ ok: true, value: undefined });
+    expect(await ran).toBe("before: not found\n1 /etc/discs/a.ssd\npicked\nnot found\n");
   }, 120_000);
 });

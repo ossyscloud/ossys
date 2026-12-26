@@ -347,6 +347,45 @@ test("dragging a file to another directory's window copies it; the menu deletes 
   await expect(box(page)).toHaveCount(0);
 });
 
+// ADR 0139: the system's file chooser is the Filer's window, carrying the system's mark and naming the program that
+// asks; the program hears only what the user opened there.
+test("a program asks for a file: the system's chooser names it and gives it what is opened, by double-click or a typed path; Escape cancels", async ({ page }) => {
+  test.setTimeout(150_000);
+  await boot(page);
+  const term = await openTerminal(page);
+  await sh(page, term, "mkdir -p /home/Docs && echo one > /home/Docs/a.txt && echo two > /home/Docs/b.md && echo three > /home/c.txt");
+  const chooser = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^choosetest asks for a file$/ }) });
+  const ask = async (args: string) => {
+    await term.locator(".title").click();
+    await page.keyboard.insertText(`/bin/posix/choosetest ${args}`);
+    await page.keyboard.press("Enter");
+    await expect(chooser).toBeVisible({ timeout: 30_000 });
+  };
+  await ask("txt");
+  await expect(chooser.locator("ossys-owner").first()).toHaveAttribute("aria-label", /^Window of OSSys/);
+  // At home: directories, and only the files of the types asked for.
+  await expect(item(chooser, "c.txt")).toBeVisible();
+  await item(chooser, "Docs").dblclick();
+  await expect(item(chooser, "a.txt")).toBeVisible();
+  await expect(item(chooser, "b.md")).toHaveCount(0);
+  await item(chooser, "a.txt").dblclick();
+  await expect(chooser).toHaveCount(0);
+  await expect(textOf(term)).toContainText("chosen 1 /home/Docs/a.txt", { timeout: 20_000 });
+  // A path typed in its field (relative to the directory shown), and Return.
+  await ask("- /home");
+  const field = chooser.locator('.toolbar input[data-name="path"]');
+  await expect(field).toHaveValue("/home");
+  await field.fill("Docs/b.md");
+  await field.press("Enter");
+  await expect(chooser).toHaveCount(0);
+  await expect(textOf(term)).toContainText("chosen 1 /home/Docs/b.md", { timeout: 20_000 });
+  // Escape cancels: the program hears nothing was chosen.
+  await ask("txt");
+  await page.keyboard.press("Escape");
+  await expect(chooser).toHaveCount(0);
+  await expect(textOf(term)).toContainText("chosen 0", { timeout: 20_000 });
+});
+
 // ---- Apps, !Edit and saving by dragging ---------------------------------------------
 
 const editor = (page: Page) => page.locator('.window[data-kind="text"]');

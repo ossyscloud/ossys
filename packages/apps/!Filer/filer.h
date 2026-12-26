@@ -1,4 +1,4 @@
-/* The Filer's own declarations: what its files share. The program is in seven (and plain.c, the plain forms of scripts):
+/* The Filer's own declarations: what its files share. The program is in eight (and plain.c, the plain forms of scripts):
      !RunImage.c the icons on the bar, the loop that hands each event to whoever owns what it is
               about, the icon bar's launchers and applets
      ops.c    what is done to files and programs (copy, delete, Filer Action, run by type,
@@ -11,6 +11,7 @@
      util.c   text, paths, options and the little JSON the pinboard keeps
      home.c   the user's own /home/!Boot: its scripts, the environment they set, and their Choices
      session.c suspended sessions: kept in /home/!Boot/snapshots, offered, resumed
+     chooser.c the system's file chooser, which programs ask for through the Wimp (choose-file)
    Operations tell the view that a directory changed (view_changed) and ask it to show one
    (view_show_directory); nothing in ops.c knows where a directory is shown. */
 #ifndef FILER_H
@@ -333,6 +334,11 @@ bool view_has_work(void);
 void view_work(void);
 /* The start's set-up is done: viewers shown while it went on are shown again, their applications now set up. */
 void view_set_up(void);
+
+/* ---- chooser.c ------------------------------------------------------------------------------------- */
+
+/* The system's file chooser (ADR 0139): a request from the Wimp (file-choice-asked), and the events of its windows. True if it was one. */
+bool chooser_handle(const event_t *e);
 
 /* ---- !RunImage.c ------------------------------------------------------------------------------------ */
 

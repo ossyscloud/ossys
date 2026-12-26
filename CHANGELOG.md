@@ -44,6 +44,8 @@ Not yet released. This section is not shown on the public page.
 - WebDog's video controls show how much has loaded.
 - In full screen in Chrome, Ctrl-T opens a new tab in the window in front and Ctrl-Tab moves between tabs. Alt-T opens a new tab in the Filer too.
 - Window shadows can be turned on or off in Look and feel.
+- A file chooser for programs: the system's own window, which names the program that asks. A program you have confined is lent the file you choose for it.
+- Edit's icon menu has Open..., and the BBC Micro's Insert... picks a disc image in the chooser.
 
 ## 1.4 (25 December 2026)
 

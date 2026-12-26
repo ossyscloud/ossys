@@ -618,8 +618,8 @@ describe("Net over a relay", () => {
     await boot();
     const said: { summary: string; body: string; from: string }[] = [];
     await kernel!.install({
-      manifest: { title: "Desk", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:desktop/wimp@0.38.0"], imports: [] },
-      init: () => ({ exports: { "ossys:desktop/wimp@0.38.0": { notify: (summary: string, body: string, _u: number, _t: number, caller: { name: string }) => { said.push({ summary, body, from: caller.name }); } } as never } }),
+      manifest: { title: "Desk", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:desktop/wimp@0.39.0"], imports: [] },
+      init: () => ({ exports: { "ossys:desktop/wimp@0.39.0": { notify: (summary: string, body: string, _u: number, _t: number, caller: { name: string }) => { said.push({ summary, body, from: caller.name }); } } as never } }),
     });
     let tunnel!: { importConfigAsync(text: string): Promise<{ ok: boolean }>; clearAsync(): Promise<void> };
     await kernel!.install({

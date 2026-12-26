@@ -1,4 +1,4 @@
-package ossys:desktop@0.38.0;
+package ossys:desktop@0.39.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -233,6 +233,16 @@ interface wimp {
     /// touchpad's small movements are added up until they make one). Never sent otherwise, so a
     /// program that does not know this kind never meets it.
     applet-wheel,
+    /// For a caller of choose-file (desktop 0.39.0): the user's answer in the system's file chooser. `target` is the
+    /// request's id (file-choice.id); `text` the paths chosen, whole, one to a line; `index` how many (0: the user
+    /// cancelled, or the chooser went). Sent once, and then the request is over.
+    file-chosen,
+    /// For the system's file chooser alone (the Filer; desktop 0.39.0): a program asks for a file. `target` is the
+    /// request's number, which answer-file-choice takes. `index` 0: a new request, `text` its lines: the asking task's
+    /// name as the kernel knows it, the title it gave, the directory to start in, the extensions wanted (with commas),
+    /// and its flags ("several", "directory", with spaces). `index` 1: withdrawn (the asker dropped it, or ended): the
+    /// chooser closes, unanswered. `index` 2: asked again while open: brought to the front.
+    file-choice-asked,
   }
 
   record event {
@@ -1056,6 +1066,40 @@ interface wimp {
   /// `writer` or one of its ancestors no earlier than two seconds before `since-ms` (when the file
   /// was opened, in milliseconds since 1970); otherwise the desktop asks, naming the file.
   offer-download: func(name: string, token: u32, writer: u32, since-ms: u64) -> result<_, error>;
+
+  /// What a program asks the system's file chooser for (desktop 0.39.0).
+  record file-choice-options {
+    /// What it is for, shown in the chooser's title after the program's name ("Insert a disc in drive 0"); "" for
+    /// "asks for a file".
+    title: string,
+    /// The directory it opens at ("": the user's home).
+    start: string,
+    /// The extensions shown, without the dot ("ssd", "dsd"; any case); empty: every file. Directories are always shown.
+    types: list<string>,
+    /// Whether several files may be chosen at once.
+    several: bool,
+    /// Whether a directory is chosen rather than a file.
+    directory: bool,
+  }
+
+  /// A request to the system's file chooser, open while held: dropping it withdraws the request and closes the
+  /// chooser unanswered (so does the program's end).
+  resource file-choice {
+    /// The `target` of its file-chosen event.
+    id: func() -> u32;
+  }
+
+  /// Asks the user to choose a file (or files, or a directory) of OSSys's own in the system's chooser (desktop 0.39.0):
+  /// a window of the system's, not the caller's, which names the caller, and which the caller can neither drive nor
+  /// read. The answer is one file-chosen event, which carries only what the user chose. For a caller the user has
+  /// confined (ADR 0138), what is chosen is lent to its tree first, as a file dropped on its window is (ADR 0136).
+  /// One request at a time for each program: `invalid` for another while one is open (which is brought to the front),
+  /// for a start that is not absolute, and where no chooser is running (no Filer).
+  choose-file: func(options: file-choice-options) -> result<file-choice, error>;
+
+  /// For the system's file chooser alone (the Filer's service; `invalid` for anyone else, and for a request that is
+  /// over): the user's answer to request `number` (file-choice-asked's `target`), absolute paths (none: cancelled).
+  answer-file-choice: func(number: u32, paths: list<string>) -> result<_, error>;
 
   /// Opens a save box: a file's icon over its name, which the user can change. The user saves
   /// by dragging the icon to a directory viewer; the owner then gets item-sent with the path.
