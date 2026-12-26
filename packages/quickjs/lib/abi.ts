@@ -1440,7 +1440,7 @@ export interface DesktopSession extends Handle {
   reseal(name: string, newName: string): string;
 }
 
-// ---- ossys:sync/semaphores@0.7.0 -----------------------------------------------------
+// ---- ossys:sync/semaphores@0.8.0 -----------------------------------------------------
 
 export type SyncSemaphoreError = "exists" | "not-found" | "invalid" | "again" | "intr" | "overflow";
 
@@ -1463,7 +1463,7 @@ export interface SyncSemaphores extends Handle {
   unlink(name: string): void;
 }
 
-// ---- ossys:sync/regions@0.7.0 --------------------------------------------------------
+// ---- ossys:sync/regions@0.8.0 --------------------------------------------------------
 
 export type SyncRegionError = "invalid" | "no-space" | "not-found" | "unsupported" | "exists" | "access";
 
@@ -1518,9 +1518,11 @@ export interface SyncRegions extends Handle {
   shmRemove(id: number): void;
   /** (0.6.0) The ids of the caller's scope's segments (SHM_STAT walks them; ipcs lists them). */
   shmList(): number[];
+  /** (0.8.0) The X server's MIT-SHM (ADR 0137): a handle on segment `id` of the scope of process `pid`, counted as an attachment as `shm-attach` is, and one on that scope's lock (the keyed region ".blink-lock", 64 bytes, kept: the word Blink takes for the scope's shared memory, ADR 0109 and 0137), under which the segment is read and written. Only for an unconfined process whose program, as the kernel loaded it, is /usr/bin/Xossys (`access` for anyone else); `pid` (the connection's SO_PEERCRED, never a number a client sends) must be a process this module has seen make one of its System V calls (`invalid` otherwise, as for an id that is not a segment of that scope); the segment's mode must allow reading, and writing when asked, to its owner (`access`). */
+  shmAttachPeer(pid: number, id: number, write: boolean): [SyncRegion, SyncRegion];
 }
 
-// ---- ossys:sync/events@0.7.0 ---------------------------------------------------------
+// ---- ossys:sync/events@0.8.0 ---------------------------------------------------------
 
 /** A timer's setting, in nanoseconds: how long until it expires next (0: not armed) and the interval after that (0: once). What `set-timer` takes and what it and `get-timer` give back (the time left, as timerfd_gettime says). */
 export interface SyncTimerSetting {
@@ -1547,7 +1549,7 @@ export interface SyncEvents extends Handle {
   setNonblocking(d: FsDescriptor, on: boolean): void;
 }
 
-// ---- ossys:sync/ipc@0.7.0 ------------------------------------------------------------
+// ---- ossys:sync/ipc@0.8.0 ------------------------------------------------------------
 
 export type SyncIpcError = "access" | "again" | "exists" | "not-found" | "invalid" | "intr" | "no-space" | "removed" | "no-message" | "too-big" | "range" | "timed-out" | "too-long" | "too-many" | "bad";
 
@@ -1972,7 +1974,7 @@ export interface InterfaceMap {
   "ossys:desktop/session@0.4": DesktopSession;
   "ossys:desktop/session@0.5": DesktopSession;
   "ossys:desktop/session@0.6": DesktopSession;
-  "ossys:sync/semaphores@0.7.0": SyncSemaphores;
+  "ossys:sync/semaphores@0.8.0": SyncSemaphores;
   "ossys:sync/semaphores@0.0": SyncSemaphores;
   "ossys:sync/semaphores@0.1": SyncSemaphores;
   "ossys:sync/semaphores@0.2": SyncSemaphores;
@@ -1981,7 +1983,8 @@ export interface InterfaceMap {
   "ossys:sync/semaphores@0.5": SyncSemaphores;
   "ossys:sync/semaphores@0.6": SyncSemaphores;
   "ossys:sync/semaphores@0.7": SyncSemaphores;
-  "ossys:sync/regions@0.7.0": SyncRegions;
+  "ossys:sync/semaphores@0.8": SyncSemaphores;
+  "ossys:sync/regions@0.8.0": SyncRegions;
   "ossys:sync/regions@0.0": SyncRegions;
   "ossys:sync/regions@0.1": SyncRegions;
   "ossys:sync/regions@0.2": SyncRegions;
@@ -1990,7 +1993,8 @@ export interface InterfaceMap {
   "ossys:sync/regions@0.5": SyncRegions;
   "ossys:sync/regions@0.6": SyncRegions;
   "ossys:sync/regions@0.7": SyncRegions;
-  "ossys:sync/events@0.7.0": SyncEvents;
+  "ossys:sync/regions@0.8": SyncRegions;
+  "ossys:sync/events@0.8.0": SyncEvents;
   "ossys:sync/events@0.0": SyncEvents;
   "ossys:sync/events@0.1": SyncEvents;
   "ossys:sync/events@0.2": SyncEvents;
@@ -1999,7 +2003,8 @@ export interface InterfaceMap {
   "ossys:sync/events@0.5": SyncEvents;
   "ossys:sync/events@0.6": SyncEvents;
   "ossys:sync/events@0.7": SyncEvents;
-  "ossys:sync/ipc@0.7.0": SyncIpc;
+  "ossys:sync/events@0.8": SyncEvents;
+  "ossys:sync/ipc@0.8.0": SyncIpc;
   "ossys:sync/ipc@0.0": SyncIpc;
   "ossys:sync/ipc@0.1": SyncIpc;
   "ossys:sync/ipc@0.2": SyncIpc;
@@ -2008,6 +2013,7 @@ export interface InterfaceMap {
   "ossys:sync/ipc@0.5": SyncIpc;
   "ossys:sync/ipc@0.6": SyncIpc;
   "ossys:sync/ipc@0.7": SyncIpc;
+  "ossys:sync/ipc@0.8": SyncIpc;
   "ossys:system/env@1.1.0": SystemEnv;
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
@@ -2043,10 +2049,10 @@ export const INTERFACES: Readonly<Record<string, string>> = {
   "ossys:system/services@0.4.0": "{\"types\":[[\"list\",\"string\"],[\"record\",[[\"name\",\"string\"],[\"version\",\"string\"],[\"program\",\"string\"],[\"provides\",0],[\"needs\",0],[\"start\",\"string\"],[\"restart\",\"string\"],[\"state\",\"string\"],[\"pid\",\"u32\"],[\"restarts\",\"u32\"],[\"ended\",\"string\"],[\"origin\",\"string\"]]],[\"list\",1],[\"own\",\"ossys:fs/types@0.10.0#descriptor\"],[\"enum\",[\"not-found\",\"invalid\",\"exists\",\"failed\"]],[\"result\",0,4]],\"funcs\":{\"list\":[\"list\",[],2],\"watch\":[\"watch\",[],3],\"output\":[\"output\",[\"string\"],5]},\"resources\":{}}",
   "ossys:system/service-admin@0.4.0": "{\"types\":[[\"list\",\"string\"],[\"record\",[[\"name\",\"string\"],[\"version\",\"string\"],[\"program\",\"string\"],[\"provides\",0],[\"needs\",0],[\"start\",\"string\"],[\"restart\",\"string\"],[\"state\",\"string\"],[\"pid\",\"u32\"],[\"restarts\",\"u32\"],[\"ended\",\"string\"],[\"origin\",\"string\"]]],[\"enum\",[\"not-found\",\"invalid\",\"exists\",\"failed\"]],[\"result\",1,2],[\"result\",null,2],[\"own\",\"ossys:fs/types@0.10.0#descriptor\"],[\"tuple\",[5,5]]],\"funcs\":{\"declare\":[\"declare\",[\"string\",\"string\"],3],\"remove\":[\"remove\",[\"string\"],4],\"start\":[\"start\",[\"string\"],4],\"startWith\":[\"start-with\",[\"string\",0],4],\"stop\":[\"stop\",[\"string\"],4],\"restart\":[\"restart\",[\"string\"],4],\"adopt\":[\"adopt\",[\"string\",\"u32\"],4],\"outputFor\":[\"output-for\",[\"u32\"],6]},\"resources\":{}}",
   "ossys:desktop/session@0.6.0": "{\"types\":[[\"enum\",[\"no-display\",\"invalid\",\"closed\",\"interrupted\"]],[\"result\",\"bool\",0],[\"record\",[[\"pid\",\"u32\"],[\"name\",\"string\"],[\"resumes\",\"bool\"],[\"why\",\"string\"]]],[\"list\",2],[\"result\",3,0],[\"own\",\"ossys:desktop/wimp@0.39.0#window\"],[\"record\",[[\"window\",5],[\"shell\",\"u32\"]]],[\"list\",6],[\"result\",7,0],[\"list\",\"u32\"],[\"result\",9,0],[\"result\",\"string\",0]],\"funcs\":{\"power\":[\"power\",[\"bool\"],1],\"logOut\":[\"log-out\",[],1],\"suspendReport\":[\"suspend-report\",[],4],\"suspend\":[\"suspend\",[\"string\"],1],\"resumeTerminals\":[\"resume-terminals\",[\"string\"],8],\"resumePrograms\":[\"resume-programs\",[\"string\"],10],\"reseal\":[\"reseal\",[\"string\",\"string\"],11]},\"resources\":{}}",
-  "ossys:sync/semaphores@0.7.0": "{\"types\":[[\"own\",\"ossys:sync/semaphores@0.7.0#semaphore\"],[\"enum\",[\"exists\",\"not-found\",\"invalid\",\"again\",\"intr\",\"overflow\"]],[\"result\",0,1],[\"result\",null,1]],\"funcs\":{\"open\":[\"open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\"],2],\"unlink\":[\"unlink\",[\"string\"],3]},\"resources\":{\"semaphore\":{\"wait\":[\"wait\",[\"s32\"],3],\"post\":[\"post\",[],3],\"value\":[\"value\",[],\"u32\"],\"id\":[\"id\",[],\"u64\"]}}}",
-  "ossys:sync/regions@0.7.0": "{\"types\":[[\"own\",\"ossys:sync/regions@0.7.0#region\"],[\"enum\",[\"invalid\",\"no-space\",\"not-found\",\"unsupported\",\"exists\",\"access\"]],[\"result\",0,1],[\"result\",\"s32\",1],[\"record\",[[\"key\",\"s32\"],[\"size\",\"u32\"],[\"mode\",\"u32\"],[\"cpid\",\"s32\"],[\"lpid\",\"s32\"],[\"attached\",\"u32\"],[\"atime\",\"s64\"],[\"dtime\",\"s64\"],[\"ctime\",\"s64\"],[\"removed\",\"bool\"]]],[\"result\",4,1],[\"result\",null,1],[\"list\",\"s32\"],[\"record\",[[\"offset\",\"u32\"],[\"size\",\"u32\"],[\"id\",\"u32\"]]]],\"funcs\":{\"create\":[\"create\",[\"u32\"],2],\"open\":[\"open\",[\"string\"],2],\"keyed\":[\"keyed\",[\"string\",\"u32\",\"bool\"],2],\"unkeep\":[\"unkeep\",[\"string\"],null],\"scope\":[\"scope\",[],\"string\"],\"shmGet\":[\"shm-get\",[\"s32\",\"u32\",\"s32\"],3],\"shmAttach\":[\"shm-attach\",[\"s32\",\"bool\"],2],\"shmStat\":[\"shm-stat\",[\"s32\"],5],\"shmSet\":[\"shm-set\",[\"s32\",\"u32\"],6],\"shmRemove\":[\"shm-remove\",[\"s32\"],6],\"shmList\":[\"shm-list\",[],7]},\"resources\":{\"region\":{\"place\":[\"place\",[],8],\"token\":[\"token\",[],\"string\"]}}}",
-  "ossys:sync/events@0.7.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.10.0#descriptor\"],[\"enum\",[\"realtime\",\"monotonic\",\"boottime\"]],[\"borrow\",\"ossys:fs/types@0.10.0#descriptor\"],[\"record\",[[\"valueNs\",\"u64\"],[\"intervalNs\",\"u64\"]]],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",3,4],[\"result\",null,4]],\"funcs\":{\"counter\":[\"counter\",[\"u64\",\"bool\"],0],\"timer\":[\"timer\",[],0],\"timerOn\":[\"timer-on\",[1],0],\"setTimer\":[\"set-timer\",[2,3],5],\"getTimer\":[\"get-timer\",[2],5],\"setNonblocking\":[\"set-nonblocking\",[2,\"bool\"],6]},\"resources\":{}}",
-  "ossys:sync/ipc@0.7.0": "{\"types\":[[\"enum\",[\"access\",\"again\",\"exists\",\"not-found\",\"invalid\",\"intr\",\"no-space\",\"removed\",\"no-message\",\"too-big\",\"range\",\"timed-out\",\"too-long\",\"too-many\",\"bad\"]],[\"result\",\"s32\",0],[\"list\",\"u8\"],[\"record\",[[\"mtype\",\"s64\"],[\"text\",2]]],[\"result\",null,0],[\"result\",3,0],[\"record\",[[\"key\",\"s32\"],[\"uid\",\"u32\"],[\"gid\",\"u32\"],[\"cuid\",\"u32\"],[\"cgid\",\"u32\"],[\"mode\",\"u32\"],[\"seq\",\"u32\"]]],[\"record\",[[\"perm\",6],[\"stime\",\"s64\"],[\"rtime\",\"s64\"],[\"ctime\",\"s64\"],[\"cbytes\",\"u32\"],[\"qnum\",\"u32\"],[\"qbytes\",\"u32\"],[\"lspid\",\"s32\"],[\"lrpid\",\"s32\"]]],[\"result\",7,0],[\"list\",\"s32\"],[\"own\",\"ossys:sync/ipc@0.7.0#semaphore-user\"],[\"record\",[[\"perm\",6],[\"otime\",\"s64\"],[\"ctime\",\"s64\"],[\"nsems\",\"u32\"]]],[\"result\",11,0],[\"record\",[[\"value\",\"u32\"],[\"pid\",\"s32\"],[\"ncount\",\"u32\"],[\"zcount\",\"u32\"]]],[\"list\",13],[\"result\",14,0],[\"list\",\"u16\"],[\"own\",\"ossys:fs/types@0.10.0#descriptor\"],[\"result\",17,0],[\"borrow\",\"ossys:fs/types@0.10.0#descriptor\"],[\"tuple\",[2,\"u32\"]],[\"result\",20,0],[\"record\",[[\"maxmsg\",\"u32\"],[\"msgsize\",\"u32\"],[\"curmsgs\",\"u32\"]]],[\"result\",22,0],[\"result\",\"bool\",0],[\"record\",[[\"num\",\"u16\"],[\"op\",\"s16\"],[\"flags\",\"s16\"]]],[\"list\",25]],\"funcs\":{\"queueGet\":[\"queue-get\",[\"s32\",\"s32\"],1],\"queueSend\":[\"queue-send\",[\"s32\",3,\"s32\"],4],\"queueReceive\":[\"queue-receive\",[\"s32\",\"u32\",\"s64\",\"s32\",\"s32\"],5],\"queueStat\":[\"queue-stat\",[\"s32\"],8],\"queueSet\":[\"queue-set\",[\"s32\",\"u32\",\"u32\",\"u32\",\"u32\"],4],\"queueRemove\":[\"queue-remove\",[\"s32\"],4],\"queues\":[\"queues\",[],9],\"setGet\":[\"set-get\",[\"s32\",\"s32\",\"s32\"],1],\"semaphoreUser\":[\"semaphore-user\",[],10],\"setStat\":[\"set-stat\",[\"s32\"],12],\"setSet\":[\"set-set\",[\"s32\",\"u32\",\"u32\",\"u32\"],4],\"setRemove\":[\"set-remove\",[\"s32\"],4],\"setValues\":[\"set-values\",[\"s32\"],15],\"setValue\":[\"set-value\",[\"s32\",\"s32\",16],4],\"sets\":[\"sets\",[],9],\"queueOpen\":[\"queue-open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\",\"u32\",\"bool\",\"bool\"],18],\"queueUnlink\":[\"queue-unlink\",[\"string\"],4],\"queuePut\":[\"queue-put\",[19,2,\"u32\",\"s32\"],4],\"queueTake\":[\"queue-take\",[19,\"u32\",\"s32\"],21],\"queueAttributes\":[\"queue-attributes\",[19],23],\"queueNotify\":[\"queue-notify\",[19,\"u32\",\"u32\"],4],\"queueNotified\":[\"queue-notified\",[19,\"s32\"],24]},\"resources\":{\"semaphore-user\":{\"op\":[\"op\",[\"s32\",26,\"s32\"],4]}}}",
+  "ossys:sync/semaphores@0.8.0": "{\"types\":[[\"own\",\"ossys:sync/semaphores@0.8.0#semaphore\"],[\"enum\",[\"exists\",\"not-found\",\"invalid\",\"again\",\"intr\",\"overflow\"]],[\"result\",0,1],[\"result\",null,1]],\"funcs\":{\"open\":[\"open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\"],2],\"unlink\":[\"unlink\",[\"string\"],3]},\"resources\":{\"semaphore\":{\"wait\":[\"wait\",[\"s32\"],3],\"post\":[\"post\",[],3],\"value\":[\"value\",[],\"u32\"],\"id\":[\"id\",[],\"u64\"]}}}",
+  "ossys:sync/regions@0.8.0": "{\"types\":[[\"own\",\"ossys:sync/regions@0.8.0#region\"],[\"enum\",[\"invalid\",\"no-space\",\"not-found\",\"unsupported\",\"exists\",\"access\"]],[\"result\",0,1],[\"result\",\"s32\",1],[\"record\",[[\"key\",\"s32\"],[\"size\",\"u32\"],[\"mode\",\"u32\"],[\"cpid\",\"s32\"],[\"lpid\",\"s32\"],[\"attached\",\"u32\"],[\"atime\",\"s64\"],[\"dtime\",\"s64\"],[\"ctime\",\"s64\"],[\"removed\",\"bool\"]]],[\"result\",4,1],[\"result\",null,1],[\"list\",\"s32\"],[\"tuple\",[0,0]],[\"result\",8,1],[\"record\",[[\"offset\",\"u32\"],[\"size\",\"u32\"],[\"id\",\"u32\"]]]],\"funcs\":{\"create\":[\"create\",[\"u32\"],2],\"open\":[\"open\",[\"string\"],2],\"keyed\":[\"keyed\",[\"string\",\"u32\",\"bool\"],2],\"unkeep\":[\"unkeep\",[\"string\"],null],\"scope\":[\"scope\",[],\"string\"],\"shmGet\":[\"shm-get\",[\"s32\",\"u32\",\"s32\"],3],\"shmAttach\":[\"shm-attach\",[\"s32\",\"bool\"],2],\"shmStat\":[\"shm-stat\",[\"s32\"],5],\"shmSet\":[\"shm-set\",[\"s32\",\"u32\"],6],\"shmRemove\":[\"shm-remove\",[\"s32\"],6],\"shmList\":[\"shm-list\",[],7],\"shmAttachPeer\":[\"shm-attach-peer\",[\"s32\",\"s32\",\"bool\"],9]},\"resources\":{\"region\":{\"place\":[\"place\",[],10],\"token\":[\"token\",[],\"string\"]}}}",
+  "ossys:sync/events@0.8.0": "{\"types\":[[\"own\",\"ossys:fs/types@0.10.0#descriptor\"],[\"enum\",[\"realtime\",\"monotonic\",\"boottime\"]],[\"borrow\",\"ossys:fs/types@0.10.0#descriptor\"],[\"record\",[[\"valueNs\",\"u64\"],[\"intervalNs\",\"u64\"]]],[\"enum\",[\"access\",\"again\",\"badf\",\"busy\",\"exist\",\"intr\",\"inval\",\"io\",\"isdir\",\"noent\",\"nospc\",\"nosys\",\"notdir\",\"notempty\",\"notsup\",\"notty\",\"perm\",\"pipe\",\"rofs\",\"spipe\",\"xdev\",\"nxio\",\"loop\",\"link\"]],[\"result\",3,4],[\"result\",null,4]],\"funcs\":{\"counter\":[\"counter\",[\"u64\",\"bool\"],0],\"timer\":[\"timer\",[],0],\"timerOn\":[\"timer-on\",[1],0],\"setTimer\":[\"set-timer\",[2,3],5],\"getTimer\":[\"get-timer\",[2],5],\"setNonblocking\":[\"set-nonblocking\",[2,\"bool\"],6]},\"resources\":{}}",
+  "ossys:sync/ipc@0.8.0": "{\"types\":[[\"enum\",[\"access\",\"again\",\"exists\",\"not-found\",\"invalid\",\"intr\",\"no-space\",\"removed\",\"no-message\",\"too-big\",\"range\",\"timed-out\",\"too-long\",\"too-many\",\"bad\"]],[\"result\",\"s32\",0],[\"list\",\"u8\"],[\"record\",[[\"mtype\",\"s64\"],[\"text\",2]]],[\"result\",null,0],[\"result\",3,0],[\"record\",[[\"key\",\"s32\"],[\"uid\",\"u32\"],[\"gid\",\"u32\"],[\"cuid\",\"u32\"],[\"cgid\",\"u32\"],[\"mode\",\"u32\"],[\"seq\",\"u32\"]]],[\"record\",[[\"perm\",6],[\"stime\",\"s64\"],[\"rtime\",\"s64\"],[\"ctime\",\"s64\"],[\"cbytes\",\"u32\"],[\"qnum\",\"u32\"],[\"qbytes\",\"u32\"],[\"lspid\",\"s32\"],[\"lrpid\",\"s32\"]]],[\"result\",7,0],[\"list\",\"s32\"],[\"own\",\"ossys:sync/ipc@0.8.0#semaphore-user\"],[\"record\",[[\"perm\",6],[\"otime\",\"s64\"],[\"ctime\",\"s64\"],[\"nsems\",\"u32\"]]],[\"result\",11,0],[\"record\",[[\"value\",\"u32\"],[\"pid\",\"s32\"],[\"ncount\",\"u32\"],[\"zcount\",\"u32\"]]],[\"list\",13],[\"result\",14,0],[\"list\",\"u16\"],[\"own\",\"ossys:fs/types@0.10.0#descriptor\"],[\"result\",17,0],[\"borrow\",\"ossys:fs/types@0.10.0#descriptor\"],[\"tuple\",[2,\"u32\"]],[\"result\",20,0],[\"record\",[[\"maxmsg\",\"u32\"],[\"msgsize\",\"u32\"],[\"curmsgs\",\"u32\"]]],[\"result\",22,0],[\"result\",\"bool\",0],[\"record\",[[\"num\",\"u16\"],[\"op\",\"s16\"],[\"flags\",\"s16\"]]],[\"list\",25]],\"funcs\":{\"queueGet\":[\"queue-get\",[\"s32\",\"s32\"],1],\"queueSend\":[\"queue-send\",[\"s32\",3,\"s32\"],4],\"queueReceive\":[\"queue-receive\",[\"s32\",\"u32\",\"s64\",\"s32\",\"s32\"],5],\"queueStat\":[\"queue-stat\",[\"s32\"],8],\"queueSet\":[\"queue-set\",[\"s32\",\"u32\",\"u32\",\"u32\",\"u32\"],4],\"queueRemove\":[\"queue-remove\",[\"s32\"],4],\"queues\":[\"queues\",[],9],\"setGet\":[\"set-get\",[\"s32\",\"s32\",\"s32\"],1],\"semaphoreUser\":[\"semaphore-user\",[],10],\"setStat\":[\"set-stat\",[\"s32\"],12],\"setSet\":[\"set-set\",[\"s32\",\"u32\",\"u32\",\"u32\"],4],\"setRemove\":[\"set-remove\",[\"s32\"],4],\"setValues\":[\"set-values\",[\"s32\"],15],\"setValue\":[\"set-value\",[\"s32\",\"s32\",16],4],\"sets\":[\"sets\",[],9],\"queueOpen\":[\"queue-open\",[\"string\",\"bool\",\"bool\",\"u32\",\"u32\",\"u32\",\"bool\",\"bool\"],18],\"queueUnlink\":[\"queue-unlink\",[\"string\"],4],\"queuePut\":[\"queue-put\",[19,2,\"u32\",\"s32\"],4],\"queueTake\":[\"queue-take\",[19,\"u32\",\"s32\"],21],\"queueAttributes\":[\"queue-attributes\",[19],23],\"queueNotify\":[\"queue-notify\",[19,\"u32\",\"u32\"],4],\"queueNotified\":[\"queue-notified\",[19,\"s32\"],24]},\"resources\":{\"semaphore-user\":{\"op\":[\"op\",[\"s32\",26,\"s32\"],4]}}}",
   "ossys:system/env@1.1.0": "{\"types\":[[\"option\",\"string\"],[\"tuple\",[\"string\",\"string\"]],[\"list\",1]],\"funcs\":{\"get\":[\"get\",[\"string\"],0],\"set\":[\"set\",[\"string\",\"string\"],null],\"unset\":[\"unset\",[\"string\"],null],\"all\":[\"all\",[],2]},\"resources\":{}}",
   "ossys:system/supervisor@1.1.0": "{\"types\":[[\"borrow\",\"ossys:fs/types@0.10.0#descriptor\"]],\"funcs\":{\"run\":[\"run\",[0],\"s32\"]},\"resources\":{}}",
   "ossys:tunnel/tunnel@0.2.0": "{\"types\":[[\"list\",\"u8\"],[\"record\",[[\"ip\",0],[\"bits\",\"u8\"]]],[\"list\",1],[\"list\",0],[\"record\",[[\"privateKey\",0],[\"addresses\",2],[\"dns\",3],[\"mtu\",\"u16\"],[\"publicKey\",0],[\"presharedKey\",0],[\"endpoint\",\"string\"],[\"allowedIps\",2],[\"keepalive\",\"u16\"]]],[\"result\",null,\"string\"],[\"list\",\"string\"],[\"record\",[[\"state\",\"string\"],[\"endpoint\",\"string\"],[\"handshakeAgeMs\",\"s64\"],[\"sent\",\"u64\"],[\"received\",\"u64\"],[\"allowedIps\",6],[\"dns\",6],[\"message\",\"string\"]]],[\"result\",6,\"string\"],[\"result\",\"string\",\"string\"]],\"funcs\":{\"setConfig\":[\"set-config\",[4],5],\"clear\":[\"clear\",[],null],\"setOn\":[\"set-on\",[\"bool\"],5],\"status\":[\"status\",[],7],\"importConfig\":[\"import-config\",[\"string\"],8],\"newKey\":[\"new-key\",[],9],\"publicKey\":[\"public-key\",[],\"string\"]},\"resources\":{}}",

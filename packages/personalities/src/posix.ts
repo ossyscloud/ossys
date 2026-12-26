@@ -207,7 +207,7 @@ const SEM = { OPEN: 0, CLOSE: 1, UNLINK: 2, WAIT: 3, POST: 4, VALUE: 5 } as cons
 /** The Semaphores' errors as Linux's. */
 const SEM_ERRNO: Record<SyncSemaphoreError, number> = { exists: E.EXIST, "not-found": E.NOENT, invalid: E.INVAL, again: E.AGAIN, intr: E.INTR, overflow: E.OVERFLOW };
 /** The operations of OSSys's own system call for shared regions (SYS_RARE.ossys_shared; packages/c/include/ossys/shared.h). */
-const REGION = { CREATE: 0, OPEN: 1, CLOSE: 2, TOKEN: 3, SIZE: 4, WAIT: 5, WAKE: 6, KEYED: 7, UNKEEP: 8, SCOPE: 9, SHMGET: 10, SHMAT: 11, SHMCTL: 12, SHMLIST: 13 } as const;
+const REGION = { CREATE: 0, OPEN: 1, CLOSE: 2, TOKEN: 3, SIZE: 4, WAIT: 5, WAKE: 6, KEYED: 7, UNKEEP: 8, SCOPE: 9, SHMGET: 10, SHMAT: 11, SHMCTL: 12, SHMLIST: 13, SHMPEER: 14 } as const;
 /** SHMCTL's commands (as Linux's IPC_RMID, IPC_SET and IPC_STAT). */
 const SHMCTL = { RMID: 0, SET: 1, STAT: 2 } as const;
 const REGION_ERRNO: Record<SyncRegionError, number> = { invalid: E.INVAL, "no-space": E.NOMEM, "not-found": E.NOENT, unsupported: E.NOSYS, exists: E.EXIST, access: E.ACCES };
@@ -866,8 +866,9 @@ function touches(n: number, d: number, a: number): number {
       return 1 << SECTION.PROCESS;
     // Named semaphores: opening and closing change the process's table of them; a wait or a post changes nothing.
     case SYS_RARE.ossys_sem: return a === SEM.OPEN || a === SEM.CLOSE ? 1 << SECTION.PROCESS : 0;
-    // Shared regions: the same; a wait, a wake or a look at one changes nothing.
-    case SYS_RARE.ossys_shared: return a === REGION.CREATE || a === REGION.OPEN || a === REGION.CLOSE ? 1 << SECTION.PROCESS : 0;
+    // Shared regions: the same (each operation that gives or closes a handle: KEYED and SHMAT, which Blink's threads use,
+    // were left out, so a handle one thread opened was not one the others held); a wait, a wake or a look changes nothing.
+    case SYS_RARE.ossys_shared: return a === REGION.CREATE || a === REGION.OPEN || a === REGION.CLOSE || a === REGION.KEYED || a === REGION.SHMAT || a === REGION.SHMPEER ? 1 << SECTION.PROCESS : 0;
     // WebSockets: making a descriptor changes the open files; a receive, a send or a close changes nothing, as read and write.
     case SYS_RARE.ossys_websocket: return a === WS.OPEN || a === WS.ADOPT ? 1 << SECTION.FILES : 0;
     // epoll: its interest list is kept with the open files (a wait marks what it reports, and lets go of closed entries).
@@ -2918,9 +2919,26 @@ export class Posix {
    * SHMCTL, IPC_SET's mode or IPC_STAT's buffer of 56 bytes: key, size, mode, cpid, lpid, attachments, removed, 0 as
    * 32-bit words, then atime, dtime, ctime as 64-bit); SHMLIST (a buffer of 32-bit words, how many fit) gives how many
    * segments there are and writes the ids of as many as fit.
+   *
+   * SHMPEER (pid, id, write, where to put a second handle): the X server's MIT-SHM (sync 0.8.0, ADR 0137), a handle on
+   * segment `id` of the scope of process `pid`, given as SHMAT gives it, and one on that scope's lock, written as a
+   * 32-bit word at the last argument.
    */
   #shared(op: number, a: number, b: number, c: number, d: number): number {
     if (op >= REGION.UNKEEP && op <= REGION.SHMLIST && op !== REGION.SHMAT) return this.#segments(op, a, b, c);
+    if (op === REGION.SHMPEER) {
+      const regions = this.#o.regions?.() ?? null;
+      if (!regions || !this.#regions.words()) return -E.NOSYS;
+      const r = regions.shmAttachPeer(a, b, c !== 0);
+      if (!r.ok) return -REGION_ERRNO[r.error];
+      const [seg, lock] = r.value.map((region) => {
+        const place = region.place(), handle = (region as unknown as { handle: number }).handle;
+        this.#regions.table.set(handle, { id: place.id, at: place.offset, size: place.size });
+        return handle;
+      }) as [number, number];
+      new DataView(this.#bytes(d, 4).buffer, d, 4).setInt32(0, lock, true);
+      return seg;
+    }
     if (op === REGION.CREATE || op === REGION.OPEN || op === REGION.KEYED || op === REGION.SHMAT) {
       const regions = this.#o.regions?.() ?? null;
       if (!regions || !this.#regions.words()) return -E.NOSYS;

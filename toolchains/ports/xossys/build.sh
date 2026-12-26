@@ -4,7 +4,7 @@
 # patches, read from that recipe, and one more of the same kind for kdrive's own input code,
 # kdrive-function-casts.patch: its pointer's feedback procedure was NoopDDA cast to another type, which
 # WebAssembly traps on), with a DDX of our own (src/ beside this file, BSD-3: xossys.c the X side,
-# host.c the OSSys side) copied into the tree as hw/kdrive/ossys. Configured as the Xvfb recipe configures,
+# host.c the OSSys side, shm.c MIT-SHM for Linux clients, ADR 0137) copied into the tree as hw/kdrive/ossys. Configured as the Xvfb recipe configures,
 # but with kdrive in place of Xvfb, and with the xfonts port's directory before the built-in fonts.
 #
 # There is no automake on the build machine, so hw/kdrive/ossys has no Makefile of its own: it is built
@@ -53,6 +53,7 @@ mkdir -p "$src/hw/kdrive/ossys"
 cp "$here"/src/* "$src/hw/kdrive/ossys/"
 cd "$src"
 
+# (X.Org's MIT-SHM, which maps segments with shmat, is left out: src/shm.c is the extension, ADR 0137.)
 quietly configure.log env ac_cv_func_epoll_create1=no ./configure "${host_args[@]}" --prefix=/usr \
   --enable-static --disable-shared --disable-docs --disable-devel-docs --disable-unit-tests \
   --without-doxygen --without-xmlto --without-fop --without-xsltproc --without-dtrace \

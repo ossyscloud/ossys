@@ -21,6 +21,8 @@ retry 20 test -s /tmp/.X0-lock > /dev/null
 server=$(tr -d ' ' < /tmp/.X0-lock)
 grep -E 'dimensions|depth of root' /tmp/dpyinfo.txt
 expect "the screen is 640x480" grep -q 'dimensions: *640x480 pixels' /tmp/dpyinfo.txt
+# (MIT-SHM is listed for Linux programs alone, ADR 0137: OSSys's own cannot make a segment.)
+expect "MIT-SHM is not listed for OSSys's own programs" sh -c "grep -q XTEST /tmp/dpyinfo.txt && ! grep -q MIT-SHM /tmp/dpyinfo.txt"
 
 xsetroot -solid '#336699'
 xclock -geometry 120x120+480+40 -update 1 > /tmp/xclock.log 2>&1 &
