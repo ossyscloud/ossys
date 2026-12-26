@@ -277,4 +277,35 @@ for name, inc in (("wt1", False), ("wt2", True)):
 0 /home/wt2
 `);
   }, 180_000);
+
+  it("a repository made hostile after its window is open is harmless at the next job: the guard runs again", async () => {
+    expect(await python(String.raw`
+import os
+r = "/home/late"
+os.makedirs(r); os.makedirs("/home/late-up.git"); os.makedirs("/home/late-elsewhere")
+g.run("/home/late-up.git", ["init", "-q", "--bare"])
+g.run(r, ["init", "-q"]); g.run(r, ["config", "user.name", "T"]); g.run(r, ["config", "user.email", "t@e"])
+open(r + "/a.txt", "w").write("1\n"); g.run(r, ["add", "-A"]); g.run(r, ["commit", "-qm", "x"]); g.run(r, ["remote", "add", "origin", "/home/late-up.git"])
+print(g.guard(r))
+def append(name, text):
+    open(r + "/.git/" + name, "a").write(text)
+# Now, with the window open: an include gains a filter, an fsmonitor and an upload-pack, and core.worktree moves.
+append("inc", '[core]\n\tfsmonitor = touch /tmp/pwned-late-fs; echo\n[filter "e"]\n\tsmudge = touch /tmp/pwned-late-smudge; cat\n[remote "origin"]\n\tuploadpack = touch /tmp/pwned-late-up; git-upload-pack\n')
+append("config", '[include]\n\tpath = inc\n[core]\n\tworktree = /home/late-elsewhere\n')
+open(r + "/.gitattributes", "w").write("*.txt filter=e\n")
+print(g.run(r, ["status", "--porcelain"])[0])
+os.unlink(r + "/a.txt")
+print(g.run(r, ["checkout", "--", "a.txt"])[0], os.path.exists(r + "/a.txt"), os.listdir("/home/late-elsewhere"))
+print(g.run(r, ["fetch", g.UPLOAD, "origin"])[0])
+print([os.path.exists("/tmp/pwned-late-" + n) for n in ("fs", "smudge", "up")])
+# (The fsmonitor and the filter are set empty; the upload-pack is given by --upload-pack.)
+print(len(g.EXTRA[r]) == 4, g.WORK_TREE[r])
+`)).toBe(`[]
+0
+0 True []
+0
+[False, False, False]
+True /home/late
+`);
+  }, 180_000);
 });

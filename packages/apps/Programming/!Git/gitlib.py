@@ -31,6 +31,11 @@ EXTRA = {}
 # A repository whose settings name a work tree (`core.worktree`) is run with GIT_WORK_TREE set to the folder it is in: the setting
 # cannot be overridden by `-c` (git reads it from the file before the options), but the environment variable wins.
 WORK_TREE = {}
+# What guard last read of each repository: the stamps of its configuration files, to see a change cheaply (`_stale`).
+STAMPS = {}
+# The commands that fetch, write the work tree or run a clean filter: the guard is run again before each (one call), whatever the stamps say.
+RECHECK = frozenset(("fetch", "pull", "push", "checkout", "switch", "restore", "reset", "merge", "rebase", "stash", "clean", "submodule",
+                     "cherry-pick", "revert", "commit", "add", "am", "apply", "read-tree"))
 # Given to fetch, push and clone, so that a remote's configured programs are not run.
 UPLOAD, RECEIVE = "--upload-pack=git-upload-pack", "--receive-pack=git-receive-pack"
 LIMIT_LINES, LIMIT_BYTES = 3000, 300_000
@@ -70,6 +75,25 @@ def _work_root(repo):
         if up == here:
             return os.path.realpath(repo)
         here = up
+
+
+def _stamp(path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return None
+
+
+def _stale(repo):
+    return any(_stamp(path) != stamp for path, stamp in STAMPS.get(repo, {}).items())
+
+
+def _checked(repo, args):
+    """Runs the guard again before a command that can run a configured program or write the work tree, and before any command
+    once a configuration file it read has changed (a few stat calls otherwise): the repository may have changed since its window opened."""
+    if repo in EXTRA and (_stale(repo) or (args and args[0] in RECHECK)):
+        guard(repo)
 
 
 def guard(repo):
@@ -120,11 +144,16 @@ def guard(repo):
             if not re.search(r"\.(uploadpack|receivepack)$", key, re.I):
                 extra += ["-c", f"{key}="]
     EXTRA[repo] = extra
+    root = _work_root(repo)
+    files = {os.path.join(root, ".git", name) for name in ("config", "config.worktree")} | seen
+    files |= {os.path.normpath(os.path.join(repo, org[5:])) for scope, org, _, _ in _entries(o, True) if scope in ("local", "worktree") and org.startswith("file:")}
+    STAMPS[repo] = {path: _stamp(path) for path in files}
     return keys
 
 
 def run(repo, args, data=None, timeout=120):
     """Runs git in `repo` and waits: (return code, stdout bytes, stderr bytes). For quick commands."""
+    _checked(repo, args)
     p = subprocess.run(argv(*args, repo=repo), cwd=repo, input=data, capture_output=True, env=_env(repo), timeout=timeout)
     return p.returncode, p.stdout, p.stderr
 
@@ -137,6 +166,7 @@ def out(repo, args, data=None):
 
 def start(repo, args, stdout, stderr):
     """Starts git without waiting (output to the given files)."""
+    _checked(repo, args)
     return subprocess.Popen(argv(*args, repo=repo), cwd=repo, env=_env(repo), stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
 
 
