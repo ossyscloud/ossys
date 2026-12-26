@@ -30,6 +30,7 @@ Not yet released. This section is not shown on the public page.
 - Programs can list network interfaces; timers that run a function in a thread work.
 - `npm help-search` finds npm's help pages.
 - Node programs resume TLS sessions.
+- The BBC Micro has sound, a menu (Break, Pause, discs, speed, screenshots, save states) and its own section in Configure; a disc dropped on a running machine goes in its drive.
 
 ## 1.4 (25 December 2026)
 
