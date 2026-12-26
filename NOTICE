@@ -137,6 +137,7 @@ Source code page; a recipe missing from it stops that recipe.
     libxfixes         MIT/X11
     libxfont2         MIT/X11
     libxi             MIT/X11
+    libxinerama       MIT/X11
     libxkbfile        MIT/X11
     libxml2           MIT
     libxmu            MIT/X11

@@ -46,6 +46,7 @@ Not yet released. This section is not shown on the public page.
 - Window shadows can be turned on or off in Look and feel.
 - A file chooser for programs: the system's own window, which names the program that asks. A program you have confined is lent the file you choose for it.
 - Edit's icon menu has Open..., and the BBC Micro's Insert... picks a disc image in the chooser.
+- LibreOffice's Impress, Writer and Calc open in windows on the desktop, where the optional office component is installed. Slides starts Impress when double-clicked.
 
 ## 1.4 (25 December 2026)
 
