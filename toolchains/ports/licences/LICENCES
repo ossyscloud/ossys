@@ -163,6 +163,9 @@ Libraries for pictures, sound and text
 Documents, graphics and media
   Ghostscript 10.08.0, with its fonts              AGPL-3.0-or-later                    /usr/share/doc/ghostscript/
   MuPDF 1.28.7 (mutool)                            AGPL-3.0-or-later                    /usr/share/doc/mupdf/
+  LibreOffice 26.8.4.1, headless, with the         MPL-2.0 (or LGPL-3.0-or-later);      /usr/share/doc/libreoffice/
+    libraries it carries (ICU, libxml2, HarfBuzz,  the libraries their own
+    FreeType, fontconfig, cairo, Boost...)
   qpdf 12.4.3                                      Apache-2.0                           /usr/share/doc/qpdf/
   gnuplot 6.0.6, modified                          gnuplot                              /usr/share/doc/gnuplot/
   Graphviz 16.1.2, with GTS                        EPL-1.0; GTS LGPL-2.0-or-later       /usr/share/doc/graphviz/

@@ -85,6 +85,17 @@
       "ossys"
     ]
   },
+  "ossys-office": {
+    "repository": "https://github.com/ossyscloud/ossys-office",
+    "commit": null,
+    "licence": "MPL-2.0",
+    "required": false,
+    "needs": [
+      "ossys",
+      "ossys-gnu",
+      "ossys-lgpl"
+    ]
+  },
   "ossys-bbc": {
     "repository": "https://github.com/ossyscloud/ossys-bbc",
     "commit": null,

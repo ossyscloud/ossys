@@ -16,6 +16,8 @@ Not yet released. This section is not shown on the public page.
 - WebDog plays video and audio in pages.
 - WebDog: subgrid layout, `::part()` styling, and script animations that build on one another.
 - A BBC Micro, with your own ROMs (`!BBCMicro`): a start, as far as BASIC's prompt.
+- Presentations (.pptx, .ppt, .odp) open from the Filer, as PDF, by LibreOffice.
+- `soffice` converts documents in a Terminal.
 
 ## 1.4 (25 December 2026)
 
