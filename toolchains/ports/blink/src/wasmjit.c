@@ -43,6 +43,7 @@
 #include "blink/machine.h"
 #include "blink/modrm.h"
 #include "blink/rde.h"
+#include "blink/shm.h"
 #include "blink/x86.h"
 #include "blink/wasmjit.h"
 
@@ -143,6 +144,14 @@ void WasmJitFill(struct Machine *m, u64 page, u64 entry) {
   p->delta = (u32)(uintptr_t)host - (u32)page;
   p->rtag = page;
   if (entry & PAGE_RW) p->wtag = page;
+}
+
+// A page's entry dropped from the table (a shared page's copy at the end of a run, shm.c).
+void WasmJitForget(struct Machine *m, u64 page) {
+  struct Page *p;
+  if (m != t.m || !t.pages) return;
+  p = t.pages + (page >> 12 & (kPages - 1));
+  if (p->rtag == page || p->wtag == page) p->rtag = p->wtag = 1;
 }
 
 void WasmJitInvalidate(void) {
@@ -1221,6 +1230,7 @@ int WasmJitChain(struct Machine *m) {
   // now and then a system call, at which OSSys runs the program's signal handlers (Blink's sets attention)
   if (t.budget <= 0) {
     t.budget = kBudget;
+    ShmPause(m);  // (a run of shared instructions ends here if another waits for the lock)
     if (g_prof && !(++t.chains & 0x3ff)) Profile();
     sched_yield();
     return 0;
