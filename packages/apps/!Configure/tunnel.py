@@ -43,6 +43,8 @@ def _tunnel():
 def _status_line(s):
     if s["state"] == "none":
         return "No tunnel is set: import a WireGuard configuration file."
+    if s["state"] == "failed" and not s["endpoint"]:
+        return f"Not working. {s['message']}"  # (a kept tunnel held shut: it could not be read)
     age = s["handshake_age_ms"]
     shown = {"off": "Off", "idle": "On, not used yet", "connecting": "On, connecting", "up": "Up", "failed": "Not working"}.get(s["state"], s["state"])
     line = f"{shown}. Endpoint {s['endpoint']}; AllowedIPs {', '.join(s['allowed_ips'])}"
@@ -110,7 +112,7 @@ def handle(kind, what, values):
             except (OSError, UnicodeDecodeError) as e:
                 state["said"] = f"'{path}' could not be read: {getattr(e, 'strerror', None) or e}" if path else "Give the whole path of a WireGuard configuration file (.conf)."
                 return True
-            state["notes"] = [f"Not used: {n}" for n in t.import_config(text)]
+            state["notes"] = [f"Note: {n}" for n in t.import_config(text)]
             text = None
             state["said"] = ("Imported, off: tick Tunnel on to start it." if t.status()["state"] == "off"
                              else "Imported, and on, as the tunnel it replaces was.")

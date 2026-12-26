@@ -42,6 +42,11 @@ Long commands run in the background with their progress on the status line; Stop
 your <b>name and email</b> for commits and your <b>ssh key</b> (Repository &#9656; SSH key... shows the public key to copy to
 your Git host, and makes one the first time). Each session they are asked for or made again; push your work to a remote before
 you close the page.</p>
+<p>So is the list of servers' keys ssh has seen (<code>~/.ssh/known_hosts</code>). The first time a server is reached its
+key is accepted, and a notification says so with the key's fingerprint (<i>git: a new host key was accepted</i>):
+compare it with the fingerprint your Git host publishes (GitHub, GitLab and the others list theirs). While Home is not
+kept that happens again each session; once Home is kept (Configure &#9656; Storage), a different key from the same
+server later is refused.</p>
 
 <h2>Safety</h2>
 <p>Everything that comes from a repository, such as file names, branch names, commit messages and diffs, is shown

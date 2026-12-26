@@ -2993,9 +2993,9 @@ export interface TunnelTunnelStatus {
 }
 const T_tunnel_tunnel_tunnel_status: TypeDesc = { k: "record", fields: [["state", "string"], ["endpoint", "string"], ["handshakeAgeMs", "s64"], ["sent", "u64"], ["received", "u64"], ["allowedIps", { k: "list", t: "string" }], ["dns", { k: "list", t: "string" }], ["message", "string"]], name: "tunnel-status" };
 
-/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. What the browser itself carries (http-request, WebSockets the browser opens) never goes through it; a program's WebSocket to an address the tunnel carries is refused. While its configuration names DNS servers, names are looked up through it. A package of its own, so that ossys:net's version is not moved by it. Granted only to Configure and /bin/tunnel (it is a privileged interface): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it). */
+/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. What the browser itself carries cannot go through it: a program's WebSocket or http-request (an upload, a kept download) to an address the tunnel carries, or whose name cannot be looked up, is refused. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported. */
 export interface TunnelTunnel extends Handle {
-  /** Sets the configuration (in place of any before) and turns the tunnel on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
+  /** Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
   setConfig(config: TunnelTunnelConfig): Result<void, string>;
   setConfigAsync(config: TunnelTunnelConfig): Promise<Result<void, string>>;
   /** Forgets the configuration: no address is routed through a tunnel any more. */
@@ -3006,7 +3006,7 @@ export interface TunnelTunnel extends Handle {
   setOnAsync(on: boolean): Promise<Result<void, string>>;
   status(): TunnelTunnelStatus;
   statusAsync(): Promise<TunnelTunnelStatus>;
-  /** (0.2) Reads a standard WireGuard configuration file and sets it, off (set-on turns it on). A file without a PrivateKey takes the key new-key made. The answer lists what was not used of the file (keys OSSys knows and does not use, unknown keys, IPv6 addresses), each in a sentence; an error says what is wrong. */
+  /** (0.2) Reads a standard WireGuard configuration file and sets it, on if the tunnel it replaces was on (or held shut), else off (set-on turns it on). A file without a PrivateKey takes the key new-key made. The answer lists what was not used of the file (keys OSSys knows and does not use, unknown keys, search domains) and what it means for names (an IPv6 DNS server never asked; a full tunnel whose names are looked up outside it), each in a sentence; an error says what is wrong. */
   importConfig(text: string): Result<string[], string>;
   importConfigAsync(text: string): Promise<Result<string[], string>>;
   /** (0.2) Makes a new key pair here, in place of the tunnel's private key (or for the next file imported, if none is set), and gives its public key (base64) for the server's [Peer]. The private key never leaves the Net module. */
@@ -3017,14 +3017,14 @@ export interface TunnelTunnel extends Handle {
   publicKeyAsync(): Promise<string>;
 }
 export interface TunnelTunnelImpl {
-  /** Sets the configuration (in place of any before) and turns the tunnel on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
+  /** Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
   setConfig(config: TunnelTunnelConfig, caller: Caller): MaybePromise<Result<void, string>>;
   /** Forgets the configuration: no address is routed through a tunnel any more. */
   clear(caller: Caller): MaybePromise<void>;
   /** Turns a configured tunnel on (and makes the handshake now) or off (addresses in AllowedIPs go as they would without a tunnel, as when a VPN is disconnected). */
   setOn(on: boolean, caller: Caller): MaybePromise<Result<void, string>>;
   status(caller: Caller): MaybePromise<TunnelTunnelStatus>;
-  /** (0.2) Reads a standard WireGuard configuration file and sets it, off (set-on turns it on). A file without a PrivateKey takes the key new-key made. The answer lists what was not used of the file (keys OSSys knows and does not use, unknown keys, IPv6 addresses), each in a sentence; an error says what is wrong. */
+  /** (0.2) Reads a standard WireGuard configuration file and sets it, on if the tunnel it replaces was on (or held shut), else off (set-on turns it on). A file without a PrivateKey takes the key new-key made. The answer lists what was not used of the file (keys OSSys knows and does not use, unknown keys, search domains) and what it means for names (an IPv6 DNS server never asked; a full tunnel whose names are looked up outside it), each in a sentence; an error says what is wrong. */
   importConfig(text: string, caller: Caller): MaybePromise<Result<string[], string>>;
   /** (0.2) Makes a new key pair here, in place of the tunnel's private key (or for the next file imported, if none is set), and gives its public key (base64) for the server's [Peer]. The private key never leaves the Net module. */
   newKey(caller: Caller): MaybePromise<Result<string, string>>;

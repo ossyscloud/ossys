@@ -206,7 +206,7 @@ class Session {
         const ip = this.relay.names[target.host]?.[0] ?? target.host;
         this.relay.echoes.push({ host: target.host, sequence: v.getUint16(target.end + 2, true), size: v.getUint16(target.end + 4, true) });
         if (this.relay.echoLost) return;
-        setTimeout(() => this.send(0x89, stream, cat(u32(this.relay.echoMicros), Uint8Array.of(57), addr(ip))), 2);
+        setTimeout(() => this.send(0x89, stream, cat(u32(this.relay.echoMicros), Uint8Array.of(57), addr(this.relay.echoFrom ?? ip))), 2);
         return;
       }
     }
@@ -266,6 +266,8 @@ export class NodeRelay {
   names: Record<string, string[]> = { "echo.test": ["127.0.0.1"], "two.test": ["127.0.0.1", "::1"], "six.test": ["::1"] };
   echoMicros = 1500;
   echoLost = false;
+  /** The address echo replies come from, if not the one pinged (as an unconnected ICMP socket may be answered). */
+  echoFrom: string | undefined;
   resolveDelayMs = 0;
   /** Frames sent to and received from ossys. */
   sent: { op: number; stream: number; size: number }[] = [];

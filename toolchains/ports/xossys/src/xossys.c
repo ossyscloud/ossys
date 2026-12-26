@@ -54,6 +54,9 @@
 #endif
 
 #include <unistd.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
 #include <X11/Xatom.h>
 #include <X11/extensions/composite.h>
 #include "kdrive.h"
@@ -152,6 +155,7 @@ static Top *tops;
 /* (Of confined clients, below: whose window has the desktop's keyboard, and the grabs that end when another's has it.) */
 static int keyboard_with;
 static void end_confined_grabs(ClientPtr to);
+static Bool clipboard_refused(ClientPtr c);
 static Atom atom_wm_protocols, atom_wm_delete, atom_wm_take_focus, atom_net_wm_name, atom_net_type, atom_popup_types[8];
 static int popup_types;
 
@@ -759,6 +763,19 @@ static int answer_convert_selection(ClientPtr client) {
   xEvent ev;
 
   REQUEST_SIZE_MATCH(xConvertSelectionReq);
+  /* (A confined client whose personality does not declare the clipboard reads neither selection: both are the
+     desktop's clipboard, whoever holds them. Answered as an owner that would not convert.) */
+  if (clip_win && bridged(stuff->selection) && clipboard_refused(client)) {
+    memset(&ev, 0, sizeof ev);
+    ev.u.u.type = SelectionNotify;
+    ev.u.selectionNotify.time = stuff->time;
+    ev.u.selectionNotify.requestor = stuff->requestor;
+    ev.u.selectionNotify.selection = stuff->selection;
+    ev.u.selectionNotify.target = stuff->target;
+    ev.u.selectionNotify.property = None;
+    WriteEventsToClient(client, 1, &ev);
+    return Success;
+  }
   if (!clip_win || !ValidAtom(stuff->selection) || !ValidAtom(stuff->target) || (stuff->property != None && !ValidAtom(stuff->property)) ||
       dixLookupSelection(&s, stuff->selection, client, DixReadAccess) != Success || s->pWin != clip_win || s->client != serverClient ||
       dixLookupWindow(&requestor, stuff->requestor, client, DixSetAttrAccess) != Success)
@@ -1730,9 +1747,15 @@ void InitOutput(ScreenInfo *pScreenInfo, int argc, char **argv) {
      are only ever the root's), on a window not its own leaves those out of what is selected.
    - QueryKeymap while the focus is not in its windows: all keys up.
 
+   The selections CLIPBOARD and PRIMARY are the desktop's clipboard through this server, which reads and sets it with
+   its own rights: so a confined client uses them only if its personality's manifest declares the clipboard
+   (`"clipboard": true` in its reach, as RISC OS's and Linux's do), read once a personality from
+   /usr/lib/personalities/<name>.json. Without it, taking either is done as if done (nothing changes) and asking for
+   either is answered as an owner that would not convert, so neither reaches the desktop's clipboard nor reads it.
+
    What it may still do, as any X client: read other windows' properties (titles; GTK reads the XSETTINGS manager's
-   window's) and attributes, draw on other windows, and use the selections (CLIPBOARD and PRIMARY are the desktop's
-   clipboard through this server). Unconfined clients pay one comparison on the requests wrapped. */
+   window's) and attributes, draw on other windows, and use other selections. Unconfined clients pay one comparison on
+   the requests wrapped. */
 #define CONFINED_PEER "ossys-confined:"
 static DevPrivateKeyRec confined_key;
 static int (*xtest_proc)(ClientPtr), (*xtest_swapped)(ClientPtr), (*xi_proc)(ClientPtr), (*xi_swapped)(ClientPtr);
@@ -1750,7 +1773,50 @@ static int keyboard_with = -1;
 /* (Not a result: the request goes on to the server.) */
 #define GO_ON (-1)
 
+/* A confined client's mark: CONFINED, or CONFINED_CLIPBOARD where its personality declares the clipboard. */
+#define CONFINED ((void *)1)
+#define CONFINED_CLIPBOARD ((void *)2)
 static Bool confined_client(ClientPtr c) { return dixLookupPrivate(&c->devPrivates, &confined_key) != NULL; }
+static Bool clipboard_refused(ClientPtr c) { return dixLookupPrivate(&c->devPrivates, &confined_key) == CONFINED; }
+
+/* Whether the confined personality `name` declares the clipboard: its manifest, read once for the server's life (the
+   image's, which nothing changes while it runs). */
+static Bool declares_clipboard(const char *name, size_t len) {
+  static struct { char name[64]; Bool yes; } known[8];
+  static int nknown;
+  char path[128], buf[65536];
+  const char *at;
+  size_t i, n;
+  Bool yes = FALSE;
+  int fd;
+  if (len == 0 || len >= sizeof known[0].name) return FALSE;
+  for (i = 0; i < len; i++)
+    if (!((name[i] >= 'a' && name[i] <= 'z') || (name[i] >= '0' && name[i] <= '9') || name[i] == '-' || name[i] == '_')) return FALSE;
+  for (i = 0; i < (size_t) nknown; i++)
+    if (strlen(known[i].name) == len && !memcmp(known[i].name, name, len)) return known[i].yes;
+  snprintf(path, sizeof path, "/usr/lib/personalities/%.*s.json", (int) len, name);
+  if ((fd = open(path, O_RDONLY)) >= 0) {
+    ssize_t r;
+    n = 0;
+    while (n < sizeof buf - 1 && (r = read(fd, buf + n, sizeof buf - 1 - n)) > 0) n += (size_t) r;
+    close(fd);
+    buf[n] = 0;
+    /* ("clipboard": true, as the manifest's reach has it; the key in quotes, so a note's words are not taken for it.) */
+    for (at = buf; !yes && (at = strstr(at, "\"clipboard\"")); at++) {
+      const char *v = at + 11;
+      while (*v == ' ' || *v == '\t' || *v == '\n' || *v == '\r') v++;
+      if (*v++ != ':') continue;
+      while (*v == ' ' || *v == '\t' || *v == '\n' || *v == '\r') v++;
+      yes = !strncmp(v, "true", 4);
+    }
+  }
+  if (nknown < (int) (sizeof known / sizeof *known)) {
+    memcpy(known[nknown].name, name, len);
+    known[nknown].name[len] = 0;
+    known[nknown++].yes = yes;
+  }
+  return yes;
+}
 static Bool mine(ClientPtr c, XID id) { return id && CLIENT_ID(id) == c->index; }
 static Bool owns_window(ClientPtr c, WindowPtr w) { return w && w != PointerRootWin && mine(c, w->drawable.id); }
 /* Whether the keyboard's focus is in one of the client's windows (with the focus following the pointer, the pointer's). */
@@ -1810,6 +1876,9 @@ static int confine_core(ClientPtr c, int type) {
     break;
   case X_GrabServer:
     return Success;
+  case X_SetSelectionOwner:
+    if (LONG_ENOUGH(xSetSelectionOwnerReq) && bridged(((xSetSelectionOwnerReq *)req)->selection) && clipboard_refused(c)) return Success;
+    break;
   case X_QueryKeymap:
     if (!has_focus(c)) {
       xQueryKeymapReply rep = { .type = X_Reply, .sequenceNumber = c->sequence, .length = 2 };
@@ -1954,8 +2023,11 @@ static void note_client(CallbackListPtr *list, void *data, void *call) {
   if (c->clientState != ClientStateInitial || (fd = GetClientFd(c)) < 0) return;
   memset(&a, 0, sizeof a);
   if (getpeername(fd, (struct sockaddr *)&a, &n) == 0 && n > offsetof(struct sockaddr_un, sun_path) + sizeof CONFINED_PEER - 1 &&
-      a.sun_path[0] == 0 && !memcmp(a.sun_path + 1, CONFINED_PEER, sizeof CONFINED_PEER - 1))
-    dixSetPrivate(&c->devPrivates, &confined_key, (void *)1);
+      a.sun_path[0] == 0 && !memcmp(a.sun_path + 1, CONFINED_PEER, sizeof CONFINED_PEER - 1)) {
+    const char *name = a.sun_path + sizeof CONFINED_PEER;
+    size_t len = n - offsetof(struct sockaddr_un, sun_path) - sizeof CONFINED_PEER;
+    dixSetPrivate(&c->devPrivates, &confined_key, declares_clipboard(name, len) ? CONFINED_CLIPBOARD : CONFINED);
+  }
 }
 
 /* SendEvent of a key, button or motion event to a window that is not the client's own. */
@@ -1987,7 +2059,7 @@ static int wrap_extension(const char *name) {
    wrapped in ProcVector alone: the swapped ones swap and call through it. */
 static void guard_confined(void) {
   static const int core[] = { X_CreateWindow, X_ReparentWindow, X_ChangeWindowAttributes, X_GrabPointer, X_GrabKeyboard,
-    X_GrabButton, X_GrabKey, X_SetInputFocus, X_GrabServer, X_QueryKeymap, X_GetImage, X_CopyArea, X_CopyPlane,
+    X_GrabButton, X_GrabKey, X_SetInputFocus, X_GrabServer, X_SetSelectionOwner, X_QueryKeymap, X_GetImage, X_CopyArea, X_CopyPlane,
     X_ChangeKeyboardMapping, X_SetModifierMapping, X_SetPointerMapping };
   ExtensionEntry *e;
   if (!dixRegisterPrivateKey(&confined_key, PRIVATE_CLIENT, 0) || !AddCallback(&ClientStateCallback, note_client, NULL))

@@ -2,11 +2,50 @@
 # git-ssh: what git runs to reach an ssh:// or user@host:path remote (core.sshCommand in
 # /etc/gitconfig). OpenSSH's ssh, so ~/.ssh/config, the user's keys (~/.ssh/id_ed25519 and the
 # rest) and ssh-agent are honoured; a server's key is accepted the first time it is seen
-# (StrictHostKeyChecking=accept-new) and remembered in ~/.ssh/known_hosts. If ssh fails and no
-# relay is carrying the network traffic (so it cannot have connected to anything), says that the
-# network helper is needed.
+# (StrictHostKeyChecking=accept-new) and remembered in ~/.ssh/known_hosts. That is never done
+# silently: a key accepted is said, with its fingerprint, on standard error and as a notification,
+# so that it can be compared with the one the host publishes; and while that file is in memory (a
+# Home not kept), where it starts empty each session and every host is trusted afresh, it says so.
+# If ssh fails and no relay is carrying the network traffic (so it cannot have connected to
+# anything), says that the network helper is needed.
+#
+# (Only the shell's own commands run before ssh, so a connection costs no more than it did: ssh -G
+# is asked where known_hosts is only if a configuration names another file, and the rest only when
+# a key was added.)
+lines() { n=0; [ -r "$1" ] && while IFS= read -r _l || [ -n "$_l" ]; do n=$((n + 1)); done < "$1"; }
+known="$HOME/.ssh/known_hosts"
+for f in "$HOME/.ssh/config" /etc/ssh/ssh_config; do
+  [ -r "$f" ] && while IFS= read -r _l; do
+    case "$_l" in *[Uu][Ss][Ee][Rr][Kk][Nn][Oo][Ww][Nn][Hh][Oo][Ss][Tt][Ss][Ff][Ii][Ll][Ee]*) other=1 ;; esac
+  done < "$f"
+done
+if [ -n "$other" ]; then
+  known=$(ssh -G "$@" 2>/dev/null | sed -n 's/^userknownhostsfile \([^ ]*\).*/\1/p')
+  case "$known" in "~/"*) known="$HOME/${known#\~/}" ;; "") known="$HOME/.ssh/known_hosts" ;; esac
+fi
+lines "$known"
+before=$n
 ssh -o StrictHostKeyChecking=accept-new "$@"
 status=$?
+lines "$known"
+if [ "$n" -gt "$before" ]; then
+  config=$(ssh -G "$@" 2>/dev/null)
+  host=$(printf '%s\n' "$config" | sed -n 's/^hostname //p')
+  port=$(printf '%s\n' "$config" | sed -n 's/^port //p')
+  [ -n "$port" ] && [ "$port" != 22 ] && host="$host port $port"
+  added=$(mktemp)
+  tail -n "$((n - before))" "$known" > "$added"
+  # ("256 SHA256:... name (ED25519)": the type and the fingerprint, the name being hashed or not.)
+  keys=$(ssh-keygen -l -f "$added" 2>/dev/null | sed -n 's/^[0-9]* \([^ ]*\) .*(\([^)]*\))$/\2 key \1/p' | sed -n '1h;1!H;${x;s/\n/, /g;p}')
+  rm -f "$added"
+  if [ "$(stat -f -c %T "$(dirname "$known")" 2>/dev/null)" = tmpfs ]; then
+    kept="Home is not kept, so known_hosts starts empty each session and this host's key is accepted afresh each time: compare it each time, or keep Home (Configure > Storage)."
+  else
+    kept="It is remembered in $known: a different key from this host later is refused."
+  fi
+  echo "git-ssh: accepted the host key of ${host:-the server}, seen for the first time: ${keys:-(its fingerprint could not be read)}. Compare it with the fingerprint the host publishes. $kept" >&2
+  notify-send "git: a new host key was accepted" "${host:-The server}: ${keys:-its fingerprint could not be read}. Compare it with the fingerprint the host publishes. $kept" 2>/dev/null
+fi
 if [ "$status" -ne 0 ] && ! netstatus 2>/dev/null | grep -q '^Transport: relay'; then
   echo "git-ssh: could not connect. ssh needs the ossys-netd helper running on your computer (see Configure > Network, or run netstatus)." >&2
 fi

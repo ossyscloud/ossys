@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createServer, type Server, type Socket as TcpSocket } from "node:net";
 import { createSocket } from "node:dgram";
+import { createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub } from "@ossys/abi";
 import { Kernel, type NetPort, type WebSocketLike } from "@ossys/kernel";
@@ -11,7 +12,7 @@ import net, { checkRelayAddress, shownAddress } from "../src/net.ts";
 import servedfs, { atProblem } from "../src/servedfs.ts";
 import { buildQuery, parseQuery } from "../src/net-dns.ts";
 import { formatIp, parseIp } from "../src/net-types.ts";
-import { control, parseConf, publicKeyOf, newKeyPair, Tunnel } from "../src/net-tunnel.ts";
+import { control, keptOf, parseConf, publicKeyOf, newKeyPair, recordOf, Tunnel, type Kept } from "../src/net-tunnel.ts";
 import { clearKept, findKept, keepResponse } from "../src/net-keep.ts";
 import { NodeRelay as FakeRelay, WINDOW } from "../src/node/relay.ts";
 import { startWsServer, type WsServer } from "../src/node/ws-server.ts";
@@ -210,6 +211,66 @@ ${extra}`;
     await c.setOn(false);
     expect((await c.importConfig(text)).ok && net.tunnel!.on).toBe(false);
     await c.clear();
+  });
+
+  it("refuses a peer key of small order (each one gives an all-zero shared secret), and says what a file means for names", async () => {
+    const r = parseConf(conf().replace("vpn.example", "192.0.2.1"), null);
+    if (typeof r === "string") throw new Error(r);
+    const { privateKey } = generateKeyPairSync("x25519");
+    const spki = (raw: Uint8Array) => createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b656e032100", "hex"), raw]), format: "der", type: "spki" });
+    for (const h of ["00", "01", "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800", "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157", "ecff", "edff", "eeff"]) {
+      const point = Uint8Array.from(Buffer.from(h.length === 4 ? h + "ff".repeat(29) + "7f" : h.padEnd(64, "0"), "hex"));
+      for (const top of [0, 0x80]) {
+        const k = point.slice();
+        k[31]! |= top;
+        expect(() => diffieHellman({ privateKey, publicKey: spki(k) })).toThrow(); // (OpenSSL refuses an all-zero result)
+        expect(Tunnel.make({ ...r.config, publicKey: k }, { transport: async () => ({ ok: false, error: "network-down" }), log: () => {} }, {} as never)).toMatch(/point of small order/);
+      }
+    }
+    const notes = (t: string) => { const c = parseConf(t, null); if (typeof c === "string") throw new Error(c); return c.notes; };
+    expect(notes(conf().replace(/DNS.*\n/, "").replace("10.8.0.2/32, fd00::2/128", "10.8.0.2/32")).at(-1)).toMatch(/^AllowedIPs sends everything through the tunnel, but no DNS server is named: names are still looked up outside it, by the relay/);
+    expect(notes(conf().replace("DNS = 10.8.0.1, corp.example", "DNS = fd00::1").replace("10.8.0.2/32, fd00::2/128", "10.8.0.2/32")).slice(-2)).toEqual([
+      "DNS fd00::1 is never asked: it is an IPv6 address, and this tunnel does not carry IPv6 (that needs an IPv6 Address and an IPv6 range in AllowedIPs)",
+      expect.stringMatching(/^AllowedIPs sends everything through the tunnel, but no DNS server it can reach is named/)]);
+  });
+
+  it("keeps a record of bytes, reads 1.4.0's JSON and writes it again so; one it cannot read holds the tunnel shut, refusing everything", async () => {
+    const r = parseConf(conf().replace("vpn.example", "192.0.2.1"), null);
+    if (typeof r === "string") throw new Error(r);
+    const k: Kept = { config: r.config, on: true, key: Uint8Array.from(Buffer.alloc(32, 7)) };
+    const bytes = recordOf(k);
+    // (No key in it as base64: they are bytes.)
+    expect(Buffer.from(bytes).includes(Buffer.from(Buffer.alloc(32, 1).toString("base64")))).toBe(false);
+    expect(keptOf(bytes)).toEqual({ ...k, old: false });
+    expect(() => keptOf(bytes.subarray(0, bytes.length - 1))).toThrow();
+    const b = (u: Uint8Array) => Buffer.from(u).toString("base64");
+    const old = JSON.stringify({ on: true, key: b(k.key!), config: { ...r.config, privateKey: b(r.config.privateKey), publicKey: b(r.config.publicKey), presharedKey: b(r.config.presharedKey),
+      addresses: r.config.addresses.map((a) => ({ ip: b(a.ip), bits: a.bits })), allowedIps: r.config.allowedIps.map((a) => ({ ip: b(a.ip), bits: a.bits })), dns: r.config.dns.map(b) } });
+    expect(keptOf(utf8.encode(old))).toEqual({ ...k, old: true });
+    // Restored from 1.4.0's: set again as it was, and kept again as bytes.
+    const logs: string[] = [];
+    const net = { tunnel: null as Tunnel | null, forgetNames: () => {}, transport: async () => ({ ok: false as const, error: "network-down" as const }), log: (m: string) => logs.push(m) };
+    const kept: (Kept | null)[] = [];
+    const store = (load: () => Promise<(Kept & { old: boolean }) | "unreadable">) => ({ load, keep: async (x: Kept | null) => { kept.push(x && keptOf(recordOf(x))); } });
+    expect(await control(net, {} as never, store(async () => keptOf(utf8.encode(old)))).restore()).toBe("");
+    expect([net.tunnel!.on, net.tunnel!.blocked, kept.length, kept[0]?.config?.endpoint]).toEqual([true, "", 1, "192.0.2.1:51820"]);
+    net.tunnel!.close();
+    // Unreadable: shut. Every address but the machine's own is routed and refused, names and HTTP too; nothing is kept;
+    // on, off and New key are refused; Forget clears it, and an import takes its place, on.
+    const c = control(net, {} as never, store(async () => "unreadable"));
+    expect(await c.restore()).toMatch(/^this browser keeps a WireGuard tunnel, but its configuration could not be read, so every address it might carry is refused/);
+    const t = net.tunnel!;
+    expect(["10.1.2.3", "2001:db8::1", "127.0.0.1", "::1"].map((a) => t.routes(parseIp(a)!))).toEqual([true, true, false, false]);
+    expect(await t.openStream({ ip: Uint8Array.of(10, 1, 2, 3), port: 22 }, {} as never)).toEqual({ ok: false, error: "network-unreachable" });
+    expect(await t.echo("", Uint8Array.of(8, 8, 8, 8), 1, 8, 100)).toEqual({ ok: false, error: "network-unreachable" });
+    expect([t.resolves, await t.resolve("example.com"), await t.refusesFetch("https://example.com/", async () => ({ ok: true, value: [] }))]).toEqual([true, { ok: false, error: "name-unavailable" }, true]);
+    expect(await t.status()).toMatchObject({ state: "failed", message: expect.stringMatching(/could not be read/) });
+    expect([(await c.setOn(false)).ok, (await c.newKey()).ok, net.tunnel === t, kept.length]).toEqual([false, false, true, 1]);
+    expect(logs.filter((l) => l.includes("refused, and everything else the tunnel might carry")).length).toBe(1);
+    expect((await c.importConfig(conf().replace("vpn.example", "192.0.2.1"))).ok).toBe(true);
+    expect([net.tunnel!.blocked, net.tunnel!.on, kept.length]).toEqual(["", true, 2]);
+    await c.clear();
+    expect([net.tunnel, kept.at(-1)]).toEqual([null, null]);
   });
 
   it("makes key pairs here, and knows a private key's public key", async () => {
@@ -465,6 +526,13 @@ describe("Net over a relay", () => {
     expect(local.ok && (r.value.data[4]! << 8 | r.value.data[5]!)).toBe(local.ok ? local.value.port : -1);
     expect(text.decode(r.value.data.subarray(8))).toBe("payload-payload!");
     expect(relay.echoes.at(-1)).toMatchObject({ host: "127.0.0.1", sequence: 9, size: 16 });
+    // A reply from another address than the one pinged is not this socket's: the program sees it as lost.
+    relay.echoFrom = "10.0.0.9";
+    req[7] = 10;
+    expect((await s.sendToAsync(req, { ip: LOOP, port: 0 }, false)).ok).toBe(true);
+    expect(await s.receiveFromAsync(100, NetReceiveFlags.dontWait)).toEqual({ ok: false, error: "again" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await s.receiveFromAsync(100, NetReceiveFlags.dontWait)).toEqual({ ok: false, error: "again" });
   });
 
   it("fails streams when the relay goes, and connects again after a pause", async () => {

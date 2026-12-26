@@ -17,6 +17,19 @@ export const freshId = (): string => hex(crypto.getRandomValues(new Uint8Array(1
 // another key. A file sealed by OSSys 1.2.0 to 1.3.5, or by a development build before this one (SEALED_1: a nonce,
 // the label alone bound), is read as it was, and has no id.
 
+/**
+ * Whether a part sealed as SEALED_1 is refused rather than read: the one place that refusal is switched on.
+ *
+ * Not yet (26 Dec 2026, the audit before 1.4.0's leftovers): sessions suspended under OSSys 1.3 have not aged out, and
+ * each is sealed again as SEALED the next time 1.4 or later keeps it. SEALED_1 binds the label alone, not the keeping,
+ * so a part of one keeping of a session could be put back in place of another's. When the owner judges that no 1.3
+ * session is still waiting to be resumed, set this to true and un-skip the test "refuses a part sealed by OSSys 1.2 or
+ * 1.3, once that is switched on" in packages/modules/test/wimp.test.ts; such a part is then refused with
+ * SEALED_1_REFUSED wherever one sealed under another key would be (every part is opened here).
+ */
+export const REFUSE_SEALED_1 = false;
+export const SEALED_1_REFUSED = "it was sealed by OSSys 1.3 or earlier, whose sealing this OSSys no longer accepts";
+
 const encode = (t: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(t);
 const importKey = (key: Uint8Array) => crypto.subtle.importKey("raw", key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt", "decrypt"]);
 
@@ -39,6 +52,7 @@ export async function seal(bytes: Uint8Array, key: Uint8Array, label: string, id
 export async function unseal(all: Uint8Array, key: Uint8Array, label: string): Promise<{ bytes: Uint8Array; id: string | null }> {
   const mark = new TextDecoder().decode(all.subarray(0, SEALED.length));
   if (mark !== SEALED && mark !== SEALED_1) throw new Error(NOT_SEALED);
+  if (mark === SEALED_1 && REFUSE_SEALED_1) throw new Error(SEALED_1_REFUSED);
   const id = mark === SEALED ? hex(all.subarray(SEALED.length, SEALED.length + 16)) : null;
   const at = SEALED.length + (id ? 16 : 0);
   const data = id ? encode(`${SEALED}${label}\n${id}`) : encode(label);

@@ -210,7 +210,7 @@ test.describe("with the ossys-netd helper", () => {
       await expect(pane).toContainText("What the browser itself sends does not go through it");
       await pane.locator('input[data-name="tunnel-file"]').fill("/tmp/wg.conf");
       await pane.locator('button[data-name="tunnel-import"]').click();
-      await expect(pane).toContainText("Not used: Colour (line 10) is not a key of [Peer] that OSSys knows: ignored", { timeout: 20_000 });
+      await expect(pane).toContainText("Note: Colour (line 10) is not a key of [Peer] that OSSys knows: ignored", { timeout: 20_000 });
       await expect(pane).toContainText("Imported, off");
       await pane.locator('input[data-name="tunnel-on"]').check();
       await expect(async () => {

@@ -86,11 +86,13 @@ describe.skipIf(!ready)("git over ssh through the relay", () => {
   it("clones a repository of a few thousand objects with a plain git clone ssh://", async () => {
     const t = Date.now();
     // Nothing but the URL: /etc/gitconfig says how to run ssh (variant, -y for the first key).
-    const out = await bash(`git clone ${url()} work 2>&1 | tail -n 3; cd work; git log --oneline | wc -l; git ls-files | wc -l; du -sk .git | cut -f1; git fsck 2>&1 | tail -n 2`);
+    const out = await bash(`git clone ${url()} work > /tmp/clone.txt 2>&1; tail -n 3 /tmp/clone.txt; grep git-ssh: /tmp/clone.txt; cd work; git log --oneline | wc -l; git ls-files | wc -l; du -sk .git | cut -f1; git fsck 2>&1 | tail -n 2`);
     const ms = Date.now() - t;
     console.log(`clone: ${ms} ms; objects ${native("count-objects", "-v").replace(/\n/g, " ")}; pack ${execFileSync("du", ["-sk", join(bare, "objects/pack")], { encoding: "utf8" }).trim()}`);
     expect(out).toMatch(/\n40\n\d+\n\d+\n$/);
     expect(out).not.toMatch(/fatal|error|Ignoring/);
+    // The server's key, new to this Home (in memory), was accepted, and said so with its fingerprint: never silently.
+    expect(out).toMatch(new RegExp(`git-ssh: accepted the host key of 127\\.0\\.0\\.1 port ${PORT}, seen for the first time: ED25519 key SHA256:[A-Za-z0-9+/]{43}\\. Compare it with the fingerprint the host publishes\\. Home is not kept`));
   }, 290_000);
 
   it("fetches and pulls what changed upstream, and pushes a commit back", async () => {

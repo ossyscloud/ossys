@@ -17,7 +17,8 @@
      C "key value" lines    the control connection, with the configuration: private, public, psk (base64 keys),
                             address a.b.c.d/n or an IPv6 one (one of each family at most), mtu, keepalive (seconds,
                             0 none), allowed a.b.c.d/n or an IPv6 prefix (one a line), endpoint a.b.c.d:port (the
-                            peer's, as the module resolved it: IPv4 for now). Answered K, or E.
+                            peer's, as the module resolved it: IPv4 for now). Answered K, or E,
+                            after which the program ends (a refused configuration may leave lwIP half set up).
        then, from the module: P packet (an encrypted packet from the peer), S (status wanted), R (the relay was
                               lost and the module's UDP to the endpoint is a new one: a handshake now, so that
                               the peer learns the new address at once)
@@ -155,6 +156,8 @@ struct conn {
 static struct conn *conns[MOST_CONNS];
 static int nconns;
 static struct conn *control;
+/* A configuration was refused: the program ends once the module has heard why (finish). */
+static bool refused;
 static struct netif wg;
 static u8_t peer = WIREGUARDIF_INVALID_INDEX;
 static ip_addr_t endpoint;
@@ -253,10 +256,11 @@ static bool prefix(const char *text, ip_addr_t *ip, ip_addr_t *mask) {
   return true;
 }
 
-/* Sets the tunnel up from the C frame's lines; NULL, or what was wrong. */
+static char private_key[64], public_key[64];
+static uint8_t psk[32];
+
+/* Sets the tunnel up from the C frame's lines; NULL, or what was wrong (and then the program ends: refused). */
 static const char *configure(char *text) {
-  static char private_key[64], public_key[64];
-  static uint8_t psk[32];
   bool have_psk = false;
   ip_addr_t address, netmask, address6, allowed[WIREGUARD_MAX_SRC_IPS], masks[WIREGUARD_MAX_SRC_IPS];
   int nallowed = 0;
@@ -319,7 +323,8 @@ static const char *configure(char *text) {
   p.endpoint_ip = endpoint;
   p.endport_port = endpoint_port;
   p.keep_alive = (u16_t)keepalive;
-  if (wireguardif_add_peer(&wg, &p, &peer) != ERR_OK || peer == WIREGUARDIF_INVALID_INDEX) return "the peer's public key is not 32 bytes of base64";
+  /* (wireguard-lwip refuses a key whose shared secret with ours is all zeros: wg_x25519 in wg-monocypher.h.) */
+  if (wireguardif_add_peer(&wg, &p, &peer) != ERR_OK || peer == WIREGUARDIF_INVALID_INDEX) return "the peer's public key is not 32 bytes of base64, or its shared secret with the private key is all zeros (a point of small order)";
   for (int i = 1; i < nallowed; i++) wireguardif_add_allowed_ip(&wg, peer, &allowed[i], &masks[i]);
   memset(private_key, 0, sizeof private_key);
   memset(psk, 0, sizeof psk);
@@ -532,7 +537,15 @@ static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
       if (control) { fail(c, "invalid", "the tunnel is already configured"); return; }
       const char *why = configure((char *)data);
       memset(data, 0, len);
-      if (why) { fail(c, "invalid", why); return; }
+      memset(private_key, 0, sizeof private_key);
+      memset(psk, 0, sizeof psk);
+      if (why) {
+        /* Refused: lwIP and wireguard-lwip may be half set up, so this program goes, once the module has the reason
+           (finish ends it); the next connection starts another. */
+        refused = true;
+        fail(c, "invalid", why);
+        return;
+      }
       c->kind = CONTROL;
       control = c;
       put(c, 'K', NULL, 0);
@@ -668,8 +681,9 @@ static void finish(struct conn *c) {
   close(c->fd);
   if (c->in) memset(c->in, 0, c->in_cap); /* (the configuration may have passed through it) */
   free(c->in), free(c->out), free(c->tx);
-  if (c == control) {
-    /* The module has finished with the tunnel: so has this program. The next connection starts another. */
+  if (c == control || refused) {
+    /* The module has finished with the tunnel, or its configuration was refused: so has this program. The next
+       connection starts another. (Not a failure, for the Services module: nothing to start again at once.) */
     exit(0);
   }
   free(c);
