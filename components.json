@@ -11,7 +11,7 @@
   },
   "webdog": {
     "repository": "https://github.com/ossyscloud/webdog",
-    "commit": "66d492d5315227bad929b63589353b24affae59f",
+    "commit": "3c2e1bd7c4606105de9913f0d0c1b77dd552d875",
     "licence": "GPL-2.0-only",
     "required": false,
     "needs": [
@@ -60,7 +60,7 @@
   },
   "ossys-iconsets": {
     "repository": "https://github.com/ossyscloud/ossys-iconsets",
-    "commit": "cbf3bcfb7c9924fb32ca78c789746fa16d110836",
+    "commit": "b6f8c39961206f4cb1c29052ce9eaddbaab2ffce",
     "licence": "GPL-3.0-only",
     "required": false,
     "needs": [

@@ -220,10 +220,21 @@ test("X on the desktop: xstart -rooted, twm, xterm and xclock in a window; typin
   await page.mouse.click(at.x + xterm.x + 40, at.y + xterm.y + 30);
   await typeKeys(page, "echo Typed:$DISPLAY >/tmp/fromx\n");
 
-  // twm moves xclock by its title bar (just above the client window).
+  // twm moves xclock by its title bar (just above the client window), as a hand does it: the button is let go once
+  // twm's outline of the window is seen where it is going. twm follows the pointer only from when it has taken the
+  // press and grabbed the pointer (X sends the movements before that to no one), several round trips after the
+  // press and behind whatever it had still to handle; on a loaded machine that took from a tenth of a second to
+  // more than two in Firefox, longer than a drag made at once lasts. Until the outline's left side (60 to the left
+  // of the window's, on the plain root) shows, the pointer is moved again.
+  const to = { x: at.x + clock.x - 30, y: at.y + clock.y + 32 };
   await page.mouse.move(at.x + clock.x + 30, at.y + clock.y - 8);
   await page.mouse.down();
-  await page.mouse.move(at.x + clock.x - 30, at.y + clock.y + 32, { steps: 8 });
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await expect.poll(async () => {
+    await page.mouse.move(to.x + 1, to.y);
+    await page.mouse.move(to.x, to.y);
+    return colours(clock.x - 68, clock.y + 60, 16, 60);
+  }, { timeout: 30_000 }).toBeGreaterThan(1);
   await page.mouse.up();
 
   await term.locator(".titlebar .title").click();

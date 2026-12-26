@@ -1,0 +1,169 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "icon": {
+      "class": "Iconbar",
+      "auto": true,
+      "text": "Chat",
+      "sprite": "!chat",
+      "side": "right",
+      "menu": "icon-menu",
+      "event": "main"
+    },
+    "icon-menu": {
+      "class": "Menu",
+      "title": "Chat",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "main",
+          "text": "Channels...",
+          "event": "main"
+        },
+        {
+          "name": "sign-in",
+          "text": "Sign in...",
+          "event": "sign-in"
+        },
+        {
+          "name": "sign-out",
+          "text": "Sign out",
+          "event": "sign-out"
+        },
+        {
+          "name": "help",
+          "text": "Help",
+          "event": "help"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "submenu": "quit"
+        }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "Chat",
+      "purpose": "Chat on Mattermost servers",
+      "licence": "BSD-3-Clause",
+      "version": "0.1.0",
+      "sprite": "!chat"
+    },
+    "quit": {
+      "class": "Quit",
+      "message": "Quit Chat? It signs out (the posts stay on the server).",
+      "buttons": [
+        "Quit",
+        "Cancel"
+      ]
+    },
+    "post-menu": {
+      "class": "Menu",
+      "title": "Post",
+      "entries": [
+        {
+          "name": "reply",
+          "text": "Reply in thread"
+        },
+        {
+          "name": "react",
+          "text": "React",
+          "submenu": "react-menu"
+        },
+        {
+          "name": "edit",
+          "text": "Edit..."
+        },
+        {
+          "name": "delete",
+          "text": "Delete"
+        },
+        {
+          "name": "copy",
+          "text": "Copy text"
+        }
+      ]
+    },
+    "react-menu": {
+      "class": "Menu",
+      "title": "React",
+      "entries": [
+        {
+          "name": "+1",
+          "text": "👍 thumbs up"
+        },
+        {
+          "name": "smile",
+          "text": "😄 smile"
+        },
+        {
+          "name": "heart",
+          "text": "❤️ heart"
+        },
+        {
+          "name": "tada",
+          "text": "🎉 tada"
+        },
+        {
+          "name": "eyes",
+          "text": "👀 eyes"
+        },
+        {
+          "name": "white_check_mark",
+          "text": "✅ done"
+        },
+        {
+          "name": "-1",
+          "text": "👎 thumbs down",
+          "separator": true
+        },
+        {
+          "name": "other",
+          "text": "Other",
+          "field": "",
+          "separator": false
+        }
+      ]
+    },
+    "view-menu": {
+      "class": "Menu",
+      "title": "Channel",
+      "entries": [
+        {
+          "name": "older",
+          "text": "Older posts"
+        },
+        {
+          "name": "pictures",
+          "text": "Show pictures"
+        },
+        {
+          "name": "read",
+          "text": "Mark read"
+        },
+        {
+          "name": "refresh",
+          "text": "Refresh"
+        }
+      ]
+    },
+    "people-menu": {
+      "class": "Menu",
+      "title": "Message",
+      "entries": []
+    },
+    "save-file": {
+      "class": "SaveAs",
+      "title": "Save as",
+      "file": "file",
+      "type": "xxx",
+      "event": "save-file"
+    }
+  }
+}

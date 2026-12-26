@@ -1,6 +1,6 @@
 {
   "name": "X",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "program": "/usr/bin/Xossys",
   "provides": ["unix:/tmp/.X11-unix/X0"],
   "start": "demand",

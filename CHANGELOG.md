@@ -35,6 +35,12 @@ Not yet released. This section is not shown on the public page.
 - A personality's programs (Linux, RISC OS, MS-DOS, the BBC Micro) reach what your other programs do. Configure ▸ System can confine a personality's programs to its own files, your home and the folders you open with it or drop on it.
 - Every window shows whose it is. The system's own requests for passwords and keys are marked in red, and no program can imitate that mark.
 - Sessions suspended by OSSys 1.3 resume with their programs started again.
+- WebDog seeks long videos at once, and plays AV1.
+- WebDog: videos wait for a click before playing with sound (a choice: `autoplay`).
+- Chat, a client for Mattermost: channels, direct messages and threads, live. It signs in with a personal access token or a password and code, and keeps neither once it quits.
+- Windows 3.1 from your own disc image (!Win31), with a pointer that moves freely in and out of its window if you allow its driver.
+- A DOS folder's own dosbox.conf now wins over OSSys's settings.
+- WebDog's video controls show how much has loaded.
 
 ## 1.4 (25 December 2026)
 

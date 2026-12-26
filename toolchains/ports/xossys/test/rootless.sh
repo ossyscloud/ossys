@@ -44,6 +44,9 @@ said "root 1000 700" && ok "the root followed the desktop's size (ConfigureNotif
 retry 20 sh -c "xdpyinfo | grep -q 'dimensions: *1000x700 pixels'" > /dev/null && ok "and new clients see it" || fail "xdpyinfo says $(xdpyinfo | grep dimensions)"
 step 6 "close"
 said "delete beta" && ok "the close tool asked beta to close (WM_DELETE_WINDOW)" || fail "beta was not asked: $(cat /tmp/wm.out)"
+said "ask beta" && ok "beta asked first" || fail "beta did not ask: $(cat /tmp/wm.out)"
+step 9 "asked"
+said "delete ask" && ok "the close tool asked the dialogue to close, and beta with it" || fail "ask was not asked: $(cat /tmp/wm.out)"
 step 7 "closed"
 said "delete alpha" && ok "and alpha" || fail "alpha was not asked: $(cat /tmp/wm.out)"
 # With no window and no client left, the server ends by itself (here after two seconds; ending can take a few more under load), and xstart with it.
