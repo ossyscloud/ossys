@@ -285,11 +285,25 @@ const rootless = async () => {
     if (last?.type === "pointer-grab" && last.on && !closed(last.id)) problems.push("rootless: the grab on the desktop was not let go");
   });
   await step("r8", async () => { desktop(1000, 700); });
+  // The close tool: the desktop window goes at once, before the client has done anything; beta asks first (a
+  // dialogue of its own), so it comes back, under the dialogue, and goes when the dialogue's close tool closes both.
+  let beta = -1;
   await step("r6", async () => {
-    s.host.user({ type: "window-close-request", id: named("beta")!.id });
+    beta = named("beta")!.id;
+    s.host.user({ type: "window-close-request", id: beta });
+    for (let i = 0; i < 20 && !closed(beta); i++) await pause(50);
+    if (!closed(beta)) problems.push("rootless: beta's desktop window did not go when its close tool was pressed");
+  });
+  await step("r9", async () => {
+    for (let i = 0; i < 50 && !named("ask"); i++) await pause(100);
+    const back = named("beta"), ask = named("ask");
+    if (!back || back.id === beta) problems.push("rootless: beta did not come back when it asked");
+    if (!ask) problems.push("rootless: beta's dialogue has no desktop window");
+    else if (back && ask.transient !== back.id) problems.push(`rootless: the dialogue is not kept above beta come back (transient ${ask.transient}, beta ${back.id})`);
+    if (back) beta = back.id;
+    if (ask) s.host.user({ type: "window-close-request", id: ask.id });
   });
   await step("r7", async () => {
-    const beta = opened().find((c) => c.title === "beta")!.id;
     for (let i = 0; i < 50 && !closed(beta); i++) await pause(100);
     if (!closed(beta)) problems.push("rootless: beta's desktop window did not close when beta did");
     s.host.user({ type: "window-close-request", id: named("alpha")!.id });
