@@ -12,7 +12,8 @@
 // is going (so no "..", link or descriptor from elsewhere leads out), and changes need a path it may change.
 // Whatever its manifest says, /home/!Boot is read-only to it (its snapshots and Recovery not there at all), and
 // the rules are matched as a filing system that takes no notice of case would match them; in /proc it sees only its
-// own processes, and of /dev/pts only the terminals its own processes made or its session was given.
+// own processes, and of /dev/pts only the terminals its own processes made or its session was given. What the user lent
+// its tree (a folder opened with its program, or dropped on its window) it reaches too: ADR 0136.
 import { CallError, err, FsOpenFlags, NO_GROUP, ok, parseGroups, userBits, type Caller, type FsDescriptor, type FsDescriptorImpl, type FsDirEntry, type FsErrno, type FsFileType, type FsFsStat, type FsLinkFound, type FsMountInfo, type FsStat, type IoTerminals, type KernelProcess, type Result } from "@ossys/abi";
 import type { ModuleDefinition } from "@ossys/kernel";
 import { createFifos } from "./fifos.ts";
@@ -158,10 +159,45 @@ export function leadsToOwn(caller: Caller | undefined, abs: string[]): boolean {
 export function reachOf(caller: Caller | undefined, abs: readonly string[]): Reach {
   const files = caller?.confined?.files;
   if (!files) return "rw";
-  const exact = ruleOf(files, abs, false);
+  // (A confined tree's loans, ADR 0136: looked for only once anything has been lent.)
+  const loans = lentAny ? LOANS.get(caller!.confined!) : undefined;
+  const exact = loans ? most(ruleOf(files, abs, false), ruleOf(loans, abs, false)) : ruleOf(files, abs, false);
   if (exact === null) return null;
   const folded = abs.map(foldName);
-  return least(least(exact, ruleOf(files, folded, true)), capOf(files, abs, folded));
+  return least(least(exact, loans ? most(ruleOf(files, folded, true), ruleOf(loans, folded, true)) : ruleOf(files, folded, true)), capOf(files, abs, folded));
+}
+
+/**
+ * Loans (ADR 0136): a path outside a confined tree's reach that the user lent it, by opening a file or folder with its
+ * program (the Personalities module's `lend`, claimed as the program starts) or dropping it on one of its windows (the
+ * Wimp). Kept by confinement, which the kernel makes for each entry into a personality and every process of the entry
+ * shares, so a loan is the tree's and goes with the last of it. A loan is a path as named, matched as the manifest's
+ * paths are: a link in it, or beneath it, is followed only where it leads within the tree's reach, and what every
+ * confined caller is held to (capOf) still holds. Nothing is lent that the reach already holds.
+ */
+const LOANS = new WeakMap<object, [string, boolean][]>();
+/** Whose each loan was, by the process it was made to (for Tasks); and whether anything has been lent at all. */
+const LENT_TO = new Map<number, WeakRef<object>>();
+let lentAny = false;
+const most = (a: Reach, b: Reach): Reach => (rank(a) >= rank(b) ? a : b);
+
+/** Lends `path` to the confined tree of `confined`, made to the process `pid`; false if there is nothing to lend (the root, or what it reaches already). */
+export function lend(confined: NonNullable<Caller["confined"]>, path: readonly string[], writable: boolean, pid: number): boolean {
+  const now = path.length > 0 ? reachOf({ confined } as Caller, path) : "rw";
+  if (now !== null && now !== "pass") return false;
+  const loans = LOANS.get(confined) ?? [];
+  loans.push([show(path as string[]), writable]);
+  LOANS.set(confined, loans);
+  lentAny = true;
+  for (const [n, whose] of LENT_TO) if (!whose.deref()) LENT_TO.delete(n);
+  LENT_TO.set(pid, new WeakRef(confined));
+  return true;
+}
+
+/** What has been lent to the tree of the process `pid`, if a loan was made to it. */
+export function loansOf(pid: number): [string, boolean][] {
+  const whose = LENT_TO.get(pid)?.deref();
+  return whose ? [...(LOANS.get(whose) ?? [])] : [];
 }
 
 /** A file opened for reading where a confined caller may not change things, on a filing system that may: it refuses every change, fchmod's too. */
@@ -863,7 +899,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.10.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.10.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.10.0", "ossys:fs/locks@0.10.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     optional: ["ossys:kernel/process@0.2", "ossys:io/terminals@0.2"],

@@ -29,6 +29,8 @@ export interface SystemOptions {
    * Filer, the Terminal, Storage...) stay declared, neither shown nor started, and /sys/warm is not run.
    */
   services?: boolean;
+  /** Stored options besides the CLI's own (`personalities.confined`, say). */
+  options?: [string, string][];
   /** Where what the kernel and modules log goes (stderr with --verbose); kept otherwise, and shown if boot fails. */
   log?: (line: string) => void;
 }
@@ -84,7 +86,7 @@ export async function boot(options: SystemOptions = {}): Promise<System> {
   const { kernel, workers } = nodeKernel(host, {
     user: { uid: 1000, gid: 1000, groups: groups.map((g) => g.gid) },
     net: relay.port(),
-    options: [["network.mode", "Relay only"], ["network.relay", "ws://127.0.0.1/ossys-cli"], ["network.token", token]],
+    options: [["network.mode", "Relay only"], ["network.relay", "ws://127.0.0.1/ossys-cli"], ["network.token", token], ...(options.options ?? [])],
     modules: { nodefs: nodeFs(mounts) },
   });
   const failed = await kernel.boot([

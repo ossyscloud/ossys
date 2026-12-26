@@ -105,9 +105,10 @@ const T_net_network_http_response: TypeDesc = { k: "record", fields: [["status",
 const T_net_network_websocket_state: TypeDesc = { k: "enum", cases: ["connecting", "open", "closing", "closed"], name: "websocket-state" };
 const T_net_network_websocket_message: TypeDesc = { k: "record", fields: [["binary", "bool"], ["data", { k: "list", t: "u8" }], ["more", "bool"]], name: "websocket-message" };
 const T_net_network_websocket_info: TypeDesc = { k: "record", fields: [["state", T_net_network_websocket_state], ["url", "string"], ["protocol", "string"], ["extensions", "string"], ["closeCode", "u16"], ["closeReason", "string"], ["clean", "bool"], ["buffered", "u32"], ["carriedBy", T_net_network_transport]], name: "websocket-info" };
-const T_system_personalities_personality_error: TypeDesc = { k: "enum", cases: ["not-found"], name: "personality-error" };
+const T_system_personalities_personality_error: TypeDesc = { k: "enum", cases: ["not-found", "unconfined"], name: "personality-error" };
 const T_system_personalities_personality: TypeDesc = { k: "record", fields: [["name", "string"], ["title", "string"], ["version", "string"], ["kind", "string"], ["on", "bool"], ["mayBeOff", "bool"], ["recognises", "string"]], name: "personality" };
 const T_system_personalities_confinement: TypeDesc = { k: "record", fields: [["interfaces", { k: "list", t: { k: "tuple", ts: ["string", { k: "list", t: "string" }] } }], ["files", { k: "list", t: { k: "tuple", ts: ["string", "bool"] } }], ["starts", { k: "list", t: { k: "tuple", ts: ["u64", "u64"] } }], ["commands", { k: "list", t: "string" }]], name: "confinement" };
+const T_system_personalities_loan: TypeDesc = { k: "record", fields: [["path", "string"], ["writable", "bool"]], name: "loan" };
 const T_system_services_error: TypeDesc = { k: "enum", cases: ["not-found", "invalid", "exists", "failed"], name: "error" };
 const T_system_services_service_info: TypeDesc = { k: "record", fields: [["name", "string"], ["version", "string"], ["program", "string"], ["provides", { k: "list", t: "string" }], ["needs", { k: "list", t: "string" }], ["start", "string"], ["restart", "string"], ["state", "string"], ["pid", "u32"], ["restarts", "u32"], ["ended", "string"], ["origin", "string"]], name: "service-info" };
 const T_desktop_session_suspended_task: TypeDesc = { k: "record", fields: [["pid", "u32"], ["name", "string"], ["resumes", "bool"], ["why", "string"]], name: "suspended-task" };
@@ -568,13 +569,15 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:system/personalities@0.2.0": {
-    id: "ossys:system/personalities@0.2.0",
+  "ossys:system/personalities@0.3.0": {
+    id: "ossys:system/personalities@0.3.0",
     funcs: [
       { name: "list", js: "list", params: [], result: { k: "list", t: T_system_personalities_personality }, names: [] },
       { name: "recognise", js: "recognise", params: ["string", { k: "list", t: "u8" }], result: { k: "result", ok: { k: "list", t: "string" }, err: T_system_personalities_personality_error }, names: ["name", "head"] },
       { name: "refused", js: "refused", params: ["string"], result: { k: "option", t: "string" }, names: ["name"] },
       { name: "confinement", js: "confinement", params: ["string"], result: { k: "result", ok: T_system_personalities_confinement, err: T_system_personalities_personality_error }, names: ["name"] },
+      { name: "lend", js: "lend", params: ["string", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_system_personalities_personality_error }, names: ["path", "writable"] },
+      { name: "loans", js: "loans", params: ["u32"], result: { k: "list", t: T_system_personalities_loan }, names: ["pid"] },
     ],
     resources: {
     },

@@ -40,6 +40,46 @@ test("boots to the desktop, with the Terminal app on the icon bar", async ({ pag
   await expect(page.locator("#console-text")).toHaveText(/^OSSys v1\.4\.0(_\d+)? supervisor\n\n\*$/);
 });
 
+// ADR 0135: every window carries whose it is, drawn by the page from the kernel's account; a program that calls its
+// window "Sign in" and asks a password is still shown as itself, never as the system asking a secret, which Configure's
+// Network pane (its relay token) is; nothing the window draws covers its mark.
+test("whose each window is: a program's window carries its own name, Sign in by a program is not the system's, a canvas does not cover the mark", async ({ page }) => {
+  test.setTimeout(150_000);
+  await boot(page);
+  const term = await openTerminal(page);
+  const mark = (win: Locator) => win.locator("ossys-owner").first();
+  await expect(mark(term)).toHaveAttribute("aria-label", "Window of OSSys: Terminal");
+  const script = ["from ossys import wimp", "import time",
+    "f = wimp.create_form('Sign in', [{'kind': 'field', 'name': 'pw', 'label': 'Password', 'options': ['secret']}])",
+    "c = wimp.create_canvas('Cover', 300, 200)", "wimp.Picture().colour('black').rect(-50, -50, 400, 300).draw_on(c)", "time.sleep(600)", ""].join("\n");
+  // (Typed, not waited on as a command: the line is long enough to wrap.)
+  await page.keyboard.insertText(`echo ${Buffer.from(script).toString("base64")} | base64 -d > /tmp/signin.py && (python /tmp/signin.py &)`);
+  await page.keyboard.press("Enter");
+  const form = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: /^Sign in$/ }) });
+  const cover = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(".title", { hasText: /^Cover$/ }) });
+  await expect(mark(form)).toHaveAttribute("aria-label", "Window of signin.py, a program of yours", { timeout: 30_000 });
+  // (One mark, no frame: a ring is a second.)
+  await expect(form.locator("ossys-owner")).toHaveCount(1);
+  // The canvas's own drawing, all of it black, is under its mark: the mark is what is at its middle.
+  await expect(mark(cover)).toHaveAttribute("aria-label", "Window of signin.py, a program of yours");
+  const atMark = await mark(cover).evaluate((host) => { const r = host.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === host; });
+  expect(atMark).toBe(true);
+  // Configure's Network pane asks a token: the system asking a secret, with its frame, held above the program's windows.
+  await term.locator(".titlebar .title").click();
+  await page.keyboard.insertText("'/apps/!Configure/!Run' Network &");
+  await page.keyboard.press("Enter");
+  const pane = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: /^Network configuration$/ }) });
+  await expect(mark(pane)).toHaveAttribute("aria-label", "Window of OSSys: Configure", { timeout: 60_000 });
+  await expect(pane.locator("ossys-owner")).toHaveCount(2);
+  await pane.locator('input[data-name="network.token"]').click();
+  expect(Number(await pane.evaluate((el) => el.style.zIndex))).toBeGreaterThan(Number(await cover.evaluate((el) => el.style.zIndex)));
+  // The window switcher says whose each window is in the same words.
+  await page.keyboard.down("Control");
+  await page.keyboard.press("Backquote");
+  await expect(page.locator("#switcher")).toContainText("signin.py, a program of yours");
+  await page.keyboard.up("Control");
+});
+
 test("a click on Terminal opens a window with a shell; each window has its own", async ({ page }) => {
   await boot(page);
   const first = await openTerminal(page);
@@ -1286,9 +1326,10 @@ test("Suspend stops and asks in one form when programs will not freeze: Cancel l
 /** The development server's key for suspended sessions (`DEV_KEY` in packages/desktop/src/sessions.ts), and a file sealed and opened with it as the Wimp seals a session's parts. */
 const devKey = () => crypto.subtle.importKey("raw", Buffer.from("b3NzeXMtZGV2ZWxvcG1lbnQta2V5LW5vdC1zZWNyZXQ", "base64url"), "AES-GCM", false, ["encrypt", "decrypt"]);
 const sealDev = async (text: string, label: string) => {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(label) }, await devKey(), new TextEncoder().encode(text)));
-  return Buffer.concat([Buffer.from("OSSYS-SEALED 1\n"), iv, shut]);
+  // (As 1.4 and later seal it: a part sealed as 1.3 sealed it is refused since 1.5, seal.ts's REFUSE_SEALED_1.)
+  const iv = crypto.getRandomValues(new Uint8Array(12)), id = crypto.getRandomValues(new Uint8Array(16)), hex = Buffer.from(id).toString("hex");
+  const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: new TextEncoder().encode(`OSSYS-SEALED 2\n${label}\n${hex}`) }, await devKey(), new TextEncoder().encode(text)));
+  return Buffer.concat([Buffer.from("OSSYS-SEALED 2\n"), id, iv, shut]);
 };
 /** A part sealed as OSSys 1.4 seals it ("OSSYS-SEALED 2\n", its 16-byte id, a nonce; bound to the label and the id), or as before (1). */
 const openDev = async (sealed: Uint8Array, label: string) => {
@@ -3713,7 +3754,7 @@ test("ResEd: Paint's Res file opened, a Menu added with two entries and a window
   await expect.poll(() => sh(page, term, "cat /tmp/out"), { timeout: 20_000 }).toBe("width None\nfile-menu.open.chosen\n");
 });
 
-test("Configure ▸ System lists the personalities, POSIX always on; one turned off refuses new starts", async ({ page }) => {
+test("Configure ▸ System lists the personalities, POSIX always on; one turned off refuses new starts; one confined by its tick", async ({ page }) => {
   test.setTimeout(120_000);
   await boot(page);
   const term = await openTerminal(page);
@@ -3743,9 +3784,14 @@ test("Configure ▸ System lists the personalities, POSIX always on; one turned 
   await expect(row("pers-off", /^Node\.js programs/)).toBeVisible();
   await expect(row("pers-on", /^Node\.js programs/)).toHaveCount(0);
   await expect(pane.locator('button[data-name="pers-enable"]')).toBeDisabled();
+  // Below, a tick for each personality that can be confined (Linux's, the base's own, at least), off by default (ADR 0138).
+  const confine = pane.locator('input[data-name="pers-confine-linux-x86_64"]');
+  await expect(confine).not.toBeChecked();
+  await expect(pane.getByText(/applies to programs started from now on/)).toBeVisible();
+  await confine.dispatchEvent("click");
   await pane.locator('button[data-name="set"]').dispatchEvent("click");
   await expect(pane).toHaveCount(0);
   await term.locator(".content").click({ position: { x: 300, y: 200 } });
   expect(await sh(page, term, "node -e 'console.log(1)'; echo \"status $?\"")).toBe("node: Node.js programs are turned off (Configure ▸ System ▸ Personalities)\nstatus 126\n");
-  expect(await sh(page, term, "python -c \"from ossys import wimp; print(wimp.get_option('personalities.off'))\"")).toBe("node\n");
+  expect(await sh(page, term, "python -c \"from ossys import wimp; print(wimp.get_option('personalities.off'), wimp.get_option('personalities.confined'))\"")).toBe("node linux-x86_64\n");
 });

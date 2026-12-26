@@ -226,15 +226,26 @@ static void read_labels(void) {
   if (d) closedir(d);
 }
 
+/* What the user lent a personality's task (ADR 0136): ", lent /host/games" (and " read-only" for one that may not be
+   changed), one after another; "" for none. Asked only of a personality's task. */
+static ossys_handle personas_;
+static const char *lent_to(uint32_t pid) {
+  ossys_system_loan_list_t loans = { 0 };
+  if ((!personas_ && ossys_lookup(OSSYS_SYSTEM_PERSONALITIES, &personas_) != 0) || ossys_system_personalities_loans(personas_, pid, &loans) != 0) return "";
+  const char *out = "";
+  for (uint32_t i = 0; i < loans.len; i++) out = text("%s, lent %s%s", out, loans.items[i].path, loans.items[i].writable ? "" : " read-only");
+  return out;
+}
+
 /* A task's name: a personality's task (a process running its program) by the name it gave the Wimp, which the
-   personality gives its first thread, with the personality's label. */
+   personality gives its first thread, with the personality's label, and what the user lent it. */
 static const char *task_name(const ossys_kernel_process_info_t *t) {
   ossys_kernel_thread_info_list_t threads;
   if (labelled_len < 0) read_labels();
   for (int i = 0; i < labelled_len; i++) {
     if (strcmp(t->name, labelled[i].program)) continue;
-    if (ossys_kernel_process_list_threads(procs, t->pid, &threads) || !threads.len || !*threads.items[0].name) return t->name;
-    return text("%s (%s)", threads.items[0].name, labelled[i].label);
+    if (ossys_kernel_process_list_threads(procs, t->pid, &threads) || !threads.len || !*threads.items[0].name) return text("%s%s", t->name, lent_to(t->pid));
+    return text("%s (%s)%s", threads.items[0].name, labelled[i].label, lent_to(t->pid));
   }
   return t->name;
 }

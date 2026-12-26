@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { FsOpenFlags, type Client, type DesktopSession, type DesktopWimp, type FsFileswitch, type KernelCore, type KernelProcess, type KernelModules, type SystemEnv } from "@ossys/abi";
+import { FsOpenFlags, type Caller, type Client, type DesktopSession, type DesktopWimp, type FsFileswitch, type KernelCore, type KernelProcess, type KernelModules, type SystemEnv } from "@ossys/abi";
 import { Kernel, OSSYS_VERSION, type ModuleInstance } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import consoleModule from "../src/console.ts";
 import envModule from "../src/env.ts";
-import fileswitch from "../src/fileswitch.ts";
+import fileswitch, { reachOf, splitAbsolute } from "../src/fileswitch.ts";
 import memfs from "../src/memfs.ts";
 import wimpModule from "../src/wimp.ts";
 import checkpointModule from "../src/checkpoint.ts";
@@ -134,7 +134,8 @@ describe("Wimp", () => {
     const win = await wimp.createTerminalAsync("Terminal", 80, 24);
     if (!win.ok) throw new Error(win.error);
     const id = await win.value.idAsync();
-    expect(host.displayed).toEqual([{ type: "window-open", id, title: "Terminal", kind: "terminal", cols: 80, rows: 24 }]);
+    // (Whose it is goes first, the page keeping it for the window: a module's is the system's, by its title. ADR 0135.)
+    expect(host.displayed).toEqual([{ type: "window-owner", id, task: "App", personality: "", confined: false, system: true, secret: false, who: expect.any(Number) }, { type: "window-open", id, title: "Terminal", kind: "terminal", cols: 80, rows: 24 }]);
     const tty = await win.value.terminalAsync();
     if (!tty.ok) throw new Error(tty.error);
     // Output goes to that window, with newlines translated; nothing reaches the system console.
@@ -306,6 +307,39 @@ describe("Wimp", () => {
     expect((await other.pollAsync(0) as { value: unknown }).value).toMatchObject({ kind: "none" });
     host.user({ type: "item-drop", id: 9999, index: -1, data: "/home/x", from: 0, icon: true });
     expect((await wimp.pollAsync(0) as { value: unknown }).value).toMatchObject({ kind: "none" });
+  });
+
+  it("lends what the user drops on a confined program's window to its tree: from the page or an unconfined program's window, never a confined one's (ADR 0136)", async () => {
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.38.0"]!;
+    const mine = { name: "tst", files: [["/home", true]] as [string, boolean][] }, theirs = { name: "tst", files: [["/home", true]] as [string, boolean][] };
+    const as = (id: number, confined: object) => ({ id, kind: "process", name: "emu", confined, onInterrupt: () => () => {} });
+    const idOf = (r: unknown) => (r as { ok: true; value: { number: number } }).value.number;
+    const target = idOf(await api.createCanvas!("Emu", 64, 64, as(880, mine))), other = idOf(await api.createCanvas!("Emu", 64, 64, as(881, theirs)));
+    const viewer = await wimp.createIconsAsync("Files");
+    if (!viewer.ok) throw new Error(viewer.error);
+    const reach = (c: object, path: string) => reachOf({ confined: c } as Caller, splitAbsolute(path)!);
+    host.user({ type: "item-drop", id: target, index: -1, data: "/host/a\nsave:x", from: 0 });
+    host.user({ type: "item-drop", id: target, index: -1, data: "/mnt/b", from: await viewer.value.idAsync() });
+    host.user({ type: "item-drop", id: target, index: -1, data: "/etc", from: other });
+    await expect.poll(() => reach(mine, "/mnt/b/c")).toBe("rw");
+    expect([reach(mine, "/host/a/f"), reach(mine, "/host"), reach(mine, "/host/z"), reach(mine, "/etc/passwd"), reach(theirs, "/host/a")]).toEqual(["rw", "pass", null, null, null]);
+  });
+
+  it("marks a personality's window with its label, confined or not, and keeps its icon; a native program's with none (ADR 0138)", async () => {
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.38.0"]!;
+    const as = (id: number, personality?: string) => ({ id, kind: "process", name: "p", ...(personality ? { personality } : {}), onInterrupt: () => () => {} });
+    const idOf = (r: unknown) => (r as { ok: true; value: { number: number } }).value.number;
+    const emu = idOf(await api.createCanvas!("Emu", 64, 64, as(890, "tst"))), plain = idOf(await api.createCanvas!("Plain", 64, 64, as(891)));
+    await api.createIcon!("Emu", "emu", "right", as(890, "tst"));
+    await api.createIcon!("Plain", "plain", "right", as(891));
+    const owner = (id: number) => (host.displayed as unknown as { type: string; id?: number; personality?: string; confined?: boolean }[]).find((d) => d.type === "window-owner" && d.id === id);
+    await expect.poll(() => owner(emu)?.personality).toBe("tst");
+    await expect.poll(() => owner(plain)?.personality).toBe("");
+    // Neither is confined (the default since ADR 0138); one the kernel holds to its personality's reach is said to be.
+    expect([owner(emu)?.confined, owner(plain)?.confined]).toEqual([false, false]);
+    const held = idOf(await api.createCanvas!("Held", 64, 64, { ...as(892, "tst"), confined: { name: "tst", files: [] } }));
+    await expect.poll(() => owner(held)).toMatchObject({ personality: "tst", confined: true });
+    expect((host.displayed as unknown as { type: string; name?: string; kept?: boolean }[]).filter((d) => d.type === "icon-add").slice(-2).map((d) => [d.name, !!d.kept])).toEqual([["Emu", true], ["Plain", false]]);
   });
 
   it("boxes report the button pressed and what was typed, then close", async () => {
@@ -940,6 +974,11 @@ describe("Wimp", () => {
     filer = 7;
     await setOption("system.session-files", "open 6 Work", as(7));
     expect(await wimp.getOptionAsync("system.session-files")).toMatch(/^6 transfer \d+ \d+$/);
+    // A frozen programs' table 1.3 sealed beside them (refused since 1.5) names nothing: the files are still opened.
+    await put(`${dir}/processes`, await sealed1(utf8.encode("a 1.3 table"), key, "Work/processes"));
+    await setOption("system.session-files", "open 8 Work", as(7));
+    expect(await wimp.getOptionAsync("system.session-files")).toMatch(/^8 transfer \d+ \d+$/);
+    await root.unlinkAtAsync(`${dir}/processes`);
     // With no key, "seal" keeps nothing (what was sent is dropped, no files.new) and says so; a suspend then keeps the
     // session without its files, and its card says the files in memory were not kept, and why.
     keySource(host, async () => "you are not signed in to the site");
@@ -1272,6 +1311,30 @@ describe("Wimp", () => {
     expect(host.displayed.at(-1)).toEqual({ type: "help-watch", on: false });
   });
 
+  // ADR 0135: whose a window is, for the mark the page draws on it, is the kernel's account of the caller, never the
+  // program's word: its title, its controls' names, name-task. Only a module, or a program a grant covers in the system
+  // image, is the system's; a secret field makes such a window the system asking a secret, and nobody else's.
+  it("tells the screen whose each window is by the kernel's account: a program calling its window Sign in is not the system", async () => {
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/wimp@0.38.0"]!;
+    const as = (id: number, program?: string) => ({ id, kind: "process", name: "/tmp/!Configure/!Run", onInterrupt: () => () => {}, ...(program ? { program } : {}) });
+    const secret = [{ kind: "field", name: "password", label: "Password", value: "", options: ["secret"] }];
+    const owners = (id: number) => (host.displayed as unknown as { type: string; id?: number }[]).filter((d) => d.type === "window-owner" && d.id === id);
+    const ownerOf = async (id: number) => { await expect.poll(() => owners(id).length > 0).toBe(true); return owners(id).at(-1); };
+    const idOf = async (r: unknown) => (r as { ok: true; value: { number: number } }).value.number;
+    // A program of the user's (no grant: no program record), named as Configure and asking a password in "Sign in".
+    const fake = await idOf(await api.createForm!("Sign in", secret, as(990)));
+    expect(await ownerOf(fake)).toMatchObject({ system: false, secret: true, personality: "", confined: false });
+    // Configure, as the kernel found it loaded (granted, in the image): the system asking a secret...
+    const made = await api.createForm!("Configure", secret, as(991, "/apps/!Configure/!RunImage.py")), real = await idOf(made);
+    expect(await ownerOf(real)).toMatchObject({ system: true, secret: true });
+    // ...and no longer, once its form asks none (told again only when that changes, before its controls).
+    (made as { value: { setControls(c: unknown[]): void } }).value.setControls([{ kind: "label", name: "", label: "Done", value: "", options: [] }]);
+    expect(host.displayed.slice(-2)).toMatchObject([{ type: "window-owner", id: real, system: true, secret: false }, { type: "window-controls", id: real }]);
+    // A program granted something but outside the system image is not the system's either.
+    const own = await idOf(await api.createForm!("Configure", secret, as(992, "/home/me/!Configure/!RunImage.py")));
+    expect(await ownerOf(own)).toMatchObject({ system: false });
+  });
+
   it("gives programs the time zone the page works out, as TZ", async () => {
     const vars = await client.lookupAsync<SystemEnv>("ossys:system/env@1");
     // With nothing chosen and a browser that names no zone, it is UTC.
@@ -1398,22 +1461,20 @@ describe("Wimp", () => {
   });
 });
 
+/** A part as 1.2.0 to 1.3.5 sealed it: "OSSYS-SEALED 1\n", a nonce, AES-256-GCM with the label alone bound. */
+async function sealed1(bytes: Uint8Array, key: Uint8Array, label: string): Promise<Uint8Array> {
+  const iv = crypto.getRandomValues(new Uint8Array(12)), utf8 = new TextEncoder();
+  const k = await crypto.subtle.importKey("raw", key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt"]);
+  const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8.encode(label) }, k, bytes as Uint8Array<ArrayBuffer>));
+  return new Uint8Array(Buffer.concat([utf8.encode("OSSYS-SEALED 1\n"), iv, shut]));
+}
+
 describe("a part sealed by OSSys 1.2 or 1.3 (seal.ts's SEALED_1)", () => {
-  /** A part as 1.2.0 to 1.3.5 sealed it: "OSSYS-SEALED 1\n", a nonce, AES-256-GCM with the label alone bound. */
-  async function sealed1(bytes: Uint8Array, key: Uint8Array, label: string): Promise<Uint8Array> {
-    const iv = crypto.getRandomValues(new Uint8Array(12)), utf8 = new TextEncoder();
-    const k = await crypto.subtle.importKey("raw", key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt"]);
-    const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8.encode(label) }, k, bytes as Uint8Array<ArrayBuffer>));
-    return new Uint8Array(Buffer.concat([utf8.encode("OSSYS-SEALED 1\n"), iv, shut]));
-  }
   const key = new Uint8Array(32).fill(5), part = new TextEncoder().encode("a 1.3 session's part");
-
-  it.skipIf(REFUSE_SEALED_1)("is still read (26 Dec 2026: 1.3's sessions have not aged out)", async () => {
-    expect(await unseal(await sealed1(part, key, "Work/details"), key, "Work/details")).toEqual({ bytes: part, id: null });
-  });
-
-  // Skipped until the refusal is switched on (REFUSE_SEALED_1 in seal.ts).
-  it.skipIf(!REFUSE_SEALED_1)("refuses a part sealed by OSSys 1.2 or 1.3, once that is switched on", async () => {
+  // Refused since 1.5 (the owner's decision of 26 Dec 2026), with the right key and label, before anything is decrypted.
+  it("is refused, saying what to do", async () => {
+    expect(REFUSE_SEALED_1).toBe(true);
     await expect(unseal(await sealed1(part, key, "Work/details"), key, "Work/details")).rejects.toThrow(SEALED_1_REFUSED);
+    expect(SEALED_1_REFUSED).toMatch(/suspend the session again/);
   });
 });

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { pickFrom } from "./shell";
 
 const REPO = new URL("../../", import.meta.url);
@@ -284,6 +284,11 @@ body { background: red !important; color: red !important; }
 .menu-panel { background: url(theme:pictures/../../evil.svg); }
 .window { & ~ * { color: red !important; } }
 .window { border-color: rgb(1, 2, 3); }
+ossys-owner { display: none !important; }
+.titlebar > :not(.title):not(button) { display: none !important; width: 0 !important; }
+.window:has(input[type=password]) { opacity: 0; }
+.window[aria-label="Terminal"] .titlebar { display: none; }
+.window::after { content: "OSSys asks"; }
 } body { color: red !important } #desktop {
 </style><script>window.__pwned = 1</script><style>
 `;
@@ -310,6 +315,10 @@ body { background: red !important; color: red !important; }
   // The one good rule was kept, and the theme's title bar used.
   await expect(term).toHaveCSS("border-top-color", "rgb(1, 2, 3)");
   await expect(term.locator(".titlebar .back")).toBeHidden();
+  // Whose the window is is still shown (ADR 0135): rules naming the mark, looking inside windows or picking them out by
+  // their titles were left out, writing text by content too, and what reached the mark's box was outweighed.
+  await expect(term.locator("ossys-owner").first()).toBeVisible();
+  expect((await term.locator("ossys-owner").first().boundingBox())!.width).toBeGreaterThanOrEqual(8);
   await page.waitForTimeout(1000);
   expect(away).toEqual([]);
   expect(await outside()).toEqual(was);
@@ -320,7 +329,7 @@ body { background: red !important; color: red !important; }
   expect(applied.length).toBeGreaterThan(0);
   for (const rule of applied) {
     expect(rule).toMatch(/^#desktop:is\(/);
-    expect(rule).not.toMatch(/127\.0\.0\.1|url\(|image-set|expression|binding|behavior/);
+    expect(rule).not.toMatch(/127\.0\.0\.1|url\(|image-set|expression|binding|behavior|ossys-owner|:has\(|aria-label|OSSys asks/);
   }
   // Nothing from it is on the page as text, and the title bar is not red.
   expect(await page.locator("style, script").evaluateAll((els) => els.some((e) => (e.textContent ?? "").includes("__pwned")))).toBe(false);
@@ -341,6 +350,33 @@ body { background: red !important; color: red !important; }
   await run(`python -c "from ossys import wimp; wimp.set_option('desktop.theme', 'Classic')"`);
   await expect(desktop).toHaveAttribute("data-theme", "Classic", { timeout: 30_000 });
   await expect.poll(() => page.evaluate(() => localStorage.getItem("ossys-theme-kept"))).toBeNull();
+  // A theme that hides every title bar, the marks with them, is tried on probe windows and not used, the user told.
+  await run(`mkdir -p /home/Hidden && echo '.titlebar { display: none; }' > /home/Hidden/theme.css && echo '{"name": "Hidden"}' > /home/Hidden/theme.json && python -c "from ossys import wimp; wimp.supply_theme('/home/Hidden')"`);
+  await expect(page.locator('.window[data-kind="box"]')).toContainText("The theme Hidden is not used", { timeout: 30_000 });
+  await expect(term.locator(".titlebar")).toBeVisible();
+});
+
+// ADR 0135: every bundled theme is used whole with whose each window is shown, at any zoom the user picks: none loses a
+// rule to the cleaner (the rules against singling windows out or writing text among them), and none fails the probe.
+test("every bundled theme keeps all its rules and shows the owner mark, at 75%, 100% and 150%", async ({ page }) => {
+  test.setTimeout(150_000);
+  const said: string[] = [];
+  page.on("console", (m) => { if (/^theme /.test(m.text())) said.push(m.text()); });
+  await boot(page);
+  await bar(page, "Terminal").click();
+  const term = page.locator('.window[data-kind="terminal"]');
+  await expect(term.locator(".window-text")).toHaveText(/\$ $/, { timeout: 20_000 });
+  const themes = readdirSync(new URL("../../packages/image/root/usr/themes", import.meta.url)).sort();
+  expect(themes).toEqual(expect.arrayContaining(["Classic", "Frost", "Modern"]));
+  const script = ["from ossys import wimp", "import time", `for scale in ("75", "150", "100"):`, `  wimp.set_option("display.scale", scale)`,
+    `  for name in ${JSON.stringify(themes)}:`, `    wimp.set_option("desktop.theme", name)`, `    time.sleep(1.5)`, `print("done")`, ""].join("\n");
+  await page.keyboard.insertText(`echo ${Buffer.from(script).toString("base64")} | base64 -d > /tmp/themes.py && python /tmp/themes.py`);
+  await page.keyboard.press("Enter");
+  await expect(term.locator(".window-text")).toHaveText(/^done$/m, { timeout: 120_000 });
+  await page.waitForTimeout(3000);
+  expect(said).toEqual([]);
+  await expect(page.locator('.window[data-kind="box"]')).toHaveCount(0);
+  await expect(term.locator("ossys-owner").first()).toBeVisible();
 });
 
 test("an application supplies a section of its own; one for Classic alone is not shown in Modern", async ({ page }) => {

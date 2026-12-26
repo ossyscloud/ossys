@@ -485,6 +485,24 @@ static const char *why_not(const char *name, const char *path, ossys_kernel_erro
   return text("'%s' needs '%s', which was not found", name, needs);
 }
 
+static ossys_handle personalities(void);
+
+/* What the next program started here is lent (ADR 0136), set just before the start and taken by it: the file or
+   folder the user opened with a personality's program, which a confined one reaches however far outside its reach it
+   lies (a host folder mounted elsewhere, /apps), for as long as it runs. Lent so that it may be changed where the
+   place itself may be. A program that is not confined is given it and makes nothing of it. */
+static const char *lend_next;
+
+/* What opening `path` with a personality's program lends it: a folder itself; a file its folder (a program's folder
+   is DOS's C:, a CD image's .cue names the .bin beside it), or the file alone where the folder is the root or the root
+   of something mounted there. */
+static const char *lent_for(const char *path) {
+  struct stat st, here, above;
+  const char *dir = parent(path);
+  if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return path;
+  return !strcmp(dir, "/") || stat(dir, &here) != 0 || stat(parent(dir), &above) != 0 || here.st_dev != above.st_dev ? path : dir;
+}
+
 /* Runs a program with a console that stays out of sight unless something is written to it. Gives its pid, or 0 if it did not start.
    `set` (n of them; none: the system variables alone) are variables it has beside the system variables as they are
    now (the Env module's: what /home/!Boot set since this program started among them, home.c). */
@@ -513,11 +531,17 @@ uint32_t run_with(const char *const argv[], uint32_t argc, const char *name, con
   bool have = ossys_desktop_window_terminal(c->win, &tty, NULL) == 0;
   for (int i = 0; have && i < 3; i++) have = ossys_desktop_window_terminal(c->win, &stdio[i], NULL) == 0;
   const char *path = strchr(argv[0], '/') ? argv[0] : text("/bin/%s", argv[0]);
+  /* What it is lent goes with it as the preopen "lent" (ADR 0136), which its start moves to it. */
+  ossys_kernel_preopen_t lent = { "lent", 0 };
+  ossys_system_personality_error_t unlent;
+  bool lending = lend_next && personalities() && ossys_system_personalities_lend(personalities(), lend_next, true, &lent.dir, &unlent) == 0;
+  lend_next = NULL;
   /* Programs start in the directory given, or in home if that cannot be written to. */
   if (!have || ossys_kernel_process_start(procs, path, (ossys_string_list_t){ (const char **)argv, argc }, given,
-                                          strncmp(cwd, APPS, strlen(APPS)) ? cwd : HOME, (ossys_handle_list_t){ stdio, 3 }, (ossys_kernel_preopen_list_t){ NULL, 0 },
+                                          strncmp(cwd, APPS, strlen(APPS)) ? cwd : HOME, (ossys_handle_list_t){ stdio, 3 }, (ossys_kernel_preopen_list_t){ lending ? &lent : NULL, lending ? 1 : 0 },
                                           OSSYS_KERNEL_START_OPTIONS_NEW_SESSION, &c->child, &why) != 0) {
     const char *said = have ? why_not(argv[0], path, why) : "no terminal";
+    if (!have && lending) ossys_drop(lent.dir);
     if (!have) for (int i = 0; i < 3; i++) ossys_drop(stdio[i]);
     ossys_drop(tty);
     ossys_desktop_window_close(c->win);
@@ -699,6 +723,10 @@ const char *run_file(const char *dir) {
 long run_app(const char *dir) {
   boot_app(dir);
   const char *runs = run_file(dir);
+  /* (An application of a personality's, its run file one of that system's: the application is lent to what runs it, ADR 0136.) */
+  bool own = false;
+  for (size_t i = 0; runs && i < COUNT(RUN_FILES); i++) own = own || !strcmp(leaf(runs), RUN_FILES[i]);
+  if (runs && !own) lend_next = dir;
   if (runs) return start(&runs, 1, HOME);
   message(text("'%s' has nothing to run.", leaf(dir)));
   return 0;
@@ -716,6 +744,7 @@ static void open_with(int which, const char *path) {
   const char **argv = ossys_alloc((size_t)(p->nlaunch + 1) * sizeof *argv);
   for (int i = 0; i < p->nlaunch; i++) argv[i] = p->launch[i];
   argv[p->nlaunch] = path;
+  lend_next = lent_for(path);
   run_program(argv, (uint32_t)p->nlaunch + 1, leaf(path), parent(path));
 }
 
@@ -1153,7 +1182,9 @@ void open_file(const char *path, bool as_text) {
     start(argv, (uint32_t)n, *path ? parent(path) : HOME);
   } else if (*path && strcmp(type, "txt") && personality_runs(path)) {
     /* A file a personality recognises (by its manifest's rules): started by its
-       path, as from a shell, and the kernel's table says what runs it, or that it is turned off. */
+       path, as from a shell, and the kernel's table says what runs it, or that it is turned off. What runs it is lent
+       the file's folder (lent_for, ADR 0136). */
+    lend_next = lent_for(path);
     run_program(&path, 1, leaf(path), parent(path));
   } else if (!strcmp(type, "txt")) message("No application is set up to open text files.");
 }

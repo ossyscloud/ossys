@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   CallError, Client, CPU_WORD, err, FsReadiness, KernelStartOptions, interfaces, LookupError, ok, RingConn, RUN_WORD, runStamp,
-  type Caller, type FsDescriptor, type FsFileswitch, type Stub, type FsDescriptorImpl, type FsFilesystem, type IoConsole, type KernelCore, type KernelModules, type KernelProcess,
+  type Caller, type FsDescriptor, type FsFileswitch, type Stub, type FsDescriptorImpl, type FsFilesystem, type IoConsole, type KernelCore, type KernelModules, type KernelProcess, type SystemPersonalities,
 } from "@ossys/abi";
 import { Kernel, KERNEL_VERSION, pickPersonality, pipeContents, probeCaps, type CheckpointHooks, type CommandOutput, type ModuleDefinition, type ModuleInstance } from "../src/index.ts";
 import { KernelLog } from "../src/klog.ts";
@@ -246,7 +246,7 @@ describe("module manager", () => {
     expect(await modules.runCommandAsync("nonsense", out.value)).toEqual({ ok: false, error: "not-found" });
     // The lent handle is still the caller's afterwards.
     expect(await modules.runCommandAsync("modules", out.value)).toEqual({ ok: true, value: 0 });
-    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.17\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
+    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.18\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
     expect(written()).toMatch(/\d TestFS\s+0\.1\.0\s+kernel\s+ossys:fs\/filesystem@0\.10\.0/);
     expect(written()).toMatch(/\d Echo\s+0\.1\.0\s+kernel\s+-\n/);
 
@@ -651,8 +651,8 @@ describe("processes", () => {
     });
     const off = new Set<string>(), asked: string[] = [];
     expect((await kernel.install({
-      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.2.0"], imports: [] },
-      init: () => ({ exports: { "ossys:system/personalities@0.2.0": {
+      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.3.0"], imports: [] },
+      init: () => ({ exports: { "ossys:system/personalities@0.3.0": {
         list: () => [],
         recognise: (name: string, head: Uint8Array) => (name.endsWith(",ab1") && head.length === 8 ? ok(["/bin/emu", "-run"]) : err("not-found")),
         refused: (name: string) => { asked.push(name); return off.has(name) ? `${name} programs are turned off` : undefined; },
@@ -691,8 +691,8 @@ describe("processes", () => {
       } }) } as never } }),
     });
     await kernel.install({
-      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.2.0"], imports: [] },
-      init: () => ({ exports: { "ossys:system/personalities@0.2.0": {
+      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.3.0"], imports: [] },
+      init: () => ({ exports: { "ossys:system/personalities@0.3.0": {
         refused: () => undefined,
         confinement: (n: string) => (n === "tst" ? ok({ interfaces: [["ossys:kernel/process", ["list", "kill", "start", "get-group"]]], files: [["/home", true]], starts: [[2n, ino("bin/allowed")]], commands: [] }) : err("not-found")),
       } as never } }),
@@ -742,6 +742,31 @@ describe("processes", () => {
     // A personality with no description is not started at all.
     files["bin/nameless"] = Uint8Array.from([...WASI_BINARY, 0, 1 + name.length + 3, name.length, ...name, ...new TextEncoder().encode("zzz")]);
     expect(await procs.spawnAsync(files["bin/nameless"]!, ["p"], [], [], [])).toMatchObject({ ok: false });
+  });
+
+  it("names an unconfined personality's process, and what it starts, by the personality, for showing only (ADR 0138); a native one by none", async () => {
+    const { host, client, kernel, procs } = await spawnOne();
+    const name = new TextEncoder().encode("ossys.confine"), tst = new TextEncoder().encode("tst");
+    const marked = Uint8Array.from([...WASI_BINARY, 0, 1 + name.length + tst.length, name.length, ...name, ...tst]);
+    // (The user has not chosen to confine it. `refused` answers with the caller's personality, so a process can be asked.)
+    await kernel.install({
+      manifest: { title: "Personalities", version: "0.3.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.3.0"], imports: [] },
+      init: () => ({ exports: { "ossys:system/personalities@0.3.0": {
+        refused: (_n: string, caller: Caller) => caller.personality, confinement: (n: string) => err(n === "tst" ? "unconfined" : "not-found"),
+      } as never } }),
+    });
+    const whose = async (image: Uint8Array) => {
+      const stdio: FsDescriptor[] = [];
+      for (let i = 0; i < 3; i++) { const r = await (await client.lookupAsync<FsFilesystem>("ossys:fs/filesystem@0.3")).rootAsync(); if (r.ok) stdio.push(r.value); }
+      const r = await procs.spawnAsync(image, ["p"], [], stdio, []);
+      if (!r.ok) throw new Error(r.error);
+      const proc = new Client(new RingConn(host.started.at(-1)!.init.sab), interfaces);
+      const p = await proc.lookupAsync<SystemPersonalities>("ossys:system/personalities@0.3");
+      // (Unconfined: everything to look up, as any program.)
+      return [await p.refusedAsync("x"), (await proc.core<KernelCore>().lookupAsync("ossys:fs/filesystem@0.3")).ok];
+    };
+    expect(await whose(marked)).toEqual(["tst", true]);
+    expect(await whose(WASI_BINARY)).toEqual([undefined, true]);
   });
 });
 

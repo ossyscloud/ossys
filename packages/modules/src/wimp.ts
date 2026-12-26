@@ -5,9 +5,9 @@
 import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFormOptions, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand } from "./screen.ts";
-import { checkpointOf, NOT_SEALED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
+import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
 import { readFile } from "./launch.ts";
-import { reachOf, splitAbsolute } from "./fileswitch.ts";
+import { lend, reachOf, splitAbsolute } from "./fileswitch.ts";
 import { createTerminal, deviceNumber, terminalsOf, TTY_INO, type Terminal } from "./tty.ts";
 
 /** How long a shell has to act on a hangup when its Terminal window goes, before it is ended outright (the Terminal's own grace). */
@@ -126,13 +126,16 @@ const who = (caller: Caller): number => (caller.kind === "process" ? caller.id :
 /** What a recovery copy is sealed as (`seal-copy`): a role, never a session's "<name>/<part>". */
 const RECOVERY_LABEL = "recovery";
 
+/** Whose a window is, as the screen marks it (ADR 0135). */
+interface Mark { task: string; personality: string; confined: boolean; system: boolean }
+
 /** A menu's entries as the screen takes them. */
 const menuEntries = (entries: { text: string; info: string[]; parent: number; disabled: boolean; field?: string; ticked: boolean; keys: string; separator: boolean }[]) =>
   entries.map((e) => ({ text: e.text, info: [...e.info], parent: e.parent, disabled: e.disabled, field: e.field ?? null, ticked: e.ticked, keys: e.keys, separator: e.separator }));
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.43.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.44.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.38.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -203,6 +206,11 @@ export default {
       values = new Map<string, string>();
       /** For a form: its fields with the option `secret` (a password, a key), whose text a snapshot never holds. */
       secrets: string[] = [];
+      /** Whose it is, as the screen marks it (ADR 0135: the kernel's account, never the program's word), once known; and whether it asks a secret, as last told. */
+      mark: Mark | null = null;
+      askedSecret = false;
+      /** Tells the screen again whose it is when whether it asks a secret has changed (a form's controls set again). */
+      secretsSet() { if (this.mark && this.askedSecret !== this.secrets.length > 0) tellOwner(this); }
       /** In a form of placed controls: each radio of a group, by name, and its group (so that values follow the group). */
       groups = new Map<string, string>();
       /** Whether the owner is asked before the window closes (and so before the session ends). */
@@ -416,7 +424,7 @@ export default {
       setToolbar(controls: DesktopControl[]) {
         if (!this.open) return;
         // (The toolbar's values sit with a form's: a window is one or the other.)
-        if (this.kind !== "form") { this.values = valuesOf(controls); this.secrets = secretsOf(controls); }
+        if (this.kind !== "form") { this.values = valuesOf(controls); this.secrets = secretsOf(controls); this.secretsSet(); }
         display?.send({ type: "window-toolbar", id: this.number, controls: plainControls(controls) });
       }
       setStatus(text: string) { if (this.open) display?.send({ type: "window-status", id: this.number, text }); }
@@ -502,6 +510,7 @@ export default {
         controls = this.untold(controls);
         this.values = valuesOf(controls);
         this.secrets = secretsOf(controls);
+        this.secretsSet();
         display?.send({ type: "window-controls", id: this.number, controls: plainControls(controls) });
       }
       /** A form of placed controls (create-form-with): replaced whole; in edit mode the page keeps the selection. */
@@ -511,6 +520,7 @@ export default {
         controls = controls.map((p, i) => (kept[i] === p.control ? p : { ...p, control: kept[i]! }));
         this.values = valuesOf(controls.map((p) => p.control));
         this.secrets = secretsOf(controls.map((p) => p.control));
+        this.secretsSet();
         this.groups = groupsOf(controls, this.values);
         display?.send({ type: "window-controls", id: this.number, controls: placedControls(controls, options), layout: formLayout(options) });
       }
@@ -519,6 +529,7 @@ export default {
         if (!this.open || this.kind !== "form" || controls.length === 0) return;
         for (const [name, value] of valuesOf(controls)) if (this.values.has(name)) { this.values.set(name, value); if (value === "on") this.chose(name); }
         this.secrets = [...new Set([...this.secrets, ...secretsOf(controls)])];
+        this.secretsSet();
         display?.send({ type: "form-update", id: this.number, controls: plainControls(controls) });
       }
       /** A radio of a group put on: the page puts the others of its group off, and so do the values kept here. */
@@ -592,7 +603,7 @@ export default {
       side = "right";
       /** An applet: a drawing area on the bar (create-applet). */
       applet = false;
-      /** A confined personality's program's: it stays on the bar, and its program running, whatever apps.resident says. */
+      /** A personality's program's (confined or not, ADR 0138): it stays on the bar, and its program running, whatever apps.resident says. */
       kept = false;
       /** Handed to a process (hand-to): who it goes back to, and whether that process has yet to take it. */
       giver: number | null = null;
@@ -751,16 +762,59 @@ export default {
     const soon = new Set<() => void>();
     const waiting = () => starts.size + soon.size;
     const appeared = (owner: number) => { for (const [pid, end] of starts) if (owner >= pid) end(); };
+    /** The confined owners of windows, by owner, with their confinement: what the user drops on one is lent to its tree (ADR 0136). */
+    const confinedOwners = new Map<number, NonNullable<Caller["confined"]>>();
+    /** Paths dropped on a confined owner's window or icon, from the page (the computer's files) or an unconfined program's window (a Filer viewer), lent to it before it hears of them. */
+    const lendDropped = (owner: number, data: string, from: number) => {
+      const to = confinedOwners.get(owner), source = from ? windows.get(from) : undefined;
+      if (!to || (from && (!source || confinedOwners.has(source.owner)))) return;
+      for (const line of data.split("\n")) { const path = splitAbsolute(line); if (path?.length) lend(to, path, true, owner); }
+    };
     const register = (win: Window, title: string, caller: Caller) => {
       if (win.kind !== "terminal" || win.shown) appeared(win.owner);
       windows.set(win.number, win);
+      if (caller.confined) confinedOwners.set(win.owner, caller.confined);
       win.title = title;
       win.workspace = TRANSIENT.has(win.kind) ? -1 : workspace;
       if (caller.kind !== "process") taskNames.set(win.owner, caller.name);
       announce(win, "opened");
-      // A confined personality's program's window is marked as its personality's on the screen (after it is opened there).
-      if (caller.confined) { const id = win.number; void markOf(caller.confined.name).then((mark) => display?.send({ type: "window-mark", id, mark })); }
+      // Whose it is, for the mark the screen draws on its frame: ADR 0135. (Told at once when known, before the window is
+      // opened there, which keeps it for then; else as soon as the kernel has said.)
+      const mark = markFor(caller);
+      if (mark instanceof Promise) void mark.then((m) => { win.mark = m; tellOwner(win); });
+      else { win.mark = mark; tellOwner(win); }
     };
+    /**
+     * Whose a caller's windows are, by the kernel's account alone (ADR 0135): a module by its title, the system's; a
+     * process by its task's name as the kernel's list has it (from what it was started or exec'd with), the label of the
+     * personality it is confined to, and whether it is the system's: only a program a grant covers (the kernel's record
+     * of the file it loaded, `caller.program`, ADR 0115) in the system image, as for a notification. Never its own word
+     * (name-task, a title, a sprite). Kept by owner, and found again if what the process runs has changed (an exec).
+     */
+    const ownerMarks = new Map<number, { name: string; program: string; confined: boolean; mark: Mark | Promise<Mark> }>();
+    const markFor = (caller: Caller): Mark | Promise<Mark> => {
+      if (caller.kind !== "process") return { task: caller.name, personality: "", confined: false, system: true };
+      const program = caller.program ?? "", was = ownerMarks.get(caller.id);
+      if (was && was.name === caller.name && was.program === program && was.confined === !!caller.confined) return was.mark;
+      const entry: { name: string; program: string; confined: boolean; mark: Mark | Promise<Mark> } = { name: caller.name, program, confined: !!caller.confined, mark: null as unknown as Mark };
+      entry.mark = (async () => {
+        const task = (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.name ?? "";
+        // (The personality's label for any of its programs; confined only where the kernel holds it so, ADR 0138.)
+        const known = { task, personality: caller.personality ? await markOf(caller.personality) : "", confined: !!caller.confined, system: SYSTEM_PROGRAM.test(program) };
+        entry.mark = known;
+        return known;
+      })();
+      ownerMarks.set(caller.id, entry);
+      return entry.mark;
+    };
+    /** The screen told whose a window is, and whether it asks a secret. */
+    const tellOwner = (win: Window) => {
+      if (!win.open || !win.mark) return;
+      win.askedSecret = win.secrets.length > 0;
+      screen({ type: "window-owner", id: win.number, ...win.mark, secret: win.askedSecret, who: win.owner });
+    };
+    /** Owners whose windows were made again at a resume, with no caller to say whose they are: marked at their next call. */
+    const unmarked = new Set<number>();
     /** The label a confined personality's windows are marked with: its manifest's desktop label (RISC OS), else its name. */
     const marks = new Map<string, Promise<string>>();
     const markOf = (name: string) => marks.get(name) ?? marks.set(name, (async () => {
@@ -920,9 +974,9 @@ export default {
       icon.side = side;
       icons.set(icon.number, icon);
       appeared(icon.owner);
-      // (`kept`: a confined personality's program's icon, which may be the only way to its windows, stays on the bar
+      // (`kept`: a personality's program's icon, confined or not, which may be the only way to its windows, stays on the bar
       // where applications are not kept resident.)
-      icon.kept = !!caller.confined;
+      icon.kept = !!caller.personality;
       display!.send({ type: "icon-add", id: icon.number, name, sprite, side, ...place, ...(icon.kept ? { kept: true } : {}) });
       return ok(icon);
     };
@@ -1135,6 +1189,7 @@ export default {
         if (e.type === "item-drop" && e.icon) {
           // Dropped on an icon-bar icon: its owner is told (the sender, which has no directory to hear of, is not).
           const icon = icons.get(e.id);
+          if (icon) lendDropped(icon.owner, e.data, e.from);
           if (icon) post(icon.owner, event("item-drop", e.id, { index: -1, text: e.data, shift: e.shift === true }));
           return;
         }
@@ -1213,6 +1268,7 @@ export default {
           const from = windows.get(e.from);
           if (from?.kind === "form" && from !== win && from.owner === win.owner) post(win.owner, event("item-drop", e.id, { index: -2, text: e.data, x: e.x ?? 0, y: e.y ?? 0 }));
         } else if (e.type === "item-drop") {
+          lendDropped(win.owner, e.data, e.from);
           post(win.owner, event("item-drop", e.id, { index: e.index, text: e.data, shift: e.shift === true, x: e.x ?? 0, y: e.y ?? 0 }));
           // The sender hears where it went. From a save box, that makes the path to save to.
           const from = windows.get(e.from);
@@ -1567,10 +1623,10 @@ export default {
      * parts name nothing (read as they are), or one with neither.
      */
     const expected = async (api: CheckpointApi, name: string, key: Uint8Array): Promise<{ files: string | null; details: string | null } | null> => {
-      // (A table an OSSys before 1.4 kept, sealed as 1 or not at all, names no parts: what it is decides nothing here, as
-      // it is never thawed beside parts of 1.4. One sealed as 1.4 seals it that does not open refuses.)
+      // (A table an OSSys before 1.4 kept, sealed as 1 (refused since 1.5, seal.ts) or not at all, names no parts: what it
+      // is decides nothing here, as it is never thawed beside parts of 1.4. One sealed as 1.4 seals it that does not open refuses.)
       if (await hasPart(name, "processes")) {
-        const b = await api.bound(keptOf(api, name, key)).catch((e: unknown) => { if (e instanceof Error && e.message === NOT_SEALED) return null; throw e; });
+        const b = await api.bound(keptOf(api, name, key)).catch((e: unknown) => { if (e instanceof Error && (e.message === NOT_SEALED || e.message === SEALED_1_REFUSED)) return null; throw e; });
         if (b) return { files: b.files, details: b.session };
       }
       if (!(await hasPart(name, "details"))) return null;
@@ -2463,6 +2519,7 @@ export default {
             if (entries.length === 0) return err("invalid");
             menuOwner = who(caller);
             appeared(menuOwner);
+            screen({ type: "menu-from", who: menuOwner });
             display.send({ type: "menu-show", title, entries: menuEntries(entries) });
             return ok(undefined);
           },
@@ -2472,10 +2529,14 @@ export default {
             if (entries.length === 0 || Math.abs(x) > 65535 || Math.abs(y) > 65535) return err("invalid");
             menuOwner = who(caller);
             appeared(menuOwner);
+            screen({ type: "menu-from", who: menuOwner });
             screen({ type: "menu-show-at", x, y, title, entries: menuEntries(entries) });
             return ok(undefined);
           },
           poll(timeoutMs, caller: Caller) {
+            if (unmarked.size > 0 && unmarked.delete(who(caller))) {
+              void Promise.resolve(markFor(caller)).then((mark) => { for (const w of windows.values()) if (w.owner === who(caller)) { w.mark = mark; tellOwner(w); } });
+            }
             const q = queue(who(caller));
             if (q.events.length > 0) return ok(plain(take(q)));
             if (timeoutMs === 0) return ok(NOTHING);
@@ -2620,8 +2681,9 @@ export default {
                 await api.sealed(`${SNAPSHOTS}/${name}/${part}.renamed`, key, `${newName}/${part}`, id ? { id } : {}).write(bytes);
               } catch (e) {
                 const why = e instanceof Error ? e.message : String(e);
-                // (Files an earlier OSSys kept unsealed move as they are: a resume refuses them wherever they are.)
-                if (part === "files" && why === NOT_SEALED) continue;
+                // (Files an earlier OSSys kept unsealed, and a table 1.3 or earlier sealed, move as they are: a resume
+                // refuses the one and never thaws the other, it being another version's, wherever they are.)
+                if ((part === "files" && why === NOT_SEALED) || (part === "processes" && why === SEALED_1_REFUSED)) continue;
                 for (const p of parts) await unlink(`${SNAPSHOTS}/${name}/${p}.renamed`);
                 return ok(why);
               }
@@ -2743,7 +2805,7 @@ export default {
         grab: (w) => { const win = windows.get(w.number); if (display && win?.open && win.raw && !(grabbing && grabbing.open)) { grabbing = win; display.send({ type: "pointer-grab", id: win.number, on: true }); } },
         isWindow: (rep): rep is Window => rep instanceof Window,
         isIcon: (rep): rep is Icon => rep instanceof Icon,
-        makeWindow: (owner, n) => { sessionId = Math.max(sessionId, n + 1); return new Window(owner, n); },
+        makeWindow: (owner, n) => { sessionId = Math.max(sessionId, n + 1); unmarked.add(owner); return new Window(owner, n); },
         makeIcon: (owner, n) => { sessionId = Math.max(sessionId, n + 1); return new Icon(owner, n); },
         reserve: (n) => { sessionId = Math.max(sessionId, n + 1); },
         watches: { options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, transfers: transferers },

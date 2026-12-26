@@ -596,8 +596,8 @@ typedef struct { ossys_system_personality_t *items; uint32_t len; } ossys_system
 static inline void ossys_put_system_personality_list(const ossys_system_personality_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_system_personality(&v->items[i]); } }
 static inline void ossys_get_system_personality_list(ossys_system_personality_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_system_personality(&v->items[i]); } }
 
-typedef enum { OSSYS_SYSTEM_PERSONALITY_ERROR_NOT_FOUND } ossys_system_personality_error_t;
-static inline const char *ossys_system_personality_error_name(ossys_system_personality_error_t v) { static const char *const names[] = { "not-found" }; return (unsigned)v < 1 ? names[v] : "?"; }
+typedef enum { OSSYS_SYSTEM_PERSONALITY_ERROR_NOT_FOUND, OSSYS_SYSTEM_PERSONALITY_ERROR_UNCONFINED } ossys_system_personality_error_t;
+static inline const char *ossys_system_personality_error_name(ossys_system_personality_error_t v) { static const char *const names[] = { "not-found", "unconfined" }; return (unsigned)v < 2 ? names[v] : "?"; }
 static inline void ossys_put_system_personality_error(const ossys_system_personality_error_t *v) { ossys_w_u8((uint8_t)*v); }
 static inline void ossys_get_system_personality_error(ossys_system_personality_error_t *v) { *v = (ossys_system_personality_error_t)ossys_r_u8(); }
 
@@ -628,6 +628,14 @@ static inline void ossys_get_u64_u64_tuple_list(ossys_u64_u64_tuple_list_t *v) {
 typedef struct { ossys_string_string_list_tuple_list_t interfaces; ossys_string_bool_tuple_list_t files; ossys_u64_u64_tuple_list_t starts; ossys_string_list_t commands; } ossys_system_confinement_t;
 static inline void ossys_put_system_confinement(const ossys_system_confinement_t *v) { ossys_put_string_string_list_tuple_list(&v->interfaces); ossys_put_string_bool_tuple_list(&v->files); ossys_put_u64_u64_tuple_list(&v->starts); ossys_put_string_list(&v->commands); }
 static inline void ossys_get_system_confinement(ossys_system_confinement_t *v) { ossys_get_string_string_list_tuple_list(&v->interfaces); ossys_get_string_bool_tuple_list(&v->files); ossys_get_u64_u64_tuple_list(&v->starts); ossys_get_string_list(&v->commands); }
+
+typedef struct { const char *path; bool writable; } ossys_system_loan_t;
+static inline void ossys_put_system_loan(const ossys_system_loan_t *v) { ossys_w_string(v->path); ossys_w_bool(v->writable); }
+static inline void ossys_get_system_loan(ossys_system_loan_t *v) { v->path = ossys_r_string(); v->writable = ossys_r_bool(); }
+
+typedef struct { ossys_system_loan_t *items; uint32_t len; } ossys_system_loan_list_t;
+static inline void ossys_put_system_loan_list(const ossys_system_loan_list_t *v) { ossys_w_u32(v->len); for (uint32_t i = 0; i < v->len; i++) { ossys_put_system_loan(&v->items[i]); } }
+static inline void ossys_get_system_loan_list(ossys_system_loan_list_t *v) { v->len = ossys_r_count(); v->items = ossys_alloc(v->len * sizeof *v->items); for (uint32_t i = 0; i < v->len; i++) { ossys_get_system_loan(&v->items[i]); } }
 
 typedef struct { const char *name; const char *version; const char *program; ossys_string_list_t provides; ossys_string_list_t needs; const char *start; const char *restart; const char *state; uint32_t pid; uint32_t restarts; const char *ended; const char *origin; } ossys_system_service_info_t;
 static inline void ossys_put_system_service_info(const ossys_system_service_info_t *v) { ossys_w_string(v->name); ossys_w_string(v->version); ossys_w_string(v->program); ossys_put_string_list(&v->provides); ossys_put_string_list(&v->needs); ossys_w_string(v->start); ossys_w_string(v->restart); ossys_w_string(v->state); ossys_w_u32(v->pid); ossys_w_u32(v->restarts); ossys_w_string(v->ended); ossys_w_string(v->origin); }
@@ -3838,15 +3846,15 @@ static inline int ossys_net_local_send_datagram(ossys_handle self, const char *k
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:system/personalities@0.2.0 ------------------------------------------------ */
+/* ---- ossys:system/personalities@0.3.0 ------------------------------------------------ */
 
 /* The personalities: the ways OSSys runs programs of different kinds, each described by a manifest in /usr/lib/personalities and turned on or off in Configure > System (the stored option `personalities.off`, names comma-separated). An in-worker personality is a shim of the system's that answers a program's imports in its worker (POSIX, WASI, Node); a confined one is an ordinary program started for the files it recognises (an emulator, say). Turning one off refuses new starts only: what runs carries on. The Personalities module exports it; the kernel asks it only for a start that is not a POSIX program's, and (0.2.0) for a confined personality's reach. */
-#define OSSYS_SYSTEM_PERSONALITIES "ossys:system/personalities@0.2"
+#define OSSYS_SYSTEM_PERSONALITIES "ossys:system/personalities@0.3"
 
 /* Every personality whose manifest there is, the system's first. */
 static inline int ossys_system_personalities_list(ossys_handle self, ossys_system_personality_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.2.0", "list"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "list"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_system_personality_list_t got; ossys_get_system_personality_list(&got); if (out) *out = got; }
@@ -3856,7 +3864,7 @@ static inline int ossys_system_personalities_list(ossys_handle self, ossys_syste
 /* The words a file is started with, as a "#!" line's (the file's path and its arguments follow them), if a personality recognises it by its name (`name`, its leaf) and its first bytes (`head`, at most 256): its program, or, while it is turned off, a command that says so and fails. `not-found` if none does. Never asked of WebAssembly or a "#!" script. */
 static inline int ossys_system_personalities_recognise(ossys_handle self, const char *name, ossys_bytes head, ossys_string_list_t *out, ossys_system_personality_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.2.0", "recognise"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "recognise"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_bytes(head.data, head.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_system_personality_error_t got; ossys_get_system_personality_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -3867,21 +3875,42 @@ static inline int ossys_system_personalities_recognise(ossys_handle self, const 
 /* Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure > System > Personalities)"); none if it may. */
 static inline int ossys_system_personalities_refused(ossys_handle self, const char *name, ossys_string_option_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.2.0", "refused"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "refused"))) return -1;
   ossys_w_reset(); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_string_option_t got; ossys_get_string_option(&got); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name. */
+/* What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name (nothing of it starts); `unconfined` (0.3.0, ADR 0138) if the user has not chosen to confine it (Configure > System, the stored option `personalities.confined`): the program then runs as any other of the user's does. */
 static inline int ossys_system_personalities_confinement(ossys_handle self, const char *name, ossys_system_confinement_t *out, ossys_system_personality_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.2.0", "confinement"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "confinement"))) return -1;
   ossys_w_reset(); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_system_personality_error_t got; ossys_get_system_personality_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   { ossys_system_confinement_t got; ossys_get_system_confinement(&got); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* A loan of `path` (absolute: a directory and all beneath it, or one file, as named, so that a link in it or beneath it leads only where the program may go anyway), to be handed to a confined program as it starts, as a preopen named "lent" (0.3.0, ADR 0136). The first confined process to `stat` it (the POSIX personality does, before the program runs) is lent the path, with the process tree of its entry into the personality, until the last of them ends: only what its reach does not already hold, read-only unless `writable`, and never more than the place itself allows. For the program the user opens a file or folder with; never given to a confined caller. `not-found` for a path that is not absolute, or is the root. */
+static inline int ossys_system_personalities_lend(ossys_handle self, const char *path, bool writable, ossys_handle *out, ossys_system_personality_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "lend"))) return -1;
+  ossys_w_reset(); ossys_w_string(path); ossys_w_bool(writable);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_system_personality_error_t got; ossys_get_system_personality_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* What has been lent to the process `pid` (0.3.0), the loans of its tree: for Tasks. */
+static inline int ossys_system_personalities_loans(ossys_handle self, uint32_t pid, ossys_system_loan_list_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "loans"))) return -1;
+  ossys_w_reset(); ossys_w_u32(pid);
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_system_loan_list_t got; ossys_get_system_loan_list(&got); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 

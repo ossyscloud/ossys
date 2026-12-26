@@ -1,7 +1,7 @@
 // /proc as the shell, coreutils, Python and a C program see it: whole stack, in Node.
 import { existsSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
-import { FsOpenFlags } from "@ossys/abi";
+import { FsOpenFlags, type Client, type FsDescriptor, type FsFileswitch, type KernelProcess, type SystemPersonalities } from "@ossys/abi";
 import { pythonBuilt, pythonFiles } from "./python-port.ts";
 import { bootStack, type Stack } from "./stack.ts";
 
@@ -35,7 +35,7 @@ beforeAll(async () => {
   for (const d of ["usr/lib/personalities", "home/ro"]) await s.root.createDirAtAsync(d, 0o755);
   await put("usr/lib/personalities/tst.json", enc.encode(JSON.stringify({
     name: "tst", title: "Test programs", version: "0.1.0", kind: "confined", launch: ["/bin/cbash"], recognise: [{ suffix: [",zzz"] }],
-    reach: { interfaces: ["ossys:kernel/process"], files: { "/home": "rw", "/home/ro": "ro" }, starts: ["/bin/cbash", "/bin/cat"] },
+    reach: { interfaces: ["ossys:kernel/process"], files: { "/home": "rw", "/home/ro": "ro" }, starts: ["/bin/cbash", "/bin/cat", "/bin/sleep"] },
   })));
   // A second, for the rules every confined program is held to (ADR 0108): /home and /proc and /dev/pts in its reach, every program in /bin.
   await put("bin/cbash2", Uint8Array.from([...readFileSync(new URL("bin/bash", out)), 0, section.length, ...enc.encode("\x0dossys.confinetsp")]), 0o755);
@@ -43,6 +43,14 @@ beforeAll(async () => {
     name: "tsp", title: "Test programs 2", version: "0.1.0", kind: "confined", launch: ["/bin/cbash2"], recognise: [{ suffix: [",zzy"] }],
     reach: { interfaces: ["ossys:kernel/process"], files: { "/home": "rw", "/proc": "ro", "/dev/ptmx": "rw", "/dev/pts": "rw" }, starts: ["/bin"] },
   })));
+  // A third, Python marked so, for what a confined program may ask of the Personalities module (ADR 0136).
+  await put("bin/cpython", Buffer.concat([readFileSync(files["bin/python"]!), Uint8Array.of(0, section.length), enc.encode("\x0dossys.confinetsq")]), 0o755);
+  await put("usr/lib/personalities/tsq.json", enc.encode(JSON.stringify({
+    name: "tsq", title: "Test programs 3", version: "0.1.0", kind: "confined", launch: ["/bin/cpython"], recognise: [{ suffix: [",zzx"] }],
+    reach: { interfaces: ["ossys:kernel/process", "ossys:system/personalities"], files: { "/usr": "ro", "/home": "rw", "/tmp": "rw" }, starts: [] },
+  })));
+  // (Confined where the user chose it (ADR 0138): these tests are of what confinement does, so the user has.)
+  s.host.display.options = [...(s.host.display.options ?? []), ["personalities.confined", "tst,tsp,tsq"]];
   await put("etc/secret", enc.encode("secret\n"));
   await put("home/mine", enc.encode("mine\n"));
   expect((await s.root.symlinkAtAsync("/etc/secret", "home/link")).ok).toBe(true);
@@ -76,7 +84,7 @@ describe("/proc seen from bash and coreutils", () => {
     const [uptime, load, version] = (await bash("cat /proc/uptime /proc/loadavg /proc/version")).trim().split("\n");
     expect(uptime).toMatch(/^\d+\.\d\d \d+\.\d\d$/);
     expect(load).toMatch(/^\d+\.\d\d \d+\.\d\d \d+\.\d\d \d+\/\d+ \d+$/);
-    expect(version).toMatch(/^OSSys version 0\.7\.17 \(ossys@browser\) \(wasm32\) #1 /);
+    expect(version).toMatch(/^OSSys version 0\.7\.18 \(ossys@browser\) \(wasm32\) #1 /);
     // A file of size 0 with content: wc counts what is read, and cat and head cope.
     expect(Number(await bash("wc -c < /proc/uptime"))).toBeGreaterThan(8);
     expect(Number(await bash("wc -c /proc/loadavg | cut -d' ' -f1"))).toBeGreaterThan(14);
@@ -198,12 +206,12 @@ describe("a confined program", () => {
     // (A space in each command keeps bash from treating the words as its own.)
     // (Not there for it is what a path outside its reach is; a program it can see but its reach does not name is refused.)
     const held = await bash([
-      "sleep 5 & outside=$!",
+      "sleep 60 & outside=$!",
       "cp /bin/cat /home/cat2",
       `/bin/cbash -c 'cat /home/mine; cat /etc/secret; cat /home/../etc/secret; cat /home/link; cat /proc/'$outside'/status; cat /proc/self/status;
         test -w /home/ro || echo ro not writable; test -w /home/mine && echo mine writable; echo x > /home/ro/new; echo y > /home/new && cat /home/new; /bin/grep x /home/mine; /home/cat2 /home/mine;
         kill -0 '$outside' || echo no signal; kill -0 $$ && echo own signal; cd /; echo /*' 2>&1`,
-      "kill $outside",
+      "kill $outside; wait $outside 2>/dev/null; true",
     ].join("\n"));
     const gone = (path: string) => `cat: ${path}: No such file or directory`;
     expect(held.split("\n")).toEqual([
@@ -213,6 +221,15 @@ describe("a confined program", () => {
     ]);
     // The same, unconfined.
     expect(await bash("cat /etc/secret /home/link; test -w /home/ro && echo ro writable; echo x > /home/ro/new && cat /home/ro/new")).toBe("secret\nsecret\nro writable\nx\n");
+  }, 60_000);
+
+  it("runs as any other program of the user's while its personality is not chosen to be confined (ADR 0138), and is held again once it is", async () => {
+    const chosen = s.host.display.options;
+    s.host.display.options = chosen?.filter(([n]) => n !== "personalities.confined");
+    try {
+      expect(await bash("/bin/cbash -c 'cat /etc/secret /home/link; echo x > /home/ro/new2 && echo writes'")).toBe("secret\nsecret\nwrites\n");
+    } finally { s.host.display.options = chosen; }
+    expect(await bash("/bin/cbash -c 'cat /etc/secret' 2>&1; true")).toBe("cat: /etc/secret: No such file or directory\n");
   }, 60_000);
 
   it("may not change /home/!Boot by any spelling, link or rename, nor see its sessions and Recovery; sees and signals only its own tree; opens no other terminal", async () => {
@@ -241,4 +258,57 @@ describe("a confined program", () => {
       expect.stringMatching(/^cat: \/dev\/pts\/\d+: No such file or directory$/), expect.stringMatching(/^\/dev\/pts\/\d+$/), "",
     ]);
   }, 90_000);
+
+  it("reaches what the user lent it as it started (ADR 0136), with its children, and nothing beside; read-only when lent so; not when started again without; and lends itself nothing", async () => {
+    const enc = new TextEncoder();
+    const put = async (path: string, text: string) => {
+      const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+      if (!f.ok) throw new Error(f.error);
+      await f.value.writeAsync(enc.encode(text));
+      await f.value.dropAsync();
+    };
+    for (const d of ["etc/lent", "var", "var/ro"]) await s.root.createDirAtAsync(d, 0o755);
+    await put("etc/lent/f", "lent\n");
+    await put("var/ro/g", "ro\n");
+    await s.root.symlinkAtAsync("/etc/secret", "etc/lent/out");
+    // As the Filer lends: a module (unconfined) asks for the loans and starts the program with them as preopens named "lent".
+    let c!: Client;
+    await s.kernel.install({
+      manifest: { title: `Lender ${Date.now()}`, version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:system/personalities@0.3", "ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3"] },
+      init: (ctx) => { c = ctx.client; return {}; },
+    });
+    const personalities = await c.lookupAsync<SystemPersonalities>("ossys:system/personalities@0.3"), procs = await c.lookupAsync<KernelProcess>("ossys:kernel/process@0.2");
+    const loan = async (path: string, writable: boolean) => { const r = await personalities.lendAsync(path, writable); if (!r.ok) throw new Error(r.error); return { name: "lent", dir: r.value }; };
+    await put("tmp/lent.out", "");
+    const stdio: FsDescriptor[] = [];
+    const root = await (await c.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+    if (!root.ok) throw new Error(root.error);
+    for (let i = 0; i < 3; i++) { const d = await root.value.openAtAsync("tmp/lent.out", FsOpenFlags.write | FsOpenFlags.append, 0); if (!d.ok) throw new Error(d.error); stdio.push(d.value); }
+    // (The shell itself reads and writes; cat, its child, reads; a link and ".." lead nowhere; /etc lists only the loan.)
+    const script = "read l < /etc/lent/f; echo $l; echo w > /etc/lent/new; cat /etc/lent/new /var/ro/g; cat /etc/secret; cat /etc/lent/../secret; cat /etc/lent/out; echo z > /var/ro/x; echo /etc/*; sleep 2";
+    const child = await procs.startAsync("/bin/cbash", ["/bin/cbash", "-c", script], undefined, "/", stdio, [await loan("/etc/lent", true), await loan("/var/ro", false)], 0);
+    if (!child.ok) throw new Error(child.error);
+    const pid = await child.value.pidAsync();
+    await expect.poll(async () => (await personalities.loansAsync(pid)).length, { timeout: 10_000 }).toBe(2);
+    expect(await personalities.loansAsync(pid)).toEqual([{ path: "/etc/lent", writable: true }, { path: "/var/ro", writable: false }]);
+    await child.value.waitAsync();
+    const gone = (path: string) => `cat: ${path}: No such file or directory`;
+    expect((await s.run("/bin/cat /tmp/lent.out")).split("\n")).toEqual([
+      "lent", "w", "ro", gone("/etc/secret"), gone("/etc/lent/../secret"), gone("/etc/lent/out"), "/bin/cbash: line 1: /var/ro/x: Read-only file system", "/etc/lent", "",
+    ]);
+    // Started again with no loan, it reaches neither.
+    expect(await bash("/bin/cbash -c 'cat /etc/lent/f /var/ro/g' 2>&1; true")).toBe(`${gone("/etc/lent/f")}\n${gone("/var/ro/g")}\n`);
+    // A confined program cannot lend itself anything: the methods are not in its reach, and FileSwitch is not there for it.
+    await put("tmp/lend.py", [
+      "import ossys",
+      "p = ossys.lookup('ossys:system/personalities@0.3')",
+      "for name, call in (('lend', lambda: p.lend('/etc', True)), ('loans', lambda: p.loans(1)), ('fileswitch', lambda: ossys.lookup('ossys:fs/fileswitch@0.3'))):",
+      "    try: call(); print(name, 'allowed')",
+      "    except Exception as e: print(name, 'refused')",
+      "print('done')",
+    ].join("\n"));
+    expect(await bash("/bin/cpython /tmp/lend.py 2>&1", 60_000)).toBe("lend refused\nloans refused\nfileswitch refused\ndone\n");
+    // (Unconfined, the same calls are answered.)
+    expect(await bash("/bin/python /tmp/lend.py 2>&1", 60_000)).toBe("lend allowed\nloans allowed\nfileswitch allowed\ndone\n");
+  }, 120_000);
 });

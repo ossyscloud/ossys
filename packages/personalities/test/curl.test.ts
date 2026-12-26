@@ -249,6 +249,7 @@ print(len(os.urandom(32)), os.urandom(16) != os.urandom(16), len(secrets.token_h
         starts: ["/bin/curl", "/bin/wget", "/bin/cbash"], commands: ["iconsprites"], network: true, clipboard: true, print: false,
       },
     })));
+    s.host.display.options = [...(s.host.display.options ?? []), ["personalities.confined", "tst"]];
     expect(await bash(`/bin/cbash -c 'curl -sS --cacert /tmp/ca.pem -o /home/got ${url("good", "/addon")}; echo status=$?; read -r < /etc/ssl/certs/ca-certificates.crt && echo bundle; /bin/cat /home/got; echo $?' 2>&1`))
       .toBe("status=0\nbundle\n/bin/cbash: line 1: /bin/cat: No such file or directory\n127\n");
     expect(await bash("cat /home/got")).toBe("hello TLSv1.3 /addon\n");

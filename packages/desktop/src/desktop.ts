@@ -14,6 +14,7 @@ import { TextLayer } from "./textlayer.ts";
 import { cleanInto, DOCUMENT_SANDBOX, DOCUMENT_STYLE, documentSrcdoc, SITE_SANDBOX } from "./document.ts";
 import { BACKDROPS_DIR, BASE_THEME_DIR, backdropNames, CLASSIC_THEME, filesIn, iconsetDir, MAX_KEPT, MAX_SUPPLY, pack, pictureType, readIconset, readTheme, themeDir, unpack, type Files, type Picture, type Theme, type ThemeFacts } from "./look.ts";
 import { cleanThemeCss, kindOfSprite } from "./theme.ts";
+import { drawOwner, marksSurvive, ownerHost, ownerWords, type Owner } from "./owner-mark.ts";
 import { posixZone } from "./zones.ts";
 import { HostFiles } from "./host.ts";
 import { Notices } from "./notices.ts";
@@ -350,6 +351,11 @@ export interface LaidOut {
   focused?: boolean;
 }
 
+/** The band a system window asking a secret is held in while it has the keyboard: above popups (from 50,000), below the menus (100,001) and the pointer grab's layer. */
+const SECRET_Z = 90_000;
+/** The page's own question, asking leave (to connect storage, to take a file or a folder of the computer's): marked as the system asking. */
+const ASKS: Owner = { task: "OSSys", personality: "", confined: false, system: true, secret: true };
+
 interface Win {
   el: HTMLElement;
   content: HTMLElement;
@@ -510,6 +516,7 @@ export class Desktop {
       const id = this.#nextLocal--;
       this.#openBox(id, title, message, null, [go, "Cancel"], (index) => { if (index === 0) then(); });
       this.#open.get(id)?.el.classList.add("ask-open", "ask-host");
+      this.#setOwner(id, ASKS);
     },
     chosen: (owner, paths) => this.#send({ type: "host-chosen", owner, paths }),
     say: (message) => this.#openBox(this.#nextLocal--, "Message from the desktop", message, null, ["OK"], () => {}),
@@ -528,6 +535,7 @@ export class Desktop {
     const id = this.#nextLocal--;
     this.#openBox(id, title, message, null, [go, cancel], (index) => { if (index === 0) then(); else declined?.(); });
     this.#open.get(id)?.el.classList.add("ask-open");
+    this.#setOwner(id, ASKS);
   }
   /** A box that only says something (the page's own: what could not be saved to the user's storage). */
   tell(title: string, message: string): void { this.#openBox(this.#nextLocal--, title, message, null, ["OK"], () => {}); }
@@ -545,6 +553,21 @@ export class Desktop {
   #titlebar: string[] = [...CLASSIC_TITLEBAR];
   /** The theme's style sheet, scoped to the desktop (see theme.ts), and the theme's pictures as blob: URLs. */
   #themeSheet: CSSStyleSheet | null = null;
+  /**
+   * Whose each window is (ADR 0135): what the Wimp module said of its owner, and the marks drawn from it: in its title
+   * bar, at its corner while it has none, and the frame of a system window asking a secret. Never anything the program said.
+   */
+  readonly #owners = new Map<number, { owner: Owner | null; bar: HTMLElement; corner?: HTMLElement; ring?: HTMLElement }>();
+  /** Whether the theme in effect has been tried on probe windows (marksSurvive), or waits for the desktop to be shown. */
+  #marksTried = false;
+  /** The last press on the page: when, and in which window (none: elsewhere). */
+  #pressAt = -Infinity;
+  #pressIn: Element | null = null;
+  /** Who (the Wimp's number for an owner) each window's owner is, and who asked for the menu about to be shown. */
+  readonly #ownerWho = new Map<number, number>();
+  #menuFrom: number | null = null;
+  /** Whose windows not yet opened here are, as the Wimp said before opening them. */
+  readonly #ownerSoon = new Map<number, { owner: Owner; who?: number }>();
   #themePictures: string[] = [];
   /**
    * The look: the image, read here for the theme's and the backdrop's files; the
@@ -797,10 +820,12 @@ export class Desktop {
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", String(at === s.at));
       const kind = win?.el.dataset.kind;
-      row.innerHTML = `${spriteOf(win?.sprite ?? (kind === "terminal" ? "terminal" : kind === "icons" ? "directory" : "application"))}<span class="switch-title"></span><span class="switch-task"></span>`;
+      row.innerHTML = `${spriteOf(win?.sprite ?? (kind === "terminal" ? "terminal" : kind === "icons" ? "directory" : "application"))}<span class="switch-title"></span><span class="switch-task"></span><span class="switch-owner"></span>`;
       row.querySelector(".switch-title")!.textContent = win?.el.querySelector(".titlebar .title")?.textContent || "(untitled)";
       const notes = [win?.task ?? "", this.#open.get(win?.group?.active ?? id)?.iconised ? "iconised" : ""];
       row.querySelector(".switch-task")!.textContent = notes.filter(Boolean).join(", ");
+      // (Whose it is by the kernel's account, as its mark says, whatever the task calls itself: ADR 0135.)
+      row.querySelector(".switch-owner")!.textContent = ownerWords(this.#owners.get(id)?.owner ?? null);
       if (notes[1]) row.classList.add("iconised");
       return row;
     });
@@ -1037,6 +1062,8 @@ export class Desktop {
     });
     // A real press of a button or a key: what lets a program open a browser tab without asking first.
     for (const type of ["pointerdown", "keydown"]) root.addEventListener(type, (event) => { if (event.isTrusted) this.#gestureAt = performance.now(); }, true);
+    // (Where the user last pressed: a menu over a system window asking a secret is shown only for a press elsewhere, ADR 0135.)
+    root.addEventListener("pointerdown", (event) => { if (event.isTrusted) { this.#pressAt = performance.now(); this.#pressIn = (event.target as Element | null)?.closest?.(".window") ?? null; } }, true);
     // Ask before leaving (the option desktop.ask-leaving). A page cannot put a box of its own before a tab that is
     // closing: the browser's own question is all there can be, and only if the user stays does the page hear of it
     // (the timer set here runs then), when whoever owns the system's icon offers Suspend. The keys that reload, if no
@@ -1512,20 +1539,7 @@ export class Desktop {
       }
       case "window-items": return this.#setItems(command.id, command.items);
       case "menu-show": return this.#showMenu(command.title, command.entries);
-      case "window-mark": {
-        // A confined personality's program's window: marked with its personality's label, in its title bar, or at its corner if it has none.
-        const win = this.#open.get(command.id);
-        if (!win || win.el.querySelector(".confined-mark")) return;
-        const mark = document.createElement("span"), bar = win.el.querySelector(".titlebar .title");
-        mark.className = "confined-mark";
-        mark.textContent = command.mark;
-        mark.title = `A ${command.mark} program's window (it runs confined)`;
-        mark.style.cssText = "font-size: 75%; padding: 0 0.4em; margin: 0 0.3em; border-radius: 0.6em; background: rgba(0, 0, 0, 0.55); color: #fff; white-space: nowrap; pointer-events: none;";
-        if (bar) bar.before(mark);
-        else { mark.style.position = "absolute"; mark.style.top = "2px"; mark.style.right = "2px"; mark.style.zIndex = "1"; win.el.append(mark); }
-        win.el.classList.add("confined");
-        return;
-      }
+      case "window-mark": return;
       case "window-title": {
         const win = this.#open.get(command.id);
         const title = win?.el.querySelector(".title");
@@ -1650,6 +1664,8 @@ export class Desktop {
       }
       // (Desktop 0.38.0, ADR 0125: a canvas that takes the desktop's keys while it has the keyboard.)
       case "window-keys": return this.#live.get(command.id)?.captureKeys(command.capture);
+      case "window-owner": return this.#setOwner(command.id, { task: command.task, personality: command.personality, confined: command.confined, system: command.system, secret: command.secret }, command.who);
+      case "menu-from": this.#menuFrom = command.who; return;
       case "window-fit": {
         // (The canvas keeps the size it has, or the owner's next set-size gives: shown scaled to the window's, its shape kept.)
         const win = this.#open.get(command.id), canvas = win?.content.querySelector("canvas");
@@ -1679,6 +1695,7 @@ export class Desktop {
         // (Its contents stay where they are: a title bar taken away does not move them up.)
         const f = command.furniture, at = win.el.hidden ? undefined : this.#contentsAt(win);
         for (const [name, on] of [["title", f.title], ["back", f.back], ["close", f.close], ["toggle", f.toggle], ["vbar", f.vertical], ["hbar", f.horizontal], ["resize", f.resize]] as const) win.el.classList.toggle(`without-${name}`, !on);
+        this.#placeMarks(command.id);
         win.bars?.();
         if (at) this.#placeContents(command.id, at.x, at.y);
         return;
@@ -2230,6 +2247,8 @@ export class Desktop {
     this.#titlebar = theme.titlebar.includes("title") ? theme.titlebar.filter((p) => TITLEBAR_PARTS.includes(p)) : [...CLASSIC_TITLEBAR];
     for (const bar of root.querySelectorAll<HTMLElement>(".window > .titlebar")) this.#arrangeTitlebar(bar);
     this.#themeChanged();
+    // (The page's own look needs no trying: only a theme's sheet can hide a mark.)
+    if (css) this.#tryMarks(theme.name); else this.#marksTried = true;
   }
 
   /** Interactive help: what the thing under the pointer is, and what can be done with it. */
@@ -2657,6 +2676,8 @@ export class Desktop {
 
   /** Gives the keyboard back to the window that had it (after the console has been shown). */
   refocus(): void {
+    // (A theme that came while the desktop was not shown is tried on probe windows now: ADR 0135.)
+    if (!this.#marksTried && this.#themeSheet?.cssRules.length) this.#tryMarks(this.#root.dataset.theme ?? "");
     if (this.#focused !== null) this.#open.get(this.#focused)?.terminal?.focus();
   }
 
@@ -2689,6 +2710,69 @@ export class Desktop {
   }
 
   /** A window's frame: title bar, close button, resize corner. `resized` is called as its content changes size. */
+  /**
+   * What the Wimp module (or the page, for its own windows) says of a window's owner, drawn in its marks (ADR 0135):
+   * the title bar's always, the corner's while it has no title bar, and for a system window asking a secret its frame,
+   * which also holds it above every program's window while it has the keyboard.
+   */
+  #setOwner(id: number, owner: Owner, who?: number): void {
+    const marks = this.#owners.get(id);
+    // (Told before the window is opened here: kept for #frame.)
+    if (!marks) { this.#ownerSoon.set(id, { owner, who }); return; }
+    marks.owner = owner;
+    if (who !== undefined) this.#ownerWho.set(id, who);
+    drawOwner(marks.bar, owner);
+    if (marks.corner) drawOwner(marks.corner, owner);
+    const win = this.#open.get(id);
+    if (owner.system && owner.secret) {
+      if (!marks.ring) { marks.ring = ownerHost("ring"); win?.el.append(marks.ring); }
+    } else if (marks.ring) { marks.ring.remove(); delete marks.ring; }
+    this.#placeMarks(id);
+    this.#holdSecret();
+    if (this.#switch?.el) this.#drawSwitcher();
+  }
+
+  /** The corner's mark, for a window that shows no title bar (a popup, one whose owner left the title out). */
+  #placeMarks(id: number): void {
+    const marks = this.#owners.get(id), win = this.#open.get(id);
+    if (!marks || !win) return;
+    const titleless = win.el.classList.contains("popup") || win.el.classList.contains("without-title");
+    if (titleless && !marks.corner) { marks.corner = ownerHost("corner"); drawOwner(marks.corner, marks.owner); win.el.append(marks.corner); }
+    else if (!titleless && marks.corner) { marks.corner.remove(); delete marks.corner; }
+  }
+
+  /** Whether a window is the system's, asking a secret (ADR 0135). */
+  #askingSecret(id: number): boolean {
+    const o = this.#owners.get(id)?.owner;
+    return o?.system === true && o.secret;
+  }
+
+  /** A system window asking a secret that has the keyboard is above every program's window and popup (below the page's menus). */
+  #holdSecret(): void {
+    if (this.#focused === null || !this.#askingSecret(this.#focused)) return;
+    const win = this.#open.get(this.#focused);
+    if (win) win.el.style.zIndex = String(SECRET_Z);
+  }
+
+  /** Whose a window is, in words (the window switcher's rows). */
+  ownerOf(id: number): string { return ownerWords(this.#owners.get(id)?.owner ?? null); }
+
+  /**
+   * Tries the theme in effect on probe windows (marksSurvive, owner-mark.ts): one under which a window's mark or the
+   * frame of a system window asking a secret cannot be seen is not kept, the page's own look taking its place, and
+   * the user is told. Tried again when the desktop is first shown, if it was not shown when the theme came.
+   */
+  #tryMarks(name: string): void {
+    // (Measured at the page's own zoom: at 75% a mark is 75% of its size, and that is not the theme's doing.)
+    const failed = marksSurvive(this.#windows, this.#scale);
+    if (failed === undefined) { this.#marksTried = false; return; }
+    this.#marksTried = true;
+    if (failed === null) return;
+    this.#themeSheet?.replaceSync("");
+    console.warn(`theme ${name}: not used, as it hides ${failed}`);
+    this.tell("Message from the desktop", `The theme ${name} is not used: it hides ${failed}, which says whose the window is. The desktop's own look is shown instead; choose another theme in Configure > Look and feel.`);
+  }
+
   #frame(id: number, title: string, kind: string, resized: () => void): HTMLElement {
     const el = document.createElement("section");
     el.className = "window";
@@ -2708,6 +2792,15 @@ export class Desktop {
       '<div class="scroll hbar"><button type="button" class="arrow left" aria-label="Scroll left"></button><div class="trough"><div class="slider"></div></div><button type="button" class="arrow right" aria-label="Scroll right"></button></div>' +
       '<div class="resize" title="Resize"></div>';
     el.querySelector(".title")!.textContent = title;
+    // Whose it is (ADR 0135): a mark in the title bar, drawn when the Wimp says (the page's own windows are OSSys's at once).
+    const bar = ownerHost("bar");
+    el.querySelector(".title")!.before(bar);
+    this.#owners.set(id, { owner: null, bar });
+    const soon = this.#ownerSoon.get(id);
+    this.#ownerSoon.delete(id);
+    if (id < 0) this.#setOwner(id, { task: "OSSys", personality: "", confined: false, system: true, secret: false });
+    // (What the Wimp said before it was opened here: drawn once it is in the page's list of windows, just after this.)
+    else if (soon) queueMicrotask(() => this.#setOwner(id, soon.owner, soon.who));
     this.#arrangeTitlebar(el.querySelector<HTMLElement>(".titlebar")!);
     // Each new window opens a little down and right of the last.
     const step = (this.#placed++ % 8) * 28;
@@ -2904,6 +2997,9 @@ export class Desktop {
       const el = bar.querySelector<HTMLElement>(`:scope > .${part}`);
       if (el) bar.append(el);
     }
+    // (The owner's mark stays just before the title, wherever the theme puts that: ADR 0135.)
+    const mark = bar.querySelector(":scope > ossys-owner"), title = bar.querySelector(":scope > .title");
+    if (mark && title && mark.nextElementSibling !== title) title.before(mark);
   }
 
   /** Where a mouse event happened, in the desktop's own pixels (which a magnified desktop stretches). */
@@ -3321,6 +3417,7 @@ export class Desktop {
     if (how.popup) {
       el.classList.add("popup");
       el.style.zIndex = String(++this.#popupTop);
+      this.#placeMarks(id);
     }
     const under = how.transient === undefined ? undefined : this.#open.get(how.transient);
     if (under && !how.popup) {
@@ -4074,6 +4171,7 @@ export class Desktop {
     const id = this.#nextLocal--;
     this.#openBox(id, "Open in a browser tab", `A program asks to open this address in a new tab of your browser:\n\n${href}`, null, ["Open", "Cancel"], (index) => { if (index === 0) open(); });
     this.#open.get(id)?.el.classList.add("ask-open");
+    this.#setOwner(id, ASKS);
   }
 
   /** A save box: a file's icon to drag to a directory viewer, over a name the user can change. */
@@ -4261,6 +4359,11 @@ export class Desktop {
   }
 
   #showMenu(title: string, entries: { text: string; info: string[]; parent: number; disabled: boolean; field: string | null; ticked: boolean; keys: string; separator: boolean }[]): void {
+    // (Not over a system window asking a secret that has the keyboard, unless the user has just pressed somewhere else
+    // for it: a program cannot lay a menu over that window's mark of its own accord. ADR 0135.)
+    const from = this.#menuFrom;
+    this.#menuFrom = null;
+    if (this.#focused !== null && this.#askingSecret(this.#focused) && from !== this.#ownerWho.get(this.#focused) && (performance.now() - this.#pressAt > 1500 || this.#pressIn === this.#open.get(this.#focused)?.el)) return;
     this.#closeMenu();
     // While the bar may be edited, the menu of an icon the layout lists gains Remove, which is the screen's own entry.
     const remove = this.#barMenu && performance.now() - this.#barMenu.at < 3000 ? this.#barMenu.entry : null;
@@ -4899,6 +5002,8 @@ export class Desktop {
       setTimeout(() => { if (this.#focused === id) tab.content.querySelector("textarea")?.focus(); });
     }
     if (this.#focused !== id) {
+      // (A system window asking a secret leaves the band above every program's window once the keyboard goes elsewhere.)
+      if (this.#focused !== null && this.#askingSecret(this.#focused)) { const was = this.#open.get(this.#focused); if (was) was.el.style.zIndex = String(++this.#top); }
       for (const [other, w] of this.#open) w.el.classList.toggle("focused", other === id);
       if (this.#focused !== null) this.#open.get(this.#focused)?.terminal?.blur();
       if (this.#focused !== null) this.#changed(this.#focused);
@@ -4917,6 +5022,7 @@ export class Desktop {
       win.el.style.zIndex = String(++this.#top);
       this.#raiseTransients(id!);
     }
+    this.#holdSecret();
     this.#changed(id!);
     // At once, and again after the click that brought us here has finished (which would
     // otherwise take the focus back).
@@ -4931,6 +5037,9 @@ export class Desktop {
     // A tab leaves its frame first: the frame goes on with the others.
     if (win.group) this.#leave(id, true);
     this.#open.delete(id);
+    this.#owners.delete(id);
+    this.#ownerWho.delete(id);
+    this.#ownerSoon.delete(id);
     if (this.#panes.size) {
       // (A pane leaves its window's list; a window's panes stay where they were, for their owner to close.)
       const parent = Number(win.el.dataset.pane ?? 0), left = (this.#panes.get(parent) ?? []).filter((p) => p !== id);

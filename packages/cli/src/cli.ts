@@ -23,6 +23,8 @@ Options for run, shell and supervisor:
   --image <dir|url>        The system image (default: .cache/img, which pnpm image builds).
   --mount <dir>:<path>[:ro]  A directory of this computer at <path> in OSSys (read-only with :ro). Repeatable.
   --env NAME=value         A variable for the program, beside the system's. Repeatable.
+  --option NAME=value      A stored option, as Configure keeps it in Boot.json (personalities.confined=linux-x86_64:
+                           confine Linux programs). Repeatable.
   --cwd <path>             Where the program starts (default: where this command was run, if that is in a
                            mounted directory; else the first mount's path; else /home).
   --services               Services too: /sys/services is read and services start on demand (the Log service
@@ -36,7 +38,7 @@ wget and pip work; ICMP does not (ping times HTTPS round trips). /home and /tmp 
 `;
 
 /** What `run`, `shell` and `supervisor` take before the program. */
-interface Common { image?: string; mounts: Mount[]; env: [string, string][]; cwd?: string; verbose: boolean; services: boolean; cache: boolean }
+interface Common { image?: string; mounts: Mount[]; env: [string, string][]; options: [string, string][]; cwd?: string; verbose: boolean; services: boolean; cache: boolean }
 
 function fail(message: string): never {
   process.stderr.write(`ossys: ${message}\n`);
@@ -45,7 +47,7 @@ function fail(message: string): never {
 
 /** Reads the options from the front of `args`; returns them and what follows. */
 function options(args: string[]): [Common, string[]] {
-  const o: Common = { mounts: [], env: [], verbose: false, services: false, cache: true };
+  const o: Common = { mounts: [], env: [], options: [], verbose: false, services: false, cache: true };
   let i = 0;
   const value = (name: string) => args[++i] ?? fail(`${name} needs a value`);
   for (; i < args.length; i++) {
@@ -59,6 +61,11 @@ function options(args: string[]): [Common, string[]] {
       const eq = v.indexOf("=");
       if (eq < 1) fail(`--env ${v}: NAME=value`);
       o.env.push([v.slice(0, eq), v.slice(eq + 1)]);
+    } else if (flag === "--option") {
+      const v = take("--option");
+      const eq = v.indexOf("=");
+      if (eq < 1) fail(`--option ${v}: NAME=value`);
+      o.options.push([v.slice(0, eq), v.slice(eq + 1)]);
     } else if (flag === "--cwd") o.cwd = take("--cwd");
     else if (flag === "--verbose" || flag === "-v") o.verbose = true;
     else if (flag === "--services") o.services = true;
@@ -114,7 +121,7 @@ async function system(o: Common, argv: string[]): Promise<number> {
 async function booted(o: Common, argv: string[]): Promise<number> {
   let sys;
   try {
-    sys = await boot({ image: o.image, mounts: o.mounts, services: o.services, ...(o.verbose ? { log: (line: string) => process.stderr.write(`[ossys] ${line}\n`) } : {}) });
+    sys = await boot({ image: o.image, mounts: o.mounts, services: o.services, options: o.options, ...(o.verbose ? { log: (line: string) => process.stderr.write(`[ossys] ${line}\n`) } : {}) });
   } catch (e) {
     process.stderr.write(`ossys: ${(e as Error).message}\n`);
     return 70;

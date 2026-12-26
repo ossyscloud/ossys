@@ -434,12 +434,14 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:system/personalities@0.2.0": {
+    "ossys:system/personalities@0.3.0": {
         "funcs": {
             "list": ("list", [], ("list", ("record", [("name", "string"), ("title", "string"), ("version", "string"), ("kind", "string"), ("on", "bool"), ("may_be_off", "bool"), ("recognises", "string")]))),
-            "recognise": ("recognise", ["string", ("list", "u8")], ("result", ("list", "string"), ("enum", ["not-found"]))),
+            "recognise": ("recognise", ["string", ("list", "u8")], ("result", ("list", "string"), ("enum", ["not-found", "unconfined"]))),
             "refused": ("refused", ["string"], ("option", "string")),
-            "confinement": ("confinement", ["string"], ("result", ("record", [("interfaces", ("list", ("tuple", ["string", ("list", "string")]))), ("files", ("list", ("tuple", ["string", "bool"]))), ("starts", ("list", ("tuple", ["u64", "u64"]))), ("commands", ("list", "string"))]), ("enum", ["not-found"]))),
+            "confinement": ("confinement", ["string"], ("result", ("record", [("interfaces", ("list", ("tuple", ["string", ("list", "string")]))), ("files", ("list", ("tuple", ["string", "bool"]))), ("starts", ("list", ("tuple", ["u64", "u64"]))), ("commands", ("list", "string"))]), ("enum", ["not-found", "unconfined"]))),
+            "lend": ("lend", ["string", "bool"], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["not-found", "unconfined"]))),
+            "loans": ("loans", ["u32"], ("list", ("record", [("path", "string"), ("writable", "bool")]))),
         },
         "resources": {
         },

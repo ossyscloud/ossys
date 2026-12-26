@@ -223,6 +223,9 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
         };
         const root = preopens.find((p) => p.name === "/");
         if (!root) throw new Error("a POSIX program needs the root directory");
+        // What the user lent a confined program as it was started (ADR 0136): a look at each makes it its tree's, before
+        // the program runs. (Anyone else's look does nothing; the handle stays, unused.)
+        if (!init.state && !init.fork && !init.thread) for (const p of preopens) if (p.name === "lent") { try { p.dir.stat(); } catch { /* not a loan */ } }
         // A program with threads imports its memory, shared: the first thread makes it, the others are given it.
         const image = init.thread?.image as ThreadImage | undefined;
         const memory = image?.memory ?? (init.memory ? new WebAssembly.Memory({ initial: init.memory.initial, maximum: init.memory.maximum, shared: true }) : undefined);

@@ -5,6 +5,13 @@ The list is the Personalities module's (every manifest in /usr/lib/personalities
 not in (a manifest's "group": RISC OS's and Linux's, whose system files are their groups'). A personality disabled is named in
 the stored option personalities.off (comma-separated, kept in Boot.json): a program of its kind started from then on only
 says it is turned off; one running carries on. POSIX is shown, and cannot be turned off: the system is built on it.
+
+Below them, each listed personality that can be confined (a manifest of kind "confined" with a "reach") has a tick,
+"Confine its programs", off unless the user ticks it (ADR 0138): the names ticked are the stored option
+personalities.confined (comma-separated, in Boot.json, as personalities.off is: it must be known before any program of
+the personality starts, so it is one of the system's settings, not the desktop's). It applies to programs started from
+then on; those running keep how they started. Only personalities this user is listed are shown, so only those of the
+groups the user is in.
 """
 
 import grp
@@ -15,6 +22,7 @@ import ossys
 from ossys import wimp
 
 OPTION = "personalities.off"
+CONFINE = "personalities.confined"
 INTERFACE = "ossys:system/personalities@0.1"
 
 
@@ -40,13 +48,27 @@ def _mine(name):
         return True
 
 
-# What the pane shows before Set: the names turned off, and the row chosen in each list.
-state = {"off": None, "on-row": "", "off-row": ""}
+def confinable(name):
+    """Whether a personality can be confined: its manifest says how (kind "confined", with a "reach")."""
+    try:
+        with open(f"/usr/lib/personalities/{name}.json", encoding="utf-8") as f:
+            m = json.load(f)
+        return m.get("kind") == "confined" and isinstance(m.get("reach"), dict)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _names(option):
+    return [n.strip() for n in wimp.get_option(option).split(",") if n.strip()]
+
+
+# What the pane shows before Set: the names turned off, the row chosen in each list, and the names to be confined.
+state = {"off": None, "on-row": "", "off-row": "", "confined": None}
 
 
 def reset():
     """The pane is opened, or its settings stored or given up: it shows what is stored again."""
-    state.update({"off": None, "on-row": "", "off-row": ""})
+    state.update({"off": None, "on-row": "", "off-row": "", "confined": None})
 
 
 def close():
@@ -78,6 +100,17 @@ def controls(defaults=False):
            {"kind": "button", "name": "pers-disable", "label": "Disable \u2192", "value": "" if can_disable else "disabled", "options": ["between"]},
            {"kind": "button", "name": "pers-enable", "label": "\u2190 Enable", "value": "" if state["off-row"] else "disabled", "options": ["between"]},
            {"kind": "radio", "name": "pers-off", "label": "Disabled", "value": state["off-row"], "options": [_row(p) for p in off]}]
+    # Confinement (ADR 0138): one tick for each that can be confined, off unless the user chose it.
+    can = [p for p in all_ if confinable(p["name"])]
+    if defaults:
+        state["confined"] = set()
+    if state["confined"] is None:
+        state["confined"] = set(_names(CONFINE))
+    if can:
+        out += [{"kind": "heading", "label": "Confinement"},
+                {"kind": "label", "label": "A personality's programs reach what yours do. Confined, they reach only its own system files, /home, and folders you open with them or drop on them. A change applies to programs started from now on; those running keep how they started."}]
+        out += [{"kind": "tick", "name": f"pers-confine-{p['name']}", "label": f"{p['title']}: confine its programs",
+                 "value": "on" if p["name"] in state["confined"] else "off", "options": []} for p in can]
     return out
 
 
@@ -85,6 +118,11 @@ def handle(kind, what, values):
     """A row chosen or a button of the two lists pressed. True if it was one of these (the pane is then set out again).
     (It watches no option.)"""
     values = dict(values)
+    if kind == "form-changed" and what.startswith("pers-confine-") and state["confined"] is not None:
+        # (Kept so the pane set out again shows it; stored at Set.)
+        name = what[len("pers-confine-"):]
+        (state["confined"].add if values.get(what) == "on" else state["confined"].discard)(name)
+        return False
     if kind == "form-changed" and what in ("pers-on", "pers-off"):
         state["on-row" if what == "pers-on" else "off-row"] = values.get(what, "")
         return True
@@ -107,4 +145,12 @@ def apply(values=None):
     off = [n for n in was if n not in listed] + sorted(n for n in listed if n in now)
     if ",".join(off) != ",".join(was):
         wimp.set_option(OPTION, ",".join(off))
+    # The names to be confined: as the ticks show (those of personalities not listed now kept as they were).
+    can = {p["name"] for p in known() if confinable(p["name"])}
+    values = dict(values or {})
+    was = _names(CONFINE)
+    now = {n for n in can if values.get(f"pers-confine-{n}", "on" if n in (state["confined"] if state["confined"] is not None else was) else "off") == "on"}
+    kept = [n for n in was if n not in can] + sorted(now)
+    if ",".join(kept) != ",".join(was):
+        wimp.set_option(CONFINE, ",".join(kept))
     reset()

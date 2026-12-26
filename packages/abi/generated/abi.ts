@@ -2342,10 +2342,10 @@ export interface NetLocalImpl {
   sendDatagram(key: string, data: Uint8Array, name: Uint8Array, wait: boolean, caller: Caller): MaybePromise<Result<number, NetError>>;
 }
 
-// ---- ossys:system/personalities@0.2.0 ------------------------------------------------
+// ---- ossys:system/personalities@0.3.0 ------------------------------------------------
 
-export type SystemPersonalityError = "not-found";
-const T_system_personalities_personality_error: TypeDesc = { k: "enum", cases: ["not-found"], name: "personality-error" };
+export type SystemPersonalityError = "not-found" | "unconfined";
+const T_system_personalities_personality_error: TypeDesc = { k: "enum", cases: ["not-found", "unconfined"], name: "personality-error" };
 
 export interface SystemPersonality {
   name: string;
@@ -2367,6 +2367,13 @@ export interface SystemConfinement {
 }
 const T_system_personalities_confinement: TypeDesc = { k: "record", fields: [["interfaces", { k: "list", t: { k: "tuple", ts: ["string", { k: "list", t: "string" }] } }], ["files", { k: "list", t: { k: "tuple", ts: ["string", "bool"] } }], ["starts", { k: "list", t: { k: "tuple", ts: ["u64", "u64"] } }], ["commands", { k: "list", t: "string" }]], name: "confinement" };
 
+/** A path the user lent a confined program (0.3.0, ADR 0136): where, and whether it may be changed there. */
+export interface SystemLoan {
+  path: string;
+  writable: boolean;
+}
+const T_system_personalities_loan: TypeDesc = { k: "record", fields: [["path", "string"], ["writable", "bool"]], name: "loan" };
+
 /** The personalities: the ways OSSys runs programs of different kinds, each described by a manifest in /usr/lib/personalities and turned on or off in Configure > System (the stored option `personalities.off`, names comma-separated). An in-worker personality is a shim of the system's that answers a program's imports in its worker (POSIX, WASI, Node); a confined one is an ordinary program started for the files it recognises (an emulator, say). Turning one off refuses new starts only: what runs carries on. The Personalities module exports it; the kernel asks it only for a start that is not a POSIX program's, and (0.2.0) for a confined personality's reach. */
 export interface SystemPersonalities extends Handle {
   /** Every personality whose manifest there is, the system's first. */
@@ -2378,9 +2385,15 @@ export interface SystemPersonalities extends Handle {
   /** Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure > System > Personalities)"); none if it may. */
   refused(name: string): string | undefined;
   refusedAsync(name: string): Promise<string | undefined>;
-  /** What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name. */
+  /** What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name (nothing of it starts); `unconfined` (0.3.0, ADR 0138) if the user has not chosen to confine it (Configure > System, the stored option `personalities.confined`): the program then runs as any other of the user's does. */
   confinement(name: string): Result<SystemConfinement, SystemPersonalityError>;
   confinementAsync(name: string): Promise<Result<SystemConfinement, SystemPersonalityError>>;
+  /** A loan of `path` (absolute: a directory and all beneath it, or one file, as named, so that a link in it or beneath it leads only where the program may go anyway), to be handed to a confined program as it starts, as a preopen named "lent" (0.3.0, ADR 0136). The first confined process to `stat` it (the POSIX personality does, before the program runs) is lent the path, with the process tree of its entry into the personality, until the last of them ends: only what its reach does not already hold, read-only unless `writable`, and never more than the place itself allows. For the program the user opens a file or folder with; never given to a confined caller. `not-found` for a path that is not absolute, or is the root. */
+  lend(path: string, writable: boolean): Result<FsDescriptor, SystemPersonalityError>;
+  lendAsync(path: string, writable: boolean): Promise<Result<FsDescriptor, SystemPersonalityError>>;
+  /** What has been lent to the process `pid` (0.3.0), the loans of its tree: for Tasks. */
+  loans(pid: number): SystemLoan[];
+  loansAsync(pid: number): Promise<SystemLoan[]>;
 }
 export interface SystemPersonalitiesImpl {
   /** Every personality whose manifest there is, the system's first. */
@@ -2389,8 +2402,12 @@ export interface SystemPersonalitiesImpl {
   recognise(name: string, head: Uint8Array, caller: Caller): MaybePromise<Result<string[], SystemPersonalityError>>;
   /** Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure > System > Personalities)"); none if it may. */
   refused(name: string, caller: Caller): MaybePromise<string | undefined>;
-  /** What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name. */
+  /** What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name (nothing of it starts); `unconfined` (0.3.0, ADR 0138) if the user has not chosen to confine it (Configure > System, the stored option `personalities.confined`): the program then runs as any other of the user's does. */
   confinement(name: string, caller: Caller): MaybePromise<Result<SystemConfinement, SystemPersonalityError>>;
+  /** A loan of `path` (absolute: a directory and all beneath it, or one file, as named, so that a link in it or beneath it leads only where the program may go anyway), to be handed to a confined program as it starts, as a preopen named "lent" (0.3.0, ADR 0136). The first confined process to `stat` it (the POSIX personality does, before the program runs) is lent the path, with the process tree of its entry into the personality, until the last of them ends: only what its reach does not already hold, read-only unless `writable`, and never more than the place itself allows. For the program the user opens a file or folder with; never given to a confined caller. `not-found` for a path that is not absolute, or is the root. */
+  lend(path: string, writable: boolean, caller: Caller): MaybePromise<Result<FsDescriptorImpl | FsDescriptor, SystemPersonalityError>>;
+  /** What has been lent to the process `pid` (0.3.0), the loans of its tree: for Tasks. */
+  loans(pid: number, caller: Caller): MaybePromise<SystemLoan[]>;
 }
 
 // ---- ossys:system/services@0.4.0 -----------------------------------------------------
@@ -3581,13 +3598,15 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:system/personalities@0.2.0": {
-    id: "ossys:system/personalities@0.2.0",
+  "ossys:system/personalities@0.3.0": {
+    id: "ossys:system/personalities@0.3.0",
     funcs: [
       { name: "list", js: "list", params: [], result: { k: "list", t: T_system_personalities_personality }, names: [] },
       { name: "recognise", js: "recognise", params: ["string", { k: "list", t: "u8" }], result: { k: "result", ok: { k: "list", t: "string" }, err: T_system_personalities_personality_error }, names: ["name", "head"] },
       { name: "refused", js: "refused", params: ["string"], result: { k: "option", t: "string" }, names: ["name"] },
       { name: "confinement", js: "confinement", params: ["string"], result: { k: "result", ok: T_system_personalities_confinement, err: T_system_personalities_personality_error }, names: ["name"] },
+      { name: "lend", js: "lend", params: ["string", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_system_personalities_personality_error }, names: ["path", "writable"] },
+      { name: "loans", js: "loans", params: ["u32"], result: { k: "list", t: T_system_personalities_loan }, names: ["pid"] },
     ],
     resources: {
     },
@@ -3928,10 +3947,11 @@ export interface InterfaceMap {
   "ossys:net/local@0.3": NetLocal;
   "ossys:net/local@0.4": NetLocal;
   "ossys:net/local@0.5": NetLocal;
-  "ossys:system/personalities@0.2.0": SystemPersonalities;
+  "ossys:system/personalities@0.3.0": SystemPersonalities;
   "ossys:system/personalities@0.0": SystemPersonalities;
   "ossys:system/personalities@0.1": SystemPersonalities;
   "ossys:system/personalities@0.2": SystemPersonalities;
+  "ossys:system/personalities@0.3": SystemPersonalities;
   "ossys:system/services@0.4.0": SystemServices;
   "ossys:system/services@0.0": SystemServices;
   "ossys:system/services@0.1": SystemServices;
@@ -4015,7 +4035,7 @@ export interface ImplMap {
   "ossys:kernel/events@0.7.0": KernelEventsImpl;
   "ossys:net/network@0.5.0": NetNetworkImpl;
   "ossys:net/local@0.5.0": NetLocalImpl;
-  "ossys:system/personalities@0.2.0": SystemPersonalitiesImpl;
+  "ossys:system/personalities@0.3.0": SystemPersonalitiesImpl;
   "ossys:system/services@0.4.0": SystemServicesImpl;
   "ossys:system/service-admin@0.4.0": SystemServiceAdminImpl;
   "ossys:desktop/session@0.6.0": DesktopSessionImpl;

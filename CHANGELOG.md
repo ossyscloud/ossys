@@ -32,6 +32,9 @@ Not yet released. This section is not shown on the public page.
 - Node programs resume TLS sessions.
 - The BBC Micro has sound, a menu (Break, Pause, discs, speed, screenshots, save states) and its own section in Configure; a disc dropped on a running machine goes in its drive.
 - Git ignores commands set in a repository's included config files, and a repository can no longer point its work tree outside its folder.
+- A personality's programs (Linux, RISC OS, MS-DOS, the BBC Micro) reach what your other programs do. Configure ▸ System can confine a personality's programs to its own files, your home and the folders you open with it or drop on it.
+- Every window shows whose it is. The system's own requests for passwords and keys are marked in red, and no program can imitate that mark.
+- Sessions suspended by OSSys 1.3 resume with their programs started again.
 
 ## 1.4 (25 December 2026)
 

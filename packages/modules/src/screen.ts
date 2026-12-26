@@ -26,6 +26,15 @@ export type ScreenCommand =
    * borrows a system name (the Wimp 0.40.4).
    */
   | { type: "notify"; from: string; summary: string; body: string; urgency: number; timeout: number; program: string; system: boolean }
+  /**
+   * Whose a window is (ADR 0135), for the mark the page draws on its frame: the kernel's name for the owner's task (a
+   * module's title), the label of the personality it is confined to ("" for none), whether it is the system's (a module,
+   * or a program a grant covers in the system image, by the kernel's record of what it loaded), whether it asks a
+   * secret (a field that shows nothing of what is typed), and `who`, the Wimp's number for the owner (menu-from's).
+   */
+  | { type: "window-owner"; id: number; task: string; personality: string; confined: boolean; system: boolean; secret: boolean; who: number }
+  /** Who asked for the menu that the next menu-show or menu-show-at shows (ADR 0135). */
+  | { type: "menu-from"; who: number }
   /** The keyboard to a window that a press does not raise (its focus), without bringing it forward. */
   | { type: "window-act"; id: number; act: "keyboard" }
   /** A menu with its top left here, in the desktop's pixels from the top left of the room windows have (show-menu-at). */

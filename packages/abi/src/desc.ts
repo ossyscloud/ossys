@@ -70,6 +70,12 @@ export interface Caller {
    */
   readonly confined?: { readonly name: string; readonly files: readonly (readonly [string, boolean])[] };
   /**
+   * A process of a personality's program, confined or not (ADR 0138): the name of the personality whose manifest the
+   * kernel found for the mark its program carries, and every process it starts. For showing whose it is (a window's label,
+   * a kept icon), never for what it may reach or do: nothing that grants or refuses may key on it.
+   */
+  readonly personality?: string;
+  /**
    * A process whose program a grant covers: the program's real path, as the kernel found it from the file it
    * loaded when the process started, never from its arguments (ADR 0115). Absent for every other caller.
    */

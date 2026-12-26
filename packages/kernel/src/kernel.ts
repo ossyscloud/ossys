@@ -567,9 +567,13 @@ export class Kernel {
     return made;
   }
 
-  /** A confined personality's reach, from the Personalities module; null, said why, if there is none to be had: then nothing of it starts. */
-  async #confinement(name: string): Promise<Confinement | null> {
+  /**
+   * A confined personality's reach, from the Personalities module; null, said why, if there is none to be had: then nothing of it starts.
+   * Undefined where the user has not chosen to confine it (ADR 0138): its program then starts as any other does.
+   */
+  async #confinement(name: string): Promise<Confinement | null | undefined> {
     const r = await (await this.#personalities())?.confinementAsync(name).catch(() => undefined);
+    if (r && !r.ok && r.error === "unconfined") return undefined;
     if (!r?.ok) { this.note("Kernel", `a program confined as '${name}' was refused: no such personality is described`, LEVEL.warning); return null; }
     const { interfaces, files, starts, commands } = r.value;
     return { name, files, grants: interfaces.map(([id]) => id), methods: new Map(interfaces.map(([id, m]) => [parseId(id)?.base ?? id, m])), starts: new Set(starts.map(([d, i]) => `${d}:${i}`)), commands: new Set(commands), facades: new WeakMap() };
@@ -757,7 +761,7 @@ export class Kernel {
     if (proc && Atomics.load(proc.signals, SIGNAL_WORD) & proc.caught & ~proc.blocked) return Promise.resolve(err("interrupted"));
     return new Promise((resolve) => {
       const stops = new Set<() => void>();
-      const each: Caller = { id: p.id, kind: p.kind, name: p.name, confined: p.confined, program: p.program, onInterrupt: (stop) => { stops.add(stop); return () => { stops.delete(stop); }; } };
+      const each: Caller = { id: p.id, kind: p.kind, name: p.name, confined: p.confined, personality: p.personality, program: p.program, onInterrupt: (stop) => { stops.add(stop); return () => { stops.delete(stop); }; } };
       let timer: ReturnType<typeof setTimeout> | undefined;
       let done = false;
       const finish = (r: Result<KernelAnswer | undefined, KernelError>) => {
@@ -1404,7 +1408,7 @@ export class Kernel {
     });
   }
 
-  #newProc(ppid: number, program: Proc["program"], pid = this.#nextPid++, enter?: Confinement): Proc {
+  #newProc(ppid: number, program: Proc["program"], pid = this.#nextPid++, enter?: Confinement, persona?: string): Proc {
     if (pid >= this.#nextPid) this.#nextPid = pid + 1;
     // For now a process may look up any interface. The design limits lookup to what an app's
     // !Info grants; that arrives with app packaging, and this becomes the default for
@@ -1412,6 +1416,8 @@ export class Kernel {
     const parent = this.#procs.get(ppid), confined = enter ?? parent?.principal.confined;
     const principal = this.#principal(pid, "process", program.args[0] ?? `pid ${pid}`, confined?.grants ?? "all");
     if (confined) principal.confined = confined;
+    // (Whose it is, for showing only: the personality whose manifest answered for its program's mark, or its parent's. ADR 0138.)
+    principal.personality = persona ?? parent?.principal.personality;
     const proc: Proc = {
       pid, ppid, name: principal.name, principal, status: null, program,
       worker: { terminate() {} }, endpoint: undefined as unknown as Endpoint,
@@ -1498,7 +1504,7 @@ export class Kernel {
     const enter = confine && !caller.confined ? await this.#confinement(confine) : undefined;
     if (enter === null) return discard("denied");
 
-    const proc = this.#newProc(caller.kind === "process" ? caller.id : 0, { module, personality, args, env, stdio: [], preopens: [], ...(memory ? { memory } : {}), hash, ...(refused ? { refused } : {}) }, undefined, enter);
+    const proc = this.#newProc(caller.kind === "process" ? caller.id : 0, { module, personality, args, env, stdio: [], preopens: [], ...(memory ? { memory } : {}), hash, ...(refused ? { refused } : {}) }, undefined, enter, confine && !caller.confined ? confine : undefined);
     if (newSession) proc.pgid = proc.sid = proc.pid;
     if (program) proc.principal.program = program;
     const move = (s: Stub): number => {
@@ -1809,7 +1815,7 @@ export class Kernel {
     if (stdio.length !== 3 || [...named].some((n) => n === 0 || !parent.principal.handles.has(n))) { secure.drop(); return err("invalid"); }
     const refused = await this.#refused(personality);
     if (parent.status) { secure.drop(); return err("failed"); }
-    const child = this.#newProc(parent.pid, { module, personality, args, env, stdio, preopens: preopens.map(([name, handle]) => ({ name, handle })), ...(memory ? { memory } : {}), hash, ...(refused ? { refused } : {}) }, undefined, enter);
+    const child = this.#newProc(parent.pid, { module, personality, args, env, stdio, preopens: preopens.map(([name, handle]) => ({ name, handle })), ...(memory ? { memory } : {}), hash, ...(refused ? { refused } : {}) }, undefined, enter, confine && !parent.principal.confined ? confine : undefined);
     if (options & KernelStartOptions.newSession) child.pgid = child.sid = child.pid;
     // What is ignored and blocked stays so until the child's personality says for itself.
     child.ignored = parent.ignored; child.blocked = parent.blocked; child.ignoredHigh = parent.ignoredHigh; child.blockedHigh = parent.blockedHigh;
@@ -1841,6 +1847,7 @@ export class Kernel {
     if (secure === null) return err("failed");
     ({ env, preopens } = secure);
     if (proc.status) { secure.drop(); return err("failed"); }
+    if (confine && !proc.principal.confined) proc.principal.personality = confine;
     // Entering a confinement: every handle but its standard streams and preopens goes, and it starts afresh.
     if (enter) {
       const keep = new Set([0, ...stdio, ...preopens.map((p) => p[1])]);

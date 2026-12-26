@@ -16,11 +16,22 @@
 //
 // Nothing the theme says can therefore make a request leave the page or touch anything outside
 // the desktop.
+//
+// Nor can it take away whose a window is (ADR 0135): a rule whose selector names the owner's mark (`ossys-owner`),
+// looks inside a window by `:has()`, or picks windows out by what a program says of them or by which they are (their
+// title as `aria-label`, `title`, `role`, `data-window`, `data-text`, `name`, `value`) is left out, so that no rule can
+// tell a system window asking a secret from any other; and `content` may hold no text (an empty string only, no
+// `attr()` or counter), so that a theme cannot write a mark of its own. The marks themselves are held against every
+// rule (owner-mark.ts), and the page tries each theme on probe windows before keeping it.
 
 /** The desktop's root, which every selector is confined to. */
 const ROOT = "#desktop";
 const FETCHING = /(^|[^\w-])(image-set|-webkit-image-set|image|element|-moz-element|cross-fade|-webkit-cross-fade|src|paint|expression)\s*\(/i;
 const BAD_PROPERTY = /binding|^behavior$/i;
+/** Selectors that could single windows out, or reach the owner's mark (ADR 0135). */
+const SINGLING = /ossys-owner|:has\(|\[\s*(aria-|title\b|role\b|data-window\b|data-text\b|name\b|value\b)/i;
+/** A `content` value that puts text in the page: any string but an empty one, or text from an attribute or a counter. */
+const WRITES = (value: string) => /attr\(|counters?\(/i.test(value) || /"[^"]+"|'[^']+'/.test(value);
 
 /** Splits text at top-level occurrences of `sep` (not inside brackets or strings). */
 function splitTop(text: string, sep: string): string[] {
@@ -56,7 +67,7 @@ function cleanDeclarations(block: string, pictures: ReadonlyMap<string, string>,
     const colon = decl.indexOf(":");
     const name = colon > 0 ? decl.slice(0, colon).trim() : "";
     let value = colon > 0 ? decl.slice(colon + 1).trim() : "";
-    if (!name || BAD_PROPERTY.test(name) || value.includes("\\") || FETCHING.test(value)) { refused.push(decl); continue; }
+    if (!name || BAD_PROPERTY.test(name) || value.includes("\\") || FETCHING.test(value) || (name.toLowerCase() === "content" && WRITES(value))) { refused.push(decl); continue; }
     let bad = false;
     value = value.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)/gi, (_all, a?: string, b?: string, c?: string) => {
       const target = a ?? b ?? c ?? "";
@@ -75,6 +86,7 @@ function cleanRules(rules: CSSRuleList, pictures: ReadonlyMap<string, string>, r
   const out: string[] = [];
   for (const rule of rules) {
     if (rule instanceof CSSStyleRule) {
+      if (SINGLING.test(rule.selectorText)) { refused.push(`${rule.selectorText} (it could single windows out, or reach whose they are)`); continue; }
       // (Only the rule's own declarations: rules nested in it could reach outside the desktop.)
       const decls = cleanDeclarations(rule.style.cssText, pictures, refused);
       if ((rule as CSSStyleRule & { cssRules?: CSSRuleList }).cssRules?.length) refused.push(`rules nested in ${rule.selectorText}`);

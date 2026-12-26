@@ -11,6 +11,13 @@
 // Turned off, its rules still match, but what they start says it is off and fails. POSIX cannot be turned off. Turning
 // one off refuses new starts only.
 //
+// A confined personality (`kind` "confined", with its `reach`) is one that CAN be confined: its programs run as any other
+// of the user's do, reaching what they reach, unless the user has chosen to confine it (ADR 0138): Configure ▸ System's
+// "Confine its programs", the stored option `personalities.confined` (names comma-separated, kept in Boot.json). Then
+// the kernel holds each entry into it to its reach, as `confinement` answers. Read at each start, so a change applies
+// to programs started from then on; those running keep how they started. Whose a personality is (a manifest's
+// `group`) is another matter, which this does not touch: a group's files are kept from others by the filing system.
+//
 // Nothing is read at boot: the manifests are read at the first question, and the option is read from the host's copy
 // of the stored options (as the Net module reads network.*) at each, so a change is seen at the next start.
 //
@@ -23,7 +30,7 @@
 //   recognise  (confined) rules, the first that matches winning: `suffix` (names ending so, without regard to case),
 //              `extensions` (without the dot), `magic` (hex, at `offset`, under `mask` if given; "\0asm" and "#!" are
 //              reserved and never claimed)
-//   reach      (confined) what its programs may reach (enforced): `interfaces`
+//   reach      (confined) what its programs may reach when the user confines it (enforced then): `interfaces`
 //              (each one of CONFINABLE's, with the methods listed there), `files` (a path to "ro" or "rw"), `starts`
 //              (programs it may start; a directory, every program in it), `commands` (*commands it may run), `sockets` (with ossys:net/local: directories
 //              where its programs may connect to OSSys's own listening sockets, outside its own names: the X display's), and
@@ -31,11 +38,14 @@
 //   program-for-all  (confined, with a group) its program runs for anyone, held to the reach; the rest stays the group's
 //   fixed      true for POSIX: it cannot be turned off
 //   note       a line for Configure
-import { err, FsOpenFlags, ok, parseGroups, type FsDescriptor, type FsFileswitch, type SystemConfinement, type SystemPersonality, type SystemPersonalitiesImpl } from "@ossys/abi";
+import { err, FsOpenFlags, ok, parseGroups, type Caller, type FsDescriptor, type FsFileswitch, type SystemConfinement, type SystemPersonality, type SystemPersonalitiesImpl } from "@ossys/abi";
 import { OSSYS_BASE_VERSION, type ModuleDefinition } from "@ossys/kernel";
+import { lend, loansOf, splitAbsolute } from "./fileswitch.ts";
 
 /** The stored option that names the personalities turned off. */
 export const OFF_OPTION = "personalities.off";
+/** The stored option that names the personalities the user has chosen to confine (ADR 0138). */
+export const CONFINE_OPTION = "personalities.confined";
 export const MANIFESTS = "usr/lib/personalities";
 /** Where Configure lets it be changed, as every refusal says. */
 const WHERE = "Configure ▸ System ▸ Personalities";
@@ -155,8 +165,8 @@ function recognises(m: Manifest): string {
 
 export default {
   manifest: {
-    title: "Personalities", version: "0.2.9", kind: "js", entry: "modules/personalities", isolation: "kernel",
-    exports: ["ossys:system/personalities@0.2.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "Personalities", version: "0.3.0", kind: "js", entry: "modules/personalities", isolation: "kernel",
+    exports: ["ossys:system/personalities@0.3.0"], imports: ["ossys:fs/fileswitch@0.3"],
     commands: [{ name: "personalities", syntax: "*personalities [<name>]", help: "Lists the personalities, on or off; with a name, what it recognises and what its programs may reach." }],
   },
   init(ctx, args = "") {
@@ -188,6 +198,7 @@ export default {
       } finally { void root.value.dropAsync().catch(() => {}); }
     })().catch((e: unknown) => { ctx.log(`personalities: ${String(e)}`, 3); known = null; return []; }));
     const off = () => offIn(ctx.host.display?.options?.find(([n]) => n === OFF_OPTION)?.[1] ?? "");
+    const confined = () => offIn(ctx.host.display?.options?.find(([n]) => n === CONFINE_OPTION)?.[1] ?? "");
     const isOff = (m: Manifest, now = off()) => !m.fixed && now.has(m.name);
     const shown = (m: Manifest, now: Set<string>): SystemPersonality => ({
       name: m.name, title: m.title, version: m.version === "system" ? OSSYS_BASE_VERSION : m.version, kind: m.kind,
@@ -247,12 +258,29 @@ export default {
       async confinement(name) {
         // (Being held to it takes away and gives nothing: for one with program-for-all, anyone's.)
         const m = (await manifests()).find((p) => p.name === name && p.kind === "confined" && (mine(p) || p["program-for-all"]));
+        // (Not chosen to be confined: its program runs as any other of the user's, ADR 0138. Whose it is was asked first.)
+        if (m && !confined().has(m.name)) return err("unconfined");
         const c = m ? await confinement(m) : null;
         return c ? ok(c) : err("not-found");
       },
+      lend(path, writable, caller: Caller) {
+        const at = splitAbsolute(path);
+        if (caller.confined || !at?.length) return err("not-found");
+        // A token: the first confined process to look at it is lent the path, its tree with it (ADR 0136). The POSIX
+        // personality looks at a preopen named "lent" before the program runs, so the program cannot do so first elsewhere.
+        let claimed = false;
+        return ok({
+          stat(by?: Caller) {
+            if (!claimed && by?.confined) { claimed = true; lend(by.confined, at, writable, by.id); }
+            return err("noent");
+          },
+          drop() {},
+        } as never);
+      },
+      loans: (pid) => loansOf(pid).map(([path, writable]) => ({ path, writable })),
     };
     return {
-      exports: { "ossys:system/personalities@0.2.0": api },
+      exports: { "ossys:system/personalities@0.3.0": api },
       async command(_name, tail, out) {
         const which = tail.trim();
         const now = off();
@@ -272,7 +300,8 @@ export default {
         if (m.kind === "confined") lines.push(`Started as: ${m.launch!.join(" ")} <file> [<arguments>]`);
         if (m.reach) {
           const r = m.reach;
-          lines.push("May reach (its programs are held to it):",
+          lines.push(confined().has(m.name) ? "Confined (Configure ▸ System): its programs started from now on are held to its reach:"
+            : "Not confined: its programs reach what yours do. Confined (Configure ▸ System), they would be held to its reach:",
             `  interfaces: ${(r.interfaces ?? []).join(", ") || "none"}`,
             `  files: ${Object.entries(r.files ?? {}).map(([path, how]) => `${path} (${how})`).join(", ") || "none"}; and ${DEVICES.join(", ")}`,
             `  starts: ${(r.starts ?? []).join(", ") || "nothing"}`, `  commands: ${(r.commands ?? []).join(", ") || "none"}`,

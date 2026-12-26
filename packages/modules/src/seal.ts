@@ -2,7 +2,7 @@
 // sealed with the account's key for suspended sessions. Kept apart, and small, so that the Wimp can seal Edit's recovery
 // copies of untitled documents (bound to the role "recovery") without the Checkpoint module's code coming with it.
 
-import { NOT_SEALED } from "./checkpoint-api.ts";
+import { NOT_SEALED, SEALED_1_REFUSED } from "./checkpoint-api.ts";
 
 export const SEALED_1 = "OSSYS-SEALED 1\n", SEALED = "OSSYS-SEALED 2\n";
 const hex = (b: Uint8Array): string => { let s = ""; for (const x of b) s += x.toString(16).padStart(2, "0"); return s; };
@@ -15,20 +15,22 @@ export const freshId = (): string => hex(crypto.getRandomValues(new Uint8Array(1
 // another session's place or another part's name, one put back from another keeping where what names it says which
 // keeping's it must be (ADR 0106), and a pack under another's id, are refused as surely as one changed or sealed under
 // another key. A file sealed by OSSys 1.2.0 to 1.3.5, or by a development build before this one (SEALED_1: a nonce,
-// the label alone bound), is read as it was, and has no id.
+// the label alone bound), is refused since 1.5 (REFUSE_SEALED_1).
 
 /**
  * Whether a part sealed as SEALED_1 is refused rather than read: the one place that refusal is switched on.
  *
- * Not yet (26 Dec 2026, the audit before 1.4.0's leftovers): sessions suspended under OSSys 1.3 have not aged out, and
- * each is sealed again as SEALED the next time 1.4 or later keeps it. SEALED_1 binds the label alone, not the keeping,
- * so a part of one keeping of a session could be put back in place of another's. When the owner judges that no 1.3
- * session is still waiting to be resumed, set this to true and un-skip the test "refuses a part sealed by OSSys 1.2 or
- * 1.3, once that is switched on" in packages/modules/test/wimp.test.ts; such a part is then refused with
- * SEALED_1_REFUSED wherever one sealed under another key would be (every part is opened here).
+ * On since 1.5 (the owner's decision of 26 Dec 2026). SEALED_1 binds the label alone, not the keeping, so a part of one
+ * keeping of a session could be put back in place of another's. No released OSSys since 1.3.5 wrote it: 1.4.0 seals
+ * every part as SEALED (Edit's recovery copies always were), so such a part is only a 1.2 or 1.3 session's `processes`
+ * (its `files` were kept unsealed, and are refused as such since 1.4). Those were never thawed by another version anyway
+ * (the Filer resumes a session frozen by another OSSys as files and windows only, its programs started again), so
+ * refusing them loses nothing that could still be resumed. Where one is met: a resume names nothing by it (`expected` in
+ * wimp.ts reads it as naming no parts, as one kept unsealed), a rename moves it as it is, and anything else that opens
+ * one is refused with SEALED_1_REFUSED wherever one sealed under another key would be (every part is opened here).
  */
-export const REFUSE_SEALED_1 = false;
-export const SEALED_1_REFUSED = "it was sealed by OSSys 1.3 or earlier, whose sealing this OSSys no longer accepts";
+export const REFUSE_SEALED_1 = true;
+export { SEALED_1_REFUSED };
 
 const encode = (t: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(t);
 const importKey = (key: Uint8Array) => crypto.subtle.importKey("raw", key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt", "decrypt"]);

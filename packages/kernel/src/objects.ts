@@ -49,6 +49,8 @@ export class Principal implements Caller {
   /** Interface names this principal may look up, or "all" (a confined process's are its reach's). */
   grants: readonly string[] | "all";
   confined?: Confinement;
+  /** A personality's program's process, confined or not, and those it starts: the personality's name, for identity only (ADR 0138). */
+  personality?: string;
   /** For a process: the program it runs as the kernel found it when starting it, for one a grant covers (ADR 0115); else absent. */
   program?: string;
   readonly handles = new Map<number, KObject>();

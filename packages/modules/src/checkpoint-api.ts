@@ -110,6 +110,8 @@ export interface CheckpointApi {
 
 /** What a sealed store's read says of a file that is not sealed (as a session's `files` was before OSSys 1.4). */
 export const NOT_SEALED = "it is not a sealed snapshot";
+/** Why a part sealed as OSSys 1.3 and earlier sealed (seal.ts's SEALED_1) is refused: here, so that the Wimp knows it without loading seal.ts. */
+export const SEALED_1_REFUSED = "it was sealed by OSSys 1.3 or earlier, whose sealing this OSSys no longer accepts; suspend the session again to keep it in the present form";
 
 const apis = new WeakMap<object, CheckpointApi>();
 /** The Checkpoint module offers itself to the other modules of the system whose modules share `host`. */

@@ -521,6 +521,11 @@ def controls(section, defaults=False, over=None):
             value = next((s for s, v in pairs(choices) if v == now), now) if choices else now
         shown_choices = [s for s, _ in pairs(choices)]
         # (What is chosen may be none of the listed: a theme of the user's, by its directory.)
+        # (A field whose choices are ["secret"] shows nothing of what is typed: a token. Its window is then the system's
+        # asking a secret, which the desktop marks so (ADR 0135).)
+        if kind == "field" and choices == ["secret"]:
+            out.append({"kind": kind, "name": name, "label": label, "value": value, "options": ["secret"]})
+            continue
         out.append({"kind": kind, "name": name, "label": label, "value": value, "options": shown_choices + ([value] if choices and kind not in ("number", "slider") and value not in shown_choices else [])})
     if section["status"] == "network":
         # Test sets what the pane shows (as Set does) and asks again what carries traffic.
