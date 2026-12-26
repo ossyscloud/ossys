@@ -17,6 +17,7 @@ struct chooser {
   uint32_t number, id;
   ossys_handle win;
   char *path, *types, *bar;
+  char *words; /* what the program says it is for: shown on the status line, in quotes, never in the title */
   bool several, directory;
   struct entries entries;
   int *selection, selected;
@@ -90,7 +91,7 @@ static bool show(struct chooser *c, const char *path) {
   }
   ossys_desktop_window_set_items(c->win, (ossys_desktop_item_list_t){ items, (uint32_t)all.len });
   toolbar(c);
-  status(c, text("%d item%s%s%s", all.len, all.len == 1 ? "" : "s", *c->types ? ": " : "", *c->types ? c->types : ""));
+  status(c, text("%s%s%s%d item%s%s%s", *c->words ? "\"" : "", c->words, *c->words ? "\"  " : "", all.len, all.len == 1 ? "" : "s", *c->types ? ": " : "", *c->types ? c->types : ""));
   return true;
 }
 
@@ -101,6 +102,7 @@ static void forget(struct chooser *c, bool close) {
   free(c->selection);
   free(c->path);
   free(c->types);
+  free(c->words);
   free(c->bar);
   free(c);
 }
@@ -171,10 +173,12 @@ static void asked(const event_t *e) {
   c->several = strstr(lines[4], "several") != NULL;
   c->directory = strstr(lines[4], "directory") != NULL;
   const char *what = c->directory ? "a directory" : c->several ? "files" : "a file";
-  const char *title = *lines[1] ? text("%s asks: %s", lines[0], lines[1]) : text("%s asks for %s", lines[0], what);
+  c->words = keep(lines[1]);
+  const char *title = text("%s asks for %s", lines[0], what);
   if (ossys_desktop_wimp_create_icons(ossys_wimp(), title, &c->win, NULL) != 0) {
     free(all);
     free(c->types);
+    free(c->words);
     free(c);
     ossys_desktop_wimp_answer_file_choice(ossys_wimp(), e->target, (ossys_string_list_t){ NULL, 0 }, NULL);
     return;
