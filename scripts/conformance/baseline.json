@@ -163,7 +163,7 @@
   "status": "pass",
   "class": "c",
   "step": "NOT IN THE PLAN",
-  "note": "passes as of the 27 Dec 2026 run (it failed because UDP to the machine's own address was ENETDOWN, after listen/accept on loopback came with ADR 0080)"
+  "note": "passes as of the 26 Dec 2026 run (it failed because UDP to the machine's own address was ENETDOWN, after listen/accept on loopback came with ADR 0080)"
  },
  "functional/spawn": {
   "status": "pass",
