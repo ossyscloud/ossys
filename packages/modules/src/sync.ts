@@ -385,8 +385,8 @@ export function createRegions(regions: Regions): SyncRegionsImpl {
 
 export default {
   manifest: {
-    title: "Sync", version: "0.6.0", kind: "js", entry: "modules/sync", isolation: "kernel",
-    exports: ["ossys:sync/semaphores@0.6.0", "ossys:sync/regions@0.6.0", "ossys:sync/events@0.6.0", "ossys:sync/ipc@0.6.0"], imports: [],
+    title: "Sync", version: "0.7.0", kind: "js", entry: "modules/sync", isolation: "kernel",
+    exports: ["ossys:sync/semaphores@0.7.0", "ossys:sync/regions@0.7.0", "ossys:sync/events@0.7.0", "ossys:sync/ipc@0.7.0"], imports: [],
     // (mq_notify's signal: looked up when a queue first has someone to tell.)
     optional: ["ossys:kernel/process@0.2"],
   },
@@ -398,8 +398,8 @@ export default {
     let part: ReturnType<typeof syncPart> | undefined;
     return {
       exports: {
-        "ossys:sync/semaphores@0.6.0": createSemaphores(sems), "ossys:sync/regions@0.6.0": createRegions(regions),
-        "ossys:sync/events@0.6.0": createEvents(events), "ossys:sync/ipc@0.6.0": createIpc(kernelProcess, ipc),
+        "ossys:sync/semaphores@0.7.0": createSemaphores(sems), "ossys:sync/regions@0.7.0": createRegions(regions),
+        "ossys:sync/events@0.7.0": createEvents(events), "ossys:sync/ipc@0.7.0": createIpc(kernelProcess, ipc),
       },
       areas: () => (regions.inUse ? [{ name: "Shared regions", bytes: regions.inUse }] : []),
       // (Made only when a session is suspended or resumed.)

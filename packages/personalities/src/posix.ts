@@ -607,7 +607,7 @@ const RTM = { NEWLINK: 16, GETLINK: 18, NEWADDR: 20, GETADDR: 22 } as const;
  * A netlink socket (AF_NETLINK, NETLINK_ROUTE): no handle; what it is sent is answered at once, from INTERFACES, into
  * `replies`, one datagram each, which recv takes. RTM_GETLINK and RTM_GETADDR dumps; anything else an NLMSG_ERROR.
  */
-interface Netlink { replies: Uint8Array[]; port: number }
+interface Netlink { replies: Uint8Array[]; port: number; /** The queue of a SIGEV_THREAD registration this socket stands for (musl's mq_notify), until its receive has been answered. */ mq?: FsDescriptor }
 function netlinkReply(nl: Netlink, request: Uint8Array): number {
   if (request.length < 16) return -22;
   const rv = new DataView(request.buffer, request.byteOffset, request.byteLength);
@@ -822,7 +822,7 @@ interface Frozen {
 }
 
 /** An open file as the thread group keeps it: as fork passes it on, and what only threads need. */
-type SharedFile = SavedFile & { uid: number; virtual?: true; kept?: [string, number][]; recvTtl?: boolean; owner?: number; ioSignal?: number };
+type SharedFile = SavedFile & { uid: number; virtual?: true; /** A netlink socket: its port (each thread has its own replies; musl's mq_notify makes one in one thread and receives in another). */ netlink?: number; kept?: [string, number][]; recvTtl?: boolean; owner?: number; ioSignal?: number };
 /** The thread group's three sections, as #share writes them. */
 type SharedSections = [
   { fds: [number, number, boolean][]; files: SharedFile[]; ctty: number | null; maps: [number, number, number, string, number][]; record: [number, number] | null },
@@ -4905,17 +4905,42 @@ export class Posix {
     return text.length;
   }
 
-  /** mq_notify: struct sigevent is { sigev_value, sigev_signo, sigev_notify }; SIGEV_SIGNAL (0) and SIGEV_NONE (1). (SIGEV_THREAD is EINVAL: musl's makes a netlink socket and a helper thread, then asks this with the socket, for a message no netlink socket here is sent.) */
+  /**
+   * mq_notify: struct sigevent is { sigev_value, sigev_signo, sigev_notify }; SIGEV_SIGNAL (0), SIGEV_NONE (1) and SIGEV_THREAD (2).
+   * SIGEV_THREAD is musl's: its helper thread makes this call with `sigev_signo` the netlink socket it made, then receives on
+   * the socket 32 bytes, the last 1 when the notification is made and 0 when the registration goes. Here the registration is the
+   * module's (signal 254, no signal sent) and the receive waits for it (#netlinkNotified).
+   */
   #mqNotify(fd: number, sev: number): number {
     const f = this.#mq(fd);
     if (typeof f === "number") return f;
     const v = this.#view();
     const how = sev ? v.getInt32(sev + 8, true) : -1;
-    if (sev && how !== 0 && how !== 1) return -E.INVAL;
-    const sig = !sev ? 0 : how === 1 ? 255 : v.getInt32(sev + 4, true);
+    if (sev && how !== 0 && how !== 1 && how !== 2) return -E.INVAL;
+    let nl: Netlink | undefined;
+    if (how === 2) {
+      nl = this.#fds.get(v.getInt32(sev + 4, true))?.file.netlink;
+      if (!nl) return -E.INVAL;
+    }
+    const sig = !sev ? 0 : how === 2 ? 254 : how === 1 ? 255 : v.getInt32(sev + 4, true);
     if (sev && how === 0 && (sig < 1 || sig > 64)) return -E.INVAL;
-    const r = this.#o.ipc!()!.queueNotify(f.desc, sig, sev ? v.getInt32(sev, true) : 0);
+    const r = this.#o.ipc!()!.queueNotify(f.desc, sig, sev && how !== 2 ? v.getInt32(sev, true) : 0);
+    if (r.ok && nl) nl.mq = f.desc;
     return r.ok ? 0 : r.error === "exists" ? -E.BUSY : -IPC_ERRNO[r.error];
+  }
+
+  /** The receive of a netlink socket that has a SIGEV_THREAD registration (#mqNotify): waits for it, then 32 bytes, the last 1 if it fired. */
+  #netlinkNotified(nl: Netlink): number {
+    const ipc = this.#ipc();
+    if (typeof ipc === "number") return ipc;
+    const r = this.#ipcWait(Infinity, (ms) => ipc.queueNotified(nl.mq!, ms));
+    // (No registration, or one the process's restart has not brought back, is one that has gone.)
+    if (typeof r === "number" && r !== -IPC_ERRNO["not-found"] && r !== -IPC_ERRNO.bad) return r;
+    nl.mq = undefined;
+    const reply = new Uint8Array(32);
+    reply[31] = r === true ? 1 : 0;
+    nl.replies.push(reply);
+    return 0;
   }
 
   /** mq_getsetattr: only O_NONBLOCK can be changed, and is the descriptor's. */
@@ -6076,6 +6101,7 @@ export class Posix {
       case SYS.sendto: return netlinkReply(nl, this.#bytes(b, c).slice());
       case SYS.sendmsg: return netlinkReply(nl, concat(this.#msg(b).iov.map((io) => this.#bytes(io.ptr, io.len))));
       case SYS.recvfrom: {
+        if (nl.mq && !nl.replies.length) { const w = this.#netlinkNotified(nl); if (w < 0) return w; }
         const r = take(d);
         if (typeof r === "number") return r;
         this.#bytes(b, Math.min(c, r.length)).set(r.subarray(0, c));
@@ -6085,6 +6111,7 @@ export class Posix {
       case SYS.recvmsg: {
         const m = this.#msg(b);
         const total = m.iov.reduce((s2, io) => s2 + io.len, 0);
+        if (nl.mq && !nl.replies.length) { const w = this.#netlinkNotified(nl); if (w < 0) return w; }
         const r = take(c);
         if (typeof r === "number") return r;
         let at = 0;
@@ -7784,7 +7811,7 @@ export class Posix {
       fds: [...this.#fds].map(([fd, e]) => [fd, this.#uid(e.file), e.cloexec]),
       files: [...files].map((f): SharedFile => ({
         ...this.#describe(f), uid: this.#uid(f),
-        ...(f.lock ? { lock: handleOf(f.lock) } : {}), ...(f.virtual ? { virtual: true as const } : {}),
+        ...(f.lock ? { lock: handleOf(f.lock) } : {}), ...(f.virtual ? { virtual: true as const } : {}), ...(f.netlink ? { netlink: f.netlink.port } : {}),
         ...(f.sock ? { kept: [...f.sock.kept], recvTtl: f.sock.recvTtl } : f.unix ? { kept: [...f.unix.kept] } : {}),
         ...(f.owner !== undefined ? { owner: f.owner } : {}), ...(f.ioSignal !== undefined ? { ioSignal: f.ioSignal } : {}),
       })),
@@ -7828,7 +7855,10 @@ export class Posix {
     // it opened after the thaw must not take the number of one opened before, which another thread knows by it.)
     for (const sf of s.files) if (Math.floor(sf.uid / 0x100000) === this.#tid) this.#uids = Math.max(this.#uids, sf.uid % 0x100000);
     for (const sf of s.files) {
-      const f = known.get(sf.uid) ?? (sf.virtual
+      const nl: Netlink | undefined = sf.netlink !== undefined ? { replies: [], port: sf.netlink } : undefined;
+      const f = known.get(sf.uid) ?? (nl
+        ? { ...this.#open(netlinkDesc(nl), sf.flags, "socket", null), virtual: true, netlink: nl }
+        : sf.virtual
         ? { ...this.#open(sf.kind === "directory" ? this.#fdDirectory() : GONE, sf.flags, sf.kind, sf.path), virtual: true }
         : this.#fileFrom(sf));
       f.uid = sf.uid;

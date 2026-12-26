@@ -118,7 +118,8 @@ export function syncPart(s: { sems: SemStore; events: Events; ipc: IpcStore }): 
       for (const m of d.mq) {
         const q = new MQueue(m.mode, m.maxmsg, m.msgsize);
         for (const [text, prio] of m.msgs) q.msgs.push({ text, prio });
-        q.notify = m.notify && frozen.has(m.notify.pid) ? m.notify : null;
+        // (A SIGEV_THREAD registration, signal 254, is not kept: its waiting thread's call does not come back; a wait with none is told so.)
+        q.notify = m.notify && m.notify.signal !== 254 && frozen.has(m.notify.pid) ? m.notify : null;
         q.unlinked = m.unlinked;
         if (m.name !== null) ipc.mqNamed.set(m.name, q);
         ipc.mqByIno.set(q.ino, q);

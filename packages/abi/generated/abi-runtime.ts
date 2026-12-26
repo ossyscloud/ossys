@@ -621,14 +621,14 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:sync/semaphores@0.6.0": {
-    id: "ossys:sync/semaphores@0.6.0",
+  "ossys:sync/semaphores@0.7.0": {
+    id: "ossys:sync/semaphores@0.7.0",
     funcs: [
-      { name: "open", js: "open", params: ["string", "bool", "bool", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/semaphores@0.6.0#semaphore" }, err: T_sync_semaphores_semaphore_error }, names: ["name", "create", "exclusive", "mode", "value"] },
+      { name: "open", js: "open", params: ["string", "bool", "bool", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/semaphores@0.7.0#semaphore" }, err: T_sync_semaphores_semaphore_error }, names: ["name", "create", "exclusive", "mode", "value"] },
       { name: "unlink", js: "unlink", params: ["string"], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: ["name"] },
     ],
     resources: {
-      "semaphore": { key: "ossys:sync/semaphores@0.6.0#semaphore", methods: [
+      "semaphore": { key: "ossys:sync/semaphores@0.7.0#semaphore", methods: [
         { name: "wait", js: "wait", params: ["s32"], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: ["timeout-ms"] },
         { name: "post", js: "post", params: [], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: [] },
         { name: "value", js: "value", params: [], result: "u32", names: [] },
@@ -636,30 +636,30 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:sync/regions@0.6.0": {
-    id: "ossys:sync/regions@0.6.0",
+  "ossys:sync/regions@0.7.0": {
+    id: "ossys:sync/regions@0.7.0",
     funcs: [
-      { name: "create", js: "create", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["size"] },
-      { name: "open", js: "open", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["token"] },
-      { name: "keyed", js: "keyed", params: ["string", "u32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["key", "size", "keep"] },
+      { name: "create", js: "create", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["size"] },
+      { name: "open", js: "open", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["token"] },
+      { name: "keyed", js: "keyed", params: ["string", "u32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["key", "size", "keep"] },
       { name: "unkeep", js: "unkeep", params: ["string"], result: null, names: ["key"] },
       { name: "scope", js: "scope", params: [], result: "string", names: [] },
       { name: "shm-get", js: "shmGet", params: ["s32", "u32", "s32"], result: { k: "result", ok: "s32", err: T_sync_regions_region_error }, names: ["key", "size", "flags"] },
-      { name: "shm-attach", js: "shmAttach", params: ["s32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["id", "write"] },
+      { name: "shm-attach", js: "shmAttach", params: ["s32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["id", "write"] },
       { name: "shm-stat", js: "shmStat", params: ["s32"], result: { k: "result", ok: T_sync_regions_shm_state, err: T_sync_regions_region_error }, names: ["id"] },
       { name: "shm-set", js: "shmSet", params: ["s32", "u32"], result: { k: "result", ok: null, err: T_sync_regions_region_error }, names: ["id", "mode"] },
       { name: "shm-remove", js: "shmRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_regions_region_error }, names: ["id"] },
       { name: "shm-list", js: "shmList", params: [], result: { k: "list", t: "s32" }, names: [] },
     ],
     resources: {
-      "region": { key: "ossys:sync/regions@0.6.0#region", methods: [
+      "region": { key: "ossys:sync/regions@0.7.0#region", methods: [
         { name: "place", js: "place", params: [], result: T_sync_regions_region_place, names: [] },
         { name: "token", js: "token", params: [], result: "string", names: [] },
       ] },
     },
   },
-  "ossys:sync/events@0.6.0": {
-    id: "ossys:sync/events@0.6.0",
+  "ossys:sync/events@0.7.0": {
+    id: "ossys:sync/events@0.7.0",
     funcs: [
       { name: "counter", js: "counter", params: ["u64", "bool"], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: ["value", "semaphore"] },
       { name: "timer", js: "timer", params: [], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: [] },
@@ -671,8 +671,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:sync/ipc@0.6.0": {
-    id: "ossys:sync/ipc@0.6.0",
+  "ossys:sync/ipc@0.7.0": {
+    id: "ossys:sync/ipc@0.7.0",
     funcs: [
       { name: "queue-get", js: "queueGet", params: ["s32", "s32"], result: { k: "result", ok: "s32", err: T_sync_ipc_ipc_error }, names: ["key", "flags"] },
       { name: "queue-send", js: "queueSend", params: ["s32", T_sync_ipc_message, "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "msg", "timeout-ms"] },
@@ -682,7 +682,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "queue-remove", js: "queueRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id"] },
       { name: "queues", js: "queues", params: [], result: { k: "list", t: "s32" }, names: [] },
       { name: "set-get", js: "setGet", params: ["s32", "s32", "s32"], result: { k: "result", ok: "s32", err: T_sync_ipc_ipc_error }, names: ["key", "nsems", "flags"] },
-      { name: "semaphore-user", js: "semaphoreUser", params: [], result: { k: "own", res: "ossys:sync/ipc@0.6.0#semaphore-user" }, names: [] },
+      { name: "semaphore-user", js: "semaphoreUser", params: [], result: { k: "own", res: "ossys:sync/ipc@0.7.0#semaphore-user" }, names: [] },
       { name: "set-stat", js: "setStat", params: ["s32"], result: { k: "result", ok: T_sync_ipc_set_state, err: T_sync_ipc_ipc_error }, names: ["id"] },
       { name: "set-set", js: "setSet", params: ["s32", "u32", "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "uid", "gid", "mode"] },
       { name: "set-remove", js: "setRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id"] },
@@ -695,9 +695,10 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "queue-take", js: "queueTake", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "u32", "s32"], result: { k: "result", ok: { k: "tuple", ts: [{ k: "list", t: "u8" }, "u32"] }, err: T_sync_ipc_ipc_error }, names: ["queue", "size", "timeout-ms"] },
       { name: "queue-attributes", js: "queueAttributes", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }], result: { k: "result", ok: T_sync_ipc_queue_attributes, err: T_sync_ipc_ipc_error }, names: ["queue"] },
       { name: "queue-notify", js: "queueNotify", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["queue", "signal", "value"] },
+      { name: "queue-notified", js: "queueNotified", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "s32"], result: { k: "result", ok: "bool", err: T_sync_ipc_ipc_error }, names: ["queue", "timeout-ms"] },
     ],
     resources: {
-      "semaphore-user": { key: "ossys:sync/ipc@0.6.0#semaphore-user", methods: [
+      "semaphore-user": { key: "ossys:sync/ipc@0.7.0#semaphore-user", methods: [
         { name: "op", js: "op", params: ["s32", { k: "list", t: T_sync_ipc_semaphore_op }, "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "ops", "timeout-ms"] },
       ] },
     },

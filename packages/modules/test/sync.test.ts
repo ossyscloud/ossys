@@ -198,6 +198,43 @@ describe("what the review of 23 Dec 2026 found", () => {
     expect((await ipc.queueNotify(q, 12, 0, p7.c)).ok).toBe(true);
     d.drop!();
   });
+
+  it("mq_notify's SIGEV_THREAD (signal 254): a second registration is busy, a wait ends when a message comes to the empty queue, once; a taker wins; NULL ends the wait", async () => {
+    const p7 = caller(7);
+    const sent: number[][] = [];
+    const process = { queueSignalAsync: async (...a: number[]) => { sent.push(a); return { ok: true, value: undefined }; }, listAsync: async () => [{ pid: 7 }] } as unknown as KernelProcess;
+    const ipc = createIpc(async () => process);
+    const text = (s: string) => new TextEncoder().encode(s);
+    const d = (await ipc.queueOpen("t", true, true, 0o600, 4, 16, true, true, p7.c) as { ok: true; value: FsDescriptorImpl }).value;
+    const q = borrowed(d);
+    expect(await ipc.queueNotified(q, 0, p7.c)).toEqual({ ok: false, error: "not-found" });
+    expect((await ipc.queueNotify(q, 254, 0, p7.c)).ok).toBe(true);
+    // (Busy for the owner too, as on Linux.)
+    expect(await ipc.queueNotify(q, 254, 0, p7.c)).toEqual({ ok: false, error: "exists" });
+    expect(await ipc.queueNotify(q, 10, 0, p7.c)).toEqual({ ok: false, error: "exists" });
+    expect(await ipc.queueNotified(q, 20, p7.c)).toEqual({ ok: false, error: "timed-out" });
+    const waiting = ipc.queueNotified(q, -1, p7.c);
+    await ipc.queuePut(q, text("a"), 0, -1, p7.c);
+    expect(await waiting).toEqual({ ok: true, value: true });
+    expect(sent).toEqual([]);
+    // fired once: the registration is gone, a wait has nothing, and another can be made
+    expect(await ipc.queueNotified(q, 0, p7.c)).toEqual({ ok: false, error: "not-found" });
+    expect((await ipc.queueNotify(q, 254, 0, p7.c)).ok).toBe(true);
+    await ipc.queuePut(q, text("b"), 0, -1, p7.c); // (not empty: no notification)
+    expect(await ipc.queueNotified(q, 20, p7.c)).toEqual({ ok: false, error: "timed-out" });
+    // a thread waiting in queue-take takes the message and no notification is made
+    await ipc.queueTake(q, 16, 0, p7.c); await ipc.queueTake(q, 16, 0, p7.c);
+    const taker = ipc.queueTake(q, 16, -1, p7.c);
+    await sleep(1);
+    await ipc.queuePut(q, text("c"), 0, -1, p7.c);
+    expect((await taker).ok).toBe(true);
+    expect(await ipc.queueNotified(q, 20, p7.c)).toEqual({ ok: false, error: "timed-out" });
+    // unregistering ends a wait with false
+    const gone = ipc.queueNotified(q, -1, p7.c);
+    await ipc.queueNotify(q, 0, 0, p7.c);
+    expect(await gone).toEqual({ ok: true, value: false });
+    d.drop!();
+  });
 });
 
 describe("kept in a suspended session (sync-checkpoint.ts): described, saved, and made again in another system", () => {

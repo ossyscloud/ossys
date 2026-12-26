@@ -2560,7 +2560,7 @@ export interface DesktopSessionImpl {
   reseal(name: string, newName: string, caller: Caller): MaybePromise<Result<string, DesktopError>>;
 }
 
-// ---- ossys:sync/semaphores@0.6.0 -----------------------------------------------------
+// ---- ossys:sync/semaphores@0.7.0 -----------------------------------------------------
 
 export type SyncSemaphoreError = "exists" | "not-found" | "invalid" | "again" | "intr" | "overflow";
 const T_sync_semaphores_semaphore_error: TypeDesc = { k: "enum", cases: ["exists", "not-found", "invalid", "again", "intr", "overflow"], name: "semaphore-error" };
@@ -2608,7 +2608,7 @@ export interface SyncSemaphoresImpl {
   unlink(name: string, caller: Caller): MaybePromise<Result<void, SyncSemaphoreError>>;
 }
 
-// ---- ossys:sync/regions@0.6.0 --------------------------------------------------------
+// ---- ossys:sync/regions@0.7.0 --------------------------------------------------------
 
 export type SyncRegionError = "invalid" | "no-space" | "not-found" | "unsupported" | "exists" | "access";
 const T_sync_regions_region_error: TypeDesc = { k: "enum", cases: ["invalid", "no-space", "not-found", "unsupported", "exists", "access"], name: "region-error" };
@@ -2712,7 +2712,7 @@ export interface SyncRegionsImpl {
   shmList(caller: Caller): MaybePromise<number[]>;
 }
 
-// ---- ossys:sync/events@0.6.0 ---------------------------------------------------------
+// ---- ossys:sync/events@0.7.0 ---------------------------------------------------------
 
 /** A timer's setting, in nanoseconds: how long until it expires next (0: not armed) and the interval after that (0: once). What `set-timer` takes and what it and `get-timer` give back (the time left, as timerfd_gettime says). */
 export interface SyncTimerSetting {
@@ -2761,7 +2761,7 @@ export interface SyncEventsImpl {
   setNonblocking(d: FsDescriptor, on: boolean, caller: Caller): MaybePromise<Result<void, FsErrno>>;
 }
 
-// ---- ossys:sync/ipc@0.6.0 ------------------------------------------------------------
+// ---- ossys:sync/ipc@0.7.0 ------------------------------------------------------------
 
 export type SyncIpcError = "access" | "again" | "exists" | "not-found" | "invalid" | "intr" | "no-space" | "removed" | "no-message" | "too-big" | "range" | "timed-out" | "too-long" | "too-many" | "bad";
 const T_sync_ipc_ipc_error: TypeDesc = { k: "enum", cases: ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"], name: "ipc-error" };
@@ -2902,9 +2902,12 @@ export interface SyncIpc extends Handle {
   queueTakeAsync(queue: FsDescriptor, size: number, timeoutMs: number): Promise<Result<[Uint8Array, number], SyncIpcError>>;
   queueAttributes(queue: FsDescriptor): Result<SyncQueueAttributes, SyncIpcError>;
   queueAttributesAsync(queue: FsDescriptor): Promise<Result<SyncQueueAttributes, SyncIpcError>>;
-  /** mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 0 takes the caller's registration away) with `value` is sent to the caller once, when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if another process is registered. */
+  /** mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 254 for SIGEV_THREAD, sent no signal but waited for with `queue-notified`, sync 0.7.0; 0 takes the caller's registration away) with `value` is sent to the caller once, when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if the queue has a registration, the caller's own included (before sync 0.7.0: another process's). */
   queueNotify(queue: FsDescriptor, signal: number, value: number): Result<void, SyncIpcError>;
   queueNotifyAsync(queue: FsDescriptor, signal: number, value: number): Promise<Result<void, SyncIpcError>>;
+  /** Waits, up to `timeout-ms` (negative: no limit; `timed-out` at the time), until the caller's registration on the queue made with `signal` 254 has fired (true: a message came to the empty queue and nobody waited in queue-take; the registration is gone) or has gone (false: taken away, or the descriptor closed, or the process exec'd). `not-found` if the caller has made none on it. A registration that fired before the call answers true at once, once. (Sync 0.7.0: the POSIX personality's mq_notify with SIGEV_THREAD, whose helper thread waits for it in a receive.) */
+  queueNotified(queue: FsDescriptor, timeoutMs: number): Result<boolean, SyncIpcError>;
+  queueNotifiedAsync(queue: FsDescriptor, timeoutMs: number): Promise<Result<boolean, SyncIpcError>>;
 }
 export interface SyncIpcImpl {
   /** msgget: the queue with `key` (0, IPC_PRIVATE: a new one always); `flags` IPC_CREAT (0o1000), IPC_EXCL (0o2000) and the mode's low 9 bits. Gives its id. */
@@ -2941,8 +2944,10 @@ export interface SyncIpcImpl {
   /** mq_timedreceive: the oldest message of the highest priority, and its priority; `size` must be at least msgsize. */
   queueTake(queue: FsDescriptor, size: number, timeoutMs: number, caller: Caller): MaybePromise<Result<[Uint8Array, number], SyncIpcError>>;
   queueAttributes(queue: FsDescriptor, caller: Caller): MaybePromise<Result<SyncQueueAttributes, SyncIpcError>>;
-  /** mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 0 takes the caller's registration away) with `value` is sent to the caller once, when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if another process is registered. */
+  /** mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 254 for SIGEV_THREAD, sent no signal but waited for with `queue-notified`, sync 0.7.0; 0 takes the caller's registration away) with `value` is sent to the caller once, when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if the queue has a registration, the caller's own included (before sync 0.7.0: another process's). */
   queueNotify(queue: FsDescriptor, signal: number, value: number, caller: Caller): MaybePromise<Result<void, SyncIpcError>>;
+  /** Waits, up to `timeout-ms` (negative: no limit; `timed-out` at the time), until the caller's registration on the queue made with `signal` 254 has fired (true: a message came to the empty queue and nobody waited in queue-take; the registration is gone) or has gone (false: taken away, or the descriptor closed, or the process exec'd). `not-found` if the caller has made none on it. A registration that fired before the call answers true at once, once. (Sync 0.7.0: the POSIX personality's mq_notify with SIGEV_THREAD, whose helper thread waits for it in a receive.) */
+  queueNotified(queue: FsDescriptor, timeoutMs: number, caller: Caller): MaybePromise<Result<boolean, SyncIpcError>>;
 }
 
 // ---- ossys:system/env@1.1.0 ----------------------------------------------------------
@@ -3650,14 +3655,14 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:sync/semaphores@0.6.0": {
-    id: "ossys:sync/semaphores@0.6.0",
+  "ossys:sync/semaphores@0.7.0": {
+    id: "ossys:sync/semaphores@0.7.0",
     funcs: [
-      { name: "open", js: "open", params: ["string", "bool", "bool", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/semaphores@0.6.0#semaphore" }, err: T_sync_semaphores_semaphore_error }, names: ["name", "create", "exclusive", "mode", "value"] },
+      { name: "open", js: "open", params: ["string", "bool", "bool", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/semaphores@0.7.0#semaphore" }, err: T_sync_semaphores_semaphore_error }, names: ["name", "create", "exclusive", "mode", "value"] },
       { name: "unlink", js: "unlink", params: ["string"], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: ["name"] },
     ],
     resources: {
-      "semaphore": { key: "ossys:sync/semaphores@0.6.0#semaphore", methods: [
+      "semaphore": { key: "ossys:sync/semaphores@0.7.0#semaphore", methods: [
         { name: "wait", js: "wait", params: ["s32"], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: ["timeout-ms"] },
         { name: "post", js: "post", params: [], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: [] },
         { name: "value", js: "value", params: [], result: "u32", names: [] },
@@ -3665,30 +3670,30 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:sync/regions@0.6.0": {
-    id: "ossys:sync/regions@0.6.0",
+  "ossys:sync/regions@0.7.0": {
+    id: "ossys:sync/regions@0.7.0",
     funcs: [
-      { name: "create", js: "create", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["size"] },
-      { name: "open", js: "open", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["token"] },
-      { name: "keyed", js: "keyed", params: ["string", "u32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["key", "size", "keep"] },
+      { name: "create", js: "create", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["size"] },
+      { name: "open", js: "open", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["token"] },
+      { name: "keyed", js: "keyed", params: ["string", "u32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["key", "size", "keep"] },
       { name: "unkeep", js: "unkeep", params: ["string"], result: null, names: ["key"] },
       { name: "scope", js: "scope", params: [], result: "string", names: [] },
       { name: "shm-get", js: "shmGet", params: ["s32", "u32", "s32"], result: { k: "result", ok: "s32", err: T_sync_regions_region_error }, names: ["key", "size", "flags"] },
-      { name: "shm-attach", js: "shmAttach", params: ["s32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.6.0#region" }, err: T_sync_regions_region_error }, names: ["id", "write"] },
+      { name: "shm-attach", js: "shmAttach", params: ["s32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["id", "write"] },
       { name: "shm-stat", js: "shmStat", params: ["s32"], result: { k: "result", ok: T_sync_regions_shm_state, err: T_sync_regions_region_error }, names: ["id"] },
       { name: "shm-set", js: "shmSet", params: ["s32", "u32"], result: { k: "result", ok: null, err: T_sync_regions_region_error }, names: ["id", "mode"] },
       { name: "shm-remove", js: "shmRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_regions_region_error }, names: ["id"] },
       { name: "shm-list", js: "shmList", params: [], result: { k: "list", t: "s32" }, names: [] },
     ],
     resources: {
-      "region": { key: "ossys:sync/regions@0.6.0#region", methods: [
+      "region": { key: "ossys:sync/regions@0.7.0#region", methods: [
         { name: "place", js: "place", params: [], result: T_sync_regions_region_place, names: [] },
         { name: "token", js: "token", params: [], result: "string", names: [] },
       ] },
     },
   },
-  "ossys:sync/events@0.6.0": {
-    id: "ossys:sync/events@0.6.0",
+  "ossys:sync/events@0.7.0": {
+    id: "ossys:sync/events@0.7.0",
     funcs: [
       { name: "counter", js: "counter", params: ["u64", "bool"], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: ["value", "semaphore"] },
       { name: "timer", js: "timer", params: [], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: [] },
@@ -3700,8 +3705,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:sync/ipc@0.6.0": {
-    id: "ossys:sync/ipc@0.6.0",
+  "ossys:sync/ipc@0.7.0": {
+    id: "ossys:sync/ipc@0.7.0",
     funcs: [
       { name: "queue-get", js: "queueGet", params: ["s32", "s32"], result: { k: "result", ok: "s32", err: T_sync_ipc_ipc_error }, names: ["key", "flags"] },
       { name: "queue-send", js: "queueSend", params: ["s32", T_sync_ipc_message, "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "msg", "timeout-ms"] },
@@ -3711,7 +3716,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "queue-remove", js: "queueRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id"] },
       { name: "queues", js: "queues", params: [], result: { k: "list", t: "s32" }, names: [] },
       { name: "set-get", js: "setGet", params: ["s32", "s32", "s32"], result: { k: "result", ok: "s32", err: T_sync_ipc_ipc_error }, names: ["key", "nsems", "flags"] },
-      { name: "semaphore-user", js: "semaphoreUser", params: [], result: { k: "own", res: "ossys:sync/ipc@0.6.0#semaphore-user" }, names: [] },
+      { name: "semaphore-user", js: "semaphoreUser", params: [], result: { k: "own", res: "ossys:sync/ipc@0.7.0#semaphore-user" }, names: [] },
       { name: "set-stat", js: "setStat", params: ["s32"], result: { k: "result", ok: T_sync_ipc_set_state, err: T_sync_ipc_ipc_error }, names: ["id"] },
       { name: "set-set", js: "setSet", params: ["s32", "u32", "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "uid", "gid", "mode"] },
       { name: "set-remove", js: "setRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id"] },
@@ -3724,9 +3729,10 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "queue-take", js: "queueTake", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "u32", "s32"], result: { k: "result", ok: { k: "tuple", ts: [{ k: "list", t: "u8" }, "u32"] }, err: T_sync_ipc_ipc_error }, names: ["queue", "size", "timeout-ms"] },
       { name: "queue-attributes", js: "queueAttributes", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }], result: { k: "result", ok: T_sync_ipc_queue_attributes, err: T_sync_ipc_ipc_error }, names: ["queue"] },
       { name: "queue-notify", js: "queueNotify", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["queue", "signal", "value"] },
+      { name: "queue-notified", js: "queueNotified", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "s32"], result: { k: "result", ok: "bool", err: T_sync_ipc_ipc_error }, names: ["queue", "timeout-ms"] },
     ],
     resources: {
-      "semaphore-user": { key: "ossys:sync/ipc@0.6.0#semaphore-user", methods: [
+      "semaphore-user": { key: "ossys:sync/ipc@0.7.0#semaphore-user", methods: [
         { name: "op", js: "op", params: ["s32", { k: "list", t: T_sync_ipc_semaphore_op }, "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "ops", "timeout-ms"] },
       ] },
     },
@@ -3972,7 +3978,7 @@ export interface InterfaceMap {
   "ossys:desktop/session@0.4": DesktopSession;
   "ossys:desktop/session@0.5": DesktopSession;
   "ossys:desktop/session@0.6": DesktopSession;
-  "ossys:sync/semaphores@0.6.0": SyncSemaphores;
+  "ossys:sync/semaphores@0.7.0": SyncSemaphores;
   "ossys:sync/semaphores@0.0": SyncSemaphores;
   "ossys:sync/semaphores@0.1": SyncSemaphores;
   "ossys:sync/semaphores@0.2": SyncSemaphores;
@@ -3980,7 +3986,8 @@ export interface InterfaceMap {
   "ossys:sync/semaphores@0.4": SyncSemaphores;
   "ossys:sync/semaphores@0.5": SyncSemaphores;
   "ossys:sync/semaphores@0.6": SyncSemaphores;
-  "ossys:sync/regions@0.6.0": SyncRegions;
+  "ossys:sync/semaphores@0.7": SyncSemaphores;
+  "ossys:sync/regions@0.7.0": SyncRegions;
   "ossys:sync/regions@0.0": SyncRegions;
   "ossys:sync/regions@0.1": SyncRegions;
   "ossys:sync/regions@0.2": SyncRegions;
@@ -3988,7 +3995,8 @@ export interface InterfaceMap {
   "ossys:sync/regions@0.4": SyncRegions;
   "ossys:sync/regions@0.5": SyncRegions;
   "ossys:sync/regions@0.6": SyncRegions;
-  "ossys:sync/events@0.6.0": SyncEvents;
+  "ossys:sync/regions@0.7": SyncRegions;
+  "ossys:sync/events@0.7.0": SyncEvents;
   "ossys:sync/events@0.0": SyncEvents;
   "ossys:sync/events@0.1": SyncEvents;
   "ossys:sync/events@0.2": SyncEvents;
@@ -3996,7 +4004,8 @@ export interface InterfaceMap {
   "ossys:sync/events@0.4": SyncEvents;
   "ossys:sync/events@0.5": SyncEvents;
   "ossys:sync/events@0.6": SyncEvents;
-  "ossys:sync/ipc@0.6.0": SyncIpc;
+  "ossys:sync/events@0.7": SyncEvents;
+  "ossys:sync/ipc@0.7.0": SyncIpc;
   "ossys:sync/ipc@0.0": SyncIpc;
   "ossys:sync/ipc@0.1": SyncIpc;
   "ossys:sync/ipc@0.2": SyncIpc;
@@ -4004,6 +4013,7 @@ export interface InterfaceMap {
   "ossys:sync/ipc@0.4": SyncIpc;
   "ossys:sync/ipc@0.5": SyncIpc;
   "ossys:sync/ipc@0.6": SyncIpc;
+  "ossys:sync/ipc@0.7": SyncIpc;
   "ossys:system/env@1.1.0": SystemEnv;
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
@@ -4039,10 +4049,10 @@ export interface ImplMap {
   "ossys:system/services@0.4.0": SystemServicesImpl;
   "ossys:system/service-admin@0.4.0": SystemServiceAdminImpl;
   "ossys:desktop/session@0.6.0": DesktopSessionImpl;
-  "ossys:sync/semaphores@0.6.0": SyncSemaphoresImpl;
-  "ossys:sync/regions@0.6.0": SyncRegionsImpl;
-  "ossys:sync/events@0.6.0": SyncEventsImpl;
-  "ossys:sync/ipc@0.6.0": SyncIpcImpl;
+  "ossys:sync/semaphores@0.7.0": SyncSemaphoresImpl;
+  "ossys:sync/regions@0.7.0": SyncRegionsImpl;
+  "ossys:sync/events@0.7.0": SyncEventsImpl;
+  "ossys:sync/ipc@0.7.0": SyncIpcImpl;
   "ossys:system/env@1.1.0": SystemEnvImpl;
   "ossys:system/supervisor@1.1.0": SystemSupervisorImpl;
   "ossys:tunnel/tunnel@0.2.0": TunnelTunnelImpl;

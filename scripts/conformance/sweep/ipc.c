@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
   p = fork(); if (p == 0) { mqd_t c = mq_open("/sweep-far", O_RDWR); struct sigevent e2 = {.sigev_notify = SIGEV_NONE}; mq_notify(c, &e2); mq_close(c); _exit(0); } waitpid(p, 0, 0);
   struct sigevent none = {.sigev_notify = SIGEV_NONE}; r = mq_notify(far, &none); PROBE("mq_notify-after-owners-close", r == 0, "r %d errno %d", r, errno); mq_notify(far, 0);
   p = fork(); if (p == 0) { mqd_t c = mq_open("/sweep-far", O_RDWR); struct sigevent e2 = {.sigev_notify = SIGEV_NONE}; _exit(mq_notify(c, &e2) ? 1 : 0); } waitpid(p, 0, 0);
-  r = mq_notify(far, &none); PROBE("mq_notify-after-owners-exit", r == 0, "r %d errno %d", r, errno);
+  r = mq_notify(far, &none); PROBE("mq_notify-after-owners-exit", r == 0, "r %d errno %d", r, errno); mq_notify(far, 0);
   /* Linux's mq_open is always close-on-exec, and exec closes every queue's descriptor and gives up its mq_notify */
   r = fcntl(far, F_GETFD); PROBE("mq_open-cloexec", r == FD_CLOEXEC, "F_GETFD %d", r);
   { int up[2], down[2]; pipe(up); pipe(down);
