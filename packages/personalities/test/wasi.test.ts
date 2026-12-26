@@ -46,6 +46,16 @@ describe("WASI programs on the kernel", () => {
     expect(await run("/bin/cat big.txt")).toBe(big);
   });
 
+  it("comes back to the prompt after output that does not end its line", async () => {
+    // (FFmpeg's coloured messages end "\n\x1b[0m": a program that quits with one last left the stack waiting for "\n*".)
+    const f = await root.openAtAsync("colour.txt", FsOpenFlags.write | FsOpenFlags.create, 0o644);
+    if (!f.ok) throw new Error("open failed");
+    await f.value.writeAsync(new TextEncoder().encode("\x1b[38;5;226mdamaged packet\n\x1b[0m"));
+    await f.value.dropAsync();
+    expect(await run("/bin/cat colour.txt", 3000)).toBe("\x1b[38;5;226mdamaged packet\n\x1b[0m");
+    expect(await run("hello")).toBe("Hello from OSSys!\n");
+  });
+
   it("reports errors and return codes", async () => {
     expect(await run("/bin/cat nope.txt")).toBe("cat: nope.txt: No such file or directory\nReturn code 1\n");
     expect(await run("/bin/cat /bin")).toMatch(/^cat: \/bin: .*\nReturn code 1\n$/);

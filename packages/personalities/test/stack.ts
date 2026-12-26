@@ -72,11 +72,21 @@ export async function bootStack(files: Record<string, URL>, network: StackNetwor
 
   async function run(line: string, timeoutMs = 10_000): Promise<string> {
     const before = host.output().length;
+    const lastPid = kernel.stats().lastPid;
     host.type(`${line}\r`);
     const deadline = Date.now() + timeoutMs;
+    // A program whose output does not end its line leaves the prompt after it, not on a line of its own: FFmpeg's
+    // coloured messages end "\n\x1b[0m", so a program that quits with one last shows "\x1b[0m*". The prompt is then
+    // the Supervisor's once nothing the line started still runs and the console has been still for 100 ms (a
+    // program's own "*", as it ends, is followed by the prompt within that).
+    let seen = "", still = 0;
     for (;;) {
       const shown = host.output().slice(before);
       if (shown.endsWith("\n*") && shown.length >= line.length + 2) return shown.slice(line.length + 1, -1);
+      still = shown === seen ? still + 5 : 0;
+      seen = shown;
+      if (still >= 100 && shown.endsWith("*") && shown.length >= line.length + 2
+        && !kernel.processes().some((p) => p.running && p.pid > lastPid)) return shown.slice(line.length + 1, -1);
       if (Date.now() > deadline) {
         const running = kernel.processes().filter((p) => p.running).map((p) => `${p.pid} ${p.name}`).join(", ") || "nothing";
         throw new Error(`no prompt after ${JSON.stringify(line)}; console shows:\n${host.output()}\nlogs:\n${host.logs.join("\n")}\nrunning: ${running}`);
