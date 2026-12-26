@@ -20,7 +20,8 @@
     },
     "starts": ["/bin", "/usr/bin"],
     "sockets": ["/tmp/.X11-unix=Xossys"],
-    "network": true
+    "network": true,
+    "clipboard": true
   },
-  "note": "64-bit ELF programs for x86-64 Linux, run by Blink, confined: they reach /home (its !Boot read-only, as every confined program's is), /tmp, Linux's system files (/usr/systems/linux, for the members of the group linux, where dynamic programs find their loader and libraries) and the few of OSSys's files a Linux program reads (users, fonts, X's locale tables, terminfo), start Linux programs and OSSys's own in /bin and /usr/bin (held alike), and reach the network and the X display (Xossys's alone, which refuses them input to other clients' windows); static ones run for everyone."
+  "note": "64-bit ELF programs for x86-64 Linux, run by Blink, confined: they reach /home (its !Boot read-only, as every confined program's is), /tmp, Linux's system files (/usr/systems/linux, for the members of the group linux, where dynamic programs find their loader and libraries) and the few of OSSys's files a Linux program reads (users, fonts, X's locale tables, terminfo), start Linux programs and OSSys's own in /bin and /usr/bin (held alike), and reach the network and the X display (Xossys's alone, which refuses them input to other clients' windows) and, through it, the desktop's clipboard (X's CLIPBOARD and PRIMARY, which Xossys bridges only for a personality that declares the clipboard); static ones run for everyone."
 }

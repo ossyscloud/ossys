@@ -213,6 +213,22 @@ int main(void) {
   r = unlink("t"); PROBE("unlink-dir-EISDIR", r < 0 && (errno == EISDIR || errno == EPERM), "errno %d", errno);
   r = rmdir("plain"); PROBE("rmdir-file-ENOTDIR", r < 0 && errno == ENOTDIR, "errno %d", errno);
   r = rename("t", "t/sub/x"); PROBE("rename-into-itself-EINVAL", r < 0 && errno == EINVAL, "r %d errno %d", r, errno);
+  mkdir("ed", 0755); mkdir("ed2", 0755);
+  r = rename("ed", "t"); PROBE("rename-over-nonempty-ENOTEMPTY", r < 0 && (errno == ENOTEMPTY || errno == EEXIST), "r %d errno %d", r, errno);
+  r = rename("plain", "ed"); PROBE("rename-file-over-dir-EISDIR", r < 0 && errno == EISDIR, "r %d errno %d", r, errno);
+  r = rename("ed", "plain"); PROBE("rename-dir-over-file-ENOTDIR", r < 0 && errno == ENOTDIR, "r %d errno %d", r, errno);
+  wr("rn", "new"); r = link("rn", "plain"); PROBE("link-over-existing-EEXIST", r < 0 && errno == EEXIST, "r %d errno %d", r, errno);
+  { /* renameat2: RENAME_NOREPLACE (1) honoured, a dangling link counting as there; RENAME_EXCHANGE (2) and unknown bits EINVAL */
+    symlink("nowhere", "dangle");
+    r = syscall(SYS_renameat2, AT_FDCWD, "rn", AT_FDCWD, "plain", 1); int e1 = errno; cat("plain", buf, 10);
+    PROBE("renameat2-NOREPLACE-EEXIST", r < 0 && e1 == EEXIST && !strcmp(buf, "x") && access("rn", F_OK) == 0, "r %d errno %d plain '%s'", r, e1, buf);
+    r = syscall(SYS_renameat2, AT_FDCWD, "rn", AT_FDCWD, "dangle", 1); PROBE("renameat2-NOREPLACE-dangling-link-EEXIST", r < 0 && errno == EEXIST, "r %d errno %d", r, errno);
+    r = syscall(SYS_renameat2, AT_FDCWD, "ed", AT_FDCWD, "ed2", 1); PROBE("renameat2-NOREPLACE-empty-dir-EEXIST", r < 0 && errno == EEXIST, "r %d errno %d", r, errno);
+    r = syscall(SYS_renameat2, AT_FDCWD, "rn", AT_FDCWD, "rn2", 1); PROBE("renameat2-NOREPLACE-absent-ok", r == 0 && access("rn2", F_OK) == 0 && access("rn", F_OK) < 0, "r %d errno %d", r, errno);
+    r = syscall(SYS_renameat2, AT_FDCWD, "rn2", AT_FDCWD, "plain", 2); PROBE("renameat2-EXCHANGE-EINVAL", r < 0 && errno == EINVAL, "r %d errno %d", r, errno);
+    r = syscall(SYS_renameat2, AT_FDCWD, "rn2", AT_FDCWD, "rn3", 1 << 8); PROBE("renameat2-bad-flag-EINVAL", r < 0 && errno == EINVAL && access("rn2", F_OK) == 0, "r %d errno %d", r, errno);
+    unlink("dangle"); unlink("rn2"); rmdir("ed"); rmdir("ed2");
+  }
   char longname[400]; memset(longname, 'a', 399); longname[399] = 0;
   r = open(longname, O_RDONLY); PROBE("ENAMETOOLONG-component", r < 0 && errno == ENAMETOOLONG, "errno %d", errno);
   char *lp = malloc(5000); memset(lp, 'a', 4999); lp[4999] = 0; for (int i = 100; i < 4999; i += 100) lp[i] = '/';

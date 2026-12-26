@@ -4,7 +4,7 @@
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
-import type { Client, KernelProcess, NetNetwork, TunnelTunnel, TunnelTunnelConfig } from "@ossys/abi";
+import type { Client, KernelProcess, NetLocal, NetNetwork, TunnelTunnel, TunnelTunnelConfig } from "@ossys/abi";
 import { NodeRelay as FakeRelay, startWsServer } from "@ossys/modules/node";
 import { ETC, helper, loopbackServers, nodeNet, startHelper } from "./net-helpers.ts";
 import { bootStack, type Stack } from "./stack.ts";
@@ -110,6 +110,7 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
   let tunnel: TunnelTunnel;
   let procs: KernelProcess;
   let net: NetNetwork;
+  let local: NetLocal;
   const own = keyPair(), psk = new Uint8Array(32).map((_, i) => i * 11 + 3);
   const tunneldPid = () => s.kernel.processes().find((p) => p.name.includes("tunneld"))?.pid;
   const v4 = (t: string) => Uint8Array.from(t.split(".").map(Number));
@@ -133,10 +134,11 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
       { net: relay.port(), options: [["network.token", relay.token]] });
     expect((await s.kernel.load("services")).ok).toBe(true);
     let client!: Client;
-    await s.kernel.install({ manifest: { title: "TunnelTest", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.2", "ossys:kernel/process@0.2", "ossys:net/network@0.5"] }, init: (ctx) => { client = ctx.client; return {}; } });
+    await s.kernel.install({ manifest: { title: "TunnelTest", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.2", "ossys:kernel/process@0.2", "ossys:net/network@0.5", "ossys:net/local@0.5"] }, init: (ctx) => { client = ctx.client; return {}; } });
     tunnel = await client.lookupAsync<TunnelTunnel>("ossys:tunnel/tunnel@0.2");
     procs = await client.lookupAsync<KernelProcess>("ossys:kernel/process@0.2");
     net = await client.lookupAsync<NetNetwork>("ossys:net/network@0.5");
+    local = await client.lookupAsync<NetLocal>("ossys:net/local@0.5");
   }, 30_000);
   afterAll(async () => { relay?.kill(); peer?.close(); await servers?.close(); });
 
@@ -148,8 +150,23 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(await tunnel.statusAsync()).toMatchObject({ state: "idle", allowedIps: ["10.9.0.0/24", "fd00:9::/64"], dns: ["10.9.0.1"] });
     expect(await tunnel.publicKeyAsync()).toBe(Buffer.from(own.publicKey).toString("base64"));
     expect(tunneldPid()).toBe(undefined);
-    expect(await s.run("services Tunnel")).toMatch(/^Tunnel +0\.3\.0 +declared/m);
+    expect(await s.run("services Tunnel")).toMatch(/^Tunnel +0\.3\.1 +declared/m);
   }, 60_000);
+
+  it("the service ends after a configuration it refuses (here a peer key whose shared secret is all zeros), not left half set up", async () => {
+    // (As Net would send it, past Net's own checks: straight to the service's socket, which only modules reach.)
+    const c = await local.connectAsync("@ossys-tunnel", new Uint8Array(0), 1, false);
+    if (!c.ok) throw new Error(c.error);
+    const b64 = (k: Uint8Array) => Buffer.from(k).toString("base64");
+    const body = Buffer.from(`private ${b64(own.privateKey)}\npublic ${b64(new Uint8Array(32))}\naddress 10.9.0.2/32\nallowed 10.9.0.0/24\nendpoint 127.0.0.1:${peer.port}\n`);
+    const frame = Buffer.concat([Buffer.from([0x43, body.length & 0xff, body.length >> 8, 0, 0]), body]);
+    await c.value.end.writeAsync(frame);
+    let got = Buffer.alloc(0);
+    for (let r; (r = await c.value.end.readAsync(4096)).ok && r.value.length;) got = Buffer.concat([got, r.value]);
+    expect(String.fromCharCode(got[0]!) + got.subarray(5).toString()).toMatch(/^Einvalid the peer's public key is not 32 bytes of base64, or its shared secret with the private key is all zeros/);
+    await expect.poll(tunneldPid, { timeout: 10_000 }).toBe(undefined);
+    await c.value.end.dropAsync();
+  }, 30_000);
 
   it("pings, carries TCP both ways and UDP, and looks names up, through the tunnel; elsewhere goes by the relay untouched", async () => {
     expect(await s.run("/bin/tunneltest ping 10.9.0.1", 30_000)).toMatch(/^ping ok \d+ us/);

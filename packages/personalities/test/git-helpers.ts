@@ -11,7 +11,7 @@ export function gitFiles(): Record<string, URL> {
   for (const name of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", out);
   // Remote helpers, if the git port was built with libcurl; the ssh client and the network files for names.
   for (const name of ["git-remote-http", "git-remote-https"]) if (existsSync(new URL(`bin/${name}`, out))) files[`bin/${name}`] = new URL(`bin/${name}`, out);
-  for (const name of ["ssh", "ssh-keygen"]) if (existsSync(new URL(`bin/${name}`, out))) files[`bin/${name}`] = new URL(`bin/${name}`, out);
+  for (const name of ["ssh", "ssh-keygen", "sed"]) if (existsSync(new URL(`bin/${name}`, out))) files[`bin/${name}`] = new URL(`bin/${name}`, out);
   for (const name of ["resolv.conf", "hosts", "services"]) files[`etc/${name}`] = new URL(`../../image/root/etc/${name}`, import.meta.url);
   if (existsSync(new URL("etc/ssl/certs/ca-certificates.crt", out))) files["etc/ssl/certs/ca-certificates.crt"] = new URL("etc/ssl/certs/ca-certificates.crt", out);
   files["bin/git-ssh"] = new URL("../../image/root/bin/git-ssh", import.meta.url);

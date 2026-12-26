@@ -9,6 +9,7 @@ import memfs from "../src/memfs.ts";
 import wimpModule from "../src/wimp.ts";
 import checkpointModule from "../src/checkpoint.ts";
 import { keySource } from "../src/checkpoint-api.ts";
+import { REFUSE_SEALED_1, SEALED_1_REFUSED, unseal } from "../src/seal.ts";
 import { here } from "./fixtures/here.ts";
 
 /** (Env has a worker of its own: installed here, in the kernel's.) */
@@ -1389,5 +1390,25 @@ describe("Wimp", () => {
     // (notify-send asks this first, and says there is no desktop: before, it was told nothing and said it had shown it.)
     expect(await w.getOptionAsync("system.display")).toBe("");
     expect(await w.getOptionAsync("system.origin")).toBe("");
+  });
+});
+
+describe("a part sealed by OSSys 1.2 or 1.3 (seal.ts's SEALED_1)", () => {
+  /** A part as 1.2.0 to 1.3.5 sealed it: "OSSYS-SEALED 1\n", a nonce, AES-256-GCM with the label alone bound. */
+  async function sealed1(bytes: Uint8Array, key: Uint8Array, label: string): Promise<Uint8Array> {
+    const iv = crypto.getRandomValues(new Uint8Array(12)), utf8 = new TextEncoder();
+    const k = await crypto.subtle.importKey("raw", key as Uint8Array<ArrayBuffer>, "AES-GCM", false, ["encrypt"]);
+    const shut = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8.encode(label) }, k, bytes as Uint8Array<ArrayBuffer>));
+    return new Uint8Array(Buffer.concat([utf8.encode("OSSYS-SEALED 1\n"), iv, shut]));
+  }
+  const key = new Uint8Array(32).fill(5), part = new TextEncoder().encode("a 1.3 session's part");
+
+  it.skipIf(REFUSE_SEALED_1)("is still read (26 Dec 2026: 1.3's sessions have not aged out)", async () => {
+    expect(await unseal(await sealed1(part, key, "Work/details"), key, "Work/details")).toEqual({ bytes: part, id: null });
+  });
+
+  // Skipped until the refusal is switched on (REFUSE_SEALED_1 in seal.ts).
+  it.skipIf(!REFUSE_SEALED_1)("refuses a part sealed by OSSys 1.2 or 1.3, once that is switched on", async () => {
+    await expect(unseal(await sealed1(part, key, "Work/details"), key, "Work/details")).rejects.toThrow(SEALED_1_REFUSED);
   });
 });

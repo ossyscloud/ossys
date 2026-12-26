@@ -736,6 +736,8 @@ export class Socket implements NetSocketImpl {
     const payload = data.slice(8);
     void this.#net.echo(formatIp(to.ip), sequence, payload.length, ICMP_TIMEOUT_MS).then((r) => {
       if (this.#dropped || !r.ok || !r.value.icmp) return; // no answer: the program sees it as lost
+      // (Only from the address pinged: a reply another host sent to the relay's ICMP socket is not this one's.)
+      if (r.value.responder.length && !sameIp(unmap(r.value.responder), unmap(to.ip))) return;
       // The reply as the network would have brought it: the same identifier, sequence and data.
       const reply = new Uint8Array(8 + payload.length);
       reply[0] = request === 8 ? 0 : 129;
@@ -745,7 +747,7 @@ export class Socket implements NetSocketImpl {
       reply[7] = sequence & 0xff;
       reply.set(payload, 8);
       if (request === 8) { const c = checksum(reply); reply[2] = c >> 8; reply[3] = c & 0xff; }
-      const from = r.value.responder.length ? r.value.responder : to.ip;
+      const from = to.ip;
       this.#deliver({ data: reply, size: reply.length, sender: { ip: from, port: 0 }, ttl: r.value.ttl });
     });
     return ok(data.length);
@@ -987,7 +989,7 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed: looked up then, ADR 0030.)
-    title: "Net", version: "0.8.3", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.8.4", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.2.0"], grantOnly: ["ossys:tunnel/tunnel@0.2.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
@@ -1063,10 +1065,21 @@ export default {
     let tunnels: ReturnType<typeof import("./net-tunnel.ts")["control"]> | undefined;
     const control = async () => (tunnels ??= (await tunnelCode()).control(net, local));
     for (const program of ["/apps/!Configure", "/bin/tunnel"]) ctx.grant?.(program, "ossys:tunnel/tunnel@0.2");
-    if (await keepsTunnel()) await (await control()).restore();
+    const shut = await keepsTunnel() ? await (await control()).restore() : "";
     // Any program may run /bin/tunnel, so each change of the configuration is said, as the system's, naming where the
     // traffic now goes and which program changed it (as the kernel found it: only a granted one can), and logged.
     let wimp: Promise<DesktopWimp | null> | undefined;
+    // A kept tunnel held shut (it could not be read) is said as the system's too, once the desktop is there (the Wimp
+    // loads after Net: looked for each second for two minutes, then a few seconds more for its screen).
+    if (shut) {
+      void (async () => {
+        for (let i = 0; i < 120; i++) {
+          const w = await (ctx.lookup("ossys:desktop/wimp@0.36") as Promise<DesktopWimp>).catch(() => null);
+          if (w) { await new Promise((r) => setTimeout(r, 5000)); if (net.tunnel?.blocked) await w.notifyAsync("The kept tunnel could not be read", shut, 2, 0).catch(() => {}); return; }
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+      })();
+    }
     const told = (summary: string, body: string, caller: Caller) => {
       const by = caller.kind === "process" ? ` By ${caller.program ?? `process ${caller.id}`}.` : "";
       ctx.log(`tunnel: ${summary.toLowerCase()}. ${body}${by}`);

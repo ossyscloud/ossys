@@ -8,6 +8,15 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- `mv` no longer replaces files or folders it should keep: moving into an existing empty folder, `mv -n`, `mv -b` and `mv -i` now work as on Linux.
+- A WireGuard tunnel that cannot be read at start keeps the network shut, and says so, rather than letting traffic go outside it.
+- Importing a tunnel notes when names would be looked up outside it.
+- Git says when it trusts a new SSH host key, with its fingerprint.
+- Linux X programs share the desktop's clipboard.
+- WebDog plays video and audio in pages.
+- WebDog: subgrid layout, `::part()` styling, and script animations that build on one another.
+- A BBC Micro, with your own ROMs (`!BBCMicro`): a start, as far as BASIC's prompt.
+
 ## 1.4 (25 December 2026)
 
 ### 1.4.0 (25 December 2026)

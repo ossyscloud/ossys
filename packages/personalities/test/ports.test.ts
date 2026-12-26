@@ -131,6 +131,17 @@ describe("bash with coreutils and grep", () => {
     expect(await bash("stat -c '%s %F' /etc/motd; basename /a/b/c.txt .txt; dirname /a/b/c")).toBe("18 regular file\nc\n/a/b\n");
   }, 30_000);
 
+  it("mv learns from renameat2's RENAME_NOREPLACE that the target is there: into a directory, -n, -b, -i", async () => {
+    const script = [
+      "cd /tmp && mkdir m && cd m && mkdir d1 d2 && echo k > d1/k && mv d1 d2; ls d2 d2/d1",
+      "echo A > a; echo B > b; mv -n a b 2>/dev/null; cat a b",
+      "echo C > c; echo D > d; mv -b c d; cat d d~",
+      "echo E > e; echo F > f; echo n | mv -i e f 2>/dev/null; cat e f",
+      "cd /tmp && rm -r m",
+    ].join("\n");
+    expect(await bash(script)).toBe("d2:\nd1\n\nd2/d1:\nk\nA\nB\nC\nD\nE\nF\n");
+  }, 30_000);
+
   it("handles redirection, here-documents, exit statuses and missing commands", async () => {
     expect(await bash("cat <<EOF\nline $((1+1))\nEOF")).toBe("line 2\n");
     expect(await bash("false; echo $?; true && echo yes; nosuchcommand 2>/dev/null; echo $?")).toMatch(/^1\nyes\n127\n$/);

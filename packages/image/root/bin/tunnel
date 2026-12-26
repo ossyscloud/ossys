@@ -32,6 +32,11 @@ def status():
     if s["state"] == "none":
         print("No tunnel is set. Import a WireGuard configuration file: tunnel import <file> (or Configure > Network).")
         return 1
+    if s["state"] == "failed" and not s["endpoint"]:
+        # (A kept tunnel held shut: it could not be read, so everything it might carry is refused.)
+        print(f"State:          {s['state']}")
+        print(s["message"])
+        return 1
     age = s["handshake_age_ms"]
     print(f"State:          {s['state']}")
     print(f"Endpoint:       {s['endpoint']}")

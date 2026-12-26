@@ -98,8 +98,9 @@ Table, unknown keys, search domains) is listed after the import as not used.</p>
 <li>Open Configure, then <b>Network</b>.</li>
 <li>Type the whole path of the file in <b>Configuration file</b>, such as <code>/home/wg-vpn.conf</code>.</li>
 <li>Press <b>Import</b>. It says <i>Imported, off: tick Tunnel on to start it.</i> (or, if the tunnel it
-replaces was on, <i>Imported, and on, as the tunnel it replaces was.</i>), and lists, each after <i>Not used:</i>,
-what of the file OSSys did not use.</li>
+replaces was on, <i>Imported, and on, as the tunnel it replaces was.</i>), and lists, each after <i>Note:</i>,
+what of the file OSSys did not use, and what the file means for looking up names where that may not be what you
+expect.</li>
 </ol>
 <p>In a Terminal: <code>tunnel import /home/wg-vpn.conf</code>. It prints <i>Note:</i> lines for what was not used,
 then <i>Imported. The tunnel is off: tunnel up turns it on.</i> (or <i>Imported. The tunnel is on, as the one it
@@ -190,7 +191,10 @@ endpoint's), so your programs' traffic leaves from the VPN server. The server mu
 <p>If the configuration has a <code>DNS</code> line, then while the tunnel is on every name any program looks up
 is asked of those servers, through the tunnel, never of the relay. That includes names whose addresses are outside
 the tunnel, so the name server must answer for those too. Without a DNS line, names are looked up outside the tunnel
-as usual (the status says <i>no DNS (names are looked up outside the tunnel)</i>).</p>
+as usual (the status says <i>no DNS (names are looked up outside the tunnel)</i>): by the relay (the computer running
+ossys-netd, or the site's relay), which sees every name looked up, while the connections to the addresses found still
+go through the tunnel. With <code>AllowedIPs = 0.0.0.0/0</code> (or <code>::/0</code>) and no DNS server the tunnel can
+reach, the import says so in a note.</p>
 
 <h3 id="ipv6">IPv6</h3>
 <p>The tunnel carries IPv6 as well when the configuration gives it an IPv6 address in <code>Address</code> and an
@@ -230,6 +234,11 @@ they would without a tunnel, even with <code>0.0.0.0/0</code>.</p>
 <li>The configuration, its private key and whether it is on are kept in this browser's own storage, sealed with a key
 that cannot be read out of the browser. They are never in <code>/home</code>, your Choices, a suspended session or
 the log.</li>
+<li><b>What the sealing protects against, and what it does not.</b> It protects the key only against the browser's
+stored data being copied to another computer or another browser profile: there it cannot be opened. It does not
+protect it against anyone who can use this browser profile, on this computer, as you: they can start OSSys here and use
+the tunnel, and software that runs as you on this computer could read the browser's memory. Use a browser profile of
+your own, on a computer you trust, for a tunnel that matters.</li>
 <li>The private key is never shown: not in Configure, not by <code>tunnel</code>. Only <b>Your public key</b> is
 shown, which is safe to give out.</li>
 <li><b>Log out</b> forgets the tunnel and its key (its question says so when a tunnel is set), and so does another
@@ -285,8 +294,14 @@ tunnel</i>, the name was not found, so it was refused in case it is an address t
 <a href="#through">What goes through it</a>). If it says <i>its name could not be looked up</i> instead, the name was
 not found, so it was refused in case it is an address the tunnel carries. A program that can make the request over a connection of its own
 (curl, for one) goes through the tunnel instead.</dd>
-<dt>this browser keeps a tunnel, but it could not be read, so none is set: import its configuration again (Configure &gt; Network)</dt>
-<dd>As it says. Until then, the addresses go as without a tunnel.</dd>
+<dt>this browser keeps a WireGuard tunnel, but its configuration could not be read, so every address it might carry is refused, names too, rather than sent outside it. Forget the tunnel (Configure &gt; Network, or tunnel forget) to go without it, or import its configuration file again</dt>
+<dd>OSSys could not open what it kept of the tunnel, so it does not know which addresses the tunnel carried. Rather
+than let them go outside it, it refuses every connection, ping and name that a tunnel could carry (your own machine's
+addresses still work), and says so in a notification when the desktop starts. The status is <i>Not working</i> with
+this reason. Press <b>Forget the tunnel</b> (or <code>tunnel forget</code>) to go on without a tunnel, or import its
+configuration file again: the imported tunnel is on, as the one held shut was. Turning it on or off and New key are
+refused until then. The same happens, with the reason in brackets, if what was kept was read but could not be set
+again.</dd>
 </dl>
 <p>When an import is refused, Configure says <i>Not done:</i> and <code>tunnel</code> says <i>tunnel:</i>,
 followed by the reason, such as:</p>
@@ -297,6 +312,8 @@ followed by the reason, such as:</p>
 <li><i>the tunnel needs an address (Address)</i></li>
 <li><i>the MTU must be from 1280 to 1420</i></li>
 <li><i>PublicKey (line 7) is not a key: 44 characters of base64</i> (a key copied wrongly)</li>
+<li><i>the peer's public key is a point of small order, which would make the shared secret known to anyone: not a
+real key</i> (a key that is not one any WireGuard server would make)</li>
 </ul>
 <p>If Configure says <i>'...' could not be read</i>, the path is wrong: type the whole path, beginning with
 <code>/</code>. <code>tunnel up</code> with nothing imported says <i>no tunnel is set: import a configuration file
