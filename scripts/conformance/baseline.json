@@ -1948,6 +1948,57 @@
  "sweep/mem#mem/sbrk-grow": {
   "status": "pass"
  },
+ "sweep/mqnotify": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_NONE-after-NULL": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_NONE-over-it-EBUSY": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_SIGNAL-still-works": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_THREAD-after-SIGEV_SIGNAL": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_THREAD-attributes-used": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_THREAD-in-a-forked-child": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_THREAD-once": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_THREAD-registers": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_THREAD-registers-again": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_THREAD-runs-with-value-in-a-thread": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_THREAD-second-EBUSY": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/SIGEV_THREAD-unregistered-is-not-called": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/blocked-receiver-wins": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/mq_notify-NULL": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/mq_open": {
+  "status": "pass"
+ },
+ "sweep/mqnotify#mqnotify/registration-kept-after-receiver": {
+  "status": "pass"
+ },
  "sweep/proc": {
   "status": "pass"
  },

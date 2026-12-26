@@ -20,6 +20,8 @@ export const LIMITS = { msgmax: 8192, msgmnb: 16384, msgmni: 32000, semmni: 3200
 const MQ = { queues: 256, maxmsg: 65536, msgsize: 1 << 20, defMaxmsg: 10, defMsgsize: 8192, prio: 32768 } as const;
 /** mq_notify's SIGEV_NONE: registered, and nothing sent. */
 const NO_SIGNAL = 255;
+/** mq_notify's SIGEV_THREAD: nothing is sent; the registration's owner waits for it with queue-notified. */
+const THREAD = 254;
 const now = () => BigInt(Math.floor(Date.now() / 1000));
 const pidOf = (c: Caller) => (c.kind === "process" ? c.id : 0);
 
@@ -100,6 +102,8 @@ export class MQueue {
   /** Those waiting in queue-take: a notification is sent only when nobody does. */
   takers = 0;
   notify: { pid: number; signal: number; value: number } | null = null;
+  /** The SIGEV_THREAD registration (`notify` with signal THREAD, which a firing clears) and whether it is still waiting, has fired or has gone. */
+  thread: { pid: number; state: "pending" | "fired" | "gone"; waiters: (() => void)[] } | null = null;
   refs = 0;
   unlinked = false;
   readonly mode: number;
@@ -417,7 +421,8 @@ export function createIpc(process: () => Promise<KernelProcess | null>, store = 
       if (wasEmpty && q.takers === 0 && q.notify) {
         const n = q.notify;
         q.notify = null;
-        if (n.signal !== NO_SIGNAL) void process().then((p) => p?.queueSignalAsync(n.pid, n.signal, n.value)).catch(() => {});
+        if (n.signal === THREAD) { if (q.thread) { q.thread.state = "fired"; wake(q.thread); } }
+        else if (n.signal !== NO_SIGNAL) void process().then((p) => p?.queueSignalAsync(n.pid, n.signal, n.value)).catch(() => {});
       }
       return ok(undefined);
     },
@@ -446,17 +451,38 @@ export function createIpc(process: () => Promise<KernelProcess | null>, store = 
       const q = await mqOf(d);
       if (!q) return err("bad");
       const pid = pidOf(caller);
-      if (signal === 0) { if (q.notify?.pid === pid) q.notify = null; return ok(undefined); }
-      if (q.notify && q.notify.pid !== pid) {
-        // (A registration whose process has ended is gone, as Linux drops it when the owner's descriptor closes at its
-        // exit; one closed by its owner is cleared by the personality's close. Looked at only on a clash.)
-        const by = q.notify.pid;
-        const alive = await process().then((p) => p!.listAsync()).then((l) => l.some((x) => x.pid === by), () => true);
-        if (alive) return err("exists");
+      if (signal === 0) {
+        if (q.notify?.pid === pid) q.notify = null;
+        if (q.thread?.pid === pid && q.thread.state === "pending") { q.thread.state = "gone"; wake(q.thread); }
+        return ok(undefined);
       }
-      if (signal > 64 && signal !== NO_SIGNAL) return err("invalid");
+      if (signal > 64 && signal !== NO_SIGNAL && signal !== THREAD) return err("invalid");
+      if (q.notify) {
+        // (A registration whose process has ended is gone, as Linux drops it when the owner's descriptor closes at its
+        // exit; one closed by its owner is cleared by the personality's close. Looked at only on a clash. The caller's own
+        // is a clash too, EBUSY as on Linux, since 0.7.0.)
+        const by = q.notify.pid;
+        const alive = by === pid || await process().then((p) => p!.listAsync()).then((l) => l.some((x) => x.pid === by), () => true);
+        if (alive) return err("exists");
+        if (q.thread?.state === "pending") { q.thread.state = "gone"; wake(q.thread); }
+      }
       q.notify = { pid, signal, value };
+      q.thread = signal === THREAD ? { pid, state: "pending", waiters: [] } : null;
       return ok(undefined);
+    },
+    async queueNotified(d, timeoutMs, caller) {
+      const q = await mqOf(d);
+      if (!q) return err("bad");
+      const t = q.thread;
+      if (!t || t.pid !== pidOf(caller)) return err("not-found");
+      const deadline = timeoutMs < 0 ? Infinity : performance.now() + timeoutMs;
+      while (t.state === "pending") {
+        const left = deadline - performance.now();
+        if (left <= 0) return err("timed-out");
+        if ((await waitOn(t.waiters, caller, deadline === Infinity ? -1 : Math.ceil(left))) === "intr") return err("intr");
+      }
+      if (q.thread === t) q.thread = null;
+      return ok(t.state === "fired");
     },
   };
 }

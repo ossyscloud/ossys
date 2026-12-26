@@ -1,4 +1,4 @@
-package ossys:sync@0.6.0;
+package ossys:sync@0.7.0;
 
 /// Named semaphores shared between processes, as POSIX's sem_open gives them.
 /// Processes do not share memory, so a
@@ -346,8 +346,15 @@ interface ipc {
   /// mq_timedreceive: the oldest message of the highest priority, and its priority; `size` must be at least msgsize.
   queue-take: func(queue: borrow<descriptor>, size: u32, timeout-ms: s32) -> result<tuple<list<u8>, u32>, ipc-error>;
   queue-attributes: func(queue: borrow<descriptor>) -> result<queue-attributes, ipc-error>;
-  /// mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 0 takes the caller's registration away) with `value` is sent to the caller once,
+  /// mq_notify: `signal` (1 to 64; 255 for none, SIGEV_NONE; 254 for SIGEV_THREAD, sent no signal but waited for with
+  /// `queue-notified`, sync 0.7.0; 0 takes the caller's registration away) with `value` is sent to the caller once,
   /// when a message comes to the queue while it is empty and nobody waits in queue-take. `exists` (EBUSY) if
-  /// another process is registered.
+  /// the queue has a registration, the caller's own included (before sync 0.7.0: another process's).
   queue-notify: func(queue: borrow<descriptor>, signal: u32, value: u32) -> result<_, ipc-error>;
+  /// Waits, up to `timeout-ms` (negative: no limit; `timed-out` at the time), until the caller's registration on the queue
+  /// made with `signal` 254 has fired (true: a message came to the empty queue and nobody waited in queue-take; the
+  /// registration is gone) or has gone (false: taken away, or the descriptor closed, or the process exec'd). `not-found`
+  /// if the caller has made none on it. A registration that fired before the call answers true at once, once.
+  /// (Sync 0.7.0: the POSIX personality's mq_notify with SIGEV_THREAD, whose helper thread waits for it in a receive.)
+  queue-notified: func(queue: borrow<descriptor>, timeout-ms: s32) -> result<bool, ipc-error>;
 }
