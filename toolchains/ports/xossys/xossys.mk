@@ -2,10 +2,14 @@
 # built): the same kdrive libraries and flags, from hw/kdrive/ossys beside it. build.sh runs
 #   make -C hw/kdrive/ossys -f ../ephyr/Makefile -f <this file> Xossys
 # OSSYS_C is packages/c (the C runtime for OSSys's interfaces), given by build.sh.
-XOSSYS_OBJS = xossys.o host.o ossys.o
+XOSSYS_OBJS = xossys.o host.o shm.o ossys.o
 
 xossys.o: xossys.c host.h
 	$(COMPILE) -c -o $@ xossys.c
+
+# MIT-SHM (ADR 0137): X's headers and OSSys's shared regions.
+shm.o: shm.c
+	$(COMPILE) -I$(OSSYS_C)/include -c -o $@ shm.c
 
 host.o: host.c host.h
 	$(CC) $(CFLAGS) -Wall -I$(OSSYS_C)/include -c -o $@ host.c

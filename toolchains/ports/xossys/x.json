@@ -1,8 +1,9 @@
 {
   "name": "X",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "program": "/usr/bin/Xossys",
   "provides": ["unix:/tmp/.X11-unix/X0"],
+  "needs": ["ossys:sync/regions@0.8"],
   "start": "demand",
   "restart": "on-failure"
 }

@@ -2593,7 +2593,7 @@ export interface DesktopSessionImpl {
   reseal(name: string, newName: string, caller: Caller): MaybePromise<Result<string, DesktopError>>;
 }
 
-// ---- ossys:sync/semaphores@0.7.0 -----------------------------------------------------
+// ---- ossys:sync/semaphores@0.8.0 -----------------------------------------------------
 
 export type SyncSemaphoreError = "exists" | "not-found" | "invalid" | "again" | "intr" | "overflow";
 const T_sync_semaphores_semaphore_error: TypeDesc = { k: "enum", cases: ["exists", "not-found", "invalid", "again", "intr", "overflow"], name: "semaphore-error" };
@@ -2641,7 +2641,7 @@ export interface SyncSemaphoresImpl {
   unlink(name: string, caller: Caller): MaybePromise<Result<void, SyncSemaphoreError>>;
 }
 
-// ---- ossys:sync/regions@0.7.0 --------------------------------------------------------
+// ---- ossys:sync/regions@0.8.0 --------------------------------------------------------
 
 export type SyncRegionError = "invalid" | "no-space" | "not-found" | "unsupported" | "exists" | "access";
 const T_sync_regions_region_error: TypeDesc = { k: "enum", cases: ["invalid", "no-space", "not-found", "unsupported", "exists", "access"], name: "region-error" };
@@ -2720,6 +2720,9 @@ export interface SyncRegions extends Handle {
   /** (0.6.0) The ids of the caller's scope's segments (SHM_STAT walks them; ipcs lists them). */
   shmList(): number[];
   shmListAsync(): Promise<number[]>;
+  /** (0.8.0) The X server's MIT-SHM (ADR 0137): a handle on segment `id` of the scope of process `pid`, counted as an attachment as `shm-attach` is, and one on that scope's lock (the keyed region ".blink-lock", 64 bytes, kept: the word Blink takes for the scope's shared memory, ADR 0109 and 0137), under which the segment is read and written. Only for an unconfined process whose program, as the kernel loaded it, is /usr/bin/Xossys (`access` for anyone else); `pid` (the connection's SO_PEERCRED, never a number a client sends) must be a process this module has seen make one of its System V calls (`invalid` otherwise, as for an id that is not a segment of that scope); the segment's mode must allow reading, and writing when asked, to its owner (`access`). */
+  shmAttachPeer(pid: number, id: number, write: boolean): Result<[SyncRegion, SyncRegion], SyncRegionError>;
+  shmAttachPeerAsync(pid: number, id: number, write: boolean): Promise<Result<[SyncRegion, SyncRegion], SyncRegionError>>;
 }
 export interface SyncRegionsImpl {
   /** A new region of `size` bytes, all zero. */
@@ -2743,9 +2746,11 @@ export interface SyncRegionsImpl {
   shmRemove(id: number, caller: Caller): MaybePromise<Result<void, SyncRegionError>>;
   /** (0.6.0) The ids of the caller's scope's segments (SHM_STAT walks them; ipcs lists them). */
   shmList(caller: Caller): MaybePromise<number[]>;
+  /** (0.8.0) The X server's MIT-SHM (ADR 0137): a handle on segment `id` of the scope of process `pid`, counted as an attachment as `shm-attach` is, and one on that scope's lock (the keyed region ".blink-lock", 64 bytes, kept: the word Blink takes for the scope's shared memory, ADR 0109 and 0137), under which the segment is read and written. Only for an unconfined process whose program, as the kernel loaded it, is /usr/bin/Xossys (`access` for anyone else); `pid` (the connection's SO_PEERCRED, never a number a client sends) must be a process this module has seen make one of its System V calls (`invalid` otherwise, as for an id that is not a segment of that scope); the segment's mode must allow reading, and writing when asked, to its owner (`access`). */
+  shmAttachPeer(pid: number, id: number, write: boolean, caller: Caller): MaybePromise<Result<[SyncRegionImpl | SyncRegion, SyncRegionImpl | SyncRegion], SyncRegionError>>;
 }
 
-// ---- ossys:sync/events@0.7.0 ---------------------------------------------------------
+// ---- ossys:sync/events@0.8.0 ---------------------------------------------------------
 
 /** A timer's setting, in nanoseconds: how long until it expires next (0: not armed) and the interval after that (0: once). What `set-timer` takes and what it and `get-timer` give back (the time left, as timerfd_gettime says). */
 export interface SyncTimerSetting {
@@ -2794,7 +2799,7 @@ export interface SyncEventsImpl {
   setNonblocking(d: FsDescriptor, on: boolean, caller: Caller): MaybePromise<Result<void, FsErrno>>;
 }
 
-// ---- ossys:sync/ipc@0.7.0 ------------------------------------------------------------
+// ---- ossys:sync/ipc@0.8.0 ------------------------------------------------------------
 
 export type SyncIpcError = "access" | "again" | "exists" | "not-found" | "invalid" | "intr" | "no-space" | "removed" | "no-message" | "too-big" | "range" | "timed-out" | "too-long" | "too-many" | "bad";
 const T_sync_ipc_ipc_error: TypeDesc = { k: "enum", cases: ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"], name: "ipc-error" };
@@ -3693,14 +3698,14 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:sync/semaphores@0.7.0": {
-    id: "ossys:sync/semaphores@0.7.0",
+  "ossys:sync/semaphores@0.8.0": {
+    id: "ossys:sync/semaphores@0.8.0",
     funcs: [
-      { name: "open", js: "open", params: ["string", "bool", "bool", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/semaphores@0.7.0#semaphore" }, err: T_sync_semaphores_semaphore_error }, names: ["name", "create", "exclusive", "mode", "value"] },
+      { name: "open", js: "open", params: ["string", "bool", "bool", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/semaphores@0.8.0#semaphore" }, err: T_sync_semaphores_semaphore_error }, names: ["name", "create", "exclusive", "mode", "value"] },
       { name: "unlink", js: "unlink", params: ["string"], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: ["name"] },
     ],
     resources: {
-      "semaphore": { key: "ossys:sync/semaphores@0.7.0#semaphore", methods: [
+      "semaphore": { key: "ossys:sync/semaphores@0.8.0#semaphore", methods: [
         { name: "wait", js: "wait", params: ["s32"], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: ["timeout-ms"] },
         { name: "post", js: "post", params: [], result: { k: "result", ok: null, err: T_sync_semaphores_semaphore_error }, names: [] },
         { name: "value", js: "value", params: [], result: "u32", names: [] },
@@ -3708,30 +3713,31 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:sync/regions@0.7.0": {
-    id: "ossys:sync/regions@0.7.0",
+  "ossys:sync/regions@0.8.0": {
+    id: "ossys:sync/regions@0.8.0",
     funcs: [
-      { name: "create", js: "create", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["size"] },
-      { name: "open", js: "open", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["token"] },
-      { name: "keyed", js: "keyed", params: ["string", "u32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["key", "size", "keep"] },
+      { name: "create", js: "create", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.8.0#region" }, err: T_sync_regions_region_error }, names: ["size"] },
+      { name: "open", js: "open", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.8.0#region" }, err: T_sync_regions_region_error }, names: ["token"] },
+      { name: "keyed", js: "keyed", params: ["string", "u32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.8.0#region" }, err: T_sync_regions_region_error }, names: ["key", "size", "keep"] },
       { name: "unkeep", js: "unkeep", params: ["string"], result: null, names: ["key"] },
       { name: "scope", js: "scope", params: [], result: "string", names: [] },
       { name: "shm-get", js: "shmGet", params: ["s32", "u32", "s32"], result: { k: "result", ok: "s32", err: T_sync_regions_region_error }, names: ["key", "size", "flags"] },
-      { name: "shm-attach", js: "shmAttach", params: ["s32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.7.0#region" }, err: T_sync_regions_region_error }, names: ["id", "write"] },
+      { name: "shm-attach", js: "shmAttach", params: ["s32", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:sync/regions@0.8.0#region" }, err: T_sync_regions_region_error }, names: ["id", "write"] },
       { name: "shm-stat", js: "shmStat", params: ["s32"], result: { k: "result", ok: T_sync_regions_shm_state, err: T_sync_regions_region_error }, names: ["id"] },
       { name: "shm-set", js: "shmSet", params: ["s32", "u32"], result: { k: "result", ok: null, err: T_sync_regions_region_error }, names: ["id", "mode"] },
       { name: "shm-remove", js: "shmRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_regions_region_error }, names: ["id"] },
       { name: "shm-list", js: "shmList", params: [], result: { k: "list", t: "s32" }, names: [] },
+      { name: "shm-attach-peer", js: "shmAttachPeer", params: ["s32", "s32", "bool"], result: { k: "result", ok: { k: "tuple", ts: [{ k: "own", res: "ossys:sync/regions@0.8.0#region" }, { k: "own", res: "ossys:sync/regions@0.8.0#region" }] }, err: T_sync_regions_region_error }, names: ["pid", "id", "write"] },
     ],
     resources: {
-      "region": { key: "ossys:sync/regions@0.7.0#region", methods: [
+      "region": { key: "ossys:sync/regions@0.8.0#region", methods: [
         { name: "place", js: "place", params: [], result: T_sync_regions_region_place, names: [] },
         { name: "token", js: "token", params: [], result: "string", names: [] },
       ] },
     },
   },
-  "ossys:sync/events@0.7.0": {
-    id: "ossys:sync/events@0.7.0",
+  "ossys:sync/events@0.8.0": {
+    id: "ossys:sync/events@0.8.0",
     funcs: [
       { name: "counter", js: "counter", params: ["u64", "bool"], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: ["value", "semaphore"] },
       { name: "timer", js: "timer", params: [], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: [] },
@@ -3743,8 +3749,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:sync/ipc@0.7.0": {
-    id: "ossys:sync/ipc@0.7.0",
+  "ossys:sync/ipc@0.8.0": {
+    id: "ossys:sync/ipc@0.8.0",
     funcs: [
       { name: "queue-get", js: "queueGet", params: ["s32", "s32"], result: { k: "result", ok: "s32", err: T_sync_ipc_ipc_error }, names: ["key", "flags"] },
       { name: "queue-send", js: "queueSend", params: ["s32", T_sync_ipc_message, "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "msg", "timeout-ms"] },
@@ -3754,7 +3760,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "queue-remove", js: "queueRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id"] },
       { name: "queues", js: "queues", params: [], result: { k: "list", t: "s32" }, names: [] },
       { name: "set-get", js: "setGet", params: ["s32", "s32", "s32"], result: { k: "result", ok: "s32", err: T_sync_ipc_ipc_error }, names: ["key", "nsems", "flags"] },
-      { name: "semaphore-user", js: "semaphoreUser", params: [], result: { k: "own", res: "ossys:sync/ipc@0.7.0#semaphore-user" }, names: [] },
+      { name: "semaphore-user", js: "semaphoreUser", params: [], result: { k: "own", res: "ossys:sync/ipc@0.8.0#semaphore-user" }, names: [] },
       { name: "set-stat", js: "setStat", params: ["s32"], result: { k: "result", ok: T_sync_ipc_set_state, err: T_sync_ipc_ipc_error }, names: ["id"] },
       { name: "set-set", js: "setSet", params: ["s32", "u32", "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "uid", "gid", "mode"] },
       { name: "set-remove", js: "setRemove", params: ["s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id"] },
@@ -3770,7 +3776,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "queue-notified", js: "queueNotified", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "s32"], result: { k: "result", ok: "bool", err: T_sync_ipc_ipc_error }, names: ["queue", "timeout-ms"] },
     ],
     resources: {
-      "semaphore-user": { key: "ossys:sync/ipc@0.7.0#semaphore-user", methods: [
+      "semaphore-user": { key: "ossys:sync/ipc@0.8.0#semaphore-user", methods: [
         { name: "op", js: "op", params: ["s32", { k: "list", t: T_sync_ipc_semaphore_op }, "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "ops", "timeout-ms"] },
       ] },
     },
@@ -4017,7 +4023,7 @@ export interface InterfaceMap {
   "ossys:desktop/session@0.4": DesktopSession;
   "ossys:desktop/session@0.5": DesktopSession;
   "ossys:desktop/session@0.6": DesktopSession;
-  "ossys:sync/semaphores@0.7.0": SyncSemaphores;
+  "ossys:sync/semaphores@0.8.0": SyncSemaphores;
   "ossys:sync/semaphores@0.0": SyncSemaphores;
   "ossys:sync/semaphores@0.1": SyncSemaphores;
   "ossys:sync/semaphores@0.2": SyncSemaphores;
@@ -4026,7 +4032,8 @@ export interface InterfaceMap {
   "ossys:sync/semaphores@0.5": SyncSemaphores;
   "ossys:sync/semaphores@0.6": SyncSemaphores;
   "ossys:sync/semaphores@0.7": SyncSemaphores;
-  "ossys:sync/regions@0.7.0": SyncRegions;
+  "ossys:sync/semaphores@0.8": SyncSemaphores;
+  "ossys:sync/regions@0.8.0": SyncRegions;
   "ossys:sync/regions@0.0": SyncRegions;
   "ossys:sync/regions@0.1": SyncRegions;
   "ossys:sync/regions@0.2": SyncRegions;
@@ -4035,7 +4042,8 @@ export interface InterfaceMap {
   "ossys:sync/regions@0.5": SyncRegions;
   "ossys:sync/regions@0.6": SyncRegions;
   "ossys:sync/regions@0.7": SyncRegions;
-  "ossys:sync/events@0.7.0": SyncEvents;
+  "ossys:sync/regions@0.8": SyncRegions;
+  "ossys:sync/events@0.8.0": SyncEvents;
   "ossys:sync/events@0.0": SyncEvents;
   "ossys:sync/events@0.1": SyncEvents;
   "ossys:sync/events@0.2": SyncEvents;
@@ -4044,7 +4052,8 @@ export interface InterfaceMap {
   "ossys:sync/events@0.5": SyncEvents;
   "ossys:sync/events@0.6": SyncEvents;
   "ossys:sync/events@0.7": SyncEvents;
-  "ossys:sync/ipc@0.7.0": SyncIpc;
+  "ossys:sync/events@0.8": SyncEvents;
+  "ossys:sync/ipc@0.8.0": SyncIpc;
   "ossys:sync/ipc@0.0": SyncIpc;
   "ossys:sync/ipc@0.1": SyncIpc;
   "ossys:sync/ipc@0.2": SyncIpc;
@@ -4053,6 +4062,7 @@ export interface InterfaceMap {
   "ossys:sync/ipc@0.5": SyncIpc;
   "ossys:sync/ipc@0.6": SyncIpc;
   "ossys:sync/ipc@0.7": SyncIpc;
+  "ossys:sync/ipc@0.8": SyncIpc;
   "ossys:system/env@1.1.0": SystemEnv;
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
@@ -4088,10 +4098,10 @@ export interface ImplMap {
   "ossys:system/services@0.4.0": SystemServicesImpl;
   "ossys:system/service-admin@0.4.0": SystemServiceAdminImpl;
   "ossys:desktop/session@0.6.0": DesktopSessionImpl;
-  "ossys:sync/semaphores@0.7.0": SyncSemaphoresImpl;
-  "ossys:sync/regions@0.7.0": SyncRegionsImpl;
-  "ossys:sync/events@0.7.0": SyncEventsImpl;
-  "ossys:sync/ipc@0.7.0": SyncIpcImpl;
+  "ossys:sync/semaphores@0.8.0": SyncSemaphoresImpl;
+  "ossys:sync/regions@0.8.0": SyncRegionsImpl;
+  "ossys:sync/events@0.8.0": SyncEventsImpl;
+  "ossys:sync/ipc@0.8.0": SyncIpcImpl;
   "ossys:system/env@1.1.0": SystemEnvImpl;
   "ossys:system/supervisor@1.1.0": SystemSupervisorImpl;
   "ossys:tunnel/tunnel@0.2.0": TunnelTunnelImpl;

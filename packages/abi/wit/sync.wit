@@ -1,4 +1,4 @@
-package ossys:sync@0.7.0;
+package ossys:sync@0.8.0;
 
 /// Named semaphores shared between processes, as POSIX's sem_open gives them.
 /// Processes do not share memory, so a
@@ -135,6 +135,14 @@ interface regions {
   shm-remove: func(id: s32) -> result<_, region-error>;
   /// (0.6.0) The ids of the caller's scope's segments (SHM_STAT walks them; ipcs lists them).
   shm-list: func() -> list<s32>;
+  /// (0.8.0) The X server's MIT-SHM (ADR 0137): a handle on segment `id` of the scope of process `pid`, counted as an
+  /// attachment as `shm-attach` is, and one on that scope's lock (the keyed region ".blink-lock", 64 bytes, kept: the
+  /// word Blink takes for the scope's shared memory, ADR 0109 and 0137), under which the segment is read and written.
+  /// Only for an unconfined process whose program, as the kernel loaded it, is /usr/bin/Xossys (`access` for anyone
+  /// else); `pid` (the connection's SO_PEERCRED, never a number a client sends) must be a process this module has
+  /// seen make one of its System V calls (`invalid` otherwise, as for an id that is not a segment of that scope); the
+  /// segment's mode must allow reading, and writing when asked, to its owner (`access`).
+  shm-attach-peer: func(pid: s32, id: s32, write: bool) -> result<tuple<region, region>, region-error>;
 }
 
 /// Descriptors that count and that time (sync 0.3.0; the timer's clock, sync 0.4.0): Linux's eventfd and timerfd, as the POSIX personality gives

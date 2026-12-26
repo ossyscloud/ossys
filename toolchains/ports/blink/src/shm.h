@@ -36,6 +36,8 @@ void ShmEndRun(struct Machine *);
 void ShmAttend(struct Machine *);
 void ShmPause(struct Machine *);
 void ShmExit(struct Machine *);
+struct sigaction;
+void ShmStopDefault(int, struct sigaction *);
 void ShmUnref(u64);
 u64 ShmProtect(u64, u64);
 i64 ShmMmap(struct Machine *, i64, i64, u64, int, i64, bool);

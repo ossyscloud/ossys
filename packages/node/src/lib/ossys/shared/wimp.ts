@@ -19,7 +19,7 @@
 // What is here is only what saves writing: wimp() is the whole interface.
 import * as native from "../native.ts";
 import * as ossys from "./ossys.ts";
-import type { DesktopControl, DesktopEvent, DesktopIcon, DesktopInputEvent, DesktopMenuEntry, DesktopRow, DesktopWimp, DesktopWindow } from "./abi.ts";
+import type { DesktopControl, DesktopEvent, DesktopFileChoice, DesktopIcon, DesktopInputEvent, DesktopMenuEntry, DesktopRow, DesktopWimp, DesktopWindow } from "./abi.ts";
 
 let service: DesktopWimp | undefined;
 /** The Wimp's interface itself, looked up when first wanted. */
@@ -54,6 +54,15 @@ export const createCanvas = (title: string, width = 400, height = 300): DesktopW
 export const createTerminal = (title: string, cols = 80, rows = 24): DesktopWindow => wimp().createTerminal(title, cols, rows);
 /** A box with a message, an optional field to type in, and buttons: box-choice carries the button's index and the field's text. */
 export const createBox = (title: string, message: string, field?: string, buttons: string[] = ["OK"]): DesktopWindow => wimp().createBox(title, message, field, buttons);
+
+/**
+ * Asks the user for a file of OSSys's own in the system's chooser (title: what for; start: the directory it opens at,
+ * "" for home; types: the extensions shown, none for every file). The answer is one file-chosen event whose target is
+ * the handle's id(): its text the paths, one to a line, its index how many (0: cancelled). Drop the handle once the
+ * answer has come; dropping it sooner withdraws the request.
+ */
+export const chooseFile = (title = "", start = "", types: string[] = [], several = false, directory = false): DesktopFileChoice =>
+  wimp().chooseFile({ title, start, types, several, directory });
 
 const control = (c: Partial<DesktopControl> & { kind: DesktopControl["kind"] }): DesktopControl =>
   ({ kind: c.kind, name: c.name ?? "", label: c.label ?? "", value: String(c.value ?? ""), options: (c.options ?? []).map(String) });

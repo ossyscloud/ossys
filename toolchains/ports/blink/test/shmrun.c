@@ -91,7 +91,7 @@ static void Threads(void) {
   printf("%s two threads spinning, %d rounds: count %d\n", !bad && !r && g_s->count == 2 * ROUNDS ? "ok" : "FAIL", ROUNDS, g_s->count);
 }
 
-// A child writes and exits at once (its exit ends its run), and a child killed in the middle of a run that holds the
+// A child writes and exits at once (its exit ends its run), a child killed in the middle of a run that holds the
 // lock (it spins storing, with no system call) leaves the lock to the next.
 static void Endings(void) {
   int id, status;
@@ -116,6 +116,36 @@ static void Endings(void) {
   s->count = 6;
   printf("%s a child killed in a run: %s, the memory still reached: %d\n", WIFSIGNALED(status) && s->count == 6 ? "ok" : "FAIL",
          WIFSIGNALED(status) ? strsignal(WTERMSIG(status)) : "not killed", s->count);
+}
+
+// Stopped by a terminal's SIGTSTP in the middle of a run (ADR 0137, step 2): the run ends before the process stops,
+// so the memory is reached while it is stopped (a stuck lock would hang here: the alarm says so). (Before any thread
+// is made: a child forked by a process that has had a thread is not stopped by SIGTSTP at all, with or without shared
+// memory, also with the Blink of before; found here, its cause not yet looked into.)
+static void Stopping(void) {
+  int id, status;
+  pid_t pid;
+  struct Shared *s = Segment(&id);
+  // Stopped by a terminal's SIGTSTP in the middle of a run (ADR 0137, step 2): the run ends before the process stops,
+  // so the memory is reached while it is stopped (a stuck lock would hang here: the alarm says so).
+  s->turn = 0;
+  if (!(pid = fork())) {
+    setpgid(0, 0);  // (a group of its own, not orphaned: an orphaned group's members ignore SIGTSTP)
+    s->turn = 1;
+    for (unsigned i = 0;; ++i) s->data[i & 4095] = (unsigned char)i;
+  }
+  Await(s, 1, 0);
+  kill(pid, SIGTSTP);
+  waitpid(pid, &status, WUNTRACED);
+  alarm(20);
+  s->count = 7;
+  alarm(0);
+  kill(pid, SIGCONT);
+  kill(pid, SIGKILL);
+  int stopped = WIFSTOPPED(status) ? WSTOPSIG(status) : 0;
+  waitpid(pid, &status, 0);
+  printf("%s a child stopped by SIGTSTP in a run: %s, the memory still reached: %d\n", stopped == SIGTSTP && s->count == 7 ? "ok" : "FAIL",
+         stopped ? strsignal(stopped) : "not stopped", s->count);
 }
 
 // One segment attached twice, at two addresses: what is written through one is read through the other at once, with
@@ -163,6 +193,7 @@ int main(int argc, char **argv) {
   Processes(0, ROUNDS, 4096);
   Processes(1, ROUNDS, 4096);
   Processes(0, 20, BYTES);
+  Stopping();
   Threads();
   Aliases();
   Endings();

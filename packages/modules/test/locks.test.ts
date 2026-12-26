@@ -223,4 +223,35 @@ describe("shared regions", () => {
     expect(regions.shmList(inTree)).toEqual([]);
     expect(regions.inUse).toBe(before - (REGION_HEADER + 12288));
   });
+
+  it("let the X server alone attach a client's segment by the client's pid, with its scope's lock (shm-attach-peer, MIT-SHM)", () => {
+    const regions = new Regions(new SharedArrayBuffer(64 * 1024, { maxByteLength: 1 << 20 }));
+    const value = <T,>(r: { ok: boolean; value?: unknown; error?: string }) => { if (!r.ok) throw new Error(r.error); return r.value as T; };
+    const tree = { name: "linux-x86_64" };
+    const client = { ...caller(5).c, confined: tree } as Caller, open = caller(6).c, never = 9;
+    const x = { ...caller(20).c, program: "/usr/bin/Xossys" } as Caller, notX = { ...caller(21).c, program: "/usr/bin/Xother" } as Caller;
+    const seg = value<number>(regions.shmGet(0, 8192, 0o600, client)), mine = value<number>(regions.shmGet(0, 4096, 0o400, open));
+    // Blink's lock of the client's tree, as Blink keys it.
+    const lockId = (value<SyncRegionImpl>(regions.keyed(".blink-lock", 64, true, client)).place(client) as SyncRegionPlace).id;
+    // Only the X server's program (as the kernel loaded it), unconfined.
+    expect(regions.shmAttachPeer(5, seg, true, notX)).toEqual({ ok: false, error: "access" });
+    expect(regions.shmAttachPeer(5, seg, true, { ...x, confined: tree } as Caller)).toEqual({ ok: false, error: "access" });
+    // A pid never seen, or an id of another scope than the pid's, is not there.
+    expect(regions.shmAttachPeer(never, seg, true, x)).toEqual({ ok: false, error: "invalid" });
+    expect(regions.shmAttachPeer(5, mine, false, x)).toEqual({ ok: false, error: "invalid" });
+    expect(regions.shmAttachPeer(6, seg, false, x)).toEqual({ ok: false, error: "invalid" });
+    // The segment and the lock of the client's own scope; counted as an attachment, by the server.
+    const [at, lock] = value<[SyncRegionImpl & { drop(): void }, SyncRegionImpl & { drop(): void }]>(regions.shmAttachPeer(5, seg, true, x));
+    expect((at.place(x) as SyncRegionPlace).size).toBe(8192);
+    expect((lock.place(x) as SyncRegionPlace).id).toBe(lockId);
+    expect(value<{ attached: number; lpid: number }>(regions.shmStat(seg, client))).toMatchObject({ attached: 1, lpid: 20 });
+    // The unconfined scope's, by its maker; its mode is the owner's: read-only refuses writing.
+    expect(regions.shmAttachPeer(6, mine, true, x)).toEqual({ ok: false, error: "access" });
+    expect(regions.shmAttachPeer(6, mine, false, x).ok).toBe(true);
+    // Removed while the server holds it: it lives until the server's handle goes, as on Linux.
+    regions.shmRemove(seg, client);
+    expect(regions.shmList(client)).toEqual([seg]);
+    at.drop(); lock.drop();
+    expect(regions.shmList(client)).toEqual([]);
+  });
 });

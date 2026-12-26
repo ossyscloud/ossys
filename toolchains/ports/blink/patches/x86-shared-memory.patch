@@ -357,7 +357,15 @@ diff --git a/blink/syscall.c b/blink/syscall.c
    VfsExecve(prog, argv, envp);
    UNLOCK(&m->system->exec_lock);
    return -1;
-@@ -6446,6 +6472,8 @@
+@@ -4585,6 +4611,7 @@
+       switch (handler) {
+         case SIG_DFL_LINUX:
+           syshand.sa_handler = SIG_DFL;
++          ShmStopDefault(syssig, &syshand);  // OSSys: a stop ends a run of shared instructions first
+           break;
+         case SIG_IGN_LINUX:
+           syshand.sa_handler = SIG_IGN;
+@@ -6446,6 +6473,8 @@
      return;
    }
    STATISTIC(++syscalls);
@@ -366,7 +374,7 @@ diff --git a/blink/syscall.c b/blink/syscall.c
    // make sure blinkenlights display is up to date before performing any
    // potentially blocking operations which would otherwise freeze things
    if (m->system->redraw && m->tid == m->system->pid) {
-@@ -6493,6 +6521,10 @@
+@@ -6493,6 +6522,10 @@
      SYSCALL(5, 0x019, "mremap", SysMremap, STRACE_5);
      SYSCALL(6, 0x10E, "pselect6", SysPselect, STRACE_6);
      SYSCALL(3, 0x01A, "msync", SysMsync, STRACE_3);

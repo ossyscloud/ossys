@@ -51,7 +51,8 @@ ready=/tmp/.xstart-ready.$n.$$
 # shellcheck disable=SC2086
 mode=-rootless
 [ -n "$rooted" ] && mode=
-Xossys "$display" $mode -displayfd 3 $XSTART_SERVER_ARGS 3> "$ready" > "$log" 2>&1 &
+# (By its whole path, as the kernel records a program a grant covers, ADR 0115: MIT-SHM's attach is the X server's alone.)
+"$(command -v Xossys || echo Xossys)" "$display" $mode -displayfd 3 $XSTART_SERVER_ARGS 3> "$ready" > "$log" 2>&1 &
 server=$!
 tries=0
 until [ -s "$ready" ]; do

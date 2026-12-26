@@ -1831,6 +1831,8 @@ static int keyboard_with = -1;
 #define CONFINED ((void *)1)
 #define CONFINED_CLIPBOARD ((void *)2)
 static Bool confined_client(ClientPtr c) { return dixLookupPrivate(&c->devPrivates, &confined_key) != NULL; }
+/* (For MIT-SHM, shm.c.) */
+Bool xossys_confined_client(ClientPtr c) { return confined_client(c); }
 static Bool clipboard_refused(ClientPtr c) { return dixLookupPrivate(&c->devPrivates, &confined_key) == CONFINED; }
 
 /* Whether the confined personality `name` declares the clipboard: its manifest, read once for the server's life (the
@@ -2137,6 +2139,8 @@ static void guard_confined(void) {
   composite_base = wrap_extension(COMPOSITE_NAME);
 }
 
+void xossys_shm_init(void);
+
 void InitInput(int argc, char **argv) {
   KdKeyboardInfo *ki;
   KdPointerInfo *pi;
@@ -2156,6 +2160,7 @@ void InitInput(int argc, char **argv) {
   KdInitInput();
   RegisterBlockAndWakeupHandlers(no_block, wakeup, NULL);
   guard_confined();
+  xossys_shm_init();
 }
 
 void CloseInput(void) {

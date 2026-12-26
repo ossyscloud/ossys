@@ -50,6 +50,7 @@
 #include "blink/thread.h"
 #include "blink/tunables.h"
 #include "blink/wasmjit.h"
+#include "blink/xlat.h"
 
 __attribute__((import_module("ossys"), import_name("shared_lock"))) int __ossys_shared_lock(int, u32, int, int);
 __attribute__((import_module("ossys"), import_name("shared_unlock"))) int __ossys_shared_unlock(int, u32);
@@ -169,13 +170,78 @@ static void OnShmSignal(int sig) {
   Attend();
 }
 
+// Stopping (ADR 0137, step 2): a process stopped in the middle of a run would keep the tree's lock until continued,
+// and every other process of the tree, and the X server reading a client's segment, would wait for it. So, once the
+// process has taken a run, the stop signals a terminal sends (SIGTSTP, SIGTTIN, SIGTTOU) whose guest action is the
+// default are caught (OnStopSignal, also installed by rt_sigaction when the guest asks for the default again:
+// ShmStopDefault): a run under way is asked to end, and the thread whose run it was stops the process at the run's end
+// (StopNow: the signal's default action for a moment, raised); with no run under way the handler stops it at once.
+// The process is stopped by the same signal as before, so its parent sees the same status. SIGSTOP cannot be caught:
+// a process stopped by it in a run keeps the lock until continued (the X server gives up on it after a while). A run
+// begun by another thread at the very moment the handler stops the process is not ended first.
+static _Atomic(int) g_stopsig;
+static bool g_stopping;
+
+static bool IsStop(int sig) {
+  return sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU;
+}
+
+static void OnStopSignal(int, siginfo_t *, void *);
+
+static void StopNow(int sig) {
+  struct sigaction sa, was;
+  sigset_t one, mask;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = SIG_DFL;
+  sigemptyset(&sa.sa_mask);
+  sigaction(sig, &sa, &was);
+  sigemptyset(&one);
+  sigaddset(&one, sig);
+  pthread_sigmask(SIG_UNBLOCK, &one, &mask);
+  kill(getpid(), sig);  // (stopped here until continued; the process, as a terminal stops it, not a thread)
+  pthread_sigmask(SIG_SETMASK, &mask, 0);
+  if (was.sa_sigaction == OnStopSignal) sigaction(sig, &was, 0);
+}
+
+static void OnStopSignal(int sig, siginfo_t *si, void *uc) {
+  atomic_store(&g_stopsig, sig);
+  if (atomic_load(&g_runner)) {
+    Attend();
+  } else if ((sig = atomic_exchange(&g_stopsig, 0))) {
+    StopNow(sig);
+  }
+}
+
+// rt_sigaction asked for a signal's default action: for a stop signal, once the process has had a run, this catches it.
+void ShmStopDefault(int sig, struct sigaction *sa) {
+  if (g_stopping && IsStop(sig)) {
+    sa->sa_sigaction = OnStopSignal;
+    sa->sa_flags |= SA_SIGINFO | SA_RESTART;
+  }
+}
+
 static void InstallSignal(void) {
+  static const int stops[] = {SIGTSTP, SIGTTIN, SIGTTOU};
   struct sigaction sa;
+  struct System *s = g_machine ? g_machine->system : 0;
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = OnShmSignal;
   sa.sa_flags = SA_RESTART;
   sigemptyset(&sa.sa_mask);
   sigaction(kShmSignal, &sa, 0);
+  if (!s) return;
+  LOCK(&s->sig_lock);
+  g_stopping = true;
+  for (int i = 0; i < 3; ++i) {
+    int guest = UnXlatSignal(stops[i]);
+    if (guest < 1 || Read64(s->hands[guest - 1].handler) != SIG_DFL_LINUX) continue;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = OnStopSignal;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigfillset(&sa.sa_mask);
+    sigaction(stops[i], &sa, 0);
+  }
+  UNLOCK(&s->sig_lock);
 }
 
 // Takes the tree's lock, for a run or for a moment. A holder that keeps it for a run is asked to give it up after a
@@ -346,6 +412,7 @@ static u8 *RunLookup(struct Machine *m, i64 virt, u64 entry, u64 need) {
     t_run = true;
     atomic_store_explicit(&g_attend, 0, memory_order_relaxed);
     atomic_store_explicit(&g_runner, m, memory_order_release);
+    if (atomic_load(&g_stopsig)) RunEndSoon(m);  // (a stop asked for as the run began)
   }
   if ((p = RunFind(g_slot[SHM_SLOT(entry)].rid, SHM_INDEX(entry) * 4096))) {
     if (p->page != page) r_alias = true;
@@ -408,6 +475,8 @@ void ShmEndRun(struct Machine *m) {
     __ossys_shared_unlock(g_lockh, 0);
   }
   atomic_store_explicit(&g_attend, 0, memory_order_relaxed);
+  int stop;
+  if ((stop = atomic_exchange(&g_stopsig, 0))) StopNow(stop);  // (asked for during the run: now the lock is free)
 }
 
 // Between instructions, with m->attention set (CheckForSignals): a run asked to end ends.

@@ -15,7 +15,8 @@
 //
 // Since 0.6.0 regions belong to a scope (a confined program's tree, or everything unconfined): regions known by a name
 // within it (Blink's MAP_SHARED files and /dev/shm) and System V's shared memory (shmget), which Blink maps into a
-// Linux program's memory (ADR 0109).
+// Linux program's memory (ADR 0109). Since 0.8.0 the X server attaches a client's segment by the client's pid
+// (`shm-attach-peer`, MIT-SHM, ADR 0137).
 //
 // Since 0.4.0 its part of a suspended session (sync-checkpoint.ts) keeps the named semaphores, eventfds, timerfds,
 // queues and sets its processes held or used, and puts them back exactly at a resume. Regions are not kept.
@@ -134,6 +135,10 @@ interface Scope { name: string; keyed: Map<string, Region>; byKey: Map<number, S
 /** System V's limits, as Linux's defaults have them where the shared buffer does not set a lower one. */
 export const SHM_LIMITS = { shmmni: 4096, shmmin: 1, page: 4096 } as const;
 const IPC_CREAT = 0o1000, IPC_EXCL = 0o2000;
+/** The X server's program, which alone may attach another process's segment (MIT-SHM, ADR 0137). */
+export const X_SERVER = "/usr/bin/Xossys";
+/** The keyed region holding a scope's lock of its shared memory: Blink's (toolchains/ports/blink/src/shm.c). */
+const BLINK_LOCK = ".blink-lock";
 const hex = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (x) => x.toString(16).padStart(2, "0")).join("");
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -161,6 +166,11 @@ export class Regions {
   readonly #gone = new FinalizationRegistry<Scope>((s) => this.#drop(s));
   /** System V ids, from a random start in each system. */
   #shmId = crypto.getRandomValues(new Uint32Array(1))[0]! & 0x3fff_0000;
+  /**
+   * The scope of each process that has made a System V call (`shm-attach-peer` finds a client's segments by it; a pid is
+   * never reused while the system runs). A tree's scope that is gone is not held by it.
+   */
+  readonly #seen = new Map<number, WeakRef<Scope>>();
   /** Bytes held by live regions, headers included (the task list's area). */
   inUse = 0;
   constructor(buffer: SharedArrayBuffer | undefined) { this.#buffer = buffer; }
@@ -232,14 +242,17 @@ export class Regions {
 
   keyed(key: string, size: number, keep: boolean, caller?: Caller): Result<SyncRegionImpl, "invalid" | "no-space" | "unsupported"> {
     if (key === "" || key.length > 4096) return err("invalid");
-    const scope = this.scopeOf(caller);
+    return this.#keyedIn(this.scopeOf(caller), key, size, keep);
+  }
+
+  #keyedIn(scope: Scope, key: string, size: number, keep: boolean): Result<SyncRegionImpl & { drop(): void }, "invalid" | "no-space" | "unsupported"> {
     const there = scope.keyed.get(key);
     if (there && there.size >= size) {
       if (keep && !there.kept) there.kept = this.#handle(there);
       return ok(this.#handle(there));
     }
     // (One too small is left to those that hold it, and the name goes to the new one.)
-    if (there) this.unkeep(key, caller);
+    if (there?.kept) { const k = there.kept; there.kept = undefined; k.drop(); }
     const r = this.#make(size, scope);
     if (!r.ok) return r;
     r.value.key = key;
@@ -253,8 +266,15 @@ export class Regions {
     if (r?.kept) { const k = r.kept; r.kept = undefined; k.drop(); }
   }
 
-  shmGet(key: number, size: number, flags: number, caller?: Caller): Result<number, SyncRegionError> {
+  /** The caller's scope, noted as the scope of the process that made a System V call. */
+  #sysv(caller?: Caller): Scope {
     const scope = this.scopeOf(caller);
+    if (caller?.kind === "process" && this.#seen.get(caller.id)?.deref() !== scope) this.#seen.set(caller.id, new WeakRef(scope));
+    return scope;
+  }
+
+  shmGet(key: number, size: number, flags: number, caller?: Caller): Result<number, SyncRegionError> {
+    const scope = this.#sysv(caller);
     const there = key !== 0 ? scope.byKey.get(key) : undefined;
     if (there) {
       if ((flags & IPC_CREAT) && (flags & IPC_EXCL)) return err("exists");
@@ -277,11 +297,29 @@ export class Regions {
     return ok(seg.id);
   }
 
-  #segment(id: number, caller?: Caller): Segment | undefined { return this.scopeOf(caller).byId.get(id); }
+  #segment(id: number, caller?: Caller): Segment | undefined { return this.#sysv(caller).byId.get(id); }
 
   shmAttach(id: number, write: boolean, caller?: Caller): Result<SyncRegionImpl, SyncRegionError> {
     const seg = this.#segment(id, caller);
-    if (!seg) return err("invalid");
+    return seg ? this.#attach(seg, write, caller) : err("invalid");
+  }
+
+  /**
+   * MIT-SHM (sync 0.8.0, ADR 0137): the X server attaches segment `id` of the scope of its client `pid` (the connection's
+   * SO_PEERCRED), with that scope's lock. Only the X server's program as the kernel loaded it (ADR 0115), unconfined.
+   */
+  shmAttachPeer(pid: number, id: number, write: boolean, caller?: Caller): Result<[SyncRegionImpl, SyncRegionImpl], SyncRegionError> {
+    if (caller?.kind !== "process" || caller.confined || caller.program !== X_SERVER) return err("access");
+    const scope = this.#seen.get(pid)?.deref(), seg = scope?.byId.get(id);
+    if (!scope || !seg) return err("invalid");
+    const lock = this.#keyedIn(scope, BLINK_LOCK, 64, true);
+    if (!lock.ok) return lock;
+    const r = this.#attach(seg, write, caller);
+    if (!r.ok) { lock.value.drop(); return r; }
+    return ok([r.value, lock.value]);
+  }
+
+  #attach(seg: Segment, write: boolean, caller?: Caller): Result<SyncRegionImpl, SyncRegionError> {
     // (Every process is the one user: the owner's bits.)
     if (!(seg.mode & 0o400) || (write && !(seg.mode & 0o200))) return err("access");
     seg.attached++;
@@ -309,7 +347,7 @@ export class Regions {
   }
 
   shmRemove(id: number, caller?: Caller): Result<void, SyncRegionError> {
-    const scope = this.scopeOf(caller);
+    const scope = this.#sysv(caller);
     const s = scope.byId.get(id);
     if (!s) return err("invalid");
     if (!s.removed) {
@@ -323,7 +361,7 @@ export class Regions {
     return ok(undefined);
   }
 
-  shmList(caller?: Caller): number[] { return [...this.scopeOf(caller).byId.keys()]; }
+  shmList(caller?: Caller): number[] { return [...this.#sysv(caller).byId.keys()]; }
 
   /** A removed segment with no attachment left goes, and its region with the last handle on it. */
   #settle(s: Segment): void {
@@ -380,13 +418,14 @@ export function createRegions(regions: Regions): SyncRegionsImpl {
     shmSet: (id, mode, caller) => regions.shmSet(id, mode, caller),
     shmRemove: (id, caller) => regions.shmRemove(id, caller),
     shmList: (caller) => regions.shmList(caller),
+    shmAttachPeer: (pid, id, write, caller) => regions.shmAttachPeer(pid, id, write, caller),
   };
 }
 
 export default {
   manifest: {
-    title: "Sync", version: "0.7.0", kind: "js", entry: "modules/sync", isolation: "kernel",
-    exports: ["ossys:sync/semaphores@0.7.0", "ossys:sync/regions@0.7.0", "ossys:sync/events@0.7.0", "ossys:sync/ipc@0.7.0"], imports: [],
+    title: "Sync", version: "0.8.0", kind: "js", entry: "modules/sync", isolation: "kernel",
+    exports: ["ossys:sync/semaphores@0.8.0", "ossys:sync/regions@0.8.0", "ossys:sync/events@0.8.0", "ossys:sync/ipc@0.8.0"], imports: [],
     // (mq_notify's signal: looked up when a queue first has someone to tell.)
     optional: ["ossys:kernel/process@0.2"],
   },
@@ -398,8 +437,8 @@ export default {
     let part: ReturnType<typeof syncPart> | undefined;
     return {
       exports: {
-        "ossys:sync/semaphores@0.7.0": createSemaphores(sems), "ossys:sync/regions@0.7.0": createRegions(regions),
-        "ossys:sync/events@0.7.0": createEvents(events), "ossys:sync/ipc@0.7.0": createIpc(kernelProcess, ipc),
+        "ossys:sync/semaphores@0.8.0": createSemaphores(sems), "ossys:sync/regions@0.8.0": createRegions(regions),
+        "ossys:sync/events@0.8.0": createEvents(events), "ossys:sync/ipc@0.8.0": createIpc(kernelProcess, ipc),
       },
       areas: () => (regions.inUse ? [{ name: "Shared regions", bytes: regions.inUse }] : []),
       // (Made only when a session is suspended or resumed.)
