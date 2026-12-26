@@ -1507,6 +1507,9 @@
   "step": "3",
   "note": "passes since 29 Nov 2026 (it failed because: hard links)"
  },
+ "sweep/files#files/link-over-existing-EEXIST": {
+  "status": "pass"
+ },
  "sweep/files#files/lseek-2GiB-plus-1": {
   "status": "pass",
   "class": "c",
@@ -1616,7 +1619,16 @@
  "sweep/files#files/realpath": {
   "status": "pass"
  },
+ "sweep/files#files/rename-dir-over-file-ENOTDIR": {
+  "status": "pass"
+ },
+ "sweep/files#files/rename-file-over-dir-EISDIR": {
+  "status": "pass"
+ },
  "sweep/files#files/rename-into-itself-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/files#files/rename-over-nonempty-ENOTEMPTY": {
   "status": "pass"
  },
  "sweep/files#files/rename-over-open-new-name": {
@@ -1626,6 +1638,24 @@
   "status": "pass"
  },
  "sweep/files#files/rename-over-open-old-data": {
+  "status": "pass"
+ },
+ "sweep/files#files/renameat2-EXCHANGE-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/files#files/renameat2-NOREPLACE-EEXIST": {
+  "status": "pass"
+ },
+ "sweep/files#files/renameat2-NOREPLACE-absent-ok": {
+  "status": "pass"
+ },
+ "sweep/files#files/renameat2-NOREPLACE-dangling-link-EEXIST": {
+  "status": "pass"
+ },
+ "sweep/files#files/renameat2-NOREPLACE-empty-dir-EEXIST": {
+  "status": "pass"
+ },
+ "sweep/files#files/renameat2-bad-flag-EINVAL": {
   "status": "pass"
  },
  "sweep/files#files/rewinddir": {

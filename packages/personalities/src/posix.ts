@@ -7816,12 +7816,24 @@ export class Posix {
         return r.ok ? 0 : fail(r.error);
       }
       case SYS.renameat2: {
+        // Flags: RENAME_NOREPLACE (1) is honoured; RENAME_EXCHANGE (2), RENAME_WHITEOUT (4) and any other bit are
+        // EINVAL, as Linux answers where a filing system cannot do them, so callers (gnulib's renameatu) fall back.
+        if (e & ~1) return -E.INVAL;
         const from = this.#at(a, this.#cstring(b));
         const to = this.#at(c, this.#cstring(d));
         if (typeof from === "number") return from;
         if (typeof to === "number") return to;
         // Both paths must be reachable from one directory handle: the root, in practice.
         if (from.full === null || to.full === null) return -E.XDEV;
+        if (e & 1) {
+          // NOREPLACE: EEXIST if anything is at the new name, a dangling link included (lstat). FileSwitch's rename-at
+          // always replaces, so this is a check then a rename, not atomic against another process: the same race
+          // gnulib's own fallback accepts. As on Linux, a missing old name is ENOENT before EEXIST.
+          const lstat = (p: string): Result<FsStat, FsErrno> => optionalCall(() => this.#o.root.lstatAt(p), () => this.#o.root.statAt(p));
+          const there = lstat(to.full);
+          if (there.ok) { const old = lstat(from.full); return old.ok ? -E.EXIST : fail(old.error); }
+          if (there.error !== "noent") return fail(there.error);
+        }
         const r = this.#o.root.renameAt(from.full, to.full);
         return r.ok ? 0 : fail(r.error);
       }
