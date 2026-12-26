@@ -11,9 +11,12 @@
 #include <sys/select.h>
 #include <poll.h>
 #include <stdint.h>
+#include <pthread.h>
 
 static long long ms(struct timespec a, struct timespec b) { return (b.tv_sec - a.tv_sec) * 1000LL + (b.tv_nsec - a.tv_nsec) / 1000000; }
 static volatile int got; static void h1(int s) { got++; }
+volatile int hrt_got, hrt_code, hrt_over, hrt_val;
+void hrt(int s, siginfo_t *si, void *c) { hrt_got++; hrt_code = si->si_code; hrt_over = si->si_overrun; hrt_val = si->si_value.sival_int; }
 
 int main(void) {
   struct timespec a, b, res; int r;
@@ -95,5 +98,30 @@ int main(void) {
   { setenv("TZ", "UTC", 1); tzset(); time_t t = 86400 * 365; struct tm tm; localtime_r(&t, &tm); PROBE("TZ-UTC", tm.tm_hour == 0 && tm.tm_year == 71, "hour %d year %d", tm.tm_hour, tm.tm_year);
     setenv("TZ", "EST5EDT", 1); tzset(); localtime_r(&t, &tm); PROBE("TZ-posix-rule", tm.tm_hour == 19, "hour %d", tm.tm_hour);
     setenv("TZ", "Europe/London", 1); tzset(); t = 1720000000; localtime_r(&t, &tm); PROBE("TZ-zoneinfo-name", tm.tm_isdst == 1, "isdst %d (no zoneinfo files: a name is not understood)", tm.tm_isdst); }
+  { /* timer_create with a real-time signal: one instance waits while it is blocked, the other expiries are overruns */
+    struct sigaction sa; memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = hrt; sa.sa_flags = SA_SIGINFO; sigaction(SIGRTMIN + 2, &sa, 0);
+    sigset_t m; sigemptyset(&m); sigaddset(&m, SIGRTMIN + 2); sigprocmask(SIG_BLOCK, &m, 0);
+    struct sigevent ev; memset(&ev, 0, sizeof ev); ev.sigev_notify = SIGEV_SIGNAL; ev.sigev_signo = SIGRTMIN + 2; ev.sigev_value.sival_int = 42; timer_t t;
+    r = timer_create(CLOCK_MONOTONIC, &ev, &t); PROBE("timer_create-SIGRTMIN", r == 0, "r %d errno %d", r, errno);
+    if (r == 0) {
+      struct itimerspec its = {{0, 20000000}, {0, 20000000}}; timer_settime(t, 0, &its, 0);
+      struct timespec nap = {0, 150000000}; nanosleep(&nap, 0); sigprocmask(SIG_UNBLOCK, &m, 0);
+      struct itimerspec off = {{0, 0}, {0, 0}}; timer_settime(t, 0, &off, 0);
+      PROBE("timer-real-time-fires-once-SI_TIMER", hrt_got == 1 && hrt_code == SI_TIMER && hrt_val == 42, "got %d code %d value %d", hrt_got, hrt_code, hrt_val);
+      PROBE("timer-real-time-overrun", hrt_over >= 3, "overrun %d", hrt_over);
+      timer_delete(t);
+    }
+    signal(SIGRTMIN + 2, SIG_DFL); }
+  { /* processor-time clock ids, as musl makes them (negative): the thread's own, the process's, another process's */
+    clockid_t id; struct timespec t, own; volatile unsigned long spin = 0; for (unsigned long i = 0; i < 3000000; i++) spin += i;
+    r = pthread_getcpuclockid(pthread_self(), &id); int g = clock_gettime(id, &t); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &own);
+    PROBE("pthread_getcpuclockid-reads", r == 0 && g == 0 && (t.tv_sec > 0 || t.tv_nsec > 0) && ms(t, own) >= 0, "r %d gettime %d errno %d", r, g, errno);
+    r = clock_getcpuclockid(getpid(), &id); g = r ? -1 : clock_gettime(id, &t);
+    PROBE("clock_getcpuclockid-self-reads", r == 0 && g == 0 && (t.tv_sec > 0 || t.tv_nsec > 0), "r %d gettime %d errno %d", r, g, errno);
+    pid_t k = fork(); if (k == 0) { for (volatile unsigned long i = 0; ; i++) if (i % 1000000 == 0) usleep(1000); }
+    usleep(100000); r = clock_getcpuclockid(k, &id); g = r ? -1 : clock_gettime(id, &t); kill(k, SIGKILL); waitpid(k, 0, 0);
+    PROBE("clock_getcpuclockid-other-process", r == 0 && g == 0, "r %d gettime %d errno %d", r, g, errno);
+    r = clock_getcpuclockid(999999, &id); PROBE("clock_getcpuclockid-no-such-ESRCH", r == ESRCH, "r %d", r); }
   return 0;
 }

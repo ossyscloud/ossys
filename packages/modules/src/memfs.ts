@@ -697,8 +697,8 @@ export class MemDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "MemFS", version: "0.9.1", kind: "js", entry: "modules/memfs", isolation: "kernel",
-    exports: ["ossys:fs/filesystem@0.9.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "MemFS", version: "0.10.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
+    exports: ["ossys:fs/filesystem@0.10.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {
     // One separate tree per name. With no argument there is a single one, called "memfs".
@@ -726,7 +726,7 @@ export default {
       // Each volume is an area of memory, as the RAM disc was on RISC OS.
       areas: () => volumes.map((v) => ({ name: v.name, bytes: size(v.fs, v.fs.root) })),
       exports: {
-        "ossys:fs/filesystem@0.9.0": { root: () => ok(rootOf(volumes[0]!.fs)) },
+        "ossys:fs/filesystem@0.10.0": { root: () => ok(rootOf(volumes[0]!.fs)) },
       },
     };
   },

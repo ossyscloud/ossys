@@ -111,7 +111,10 @@ describe("ProcFS", () => {
       if (!listed.ok) throw new Error(listed.error);
       return listed.value;
     };
-    expect((await names()).map((e) => e.name)).toEqual(["cpuinfo", "filesystems", "loadavg", "meminfo", "mounts", "stat", "uptime", "version", "kmsg", "tty", "self", "thread-self", String(a.pid), String(b.pid)]);
+    expect((await names()).map((e) => e.name)).toEqual(["cpuinfo", "filesystems", "loadavg", "meminfo", "mounts", "stat", "uptime", "version", "kmsg", "tty", "net", "self", "thread-self", String(a.pid), String(b.pid)]);
+    // /proc/net: the interfaces a program sees, loopback alone.
+    expect(await read("proc/net/dev")).toMatch(/^ {4}lo: 0 /m);
+    expect(await read("proc/net/if_inet6")).toBe("00000000000000000000000000000001 01 80 10 80       lo\n");
     expect((await names()).find((e) => e.name === String(a.pid))).toMatchObject({ kind: "directory" });
     expect(await read(`proc/${a.pid}/comm`)).toBe("bash\n");
     // A file open on a process that then ends reads as empty; a new open finds nothing.

@@ -12,8 +12,10 @@ static volatile int got; static volatile int gotValue;
 static void h(int s, siginfo_t *si, void *c) { got = s; gotValue = si->si_value.sival_int; }
 static void plain(int s) { got = s; }
 
-int main(void) {
+int main(int argc, char **argv) {
   struct timespec a, b; int r;
+  if (argc > 2 && !strcmp(argv[1], "mq-child")) { /* after exec: is the queue's descriptor closed? Then waits for the parent's word */
+    char said[8]; int closed = fcntl(atoi(argv[2]), F_GETFD) < 0 && errno == EBADF; write(1, closed ? "closed" : "open..", 6); read(0, said, 1); return 0; }
   AREA("ipc");
   /* POSIX message queues */
   mq_unlink("/sweep-q");
@@ -77,6 +79,14 @@ int main(void) {
   struct sigevent none = {.sigev_notify = SIGEV_NONE}; r = mq_notify(far, &none); PROBE("mq_notify-after-owners-close", r == 0, "r %d errno %d", r, errno); mq_notify(far, 0);
   p = fork(); if (p == 0) { mqd_t c = mq_open("/sweep-far", O_RDWR); struct sigevent e2 = {.sigev_notify = SIGEV_NONE}; _exit(mq_notify(c, &e2) ? 1 : 0); } waitpid(p, 0, 0);
   r = mq_notify(far, &none); PROBE("mq_notify-after-owners-exit", r == 0, "r %d errno %d", r, errno);
+  /* Linux's mq_open is always close-on-exec, and exec closes every queue's descriptor and gives up its mq_notify */
+  r = fcntl(far, F_GETFD); PROBE("mq_open-cloexec", r == FD_CLOEXEC, "F_GETFD %d", r);
+  { int up[2], down[2]; pipe(up); pipe(down);
+    p = fork(); if (p == 0) { mqd_t c = mq_open("/sweep-far", O_RDWR); fcntl(c, F_SETFD, 0); struct sigevent e2 = {.sigev_notify = SIGEV_NONE}; mq_notify(c, &e2);
+      char fd[16]; snprintf(fd, sizeof fd, "%d", (int)c); dup2(up[1], 1); dup2(down[0], 0); execl("/proc/self/exe", "x", "mq-child", fd, (char *)0); _exit(9); }
+    char said[8] = {0}; r = read(up[0], said, 6); PROBE("mq-closed-by-exec", r == 6 && !strcmp(said, "closed"), "child said '%s'", said);
+    r = mq_notify(far, &none); PROBE("mq_notify-dropped-at-exec", r == 0, "r %d errno %d (the exec'd program still holds the old registration)", r, errno); mq_notify(far, 0);
+    write(down[1], "x", 1); waitpid(p, 0, 0); close(up[0]); close(up[1]); close(down[0]); close(down[1]); }
   mq_close(far); mq_unlink("/sweep-far");
   return 0;
 }

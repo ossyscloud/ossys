@@ -257,7 +257,9 @@ int main(int argc, char **argv) {
     CHECK("fstat says it is a socket", fstat(s, &st) == 0 && S_ISSOCK(st.st_mode));
     CHECK("lseek on a socket is ESPIPE", lseek(s, 0, SEEK_SET) < 0 && errno == ESPIPE);
     close(s);
-    CHECK("socket(AF_NETLINK) is refused", socket(16, SOCK_RAW, 0) < 0 && errno == EAFNOSUPPORT);
+    s = socket(16, SOCK_RAW, 0);
+    CHECK("socket(AF_NETLINK, NETLINK_ROUTE) is a socket; other netlink protocols are refused", s >= 0 && fstat(s, &st) == 0 && S_ISSOCK(st.st_mode) && socket(16, SOCK_RAW, 9) < 0 && errno == EPROTONOSUPPORT);
+    if (s >= 0) close(s);
     CHECK("a raw socket needs privilege", socket(AF_INET, SOCK_RAW, IPPROTO_ICMP) < 0 && errno == EPERM);
 
     s = tcp(tport);

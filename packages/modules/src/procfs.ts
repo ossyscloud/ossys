@@ -20,6 +20,9 @@
 //                              Linux's level prefix ("<6>[    1.234567] Net: ..."). Not a consuming read as on Linux:
 //                              every reader is given the whole ring
 //   /proc/tty/drivers          the terminals' device numbers by name, as Linux lists them: how ps names a tty_nr
+//   /proc/net/dev, if_inet6,   the network interfaces as a program sees them (the POSIX personality's netlink and
+//   /proc/net/route            SIOCGIF* answer the same): loopback alone, its counters 0 (nothing counts them), and no
+//                              routes (what leaves OSSys goes through the Net module, not a routing table)
 //   /proc/<pid>/stat           process.list: pid, name, state, ppid, group, session, times, start time, memory;
 //                              tty_nr and tpgid from the io interface `terminals`: a terminal belongs to the session
 //                              that took it (TIOCSCTTY), or else to its foreground group's session
@@ -39,7 +42,8 @@
 //                              symbolic links); to any other caller the names do not exist
 //
 // Not here, because the kernel does not know them (they live in a process's own worker): cwd, exe and fd,
-// which the POSIX personality answers itself for the process that asks about itself. Not here because
+// which the POSIX personality answers itself for the process that asks about itself; nor /proc/net/tcp, udp and unix,
+// whose sockets are kept in processes' workers too. Not here because
 // nothing reads them or they cannot be filled truthfully: environ, maps, io, /proc/sys, interrupts; nor
 // /proc/<tid> for a thread other than the first (only under task/).
 import { err, FsOpenFlags, ok, type FsDescriptor, type FsDescriptorImpl, type FsDirEntry, type FsErrno, type FsFsStat, type FsStat, type IoTerminalInfo, type IoTerminals, type KernelProcessInfo, type KernelThreadInfo, type Result } from "@ossys/abi";
@@ -75,12 +79,23 @@ const ROOT_INO = 1n;
 const TTY_DIR_INO = 0x30n, DRIVERS_INO = 0x31n;
 /** The ProcDir that stands for /proc/tty. */
 const TTY_DIR = -1;
+/** /proc/net and its files (see the top). */
+const NET_DIR_INO = 0x40n;
+const NET = ["dev", "if_inet6", "route"] as const;
+const NET_DIR = -2;
+const NET_FILES: Record<(typeof NET)[number], string> = {
+  dev: "Inter-|   Receive                                                |  Transmit\n" +
+    " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n" +
+    "    lo: " + Array(16).fill("0").join(" ") + "\n",
+  if_inet6: "00000000000000000000000000000001 01 80 10 80       lo\n",
+  route: "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n",
+};
 /** /proc/tty/drivers: the console, the desktop's terminal windows (/dev/ttyN) and the pseudo-terminals. */
 const DRIVERS = [
   ["/dev/tty", "/dev/tty", 5, "0", "system:/dev/tty"], ["/dev/console", "/dev/console", 5, "1", "system:console"],
   ["/dev/ptmx", "/dev/ptmx", 5, "2", "system"], ["unknown", "/dev/tty", 4, "1-1048575", "console"], ["pty_slave", "/dev/pts", 136, "0-1048575", "pty:slave"],
 ].map(([a, b, major, minors, kind]) => `${String(a).padEnd(20)} ${String(b).padEnd(8)} ${String(major).padStart(3)} ${String(minors).padStart(7)} ${kind}\n`).join("");
-const systemIno = (name: string) => (name === "tty/drivers" ? DRIVERS_INO : BigInt(2 + SYSTEM.indexOf(name as never)));
+const systemIno = (name: string) => (name === "tty/drivers" ? DRIVERS_INO : name.startsWith("net/") ? NET_DIR_INO + 1n + BigInt(NET.indexOf(name.slice(4) as never)) : BigInt(2 + SYSTEM.indexOf(name as never)));
 const selfIno = (name: string) => BigInt(0x20 + SELF.indexOf(name));
 const pidIno = (pid: number, name?: string) => 0x1000n + (BigInt(pid) << 4n) + (name === undefined ? 0n : name === "task" ? 0xfn : BigInt(1 + PER_PROCESS.indexOf(name as never)));
 const taskIno = (tid: number, name?: string) => 0x1_0000_0000n + (BigInt(tid) << 4n) + (name === undefined ? 0n : BigInt(1 + PER_TASK.indexOf(name as never)));
@@ -187,10 +202,12 @@ function formatSystem(name: string, { procs, stats, cpus }: Snapshot, extra: { v
     }
     case "meminfo": {
       // (Shmem: what modules hold in memory for everyone, the RAM discs above all, as tmpfs counts on Linux.)
-      const free = Math.max(0, TOTAL_MEMORY - Number(stats.memory) - extra.shared);
+      // (Shmem no more than the total, as sysinfo() says it: the RAM discs may hold more than the nominal 1 GiB.)
+      const shared = Math.min(TOTAL_MEMORY, extra.shared);
+      const free = Math.max(0, TOTAL_MEMORY - Number(stats.memory) - shared);
       const line = (key: string, value: number) => `${`${key}:`.padEnd(15)}${String(Math.floor(value / 1024)).padStart(8)} kB`;
       return [
-        line("MemTotal", TOTAL_MEMORY), line("MemFree", free), line("MemAvailable", free), line("Buffers", 0), line("Cached", extra.shared), line("Shmem", extra.shared),
+        line("MemTotal", TOTAL_MEMORY), line("MemFree", free), line("MemAvailable", free), line("Buffers", 0), line("Cached", shared), line("Shmem", shared),
         line("SwapTotal", 0), line("SwapFree", 0),
       ].join("\n") + "\n";
     }
@@ -263,7 +280,7 @@ export function formatMessages(entries: { timeUs: bigint; level: number; source:
 export default {
   manifest: {
     // In a worker of its own: it is read-only, small and on no hot path, and nothing in it need be able to stop the kernel.
-    title: "ProcFS", version: "0.5.1", kind: "js", entry: "modules/procfs", isolation: "worker",
+    title: "ProcFS", version: "0.6.0", kind: "js", entry: "modules/procfs", isolation: "worker",
     exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:kernel/process@0.7", "ossys:kernel/modules@0.6"], optional: ["ossys:io/terminals@0.2"],
   },
   async init(ctx, args = "") {
@@ -328,6 +345,7 @@ export default {
       const ino = tid ? taskIno(tid, name) : pid ? pidIno(pid, name) : systemIno(name);
       return new ProcFile(ino, async () => {
         if (name === "kmsg") return formatMessages(await modules.messagesAsync(0n));
+        if (name.startsWith("net/")) return NET_FILES[name.slice(4) as (typeof NET)[number]] ?? null;
         const named = pid && (name === "stat" || name === "status" || name === "comm");
         const [snap, threads] = await Promise.all([snapshot(), named || tid ? threadsOf(pid) : Promise.resolve([])]);
         if (pid) {
@@ -382,11 +400,13 @@ export default {
         // From the top: where this directory is, then the path.
         const pid0 = this.#pid;
         if (pid0 === TTY_DIR) parts.unshift("tty");
+        else if (pid0 === NET_DIR) parts.unshift("net");
         else if (pid0 > 0) parts.unshift(String(pid0), ...(this.#task === undefined ? [] : this.#task === 0 ? ["task"] : ["task", String(this.#task)]));
         if (parts.length === 0) return { dir: 0 };
         const first = parts[0]!;
         if (parts.length === 1 && (SYSTEM as readonly string[]).includes(first)) return { file: first, pid: 0 };
         if (first === "tty") return parts.length === 1 ? { dir: TTY_DIR } : parts.length === 2 && parts[1] === "drivers" ? { file: "tty/drivers", pid: 0 } : null;
+        if (first === "net") return parts.length === 1 ? { dir: NET_DIR } : parts.length === 2 && (NET as readonly string[]).includes(parts[1]!) ? { file: `net/${parts[1]}`, pid: 0 } : null;
         const p = pidOf(first, await procs.listAsync());
         if (!p) return null;
         const pid = p.pid;
@@ -403,6 +423,7 @@ export default {
         if ("file" in found) return fileStat(found.tid ? taskIno(found.tid, found.file) : found.pid ? pidIno(found.pid, found.file) : systemIno(found.file));
         if (found.dir === 0) return dirStat(ROOT_INO);
         if (found.dir === TTY_DIR) return dirStat(TTY_DIR_INO);
+        if (found.dir === NET_DIR) return dirStat(NET_DIR_INO);
         if (found.task) {
           const t = (await threadsOf(found.dir)).find((x) => x.tid === found.task);
           return dirStat(taskIno(found.task), t ? t.started * 1_000_000n : 0n);
@@ -433,6 +454,7 @@ export default {
       statFs() { return statFs(); }
       async readDir(): Promise<Result<FsDirEntry[], FsErrno>> {
         if (this.#pid === TTY_DIR) return ok([{ name: "drivers", kind: "regular" as const, ino: DRIVERS_INO }]);
+        if (this.#pid === NET_DIR) return ok(NET.map((name) => ({ name, kind: "regular" as const, ino: systemIno(`net/${name}`) })));
         const list = await procs.listAsync();
         if (this.#pid !== 0) {
           if (!pidOf(String(this.#pid), list)) return err("noent");
@@ -450,6 +472,7 @@ export default {
         return ok([
           ...SYSTEM.map((name) => ({ name, kind: "regular" as const, ino: systemIno(name) })),
           { name: "tty", kind: "directory" as const, ino: TTY_DIR_INO },
+          { name: "net", kind: "directory" as const, ino: NET_DIR_INO },
           // Names that stand for the caller's own process, as directories standing in for the links.
           ...SELF.map((name) => ({ name, kind: "directory" as const, ino: selfIno(name) })),
           ...[...list].sort((a, b) => a.pid - b.pid).map((p) => ({ name: String(p.pid), kind: "directory" as const, ino: pidIno(p.pid) })),

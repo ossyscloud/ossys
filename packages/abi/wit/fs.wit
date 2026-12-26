@@ -1,4 +1,4 @@
-package ossys:fs@0.9.0;
+package ossys:fs@0.10.0;
 
 interface types {
   enum errno {
@@ -67,7 +67,7 @@ interface types {
   /// put it in a list, another record or an argument. Then it can grow by `option` fields at its end
   /// in a minor version (the codec reads an option left out at the end of a message as none, and a
   /// caller built before reads the reply it knows and leaves the rest), as `atime-ns` and `btime-ns`
-  /// (fs 0.2.9) and `ctime-ns` and `blocks` (fs 0.9.0) did.
+  /// (fs 0.2.9), `ctime-ns` and `blocks` (fs 0.9.0) and `read-only` (fs 0.10.0) did.
   record stat {
     kind: file-type,
     size: u64,
@@ -92,6 +92,11 @@ interface types {
     /// The 512-byte blocks it really holds (st_blocks; fs 0.9.0): fewer than its size for a file with
     /// holes. None where the filing system does not know: the size, rounded up, is reported then.
     blocks: option<u64>,
+    /// (fs 0.10.0) Some(true) where FileSwitch would refuse to change the object by this path though the filing system
+    /// itself could (`rofs`): it is on a filing system mounted read-only there, or, for a confined caller, under a path
+    /// its reach gives read-only. None otherwise (a filing system's own answer, and FileSwitch's where it adds nothing):
+    /// whether the filing system as a whole is read-only is its `stat-fs`'s to say. What access(W_OK) goes by.
+    read-only: option<bool>,
   }
 
   /// A symbolic link found on a path (`read-link-at`): how many of the path's names lead to it

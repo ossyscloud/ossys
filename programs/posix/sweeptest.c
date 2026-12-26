@@ -781,7 +781,8 @@ static void maps(void) {
     char *fx = mmap(anon + pg, 10, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0);
     CHECK("MAP_FIXED over memory already mapped", fx == anon + pg && fx[0] == 'C' && anon[0] == 1);
     CHECK("MAP_FIXED_NOREPLACE over it is EEXIST", mmap(anon, pg, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == MAP_FAILED && errno == EEXIST);
-    CHECK("mremap cannot make a mapped file larger (ENOMEM), may make it smaller", mremap(fx, pg, 2 * pg, MREMAP_MAYMOVE) == MAP_FAILED && errno == ENOMEM && mremap(anon, 2 * pg, pg, 0) == anon);
+    char *fm = mmap(0, pg, PROT_READ, MAP_PRIVATE, fd, 0), *fg = fm == MAP_FAILED ? MAP_FAILED : mremap(fm, pg, 2 * pg, MREMAP_MAYMOVE);
+    CHECK("mremap makes a mapped file larger (past its end zeros), and memory smaller", fg != MAP_FAILED && fg[0] == 'C' && fg[2 * pg - 1] == 0 && munmap(fg, 2 * pg) == 0 && mremap(anon, 2 * pg, pg, 0) == anon);
     char *grown = mremap(anon, pg, 4 * pg, MREMAP_MAYMOVE);
     CHECK("mremap grows anonymous memory, keeping it", grown != MAP_FAILED && grown[0] == 1 && grown[4 * pg - 1] == 0);
     munmap(grown, 4 * pg);

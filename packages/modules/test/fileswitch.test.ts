@@ -116,6 +116,10 @@ describe("FileSwitch", () => {
     expect(await root.unlinkAtAsync("sys/motd")).toEqual({ ok: false, error: "rofs" });
     expect(await root.removeDirAtAsync("sys")).toEqual({ ok: false, error: "busy" });
     expect(await root.createDirAtAsync("sys", 0o755)).toEqual({ ok: false, error: "exist" });
+    // Its stat says so (fs 0.10.0), for access(W_OK) to agree with an open for writing; elsewhere it says nothing.
+    expect(await root.statAtAsync("sys/motd")).toMatchObject({ ok: true, value: { readOnly: true } });
+    expect((await root.statAtAsync("sys")) as { value: { readOnly?: boolean } }).toMatchObject({ value: { readOnly: true } });
+    expect(((await root.statAtAsync("")) as { value: { readOnly?: boolean } }).value.readOnly).toBeFalsy();
   });
 
   it("opens and makes directories through to the filing system", async () => {

@@ -18,8 +18,12 @@ export const pythonLib = pythonBuilt
   ? `usr/lib/${readdirSync(new URL("usr/lib/", pythonOut)).find((n) => /^python3\.\d+$/.test(n)) ?? "python3"}`
   : "usr/lib/python3";
 
+/** Large optional trees under usr/ that no Python test wants: with them the tests' 1 GiB root fills (LibreOffice alone is over 200 MB). */
+const LEFT_OUT = new Set(["usr/libexec/libreoffice", "usr/systems"]);
+
 function tree(dir: URL, prefix: string, files: Record<string, URL>, only: (name: string) => boolean = () => true) {
   for (const name of readdirSync(dir)) {
+    if (LEFT_OUT.has(`${prefix}/${name}`)) continue;
     const url = new URL(name, dir);
     if (statSync(url).isDirectory()) tree(new URL(`${name}/`, dir), `${prefix}/${name}`, files, only);
     else if (only(name)) files[`${prefix}/${name}`] = url;

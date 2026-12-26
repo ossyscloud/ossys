@@ -19,6 +19,15 @@ int main(void) {
   if (fm != MAP_FAILED) PROBE("mmap-file-contents", !memcmp(fm, "127.0.0.1", 4) || ((char *)fm)[0] != 0, "first bytes %02x", ((unsigned char *)fm)[0]);
   fd = open("/tmp/mm", O_RDWR | O_CREAT | O_TRUNC, 0644); ftruncate(fd, 4096); fm = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0); PROBE("mmap-file-shared", fm != MAP_FAILED, "errno %d", errno);
   if (fm != MAP_FAILED) { memcpy(fm, "hello", 5); msync(fm, 4096, MS_SYNC); char b[8] = {0}; pread(fd, b, 5, 0); PROBE("mmap-shared-write-visible-by-read", !strcmp(b, "hello"), "read back '%s'", b); }
+  { /* a mapped file grows (Python's mmap.resize: ftruncate, then mremap): the new part is the file's, and a shared one writes back */
+    int g = open("/tmp/mm-grow", O_RDWR | O_CREAT | O_TRUNC, 0644); ftruncate(g, 4096); pwrite(g, "start", 5, 0);
+    char *gm = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, g, 0);
+    ftruncate(g, 200000); pwrite(g, "later", 5, 150000);
+    char *gm2 = gm == MAP_FAILED ? MAP_FAILED : mremap(gm, 4096, 200000, MREMAP_MAYMOVE);
+    PROBE("mremap-grow-file-MAYMOVE", gm2 != MAP_FAILED && !memcmp(gm2, "start", 5) && !memcmp(gm2 + 150000, "later", 5) && gm2[199999] == 0, "p %p errno %d", (void *)gm2, errno);
+    if (gm2 != MAP_FAILED) { memcpy(gm2 + 180000, "mapped", 6); msync(gm2, 200000, MS_SYNC); char b[8] = {0}; pread(g, b, 6, 180000);
+      PROBE("mremap-grown-file-writes-back", !strcmp(b, "mapped"), "read back '%s'", b); munmap(gm2, 200000); }
+    close(g); unlink("/tmp/mm-grow"); }
   r = mlock(p, pg); PROBE("mlock", r == 0 || errno == ENOMEM || errno == EPERM, "errno %d", errno);
   r = mincore(p, pg, (unsigned char[4]){0}); NOTE("mincore", "r %d errno %d", r, errno);
   /* brk, malloc */

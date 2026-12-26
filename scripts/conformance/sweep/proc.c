@@ -51,6 +51,12 @@ int main(int argc, char **argv) {
     struct sigaction sa; sigaction(SIGUSR1, 0, &sa); int ign = sa.sa_handler == SIG_IGN; sigaction(SIGUSR2, 0, &sa); int dfl = sa.sa_handler == SIG_DFL;
     sigset_t m; sigprocmask(SIG_BLOCK, 0, &m); printf("child-sigs ign=%d dfl=%d blocked=%d\n", ign, dfl, sigismember(&m, SIGINT)); return 0; }
 
+  if (argc > 1 && !strcmp(argv[1], "child-timers")) { /* what exec kept: alarm, the interval timers, nice, the real-time mask and its pending signal; no alternate stack */
+    unsigned left = alarm(0); struct itimerval v; getitimer(ITIMER_VIRTUAL, &v); struct itimerval z = {{0, 0}, {0, 0}}; setitimer(ITIMER_VIRTUAL, &z, 0);
+    sigset_t m, pend; sigprocmask(SIG_BLOCK, 0, &m); sigpending(&pend); stack_t ss; sigaltstack(0, &ss); errno = 0; int nice = getpriority(PRIO_PROCESS, 0);
+    printf("alarm=%d virtual=%d nice=%d rtblocked=%d rtpending=%d altstack=%d\n", left >= 25 && left <= 30, v.it_value.tv_sec >= 35 && v.it_value.tv_sec <= 40, nice,
+      sigismember(&m, SIGRTMIN + 2), sigismember(&pend, SIGRTMIN + 2), !(ss.ss_flags & SS_DISABLE)); return 0; }
+
   AREA("wait");
   p = fork(); if (p == 0) _exit(3);
   r = waitpid(p, &st, 0);
@@ -97,6 +103,25 @@ int main(int argc, char **argv) {
     PROBE("exec-shebang", WIFEXITED(st) && WEXITSTATUS(st) == 7, "st %x", st);
     p = fork(); if (p == 0) { execlp("sh", "sh", "-c", "exit 5", (char*)0); _exit(99); } waitpid(p, &st, 0);
     PROBE("execlp-PATH-search", WIFEXITED(st) && WEXITSTATUS(st) == 5, "st %x", st); }
+  { int pp[2]; pipe(pp); p = fork();
+    if (p == 0) {
+      dup2(pp[1], 1); alarm(30); struct itimerval it = {{0, 0}, {40, 0}}; setitimer(ITIMER_VIRTUAL, &it, 0); setpriority(PRIO_PROCESS, 0, 5);
+      sigset_t m; sigemptyset(&m); sigaddset(&m, SIGRTMIN + 2); sigprocmask(SIG_BLOCK, &m, 0); raise(SIGRTMIN + 2);
+      static char stk[65536]; stack_t ss = {.ss_sp = stk, .ss_size = sizeof stk}; sigaltstack(&ss, 0);
+      execl("/proc/self/exe", "x", "child-timers", (char*)0); _exit(9); }
+    close(pp[1]); waitpid(p, &st, 0); r = read(pp[0], buf, 255); buf[r > 0 ? r : 0] = 0; close(pp[0]);
+    PROBE("alarm-survives-exec", strstr(buf, "alarm=1") != 0, "child said '%s' st %x", buf, st);
+    PROBE("setitimer-survives-exec", strstr(buf, "virtual=1") != 0, "child said '%s'", buf);
+    PROBE("nice-survives-exec", strstr(buf, "nice=5") != 0, "child said '%s'", buf);
+    PROBE("realtime-mask-and-pending-survive-exec", strstr(buf, "rtblocked=1 rtpending=1") != 0, "child said '%s' st %x", buf, st);
+    PROBE("sigaltstack-cleared-by-exec", strstr(buf, "altstack=0") != 0, "child said '%s'", buf); }
+  { static char stk[65536]; stack_t ss = {.ss_sp = stk, .ss_size = sizeof stk}, now; sigaltstack(&ss, 0);
+    p = fork(); if (p == 0) { errno = 0; int nice = getpriority(PRIO_PROCESS, 0); sigaltstack(0, &now); _exit(nice == 0 && now.ss_sp == stk && !(now.ss_flags & SS_DISABLE) ? 0 : 1); }
+    waitpid(p, &st, 0); PROBE("sigaltstack-survives-fork", WIFEXITED(st) && WEXITSTATUS(st) == 0, "st %x", st);
+    ss.ss_flags = SS_DISABLE; sigaltstack(&ss, 0); }
+  { /* (in a child: nobody lowers a nice value again) */
+    p = fork(); if (p == 0) { setpriority(PRIO_PROCESS, 0, 3); pid_t g = fork(); if (g == 0) _exit(getpriority(PRIO_PROCESS, 0)); int gs; waitpid(g, &gs, 0); _exit(WIFEXITED(gs) ? WEXITSTATUS(gs) : 99); }
+    waitpid(p, &st, 0); PROBE("nice-survives-fork", WIFEXITED(st) && WEXITSTATUS(st) == 3, "st %x", st); }
   PROBE("sysconf-ARG_MAX", sysconf(_SC_ARG_MAX) >= 32768, "ARG_MAX %ld", sysconf(_SC_ARG_MAX));
   { pid_t pid = vfork(); if (pid == 0) _exit(4); waitpid(pid, &st, 0); PROBE("vfork", WEXITSTATUS(st) == 4, "st %x", st); }
   { r = 0; pid_t sp; char *av[] = {"sh", "-c", "exit 6", 0};
@@ -158,6 +183,9 @@ int main(int argc, char **argv) {
     sigpending(&pend); PROBE("real-time-pending", sigismember(&pend, SIGRTMIN) && sigismember(&pend, SIGRTMIN + 1), "pending %d %d", sigismember(&pend, SIGRTMIN), sigismember(&pend, SIGRTMIN + 1));
     siginfo_t si; r = sigwaitinfo(&m, &si); PROBE("real-time-lowest-first", r == SIGRTMIN && si.si_value.sival_int == 9 && si.si_code == SI_QUEUE && si.si_pid == p, "r %d value %d code %d", r, si.si_value.sival_int, si.si_code);
     got = 0; sigprocmask(SIG_SETMASK, &old, 0); PROBE("real-time-queued-not-merged", got == 3, "got %d of 3", got); signal(SIGRTMIN + 1, SIG_DFL); }
+  { /* raise() blocks every signal around its tkill: a real-time signal the program blocks must stay pending, not end it */
+    p = fork(); if (p == 0) { sigset_t m, pend; sigemptyset(&m); sigaddset(&m, SIGRTMIN + 3); sigprocmask(SIG_BLOCK, &m, 0); raise(SIGRTMIN + 3); sigpending(&pend); _exit(sigismember(&pend, SIGRTMIN + 3) ? 0 : 1); }
+    waitpid(p, &st, 0); PROBE("real-time-blocked-raise-stays-pending", WIFEXITED(st) && WEXITSTATUS(st) == 0, "st %x", st); }
   { int g = guarded(4, alarm_pause); PROBE("alarm-pause-signal()", g == 0, "%s", g == -1 ? "pause() never returned: signal() handlers are SA_RESTART and ppoll is restarted" : "wrong answer");
     g = guarded(4, alarm_pause_noresart); PROBE("alarm-pause-no-SA_RESTART", g == 0, "%s", g == -1 ? "pause() never returned" : "wrong answer");
     g = guarded(4, alarm_select); PROBE("alarm-select-EINTR", g == 0, "%s", g == -1 ? "select() never returned: restarted after a SA_RESTART handler (Linux: EINTR)" : "wrong answer");

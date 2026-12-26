@@ -647,13 +647,23 @@ class TreeDir implements FsDescriptorImpl {
 
   async statAt(path: string, caller?: Caller): Promise<Result<FsStat, FsErrno>> {
     const comps = this.#comps(path);
-    return comps.ok ? (await this.#walk(comps.value, caller, (p) => this.#statPlan(p), allLinks)).r : comps;
+    return comps.ok ? (await this.#walk(comps.value, caller, (p) => this.#statMarked(p, caller), allLinks)).r : comps;
   }
 
   async lstatAt(path: string, caller?: Caller): Promise<Result<FsStat, FsErrno>> {
     const comps = this.#comps(path);
     // (A trailing slash follows a link at the end: "link/" is the directory it points to.)
-    return comps.ok ? (await this.#walk(comps.value, caller, (p) => this.#statPlan(p), path.endsWith("/") ? allLinks : throughLinks)).r : comps;
+    return comps.ok ? (await this.#walk(comps.value, caller, (p) => this.#statMarked(p, caller), path.endsWith("/") ? allLinks : throughLinks)).r : comps;
+  }
+
+  /**
+   * A stat that says `read-only` (fs 0.10.0) where FileSwitch itself would refuse a change by this path: a filing system
+   * mounted read-only here, or, for a confined caller, a read-only part of its reach. access(W_OK) goes by it, so that
+   * it agrees with an open for writing. (Two comparisons for an unconfined caller.)
+   */
+  async #statMarked(p: Plan, caller?: Caller): Promise<Result<FsStat, FsErrno>> {
+    const r = await this.#statPlan(p);
+    return r.ok && (p.at?.mount.readOnly || (caller?.confined && reachOf(caller, p.abs) !== "rw")) ? ok({ ...r.value, readOnly: true }) : r;
   }
 
   /** The device a character device stands for (st_rdev), asked of the filing system it is on, links followed. */
@@ -853,8 +863,8 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.9.3", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
-    exports: ["ossys:fs/fileswitch@0.9.0", "ossys:fs/locks@0.9.0"], imports: [],
+    title: "FileSwitch", version: "0.10.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    exports: ["ossys:fs/fileswitch@0.10.0", "ossys:fs/locks@0.10.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     optional: ["ossys:kernel/process@0.2", "ossys:io/terminals@0.2"],
     // The zone Configure chose, from the Wimp, for /etc/localtime and /etc/timezone.
@@ -937,7 +947,7 @@ export default {
     return {
       checkpoint: () => part,
       exports: {
-        "ossys:fs/fileswitch@0.9.0": {
+        "ossys:fs/fileswitch@0.10.0": {
           root: () => ok(new TreeDir(fsw, [])),
           register(name, root, caller) {
             if (!/^[a-z][a-z0-9-]*$/.test(name)) return err("inval");
@@ -968,7 +978,7 @@ export default {
           watcher: () => new Watcher(resolveWatch) as never,
         },
         // Advisory locks, for every filing system, by file identity.
-        "ossys:fs/locks@0.9.0": createLocks(),
+        "ossys:fs/locks@0.10.0": createLocks(),
       },
       event(topic, payload) {
         if (topic === "ossys:system/time-zone") fsw.zone = new TextDecoder().decode(payload) || null;

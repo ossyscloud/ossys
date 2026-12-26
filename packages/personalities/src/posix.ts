@@ -432,7 +432,14 @@ interface Origin { code: number; pid: number; value?: number; timer?: number }
  * milliseconds, a "cpu" one in this process's processor time (milliseconds of cpuTime()).
  * `at` is 0 while it is not set.
  */
-interface Timer { clock: "real" | "cpu"; clockId: number; at: number; every: number; sig: number; value: number; overrun: number; quiet: boolean }
+interface Timer {
+  clock: "real" | "cpu"; clockId: number; at: number; every: number; sig: number; value: number; overrun: number; quiet: boolean;
+  /** SIGEV_THREAD_ID (musl's SIGEV_THREAD, whose helper thread waits for SIGTIMER, 32): the thread it signals. */
+  tid?: number;
+  /** A real-time signal of its, or one for its thread, sent and not yet taken: it is not sent again meanwhile, its expiries
+   * counted as overruns instead (as Linux does); `queued` is when it was sent (a count), so that the first is taken first. */
+  queued?: number;
+}
 /** Resource limits, by RLIMIT_ number: soft, then hard. Those not listed are unlimited. */
 const RLIM_INFINITY = 0xffffffffffffffffn;
 const RLIMIT = { STACK: 3, CORE: 4, NPROC: 6, NOFILE: 7 };
@@ -519,6 +526,8 @@ interface OpenFile {
   sigmask?: [number, number];
   /** In a process with threads: what the thread group knows it by. */
   uid?: number;
+  /** A netlink socket (`desc` is netlinkDesc's: no handle; `virtual`, so not passed on to a child or kept by a suspend). */
+  netlink?: Netlink;
 }
 /**
  * An epoll instance: what it watches, by descriptor. `file` is the open file the descriptor was
@@ -581,6 +590,91 @@ const UNBOUND = new Proxy({
 /** What another thread's descriptor made up by the personality (O_PATH on a link) is to this one: every call EBADF. */
 const GONE = new Proxy({ handle: -1, drop: () => {}, getTerminal: () => err("notty"), waitReadable: () => ok(true) } as Record<string, unknown>,
   { get: (t, k) => (k in t ? t[k as string] : () => err("badf")) }) as unknown as FsDescriptor;
+/**
+ * Network interfaces, as netlink (getifaddrs, if_nameindex) and the SIOCGIF* ioctls (if_nametoindex, if_indextoname) see
+ * them: loopback alone. (What leaves OSSys goes through the Net module's relay or the browser, which have no interface
+ * of a program's: a tunnel's address is the relay's, not one this machine answers on.)
+ */
+const INTERFACES = [{ index: 1, name: "lo", flags: 0x49 /* IFF_UP | IFF_LOOPBACK | IFF_RUNNING */, mtu: 65536, type: 772 /* ARPHRD_LOOPBACK */ }];
+const IF_ADDRESSES: { index: number; family: number; prefix: number; address: number[] }[] = [
+  { index: 1, family: 2, prefix: 8, address: [127, 0, 0, 1] },
+  { index: 1, family: 10, prefix: 128, address: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] },
+];
+const AF_NETLINK = 16;
+const NLM = { REQUEST: 1, MULTI: 2, ACK: 4, DUMP: 0x300 } as const;
+const RTM = { NEWLINK: 16, GETLINK: 18, NEWADDR: 20, GETADDR: 22 } as const;
+/**
+ * A netlink socket (AF_NETLINK, NETLINK_ROUTE): no handle; what it is sent is answered at once, from INTERFACES, into
+ * `replies`, one datagram each, which recv takes. RTM_GETLINK and RTM_GETADDR dumps; anything else an NLMSG_ERROR.
+ */
+interface Netlink { replies: Uint8Array[]; port: number }
+function netlinkReply(nl: Netlink, request: Uint8Array): number {
+  if (request.length < 16) return -22;
+  const rv = new DataView(request.buffer, request.byteOffset, request.byteLength);
+  const type = rv.getUint16(4, true), flags = rv.getUint16(6, true), seq = rv.getUint32(8, true);
+  const parts: Uint8Array[] = [];
+  const message = (mtype: number, mflags: number, body: Uint8Array): void => {
+    const out = new Uint8Array(16 + ((body.length + 3) & ~3)), v = new DataView(out.buffer);
+    v.setUint32(0, 16 + body.length, true); v.setUint16(4, mtype, true); v.setUint16(6, mflags, true);
+    v.setUint32(8, seq, true); v.setUint32(12, nl.port, true);
+    out.set(body, 16);
+    parts.push(out);
+  };
+  const attrs = (head: Uint8Array, list: [number, Uint8Array][]): Uint8Array => {
+    const size = list.reduce((n, [, d]) => n + ((4 + d.length + 3) & ~3), head.length);
+    const out = new Uint8Array(size), v = new DataView(out.buffer);
+    out.set(head);
+    let at = head.length;
+    for (const [t, d] of list) { v.setUint16(at, 4 + d.length, true); v.setUint16(at + 2, t, true); out.set(d, at + 4); at += (4 + d.length + 3) & ~3; }
+    return out;
+  };
+  const cstr = (t: string) => new TextEncoder().encode(t + "\0");
+  const u32 = (n: number) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
+  const family = request.length > 16 ? request[16] : 0;
+  if ((type === RTM.GETLINK || type === RTM.GETADDR) && (flags & NLM.DUMP) === NLM.DUMP) {
+    if (type === RTM.GETLINK) {
+      for (const i of INTERFACES) {
+        // struct ifinfomsg: family, pad, type, index, flags, change; then IFLA_ADDRESS (none: six zeros), IFLA_IFNAME, IFLA_MTU.
+        const head = new Uint8Array(16), hv = new DataView(head.buffer);
+        hv.setUint16(2, i.type, true); hv.setInt32(4, i.index, true); hv.setUint32(8, i.flags, true);
+        message(RTM.NEWLINK, NLM.MULTI, attrs(head, [[1, new Uint8Array(6)], [2, new Uint8Array(6)], [3, cstr(i.name)], [4, u32(i.mtu)]]));
+      }
+    } else {
+      for (const a of IF_ADDRESSES) {
+        if (family && family !== a.family) continue;
+        // struct ifaddrmsg: family, prefix length, flags (IFA_F_PERMANENT), scope (host), index; then IFA_ADDRESS, IFA_LOCAL, IFA_LABEL.
+        const head = new Uint8Array(8), hv = new DataView(head.buffer);
+        head[0] = a.family; head[1] = a.prefix; head[2] = 0x80; head[3] = 254; hv.setUint32(4, a.index, true);
+        const name = INTERFACES.find((i) => i.index === a.index)!.name;
+        const list: [number, Uint8Array][] = [[1, Uint8Array.from(a.address)]];
+        if (a.family === 2) list.push([2, Uint8Array.from(a.address)], [3, cstr(name)]);
+        message(RTM.NEWADDR, NLM.MULTI, attrs(head, list));
+      }
+    }
+    message(3 /* NLMSG_DONE */, NLM.MULTI, new Uint8Array(4));
+  } else {
+    // NLMSG_ERROR: the error (0 is an acknowledgement) and the request's header.
+    const body = new Uint8Array(20);
+    new DataView(body.buffer).setInt32(0, -95 /* EOPNOTSUPP */, true);
+    body.set(request.subarray(0, 16), 4);
+    message(2, 0, body);
+  }
+  const all = new Uint8Array(parts.reduce((n, b) => n + b.length, 0));
+  let at = 0;
+  for (const b of parts) { all.set(b, at); at += b.length; }
+  nl.replies.push(all);
+  return request.length;
+}
+/** A netlink socket's `desc`: write is send, read is receive (EAGAIN with nothing to take: nothing more will come). */
+function netlinkDesc(nl: Netlink): FsDescriptor {
+  return new Proxy({
+    handle: -1, drop: () => {}, dropAsync: async () => {}, getTerminal: () => err("notty"), waitReadable: () => ok(true),
+    stat: () => ok({ kind: "socket", size: 0n, mtimeNs: 0n, mode: 0o777, ino: 0n, dev: 0n, nlink: 1 }),
+    write: (data: Uint8Array) => { const n = netlinkReply(nl, data); return n < 0 ? err("inval") : ok(n); },
+    read: (len: number) => { const r = nl.replies.shift(); return r ? ok(r.subarray(0, len)) : err("again"); },
+    poll: () => ok({ ready: FsReadiness.writable | (nl.replies.length ? FsReadiness.readable : 0), bytes: nl.replies[0]?.length ?? 0 }),
+  } as Record<string, unknown>, { get: (t, k) => (k in t ? t[k as string] : () => err("inval")) }) as unknown as FsDescriptor;
+}
 interface Sock {
   s: NetSocket;
   family: number;
@@ -652,8 +746,18 @@ interface SavedState {
   /** Handles the next program should close as it starts (close-on-exec). */
   close: number[];
   /** Signal handlers (fork) or just the ignored ones (exec), and the blocked set. */
-  actions: [sig: number, handler: number, flags: number, mask: number][];
+  actions: [sig: number, handler: number, flags: number, mask: number, maskHigh?: number][];
   blocked: number;
+  /** The real-time signals blocked (33 to 64; absent: none), kept across fork and exec as the rest of the mask is. */
+  blockedHigh?: number;
+  /** The nice value (absent: 0), which fork, exec and posix_spawn keep. */
+  nice?: number;
+  /** Exec only: alarm and ITIMER_REAL's time left and interval (ms), which POSIX carries across exec. */
+  alarm?: [left: number, every: number];
+  /** Exec only: ITIMER_VIRTUAL's and ITIMER_PROF's (ids -1, -2) processor time left and interval (ms). */
+  itimers?: [id: number, left: number, every: number][];
+  /** Fork only: the alternate signal stack (sigaltstack), at the same place in the child's copy of memory. */
+  altStack?: { sp: number; size: number };
   /** Resource limits that are not the defaults: resource, soft, hard (decimal strings, for JSON). */
   limits?: [resource: number, soft: string, hard: string][];
   /** Exec only: the process's lock owner for record locks (its handle), and on how many files it holds them. */
@@ -923,8 +1027,10 @@ export class Posix {
   #edged = false;
   /** Resource limits (getrlimit, setrlimit): RLIMIT_NOFILE and RLIMIT_NPROC are enforced, the rest kept and reported. */
   #limits = new Map<number, [bigint, bigint]>(DEFAULT_LIMITS);
-  /** The other timers: ITIMER_VIRTUAL and ITIMER_PROF (ids -1, -2), and timer_create's (ids 0 up). Not inherited by fork or exec. */
+  /** The other timers: ITIMER_VIRTUAL and ITIMER_PROF (ids -1, -2), and timer_create's (ids 0 up). Not inherited by fork; exec keeps the first two (SavedState.itimers). */
   #timers = new Map<number, Timer>();
+  /** Timers' signals sent and not yet taken, counted (Timer.queued). */
+  #timerSends = 0;
   /** Where the signals now pending came from, where this process knows (for siginfo). */
   #origin = new Map<number, Origin>();
   /** sigaltstack: the stack handlers with SA_ONSTACK run on, and whether one is running there now. */
@@ -1089,9 +1195,15 @@ export class Posix {
     for (const [id, env, sp, stack] of saved.jumps ?? []) { this.#jumps.set(id, { env, sp, stack, depth: 0 }); this.#jumpId = Math.max(this.#jumpId, id); }
     this.#dlSaved = saved.dl ?? null;
     this.#codeSaved = saved.code ?? null;
-    for (const [sig, handler, flags, mask] of saved.actions ?? []) this.#actions.set(sig, { handler, flags, mask, maskHigh: 0 });
+    for (const [sig, handler, flags, mask, maskHigh] of saved.actions ?? []) this.#actions.set(sig, { handler, flags, mask, maskHigh: maskHigh ?? 0 });
     if (options.fork) this.#noChildWait = ((this.#actions.get(SIGCHLD)?.flags ?? 0) & SA_NOCLDWAIT) !== 0;
     this.#blocked = saved.blocked ?? 0;
+    this.#blockedHigh = saved.blockedHigh ?? 0;
+    this.#nice = saved.nice ?? 0;
+    if (saved.altStack) this.#altStack = saved.altStack;
+    // (Exec: the timers POSIX carries across it, as the time left; a new worker's clocks start afresh.)
+    if (saved.alarm) { this.#alarmAt = performance.now() + saved.alarm[0]; this.#alarmEvery = saved.alarm[1]; }
+    for (const [id, left, every] of saved.itimers ?? []) this.#timers.set(id, { clock: "cpu", clockId: 2, at: cpuTime() / 1000 + left, every, sig: id === -1 ? SIGVTALRM : SIGPROF, value: 0, overrun: 0, quiet: false });
     for (const [res, soft, hard] of saved.limits ?? []) this.#limits.set(res, [BigInt(soft), BigInt(hard)]);
     if (saved.locks && options.wrapLock) {
       // Record locks stay with the process across exec, but those on files closed on exec go.
@@ -1137,7 +1249,8 @@ export class Posix {
     if (f.away && !this.#o.thread) this.#asleep += f.away[0];
     if (f.sleepBoot && this.#sleepLeft !== null) this.#sleepLeft = Math.max(0, this.#sleepLeft - passed);
     if (f.alarm) { this.#alarmAt = now + f.alarm[0]; this.#alarmEvery = f.alarm[1]; }
-    for (const [id, t] of f.timers) this.#timers.set(id, { ...t, at: t.at && t.clock === "real" ? (now + t.at - (t.clockId === 7 || t.clockId === 9 ? passed : 0)) || 1e-3 : t.at });
+    // (A signal a timer had sent and was waiting to be taken is not looked for again: the timer may send its next.)
+    for (const [id, t] of f.timers) this.#timers.set(id, { ...t, queued: undefined, at: t.at && t.clock === "real" ? (now + t.at - (t.clockId === 7 || t.clockId === 9 ? passed : 0)) || 1e-3 : t.at });
     this.#origin = new Map(f.origin);
     this.#blockedHigh = f.blockedHigh; this.#highUsed = f.highUsed; this.#altStack = f.altStack;
     this.#scratch = f.scratch; this.#copyBuffer = f.copyBuffer; this.#nice = f.nice; this.#name = f.name; this.#anonymous = f.anonymous;
@@ -1273,7 +1386,8 @@ export class Posix {
     const fds: SavedState["fds"] = [];
     const close: number[] = [];
     for (const [fd, entry] of this.#fds) {
-      if (entry.file.virtual || (forExec && entry.cloexec)) continue;
+      // (Exec closes every POSIX queue's descriptor, close-on-exec or not, as Linux does.)
+      if (entry.file.virtual || (forExec && (entry.cloexec || entry.file.anon === "mqueue"))) continue;
       if (!files.includes(entry.file)) files.push(entry.file);
       fds.push([fd, files.indexOf(entry.file), entry.cloexec]);
     }
@@ -1303,9 +1417,21 @@ export class Posix {
     if (forExec) close.push(...this.#regions.table.keys());
     // Across exec, handlers go back to the default but ignored signals stay ignored.
     const actions = [...this.#actions].filter(([, a]) => !forExec || a.handler === SIG_IGN)
-      .map(([sig, a]): [number, number, number, number] => [sig, a.handler, a.flags, a.mask]);
+      .map(([sig, a]): SavedState["actions"][number] => (a.maskHigh ? [sig, a.handler, a.flags, a.mask, a.maskHigh] : [sig, a.handler, a.flags, a.mask]));
+    // Exec keeps alarm and the interval timers (POSIX), as the time left; fork does not (the child's are cleared).
+    let timing: Pick<SavedState, "alarm" | "itimers"> = {};
+    if (forExec && (this.#alarmAt !== 0 || this.#timers.has(-1) || this.#timers.has(-2))) {
+      const now = performance.now();
+      const itimers = [-1, -2].flatMap((id): [number, number, number][] => {
+        const t = this.#timers.get(id);
+        return t && t.at !== 0 ? [[id, ...this.#timerLeft(t)]] : [];
+      });
+      timing = { ...(this.#alarmAt !== 0 ? { alarm: [Math.max(this.#alarmAt - now, 0.001), this.#alarmEvery] as [number, number] } : {}), ...(itimers.length ? { itimers } : {}) };
+    }
     return {
       cwd: this.#cwd, umask: this.#umask, fds, close, actions, blocked: this.#blocked, ...(exe ? { exe } : {}), ...(this.#asleep ? { asleep: this.#asleep } : {}),
+      ...(this.#blockedHigh ? { blockedHigh: this.#blockedHigh } : {}), ...(this.#nice ? { nice: this.#nice } : {}), ...timing,
+      ...(!forExec && this.#altStack ? { altStack: this.#altStack } : {}),
       ...(this.#limitsChanged() ? { limits: [...this.#limits].map(([res, [soft, hard]]): [number, string, string] => [res, String(soft), String(hard)]) } : {}),
       ...(this.#ctty ? { ctty: files.indexOf(this.#ctty) } : {}),
       files: files.map((f) => (f.lock ? { ...this.#describe(f), lock: handleOf(f.lock) } : this.#describe(f))),
@@ -2261,6 +2387,9 @@ export class Posix {
     // The mappings end with this program's memory: what shared ones hold is written back first.
     this.#syncAll();
     const state = utf8.encode(JSON.stringify(this.#save(true, exePath ?? this.#exe)));
+    // Exec closes the POSIX queues' descriptors, and with them this process's mq_notify registrations (they are by
+    // pid, so would outlive the program that made them). (An exec that then fails keeps the descriptors, not those.)
+    for (const e of this.#fds.values()) if (e.file.anon === "mqueue") this.#o.ipc?.()?.queueNotify(e.file.desc, 0, 0);
     const r = this.#o.process.exec(exe, args, this.#environment(envpPtr, this.#cwd, program.app), stdio, [["/", handle(this.#o.root)]], state);
     // Still here, so it failed.
     exe.drop();
@@ -2284,7 +2413,7 @@ export class Posix {
   #spawn(pathPtr: number, argvPtr: number, envpPtr: number, opsPtr: number, count: number, extra: number): number {
     const FDOP = { CLOSE: 1, DUP2: 2, OPEN: 3, CHDIR: 4 }, SPAWN = { SETPGROUP: 2, SETSIGDEF: 4, SETSIGMASK: 8, SETSID: 128 };
     const word = (at: number) => this.#view().getInt32(at, true);
-    const [flags, pgrp, defLow, defHigh, maskLow, , searchPtr] = [0, 1, 2, 3, 4, 5, 6].map((i) => word(extra + i * 4)) as [number, number, number, number, number, number, number];
+    const [flags, pgrp, defLow, defHigh, maskLow, maskHigh, searchPtr] = [0, 1, 2, 3, 4, 5, 6].map((i) => word(extra + i * 4)) as [number, number, number, number, number, number, number];
     const ops = Array.from({ length: count }, (_, i) => {
       const at = opsPtr + i * 24;
       return { cmd: word(at), fd: word(at + 4), src: word(at + 8), oflag: word(at + 12), mode: word(at + 16), path: word(at + 20) ? this.#cstring(word(at + 20)) : "" };
@@ -2355,7 +2484,7 @@ export class Posix {
       const files: OpenFile[] = [];
       const fds: SavedState["fds"] = [];
       for (const [fd, entry] of table) {
-        if (entry.file.virtual || entry.cloexec) continue;
+        if (entry.file.virtual || entry.cloexec || entry.file.anon === "mqueue") continue;
         if (!files.includes(entry.file)) files.push(entry.file);
         fds.push([fd, files.indexOf(entry.file), false]);
       }
@@ -2368,6 +2497,8 @@ export class Posix {
         // Handlers go back to the default; what is ignored stays ignored, unless the attributes say otherwise.
         actions: [...this.#actions].filter(([sig, a]) => a.handler === SIG_IGN && !defaulted(sig)).map(([sig, a]): [number, number, number, number] => [sig, a.handler, a.flags, a.mask]),
         blocked: flags & SPAWN.SETSIGMASK ? (maskLow & ~(bit(SIGKILL) | bit(SIGSTOP))) >>> 0 : this.#blocked,
+        ...((flags & SPAWN.SETSIGMASK ? maskHigh : this.#blockedHigh) ? { blockedHigh: (flags & SPAWN.SETSIGMASK ? maskHigh : this.#blockedHigh) >>> 0 } : {}),
+        ...(this.#nice ? { nice: this.#nice } : {}),
         ...(this.#limitsChanged() ? { limits: [...this.#limits].map(([res, [soft, hard]]): [number, string, string] => [res, String(soft), String(hard)]) } : {}),
         ...(ctty ? { ctty: files.indexOf(ctty) } : {}),
         files: files.map((f) => (f.lock ? { ...this.#describe(f), lock: handleOf(f.lock) } : this.#describe(f))),
@@ -2514,6 +2645,9 @@ export class Posix {
     const sent = this.#highSent;
     if (sent[0] === (caughtHigh | 0) && sent[1] === (ignoredHigh | 0) && sent[2] === (blockedHigh | 0)) return;
     sent[0] = caughtHigh; sent[1] = ignoredHigh; sent[2] = blockedHigh;
+    // Once it has used them, every change is told: else the C library's blocking of all signals around raise() and the
+    // like, not told, would tell the kernel "none blocked", and a real-time signal the program blocks would end it.
+    if (caughtHigh | ignoredHigh | blockedHigh) this.#highUsed = true;
     this.#o.process.setHighSignals(caughtHigh >>> 0, ignoredHigh >>> 0, blockedHigh >>> 0);
   }
 
@@ -2563,7 +2697,12 @@ export class Posix {
         const q = this.#o.process.takeHighSignal(~this.#blockedHigh >>> 0);
         // (No freeze is due: a mark left by one is cleared, so that no parked thread looks again for nothing; read
         // before asking, it cannot be the mark of a freeze begun after.)
-        if (!q) { if (mark) this.#group?.thawed(mark); return outcome; }
+        if (!q) {
+          if (mark) this.#group?.thawed(mark);
+          // (With threads: one this thread blocks waits for another that does not, which must still see bit 31, taken here.)
+          if (this.#group && this.#o.process.highPending() !== 0) { Atomics.or(this.#o.signals, SIGNAL_WORD, RT_WAITING); Atomics.notify(this.#o.signals, SIGNAL_WORD); }
+          return outcome;
+        }
         // A freeze: taken only at a call whose handlers the program runs itself, with nothing but its
         // own frames on the stack, and left for the next such call otherwise. The call is made again after it.
         if (q.signal === 0) {
@@ -2584,11 +2723,8 @@ export class Posix {
           return "restart";
         }
         sig = q.signal;
-        origin = { code: q.pid === 0 ? SI.KERNEL : q.queued ? SI.QUEUE : SI.USER, pid: q.pid, ...(q.queued ? { value: q.value } : {}) };
-      } else {
-        origin = this.#origin.get(sig);
-        this.#origin.delete(sig);
-      }
+        origin = this.#timerOrigin(q);
+      } else origin = this.#takenOrigin(sig);
       const action = this.#actions.get(sig);
       if (!action || action.handler === SIG_DFL) {
         // It was only waiting because it was blocked. Have the kernel apply the default action.
@@ -2865,6 +3001,9 @@ export class Posix {
     const v = this.#view();
     const set = v.getUint32(setPtr, true) & ~(bit(SIGKILL) | bit(SIGSTOP) | RT_WAITING);
     const setHigh = v.getUint32(setPtr + 4, true);
+    // (Signal 32, SIGTIMER, is the process's word's bit 31, the kernel's; with threads, one sent to this thread is its own:
+    // musl's SIGEV_THREAD helper waits for it.)
+    const own32 = this.#group ? v.getUint32(setPtr, true) & RT_WAITING : 0;
     // (Waiting for a real-time signal makes the kernel keep those blocked from now on: see #reportSignals.)
     if (setHigh && !this.#highUsed) { this.#highUsed = true; this.#reportSignals(); }
     let deadline = Infinity;
@@ -2873,27 +3012,31 @@ export class Posix {
       if (sec < 0n || nsec < 0n || nsec >= 1_000_000_000n) return -E.INVAL;
       deadline = performance.now() + Number(sec) * 1000 + Number(nsec) / 1e6;
     }
-    return this.#sigwait(set, setHigh, info, deadline);
+    return this.#sigwait(set, setHigh, info, deadline, own32);
   }
 
   /** sigtimedwait's taking and waiting, for it and a signalfd's read: a signal of the sets, its siginfo_t at `info` (if not 0); -EAGAIN at `deadline`, -EINTR if a handler ran. */
-  #sigwait(set: number, setHigh: number, info: number, deadline: number): number {
+  #sigwait(set: number, setHigh: number, info: number, deadline: number, own32 = 0): number {
     for (;;) {
+      // (With threads, the timers as the process has them now: another thread may have set one since this call began.)
+      if (this.#group) this.#fresh();
       this.#tick();
       const seen = Atomics.load(this.#o.signals, SIGNAL_WORD);
       // (With threads: this thread's own first, then the process's, each taken so that one thread has it.)
-      const hit = this.#group ? this.#claimFrom(set) : (seen & set) >>> 0;
+      const hit = this.#group ? this.#claimFrom(set, own32, setHigh) : (seen & set) >>> 0;
       if (hit) {
         const sig = this.#group ? hit : 32 - Math.clz32(hit & -hit);
         if (!this.#group) Atomics.and(this.#o.signals, SIGNAL_WORD, ~bit(sig));
-        const origin = this.#origin.get(sig);
-        this.#origin.delete(sig);
+        // (With threads, where it came from as the process has it now: a timer of another thread's may have sent it.)
+        if (this.#group) this.#fresh();
+        const origin = this.#takenOrigin(sig);
         if (info) { this.#bytes(info, 128).fill(0); this.#signalInfo(info, sig, origin); }
         return sig;
       }
       const q = setHigh ? this.#o.process.takeHighSignal(setHigh) : undefined;
       if (q?.signal) {
-        if (info) { this.#bytes(info, 128).fill(0); this.#signalInfo(info, q.signal, { code: q.pid === 0 ? SI.KERNEL : q.queued ? SI.QUEUE : SI.USER, pid: q.pid, ...(q.queued ? { value: q.value } : {}) }); }
+        const origin = this.#timerOrigin(q);
+        if (info) { this.#bytes(info, 128).fill(0); this.#signalInfo(info, q.signal, origin); }
         return q.signal;
       }
       if (((seen & ~(this.#blocked & ~RT_WAITING)) !== 0 || (this.#group && this.#ownDue())) && this.#deliver() !== "none") {
@@ -2903,8 +3046,9 @@ export class Posix {
       const now = performance.now();
       if (now >= deadline) return -E.AGAIN;
       const until = Math.min(deadline, this.#nextWake());
-      // (A real-time signal that comes blocked changes no bit: the kernel's queue is looked at again every 50 ms, should its wake-up come just before this wait.)
-      this.#waitSignals(seen, Math.min(Math.max(until - now, 0), setHigh ? 50 : 60_000));
+      // (A real-time signal that comes blocked changes no bit: the kernel's queue is looked at again every 50 ms, should its wake-up come just before this wait.
+      // So is this thread's own SIGTIMER, which another thread posts blocked, so without waiting for this one to wake.)
+      this.#waitSignals(seen, Math.min(Math.max(until - now, 0), setHigh || own32 ? 50 : 60_000));
     }
   }
 
@@ -3094,13 +3238,62 @@ export class Posix {
       const clock = t.clock === "real" ? now : cpu < 0 ? (cpu = cpuTime() / 1000) : cpu;
       if (clock < t.at) continue;
       // An interval timer that went off more than once since it was last looked at counts the extra times as overruns.
+      let missed = 0;
       if (t.every > 0) {
-        const missed = Math.floor((clock - t.at) / t.every);
-        t.overrun = missed;
+        missed = Math.floor((clock - t.at) / t.every);
         t.at += (missed + 1) * t.every;
       } else t.at = 0;
-      if (!t.quiet) this.#raise(t.sig, id < 0 ? { code: SI.KERNEL, pid: 0 } : { code: SI.TIMER, pid: 0, value: t.value, timer: id });
+      if (t.quiet) { t.overrun = missed; continue; }
+      if (id < 0) { t.overrun = missed; this.#raise(t.sig, { code: SI.KERNEL, pid: 0 }); continue; }
+      // A real-time signal, or one for a thread, still waiting from before: this expiry is an overrun, not another signal.
+      if (t.queued !== undefined) { t.overrun += missed + 1; continue; }
+      t.overrun = missed;
+      const origin: Origin = { code: SI.TIMER, pid: 0, value: t.value, timer: id };
+      if (t.tid !== undefined && this.#group) {
+        // For one thread (SIGEV_THREAD_ID): where it came from is noted with the process's, and the signal is that thread's.
+        t.queued = ++this.#timerSends;
+        this.#origin.set(t.sig, origin);
+        if (this.#threadKill(t.tid, t.sig, true) !== 0) t.queued = undefined;
+      } else if (t.sig > 32) {
+        // A real-time signal: queued by the kernel as sigqueue's are, and known for the timer's when it is taken (#timerOrigin).
+        t.queued = ++this.#timerSends;
+        if (!this.#o.process.queueSignal(this.#o.pid, t.sig, t.value).ok) t.queued = undefined;
+      } else this.#raise(t.sig, origin);
     }
+  }
+
+  /**
+   * A real-time signal taken from the kernel's queue: a timer's, if this process sent it to itself with the value of one of
+   * its timers whose signal it is and that is waiting for it (the first sent first), and then that timer may send again.
+   * (A sigqueue to itself of the same signal and value while the timer's waits would be taken for the timer's.)
+   */
+  #timerOrigin(q: { signal: number; pid: number; value: number; queued: boolean }): Origin {
+    const sent: Origin = { code: q.pid === 0 ? SI.KERNEL : q.queued ? SI.QUEUE : SI.USER, pid: q.pid, ...(q.queued ? { value: q.value } : {}) };
+    if (!q.queued || q.pid !== this.#o.pid || this.#timers.size === 0) return sent;
+    let found: Origin = sent;
+    this.#perProcess(() => {
+      let best: [number, Timer] | null = null;
+      for (const [id, t] of this.#timers) if (id >= 0 && t.queued !== undefined && t.sig === q.signal && t.value === q.value && (!best || t.queued < best[1].queued!)) best = [id, t];
+      if (best) { best[1].queued = undefined; found = { code: SI.TIMER, pid: 0, value: q.value, timer: best[0] }; }
+    });
+    return found;
+  }
+
+  /** A signal for one thread taken, where it came from as noted: a timer's lets that timer send again. */
+  #takenOrigin(sig: number): Origin | undefined {
+    const origin = this.#origin.get(sig);
+    if (origin?.code === SI.TIMER && origin.timer !== undefined) {
+      this.#perProcess(() => { const t = this.#timers.get(origin.timer!); if (t) t.queued = undefined; this.#origin.delete(sig); });
+    } else this.#origin.delete(sig);
+    return origin;
+  }
+
+  /** Changes what is kept per process: with threads, under the thread group's lock (as #tick does). */
+  #perProcess(change: () => void): void {
+    if (!this.#group) { change(); return; }
+    if (!this.#holding) { this.#changeShared(SECTION.PROCESS, change); return; }
+    this.#holdMask |= 1 << SECTION.PROCESS;
+    change();
   }
 
   /** When the next timer that counts real time goes off (performance.now() terms), Infinity if none is set: a wait must end then. */
@@ -3182,10 +3375,13 @@ export class Posix {
       notify = v.getInt32(event + 8, true);
     }
     if (notify !== SIGEV_SIGNAL && notify !== SIGEV_NONE && notify !== SIGEV_THREAD_ID) return -E.INVAL;
-    // (Real-time signals cannot be sent: the kernel's set of pending signals holds 1 to 31.)
-    if (notify !== SIGEV_NONE && (sig < 1 || sig > 31)) return -E.INVAL;
+    // Signals 1 to 64; 32 (SIGTIMER) only for one thread, as musl's SIGEV_THREAD asks for its helper thread.
+    if (notify !== SIGEV_NONE && (sig < 1 || sig > 64 || (sig === 32 && notify !== SIGEV_THREAD_ID))) return -E.INVAL;
+    // SIGEV_THREAD_ID: a thread of this process (EINVAL for any other, as on Linux).
+    const tid = notify === SIGEV_THREAD_ID ? v.getInt32(event + 12, true) : 0;
+    if (notify === SIGEV_THREAD_ID && tid !== this.#tid && (!this.#group || this.#group.find(tid) < 0)) return -E.INVAL;
     if (id >= 256) return -E.AGAIN;
-    this.#timers.set(id, { clock: kind, clockId: clock, at: 0, every: 0, sig, value, overrun: 0, quiet: notify === SIGEV_NONE });
+    this.#timers.set(id, { clock: kind, clockId: clock, at: 0, every: 0, sig, value, overrun: 0, quiet: notify === SIGEV_NONE, ...(tid ? { tid } : {}) });
     v.setInt32(idPtr, id, true);
     return 0;
   }
@@ -3232,9 +3428,30 @@ export class Posix {
     return performance.timeOrigin + performance.now() - this.#o.boot;
   }
 
+  /**
+   * A processor-time clock id of clock_getcpuclockid or pthread_getcpuclockid (negative, as musl and Linux make them:
+   * the pid or tid, less one, negated, times 8, plus 2 for a process or 6 for a thread; pid 0 is the caller): its reading
+   * in nanoseconds, or EINVAL for a process or thread that is not there, or a thread of another process (as on Linux).
+   * Only these ids take the kernel's lists; the common clocks never come here.
+   */
+  #cpuClock(id: number): bigint | number {
+    const which = id & 3, thread = (id & 4) !== 0, who = -(id >> 3) - 1;
+    if (which === 3) return -E.INVAL;
+    if (thread) {
+      if (who === 0 || who === this.#tid) return BigInt(cpuTime()) * 1000n;
+      // (Another thread of this process: the time its own worker counted, as /proc/<pid>/task shows.)
+      const t = this.#group ? this.#o.process.listThreads(this.#o.pid).find((x) => x.tid === who) : undefined;
+      return t ? t.userTime * 1000n : -E.INVAL;
+    }
+    if (who === 0 || who === this.#o.pid) return this.#group ? this.#o.process.times().user * 1000n : BigInt(cpuTime()) * 1000n;
+    const p = this.#o.process.list().find((x) => x.pid === who);
+    return p ? p.userTime * 1000n : -E.INVAL;
+  }
+
   /** Sleeps until `deadline` (in performance.now() terms) or until a signal handler has run. */
   #sleepUntil(deadline: number): number {
     for (;;) {
+      if (this.#group) this.#fresh();
       this.#tick();
       const seen = Atomics.load(this.#o.signals, SIGNAL_WORD);
       if ((seen & ~this.#blocked) !== 0 || (this.#group && this.#ownDue())) {
@@ -3615,6 +3832,7 @@ export class Posix {
     if (request === FIOCLEX || request === FIONCLEX) { entry.cloexec = request === FIOCLEX; return 0; }
     if (request === FICLONE) return this.#clone(fd, arg);
     if (entry.file.dsp) return this.#dspIoctl(entry.file, request, arg);
+    if ((request & 0xff00) === 0x8900 && (entry.file.sock || entry.file.unix || entry.file.netlink)) return this.#ifIoctl(request, arg);
     if (entry.file.sock) {
       if (request !== FIONREAD) return -E.NOTTY;
       // (A WebSocket cannot say how long its next message is without taking it: none is counted.)
@@ -4649,7 +4867,8 @@ export class Posix {
     const r = ipc.queueOpen(this.#cstring(namePtr), create, (flags & O.EXCL) !== 0, mode & ~this.#umask & 0o777, maxmsg, msgsize, access !== O.WRONLY, access !== 0);
     if (!r.ok) return r.error === "too-long" ? -E.NAMETOOLONG : r.error === "invalid" && !create ? -E.INVAL : -IPC_ERRNO[r.error];
     const file = { ...this.#open(r.value, flags & (3 | O.NONBLOCK), "unknown", null), anon: "mqueue" as const };
-    return this.#install(fd, { cloexec: (flags & O.CLOEXEC) !== 0, file });
+    // (Always close-on-exec, as Linux's mq_open makes it.)
+    return this.#install(fd, { cloexec: true, file });
   }
 
   /** The open POSIX queue on `fd`, or an errno. */
@@ -4686,7 +4905,7 @@ export class Posix {
     return text.length;
   }
 
-  /** mq_notify: struct sigevent is { sigev_value, sigev_signo, sigev_notify }; SIGEV_SIGNAL (0) and SIGEV_NONE (1). (SIGEV_THREAD: musl asks for a netlink socket first, which is refused.) */
+  /** mq_notify: struct sigevent is { sigev_value, sigev_signo, sigev_notify }; SIGEV_SIGNAL (0) and SIGEV_NONE (1). (SIGEV_THREAD is EINVAL: musl's makes a netlink socket and a helper thread, then asks this with the socket, for a message no netlink socket here is sent.) */
   #mqNotify(fd: number, sev: number): number {
     const f = this.#mq(fd);
     if (typeof f === "number") return f;
@@ -5221,6 +5440,10 @@ export class Posix {
     const refused = mode & ~userBits(st.mode, st.dev, st.kind, undefined, this.#groups);
     if (refused && !(refused === 1 && this.#runsUnmarked(st, where))) return -E.ACCES;
     if (mode & W_OK && st.kind !== "character-device") {
+      // Where FileSwitch would refuse to change it by this path (a read-only mount; a read-only part of a confined
+      // program's reach), its stat says so (fs 0.10.0), as an open for writing would answer; else the filing system's own
+      // answer, kept by device.
+      if (st.readOnly) return -E.ROFS;
       let readOnly = this.#readOnly.get(st.dev);
       if (readOnly === undefined) {
         const opened = where.dir.openAt(where.rel, st.kind === "directory" ? FsOpenFlags.read | FsOpenFlags.directory : FsOpenFlags.read, 0);
@@ -5796,6 +6019,7 @@ export class Posix {
 
   #socket(domain: number, type: number, protocol: number): number {
     if (domain === AF_UNIX) return this.#unixSocket(type, protocol);
+    if (domain === AF_NETLINK) return this.#netlinkSocket(type, protocol);
     if (domain !== AF_INET && domain !== AF_INET6) return -E.AFNOSUPPORT;
     const base = type & 0xf;
     if (type & ~(0xf | O.NONBLOCK | O.CLOEXEC)) return -E.INVAL;
@@ -5817,6 +6041,119 @@ export class Posix {
     const fd = this.#lowestFd();
     this.#fds.set(fd, { file, cloexec: (type & O.CLOEXEC) !== 0 });
     return fd;
+  }
+
+  /** socket(AF_NETLINK): NETLINK_ROUTE only, raw or datagram (see Netlink). */
+  #netlinkSocket(type: number, protocol: number): number {
+    if (type & ~(0xf | O.NONBLOCK | O.CLOEXEC)) return -E.INVAL;
+    if ((type & 0xf) !== SOCK_RAW && (type & 0xf) !== SOCK_DGRAM) return -E.SOCKTNOSUPPORT;
+    if (protocol !== 0) return -E.PROTONOSUPPORT;
+    const fd = this.#newFd();
+    if (fd < 0) return -E.MFILE;
+    const nl: Netlink = { replies: [], port: this.#o.pid };
+    return this.#install(fd, { cloexec: (type & O.CLOEXEC) !== 0, file: { ...this.#open(netlinkDesc(nl), O.RDWR | (type & O.NONBLOCK), "socket", null), virtual: true, netlink: nl } });
+  }
+
+  /** The socket calls on a netlink socket: sends answered at once, receives of those answers; its address is struct sockaddr_nl. */
+  #netlinkCall(n: number, nl: Netlink, b: number, c: number, d: number, e: number, f: number): number {
+    const v = this.#view();
+    const putAddr = (addr: number, lenPtr: number, port: number) => {
+      if (!addr || !lenPtr) return;
+      const out = new Uint8Array(12), ov = new DataView(out.buffer);
+      ov.setUint16(0, AF_NETLINK, true); ov.setUint32(4, port, true);
+      const n2 = Math.min(v.getUint32(lenPtr, true), 12);
+      this.#bytes(addr, n2).set(out.subarray(0, n2));
+      v.setUint32(lenPtr, 12, true);
+    };
+    const take = (flags: number): Uint8Array | number => {
+      const r = flags & MSG.PEEK ? nl.replies[0] : nl.replies.shift();
+      return r ?? -E.AGAIN;
+    };
+    switch (n) {
+      case SYS.bind: case SYS.connect: return b && c >= 2 && v.getUint16(b, true) === AF_NETLINK ? 0 : -E.INVAL;
+      case SYS.getsockname: putAddr(b, c, nl.port); return 0;
+      case SYS.getpeername: putAddr(b, c, 0); return 0;
+      case SYS.sendto: return netlinkReply(nl, this.#bytes(b, c).slice());
+      case SYS.sendmsg: return netlinkReply(nl, concat(this.#msg(b).iov.map((io) => this.#bytes(io.ptr, io.len))));
+      case SYS.recvfrom: {
+        const r = take(d);
+        if (typeof r === "number") return r;
+        this.#bytes(b, Math.min(c, r.length)).set(r.subarray(0, c));
+        putAddr(e, f, 0);
+        return d & MSG.TRUNC ? r.length : Math.min(c, r.length);
+      }
+      case SYS.recvmsg: {
+        const m = this.#msg(b);
+        const total = m.iov.reduce((s2, io) => s2 + io.len, 0);
+        const r = take(c);
+        if (typeof r === "number") return r;
+        let at = 0;
+        for (const io of m.iov) { const k = Math.min(io.len, r.length - at); if (k <= 0) break; this.#bytes(io.ptr, k).set(r.subarray(at, at + k)); at += k; }
+        if (m.name) putAddr(m.name, b + 4, 0); else v.setUint32(b + 4, 0, true);
+        v.setUint32(b + 20, 0, true);
+        v.setInt32(b + 24, r.length > total ? MSG.TRUNC : 0, true);
+        return c & MSG.TRUNC ? r.length : Math.min(total, r.length);
+      }
+      case SYS.setsockopt: return 0;
+      case SYS.getsockopt: return -E.NOPROTOOPT;
+      case SYS.shutdown: return 0;
+      default: return -E.OPNOTSUPP;
+    }
+  }
+
+  /**
+   * The SIOCGIF* ioctls, on any socket (musl's if_nametoindex opens an AF_UNIX one), from INTERFACES. struct ifreq on
+   * wasm32: the name (16 bytes), then a union of 16 (a sockaddr, an int, a short).
+   */
+  #ifIoctl(request: number, arg: number): number {
+    const v = this.#view();
+    const SIOC = { GIFNAME: 0x8910, GIFCONF: 0x8912, GIFFLAGS: 0x8913, GIFADDR: 0x8915, GIFNETMASK: 0x891b, GIFMTU: 0x8921, GIFINDEX: 0x8933 };
+    if (request === SIOC.GIFCONF) {
+      // struct ifconf { int len; char *buf }: one ifreq per IPv4 address; a null buffer asks only for the length.
+      const list = IF_ADDRESSES.filter((a) => a.family === AF_INET);
+      const room = v.getInt32(arg, true), buf = v.getUint32(arg + 4, true);
+      if (!buf) { v.setInt32(arg, list.length * 32, true); return 0; }
+      let n = 0;
+      for (const a of list) {
+        if ((n + 1) * 32 > room) break;
+        const req = this.#bytes(buf + n * 32, 32);
+        req.fill(0);
+        req.set(new TextEncoder().encode(INTERFACES.find((i) => i.index === a.index)!.name));
+        v.setUint16(buf + n * 32 + 16, AF_INET, true);
+        req.set(a.address, 20);
+        n++;
+      }
+      v.setInt32(arg, n * 32, true);
+      return 0;
+    }
+    if (!Object.values(SIOC).includes(request)) return -E.NOTTY;
+    if (request === SIOC.GIFNAME) {
+      const i = INTERFACES.find((x) => x.index === v.getInt32(arg + 16, true));
+      if (!i) return -E.NODEV;
+      const name = this.#bytes(arg, 16);
+      name.fill(0);
+      name.set(new TextEncoder().encode(i.name));
+      return 0;
+    }
+    const raw = this.#bytes(arg, 16);
+    const end = raw.indexOf(0);
+    const i = INTERFACES.find((x) => x.name === new TextDecoder().decode(raw.subarray(0, end < 0 ? 16 : end)));
+    if (!i) return -E.NODEV;
+    const field = this.#bytes(arg + 16, 16);
+    switch (request) {
+      case SIOC.GIFINDEX: v.setInt32(arg + 16, i.index, true); return 0;
+      case SIOC.GIFFLAGS: v.setUint16(arg + 16, i.flags, true); return 0;
+      case SIOC.GIFMTU: v.setInt32(arg + 16, i.mtu, true); return 0;
+      default: {
+        const a = IF_ADDRESSES.find((x) => x.index === i.index && x.family === AF_INET);
+        if (!a) return -E.ADDRNOTAVAIL;
+        field.fill(0);
+        v.setUint16(arg + 16, AF_INET, true);
+        if (request === SIOC.GIFADDR) field.set(a.address, 4);
+        else field.set([0, 1, 2, 3].map((k) => (0xff << (8 - Math.min(8, Math.max(0, a.prefix - k * 8)))) & 0xff), 4);
+        return 0;
+      }
+    }
   }
 
   /** A socket address from the program's memory: sockaddr_in or sockaddr_in6 (or AF_UNSPEC). */
@@ -6178,6 +6515,8 @@ export class Posix {
 
   #sockCall(n: number, a: number, b: number, c: number, d: number, e: number, f: number): number {
     if (n !== SYS.socket && n !== SYS.socketpair && this.#fds.get(a)?.file.unix) return this.#unixCall(n, a, b, c, d, e, f);
+    const nl = n !== SYS.socket && n !== SYS.socketpair ? this.#fds.get(a)?.file.netlink : undefined;
+    if (nl) return this.#netlinkCall(n, nl, b, c, d, e, f);
     switch (n) {
       case SYS.socket: return this.#socket(a, b, c);
       case SYS.socketpair: return this.#socketpair(a, b, c, d);
@@ -7051,8 +7390,9 @@ export class Posix {
 
   /**
    * mremap: shrinking gives back the end; growing takes the memory after it if that is free, or
-   * with MREMAP_MAYMOVE copies it to a new place. A mapped file is not made larger (ENOMEM): it
-   * would have to be read again. MREMAP_FIXED and MREMAP_DONTUNMAP are EINVAL.
+   * with MREMAP_MAYMOVE copies it to a new place. A mapped file grows too, as a whole mapping: the
+   * new part is read from the file (Python's mmap.resize: ftruncate, then mremap). MREMAP_FIXED and
+   * MREMAP_DONTUNMAP are EINVAL.
    */
   #mremap(old: number, oldLen: number, newLen: number, flags: number): number {
     const MAYMOVE = 1;
@@ -7063,21 +7403,52 @@ export class Posix {
       if (to < from) this.#munmap(old + to, from - to);
       return old;
     }
-    if (this.#maps.some((m) => m.at < old + from && m.at + m.len > old)) return -E.NOMEM;
+    // A mapped file grows as a whole mapping: the part of one, or several, is not done (ENOMEM).
+    const mapped = this.#maps.filter((m) => m.at < old + from && m.at + m.len > old);
+    const m = mapped[0];
+    if (m && (mapped.length > 1 || m.at !== old || m.len !== from)) return -E.NOMEM;
+    // (With threads, a shared mapping's snapshot is in the program's memory: its larger place is found first.)
+    const snapPlace = m?.snapAt ? this.#mmap(to) : 0;
+    if (snapPlace < 0) return -E.NOMEM;
+    // (Taken out of the list meanwhile, so that giving back its old place below writes nothing back and ends nothing.)
+    if (m) this.#maps.splice(this.#maps.indexOf(m), 1);
     const lo = old + from, hi = old + to, top = this.#memory.buffer.byteLength;
+    let at = -E.NOMEM;
     if (lo <= top && this.#isFree(lo, Math.min(hi, top))) {
+      at = old;
       if (hi > top) {
-        try { this.#memory.grow((hi - top) / PAGE); } catch { return -E.NOMEM; }
+        try { this.#memory.grow((hi - top) / PAGE); } catch { at = -E.NOMEM; }
       }
-      this.#takeFree(lo, Math.min(hi, top));
-      this.#bytes(lo, to - from).fill(0);
-      return old;
+      if (at === old) {
+        this.#takeFree(lo, Math.min(hi, top));
+        this.#bytes(lo, to - from).fill(0);
+      }
+    } else if (flags & MAYMOVE) {
+      at = this.#mmap(to);
+      if (at >= 0) {
+        this.#bytes(at, from).set(this.#bytes(old, from));
+        this.#munmap(old, from);
+      }
     }
-    if (!(flags & MAYMOVE)) return -E.NOMEM;
-    const at = this.#mmap(to);
-    if (at < 0) return at;
-    this.#bytes(at, from).set(this.#bytes(old, from));
-    this.#munmap(old, from);
+    if (m) {
+      this.#maps.push(m);
+      if (at >= 0) {
+        // The new part is the file's bytes that follow (zeros past its end), and a shared mapping's snapshot grows with it.
+        const read = this.#readInto(m.file, m.offset + BigInt(from), at + from, to - from);
+        m.at = at; m.len = to;
+        if (m.snap) {
+          const was = m.snap, wasAt = m.snapAt;
+          if (wasAt) {
+            m.snapAt = snapPlace; m.snap = this.#bytes(snapPlace, to);
+            m.snap.set(this.#bytes(wasAt, from));
+            this.#munmap(wasAt, from);
+          } else { m.snap = new Uint8Array(to); m.snap.set(was); }
+          m.snap.set(this.#bytes(at + from, to - from), from);
+        }
+        if (read < 0) return read;
+      }
+    }
+    if (at < 0 && snapPlace > 0) this.#munmap(snapPlace, to);
     return at;
   }
 
@@ -7225,18 +7596,21 @@ export class Posix {
     } catch { /* (a list that leads outside memory) */ }
   }
 
-  /** tkill and tgkill with threads: a signal for one thread of this process, or for another process if `tid` is none of them. */
-  #threadKill(tid: number, sig: number): number {
+  /**
+   * tkill and tgkill with threads: a signal for one thread of this process, or for another process if `tid` is none of them.
+   * `timer`: a timer's (SIGEV_THREAD_ID), where it came from noted already; for this process's threads only.
+   */
+  #threadKill(tid: number, sig: number, timer = false): number {
     if (sig < 0 || sig > 64) return -E.INVAL;
     const g = this.#group!;
     const slot = tid === this.#tid ? this.#slot : tid > 0 ? g.find(tid) : -1;
     if (slot < 0) {
-      if (sig === 32) return -E.SRCH;
+      if (sig === 32 || timer) return -E.SRCH;
       const r = this.#o.process.kill(tid, sig);
       return r.ok ? 0 : r.error === "not-found" ? -E.SRCH : r.error === "busy" ? -E.AGAIN : -E.INVAL;
     }
     if (sig === 0) return 0;
-    if (slot === this.#slot) this.#origin.set(sig, { code: SI.TKILL, pid: this.#o.pid });
+    if (slot === this.#slot && !timer) this.#origin.set(sig, { code: SI.TKILL, pid: this.#o.pid });
     const action = this.#actions.get(sig);
     if (action?.handler === SIG_IGN && sig !== SIGKILL && sig !== SIGSTOP) return 0;
     const [blocked, blockedHigh] = slot === this.#slot ? [this.#blocked, this.#blockedHigh] : g.mask(slot);
@@ -7555,12 +7929,14 @@ export class Posix {
   }
 
   /** As #claim, for sigtimedwait: a signal of `set` (blocked, so not delivered), this thread's own first; 0 if none. */
-  #claimFrom(set: number): number {
+  #claimFrom(set: number, own32 = 0, setHigh = 0): number {
     const g = this.#group!;
     for (;;) {
-      const own = (g.pending(this.#slot)[0] & set) >>> 0;
-      if (own) {
-        const sig = 32 - Math.clz32(own & -own);
+      const [pending, pendingHigh] = g.pending(this.#slot);
+      const own = (pending & (set | own32)) >>> 0, ownHigh = (pendingHigh & setHigh) >>> 0;
+      if (own || ownHigh) {
+        // (A real-time signal for this thread alone, pthread_kill's or a timer's, as well as one for the process in the kernel's queue.)
+        const sig = own ? 32 - Math.clz32(own & -own) : 64 - Math.clz32(ownHigh & -ownHigh);
         if (g.take(this.#slot, sig)) return sig;
         continue;
       }
@@ -8121,12 +8497,20 @@ export class Posix {
       case SYS.clock_settime64: return -E.PERM; // as for any user who is not root: the clock is the browser's
       case SYS.clock_getres_time64: {
         // The resolution of a reading: what Date.now gives for the time of day, microseconds for the rest.
-        if (a < 0 || a > 11 || a === 10) return -E.INVAL;
+        if (a < 0) { const t = this.#cpuClock(a); if (typeof t === "number") return t; } // (a process's or thread's processor time: it must be there)
+        else if (a > 11 || a === 10) return -E.INVAL;
         if (b) { v().setBigInt64(b, 0n, true); v().setBigInt64(b + 8, a === 0 || a === 5 || a === 8 ? 1_000_000n : 1_000n, true); }
         return 0;
       }
       case SYS.clock_gettime64: {
-        if (a < 0 || a > 11 || a === 10) return -E.INVAL;
+        if (a < 0) {
+          const t = this.#cpuClock(a);
+          if (typeof t === "number") return t;
+          v().setBigInt64(b, t / 1_000_000_000n, true);
+          v().setBigInt64(b + 8, t % 1_000_000_000n, true);
+          return 0;
+        }
+        if (a > 11 || a === 10) return -E.INVAL;
         // 0, 5, 8 and 11 are the time of day (TAI as UTC: no leap seconds are kept); 2 and 3 the processor time of the
         // process and of its (one) thread, which it measures itself (packages/abi/src/ring.ts); the rest count from when
         // the system started, boot time (7, 9) with the time this process spent frozen added (0 if it never was).

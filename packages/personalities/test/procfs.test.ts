@@ -21,7 +21,7 @@ beforeAll(async () => {
   };
   for (const name of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", out);
   pythonFiles(files);
-  s = await bootStack(files, {}, { mounts: "/=memfs /home=ramfs /tmp=tmpfs /dev=devfs /proc=procfs", volumes: "memfs ramfs=64m tmpfs=16m" });
+  s = await bootStack(files, {}, { mounts: "/=memfs /home=ramfs /tmp=tmpfs /dev=devfs /proc=procfs", volumes: "memfs=4g ramfs=64m tmpfs=16m" });
   await s.root.createDirAtAsync("etc", 0o755);
   // A confined personality of the test's own: bash marked as its program, as a confined personality's recipe marks its program.
   const put = async (path: string, bytes: Uint8Array, mode = 0o644) => {
@@ -201,18 +201,18 @@ describe("a confined program", () => {
       "sleep 5 & outside=$!",
       "cp /bin/cat /home/cat2",
       `/bin/cbash -c 'cat /home/mine; cat /etc/secret; cat /home/../etc/secret; cat /home/link; cat /proc/'$outside'/status; cat /proc/self/status;
-        echo x > /home/ro/new; echo y > /home/new && cat /home/new; /bin/grep x /home/mine; /home/cat2 /home/mine;
+        test -w /home/ro || echo ro not writable; test -w /home/mine && echo mine writable; echo x > /home/ro/new; echo y > /home/new && cat /home/new; /bin/grep x /home/mine; /home/cat2 /home/mine;
         kill -0 '$outside' || echo no signal; kill -0 $$ && echo own signal; cd /; echo /*' 2>&1`,
       "kill $outside",
     ].join("\n"));
     const gone = (path: string) => `cat: ${path}: No such file or directory`;
     expect(held.split("\n")).toEqual([
       "mine", gone("/etc/secret"), gone("/home/../etc/secret"), gone("/home/link"), expect.stringMatching(/^cat: \/proc\/\d+\/status: No such file/), gone("/proc/self/status"),
-      "/bin/cbash: line 2: /home/ro/new: Read-only file system", "y", "/bin/cbash: line 2: /bin/grep: No such file or directory",
+      "ro not writable", "mine writable", "/bin/cbash: line 2: /home/ro/new: Read-only file system", "y", "/bin/cbash: line 2: /bin/grep: No such file or directory",
       "/bin/cbash: line 2: /home/cat2: Permission denied", expect.stringMatching(/kill: \(\d+\) - No such process$/), "no signal", "own signal", "/bin /dev /home", "",
     ]);
     // The same, unconfined.
-    expect(await bash("cat /etc/secret /home/link; echo x > /home/ro/new && cat /home/ro/new")).toBe("secret\nsecret\nx\n");
+    expect(await bash("cat /etc/secret /home/link; test -w /home/ro && echo ro writable; echo x > /home/ro/new && cat /home/ro/new")).toBe("secret\nsecret\nro writable\nx\n");
   }, 60_000);
 
   it("may not change /home/!Boot by any spelling, link or rename, nor see its sessions and Recovery; sees and signals only its own tree; opens no other terminal", async () => {
@@ -229,13 +229,13 @@ describe("a confined program", () => {
       "/bin/cbash2 -c 'sleep 20' & other=$!",
       "/bin/python -c 'import os,time; m,s=os.openpty(); print(os.ttyname(s), flush=True); time.sleep(20)' > /tmp/pty.txt 2>&1 & py=$!",
       "for i in $(seq 1 50); do [ -s /tmp/pty.txt ] && break; sleep 0.2; done; pty=$(cat /tmp/pty.txt)",
-      `/bin/cbash2 -c 'echo x > "/home/!Boot/!Run"; echo x > "/home/!BOOT/new"; echo x > /home/bootlink/new2; mv "/home/!Boot" /home/b2; ls -A "/home/!Boot"; cat "/home/!Boot/Recovery/doc";
+      `/bin/cbash2 -c 'test -w "/home/!Boot/!Run" || echo not writable; test -w "/home/!Boot" || echo nor its directory; echo x > "/home/!Boot/!Run"; echo x > "/home/!BOOT/new"; echo x > /home/bootlink/new2; mv "/home/!Boot" /home/b2; ls -A "/home/!Boot"; cat "/home/!Boot/Recovery/doc";
         sleep 20 & mine=$!; kill -0 $mine && echo own child; test -d /proc/$mine && echo its own in /proc; kill -0 '$other' || echo not the other; test -d /proc/'$other' || echo nor in /proc;
         timeout 2 cat '"$pty"'; ls /dev/pts; kill $mine' 2>&1`,
       "ls $pty; kill $other $py",
     ].join("\n"));
     expect(held.split("\n")).toEqual([
-      expect.stringMatching(/!Boot\/!Run: Read-only file system$/), expect.stringMatching(/!BOOT\/new: Read-only file system$/), expect.stringMatching(/bootlink\/new2: Read-only file system$/),
+      "not writable", "nor its directory", expect.stringMatching(/!Boot\/!Run: Read-only file system$/), expect.stringMatching(/!BOOT\/new: Read-only file system$/), expect.stringMatching(/bootlink\/new2: Read-only file system$/),
       expect.stringMatching(/^mv: cannot move .*Read-only file system$/), "'!Run'", expect.stringMatching(/^cat: .*Recovery\/doc.*: No such file or directory$/),
       "own child", "its own in /proc", expect.stringMatching(/kill: \(\d+\) - No such process$/), "not the other", "nor in /proc",
       expect.stringMatching(/^cat: \/dev\/pts\/\d+: No such file or directory$/), expect.stringMatching(/^\/dev\/pts\/\d+$/), "",

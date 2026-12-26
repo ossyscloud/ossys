@@ -163,7 +163,7 @@
   "status": "pass",
   "class": "c",
   "step": "NOT IN THE PLAN",
-  "note": "listen/accept on loopback now work (ADR 0080); what still fails is UDP to the machine's own address (sendto: Network is down)"
+  "note": "passes as of the 27 Dec 2026 run (it failed because UDP to the machine's own address was ENETDOWN, after listen/accept on loopback came with ADR 0080)"
  },
  "functional/spawn": {
   "status": "pass",
@@ -1761,6 +1761,9 @@
  "sweep/ipc": {
   "status": "pass"
  },
+ "sweep/ipc#ipc/mq-closed-by-exec": {
+  "status": "pass"
+ },
  "sweep/ipc#ipc/mq-nonblock-EAGAIN": {
   "status": "pass"
  },
@@ -1785,6 +1788,9 @@
  "sweep/ipc#ipc/mq_notify-after-owners-exit": {
   "status": "pass"
  },
+ "sweep/ipc#ipc/mq_notify-dropped-at-exec": {
+  "status": "pass"
+ },
  "sweep/ipc#ipc/mq_notify-signal": {
   "status": "pass"
  },
@@ -1792,6 +1798,9 @@
   "status": "pass"
  },
  "sweep/ipc#ipc/mq_open-EXCL-EEXIST": {
+  "status": "pass"
+ },
+ "sweep/ipc#ipc/mq_open-cloexec": {
   "status": "pass"
  },
  "sweep/ipc#ipc/mq_receive-short-EMSGSIZE": {
@@ -1918,6 +1927,12 @@
   "step": "6",
   "note": "memory-mapped files, MAP_FIXED, mremap, mlock"
  },
+ "sweep/mem#mem/mremap-grow-file-MAYMOVE": {
+  "status": "pass"
+ },
+ "sweep/mem#mem/mremap-grown-file-writes-back": {
+  "status": "pass"
+ },
  "sweep/mem#mem/munmap-part": {
   "status": "pass"
  },
@@ -1934,6 +1949,9 @@
   "status": "pass"
  },
  "sweep/proc": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/alarm-survives-exec": {
   "status": "pass"
  },
  "sweep/proc#exec/cloexec-closed-and-env": {
@@ -1954,6 +1972,12 @@
  "sweep/proc#exec/execlp-PATH-search": {
   "status": "pass"
  },
+ "sweep/proc#exec/nice-survives-exec": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/nice-survives-fork": {
+  "status": "pass"
+ },
  "sweep/proc#exec/popen": {
   "status": "pass",
   "note": "passes since 29 Nov 2026 (it failed because: posix_spawn returns ENOSYS; popen and system are built on it)"
@@ -1961,6 +1985,18 @@
  "sweep/proc#exec/posix_spawn": {
   "status": "pass",
   "note": "passes since 29 Nov 2026 (it failed because: posix_spawn returns ENOSYS; popen and system are built on it)"
+ },
+ "sweep/proc#exec/realtime-mask-and-pending-survive-exec": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/setitimer-survives-exec": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/sigaltstack-cleared-by-exec": {
+  "status": "pass"
+ },
+ "sweep/proc#exec/sigaltstack-survives-fork": {
+  "status": "pass"
  },
  "sweep/proc#exec/signal-dispositions-across-exec": {
   "status": "pass"
@@ -2314,6 +2350,9 @@
  "sweep/proc#signal/no-SA_RESTART-EINTR": {
   "status": "pass"
  },
+ "sweep/proc#signal/real-time-blocked-raise-stays-pending": {
+  "status": "pass"
+ },
  "sweep/proc#signal/real-time-lowest-first": {
   "status": "pass"
  },
@@ -2562,6 +2601,9 @@
  "sweep/sys#net/MSG_PEEK-unix-stream": {
   "status": "pass"
  },
+ "sweep/sys#net/SIOCGIFFLAGS-lo": {
+  "status": "pass"
+ },
  "sweep/sys#net/bind-AF_UNIX-dgram": {
   "status": "pass"
  },
@@ -2574,10 +2616,22 @@
  "sweep/sys#net/gethostbyname-localhost": {
   "status": "pass"
  },
+ "sweep/sys#net/getifaddrs-loopback": {
+  "status": "pass"
+ },
  "sweep/sys#net/getprotobyname-tcp": {
   "status": "pass"
  },
  "sweep/sys#net/getservbyname-http": {
+  "status": "pass"
+ },
+ "sweep/sys#net/if_indextoname-1": {
+  "status": "pass"
+ },
+ "sweep/sys#net/if_nameindex-lo": {
+  "status": "pass"
+ },
+ "sweep/sys#net/if_nametoindex-lo": {
   "status": "pass"
  },
  "sweep/sys#net/inet_pton": {
@@ -2589,10 +2643,16 @@
   "step": "NOT IN THE PLAN",
   "note": "passes since loopback TCP (ADR 0080; it failed because: listen and accept are refused (outgoing connections only))"
  },
+ "sweep/sys#net/proc-net-dev-lo": {
+  "status": "pass"
+ },
  "sweep/sys#net/sendto-AF_UNIX-dgram": {
   "status": "pass"
  },
- "sweep/sys#net/socket-AF_NETLINK-refused-cleanly": {
+ "sweep/sys#net/socket-AF_NETLINK-other-protocol-refused": {
+  "status": "pass"
+ },
+ "sweep/sys#net/socket-AF_NETLINK-route": {
   "status": "pass"
  },
  "sweep/sys#net/socket-AF_UNIX-dgram": {
@@ -2821,6 +2881,15 @@
  "sweep/time#time/clock()": {
   "status": "pass"
  },
+ "sweep/time#time/clock_getcpuclockid-no-such-ESRCH": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getcpuclockid-other-process": {
+  "status": "pass"
+ },
+ "sweep/time#time/clock_getcpuclockid-self-reads": {
+  "status": "pass"
+ },
  "sweep/time#time/clock_getres-BOOTTIME": {
   "status": "pass"
  },
@@ -2959,6 +3028,9 @@
  "sweep/time#time/nanosleep-negative-EINVAL": {
   "status": "pass"
  },
+ "sweep/time#time/pthread_getcpuclockid-reads": {
+  "status": "pass"
+ },
  "sweep/time#time/realtime-alarm-is-the-time-of-day": {
   "status": "pass"
  },
@@ -3001,7 +3073,16 @@
  "sweep/time#time/sleep-1s": {
   "status": "pass"
  },
+ "sweep/time#time/timer-real-time-fires-once-SI_TIMER": {
+  "status": "pass"
+ },
+ "sweep/time#time/timer-real-time-overrun": {
+  "status": "pass"
+ },
  "sweep/time#time/timer_create-SIGEV_SIGNAL": {
+  "status": "pass"
+ },
+ "sweep/time#time/timer_create-SIGRTMIN": {
   "status": "pass"
  },
  "sweep/time#time/timer_settime-fires": {
@@ -3032,6 +3113,30 @@
   "status": "pass"
  },
  "sweep/time#time/usleep-1ms-took": {
+  "status": "pass"
+ },
+ "sweep/timer": {
+  "status": "pass"
+ },
+ "sweep/timer#thread-signal/pthread_kill-real-time-sigtimedwait": {
+  "status": "pass"
+ },
+ "sweep/timer#timer/SIGEV_THREAD-runs-on-a-thread": {
+  "status": "pass"
+ },
+ "sweep/timer#timer/SIGEV_THREAD-timer_delete-stops-it": {
+  "status": "pass"
+ },
+ "sweep/timer#timer/timer-SIGEV_THREAD_ID-not-ours-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/timer#timer/timer-SIGEV_THREAD_ID-real-time": {
+  "status": "pass"
+ },
+ "sweep/timer#timer/timer-real-time-with-threads": {
+  "status": "pass"
+ },
+ "sweep/timer#timer/timer_create-SIGEV_THREAD": {
   "status": "pass"
  }
 }

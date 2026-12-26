@@ -7,6 +7,8 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <net/if.h>
+#include <ifaddrs.h>
 #include <pwd.h>
 #include <grp.h>
 #include <poll.h>
@@ -62,7 +64,24 @@ int main(void) {
       PROBE("sendto-AF_UNIX-dgram", n0 == 5 && n1 == 5 && n2 == 5 && !memcmp(dg, "dgram", 5) && !strcmp(from.sun_path, "/tmp/sw-dg2"), "sent %d peek %d got %d from %s errno %d", n0, n1, n2, n2 > 0 ? from.sun_path : "-", errno);
       close(d1); close(d2); unlink("/tmp/sw-dg"); unlink("/tmp/sw-dg2"); }
     s = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP); NOTE("socket-raw", "fd %d errno %d", s, errno);
-    s = socket(AF_NETLINK, SOCK_RAW, 0); PROBE("socket-AF_NETLINK-refused-cleanly", s < 0 && (errno == EAFNOSUPPORT || errno == EPROTONOSUPPORT), "fd %d errno %d", s, errno);
+    s = socket(AF_NETLINK, SOCK_RAW, 0); PROBE("socket-AF_NETLINK-route", s >= 0, "fd %d errno %d", s, errno); if (s >= 0) close(s);
+    s = socket(AF_NETLINK, SOCK_RAW, 9); PROBE("socket-AF_NETLINK-other-protocol-refused", s < 0 && errno == EPROTONOSUPPORT, "fd %d errno %d", s, errno);
+    { /* network interfaces: loopback, through netlink (getifaddrs, if_nameindex) and SIOCGIF* (if_nametoindex) */
+      struct ifaddrs *ifa; int v4 = 0, v6 = 0, link = 0; r = getifaddrs(&ifa);
+      if (r == 0) { for (struct ifaddrs *p = ifa; p; p = p->ifa_next) if (!strcmp(p->ifa_name, "lo") && p->ifa_addr) {
+          if (p->ifa_addr->sa_family == AF_INET) v4 = ((struct sockaddr_in *)p->ifa_addr)->sin_addr.s_addr == htonl(INADDR_LOOPBACK) && (p->ifa_flags & IFF_LOOPBACK);
+          if (p->ifa_addr->sa_family == AF_INET6) v6 = IN6_IS_ADDR_LOOPBACK(&((struct sockaddr_in6 *)p->ifa_addr)->sin6_addr);
+          if (p->ifa_addr->sa_family == AF_PACKET) link = 1; }
+        freeifaddrs(ifa); }
+      PROBE("getifaddrs-loopback", r == 0 && v4 && v6 && link, "r %d errno %d v4 %d v6 %d link %d", r, errno, v4, v6, link);
+      struct if_nameindex *ni = if_nameindex(); PROBE("if_nameindex-lo", ni && ni[0].if_index == 1 && !strcmp(ni[0].if_name, "lo") && ni[1].if_index == 0, "%p", (void *)ni); if (ni) if_freenameindex(ni);
+      char name[IF_NAMESIZE] = ""; unsigned i = if_nametoindex("lo");
+      PROBE("if_nametoindex-lo", i == 1 && if_nametoindex("nosuch0") == 0, "lo %u", i);
+      PROBE("if_indextoname-1", if_indextoname(1, name) && !strcmp(name, "lo"), "%s", name);
+      int u = socket(AF_INET, SOCK_DGRAM, 0); struct ifreq q; memset(&q, 0, sizeof q); strcpy(q.ifr_name, "lo"); r = ioctl(u, SIOCGIFFLAGS, &q);
+      PROBE("SIOCGIFFLAGS-lo", r == 0 && (q.ifr_flags & (IFF_UP | IFF_LOOPBACK)) == (IFF_UP | IFF_LOOPBACK), "r %d flags %x", r, q.ifr_flags); close(u);
+      int fd = open("/proc/net/dev", O_RDONLY); char buf[512] = ""; if (fd >= 0) { read(fd, buf, sizeof buf - 1); close(fd); }
+      PROBE("proc-net-dev-lo", strstr(buf, "    lo: ") != 0, "fd %d", fd); }
     s = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in sa = {AF_INET, htons(0), {htonl(INADDR_LOOPBACK)}}; r = bind(s, (void *)&sa, sizeof sa); NOTE("bind-loopback", "r %d errno %d", r, errno);
     r = listen(s, 5); PROBE("listen", r == 0, "r %d errno %d", r, errno); close(s);
     struct addrinfo *ai = 0, hint = {0}; hint.ai_family = AF_INET; r = getaddrinfo("localhost", "80", &hint, &ai); PROBE("getaddrinfo-localhost", r == 0, "r %d (%s)", r, gai_strerror(r));
