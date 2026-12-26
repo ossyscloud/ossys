@@ -91,11 +91,12 @@ const struct personality *personalities_desk(int *n) {
     for (int i = 0; i < count_; i++) {
       char *body = jread_file(join(MANIFESTS, names[i]));
       jnode *m = body ? jparse(body, NULL) : NULL;
-      const jnode *desk = jget(m, "desktop"), *boot = jget(desk, "boot"), *types = jget(desk, "types");
+      const jnode *desk = jget(m, "desktop"), *boot = jget(desk, "boot"), *types = jget(desk, "types"), *exts = jget(desk, "extensions");
+      const jnode *launch = jget(m, "launch"), *opens = jget(desk, "open-with");
       const char *name = jstr(m, "name", NULL), *typed_ = jstr(desk, "typed", "");
       /* (One for a group is the desktop's only for the group's members: for anyone else it is not there.) */
       if (name && desk && desk->type == J_OBJ && in_group(jstr(m, "group", ""))) {
-        struct personality p = { .name = keep(name), .app = keep(jstr(desk, "app", "")), .sprites = keep(jstr(desk, "sprites", "")), .start = keep(jstr(desk, "start", "")), .sprite_length = jint(desk, "sprite-length") };
+        struct personality p = { .name = keep(name), .label = keep(jstr(desk, "label", name)), .app = keep(jstr(desk, "app", "")), .sprites = keep(jstr(desk, "sprites", "")), .start = keep(jstr(desk, "start", "")), .sprite_length = jint(desk, "sprite-length") };
         /* The form of a name that carries a type: its text, then an x for each hexadecimal digit. */
         size_t len = strlen(typed_);
         while (p.digits < len && typed_[len - 1 - p.digits] == 'x') p.digits++;
@@ -114,6 +115,29 @@ const struct personality *personalities_desk(int *n) {
           p.types = regrab(p.types, (size_t)(p.ntypes + 1) * sizeof *p.types);
           p.types[p.ntypes][0] = type;
           p.types[p.ntypes++][1] = keep(types->items[j]->str);
+        }
+        /* (Extensions whose files are drawn by the personality's sprites, as the files it runs: "exe" is dos_file_exe.) */
+        for (unsigned j = 0; *p.sprites && exts && exts->type == J_ARR && j < exts->n; j++) {
+          if (exts->items[j]->type != J_STR) continue;
+          char *ext = keep(exts->items[j]->str);
+          for (char *c = ext; *c; c++) *c = (char)tolower((unsigned char)*c);
+          p.exts = regrab(p.exts, (size_t)(p.nexts + 1) * sizeof *p.exts);
+          p.exts[p.nexts++] = ext;
+        }
+        /* "Open with <label>" (open-with: extensions, and "folder" for a directory) starts the manifest's `launch` words
+           with the path, so only with them, whole, beginning with a path. */
+        for (unsigned j = 0; launch && launch->type == J_ARR && j < launch->n; j++) {
+          if (launch->items[j]->type != J_STR) { p.nlaunch = 0; break; }
+          p.launch = regrab(p.launch, (size_t)(p.nlaunch + 1) * sizeof *p.launch);
+          p.launch[p.nlaunch++] = keep(launch->items[j]->str);
+        }
+        if (p.nlaunch && p.launch[0][0] != '/') p.nlaunch = 0;
+        for (unsigned j = 0; p.nlaunch && opens && opens->type == J_ARR && j < opens->n; j++) {
+          if (opens->items[j]->type != J_STR) continue;
+          char *ext = keep(opens->items[j]->str);
+          for (char *c = ext; *c; c++) *c = (char)tolower((unsigned char)*c);
+          p.opens = regrab(p.opens, (size_t)(p.nopens + 1) * sizeof *p.opens);
+          p.opens[p.nopens++] = ext;
         }
         desks = regrab(desks, (size_t)(desks_len + 1) * sizeof *desks);
         desks[desks_len++] = p;
@@ -215,6 +239,13 @@ const char *sprite_for(const struct entry *e) {
   const struct personality *p = NULL;
   const char *type = type_of(e->name, e->mode), *hex = typed(e->name, &p);
   if (hex && !strcmp(type, hex)) return text("%sfile_%s", p->sprites, hex);
+  /* An extension a personality draws (its manifest's desktop.extensions: DOS's .exe, .com, .bat), under its prefix: the
+     desktop falls back to OSSys's file_xxx for it when the personality's set has none. */
+  if (*ext) {
+    int np;
+    const struct personality *ps = personalities_desk(&np);
+    for (int i = 0; i < np; i++) for (int j = 0; j < ps[i].nexts; j++) if (!strcmp(ext, ps[i].exts[j])) return text("%sfile_%s", ps[i].sprites, ext);
+  }
   return text("file_%s", among(ext, PICTURED, COUNT(PICTURED)) ? ext : type);
 }
 
@@ -675,6 +706,18 @@ long run_app(const char *dir) {
 
 /* Whether a file type is a Node program: JavaScript (.js, .mjs, .cjs), run by node. (.ts is not: it is Edit's, to open.) */
 static bool node_type(const char *type) { return !strcmp(type, "js") || !strcmp(type, "mjs") || !strcmp(type, "cjs"); }
+
+/* Opens a file or directory with a personality's program ("Open with DOS"): its manifest's launch words and the path. */
+static void open_with(int which, const char *path) {
+  int np;
+  const struct personality *ps = personalities_desk(&np);
+  if (which < 0 || which >= np || !ps[which].nlaunch) return;
+  const struct personality *p = &ps[which];
+  const char **argv = ossys_alloc((size_t)(p->nlaunch + 1) * sizeof *argv);
+  for (int i = 0; i < p->nlaunch; i++) argv[i] = p->launch[i];
+  argv[p->nlaunch] = path;
+  run_program(argv, (uint32_t)p->nlaunch + 1, leaf(path), parent(path));
+}
 
 /* Runs a Python program, or a JavaScript one with node. If it prints anything, a console window appears to show it. */
 static void run_python(const char *path) {
@@ -1767,6 +1810,17 @@ void item_menu(int under, struct menu_for *subject) {
   }
   menu_add(under, "Stamp", STAMP, 0, NULL);
   if (entry->directory) menu_add(under, "Open terminal here", TERMINAL, 0, path);
+  /* A personality's program for what its manifest's open-with names: a directory ("folder") or an extension. */
+  {
+    int np;
+    const struct personality *ps = personalities_desk(&np);
+    char ext[16];
+    ext_of(entry->name, ext);
+    const char *kind_ = entry->directory ? (is_app(entry) ? "" : "folder") : ext;
+    for (int i = 0; *kind_ && i < np; i++)
+      for (int j = 0; j < ps[i].nopens; j++)
+        if (!strcmp(ps[i].opens[j], kind_)) { menu_add(under, text("Open with %s", ps[i].label), OPEN_WITH, i, path); break; }
+  }
   /* Not on RISC OS's menu, but there is no other way to do these without Shift. */
   if (is_app(entry)) {
     menu_add(under, "Run", RUN_APP, 0, path);
@@ -1835,6 +1889,7 @@ static void choose(int index, const char *typed_) {
     case RUN_FILE: open_file(c.s, false); break;
     case EDIT_TEXT: open_file(c.s, true); break;
     case RUN_ACTION: run_action(c.s); break;
+    case OPEN_WITH: open_with(c.a, c.s); break;
     case COPY_AS: case LINK_AS: {
       bool link = c.what == LINK_AS;
       if (!path) break;

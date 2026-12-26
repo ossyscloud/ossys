@@ -7,7 +7,7 @@
 // the page's audio (FakeAudio) was given to play, and for wimp.c it loads the Wimp module, acts as
 // the user on the test host's stand-in screen (raw input), and checks the pixels its surface holds.
 import { statSync } from "node:fs";
-import { surfaceOf } from "../../../../packages/abi/src/pixel-surface.ts";
+import { SURFACE, SURFACE_STATE, surfaceOf } from "../../../../packages/abi/src/pixel-surface.ts";
 import type { DisplayEvent, RawInputKind } from "@ossys/kernel";
 import { FakeAudio } from "../../../../packages/modules/test/fake-audio.ts";
 import { bootStack } from "../../../../packages/personalities/test/stack.ts";
@@ -51,6 +51,7 @@ async function asUser(): Promise<string[]> {
   const id = open.id;
   if (open.width !== 40 || open.height !== 30) problems.push(`the canvas is ${open.width}x${open.height}`);
   if (!s.host.displayed.some((c) => c.type === "window-input" && c.id === id && c.raw && c.text)) problems.push("raw input was not asked for");
+  if (!s.host.displayed.some((c) => (c as { type: string }).type === "window-keys" && (c as { id: number }).id === id && (c as { capture?: boolean }).capture)) problems.push("the desktop's keys were not asked for (SDL_OSSYS_CAPTURE_KEYS)");
   const p = picture(id);
   const hex = (v: number) => v.toString(16).padStart(6, "0");
   if (p.width !== 40 || p.height !== 30) problems.push(`the surface is ${p.width}x${p.height}`);
@@ -80,6 +81,18 @@ async function asUser(): Promise<string[]> {
   await act("pointer-down", { x: 6, y: 8, button: 3, buttons: 4, clicks: 1 });
   await act("pointer-up", { x: 6, y: 8, button: 3 });
   await act("wheel", { x: 6, y: 8, dy: 1 });
+  // Out of sight and back, as the page marks a surface: minimized (heard at the program's next look for events, which the
+  // keyboard leaving brings), then restored (heard with no event, a wait looking again while it is hidden).
+  const attached = s.host.displayed.filter((c) => c.type === "surface-attach" && c.id === id).pop();
+  const header = attached?.type === "surface-attach" ? surfaceOf(attached.buffer)?.header : undefined;
+  if (!header) problems.push("no surface to mark out of sight");
+  else {
+    Atomics.store(header, SURFACE.STATE, SURFACE_STATE.ATTACHED);
+    await act("focus-out");
+    await new Promise((r) => setTimeout(r, 400));
+    Atomics.store(header, SURFACE.STATE, SURFACE_STATE.ATTACHED | SURFACE_STATE.SHOWN);
+    await new Promise((r) => setTimeout(r, 600));
+  }
   s.host.user({ type: "window-resized", id, width: 60, height: 50 });
   await s.host.waitFor("drawn 60x50", 20_000);
   await new Promise((r) => setTimeout(r, 200));
@@ -95,6 +108,7 @@ const wimpHeard = [
   "down Left Ctrl +ctrl", "down S +ctrl", "up S +ctrl", "up Left Ctrl",
   "down Left", "up Left",
   "motion 3,4", "press 1 x1", "motion 6,8", "release 1 x1", "press 2 x1", "release 2 x1", "press 3 x1", "release 3 x1", "wheel 0,1",
+  "minimized", "restored",
   "resized 60x50", "drawn 60x50", "close", "quit", "PASS",
 ].join("\n");
 

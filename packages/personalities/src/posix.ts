@@ -597,8 +597,9 @@ interface Sock {
   ws?: { w: NetWebsocket; binary: boolean };
 }
 /** An open /dev/dsp: the classic OSS device, as the personality makes it from an Audio stream. */
-/** `written` counts the bytes given to this stream, and `blocks` the fragments GETOPTR has already reported. */
-interface Dsp { s: AudioStream; rate: number; channels: number; fmt: DspFormat; written?: number; blocks?: number }
+/** `written` counts the bytes given to this stream, and `blocks` the fragments GETOPTR has already reported; `frag` and
+    `frags` are what SETFRAGMENT asked for (a fragment's bytes, and how many), which hold what is buffered to so much. */
+interface Dsp { s: AudioStream; rate: number; channels: number; fmt: DspFormat; written?: number; blocks?: number; frag?: number; frags?: number; buffer?: number }
 interface Fd { file: OpenFile; cloexec: boolean }
 /** A call that asks whether a descriptor is ready, prepared for core.first or core.all, and how to read its answer (null: ask again the old way). */
 interface Wait { call: KernelCall; bits(status: number, payload: Uint8Array): number | null }
@@ -3284,8 +3285,15 @@ export class Posix {
       return netBits(r.value, wantIn, wantOut);
     }
     if (f.dsp) {
-      // A sound device is written to, never read: ready for writing when there is room.
+      // A sound device is written to, never read: ready for writing when there is room (within what SETFRAGMENT holds it to).
       if (!wantOut) return 0;
+      for (const end = timeoutMs < 0 ? Infinity : performance.now() + timeoutMs; ;) {
+        const held = this.#dspHeld(f.dsp);
+        if (typeof held === "number") return POLL.ERR;
+        if (!held || held.room > 0) break;
+        if (performance.now() >= end) return 0;
+        if (this.#sleepUntil(Math.min(end, performance.now() + 5)) < 0) return "intr";
+      }
       const room = this.#sound(() => f.dsp!.s.waitWritable(timeoutMs));
       if (typeof room === "number" || !room.ok) return typeof room !== "number" && room.error === "intr" ? "intr" : POLL.ERR;
       return room.value ? POLL.OUT : 0;
@@ -3341,7 +3349,8 @@ export class Posix {
       const want = (e.in ? NetReadiness.readable : 0) | (e.out ? NetReadiness.writable : 0);
       return prepare(f.sock.s, "poll", [want, timeoutMs], ok((v: number) => netBits(v, e.in, e.out)));
     }
-    if (f.dsp) return e.out ? prepare(f.dsp.s, "waitWritable", [timeoutMs], ok((v: boolean) => (v ? POLL.OUT : 0))) : null;
+    // (Held by SETFRAGMENT: asked the old way, which knows the hold.)
+    if (f.dsp) return e.out && !f.dsp.frag ? prepare(f.dsp.s, "waitWritable", [timeoutMs], ok((v: boolean) => (v ? POLL.OUT : 0))) : null;
     const kind = this.#kind(f);
     if (kind === "regular" || kind === "directory" || f.virtual) return null;
     if (!f.noPoll) {
@@ -3418,11 +3427,13 @@ export class Posix {
     // still blocks it, and the signalfd reads it). With threads, or for real-time signals, the wait is looked at
     // again every 50 ms instead.
     const sfd = this.#signalfds(list);
-    if (!sfd) return this.#awaitLoop(list, deadline, check, null);
+    // (A sound device held by SETFRAGMENT has no call that waits for room within the hold: looked at every 5 ms.)
+    const held = list.length > 1 && list.some((e) => e.out && this.#fds.get(e.fd)!.file.dsp?.frag) ? 5 : null;
+    if (!sfd) return this.#awaitLoop(list, deadline, check, held);
     this.#watching = this.#group ? 0 : sfd[0] & this.#blocked;
     if (this.#watching) this.#reportSignals();
     try {
-      return this.#awaitLoop(list, deadline, check, this.#group || sfd[1] ? 50 : 60_000);
+      return this.#awaitLoop(list, deadline, check, held ?? (this.#group || sfd[1] ? 50 : 60_000));
     } finally {
       if (this.#watching) { this.#watching = 0; this.#reportSignals(); }
     }
@@ -5565,12 +5576,45 @@ export class Posix {
     return fd;
   }
 
+  /**
+   * What SETFRAGMENT holds the buffered sound to (null: the device's whole buffer, as before it is asked), in the
+   * device's bytes, and the room left within it. At least 20 ms, so that a small ask does not underrun; at most the
+   * device's buffer.
+   */
+  #dspHeld(d: Dsp): { limit: number; room: number } | number | null {
+    if (!d.frag) return null;
+    // (The device's buffer, asked once a stream.)
+    if (d.buffer === undefined) {
+      const info = this.#sound(() => d.s.info());
+      if (typeof info === "number") return info;
+      d.buffer = info.bufferBytes;
+    }
+    const space = this.#sound(() => d.s.space());
+    if (space < 0) return space;
+    const frame = d.channels * (d.fmt === "u8" ? 1 : d.fmt === "s16le" ? 2 : 4);
+    const limit = Math.min(d.buffer, Math.max(Math.ceil(d.rate / 50) * frame, d.frag * d.frags!));
+    return { limit, room: limit - (d.buffer - space) };
+  }
+
   #dspWrite(f: OpenFile, ptr: number, len: number): number {
     const d = f.dsp!;
     const nonblocking = (f.flags & O.NONBLOCK) !== 0;
     let done = 0;
     while (done < len) {
-      let piece = this.#bytes(ptr + done, Math.min(SOCKET_CHUNK, len - done)).slice();
+      let size = Math.min(SOCKET_CHUNK, len - done);
+      // (Held to what SETFRAGMENT asked for: a blocking write waits while that much is buffered, as OSS's does.)
+      const held = this.#dspHeld(d);
+      if (typeof held === "number") return done > 0 ? done : held;
+      if (held && held.room <= 0) {
+        if (nonblocking) { if (done === 0) return -E.AGAIN; break; }
+        // (Until about a fragment has played.)
+        const frame = d.channels * (d.fmt === "u8" ? 1 : d.fmt === "s16le" ? 2 : 4);
+        const r = this.#sleepUntil(performance.now() + Math.max(1, (Math.min(d.frag!, held.limit) / frame / d.rate) * 1000));
+        if (r < 0) return done > 0 ? done : r;
+        continue;
+      }
+      if (held) size = Math.min(size, held.room);
+      let piece = this.#bytes(ptr + done, size).slice();
       if (d.fmt === "s32le" || d.fmt === "s24le") {
         // (32-bit integers become f32le, four bytes each: the counts stay the program's. A last part of a sample is not played.)
         const words = piece.length >> 2;
@@ -5602,7 +5646,7 @@ export class Posix {
     const s = this.#dspStream(audio, rate, channels, fmt);
     if (typeof s === "number") return s;
     const old = d.s;
-    f.dsp = { s, rate, channels, fmt };
+    f.dsp = { s, rate, channels, fmt, ...(d.frag ? { frag: d.frag, frags: d.frags } : {}) };
     f.desc = s as unknown as FsDescriptor;
     this.#sound(() => old.drop());
     return 0;
@@ -5615,23 +5659,36 @@ export class Posix {
     const put = (n: number) => { v.setInt32(arg, n, true); return 0; };
     const frame = d.channels * (d.fmt === "u8" ? 1 : d.fmt === "s16le" ? 2 : 4);
     const afmt = (fmt: DspFormat) => (fmt === "u8" ? AFMT.U8 : fmt === "s32le" ? AFMT.S32_LE : fmt === "s24le" ? AFMT.S24_LE : AFMT.S16_LE);
-    // (A fragment is a quarter of the buffer, in whole frames.)
+    // (A fragment is a quarter of the buffer, in whole frames; or what SETFRAGMENT asked for, the buffer held to so many.)
     const sizes = () => {
+      const held = this.#dspHeld(d);
+      if (typeof held === "number") return held;
+      // (The asked fragments, made larger where the floor or smaller where the device's buffer moved the hold: so many of them.)
+      if (held) return { total: held.limit, space: Math.max(0, held.room), queued: held.limit - held.room, fragment: Math.max(frame, Math.floor(held.limit / d.frags! / frame) * frame) };
       const info = this.#sound(() => d.s.info());
       if (typeof info === "number") return info;
       // (A space is never negative; an error is.)
       const space = this.#sound(() => d.s.space());
       if (space < 0) return space;
       const fragment = Math.max(frame, Math.floor(info.bufferBytes / 4 / frame) * frame);
-      return { total: info.bufferBytes, space, fragment };
+      return { total: info.bufferBytes, space, queued: info.bufferBytes - space, fragment };
     };
     switch (request >>> 0) {
       case DSP.RESET: { const r = this.#sound(() => d.s.flush()); return typeof r === "number" ? r : 0; }
       case DSP.SYNC: { const r = this.#sound(() => d.s.drain()); return typeof r === "number" ? r : r.ok ? 0 : -AUDIO_ERRNO[r.error]; }
       // (Playing starts with the first write: a trigger is accepted and means nothing.)
       case DSP.POST: case DSP.SETTRIGGER: return 0;
-      // (Asked for a fragment size or a subdivision: the device has its own, and says so with GETBLKSIZE.)
-      case DSP.SETFRAGMENT: case DSP.SUBDIVIDE: return put(given());
+      case DSP.SETFRAGMENT: {
+        // 0xMMMMSSSS: at most MMMM fragments of 2^SSSS bytes (16 bytes to 64 KiB, at least two), which then hold what is
+        // buffered to so much (a blocking write waits, a non-blocking one is short; poll waits for room within it), and
+        // are what GETBLKSIZE and GETOSPACE say. A sound program asks it for low latency (SDL's driver: two fragments).
+        const asked = given();
+        d.frag = 2 ** Math.min(16, Math.max(4, asked & 0xffff));
+        d.frags = Math.max(2, (asked >>> 16) & 0x7fff);
+        return put(asked);
+      }
+      // (Asked for a subdivision: the device has its own fragments, and says so with GETBLKSIZE.)
+      case DSP.SUBDIVIDE: return put(given());
       case DSP.NONBLOCK: f.flags |= O.NONBLOCK; return 0;
       case DSP.SPEED: {
         // The nearest rate the device does, written back.
@@ -5682,7 +5739,7 @@ export class Posix {
         d.blocks = blocks;
         return 0;
       }
-      case DSP.GETODELAY: { const z = sizes(); return typeof z === "number" ? z : put(z.total - z.space); }
+      case DSP.GETODELAY: { const z = sizes(); return typeof z === "number" ? z : put(z.queued); }
       default: return -E.NOTTY;
     }
   }

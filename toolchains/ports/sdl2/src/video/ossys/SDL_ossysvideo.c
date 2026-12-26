@@ -432,6 +432,8 @@ static SDL_VideoDevice *create(const OSSYS_Hop *hop)
     }
     video->hop = hop;
     device->driverdata = video;
+    /* A window out of sight is minimized (SDL_ossysevents.c): a fullscreen one stays so, as it is seen again as it was. */
+    device->quirk_flags = VIDEO_DEVICE_QUIRK_DISABLE_UNSET_FULLSCREEN_ON_MINIMIZE;
     device->VideoInit = OSSYS_VideoInitAll;
     device->VideoQuit = OSSYS_VideoQuit;
     device->SetDisplayMode = OSSYS_SetDisplayMode;

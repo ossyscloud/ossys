@@ -12,7 +12,7 @@ import { AudioHalf } from "./audio.ts";
 import { gateBase } from "./base.ts";
 import { ConsoleView } from "./console.ts";
 import { Desktop } from "./desktop.ts";
-import { keepFramePort } from "./live-canvas.ts";
+import { keepFramePort, keysTaken } from "./live-canvas.ts";
 import { Storage } from "./storage.ts";
 import type { BootMarks, FromKernel, Identity, ToKernel } from "./protocol.ts";
 
@@ -351,7 +351,8 @@ function setView(view: "console" | "desktop") {
 toDesktop.addEventListener("click", () => setView("desktop"));
 // F12 switches between the two, as it brought up the command line on RISC OS.
 window.addEventListener("keydown", (event) => {
-  if (event.key !== "F12" || document.body.dataset.boot !== "ok" || document.body.dataset.covered !== undefined) return;
+  // (Not Shift-Ctrl-F12, the desktop's, nor F12 for a window that takes the desktop's keys: ADR 0125.)
+  if (event.key !== "F12" || document.body.dataset.boot !== "ok" || document.body.dataset.covered !== undefined || (keysTaken() && !(event.ctrlKey && event.shiftKey))) return;
   event.preventDefault();
   setView(document.body.dataset.view === "desktop" ? "console" : "desktop");
 }, true);

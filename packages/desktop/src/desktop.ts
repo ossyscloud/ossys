@@ -8,7 +8,7 @@ import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, formatBarLayout,
 import type { DisplayCommand, DisplayEvent, FormControl, FormLayout } from "@ossys/kernel";
 import type { ScreenCommand } from "@ossys/modules";
 import { TerminalView } from "./console.ts";
-import { LiveCanvas } from "./live-canvas.ts";
+import { LiveCanvas, keysTaken } from "./live-canvas.ts";
 import { WorkArea, fineFor, fineOf, sizeCanvas, unfine } from "./extent.ts";
 import { TextLayer } from "./textlayer.ts";
 import { cleanInto, DOCUMENT_SANDBOX, DOCUMENT_STYLE, documentSrcdoc, SITE_SANDBOX } from "./document.ts";
@@ -901,6 +901,8 @@ export class Desktop {
         event.stopImmediatePropagation();
         return this.#send({ type: "hotkey", name: "shutdown" });
       }
+      // A window that takes the desktop's keys (set-capture-keys, ADR 0125) has the rest of them while it has the keyboard.
+      if (keysTaken()) return;
       const focused = this.#focused === null ? undefined : this.#open.get(this.#focused);
       // Ctrl-S is the owner's to save with, and never the browser's "save page": a text window's or a viewer's owner hears it
       // (a text window's typing has been sent already); a terminal's and raw input's own keys stay theirs.
@@ -1646,6 +1648,8 @@ export class Desktop {
         win.density = command.density === 1 ? undefined : command.density;
         return this.#resizers.get(command.id)?.();
       }
+      // (Desktop 0.38.0, ADR 0125: a canvas that takes the desktop's keys while it has the keyboard.)
+      case "window-keys": return this.#live.get(command.id)?.captureKeys(command.capture);
       case "window-fit": {
         // (The canvas keeps the size it has, or the owner's next set-size gives: shown scaled to the window's, its shape kept.)
         const win = this.#open.get(command.id), canvas = win?.content.querySelector("canvas");
@@ -3329,7 +3333,7 @@ export class Desktop {
     const live = new LiveCanvas(id, canvas, {
       send: (event) => this.#send(event),
       scale: () => this.#unitOf(id),
-      hidden: () => el.hidden === true || el.classList.contains("tab-hidden") || el.classList.contains("off-workspace") || document.body.dataset.view !== "desktop",
+      hidden: () => el.hidden === true || el.classList.contains("tab-hidden") || el.classList.contains("off-workspace") || document.body.dataset.view !== "desktop" || document.hidden,
       takesFocus: () => !how.popup,
       scrolls: () => this.#extents.get(id)?.on === true,
       layer: () => this.#windows,

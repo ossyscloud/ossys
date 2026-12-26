@@ -243,6 +243,14 @@ static void handle(_THIS, const OSSYS_HopEvent *e)
     case OSSYS_HOP_CLOSE:
         SDL_SendWindowEvent(window, SDL_WINDOWEVENT_CLOSE, 0, 0);
         break;
+    case OSSYS_HOP_HIDDEN:
+        /* Out of sight (iconised, another workspace, a tab behind another, the browser's tab hidden): minimized, as
+           other platforms say it, so a program may stop drawing or pause (fullscreen is left as it is: the device's quirk). */
+        SDL_SendWindowEvent(window, SDL_WINDOWEVENT_MINIMIZED, 0, 0);
+        break;
+    case OSSYS_HOP_SHOWN:
+        SDL_SendWindowEvent(window, SDL_WINDOWEVENT_RESTORED, 0, 0);
+        break;
     case OSSYS_HOP_CLOSED: {
         /* The desktop closed it: it is hidden now (showing it again makes another), and the program is asked to close it. */
         OSSYS_WindowData *data = (OSSYS_WindowData *)window->driverdata;

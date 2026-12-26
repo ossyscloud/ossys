@@ -1,4 +1,4 @@
-package ossys:desktop@0.37.0;
+package ossys:desktop@0.38.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -673,6 +673,15 @@ interface wimp {
     /// desktop keeps F12, Ctrl-F2, Shift-Ctrl-F12, Ctrl-Alt-Left and -Right, and Ctrl-PageUp and
     /// -PageDown in a frame of tabs; the browser keeps its own.
     set-input: func(raw: bool, text: bool);
+    /// For a canvas window with raw input (desktop 0.38.0): whether the desktop's keys are the
+    /// owner's too while the window has the keyboard (true), as a whole emulated machine wants
+    /// them (ADR 0125). F12, Ctrl-F2, Ctrl-Alt-Left and -Right and Ctrl-PageUp and -PageDown then
+    /// come as key-down and key-up like any other; the desktop keeps only the window switcher's
+    /// keys (Ctrl-` and Alt-`, with or without Shift) and Shift-Ctrl-F12, so the keyboard can
+    /// always be taken back. False (as every window is at first) gives them back to the desktop.
+    /// Nothing changes for the window while another has the keyboard. False, changing nothing,
+    /// for a window that is not a canvas.
+    set-capture-keys: func(capture: bool) -> bool;
     /// For a canvas window: the pointer's shape over it, a CSS cursor name ("crosshair", "text",
     /// "grab", "ew-resize", ...); "" for the desktop's own, "none" to hide it.
     set-pointer: func(shape: string);

@@ -13,6 +13,8 @@ export type ScreenCommand =
   | { type: "window-pane"; id: number; parent: number }
   /** A canvas drawn `density` of its own pixels to each of the desktop's (set-density, desktop 0.32.0): shown that much finer. */
   | { type: "window-density"; id: number; density: number }
+  /** A canvas whose owner takes the desktop's keys while it has the keyboard (set-capture-keys, desktop 0.38.0, ADR 0125). */
+  | { type: "window-keys"; id: number; capture: boolean }
   /** A canvas shown scaled to fit its window (set-fit, desktop 0.33.0). */
   | { type: "window-fit"; id: number; fit: boolean }
   /** Which of its furniture a canvas shows (set-furniture, desktop 0.35.0): the rest is hidden. */

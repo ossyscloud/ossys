@@ -108,7 +108,7 @@ const char *sprite_at(const char *path, const struct entry *e);
    this personality's own part of the desktop's start-up ("" if it has none). */
 /* (`sprite_length`: the most characters of an application's sprite name after the prefix, which the personality cuts its
    names to; 0 for no limit.) */
-struct personality { char *name, *app, *sprites, *start, *lead, **boot, *(*types)[2]; int nboot, ntypes, sprite_length; size_t digits; };
+struct personality { char *name, *label, *app, *sprites, *start, *lead, **boot, *(*types)[2], **exts, **launch, **opens; int nboot, ntypes, nexts, nlaunch, nopens, sprite_length; size_t digits; };
 #define MANIFESTS "/usr/lib/personalities"
 /* Every manifest's, read when first asked for (ops.c). */
 const struct personality *personalities_desk(int *n);
@@ -277,7 +277,7 @@ enum what {
   /* The viewer's (view.c). */
   LAYOUT, SELECT_ALL, CLIP_COPY, CLIP_CUT, CLIP_PASTE, TOGGLE_OPTION, TOGGLE_HIDDEN, FIND, NEW_FILE, NEW_DIRECTORY, TERMINAL, REFRESH,
   /* The item's or the selection's. */
-  COPY_AS, LINK_AS, RENAME, DELETE, ACCESS_PROTECTED, ACCESS_PUBLIC, ACCESS_BIT, COUNT_ALL, STAMP, SET_TYPE, RUN_APP, RUN_PYTHON, RUN_FILE, EDIT_TEXT, EXTRACT, EXTRACT_AS, RUN_ACTION,
+  COPY_AS, LINK_AS, RENAME, DELETE, ACCESS_PROTECTED, ACCESS_PUBLIC, ACCESS_BIT, COUNT_ALL, STAMP, SET_TYPE, RUN_APP, RUN_PYTHON, RUN_FILE, EDIT_TEXT, EXTRACT, EXTRACT_AS, RUN_ACTION, OPEN_WITH,
   DOWNLOAD, UPLOAD, MOUNT, DISCONNECT,
 };
 /* `a`, `b` and `s` are whatever the action needs (a layout, a mask, a path). */
