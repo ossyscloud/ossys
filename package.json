@@ -24,7 +24,7 @@
     "check:full": "./scripts/check.sh --full",
     "programs": "./scripts/build-programs.sh",
     "generate": "pnpm --filter @ossys/abi generate",
-    "image": "./toolchains/musl/build.sh && ./scripts/build-programs.sh && pnpm ports && pnpm --filter @ossys/image build",
+    "image": "./toolchains/musl/build.sh && pnpm ports && ./scripts/build-programs.sh && pnpm --filter @ossys/image build",
     "sysroot": "./toolchains/musl/build.sh",
     "ports": "node scripts/components.ts run",
     "components": "node scripts/components.ts",

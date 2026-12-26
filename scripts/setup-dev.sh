@@ -24,7 +24,9 @@
 # first. Everything else is written under the prefix and in this checkout, as the user who runs the script.
 # Nothing is configured for a site, no port is opened and no service is started.
 #
-# After it: `. <prefix>/env.sh`, then `pnpm install`, `pnpm components fetch`, `pnpm image`, `pnpm dev`.
+# After it: `. <prefix>/env.sh`, then `pnpm install`, `pnpm components fetch`, `pnpm image` (one command builds everything,
+# the compilers that run inside OSSys included, with no step by hand: many hours the first time; `OSSYS_LLVM=0` leaves
+# the compilers out, `OSSYS_RISCOS_MODULES=1` adds RISC OS 5's files, fetched by the recipe), `pnpm dev`.
 # For WebGL in headless Firefox on a machine without a display: `Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp &`
 # and `export DISPLAY=:99`.
 set -euo pipefail

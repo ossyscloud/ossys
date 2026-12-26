@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Packages the LLVM port for the image from an existing build (build.sh, flang-rt.sh): it compiles
-# nothing of LLVM. Part of `pnpm ports`; with no build of LLVM in .cache/ports/llvm-build it says
-# so and does nothing, and the image has no compiler. See NOTES.md ("Shipping").
+# Packages the LLVM port for the image from a build of it (build.sh, flang-rt.sh). Part of `pnpm ports`, in its
+# place in the order (after libcxx, which the build needs, and openmp): with no complete build in
+# .cache/ports/llvm-build it makes one first, clang, lld, MLIR and flang (about 2.5 hours at four jobs, 6 GB, and
+# the flang runtime), then stamps it (.cache/ports/llvm-build/.built) so that every later run only tests that the
+# build is there: nothing is rebuilt or checked, and nothing is slower. OSSYS_LLVM=0 (in the environment or the
+# base's .env) leaves the build out: an existing build is still packaged, and with none the image has no compiler.
+# A build that is not complete (stopped part-way) goes on from where ninja left it. A tree made by hand before
+# the stamp (clang, lld, MLIR and flang all built) counts as complete. See NOTES.md ("A fresh clone", "Shipping").
 #
 # Stages .cache/ports/llvm/root as the image has it (packages/image/src/cli.ts takes it whole):
 #   usr/bin/llvm            the multi-call program (clang, lld, the binary tools), after wasm-opt -Os
@@ -34,8 +39,19 @@ repo="$(cd "$here/../../.." && pwd)"
 work="${LLVM_WORK:-$repo/.cache/ports/llvm-build}"
 stage="$repo/.cache/ports/llvm"
 bin="$work/wasm/bin"
+# (Only files are tested here, so that a no-op `pnpm image` costs nothing.)
+if [ -z "${OSSYS_LLVM+set}" ] && [ -f "$repo/.env" ]; then
+  OSSYS_LLVM=$(sed -n 's/^OSSYS_LLVM=//p' "$repo/.env" | tail -n 1)
+fi
+if [ "${OSSYS_LLVM:-}" != 0 ] && [ ! -f "$work/.built" ] \
+    && ! { [ -f "$bin/llvm" ] && [ -f "$bin/flang-23" ] && [ -f "$bin/mlir-opt" ] && [ -f "$bin/mlir-translate" ]; }; then
+  echo "llvm: no complete build of LLVM in $work: building clang, lld, MLIR and flang (about 2.5 hours and 6 GB; OSSYS_LLVM=0 leaves it out)"
+  LLVM_PROJECTS="${LLVM_PROJECTS:-clang;lld;mlir;flang}" "$here/build.sh"
+  # (The flang runtime, plain and threaded, is made below, where it is wanted.)
+  mkdir -p "$work" && : > "$work/.built"
+fi
 if [ ! -f "$bin/llvm" ]; then
-  echo "llvm: no build of LLVM in $work: the image will have no compiler (toolchains/ports/llvm/NOTES.md says how to build it)"
+  echo "llvm: no build of LLVM in $work, and OSSYS_LLVM=0 (or the build made none): the image will have no compiler (toolchains/ports/llvm/NOTES.md)"
   rm -rf "$stage/root"
   exit 0
 fi

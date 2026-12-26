@@ -46,12 +46,15 @@ export async function boot(): Promise<Stack> {
   // As the image has them (packages/image/src/cli.ts): /usr/bin/env and /usr/bin/sh, other names for /bin's.
   await s.root.createDirAtAsync("usr", 0o755);
   await s.root.createDirAtAsync("usr/bin", 0o755);
+  // (Where the tz database goes below, whether or not an image has been built to give the skeleton: a first build has none.)
+  await s.root.createDirAtAsync("usr/share", 0o755);
   for (const [name, from] of [["env", "coreutils"], ["sh", "sh"]] as const) {
     if (existsSync(new URL(from, ports))) await install(s, `usr/bin/${name}`, cached(from, ports));
   }
   // The image's skeleton, as the image built last has it (.cache/img): its directories two levels down (/usr/lib,
   // /usr/include, ...) and the links at its top (/lib); and the places the browser's boot mounts (/var/tmp, /run).
-  const manifest = new URL(".cache/img/manifest.json", root);
+  // (OSSYS_IMAGE_MANIFEST names another manifest, or none, to try a build that has no image yet.)
+  const manifest = new URL(process.env.OSSYS_IMAGE_MANIFEST ?? ".cache/img/manifest.json", root);
   if (existsSync(manifest)) {
     const m = JSON.parse(readFileSync(manifest, "utf8")) as { files: Record<string, unknown>; links: Record<string, string>; pieces: Record<string, unknown> };
     const dirs = new Set<string>();

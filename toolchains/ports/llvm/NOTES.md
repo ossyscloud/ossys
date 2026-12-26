@@ -2,8 +2,8 @@
 
 Clang, lld and (later) MLIR and flang built as programs for OSSys, so that programs can be
 compiled inside the system. LLVM 23.1.0, the release the pinned wasi-sdk 34.0's clang is.
-Apache-2.0 with LLVM exceptions. The build itself is not part of `pnpm ports` (it takes hours);
-`package.sh`, which is, puts an existing build into the image (see "Stage 5").
+Apache-2.0 with LLVM exceptions. `package.sh`, which is part of `pnpm ports` (in its place in the order, after libcxx), makes the build when the
+cache has no complete one (it takes hours; see "A fresh clone") and puts it into the image (see "Stage 5").
 
 Files here: `build.sh` (the cross-build), `native.sh` (the table generators for the build
 machine), `ossys.cmake` (CMake toolchain file), `extract.py` (unpacks the parts of the tarball wanted), `flang-rt.sh`
@@ -15,13 +15,22 @@ repository (in the browser).
 
 ### A fresh clone
 
-`pnpm ports` runs `package.sh`, which finds no build in `.cache/ports/llvm-build` and says so:
-the image then has no compiler, and the browser test skips. To have one, in the build environment
-(which has g++, CMake and Ninja: `scripts/setup-dev.sh`):
-`LLVM_PROJECTS="clang;lld;mlir;flang" toolchains/ports/llvm/build.sh` (it unpacks the source,
-builds the table generators with `native.sh` when `native-bin` lacks them, about 3.5 minutes,
-then cross-builds: about 2.5 hours at four jobs, 5.8 GB), `toolchains/ports/llvm/flang-rt.sh`,
-and `pnpm image`.
+`pnpm ports` (so `pnpm image`) runs `package.sh`, which, when `.cache/ports/llvm-build` has no complete build,
+makes one first: `LLVM_PROJECTS="clang;lld;mlir;flang" build.sh` (it unpacks the source, builds the table
+generators with `native.sh` when `native-bin` lacks them, about 3.5 minutes, then cross-builds with the build
+machine's g++, CMake and Ninja, which `scripts/setup-dev.sh` installs: about 2.5 hours at four jobs, 5.8 GB), then
+the flang runtime, plain and threaded (`flang-rt.sh`, run by `package.sh` where it is wanted). It needs the libcxx
+recipe's threaded flavour and OpenMP's, both earlier in the order. A build is complete when it has the stamp
+`.cache/ports/llvm-build/.built` (written when `build.sh` ends well), or, for a tree made by hand before the stamp,
+`wasm/bin/llvm`, `flang-23`, `mlir-opt` and `mlir-translate`. Once complete, a run only tests those files: nothing is
+rebuilt and no time is spent, so an incremental `pnpm image` is as fast as before. A build stopped part-way goes on
+where ninja left it.
+
+Why it was manual: it takes hours and 6 GB, which a developer who does not touch the compilers does not want. It is
+in the one command because a clean clone must give the same image the release has, which has the compiler; the way
+to leave it out is `OSSYS_LLVM=0` (in the environment or the base's `.env`): the image then has no compiler and the
+browser test skips (a build already in the cache is still packed). Changing LLVM's patches or flags after a build is
+made is still done by hand (`toolchains/ports/llvm/build.sh`, which goes on from the tree; then `pnpm image`).
 
 A tree configured before 1 Dec 2026 (with CMake 4.4.5 and Ninja 1.13.2 from a Python environment
 in `.cache/llvm-tools`) is driven by those, as its `CMakeCache.txt` names them: the build machine's

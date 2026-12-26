@@ -30,22 +30,23 @@ the browsers by `package.json`.
 ```sh
 pnpm install             # the dependencies
 pnpm components fetch    # the components, at the commits components.json pins
-pnpm image               # build the C library, the ports and the programs, and pack the system image (the
-                         # first run takes a long time)
+pnpm image               # on an empty cache, the whole build with no step by hand: the C library, the ports in
+                         # their order (the compilers that run inside OSSys, clang, lld, MLIR and flang, among them),
+                         # the programs, and the packed system image
 pnpm dev                 # the development server, on http://localhost:5173
 pnpm check               # the checks: lint, types, the tests in Node and in the browsers, for what changed
 ```
 
-The compilers that run inside OSSys (clang, lld and flang) are not built by `pnpm image`, since that takes
-hours: without them the image has no compiler and its tests skip. To have them, after a first `pnpm image`:
+The first `pnpm image` takes many hours (the compilers alone about 2.5 hours at four jobs and 6 GB) and needs a great
+deal of disk; later runs build only what changed. Settings, in the environment or in `.env`:
 
-```sh
-LLVM_PROJECTS="clang;lld;mlir;flang" toolchains/ports/llvm/build.sh   # about 2.5 hours at four jobs, 6 GB
-toolchains/ports/llvm/flang-rt.sh
-pnpm image                                                            # packs what was built
-```
+- `OSSYS_LLVM=0` leaves the compilers out (an image with no compiler: its tests skip). A build already in the cache is
+  still packed. The build is stamped, so it is made once.
+- `OSSYS_LIBREOFFICE=1` builds LibreOffice (about three hours and 9 GB); without it the recipe is left out until built.
+- `OSSYS_RISCOS_MODULES=1` puts RISC OS 5's system files in the image; the recipe fetches them (RISC OS Open's
+  Apache-2.0 ROM and the SharedUnixLibrary module, each checked against its pinned SHA-256) on its first run.
 
-`toolchains/ports/llvm/NOTES.md` has the details.
+`toolchains/ports/llvm/NOTES.md` has the compilers' details.
 
 To serve OSSys from your own machine or server (the headers it needs, the sandbox for Node programs, storage,
 the network relay, running with or without a sign-in gate, and the source you must offer with what you serve):
