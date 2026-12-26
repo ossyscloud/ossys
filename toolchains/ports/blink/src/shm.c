@@ -13,16 +13,17 @@
 //
 // A shared page's entry (shm.h) has PAGE_U clear, so a guest's access fails the test every access makes anyway
 // (LookupAddress2's `(entry & mask) != need`) and comes here: nothing is added to the path of an access to private
-// memory. Here the page is copied from the region into a buffer of the thread's for the length of the instruction,
-// and at its end (CommitStash, which the interpreter and translated code call after any instruction that set
-// m->stashaddr) the bytes the instruction changed are written back. Each instruction that touches shared memory
-// holds the tree's lock (a word in a region of the scope's own, keyed ".blink-lock") from its first touch to its end:
-// so every instruction, locked or not, cmpxchg16b and an operand that crosses a page included, is atomic with
-// respect to every other instruction of the tree on shared memory, and they are seen in one order by all (the lock is
-// taken and given with sequentially consistent atomics). A system call does not hold it while it waits: what it
-// reads of a shared page is copied without the lock, and what it changed is written back under the lock, byte by
-// byte, at its end. A holder that died holding the lock (killed between two of its own instructions' ends) is found
-// by kill(pid, 0) after 100 ms and the lock taken from it.
+// memory. Outside a system call the access begins (or continues) a run of the thread's (below, "Runs"; ADR 0137): the
+// tree's lock (a word in a region of the scope's own, keyed ".blink-lock") is taken and kept across instructions, each
+// page touched is copied from its region once and put in the thread's TLB as an ordinary page, so that further
+// accesses cost what private memory costs, and at the run's end (before the next system call, or when another
+// process or thread waits for the lock) the pages it wrote are written back and the lock given up. Every access of the
+// tree to shared memory outside a system call is made within some run, under the one lock: so every instruction,
+// locked or not, cmpxchg16b and an operand that crosses a page included, is atomic with respect to every other
+// instruction of the tree on shared memory, and they are seen in one order by all (the lock is taken and given with
+// sequentially consistent atomics). A system call does not hold it while it waits: what it reads of a shared page is
+// copied without the lock, and what it changed is written back under the lock, byte by byte, at its end. A holder
+// that died holding the lock is found by kill(pid, ...) and the lock taken from it.
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -48,6 +49,7 @@
 #include "blink/syscall.h"
 #include "blink/thread.h"
 #include "blink/tunables.h"
+#include "blink/wasmjit.h"
 
 __attribute__((import_module("ossys"), import_name("shared_lock"))) int __ossys_shared_lock(int, u32, int, int);
 __attribute__((import_module("ossys"), import_name("shared_unlock"))) int __ossys_shared_unlock(int, u32);
@@ -60,10 +62,12 @@ enum { kFree, kAnon, kFile, kKept, kSysv };
 
 // What a shared mapping maps: its region's handle and size, what kind it is, whether it may be written (a file opened
 // for reading alone may not), the file's descriptor (dup'd, for writing back) and the offset of the mapping's first
-// page in the file, and how many page entries refer to it (it goes with the last).
+// page in the file, and how many page entries refer to it (it goes with the last). The region itself is named by its
+// token (two mappings of one region have different handles but the same token).
 struct ShmSlot {
   int kind;
   int handle;
+  u64 rid[2];
   u32 size;
   bool maywrite;
   int fd;
@@ -77,7 +81,23 @@ static pthread_mutex_t g_slotlock = PTHREAD_MUTEX_INITIALIZER;
 static int g_lockh = -1;
 static char g_shmdir[96];
 
-// A page touched by the instruction under way: where it is in its region, its copy, and the copy as it was read.
+// The tree's lock word (packages/personalities/src/shared.ts): its holder's pid; kLockWaited while a waiter sleeps on
+// it; kLockRun while the holder keeps it for a run (below), so that a waiter of a millisecond sends the holder
+// kShmSignal, which ends the run. A process that holds the lock otherwise (a system call's write-back here, or a program
+// of OSSys's own that reads a segment under the lock) leaves kLockRun clear and is never sent the signal.
+#define kLockHolder 0x3fffffff
+#define kLockWaited 0x40000000
+#define kLockRun    ((int)0x80000000u)
+// Blink's own host signal (xlat.c leaves it out of the guest's: the guest's signal 61 is not delivered, as 62 to 64
+// were not before).
+#define kShmSignal  SIGRTMAX
+// The most pages a run keeps (32 MiB of copies): past it the run ends at the instruction's end.
+#define kRunMax     8192
+// How long a thread that gave up a run for a waiter lets the waiter take the lock before trying again (loads of the
+// word, about 0.2 ms).
+#define kYieldSpins 4000
+
+// A page touched by a system call under way: where it is in its region, its copy, and the copy as it was read.
 struct ShmTouch {
   i64 page;
   int handle;
@@ -92,6 +112,38 @@ static _Thread_local struct ShmTouch *t_touch;
 static _Thread_local int t_n, t_cap;
 static _Thread_local bool t_locked;
 
+// A page of a region this thread's run holds: the region (its token) and the page's offset in it, by which the run
+// finds it (two mappings of one region, at two addresses, share the copy), the first address it was reached at, the
+// copy (4096-aligned, its address in the PAGE_SHMC entry), and whether the run may have changed it (whether it was
+// writable when the run took it, or written since).
+struct ShmPage {
+  i64 page;
+  u64 rid[2];
+  u8 *data;
+  int slot;
+  int handle;
+  u32 off;
+  u32 len;
+  bool dirty;
+};
+
+static _Thread_local struct ShmPage *r_page;
+static _Thread_local int r_n, r_cap;
+static _Thread_local int *r_hash;  // by page: an index into r_page plus one, 0 for none
+static _Thread_local unsigned r_hcap;
+static _Thread_local u8 **r_chunk;  // the copies, 16 pages a chunk
+static _Thread_local int r_nchunk;
+static _Thread_local bool t_run, t_end, t_yield;
+static _Thread_local bool r_alias;  // some page reached at a second address: the whole TLB goes at the run's end
+// The thread whose run holds the lock (one at most in a process, the lock being the tree's), and whether something
+// asked it to end its run: set by kShmSignal's handler or by a thread of the process that waits for the lock.
+static _Atomic(struct Machine *) g_runner;
+static _Atomic(int) g_attend;
+static pthread_once_t g_sigonce = PTHREAD_ONCE_INIT;
+
+static u64 RawPte(struct System *, i64);
+static void FreeSlot(struct ShmSlot *);
+
 static bool InSyscall(struct Machine *m) {
   return m->insyscall || m->sysdepth;
 }
@@ -105,16 +157,60 @@ static int LockHandle(void) {
   return g_lockh;
 }
 
-static void ShmLock(void) {
-  int h, me, r;
+static void Attend(void) {
+  struct Machine *r = atomic_load_explicit(&g_runner, memory_order_acquire);
+  if (r) {
+    atomic_store_explicit(&g_attend, 1, memory_order_release);
+    atomic_store_explicit(&r->attention, true, memory_order_release);
+  }
+}
+
+static void OnShmSignal(int sig) {
+  Attend();
+}
+
+static void InstallSignal(void) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = OnShmSignal;
+  sa.sa_flags = SA_RESTART;
+  sigemptyset(&sa.sa_mask);
+  sigaction(kShmSignal, &sa, 0);
+}
+
+// Takes the tree's lock, for a run or for a moment. A holder that keeps it for a run is asked to give it up after a
+// millisecond's waiting, and again every 16 ms; one found dead (killed between two runs' ends) has it taken from it, a
+// run's holder at once, another after 100 ms. A thread of this process that keeps it is told directly.
+static void ShmLockAs(bool run) {
+  int h, me, r, w, tries;
   if ((h = LockHandle()) < 0) return;
   me = getpid();
-  for (;;) {
-    if (!(r = __ossys_shared_lock(h, 0, me, 100))) break;
-    if (r > 0 && r != me && kill(r, 0) == -1 && errno == ESRCH &&
-        (ossys_shared_cas32(h, 0, r, me) == r || ossys_shared_cas32(h, 0, r | 0x40000000, me) == (r | 0x40000000)))
-      break;
+  if (t_yield) {
+    t_yield = false;
+    for (tries = 0; tries < kYieldSpins && !ossys_shared_load32(h, 0); ++tries) {
+    }
   }
+  for (tries = 0;; ++tries) {
+    if (!(r = __ossys_shared_lock(h, 0, me, 1))) break;
+    w = ossys_shared_load32(h, 0);
+    if ((w & kLockHolder) != r) continue;
+    if (r == me) {
+      if (w & kLockRun) Attend();
+    } else if (w & kLockRun) {
+      if (!(tries & 15) && kill(r, kShmSignal) == -1 && errno == ESRCH && ossys_shared_cas32(h, 0, w, me) == w) break;
+    } else if (tries % 100 == 99 && kill(r, 0) == -1 && errno == ESRCH && ossys_shared_cas32(h, 0, w, me) == w) {
+      break;
+    }
+  }
+  if (run) {
+    do w = ossys_shared_load32(h, 0);
+    while (ossys_shared_cas32(h, 0, w, w | kLockRun) != w);
+  }
+}
+
+static void ShmLock(void) {
+  if (t_run || t_locked) return;
+  ShmLockAs(false);
   t_locked = true;
 }
 
@@ -129,16 +225,238 @@ bool ShmAllows(u64 entry, u64 mask, u64 need) {
   return (entry & mask) == need;
 }
 
+////////////////////////////////////////////////////////////////////////////////
+// RUNS
+//
+// Outside a system call, a thread's first access to a shared page takes the tree's lock and begins a run, which keeps
+// the lock across instructions: each page the run touches is copied out of its region once, and the copy is put in
+// the thread's TLB and its translator's page table as an ordinary page (PAGE_SHMC), so that the run's later accesses
+// to it, interpreted or translated, cost what an access to private memory costs. The run ends, the writable pages it
+// took copied back whole and the lock given up, before the thread's next system call (OpSyscall), at its exit or
+// death, when a waiter asks (kShmSignal, or a thread of this process: the interpreter sees m->attention between
+// instructions, translated code at each path's end), when the lock is found waited on as the run adds a page, at
+// `pause` or at the translator's periodic return, and past kRunMax pages. A run holds the lock throughout, so no other
+// access to the tree's shared memory comes between its copying and its writing back: writing whole pages back loses
+// nothing, and the run is one critical section, a valid sequentially consistent order of its instructions. Other
+// processes see all of a run's writes or none. A process killed during a run loses what the run wrote, which no other
+// process could have seen: as if it had been killed at the run's start.
+
+static unsigned PageHash(const u64 rid[2], u32 off) {
+  return (unsigned)(((rid[0] ^ rid[1]) + (off >> 12)) * 0x9e3779b97f4a7c15ull >> 32);
+}
+
+static struct ShmPage *RunFind(const u64 rid[2], u32 off) {
+  unsigned i;
+  int k;
+  if (!r_hcap) return 0;
+  for (i = PageHash(rid, off) & (r_hcap - 1); (k = r_hash[i]); i = (i + 1) & (r_hcap - 1)) {
+    struct ShmPage *p = r_page + k - 1;
+    if (p->off == off && p->rid[0] == rid[0] && p->rid[1] == rid[1]) return p;
+  }
+  return 0;
+}
+
+static void RunHash(int k) {
+  unsigned i;
+  for (i = PageHash(r_page[k].rid, r_page[k].off) & (r_hcap - 1); r_hash[i]; i = (i + 1) & (r_hcap - 1)) {
+  }
+  r_hash[i] = k + 1;
+}
+
+static bool RunGrow(void) {
+  int i, cap = r_cap ? r_cap * 2 : 16;
+  int *hash;
+  u8 **chunks, *chunk;
+  struct ShmPage *more;
+  if (!(more = (struct ShmPage *)realloc(r_page, cap * sizeof(*more)))) return false;
+  r_page = more;
+  if (!(chunks = (u8 **)realloc(r_chunk, (cap / 16) * sizeof(*chunks)))) return false;
+  r_chunk = chunks;
+  for (i = r_cap; i < cap; i += 16) {
+    if (!(chunk = (u8 *)aligned_alloc(4096, 16 * 4096))) return false;
+    r_chunk[r_nchunk++] = chunk;
+    for (int j = 0; j < 16; ++j) r_page[i + j].data = chunk + j * 4096;
+    r_cap = i + 16;
+  }
+  if (!(hash = (int *)calloc(cap * 4, sizeof(*hash)))) return false;
+  free(r_hash);
+  r_hash = hash;
+  r_hcap = cap * 4;
+  for (i = 0; i < r_n; ++i) RunHash(i);
+  return true;
+}
+
+// The page, copied from its region into the run, its slot held until the run ends (an unmap by another thread
+// meanwhile leaves the region to the run's write-back).
+static struct ShmPage *RunAdd(i64 page, u64 entry) {
+  struct ShmSlot *s;
+  struct ShmPage *p;
+  if (r_n == r_cap && !RunGrow()) return 0;
+  p = r_page + r_n;
+  p->page = page;
+  p->slot = SHM_SLOT(entry);
+  p->off = SHM_INDEX(entry) * 4096;
+  // (Written back whole if it may be written at all: Blink's string instructions and CopyToUser store through
+  // addresses looked up for reading, so a write cannot be told from a read here.)
+  p->dirty = !!(entry & PAGE_RW);
+  s = g_slot + p->slot;
+  LOCK(&g_slotlock);
+  if (s->kind == kFree || p->off >= s->size) {
+    UNLOCK(&g_slotlock);
+    return 0;
+  }
+  p->handle = s->handle;
+  p->rid[0] = s->rid[0];
+  p->rid[1] = s->rid[1];
+  p->len = MIN(4096, s->size - p->off);
+  ++s->refs;
+  UNLOCK(&g_slotlock);
+  if (__ossys_shared_read(p->handle, p->off, p->data, p->len) < 0) {
+    ShmUnref(entry);
+    return 0;
+  }
+  if (p->len < 4096) memset(p->data + p->len, 0, 4096 - p->len);
+  RunHash(r_n++);
+  return p;
+}
+
+// The copy as the thread's TLB and translator see it at `page`, as the page table's entry allows.
+static void RunInstall(struct Machine *m, struct ShmPage *p, i64 page, u64 entry) {
+  u64 e = PAGE_V | PAGE_SHM | PAGE_SHMC | PAGE_XD | (u64)(uintptr_t)p->data;
+  long key = (page >> 12) & (ARRAYLEN(m->tlb) - 1);
+  if (entry & PAGE_SHMR) e |= PAGE_U;
+  if (p->dirty && (entry & PAGE_RW)) e |= PAGE_RW;
+  m->tlb[key].page = page;
+  m->tlb[key].entry = e;
+  WasmJitFill(m, page, e);
+}
+
+// The run to end at this instruction's end (CommitStash calls ShmCommit when m->stashaddr is set).
+static void RunEndSoon(struct Machine *m) {
+  t_end = true;
+  if (!m->stashaddr) m->stashaddr = kShmOnly;
+}
+
+static u8 *RunLookup(struct Machine *m, i64 virt, u64 entry, u64 need) {
+  i64 page = virt & -4096;
+  struct ShmPage *p;
+  if (!t_run) {
+    pthread_once(&g_sigonce, InstallSignal);
+    ShmLockAs(true);
+    t_run = true;
+    atomic_store_explicit(&g_attend, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_runner, m, memory_order_release);
+  }
+  if ((p = RunFind(g_slot[SHM_SLOT(entry)].rid, SHM_INDEX(entry) * 4096))) {
+    if (p->page != page) r_alias = true;
+  } else {
+    if (!(p = RunAdd(page, entry))) {
+      // (The region went under us: another thread unmapped the page.)
+      m->segvcode = SEGV_MAPERR_LINUX;
+      return (u8 *)efault0();
+    }
+    // (At each page the run adds: whether it has grown too large, or someone waits for the lock.)
+    if (r_n >= kRunMax || (g_lockh >= 0 && (ossys_shared_load32(g_lockh, 0) & kLockWaited))) RunEndSoon(m);
+  }
+  if (need & PAGE_RW) p->dirty = true;
+  RunInstall(m, p, page, entry);
+  return p->data + (virt & 4095);
+}
+
+void ShmEndRun(struct Machine *m) {
+  int i;
+  long key;
+  struct ShmPage *p;
+  struct ShmSlot *s;
+  if (!t_run) return;
+  for (i = 0; i < r_n; ++i) {
+    p = r_page + i;
+    if (p->dirty) __ossys_shared_write(p->handle, p->off, p->data, p->len);
+    key = (p->page >> 12) & (ARRAYLEN(m->tlb) - 1);
+    if (m->tlb[key].page == p->page) m->tlb[key].entry = 0;
+    WasmJitForget(m, p->page);
+  }
+  if (r_alias) {
+    // (A copy was put in at other addresses too: every entry goes.)
+    ResetTlb(m);
+    r_alias = false;
+  }
+  LOCK(&g_slotlock);
+  for (i = 0; i < r_n; ++i) {
+    s = g_slot + r_page[i].slot;
+    if (s->kind != kFree && --s->refs <= 0) FreeSlot(s);
+  }
+  UNLOCK(&g_slotlock);
+  if ((unsigned)r_n * 8 > r_hcap) {
+    memset(r_hash, 0, r_hcap * sizeof(*r_hash));
+  } else {
+    for (i = 0; i < r_n; ++i) {
+      unsigned j = PageHash(r_page[i].rid, r_page[i].off) & (r_hcap - 1);
+      while (r_hash[j] != i + 1) j = (j + 1) & (r_hcap - 1);
+      r_hash[j] = 0;
+    }
+  }
+  r_n = 0;
+  // (Code may have been fetched from a copy.)
+  m->opcache->codevirt = 0;
+  m->opcache->codehost = 0;
+  atomic_store_explicit(&g_runner, 0, memory_order_release);
+  t_run = t_end = false;
+  if (g_lockh >= 0) {
+    // (Given up for a waiter: let it in before this thread tries again.)
+    t_yield = (ossys_shared_load32(g_lockh, 0) & kLockWaited) || atomic_load_explicit(&g_attend, memory_order_relaxed);
+    __ossys_shared_unlock(g_lockh, 0);
+  }
+  atomic_store_explicit(&g_attend, 0, memory_order_relaxed);
+}
+
+// Between instructions, with m->attention set (CheckForSignals): a run asked to end ends.
+void ShmAttend(struct Machine *m) {
+  if (t_run && atomic_load_explicit(&g_attend, memory_order_acquire)) ShmEndRun(m);
+}
+
+// At `pause` (a spin-wait's hint) and at the translator's periodic return: a run ends if someone waits for the lock.
+void ShmPause(struct Machine *m) {
+  if (t_run && g_lockh >= 0 &&
+      ((ossys_shared_load32(g_lockh, 0) & kLockWaited) || atomic_load_explicit(&g_attend, memory_order_acquire))) {
+    ShmEndRun(m);
+  }
+}
+
+// At the thread's exit: its run ends and its copies go.
+void ShmExit(struct Machine *m) {
+  int i;
+  ShmEndRun(m);
+  for (i = 0; i < r_nchunk; ++i) free(r_chunk[i]);
+  free(r_chunk), free(r_page), free(r_hash);
+  r_chunk = 0, r_page = 0, r_hash = 0;
+  r_nchunk = r_cap = r_n = 0;
+  r_hcap = 0;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// ACCESSES
+
 u8 *ShmLookup(struct Machine *m, i64 virt, u64 entry, u64 mask, u64 need) {
   int i;
   u32 size;
-  i64 page;
+  i64 page = virt & -4096;
   struct ShmTouch *t;
+  if (entry & PAGE_SHMC) {
+    // (A copy of this thread's run, written where it may not be, or code fetched from it: as the page table says.)
+    if (!((entry = RawPte(m->system, page)) & PAGE_SHM)) {
+      m->segvcode = SEGV_MAPERR_LINUX;
+      return (u8 *)efault0();
+    }
+  }
   if (!ShmAllows(entry, mask, need)) {
     m->segvcode = SEGV_ACCERR_LINUX;
     return (u8 *)efault0();
   }
-  page = virt & -4096;
+  if (!InSyscall(m)) return RunLookup(m, virt, entry, need);
+  // A system call's access: the page copied without the lock (the call may wait), each run of bytes it changed
+  // written back under it at the call's end.
+  if (t_run) ShmEndRun(m);
   for (i = 0; i < t_n; ++i) {
     if (t_touch[i].page == page) {
       return t_touch[i].data + (virt & 4095);
@@ -163,7 +481,6 @@ u8 *ShmLookup(struct Machine *m, i64 virt, u64 entry, u64 mask, u64 need) {
   t->off = SHM_INDEX(entry) * 4096;
   t->len = t->off < size ? MIN(4096, size - t->off) : 0;
   t->rw = !!(entry & PAGE_RW);
-  if (!InSyscall(m) && !t_locked) ShmLock();
   if (!t->len || __ossys_shared_read(t->handle, t->off, t->data, t->len) < 0) {
     // (The region went under us: another thread unmapped the page.)
     m->segvcode = SEGV_MAPERR_LINUX;
@@ -186,10 +503,9 @@ static inline bool Differ(const u8 *a, const u8 *b, u32 i) {
   return d != 0;
 }
 
-// Writes back what changed of a touched page. Holding the lock all along (an instruction), the span from the first
-// change to the last, at once; after a system call, which held none while it ran, each run of changed bytes, so that
-// bytes another process changed meanwhile are left as it made them. Whether anything was.
-static bool WriteBack(struct ShmTouch *t, bool exact) {
+// Writes back what a system call changed of a touched page: each run of changed bytes, under the lock, so that bytes
+// another process changed while the call ran (holding no lock) are left as it made them. Whether anything was.
+static bool WriteBack(struct ShmTouch *t) {
   u32 j, lo, hi, run = 0;
   bool in = false;
   for (lo = 0; lo < 4096 && !Differ(t->data, t->twin, lo); lo += 64) {
@@ -201,11 +517,7 @@ static bool WriteBack(struct ShmTouch *t, bool exact) {
   while (t->data[hi - 1] == t->twin[hi - 1]) --hi;
   hi = MIN(hi, t->len);
   if (lo >= hi) return false;
-  if (!t_locked) ShmLock();
-  if (!exact) {
-    __ossys_shared_write(t->handle, t->off + lo, t->data + lo, hi - lo);
-    return true;
-  }
+  ShmLock();
   for (j = lo; j < hi; ++j) {
     if (t->data[j] != t->twin[j]) {
       if (!in) {
@@ -221,25 +533,26 @@ static bool WriteBack(struct ShmTouch *t, bool exact) {
   return true;
 }
 
+// At an instruction's end, when it set m->stashaddr: a system call's pages written back; a run asked to end ends.
 void ShmCommit(struct Machine *m) {
   int i;
-  bool exact;
-  if (!t_n && !t_locked) return;  // (an operand that overlapped a page, of private memory)
-  // (Without the lock, a system call's: it is taken for the writing, if there is any.)
-  exact = !t_locked;
+  if (t_end) ShmEndRun(m);
+  if (!t_n) return;  // (an operand that overlapped a page, of private memory)
   for (i = 0; i < t_n; ++i) {
-    if (t_touch[i].rw) WriteBack(t_touch + i, exact);
+    if (t_touch[i].rw) WriteBack(t_touch + i);
   }
   t_n = 0;
   ShmUnlock();
-  // (A page of code may have been among them: its copy is not to be fetched from again.)
   m->opcache->codevirt = 0;
   m->opcache->codehost = 0;
 }
 
+// An instruction left by longjmp (a fault): a system call's pages are dropped. A run goes on: what it wrote before
+// stands, as it would in private memory.
 void ShmAbandon(struct Machine *m) {
   if (m->stashaddr == kShmOnly) m->stashaddr = 0;
-  if (!t_n && !t_locked) return;
+  if (t_end) ShmEndRun(m);
+  if (!t_n) return;
   t_n = 0;
   ShmUnlock();
   m->opcache->codevirt = 0;
@@ -251,12 +564,22 @@ void ShmAbandon(struct Machine *m) {
 
 static int NewSlot(int kind, int handle, bool maywrite, int fd, i64 fileoff, i64 pages) {
   int i, size;
+  char token[33];
+  u64 rid[2] = {0, (u64)handle};
   if ((size = (int)syscall(OSSYS_SYS_SHARED, OSSYS_SHARED_SIZE, handle)) < 0) return -1;
+  if (!syscall(OSSYS_SYS_SHARED, OSSYS_SHARED_TOKEN, handle, token)) {
+    token[32] = 0;
+    rid[1] = strtoull(token + 16, 0, 16);
+    token[16] = 0;
+    rid[0] = strtoull(token, 0, 16) | 1;  // (never 0, which names a region by this handle alone)
+  }
   LOCK(&g_slotlock);
   for (i = 0; i < kShmSlots; ++i) {
     if (g_slot[i].kind == kFree) {
       g_slot[i].kind = kind;
       g_slot[i].handle = handle;
+      g_slot[i].rid[0] = rid[0];
+      g_slot[i].rid[1] = rid[1];
       g_slot[i].size = size;
       g_slot[i].maywrite = maywrite;
       g_slot[i].fd = fd;

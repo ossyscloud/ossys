@@ -1,5 +1,23 @@
+diff --git a/blink/blink.c b/blink/blink.c
+--- a/blink/blink.c
++++ b/blink/blink.c
+@@ -39,6 +39,7 @@
+ #include "blink/log.h"
+ #include "blink/machine.h"
+ #include "blink/macros.h"
++#include "blink/shm.h"
+ #include "blink/map.h"
+ #include "blink/overlays.h"
+ #include "blink/pml4t.h"
+@@ -152,6 +153,7 @@
+   int syssig;
+   struct sigaction sa;
+   unassert(!IsSignalIgnoredByDefault(sig));
++  ShmEndRun(m);  // OSSys: what a run of shared instructions wrote stands
+   KillOtherThreads(m->system);
+ #ifdef HAVE_JIT
+   DisableJit(&m->system->jit);  // unmapping exec pages is slow
 diff --git a/blink/machine.c b/blink/machine.c
-index bac2510..8564fc5 100644
 --- a/blink/machine.c
 +++ b/blink/machine.c
 @@ -17,6 +17,7 @@
@@ -10,7 +28,7 @@ index bac2510..8564fc5 100644
  #include "blink/wasmjit.h"
  #include <errno.h>
  #include <limits.h>
-@@ -2455,6 +2456,7 @@ void Blink(struct Machine *m) {
+@@ -2455,6 +2456,7 @@
        m->canhalt = true;
        Actor(m);
      }
@@ -19,7 +37,6 @@ index bac2510..8564fc5 100644
      m->sigdepth = 0;
      m->canhalt = false;
 diff --git a/blink/memory.c b/blink/memory.c
-index 0d6dda9..b1ba7cc 100644
 --- a/blink/memory.c
 +++ b/blink/memory.c
 @@ -32,6 +32,7 @@
@@ -30,17 +47,18 @@ index 0d6dda9..b1ba7cc 100644
  #include "blink/wasmjit.h"
  #include "blink/macros.h"
  #include "blink/pml4t.h"
-@@ -60,6 +61,9 @@ u8 *GetPageAddress(struct System *s, u64 entry, bool is_cr3) {
+@@ -60,6 +61,10 @@
    if (entry & PAGE_HOST) {
      return FindHostPage(entry);
    } else {
-+    // OSSys: a page of a shared region (shm.h) names no memory of Blink's
++    // OSSys: a page of a shared region (shm.h) names no memory of Blink's; a
++    // run's copy of one (PAGE_SHMC) names the copy
 +    if (entry & PAGE_SHM)
-+      return 0;
++      return (entry & PAGE_SHMC) ? (u8 *)(uintptr_t)(entry & PAGE_TA) : 0;
      unassert(s->real);
      if ((entry & PAGE_TA) + 4096 <= kRealSize) {
        return s->real + (entry & PAGE_TA);
-@@ -298,6 +302,9 @@ u8 *LookupAddress2(struct Machine *m, i64 virt, u64 mask, u64 need) {
+@@ -298,6 +303,9 @@
      return (u8 *)efault0();
    }
    if ((entry & mask) != need) {
@@ -50,7 +68,7 @@ index 0d6dda9..b1ba7cc 100644
      m->segvcode = SEGV_ACCERR_LINUX;
      return (u8 *)efault0();
    }
-@@ -319,6 +326,9 @@ u8 *LookupAddress2(struct Machine *m, i64 virt, u64 mask, u64 need) {
+@@ -319,6 +327,9 @@
  #endif
    if ((host = GetPageAddress(m->system, entry, false))) {
      return host + (virt & 4095);
@@ -60,7 +78,7 @@ index 0d6dda9..b1ba7cc 100644
    } else {
      m->segvcode = SEGV_MAPERR_LINUX;
      return (u8 *)efault0();
-@@ -392,7 +402,7 @@ bool IsValidMemory(struct Machine *m, i64 virt, i64 size, int prot) {
+@@ -392,7 +403,7 @@
      if (!(pte = FindPageTableEntry(m, p))) {
        return false;
      }
@@ -69,7 +87,7 @@ index 0d6dda9..b1ba7cc 100644
        errno = EFAULT;
        return false;
      }
-@@ -445,10 +455,12 @@ int CopyToUserWrite(struct Machine *m, i64 addr, void *src, u64 n) {
+@@ -445,10 +456,12 @@
  
  void CommitStash(struct Machine *m) {
    unassert(m->stashaddr);
@@ -84,7 +102,6 @@ index 0d6dda9..b1ba7cc 100644
  
  u8 *ReserveAddress(struct Machine *m, i64 v, size_t n, bool writable) {
 diff --git a/blink/memorymalloc.c b/blink/memorymalloc.c
-index 34af845..e0cdd15 100644
 --- a/blink/memorymalloc.c
 +++ b/blink/memorymalloc.c
 @@ -34,6 +34,7 @@
@@ -95,7 +112,7 @@ index 34af845..e0cdd15 100644
  #include "blink/wasmjit.h"
  #include "blink/macros.h"
  #include "blink/map.h"
-@@ -812,6 +813,11 @@ static bool FreePage(struct System *s, i64 virt, u64 entry, u64 size,
+@@ -812,6 +813,11 @@
      }
  #endif
    }
@@ -107,7 +124,7 @@ index 34af845..e0cdd15 100644
    if ((entry & (PAGE_HOST | PAGE_MAP | PAGE_MUG)) == PAGE_HOST) {
      unassert(~entry & PAGE_RSRV);
      s->memstat.committed -= 1;
-@@ -1239,6 +1245,59 @@ i64 ReserveVirtual(struct System *s, i64 virt, i64 size, u64 flags, int fd,
+@@ -1239,6 +1245,59 @@
    }
  }
  
@@ -167,7 +184,7 @@ index 34af845..e0cdd15 100644
  i64 FindVirtual(struct System *s, i64 virt, i64 size) {
    u64 i, pt, got, orig_virt = virt;
    (void)orig_virt;
-@@ -1469,7 +1528,8 @@ int ProtectVirtual(struct System *s, i64 virt, i64 size, int prot,
+@@ -1469,7 +1528,8 @@
          }
          if (!hostonly) {
            for (;;) {
@@ -178,7 +195,6 @@ index 34af845..e0cdd15 100644
                break;
              pt = LoadPte(mi);
 diff --git a/blink/overlays.c b/blink/overlays.c
-index cb1079a..a9e8d7f 100644
 --- a/blink/overlays.c
 +++ b/blink/overlays.c
 @@ -30,6 +30,7 @@
@@ -189,7 +205,7 @@ index cb1079a..a9e8d7f 100644
  #include "blink/syscall.h"
  #include "blink/thompike.h"
  #include "blink/util.h"
-@@ -287,7 +288,8 @@ char *OverlaysGetcwd(char *output, size_t size) {
+@@ -287,7 +288,8 @@
  int OverlaysChdir(const char *path) {
    size_t i, n, m;
    int err = -1;
@@ -199,7 +215,7 @@ index cb1079a..a9e8d7f 100644
    if (!path)
      return efault();
    if (!path[0])
-@@ -343,6 +345,8 @@ int OverlaysOpen(int dirfd, const char *path, int flags, int mode) {
+@@ -343,6 +345,8 @@
    int fd;
    size_t i;
    int err = -1;
@@ -208,7 +224,7 @@ index cb1079a..a9e8d7f 100644
    if (!path)
      return efault();
    if (!*path)
-@@ -399,6 +403,8 @@ static ssize_t OverlaysGeneric(int dirfd, const char *path, void *args,
+@@ -399,6 +403,8 @@
    size_t i;
    ssize_t rc;
    int err = -1;
@@ -217,7 +233,7 @@ index cb1079a..a9e8d7f 100644
    if (!path)
      return efault();
    if (!*path)
-@@ -492,6 +498,10 @@ static ssize_t Unlink(int dirfd, const char *path, void *vargs) {
+@@ -492,6 +498,10 @@
  
  int OverlaysUnlink(int dirfd, const char *path, int flags) {
    struct Unlink args = {flags};
@@ -228,7 +244,7 @@ index cb1079a..a9e8d7f 100644
    return OverlaysGeneric(dirfd, path, &args, Unlink);
  }
  
-@@ -625,6 +635,9 @@ static ssize_t OverlaysGeneric2(int srcdirfd, const char *srcpath, int dstdirfd,
+@@ -625,6 +635,9 @@
    ssize_t i, j;
    const char *sp, *dp;
    int srccloseme, dstcloseme;
@@ -238,8 +254,26 @@ index cb1079a..a9e8d7f 100644
    if (!srcpath || !dstpath)
      return efault();
    if (!*srcpath || !*dstpath)
+diff --git a/blink/signal.c b/blink/signal.c
+--- a/blink/signal.c
++++ b/blink/signal.c
+@@ -30,6 +30,7 @@
+ #include "blink/linux.h"
+ #include "blink/log.h"
+ #include "blink/macros.h"
++#include "blink/shm.h"
+ #include "blink/syscall.h"
+ #include "blink/thread.h"
+ #include "blink/util.h"
+@@ -301,6 +302,7 @@
+ 
+ void CheckForSignals(struct Machine *m) {
+   int sig;
++  ShmAttend(m);  // OSSys: a run of shared instructions asked to end ends (shm.c)
+   if (atomic_load_explicit(&m->killed, memory_order_acquire)) {
+     SysExit(m, 0);
+ #ifdef HAVE_JIT
 diff --git a/blink/syscall.c b/blink/syscall.c
-index b5f785a..d23389a 100644
 --- a/blink/syscall.c
 +++ b/blink/syscall.c
 @@ -64,6 +64,7 @@
@@ -250,15 +284,24 @@ index b5f785a..d23389a 100644
  #include "blink/macros.h"
  #include "blink/map.h"
  #include "blink/ndelay.h"
-@@ -631,6 +632,7 @@ static void ClearChildTid(struct Machine *m) {
+@@ -631,6 +632,8 @@
  _Noreturn void SysExitGroup(struct Machine *m, int rc) {
    THR_LOGF("pid=%d tid=%d SysExitGroup", m->system->pid, m->tid);
    ClearChildTid(m);
++  ShmEndRun(m);  // OSSys: the thread's run of shared instructions ends
 +  ShmFinish();  // OSSys: shared file mappings written back
    if (m->system->isfork) {
  #ifndef NDEBUG
      if (FLAG_statistics) {
-@@ -952,6 +954,19 @@ static int SysFutex(struct Machine *m,  //
+@@ -664,6 +667,7 @@
+ }
+ 
+ _Noreturn void SysExit(struct Machine *m, int rc) {
++  ShmExit(m);  // OSSys: the thread's run of shared instructions ends
+ #ifdef HAVE_THREADS
+   THR_LOGF("pid=%d tid=%d SysExit", m->system->pid, m->tid);
+   if (IsOrphan(m)) {
+@@ -952,6 +956,19 @@
    realtime = !!(op & FUTEX_CLOCK_REALTIME_LINUX);
    if (realtime && cmd != FUTEX_WAIT_LINUX && cmd != FUTEX_WAIT_BITSET_LINUX)
      return enosys();
@@ -278,7 +321,7 @@ index b5f785a..d23389a 100644
    switch (cmd) {
      case FUTEX_WAIT_LINUX:
        return FutexWait(m, uaddr, val, timeout_addr, -1,
-@@ -1525,8 +1540,14 @@ static i64 SysMmapImpl(struct Machine *m, i64 virt, i64 size, int prot,
+@@ -1525,8 +1542,14 @@
      }
    }
  CreateTheMap:
@@ -295,7 +338,7 @@ index b5f785a..d23389a 100644
    if (virt != -1 && newautomap != -1) {
      m->system->automap = newautomap;
    }
-@@ -1601,7 +1622,9 @@ static int SysMsync(struct Machine *m, i64 virt, u64 size, int flags) {
+@@ -1601,7 +1624,9 @@
      return eoverflow();
    if ((flags = XlatMsyncFlags(flags)) == -1)
      return -1;
@@ -306,7 +349,7 @@ index b5f785a..d23389a 100644
  }
  
  static int SysDup1(struct Machine *m, i32 fildes) {
-@@ -4279,6 +4302,7 @@ static int SysExecve(struct Machine *m, i64 pa, i64 aa, i64 ea) {
+@@ -4279,6 +4304,7 @@
    LOCK(&m->system->exec_lock);
    ExecveBlink(m, prog, argv, envp);
    SYS_LOGF("execve(%s)", prog);
@@ -314,7 +357,16 @@ index b5f785a..d23389a 100644
    VfsExecve(prog, argv, envp);
    UNLOCK(&m->system->exec_lock);
    return -1;
-@@ -6493,6 +6517,10 @@ void OpSyscall(P) {
+@@ -6446,6 +6472,8 @@
+     return;
+   }
+   STATISTIC(++syscalls);
++  // OSSys: a run of shared instructions ends before any system call (shm.c)
++  ShmEndRun(m);
+   // make sure blinkenlights display is up to date before performing any
+   // potentially blocking operations which would otherwise freeze things
+   if (m->system->redraw && m->tid == m->system->pid) {
+@@ -6493,6 +6521,10 @@
      SYSCALL(5, 0x019, "mremap", SysMremap, STRACE_5);
      SYSCALL(6, 0x10E, "pselect6", SysPselect, STRACE_6);
      SYSCALL(3, 0x01A, "msync", SysMsync, STRACE_3);
@@ -325,3 +377,44 @@ index b5f785a..d23389a 100644
      SYSCALL(3, 0x00A, "mprotect", SysMprotect, STRACE_MPROTECT);
      SYSCALL(2, 0x00B, "munmap", SysMunmap, STRACE_MUNMAP);
      SYSCALL(4, 0x00D, "rt_sigaction", SysSigaction, STRACE_SIGACTION);
+diff --git a/blink/time.c b/blink/time.c
+--- a/blink/time.c
++++ b/blink/time.c
+@@ -25,12 +25,14 @@
+ #include "blink/jit.h"
+ #include "blink/machine.h"
+ #include "blink/modrm.h"
++#include "blink/shm.h"
+ 
+ #ifdef HAVE_SCHED_H
+ #include <sched.h>
+ #endif
+ 
+ void OpPause(P) {
++  ShmPause(m);  // OSSys: a spinning run of shared instructions lets a waiter in (shm.c)
+ #if defined(__GNUC__) && defined(__aarch64__) && !defined(__FILC__)
+   asm volatile("yield");
+ #elif defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__)) && \
+diff --git a/blink/xlat.c b/blink/xlat.c
+--- a/blink/xlat.c
++++ b/blink/xlat.c
+@@ -340,8 +340,9 @@
+       break;
+   }
+ #ifdef SIGRTMIN
++  // OSSys: the host's SIGRTMAX is Blink's own (shm.c), never the guest's
+   if ((SIGRTMIN_LINUX <= x && x <= SIGRTMAX_LINUX) &&
+-      SIGRTMIN + (x - SIGRTMIN_LINUX) <= SIGRTMAX) {
++      SIGRTMIN + (x - SIGRTMIN_LINUX) < SIGRTMAX) {
+     return SIGRTMIN + (x - SIGRTMIN_LINUX);
+   }
+ #endif
+@@ -464,7 +465,7 @@
+   if (x == SIGURG)
+     return SIGURG_LINUX;
+ #ifdef SIGRTMIN
+-  if ((SIGRTMIN <= x && x <= SIGRTMAX) &&
++  if ((SIGRTMIN <= x && x < SIGRTMAX) &&
+       SIGRTMIN_LINUX + (x - SIGRTMIN) <= SIGRTMAX_LINUX) {
+     return SIGRTMIN_LINUX + (x - SIGRTMIN);
+   }

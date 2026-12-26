@@ -14,6 +14,11 @@ struct System;
 // be read is PAGE_SHMR. PAGE_RW and PAGE_XD mean what they mean elsewhere.
 #define PAGE_SHM  0x0001000000000000  // a page of a shared region
 #define PAGE_SHMR 0x0002000000000000  // such a page readable
+// A page of a shared region as this thread's run holds it (shm.c, "Runs"): an entry put only in the thread's TLB and
+// its translator's page table, never in the page table, whose PAGE_TA is the address of the thread's copy of the page
+// (GetPageAddress gives it). PAGE_U and PAGE_RW are as the copy may be used without coming to ShmLookup; PAGE_XD is
+// always set, so that code is never fetched or translated from a copy.
+#define PAGE_SHMC 0x0004000000000000
 #define SHM_SLOT(e)  ((int)(((e) >> 36) & 2047))
 #define SHM_INDEX(e) ((u32)(((e) >> 12) & 0xffffff))
 #define SHM_TA(slot, index) \
@@ -27,6 +32,10 @@ u8 *ShmLookup(struct Machine *, i64, u64, u64, u64);
 bool ShmAllows(u64, u64, u64);
 void ShmCommit(struct Machine *);
 void ShmAbandon(struct Machine *);
+void ShmEndRun(struct Machine *);
+void ShmAttend(struct Machine *);
+void ShmPause(struct Machine *);
+void ShmExit(struct Machine *);
 void ShmUnref(u64);
 u64 ShmProtect(u64, u64);
 i64 ShmMmap(struct Machine *, i64, i64, u64, int, i64, bool);

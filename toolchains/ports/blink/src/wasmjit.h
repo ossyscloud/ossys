@@ -8,4 +8,5 @@ int WasmJitChain(struct Machine *);
 void WasmJitInvalidate(void);
 void WasmJitFill(struct Machine *, u64, u64);
 void WasmJitResetTlb(struct Machine *);
+void WasmJitForget(struct Machine *, u64);
 #endif
