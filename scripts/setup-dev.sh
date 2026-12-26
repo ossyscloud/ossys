@@ -75,6 +75,7 @@ PACKAGES=(
   gcc g++ libc6-dev make cmake ninja-build patch pkg-config perl            # programs ports run on the building machine
   xz-utils zstd tar gzip                                                    # releases' archives
   python3 python3-venv                                                      # the build's Python scripts
+  gperf flex bison zip unzip xsltproc bzip2                                 # LibreOffice's build (ossys-office)
   "fontconfig=$FONTCONFIG_VERSION.*"                                        # fc-cache, for the Linux root's font cache
   xvfb xauth libgl1-mesa-dri libegl1 libglx-mesa0                           # an X display and Mesa's GL for headless browsers
 )
