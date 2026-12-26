@@ -43,6 +43,7 @@ Not yet released. This section is not shown on the public page.
 - LibreOffice's Writer, Calc and Impress open in windows on the desktop as Write, Sheets and Slides, where the optional office component is installed. Documents, spreadsheets and presentations open in them with a double-click, and a presentation's menu has View as PDF.
 - A file's menu can offer more ways to open it (`filer openwith`).
 - Linux programs use shared memory at about the speed of their own.
+- Linux X programs draw through shared memory (MIT-SHM).
 
 ## 1.4 (25 to 26 December 2026)
 
