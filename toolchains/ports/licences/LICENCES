@@ -143,6 +143,9 @@ Libraries for pictures, sound and text
   libjpeg 10 (Independent JPEG Group)              IJG                                  /usr/share/doc/libjpeg/README
   libogg 1.3.6                                     BSD-3-Clause                         /usr/share/doc/libogg/COPYING
   libvorbis 1.3.7                                  BSD-3-Clause                         /usr/share/doc/libvorbis/COPYING
+  Opus 1.6.1, opusfile 0.12                        BSD-3-Clause                         /usr/share/doc/opus/, /usr/share/doc/opusfile/
+  SpeexDSP 1.2.1                                   BSD-3-Clause                         /usr/share/doc/speexdsp/COPYING
+  iir1 1.11.1                                      MIT                                  /usr/share/doc/iir1/COPYING
   SDL 2.32.10, SDL_image, SDL_mixer, SDL_ttf,      Zlib (no notice asked of programs)   their recipes, in ossys-ports.tar.xz
     SDL2_gfx, PhysicsFS
   GTK 3.24.52 and 2.24.33, GLib, Pango, cairo,     LGPL-2.1-or-later (cairo also        each GTK application's doc/libraries/,

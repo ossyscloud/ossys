@@ -112,6 +112,7 @@ Source code page; a recipe missing from it stops that recipe.
     freetype          FTL OR GPL-2.0-or-later
     gles              BSD-3-Clause (OSSys's); Khronos headers Apache-2.0 and MIT
     icu               Unicode-3.0 (ICU)
+    iir1              MIT
     images            BSD-3-Clause (OSSys's own)
     jq                MIT; Oniguruma BSD-2-Clause; decNumber ICU
     less              Less licence OR GPL-3.0-or-later
@@ -157,6 +158,8 @@ Source code page; a recipe missing from it stops that recipe.
     openmp            Apache-2.0 WITH LLVM-exception
     openssh           OpenSSH (BSD-style)
     openssl           Apache-2.0
+    opus              BSD-3-Clause
+    opusfile          BSD-3-Clause
     physfs            Zlib
     pixman            MIT/X11
     python            PSF-2.0 and the terms its LICENSE lists
@@ -171,6 +174,7 @@ Source code page; a recipe missing from it stops that recipe.
     sdl2-mixer        Zlib
     sdl2-ttf          Zlib
     sjlj-libs         libpng-2.0; FTL OR GPL-2.0-or-later
+    speexdsp          BSD-3-Clause
     sqlite            public domain
     tmux              ISC; ncurses X11-style (MIT)
     tunneld           BSD-3-Clause (OSSys's own, with lwIP and wireguard-lwip, modified); RFC 7693's BLAKE2s BSD-2-Clause; Monocypher CC0-1.0 OR BSD-2-Clause

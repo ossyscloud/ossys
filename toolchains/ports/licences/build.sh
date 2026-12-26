@@ -5,6 +5,7 @@
 #   /usr/share/doc/<name>/        the licence of a component whose own recipe ships none: OpenSSL, musl, Mbed TLS,
 #                                 curl, libedit, CPython, QuickJS-ng, Dropbear, LLVM, the X programs and libraries,
 #                                 onetrueawk, dash, libjpeg, zlib, libarchive, FreeType, libpng, libogg, libvorbis,
+#                                 Opus, opusfile, SpeexDSP, iir1,
 #                                 SQLite.
 #                                 Each text is taken from the release tarball the owning recipe pins (the tarball
 #                                 must be in the cache and have the SHA-256 that recipe names, or this fails), with
@@ -226,6 +227,18 @@ note libogg "libogg, unmodified, linked into FFmpeg and the games that play Ogg 
 stage libvorbis ports/libvorbis/build.sh libvorbis- COPYING
 note libvorbis "libvorbis, unmodified, linked into FFmpeg and the games that play Ogg Vorbis. Licence: BSD-3-Clause
 (COPYING)."
+stage opus ports/opus/build.sh opus- COPYING
+note opus "Opus, unmodified, linked into DOSBox Staging (the MS-DOS personality) through opusfile. Licence: BSD-3-Clause,
+with the patent licences COPYING names (COPYING)."
+stage opusfile ports/opusfile/build.sh opusfile- COPYING
+note opusfile "opusfile, unmodified, linked into DOSBox Staging (the MS-DOS personality), which reads CD audio kept as Opus
+files with it. Licence: BSD-3-Clause (COPYING)."
+stage speexdsp ports/speexdsp/build.sh speexdsp- COPYING
+note speexdsp "SpeexDSP, unmodified, linked into DOSBox Staging (the MS-DOS personality), whose mixer resamples with it.
+Licence: BSD-3-Clause (COPYING)."
+stage iir1 ports/iir1/build.sh 1.11.1 COPYING
+note iir1 "iir1, unmodified, linked into DOSBox Staging (the MS-DOS personality), whose mixer filters with it. Licence:
+MIT (COPYING)."
 
 # SQLite has no licence file: its sources carry the dedication to the public domain, quoted here.
 stage sqlite ports/sqlite/build.sh sqlite-autoconf- sqlite3.h:.sqlite3.h
