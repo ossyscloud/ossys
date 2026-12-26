@@ -621,7 +621,7 @@ test("a hostile repository: names and messages are text, nothing runs, a link st
     `printf 'v2\\n' > victim.txt && printf 'x\\n' > '${NAME}' && printf '<script>window.pwned=1</script>\\n<img src=x onerror=top.pwned=1>\\n' > payload.txt && printf q > 'a"b'"'"'c.txt'`,
     `git add victim.txt && c commit -qm '${SUBJECT}' && git branch '<i>evil<u>' && printf 'v3\\n' > victim.txt`,
     // The repository's own configuration names programs: !Git must not run them.
-    "git config core.fsmonitor 'touch /home/pwned-fsmonitor; echo' && git config filter.evil.clean 'touch /home/pwned-filter; cat' && printf '*.txt filter=evil\\n' > .gitattributes && echo made",
+    "printf '[core]\\n\\tfsmonitor = touch /home/pwned-fsmonitor; echo\\n' > .git/inc && git config include.path inc && git config filter.evil.clean 'touch /home/pwned-filter; cat' && printf '*.txt filter=evil\\n' > .gitattributes && echo made",
   ].join(" && ");
   expect(await sh(page, setup)).toBe("made\n");
   const win = await openGit(page, "evil");

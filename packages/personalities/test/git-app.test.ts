@@ -221,6 +221,60 @@ print([os.path.exists("/tmp/pwned-" + n) for n in ("filter", "upload", "receive"
 # (The control: without the options, the remote's own programs run.)
 git("fetch", "origin"); git("push", "origin", "HEAD:refs/heads/other")
 print([os.path.exists("/tmp/pwned-" + n) for n in ("upload", "receive")])
-`)).toBe("control True\n0 0 0\n0\n[False, False, False, False]\n['core.fsmonitor', 'core.hookspath', 'diff.evil.command', 'filter.evil.clean', 'remote.origin.uploadpack', 'remote.origin.receivepack']\n0 128 0\n[False, False, False]\n[True, True]\n");
+`)).toBe("control True\n0 0 0\n0\n[False, False, False, False]\n['core.fsmonitor', 'core.hookspath', 'diff.external', 'diff.evil.command', 'filter.evil.clean', 'remote.origin.uploadpack', 'remote.origin.receivepack']\n0 128 0\n[False, False, False]\n[True, True]\n");
   }, 120_000);
+
+  it("the guard sees settings in included files and a core.worktree that points elsewhere; a harmless repository is left alone", async () => {
+    expect(await python(String.raw`
+import os
+def mk(r):
+    os.makedirs(r)
+    g.run(r, ["init", "-q"])
+    g.run(r, ["config", "user.name", "T"]); g.run(r, ["config", "user.email", "t@e"])
+    open(r + "/a.txt", "w").write("1\n")
+    g.run(r, ["add", "-A"]); g.run(r, ["commit", "-qm", "x"])
+def append(r, name, text):
+    open(r + "/.git/" + name, "a").write(text)
+# A harmless repository: nothing found, nothing added.
+mk("/home/fine")
+print(g.guard("/home/fine"), g.EXTRA["/home/fine"])
+# Commands in files an include names (a plain one, an includeIf of a branch not yet checked out, a nested one).
+r = "/home/inc"
+mk(r)
+append(r, "inc1", '[core]\n\tfsmonitor = touch /tmp/pwned-incfs; echo\n[filter "e"]\n\tsmudge = touch /tmp/pwned-incsmudge; cat\n\tclean = touch /tmp/pwned-incclean; cat\n[include]\n\tpath = inc3\n')
+append(r, "inc2", '[diff]\n\texternal = touch /tmp/pwned-incdiff; true\n')
+append(r, "inc3", '[submodule "s"]\n\tupdate = !touch /tmp/pwned-incsub\n[submodule "t"]\n\tupdate = merge\n[pager]\n\tlog = touch /tmp/pwned-incpager\n')
+append(r, "config", '[include]\n\tpath = inc1\n[includeIf "onbranch:later"]\n\tpath = inc2\n')
+open(r + "/.gitattributes", "w").write("*.txt filter=e\n")
+print(g.guard(r))
+open(r + "/a.txt", "w").write("2\n")
+print(g.run(r, ["add", "a.txt"])[0], g.run(r, ["status", "--porcelain=v2"])[0], g.run(r, ["checkout", "-q", "-b", "later"])[0], g.run(r, ["diff"])[0])
+g.run(r, ["checkout", "-q", "--", "a.txt"])
+print([os.path.exists("/tmp/pwned-" + n) for n in ("incfs", "incsmudge", "incclean", "incdiff", "incpager", "incsub")])
+# core.worktree pointing elsewhere (here, from an included file too): a checkout writes only in the folder opened.
+for name, inc in (("wt1", False), ("wt2", True)):
+    r = "/home/" + name
+    mk(r)
+    os.makedirs("/home/elsewhere-" + name)
+    line = "[core]\n\tworktree = /home/elsewhere-" + name + "\n"
+    if inc:
+        append(r, "inc", line); append(r, "config", "[include]\n\tpath = inc\n")
+    else:
+        append(r, "config", line)
+    print(g.guard(r))
+    os.unlink(r + "/a.txt")
+    print(g.run(r, ["checkout", "--", "a.txt"])[0], os.path.exists(r + "/a.txt"), os.listdir("/home/elsewhere-" + name))
+    print(g.run(r, ["reset", "--hard", "-q"])[0], g.out(r, ["rev-parse", "--show-toplevel"]).strip())
+`)).toBe(`[] []
+['core.fsmonitor', 'filter.e.smudge', 'filter.e.clean', 'submodule.s.update', 'pager.log', 'diff.external']
+0 0 0 0
+[False, False, False, False, False, False]
+['core.worktree']
+0 True []
+0 /home/wt1
+['core.worktree']
+0 True []
+0 /home/wt2
+`);
+  }, 180_000);
 });

@@ -31,6 +31,7 @@ Not yet released. This section is not shown on the public page.
 - `npm help-search` finds npm's help pages.
 - Node programs resume TLS sessions.
 - The BBC Micro has sound, a menu (Break, Pause, discs, speed, screenshots, save states) and its own section in Configure; a disc dropped on a running machine goes in its drive.
+- Git ignores commands set in a repository's included config files, and a repository can no longer point its work tree outside its folder.
 
 ## 1.4 (25 December 2026)
 

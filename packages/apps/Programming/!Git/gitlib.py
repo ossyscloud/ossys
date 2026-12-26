@@ -18,41 +18,114 @@ SAFE = ["-c", "color.ui=never", "-c", "core.quotepath=off", "-c", "core.fsmonito
         "-c", "credential.helper=", "-c", "gc.auto=0", "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false", "-c", "push.gpgSign=false",
         "-c", "protocol.ext.allow=never", "-c", "protocol.git.allow=never"]
 # Keys of a repository's own configuration that name a program to run: !Git sets them empty, or to git's own (see guard).
-COMMAND_KEYS = re.compile(r"^(filter\..+\.(clean|smudge|process)|diff\..+\.(command|textconv)|merge\..+\.(driver|recursivedriver)|"
-                          r"remote\..+\.(uploadpack|receivepack|vcs|proxy)|core\.(fsmonitor|hookspath|sshcommand|gitproxy|askpass|editor|pager)|"
-                          r"credential\..*helper|gpg\..*program|sequence\.editor|difftool\..+\.cmd|mergetool\..+\.cmd)$", re.I)
+COMMAND_KEYS = re.compile(r"^(filter\..+\.(clean|smudge|process)|diff\..+\.(command|textconv)|diff\.external|merge\..+\.(driver|recursivedriver)|"
+                          r"remote\..+\.(uploadpack|receivepack|vcs|proxy)|core\.(fsmonitor|hookspath|sshcommand|gitproxy|askpass|editor|pager|alternaterefscommand)|"
+                          r"credential\..*helper|gpg\..*program|gpg\.ssh\.defaultkeycommand|sequence\.editor|pager\..+|interactive\.difffilter|"
+                          r"(difftool|mergetool)\..+\.(cmd|path)|(browser|man)\..+\.(cmd|path)|trailer\..+\.cmd|uploadpack\.packobjectshook|"
+                          r"sendemail\.(.+\.)?(smtpserver|tocmd|cccmd))$", re.I)
+# A submodule's update of the form `!command` runs it: that key is set to "checkout" (an empty value is not one git takes).
+SUBMODULE_UPDATE = re.compile(r"^submodule\..+\.update$", re.I)
+# An include in the repository's own configuration: the file it names is read whatever its condition says (see guard).
+INCLUDE_KEYS = re.compile(r"^include(if\..+)?\.path$", re.I)
 EXTRA = {}
+# A repository whose settings name a work tree (`core.worktree`) is run with GIT_WORK_TREE set to the folder it is in: the setting
+# cannot be overridden by `-c` (git reads it from the file before the options), but the environment variable wins.
+WORK_TREE = {}
 # Given to fetch, push and clone, so that a remote's configured programs are not run.
 UPLOAD, RECEIVE = "--upload-pack=git-upload-pack", "--receive-pack=git-receive-pack"
 LIMIT_LINES, LIMIT_BYTES = 3000, 300_000
 
 _ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", GIT_EDITOR="true", GIT_PAGER="cat", GIT_MERGE_AUTOEDIT="no", GIT_ASKPASS="/bin/true")
-for _name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_EXTERNAL_DIFF", "GIT_SSH_COMMAND", "GIT_SSH"):
+for _name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_EXTERNAL_DIFF", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_PROXY_COMMAND", "GIT_SEQUENCE_EDITOR"):
     _ENV.pop(_name, None)
+
+
+def _env(repo):
+    return dict(_ENV, GIT_WORK_TREE=WORK_TREE[repo]) if repo in WORK_TREE else _ENV
 
 
 def argv(*args, repo=None):
     return [GIT, "--no-pager", *SAFE, *EXTRA.get(repo, []), *args]
 
 
+def _entries(data, scoped):
+    """(scope, origin, key, value) of `git config --list -z --show-origin [--show-scope]`'s output."""
+    parts = data.split(b"\0")
+    step = 3 if scoped else 2
+    for i in range(0, len(parts) - step + 1, step):
+        scope = parts[i].decode("utf-8", "surrogateescape") if scoped else "local"
+        origin = parts[i + step - 2].decode("utf-8", "surrogateescape")
+        key, _, value = parts[i + step - 1].decode("utf-8", "surrogateescape").partition("\n")
+        yield scope, origin, key, value
+
+
+def _work_root(repo):
+    """The folder holding the `.git` that `repo` is in or under (its real path), found without asking git (what git would
+    ask is what a repository's own settings can change); `repo` itself when there is none."""
+    here = os.path.realpath(repo)
+    while True:
+        if os.path.lexists(os.path.join(here, ".git")):
+            return here
+        up = os.path.dirname(here)
+        if up == here:
+            return os.path.realpath(repo)
+        here = up
+
+
 def guard(repo):
-    """Looks in the repository's own configuration for settings that name a program (a filter, a merge driver, a remote's
-    upload-pack, ...), and has every later command of !Git's in `repo` set them empty. Returns the keys found."""
-    o = subprocess.run(argv("config", "--local", "--list", "-z"), cwd=repo, capture_output=True, env=_ENV).stdout
-    keys = []
-    for item in o.split(b"\0"):
-        key = item.split(b"\n", 1)[0].decode("utf-8", "surrogateescape")
-        if key and "=" not in key and COMMAND_KEYS.match(key) and key not in keys:
+    """Looks in the configuration git will read for `repo` for settings that name a program (a filter, a merge driver, a
+    remote's upload-pack, ...) or move the work tree (`core.worktree`), and has every later command of !Git's in `repo`
+    set them empty, or (the work tree) put back to the folder it is in. Returns the keys found.
+
+    It lists with includes (`--includes`), as git itself resolves them, at every scope: the repository's (local and
+    worktree) is judged; system and global are the user's own and are left alone (the `-c` options of `SAFE` still win over
+    them). An include in the repository's own configuration is followed like any other setting, and each file it names, at
+    any depth, is also listed whatever the include's condition says (an `includeIf "onbranch:..."` is true after a checkout
+    that has not been made yet), so a command in a file that may be included later is switched off now. Two calls of git
+    at most, and one more for each such file."""
+    o = subprocess.run(argv("config", "--list", "-z", "--includes", "--show-origin", "--show-scope"), cwd=repo, capture_output=True, env=_ENV).stdout
+    found = [(k, v, org) for scope, org, k, v in _entries(o, True) if scope in ("local", "worktree")]
+    todo, seen, n = [(k, v, org) for k, v, org in found if INCLUDE_KEYS.match(k)], set(), 0
+    while todo and n < 20:
+        key, value, origin = todo.pop(0)
+        if not origin.startswith("file:"):
+            continue
+        base = os.path.dirname(os.path.join(repo, origin[5:]))
+        path = os.path.normpath(os.path.join(base, os.path.expanduser(value)))
+        if path in seen:
+            continue
+        seen.add(path)
+        n += 1
+        more = subprocess.run(argv("config", "--file", path, "--list", "-z", "--includes", "--show-origin"), cwd=repo, capture_output=True, env=_ENV).stdout
+        for _, org, k, v in _entries(more, False):
+            found.append((k, v, org))
+            if INCLUDE_KEYS.match(k):
+                todo.append((k, v, org))
+    keys, extra = [], []
+    WORK_TREE.pop(repo, None)
+    for key, value, _ in found:
+        if key in keys:
+            continue
+        if SUBMODULE_UPDATE.match(key):
+            if value.lstrip().startswith("!"):
+                keys.append(key)
+                extra += ["-c", f"{key}=checkout"]
+        elif key.lower() == "core.worktree":
             keys.append(key)
-    # (A remote's upload-pack and receive-pack cannot be overridden by setting them again: git keeps the first, the
-    # repository's. fetch, push and clone are given --upload-pack and --receive-pack instead, which win; see UPLOAD and RECEIVE.)
-    EXTRA[repo] = [x for key in keys if not re.search(r"\.(uploadpack|receivepack)$", key, re.I) for x in ("-c", f"{key}=")]
+            WORK_TREE[repo] = _work_root(repo)
+        elif COMMAND_KEYS.match(key):
+            keys.append(key)
+            # (A remote's upload-pack and receive-pack cannot be overridden by setting them again: git keeps the first, the
+            # repository's. fetch, push and clone are given --upload-pack and --receive-pack instead, which win; see UPLOAD and RECEIVE.)
+            if not re.search(r"\.(uploadpack|receivepack)$", key, re.I):
+                extra += ["-c", f"{key}="]
+    EXTRA[repo] = extra
     return keys
 
 
 def run(repo, args, data=None, timeout=120):
     """Runs git in `repo` and waits: (return code, stdout bytes, stderr bytes). For quick commands."""
-    p = subprocess.run(argv(*args, repo=repo), cwd=repo, input=data, capture_output=True, env=_ENV, timeout=timeout)
+    p = subprocess.run(argv(*args, repo=repo), cwd=repo, input=data, capture_output=True, env=_env(repo), timeout=timeout)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -64,7 +137,7 @@ def out(repo, args, data=None):
 
 def start(repo, args, stdout, stderr):
     """Starts git without waiting (output to the given files)."""
-    return subprocess.Popen(argv(*args, repo=repo), cwd=repo, env=_ENV, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
+    return subprocess.Popen(argv(*args, repo=repo), cwd=repo, env=_env(repo), stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
 
 
 # ---- Text from a repository, made safe to show ----
