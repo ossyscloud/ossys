@@ -13,8 +13,6 @@ Not yet released. This section is not shown on the public page.
 - Importing a tunnel notes when names would be looked up outside it.
 - Git says when it trusts a new SSH host key, with its fingerprint.
 - Linux X programs share the desktop's clipboard.
-- WebDog plays video and audio in pages.
-- WebDog: subgrid layout, `::part()` styling, and script animations that build on one another.
 
 ## 1.4 (25 December 2026)
 
