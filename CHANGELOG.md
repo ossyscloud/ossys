@@ -16,6 +16,7 @@ Not yet released. This section is not shown on the public page.
 - WebDog plays video and audio in pages.
 - WebDog: subgrid layout, `::part()` styling, and script animations that build on one another.
 - A BBC Micro, with your own ROMs (`!BBCMicro`): a start, as far as BASIC's prompt.
+- MS-DOS programs run in a window of their own, for members of the group `dos`.
 
 ## 1.4 (25 December 2026)
 
