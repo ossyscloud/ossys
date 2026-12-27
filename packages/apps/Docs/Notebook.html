@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Notebook: Jupyter notebooks with the built-in Python</title></head>
+<body>
+<h1>Notebook: Jupyter notebooks with the built-in Python</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p><b>Notebook</b> (in Apps &#9656; Programming) opens, runs and saves Jupyter notebooks: files ending
+<code>.ipynb</code>, in which text, Python and what the Python printed, returned or drew are kept together.
+Double-click a notebook in a directory viewer to open it, or double-click <code>!Notebook</code> for a new one.
+A notebook saved here opens in Jupyter on any computer, and one from there opens here.</p>
+
+<h2 id="window">The notebook's window</h2>
+<p>The cells are down the page. A code cell has its number (<b>In [3]:</b>, in the order the cells were run), then
+<b>Run</b> and <b>Edit</b>, its Python, and under that what it last printed, its value (<b>Out [3]:</b>), its tables
+and its pictures; an error is shown on red, with Python's traceback. A text cell is shown as it reads, with
+<b>Edit</b> under it. At the foot are <b>Add a code cell</b> and <b>Add a text cell</b>.</p>
+<ul>
+<li><b>Run</b> runs the cell. Along the top, <b>Run all</b> runs every cell in order (stopping at an error),
+<b>Interrupt</b> stops the cell that is running, as Ctrl-C would, <b>Restart</b> ends Python so that the next cell
+run starts it afresh with nothing remembered, and <b>Save</b> writes the notebook (F3 or Ctrl-S too).</li>
+<li>The menu button on a cell's <b>Run</b> or <b>Edit</b> has the cell's menu: insert a cell above or below, move
+it up or down, clear its output, delete it. The menu button anywhere else has the notebook's: Save, Save as, Run
+all, Restart and run all, Clear all outputs, Undo delete, and this page.</li>
+<li>The line along the bottom says what Python is doing. A star, <b>In [*]:</b>, marks the cell that is running.</li>
+</ul>
+
+<h2 id="editor">The editor</h2>
+<p><b>Edit</b> opens the cell in the notebook's editor, a window of its own that stays in front of the notebook; the
+cell being edited is tinted in the notebook. Typing, undo, copy and paste work as in any text window, and the menu
+button has the cell's menu.</p>
+<ul>
+<li><b>Run</b> (F5) runs the cell and stays; <b>Run and next</b> (Shift-F5) runs it and moves to the next cell, adding
+one after the last.</li>
+<li><b>Previous</b> and <b>Next</b> move between cells, and the choice beside them makes the cell <b>Code</b>,
+<b>Text</b> (Markdown: headings with <code>#</code>, lists, <code>**bold**</code>, <code>`code`</code>, links, tables)
+or <b>Raw</b>.</li>
+<li><b>F2</b> completes the name at the caret from what Python knows: names you have defined or imported, their
+attributes, files, and IPython's commands. It asks the running Python, so run a cell first.</li>
+</ul>
+
+<h2 id="python">The Python</h2>
+<p>Cells are run by IPython in the built-in Python, with NumPy, pandas, matplotlib, SciPy, scikit-learn and SymPy
+there to import. Python starts when a cell is first run, in the notebook's directory, and ends when the notebook is
+closed. Each open notebook has its own.</p>
+<ul>
+<li>IPython's commands work: <code>%timeit</code>, <code>%time</code>, <code>%run</code>, <code>%who</code>,
+<code>%%bash</code>, <code>!ls</code>, <code>name?</code> for help (<code>%lsmagic</code> lists them).</li>
+<li>A pandas table is shown as a table and a matplotlib figure as a picture under the cell
+(<code>%config InlineBackend.figure_formats = ['svg']</code> makes them drawings). For figures in windows of
+their own, with zoom and pan, call <code>matplotlib.use('module://ossys.mpl')</code> first.</li>
+<li>Mathematics from SymPy, or <code>IPython.display.Math</code>, is drawn by matplotlib where it can draw it
+(fractions, roots, integrals, sums, Greek); what it cannot (a matrix) is shown as text, which
+<code>sympy.init_printing()</code> makes two-dimensional.</li>
+<li><code>input()</code> asks in a box.</li>
+<li>Not there: widgets (<code>ipywidgets</code>) and outputs that are JavaScript, which need Jupyter's own page;
+they are kept in the notebook and shown as their plain text. Kernels for other languages. Completion as you type.</li>
+</ul>
+<p><code>ipython</code> in a Terminal is the same IPython at a prompt.</p>
+
+<h2 id="safe">What a notebook can do</h2>
+<p><b>Opening a notebook runs nothing.</b> A notebook from someone else is shown as it is in the file, and whatever
+its saved outputs hold, they cannot run script or fetch anything: text is shown as text, a saved table is rebuilt
+from its rows and cells alone, and only pictures carried in the notebook itself are shown.</p>
+<p><b>Running a cell runs its Python as you.</b> It is your own Python, as in the Terminal: it reads, changes and
+deletes what you can, and uses the network as your programs do. Read a notebook's cells before you run them, as
+you would a script.</p>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li>The window shows about 500 KB of pictures at once, those of the cells run last first; a picture beyond that is
+still in the notebook, and is said to be. Very long printed output is shown in part, likewise.</li>
+<li>A notebook written by Jupyter before version 4 of its format (2015) must be converted there first.</li>
+</ul>
+</body>
+</html>

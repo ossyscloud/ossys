@@ -8,6 +8,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- Notebooks: open and run Jupyter notebooks (.ipynb) with the built-in Python. A new application, Notebook, in Apps ▸ Programming: cells run with IPython, tables and figures appear under them, and what is saved opens in Jupyter elsewhere. Opening a notebook runs nothing; running a cell runs its Python as you, as in the Terminal. `ipython` is in the Terminal too.
 - WebDog plays video that pages stream in pieces (Media Source Extensions). Many sites do not give a video as one file: the page fetches it a few seconds at a time and hands the pieces to the player, which is what this adds. YouTube's own page may still not allow it, as it refuses browsers it does not recognise.
 - ScummVM, for adventure games you own: add a game from your own files. It is in Apps ▸ Games where the games component is installed, with the engines of the best-known classic adventures; no game comes with it.
 - When a video is too heavy to decode in time, WebDog keeps it in step with its sound by skipping pictures.

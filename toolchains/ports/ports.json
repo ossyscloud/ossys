@@ -26,6 +26,7 @@
     "scipy",
     "scikit-learn",
     "sympy",
+    "ipython",
     "xossys/build-all.sh",
     "xcursor-theme",
     "fonts-noto",

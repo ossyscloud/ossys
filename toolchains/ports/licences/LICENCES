@@ -64,6 +64,14 @@ The C library, compilers and runtimes
     cloudpickle 3.1.3, threadpoolctl 3.8.0         
   narwhals 2.31.0                                  MIT                                  /usr/lib/python3.14/site-packages/narwhals-2.31.0.dist-info/
   SymPy 1.14.0, mpmath 1.4.1 (/bin/python's)       BSD-3-Clause                         /usr/lib/python3.14/site-packages/*.dist-info/
+  IPython 9.19.1, traitlets 5.16.1,                BSD-3-Clause                         /usr/lib/python3.14/site-packages/*.dist-info/
+    matplotlib-inline 0.2.2, prompt_toolkit        
+    3.0.53, ipython-pygments-lexers 1.2.0          
+  Pygments 2.21.1, decorator 5.3.2                 BSD-2-Clause                         /usr/lib/python3.14/site-packages/*.dist-info/
+  stack_data 0.6.3, executing 2.3.0,               MIT                                  /usr/lib/python3.14/site-packages/*.dist-info/
+    pure_eval 0.2.4, wcwidth 0.9.6                 
+  asttokens 3.0.2                                  Apache-2.0                           /usr/lib/python3.14/site-packages/asttokens-3.0.2.dist-info/
+  pexpect 4.9.0, ptyprocess 0.7.0                  ISC                                  /usr/lib/python3.14/site-packages/*.dist-info/
   QuickJS-ng 0.18.0 (/bin/qjs)                     MIT                                  /usr/share/doc/quickjs/LICENSE
   Lua 5.2.4                                        MIT                                  /usr/share/doc/lua/
   npm 11.6.2 and what it bundles                   Artistic-2.0; bundled: their own     /usr/share/doc/npm/

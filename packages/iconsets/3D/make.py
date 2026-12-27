@@ -459,6 +459,16 @@ def _(s):
     badge(s, "RES", "#3a6fb8")
 
 
+@icon("file_ipynb")
+def _(s):
+    page(s)
+    s.rect(9, 5.6, 15.5, 4.4, 1, "#eef2f6", 0.8)
+    s.line("M10.8 7.8h6", "#2f6fd0", 1.4)
+    s.rect(9, 11.4, 15.5, 6.6, 1, "#fff", 0.8)
+    s.line("M10.6 16.4l3.2-2.8 2.6 1.6 4.4-3", "#e8702a", 1.4)
+    badge(s, "NB", "#d9702a")
+
+
 @icon("file_templates")
 def _(s):
     page(s)
@@ -797,6 +807,20 @@ def _(s):
     s.shadow(17, 31.5, 12, 2)
     sphere(s, 17, 16.5, 13.5, "#f5c21b", 1.2)
     s.text(17, 23.5, "?", 19, "#2a3340", shade=False)
+
+
+@icon("!notebook")
+def _(s):
+    s.shadow(17.5, 31.2, 12, 2.2)
+    rbox(s, 6, 2.6, 23.4, 28.2, 3, "#f0a04a", 1.2)
+    for i in range(4):
+        y = 7.6 + i * 5.6
+        s.line("M3.4 %sh5.4" % n(y), O, 2.8)
+        s.line("M3.4 %sh5.4" % n(y), "#dfe5ec", 1.4)
+    s.rect(11.6, 6.4, 14.6, 5.8, 1, "#fff", 0.9)
+    s.line("M13.6 9.3h7", "#2f6fd0", 1.7)
+    s.rect(11.6, 14.8, 14.6, 12.2, 1, "#fff", 0.9)
+    s.line("M13.6 24.6l3.4-4.4 3 2.4 4-5", "#d9503d", 1.8)
 
 
 @icon("!find")

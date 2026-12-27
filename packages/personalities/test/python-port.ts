@@ -24,10 +24,13 @@ const LEFT_OUT = new Set(["usr/libexec/libreoffice", "usr/systems"]);
 /** SciPy, scikit-learn and SymPy (about 160 MiB as files): only for the tests that ask (`pythonFiles(files, { sci: true })`). */
 const SCI = new Set(["scipy", "sklearn", "sympy", "mpmath"].map((n) => `${pythonLib}/site-packages/${n}`));
 let sci = false;
+/** IPython and what it needs (about 26 MiB as files; toolchains/ports/ipython): only for the tests that ask (`pythonFiles(files, { ipython: true })`). */
+const IPYTHON = new Set(["IPython", "traitlets", "pygments", "stack_data", "executing", "asttokens", "pure_eval", "decorator", "matplotlib_inline", "ipython_pygments_lexers", "prompt_toolkit", "wcwidth", "pexpect", "ptyprocess"].map((n) => `${pythonLib}/site-packages/${n}`));
+let ipython = false;
 
 function tree(dir: URL, prefix: string, files: Record<string, URL>, only: (name: string) => boolean = () => true) {
   for (const name of readdirSync(dir)) {
-    if (LEFT_OUT.has(`${prefix}/${name}`) || (!sci && SCI.has(`${prefix}/${name}`))) continue;
+    if (LEFT_OUT.has(`${prefix}/${name}`) || (!sci && SCI.has(`${prefix}/${name}`)) || (!ipython && IPYTHON.has(`${prefix}/${name}`))) continue;
     const url = new URL(name, dir);
     if (statSync(url).isDirectory()) tree(new URL(`${name}/`, dir), `${prefix}/${name}`, files, only);
     else if (only(name)) files[`${prefix}/${name}`] = url;
@@ -35,11 +38,13 @@ function tree(dir: URL, prefix: string, files: Record<string, URL>, only: (name:
 }
 
 /** Adds the port's files to `files` (paths in the tree to the files to install there) and returns it. */
-export function pythonFiles(files: Record<string, URL> = {}, options: { sci?: boolean } = {}): Record<string, URL> {
+export function pythonFiles(files: Record<string, URL> = {}, options: { sci?: boolean; ipython?: boolean } = {}): Record<string, URL> {
   files["bin/python"] = new URL("bin/python", pythonOut);
   sci = options.sci === true;
+  ipython = options.ipython === true;
   tree(new URL("usr/", pythonOut), "usr", files);
   sci = false;
+  ipython = false;
   const image = new URL(`../../image/root/${pythonLib}/`, import.meta.url);
   if (existsSync(image)) tree(image, pythonLib, files);
   tree(new URL("../../python/ossys/", import.meta.url), `${pythonLib}/site-packages/ossys`, files, (n) => n.endsWith(".py"));

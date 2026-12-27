@@ -65,7 +65,8 @@ fi
 # desktop's own specs.
 declare -A APP_SPEC=([Draw]=draw [Paint]=paint [Patience]=patience [Edit]=edit [Browse]=browse [Git]=git-app [X2Go]=x2go-app [Chat]=chat [TaskList]=applets [Pager]=applets [Clipboard]=applets)
 APP_SPEC[Find]=find
-declare -A APP_UNIT=([Git]=git-app [X2Go]=x2go-app [Chat]=chat-app)
+APP_SPEC[Notebook]=notebook
+declare -A APP_UNIT=([Git]=git-app [X2Go]=x2go-app [Chat]=chat-app [Notebook]=notebook-app)
 
 # What has changed since the last commit: staged, not staged, and new files.
 changed="$(git -c safe.directory='*' -c core.quotePath=false status --porcelain --untracked-files=all | cut -c4- | sed 's/.* -> //; s/^"//; s/"$//')"
