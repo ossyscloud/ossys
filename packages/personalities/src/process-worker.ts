@@ -10,6 +10,7 @@ import type { Surfaces } from "./surfaces.ts";
 import type { ThreadImage } from "./threads.ts";
 import type { LoadedCode } from "./code.ts";
 import type { Wasi } from "./wasi.ts";
+import type { Traced } from "./stops.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -30,7 +31,7 @@ const CRASHED = 134;
  * which must answer at once, could not wait for a module to load. A forked child and a new thread run the same
  * program, so they load what their parent had; an exec decides again for the new program.
  */
-interface Parts { gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces; code?: typeof LoadedCode; jspi?: typeof import("./jspi.ts"); wasi?: typeof Wasi }
+interface Parts { gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces; code?: typeof LoadedCode; jspi?: typeof import("./jspi.ts"); wasi?: typeof Wasi; stops?: typeof Traced }
 const loadGl = () => import("./gl.ts").then((m) => m.Gl);
 // (gl.ts has loaded jspi.ts already: the entry by which a program that draws can be suspended.)
 const loadJspi = () => import("./jspi.ts");
@@ -39,6 +40,10 @@ const loadCode = () => import("./code.ts").then((m) => m.LoadedCode);
 const loadWasi = () => import("./wasi.ts").then((m) => m.Wasi);
 const loadLinker = () => import("./dylink.ts").then((m) => m.Linker);
 const loadSurfaces = () => import("./surfaces.ts").then((m) => m.Surfaces);
+// (Stop points, stops.ts and its reader of DWARF: only for a program started to be debugged, which in stage 0 of
+// ADR 0150 is one whose environment names the region it meets its debugger in. A forked child and a thread are not.)
+const loadStops = () => import("./stops.ts").then((m) => m.Traced);
+const STOPS_ENV = "OSSYS_STOPS";
 /** Loads begun before a program came: a spare worker (the kernel worker says so while it waits) loads them ahead. */
 const early: { linker?: Promise<typeof Linker>; surfaces?: Promise<typeof Surfaces> } = {};
 
@@ -69,10 +74,11 @@ self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
   const failed = (e: unknown) => self.postMessage({ type: "crash", message: `a part of the POSIX personality could not be loaded: ${e instanceof Error ? e.message : String(e)}` });
   if (init.personality !== "posix" && !init.refused) { loadWasi().then((wasi) => start(init, { wasi }), failed); return; }
   const want = init.personality === "posix" && !init.refused ? partsFor(init.module) : null;
-  if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code)) { start(init, {}); return; }
+  const debugged = want !== null && !init.fork && !init.thread && init.env.some(([k]) => k === STOPS_ENV);
+  if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code && !debugged)) { start(init, {}); return; }
   Promise.all([want.gl ? loadGl() : undefined, want.linker ? (early.linker ?? loadLinker()) : undefined, want.surfaces ? (early.surfaces ?? loadSurfaces()) : undefined,
-    want.code ? loadCode() : undefined, want.gl ? loadJspi() : undefined]).then(
-    ([gl, linker, surfaces, code, jspi]) => start(init, { ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(code ? { code } : {}), ...(jspi ? { jspi } : {}) }),
+    want.code ? loadCode() : undefined, want.gl ? loadJspi() : undefined, debugged ? loadStops() : undefined]).then(
+    ([gl, linker, surfaces, code, jspi, stops]) => start(init, { ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(code ? { code } : {}), ...(jspi ? { jspi } : {}), ...(stops ? { stops } : {}) }),
     failed,
   );
 };
@@ -93,7 +99,7 @@ function startNode(init: ProcessInit): void {
   (import(/* @vite-ignore */ runtime) as Promise<typeof import("../../node/src/worker.ts")>).then(({ runNode }) => runNode(init)).catch((e: unknown) => post({ type: "crash", message: `the Node personality failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}` }));
 }
 
-function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wasi: WasiPart }: Parts): void {
+function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wasi: WasiPart, stops }: Parts): void {
   let code = CRASHED;
   // The process's count of its processor time (packages/abi/src/ring.ts) carries on across an exec.
   startCpuTime(new Int32Array(init.sab, 0, 8), init.cpu);
@@ -242,6 +248,18 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
         });
         const env: [string, string][] = listening.length === 0 ? init.env
           : [...init.env.filter(([k]) => k !== "LISTEN_FDS" && k !== "LISTEN_PID" && k !== "LISTEN_FDNAMES"), ["LISTEN_FDS", String(listening.length)], ["LISTEN_PID", String(init.pid)]];
+        // A program to be debugged: its code with stop points, compiled here (the kernel's module, and its cache of
+        // compiled programs, are the unrewritten program's). One that cannot have them says why and runs as it is.
+        let traced: Traced | undefined;
+        if (stops) {
+          const path = init.args[0]?.startsWith("/") ? init.args[0] : init.state ? (JSON.parse(new TextDecoder().decode(init.state)) as { exe?: string }).exe ?? "" : "";
+          try {
+            traced = new stops({ key: init.env.find(([k]) => k === STOPS_ENV)![1], path, root: root.dir, regions: regions(), shared: (init as ProcessInit & { shared?: SharedArrayBuffer }).shared });
+          } catch (e) {
+            stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: not debugged: ${e instanceof Error ? e.message : String(e)}\n`));
+          }
+        }
+        const program = traced?.module ?? init.module;
         const posix = new Posix({
           pid: init.pid, ppid: init.ppid, args: init.args, env, stdio, root: root.dir, listening,
           process: client.lookup<KernelProcess>("ossys:kernel/process@0.2"), core, wrap: descriptor, state: init.state, net, local, audio, locks, personalities, watcher, shared, semaphores,
@@ -259,7 +277,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
           ...((init as ProcessInit & { user?: { uid: number; gid: number } }).user ? { user: (init as ProcessInit & { user: { uid: number; gid: number } }).user } : {}),
           call: (methodId, handle, args) => ring.call(methodId, handle, args),
           sendImage: (image) => self.postMessage({ type: "fork-image", image }, image.memory ? [image.memory] : []),
-          module: init.module,
+          module: program,
           sendSurface: (message) => (message.type === "surface" && message.port ? self.postMessage(message, [message.port]) : self.postMessage(message)),
           ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(loaded ? { code: loaded } : {}), ...(jspi ? { jspi } : {}),
           cwd: init.env.find(([k]) => k === "PWD")?.[1] ?? "/",
@@ -268,7 +286,10 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
           ...(init.thread && image ? { thread: { tid: init.thread.tid, image }, meter: new Int32Array(init.sab, 0, 8) } : {}),
         });
         posixRef = posix;
-        const instance = new WebAssembly.Instance(init.module, posix.imports());
+        const imports = posix.imports();
+        traced?.wrap(imports);
+        const instance = new WebAssembly.Instance(program, imports);
+        traced?.attach(instance);
         const ran = init.thread ? posix.runThread(instance) : posix.run(instance);
         // (A program entered so that it can be suspended runs on after this returns: posix.ts's #drive.)
         if (typeof ran !== "number") {
