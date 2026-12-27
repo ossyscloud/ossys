@@ -2498,7 +2498,7 @@ const KEYS_REFUSED = "Only Configure's Storage section may give a bucket's keys.
 export default {
   manifest: {
     // In a worker of its own: the network is its own there, and nothing it waits for holds up the kernel.
-    title: "CloudFS", version: "0.13.1", kind: "js", entry: "modules/cloudfs", isolation: "worker",
+    title: "CloudFS", version: "0.13.2", kind: "js", entry: "modules/cloudfs", isolation: "worker",
     // (A process started, and the system's variables, only for an SSH folder's sshfs: looked up when one is first wanted.)
     exports: ["ossys:fs/cloud@0.5.0"], imports: ["ossys:fs/fileswitch@0.3"], optional: ["ossys:desktop/wimp@0.19", "ossys:kernel/process@0.2", "ossys:system/env@1"],
   },
@@ -2580,7 +2580,11 @@ export default {
 
     const offers = () => homeOffers({ guest, suggested, ready });
     const foldersOffered = () => folderOffers({ guest, ready });
-    const state = () => guest ? "guest" : offers().length <= 1 ? "unavailable" : connection === "connecting" ? "connecting"
+    /** While /home is being handed from the memory volume to the provider's filing system (`mountHome`). */
+    let swapping = false;
+    // (Still "connecting" until /home is the provider's: whoever hears "online" uses /home at once, as the Filer does for
+    // /home/!Boot, and what it wrote in the memory volume then would be lost with it, and what the provider holds not read.)
+    const state = () => guest ? "guest" : offers().length <= 1 ? "unavailable" : connection === "connecting" || swapping ? "connecting"
       : connection === "mounted" ? (isCloudKind(provider) ? tree.state : "online") : refused ? "reconnect" : "none";
     const pending = () => (isCloudKind(provider) && connection === "mounted" ? tree.pending : 0);
     // How /home stands, for whoever shows it (Configure's Storage section, the Storage applet, the Filer for /home/!Boot):
@@ -2601,22 +2605,25 @@ export default {
     /** Connected: the provider's filing system takes /home, and what the memory volume held there is kept at /home/.unsaved. */
     const mountHome = async (fs: string, what: string) => {
       connection = "mounted";
-      await registering;
-      let held = false;
-      const root = await fileswitch.rootAsync();
-      if (root.ok) {
-        const home = await root.value.openAtAsync("home", F.read | F.directory, 0);
-        if (home.ok) { const list = await home.value.readDirAsync(); held = list.ok && list.value.length > 0; await home.value.dropAsync(); }
-        await root.value.dropAsync();
-      }
-      await fileswitch.unmountAsync("/home");
-      await fileswitch.mountAsync("/home", fs, false);
-      if (held) unsaved = (await fileswitch.mountAsync("/home/.unsaved", "ramfs", false)).ok;
+      swapping = true;
+      try {
+        await registering;
+        let held = false;
+        const root = await fileswitch.rootAsync();
+        if (root.ok) {
+          const home = await root.value.openAtAsync("home", F.read | F.directory, 0);
+          if (home.ok) { const list = await home.value.readDirAsync(); held = list.ok && list.value.length > 0; await home.value.dropAsync(); }
+          await root.value.dropAsync();
+        }
+        await fileswitch.unmountAsync("/home");
+        await fileswitch.mountAsync("/home", fs, false);
+        if (held) unsaved = (await fileswitch.mountAsync("/home/.unsaved", "ramfs", false)).ok;
+      } finally { swapping = false; }
       ctx.log(`/home is ${what}${unsaved ? " (what was in /home before is at /home/.unsaved, not saved)" : ""}`);
       publish();
       void settle(true);
     };
-    const mounting = (fs: string, what: string) => void mountHome(fs, what).catch((e: unknown) => ctx.log(`/home could not be mounted: ${String(e)}`, 3));
+    const mounting = (fs: string, what: string) => void mountHome(fs, what).catch((e: unknown) => { ctx.log(`/home could not be mounted: ${String(e)}`, 3); publish(); });
     /** The memory volume at /home again, with what it held. */
     const unmountHome = async (why: string) => {
       if (unsaved) await fileswitch.unmountAsync("/home/.unsaved");

@@ -115,8 +115,19 @@ async function move(page: Page, win: Locator, x: number, y: number) {
   await page.mouse.up();
 }
 
-/** Runs some Python in a terminal (as one line: newlines are written \n, in bash's $'...'), in the background with `bg`. */
-const python = (page: Page, win: Locator, code: string, bg = false) => sh(page, win, `python -c $'${code.replace(/\n/g, "\\n")}'${bg ? " &" : ""}`);
+/**
+ * Runs some Python in a terminal (as one line: newlines are written \n, in bash's $'...'), in the background with `bg`.
+ * In the background it is only typed, and the caller waits for what the program prints: that follows the shell's prompt,
+ * so the prompt `sh` knows a command's end by may never be the last thing in the terminal.
+ */
+async function python(page: Page, win: Locator, code: string, bg = false): Promise<string> {
+  const line = `python -c $'${code.replace(/\n/g, "\\n")}'${bg ? " &" : ""}`;
+  if (!bg) return sh(page, win, line);
+  await expect(textOf(win)).toHaveText(/\$ ?$/, { timeout: 30_000 });
+  await page.keyboard.type(line);
+  await page.keyboard.press("Enter");
+  return "";
+}
 
 test("Modern: Open in new tab puts a directory in the same frame; a tab comes to the front by a click or by the keyboard", async ({ page }) => {
   await boot(page);
