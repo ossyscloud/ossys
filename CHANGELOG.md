@@ -8,6 +8,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- GIMP, for editing pictures, where the optional graphics component is built. It is in Apps ▸ Graphics; its own pictures (.xcf) open in it, and other pictures' menus in the Filer have Open with GIMP. Its scripts (Script-Fu and Python) are not there, and a tablet's pressure does not reach it.
 - MS-DOS programs run at full speed with cycles = max. Set to `max` in a `dosbox.conf`, the speed fell in a browser to almost nothing; it now settles at what the computer can give. A DOS prompt left alone takes half the processor time it did, or less.
 - Inkscape, for vector drawings (SVG), where the optional graphics component is built. It is in Apps ▸ Graphics, and a drawing's menu in the Filer has Open with Inkscape. Its extensions (which are Python programs) are not there, and a tablet's pressure does not reach it.
 - `trace` shows a program's system calls; programs can trace their children with ptrace.
