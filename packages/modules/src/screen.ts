@@ -17,6 +17,8 @@ export type ScreenCommand =
   | { type: "window-keys"; id: number; capture: boolean }
   /** A canvas shown scaled to fit its window (set-fit, desktop 0.33.0). */
   | { type: "window-fit"; id: number; fit: boolean }
+  /** A fitted canvas shown as `width` to `height` whatever its pixels' shape (0 by 0: its own), smoothed or sharp; with a shape, window-size sizes the canvas alone (set-fit-shape, desktop 0.40.0, ADR 0154). */
+  | { type: "window-fit-shape"; id: number; width: number; height: number; smooth: boolean }
   /** Which of its furniture a canvas shows (set-furniture, desktop 0.35.0): the rest is hidden. */
   | { type: "window-furniture"; id: number; furniture: { title: boolean; back: boolean; close: boolean; toggle: boolean; vertical: boolean; horizontal: boolean; resize: boolean } }
   /**

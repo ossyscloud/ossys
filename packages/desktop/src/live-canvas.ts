@@ -77,6 +77,8 @@ export interface LiveHost {
   send(event: DisplayEvent): void;
   /** The desktop's magnification (display.scale): pointer positions are divided by it. */
   scale(): number;
+  /** The same down the canvas, where it differs (a picture shown in a shape of its own, set-fit-shape): scale() otherwise. */
+  scaleDown(): number;
   /** Whether the window can be seen just now (the browser's tab too). */
   hidden(): boolean;
   /** Whether a press in it gives it the keyboard (not for a popup). */
@@ -465,8 +467,7 @@ export class LiveCanvas {
   #pos(e: MouseEvent): { x: number; y: number } {
     if (this.#locked) return this.#at;
     const box = this.canvas.getBoundingClientRect();
-    const scale = this.#host.scale();
-    return { x: Math.round((e.clientX - box.left) / scale), y: Math.round((e.clientY - box.top) / scale) };
+    return { x: Math.round((e.clientX - box.left) / this.#host.scale()), y: Math.round((e.clientY - box.top) / this.#host.scaleDown()) };
   }
 
   #input(kind: RawInputKind, more: Partial<Extract<DisplayEvent, { type: "input" }>> = {}): void {
@@ -581,7 +582,7 @@ export class LiveCanvas {
       // (Locked as the document says, not as #locked says: pointerlockchange, which sets that, comes a task later, and a
       // movement made at once, between the two, would be lost.)
       const locked = document.pointerLockElement === this.canvas;
-      const dx = locked ? e.movementX / scale : 0, dy = locked ? e.movementY / scale : 0;
+      const dx = locked ? e.movementX / scale : 0, dy = locked ? e.movementY / this.#host.scaleDown() : 0;
       const m = this.#move;
       this.#move = { x: at.x, y: at.y, dx: (m?.dx ?? 0) + dx, dy: (m?.dy ?? 0) + dy, mods: this.#mods(e), time: Math.round(e.timeStamp) >>> 0 };
       if (!this.#moveDue) {

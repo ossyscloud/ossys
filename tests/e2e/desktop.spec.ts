@@ -1728,6 +1728,40 @@ test("a surface window scaled to fit keeps its size, shows the picture larger, a
   expect(log).not.toContain("raw resized");
   expect(log).toMatch(/raw pointer-down button=1 clicks=1 x=(79|80|81) y=(59|60|61) /);
   expect(log).toMatch(/raw pointer-down button=1 clicks=1 x=(39|40|41) y=(29|30|31) /);
+  // Desktop 0.40.0: a picture of 320 by 200 shown 4 to 3, smoothed. Its new size leaves the window alone (160 by 120
+  // still), and a click reaches the program in the picture's own pixels, across and down each by its own scale.
+  await sh(page, term, "FIT=shape /bin/posix/surfacetest > /tmp/fit.log 2>&1 &");
+  await expect(win).toHaveClass(/smooth/, { timeout: 30_000 });
+  // (Where the picture should stand in the window's contents, and where it does.)
+  const stands = () => canvas.evaluate((c) => {
+    const room = c.parentElement!, k = Math.min(room.clientWidth / 4, room.clientHeight / 3), w = Math.round(4 * k), h = Math.round(3 * k);
+    const box = c.getBoundingClientRect(), from = room.getBoundingClientRect();
+    return { size: [(c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height], room: [room.clientWidth, room.clientHeight], want: [Math.floor((room.clientWidth - w) / 2), Math.floor((room.clientHeight - h) / 2), w, h], got: [box.left - from.left, box.top - from.top, box.width, box.height], look: getComputedStyle(c).imageRendering };
+  });
+  await expect.poll(async () => (await stands()).size).toEqual([320, 200]);
+  const before = await stands();
+  expect([before.size, before.look, before.got]).toEqual([[320, 200], "auto", before.want]);
+  const corner = (await win.locator(".resize").boundingBox())!;
+  await page.mouse.move(corner.x + 8, corner.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + 408, corner.y + 188, { steps: 4 });
+  await page.mouse.up();
+  // (The window is wider than 4 to 3 now: the picture as tall as it, with a bar at each side.)
+  await expect.poll(async () => (await stands()).room[0]).toBeGreaterThan(before.room[0]! + 300);
+  const after = await stands();
+  expect([after.size, after.got, after.got[0]! > 20, Math.abs(after.got[2]! / after.got[3]! - 4 / 3) < 0.01]).toEqual([[320, 200], after.want, true, true]);
+  const now = (await canvas.boundingBox())!;
+  await page.mouse.click(now.x + now.width / 2, now.y + now.height / 2);
+  await page.mouse.click(now.x + now.width / 4, now.y + (now.height * 3) / 4);
+  await page.mouse.click(now.x - 40, now.y + 10);
+  await win.locator(".close").click();
+  await term.locator(".titlebar .title").click();
+  await expect.poll(async () => (log = await sh(page, term, "cat /tmp/fit.log"))).toContain("raw window-closed");
+  expect(log).toContain("shape 1");
+  expect(log).not.toContain("raw resized");
+  expect(log.match(/raw pointer-down/g)).toHaveLength(2);
+  expect(log).toMatch(/raw pointer-down button=1 clicks=1 x=(159|160|161) y=(99|100|101) /);
+  expect(log).toMatch(/raw pointer-down button=1 clicks=1 x=(79|80|81) y=(149|150|151) /);
 });
 
 test("a program shows pixels in a window and takes raw input; an ordinary canvas hears what it always did", async ({ page }) => {

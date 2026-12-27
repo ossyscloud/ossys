@@ -36,6 +36,7 @@
 #include "../SDL_pixels_c.h"
 #include "../SDL_sysvideo.h"
 #include "SDL_ossysvideo.h"
+#include "SDL_ossys.h"
 
 #define OSSYS_FORMAT SDL_PIXELFORMAT_XBGR8888
 
@@ -254,6 +255,35 @@ static int OSSYS_UpdateWindowFramebuffer(_THIS, SDL_Window *window, const SDL_Re
         return 0; /* (hidden: it is presented whole when it is shown) */
     }
     return video->hop->surface_present(data->surface, data->framebuffer, data->fb_w, data->fb_h, data->fb_pitch, rects, numrects);
+}
+
+int SDL_OSSYS_PresentPicture(SDL_Window *window, const void *pixels, int w, int h, int pitch, Uint32 format, const SDL_Rect *where, SDL_bool smooth)
+{
+    SDL_VideoDevice *device = SDL_GetVideoDevice();
+    OSSYS_WindowData *data = window ? (OSSYS_WindowData *)window->driverdata : NULL;
+    SDL_bool bgr = format == SDL_PIXELFORMAT_XRGB8888 || format == SDL_PIXELFORMAT_ARGB8888;
+    SDL_Rect all;
+    if (!device || !device->driverdata || ((OSSYS_VideoData *)device->driverdata)->hop != &OSSYS_hop_wimp || !data) {
+        return SDL_SetError("ossys: pictures need the desktop (the \"ossys\" video driver)");
+    }
+    if (!SDL_GetHintBoolean("SDL_OSSYS_PICTURE", SDL_TRUE)) {
+        return SDL_SetError("ossys: pictures are turned off (SDL_OSSYS_PICTURE)");
+    }
+    if (!pixels || w < 1 || h < 1 || (!bgr && format != SDL_PIXELFORMAT_XBGR8888 && format != SDL_PIXELFORMAT_ABGR8888) || (where && (where->w < 1 || where->h < 1))) {
+        return SDL_InvalidParamError("picture");
+    }
+    if (!data->surface) {
+        return 0; /* (hidden: nothing is shown) */
+    }
+    if (!where) {
+        all.x = all.y = 0;
+        all.w = window->w;
+        all.h = window->h;
+        where = &all;
+    }
+    /* (What SDL's own calls last drew is no longer what the window shows: it is not presented again when the window is.) */
+    data->presented = SDL_FALSE;
+    return OSSYS_WimpPresentPicture(data->surface, pixels, w, h, pitch, bgr, where, smooth);
 }
 
 static void OSSYS_DestroyWindowFramebuffer(_THIS, SDL_Window *window)

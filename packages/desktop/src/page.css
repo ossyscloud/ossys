@@ -406,6 +406,7 @@ img.sprite { display: block; pointer-events: none; }
 .window[data-kind="canvas"] canvas { outline: none; touch-action: none; }
 .window[data-kind="canvas"].fit .content { background: #000; }
 .window[data-kind="canvas"].fit canvas { display: block; image-rendering: pixelated; }
+.window[data-kind="canvas"].fit.smooth canvas { image-rendering: auto; }
 .window[data-kind="canvas"].extent .content { overflow: auto; overscroll-behavior: contain; }
 /* A work area its owner draws (a pixel surface, desktop 0.28.0): the canvas stays in view, over a spacer the work area's size. */
 .window[data-kind="canvas"].extent.surface canvas { position: sticky; left: 0; top: 0; display: block; }

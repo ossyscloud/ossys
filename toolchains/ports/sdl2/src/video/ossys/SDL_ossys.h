@@ -12,12 +12,28 @@
   Files dropped on a window (from a Filer viewer) arrive as SDL's own SDL_DROPFILE events, one a
   file, then SDL_DROPCOMPLETE.
 
+  A picture smaller than its window: SDL_OSSYS_PresentPicture shows `pixels` (`w` by `h`, in
+  SDL_PIXELFORMAT_XBGR8888, ABGR8888, XRGB8888 or ARGB8888; alpha is not used) in the window in place
+  of its surface, scaled by the desktop and not by the program: as the picture standing in the
+  rectangle `where` of the window, in the window's points (NULL: all of it), so in that rectangle's
+  shape whatever the pixels' own (320 by 200 in 800 by 600 is shown 4 to 3), `smooth` or with sharp
+  pixels. The desktop's window is then the user's to size (the picture is scaled in it, with bars
+  where its shape differs), a picture of a new size does not resize it, and SDL's window keeps the
+  size the program gave it: mouse positions arrive in its points, as if the picture stood in `where`.
+  For an emulated machine's screen, or a game of a fixed low resolution: in place of stretching
+  each frame to the window. -1 with SDL_GetError where it cannot be done (not on the desktop, an
+  older desktop, an OpenGL window, or SDL_OSSYS_PICTURE=0 in the environment or as
+  a hint): the program then scales for itself, as it would elsewhere. Drawing to the window by
+  SDL's own calls afterwards ends it.
+
   This file is part of OSSys's port of SDL (toolchains/ports/sdl2), under SDL's own zlib licence.
 */
 #ifndef SDL_ossys_h_
 #define SDL_ossys_h_
 
 #include "SDL_stdinc.h"
+#include "SDL_rect.h"
+#include "SDL_video.h"
 
 #define SDL_OSSYS 1
 
@@ -40,6 +56,9 @@ extern DECLSPEC int SDLCALL SDL_OSSYS_ShowMenu(const char *title, const SDL_OSSY
 
 /* The event type a choice comes as (registered the first time it is asked for). */
 extern DECLSPEC Uint32 SDLCALL SDL_OSSYS_MenuEventType(void);
+
+/* 0, or -1 with SDL_GetError: the caller then draws to the window as it would elsewhere. */
+extern DECLSPEC int SDLCALL SDL_OSSYS_PresentPicture(SDL_Window *window, const void *pixels, int w, int h, int pitch, Uint32 format, const SDL_Rect *where, SDL_bool smooth);
 
 #ifdef __cplusplus
 }

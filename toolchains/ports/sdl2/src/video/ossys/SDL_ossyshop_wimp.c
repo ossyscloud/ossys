@@ -36,6 +36,15 @@
   no resize, and positions come in its own pixels). The user may size such a window whether or not
   the program made it resizable. Without the hint, nothing changes.
 
+  A picture. SDL_OSSYS_PresentPicture (SDL_ossys.h) shows pixels of the program's own size in place
+  of the window's surface, for a program whose picture is smaller than its window and changes size
+  (an emulated machine's screen modes): the canvas is fitted, takes the picture's size, and is shown
+  in the shape of the rectangle of the window the program says the picture stands in
+  (window.set-fit-shape, desktop 0.40.0), smoothed or sharp, scaled by the desktop at no cost to the
+  program; the desktop's window keeps the user's size whatever the picture's. SDL's window keeps
+  the size the program gave it: positions come back as its points, a pixel of the picture being the
+  middle of its place in that rectangle. An ordinary present to the window ends it.
+
   Out of sight. A window the user cannot see (iconised, on another workspace, a tab behind another,
   or in a browser tab out of sight: the surface's state, which the page keeps, without SHOWN) is
   told to SDL as minimized, and as restored when it can be seen again (SDL_ossysevents.c). The
@@ -101,7 +110,12 @@ struct OSSYS_HopSurface
     int32_t presented; /* the number of its last present */
     SDL_bool gone;     /* closed by the desktop */
     SDL_bool resizable;
-    SDL_bool fit;      /* shown scaled to fit its window (SDL_OSSYS_FIT) */
+    SDL_bool fit;      /* shown scaled to fit its window (SDL_OSSYS_FIT, or for a picture) */
+    SDL_bool picture;  /* showing a picture of the program's own size (SDL_OSSYS_PresentPicture), which pw and ph are */
+    SDL_bool own_fit;  /* fitted for the picture alone */
+    float own_density; /* its density before the picture, which is shown at 1 (0: it was 1) */
+    SDL_bool smooth, bgr; /* the picture's smoothing, and whether its bytes are blue first */
+    SDL_Rect where;    /* where in the window, in points, the picture stands */
     SDL_bool unpaced;  /* its presents never wait for the screen (SDL_OSSYS_PACE=0) */
     SDL_bool locked;   /* the pointer is locked to it */
     int last_x, last_y;
@@ -239,6 +253,9 @@ static void apply_cursor(OSSYS_HopSurface *s)
 
 /* A high-density surface's pixels as points (a position, rounded down) and a size in points as its pixels. */
 static int point_of(const OSSYS_HopSurface *s, int px) { return s->density > 1 ? (int)SDL_floor(px / (double)s->density) : px; }
+/* A position from the desktop, across and down, as the window's points: a picture's pixel is the middle of its place in the window. */
+static int across(const OSSYS_HopSurface *s, int x) { return s->picture ? s->where.x + (int)SDL_floor((x + 0.5) * s->where.w / s->pw) : point_of(s, x); }
+static int down(const OSSYS_HopSurface *s, int y) { return s->picture ? s->where.y + (int)SDL_floor((y + 0.5) * s->where.h / s->ph) : point_of(s, y); }
 static int pixels_of(const OSSYS_HopSurface *s, int pt) { return s->density > 1 ? (int)(pt * (double)s->density + 0.5) : pt; }
 
 /* The screen's pixels to each of the desktop's (display.density, "1.5"), for a high-density window made now: 1 to 8. */
@@ -355,6 +372,24 @@ static int wimp_surface_present(OSSYS_HopSurface *s, const void *pixels, int w, 
     if (!s->window && open_window(s) < 0) {
         return -1;
     }
+    /* After a picture: the canvas is the window's surface again, at SDL's size for it. */
+    if (s->picture) {
+        bool was = false;
+        ossys_desktop_window_set_fit_shape(s->window, 0, 0, false, &was);
+        if (s->own_fit) {
+            ossys_desktop_window_set_fit(s->window, false, &was);
+            s->fit = s->own_fit = SDL_FALSE;
+            ossys_desktop_window_set_fixed(s->window, !s->resizable);
+        }
+        if (s->own_density > 1) {
+            s->density = s->own_density;
+            s->own_density = 0;
+            ossys_desktop_window_set_density(s->window, s->density, NULL);
+        }
+        ossys_desktop_window_set_size(s->window, (uint32_t)pixels_of(s, s->w), (uint32_t)pixels_of(s, s->h));
+        s->picture = SDL_FALSE;
+        s->pw = s->ph = 0;
+    }
     /* SDL's framebuffer is a new size: a surface to match, shown in place of the old one. */
     if (s->pixels <= 0 || s->pw != w || s->ph != h) {
         made = ossys_surface_create(w, h, OSSYS_SURFACE_RGBX);
@@ -389,7 +424,8 @@ static int wimp_surface_present(OSSYS_HopSurface *s, const void *pixels, int w, 
 static void wimp_surface_resize(OSSYS_HopSurface *s, int w, int h)
 {
     if (!s->gone && (w != s->w || h != s->h)) {
-        if (s->window) {
+        /* (While it shows a picture, the canvas is the picture's size, not the window's.) */
+        if (s->window && !s->picture) {
             ossys_desktop_window_set_size(s->window, (uint32_t)pixels_of(s, w), (uint32_t)pixels_of(s, h));
         }
         s->w = w;
@@ -568,21 +604,21 @@ static void translate(const ossys_desktop_input_event_t *in)
         break;
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_MOVE:
         if ((e = push(OSSYS_HOP_MOTION, s->id)) != NULL) {
-            e->x = point_of(s, we->x);
-            e->y = point_of(s, we->y);
+            e->x = across(s, we->x);
+            e->y = down(s, we->y);
             e->mods = mods_of(in->modifiers);
             /* Locked: the movement itself. Otherwise (relative mode asked for, not yet given) made from the positions. */
-            e->dx = s->locked ? in->dx / s->density : (float)(e->x - s->last_x);
-            e->dy = s->locked ? in->dy / s->density : (float)(e->y - s->last_y);
+            e->dx = s->locked ? (s->picture ? in->dx * s->where.w / s->pw : in->dx / s->density) : (float)(e->x - s->last_x);
+            e->dy = s->locked ? (s->picture ? in->dy * s->where.h / s->ph : in->dy / s->density) : (float)(e->y - s->last_y);
         }
-        s->last_x = point_of(s, we->x);
-        s->last_y = point_of(s, we->y);
+        s->last_x = across(s, we->x);
+        s->last_y = down(s, we->y);
         break;
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_DOWN:
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_UP:
         if ((e = push(we->kind == OSSYS_DESKTOP_EVENT_KIND_POINTER_DOWN ? OSSYS_HOP_BUTTON_DOWN : OSSYS_HOP_BUTTON_UP, s->id)) != NULL) {
-            e->x = point_of(s, we->x);
-            e->y = point_of(s, we->y);
+            e->x = across(s, we->x);
+            e->y = down(s, we->y);
             e->mods = mods_of(in->modifiers);
             /* (Raw input numbers the buttons as SDL does: 1 left, 2 middle, 3 right, 4 back, 5 forward.) */
             e->button = we->button;
@@ -591,16 +627,16 @@ static void translate(const ossys_desktop_input_event_t *in)
         break;
     case OSSYS_DESKTOP_EVENT_KIND_WHEEL:
         if ((e = push(OSSYS_HOP_WHEEL, s->id)) != NULL) {
-            e->x = point_of(s, we->x);
-            e->y = point_of(s, we->y);
+            e->x = across(s, we->x);
+            e->y = down(s, we->y);
             e->dx = in->dx;
             e->dy = in->dy;
             e->mods = mods_of(in->modifiers);
         }
         break;
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_ENTER:
-        s->last_x = point_of(s, we->x);
-        s->last_y = point_of(s, we->y);
+        s->last_x = across(s, we->x);
+        s->last_y = down(s, we->y);
         push(OSSYS_HOP_ENTER, s->id);
         break;
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_LEAVE:
@@ -851,6 +887,73 @@ int OSSYS_WimpAttachFrames(OSSYS_HopSurface *s, Sint32 token)
         return SDL_SetError("ossys: cannot show OpenGL ES's frames (%s)", ossys_error());
     }
     s->frames = token;
+    return 0;
+}
+
+int OSSYS_WimpPresentPicture(OSSYS_HopSurface *s, const void *pixels, int w, int h, int pitch, SDL_bool bgr, const SDL_Rect *where, SDL_bool smooth)
+{
+    bool ok = false;
+    if (s->gone) {
+        return 0;
+    }
+    if (s->frames > 0) {
+        return SDL_SetError("ossys: no picture in an OpenGL ES window");
+    }
+    if (!s->window && open_window(s) < 0) {
+        return -1;
+    }
+    /* (A high-density window's canvas is one pixel to a point while it shows a picture: the desktop scales the picture
+       to the screen's own pixels, and positions are mapped by `where`, in points.) */
+    if (s->density > 1) {
+        ossys_desktop_window_set_density(s->window, 1, NULL);
+        s->own_density = s->density;
+        s->density = 1;
+    }
+    if (!s->fit) {
+        if (ossys_desktop_window_set_fit(s->window, true, &ok) != 0 || !ok) {
+            return SDL_SetError("ossys: the window cannot be scaled to fit");
+        }
+        s->fit = s->own_fit = SDL_TRUE;
+        ossys_desktop_window_set_fixed(s->window, false);
+    }
+    /* Its shape and look, when they change: the rectangle of the window it stands in. */
+    if (!s->picture || smooth != s->smooth || SDL_memcmp(where, &s->where, sizeof(*where)) != 0) {
+        if (ossys_desktop_window_set_fit_shape(s->window, (uint32_t)where->w, (uint32_t)where->h, smooth ? true : false, &ok) != 0 || !ok) {
+            return SDL_SetError("ossys: the desktop shows no pictures (it is older than 0.40)");
+        }
+        if (!s->picture) {
+            s->pw = s->ph = 0;
+        }
+        s->picture = SDL_TRUE;
+        s->smooth = smooth;
+        s->where = *where;
+    }
+    /* A picture of a new size: the canvas takes it (the window stays as the user has it), and a surface to match. */
+    if (s->pixels <= 0 || s->pw != w || s->ph != h || s->bgr != bgr) {
+        int32_t made = ossys_surface_create(w, h, bgr ? OSSYS_SURFACE_BGRX : OSSYS_SURFACE_RGBX);
+        if (made <= 0) {
+            return SDL_SetError("ossys: no pixel surface (error %d)", (int)-made);
+        }
+        ossys_desktop_window_set_size(s->window, (uint32_t)w, (uint32_t)h);
+        if (ossys_surface_attach(s->window, made) != 0) {
+            ossys_surface_free(made);
+            return SDL_SetError("ossys: cannot show a pixel surface (%s)", ossys_error());
+        }
+        forget_pixels(s);
+        s->pixels = made;
+        s->pw = w;
+        s->ph = h;
+        s->bgr = bgr;
+        s->presented = 0;
+    } else if (s->presented > 0 && !s->unpaced) {
+        ossys_surface_wait(s->pixels, s->presented, PACE_MS);
+    }
+    s->presented = ossys_surface_present(s->pixels, pixels, pitch, NULL, 0);
+    if (s->presented < 0) {
+        int failed = (int)-s->presented;
+        s->presented = 0;
+        return SDL_SetError("ossys: presenting failed (error %d)", failed);
+    }
     return 0;
 }
 

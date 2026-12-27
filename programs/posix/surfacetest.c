@@ -98,6 +98,17 @@ int main(int argc, char **argv) {
   if (getenv("FIT")) { bool fitted; ossys_desktop_window_set_fit(win, true, &fitted); }
   ossys_desktop_window_set_pointer(win, "crosshair");
   show(win);
+  /* FIT=shape: then a picture of 320 by 200 shown 4 to 3, smoothed, in the window as it is (desktop 0.40.0). */
+  if (getenv("FIT") && strcmp(getenv("FIT"), "shape") == 0) {
+    bool shaped = false;
+    ossys_desktop_window_set_fit_shape(win, 4, 3, true, &shaped);
+    width = 320;
+    height = 200;
+    ossys_desktop_window_set_size(win, 320, 200);
+    show(win);
+    printf("shape %d\n", shaped);
+    fflush(stdout);
+  }
   for (;;) {
     ossys_desktop_input_event_list_t list;
     ossys_release();

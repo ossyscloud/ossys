@@ -4,7 +4,7 @@
 // Moving, resizing, stacking and closing windows all happen here, at once, without asking the
 // kernel or any program: the desktop is preemptive, and a busy program cannot hold it up. The
 // kernel is told afterwards.
-import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, formatBarLayout, ImageStore, isStoredOption, openBlobCache, parseBarLayout, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isStoredOption, openBlobCache, parseBarLayout, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
 import type { DisplayCommand, DisplayEvent, FormControl, FormLayout } from "@ossys/kernel";
 import type { ScreenCommand } from "@ossys/modules";
 import { TerminalView } from "./console.ts";
@@ -423,7 +423,7 @@ interface Win {
   /** For a canvas drawn finer than the desktop (set-density, desktop 0.32.0): its own pixels to each of the desktop's. Unset is 1. */
   density?: number;
   /** For a canvas shown scaled to fit its window (set-fit, desktop 0.33.0): the size of its picture, which the canvas keeps. */
-  fit?: { w: number; h: number };
+  fit?: { w: number; h: number; shape?: { w: number; h: number } };
   /** For a canvas: a pixel surface has been shown in it, so it stays one of its pixels to each of the desktop's. */
   surfaced?: boolean;
 }
@@ -1732,9 +1732,17 @@ export class Desktop {
           if (fineOf(canvas) !== 1) unfine(canvas);
           return this.#fitSize(command.id, win, canvas.width, canvas.height);
         }
-        win.el.classList.remove("fit");
+        win.el.classList.remove("fit", "smooth");
         win.fit = undefined;
         canvas.style.margin = canvas.style.width = canvas.style.height = "";
+        return this.#resizers.get(command.id)?.();
+      }
+      case "window-fit-shape": {
+        // (Desktop 0.40.0, ADR 0154: the picture's shape apart from its pixels', and the window's size the user's from then on.)
+        const win = this.#open.get(command.id);
+        if (!win?.fit) return;
+        win.fit.shape = command.width > 0 && command.height > 0 ? { w: command.width, h: command.height } : undefined;
+        win.el.classList.toggle("smooth", command.smooth);
         return this.#resizers.get(command.id)?.();
       }
       case "window-pane": return this.#setPane(command.id, command.parent);
@@ -2972,7 +2980,8 @@ export class Desktop {
    */
   #fitSize(id: number, win: Win, w: number, h: number): void {
     const canvas = win.content.querySelector("canvas")!;
-    win.fit = { w, h };
+    const shape = win.fit?.shape;
+    win.fit = { w, h, shape };
     if (canvas.width !== w || canvas.height !== h) {
       const kept = document.createElement("canvas");
       kept.width = canvas.width;
@@ -2983,6 +2992,8 @@ export class Desktop {
       canvas.getContext("2d")!.drawImage(kept, 0, 0);
       this.#live.get(id)?.resized();
     }
+    // (With a shape of its own, the picture has new pixels and the window stays as the user has it.)
+    if (shape) return;
     const roomW = this.#windows.clientWidth, roomH = this.#windows.clientHeight;
     const k = Math.min(1, roomW > 0 ? (roomW - (win.el.offsetWidth - win.content.clientWidth)) / w : 1, roomH > 0 ? (roomH - (win.el.offsetHeight - win.content.clientHeight)) / h : 1);
     win.content.style.width = `${Math.max(MIN_WIDTH, Math.floor(w * k))}px`;
@@ -2995,10 +3006,12 @@ export class Desktop {
   }
 
   /** The screen's pixels to each of a canvas's own: its size on the screen over its size (the desktop's magnification, its density, or the fit). */
-  #unitOf(id: number): number {
+  #unitOf(id: number, down = false): number {
     const win = this.#open.get(id);
     if (win?.fit) {
       const canvas = win.content.querySelector("canvas");
+      // (A picture shown in a shape of its own has one scale across and another down.)
+      if (down && win.fit.shape && canvas && canvas.height > 0 && canvas.getBoundingClientRect().height > 0) return canvas.getBoundingClientRect().height / canvas.height;
       return canvas && canvas.width > 0 && canvas.getBoundingClientRect().width > 0 ? canvas.getBoundingClientRect().width / canvas.width : this.#scale;
     }
     return this.#scale / (win?.density ?? 1);
@@ -3423,10 +3436,10 @@ export class Desktop {
       }
       // (Scaled to fit: the canvas keeps its size and is shown at the window's, its shape kept, centred, with the bars the content's black.)
       if (win.fit) {
-        const { w: pw, h: ph } = win.fit, k = Math.min(w / pw, h / ph), fw = Math.max(1, Math.round(pw * k)), fh = Math.max(1, Math.round(ph * k));
-        canvas.style.width = `${fw}px`;
-        canvas.style.height = `${fh}px`;
-        canvas.style.margin = `${Math.floor((h - fh) / 2)}px 0 0 ${Math.floor((w - fw) / 2)}px`;
+        const { w: sw, h: sh } = win.fit.shape ?? win.fit, at = fitPlace(w, h, sw, sh);
+        canvas.style.width = `${at.width}px`;
+        canvas.style.height = `${at.height}px`;
+        canvas.style.margin = `${at.top}px 0 0 ${at.left}px`;
         return;
       }
       // (Drawn finer by its owner, its pixels are so many to each of the desktop's: it is shown at the window's size, and its owner hears its own.)
@@ -3473,6 +3486,7 @@ export class Desktop {
     const live = new LiveCanvas(id, canvas, {
       send: (event) => this.#send(event),
       scale: () => this.#unitOf(id),
+      scaleDown: () => this.#unitOf(id, true),
       hidden: () => el.hidden === true || el.classList.contains("tab-hidden") || el.classList.contains("off-workspace") || document.body.dataset.view !== "desktop" || document.hidden,
       takesFocus: () => !how.popup,
       scrolls: () => this.#extents.get(id)?.on === true,
@@ -3495,7 +3509,7 @@ export class Desktop {
     const pointer = (phase: "down" | "up" | "move", event: PointerEvent, button: number) => {
       const box = canvas.getBoundingClientRect();
       this.#send({
-        type: "pointer", id, phase, x: Math.round((event.clientX - box.left) / this.#unitOf(id)), y: Math.round((event.clientY - box.top) / this.#unitOf(id)), button,
+        type: "pointer", id, phase, x: Math.round((event.clientX - box.left) / this.#unitOf(id)), y: Math.round((event.clientY - box.top) / this.#unitOf(id, true)), button,
         ...(event.shiftKey ? { shift: true } : {}), ...(event.ctrlKey ? { ctrl: true } : {}), ...(phase === "down" ? { clicks: clicks } : {}),
       });
     };
@@ -3802,8 +3816,8 @@ export class Desktop {
         if (!onto && other && !other.matches('.window[data-kind="icons"]') && !data.startsWith("save:")) {
           const target = Number(other.dataset.window ?? other.dataset.icon);
           // (On a canvas, where: desktop 0.28.0.)
-          const box = other.querySelector("canvas")?.getBoundingClientRect(), unit = this.#unitOf(Number(other.dataset.window));
-          const at = box ? { x: Math.round((e.clientX - box.left) / unit), y: Math.round((e.clientY - box.top) / unit) } : {};
+          const box = other.querySelector("canvas")?.getBoundingClientRect(), unit = this.#unitOf(Number(other.dataset.window)), down = this.#unitOf(Number(other.dataset.window), true);
+          const at = box ? { x: Math.round((e.clientX - box.left) / unit), y: Math.round((e.clientY - box.top) / down) } : {};
           if (target !== id) this.#send({ type: "item-drop", id: target, index: -1, data, from: id, shift: e.shiftKey, icon: other.classList.contains("icon"), ...at });
           return;
         }
@@ -4348,8 +4362,8 @@ export class Desktop {
       const viewer = under?.closest<HTMLElement>('.window[data-kind="icons"]');
       if (viewer) return this.#send({ type: "item-drop", id: Number(viewer.dataset.window), index: Number(under?.closest<HTMLElement>(".item")?.dataset.index ?? -1), data: `save:${name}`, from: id });
       const other = under?.closest<HTMLElement>(".window") ?? under?.closest<HTMLElement>("#iconbar .icon");
-      const box = (other?.querySelector("canvas") ?? other)?.getBoundingClientRect(), unit = this.#unitOf(Number(other?.dataset.window));
-      const at = e && box ? { x: Math.round((e.clientX - box.left) / unit), y: Math.round((e.clientY - box.top) / unit) } : {};
+      const box = (other?.querySelector("canvas") ?? other)?.getBoundingClientRect(), unit = this.#unitOf(Number(other?.dataset.window)), down = this.#unitOf(Number(other?.dataset.window), true);
+      const at = e && box ? { x: Math.round((e.clientX - box.left) / unit), y: Math.round((e.clientY - box.top) / down) } : {};
       this.#send({ type: "save-drop", id: Number(other?.dataset.window ?? other?.dataset.icon ?? 0), icon: other?.classList.contains("icon") === true, name, from: id, ...at });
     };
     const cancel = () => end(null);

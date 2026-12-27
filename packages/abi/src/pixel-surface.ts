@@ -203,3 +203,22 @@ export class SurfaceTable {
 
 /** Modifier bits on raw input, as `input-event.modifiers` carries them. */
 export const INPUT_MOD = { SHIFT: 1, CTRL: 2, ALT: 4, META: 8, CAPS_LOCK: 16, NUM_LOCK: 32, ALT_GRAPH: 64 } as const;
+
+/**
+ * Where a fitted canvas's picture stands in a window's contents of `w` by `h`: scaled to fit as `sw` to `sh` (its shape,
+ * which need not be its pixels'), centred, the rest bars. In the desktop's pixels, whole numbers.
+ */
+export function fitPlace(w: number, h: number, sw: number, sh: number): { left: number; top: number; width: number; height: number } {
+  const k = Math.min(w / sw, h / sh), width = Math.max(1, Math.round(sw * k)), height = Math.max(1, Math.round(sh * k));
+  return { left: Math.floor((w - width) / 2), top: Math.floor((h - height) / 2), width, height };
+}
+
+/**
+ * The pixel of a canvas of `pw` by `ph` under a point of the screen (`x`, `y` from the window's contents' corner, in
+ * the screen's pixels, `zoom` of them to each of the desktop's), the canvas standing at `place`: across and down each by
+ * its own scale. Null in a bar.
+ */
+export function fitPixel(place: { left: number; top: number; width: number; height: number }, pw: number, ph: number, x: number, y: number, zoom = 1): { x: number; y: number } | null {
+  const px = (x / zoom - place.left) * pw / place.width, py = (y / zoom - place.top) * ph / place.height;
+  return px < 0 || py < 0 || px >= pw || py >= ph ? null : { x: Math.round(px), y: Math.round(py) };
+}

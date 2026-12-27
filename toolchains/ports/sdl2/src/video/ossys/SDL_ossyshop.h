@@ -143,4 +143,9 @@ extern int OSSYS_WimpShowMenu(const char *title, const struct SDL_OSSYS_MenuEntr
    was not yet, showing the frame surface `token` in place of pixels. 0, or -1 with SDL_SetError. */
 extern int OSSYS_WimpAttachFrames(OSSYS_HopSurface *surface, Sint32 token);
 
+/* The Wimp hop's pictures (SDL_ossys.h's SDL_OSSYS_PresentPicture): `pixels`, `w` by `h`, four bytes to a pixel, red
+   first or (`bgr`) blue first, shown in place of the surface's own as the picture standing in `where` of the window,
+   scaled by the desktop. 0, or -1 with SDL_SetError. */
+extern int OSSYS_WimpPresentPicture(OSSYS_HopSurface *surface, const void *pixels, int w, int h, int pitch, SDL_bool bgr, const SDL_Rect *where, SDL_bool smooth);
+
 #endif /* SDL_ossyshop_h_ */

@@ -1,4 +1,4 @@
-package ossys:desktop@0.39.0;
+package ossys:desktop@0.40.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -676,6 +676,17 @@ interface wimp {
     /// sent to the owner. Off, as every canvas is at first. False, changing nothing, for a window
     /// that is not a canvas; one with a work area (set-extent) or a density other than 1 stays as it is.
     set-fit: func(fit: bool) -> bool;
+    /// For a canvas shown scaled to fit (set-fit; desktop 0.40.0): the shape its picture is shown at, apart from
+    /// the canvas's own size in pixels, and whether it is smoothed. The picture is shown as `width` to `height`
+    /// (4 to 3 for a canvas of 320 by 200 or 720 by 400: its pixels need not be square), scaled to the window,
+    /// centred, with the bars set-fit gives; `smooth` shows it smoothed rather than with sharp pixels. While a shape
+    /// is set, set-size gives the canvas a new size in pixels and nothing else: the window keeps the size the user
+    /// gave it, and the picture is scaled in it (a program whose picture changes resolution does not resize its
+    /// window). Positions (pointer events, raw input, drops) stay in the canvas's own pixels, across and down each
+    /// by its own scale. 0 by 0 takes the shape away (the canvas's own, and set-size sizes the window, as set-fit
+    /// alone does); `smooth` holds either way. False, changing nothing, for a canvas not shown scaled to fit, or
+    /// for one of `width` and `height` 0 without the other.
+    set-fit-shape: func(width: u32, height: u32, smooth: bool) -> bool;
     /// For a canvas window: raw input on (true) or off. With it the owner hears
     /// key-down and key-up in place of key-press, every movement and button, the wheel, enter
     /// and leave, focus-out and pointer-lock, and reads their details with poll-input; with

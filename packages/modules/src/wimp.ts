@@ -135,8 +135,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.45.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.39.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.46.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.40.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -252,6 +252,8 @@ export default {
       transientFor = 0;
       /** A canvas a press does not bring to the front (set-click-raise, desktop 0.29.0): its focus does not either. */
       stays = false;
+      /** Shown scaled to fit (set-fit), as last asked. */
+      fitted = false;
       constructor(owner: number, number = numberFor(owner)) { this.owner = owner; this.number = number; }
       get listed() { return this.open && this.shown && !this.popup && LISTED.has(this.kind); }
 
@@ -324,6 +326,13 @@ export default {
       setFit(fit: boolean): boolean {
         if (!this.open || this.kind !== "canvas") return false;
         screen({ type: "window-fit", id: this.number, fit });
+        this.fitted = fit;
+        return true;
+      }
+      /** A fitted canvas's shape apart from its pixels', and its smoothing (desktop 0.40.0, ADR 0154). */
+      setFitShape(width: number, height: number, smooth: boolean): boolean {
+        if (!this.open || !this.fitted || (width === 0) !== (height === 0)) return false;
+        screen({ type: "window-fit-shape", id: this.number, width, height, smooth });
         return true;
       }
       /** A popup stacked with one of its owner's other windows, directly above it (desktop 0.29.0; a RISC OS pane). */
@@ -2047,7 +2056,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.39.0": {
+        "ossys:desktop/wimp@0.40.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
