@@ -10,6 +10,12 @@
   tears. When SDL's framebuffer changes size (the user resized the window, or the program did),
   the next present makes a surface of the new size and attaches it in place of the old.
 
+  Not paced. With SDL_OSSYS_PACE=0 (the environment, or the hint of that name, read as the window
+  opens), a present never waits: it copies and returns, and frames presented faster than the screen
+  shows are merged, the page showing the latest. For a program that keeps its own time and must not
+  be held by the screen's (an emulator presenting at its machine's 70 frames a second, whose clock a
+  wait of a frame would put behind). Without it, nothing changes.
+
   Input. Raw input with text: key-down and key-up with the DOM's code (SDL_ossysevents.c turns it
   into a scancode), modifiers on everything, text apart from keys (dead keys and input methods
   included), every movement, buttons 1 to 5 as SDL numbers them, the wheel in notches, enter and
@@ -96,6 +102,7 @@ struct OSSYS_HopSurface
     SDL_bool gone;     /* closed by the desktop */
     SDL_bool resizable;
     SDL_bool fit;      /* shown scaled to fit its window (SDL_OSSYS_FIT) */
+    SDL_bool unpaced;  /* its presents never wait for the screen (SDL_OSSYS_PACE=0) */
     SDL_bool locked;   /* the pointer is locked to it */
     int last_x, last_y;
     OSSYS_HopSurface *next;
@@ -285,6 +292,7 @@ static int open_window(OSSYS_HopSurface *s)
         bool fitted = false;
         s->fit = ossys_desktop_window_set_fit(s->window, true, &fitted) == 0 && fitted;
     }
+    s->unpaced = !SDL_GetHintBoolean("SDL_OSSYS_PACE", SDL_TRUE);
     SDL_free(s->title);
     s->title = NULL;
     /* SDL closes a window when the program says so: the close icon asks (SDL_WINDOWEVENT_CLOSE). */
@@ -364,7 +372,7 @@ static int wimp_surface_present(OSSYS_HopSurface *s, const void *pixels, int w, 
         s->presented = 0;
         /* (A new surface is shown whole.) */
         n = 0;
-    } else if (s->presented > 0) {
+    } else if (s->presented > 0 && !s->unpaced) {
         /* Paced by the screen: the present before this one is shown first (or the page is behind, and it goes ahead). */
         ossys_surface_wait(s->pixels, s->presented, PACE_MS);
     }

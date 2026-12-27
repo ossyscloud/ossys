@@ -8,6 +8,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- MS-DOS programs run at full speed with cycles = max. Set to `max` in a `dosbox.conf`, the speed fell in a browser to almost nothing; it now settles at what the computer can give. A DOS prompt left alone takes half the processor time it did, or less.
 - Inkscape, for vector drawings (SVG), where the optional graphics component is built. It is in Apps ▸ Graphics, and a drawing's menu in the Filer has Open with Inkscape. Its extensions (which are Python programs) are not there, and a tablet's pressure does not reach it.
 - `trace` shows a program's system calls; programs can trace their children with ptrace.
 - Notebooks: open and run Jupyter notebooks (.ipynb) with the built-in Python. A new application, Notebook, in Apps ▸ Programming: cells run with IPython, tables and figures appear under them, and what is saved opens in Jupyter elsewhere. Opening a notebook runs nothing; running a cell runs its Python as you, as in the Terminal. `ipython` is in the Terminal too.
