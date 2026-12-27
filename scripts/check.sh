@@ -13,7 +13,8 @@
 #                                   components.json and each component.json agree with the tree
 #                                   (pnpm components check), then the system's tests, in Chromium, with
 #                                   Firefox on the specs that try the platform itself, plus
-#                                   the tests of any application that also changed.
+#                                   the tests of any application that also changed, and the
+#                                   relay helper's own (tools/ossys-netd) when it changed.
 #                               The components' own tests (components/<name>/tests)
 #                               are run, in Chromium, only for the components whose files changed:
 #                               the base's tests do not depend on them. A component whose tests
@@ -35,6 +36,8 @@ step() { printf '\n== %s ==\n' "$1"; shift; "$@"; }
 # is then left out of the sorting below), and local_check [--full], run at the end of a check that passed.
 local_path() { return 1; }
 local_check() { :; }
+# The relay helper's own tests (tools/ossys-netd/test_netd.py: Python's unittest, a few seconds).
+relay_tests() { (cd tools/ossys-netd && python3 -m unittest -q test_netd); }
 # shellcheck source=/dev/null
 [ ! -f scripts/local.sh ] || . scripts/local.sh ./scripts/check.sh "$@"
 
@@ -47,6 +50,7 @@ if [ "${1:-}" = "--full" ]; then
   step "lint"             pnpm lint
   step "typecheck"        pnpm typecheck
   step "unit tests (all)" pnpm test
+  step "the relay's own tests" relay_tests
   step "build"            pnpm build
   export OSSYS_PAGE_BUILT=1
   step "e2e tests (all)"  env OSSYS_AUDIO_ALONE=1 pnpm test:e2e
@@ -65,7 +69,7 @@ declare -A APP_UNIT=([Git]=git-app [X2Go]=x2go-app [Chat]=chat-app)
 # What has changed since the last commit: staged, not staged, and new files.
 changed="$(git -c safe.directory='*' -c core.quotePath=false status --porcelain --untracked-files=all | cut -c4- | sed 's/.* -> //; s/^"//; s/"$//')"
 
-docs_only=1; apps_only=1; desktop_apps=""
+docs_only=1; apps_only=1; desktop_apps=""; relay=""
 declare -A touched=() components=()
 while IFS= read -r path; do
   [ -n "$path" ] || continue
@@ -74,6 +78,7 @@ while IFS= read -r path; do
   case "$path" in *.md|packages/apps/Docs/*.html) continue ;; esac
   docs_only=""
   app=""
+  case "$path" in tools/ossys-netd/*) relay=1 ;; esac
   # (A component whose files changed has its own tests run. Its tests alone changed are like an application's own.)
   case "$path" in components/*/*)
     component="${path#components/}"; components[${component%%/*}]=1
@@ -147,6 +152,8 @@ step "install"    pnpm install --frozen-lockfile
 step "bindings"   pnpm --filter @ossys/abi generate:check
 step "typecheck"  pnpm typecheck
 step "unit tests" pnpm exec vitest run "${exclude[@]}"
+# (The relay's own, when it changed: the unit tests above reach it only through the sockets they open.)
+[ -z "$relay" ] || step "the relay's own tests" relay_tests
 step "build"      pnpm build
 export OSSYS_PAGE_BUILT=1
 step "e2e tests"  env OSSYS_AUDIO_ALONE=1 pnpm test:e2e
