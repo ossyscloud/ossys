@@ -22,7 +22,8 @@ const SOCK_STREAM = 1;
 /**
  * The WireGuard tunnel's service socket (net-tunnel.ts): only modules (the Net module, and Services, which listens for
  * the service) may listen or connect there. A program that could would reach past the routing, or, listening while the
- * service is stopped, be handed the private key.
+ * service is stopped, be handed the private key. Every name that starts so is guarded: the service Carrier's
+ * (`@ossys-tunnel-http`, ADR 0143), which is handed programs' HTTP requests, among them.
  */
 const TUNNEL_SOCKET = "@ossys-tunnel";
 

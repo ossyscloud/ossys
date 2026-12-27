@@ -8,6 +8,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- With a WireGuard tunnel on, programs' web requests go through it too. Requests that programs make through OSSys (npm, Mail, apt, Python's `ossys.net`) to the tunnel's addresses were refused before; a small service now makes them through the tunnel, so with `AllowedIPs = 0.0.0.0/0` they work. Such a request no longer passes through your browser: it reaches any server, sends none of the browser's headers, and checks certificates against OSSys's own list.
 - WebDog plays video and audio in pages.
 - WebDog plays YouTube videos: a video's address opens a page of WebDog's own holding YouTube's embedded player. YouTube asks every page that frames its player which site it is, and is told the site this OSSys is served from; "The page itself" on that page opens YouTube's own.
 - WebDog: YouTube's own pages show their contents (their player does not play yet).

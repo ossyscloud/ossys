@@ -20,7 +20,7 @@ export type NetAsk =
 /** And what it is told: a WebSocket's events; a fetch's response, the pieces of its body, its end or its failure. */
 export type NetTold =
   | { net: "ws"; id: number; event: "open" | "message" | "error" | "close"; data?: unknown; code?: number; reason?: string; wasClean?: boolean; protocol?: string; extensions?: string }
-  | { net: "response"; id: number; status: number; statusText: string; url: string; headers: [string, string][]; body: boolean }
+  | { net: "response"; id: number; status: number; statusText: string; url: string; headers: [string, string][]; body: boolean; type?: ResponseType }
   | { net: "body"; id: number; piece: Uint8Array | null }
   | { net: "failed"; id: number; message: string };
 
@@ -63,7 +63,7 @@ function carry(worker: Worker, port: NetPort): (ask: NetAsk) => void {
       fetches.set(id, abort);
       void (async () => {
         const r = await port.fetch(ask.url, { ...ask.init, signal: abort.signal });
-        tell({ net: "response", id, status: r.status, statusText: r.statusText, url: r.url, headers: [...r.headers], body: r.body !== null });
+        tell({ net: "response", id, status: r.status, statusText: r.statusText, url: r.url, headers: [...r.headers], body: r.body !== null, type: r.type });
         const reader = r.body?.getReader();
         for (;;) {
           const next = await reader?.read();

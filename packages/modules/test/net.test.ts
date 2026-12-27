@@ -181,20 +181,48 @@ ${extra}`;
     }
   });
 
-  it("refuses a program's HTTP request to an address the tunnel carries, said once; elsewhere lets it go", async () => {
+  it("hands a program's HTTP request to an address the tunnel carries to the service Carrier, refuses a name it cannot look up, and elsewhere lets it go", async () => {
     const r = parseConf(conf().replace("vpn.example", "192.0.2.1").replace("0.0.0.0/0, ::/0", "10.0.0.0/8"), null);
     if (typeof r === "string") throw new Error(r);
     const logs: string[] = [];
-    const t = Tunnel.make(r.config, { transport: async () => ({ ok: false, error: "network-down" }), log: (m) => logs.push(m) }, {} as never);
+    // A stand-in for the service on its socket: what Net wrote, and the frames it is to read.
+    const frame = (type: string, body: string) => { const b = new TextEncoder().encode(body), f = new Uint8Array(5 + b.length); f[0] = type.charCodeAt(0); new DataView(f.buffer).setUint32(1, b.length, true); f.set(b, 5); return f; };
+    const service = { keys: [] as string[], wrote: "", answers: [] as Uint8Array[], dropped: 0, refuse: false };
+    const end = {
+      writeAsync: async (b: Uint8Array) => { service.wrote += new TextDecoder().decode(b); return { ok: true, value: b.length }; },
+      readAsync: async () => ({ ok: true, value: service.answers.shift() ?? new Uint8Array(0) }),
+      dropAsync: async () => { service.dropped++; },
+    };
+    const local = { connect: async (key: string, _n: Uint8Array, _k: number, _w: boolean, caller: { kind: string }) => { service.keys.push(`${key} ${caller.kind}`); return service.refuse ? { ok: false, error: "access" } : { ok: true, value: { end } }; } };
+    const t = Tunnel.make(r.config, { transport: async () => ({ ok: false, error: "network-down" }), log: (m) => logs.push(m) }, local as never);
     if (typeof t === "string") throw new Error(t);
     const names: Record<string, Uint8Array[]> = { "intranet.example": [Uint8Array.of(10, 1, 2, 3)], "example.com": [Uint8Array.of(93, 184, 215, 14)] };
     const resolve = async (h: string) => (names[h] ? { ok: true as const, value: names[h] } : { ok: false as const, error: "name-unavailable" as const });
-    const refuses = (u: string) => t.refusesFetch(u, resolve);
-    expect(await Promise.all(["http://10.9.9.9/", "https://intranet.example/a", "https://intranet.example/b", "http://[::ffff:10.0.0.1]/", "https://unknown.example/", "https://example.com/", "http://127.0.0.1:8080/"].map(refuses)))
-      .toEqual([true, true, true, true, true, false, false]);
-    expect(logs.filter((l) => l.includes("HTTP request to intranet.example is refused: the address is in the tunnel's AllowedIPs")).length).toBe(1);
+    const road = (u: string) => t.road(u, resolve);
+    expect(await Promise.all(["http://10.9.9.9/", "https://intranet.example/a", "http://[::ffff:10.0.0.1]/", "https://unknown.example/", "https://unknown.example/b", "https://example.com/", "http://127.0.0.1:8080/"].map(road)))
+      .toEqual(["service", "service", "service", "refused", "refused", "browser", "browser"]);
+    expect(logs.filter((l) => l.includes("HTTP request to unknown.example is refused: its name could not be looked up")).length).toBe(1);
+    // The request as the service is given it (the connection's own headers left out, the fragment too), and its answer read.
+    const caller = { id: 9, kind: "process" as const, name: "test", onInterrupt: () => () => {} };
+    const ask = (over: object = {}) => t.carry({ method: "post", url: "https://intranet.example/a b?q=1#part", headers: [{ name: "X-One", value: " 1 " }, { name: "Accept-Encoding", value: "br" }, { name: "Host", value: "other" }, { name: "ossys-keep", value: "immutable" }], body: new Uint8Array(0), timeoutMs: 0, ...over }, new TextEncoder().encode("body"), caller);
+    service.answers = [frame("H", "200\nhttps://intranet.example/final\nFine\nContent-Type: text/plain\nSet-Cookie: a=b\n"), frame("D", "hello "), frame("D", "there"), frame("F", "")];
+    const got = await ask();
+    if (!got.ok) throw new Error(got.error);
+    expect(service.keys).toEqual(["@ossys-tunnel-http module"]);
+    expect(service.wrote).toBe("Q\x31\0\0\0POST\nhttps://intranet.example/a%20b?q=1\nX-One: 1\nD\x04\0\0\0bodyF\0\0\0\0");
+    expect({ ...got.value, reader: 0 }).toEqual({ status: 200, statusText: "Fine", url: "https://intranet.example/final", headers: [{ name: "content-type", value: "text/plain" }, { name: "set-cookie", value: "a=b" }], reader: 0 });
+    expect(new TextDecoder().decode(await got.value.reader.bytes())).toBe("hello there");
+    // A header that would make another line is refused before anything is sent; the service's error is the answer, and logged; with no service it is refused.
+    expect(await ask({ headers: [{ name: "X", value: "1\r\nEvil: 2" }] })).toEqual({ ok: false, error: "invalid" });
+    expect(service.keys.length).toBe(1);
+    service.answers = [frame("E", "connection-refused Failed to connect to intranet.example port 443")];
+    expect(await ask()).toEqual({ ok: false, error: "connection-refused" });
+    expect(logs.some((l) => l === "a program's HTTP request to intranet.example, made through the tunnel, failed: Failed to connect to intranet.example port 443")).toBe(true);
+    service.refuse = true;
+    expect(await ask()).toEqual({ ok: false, error: "network-unreachable" });
+    expect(logs.some((l) => l.includes("the service Carrier (/bin/carrierd), which makes such requests through the tunnel, is not running"))).toBe(true);
     void t.setOn(false);
-    expect(await refuses("http://10.9.9.9/")).toBe(false);
+    expect(await road("http://10.9.9.9/")).toBe("browser");
     t.close();
   });
 
@@ -263,7 +291,7 @@ ${extra}`;
     expect(["10.1.2.3", "2001:db8::1", "127.0.0.1", "::1"].map((a) => t.routes(parseIp(a)!))).toEqual([true, true, false, false]);
     expect(await t.openStream({ ip: Uint8Array.of(10, 1, 2, 3), port: 22 }, {} as never)).toEqual({ ok: false, error: "network-unreachable" });
     expect(await t.echo("", Uint8Array.of(8, 8, 8, 8), 1, 8, 100)).toEqual({ ok: false, error: "network-unreachable" });
-    expect([t.resolves, await t.resolve("example.com"), await t.refusesFetch("https://example.com/", async () => ({ ok: true, value: [] }))]).toEqual([true, { ok: false, error: "name-unavailable" }, true]);
+    expect([t.resolves, await t.resolve("example.com"), await t.road("https://example.com/", async () => ({ ok: true, value: [] }))]).toEqual([true, { ok: false, error: "name-unavailable" }, "refused"]);
     expect(await t.status()).toMatchObject({ state: "failed", message: expect.stringMatching(/could not be read/) });
     expect([(await c.setOn(false)).ok, (await c.newKey()).ok, net.tunnel === t, kept.length]).toEqual([false, false, true, 1]);
     expect(logs.filter((l) => l.includes("refused, and everything else the tunnel might carry")).length).toBe(1);

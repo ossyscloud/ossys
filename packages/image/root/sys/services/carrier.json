@@ -1,0 +1,8 @@
+{
+  "name": "Carrier",
+  "version": "0.1.0",
+  "program": "/bin/carrierd",
+  "provides": ["unix:@ossys-tunnel-http"],
+  "start": "demand",
+  "restart": "on-failure"
+}

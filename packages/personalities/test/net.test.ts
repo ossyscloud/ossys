@@ -3,6 +3,7 @@
 // helper if it is in the tree), with real loopback servers on this machine.
 import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
+import { createServer } from "node:http";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { Client, KernelProcess, NetLocal, NetNetwork, TunnelTunnel, TunnelTunnelConfig } from "@ossys/abi";
 import { NodeRelay as FakeRelay, startWsServer } from "@ossys/modules/node";
@@ -101,8 +102,8 @@ describe("loopback TCP between programs here, with networking off", () => {
   }, 60_000);
 });
 
-const tunneld = new URL("../../../.cache/ports/out/bin/tunneld", import.meta.url);
-describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer of the tests' own through the fake relay", () => {
+const tunneld = new URL("../../../.cache/ports/out/bin/tunneld", import.meta.url), carrierd = new URL("../../../.cache/ports/out/bin/carrierd", import.meta.url);
+describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunnel (tunneld), to a peer of the tests' own through the fake relay", () => {
   let s: Stack;
   let relay: FakeRelay;
   let servers: Awaited<ReturnType<typeof loopbackServers>>;
@@ -113,6 +114,18 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
   let local: NetLocal;
   const own = keyPair(), psk = new Uint8Array(32).map((_, i) => i * 11 + 3);
   const tunneldPid = () => s.kernel.processes().find((p) => p.name.includes("tunneld"))?.pid;
+  const carrierPid = () => s.kernel.processes().find((p) => p.name.includes("carrierd"))?.pid;
+  /** TCP connections the relay was asked to make (OPEN_TCP): none for what the tunnel carries. */
+  const opens = () => relay.received.filter((f) => f.op === 0x02).length;
+  const get = (url: string, over: Partial<Parameters<NetNetwork["httpRequestAsync"]>[0]> = {}) => net.httpRequestAsync({ method: "GET", url, headers: [], body: new Uint8Array(0), timeoutMs: 20_000, ...over });
+  /** A response as the caller has it: its head, and its body read to the end as text. */
+  const answer = async (r: Awaited<ReturnType<typeof get>>) => {
+    if (!r.ok) return r.error;
+    const pieces: Uint8Array[] = [];
+    for (;;) { const b = await r.value.body.readAsync(65536); if (!b.ok) return b.error; if (!b.value.length) break; pieces.push(b.value); }
+    await r.value.body.dropAsync();
+    return { status: r.value.status, url: r.value.url, headers: Object.fromEntries(r.value.headers.map((h) => [h.name, h.value])), body: Buffer.concat(pieces).toString() };
+  };
   const v4 = (t: string) => Uint8Array.from(t.split(".").map(Number));
   /** fd00:9::<last>: the tunnel's IPv6 network (the peer at ::1, OSSys at ::2). */
   const v6 = (last: number) => Uint8Array.of(0xfd, 0, 0, 9, ...new Uint8Array(11), last);
@@ -130,7 +143,8 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
       privateKey: own.privateKey, addresses: [{ ip: v4("10.9.0.2"), bits: 32 }, { ip: v6(2), bits: 64 }], dns: [v4("10.9.0.1")], mtu: 1420, publicKey: peer.keys.publicKey,
       presharedKey: psk, endpoint: `127.0.0.1:${peer.port}`, allowedIps: [{ ip: v4("10.9.0.0"), bits: 24 }, { ip: v6(0), bits: 64 }], keepalive: 1,
     };
-    s = await bootStack({ "bin/tunneltest": new URL("posix/tunneltest.wasm", programs), "bin/tunneld": tunneld, "sys/services/tunnel.json": new URL("../../image/root/sys/services/tunnel.json", import.meta.url), ...ETC },
+    s = await bootStack({ "bin/tunneltest": new URL("posix/tunneltest.wasm", programs), "bin/tunneld": tunneld, "sys/services/tunnel.json": new URL("../../image/root/sys/services/tunnel.json", import.meta.url),
+      "bin/carrierd": carrierd, "sys/services/carrier.json": new URL("../../image/root/sys/services/carrier.json", import.meta.url), ...ETC },
       { net: relay.port(), options: [["network.token", relay.token]] });
     expect((await s.kernel.load("services")).ok).toBe(true);
     let client!: Client;
@@ -271,6 +285,8 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(peer.seen.destinations6.size).toBe(1);
     expect([resolves() - asked, peer.seen.questions.length - questions]).toEqual([0, 0]);
     expect(s.host.logs.some((l) => /10\.9\.0\.1 is in the tunnel's AllowedIPs, and the tunnel is not working/.test(l))).toBe(true);
+    // A program's HTTP request there is refused at once too, before the service that would make it is asked.
+    expect([await get("http://10.9.0.1/"), carrierPid(), peer.seen.requests.length]).toEqual([{ ok: false, error: "network-unreachable" }, undefined, 0]);
     peer.silent = false;
     await expect.poll(() => s.run("/bin/tunneltest echo 10.9.0.1 7 10", 30_000), { timeout: 15_000, interval: 500 }).toMatch(/^echo ok 10 /);
   }, 120_000);
@@ -283,19 +299,70 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(await s.run(`/bin/tunneltest echo 127.0.0.1 ${servers.tcp} 1000`, 30_000)).toMatch(/^echo ok 1000 /);
     expect(await s.run("/bin/tunneltest udp 2001:db8::7 7", 30_000)).toMatch(/^udp echo ok \d+ us from \[2001:db8::7\]:7\n/);
     expect([...peer.seen.destinations].sort()).toEqual(["10.9.0.1", "192.0.2.10", "198.51.100.7"]);
-    // Without an IPv6 range, IPv6 is refused (said once), never sent outside; a program's HTTP request too (the browser's, which the tunnel cannot carry).
+    // Without an IPv6 range, IPv6 is refused (said once), never sent outside; a program's HTTP request there too.
     expect(await tunnel.setConfigAsync({ ...config, dns: [], allowedIps: [{ ip: v4("0.0.0.0"), bits: 0 }] })).toEqual({ ok: true, value: undefined });
     const udp6 = await net.createSocketAsync(true, "datagram");
     if (!udp6.ok) throw new Error(udp6.error);
     const to6 = { ip: Uint8Array.of(0x20, 1, 0xd, 0xb8, ...new Uint8Array(11), 1), port: 7 };
     for (let i = 0; i < 2; i++) expect(await udp6.value.sendToAsync(Uint8Array.of(1), to6, false)).toEqual({ ok: false, error: "network-unreachable" });
     expect(s.host.logs.filter((l) => l.includes("IPv6 destinations are refused while the tunnel is on")).length).toBe(1);
-    for (const url of ["http://192.0.2.10/", "http://[2001:db8::1]/"]) expect(await net.httpRequestAsync({ method: "GET", url, headers: [], body: new Uint8Array(0), timeoutMs: 5000 })).toEqual({ ok: false, error: "network-unreachable" });
-    expect(s.host.logs.some((l) => l.includes("a program's HTTP request to 192.0.2.10 is refused: the address is in the tunnel's AllowedIPs"))).toBe(true);
+    const tcp = opens();
+    expect(await get("http://[2001:db8::1]/")).toEqual({ ok: false, error: "network-unreachable" });
+    expect(s.host.logs.some((l) => l.includes("a program's HTTP request to [2001:db8::1], made through the tunnel, failed: "))).toBe(true);
+    // Programs' HTTP requests go through the tunnel, made by the service Carrier (ADR 0143): the peer answers them, and
+    // the relay is asked for no TCP connection. What a browser's fetch hid is seen (Set-Cookie), gzip is decoded, and no
+    // cookie, Origin or Referer is sent.
+    const started = performance.now();
+    expect(await answer(await get("http://192.0.2.10/first", { headers: [{ name: "X-Mine", value: "1" }, { name: "Accept-Encoding", value: "br" }] }))).toEqual({ status: 200, url: "http://192.0.2.10/first",
+      headers: { "content-type": "text/plain", "content-length": expect.any(String), "set-cookie": "seen=1", "x-peer": "wg" },
+      body: expect.stringMatching(/^hello from 192\.0\.2\.10\/first \(curl\/8\.[\d.]+; deflate, gzip; accept,accept-encoding,host,user-agent,x-mine\)\n$/) });
+    expect(carrierPid()).toBeTruthy();
+    if (process.env.TUNNEL_SHOW) { const t0 = performance.now(); await answer(await get("http://192.0.2.10/first")); console.log(`a carried request: the first, with the service's start, ${(t0 - started).toFixed(0)} ms; the next, on the kept connection, ${(performance.now() - t0).toFixed(1)} ms`); }
+    expect(await answer(await get("http://192.0.2.10/gzip"))).toMatchObject({ status: 200, headers: { "content-encoding": "gzip" }, body: "squeezed ".repeat(1000) });
+    expect(await answer(await get("http://192.0.2.10/big"))).toMatchObject({ body: "b".repeat(300_000) });
+    expect(await answer(await get("http://192.0.2.10/head", { method: "HEAD" }))).toMatchObject({ status: 200, body: "" });
+    // The connection to a server is kept for the requests that follow: four requests, one connection.
+    expect(new Set(peer.seen.requests.map((r) => r.split(" ")[0])).size).toBe(1);
+    // An upload (create-upload, written in pieces) is sent whole, with no Content-Type of the service's own.
+    const up = await net.createUploadAsync();
+    if (!up.ok) throw new Error(up.error);
+    const sent = Buffer.alloc(300_000, "upload ");
+    expect((await up.value.writeAsync(sent.subarray(0, 200_000))).ok).toBe(true);
+    expect(await answer(await up.value.sendAsync({ method: "POST", url: "http://192.0.2.10/echo", headers: [], body: sent.subarray(200_000), timeoutMs: 20_000 }))).toMatchObject({ status: 200, headers: { "x-method": "POST", "x-type": "none" }, body: sent.toString() });
+    // A redirect is followed by the service, each hop routed: to another address the tunnel carries it arrives (the
+    // final URL is the caller's to see); to one the tunnel cannot carry it is refused, never sent outside.
+    expect(await answer(await get("http://192.0.2.10/redirect?to=http://198.51.100.7/there"))).toMatchObject({ status: 200, url: "http://198.51.100.7/there", body: expect.stringMatching(/^hello from 198\.51\.100\.7\/there /) });
+    const before = peer.seen.requests.length;
+    expect(await get("http://192.0.2.10/redirect?to=http://[2001:db8::2]/away")).toEqual({ ok: false, error: "network-unreachable" });
+    expect(peer.seen.requests.slice(before).map((r) => r.split(" ")[2])).toEqual(["/redirect?to=http://[2001:db8::2]/away"]);
+    expect(s.host.logs.filter((l) => l.includes("IPv6 destinations are refused while the tunnel is on")).length).toBe(1);
+    // A server that never answers: the caller's timeout gives the request up.
+    expect(await get("http://192.0.2.10/never", { timeoutMs: 500 })).toEqual({ ok: false, error: "timed-out" });
+    expect(await answer(await get("http://192.0.2.10/after"))).toMatchObject({ status: 200 });
+    expect(opens() - tcp).toBe(0);
     await tunnel.clearAsync();
     expect(await tunnel.statusAsync()).toMatchObject({ state: "none" });
     await expect.poll(tunneldPid, { timeout: 10_000 }).toBe(undefined);
   }, 90_000);
+
+  it("a request outside a split tunnel that is redirected into it is made again by the service, and arrives through the tunnel", async () => {
+    // (The browser, told to follow no redirect while a tunnel is on, answers with one it will not show: here a stand-in
+    // for its fetch says so, and a server on this machine, outside AllowedIPs, redirects to the peer's address inside.)
+    const outside = createServer((q, r) => { r.writeHead(302, { Location: `http://10.9.0.1${q.url}` }).end(); });
+    await new Promise<void>((r) => outside.listen(0, "127.0.0.1", r));
+    const fetched: string[] = [], was = relay.fetch;
+    relay.fetch = (url, init) => { fetched.push(`${init?.redirect} ${url}`); return Promise.resolve({ type: "opaqueredirect", status: 0, statusText: "", url: "", headers: new Headers(), body: null } as Response); };
+    onTestFinished(() => { relay.fetch = was; outside.close(); });
+    peer.exit = false;
+    expect(await tunnel.setConfigAsync(config)).toEqual({ ok: true, value: undefined });
+    const url = `http://127.0.0.1:${(outside.address() as { port: number }).port}/moved`;
+    expect(await answer(await get(url))).toMatchObject({ status: 200, url: "http://10.9.0.1/moved", body: expect.stringMatching(/^hello from 10\.9\.0\.1\/moved /) });
+    expect(fetched).toEqual([`manual ${url}`]);
+    // (Anything but a GET or HEAD, which may not be made twice, is refused as before.)
+    expect(await get(url, { method: "POST" })).toEqual({ ok: false, error: "network-unreachable" });
+    await tunnel.clearAsync();
+    await expect.poll(tunneldPid, { timeout: 10_000 }).toBe(undefined);
+  }, 60_000);
 
   it("reaches its endpoint by IPv6: a literal [::1]:port, and a name with no IPv4 address; a name with both is reached by IPv4", async (ctx) => {
     const peer6 = new WgPeer(own.publicKey, "10.9.0.1", psk, v6(1), "::1");

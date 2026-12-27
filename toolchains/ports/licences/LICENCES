@@ -107,8 +107,8 @@ Network and security
   OpenSSL 3.5.9 (/bin/openssl; libssl and          Apache-2.0                           /usr/share/doc/openssl/LICENSE.txt
     libcrypto in Python, OpenSSH, Alpine, Lynx,
     NeoMutt, wget, HexChat, WebDog, ...)
-  Mbed TLS 3.6.8 (in curl)                         Apache-2.0 OR GPL-2.0-or-later       /usr/share/doc/mbedtls/LICENSE
-  curl 8.23.0 (/bin/curl, libcurl)                 curl                                 /usr/share/doc/curl/COPYING
+  Mbed TLS 3.6.8 (in curl and /bin/carrierd)       Apache-2.0 OR GPL-2.0-or-later       /usr/share/doc/mbedtls/LICENSE
+  curl 8.23.0 (/bin/curl, libcurl, /bin/carrierd)  curl                                 /usr/share/doc/curl/COPYING
   Mozilla's CA certificates, 2026-11-05            MPL-2.0                              /etc/ssl/certs/ca-certificates.crt (its header)
   OpenSSH 10.6p2 (client tools)                    OpenSSH (BSD-style)                  /usr/share/doc/openssh/
   Dropbear 2026.94 (client)                        MIT; libtom*: public domain          /usr/share/doc/dropbear/LICENSE

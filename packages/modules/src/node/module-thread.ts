@@ -30,7 +30,7 @@ function carriedNet(): NetPort {
     if (told.net === "response") {
       // (Not a Response made here: that refuses a status such as 304 with a body, or one outside 200 to 599.)
       const body = told.body ? new ReadableStream<Uint8Array>({ start: (c) => { f.body = c; } }) : null;
-      f.answer({ status: told.status, statusText: told.statusText, url: told.url, headers: new Headers(told.headers), body } as Response);
+      f.answer({ status: told.status, statusText: told.statusText, url: told.url, headers: new Headers(told.headers), body, type: told.type } as Response);
       if (!body) fetches.delete(told.id);
     } else if (told.net === "body") {
       if (told.piece) f.body?.enqueue(told.piece);

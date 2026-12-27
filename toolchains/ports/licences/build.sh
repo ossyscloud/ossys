@@ -138,11 +138,11 @@ permissive terms)."
 
 stage mbedtls ports/mbedtls/build.sh mbedtls- LICENSE
 note mbedtls "Mbed TLS, unmodified, linked into curl (/bin/curl and the libcurl in git and ELinks). Licence: Apache-2.0
-OR GPL-2.0-or-later (LICENSE). It is used under Apache-2.0 in /bin/curl, and under GPL-2.0-or-later where it is
+OR GPL-2.0-or-later (LICENSE). It is used under Apache-2.0 in /bin/curl and /bin/carrierd, and under GPL-2.0-or-later where it is
 linked into a program under the GPL, version 2 (git)."
 
 stage curl ports/curl/build.sh curl- COPYING
-note curl "curl, as built for OSSys: /bin/curl, and libcurl, linked into git, ELinks and other programs. Licence: curl's
+note curl "curl, as built for OSSys: /bin/curl, and libcurl, linked into git, ELinks, /bin/carrierd and other programs. Licence: curl's
 (an MIT/X derivative; COPYING). OSSys's one change, a message in lib/cf-socket.c, is made by the recipe."
 
 stage libedit ports/libedit/build.sh libedit- COPYING

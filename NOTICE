@@ -101,6 +101,7 @@ Source code page; a recipe missing from it stops that recipe.
     blink             ISC; its zlib Zlib
     box2d             MIT
     bzip2             bzip2-1.0.6
+    carrierd          BSD-3-Clause (OSSys's own, with libcurl, Mbed TLS under Apache-2.0, and zlib); curl; Apache-2.0 OR GPL-2.0-or-later; Zlib
     cmake             BSD-3-Clause; bundled libraries their own
     column            BSD-4-Clause-UC (column); LGPL-2.1-or-later (libsmartcols, linked statically)
     curl              curl; Mozilla's CA certificates MPL-2.0

@@ -989,7 +989,7 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed: looked up then, ADR 0030.)
-    title: "Net", version: "0.8.5", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.9.0", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.2.0"], grantOnly: ["ossys:tunnel/tunnel@0.2.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
@@ -1028,7 +1028,24 @@ export default {
       net.refresh();
       if (net.config.mode === "Off") return err("network-down");
       if (!/^https?:\/\//i.test(request.url)) return err("invalid");
-      if (net.tunnel?.on && await net.tunnel.refusesFetch(request.url, (h) => net.resolve(h, 0))) return err("network-unreachable");
+      // While a tunnel is on, a request to an address it carries is made by the service Carrier, whose sockets go through
+      // it, since the browser's fetch cannot (ADR 0143; net-tunnel.ts). Every other request goes on as without a tunnel.
+      const carried = async (): Promise<Result<NetHttpResponse, NetError>> => {
+        const c = await net.tunnel!.carry(request, body, caller);
+        if (!c.ok) return c;
+        const { status, statusText, url, headers, reader } = c.value;
+        if (keep && method0 === "GET" && status === 200) {
+          try {
+            const bytes = await reader.bytes();
+            await keepResponse(user, request.url, new Response(null, { status, statusText, headers: headers.map((h): [string, string] => [h.name, h.value]) }), bytes, keep)
+              .catch((e: unknown) => ctx.log(`could not keep ${request.url}: ${e instanceof Error ? e.message : String(e)}`));
+            return ok({ status, statusText, url, headers, body: bodyOf(bytes) });
+          } catch { return err("connection-reset"); }
+        }
+        return ok({ status, statusText, url, headers, body: new Body(reader as unknown as ReadableStreamDefaultReader<Uint8Array>) as unknown as NetHttpBody });
+      };
+      const road = net.tunnel?.on ? await net.tunnel.road(request.url, (h) => net.resolve(h, 0)) : "browser";
+      if (road !== "browser") return road === "service" ? carried() : err("network-unreachable");
       const abort = new AbortController();
       const timer = request.timeoutMs > 0 ? setTimeout(() => abort.abort(), request.timeoutMs) : undefined;
       let interrupted = false;
@@ -1039,8 +1056,10 @@ export default {
           method, headers: request.headers.filter((h) => !FORBIDDEN_REQUEST.has(h.name.toLowerCase())).map((h): [string, string] => [h.name, h.value]),
           body: method === "GET" || method === "HEAD" ? undefined : new Uint8Array(body), redirect: net.tunnel?.on ? "manual" : "follow", credentials: "omit", signal: abort.signal,
         });
-        // (While a tunnel is on a redirect is not followed: the browser does not say where one leads, and would follow
-        // it to an address the tunnel carries from outside the tunnel.)
+        // (While a tunnel is on the browser follows no redirect: it does not say where one leads, and would follow it to
+        // an address the tunnel carries from outside the tunnel. A GET or HEAD is made again by the service, which
+        // follows it with each hop routed; anything else, which may not be made twice, is refused.)
+        if (r.type === "opaqueredirect" && (method === "GET" || method === "HEAD") && await net.tunnel?.follows()) return await carried();
         if (r.type === "opaqueredirect") { net.say(`a program's request to ${new URL(request.url).host} was redirected, and redirects are not followed by the browser while the tunnel is on: it is refused`); return err("network-unreachable"); }
         const headers: NetHttpHeader[] = [];
         r.headers.forEach((value, name) => headers.push({ name, value }));

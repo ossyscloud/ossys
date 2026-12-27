@@ -85,6 +85,8 @@ describe("named Unix-domain sockets", () => {
     expect(await local.listen("@ossys-tunnel", bytes("\0ossys-tunnel"), 1, 4, as(3))).toEqual(err("access"));
     expect((await local.listen("@ossys-tunnel", bytes("\0ossys-tunnel"), 1, 4, module)).ok).toBe(true);
     expect(await local.connect("@ossys-tunnel", bytes(""), 1, false, as(7))).toEqual(err("access"));
+    // (The service Carrier's socket, under the same name, is a module's alone too: a program there could make requests past the caller's checks, or be handed programs' requests.)
+    expect([await local.listen("@ossys-tunnel-http", bytes("\0ossys-tunnel-http"), 1, 4, as(3)), await local.connect("@ossys-tunnel-http", bytes(""), 1, false, as(7))]).toEqual([err("access"), err("access")]);
     expect((await local.connect("@ossys-tunnel", bytes(""), 1, false, { ...module, name: "Net" })).ok).toBe(true);
   });
 });

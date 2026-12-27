@@ -147,22 +147,21 @@ IPv6 when the tunnel has an IPv6 address: see <a href="#ipv6">IPv6</a>):</p>
 <li>programs' UDP;</li>
 <li><code>ping</code>;</li>
 <li>pages Browse's Reader view fetches while a relay is there (<a href="#browse">below</a>);</li>
+<li>programs' web requests made through OSSys rather than over a connection of their own
+(<a href="#requests">below</a>): Node programs' fetch and their https requests (npm's among them), Python's
+<code>ossys.net</code> (<code>urlopen</code> and <code>http_request</code>, and so <code>sci-install</code>), Mail's
+to its Microsoft account, <code>apt</code>'s;</li>
 <li>and, while the configuration names DNS servers, the looking up of names (<a href="#names">below</a>).</li>
 </ul>
-<p>These are <b>refused</b> when their address is one the tunnel carries, never sent outside it, because your browser
-carries them and the browser cannot send anything through the tunnel:</p>
+<p>These are <b>refused</b> when their address is one the tunnel carries, never sent outside it:</p>
 <ul>
-<li>a program's WebSocket;</li>
-<li>a program's HTTP request made through the browser. Among everyday things that is: Node programs' fetch and their
-https requests (npm's among them); Python's <code>ossys.net</code> (<code>urlopen</code> and
-<code>http_request</code>), and so <code>sci-install</code>; Mail, which reaches its Microsoft account through the
-browser; and Browse's second try at a page (<a href="#browse">below</a>). A name that cannot be looked up (through the
-tunnel's DNS, or the relay) is refused too, since it might be an address the tunnel carries. A download the browser
-already keeps for a program (<code>sci-install</code>'s, for one) is given from what was kept, with nothing sent.</li>
+<li>a program's WebSocket, which your browser or the relay would carry, and neither can send it through the
+tunnel;</li>
+<li>a program's web request to a name that cannot be looked up (through the tunnel's DNS, or the relay), since it
+might be an address the tunnel carries.</li>
 </ul>
-<p>With <code>AllowedIPs = 0.0.0.0/0</code> that is every such request and WebSocket, except those to your own machine
-and to the endpoint. <code>apt</code> is not stopped by it: when the browser's fetch fails it fetches with curl, which
-goes through the tunnel like any program's connection.</p>
+<p>With <code>AllowedIPs = 0.0.0.0/0</code> that is every WebSocket, except those to your own machine and to the
+endpoint.</p>
 <p>These go as they would without a tunnel, never through it:</p>
 <ul>
 <li>OSSys's own requests: the system itself and its updates, signing in, your storage (Dropbox and the others), the
@@ -172,10 +171,35 @@ relay itself;</li>
 says.</li>
 </ul>
 
+<h3 id="requests">Programs' web requests</h3>
+<p>Many programs here do not open a connection themselves to fetch something from the web: they ask OSSys, which
+without a tunnel has your browser fetch it. The browser cannot send anything through the tunnel, so while the tunnel
+is on, a request to an address the tunnel carries is made instead by a small service of OSSys's own, <b>Carrier</b>,
+over connections that go through the tunnel like any other program's. It starts when first needed (the first request
+waits a moment for it) and stops after a minute with nothing to do. Requests to other addresses still go by your
+browser, as without a tunnel. Programs need no change, but a few things differ from a request the browser makes:</p>
+<ul>
+<li>it reaches any server, not only those that allow requests from other sites, and the program sees every header of
+the answer (the browser hides most of them, <code>Set-Cookie</code> among them);</li>
+<li>nothing of your browser goes with it: no cookies, no <code>Origin</code> or <code>Referer</code>, and not the
+browser's <code>User-Agent</code> (the program's own if it gives one, else <code>curl/8.23.0</code>);</li>
+<li>the server's certificate is checked against the list of authorities OSSys carries
+(<code>/etc/ssl/certs/ca-certificates.crt</code>, Mozilla's), not your browser's or your computer's, so one your
+computer alone trusts (a company's own, say) is refused;</li>
+<li>it speaks HTTP/1.1, and takes answers compressed with gzip, not Brotli;</li>
+<li>a redirect is followed, each step by a connection that goes through the tunnel or is refused, never outside
+it. A request to an address the tunnel does not carry that is redirected is made again by Carrier if it only
+fetches (GET or HEAD); one that sends something is refused, as it was before, rather than sent twice.</li>
+</ul>
+<p>A download the browser already keeps for a program (<code>sci-install</code>'s, for one) is given from what was
+kept, with nothing sent. While the tunnel is not working such a request is refused, like any connection to its
+addresses.</p>
+
 <h3 id="browse">Browse</h3>
 <p>Browse's Reader view fetches a page with curl when a relay is there, so a page at an address the tunnel carries
-comes through the tunnel. If curl fails, Browse tries the browser's own fetch, which is refused for such an address,
-never sent outside the tunnel; the page Browse then shows lists what was tried, and the browser's fetch says
+comes through the tunnel. If curl fails, Browse asks OSSys for the page, which for such an address is fetched through
+the tunnel too (<a href="#requests">above</a>), never outside it; if that fails as well the page Browse then shows
+lists what was tried, and the second try says
 <i>network-unreachable: refused, or not allowed by the site: an address the WireGuard tunnel carries is never fetched
 outside it (see the log, or tunnel status)</i>. That page suggests pressing <b>Tab</b>: a Tab view, like a Framed
 one, is shown by your browser itself, outside the tunnel.</p>
@@ -293,11 +317,18 @@ name server inside the tunnel.</dd>
 <dt>a program's WebSocket to &lt;host&gt; is refused: the address is in the tunnel's AllowedIPs, and WebSockets do not go through the tunnel</dt>
 <dd>As it says: WebSockets cannot go through the tunnel. If it ends <i>its name could not be looked up through the
 tunnel</i>, the name was not found, so it was refused in case it is an address the tunnel carries.</dd>
-<dt>a program's HTTP request to &lt;host&gt; is refused: the address is in the tunnel's AllowedIPs, and HTTP requests carried by the browser do not go through the tunnel</dt>
-<dd>A program asked the browser to fetch something from an address the tunnel carries (see
-<a href="#through">What goes through it</a>). If it says <i>its name could not be looked up</i> instead, the name was
-not found, so it was refused in case it is an address the tunnel carries. A program that can make the request over a connection of its own
-(curl, for one) goes through the tunnel instead.</dd>
+<dt>a program's HTTP request to &lt;host&gt; is refused: its name could not be looked up, so it may be an address the tunnel carries</dt>
+<dd>A program asked OSSys to fetch something (see <a href="#requests">Programs' web requests</a>) and the name was
+not found, so it was refused in case it is an address the tunnel carries.</dd>
+<dt>a program's HTTP request to &lt;host&gt;, made through the tunnel, failed: &lt;reason&gt;</dt>
+<dd>The request went through the tunnel and did not succeed; the reason is curl's, such as a server that did not
+answer or a certificate that could not be checked. If the tunnel itself is not working, the status says why.</dd>
+<dt>a program's HTTP request to &lt;host&gt; is refused: the address is in the tunnel's AllowedIPs, and the service Carrier (/bin/carrierd), which makes such requests through the tunnel, is not running (*services Carrier says why)</dt>
+<dd>The service that makes these requests could not be started, so the request was refused rather than sent outside
+the tunnel.</dd>
+<dt>a program's request to &lt;host&gt; was redirected, and redirects are not followed by the browser while the tunnel is on: it is refused</dt>
+<dd>A request that sends something (a POST, say) to an address the tunnel does not carry was redirected. The browser
+does not say where to, and might follow it to an address the tunnel carries, so it is refused.</dd>
 <dt>this browser keeps a WireGuard tunnel, but its configuration could not be read, so every address it might carry is refused, names too, rather than sent outside it. Forget the tunnel (Configure &gt; Network, or tunnel forget) to go without it, or import its configuration file again</dt>
 <dd>OSSys could not open what it kept of the tunnel, so it does not know which addresses the tunnel carried. Rather
 than let them go outside it, it refuses every connection, ping and name that a tunnel could carry (your own machine's
@@ -331,8 +362,7 @@ answer (see <a href="#ipv6">IPv6</a>).</li>
 <li>Nothing can connect in to OSSys through the tunnel: programs cannot listen for connections there.</li>
 <li>No kill switch while it is off: turned off, the addresses in AllowedIPs go as they would without a tunnel, as when
 a VPN is disconnected. (While it is on and not working, they are refused.)</li>
-<li>WebSockets and HTTP requests carried by the browser do not go through it: to the tunnel's addresses they are
-refused.</li>
+<li>Programs' WebSockets do not go through it: to the tunnel's addresses they are refused.</li>
 <li>Traffic through the tunnel is slower than through the relay alone.</li>
 </ul>
 <!-- INTEROP: ADR 0114 says no real WireGuard implementation has been tried yet; remove this paragraph once one has. -->

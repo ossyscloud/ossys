@@ -8,12 +8,19 @@
 //
 // Here too: a standard WireGuard configuration file read (`parseConf`), key pairs made (`newKeyPair`), and the
 // configuration kept sealed in this browser's storage (`loadKept`, `keep`), as the storage's own secrets are.
-import { err, ok, type Caller, type FsDescriptor, type NetEchoReply, type NetError, type NetLocalImpl, type Result, type TunnelPrefix, type TunnelTunnelConfig, type TunnelTunnelStatus } from "@ossys/abi";
+//
+// And programs' HTTP requests (ADR 0143): what Net's http-request would give the browser's fetch, which cannot go through
+// a tunnel, is handed, when its address is one the tunnel carries, to the service Carrier (/bin/carrierd,
+// toolchains/ports/carrierd/carrierd.c: libcurl), whose sockets are a program's own and so are routed here like any
+// other (`Tunnel.road`, `Tunnel.carry`). Its frames are listed at the top of carrierd.c; its socket is a module's alone too.
+import { err, ok, type Caller, type FsDescriptor, type NetEchoReply, type NetError, type NetHttpHeader, type NetHttpRequest, type NetLocalImpl, type Result, type TunnelPrefix, type TunnelTunnelConfig, type TunnelTunnelStatus } from "@ossys/abi";
 import { buildQuery, TYPE } from "./net-dns.ts";
 import { ERROR_TEXT, formatIp, parseIp, sameIp, WINDOW, type DatagramConn, type DatagramEvents, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
 
 /** Where the service listens (/sys/services/tunnel.json). */
 export const TUNNELD = "@ossys-tunnel";
+/** Where the service Carrier listens (/sys/services/carrier.json): under the tunnel's name, so guarded with it. */
+export const CARRIERD = "@ossys-tunnel-http";
 const GONE = "the service Tunnel (/bin/tunneld), which carries the WireGuard tunnel, is not running (*services Tunnel says why)";
 const SELF: Caller = { id: 0, kind: "module", name: "Net", onInterrupt: () => () => {} };
 const utf8 = new TextEncoder();
@@ -295,18 +302,20 @@ export class Tunnel implements Transport {
   #toldShut = false;
 
   /**
-   * Whether a program's HTTP request (Net's http-request, an upload, a kept download: carried by the browser, which the
-   * tunnel cannot carry) to `url` is refused: its host is, or is looked up as, an address the tunnel carries, or its name
-   * cannot be looked up. Looked up through the tunnel's DNS or the relay, never the browser alone, whose lookups are
-   * HTTP requests themselves (the service Fetch's); with neither the tunnel cannot be working, and a name is refused only
-   * under 0.0.0.0/0. Each refusal logged once, as a WebSocket's is. OSSys's own requests (the image, the gate, storage,
-   * updates) are the page's and its modules', which never come here.
+   * The road of a program's HTTP request (Net's http-request, an upload, a kept download) to `url`: "browser", the
+   * browser's fetch as without a tunnel, when its host is not, and is not looked up as, an address the tunnel carries;
+   * "service", by the service Carrier (`carry`), when it is, since the browser's fetch cannot go through the tunnel;
+   * "refused" when its name cannot be looked up (so it may be one), or the tunnel is held shut. Looked up through the
+   * tunnel's DNS or the relay, never the browser alone, whose lookups are HTTP requests themselves (the service
+   * Fetch's); with neither the tunnel cannot be working, and a name is refused only under 0.0.0.0/0. Each refusal logged
+   * once, as a WebSocket's is. OSSys's own requests (the image, the gate, storage, updates) are the page's and its
+   * modules', which never come here.
    */
-  async refusesFetch(url: string, resolve: (name: string) => Promise<Result<Uint8Array[], NetError>>): Promise<boolean> {
-    if (!this.#on) return false;
-    if (this.blocked) { this.#shut("a program's HTTP request"); return true; }
+  async road(url: string, resolve: (name: string) => Promise<Result<Uint8Array[], NetError>>): Promise<"browser" | "service" | "refused"> {
+    if (!this.#on) return "browser";
+    if (this.blocked) { this.#shut("a program's HTTP request"); return "refused"; }
     let host: string;
-    try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return false; }
+    try { host = new URL(url).hostname.replace(/^\[|\]$/g, ""); } catch { return "browser"; }
     const ip = parseIp(host);
     let found: Result<Uint8Array[], NetError> | null = ip ? ok([ip.length === 16 && ip.subarray(0, 12).every((b, i) => b === (i < 10 ? 0 : 0xff)) ? ip.slice(12) : ip]) : null;
     if (!found && !this.resolves) {
@@ -314,11 +323,73 @@ export class Tunnel implements Transport {
       if (!t.ok || t.value.kind !== "relay") found = this.#everything ? err("network-unreachable") : ok([]);
     }
     found ??= await resolve(host);
-    if (found.ok && !found.value.some((a) => this.routes(a))) return false;
-    const line = `a program's HTTP request to ${host} is refused: ${found.ok ? "the address is in the tunnel's AllowedIPs, and HTTP requests carried by the browser do not go through the tunnel" : `its name could not be looked up${this.resolves ? " through the tunnel" : ""}, so it may be an address the tunnel carries`}`;
+    if (found.ok) return found.value.some((a) => this.routes(a)) ? "service" : "browser";
+    const line = `a program's HTTP request to ${host} is refused: its name could not be looked up${this.resolves ? " through the tunnel" : ""}, so it may be an address the tunnel carries`;
     if (!this.#told.has(line)) this.#host.log(line);
     this.#told.add(line);
-    return true;
+    return "refused";
+  }
+
+  /** Whether a redirect the browser would not follow while the tunnel is on can be followed by the service: only with a relay (without one the service's sockets would be the browser's requests again). */
+  async follows(): Promise<boolean> {
+    const t = await this.#host.transport();
+    return !this.blocked && t.ok && t.value.kind === "relay";
+  }
+
+  /**
+   * A program's HTTP request made by the service Carrier (ADR 0143), which makes it with sockets of its own: each of its
+   * connections, each hop of a redirect and each name it looks up is routed by Net as any program's is, so through the
+   * tunnel where the tunnel carries the address and refused where it cannot, never sent outside it. `body` goes whole
+   * (the caller has it whole for fetch too). The answer comes when the response's head has: its body is then read a
+   * piece at a time (`reader`), the service holding the transfer while nothing reads. A timeout or the caller's
+   * interrupt before then closes the connection, which gives the request up.
+   */
+  async carry(request: NetHttpRequest, body: Uint8Array, caller: Caller): Promise<Result<Carried, NetError>> {
+    let url: URL;
+    try { url = new URL(request.url); } catch { return err("invalid"); }
+    url.hash = "";
+    const method = request.method.toUpperCase() || "GET";
+    // (What goes to the service is lines: a method, a header's name or a value that could make another line is refused.)
+    const headers = request.headers.filter((h) => !UNSENT.has(h.name.toLowerCase()));
+    if (!/^[A-Z]+$/.test(method) || headers.some((h) => !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(h.name) || /[\0\r\n]/.test(h.value))) return err("invalid");
+    // (While there has been no handshake the service's connection would be refused at once: said here, without it.)
+    if (this.#state === "failed" && this.#wire) { this.#refused(url.hostname); return err("network-unreachable"); }
+    const head = utf8.encode(`${method}\n${url.href}\n${headers.map((h) => `${h.name}: ${h.value.trim()}\n`).join("")}`);
+    let wire: Wire | null = null, ended: NetError | null = null;
+    const end = (why: NetError) => { ended = why; wire?.close(); };
+    const timer = request.timeoutMs > 0 ? setTimeout(() => end("timed-out"), request.timeoutMs) : undefined;
+    const stop = caller.onInterrupt(() => end("intr"));
+    try {
+      // (Twice: a connection made as the service ended, idle, is lost with it, and the next starts it again.)
+      for (let tries = 0; tries < 2; tries++) {
+        const c = await this.#service(CARRIERD);
+        if (ended) { if (c.ok) void c.value.end.dropAsync().catch(() => {}); return err(ended); }
+        if (!c.ok) break;
+        wire = new Wire(c.value.end);
+        wire.write("Q", head);
+        if (method !== "GET" && method !== "HEAD") for (let at = 0; at < body.length; at += 262144) wire.write("D", body.subarray(at, at + 262144));
+        wire.write("F", new Uint8Array(0));
+        const f = await wire.read();
+        if (ended) return err(ended);
+        if (f?.type === "H") {
+          const [status = "", from = "", statusText = "", ...lines] = text.decode(f.bytes).split("\n");
+          const out: NetHttpHeader[] = [];
+          for (const l of lines) { const at = l.indexOf(":"); if (at > 0) out.push({ name: l.slice(0, at).trim().toLowerCase(), value: l.slice(at + 1).trim() }); }
+          return ok({ status: Number(status) || 0, statusText, url: from || url.href, headers: out, reader: new CarriedBody(wire) });
+        }
+        wire.close();
+        if (f?.type === "E") {
+          const e = said(f.bytes);
+          this.#host.log(`a program's HTTP request to ${url.host}, made through the tunnel, failed: ${e.message || ERROR_TEXT[e.error]}`);
+          return err(e.error);
+        }
+      }
+      this.#host.log(`a program's HTTP request to ${url.host} is refused: the address is in the tunnel's AllowedIPs, and the service Carrier (/bin/carrierd), which makes such requests through the tunnel, is not running (*services Carrier says why)`);
+      return err("network-unreachable");
+    } finally {
+      stop();
+      if (timer !== undefined) clearTimeout(timer);
+    }
   }
   readonly #told = new Set<string>();
 
@@ -441,9 +512,9 @@ export class Tunnel implements Transport {
   }
 
   /** A connection to the service: tried for 5 s while no one listens (the Services module starting it again after a failure). */
-  async #service(): Promise<Awaited<ReturnType<NetLocalImpl["connect"]>>> {
+  async #service(where = TUNNELD): Promise<Awaited<ReturnType<NetLocalImpl["connect"]>>> {
     for (let tries = 0; ; tries++) {
-      const c = await this.#local.connect(TUNNELD, new Uint8Array(0), 1, false, SELF);
+      const c = await this.#local.connect(where, new Uint8Array(0), 1, false, SELF);
       if (c.ok || c.error !== "connection-refused" || tries >= 25) return c;
       await new Promise((r) => setTimeout(r, 200));
     }
@@ -596,6 +667,42 @@ export class Tunnel implements Transport {
     this.#config.privateKey.fill(0);
     this.#config.presharedKey.fill(0);
   }
+}
+
+/** Request headers that are the connection's own, or Net's (as its fetch leaves them out: the service sets its own). */
+const UNSENT = new Set(["host", "connection", "content-length", "transfer-encoding", "keep-alive", "upgrade", "te", "accept-encoding", "expect", "ossys-keep"]);
+
+/** A response the service Carrier is making: its head, and its body to be read. */
+export interface Carried { status: number; statusText: string; url: string; headers: NetHttpHeader[]; reader: CarriedBody }
+
+/** A carried response's body, read as a stream's reader is (one read at a time, in order); `cancel` gives the rest up. */
+export class CarriedBody {
+  readonly #wire: Wire;
+  #last: Promise<unknown> = Promise.resolve();
+  #done = false;
+  constructor(wire: Wire) { this.#wire = wire; }
+  read(): Promise<{ done: boolean; value?: Uint8Array }> {
+    const next = this.#last.then(async () => {
+      if (this.#done) return { done: true };
+      const f = await this.#wire.read();
+      if (f?.type === "D") return { done: false, value: f.bytes };
+      this.#done = true;
+      this.#wire.close();
+      if (f?.type !== "F") throw new Error("the response broke off");
+      return { done: true };
+    });
+    this.#last = next.catch(() => {});
+    return next;
+  }
+  /** The whole of what is left. */
+  async bytes(): Promise<Uint8Array> {
+    const pieces: Uint8Array[] = [];
+    for (let r = await this.read(); !r.done; r = await this.read()) pieces.push(r.value!);
+    const all = new Uint8Array(pieces.reduce((n, p) => n + p.length, 0));
+    pieces.reduce((at, p) => { all.set(p, at); return at + p.length; }, 0);
+    return all;
+  }
+  cancel(): Promise<void> { this.#done = true; this.#wire.close(); return Promise.resolve(); }
 }
 
 /** One stream through the tunnel: what the program sends goes to the service, and what comes back is handed on as the window allows. */

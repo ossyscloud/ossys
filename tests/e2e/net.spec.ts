@@ -207,7 +207,7 @@ test.describe("with the ossys-netd helper", () => {
       await run("/apps/!Configure/!Run Network >/dev/null 2>&1 &");
       const pane = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Network configuration" }) });
       await expect(pane).toContainText("No tunnel is set", { timeout: 60_000 });
-      await expect(pane).toContainText("What the browser itself sends does not go through it");
+      await expect(pane).toContainText("Programs' web requests made through OSSys (npm, Mail, apt and the rest) to those addresses go through it too");
       await pane.locator('input[data-name="tunnel-file"]').fill("/tmp/wg.conf");
       await pane.locator('button[data-name="tunnel-import"]').click();
       await expect(pane).toContainText("Note: Colour (line 10) is not a key of [Peer] that OSSys knows: ignored", { timeout: 20_000 });

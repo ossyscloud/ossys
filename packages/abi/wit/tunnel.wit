@@ -6,8 +6,10 @@ package ossys:tunnel@0.2.0;
 /// needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6
 /// Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs
 /// has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent
-/// outside it. What the browser itself carries cannot go through it: a program's WebSocket or http-request (an upload,
-/// a kept download) to an address the tunnel carries, or whose name cannot be looked up, is refused. While its
+/// outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it
+/// too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose
+/// name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor
+/// the relay can carry one through the tunnel. While its
 /// configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries
 /// IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged
 /// interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR

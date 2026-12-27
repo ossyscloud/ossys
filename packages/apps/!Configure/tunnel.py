@@ -15,10 +15,11 @@ import helppage
 INTERFACE = "ossys:tunnel/tunnel@0.2"
 BROWSER = ("The tunnel carries programs' connections to the addresses in its AllowedIPs (IPv6 too, with an IPv6 Address "
            "and range), through the relay (it needs one), and their names while it has DNS servers; Browse fetches pages "
-           "there by curl, through it. What the browser itself sends does not go through it: a program's WebSocket or HTTP "
-           "request made through the browser to an address the tunnel carries is refused, never sent outside it (with "
-           "0.0.0.0/0, every one), and so is IPv6 with 0.0.0.0/0 and no IPv6 range. OSSys's own requests, and sites "
-           "shown in Browse's Framed and Tab views, go as without it.")
+           "there by curl, through it. Programs' web requests made through OSSys (npm, Mail, apt and the rest) to those "
+           "addresses go through it too, made by the service Carrier in place of the browser. A program's WebSocket to "
+           "an address the tunnel carries is refused, never sent outside it (with 0.0.0.0/0, every one), and so is IPv6 "
+           "with 0.0.0.0/0 and no IPv6 range. OSSys's own requests, and sites shown in Browse's Framed and Tab views, "
+           "go as without it.")
 
 state = {"said": "", "notes": [], "file": ""}
 # Opens /apps/Docs/WireGuard.html (helppage.py), whatever the tunnel's state.
