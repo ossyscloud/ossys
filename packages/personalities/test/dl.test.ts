@@ -1,7 +1,7 @@
 // Dynamic linking on the whole stack in Node: dltest and
 // dltest-threads (programs/posix) load the libraries built from programs/posix/dl, through fork,
-// longjmp and threads; Python imports an extension module (fixtures/spam.c) built here, and NumPy
-// and matplotlib, C and C++ modules with libc++.so.
+// longjmp and threads; Python imports an extension module (fixtures/spam.c) built here, and NumPy,
+// matplotlib and pandas, C and C++ modules with libc++.so.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -93,10 +93,11 @@ print(f"info import took {took * 1000:.1f} ms")
   }, 60_000);
 });
 
-describe("NumPy and matplotlib in /bin/python (C and C++ extension modules, toolchains/ports/numpy and matplotlib)", () => {
+describe("NumPy, matplotlib and pandas in /bin/python (C and C++ extension modules, toolchains/ports/numpy, matplotlib and pandas)", () => {
   let s: Stack;
   beforeAll(async () => {
     if (!existsSync(new URL(`${pythonLib}/site-packages/matplotlib/`, pythonOut))) throw new Error("NumPy and matplotlib are not built: pnpm ports numpy matplotlib");
+    if (!existsSync(new URL(`${pythonLib}/site-packages/pandas/`, pythonOut))) throw new Error("pandas is not built: pnpm ports pandas");
     s = await bootStack(pythonFiles());
   }, 120_000);
 
@@ -136,6 +137,34 @@ print(f"info import numpy took {took * 1000:.0f} ms, matplotlib {took_mpl * 1000
     console.log(out.split("\n").find((l) => l.startsWith("info ")));
     expect(verdict(out).join("\n")).toBe(
       "2.5.5 15.0 True [1.0, 1.0, 1.0, 1.0]\nValueError\nTypeError module://ossys.mpl\n3.0 (100, 75) RGBA\n",
+    );
+  }, 120_000);
+
+  it("pandas groups, resamples a time series, knows a time zone, merges, and writes and reads a CSV file", async () => {
+    const f = await s.root.openAtAsync("tmp/pd.py", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(new TextEncoder().encode(`
+import time
+t = time.perf_counter()
+import pandas as pd
+took = time.perf_counter() - t
+df = pd.DataFrame({"k": ["a", "b", "a", "c", "b", "a"], "v": [1, 2, 3, 4, 5, 6], "w": [0.5, 1.5, 2.5, 3.5, 4.5, 5.5]})
+g = df.groupby("k").agg(n=("v", "size"), total=("v", "sum"), mean=("w", "mean"))
+print(pd.__version__, df.shape, g.to_dict("list"))
+ts = pd.Series(range(6), index=pd.date_range("2026-07-01", periods=6, freq="12h"))
+print(ts.resample("D").sum().tolist(), ts.index.tz_localize("Europe/London")[0])
+m = df.merge(pd.DataFrame({"k": ["a", "b"], "name": ["alpha", "beta"]}), on="k", how="left")
+print(m["name"].tolist()[:4], int(m["name"].isna().sum()))
+df.to_csv("/tmp/df.csv", index=False)
+back = pd.read_csv("/tmp/df.csv")
+print(back.equals(df), open("/tmp/df.csv").read().splitlines()[:2])
+print(f"info import pandas took {took * 1000:.0f} ms")
+`));
+    await f.value.dropAsync();
+    const out = await s.run("/bin/python /tmp/pd.py", 120_000);
+    console.log(out.split("\n").find((l) => l.startsWith("info ")));
+    expect(verdict(out).join("\n")).toBe(
+      "3.1.2 (6, 3) {'n': [3, 2, 1], 'total': [10, 7, 4], 'mean': [2.8333333333333335, 3.0, 3.5]}\n[1, 5, 9] 2026-07-01 00:00:00+01:00\n['alpha', 'beta', 'alpha', nan] 1\nTrue ['k,v,w', 'a,1,0.5']\n",
     );
   }, 120_000);
 });

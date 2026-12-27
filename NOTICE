@@ -161,6 +161,7 @@ Source code page; a recipe missing from it stops that recipe.
     openssl           Apache-2.0
     opus              BSD-3-Clause
     opusfile          BSD-3-Clause
+    pandas            BSD-3-Clause; bundled: their own (its LICENSES); Cython, used only while building: Apache-2.0
     physfs            Zlib
     pixman            MIT/X11
     python            PSF-2.0 and the terms its LICENSE lists

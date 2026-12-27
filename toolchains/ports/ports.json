@@ -21,6 +21,7 @@
     "python-sci",
     "numpy",
     "matplotlib",
+    "pandas",
     "xossys/build-all.sh",
     "xcursor-theme",
     "fonts-noto",
