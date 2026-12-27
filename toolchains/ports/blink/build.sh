@@ -106,6 +106,16 @@
 #                        fork's child with a System V segment attached makes one call that lists the segments, so that
 #                        the Sync module knows its scope and the X server finds the segment it inherited by its pid
 #                        (MIT-SHM from a child that made no System V call of its own was refused)
+#   x86-trace            ptrace between Linux programs (src/ptrace.c, ours, ISC as Blink; ADR 0140), which Blink
+#                        answered "not implemented": a traced program stops itself where Linux would stop it (a
+#                        system call's entry and exit, a signal, exec, fork, exit) and answers its tracer from a
+#                        table in a shared region of the tree's; the tracer's wait4 reports those stops, of a
+#                        child or of a child's child. PTRACE_TRACEME, SETOPTIONS, SYSCALL, CONT, DETACH, KILL,
+#                        GETREGS, GETREGSET, PEEKDATA, GETEVENTMSG, GETSIGINFO, GET_SYSCALL_INFO and
+#                        process_vm_readv of a tracee: what strace asks, with -f. wait4 takes __WALL. The host's
+#                        SIGRTMAX-1 is Blink's own (a tracee tells its parent that it is a tracer by it): the
+#                        guest's signal 60 is not delivered. An untraced program's system call tests one flag at
+#                        its entry and one at its exit, and Blink installs one more handler at its start
 #
 # Blink's own JIT writes x86-64 or Arm64 machine code, so here it is off; src/wasmjit.c (compiled in with -DWASMJIT,
 # linked with ossys-cc -ossys-jit, ossys/code.h) translates hot runs of instructions to WebAssembly instead.
@@ -116,7 +126,7 @@ up_to_date blink "$repo/.cache/sysroot-threads/.built-from" "$here"/patches/*.pa
 commit=4dfd6160ee6f668dc0b86efe5f70f799e384603e
 src="$(fetch https://github.com/jart/blink/archive/$commit.tar.gz ca3d723eed4bee7f0349c3dda0cb2a8d9941f888b117a75b2fb4964239a45d65)"
 cd "$src"
-cp "$here"/src/wasmjit.c "$here"/src/wasmjit.h "$here"/src/shm.c "$here"/src/shm.h blink/
+cp "$here"/src/wasmjit.c "$here"/src/wasmjit.h "$here"/src/shm.c "$here"/src/shm.h "$here"/src/ptrace.c "$here"/src/ptrace.h blink/
 for p in "$here"/patches/*.patch; do patch -p1 -s < "$p"; done
 
 cat > config.h <<'EOF'
@@ -208,7 +218,7 @@ Blink, the x86-64 Linux emulator: https://github.com/jart/blink at commit $commi
 (https://github.com/jart/blink/archive/$commit.tar.gz, SHA-256
 ca3d723eed4bee7f0349c3dda0cb2a8d9941f888b117a75b2fb4964239a45d65). ISC licence (LICENSE); its bundled zlib under
 zlib's licence. Built for OSSys by ossys/build.sh with threads, with the changes in ossys/patches (each says why)
-and our translator to WebAssembly and shared memory, ossys/src (ISC licence, as Blink),
+and our translator to WebAssembly, shared memory and ptrace, ossys/src (ISC licence, as Blink),
 linked with musl (/usr/share/doc/musl); Asyncify and a loop check for signals added after linking (ossys-cc).
 EOT
 mark_built blink
