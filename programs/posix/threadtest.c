@@ -324,11 +324,15 @@ static void *spin_for(void *arg) {
     while (now_ms() < until && !atomic_load(&stop_spinning)) x++;
     return 0;
 }
-/* Computes for a while, and says how long that took (the thread's own start-up left out). */
+/* Computes for a while, and says how long that took (the thread's own start-up left out). Two that are to run
+   at once wait at the gate for each other first: on a fast machine one would otherwise be done before the
+   other's thread had started. */
 static double spun[3][2];
+static pthread_barrier_t *spin_gate;
 static void *spin_count(void *arg) {
     double *window = arg;
     volatile long x = 0;
+    if (spin_gate) pthread_barrier_wait(spin_gate);
     window[0] = now_ms();
     for (long i = 0; i < 30000000; i++) x += i;
     window[1] = now_ms();
@@ -710,10 +714,15 @@ int main(int argc, char **argv) {
     for (; tries < 4 && !(overlapped && two < one * 1.9); tries++) {
         pthread_create(&t[0], 0, spin_count, spun[0]);
         pthread_join(t[0], 0);
+        pthread_barrier_t gate;
+        pthread_barrier_init(&gate, 0, 2);
+        spin_gate = &gate;
         pthread_create(&t[0], 0, spin_count, spun[1]);
         pthread_create(&t[1], 0, spin_count, spun[2]);
         pthread_join(t[0], 0);
         pthread_join(t[1], 0);
+        spin_gate = 0;
+        pthread_barrier_destroy(&gate);
         double a = spun[1][1] - spun[1][0], b = spun[2][1] - spun[2][0];
         one = spun[0][1] - spun[0][0]; two = a > b ? a : b;
         overlapped = spun[1][0] < spun[2][1] && spun[2][0] < spun[1][1];

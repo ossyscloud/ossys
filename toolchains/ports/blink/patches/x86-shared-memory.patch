@@ -301,7 +301,15 @@ diff --git a/blink/syscall.c b/blink/syscall.c
  #ifdef HAVE_THREADS
    THR_LOGF("pid=%d tid=%d SysExit", m->system->pid, m->tid);
    if (IsOrphan(m)) {
-@@ -952,6 +956,19 @@
+@@ -747,6 +751,7 @@
+     m->tid = m->system->pid = newpid;
+     m->system->isfork = true;
+     RemoveOtherThreads(m->system);
++    ShmForked();  // OSSys: a child with a System V segment says it has one
+ #ifdef HAVE_JIT
+     FixJitWriteProtection();
+ #endif
+@@ -952,6 +957,19 @@
    realtime = !!(op & FUTEX_CLOCK_REALTIME_LINUX);
    if (realtime && cmd != FUTEX_WAIT_LINUX && cmd != FUTEX_WAIT_BITSET_LINUX)
      return enosys();
@@ -321,7 +329,7 @@ diff --git a/blink/syscall.c b/blink/syscall.c
    switch (cmd) {
      case FUTEX_WAIT_LINUX:
        return FutexWait(m, uaddr, val, timeout_addr, -1,
-@@ -1525,8 +1542,14 @@
+@@ -1525,8 +1543,14 @@
      }
    }
  CreateTheMap:
@@ -338,7 +346,7 @@ diff --git a/blink/syscall.c b/blink/syscall.c
    if (virt != -1 && newautomap != -1) {
      m->system->automap = newautomap;
    }
-@@ -1601,7 +1624,9 @@
+@@ -1601,7 +1625,9 @@
      return eoverflow();
    if ((flags = XlatMsyncFlags(flags)) == -1)
      return -1;
@@ -349,7 +357,7 @@ diff --git a/blink/syscall.c b/blink/syscall.c
  }
  
  static int SysDup1(struct Machine *m, i32 fildes) {
-@@ -4279,6 +4304,7 @@
+@@ -4279,6 +4305,7 @@
    LOCK(&m->system->exec_lock);
    ExecveBlink(m, prog, argv, envp);
    SYS_LOGF("execve(%s)", prog);
@@ -357,7 +365,7 @@ diff --git a/blink/syscall.c b/blink/syscall.c
    VfsExecve(prog, argv, envp);
    UNLOCK(&m->system->exec_lock);
    return -1;
-@@ -4585,6 +4611,7 @@
+@@ -4584,6 +4611,7 @@
        switch (handler) {
          case SIG_DFL_LINUX:
            syshand.sa_handler = SIG_DFL;
@@ -365,7 +373,7 @@ diff --git a/blink/syscall.c b/blink/syscall.c
            break;
          case SIG_IGN_LINUX:
            syshand.sa_handler = SIG_IGN;
-@@ -6446,6 +6473,8 @@
+@@ -6443,6 +6471,8 @@
      return;
    }
    STATISTIC(++syscalls);
@@ -374,7 +382,7 @@ diff --git a/blink/syscall.c b/blink/syscall.c
    // make sure blinkenlights display is up to date before performing any
    // potentially blocking operations which would otherwise freeze things
    if (m->system->redraw && m->tid == m->system->pid) {
-@@ -6493,6 +6522,10 @@
+@@ -6490,6 +6520,10 @@
      SYSCALL(5, 0x019, "mremap", SysMremap, STRACE_5);
      SYSCALL(6, 0x10E, "pselect6", SysPselect, STRACE_6);
      SYSCALL(3, 0x01A, "msync", SysMsync, STRACE_3);

@@ -60,6 +60,12 @@
 #                        false for a number that is not one, where they are true: sox's min and max of its
 #                        input rates (compiled to cmpsd, andpd, orpd) differed for one file and it stopped with
 #                        "Input files must have the same sample-rate"
+#   stop-signals         the host's mask of the stop signals a terminal sends (SIGTSTP, SIGTTIN, SIGTTOU) follows the
+#                        guest's, both ways: Blink blocked them on the host when the guest did and never opened them
+#                        again, so after a guest's first block (glibc's fork blocks every signal for a moment) neither
+#                        it nor any child was stopped by Ctrl-Z, and a guest's own handler for one never ran. One host
+#                        call a rt_sigprocmask, as before, and a second only when one is to be opened; also at a
+#                        handler's return and at exec, where the guest's mask changes without that call
 #   system-files         with no BLINK_OVERLAYS, OSSys's own tree first, then the user's $HOME/linux (where apt
 #                        installs Debian's packages), then /usr/systems/linux (Linux's system files in the image,
 #                        the group linux's: a dynamic program's loader and libraries; component ossys-linux), each
@@ -96,7 +102,10 @@
 #                        and put in the thread's TLB as an ordinary page, until its next system call or until a
 #                        waiter asks (SIGRTMAX, Blink's own: the guest's signal 61 is not delivered), when the pages
 #                        are written back, so that the tree's shared instructions are atomic and in one order (ADR
-#                        0137). Blink made each shared page a host mmap of its own, shared with nobody on OSSys
+#                        0137). Blink made each shared page a host mmap of its own, shared with nobody on OSSys. A
+#                        fork's child with a System V segment attached makes one call that lists the segments, so that
+#                        the Sync module knows its scope and the X server finds the segment it inherited by its pid
+#                        (MIT-SHM from a child that made no System V call of its own was refused)
 #
 # Blink's own JIT writes x86-64 or Arm64 machine code, so here it is off; src/wasmjit.c (compiled in with -DWASMJIT,
 # linked with ossys-cc -ossys-jit, ossys/code.h) translates hot runs of instructions to WebAssembly instead.

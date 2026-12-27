@@ -120,8 +120,8 @@ static void Endings(void) {
 
 // Stopped by a terminal's SIGTSTP in the middle of a run (ADR 0137, step 2): the run ends before the process stops,
 // so the memory is reached while it is stopped (a stuck lock would hang here: the alarm says so). (Before any thread
-// is made: a child forked by a process that has had a thread is not stopped by SIGTSTP at all, with or without shared
-// memory, also with the Blink of before; found here, its cause not yet looked into.)
+// is made: a child forked by a process that has had a thread was not stopped by SIGTSTP at all, with or without shared
+// memory, until the patch stop-signals of 27 Dec 2026: the host's mask never opened again what the guest had blocked.)
 static void Stopping(void) {
   int id, status;
   pid_t pid;

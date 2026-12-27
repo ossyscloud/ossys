@@ -44,6 +44,7 @@ Not yet released. This section is not shown on the public page.
 - A file's menu can offer more ways to open it (`filer openwith`).
 - Linux programs use shared memory at about the speed of their own.
 - Linux X programs draw through shared memory (MIT-SHM).
+- Ctrl-Z stops Linux programs and the programs they start.
 
 ## 1.4 (25 to 26 December 2026)
 

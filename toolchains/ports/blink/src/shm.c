@@ -1033,6 +1033,19 @@ int SysShmdt(struct Machine *m, i64 addr) {
   return rc;
 }
 
+// fork's child: one with a System V segment attached, which it inherited, says so by a call that changes nothing (the
+// segments listed, none asked for). The Sync module knows the scope of a process only once it has made a System V
+// call, and the X server finds a client's segment (MIT-SHM, ADR 0137) by the client's pid: a child that opened a
+// display of its own and attached the segment its parent made was refused. Nothing for a child with no segment.
+void ShmForked(void) {
+  for (int i = 0; i < kShmSlots; ++i) {
+    if (g_slot[i].kind == kSysv) {
+      syscall(OSSYS_SYS_SHARED, kShmlist, 0, 0);
+      return;
+    }
+  }
+}
+
 // shmctl's ids walked by index (SHM_STAT, ipcs): the id at `index`, or -1.
 static int ShmIdAt(int index, int *count) {
   int ids[512], n;

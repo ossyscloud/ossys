@@ -1,0 +1,106 @@
+diff --git a/blink/blink.c b/blink/blink.c
+--- a/blink/blink.c
++++ b/blink/blink.c
+@@ -266,6 +266,9 @@
+     FreeMachine(old);
+     // restore the signal mask we had before execve() was called
+     unassert(!pthread_sigmask(SIG_SETMASK, &oldmask, 0));
++    // OSSys: the new program's mask is empty, so the stop signals the old
++    // one had blocked are opened on the host too
++    SyncStopSignals(m);
+   }
+   Blink(m);
+ }
+diff --git a/blink/signal.c b/blink/signal.c
+--- a/blink/signal.c
++++ b/blink/signal.c
+@@ -183,7 +183,38 @@
+   m->ip = Read64(m->system->hands[sig - 1].handler);
+ }
+ 
++// OSSys: the host's mask of the stop signals a terminal sends (SIGTSTP,
++// SIGTTIN, SIGTTOU) follows the guest's, both ways. Blink only ever blocked
++// them on the host, so once a guest had blocked one (glibc's fork blocks
++// every signal for a moment) it stayed blocked for the thread and for every
++// child: Ctrl-Z stopped nothing. One host call, as before; a second only
++// when a signal the guest has not blocked is found blocked on the host.
++void SyncStopSignals(struct Machine *m) {
++  static const int kLinux[3] = {SIGTSTP_LINUX, SIGTTIN_LINUX, SIGTTOU_LINUX};
++  static const int kHost[3] = {SIGTSTP, SIGTTIN, SIGTTOU};
++  int i;
++  bool stale = false;
++  sigset_t block, leave, was;
++  sigemptyset(&block);
++  sigemptyset(&leave);
++  for (i = 0; i < 3; ++i) {
++    sigaddset(m->sigmask & ((u64)1 << (kLinux[i] - 1)) ? &block : &leave,
++              kHost[i]);
++  }
++  unassert(!pthread_sigmask(SIG_BLOCK, &block, &was));
++  for (i = 0; i < 3; ++i) {
++    if (sigismember(&leave, kHost[i]) == 1 &&
++        sigismember(&was, kHost[i]) == 1) {
++      stale = true;
++    }
++  }
++  if (stale) {
++    unassert(!pthread_sigmask(SIG_UNBLOCK, &leave, 0));
++  }
++}
++
+ void SigRestore(struct Machine *m) {
++  u64 was;
+   struct SignalFrame sf;
+   // when the guest returns from the signal handler, it'll call a
+   // pointer to the sa_restorer trampoline which is assumed to be
+@@ -198,8 +229,15 @@
+   unassert(!CopyFromUserRead(m, &sf, Read64(m->sp) - 8, sizeof(sf)));
+   m->ip = Read64(sf.uc.rip);
+   m->flags = Read64(sf.uc.eflags);
++  was = m->sigmask;
+   m->sigmask = Read64(sf.uc.sigmask);
+   SIG_LOGF("sigmask restore %" PRIx64, m->sigmask);
++  // OSSys: a stop signal the handler blocked and its return opens again
++  if ((was ^ m->sigmask) & ((u64)1 << (SIGTSTP_LINUX - 1) |
++                            (u64)1 << (SIGTTIN_LINUX - 1) |
++                            (u64)1 << (SIGTTOU_LINUX - 1))) {
++    SyncStopSignals(m);
++  }
+   memcpy(m->r8, sf.uc.r8, 8);
+   memcpy(m->r9, sf.uc.r9, 8);
+   memcpy(m->r10, sf.uc.r10, 8);
+diff --git a/blink/signal.h b/blink/signal.h
+--- a/blink/signal.h
++++ b/blink/signal.h
+@@ -19,6 +19,7 @@
+ bool IsSignalSerious(int);
+ bool IsSignalQueueable(int);
+ void SigRestore(struct Machine *);
++void SyncStopSignals(struct Machine *);
+ bool IsSignalIgnoredByDefault(int);
+ void OnSignal(int, siginfo_t *, void *);
+ void EnqueueSignal(struct Machine *, int);
+diff --git a/blink/syscall.c b/blink/syscall.c
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -5718,7 +5718,6 @@
+                           i64 oldsetaddr, u64 sigsetsize) {
+   u64 set;
+   u8 word[8];
+-  sigset_t ss;
+   const u8 *neu;
+   int sig, delivered;
+   if (sigsetsize != 8) {
+@@ -5754,10 +5753,8 @@
+     } else {
+       __builtin_unreachable();
+     }
+-    XlatLinuxToSigset(&ss, m->sigmask & ((u64)1 << (SIGTSTP_LINUX - 1) |
+-                                         (u64)1 << (SIGTTIN_LINUX - 1) |
+-                                         (u64)1 << (SIGTTOU_LINUX - 1)));
+-    sigprocmask(SIG_BLOCK, &ss, 0);
++    // OSSys: blocked on the host, and opened there again (signal.c)
++    SyncStopSignals(m);
+   }
+   Put64(m->ax, 0);
+   do {
