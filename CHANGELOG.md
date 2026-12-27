@@ -8,6 +8,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- When a video is too heavy to decode in time, WebDog keeps it in step with its sound by skipping pictures.
 - Git shows changes side by side, and settles conflicts by choosing sides. A diff can be shown in two columns, old beside new, with the changed part of a line marked; a file in conflict opens with ours beside theirs, and you choose ours, theirs or both for each conflict.
 - PDF: highlight text and add notes, saved into the PDF itself. Drag across text with Shift held to select it, then choose Highlight on the menu (or press Ctrl-H); Add note on the menu puts a note where you opened it. Save (Ctrl-S) writes them into the file as standard PDF annotations, which other PDF readers show. They carry no name and no date.
 - A clipboard history applet. On the icon bar under Modern and Frost (add it under Classic in Configure's Icon bar section), it lists the last 20 texts you copied; choosing one makes it the clipboard again, and it has Clear history and Pause. The list is kept in memory only, never in your storage or the browser, and is gone when you log out.
