@@ -109,7 +109,7 @@ test("Modern restyles at once in Configure, Cancel puts Classic back exactly, an
   // Configure lists the Modern sections.
   await expect.poll(() => sections(config)).toEqual(MODERN_SECTIONS);
   // The icon bar, never set out by the user, follows the style: Modern's has the applets.
-  await expect(page.locator("#iconbar .applet")).toHaveCount(3, { timeout: 30_000 });
+  await expect(page.locator("#iconbar .applet")).toHaveCount(4, { timeout: 30_000 });
 
   // Cancel: Classic exactly as it was.
   await pane.locator('button[data-name="cancel"]').click();

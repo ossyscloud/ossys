@@ -2351,11 +2351,11 @@ test("the icon bar is the user's to set out: its list in Configure and, meanwhil
   await page.locator('.menu .entry[data-text="Settings..."]').click();
   const list = viewer(page, "Icon bar configuration");
   const rows = list.locator(".window-text");
-  await expect(rows).toHaveText("Files\nApps\nTerminal\nRight side of the bar\nNot on the bar\nStorage\nClock\nCPU load\nPager\nTask list\nVolume", { timeout: 60_000 });
+  await expect(rows).toHaveText("Files\nApps\nTerminal\nRight side of the bar\nNot on the bar\nStorage\nClock\nCPU load\nClipboard history\nPager\nTask list\nVolume", { timeout: 60_000 });
   await expect(page.locator("#desktop")).toHaveClass(/bar-editing/);
   // Remove, from a row's menu: it leaves the bar at once, and is offered again under "Not on the bar".
   await menu(page, item(list, "Terminal"), "Remove");
-  await expect(rows).toHaveText("Files\nApps\nRight side of the bar\nNot on the bar\nStorage\nTerminal\nClock\nCPU load\nPager\nTask list\nVolume");
+  await expect(rows).toHaveText("Files\nApps\nRight side of the bar\nNot on the bar\nStorage\nTerminal\nClock\nCPU load\nClipboard history\nPager\nTask list\nVolume");
   await expect.poll(onBar).toEqual(["Files", "Apps", "OSSys"]);
   // Add, for what is not on the bar: an applet is an application like any other, started while it is listed.
   await menu(page, item(list, "Pager"), "Add to the right");
@@ -2366,7 +2366,7 @@ test("the icon bar is the user's to set out: its list in Configure and, meanwhil
   await drag(item(list, "Apps"), await middle(item(list, "Files")));
   await expect.poll(onBar).toEqual(["Apps", "Files", "OSSys"]);
   await drag(item(list, "Terminal"), await middle(item(list, "Not on the bar")));
-  await expect(rows).toHaveText("Apps\nFiles\nRight side of the bar\nTerminal\nNot on the bar\nStorage\nClock\nCPU load\nPager\nTask list\nVolume");
+  await expect(rows).toHaveText("Apps\nFiles\nRight side of the bar\nTerminal\nNot on the bar\nStorage\nClock\nCPU load\nClipboard history\nPager\nTask list\nVolume");
   await expect.poll(onBar).toEqual(["Apps", "Files", "Terminal", "OSSys"]);
   expect(await bar.locator('#iconbar-right .icon[data-icon-name="Terminal"]').count()).toBe(1);
   // An application dropped on the list from a viewer is added: with no service of its own, as a launcher.
@@ -2374,7 +2374,7 @@ test("the icon bar is the user's to set out: its list in Configure and, meanwhil
   await bar.locator('.icon[data-icon-name="Apps"]').click();
   const apps = viewer(page, "/apps");
   await drag(item(apps, "!SciCalc"), await middle(item(list, "Right side of the bar")));
-  await expect(rows).toHaveText("Apps\nFiles\nSciCalc\nRight side of the bar\nTerminal\nNot on the bar\nStorage\nClock\nCPU load\nPager\nTask list\nVolume");
+  await expect(rows).toHaveText("Apps\nFiles\nSciCalc\nRight side of the bar\nTerminal\nNot on the bar\nStorage\nClock\nCPU load\nClipboard history\nPager\nTask list\nVolume");
   await expect.poll(onBar).toEqual(["Apps", "Files", "SciCalc", "Terminal", "OSSys"]);
 
   // While that window is open the bar itself is edited the same ways: an icon dragged along it,
@@ -2383,7 +2383,7 @@ test("the icon bar is the user's to set out: its list in Configure and, meanwhil
   // an application dropped on it from a viewer,
   await drag(item(apps, "!Edit"), await middle(bar.locator('.icon[data-icon-name="Files"]')).then((at) => ({ x: at.x - 30, y: at.y })));
   await expect.poll(onBar).toEqual(["SciCalc", "Apps", "Edit", "Files", "Terminal", "OSSys"]);
-  await expect(rows).toHaveText("SciCalc\nApps\nEdit\nFiles\nRight side of the bar\nTerminal\nNot on the bar\nStorage\nClock\nCPU load\nPager\nTask list\nVolume");
+  await expect(rows).toHaveText("SciCalc\nApps\nEdit\nFiles\nRight side of the bar\nTerminal\nNot on the bar\nStorage\nClock\nCPU load\nClipboard history\nPager\nTask list\nVolume");
   // and Remove in an icon's own menu.
   await menu(page, bar.locator('.icon[data-icon-name="Files"]'), "Remove from icon bar");
   await expect.poll(onBar).toEqual(["SciCalc", "Apps", "Edit", "Terminal", "OSSys"]);

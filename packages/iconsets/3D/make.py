@@ -1137,6 +1137,16 @@ def _(s):
     s.rect(20.5, 21.6, 8, 6, 0.6, "#fff", 0.8)
 
 
+@icon("!clipboard")
+def _(s):
+    s.shadow(17, 31, 13, 2)
+    rbox(s, 5.5, 5.5, 23, 25, 2.4, "#b9824a", 1.2, gloss=False)
+    s.rect(8.5, 9, 17, 18.5, 0.8, s.lin([(0, "#ffffff"), (1, "#dfe5ec")]), 0.9)
+    s.p("M12 6V4.4h3.1a2 2 0 0 1 3.8 0H22V6l1.1 3.6H10.9Z", s.lin([(0, "#eef1f5"), (1, "#9aa4b0")]), 1)
+    for y, w in ((14.5, 10), (18.5, 10), (22.5, 6.5)):
+        s.line("M12 %sh%s" % (n(y), n(w)), "#2f6fd0", 1.6)
+
+
 @icon("!tasklist")
 def _(s):
     s.shadow(17, 31, 14, 2)

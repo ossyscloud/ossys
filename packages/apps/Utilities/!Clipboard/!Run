@@ -1,0 +1,4 @@
+#!/bin/sh
+# !Run for Clipboard: runs its program, !RunImage, the clipboard history applet. Of the plain form, so
+# whoever runs it starts the program itself, with no shell; $APP is the application's directory.
+exec "$APP/!RunImage" "$@"

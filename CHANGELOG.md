@@ -8,6 +8,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- A clipboard history applet. On the icon bar under Modern and Frost (add it under Classic in Configure's Icon bar section), it lists the last 20 texts you copied; choosing one makes it the clipboard again, and it has Clear history and Pause. The list is kept in memory only, never in your storage or the browser, and is gone when you log out.
 - Your settings are read from your storage every time it connects. Now and then, on a fast computer, the desktop looked for `/home/!Boot` a moment before your Dropbox (or other storage) had become `/home`: your `!Boot` and `!Run` were then not run, your stored settings were not read, and this browser's settings could be saved over them.
 - With a WireGuard tunnel on, programs' web requests go through it too. Requests that programs make through OSSys (npm, Mail, apt, Python's `ossys.net`) to the tunnel's addresses were refused before; a small service now makes them through the tunnel, so with `AllowedIPs = 0.0.0.0/0` they work. Such a request no longer passes through your browser: it reaches any server, sends none of the browser's headers, and checks certificates against OSSys's own list.
 - LibreOffice's Draw and Math as the applications Diagrams and Formula, where the optional office component is installed. Drawings (`.odg`, and Visio's, CorelDRAW's and Publisher's files) and formulas (`.odf`, `.mml`) open in them with a double-click.

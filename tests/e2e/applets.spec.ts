@@ -19,6 +19,7 @@ const applet = (page: Page, name: string) => page.locator(`#iconbar .applet[data
 const taskList = (page: Page) => applet(page, "the task list");
 const pager = (page: Page) => applet(page, "the pager");
 const volume = (page: Page) => applet(page, "the volume");
+const clipboard = (page: Page) => applet(page, "the clipboard history");
 /** The task list's buttons' labels, left to right. */
 const buttons = (page: Page) => taskList(page).locator(".applet-text span");
 const button = (page: Page, label: string) => buttons(page).filter({ hasText: new RegExp(`^${label.replace(/[[\]()*/]/g, "\\$&")}$`) });
@@ -375,6 +376,47 @@ test("the Volume applet sits last on the bar; a click on its loudspeaker mutes, 
   await expect(words).toHaveText("Volume 80%");
   await page.mouse.wheel(0, 200);
   await expect(words).toHaveText("Volume 70%");
+});
+
+test("the Clipboard applet keeps what was copied, newest first; one chosen from its menu is the clipboard again; Clear history empties it; nothing is recorded while paused", async ({ page }) => {
+  await bootModern(page);
+  const words = clipboard(page).locator(".applet-text span");
+  await expect(words).toHaveText("Clipboard history: 0", { timeout: 60_000 });
+  const term = await openTerminal(page);
+  const copy = (text: string) => sh(page, term, `python -c "from ossys import wimp; wimp.set_clipboard('${text}')"`);
+  const entries = () => page.locator(".menu > .entry").evaluateAll((els) => els.map((e) => ((e as HTMLElement).classList.contains("ticked") ? "*" : "") + (e as HTMLElement).dataset.text));
+  await copy("echo first");
+  await expect(words).toHaveText("Clipboard history: 1");
+  await copy("echo   second\\n and more");
+  await expect(words).toHaveText("Clipboard history: 2");
+  // A click lists them above the bar, one line each, the clipboard's ticked; the older one chosen is the clipboard again, and pasted.
+  await press(page, words);
+  await expect.poll(entries).toEqual(["*echo second and more", "echo first", "Clear history", "Pause"]);
+  await choose(page, ["echo first"]);
+  await term.locator(".content").click();
+  await page.keyboard.press("Control+Shift+V");
+  await expect(textOf(term)).toHaveText(/\$ echo first$/);
+  await page.keyboard.press("Control+U");
+  // It went to the top (and what is copied again moves, not doubles); the menu button's menu has Info and Quit too.
+  await copy("echo first");
+  await press(page, words, "right");
+  await expect.poll(entries).toEqual(["Info", "*echo first", "echo second and more", "Clear history", "Pause", "Quit"]);
+  await choose(page, ["Clear history"]);
+  await expect(words).toHaveText("Clipboard history: 0");
+  // Paused, a copy is not recorded (it is the clipboard all the same); recording again, the next one is.
+  await press(page, words);
+  await expect.poll(entries).toEqual(["(Nothing copied yet)", "Clear history", "Pause"]);
+  await choose(page, ["Pause"]);
+  await expect(words).toHaveText("Clipboard history: 0, paused");
+  await copy("unseen");
+  await press(page, words);
+  await choose(page, ["Pause"]);
+  await expect(words).toHaveText("Clipboard history: 0");
+  await copy("seen");
+  await expect(words).toHaveText("Clipboard history: 1");
+  await press(page, words);
+  await expect.poll(entries).toEqual(["*seen", "Clear history", "Pause"]);
+  await page.keyboard.press("Escape");
 });
 
 test("the CPU load applet, once on the bar, draws the load; a busy program raises it; a click opens the graph; the span is chosen from the menu and the wheel, on the bar or in the window; Configure... sets its colours", async ({ page }) => {

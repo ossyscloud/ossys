@@ -20,7 +20,7 @@ export interface BarLayout { left: string[]; right: string[] }
 /** What each desktop style has on the bar until the user changes it. */
 export const BAR_LAYOUTS: Record<"Classic" | "Modern", string> = {
   Classic: "/apps/!Filer:Files\n/apps/Utilities/!Apps\n/apps/!Terminal\n|\n/apps/Utilities/!Volume",
-  Modern: "/apps/!Filer:Files\n/apps/Utilities/!Apps\n/apps/!Terminal\n/apps/Utilities/!TaskList\n|\n/apps/Utilities/!Pager\n/apps/Utilities/!Volume",
+  Modern: "/apps/!Filer:Files\n/apps/Utilities/!Apps\n/apps/!Terminal\n/apps/Utilities/!TaskList\n|\n/apps/Utilities/!Pager\n/apps/Utilities/!Clipboard\n/apps/Utilities/!Volume",
 };
 
 /**

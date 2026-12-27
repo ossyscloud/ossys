@@ -1,0 +1,8 @@
+{
+  "name": "Clipboard",
+  "version": "0.1.0",
+  "program": "/apps/Utilities/!Clipboard/!Run",
+  "provides": ["applet:Clipboard history"],
+  "start": "manual",
+  "restart": "never"
+}
