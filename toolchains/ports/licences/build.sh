@@ -5,7 +5,7 @@
 #   /usr/share/doc/<name>/        the licence of a component whose own recipe ships none: OpenSSL, musl, Mbed TLS,
 #                                 curl, libedit, CPython, QuickJS-ng, Dropbear, LLVM, the X programs and libraries,
 #                                 onetrueawk, dash, libjpeg, zlib, libarchive, FreeType, libpng, libogg, libvorbis,
-#                                 Opus, opusfile, SpeexDSP, iir1,
+#                                 Opus, opusfile, SpeexDSP, iir1, double-conversion, lcms2,
 #                                 SQLite.
 #                                 Each text is taken from the release tarball the owning recipe pins (the tarball
 #                                 must be in the cache and have the SHA-256 that recipe names, or this fails), with
@@ -239,6 +239,12 @@ Licence: BSD-3-Clause (COPYING)."
 stage iir1 ports/iir1/build.sh 1.11.1 COPYING
 note iir1 "iir1, unmodified, linked into DOSBox Staging (the MS-DOS personality), whose mixer filters with it. Licence:
 MIT (COPYING)."
+stage double-conversion ports/double-conversion/build.sh double-conversion- LICENSE
+note double-conversion "double-conversion, unmodified, linked into Inkscape (the optional graphics component), whose geometry
+library reads and writes numbers with it. Licence: BSD-3-Clause (LICENSE)."
+stage lcms2 ports/lcms2/build.sh lcms2- LICENSE
+note lcms2 "Little CMS 2, unmodified and without its plugins, linked into Inkscape (the optional graphics component) for
+colour management. Licence: MIT (LICENSE)."
 
 # SQLite has no licence file: its sources carry the dedication to the public domain, quoted here.
 stage sqlite ports/sqlite/build.sh sqlite-autoconf- sqlite3.h:.sqlite3.h

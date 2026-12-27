@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { NODE_STUB } from "../../node/src/stub.ts";
 import { strip } from "../../quickjs/tools/strip.ts";
 import { buildImage, collect, type ImageGroup, type ImageInput } from "./build.ts";
-import { readComponents } from "./components.ts";
+import { appNeeds, readComponents } from "./components.ts";
 import { readStartLists } from "./start-lists.ts";
 import { buildNumber, componentsText, imageTime } from "./version.ts";
 
@@ -155,9 +155,14 @@ appInputs(collect(join(repo, "packages/apps"), "apps"));
 // below, or is left out: it is that group's alone.)
 // (And a component whose applications stand on a program that was not built, `apps-need`, gives none of them: LibreOffice's.)
 for (const c of components) {
-  const need = c.manifest!.appsNeed;
-  if (need && !existsSync(join(ports, need))) { console.log(`image: without ${c.name}'s applications (${need} is not built)`); continue; }
-  for (const app of c.manifest!.apps) if (!c.manifest!.imageGroups[`apps/${app}`]) appInputs(collect(join(c.dir!, "apps", app), `apps/${app}`));
+  const all = c.manifest!.appsNeed;
+  if (typeof all === "string" && !existsSync(join(ports, all))) { console.log(`image: without ${c.name}'s applications (${all} is not built)`); continue; }
+  for (const app of c.manifest!.apps) {
+    // (Or one application's own program, where the component says which each stands on.)
+    const need = appNeeds(c.manifest!, app);
+    if (need && !existsSync(join(ports, need))) { console.log(`image: without ${c.name}'s ${app} (${need} is not built)`); continue; }
+    if (!c.manifest!.imageGroups[`apps/${app}`]) appInputs(collect(join(c.dir!, "apps", app), `apps/${app}`));
+  }
 }
 // Applications a port builds (the games, e.g. components/ossys-games/ports/lincity-ng): the program and its data, staged
 // under .cache/ports/out/apps beside what packages/apps or the component holds for them (their !Boot and !Run). Only

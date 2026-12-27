@@ -36,9 +36,11 @@ export interface ComponentManifest {
   /**
    * A file of the ports' output (.cache/ports/out) its applications stand on (`apps-need`), for a component whose recipe
    * is built only when asked for: while the file is not there the image has none of its applications, so nothing claims
-   * a file type for a program that is absent.
+   * a file type for a program that is absent. Or, for a component that holds several such programs, an object naming
+   * the file each application stands on (`{ "Graphics/!Inkscape": "apps/Graphics/!Inkscape/bin/inkscape" }`): an
+   * application it does not name stands on nothing and is always in the image.
    */
-  appsNeed?: string;
+  appsNeed?: string | Record<string, string>;
   /** Directories of the image whose small files are fetched together. */
   bundles: string[];
   /** Icon sets: directories <name>/ holding !Sprites (and doc/), as /usr/iconsets/<name>. */
@@ -146,9 +148,14 @@ export function readComponents(repo: string, env: NodeJS.ProcessEnv = process.en
   return ordered;
 }
 
+/** The file of the ports' output one of a component's applications stands on (its `apps-need`), if any. */
+export function appNeeds(m: ComponentManifest, app: string): string | undefined {
+  return typeof m.appsNeed === "string" ? m.appsNeed : m.appsNeed?.[app];
+}
+
 export function readManifest(dir: string): ComponentManifest {
   const m = JSON.parse(readFileSync(join(dir, "component.json"), "utf8")) as Partial<ComponentManifest>;
-  return { name: m.name ?? "", licence: m.licence ?? "", required: m.required ?? false, needs: m.needs ?? [], ports: m.ports ?? [], apps: m.apps ?? [], appsNeed: (m as { "apps-need"?: string })["apps-need"], bundles: m.bundles ?? [], iconsets: m.iconsets ?? [], viewed: m.viewed ?? [], imageGroups: (m as { "image-groups"?: Record<string, ComponentImageGroup> })["image-groups"] ?? {}, tests: m.tests ?? [] };
+  return { name: m.name ?? "", licence: m.licence ?? "", required: m.required ?? false, needs: m.needs ?? [], ports: m.ports ?? [], apps: m.apps ?? [], appsNeed: (m as { "apps-need"?: string | Record<string, string> })["apps-need"], bundles: m.bundles ?? [], iconsets: m.iconsets ?? [], viewed: m.viewed ?? [], imageGroups: (m as { "image-groups"?: Record<string, ComponentImageGroup> })["image-groups"] ?? {}, tests: m.tests ?? [] };
 }
 
 export function readBasePorts(repo: string): BasePorts {

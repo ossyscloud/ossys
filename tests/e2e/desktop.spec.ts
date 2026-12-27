@@ -2533,6 +2533,8 @@ test("the Filer's and Task Manager's applications: run by hand they ask the runn
   await expect(list.locator(".window-text")).toContainText("Files", { timeout: 60_000 });
   await moveBy(page, list, 500, 0);
   const dropOnBar = async (name: string) => {
+    // (Apps' viewer may hold more than it shows, with the optional components' directories: !Filer was scrolled away when Utilities was opened.)
+    await item(name === "!Filer" ? top : utilities, name).scrollIntoViewIfNeeded();
     const from = (await item(name === "!Filer" ? top : utilities, name).boundingBox())!, to = (await bar.locator('.icon[data-icon-name="Terminal"]').boundingBox())!;
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
@@ -2799,8 +2801,8 @@ const pixelOf = (canvas: Locator, x: number, y: number) =>
 test("Apps holds the standard applications, each with its own sprite", async ({ page }) => {
   await boot(page);
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
-  // (The optional components' applications may be there or not: Player is ossys-lgpl's, and Office holds only components'.)
-  await expect(viewer(page, "/apps").locator(".window-text")).toHaveText(listing(["!Alarm", "!Chars", "!Clock", "!Configure", "!Draw", "!Edit", "!Filer", "!Help", "!Images", "!Paint", "!Player", "!SciCalc", "!Scribble", "!Terminal", "Docs", "Games", "Internet", "Office", "Programming", "Utilities"], ["!Player", "Office"]));
+  // (The optional components' applications may be there or not: Player is ossys-lgpl's, and Graphics and Office hold only components'.)
+  await expect(viewer(page, "/apps").locator(".window-text")).toHaveText(listing(["!Alarm", "!Chars", "!Clock", "!Configure", "!Draw", "!Edit", "!Filer", "!Help", "!Images", "!Paint", "!Player", "!SciCalc", "!Scribble", "!Terminal", "Docs", "Games", "Graphics", "Internet", "Office", "Programming", "Utilities"], ["!Player", "Graphics", "Office"]));
   for (const name of ["!alarm", "!chars", "!clock", "!configure", "!draw", "!edit", "!help", "!paint", "!scicalc", "!scribble"]) {
     await expect.poll(() => page.locator(`img.sprite[data-sprite-name="${name}"]`).first().evaluate((i) => (i as HTMLImageElement).src.startsWith("blob:"))).toBe(true);
   }

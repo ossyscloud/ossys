@@ -36,6 +36,8 @@
     "sdl2",
     "sdl2-libs",
     "iir1",
+    "double-conversion",
+    "lcms2",
     "speexdsp",
     "opus",
     "opusfile",

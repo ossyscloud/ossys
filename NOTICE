@@ -106,6 +106,7 @@ Source code page; a recipe missing from it stops that recipe.
     column            BSD-4-Clause-UC (column); LGPL-2.1-or-later (libsmartcols, linked statically)
     curl              curl; Mozilla's CA certificates MPL-2.0
     dash              BSD-3-Clause (and as its COPYING says)
+    double-conversion  BSD-3-Clause
     dropbear          MIT; libtomcrypt and libtommath public domain
     ffmpeg            LGPL-2.1-or-later
     file              BSD-2-Clause
@@ -117,6 +118,7 @@ Source code page; a recipe missing from it stops that recipe.
     images            BSD-3-Clause (OSSys's own)
     ipython           BSD-3-Clause; traitlets, matplotlib-inline, ipython-pygments-lexers, prompt_toolkit: BSD-3-Clause; Pygments, decorator: BSD-2-Clause; stack_data, executing, pure_eval, wcwidth: MIT; asttokens: Apache-2.0; pexpect, ptyprocess: ISC
     jq                MIT; Oniguruma BSD-2-Clause; decNumber ICU
+    lcms2             MIT
     less              Less licence OR GPL-3.0-or-later
     libarchive        BSD-2-Clause
     libcxx            Apache-2.0 WITH LLVM-exception

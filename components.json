@@ -114,5 +114,16 @@
       "ossys",
       "ossys-lgpl"
     ]
+  },
+  "ossys-graphics": {
+    "repository": "https://github.com/ossyscloud/ossys-graphics",
+    "commit": null,
+    "licence": "GPL-3.0-or-later",
+    "required": false,
+    "needs": [
+      "ossys",
+      "ossys-lgpl",
+      "ossys-gtk-apps"
+    ]
   }
 }

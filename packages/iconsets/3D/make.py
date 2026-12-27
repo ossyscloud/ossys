@@ -1112,6 +1112,19 @@ def _(s):
     s.p("M23.5 16.6l-4.6 6.8h3.4l-1.2 5.4 4.8-7.2h-3.4Z", "#fff", 0.7, "#8a4a00")
 
 
+@icon("!inkscape")
+def _(s):
+    s.shadow(17, 31, 14, 2)
+    # a curve with its nodes, and the nib that draws it
+    s.line("M5 26c4-13 10 3 15.5-8", O, 4.4)
+    s.line("M5 26c4-13 10 3 15.5-8", "#4a8fe8", 2.4)
+    s.rect(3.2, 24.2, 3.6, 3.6, 0.6, "#fff", 1)
+    s.rect(10.4, 18.2, 3.6, 3.6, 0.6, "#fff", 1)
+    s.p("M20.5 18.5l1.8-8.2 5.2-5.3 4 4-5.3 5.2Z", s.body("#4a5566"), 1.2)
+    s.line("M20.9 18.1l4.6-4.6", "#fff", 0.9, op=0.85)
+    s.circle(25.9, 11.1, 1.2, "#fff", 0.6)
+
+
 @icon("!git")
 def _(s):
     s.shadow(17, 31.5, 12, 2)

@@ -48,6 +48,8 @@ function check(components: Component[]): string[] {
     const m = c.manifest;
     if (m.licence !== c.entry.licence || m.required !== c.entry.required || m.needs.join() !== c.entry.needs.join()) problems.push(`${c.name}: component.json and components.json disagree on licence, required or needs`);
     for (const app of m.apps) if (!existsSync(join(c.dir, "apps", app))) problems.push(`${c.name}: no application ${app} in ${where(join(c.dir, "apps"))}`);
+    // (apps-need, in its form by application, names only applications the component has.)
+    if (typeof m.appsNeed === "object") for (const app of Object.keys(m.appsNeed)) if (!m.apps.includes(app)) problems.push(`${c.name}: apps-need names ${app}, which is not in component.json's apps`);
     for (const set of m.iconsets) if (!existsSync(join(c.dir, set, "!Sprites"))) problems.push(`${c.name}: no icon set ${set}/!Sprites`);
     for (const f of ["LICENSE", "NOTICE"]) if (!existsSync(join(c.dir, f))) problems.push(`${c.name}: no ${f}`);
     for (const t of m.tests) if (!existsSync(join(c.dir, t))) problems.push(`${c.name}: no test ${t}`);

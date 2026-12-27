@@ -615,6 +615,16 @@ static void rootless_event(const host_event *e) {
     break;
   case HOST_RESIZED: {
     int width = e->x, height = e->y;
+    Bool fixed;
+    /* The sizes the client allows now, not those of when the window was mapped: a client may change them and then
+       its window's size (GTK's window that cannot be resized, when what it holds grows: Inkscape's welcome window
+       after its banner), and held to the old ones the window was put back to its first size. */
+    (void) hints(w, t);
+    fixed = t->min_w && t->min_w == t->max_w && t->min_h && t->min_h == t->max_h;
+    if (fixed != t->fixed) {
+      t->fixed = fixed;
+      host_window_fixed(t->window, fixed);
+    }
     /* (Within the sizes the client allows: the canvas is then made that size again.) */
     if (t->min_w && width < t->min_w) width = t->min_w;
     if (t->min_h && height < t->min_h) height = t->min_h;
