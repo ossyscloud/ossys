@@ -238,6 +238,18 @@ def p_slide(s):
     s.rect(20.2, 12.4, 2.6, 4.2, 0, "#2f6fd0", stroke=None)
 
 
+def p_chart(s):
+    s.line("M16.5 10.2v2.2M12 14.4v-2h9.2v2", "#7a8696", 0.9)
+    s.rect(13.2, 6.6, 6.6, 3.6, 0.6, s.body("#f2b93b"), 0.8)
+    s.circle(12, 16, 2, s.ball("#3d7fd9"), 0.7)
+    s.p("M21.2 13.8l2.2 2.2-2.2 2.2-2.200-2.200Z", s.body("#d9503d"), 0.7)
+
+
+def p_sigma(s):
+    s.line("M15.5 8.600V7H9.500l3.600 5-3.600 5h6v-1.600", "#4a5566", 1.5)
+    s.line("M17.2 13.5h1.100l1.300 3.800 1.600-9.800h3.300", "#3d7fd9", 1.2)
+
+
 def p_gear(s, cx=16.5, cy=11.2, r=5.2, c="#d4a640"):
     gear(s, cx, cy, r, c, teeth=8, sw=0.8)
 
@@ -358,6 +370,8 @@ SIMPLE = {
     "file_odp": ("ODP", "#c25b1b", p_slide, "#fff"),
     "file_ppt": ("PPT", "#b7472a", p_slide, "#fff"),
     "file_pptx": ("PPTX", "#b7472a", p_slide, "#fff"),
+    "file_odg": ("ODG", "#b8860b", p_chart, "#fff"),
+    "file_odf": ("ODF", "#7b3f9a", p_sigma, "#fff"),
     "file_cbz": ("CBZ", "#e07a1f", p_picture, "#fff"),
     "file_eps": ("EPS", "#3f5b8a", p_bezier, "#fff"),
     "file_epub": ("EPUB", "#4a9a3a", p_book, "#fff"),
@@ -1023,6 +1037,27 @@ def _(s):
     s.line("M8 14h8M8 17.5h8", "#8a96a6", 1.5)
     s.rect(19, 15.5, 3, 5.5, 0.4, s.body("#2f6fd0"), 0.8)
     s.rect(23.4, 13, 3, 8, 0.4, s.body("#2f6fd0"), 0.8)
+
+
+@icon("!diagrams")
+def _(s):
+    s.shadow(17, 31.5, 14, 2)
+    s.rect(2.5, 4, 29, 25, 2, "#fff", 1.2)
+    s.p("M2.5 6a2 2 0 0 1 2-2h25a2 2 0 0 1 2 2v4h-29Z", s.body("#c7961c"), 1.2)
+    s.line("M17 17.2v2.600M9.500 22v-2.200h15V22", "#5a6676", 1.2)
+    s.rect(12, 12.6, 10, 4.6, 0.8, s.body("#f2b93b"), 0.9)
+    s.circle(9.5, 24.3, 2.8, s.ball("#2f6fd0"), 0.9)
+    s.p("M24.5 21.3l3 3-3 3-3-3Z", s.body("#d9503d"), 0.9)
+
+
+@icon("!formula")
+def _(s):
+    s.shadow(17, 31.5, 14, 2)
+    s.rect(2.5, 4, 29, 25, 2, "#fff", 1.2)
+    s.p("M2.5 6a2 2 0 0 1 2-2h25a2 2 0 0 1 2 2v4h-29Z", s.body("#7b3f9a"), 1.2)
+    s.line("M15 15.300v-1.800H7.200l4.600 6.200-4.600 6.200H15v-1.800", "#2a3340", 1.8)
+    s.line("M17.300 20.800h1.500l1.800 5 2.200-12h5", "#2f6fd0", 1.5)
+    s.line("M24.300 18l3.200 4.800M27.500 18l-3.200 4.800", "#d9503d", 1.3)
 
 
 @icon("!pdf")

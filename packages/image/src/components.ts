@@ -33,6 +33,12 @@ export interface ComponentManifest {
   ports: string[];
   /** Its applications, as their paths under /apps (e.g. "Games/!Doom"), each a directory of its apps/. */
   apps: string[];
+  /**
+   * A file of the ports' output (.cache/ports/out) its applications stand on (`apps-need`), for a component whose recipe
+   * is built only when asked for: while the file is not there the image has none of its applications, so nothing claims
+   * a file type for a program that is absent.
+   */
+  appsNeed?: string;
   /** Directories of the image whose small files are fetched together. */
   bundles: string[];
   /** Icon sets: directories <name>/ holding !Sprites (and doc/), as /usr/iconsets/<name>. */
@@ -142,7 +148,7 @@ export function readComponents(repo: string, env: NodeJS.ProcessEnv = process.en
 
 export function readManifest(dir: string): ComponentManifest {
   const m = JSON.parse(readFileSync(join(dir, "component.json"), "utf8")) as Partial<ComponentManifest>;
-  return { name: m.name ?? "", licence: m.licence ?? "", required: m.required ?? false, needs: m.needs ?? [], ports: m.ports ?? [], apps: m.apps ?? [], bundles: m.bundles ?? [], iconsets: m.iconsets ?? [], viewed: m.viewed ?? [], imageGroups: (m as { "image-groups"?: Record<string, ComponentImageGroup> })["image-groups"] ?? {}, tests: m.tests ?? [] };
+  return { name: m.name ?? "", licence: m.licence ?? "", required: m.required ?? false, needs: m.needs ?? [], ports: m.ports ?? [], apps: m.apps ?? [], appsNeed: (m as { "apps-need"?: string })["apps-need"], bundles: m.bundles ?? [], iconsets: m.iconsets ?? [], viewed: m.viewed ?? [], imageGroups: (m as { "image-groups"?: Record<string, ComponentImageGroup> })["image-groups"] ?? {}, tests: m.tests ?? [] };
 }
 
 export function readBasePorts(repo: string): BasePorts {

@@ -153,7 +153,12 @@ const appInputs = (from: ImageInput[]) => {
 appInputs(collect(join(repo, "packages/apps"), "apps"));
 // (An application that is also one of its component's directories for a group is taken from where its recipe staged it,
 // below, or is left out: it is that group's alone.)
-for (const c of components) for (const app of c.manifest!.apps) if (!c.manifest!.imageGroups[`apps/${app}`]) appInputs(collect(join(c.dir!, "apps", app), `apps/${app}`));
+// (And a component whose applications stand on a program that was not built, `apps-need`, gives none of them: LibreOffice's.)
+for (const c of components) {
+  const need = c.manifest!.appsNeed;
+  if (need && !existsSync(join(ports, need))) { console.log(`image: without ${c.name}'s applications (${need} is not built)`); continue; }
+  for (const app of c.manifest!.apps) if (!c.manifest!.imageGroups[`apps/${app}`]) appInputs(collect(join(c.dir!, "apps", app), `apps/${app}`));
+}
 // Applications a port builds (the games, e.g. components/ossys-games/ports/lincity-ng): the program and its data, staged
 // under .cache/ports/out/apps beside what packages/apps or the component holds for them (their !Boot and !Run). Only
 // those whose own directory is there: one whose component is absent from this build is left out, whatever the cache holds.
