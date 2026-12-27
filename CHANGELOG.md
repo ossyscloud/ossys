@@ -8,6 +8,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- WebDog plays video that pages stream in pieces (Media Source Extensions). Many sites do not give a video as one file: the page fetches it a few seconds at a time and hands the pieces to the player, which is what this adds. YouTube's own page may still not allow it, as it refuses browsers it does not recognise.
 - ScummVM, for adventure games you own: add a game from your own files. It is in Apps ▸ Games where the games component is installed, with the engines of the best-known classic adventures; no game comes with it.
 - When a video is too heavy to decode in time, WebDog keeps it in step with its sound by skipping pictures.
 - Git shows changes side by side, and settles conflicts by choosing sides. A diff can be shown in two columns, old beside new, with the changed part of a line marked; a file in conflict opens with ours beside theirs, and you choose ours, theirs or both for each conflict.
