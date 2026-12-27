@@ -1,0 +1,70 @@
+diff --git a/blink/argv.c b/blink/argv.c
+--- a/blink/argv.c
++++ b/blink/argv.c
+@@ -25,6 +25,7 @@
+ #include "blink/linux.h"
+ #include "blink/log.h"
+ #include "blink/machine.h"
++#include "blink/ptrace.h"
+ #include "blink/map.h"
+ #include "blink/syscall.h"
+ #include "blink/util.h"
+@@ -116,6 +117,8 @@
+     --sp;
+   sp -= nall * sizeof(i64);
+   Write64(m->sp, sp);
++  // OSSys: where the auxiliary vector is, for a tracer that asks (ptrace.c)
++  PtraceAuxv(sp + (1 + narg + 1 + nenv + 1) * sizeof(i64));
+   // cosmo's _start() accepts the program path in %rdx, but every other
+   // libc expects what the linux kernel passes, which is zero. glibc for
+   // example treats %rdx as an rtld_fini() function to call at exit.
+diff --git a/blink/open.c b/blink/open.c
+--- a/blink/open.c
++++ b/blink/open.c
+@@ -31,6 +31,7 @@
+ #include "blink/fspath.h"
+ #include "blink/log.h"
+ #include "blink/overlays.h"
++#include "blink/ptrace.h"
+ #include "blink/random.h"
+ #include "blink/syscall.h"
+ #include "blink/thread.h"
+@@ -163,6 +164,10 @@
+       return -1;
+     RESTARTABLE(fildes =
+                     VfsOpen(GetDirFildes(dirfildes), path, sysflags, mode));
++    // OSSys: a tracer finds its stopped tracee's /proc/<pid>/auxv, which
++    // OSSys has not (ptrace.c); only an open of /proc that failed asks
++    if (fildes == -1 && errno == ENOENT && !strncmp(path, "/proc/", 6))
++      fildes = PtraceOpen(m, path);
+   }
+ #if !defined(O_DIRECT) && defined(F_NOCACHE)
+   if (fildes != -1 && (oflags & O_DIRECT_LINUX)) {
+diff --git a/blink/signal.c b/blink/signal.c
+--- a/blink/signal.c
++++ b/blink/signal.c
+@@ -357,6 +357,10 @@
+     if ((sig = ConsumeSignal(m, 0, 0))) {
+       TerminateSignal(m, sig, 0);
+     }
++  } else if (g_ptraced && PtraceStep(m)) {
++    // OSSys: a traced program told to step ran one instruction, as the
++    // interpreter runs it, and stopped (ptrace.c); m->attention stays set
++    // while it steps, so nothing is added to the instruction loop
+   } else {
+     atomic_store_explicit(&m->attention, false, memory_order_relaxed);
+   }
+diff --git a/blink/syscall.c b/blink/syscall.c
+--- a/blink/syscall.c
++++ b/blink/syscall.c
+@@ -4640,6 +4640,10 @@
+         LOGF("system sigaction(%s) returned %s", DescribeSignal(sig),
+              DescribeHostErrno(errno));
+       }
++      // OSSys: a traced program's signal comes to its tracer before the
++      // host acts on it by default (ptrace.c)
++      if (g_ptraced && handler == SIG_DFL_LINUX)
++        PtraceDefault(sig);
+     }
+   }
+   UNLOCK(&m->system->sig_lock);

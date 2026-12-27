@@ -116,6 +116,16 @@
 #                        SIGRTMAX-1 is Blink's own (a tracee tells its parent that it is a tracer by it): the
 #                        guest's signal 60 is not delivered. An untraced program's system call tests one flag at
 #                        its entry and one at its exit, and Blink installs one more handler at its start
+#   x86-tracing-gdb      what a debugger asks of ptrace (stage 2 of ADR 0140, in src/ptrace.c; after x86-trace, and
+#                        apart from it): PEEKUSER and POKEUSER, POKETEXT and POKEDATA (a breakpoint written into
+#                        code drops the translations to WebAssembly), SETREGS, SETREGSET, GETFPREGS, SETFPREGS and
+#                        the floating-point set, SINGLESTEP, SIGCHLD to the tracer at a stop, and /proc/<pid>/auxv
+#                        of a stopped tracee for its tracer (a failed open of /proc asks ptrace.c). A step keeps
+#                        m->attention set, and CheckForSignals, where the instruction loop goes then, runs one
+#                        instruction as the interpreter does: nothing is added to the loop or to translated code.
+#                        A traced program that gives a signal its default action still has it caught, for its
+#                        tracer to see (sigaction); the start notes where the auxiliary vector is. gdb 13 runs a
+#                        single-threaded program it starts; no hardware breakpoints, no threads, no attaching
 #
 # Blink's own JIT writes x86-64 or Arm64 machine code, so here it is off; src/wasmjit.c (compiled in with -DWASMJIT,
 # linked with ossys-cc -ossys-jit, ossys/code.h) translates hot runs of instructions to WebAssembly instead.

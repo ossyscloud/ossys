@@ -22,6 +22,16 @@
 // wait4 is OSSys's own, untouched, and a program neither tracing nor traced opens no table. An untraced program's
 // system call tests g_ptraced at its entry and at its exit, and nothing else is on its path.
 //
+// A debugger's requests (stage 2, what gdb asks of a program it starts): the registers written (SETREGS, SETREGSET,
+// POKEUSER; the tracee takes them when it goes on), the floating-point and SSE registers read and written as FXSAVE
+// lays them out (GETFPREGS, SETFPREGS, the NT_PRFPREG set), PEEKUSER of struct user (the registers and the debug
+// registers, which are kept as words and do nothing: there are no hardware breakpoints), POKETEXT and POKEDATA
+// (the tracee writes its own memory, code too, and drops the translations of code it wrote: a breakpoint is an int3
+// the interpreter then meets), and SINGLESTEP: the tracee keeps m->attention set, so that the instruction loop comes
+// to CheckForSignals, which runs one instruction on the interpreter's path (PtraceStep) and stops with SIGTRAP.
+// Nothing is added to the instruction loop or to translated code. A tracer also finds /proc/<pid>/auxv of a stopped
+// tracee (PtraceOpen), by which a debugger learns where a position-independent program was loaded.
+//
 // Not here: PTRACE_ATTACH and PTRACE_SEIZE (a running process cannot be made to listen: ENOSYS, and strace -p says
 // so), threads (only a process's first thread is traced), and programs that are not Linux programs: a tracee that
 // execs one of OSSys's own is no longer Blink, so its trace ends at that exec.
@@ -40,6 +50,8 @@
 #include "blink/assert.h"
 #include "blink/endian.h"
 #include "blink/errno.h"
+#include "blink/flags.h"
+#include "blink/fpu.h"
 #include "blink/linux.h"
 #include "blink/machine.h"
 #include "blink/macros.h"
@@ -48,14 +60,20 @@
 #include "blink/signal.h"
 #include "blink/syscall.h"
 #include "blink/thread.h"
+#include "blink/x87.h"
 #include "blink/xlat.h"
 
 // ptrace's requests, options and events (ptrace(2)).
 enum {
-  kTraceMe = 0, kPeekText = 1, kPeekData = 2, kCont = 7, kKill = 8, kGetRegs = 12, kAttach = 16, kDetach = 17,
-  kSyscall = 24, kSetOptions = 0x4200, kGetEventMsg = 0x4201, kGetSigInfo = 0x4202, kGetRegSet = 0x4204,
-  kSeize = 0x4206, kGetSyscallInfo = 0x420e,
+  kTraceMe = 0, kPeekText = 1, kPeekData = 2, kPeekUser = 3, kPokeText = 4, kPokeData = 5, kPokeUser = 6, kCont = 7,
+  kKill = 8, kSingleStep = 9, kGetRegs = 12, kSetRegs = 13, kGetFpRegs = 14, kSetFpRegs = 15, kAttach = 16,
+  kDetach = 17, kSyscall = 24, kSetOptions = 0x4200, kGetEventMsg = 0x4201, kGetSigInfo = 0x4202,
+  kGetRegSet = 0x4204, kSetRegSet = 0x4205, kSeize = 0x4206, kGetSyscallInfo = 0x420e,
 };
+// The register sets of GETREGSET and SETREGSET (their note types), and struct user's layout (sys/user.h): the
+// registers first, the debug registers last.
+enum { kSetGeneral = 1, kSetFloating = 2 };
+enum { kFp = 512, kUserDebug = 848, kUserSize = 912, kTrapTrace = 2 };
 enum {
   kOptSysGood = 1, kOptFork = 2, kOptVfork = 4, kOptClone = 8, kOptExec = 16, kOptVforkDone = 32, kOptExit = 64,
   kOptSeccomp = 128, kOptExitKill = 0x100000,
@@ -90,12 +108,13 @@ enum {
   kAddress = 72,   // a transfer's address in the tracee, 8 bytes
   kSigInfo = 128,  // PTRACE_GETSIGINFO's, 128 bytes
   kRegisters = 256,  // struct user_regs_struct, 216 bytes
+  kDebug = 512,    // the debug registers as the tracer wrote them, 8 of 8 bytes
   kBuffer = 1024,  // a transfer's bytes, kData
 };
 enum { kRunning, kStopped, kExited, kLeft };
 enum { kNone, kEntry, kExit };
 // What the tracer asks of a stopped tracee beyond ptrace's own requests.
-enum { kPeek = 0x100 };
+enum { kPeek = 0x100, kPoke, kGetFp, kSetFp, kAuxv };
 
 bool g_ptraced;
 static int g_table = -1;
@@ -109,6 +128,8 @@ static int g_mode;
 enum { kDepths = 16 };
 static u64 g_number[kDepths];
 static bool g_entered[kDepths], g_again[kDepths];
+// Every Linux program's: where its auxiliary vector is (PtraceAuxv).
+static i64 g_auxv;
 // A tracer's: set by kPtraceSignal's handler and by a ptrace request, cleared when the table holds no tracee of its.
 static _Atomic(int) g_tracing;
 
@@ -187,6 +208,7 @@ static int Claim(int pid, int tracer, int options) {
     SetWord(s + kReported, 0);
     SetWord(s + kCommand, 0);
     SetWord(s + kOptions, options);
+    for (was = 0; was < 64; was += 8) SetLong(s + kDebug + was, 0);
     SetWord(s + kParent, getppid());
     SetWord(s + kTracer, tracer);
     return s;
@@ -222,25 +244,36 @@ static void Released(void) {
 // A signal that would end the process by its default action is the host's to act on, and Blink never sees it: a traced
 // process catches each one, so that it comes to PtraceSignal first (then Blink ends the process by it, as it does for
 // those it always catches). Not the signals that stop by default, nor those Blink raises itself for a fault.
-static void CatchDefaults(struct Machine *m) {
-  int sig, host;
+static void CatchDefault(int sig) {
+  int host;
   struct sigaction sa;
+  if (IsSignalIgnoredByDefault(sig)) return;
+  switch (sig) {
+    case SIGKILL_LINUX: case SIGSTOP_LINUX: case SIGTSTP_LINUX: case SIGTTIN_LINUX: case SIGTTOU_LINUX:
+    case SIGSEGV_LINUX: case SIGBUS_LINUX: case SIGILL_LINUX: case SIGFPE_LINUX: case SIGTRAP_LINUX:
+    case SIGSYS_LINUX:
+      return;
+  }
   memset(&sa, 0, sizeof(sa));
   sa.sa_sigaction = OnSignal;
   sa.sa_flags = SA_SIGINFO;
   sigfillset(&sa.sa_mask);
+  if ((host = XlatSignal(sig)) > 0) sigaction(host, &sa, 0);
+}
+
+static void CatchDefaults(struct Machine *m) {
+  int sig;
   LOCK(&m->system->sig_lock);
   for (sig = 1; sig <= 64; ++sig) {
-    if (Read64(m->system->hands[sig - 1].handler) != SIG_DFL_LINUX || IsSignalIgnoredByDefault(sig)) continue;
-    switch (sig) {
-      case SIGKILL_LINUX: case SIGSTOP_LINUX: case SIGTSTP_LINUX: case SIGTTIN_LINUX: case SIGTTOU_LINUX:
-      case SIGSEGV_LINUX: case SIGBUS_LINUX: case SIGILL_LINUX: case SIGFPE_LINUX: case SIGTRAP_LINUX:
-      case SIGSYS_LINUX:
-        continue;
-    }
-    if ((host = XlatSignal(sig)) > 0) sigaction(host, &sa, 0);
+    if (Read64(m->system->hands[sig - 1].handler) == SIG_DFL_LINUX) CatchDefault(sig);
   }
   UNLOCK(&m->system->sig_lock);
+}
+
+// A traced program gave a signal its default action again (sigaction, which has just given it the host's): it is
+// caught as above. A debugger's child does so for every signal before it starts the program.
+void PtraceDefault(int sig) {
+  if (g_ptraced) CatchDefault(sig);
 }
 
 // struct user_regs_struct as Linux gives it at a stop: `ax` is what the stop shows as rax (-ENOSYS at a system call's
@@ -264,12 +297,120 @@ static void SaveRegisters(struct Machine *m, u8 r[kRegs], u64 ax, u64 orig) {
   Write64(r + 120, orig);
   Write64(r + 128, m->ip);
   Write64(r + 136, 0x33);  // cs
-  Write64(r + 144, m->flags);
+  Write64(r + 144, (ExportFlags(m->flags) & 0xdd5) | 0x202);  // (the arithmetic flags, the direction and the trap flag; interrupts on)
   memcpy(r + 152, m->sp, 8);
   Write64(r + 160, 0x2b);  // ss
   Write64(r + 168, m->fs.base);
   Write64(r + 176, m->gs.base);
   memset(r + 184, 0, 32);  // ds, es, fs, gs
+}
+
+// The registers as the tracer left them in the slot, taken by the tracee as it goes on. rax is the tracer's but at a
+// system call's entry, where the call's number (orig_rax) is what the call will read.
+static void LoadRegisters(struct Machine *m, const u8 r[kRegs], int kind) {
+  memcpy(m->r15, r + 0, 8);
+  memcpy(m->r14, r + 8, 8);
+  memcpy(m->r13, r + 16, 8);
+  memcpy(m->r12, r + 24, 8);
+  memcpy(m->bp, r + 32, 8);
+  memcpy(m->bx, r + 40, 8);
+  memcpy(m->r11, r + 48, 8);
+  memcpy(m->r10, r + 56, 8);
+  memcpy(m->r9, r + 64, 8);
+  memcpy(m->r8, r + 72, 8);
+  memcpy(m->ax, r + (kind == kEntry ? 120 : 80), 8);
+  memcpy(m->cx, r + 88, 8);
+  memcpy(m->dx, r + 96, 8);
+  memcpy(m->si, r + 104, 8);
+  memcpy(m->di, r + 112, 8);
+  m->ip = Read64(r + 128);
+  // (The arithmetic flags and the direction; the trap and interrupt flags stay Blink's own.)
+  ImportFlags(m, (Read64(r + 144) & ~(u64)0x300) | (m->flags & 0x300));
+  memcpy(m->sp, r + 152, 8);
+  m->fs.base = Read64(r + 168);
+  m->gs.base = Read64(r + 176);
+}
+
+// As the tracee goes on: the registers, if the tracer wrote them.
+static void TakeRegisters(struct Machine *m, int kind) {
+  u8 regs[kRegs];
+  if (!Word(g_slot + kChanged)) return;
+  __ossys_shared_read(g_table, g_slot + kRegisters, regs, kRegs);
+  LoadRegisters(m, regs, kind);
+}
+
+// The floating-point and SSE registers as FXSAVE lays them out (struct user_fpregs_struct, 512 bytes), as Blink's
+// signal frame has them.
+static void SaveFp(struct Machine *m, u8 f[kFp]) {
+  int i;
+  struct fpstate_linux *fp = (struct fpstate_linux *)f;
+  _Static_assert(sizeof(*fp) == kFp, "");
+  memset(f, 0, kFp);
+  Write16(fp->cwd, m->fpu.cw);
+  Write16(fp->swd, m->fpu.sw);
+  Write16(fp->ftw, FpuGetAbridgedTagWord(m));
+  Write16(fp->fop, m->fpu.op);
+  Write64(fp->rip, m->fpu.ip);
+  Write64(fp->rdp, m->fpu.dp);
+  for (i = 0; i < 8; ++i) X87Store(fp->st[i], *FpuSt(m, i));
+  memcpy(fp->xmm, m->xmm, sizeof(fp->xmm));
+  Write32(fp->mxcsr, GetMxcsr(m));
+  Write32(fp->mxcr_mask, 0xffff);
+}
+
+static void LoadFp(struct Machine *m, const u8 f[kFp]) {
+  int i;
+  const struct fpstate_linux *fp = (const struct fpstate_linux *)f;
+  m->fpu.cw = Read16(fp->cwd);
+  m->fpu.sw = Read16(fp->swd);
+  FpuSetAbridgedTagWord(m, Read16(fp->ftw));
+  m->fpu.op = Read16(fp->fop);
+  m->fpu.ip = Read64(fp->rip);
+  m->fpu.dp = Read64(fp->rdp);
+  for (i = 0; i < 8; ++i) *FpuSt(m, i) = X87Load(fp->st[i]);
+  memcpy(m->xmm, fp->xmm, sizeof(fp->xmm));
+  SetMxcsr(m, Read32(fp->mxcsr) & 0xffff);
+}
+
+// A poke, done by the tracee for its tracer: the slot's buffer written at the slot's address, whatever the pages'
+// protection (a tracer writes a breakpoint into code). Code translated to WebAssembly is dropped when an executable
+// page was written; the interpreter reads each instruction's bytes, and needs nothing. The errno, or 0.
+static int Poke(struct Machine *m) {
+  static u8 buf[kData];
+  i64 addr = (i64)Long(g_slot + kAddress);
+  u32 n, part, len = MIN((u32)Word(g_slot + kLength), kData);
+  u64 entry;
+  bool code = false;
+  __ossys_shared_read(g_table, g_slot + kBuffer, buf, len);
+  for (n = 0; n < len; n += part) {
+    part = MIN(len - n, 4096 - (u32)((addr + n) & 4095));
+    if (CopyToUser(m, addr + n, buf + n, part) == -1) break;
+    if ((entry = FindPageTableEntry(m, (addr + n) & -4096)) && !(entry & PAGE_XD)) code = true;
+  }
+  if (m->stashaddr == kShmOnly) {
+    m->stashaddr = 0;
+    ShmCommit(m);
+  }
+  if (code) InvalidateSystem(m->system, false, true);
+  SetWord(g_slot + kLength, (int)n);
+  return n < len ? EFAULT : 0;
+}
+
+// The auxiliary vector the program was started with, for its tracer (/proc/<pid>/auxv): from the stack as the
+// loader left it, where Blink's start put it (argv.c), into the slot's buffer.
+static int Auxv(struct Machine *m) {
+  u8 buf[kData];
+  u32 n = 0;
+  i64 at = g_auxv;
+  if (!at) return ENOENT;
+  while (n + 16 <= kData) {
+    if (CopyFromUser(m, buf + n, at + n, 16) == -1) return EFAULT;
+    n += 16;
+    if (!Read64(buf + n - 16)) break;
+  }
+  __ossys_shared_write(g_table, g_slot + kBuffer, buf, n);
+  SetWord(g_slot + kLength, (int)n);
+  return 0;
 }
 
 // A peek, done by the tracee for its tracer: the bytes at the slot's address, as many as can be read up to the first
@@ -297,7 +438,7 @@ static int Peek(struct Machine *m) {
 // to go on. Returns the signal the tracer sends the tracee on with (0 for none). `kind` is what the stop is of a
 // system call, `code` the stop's si_code and `fault` its si_addr. A tracer that is gone lets go of its tracees, which run on untraced.
 static int Stop(struct Machine *m, int kind, int status, int code, i64 fault, u64 ax, u64 orig) {
-  u8 regs[kRegs], info[128];
+  u8 regs[kRegs], info[128], fp[kFp];
   int command, sig = 0;
   bool was, going = false;
   ShmEndRun(m);
@@ -316,6 +457,8 @@ static int Stop(struct Machine *m, int kind, int status, int code, i64 fault, u6
   SetWord(g_slot + kState, kStopped);
   ossys_shared_add32(g_table, kEvents, 1);
   Wake(kEvents);
+  // (As Linux tells a tracer of a tracee's stop: a debugger sleeps until SIGCHLD, then waits without blocking.)
+  kill(g_tracer, SIGCHLD);
   // (What the tracer asks is done as a system call does it: shared pages copied, not taken for a run.)
   was = m->insyscall;
   m->insyscall = true;
@@ -339,14 +482,33 @@ static int Stop(struct Machine *m, int kind, int status, int code, i64 fault, u6
       case kPeek:
         SetWord(g_slot + kResult, Peek(m));
         break;
+      case kPoke:
+        SetWord(g_slot + kResult, Poke(m));
+        break;
+      case kGetFp:
+        SaveFp(m, fp);
+        __ossys_shared_write(g_table, g_slot + kBuffer, fp, kFp);
+        SetWord(g_slot + kResult, 0);
+        break;
+      case kSetFp:
+        __ossys_shared_read(g_table, g_slot + kBuffer, fp, kFp);
+        LoadFp(m, fp);
+        SetWord(g_slot + kResult, 0);
+        break;
+      case kAuxv:
+        SetWord(g_slot + kResult, Auxv(m));
+        break;
       case kCont:
       case kSyscall:
+      case kSingleStep:
         g_mode = command;
         sig = Word(g_slot + kSig);
+        TakeRegisters(m, kind);
         going = true;
         break;
       case kDetach:
         sig = Word(g_slot + kSig);
+        TakeRegisters(m, kind);
         Free(g_slot);
         Released();
         going = true;
@@ -363,6 +525,8 @@ static int Stop(struct Machine *m, int kind, int status, int code, i64 fault, u6
   --m->sysdepth;
   CollectPageLocks(m);
   m->insyscall = was;
+  // (A step is taken where the instruction loop looks at m->attention.)
+  if (g_ptraced && g_mode == kSingleStep) atomic_store_explicit(&m->attention, true, memory_order_release);
   return sig;
 }
 
@@ -376,6 +540,23 @@ static int SignalStatus(int sig) {
 
 static int EventStatus(int event) {
   return (SIGTRAP_LINUX | event << 8) << 8 | 0x7f;
+}
+
+// Between two instructions, with m->attention set and no signal to deliver (CheckForSignals): a tracee told to step
+// runs one instruction as the interpreter does, never translated code, and stops with SIGTRAP. An instruction that
+// faults stops with its signal instead (it leaves by HaltMachine). Whether it stepped.
+bool PtraceStep(struct Machine *m) {
+  int sig;
+  if (g_mode != kSingleStep || !Traced(m)) return false;
+  JitlessDispatch(m, 0, 0, 0);
+  if (!g_ptraced || g_mode != kSingleStep) return true;  // (the instruction was a system call that stopped, or let go)
+  if ((sig = Stop(m, kNone, SignalStatus(SIGTRAP_LINUX), kTrapTrace, 0, Get64(m->ax), -1))) EnqueueSignal(m, sig);
+  return true;
+}
+
+// Where the program's auxiliary vector is on its stack, noted at its start (argv.c) for Auxv.
+void PtraceAuxv(i64 at) {
+  g_auxv = at;
 }
 
 // A system call's stop, if the tracer asked for them (PTRACE_SYSCALL).
@@ -508,6 +689,8 @@ void PtraceExit(struct Machine *m, int status) {
   SetWord(g_slot + kState, kExited);
   ossys_shared_add32(g_table, kEvents, 1);
   Wake(kEvents);
+  // (OSSys tells the parent; a tracer that is not the parent is told here.)
+  if (g_tracer != getppid()) kill(g_tracer, SIGCHLD);
 }
 
 // Around the exec of a program that is not a Linux program: Blink is replaced, and the trace ends there. (If the
@@ -577,6 +760,38 @@ static int ReadTracee(int s, i64 addr, u8 *buf, u32 len) {
   return n;
 }
 
+// Writes `len` bytes (kData at most) at `addr` of the tracee's memory: 0, or -1.
+static int WriteTracee(int s, i64 addr, const u8 *buf, u32 len) {
+  SetLong(s + kAddress, addr);
+  SetWord(s + kLength, (int)len);
+  __ossys_shared_write(g_table, s + kBuffer, buf, len);
+  return Ask(s, kPoke);
+}
+
+// The registers of slot `s` written by the tracer: the tracee takes them when it goes on.
+static void SetRegisters(int s, const u8 *regs, u32 off, u32 len) {
+  __ossys_shared_write(g_table, s + kRegisters + off, regs, len);
+  SetWord(s + kChanged, 1);
+}
+
+// PTRACE_GETFPREGS and PTRACE_SETFPREGS, and the NT_PRFPREG set: up to `len` bytes of the FXSAVE image at `addr` in
+// the tracer. A shorter write leaves the rest as it was.
+static i64 GetFp(struct Machine *m, int s, i64 addr, u64 len) {
+  u8 fp[kFp];
+  if (Ask(s, kGetFp) == -1) return -1;
+  __ossys_shared_read(g_table, s + kBuffer, fp, kFp);
+  return CopyToUserWrite(m, addr, fp, MIN(len, kFp));
+}
+
+static i64 SetFp(struct Machine *m, int s, i64 addr, u64 len) {
+  u8 fp[kFp];
+  if (Ask(s, kGetFp) == -1) return -1;
+  __ossys_shared_read(g_table, s + kBuffer, fp, kFp);
+  if (CopyFromUserRead(m, fp, addr, MIN(len, kFp)) == -1) return -1;
+  __ossys_shared_write(g_table, s + kBuffer, fp, kFp);
+  return Ask(s, kSetFp);
+}
+
 // What PTRACE_GET_SYSCALL_INFO says of the stop: struct ptrace_syscall_info in `info`, and its length.
 static int SyscallInfo(int s, u8 info[88]) {
   u8 r[kRegs];
@@ -628,8 +843,45 @@ i64 SysPtrace(struct Machine *m, i64 request, i64 pid, i64 addr, i64 data) {
         return -1;
       }
       return CopyToUserWrite(m, data, buf, 8);
+    case kPokeText:
+    case kPokeData:
+      Write64(buf, data);
+      if (WriteTracee(s, addr, buf, 8) == -1) {
+        errno = EIO;
+        return -1;
+      }
+      return 0;
+    case kPeekUser:
+    case kPokeUser:
+      // (struct user: the registers, then what describes a core file, of which nothing is kept, then the debug
+      // registers, which are words here and stop nothing: one that would enable a breakpoint is refused.)
+      if ((addr & 7) || addr < 0 || addr >= kUserSize) {
+        errno = EIO;
+        return -1;
+      }
+      if (request == kPeekUser) {
+        memset(buf, 0, 8);
+        if (addr < kRegs) __ossys_shared_read(g_table, s + kRegisters + (int)addr, buf, 8);
+        else if (addr >= kUserDebug) __ossys_shared_read(g_table, s + kDebug + (int)(addr - kUserDebug), buf, 8);
+        return CopyToUserWrite(m, data, buf, 8);
+      }
+      Write64(buf, data);
+      if (addr < kRegs) {
+        SetRegisters(s, buf, (u32)addr, 8);
+      } else if (addr >= kUserDebug) {
+        if (addr == kUserDebug + 7 * 8 && (data & 255)) {
+          errno = EIO;
+          return -1;
+        }
+        __ossys_shared_write(g_table, s + kDebug + (int)(addr - kUserDebug), buf, 8);
+      } else {
+        errno = EIO;
+        return -1;
+      }
+      return 0;
     case kCont:
     case kSyscall:
+    case kSingleStep:
     case kDetach:
       if (data < 0 || data > 64) {
         errno = EIO;
@@ -643,12 +895,30 @@ i64 SysPtrace(struct Machine *m, i64 request, i64 pid, i64 addr, i64 data) {
     case kGetRegs:
       __ossys_shared_read(g_table, s + kRegisters, regs, kRegs);
       return CopyToUserWrite(m, data, regs, kRegs);
+    case kSetRegs:
+      if (CopyFromUserRead(m, regs, data, kRegs) == -1) return -1;
+      SetRegisters(s, regs, 0, kRegs);
+      return 0;
+    case kGetFpRegs:
+      return GetFp(m, s, data, kFp);
+    case kSetFpRegs:
+      return SetFp(m, s, data, kFp);
     case kGetRegSet:
-      if (addr != 1) return einval();  // NT_PRSTATUS alone
+    case kSetRegSet:
+      // (NT_PRSTATUS and NT_PRFPREG; not the extended state, without which a debugger shows the SSE registers and
+      // not the upper halves of AVX's.)
+      if (addr != kSetGeneral && addr != kSetFloating) return einval();
       if (CopyFromUserRead(m, iov, data, 16) == -1) return -1;
-      len = MIN(Read64(iov + 8), kRegs);
-      __ossys_shared_read(g_table, s + kRegisters, regs, kRegs);
-      if (CopyToUserWrite(m, Read64(iov), regs, len) == -1) return -1;
+      len = MIN(Read64(iov + 8), addr == kSetGeneral ? kRegs : kFp);
+      if (addr == kSetFloating) {
+        if ((request == kGetRegSet ? GetFp : SetFp)(m, s, Read64(iov), len) == -1) return -1;
+      } else if (request == kGetRegSet) {
+        __ossys_shared_read(g_table, s + kRegisters, regs, kRegs);
+        if (CopyToUserWrite(m, Read64(iov), regs, len) == -1) return -1;
+      } else {
+        if (CopyFromUserRead(m, regs, Read64(iov), len) == -1) return -1;
+        SetRegisters(s, regs, 0, (u32)len);
+      }
       Write64(iov + 8, len);
       return CopyToUserWrite(m, data, iov, 16);
     case kSetOptions:
@@ -710,6 +980,29 @@ i64 SysProcessVmReadv(struct Machine *m, i32 pid, i64 liov, u64 lcnt, i64 riov, 
     }
   }
   return total;
+}
+
+// An open of a path under /proc that OSSys has not: /proc/<pid>/auxv of this process's stopped tracee is a file of
+// the tracee's auxiliary vector (a temporary file, unlinked: a debugger seeks in it). The descriptor, or -1 (ENOENT).
+int PtraceOpen(struct Machine *m, const char *path) {
+  static _Atomic(int) count;
+  u8 buf[kData];
+  char name[64];
+  const char *p;
+  int s, n, fd, pid = 0;
+  for (p = path + 6; '0' <= *p && *p <= '9' && pid < 100000000; ++p) pid = pid * 10 + (*p - '0');
+  if (!atomic_load(&g_tracing) || p == path + 6 || strcmp(p, "/auxv")) return enoent();
+  if (!Open() || (s = Find(pid)) < 0 || Word(s + kState) != kStopped || Ask(s, kAuxv) == -1) return enoent();
+  n = Word(s + kLength);
+  __ossys_shared_read(g_table, s + kBuffer, buf, n);
+  snprintf(name, sizeof(name), "/tmp/.blink-auxv-%d-%d", m->system->pid, atomic_fetch_add(&count, 1));
+  if ((fd = open(name, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) == -1) return enoent();
+  unlink(name);
+  if (write(fd, buf, n) != n || lseek(fd, 0, SEEK_SET)) {
+    close(fd);
+    return enoent();
+  }
+  return fd;
 }
 
 static bool Wanted(int want, int pid) {
@@ -781,14 +1074,15 @@ int PtraceWait(struct Machine *m, int pid, int *wstatus, int options, struct rus
       }
     }
     if (options & WNOHANG) return 0;
+    // (After the table was looked at: the SIGCHLD that comes with a tracee's stop finds the stop reported.)
+    if ((m->signals & ~m->sigmask) && CheckInterrupt(m, true)) {
+      errno = EINTR;
+      return -1;
+    }
     if (!Wait(kEvents, seen, idle < 50 ? 1 : 20) || errno == EAGAIN) {
       idle = 0;
     } else {
       ++idle;
-    }
-    if ((m->signals & ~m->sigmask) && CheckInterrupt(m, true)) {
-      errno = EINTR;
-      return -1;
     }
   }
 }

@@ -27,4 +27,9 @@ void PtraceForked(struct Machine *, u64);
 void PtraceExec(struct Machine *);
 void PtraceExit(struct Machine *, int);
 void PtraceLeaving(bool);
+// Stage 2, what a debugger asks.
+bool PtraceStep(struct Machine *);
+void PtraceAuxv(i64);
+void PtraceDefault(int);
+int PtraceOpen(struct Machine *, const char *);
 #endif
