@@ -1,7 +1,7 @@
 // Dynamic linking on the whole stack in Node: dltest and
 // dltest-threads (programs/posix) load the libraries built from programs/posix/dl, through fork,
 // longjmp and threads; Python imports an extension module (fixtures/spam.c) built here, and NumPy,
-// matplotlib and pandas, C and C++ modules with libc++.so.
+// matplotlib and pandas, C and C++ modules with libc++.so; SymPy, SciPy (on libopenblas.so) and scikit-learn.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -167,4 +167,108 @@ print(f"info import pandas took {took * 1000:.0f} ms")
       "3.1.2 (6, 3) {'n': [3, 2, 1], 'total': [10, 7, 4], 'mean': [2.8333333333333335, 3.0, 3.5]}\n[1, 5, 9] 2026-07-01 00:00:00+01:00\n['alpha', 'beta', 'alpha', nan] 1\nTrue ['k,v,w', 'a,1,0.5']\n",
     );
   }, 120_000);
+});
+
+const sitePackage = (name: string) => existsSync(new URL(`${pythonLib}/site-packages/${name}/`, pythonOut));
+
+describe("SymPy, SciPy and scikit-learn in /bin/python (toolchains/ports/sympy, scipy with openblas, and scikit-learn)", () => {
+  let s: Stack;
+  beforeAll(async () => {
+    s = await bootStack(pythonFiles({}, { sci: true }));
+  }, 120_000);
+  const python = async (name: string, script: string): Promise<string> => {
+    const f = await s.root.openAtAsync(`tmp/${name}.py`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(new TextEncoder().encode(script));
+    await f.value.dropAsync();
+    const out = await s.run(`/bin/python /tmp/${name}.py`, 240_000);
+    console.log(out.split("\n").find((l) => l.startsWith("info ")));
+    return verdict(out).join("\n");
+  };
+
+  it.skipIf(!sitePackage("sympy"))("SymPy integrates and solves", async () => {
+    const out = await python("sy", `
+import time
+t = time.perf_counter()
+import sympy
+took = time.perf_counter() - t
+from sympy import symbols, integrate, solve, sin, exp, oo, Rational, pi, diff
+x = symbols("x")
+print(sympy.__version__, integrate(sin(x) ** 2, x), integrate(exp(-x ** 2), (x, -oo, oo)), solve(x ** 2 - 5 * x + 6, x))
+print(diff(x ** 3 * sin(x), x), Rational(1, 3) + Rational(1, 6), sympy.N(pi, 30))
+print(f"info import sympy took {took * 1000:.0f} ms")
+`);
+    expect(out).toBe("1.14.0 x/2 - sin(x)*cos(x)/2 sqrt(pi) [2, 3]\nx**3*cos(x) + 3*x**2*sin(x) 1/2 3.14159265358979323846264338328\n");
+  }, 240_000);
+
+  it.skipIf(!sitePackage("scipy"))("SciPy solves and factorizes with LAPACK, minimizes, integrates, transforms, and knows sparse matrices, special functions and distributions", async () => {
+    const out = await python("sp", `
+import time
+t = time.perf_counter()
+import scipy
+took = time.perf_counter() - t
+t = time.perf_counter()
+import scipy.linalg
+took_linalg = time.perf_counter() - t
+import numpy as np
+from scipy import linalg, optimize, integrate, fft, sparse, special, stats
+from scipy.sparse.linalg import spsolve
+close = lambda a, b: bool(np.allclose(a, b, atol=1e-6))
+print(scipy.__version__, close(linalg.solve([[3.0, 1], [1, 2]], [9.0, 8]), [2, 3]), close(linalg.eigvalsh([[2.0, 1], [1, 2]]), [1, 3]))
+# Each LAPACK precision, and the routines that take character arguments and callbacks (schur with a sort).
+rng = np.random.default_rng(1)
+ok = []
+for dt in (np.float32, np.float64, np.complex64, np.complex128):
+    a = rng.standard_normal((12, 12)).astype(dt)
+    if np.iscomplexobj(a): a = a + 1j * rng.standard_normal((12, 12)).astype(dt)
+    tol = dict(atol=1e-3) if dt in (np.float32, np.complex64) else dict(atol=1e-9)
+    u, sv, vh = linalg.svd(a); q, r = linalg.qr(a); T, Z, sdim = linalg.schur(a, output="complex", sort="lhp"); x = linalg.lstsq(a, a[:, :2])[0]
+    ok.append(np.allclose((u * sv) @ vh, a, **tol) and np.allclose(q @ r, a, **tol) and np.allclose(Z @ T @ Z.conj().T, a, **tol) and np.allclose(a @ x, a[:, :2], **tol) and np.allclose(linalg.inv(a) @ a, np.eye(12), **tol))
+print(ok, linalg.lapack.ilaver(), float(linalg.blas.ddot([1.0, 2], [3.0, 4])), complex(linalg.blas.zdotc([1j, 2], [1j, 2])))
+m = optimize.minimize(lambda v: (v[0] - 1) ** 2 + (v[1] + 2) ** 2, [0.0, 0.0])
+lp = optimize.linprog([-1, -2], A_ub=[[1, 1]], b_ub=[4], bounds=[(0, 1), (0, 3)])
+print(close(m.x, [1, -2]), close(lp.x, [1, 3]), close(integrate.quad(lambda v: 4 / (1 + v * v), 0, 1)[0], np.pi), close(integrate.solve_ivp(lambda t, y: -y, (0, 1), [1.0], rtol=1e-9, atol=1e-9).y[0, -1], np.exp(-1)))
+A = sparse.csr_array([[4.0, 1, 0], [1, 4, 1], [0, 1, 4]])
+print(close(fft.ifft(fft.fft([1.0, 2, 3, 4])).real, [1, 2, 3, 4]), fft.fft([1.0, 0, 0, 0]).real.tolist(), A.nnz, close(A @ spsolve(A.tocsc(), np.array([1.0, 2, 3])), [1, 2, 3]))
+print(close(special.gamma(5), 24), close(special.erf(1), 0.8427007929), close(special.jv(0, 1), 0.7651976866), close(stats.norm.cdf(1.96), 0.9750021049), close(stats.norm.ppf(0.975), 1.959963985), close(stats.t.sf(2.0, 10), 0.0366939804))
+try:
+    import scipy.odr
+except ModuleNotFoundError:
+    print("no scipy.odr")
+print(f"info import scipy took {took * 1000:.0f} ms, scipy.linalg {took_linalg * 1000:.0f} ms more")
+`);
+    expect(out).toBe(
+      "1.18.1 True True\n[True, True, True, True] (3, 12, 0) 11.0 (5+0j)\nTrue True True True\nTrue [1.0, 1.0, 1.0, 1.0] 7 True\nTrue True True True True True\nno scipy.odr\n",
+    );
+  }, 240_000);
+
+  it.skipIf(!sitePackage("sklearn"))("scikit-learn fits and predicts with a linear model, a forest, boosted trees and a pipeline; joblib runs threads and processes", async () => {
+    const out = await python("sk", `
+import os, time
+def pid(i): return os.getpid()
+def main():
+    t = time.perf_counter()
+    import sklearn
+    took = time.perf_counter() - t
+    import numpy as np, joblib, threadpoolctl
+    from sklearn.linear_model import LogisticRegression, LinearRegression
+    from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
+    from sklearn.cluster import KMeans
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score
+    rng = np.random.default_rng(0)
+    X = np.r_[rng.normal(0, 0.5, (40, 2)), rng.normal(3, 0.5, (40, 2))]; y = np.r_[np.zeros(40), np.ones(40)].astype(int)
+    print(sklearn.__version__)
+    for est in (LogisticRegression(), RandomForestClassifier(n_estimators=10, n_jobs=2, random_state=0), HistGradientBoostingClassifier(max_iter=10), make_pipeline(StandardScaler(), LogisticRegression())):
+        print(type(est).__name__, est.fit(X, y).score(X, y), est.predict([[0, 0], [3, 3]]).tolist())
+    print(LinearRegression().fit([[0.0], [1], [2]], [1.0, 3, 5]).coef_.round(6).tolist(), sorted(KMeans(2, n_init=2, random_state=0).fit(X).cluster_centers_.sum(1).round().tolist()), cross_val_score(LogisticRegression(), X, y, cv=4).tolist())
+    print(threadpoolctl.threadpool_info(), len(set(joblib.Parallel(n_jobs=2, backend="threading")(joblib.delayed(pid)(i) for i in range(4)))), len(set(joblib.Parallel(n_jobs=2, backend="loky")(joblib.delayed(pid)(i) for i in range(4))) - {os.getpid()}) > 0)
+    print(f"info import sklearn took {took * 1000:.0f} ms")
+if __name__ == "__main__": main()
+`);
+    expect(out).toBe(
+      "1.10.0\nLogisticRegression 1.0 [0, 1]\nRandomForestClassifier 1.0 [0, 1]\nHistGradientBoostingClassifier 1.0 [0, 1]\nPipeline 1.0 [0, 1]\n[2.0] [0.0, 6.0] [1.0, 1.0, 1.0, 1.0]\n[] 1 True\n",
+    );
+  }, 240_000);
 });

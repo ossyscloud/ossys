@@ -1,0 +1,200 @@
+--- a/scipy/_lib/_ccallback_c.pyx
++++ b/scipy/_lib/_ccallback_c.pyx
+@@ -201,19 +201,24 @@
+     return sin(x)
+ 
+ 
+-# Ctypes declarations of the callables above
+-import ctypes
++# Ctypes declarations of the callables above (where there is a ctypes)
++try:
++    import ctypes
++except ImportError:
++    ctypes = None
++
++if ctypes is not None:
++
++    plus1_t = ctypes.CFUNCTYPE(ctypes.c_double, ctypes.c_double, ctypes.POINTER(ctypes.c_int), ctypes.c_void_p)
++    plus1_ctypes = ctypes.cast(<size_t>&plus1_cython, plus1_t)
++
++    plus1b_t = ctypes.CFUNCTYPE(ctypes.c_double, ctypes.c_double, ctypes.c_double,
++                                ctypes.POINTER(ctypes.c_int), ctypes.c_void_p)
++    plus1b_ctypes = ctypes.cast(<size_t>&plus1b_cython, plus1b_t)
++
++    plus1bc_t = ctypes.CFUNCTYPE(ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
++                                ctypes.POINTER(ctypes.c_int), ctypes.c_void_p)
++    plus1bc_ctypes = ctypes.cast(<size_t>&plus1bc_cython, plus1bc_t)
+ 
+-plus1_t = ctypes.CFUNCTYPE(ctypes.c_double, ctypes.c_double, ctypes.POINTER(ctypes.c_int), ctypes.c_void_p)
+-plus1_ctypes = ctypes.cast(<size_t>&plus1_cython, plus1_t)
+-
+-plus1b_t = ctypes.CFUNCTYPE(ctypes.c_double, ctypes.c_double, ctypes.c_double,
+-                            ctypes.POINTER(ctypes.c_int), ctypes.c_void_p)
+-plus1b_ctypes = ctypes.cast(<size_t>&plus1b_cython, plus1b_t)
+-
+-plus1bc_t = ctypes.CFUNCTYPE(ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_double,
+-                            ctypes.POINTER(ctypes.c_int), ctypes.c_void_p)
+-plus1bc_ctypes = ctypes.cast(<size_t>&plus1bc_cython, plus1bc_t)
+-
+-sine_t = ctypes.CFUNCTYPE(ctypes.c_double, ctypes.c_double, ctypes.c_void_p)
+-sine_ctypes = ctypes.cast(<size_t>&sine, sine_t)
++    sine_t = ctypes.CFUNCTYPE(ctypes.c_double, ctypes.c_double, ctypes.c_void_p)
++    sine_ctypes = ctypes.cast(<size_t>&sine, sine_t)
+--- a/scipy/_lib/_ccallback.py
++++ b/scipy/_lib/_ccallback.py
+@@ -1,8 +1,14 @@
+ from . import _ccallback_c
+ 
+-import ctypes
++try:
++    import ctypes
++    PyCFuncPtr = ctypes.CFUNCTYPE(ctypes.c_void_p).__bases__[0]
++except ImportError:
++    # (A Python without ctypes: nothing is a ctypes function or pointer.)
++    ctypes = None
+ 
+-PyCFuncPtr = ctypes.CFUNCTYPE(ctypes.c_void_p).__bases__[0]
++    class PyCFuncPtr:
++        pass
+ 
+ ffi = None
+ 
+@@ -168,7 +174,7 @@
+             raise ValueError("Given input is not a callable or a "
+                              "low-level callable (pycapsule/ctypes/cffi)")
+ 
+-        if isinstance(user_data, ctypes.c_void_p):
++        if ctypes is not None and isinstance(user_data, ctypes.c_void_p):
+             context = _get_ctypes_data(user_data)
+         elif isinstance(user_data, CData):
+             context = _get_cffi_data(user_data)
+--- a/scipy/stats/_continuous_distns.py
++++ b/scipy/stats/_continuous_distns.py
+@@ -5,7 +5,6 @@
+ import warnings
+ from collections.abc import Iterable
+ from functools import wraps, cached_property
+-import ctypes
+ import operator
+ 
+ import numpy as np
+@@ -4141,6 +4140,7 @@
+         This is a private function used by _cdf() and _sf() only; either x0
+         will be -inf or x1 will be inf.
+         """
++        import ctypes
+         user_data = np.array([p, a, b], float).ctypes.data_as(ctypes.c_void_p)
+         llc = LowLevelCallable.from_cython(_stats, '_genhyperbolic_pdf',
+                                            user_data)
+@@ -5246,6 +5246,7 @@
+         _a, _b = self._get_support(p, b)
+ 
+         def _cdf_single(x, p, b):
++            import ctypes
+             user_data = np.array([p, b], float).ctypes.data_as(ctypes.c_void_p)
+             llc = LowLevelCallable.from_cython(_stats, '_geninvgauss_pdf',
+                                                user_data)
+@@ -12399,6 +12400,7 @@
+         def _single_moment(K, k, df):
+             log_const = _stats._studentized_range_pdf_logconst(k, df)
+             arg = [K, k, df, log_const]
++            import ctypes
+             usr_data = np.array(arg, float).ctypes.data_as(ctypes.c_void_p)
+ 
+             llc = LowLevelCallable.from_cython(_stats, cython_symbol, usr_data)
+@@ -12420,12 +12422,14 @@
+                 cython_symbol = '_studentized_range_pdf'
+                 log_const = _stats._studentized_range_pdf_logconst(k, df)
+                 arg = [q, k, df, log_const]
++                import ctypes
+                 usr_data = np.array(arg, float).ctypes.data_as(ctypes.c_void_p)
+                 ranges = [(-np.inf, np.inf), (0, np.inf)]
+ 
+             else:
+                 cython_symbol = '_studentized_range_pdf_asymptotic'
+                 arg = [q, k]
++                import ctypes
+                 usr_data = np.array(arg, float).ctypes.data_as(ctypes.c_void_p)
+                 ranges = [(-np.inf, np.inf)]
+ 
+@@ -12447,12 +12451,14 @@
+                 cython_symbol = '_studentized_range_cdf'
+                 log_const = _stats._studentized_range_cdf_logconst(k, df)
+                 arg = [q, k, df, log_const]
++                import ctypes
+                 usr_data = np.array(arg, float).ctypes.data_as(ctypes.c_void_p)
+                 ranges = [(-np.inf, np.inf), (0, np.inf)]
+ 
+             else:
+                 cython_symbol = '_studentized_range_cdf_asymptotic'
+                 arg = [q, k]
++                import ctypes
+                 usr_data = np.array(arg, float).ctypes.data_as(ctypes.c_void_p)
+                 ranges = [(-np.inf, np.inf)]
+ 
+--- a/scipy/io/arff/_arffread.py
++++ b/scipy/io/arff/_arffread.py
+@@ -5,7 +5,7 @@
+ import numpy as np
+ 
+ import csv
+-import ctypes
++import struct
+ 
+ """A module to read arff files."""
+ 
+@@ -482,7 +482,7 @@
+ 
+     # This can not be done in a per reader basis, and relational fields
+     # can be HUGE
+-    csv.field_size_limit(int(ctypes.c_ulong(-1).value // 2))
++    csv.field_size_limit(((1 << 8 * struct.calcsize("L")) - 1) // 2)
+ 
+     # Remove the line end if any
+     if line[-1] == '\n':
+--- a/scipy/integrate/__quadpack.h
++++ b/scipy/integrate/__quadpack.h
+@@ -131,28 +131,35 @@
+ init_callback(ccallback_t *callback, PyObject *func, PyObject *extra_arguments)
+ {
+     static PyObject *cfuncptr_type = NULL;
++    static int no_ctypes = 0;
+ 
+     int ret;
+     int ndim;
+     int flags = CCALLBACK_OBTAIN;
+     ccallback_signature_t *signatures = quadpack_call_signatures;
+ 
+-    if (cfuncptr_type == NULL) {
++    if (cfuncptr_type == NULL && !no_ctypes) {
+         PyObject *module;
+ 
+         module = PyImport_ImportModule("ctypes");
+         if (module == NULL) {
+-            return -1;
++            if (!PyErr_ExceptionMatches(PyExc_ImportError)) {
++                return -1;
++            }
++            /* A Python without ctypes: nothing is a ctypes function. */
++            PyErr_Clear();
++            no_ctypes = 1;
+         }
+-
+-        cfuncptr_type = PyObject_GetAttrString(module, "_CFuncPtr");
+-        Py_DECREF(module);
+-        if (cfuncptr_type == NULL) {
+-            return -1;
++        else {
++            cfuncptr_type = PyObject_GetAttrString(module, "_CFuncPtr");
++            Py_DECREF(module);
++            if (cfuncptr_type == NULL) {
++                return -1;
++            }
+         }
+     }
+ 
+-    if (PyObject_TypeCheck(func, (PyTypeObject *)cfuncptr_type)) {
++    if (cfuncptr_type != NULL && PyObject_TypeCheck(func, (PyTypeObject *)cfuncptr_type)) {
+         /* Legacy support --- ctypes objects can be passed in as-is */
+         flags |= CCALLBACK_PARSE;
+         signatures = quadpack_call_legacy_signatures;

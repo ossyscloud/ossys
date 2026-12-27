@@ -1,0 +1,67 @@
+--- a/threadpoolctl.py
++++ b/threadpoolctl.py
+@@ -14,7 +14,11 @@
+ 
+ from __future__ import annotations
+ 
+-import ctypes
++try:
++    import ctypes
++except ImportError:
++    # (A Python without ctypes: no loaded library can be asked anything, so none is listed.)
++    ctypes = None
+ import itertools
+ import os
+ import re
+@@ -88,8 +92,9 @@
+ 
+ # Structure to cast the info on dynamically loaded library. See
+ # https://linux.die.net/man/3/dl_iterate_phdr for more details.
+-_SYSTEM_UINT = ctypes.c_uint64 if sys.maxsize > 2**32 else ctypes.c_uint32
+-_SYSTEM_UINT_HALF = ctypes.c_uint32 if sys.maxsize > 2**32 else ctypes.c_uint16
++if ctypes is not None:
++    _SYSTEM_UINT = ctypes.c_uint64 if sys.maxsize > 2**32 else ctypes.c_uint32
++    _SYSTEM_UINT_HALF = ctypes.c_uint32 if sys.maxsize > 2**32 else ctypes.c_uint16
+ 
+ 
+ _HAS_PROCFS = (
+@@ -100,20 +105,22 @@
+ )
+ 
+ 
+-class _dl_phdr_info(ctypes.Structure):
+-    _fields_ = [
+-        ("dlpi_addr", _SYSTEM_UINT),  # Base address of object
+-        ("dlpi_name", ctypes.c_char_p),  # path to the library
+-        ("dlpi_phdr", ctypes.c_void_p),  # pointer on dlpi_headers
+-        ("dlpi_phnum", _SYSTEM_UINT_HALF),  # number of elements in dlpi_phdr
+-    ]
++if ctypes is not None:
++
++    class _dl_phdr_info(ctypes.Structure):
++        _fields_ = [
++            ("dlpi_addr", _SYSTEM_UINT),  # Base address of object
++            ("dlpi_name", ctypes.c_char_p),  # path to the library
++            ("dlpi_phdr", ctypes.c_void_p),  # pointer on dlpi_headers
++            ("dlpi_phnum", _SYSTEM_UINT_HALF),  # number of elements in dlpi_phdr
++        ]
+ 
+ 
+ # The RTLD_NOLOAD flag for loading shared libraries is not defined on Windows.
+ try:
+     _RTLD_NOLOAD = os.RTLD_NOLOAD
+ except AttributeError:
+-    _RTLD_NOLOAD = ctypes.DEFAULT_MODE
++    _RTLD_NOLOAD = ctypes.DEFAULT_MODE if ctypes is not None else 0
+ 
+ 
+ # What scope does the API affect?
+@@ -1514,6 +1521,8 @@
+ 
+     def _load_libraries(self):
+         """Loop through loaded shared libraries and store the supported ones"""
++        if ctypes is None:
++            return
+         # On glibc 2.39 and earlier, dl_iterate_phdr has an internal lock, and
+         # that plus calling back into Python and the need to (re)acquire the
+         # GIL can result in deadlocks.

@@ -157,6 +157,7 @@ Source code page; a recipe missing from it stops that recipe.
     ninja             Apache-2.0
     npm               Artistic-2.0; bundled packages their own
     numpy             BSD-3-Clause; bundled: their own; Cython, used only while building: Apache-2.0
+    openblas          BSD-3-Clause; LAPACK in it: BSD-3-Clause-style (its LICENSE.LAPACK); changed by the recipe
     openmp            Apache-2.0 WITH LLVM-exception
     openssh           OpenSSH (BSD-style)
     openssl           Apache-2.0
@@ -169,6 +170,8 @@ Source code page; a recipe missing from it stops that recipe.
     python-sci        PSF-2.0 and the terms its LICENSE lists
     qpdf              Apache-2.0
     quickjs           MIT
+    scikit-learn      BSD-3-Clause; joblib, cloudpickle, threadpoolctl: BSD-3-Clause; narwhals: MIT
+    scipy             BSD-3-Clause; bundled: their own (its LICENSES_bundled.txt: BSD, MIT, BSL-1.0, Qhull, Apache-2.0 WITH LLVM-exception)
     scrapyard         BSD-3-Clause (OSSys's own)
     sdl2              Zlib
     sdl2-gfx          Zlib
@@ -179,6 +182,7 @@ Source code page; a recipe missing from it stops that recipe.
     sjlj-libs         libpng-2.0; FTL OR GPL-2.0-or-later
     speexdsp          BSD-3-Clause
     sqlite            public domain
+    sympy             BSD-3-Clause; mpmath: BSD-3-Clause
     tmux              ISC; ncurses X11-style (MIT)
     tunneld           BSD-3-Clause (OSSys's own, with lwIP and wireguard-lwip, modified); RFC 7693's BLAKE2s BSD-2-Clause; Monocypher CC0-1.0 OR BSD-2-Clause
     twm               MIT/X11; byacc, used only while building: public domain

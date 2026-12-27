@@ -21,6 +21,7 @@ Not yet released. This section is not shown on the public page.
 - WebDog: YouTube's own pages show their contents (their player does not play yet).
 - WebDog: sliders and bars that pages draw can be clicked and dragged (YouTube's progress bar among them); Home and End reach the page; YouTube's Shorts, live and nocookie addresses open the player page.
 - pandas 3.1 in the built-in Python, beside NumPy and matplotlib.
+- SciPy 1.18, scikit-learn 1.10 and SymPy 1.14 in the built-in Python: linear algebra, optimization, integration, statistics, sparse matrices, machine learning and symbolic mathematics, with nothing to download first. They are fetched only when a program imports them.
 - Find: search files by name and by contents. A new application in Apps ▸ Utilities, and Find on a directory viewer's menu opens it on that directory. Where your files are kept outside the browser (Dropbox, a host folder and the like), a search of contents says how much it would read and asks first.
 - WebDog: subgrid layout, `::part()` styling, and script animations that build on one another.
 - A BBC Micro, with your own ROMs (`!BBCMicro`): a start, as far as BASIC's prompt.

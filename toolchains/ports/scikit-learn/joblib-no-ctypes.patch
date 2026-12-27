@@ -1,0 +1,22 @@
+--- a/joblib/externals/loky/backend/context.py
++++ b/joblib/externals/loky/backend/context.py
+@@ -9,7 +9,6 @@
+ #    used with multiprocessing.set_start_method
+ #  * Implement a CFS-aware amd physical-core aware cpu_count function.
+ #
+-import ctypes
+ import math
+ import multiprocessing as mp
+ import os
+@@ -18,7 +17,10 @@
+ import traceback
+ import warnings
+ 
+-from ctypes import wintypes
++# (ctypes is used on Windows alone, to count processor cores.)
++if sys.platform == "win32":
++    import ctypes
++    from ctypes import wintypes
+ from multiprocessing import get_context as mp_get_context
+ from multiprocessing.context import BaseContext
+ from concurrent.futures.process import _MAX_WINDOWS_WORKERS

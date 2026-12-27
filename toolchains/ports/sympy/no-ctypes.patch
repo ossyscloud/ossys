@@ -1,0 +1,19 @@
+--- a/sympy/external/gmpy.py
++++ b/sympy/external/gmpy.py
+@@ -1,6 +1,6 @@
+ from __future__ import annotations
+ import os
+-from ctypes import c_long, sizeof
++from struct import calcsize
+ from functools import reduce
+ from typing import Type
+ from warnings import warn
+@@ -184,7 +184,7 @@
+ # In gmpy2 and flint, there are functions that take a long (or unsigned long)
+ # argument. That is, it is not possible to input a value larger than that.
+ #
+-LONG_MAX = (1 << (8*sizeof(c_long) - 1)) - 1
++LONG_MAX = (1 << (8*calcsize("l") - 1)) - 1
+ 
+ #
+ # Type checkers are confused by what SYMPY_INTS is. There may be a better type

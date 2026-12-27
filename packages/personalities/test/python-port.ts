@@ -21,9 +21,13 @@ export const pythonLib = pythonBuilt
 /** Large optional trees under usr/ that no Python test wants: with them the tests' 1 GiB root fills (LibreOffice alone is over 200 MB). */
 const LEFT_OUT = new Set(["usr/libexec/libreoffice", "usr/systems"]);
 
+/** SciPy, scikit-learn and SymPy (about 160 MiB as files): only for the tests that ask (`pythonFiles(files, { sci: true })`). */
+const SCI = new Set(["scipy", "sklearn", "sympy", "mpmath"].map((n) => `${pythonLib}/site-packages/${n}`));
+let sci = false;
+
 function tree(dir: URL, prefix: string, files: Record<string, URL>, only: (name: string) => boolean = () => true) {
   for (const name of readdirSync(dir)) {
-    if (LEFT_OUT.has(`${prefix}/${name}`)) continue;
+    if (LEFT_OUT.has(`${prefix}/${name}`) || (!sci && SCI.has(`${prefix}/${name}`))) continue;
     const url = new URL(name, dir);
     if (statSync(url).isDirectory()) tree(new URL(`${name}/`, dir), `${prefix}/${name}`, files, only);
     else if (only(name)) files[`${prefix}/${name}`] = url;
@@ -31,9 +35,11 @@ function tree(dir: URL, prefix: string, files: Record<string, URL>, only: (name:
 }
 
 /** Adds the port's files to `files` (paths in the tree to the files to install there) and returns it. */
-export function pythonFiles(files: Record<string, URL> = {}): Record<string, URL> {
+export function pythonFiles(files: Record<string, URL> = {}, options: { sci?: boolean } = {}): Record<string, URL> {
   files["bin/python"] = new URL("bin/python", pythonOut);
+  sci = options.sci === true;
   tree(new URL("usr/", pythonOut), "usr", files);
+  sci = false;
   const image = new URL(`../../image/root/${pythonLib}/`, import.meta.url);
   if (existsSync(image)) tree(image, pythonLib, files);
   tree(new URL("../../python/ossys/", import.meta.url), `${pythonLib}/site-packages/ossys`, files, (n) => n.endsWith(".py"));

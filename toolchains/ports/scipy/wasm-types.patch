@@ -1,0 +1,172 @@
+--- a/scipy/linalg/src/_common_array_utils.hh
++++ b/scipy/linalg/src/_common_array_utils.hh
+@@ -15,38 +15,38 @@
+ extern "C" {
+ 
+ /* ?GETRF */
+-CBLAS_INT
++void
+ BLAS_FUNC(sgetrf)(CBLAS_INT *m, CBLAS_INT *n, float a[], CBLAS_INT *lda,
+                   CBLAS_INT ipiv[], CBLAS_INT *info
+ );
+-CBLAS_INT
++void
+ BLAS_FUNC(dgetrf)(CBLAS_INT *m, CBLAS_INT *n, double a[], CBLAS_INT *lda,
+                   CBLAS_INT ipiv[], CBLAS_INT *info
+ );
+-CBLAS_INT
++void
+ BLAS_FUNC(cgetrf)(CBLAS_INT *m, CBLAS_INT *n, npy_complex64 a[], CBLAS_INT *lda,
+                   CBLAS_INT ipiv[], CBLAS_INT *info
+ );
+-CBLAS_INT
++void
+ BLAS_FUNC(zgetrf)(CBLAS_INT *m, CBLAS_INT *n, npy_complex128 a[], CBLAS_INT *lda,
+                   CBLAS_INT ipiv[], CBLAS_INT *info
+ );
+ 
+ 
+ /* ?GETRI */
+-CBLAS_INT
++void
+ BLAS_FUNC(sgetri)(CBLAS_INT *n, float a[], CBLAS_INT *lda, CBLAS_INT ipiv[],
+                   float work[], CBLAS_INT *lwork, CBLAS_INT *info
+ );
+-CBLAS_INT
++void
+ BLAS_FUNC(dgetri)(CBLAS_INT *n, double a[], CBLAS_INT *lda, CBLAS_INT ipiv[],
+                   double work[], CBLAS_INT *lwork, CBLAS_INT *info
+ );
+-CBLAS_INT
++void
+ BLAS_FUNC(cgetri)(CBLAS_INT *n, npy_complex64 a[], CBLAS_INT *lda, CBLAS_INT ipiv[],
+                   npy_complex64 work[], CBLAS_INT *lwork, CBLAS_INT *info
+ );
+-CBLAS_INT
++void
+ BLAS_FUNC(zgetri)(CBLAS_INT *n, npy_complex128 a[], CBLAS_INT *lda, CBLAS_INT ipiv[],
+                   npy_complex128 work[], CBLAS_INT *lwork, CBLAS_INT *info
+ );
+--- a/scipy/optimize/_trlib/trlib_private.h
++++ b/scipy/optimize/_trlib/trlib_private.h
+@@ -49,7 +49,7 @@
+ void BLAS_FUNC(dpttrf)(CBLAS_INT *n, double *d, double *e, CBLAS_INT *info);
+ void BLAS_FUNC(dpttrs)(CBLAS_INT *n, CBLAS_INT *nrhs, double *d, double *e, double *b, CBLAS_INT *ldb, CBLAS_INT *info);
+ void BLAS_FUNC(dptrfs)(CBLAS_INT *n, CBLAS_INT *nrhs, double *d, double *e, double *df, double *ef, double *b, CBLAS_INT *ldb, double *x, CBLAS_INT *ldx, double *ferr, double *berr, double *work, CBLAS_INT *info);
+-void BLAS_FUNC(dlagtm)(char *trans, CBLAS_INT *n, CBLAS_INT *nrhs, double *alpha, double *dl, double *d, double *du, double *x, CBLAS_INT *ldx, double *beta, double *b, CBLAS_INT *ldb, int);
++void BLAS_FUNC(dlagtm)(char *trans, CBLAS_INT *n, CBLAS_INT *nrhs, double *alpha, double *dl, double *d, double *du, double *x, CBLAS_INT *ldx, double *beta, double *b, CBLAS_INT *ldb);
+ 
+ 
+ static void trlib_daxpy(trlib_int_t *n, double *alpha, double *x, trlib_int_t *incx, double *y, trlib_int_t *incy)
+@@ -108,7 +108,7 @@
+                          trlib_int_t *ldx, double *beta, double *b, trlib_int_t *ldb)
+ {
+     CBLAS_INT n_ = *n, nrhs_ = *nrhs, ldb_ = *ldb, ldx_ = *ldx;
+-    BLAS_FUNC(dlagtm)(trans, &n_, &nrhs_, alpha, dl, d, du, x, &ldx_, beta, b, &ldb_, 1);
++    BLAS_FUNC(dlagtm)(trans, &n_, &nrhs_, alpha, dl, d, du, x, &ldx_, beta, b, &ldb_);
+ }
+ 
+ 
+--- a/scipy/linalg/cython_lapack_signatures.txt
++++ b/scipy/linalg/cython_lapack_signatures.txt
+@@ -108,7 +108,6 @@
+ void chetrs2(char *uplo, int *n, int *nrhs, c *a, int *lda, int *ipiv, c *b, int *ldb, c *work, int *info)
+ void chfrk(char *transr, char *uplo, char *trans, int *n, int *k, s *alpha, c *a, int *lda, s *beta, c *c)
+ void chgeqz(char *job, char *compq, char *compz, int *n, int *ilo, int *ihi, c *h, int *ldh, c *t, int *ldt, c *alpha, c *beta, c *q, int *ldq, c *z, int *ldz, c *work, int *lwork, s *rwork, int *info)
+-char chla_transtype(int *trans)
+ void chpcon(char *uplo, int *n, c *ap, int *ipiv, s *anorm, s *rcond, c *work, int *info)
+ void chpev(char *jobz, char *uplo, int *n, c *ap, s *w, c *z, int *ldz, c *work, s *rwork, int *info)
+ void chpevd(char *jobz, char *uplo, int *n, c *ap, s *w, c *z, int *ldz, c *work, int *lwork, s *rwork, int *lrwork, int *iwork, int *liwork, int *info)
+@@ -1141,7 +1140,6 @@
+ void strttf(char *transr, char *uplo, int *n, s *a, int *lda, s *arf, int *info)
+ void strttp(char *uplo, int *n, s *a, int *lda, s *ap, int *info)
+ void stzrzf(int *m, int *n, s *a, int *lda, s *tau, s *work, int *lwork, int *info)
+-void xerbla_array(char *srname_array, int *srname_len, int *info)
+ void zbbcsd(char *jobu1, char *jobu2, char *jobv1t, char *jobv2t, char *trans, int *m, int *p, int *q, d *theta, d *phi, z *u1, int *ldu1, z *u2, int *ldu2, z *v1t, int *ldv1t, z *v2t, int *ldv2t, d *b11d, d *b11e, d *b12d, d *b12e, d *b21d, d *b21e, d *b22d, d *b22e, d *rwork, int *lrwork, int *info)
+ void zbdsqr(char *uplo, int *n, int *ncvt, int *nru, int *ncc, d *d, d *e, z *vt, int *ldvt, z *u, int *ldu, z *c, int *ldc, d *rwork, int *info)
+ void zcgesv(int *n, int *nrhs, z *a, int *lda, int *ipiv, z *b, int *ldb, z *x, int *ldx, z *work, c *swork, d *rwork, int *iter, int *info)
+--- a/scipy/special/meson.build
++++ b/scipy/special/meson.build
+@@ -197,58 +197,6 @@
+   subdir: 'scipy/special'
+ )
+ 
+-py3.extension_module('_test_internal',
+-  [cython_gen.process('_test_internal.pyx'), 'dd_real_wrappers.cpp'],
+-  include_directories: ['../_lib', '../_build_utils/src'],
+-  dependencies: [xsf_dep, np_dep],
+-  link_args: version_link_args,
+-  install: true,
+-  subdir: 'scipy/special',
+-  install_tag: 'tests'
+-)
+-
+-py3.install_sources(
+-  '_test_internal.pyi',
+-  subdir: 'scipy/special',
+-  install_tag: 'tests'
+-)
+-
+-npz_files = [
+-  [
+-    '_data_boost',
+-    'tests/data/boost/assoc_legendre_p_ipp/assoc_legendre_p.txt',
+-    'boost',
+-    'boost.npz'
+-  ],
+-  [
+-    '_data_gsl',
+-    'tests/data/gsl/mathieu_ab.txt',
+-    'gsl',
+-    'gsl.npz'
+-  ],
+-  [
+-    '_data_local',
+-    'tests/data/local/ellipkm1.txt',
+-    'local',
+-    'local.npz'
+-  ],
+-]
+-
+-foreach npz_file: npz_files
+-  custom_target(npz_file[0],
+-    output: npz_file[3],
+-    input: npz_file[1],
+-    command: [
+-      py3, '@CURRENT_SOURCE_DIR@/utils/makenpz.py',
+-      '--use-timestamp', npz_file[2], '-o', '@OUTDIR@'
+-    ],
+-    install: true,
+-    install_dir: py3.get_install_dir() / 'scipy/special/tests/data',
+-    install_tag: 'tests',
+-  )
+-endforeach
+-
+-
+ python_sources = [
+   '__init__.py',
+   '__init__.pxd',
+--- a/scipy/linalg/flapack_gen.pyf.src
++++ b/scipy/linalg/flapack_gen.pyf.src
+@@ -1196,8 +1196,8 @@
+     !  A = Z * T * Z^H  -- a complex matrix is in Schur form if it is upper
+     !  triangular
+ 
+-    callstatement (*f2py_func)((compute_v?"V":"N"),(sort_t?"S":"N"),cb_<prefix2c>select_in_gees__user__routines,&n,a,&nrows,&sdim,w,vs,&ldvs,work,&lwork,rwork,bwork,&info,1,1)
+-    callprotoargument char*,char*,F_INT(*)(<ctype2c>*),F_INT*,<ctype2c>*,F_INT*,F_INT*,<ctype2c>*,<ctype2c>*,F_INT*,<ctype2c>*,F_INT*,<ctype2>*,F_INT*,F_INT*,F_INT,F_INT
++    callstatement (*f2py_func)((compute_v?"V":"N"),(sort_t?"S":"N"),cb_<prefix2c>select_in_gees__user__routines,&n,a,&nrows,&sdim,w,vs,&ldvs,work,&lwork,rwork,bwork,&info)
++    callprotoargument char*,char*,F_INT(*)(<ctype2c>*),F_INT*,<ctype2c>*,F_INT*,F_INT*,<ctype2c>*,<ctype2c>*,F_INT*,<ctype2c>*,F_INT*,<ctype2>*,F_INT*,F_INT*
+ 
+     use gees__user__routines
+ 
+@@ -1226,8 +1226,8 @@
+     !  A = Z * T * Z^H  -- a real matrix is in Schur form if it is upper quasi-
+     !  triangular with 1x1 and 2x2 blocks.
+ 
+-    callstatement (*f2py_func)((compute_v?"V":"N"),(sort_t?"S":"N"),cb_<prefix2>select_in_gees__user__routines,&n,a,&nrows,&sdim,wr,wi,vs,&ldvs,work,&lwork,bwork,&info,1,1)
+-    callprotoargument char*,char*,F_INT(*)(<ctype2>*,<ctype2>*),F_INT*,<ctype2>*,F_INT*,F_INT*,<ctype2>*,<ctype2>*,<ctype2>*,F_INT*,<ctype2>*,F_INT*,F_INT*,F_INT*,F_INT,F_INT
++    callstatement (*f2py_func)((compute_v?"V":"N"),(sort_t?"S":"N"),cb_<prefix2>select_in_gees__user__routines,&n,a,&nrows,&sdim,wr,wi,vs,&ldvs,work,&lwork,bwork,&info)
++    callprotoargument char*,char*,F_INT(*)(<ctype2>*,<ctype2>*),F_INT*,<ctype2>*,F_INT*,F_INT*,<ctype2>*,<ctype2>*,<ctype2>*,F_INT*,<ctype2>*,F_INT*,F_INT*,F_INT*
+ 
+     use gees__user__routines
+ 
