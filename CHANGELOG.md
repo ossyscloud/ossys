@@ -8,6 +8,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- ScummVM, for adventure games you own: add a game from your own files. It is in Apps ▸ Games where the games component is installed, with the engines of the best-known classic adventures; no game comes with it.
 - When a video is too heavy to decode in time, WebDog keeps it in step with its sound by skipping pictures.
 - Git shows changes side by side, and settles conflicts by choosing sides. A diff can be shown in two columns, old beside new, with the changed part of a line marked; a file in conflict opens with ours beside theirs, and you choose ours, theirs or both for each conflict.
 - PDF: highlight text and add notes, saved into the PDF itself. Drag across text with Shift held to select it, then choose Highlight on the menu (or press Ctrl-H); Add note on the menu puts a note where you opened it. Save (Ctrl-S) writes them into the file as standard PDF annotations, which other PDF readers show. They carry no name and no date.
