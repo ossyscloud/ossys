@@ -64,6 +64,7 @@ fi
 # The rest (Alarm, Chars, Clock, Configure, Help, Puzzle, SciCalc, Scribble) are tried by the
 # desktop's own specs.
 declare -A APP_SPEC=([Draw]=draw [Paint]=paint [Patience]=patience [Edit]=edit [Browse]=browse [Git]=git-app [X2Go]=x2go-app [Chat]=chat [TaskList]=applets [Pager]=applets [Clipboard]=applets)
+APP_SPEC[Find]=find
 declare -A APP_UNIT=([Git]=git-app [X2Go]=x2go-app [Chat]=chat-app)
 
 # What has changed since the last commit: staged, not staged, and new files.

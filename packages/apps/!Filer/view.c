@@ -1006,6 +1006,7 @@ static void viewer_menu(struct viewer *v, const struct entry *entry) {
   /* Force replaces a name already taken where files are copied or moved, without asking (as RISC OS's Filer's Force). */
   menu_add(options_, "Force", TOGGLE_OPTION, 0, "filer.force")->ticked = option_on("filer.force");
   menu_add(options_, "Show hidden files", TOGGLE_HIDDEN, 0, NULL)->ticked = v->hidden;
+  /* What is typed is looked for by name, here and below, in Find's window (which also searches contents). */
   menu_field(-1, "Find", "", NULL, FIND);
   /* Save boxes, as Copy has: Return or OK makes the file or directory here under the name typed;
      its icon dragged to a viewer, or onto a directory in one, makes it there (the screen then gives the path). */
@@ -1033,23 +1034,6 @@ static void set_layout(struct viewer *v, int layout) {
   chrome(v, &s);
 }
 
-/* Names containing what was typed, in a directory and below. */
-static void find(const char *dir, const char *pattern, struct buf *found, int *n) {
-  struct entries inside;
-  if (!list_shown(dir, &inside)) return;
-  for (int i = 0; i < inside.len; i++) {
-    const struct entry *e = &inside.items[i];
-    char *path = keepf("%s/%s", strcmp(dir, "/") ? dir : "", e->name);
-    if (strcasestr(e->name, pattern)) {
-      if (*n < 20) buf_addf(found, "\n%s", path);
-      *n += 1;
-    }
-    if (e->directory && *n < 50) find(path, pattern, found, n);
-    free(path);
-  }
-  entries_free(&inside);
-}
-
 void view_choice(const struct choice *c, const struct menu_for *subject, const char *typed) {
   struct viewer *v = viewer_of(subject->viewer);
   const char *dir = subject->dir ? subject->dir : HOME;
@@ -1070,13 +1054,10 @@ void view_choice(const struct choice *c, const struct menu_for *subject, const c
     case MOUNT: mount_in(c->s ? c->s : dir); break;
     case UPLOAD: upload(c->s ? c->s : dir, c->a != 0); break;
     case FIND: {
-      struct buf found = { 0 };
-      int n = 0;
-      if (!*typed || strchr(typed, '/')) { message(text("'%s' is not a name a file can have.", typed)); break; }
-      buf_add(&found, "");
-      find(dir, typed, &found, &n);
-      message(n == 0 ? text("Nothing with '%s' in its name was found.", typed) : text("Found %d:%s%s", n, found.data, n > 20 ? "\n..." : ""));
-      free(found.data);
+      /* Find (/apps/Utilities/!Find) searches this directory and below, by name or by contents, in a window of its
+         own: started on the directory, with what was typed (if anything) to find by name at once. */
+      const char *argv[] = { "/apps/Utilities/!Find/!Run", dir, typed };
+      start_program(argv, *typed ? 3 : 2, dir);
       break;
     }
     case NEW_FILE: case NEW_DIRECTORY: {

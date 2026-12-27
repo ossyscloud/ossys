@@ -2752,10 +2752,11 @@ test("Filer and pinboard extras: a selection box, Find, pins that are kept, and 
   await expect(home.locator(".item.selected")).toHaveCount(0);
   await page.keyboard.press("Control+a");
   await expect(home.locator(".item.selected")).toHaveCount(3);
-  // Find looks below the directory for names containing what is typed.
+  // Find starts the application Find on the directory, looking for names with what is typed (find.spec.ts has the rest).
   await menu(page, home.locator(".content"), "Find", "tw");
-  await expect(box(page).locator("p")).toHaveText("Found 1:\n/home/two.txt");
-  await page.keyboard.press("Enter");
+  const found = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^Find: \/home$/ }) });
+  await expect(found.locator(".item span")).toHaveText(["two.txt"], { timeout: 60_000 });
+  await found.locator(".close").click();
   // A pin survives a restart only if its file does: /home is memory, so pin something from the image.
   await openRoot(page);
   const size = page.viewportSize()!;

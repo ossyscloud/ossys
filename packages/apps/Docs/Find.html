@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Find: searching your files</title></head>
+<body>
+<h1>Find: searching your files</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p><b>Find</b> (in Apps &#9656; Utilities) looks through a directory and everything below it for files by their
+names, or by their names and what is written in them. There are two ways to it:</p>
+<ul>
+<li>In a directory viewer, press the menu button and go to <b>Find</b>: type part of a name and press Return. Find
+opens on that directory and looks for the name at once.</li>
+<li>Double-click <code>!Find</code> in Apps &#9656; Utilities. It opens on your home directory and waits.</li>
+</ul>
+
+<h2 id="window">The window</h2>
+<p>Along the top are what to <b>Find</b>, a choice of <b>Names</b> or <b>Names and contents</b>, the directory to
+look <b>In</b>, and <b>Search</b>. Return in either field searches too. To search another directory type its path,
+or drag the directory onto the window from a viewer.</p>
+<p>What is found is listed as it is found, each with its path from the directory searched; a line of a file has its
+line number and the line beside it. The line along the bottom says how many were found and in how many files. While
+a search runs the button is <b>Stop</b>.</p>
+<ul>
+<li>Double-click what was found to open it: a document in the application that opens its type, a directory in a
+viewer. A file nothing else opens is opened as text in Edit if it is text; Find never runs a program it found.</li>
+<li>The menu button on it has <b>Open</b> and <b>Open its directory</b>.</li>
+<li>Drag it to a viewer to copy it there, or onto an application, as you would from the Filer.</li>
+</ul>
+
+<h2 id="matching">What matches</h2>
+<ul>
+<li>Capitals and small letters are the same: <code>report</code> finds <code>Report-2026.md</code>.</li>
+<li>A name matches if what you typed is anywhere in it. With a <code>*</code> (any characters) or a <code>?</code>
+(any one character) what you typed is a pattern for the whole name: <code>*.txt</code>, <code>rep*</code>,
+<code>photo-??.jpg</code>.</li>
+<li>With <b>Names and contents</b>, a file is also found by each line that holds what you typed, exactly as typed
+apart from capitals: there are no patterns inside files. At most 20 lines of one file are listed.</li>
+<li>Files that are not text (those with a zero byte in their first 8 KiB) and files over 16 MB are not read. The
+line along the bottom says how many were skipped.</li>
+<li>Links are listed by their names but not followed, and a directory where other storage is mounted (a folder
+added in Configure's Storage section, or <code>/home</code> and <code>/tmp</code> when you search <code>/</code>)
+is not entered: search it by itself. The bottom line counts those too.</li>
+<li>The first 1,000 found are listed; all are counted.</li>
+</ul>
+
+<h2 id="storage">Files kept outside this browser</h2>
+<p>Find keeps no index and does nothing until you press Search. Searching names only reads the lists of
+directories, which is quick wherever your files are. Searching contents reads every file, and where the directory
+is kept outside this browser (a home folder in Dropbox, Google Drive, OneDrive or a bucket, a folder on this
+computer, a folder on an SSH server: see <a href="Storage.html">Storage</a>) each file not already here must be
+fetched. So there Find first counts, and says, for example, "A search of contents here would read 1,204 files
+(310.5 MB) from Dropbox, fetching those not already here. Go ahead?" <b>Go ahead</b> searches; <b>Cancel</b> does
+not. Search a smaller directory to read less.</p>
+</body>
+</html>
