@@ -9,11 +9,13 @@
 //      the desktop's, adopted). Same origin lets the desktop build its contents and hear its
 //      clicks; that is safe only because the frame can never run script, so `allow-scripts` must
 //      never be added to it.
-//   2. Cleaning. The HTML is parsed by DOMParser (an inert document) and a new tree is built
+//   2. Cleaning. The HTML is parsed by DOMParser (an inert document; trusted/parse.ts) and a new tree is built
 //      from an allow-list of elements and attributes, node by node, in the frame's document.
 //      Nothing is ever serialised and parsed again, so there is no mutation-XSS round trip.
 //      Links keep no href: their target, made whole, sits in data-href for the desktop to act
 //      on. Pictures are kept only from data: URLs. No style or class comes from the page.
+
+import { parseInert } from "./trusted/parse.ts";
 
 /**
  * What the frame's document may do: only show data: pictures. (It inherits the page's policy too, which allows no inline
@@ -117,7 +119,7 @@ export function resolveLink(href: string, base: string): string | null {
 
 /** Replaces the body of `target` (the frame's document) with a clean copy of `html`. */
 export function cleanInto(target: Document, html: string, base: string): void {
-  const source = new DOMParser().parseFromString(html, "text/html");
+  const source = parseInert(html);
   const body = target.body;
   let nodes = 0;
   const copy = (from: Node, into: Node, depth: number): void => {

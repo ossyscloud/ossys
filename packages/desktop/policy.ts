@@ -47,11 +47,35 @@ const PAGE: readonly (readonly [string, ...string[]])[] = [
 export const REPORT_PATH = "/gate/csp-report";
 
 /**
- * The page's policy. `local`: a developer's machine, where the sandbox and the tests' sites are served over plain http
- * (`http:` added to connections and frames; from an https page a browser refuses those anyway).
+ * Trusted Types (ADR 0142): the page's script may hand a string to nothing that parses it as markup or loads it as
+ * script (`innerHTML`, `srcdoc`, `DOMParser`, a worker's address, ...) unless one of these policies made it, each for
+ * one need, each in a file of its own under `src/trusted/` which says why. The page builds what it shows by DOM calls.
  */
-export function pagePolicy(local = false): string {
-  return [...PAGE, ["report-uri", REPORT_PATH] as const].map(([name, ...values]) => [name, ...values, ...(local && (name === "connect-src" || name === "frame-src") ? ["http:"] : [])].join(" ")).join("; ");
+export const TRUSTED_TYPES: readonly string[] = ["ossys-worker", "ossys-parse", "ossys-frame"];
+const TRUSTED: readonly (readonly [string, ...string[]])[] = [
+  ["require-trusted-types-for", "'script'"],
+  ["trusted-types", ...TRUSTED_TYPES],
+];
+const text = (directives: readonly (readonly string[])[]): string => directives.map((d) => d.join(" ")).join("; ");
+
+/**
+ * The page's policy. `local`: a developer's machine, where the sandbox and the tests' sites are served over plain http
+ * (`http:` added to connections and frames; from an https page a browser refuses those anyway). `trustedTypes`: with
+ * Trusted Types required as well, enforced: not sent by a site until its owner says (until then `trustedTypesPolicy`,
+ * only reported).
+ */
+export function pagePolicy(local = false, trustedTypes = false): string {
+  const page = PAGE.map(([name, ...values]) => [name, ...values, ...(local && (name === "connect-src" || name === "frame-src") ? ["http:"] : [])]);
+  return text([...page, ...(trustedTypes ? TRUSTED : []), ["report-uri", REPORT_PATH]]);
+}
+
+/**
+ * Trusted Types alone, as a `Content-Security-Policy-Report-Only` beside the page's policy: nothing is refused, and what
+ * would be is reported to `REPORT_PATH`. The dev server and `vite preview` send it, so the tests fail on a string that
+ * reaches a sink; a site sends it, or the enforcing form, when its owner says.
+ */
+export function trustedTypesPolicy(): string {
+  return text([...TRUSTED, ["report-uri", REPORT_PATH]]);
 }
 
 /**

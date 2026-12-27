@@ -5,8 +5,11 @@ import { ALL_USERS, AUDIO_STATUS, formatGroups, parseGroups, sharedRegionsBuffer
 import { compileProgram } from "./compiled.ts";
 import { Kernel, KERNEL_VERSION, probeCaps, type AudioPort, type ConsolePort, type DisplayPort, type ForkImage, type KernelHost, type WebSocketLike } from "@ossys/kernel";
 import { keySource, loadCoreModule } from "@ossys/modules";
+import moduleWorkerUrl from "./module-worker.ts?worker&url";
+import processWorkerUrl from "./process-worker.ts?worker&url";
 import type { AudioCommand, BootMarks, FromKernel, ToKernel } from "./protocol.ts";
 import { sandboxLost, startNodeProcess } from "./sandbox-kernel.ts";
+import { ownScript } from "./trusted/worker.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -55,7 +58,7 @@ send({ type: "audio-hello", status: audioPort.status.buffer as SharedArrayBuffer
 // Workers for the boot modules that have one of their own, started while the modules before them load, so
 // that boot does not wait for a worker to be made and to fetch its code when the module's turn comes.
 const spare = new Map<string, Worker>();
-const moduleWorker = (name: string) => new Worker(new URL("./module-worker.ts", import.meta.url), { type: "module", name: `ossys-module-${name}` });
+const moduleWorker = (name: string) => new Worker(ownScript(moduleWorkerUrl), { type: "module", name: `ossys-module-${name}` });
 /**
  * Those of the boot's modules that are expected to have one are given theirs as soon as this worker runs, and told
  * which module is coming: making a worker and fetching the module's code into it are the slow parts, and by the
@@ -75,7 +78,7 @@ function warmModule(name: string): void {
 // idle, its code loaded and nothing yet given to it; a start, a fork or an exec takes it, and another is
 // made behind. A process's worker does everything from its start message on (its clock and its processor time begin
 // there), so one that was waiting is no different from one made for the purpose. None is made until boot is over.
-const processWorker = () => new Worker(new URL("./process-worker.ts", import.meta.url), { type: "module", name: "ossys-process" });
+const processWorker = () => new Worker(ownScript(processWorkerUrl), { type: "module", name: "ossys-process" });
 let spareProcess: Worker | null = null;
 let bootOver = false;
 /** (Marks for the boot timeline, each made once: when the first spare was made, and when one was first taken.) */

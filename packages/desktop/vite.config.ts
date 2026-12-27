@@ -4,13 +4,13 @@ import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, defineConfig, type Plugin, type ViteDevServer } from "vite";
-import { SANDBOX_DIST, sandboxOrigin, sandboxVersion } from "../sandbox/build-env.ts";
+import { SANDBOX_DIST, sandboxOrigin, sandboxVersion, setting } from "../sandbox/build-env.ts";
 import { noticesPlugins } from "../sandbox/notices.ts";
 // (The build number OSSys's version carries as `_<n>`, computed where the image builder computes it.)
 import { buildNumber } from "../image/src/version.ts";
 import { formatGroups, groupsWithoutGate } from "../abi/src/owners.ts";
 import { CHANGELOG_OFFLINE, changelogHtml } from "./changelog.ts";
-import { OFFLINE_PAGE_POLICY, PAGES_POLICY, pagePolicy, REPORT_PATH } from "./policy.ts";
+import { OFFLINE_PAGE_POLICY, PAGES_POLICY, pagePolicy, REPORT_PATH, trustedTypesPolicy } from "./policy.ts";
 import { parseSources, SOURCE_OFFLINE, sourceHtml } from "./source.ts";
 
 // Every response must carry these, or SharedArrayBuffer is unavailable.
@@ -27,7 +27,14 @@ const isolation = {
  * which a site's server sends too (docs/ref/gate-interface.md). Here the dev server and `vite preview` enforce it, with
  * `http:` added (a developer's machine serves the sandbox and the tests' sites so), so that every test tries it.
  */
-const csp = { "Content-Security-Policy": pagePolicy(true) };
+const csp: Record<string, string> = { "Content-Security-Policy": pagePolicy(true) };
+/**
+ * Trusted Types (ADR 0142) beside it: reported only, so that nothing is refused yet and a test that meets a report
+ * fails; with `OSSYS_TRUSTED_TYPES=enforce` (the environment or `.env`) enforced, as part of the policy itself. A site
+ * sends neither until its owner says.
+ */
+if (setting("OSSYS_TRUSTED_TYPES") === "enforce") csp["Content-Security-Policy"] = pagePolicy(true, true);
+else csp["Content-Security-Policy-Report-Only"] = trustedTypesPolicy();
 
 /**
  * No gate here, so the dev server and `vite preview` take a browser's report of what the policy refused themselves, as a

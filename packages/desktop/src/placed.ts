@@ -4,6 +4,7 @@
 // "gadget": in an absolute form a box placed where the owner said; in an auto form the control's
 // own element, in rows.
 import type { FormControl, FormLayout } from "@ossys/kernel";
+import { element } from "./dom.ts";
 
 /** One control's place as edit mode reports it: name, x, y, width, height. */
 export type Geometry = [string, number, number, number, number];
@@ -197,7 +198,7 @@ export class FormEdit {
       g.classList.toggle("selected", on);
       const grip = g.querySelector(":scope > .grip");
       if (on && this.#absolute() && this.selected.size === 1) {
-        if (!grip) g.insertAdjacentHTML("beforeend", '<span class="grip" aria-hidden="true"></span>');
+        if (!grip) g.append(element("span", "grip", { "aria-hidden": "true" }));
       } else grip?.remove();
     }
   }

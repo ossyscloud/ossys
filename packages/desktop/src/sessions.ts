@@ -346,10 +346,13 @@ export function showSuspended(name: string, gate: { logOut(): void; waiting: num
   const root = document.createElement("div");
   root.id = "sessions";
   root.setAttribute("role", "dialog");
-  root.innerHTML = `<div class="card"><h1></h1><div class="details">It is kept in /home/!Boot/snapshots, wherever your home is kept: the next start offers it once your home is connected, in this browser or another.</div>
-    <div class="buttons">${gate ? `<button type="button" data-do="logout">Log out</button>` : ""}<button type="button" data-do="start">Start again</button></div></div>`;
-  root.querySelector("h1")!.textContent = `Session '${name}' suspended`;
-  root.querySelector("h1")!.before(logo());
+  // (Built by DOM calls, as everything the page shows is: dom.ts.)
+  const buttons = el("div", "buttons");
+  if (gate) buttons.append(button("Log out", "logout"));
+  buttons.append(button("Start again", "start"));
+  const card = el("div", "card");
+  card.append(logo(), el("h1", "", `Session '${name}' suspended`), el("div", "details", "It is kept in /home/!Boot/snapshots, wherever your home is kept: the next start offers it once your home is connected, in this browser or another."), buttons);
+  root.append(card);
   if (lost.length) root.querySelector(".details")!.after(el("div", "details lost", `Not kept as ${lost.length === 1 ? "it was" : "they were"}: ${lost.join(", ")}.`));
   document.body.append(root);
   root.addEventListener("click", (e) => {
@@ -358,13 +361,12 @@ export function showSuspended(name: string, gate: { logOut(): void; waiting: num
     else if (what === "logout" && gate) {
       // (Asked on the card: what this browser forgets, and what waits to be sent, which is lost.)
       const n = gate.waiting, to = STORAGE_KINDS.find((k) => k.id === gate.to)?.name ?? "your storage";
-      const card = root.querySelector(".card")!;
       card.querySelector(".details.lost")?.remove();
       const details = card.querySelector(".details")!;
       details.textContent = `Log out? This browser then forgets your storage: its connection to ${to}, the copy of your files kept here and anything not yet sent. Your files there, and this session, stay in your home folder.${n ? ` ${n} change${n === 1 ? "" : "s"} waiting to be sent will be lost.` : ""}`;
       // (A VPN tunnel kept here, its key with it, is forgotten too: said when there is one, as the task manager's question says it.)
       void tunnelKept().then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets the VPN tunnel set here, with its configuration and private key."; });
-      card.querySelector(".buttons")!.innerHTML = `<button type="button" data-do="cancel">Cancel</button><button type="button" data-do="logout-now">Log out</button>`;
+      buttons.replaceChildren(button("Cancel", "cancel"), button("Log out", "logout-now"));
       card.querySelector<HTMLButtonElement>('[data-do="cancel"]')!.focus();
     } else if (what === "cancel") { root.remove(); showSuspended(name, gate, lost); }
     else if (what === "logout-now" && gate) gate.logOut();

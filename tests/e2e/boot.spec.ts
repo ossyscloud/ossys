@@ -52,8 +52,12 @@ test("fails loudly when the isolation headers are missing", async ({ page }) => 
   await expect(page.locator("#status")).toContainText("not cross-origin isolated");
 });
 
-test("the content security policy refuses nothing through boot, a Terminal and a Node program, Edit, Configure, Browse and What's new", async ({ page }) => {
+test("the content security policy refuses nothing, and no string reaches a Trusted Types sink, through boot, a Terminal and a Node program, a viewer, a menu, Edit, Configure, Browse and What's new", async ({ page }) => {
   test.setTimeout(240_000);
+  // (Trusted Types are sent as a policy that only reports, ADR 0142: what would be refused is heard as the rest is, by the
+  // documents' listeners; and every report a browser posts, a worker's among them, is seen as a request.)
+  const reported: string[] = [];
+  page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/gate/csp-report") reported.push(r.postData() ?? ""); });
   // (What the page and its frames refuse, as each hears it: the page's documents by a listener of their own, and a frame
   // that runs no script of its own, Browse's document, by one the page adds as it loads.)
   await page.addInitScript(() => {
@@ -82,6 +86,11 @@ test("the content security policy refuses nothing through boot, a Terminal and a
   // once seen, so that the viewer is not covered.)
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
   const close = (win: Locator) => win.getByRole("button", { name: "Close" }).click();
+  // (A menu: every panel of it is built when it opens, its info boxes and their sprites with it.)
+  await item(viewer("/apps"), "!Edit").click({ button: "right" });
+  await expect(page.locator(".menu .menu-info img.sprite").first()).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".menu")).toHaveCount(0);
   await item(viewer("/apps"), "!Edit").dblclick();
   const edit = page.locator('.window[data-kind="text"]');
   await expect(edit.locator(".title")).toHaveText("Untitled", { timeout: 60_000 });
@@ -107,6 +116,7 @@ test("the content security policy refuses nothing through boot, a Terminal and a
   for (const frame of page.frames()) refused.push(...await frame.evaluate(() => (globalThis as { __refused?: string[] }).__refused ?? []).catch(() => []));
   expect(refused).toEqual([]);
   expect(told).toEqual([]);
+  expect(reported).toEqual([]);
 
   // What's new carries a policy of its own that allows its one inline style sheet, by its hash.
   const notes = await page.context().newPage();

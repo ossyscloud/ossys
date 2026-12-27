@@ -11,7 +11,9 @@ import { TerminalView } from "./console.ts";
 import { LiveCanvas, keysTaken } from "./live-canvas.ts";
 import { WorkArea, fineFor, fineOf, sizeCanvas, unfine } from "./extent.ts";
 import { TextLayer } from "./textlayer.ts";
-import { cleanInto, DOCUMENT_SANDBOX, DOCUMENT_STYLE, documentSrcdoc, SITE_SANDBOX } from "./document.ts";
+import { cleanInto, DOCUMENT_SANDBOX, DOCUMENT_STYLE, SITE_SANDBOX } from "./document.ts";
+import { element } from "./dom.ts";
+import { startDocument } from "./trusted/frame.ts";
 import { BACKDROPS_DIR, BASE_THEME_DIR, backdropNames, CLASSIC_THEME, filesIn, iconsetDir, MAX_KEPT, MAX_SUPPLY, pack, pictureType, readIconset, readTheme, themeDir, unpack, type Files, type Picture, type Theme, type ThemeFacts } from "./look.ts";
 import { cleanThemeCss, kindOfSprite } from "./theme.ts";
 import { drawOwner, marksSurvive, ownerHost, ownerWords, type Owner } from "./owner-mark.ts";
@@ -196,8 +198,6 @@ function spriteSrcset(name: string): string | undefined {
   const key = spriteKey(name), big = key === undefined ? undefined : pooled(key + COMPANION), w = big ? companionWidth.get(big) : undefined;
   return big && w ? `${pooled(key!)} ${w / 2}w, ${big} ${w}w` : undefined;
 }
-/** The attributes of an image of a sprite that has a companion; none otherwise. */
-const spriteSet = (name: string): string => { const set = spriteSrcset(name); return set ? ` srcset="${set}" sizes="auto" loading="lazy"` : ""; };
 /** Sets an image to show a sprite: its picture, and its companion if it has one. */
 function setSprite(img: HTMLImageElement, name: string): void {
   const set = spriteSrcset(name);
@@ -325,7 +325,42 @@ function paintLines(ctx: CanvasRenderingContext2D, commands: string, clipped: (b
 
 /** Whether a sprite name is a picture's thumbnail that has been loaded ("file_png__1a2b"): shown larger in viewers. */
 const isThumb = (name: string) => /^file_[a-z0-9]+__/.test(name) && pooled(name) !== undefined;
-const spriteOf = (name: string) => `<img class="sprite${isThumb(name) ? " thumb" : ""}" data-sprite-name="${name.replace(/[^\w!.-]/g, "")}" src="${spriteUrl(name)}"${spriteSet(name)} width="34" height="34" alt="" draggable="false">`;
+/**
+ * An image of a sprite, as an element: the page writes no markup (dom.ts). One is made whole once and copied for each,
+ * which costs no more than parsing it did.
+ */
+let spriteImg: HTMLImageElement | undefined;
+function spriteOf(name: string, size = 34): HTMLImageElement {
+  spriteImg ??= element("img", "sprite", { width: "34", height: "34", alt: "", draggable: "false" });
+  const img = spriteImg.cloneNode() as HTMLImageElement;
+  if (isThumb(name)) img.className = "sprite thumb";
+  img.setAttribute("data-sprite-name", name.replace(/[^\w!.-]/g, ""));
+  setSprite(img, name);
+  if (size !== 34) { img.width = size; img.height = size; }
+  return img;
+}
+
+/**
+ * A window's furniture, made once and copied for each window. RISC OS's: back and close on the left of the title bar,
+ * toggle size on the right; then the contents, their text, and the scroll bars (an arrow at each end of a trough, and a
+ * slider in it: shown for windows that scroll) and the resize corner.
+ */
+let furniture: DocumentFragment | undefined;
+function windowFurniture(): DocumentFragment {
+  if (!furniture) {
+    const button = (className: string, label: string, title = true) => element("button", className, { type: "button", "aria-label": label, ...(title ? { title: label } : {}) });
+    const bar = (way: string, before: string, after: string) => element("div", `scroll ${way}`, {},
+      button(`arrow ${before}`, `Scroll ${before}`, false), element("div", "trough", {}, element("div", "slider")), button(`arrow ${after}`, `Scroll ${after}`, false));
+    furniture = document.createDocumentFragment();
+    furniture.append(
+      element("header", "titlebar", {}, button("back", "Send to back"), button("close", "Close"), element("span", "title"), button("iconise", "Iconise"), button("toggle", "Toggle size")),
+      element("div", "content"), element("pre", "window-text"),
+      bar("vbar", "up", "down"), bar("hbar", "left", "right"),
+      element("div", "resize", { title: "Resize" }),
+    );
+  }
+  return furniture.cloneNode(true) as DocumentFragment;
+}
 
 /** The Wimp's words of a suspended session to the page, as unstored options. */
 /** What the page does not keep of a window or icon for a resume: what adds to what is there, or passes. */
@@ -822,12 +857,14 @@ export class Desktop {
       row.setAttribute("role", "option");
       row.setAttribute("aria-selected", String(at === s.at));
       const kind = win?.el.dataset.kind;
-      row.innerHTML = `${spriteOf(win?.sprite ?? (kind === "terminal" ? "terminal" : kind === "icons" ? "directory" : "application"))}<span class="switch-title"></span><span class="switch-task"></span><span class="switch-owner"></span>`;
-      row.querySelector(".switch-title")!.textContent = win?.el.querySelector(".titlebar .title")?.textContent || "(untitled)";
       const notes = [win?.task ?? "", this.#open.get(win?.group?.active ?? id)?.iconised ? "iconised" : ""];
-      row.querySelector(".switch-task")!.textContent = notes.filter(Boolean).join(", ");
-      // (Whose it is by the kernel's account, as its mark says, whatever the task calls itself: ADR 0135.)
-      row.querySelector(".switch-owner")!.textContent = ownerWords(this.#owners.get(id)?.owner ?? null);
+      row.append(
+        spriteOf(win?.sprite ?? (kind === "terminal" ? "terminal" : kind === "icons" ? "directory" : "application")),
+        element("span", "switch-title", {}, win?.el.querySelector(".titlebar .title")?.textContent || "(untitled)"),
+        element("span", "switch-task", {}, notes.filter(Boolean).join(", ")),
+        // (Whose it is by the kernel's account, as its mark says, whatever the task calls itself: ADR 0135.)
+        element("span", "switch-owner", {}, ownerWords(this.#owners.get(id)?.owner ?? null)),
+      );
       if (notes[1]) row.classList.add("iconised");
       return row;
     });
@@ -2521,7 +2558,7 @@ export class Desktop {
       item.className = "item";
       item.dataset.index = "0";
       item.title = "Drag to a directory viewer";
-      item.innerHTML = spriteOf(c.value);
+      item.append(spriteOf(c.value));
       holder.append(item);
       const named = () => this.#open.get(id)?.made?.get(c.options[1] ?? "")?.el.querySelector("input")?.value ?? c.label;
       this.#dragItems(holder, id, () => `save:${named().trim().split("/").pop()}`);
@@ -2601,7 +2638,7 @@ export class Desktop {
         b.title = c.label;
         b.setAttribute("aria-label", c.label);
         b.classList.add("bar-sprite");
-        b.insertAdjacentHTML("afterbegin", `<img class="sprite" data-sprite-name="${c.options[0].replace(/[^\w!.-]/g, "")}" src="${spriteUrl(c.options[0])}"${spriteSet(c.options[0])} width="22" height="22" alt="" draggable="false">`);
+        b.prepend(spriteOf(c.options[0], 22));
         if (c.options[1] === "on") { b.classList.add("on"); b.setAttribute("aria-pressed", "true"); }
       }
       b.disabled = c.value === "disabled";
@@ -2716,8 +2753,7 @@ export class Desktop {
     el.type = "button";
     el.className = "icon";
     el.dataset.iconName = name;
-    el.innerHTML = `${spriteOf(sprite)}<span></span>`;
-    el.querySelector("span")!.textContent = name;
+    el.append(spriteOf(sprite), element("span", "", {}, name));
     // Select is 1 and menu is 2, as RISC OS numbers them. The menu button is the middle one,
     // or the right one.
     el.addEventListener("click", (event) => click(1, event.ctrlKey));
@@ -2798,17 +2834,7 @@ export class Desktop {
     el.dataset.kind = kind;
     el.setAttribute("role", "dialog");
     el.setAttribute("aria-label", title);
-    el.innerHTML =
-      // RISC OS furniture: back and close on the left of the title bar, toggle size on the right.
-      '<header class="titlebar"><button type="button" class="back" aria-label="Send to back" title="Send to back"></button>' +
-      '<button type="button" class="close" aria-label="Close" title="Close"></button><span class="title"></span>' +
-      '<button type="button" class="iconise" aria-label="Iconise" title="Iconise"></button>' +
-      '<button type="button" class="toggle" aria-label="Toggle size" title="Toggle size"></button></header>' +
-      '<div class="content"></div><pre class="window-text"></pre>' +
-      // Scroll bars: an arrow at each end of a trough, and a slider in it. Shown for windows that scroll.
-      '<div class="scroll vbar"><button type="button" class="arrow up" aria-label="Scroll up"></button><div class="trough"><div class="slider"></div></div><button type="button" class="arrow down" aria-label="Scroll down"></button></div>' +
-      '<div class="scroll hbar"><button type="button" class="arrow left" aria-label="Scroll left"></button><div class="trough"><div class="slider"></div></div><button type="button" class="arrow right" aria-label="Scroll right"></button></div>' +
-      '<div class="resize" title="Resize"></div>';
+    el.append(windowFurniture());
     el.querySelector(".title")!.textContent = title;
     // Whose it is (ADR 0135): a mark in the title bar, drawn when the Wimp says (the page's own windows are OSSys's at once).
     const bar = ownerHost("bar");
@@ -3130,8 +3156,7 @@ export class Desktop {
     icon.type = "button";
     icon.className = "item iconised";
     icon.dataset.iconised = String(id);
-    icon.innerHTML = `${spriteOf("window")}<span></span>`;
-    icon.querySelector("span")!.textContent = win.el.querySelector(".title")?.textContent ?? "";
+    icon.append(spriteOf("window"), element("span", "", {}, win.el.querySelector(".title")?.textContent ?? ""));
     // Iconised windows stack down the right-hand side of the backdrop.
     const others = this.#windows.querySelectorAll(".iconised").length;
     // (A step down is the icon's size and 36 pixels for its name and spacing: 70 for the usual 34.)
@@ -3231,7 +3256,7 @@ export class Desktop {
     const from = /^Message from (.+)$/.exec(title)?.[1];
     if (from) {
       content.classList.add("with-sprite");
-      content.insertAdjacentHTML("beforeend", spriteOf(`!${from.toLowerCase().replace(/\s+/g, "")}`));
+      content.append(spriteOf(`!${from.toLowerCase().replace(/\s+/g, "")}`));
     }
     const text = document.createElement("p");
     text.textContent = message;
@@ -3947,7 +3972,7 @@ export class Desktop {
     reader.setAttribute("sandbox", DOCUMENT_SANDBOX);
     reader.setAttribute("referrerpolicy", "no-referrer");
     reader.setAttribute("aria-label", title);
-    reader.srcdoc = documentSrcdoc();
+    startDocument(reader);
     content.append(reader);
     const win: Win = { el, content, terminal: null, data: [] };
     let loaded: (d: Document) => void = () => {};
@@ -4196,7 +4221,10 @@ export class Desktop {
   #openSave(id: number, title: string, name: string, sprite: string): void {
     const el = this.#frame(id, title, "save", () => {});
     const content = el.querySelector<HTMLElement>(".content")!;
-    content.innerHTML = `<div class="item" data-index="0" title="Drag to a directory to save">${spriteOf(sprite)}</div><div class="save-name"><input type="text" aria-label="File name" spellcheck="false"><button type="button">OK</button></div>`;
+    content.replaceChildren(
+      element("div", "item", { "data-index": "0", title: "Drag to a directory to save" }, spriteOf(sprite)),
+      element("div", "save-name", {}, element("input", "", { type: "text", "aria-label": "File name", spellcheck: "false" }), element("button", "", { type: "button" }, "OK")),
+    );
     const input = content.querySelector("input")!;
     input.value = name;
     // OK saves to what is typed: a whole path, or a name for the owner to place.
@@ -4225,7 +4253,7 @@ export class Desktop {
         el.dataset.sprite = sprite;
         // (What it is, for a theme that colours names by kind.)
         el.dataset.kind = kindOfSprite(sprite);
-        el.innerHTML = `${spriteOf(sprite)}<span></span><small></small>`;
+        el.replaceChildren(spriteOf(sprite), document.createElement("span"), document.createElement("small"));
       }
       el.classList.toggle("link", emblems.includes("link"));
       // ("mount:<kind>": a directory where the user's storage is mounted, for interactive help.)
@@ -4415,7 +4443,10 @@ export class Desktop {
           head.textContent = boxTitle;
           const box = document.createElement("div");
           box.className = "menu-save";
-          box.innerHTML = `<div class="item" title="Drag to a directory">${spriteOf(sprite)}</div><div class="save-name"><input type="text" spellcheck="false"><button type="button">OK</button></div>`;
+          box.append(
+            element("div", "item", { title: "Drag to a directory" }, spriteOf(sprite)),
+            element("div", "save-name", {}, element("input", "", { type: "text", spellcheck: "false" }), element("button", "", { type: "button" }, "OK")),
+          );
           // (What is being made is a link: its icon is marked as a link's is in a viewer.)
           if (emblems.includes("link")) box.querySelector(".item")!.classList.add("link");
           const input = box.querySelector("input")!;
@@ -4484,7 +4515,7 @@ export class Desktop {
             top.textContent = heading;
             const rows = document.createElement("div");
             rows.className = "info-rows";
-            if (sprite) rows.insertAdjacentHTML("beforeend", spriteOf(sprite));
+            if (sprite) rows.append(spriteOf(sprite));
             for (const line of entry.info.slice(1)) {
               const row = document.createElement("p");
               const m = /^([^:]{1,24}): (.*)$/.exec(line);
@@ -4510,10 +4541,10 @@ export class Desktop {
                 }
               } else if (picture && how === "beside") {
                 value.classList.add("with-icon");
-                value.innerHTML = `${spriteOf(picture)}<span>${value.innerHTML}</span>`;
+                value.replaceChildren(spriteOf(picture), element("span", "", {}, words));
               } else if (picture) {
                 value.classList.add("pictured");
-                value.innerHTML = `<span>${value.innerHTML}</span>${spriteOf(picture)}`;
+                value.replaceChildren(element("span", "", {}, words), spriteOf(picture));
               }
               if (m) { const label = document.createElement("b"); label.textContent = `${m[1]}:`; row.append(label, " "); }
               row.append(value);

@@ -12,11 +12,14 @@ import { AudioHalf } from "./audio.ts";
 import { gateBase } from "./base.ts";
 import { ConsoleView } from "./console.ts";
 import { Desktop } from "./desktop.ts";
+import kernelWorkerUrl from "./kernel-worker.ts?worker&url";
 import { keepFramePort, keysTaken } from "./live-canvas.ts";
 import { Storage } from "./storage.ts";
 import type { BootMarks, FromKernel, Identity, ToKernel } from "./protocol.ts";
+import { ownScript } from "./trusted/worker.ts";
 
-const makeKernelWorker = () => new Worker(new URL("./kernel-worker.ts", import.meta.url), { type: "module", name: "ossys-kernel" });
+// (Its script's address as the build writes it, through the policy for workers' addresses: trusted/worker.ts.)
+const makeKernelWorker = () => new Worker(ownScript(kernelWorkerUrl), { type: "module", name: "ossys-kernel" });
 /**
  * The first kernel worker is made at once, before the console and the desktop are built, so that fetching and
  * compiling its code (some 25 ms in Chromium) overlaps the page's own start rather than following it. It boots only
@@ -713,7 +716,7 @@ function shownForAccount(): void {
 // (Not in development: the dev server's files change under the same names. Registered, which also looks for a new
 // version, once a waiting one has had its chance to take over: takeUpdate.)
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  void beforeWorkers.then(() => navigator.serviceWorker.register("/sw.js")).catch((error: unknown) => console.warn("OSSys: no offline support:", error));
+  void beforeWorkers.then(() => navigator.serviceWorker.register(ownScript("/sw.js"))).catch((error: unknown) => console.warn("OSSys: no offline support:", error));
 }
 
 if (!self.crossOriginIsolated) {
