@@ -9,6 +9,8 @@ The newest release comes first, and within each release its later updates (1.3.5
 Not yet released. This section is not shown on the public page.
 
 - WebDog plays video and audio in pages.
+- WebDog plays YouTube videos: a video's address opens a page of WebDog's own holding YouTube's embedded player. YouTube asks every page that frames its player which site it is, and is told the site this OSSys is served from; "The page itself" on that page opens YouTube's own.
+- WebDog: YouTube's own pages show their contents (their player does not play yet).
 - WebDog: subgrid layout, `::part()` styling, and script animations that build on one another.
 - A BBC Micro, with your own ROMs (`!BBCMicro`): a start, as far as BASIC's prompt.
 - Presentations (.pptx, .ppt, .odp) open from the Filer, as PDF, by LibreOffice.
