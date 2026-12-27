@@ -139,6 +139,9 @@ flavour() {
 }
 mkdir -p "$root/usr/lib/ossys-sysroot"
 cp -r "$sysroot/include" "$root/usr/lib/ossys-sysroot/"
+# (ptrace for a program built here, which is a header and nothing else: packages/c/include/ossys/ptrace.h.)
+mkdir -p "$root/usr/lib/ossys-sysroot/include/ossys"
+cp "$repo/packages/c/include/ossys/ptrace.h" "$root/usr/lib/ossys-sysroot/include/ossys/"
 [ -f "$sysroot/lib/eh-atomics/libc++.a" ] ||
   { echo "llvm: no eh-atomics flavour of libc++ in $sysroot/lib (run toolchains/ports/libcxx/build.sh)" >&2; exit 1; }
 flavour "$sysroot/lib" "$root/usr/lib/ossys-sysroot/lib"

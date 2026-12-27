@@ -1,19 +1,55 @@
 // The debugger's half of a stop-point session that reads the program's DWARF (ADR 0150): lines to stop points, the
-// call stack as functions and lines, variables by name. What reaches the program is left to the test: the region
-// itself (ports.test.ts, in Node), or a program in OSSys that holds the region, told what to do through its terminal
-// (tests/e2e/llvm.spec.ts, in the browsers).
+// call stack as functions and lines, variables by name. What reaches the program is a program in OSSys, a ptrace
+// tracer (fixtures/stops-debugger.c), told what to do through its terminal: the test says how a line is put to it
+// (ports.test.ts, in Node, where it is built by ossys-cc; tests/e2e/llvm.spec.ts, in the browsers, by clang in OSSys).
 import { ENCODING, funcAt, lineAt, ROW, TAG, type Func, type Type } from "../src/dwarf.ts";
-import type { Plan } from "../src/stops.ts";
+import { COMMAND, type Plan } from "../src/stops.ts";
 
-export abstract class Session {
+export class Session {
   readonly plan: Plan;
-  constructor(plan: Plan) { this.plan = plan; }
-  /** The frames at the stop, innermost first: function, place in the code section, frame base. */
-  protected abstract raw(): [number, number, number][];
+  /** The frames at the last stop, innermost first: place in the code section, frame base. */
+  #frames: [number, number][] = [];
+  /** Whether the engine showed only part of the stack at the last stop. */
+  cut = false;
+  /** The program's end, once it has come: its status, and the milliseconds since it was last told to run. */
+  end: [number, number] | null = null;
+  readonly #ask: (line: string) => Promise<string>;
+  /** `ask`: puts a line to the debugger and gives what it answered, up to its next prompt or its end. */
+  constructor(plan: Plan, ask: (line: string) => Promise<string>) { this.plan = plan; this.#ask = ask; }
+  /** What the debugger said of a stop: the stop point, or null if the program ended. */
+  took(answer: string): number | null {
+    const [what, ...rest] = answer.trim().split(",");
+    const n = rest.map(Number);
+    if (what === "ended") { this.end = [n[0]!, n[1]!]; return null; }
+    if (what !== "stop") throw new Error(`the debugger said ${JSON.stringify(answer)}`);
+    this.cut = n[1] === 1;
+    this.#frames = [];
+    for (let i = 2; i + 1 < n.length; i += 2) this.#frames.push([n[i]!, n[i + 1]!]);
+    return n[0]!;
+  }
   /** `length` bytes of the program's memory at `addr`. */
-  abstract peek(addr: number, length: number): Promise<DataView>;
+  async peek(addr: number, length: number): Promise<DataView> {
+    const hex = (await this.#ask(`p ${addr >>> 0} ${length}`)).trim();
+    return new DataView(Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16)).buffer);
+  }
   /** Runs the program on (a COMMAND) to its next stop: the stop point, or null if it ended. */
-  abstract resume(command: number): Promise<number | null>;
+  async resume(command: number): Promise<number | null> { return this.took(await this.#ask("gsnf"[command - 1]!)); }
+  /** The program's process number. */
+  async pid(): Promise<number> { return Number(/^pid (\d+)/.exec(await this.#ask("i"))?.[1]); }
+  /** Sets or clears the breakpoint of a line of stops.c: the stop point. */
+  async mark(line: number, on: boolean): Promise<number> {
+    const ids = this.at("stops.c", line);
+    if (ids.length !== 1) throw new Error(`line ${line} has ${ids.length} stop points`);
+    const said = await this.#ask(`m ${ids[0]} ${on ? 1 : 0}`);
+    if (said.trim() !== `marked ${on ? 1 : 0}`) throw new Error(`the debugger said ${JSON.stringify(said)}`);
+    return ids[0]!;
+  }
+  /** Runs to a line, by a breakpoint set for that (and then cleared, unless `keep`). */
+  async to(line: number, keep = false): Promise<void> {
+    const id = await this.mark(line, true), at = await this.resume(COMMAND.go);
+    if (at !== id) throw new Error(`it stopped at ${at}, not at line ${line} (${id})`);
+    if (!keep) await this.mark(line, false);
+  }
 
   /** The stop points of a line. */
   at(file: string, line: number): number[] {
@@ -22,7 +58,7 @@ export abstract class Session {
   }
   /** The call stack, innermost first: each frame's function, line and frame base ("?" for a function with no DWARF). */
   frames(): { name: string; line: number; base: number; fn?: Func }[] {
-    return this.raw().map(([, pc, base]) => {
+    return this.#frames.map(([pc, base]) => {
       const fn = funcAt(this.plan.info, pc);
       return fn ? { name: fn.name, line: lineAt(this.plan.lines, fn, pc)?.line ?? 0, base, fn } : { name: "?", line: 0, base };
     });

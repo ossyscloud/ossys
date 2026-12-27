@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
-import { COMMAND, plan, type Plan } from "../../packages/personalities/src/stops.ts";
+import { COMMAND, plan } from "../../packages/personalities/src/stops.ts";
 import { Session } from "../../packages/personalities/test/stops-session.ts";
 
 // The compiler inside OSSys (toolchains/ports/llvm): clang, lld and flang in the image, run in the
@@ -44,50 +44,6 @@ async function put(page: Page, path: string, content: string) {
   await sh(page, `: > ${path}.b64`);
   for (let i = 0; i < b64.length; i += 3000) await sh(page, `printf %s '${b64.slice(i, i + 3000)}' >> ${path}.b64`);
   expect(await sh(page, `base64 -d ${path}.b64 > ${path} && rm ${path}.b64 && echo ok`)).toBe("ok\n");
-}
-
-/**
- * A stop-point session (ADR 0150) whose debugger is a program in OSSys (packages/personalities/test/fixtures/stops-debugger.c),
- * told what to do at its prompt: it holds the region, and this reads the DWARF of the program debugged.
- */
-class Remote extends Session {
-  #frames: [number, number, number][] = [];
-  /** Whether the engine showed only part of the stack at the last stop. */
-  cut = false;
-  /** The program's end, once it has come: its status, and the milliseconds since it was last told to run. */
-  end: [number, number] | null = null;
-  readonly #ask: (line: string) => Promise<string>;
-  constructor(plan: Plan, ask: (line: string) => Promise<string>) { super(plan); this.#ask = ask; }
-  /** What the debugger said of a stop: the stop point, or null if the program ended. */
-  took(answer: string): number | null {
-    const [what, ...rest] = answer.trim().split(",");
-    const n = rest.map(Number);
-    if (what === "ended") { this.end = [n[0]!, n[1]!]; return null; }
-    expect(what, answer).toBe("stop");
-    this.cut = n[1] === 1;
-    this.#frames = [];
-    for (let i = 2; i + 2 < n.length; i += 3) this.#frames.push([n[i]!, n[i + 1]!, n[i + 2]!]);
-    return n[0]!;
-  }
-  protected raw(): [number, number, number][] { return this.#frames; }
-  async peek(addr: number, length: number): Promise<DataView> {
-    const hex = (await this.#ask(`p ${addr >>> 0} ${length}`)).trim();
-    return new DataView(Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16)).buffer);
-  }
-  async resume(command: number): Promise<number | null> { return this.took(await this.#ask("gsnf"[command - 1]!)); }
-  /** Sets or clears the breakpoint of a line of stops.c. */
-  async mark(line: number, on: boolean): Promise<number> {
-    const ids = this.at("stops.c", line);
-    expect(ids).toHaveLength(1);
-    expect(await this.#ask(`m ${ids[0]} ${on ? 1 : 0}`)).toBe(`marked ${on ? 1 : 0}\n`);
-    return ids[0]!;
-  }
-  /** Runs to a line, by a breakpoint set for that. */
-  async to(line: number): Promise<void> {
-    const id = await this.mark(line, true);
-    expect(await this.resume(COMMAND.go)).toBe(id);
-    await this.mark(line, false);
-  }
 }
 
 /** Runs a command under bash's `time` and returns its output and the seconds it took. */
@@ -236,8 +192,8 @@ test.describe("the compiler in the browser", () => {
     console.log(`${info.project.name}: cmake configure ${configure.s} s, build ${build.s} s, nothing to do ${again.s} s`);
   });
   // Stop points (ADR 0150; packages/personalities/src/stops.ts): a program clang built here with -g (no loop checks,
-  // no Asyncify: the linker is wasm-ld as it is) is rewritten as it is loaded, and debugged from another program of
-  // OSSys, which holds the region the two meet in; this test reads the DWARF. The call stack is the engine's own
+  // no Asyncify: the linker is wasm-ld as it is) is rewritten as it is loaded, and debugged from another program
+  // built here, a ptrace tracer (<ossys/ptrace.h>); this test reads the DWARF. The call stack is the engine's own
   // (an Error's stack), so this is what tries both engines: Firefox shows the innermost 128 frames at most.
   test("a program clang builds with -g is debugged by stop points: a breakpoint, the call stack, variables in inner and outer frames, step, next, finish, a call 200 deep, a signal handler, the debugger gone; and what the checks cost", async ({ page }, info) => {
     test.setTimeout(900_000);
@@ -249,7 +205,7 @@ test.describe("the compiler in the browser", () => {
     await put(page, "dbg.c", readFileSync(new URL("stops-debugger.c", fixtures), "utf8"));
     expect(await sh(page, "clang -g stops.c -o stops && clang -O2 dbg.c -o dbg && echo built")).toBe("built\n");
     const packed = await sh(page, `python -c "import base64, zlib; print(base64.b64encode(zlib.compress(open('stops', 'rb').read(), 9)).decode())"`);
-    const dbg = new Remote(plan(inflateSync(Buffer.from(packed.trim(), "base64"))), (line) => sh(page, line, 60_000, "(dbg) "));
+    const dbg = new Session(plan(inflateSync(Buffer.from(packed.trim(), "base64"))), (line) => sh(page, line, 60_000, "(dbg) "));
     const fig: string[] = [];
     const first = "got 115, again 109, x 21, total 61\n";
 

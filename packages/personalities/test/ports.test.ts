@@ -4,10 +4,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { FsOpenFlags, surfaceOf, type Client, type SyncRegions } from "@ossys/abi";
+import { FsOpenFlags, surfaceOf } from "@ossys/abi";
 import type { DisplayEvent, RawInputKind } from "@ossys/kernel";
 import { strip } from "../../quickjs/tools/strip.ts";
-import { COMMAND, plan, REGION, STATE, STOPS_ENV, type Plan } from "../src/stops.ts";
+import { COMMAND, plan } from "../src/stops.ts";
 import { Session } from "./stops-session.ts";
 import { bootStack, type Stack } from "./stack.ts";
 import { SharedStack, shutDown } from "../../test-kit/src/index.ts";
@@ -39,6 +39,7 @@ beforeAll(async () => {
   files["bin/templatetest"] = new URL("../../../.cache/programs/posix/templatetest.wasm", import.meta.url);
   files["bin/toolboxtest"] = new URL("../../../.cache/programs/posix/toolboxtest.wasm", import.meta.url);
   files["bin/qjs"] = new URL("bin/qjs", out);
+  files["bin/trace"] = new URL("../../../.cache/programs/system/trace.wasm", import.meta.url);
   files["bin/tlstest"] = new URL("../../../.cache/programs/posix/tlstest.wasm", import.meta.url);
   files["bin/cxxdltest"] = new URL("../../../.cache/programs/posix/cxxdltest.wasm", import.meta.url);
   files["usr/lib/libcxxdyn.so"] = new URL("../../../.cache/programs/cxx/libcxxdyn.so", import.meta.url);
@@ -548,110 +549,72 @@ describe("WebAssembly a program generates and loads into itself (ossys/code.h, o
   }, 30_000);
 });
 
-describe("stop points: a program debugged by checks put into its code as it is loaded (ADR 0150, its two proofs; src/stops.ts)", () => {
-  /** The debugger's side, as a test: it meets the program in a region of the shared buffer, and reads the program's DWARF itself. */
-  class Debugger extends Session {
-    readonly #w: Int32Array;
-    readonly #bytes: Uint8Array;
-    readonly #at: number;
-    constructor(plan: Plan, shared: SharedArrayBuffer, at: number) { super(plan); this.#w = new Int32Array(shared); this.#bytes = new Uint8Array(shared); this.#at = at; }
-    #word(i: number): number { return Atomics.load(this.#w, (this.#at >> 2) + i); }
-    word(i: number): number { return this.#word(i); }
-    set(i: number, value: number): void { Atomics.store(this.#w, (this.#at >> 2) + i, value); }
-    async #until(i: number, want: (v: number) => boolean, ended?: Promise<unknown>): Promise<boolean> {
-      let over = false;
-      void ended?.then(() => { over = true; });
-      for (let v = this.#word(i); !want(v); v = this.#word(i)) {
-        if (over) return false;
-        const waited = Atomics.waitAsync(this.#w, (this.#at >> 2) + i, v, 20);
-        if (waited.async) await waited.value;
-      }
-      return true;
-    }
-    /** Waits for the program to stop: the stop point's number (-1 before it has begun), or null if `ended` came first. */
-    async stopped(ended?: Promise<unknown>): Promise<number | null> {
-      return (await this.#until(REGION.state, (v) => v === STATE.stopped, ended)) ? this.#word(REGION.stop) : null;
-    }
-    /** Waits until it runs. */
-    async running(): Promise<void> { await this.#until(REGION.state, (v) => v === STATE.running); }
-    async command(command: number, a = 0, b = 0): Promise<number> {
-      const r = this.#at >> 2;
-      this.#w[r + REGION.a] = a; this.#w[r + REGION.b] = b;
-      Atomics.store(this.#w, r + REGION.command, command);
-      Atomics.notify(this.#w, r + REGION.command);
-      await this.#until(REGION.command, (v) => v === 0);
-      return this.#word(REGION.b);
-    }
-    async peek(addr: number, length: number): Promise<DataView> {
-      const got = await this.command(COMMAND.peek, addr, length);
-      return new DataView(this.#bytes.slice(this.#at + REGION.bytes, this.#at + REGION.bytes + got).buffer);
-    }
-    protected raw(): [number, number, number][] {
-      return Array.from({ length: this.#word(REGION.frames) }, (_, i) => [this.#word(REGION.first + i * 3), this.#word(REGION.first + i * 3 + 1), this.#word(REGION.first + i * 3 + 2)]);
-    }
-    /** `ended`: the program's end, should it come before a stop. */
-    ended?: Promise<unknown>;
-    async resume(command: number): Promise<number | null> { await this.command(command); return this.stopped(this.ended); }
-  }
-
-  it("a breakpoint, the call stack, variables of each kind in inner and outer frames, step, next, finish and continue; a call 200 deep, a frame not of a fixed size, a signal handler, a fork, and the debugger gone; a program not debugged is not touched", async () => {
+describe("stop points: a program debugged, by ptrace, through checks put into its code as it is loaded (ADR 0150; src/stops.ts, src/ptrace.ts)", () => {
+  it("a breakpoint, the call stack, variables of each kind in inner and outer frames, step, next, finish and continue; a call 200 deep, a frame not of a fixed size, a signal handler, a fork, a loop interrupted, and the debugger gone; a program not traced is not touched", async () => {
     const cc = new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname;
+    const fixture = (name: string) => new URL(`fixtures/${name}`, import.meta.url).pathname;
     const dir = mkdtempSync(join(tmpdir(), "stops-"));
     // -ossys-debug: -g, and none of the passes that move code after linking without keeping its line table. Twice: as
     // it is (it forks, so it has Asyncify, with DWARF kept), and without Asyncify, which is what clang in OSSys links.
-    const build = (name: string, env: Record<string, string>): Uint8Array => {
-      const built = spawnSync(cc, ["-ossys-debug", "-o", join(dir, name), new URL("fixtures/stops.c", import.meta.url).pathname], { encoding: "utf8", env: { ...process.env, ...env } });
+    // The debugger is a ptrace tracer, a program of OSSys like any other.
+    const build = (name: string, args: string[], env: Record<string, string> = {}): Uint8Array => {
+      const built = spawnSync(cc, [...args, "-o", join(dir, name)], { encoding: "utf8", env: { ...process.env, ...env } });
       expect(built.stderr).toBe("");
       return readFileSync(join(dir, name));
     };
-    let plain: Uint8Array, forking: Uint8Array;
+    let plain: Uint8Array, forking: Uint8Array, debuggerProgram: Uint8Array;
     try {
-      plain = build("stops.wasm", { OSSYS_CC_NOASYNCIFY: "1" });
-      forking = build("stops-fork.wasm", {});
+      plain = build("stops.wasm", ["-ossys-debug", fixture("stops.c")], { OSSYS_CC_NOASYNCIFY: "1" });
+      forking = build("stops-fork.wasm", ["-ossys-debug", fixture("stops.c")]);
+      debuggerProgram = build("dbg.wasm", ["-O2", `-I${new URL("../../c/include", import.meta.url).pathname}`, fixture("stops-debugger.c")]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
     const d = await bootStack({ "bin/env": new URL("bin/coreutils", out) });
     own.push(d);
-    for (const [name, wasm] of [["bin/stops", plain], ["bin/stops-fork", forking]] as const) {
+    for (const [name, wasm] of [["bin/stops", plain], ["bin/stops-fork", forking], ["bin/dbg", debuggerProgram]] as const) {
       const f = await d.root.openAtAsync(name, FsOpenFlags.write | FsOpenFlags.create, 0o755);
       if (!f.ok) throw new Error(f.error);
       await f.value.writeAsync(wasm);
       await f.value.dropAsync();
     }
     const output = "got 115, again 109, x 21, total 61\n", status = "Return code 96\n";
-    // Not debugged: as ever. (The part is loaded only by a start that asks: process-worker.ts names it nowhere else.)
+    // Not traced: as ever. The parts are loaded only by a start that asks: process-worker.ts names them nowhere else,
+    // and loads ptrace.ts for a program that imports ossys.ptrace or is started traced, stops.ts for one started
+    // traced whose tracer asked for stop points.
     expect(await d.run("/bin/stops")).toBe(output + status);
     expect(await d.run("/bin/stops-fork more")).toBe(`${output}deep 200 200, rows 157, signals 10, forked 689\n${status}`);
     const worker = readFileSync(new URL("../src/process-worker.ts", import.meta.url), "utf8");
-    expect(worker.match(/^.*["']\.\/(stops|dwarf)\.ts["'].*$/gm)).toEqual([
+    expect(worker.match(/^.*["']\.\/(stops|dwarf|ptrace)\.ts["'].*$/gm)).toEqual([
       'import type { Traced } from "./stops.ts";',
+      'import type { Ptrace } from "./ptrace.ts";',
+      'const loadTrace = () => import("./ptrace.ts").then((m) => m.Ptrace);',
       'const loadStops = () => import("./stops.ts").then((m) => m.Traced);',
     ]);
-    expect(worker).toMatch(/debugged \? loadStops\(\) : undefined/);
+    expect(worker).toMatch(/want\.trace \|\| traced \? loadTrace\(\) : undefined, traced === 2 \? loadStops\(\) : undefined/);
+    expect(readFileSync(new URL("../src/posix.ts", import.meta.url), "utf8").match(/^import .*["']\.\/(stops|dwarf|ptrace)\.ts["'].*$/gm)).toEqual([
+      'import type { Ptrace, SavedTrace, StopPoints, TraceHost, Waited } from "./ptrace.ts";',
+    ]);
 
-    // The region the two meet in, made first so that it is there when the program looks.
-    let client!: Client;
-    await d.kernel.install({
-      manifest: { title: "Debugger", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:sync/regions@0.8"] },
-      init: (ctx) => { client = ctx.client; return {}; },
-    });
-    const regions = await client.lookupAsync<SyncRegions>("ossys:sync/regions@0.8");
-    const attach = async (key: string, wasm: Uint8Array) => {
-      const region = await regions.keyedAsync(key, REGION.size, false);
-      if (!region.ok) throw new Error(region.error);
-      return new Debugger(plan(wasm), d.host.shared!, (await region.value.placeAsync()).offset);
+    /** Puts a line to the debugger: what it answers, up to its next prompt or its end. */
+    const ask = async (line: string): Promise<string> => {
+      const before = d.host.output().length, deadline = Date.now() + 60_000;
+      d.host.type(`${line}\r`);
+      for (;;) {
+        const shown = d.host.output().slice(before);
+        if (shown.length > line.length && shown.endsWith("(dbg) ")) return shown.slice(line.length + 1, -6);
+        if (shown.length > line.length && shown.endsWith("\n*")) return shown.slice(line.length + 1, -1);
+        if (Date.now() > deadline) throw new Error(`the debugger did not answer ${JSON.stringify(line)}; the console shows:\n${d.host.output()}`);
+        await new Promise((r) => setTimeout(r, 5));
+      }
     };
-    let dbg = await attach("stops-test", plain);
-    let ended = dbg.ended = d.run(`/bin/env ${STOPS_ENV}=stops-test /bin/stops`, 60_000);
-    const one = (line: number) => { const ids = dbg.at("stops.c", line); expect(ids).toHaveLength(1); return ids[0]!; };
+    const told = async (file: string) => { const f = await d.root.openAtAsync(file, FsOpenFlags.read, 0); if (!f.ok) throw new Error(f.error); const r = await f.value.readAsync(65536); await f.value.dropAsync(); return r.ok ? new TextDecoder().decode(r.value) : r.error; };
 
-    // It stops before it begins; a breakpoint inside the recursive function.
-    expect(await dbg.stopped(ended)).toBe(-1);
-    const line20 = one(20);
-    await dbg.command(COMMAND.mark, line20, 1);
-    await dbg.command(COMMAND.go);
-    expect(await dbg.stopped(ended)).toBe(line20);
+    // It stops before it begins (exec's stop); a breakpoint inside the recursive function.
+    let dbg = new Session(plan(plain), ask);
+    expect(dbg.took(await ask("/bin/dbg /bin/stops"))).toBe(-1);
+    const line20 = await dbg.mark(20, true);
+    expect(await dbg.resume(COMMAND.go)).toBe(line20);
     expect(dbg.where()).toBe("descend:20 < main:99");
     // (Beyond main, the C library's frames, which have no DWARF.)
     expect(dbg.frames().length).toBeGreaterThan(2);
@@ -667,22 +630,20 @@ describe("stop points: a program debugged by checks put into its code as it is l
     expect(await dbg.read("argc", 1)).toBe(1);
 
     // On: the same breakpoint, one call deeper. Each frame's own variables.
-    await dbg.command(COMMAND.go);
-    expect(await dbg.stopped(ended)).toBe(line20);
+    expect(await dbg.resume(COMMAND.go)).toBe(line20);
     expect(dbg.where()).toBe("descend:20 < descend:22 < main:99");
     expect([await dbg.read("depth"), await dbg.read("depth", 1), await dbg.read("scale"), await dbg.read("scale", 1)]).toEqual([2, 1, 3, 1.5]);
     expect(await dbg.read("squares", 1)).toEqual([1, 4, 9, 16]);
     expect([await dbg.read("total"), await dbg.read("p", 2)]).toEqual([11, { x: 13, y: 2.5 }]);
 
     // The breakpoint cleared. A statement at a time, the third into the call.
-    await dbg.command(COMMAND.mark, line20, 0);
+    await dbg.mark(20, false);
     expect(await dbg.line(COMMAND.step)).toBe("descend:21 < descend:22 < main:99");
     expect(await dbg.line(COMMAND.step)).toBe("descend:22 < descend:22 < main:99");
     expect(await dbg.line(COMMAND.step)).toBe("descend:18 < descend:22 < descend:22 < main:99");
     expect([await dbg.read("depth"), await dbg.read("depth", 1), await dbg.read("depth", 2), await dbg.read("argc", 3)]).toEqual([3, 2, 1, 1]);
     // Out of the function: its caller's next statement, with what it returned in the caller's variable.
-    await dbg.command(COMMAND.finish);
-    await dbg.stopped(ended);
+    await dbg.resume(COMMAND.finish);
     expect(dbg.where()).toBe("descend:23 < descend:22 < main:99");
     expect([await dbg.read("below"), await dbg.read("depth")]).toEqual([112, 2]);
     // A line on: the function's closing brace, then (a return) its caller; then over a call, which passes every check of two calls of descend.
@@ -694,91 +655,105 @@ describe("stop points: a program debugged by checks put into its code as it is l
     expect([await dbg.read("got"), await dbg.read("total")]).toEqual([115, 36]);
     expect(await dbg.line(COMMAND.next)).toBe("main:101");
     expect([await dbg.read("again"), await dbg.read("total"), await dbg.read("p")]).toEqual([109, 61, { x: 21, y: 2.5 }]);
-    // And to its end.
-    await dbg.command(COMMAND.go);
-    expect(await dbg.stopped(ended)).toBeNull();
-    expect(await ended).toBe(output + status);
+    // And to its end: its status is the debugger's to say.
+    expect(await dbg.resume(COMMAND.go)).toBeNull();
+    expect(dbg.end![0]).toBe(96);
+    expect(await told("stops.out")).toBe(output);
     expect(d.kernel.processes()).toEqual([]);
-    const gone = dbg.word(REGION.tracee);
 
-    // ---- The second proof: the program that forks (so: with Asyncify, its code flattened), asked for more.
-    dbg = await attach("stops-more", forking);
-    ended = dbg.ended = d.run(`/bin/env ${STOPS_ENV}=stops-more /bin/stops-fork more`, 60_000);
-    expect(await dbg.stopped(ended)).toBe(-1);
-    const tracee = dbg.word(REGION.tracee);
+    // ---- The program that forks (so: with Asyncify, its code flattened), asked for more.
+    dbg = new Session(plan(forking), ask);
+    expect(dbg.took(await ask("/bin/dbg /bin/stops-fork more"))).toBe(-1);
+    const tracee = await dbg.pid();
     expect(d.kernel.processes().find((p) => p.pid === tracee)?.name).toMatch(/stops-fork/);
-    const to = async (line: number, clear = true) => {
-      const id = one(line);
-      await dbg.command(COMMAND.mark, id, 1);
-      await dbg.command(COMMAND.go);
-      expect(await dbg.stopped(ended)).toBe(id);
-      if (clear) await dbg.command(COMMAND.mark, id, 0);
-    };
+    const tracer = d.kernel.processes().find((p) => /dbg/.test(p.name))!.pid;
     // Over a call 200 deep: every check of 201 calls passed by, told by the stack in memory and not by counting frames.
-    await to(84);
+    await dbg.to(84);
     expect(dbg.where()).toBe("more:84 < main:102");
     expect(await dbg.line(COMMAND.next)).toBe("more:85 < main:102");
     expect(await dbg.read("d")).toBe(200);
     // Into the next, and to its bottom: 201 frames of it, each with its own variable, and the frames beyond.
     expect(await dbg.line(COMMAND.step)).toBe("deep:39 < more:85 < main:102");
-    await to(41);
+    await dbg.to(41);
     const deep = dbg.frames().filter((f) => f.fn);
     expect(deep.map((f) => f.name).join(" ")).toBe(`${"deep ".repeat(201)}more main`);
-    expect(dbg.word(REGION.cut)).toBe(0);
+    expect(dbg.cut).toBe(false);
     expect([await dbg.read("here"), await dbg.read("n", 1), await dbg.read("n", 120), await dbg.read("n", 200), await dbg.read("d", 201), await dbg.read("argc", 202)]).toEqual([0, 1, 120, 200, 200, 2]);
     // Out of the innermost: the one that called it, 200 deep. Then a line at a time out of that one.
-    await dbg.command(COMMAND.finish);
-    await dbg.stopped(ended);
+    await dbg.resume(COMMAND.finish);
     expect([dbg.frames().filter((f) => f.fn).length, dbg.where().slice(0, 20), await dbg.read("n")]).toEqual([202, "deep:42 < deep:40 < ", 1]);
     expect((await dbg.line(COMMAND.next)).slice(0, 20)).toBe("deep:42 < deep:40 < ");
     expect([dbg.frames().filter((f) => f.fn).length, await dbg.read("n")]).toEqual([201, 2]);
 
     // A frame that is not of a fixed size (a variable-length array, alloca) as an outer frame: its variables, and those of the frames beyond it.
-    await to(57);
+    await dbg.to(57);
     expect(await dbg.line(COMMAND.step)).toBe("sum:45 < rows:57 < more:86 < main:102");
     expect([await dbg.read("n"), await dbg.read("before", 1), await dbg.read("copy", 1), await dbg.read("n", 1), await dbg.read("e", 2), await dbg.read("argc", 3)]).toEqual([5, 10, "abc", 5, 200, 2]);
-    await dbg.command(COMMAND.finish);
-    await dbg.stopped(ended);
+    await dbg.resume(COMMAND.finish);
     expect(dbg.where()).toBe("rows:58 < more:86 < main:102");
     expect(await dbg.read("after")).toBe(60);
 
     // A signal sent while it is stopped waits; its handler has a breakpoint, and is reached from the program's next
-    // call of the system, with the frames beyond the handler read through the C library's.
+    // call of the system, with the frames beyond the handler read through the C library's. (The signal's own stop
+    // the debugger answers by passing it on.)
     expect(d.kernel.signal(tracee, 10).ok).toBe(true);
     await new Promise((r) => setTimeout(r, 100));
     expect(await dbg.read("signals")).toBe(0);
-    await dbg.command(COMMAND.mark, one(64), 1);
-    await dbg.command(COMMAND.go);
-    await dbg.stopped(ended);
+    await dbg.to(64, true);
     expect(dbg.where()).toBe("caught:64 < more:87 < main:102");
     expect([await dbg.read("signal"), await dbg.read("signals"), await dbg.read("r", 1), await dbg.read("label", 2)]).toEqual([10, 0, 157, "hello, stops"]);
-    await dbg.command(COMMAND.go);
-    await dbg.stopped(ended);
+    await dbg.resume(COMMAND.go);
     expect(dbg.where()).toBe("caught:64 < more:87 < main:102");
     expect(await dbg.read("signals")).toBe(10);
-    await dbg.command(COMMAND.mark, one(64), 0);
+    await dbg.mark(64, false);
 
-    // A fork: a line over it (the stack is unwound and put back through the checks), the child not debugged (its
+    // A fork: a line over it (the stack is unwound and put back through the checks), the child not traced (its
     // breakpoint is not reached), the parent's after it.
-    await to(71);
+    await dbg.to(71);
     expect(await dbg.line(COMMAND.next)).toBe("forked:72 < more:88 < main:102");
     expect(await dbg.read("child")).toBeGreaterThan(tracee);
-    await dbg.command(COMMAND.mark, one(74), 1);
-    await to(78, false);
+    await dbg.mark(74, true);
+    await dbg.to(78, true);
     expect(dbg.where()).toBe("forked:78 < more:88 < main:102");
     expect([await dbg.read("local"), await dbg.read("seed"), await dbg.read("d", 1)]).toEqual([600, 200, 200]);
 
-    // The debugger gone: the program looks whether the process the region names still is, and runs on with its breakpoints cleared.
-    await dbg.command(COMMAND.mark, one(79), 1);
-    dbg.set(REGION.debugger, tracee);
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(dbg.word(REGION.state)).toBe(STATE.stopped);
-    dbg.set(REGION.debugger, gone);
-    await dbg.running();
-    expect(await dbg.stopped(ended)).toBeNull();
-    expect(await ended).toBe(`${output}deep 200 200, rows 157, signals 20, forked 689\n${status}`);
-    expect(d.kernel.processes()).toEqual([]);
+    // The debugger gone, with no time to say so, and a breakpoint still set: the program looks whether its tracer
+    // still is, and runs on with its breakpoints cleared.
+    await dbg.mark(79, true);
+    expect(d.kernel.signal(tracer, 9).ok).toBe(true);
+    await expect.poll(() => told("stops.out"), { timeout: 20_000 }).toBe(`${output}deep 200 200, rows 157, signals 20, forked 689\n`);
+    await expect.poll(() => d.kernel.processes(), { timeout: 20_000 }).toEqual([]);
+
+    // A loop that calls nothing, under the debugger: the checks put into its loops as it is loaded are what let a
+    // signal reach it (Ctrl-C, here: the terminal's, to the debugger and the program both; the debugger passes it on).
+    await d.run("");
+    dbg = new Session(plan(plain), ask);
+    expect(dbg.took(await ask("/bin/dbg /bin/stops 2000000000"))).toBe(-1);
+    d.host.type("g\r");
+    await new Promise((r) => setTimeout(r, 500));
+    expect(d.kernel.processes().map((p) => p.name).join(" "), JSON.stringify(d.host.output().slice(-120))).toMatch(/dbg.*stops/);
+    d.host.type("\x03");
+    await expect.poll(() => d.kernel.processes(), { timeout: 20_000 }).toEqual([]);
   }, 180_000);
+});
+
+describe("trace: a program's system calls shown (programs/system/trace.c, on ptrace)", () => {
+  it("each call with its arguments and its result, a signal and the end it brings, a program started; the program's own output and status kept", async () => {
+    const calls = (text: string) => text.replace(/0x[0-9a-f]+/g, "PTR").replace(/(kill\(|from )\d+/g, "$1N");
+    expect(calls(await bash("trace -o /tmp/t.out sh -c 'echo hi; kill -USR1 $$; echo not'; echo status $?; grep -E '^(execve|write|kill|---|\\+\\+\\+)' /tmp/t.out"))).toBe([
+      "hi", "status 138",
+      'execve("/bin/sh", ["sh", "-c", "echo hi; kill -USR1 $$; echo not"], PTR) = 0',
+      'write(1, "hi\\n", 3) = 3', "kill(N, 10) = 0", "--- SIGUSR1 (10) from N ---", "+++ killed by SIGUSR1 +++", "",
+    ].join("\n"));
+    expect(await bash("trace -o /tmp/t.out cat /etc/motd /nowhere; echo status $?; grep -E '^(openat|read)|exited' /tmp/t.out")).toBe([
+      "Welcome to OSSys.", "cat: /nowhere: No such file or directory", "status 1",
+      'openat(AT_FDCWD, "/etc/motd", 0x8000, 0) = 3', 'read(3, "Welcome to OSSys.\\n", 262144) = 18', 'read(3, "", 262144) = 0',
+      'openat(AT_FDCWD, "/nowhere", 0x8000, 0) = -1 No such file or directory', "+++ exited with 1 +++", "",
+    ].join("\n"));
+    // A program the traced one starts is shown starting, and runs untraced; without -o the lines are on standard error.
+    expect(await bash("trace sh -c '/bin/echo child; exit 3' 2>/tmp/t.out; echo status $?; grep -cE '^(fork\\(\\)|ossys_spawn\\(\"/bin/echo\".*) = [0-9]+$' /tmp/t.out; grep -c 'write(1, \"child' /tmp/t.out; tail -n 1 /tmp/t.out; trace -f true; echo $?"))
+      .toBe("child\nstatus 3\n1\n0\n+++ exited with 3 +++\ntrace: -f is not there: a program the traced one starts runs untraced\n2\n");
+  }, 60_000);
 });
 
 describe("nxproxy, the X2Go proxy (components/ossys-gnu/ports/nx-libs: C++; /usr/bin/nxproxy in the image)", () => {

@@ -3189,5 +3189,119 @@
  },
  "sweep/timer#timer/timer_create-SIGEV_THREAD": {
   "status": "pass"
+ },
+ "sweep/trace": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attach-EPERM": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/detach": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/detached-ESRCH": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/detached-runs-free": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/exec-event": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/exit-event": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/exitkill": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/fork-event": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/gone-ESRCH": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/ignored-signal-stop": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/not-a-tracee-ESRCH": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/own-sigstop-stop": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/peekdata": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/peekuser-EIO": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/pokedata": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/process_vm_readv": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/process_vm_readv-other-EPERM": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/process_vm_writev": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/ptrace-kill": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/regset-arguments": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/regset-at-exit": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/running-ESRCH": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/running-wnohang-0": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/seize-EPERM": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/setoptions": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/setoptions-EINVAL": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/setregset-result": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/sigkill-of-stopped": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/signal-stop": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/signal-stop-second": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/signal-suppressed-and-passed": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/singlestep-without-stop-points-EIO": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/syscall-entry-info": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/syscall-exit-info": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/tracee-saw-the-changes": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/traceme-exec-sigtrap": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/tracer-sigstop-stop": {
+  "status": "pass"
  }
 }

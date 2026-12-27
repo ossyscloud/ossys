@@ -5,7 +5,7 @@
 //
 // Syscall numbers are Linux's generic set (the one riscv32 and arm64 use). A 64-bit argument
 // arrives as two 32-bit ones, low half first.
-import { applicationDirectory, CallError, groupOfDev, imageDev, rootOwns, userBits, FsOpenFlags, FsReadiness, FsWatchOptions, KernelStartOptions, KernelWaitOptions, err, ok, NetReadiness, NetReceiveFlags, cpuTime, meteredWait, meteredWaitOn, meteredWaitOnAsync, type FsDescriptor, type FsErrno, type FsFileType, type FsFsStat, type FsLockError, type FsLockOwner, type FsLocks, type FsPollState, type FsStat, type AudioError, type AudioOutput, type AudioSampleFormat, type AudioStream, type KernelCall, type KernelCore, type KernelProcess, type KernelWaitStatus, type NetError, type NetLocal, type NetHttpHeader, type NetNetwork, type NetSocket, type NetWebsocket, type NetSocketKind, type NetSocketOption, type Result, type SyncRegion, type SyncRegionError, type SyncRegions, type SyncSemaphore, type SyncSemaphoreError, type SyncSemaphores, type SyncEvents, type SyncIpc, type SyncIpcError, type SyncIpcPerm, type SyncSemaphoreState, type SyncSemaphoreUser, type SystemPersonalities } from "@ossys/abi/process";
+import { applicationDirectory, CallError, groupOfDev, imageDev, rootOwns, userBits, FsOpenFlags, FsReadiness, FsWatchOptions, KernelStartOptions, KernelWaitOptions, err, ok, NetReadiness, NetReceiveFlags, cpuTime, meteredWait, meteredWaitOn, meteredWaitOnAsync, type FsDescriptor, type FsErrno, type FsFileType, type FsFsStat, type FsLockError, type FsLockOwner, type FsLocks, type FsPollState, type FsStat, type AudioError, type AudioOutput, type AudioSampleFormat, type AudioStream, type KernelCall, type KernelCore, type KernelProcess, type NetError, type NetLocal, type NetHttpHeader, type NetNetwork, type NetSocket, type NetWebsocket, type NetSocketKind, type NetSocketOption, type Result, type SyncRegion, type SyncRegionError, type SyncRegions, type SyncSemaphore, type SyncSemaphoreError, type SyncSemaphores, type SyncEvents, type SyncIpc, type SyncIpcError, type SyncIpcPerm, type SyncSemaphoreState, type SyncSemaphoreUser, type SystemPersonalities } from "@ossys/abi/process";
 import type { ForkImage } from "@ossys/kernel";
 import { KERNEL_RELEASE, type Stub } from "@ossys/abi/process";
 import { ALL_SECTIONS, futexWait, SECTION, ThreadGroup, type SavedGroup, type ThreadImage } from "./threads.ts";
@@ -15,6 +15,7 @@ import { SharedRegions } from "./shared.ts";
 import type { LoadedCode, SavedCode } from "./code.ts";
 import { caughtCalls, freezeFunction, freezeList, inCatch, stackWhy, wasmFrames, wideParams } from "./freeze.ts";
 import type { Gl } from "./gl.ts";
+import type { Ptrace, SavedTrace, StopPoints, TraceHost, Waited } from "./ptrace.ts";
 
 /** Runs #steps of a program entered so that it can be suspended: what each entry returned (a promise) is awaited, and a failure given back to the loop where it was made. */
 async function runAsync(g: Generator<unknown, number, unknown>): Promise<number> {
@@ -130,6 +131,9 @@ export interface PosixOptions {
   code?: typeof LoadedCode;
   /** The entry by which a program can be suspended (jspi.ts), loaded by the worker with OpenGL ES. */
   jspi?: typeof import("./jspi.ts");
+  /** ptrace (ptrace.ts), loaded by the worker only for a program that imports it or is started traced; and the stop points of one loaded with them (stops.ts). */
+  trace?: typeof Ptrace;
+  stops?: StopPoints;
 }
 
 export const SYS = {
@@ -735,6 +739,8 @@ interface Mapping { at: number; len: number; file: OpenFile; offset: bigint; sna
 
 /** What fork copies to the child and exec passes to the next program, beyond memory. */
 interface SavedState {
+  /** Exec and posix_spawn, of a traced process: its place in ptrace's table. First, so that the program's worker sees it in the state's first bytes (process-worker.ts). */
+  ptrace?: SavedTrace;
   cwd: string;
   /** The path of the program being run, as /proc/self/exe says it. */
   exe?: string;
@@ -1010,6 +1016,15 @@ export class Posix {
   #semUser: SyncSemaphoreUser | null = null;
   /** Blocked signals told to the kernel as caught while a signalfd is waited for (#awaitReady), so that one ends the wait. */
   #watching = 0;
+  /**
+   * ptrace (ptrace.ts): the part, in a program that imports it or was started traced; whether this process is traced
+   * now (the one field a system call tests, at its entry and at its exit); and the signals the kernel is told this
+   * process catches for ptrace's sake, whatever it does with them (all of them for a tracee, so that its tracer
+   * sees each first; SIGCHLD for a tracer, whose wait it wakes).
+   */
+  #trace: Ptrace | undefined;
+  #traced = false;
+  #catching = 0;
   /** What the kernel was last told of SA_NOCLDWAIT (a fork's child starts with its parent's; exec ends it). */
   #noChildWait = false;
   /** How many signal handlers are running right now. */
@@ -1172,6 +1187,7 @@ export class Posix {
       return;
     }
     const saved = options.fork ? (options.fork.state as SavedState) : options.state ? (JSON.parse(text.decode(options.state)) as SavedState) : null;
+    if (options.trace) this.#trace = new options.trace(this.#traceHost(), options.fork ? undefined : saved?.ptrace, options.stops);
     if (!saved) {
       options.stdio.forEach((desc, i) => this.#fds.set(i, { cloexec: false, file: this.#open(desc, i === 0 ? 0 : O.WRONLY, null, null) }));
       options.listening?.forEach((l, i) => {
@@ -1430,6 +1446,7 @@ export class Posix {
       timing = { ...(this.#alarmAt !== 0 ? { alarm: [Math.max(this.#alarmAt - now, 0.001), this.#alarmEvery] as [number, number] } : {}), ...(itimers.length ? { itimers } : {}) };
     }
     return {
+      ...(forExec && this.#traced ? { ptrace: this.#trace!.save() } : {}),
       cwd: this.#cwd, umask: this.#umask, fds, close, actions, blocked: this.#blocked, ...(exe ? { exe } : {}), ...(this.#asleep ? { asleep: this.#asleep } : {}),
       ...(this.#blockedHigh ? { blockedHigh: this.#blockedHigh } : {}), ...(this.#nice ? { nice: this.#nice } : {}), ...timing,
       ...(!forExec && this.#altStack ? { altStack: this.#altStack } : {}),
@@ -1523,6 +1540,8 @@ export class Posix {
         syscall: this.#record ? (n: number, a: number, b: number, c: number, d: number, e: number, f: number) => this.#rehearsed(n, a, b, c, d, e, f)
           : (n: number, a: number, b: number, c: number, d: number, e: number, f: number) => (n === SYS_RARE.ossys_caught ? this.#caught() : n === SYS_RARE.ossys_poll ? this.syscall(SYS.sched_yield, 0, 0, 0, 0, 0, 0, false) : this.syscall(n, a, b, c, d, e, f)),
         // A program that runs its signal handlers itself (the C library's __ossys_signalled).
+        // ptrace, by an import of its own (packages/c/include/ossys/ptrace.h): a program that has it is given the part that answers it.
+        ptrace: (request: number, pid: number, addr: number, data: number) => this.syscall(117, request, pid, addr, data, 0, 0, false),
         signal_take: (frame: number) => this.#signalTake(frame),
         signal_return: (frame: number) => this.#signalReturn(frame),
         // Native interface calls (the Python `ossys` package uses these): make the call, then
@@ -1819,6 +1838,7 @@ export class Posix {
    * and every thread of it; nothing returns). So does one that has loaded a C++ library that uses them.
    */
   #leave(code: number): never {
+    this.#trace?.leave(code);
     if (!("__cpp_exception" in this.#exports) && !this.#linker?.cppTag) throw new PosixExit(code);
     this.#syncAll();
     this.#o.core.exit(code);
@@ -1898,7 +1918,10 @@ export class Posix {
     this.#memory = this.#o.memory ?? (instance.exports.memory as WebAssembly.Memory);
     this.#trampoline = typeof instance.exports.__ossys_signalled === "function";
     if (!this.#o.fork) this.#base = this.#memory.buffer.byteLength;
+    this.#running = true;
     this.#reportSignals();
+    // (A traced process's new program: exec's stop, before anything of it runs.)
+    if (this.#traced) this.#trace!.started(instance);
     const x = instance.exports as unknown as AsyncifyExports & { _start(): void; __stack_pointer: WebAssembly.Global; __tls_base?: WebAssembly.Global };
     this.#stackTop = x.__stack_pointer.value as number;
     const image = this.#o.fork;
@@ -2035,6 +2058,7 @@ export class Posix {
             asyncify: buf, state, ...(why.why === "freeze" ? { freeze: true as const } : {}),
           });
           const r = this.#o.process.fork();
+          if (this.#traced && why.why === "fork" && r.ok) this.#trace!.forked(r.value, false);
           if (why.why === "freeze") this.#group?.thawed(this.#freezeMark);
           // (Carrying on: the mark a freeze left in the signal word goes, unless a real-time signal is waiting, so
           // that the next wait in an interface call is not cut short at once for nothing.)
@@ -2507,7 +2531,10 @@ export class Posix {
       const root = handleOf(this.#o.root);
       const held = files.flatMap((f) => (f.lock ? [handleOf(f.desc), handleOf(f.lock)] : [handleOf(f.desc)])).filter((h) => h > 0);
       const stdio = [0, 1, 2].map((fd) => { const e = table.get(fd); const h = e && !e.cloexec && !e.file.virtual ? handleOf(e.file.desc) : 0; return h > 0 ? h : root; });
-      const r = this.#o.process.startChild(program.exe, program.args, this.#environment(envpPtr, cwd, program.app), stdio, [["/", root]], held, utf8.encode(JSON.stringify(state)), flags & SPAWN.SETSID ? KernelStartOptions.newSession : 0);
+      // (A tracer that asked for the program it starts next to be traced: the program's worker is told, first in its state.)
+      const traced = this.#trace?.spawning();
+      const r = this.#o.process.startChild(program.exe, program.args, this.#environment(envpPtr, cwd, program.app), stdio, [["/", root]], held, utf8.encode(JSON.stringify(traced ? { ptrace: traced, ...state } : state)), flags & SPAWN.SETSID ? KernelStartOptions.newSession : 0);
+      if (this.#trace) { this.#trace.spawned(r.ok ? r.value : 0); if (r.ok) this.#trace.forked(r.value, true); }
       result = r.ok ? r.value : r.error === "invalid" || r.error === "unsupported" ? -E.NOEXEC : r.error === "failed" ? -E.AGAIN : r.error === "denied" ? -E.ACCES : -E.IO;
       // (As the child's own setpgid(0, group) would have: the group is there before posix_spawn returns.)
       if (r.ok && flags & SPAWN.SETPGROUP) this.#o.process.setGroup(r.value, pgrp || r.value);
@@ -2535,8 +2562,10 @@ export class Posix {
     const pid = idtype === P_PID ? id : idtype === P_PGID ? (id ? -id : 0) : -1;
     const W = KernelWaitOptions;
     const before = rusage ? this.#o.process.times() : null;
-    const r = this.#o.process.waitFor(pid, (options & WNOHANG ? W.nohang : 0) | (options & WEXITED ? W.exited : 0) | (options & WSTOPPED ? W.stopped : 0)
-      | (options & WCONTINUED ? W.continued : 0) | (options & WNOWAIT ? W.nowait : 0));
+    const how = (options & WNOHANG ? W.nohang : 0) | (options & WEXITED ? W.exited : 0) | (options & WSTOPPED ? W.stopped : 0)
+      | (options & WCONTINUED ? W.continued : 0) | (options & WNOWAIT ? W.nowait : 0);
+    // (A program with ptrace may be a tracer: its tracees' stops are reported before its children's changes of state.)
+    const r = this.#trace ? this.#trace.wait(pid, how, (o) => this.#o.process.waitFor(pid, o), "interrupted" as const) : this.#o.process.waitFor(pid, how);
     if (!r.ok) return r.error === "interrupted" ? -E.INTR : r.error === "invalid" ? -E.INVAL : -E.CHILD;
     if (rusage) {
       this.#bytes(rusage, 72).fill(0);
@@ -2554,14 +2583,14 @@ export class Posix {
   }
 
   /** A siginfo_t for SIGCHLD: what happened to which child. */
-  #childInfo(info: number, w: KernelWaitStatus): void {
-    const CLD = { exited: 1, killed: 2, stopped: 5, continued: 6 } as const;
+  #childInfo(info: number, w: Waited): void {
+    const CLD = { exited: 1, killed: 2, trapped: 4, stopped: 5, continued: 6 } as const;
     const v = this.#view();
     v.setInt32(info, SIGCHLD, true);
     v.setInt32(info + 8, CLD[w.state], true);
     v.setInt32(info + 12, w.pid, true);
     v.setInt32(info + 16, this.#userId, true);
-    v.setInt32(info + 20, w.state === "exited" ? w.code : w.signal, true);
+    v.setInt32(info + 20, w.state === "exited" || w.state === "trapped" ? w.code : w.signal, true);
   }
 
   // ---- Resource limits ------------------------------------------------------------------------
@@ -2609,6 +2638,32 @@ export class Posix {
 
   // ---- Signals ------------------------------------------------------------------------------
 
+  /** What ptrace.ts is given of this personality. */
+  #traceHost(): TraceHost {
+    const o = this.#o;
+    return {
+      pid: o.pid, ppid: o.ppid, forked: !!o.fork, threads: !!o.memory, process: o.process, regions: () => o.regions?.(), shared: o.sharedBuffer,
+      signals: o.signals, meter: o.meter ?? o.signals, root: o.root, exe: () => this.#exe ?? "", memory: () => this.#memory.buffer,
+      sp: () => (this.#exports.__stack_pointer as WebAssembly.Global).value as number,
+      // (Before the program runs, `run` tells the kernel.)
+      set: (traced, catching) => { this.#traced = traced; this.#catching = catching; if (this.#running) this.#reportSignals(); },
+      byDefault: (sig) => {
+        this.#catching &= ~bit(sig); this.#reportSignals();
+        this.#o.process.kill(o.pid, sig);
+        this.#catching |= bit(sig); this.#reportSignals();
+      },
+      interrupted: (seen) => {
+        if ((seen & ~(this.#blocked & ~RT_WAITING)) === 0) return false;
+        const ran = this.#deliver();
+        if (ran === "none") return false;
+        if (this.#during !== "interrupt") this.#during = ran;
+        return true;
+      },
+      sleep: (seen, ms) => this.#waitSignals(seen, ms),
+    };
+  }
+  #running = false;
+
   /** Keeps the kernel's idea of what this process does with each signal up to date. */
   #reportSignals(): void {
     let caught = 0, ignored = 0, caughtHigh = 0, ignoredHigh = 0;
@@ -2633,7 +2688,8 @@ export class Posix {
         } finally { this.#underMaskLock = false; }
       });
     } else {
-      this.#o.process.setSignals((caught | this.#watching) >>> 0, ignored >>> 0, (this.#blocked & ~this.#watching) >>> 0);
+      // (#catching, ptrace's: a signal a traced process ignores is its tracer's to see first, so the kernel is not told it is ignored.)
+      this.#o.process.setSignals((caught | this.#watching | this.#catching) >>> 0, (ignored & ~this.#catching) >>> 0, (this.#blocked & ~this.#watching) >>> 0);
       this.#tellHigh(caughtHigh, ignoredHigh, high ? b : 0);
     }
     // SA_NOCLDWAIT on SIGCHLD: the kernel forgets ended children (told only when it changes).
@@ -2726,8 +2782,18 @@ export class Posix {
         sig = q.signal;
         origin = this.#timerOrigin(q);
       } else origin = this.#takenOrigin(sig);
+      // A traced process stops here, before the handler runs or the default is taken, and goes on with the signal its
+      // tracer gives it: this one, another, or none.
+      if (this.#traced) {
+        const was = sig;
+        sig = this.#trace!.signal(sig, origin?.pid);
+        if (sig === 0) continue;
+        if (sig !== was) origin = undefined;
+      }
       const action = this.#actions.get(sig);
       if (!action || action.handler === SIG_DFL) {
+        // (One the kernel sent only for ptrace's sake: it would be sent straight back.)
+        if (sig < 32 && this.#catching & bit(sig)) { this.#trace!.byDefault(sig); continue; }
         // It was only waiting because it was blocked. Have the kernel apply the default action.
         this.#o.process.kill(this.#o.pid, sig);
         continue;
@@ -8168,9 +8234,12 @@ export class Posix {
     if (pages !== this.#pages) Atomics.store(this.#o.signals, MEMORY_WORD, (this.#pages = pages));
     if (n === SYS.sched_yield && (this.#exports as { asyncify_get_state?: () => number }).asyncify_get_state?.()) return 0;
     for (;;) {
+      // (A traced process: its tracer may see the call's entry here, and its exit below. ptrace.ts.)
+      if (this.#traced) { const changed = this.#trace!.enter(n, defer, a, b, c, d, e, f); if (changed) [, a, b, c, d, e, f] = changed as unknown as [number, number, number, number, number, number, number]; }
       this.#during = "none";
       this.#deferring = defer;
-      const r = this.#call(n, a, b, c, d, e, f);
+      let r = this.#call(n, a, b, c, d, e, f);
+      if (this.#traced) r = this.#trace!.exit(n, defer, r);
       this.#tick();
       // (The call may have changed it; the compiler supposes not.)
       const during = this.#during as "none" | "restart" | "interrupt";
@@ -8439,6 +8508,8 @@ export class Posix {
         if (this.#group && n !== SYS.kill) return this.#threadKill(pid, sig);
         // A signal this process sends itself (raise, abort, kill of its own pid or group) carries its own pid in siginfo.
         if (sig > 0 && (pid === this.#o.pid || (n === SYS.kill && pid === 0))) this.#origin.set(sig, { code: n === SYS.kill ? SI.USER : SI.TKILL, pid: this.#o.pid });
+        // (SIGSTOP to itself from a traced process, or from a tracer to its tracee: a stop its tracer sees. ptrace.ts.)
+        if (sig === SIGSTOP && this.#trace?.stopSignal(pid)) return 0;
         const r = this.#o.process.kill(pid, sig);
         return r.ok ? 0 : r.error === "not-found" ? -E.SRCH : r.error === "busy" ? -E.AGAIN : -E.INVAL;
       }
@@ -8812,11 +8883,15 @@ export class Posix {
         if (c) v().setUint32(c, 12, true);
         return 0;
       case 51: case 161: case 162: case 91: return -E.PERM; // chroot, sethostname, setdomainname, capset
-      case 39: case 40: case 41: case 58: case 60: case 89: case 97: case 105: case 106: case 116: case 117: case 142: case 224: case 225:
-      case 262: case 263: case 264: case 265: case 268: case 270: case 271:
-        // umount2, mount, pivot_root, vhangup, quotactl, acct, unshare, init_module, delete_module, syslog, ptrace, reboot,
-        // swapon, swapoff, fanotify_init, fanotify_mark, name_to_handle_at, open_by_handle_at, setns, process_vm_readv, process_vm_writev
+      case 39: case 40: case 41: case 58: case 60: case 89: case 97: case 105: case 106: case 116: case 142: case 224: case 225:
+      case 262: case 263: case 264: case 265: case 268:
+        // umount2, mount, pivot_root, vhangup, quotactl, acct, unshare, init_module, delete_module, syslog, reboot,
+        // swapon, swapoff, fanotify_init, fanotify_mark, name_to_handle_at, open_by_handle_at, setns
         return -E.PERM;
+      // ptrace, process_vm_readv and process_vm_writev: the part that answers them (ptrace.ts) is there only in a program
+      // that imports ossys.ptrace (ossys/ptrace.h) or is traced; any other program is refused, as it always was.
+      case 117: return this.#trace ? this.#trace.request(a, b, c, d) : -E.PERM;
+      case 270: case 271: return this.#trace ? this.#trace.vm(n === 271, a, b, c, d, e, f) : -E.PERM;
       // POSIX message queues and System V's message queues and semaphores: the Sync module's.
       case 180: return this.#mqOpen(a, b, c, d);
       case 181: { const ipc = this.#ipc(); if (typeof ipc === "number") return ipc; const r = ipc.queueUnlink(this.#cstring(a)); return r.ok ? 0 : r.error === "too-long" ? -E.NAMETOOLONG : -IPC_ERRNO[r.error]; }

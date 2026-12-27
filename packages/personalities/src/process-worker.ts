@@ -11,6 +11,7 @@ import type { ThreadImage } from "./threads.ts";
 import type { LoadedCode } from "./code.ts";
 import type { Wasi } from "./wasi.ts";
 import type { Traced } from "./stops.ts";
+import type { Ptrace } from "./ptrace.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -31,7 +32,7 @@ const CRASHED = 134;
  * which must answer at once, could not wait for a module to load. A forked child and a new thread run the same
  * program, so they load what their parent had; an exec decides again for the new program.
  */
-interface Parts { gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces; code?: typeof LoadedCode; jspi?: typeof import("./jspi.ts"); wasi?: typeof Wasi; stops?: typeof Traced }
+interface Parts { gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces; code?: typeof LoadedCode; jspi?: typeof import("./jspi.ts"); wasi?: typeof Wasi; trace?: typeof Ptrace; stops?: typeof Traced }
 const loadGl = () => import("./gl.ts").then((m) => m.Gl);
 // (gl.ts has loaded jspi.ts already: the entry by which a program that draws can be suspended.)
 const loadJspi = () => import("./jspi.ts");
@@ -40,25 +41,34 @@ const loadCode = () => import("./code.ts").then((m) => m.LoadedCode);
 const loadWasi = () => import("./wasi.ts").then((m) => m.Wasi);
 const loadLinker = () => import("./dylink.ts").then((m) => m.Linker);
 const loadSurfaces = () => import("./surfaces.ts").then((m) => m.Surfaces);
-// (Stop points, stops.ts and its reader of DWARF: only for a program started to be debugged, which in stage 0 of
-// ADR 0150 is one whose environment names the region it meets its debugger in. A forked child and a thread are not.)
+// (ptrace, ptrace.ts: for a program that imports it, a tracer and the child it forks, and for one started traced: the
+// state an exec or a posix_spawn passes then begins with the mark below. Stop points, stops.ts and its reader of
+// DWARF: only for a program started traced whose tracer asked for them, which the mark's last character says. ADR 0150.)
+const loadTrace = () => import("./ptrace.ts").then((m) => m.Ptrace);
 const loadStops = () => import("./stops.ts").then((m) => m.Traced);
-const STOPS_ENV = "OSSYS_STOPS";
+const TRACED = '{"ptrace":{"stops":';
+/** How a program is started as to ptrace, from the first bytes of the state it is given: 0 not traced, 1 traced, 2 traced and to be loaded with stop points. */
+function tracedStart(state: Uint8Array | undefined): number {
+  if (!state || state.length <= TRACED.length) return 0;
+  for (let i = 0; i < TRACED.length; i++) if (state[i] !== TRACED.charCodeAt(i)) return 0;
+  return state[TRACED.length] === 0x31 ? 2 : 1;
+}
 /** Loads begun before a program came: a spare worker (the kernel worker says so while it waits) loads them ahead. */
 const early: { linker?: Promise<typeof Linker>; surfaces?: Promise<typeof Surfaces> } = {};
 
 /** What of the parts `module` needs: OpenGL ES if it imports `ossys_gl`; the dynamic loader if it can
  * dlopen; pixel surfaces if it imports them, draws with OpenGL ES, or can dlopen (a library it loads may import them);
- * loaded code if it imports code_* or can dlopen (as for pixel surfaces). */
-function partsFor(module: WebAssembly.Module): { gl: boolean; linker: boolean; surfaces: boolean; code: boolean } {
-  let gl = false, linker = false, surfaces = false, code = false;
+ * loaded code if it imports code_* or can dlopen (as for pixel surfaces); ptrace if it imports that. */
+function partsFor(module: WebAssembly.Module): { gl: boolean; linker: boolean; surfaces: boolean; code: boolean; trace: boolean } {
+  let gl = false, linker = false, surfaces = false, code = false, trace = false;
   for (const i of WebAssembly.Module.imports(module)) {
     if (i.module === "ossys_gl") gl = true;
     else if (i.module === "ossys" && i.name.startsWith("dl_")) linker = true;
     else if (i.module === "ossys" && i.name.startsWith("surface_")) surfaces = true;
     else if (i.module === "ossys" && i.name.startsWith("code_")) code = true;
+    else if (i.module === "ossys" && i.name === "ptrace") trace = true;
   }
-  return { gl, linker, surfaces: surfaces || gl || linker, code: code || linker };
+  return { gl, linker, surfaces: surfaces || gl || linker, code: code || linker, trace };
 }
 
 self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
@@ -74,11 +84,11 @@ self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
   const failed = (e: unknown) => self.postMessage({ type: "crash", message: `a part of the POSIX personality could not be loaded: ${e instanceof Error ? e.message : String(e)}` });
   if (init.personality !== "posix" && !init.refused) { loadWasi().then((wasi) => start(init, { wasi }), failed); return; }
   const want = init.personality === "posix" && !init.refused ? partsFor(init.module) : null;
-  const debugged = want !== null && !init.fork && !init.thread && init.env.some(([k]) => k === STOPS_ENV);
-  if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code && !debugged)) { start(init, {}); return; }
+  const traced = want !== null && !init.fork && !init.thread ? tracedStart(init.state) : 0;
+  if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code && !want.trace && !traced)) { start(init, {}); return; }
   Promise.all([want.gl ? loadGl() : undefined, want.linker ? (early.linker ?? loadLinker()) : undefined, want.surfaces ? (early.surfaces ?? loadSurfaces()) : undefined,
-    want.code ? loadCode() : undefined, want.gl ? loadJspi() : undefined, debugged ? loadStops() : undefined]).then(
-    ([gl, linker, surfaces, code, jspi, stops]) => start(init, { ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(code ? { code } : {}), ...(jspi ? { jspi } : {}), ...(stops ? { stops } : {}) }),
+    want.code ? loadCode() : undefined, want.gl ? loadJspi() : undefined, want.trace || traced ? loadTrace() : undefined, traced === 2 ? loadStops() : undefined]).then(
+    ([gl, linker, surfaces, code, jspi, trace, stops]) => start(init, { ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(code ? { code } : {}), ...(jspi ? { jspi } : {}), ...(trace ? { trace } : {}), ...(stops ? { stops } : {}) }),
     failed,
   );
 };
@@ -99,7 +109,7 @@ function startNode(init: ProcessInit): void {
   (import(/* @vite-ignore */ runtime) as Promise<typeof import("../../node/src/worker.ts")>).then(({ runNode }) => runNode(init)).catch((e: unknown) => post({ type: "crash", message: `the Node personality failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}` }));
 }
 
-function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wasi: WasiPart, stops }: Parts): void {
+function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wasi: WasiPart, trace, stops }: Parts): void {
   let code = CRASHED;
   // The process's count of its processor time (packages/abi/src/ring.ts) carries on across an exec.
   startCpuTime(new Int32Array(init.sab, 0, 8), init.cpu);
@@ -248,20 +258,16 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
         });
         const env: [string, string][] = listening.length === 0 ? init.env
           : [...init.env.filter(([k]) => k !== "LISTEN_FDS" && k !== "LISTEN_PID" && k !== "LISTEN_FDNAMES"), ["LISTEN_FDS", String(listening.length)], ["LISTEN_PID", String(init.pid)]];
-        // A program to be debugged: its code with stop points, compiled here (the kernel's module, and its cache of
-        // compiled programs, are the unrewritten program's). One that cannot have them says why and runs as it is.
+        // A traced program whose tracer asked for stop points: its code with them, compiled here (the kernel's module,
+        // and its cache of compiled programs, are the unrewritten program's). One that cannot have them says why and
+        // runs as it is, traced all the same.
         let traced: Traced | undefined;
         if (stops) {
-          const path = init.args[0]?.startsWith("/") ? init.args[0] : init.state ? (JSON.parse(new TextDecoder().decode(init.state)) as { exe?: string }).exe ?? "" : "";
+          const path = init.args[0]?.startsWith("/") ? init.args[0] : (JSON.parse(new TextDecoder().decode(init.state!)) as { exe?: string }).exe ?? "";
           try {
-            const process = client.lookup<KernelProcess>("ossys:kernel/process@0.2");
-            traced = new stops({
-              key: init.env.find(([k]) => k === STOPS_ENV)![1], path, root: root.dir, regions: regions(), shared: (init as ProcessInit & { shared?: SharedArrayBuffer }).shared,
-              pid: init.pid, alive: (pid) => { const r = process.kill(pid, 0); return r.ok || r.error !== "not-found"; },
-            });
+            traced = new stops({ path, root: root.dir });
           } catch (e) {
-            // (A program the debugged one started, which has the variable from it, is not the one debugged, and says nothing.)
-            if (!(e as { taken?: boolean }).taken) stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: not debugged: ${e instanceof Error ? e.message : String(e)}\n`));
+            stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: no stop points: ${e instanceof Error ? e.message : String(e)}\n`));
           }
         }
         const program = traced?.module ?? init.module;
@@ -285,6 +291,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
           module: program,
           sendSurface: (message) => (message.type === "surface" && message.port ? self.postMessage(message, [message.port]) : self.postMessage(message)),
           ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(loaded ? { code: loaded } : {}), ...(jspi ? { jspi } : {}),
+          ...(trace ? { trace } : {}), ...(traced ? { stops: traced } : {}),
           cwd: init.env.find(([k]) => k === "PWD")?.[1] ?? "/",
           onUnimplemented: (nr) => stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: system call ${nr} is not implemented\n`)),
           ...(memory ? { memory, sendThread: (image: ThreadImage) => self.postMessage({ type: "thread", image }) } : {}),
@@ -294,7 +301,6 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
         const imports = posix.imports();
         traced?.wrap(imports);
         const instance = new WebAssembly.Instance(program, imports);
-        traced?.attach(instance);
         const ran = init.thread ? posix.runThread(instance) : posix.run(instance);
         // (A program entered so that it can be suspended runs on after this returns: posix.ts's #drive.)
         if (typeof ran !== "number") {

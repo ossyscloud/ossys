@@ -1,0 +1,246 @@
+// build: -Ipackages/c/include
+// trace: shows the system calls a program makes, each with its arguments and its result, the signals it is sent and
+// how it ends. OSSys's own, on its ptrace (ossys/ptrace.h); not strace, though a line reads much as strace's does.
+//
+//   trace [-o file] program [argument...]
+//
+// The program is started here and traced from its exec. Text arguments are shown as text (a path, what was written or
+// read, up to 32 bytes), flags and modes as numbers; a call this does not know by name is shown by its number with its
+// six arguments in hexadecimal. A program the traced one starts is not traced (its fork or spawn is shown, with the
+// child's process number): `-f` is refused. A program that is not one of OSSys's own (a Linux program, a WASI one)
+// shows its exec and its end, and nothing between.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <ossys/ptrace.h>
+
+// How each argument is shown: d a number, u unsigned, x hexadecimal, o octal, p a pointer, f a descriptor (AT_FDCWD
+// by name), s text ending in a zero, b bytes whose count is the next argument, B bytes the call fills in, known at its
+// exit (their count is the result), a a list of texts (execve's). Arguments past the format are not shown.
+static const struct call { int nr; const char *name, *args; } calls[] = {
+  { SYS_getcwd, "getcwd", "Bu" }, { SYS_dup, "dup", "d" }, { SYS_dup3, "dup3", "ddx" }, { SYS_fcntl64, "fcntl", "ddx" }, { SYS_ioctl, "ioctl", "dxp" },
+  { SYS_flock, "flock", "dd" }, { SYS_mkdirat, "mkdirat", "fso" }, { SYS_unlinkat, "unlinkat", "fsx" }, { SYS_symlinkat, "symlinkat", "sfs" },
+  { SYS_linkat, "linkat", "fsfsx" }, { SYS_statfs64, "statfs", "sup" }, { SYS_fstatfs64, "fstatfs", "dup" }, { SYS_truncate64, "truncate", "s" },
+  { SYS_ftruncate64, "ftruncate", "d" }, { SYS_faccessat, "faccessat", "fsd" }, { SYS_chdir, "chdir", "s" }, { SYS_fchdir, "fchdir", "d" },
+  { SYS_fchmod, "fchmod", "do" }, { SYS_fchmodat, "fchmodat", "fso" }, { SYS_fchownat, "fchownat", "fsddx" }, { SYS_fchown, "fchown", "ddd" },
+  { SYS_openat, "openat", "fsxo" }, { SYS_close, "close", "d" }, { SYS_pipe2, "pipe2", "px" }, { SYS_getdents64, "getdents64", "dpu" },
+  { SYS__llseek, "llseek", "dxxpd" }, { SYS_read, "read", "dBu" }, { SYS_write, "write", "dbu" }, { SYS_readv, "readv", "dpd" }, { SYS_writev, "writev", "dpd" },
+  { SYS_pread64, "pread64", "dBu" }, { SYS_pwrite64, "pwrite64", "dbu" }, { SYS_readlinkat, "readlinkat", "fsBu" }, { SYS_sync, "sync", "" },
+  { SYS_fsync, "fsync", "d" }, { SYS_fdatasync, "fdatasync", "d" }, { SYS_exit, "exit", "d" }, { SYS_exit_group, "exit_group", "d" },
+  { SYS_waitid, "waitid", "ddpxp" }, { SYS_set_tid_address, "set_tid_address", "p" }, { SYS_set_robust_list, "set_robust_list", "pu" },
+  { SYS_nanosleep, "nanosleep", "pp" }, { SYS_getitimer, "getitimer", "dp" }, { SYS_setitimer, "setitimer", "dpp" }, { SYS_sched_yield, "sched_yield", "" },
+  { SYS_sched_getaffinity, "sched_getaffinity", "dup" }, { SYS_kill, "kill", "dd" }, { SYS_tkill, "tkill", "dd" }, { SYS_tgkill, "tgkill", "ddd" },
+  { SYS_sigaltstack, "sigaltstack", "pp" }, { SYS_rt_sigsuspend, "rt_sigsuspend", "pu" }, { SYS_rt_sigaction, "rt_sigaction", "dppu" },
+  { SYS_rt_sigprocmask, "rt_sigprocmask", "dppu" }, { SYS_rt_sigpending, "rt_sigpending", "pu" }, { SYS_setpriority, "setpriority", "ddd" },
+  { SYS_getpriority, "getpriority", "dd" }, { SYS_setgid, "setgid", "d" }, { SYS_setuid, "setuid", "d" }, { SYS_times, "times", "p" },
+  { SYS_setpgid, "setpgid", "dd" }, { SYS_getpgid, "getpgid", "d" }, { SYS_getsid, "getsid", "d" }, { SYS_setsid, "setsid", "" },
+  { SYS_getgroups, "getgroups", "dp" }, { SYS_uname, "uname", "p" }, { SYS_getrusage, "getrusage", "dp" }, { SYS_umask, "umask", "o" },
+  { SYS_prctl, "prctl", "dxxxx" }, { SYS_getpid, "getpid", "" }, { SYS_getppid, "getppid", "" }, { SYS_getuid, "getuid", "" }, { SYS_geteuid, "geteuid", "" },
+  { SYS_getgid, "getgid", "" }, { SYS_getegid, "getegid", "" }, { SYS_gettid, "gettid", "" }, { SYS_sysinfo, "sysinfo", "p" },
+  { SYS_socket, "socket", "ddd" }, { SYS_socketpair, "socketpair", "dddp" }, { SYS_bind, "bind", "dpu" }, { SYS_listen, "listen", "dd" },
+  { SYS_accept, "accept", "dpp" }, { SYS_connect, "connect", "dpu" }, { SYS_getsockname, "getsockname", "dpp" }, { SYS_getpeername, "getpeername", "dpp" },
+  { SYS_sendto, "sendto", "dbuxpu" }, { SYS_recvfrom, "recvfrom", "dBuxpp" }, { SYS_setsockopt, "setsockopt", "dddpu" }, { SYS_getsockopt, "getsockopt", "dddpp" },
+  { SYS_shutdown, "shutdown", "dd" }, { SYS_sendmsg, "sendmsg", "dpx" }, { SYS_recvmsg, "recvmsg", "dpx" }, { SYS_accept4, "accept4", "dppx" },
+  { SYS_brk, "brk", "p" }, { SYS_munmap, "munmap", "pu" }, { SYS_mremap, "mremap", "puux" }, { SYS_execve, "execve", "sap" }, { SYS_mmap2, "mmap", "puxxdu" }, { SYS_fadvise64_64, "fadvise64", "d" },
+  { SYS_mprotect, "mprotect", "pux" }, { SYS_madvise, "madvise", "pud" }, { SYS_prlimit64, "prlimit64", "ddpp" }, { SYS_renameat2, "renameat2", "fsfsx" },
+  { SYS_getrandom, "getrandom", "pux" }, { SYS_memfd_create, "memfd_create", "sx" }, { SYS_statx, "statx", "fsxxp" }, { SYS_clock_gettime64, "clock_gettime", "dp" },
+  { SYS_clock_nanosleep_time64, "clock_nanosleep", "dxpp" }, { SYS_utimensat_time64, "utimensat", "fspx" }, { SYS_pselect6_time64, "pselect6", "dppppp" },
+  { SYS_ppoll_time64, "ppoll", "pdpp" }, { SYS_faccessat2, "faccessat2", "fsdx" }, { SYS_futex_time64, "futex", "pdxpp" }, { SYS_epoll_create1, "epoll_create1", "x" },
+  { SYS_epoll_ctl, "epoll_ctl", "dddp" }, { SYS_epoll_pwait, "epoll_pwait", "dpdd" }, { SYS_eventfd2, "eventfd2", "ux" }, { SYS_ptrace, "ptrace", "xdpp" },
+  { SYS_process_vm_readv, "process_vm_readv", "dpupu" }, { SYS_process_vm_writev, "process_vm_writev", "dpupu" },
+  // OSSys's own (packages/personalities/src/posix.ts).
+  { 1100, "ossys_sem", "dxxx" }, { 1101, "ossys_spawn", "sappdp" }, { 1103, "ossys_shared", "dxxxx" }, { 1105, "ossys_websocket", "dxxx" },
+};
+
+static pid_t child;
+static FILE *out;
+
+/* `n` bytes of the traced program's memory at `at`: how many were read. */
+static size_t peek(unsigned long at, void *to, size_t n) {
+  struct iovec mine = { to, n }, its = { (void *)at, n };
+  ssize_t r = process_vm_readv(child, &mine, 1, &its, 1, 0);
+  return r < 0 ? 0 : (size_t)r;
+}
+
+/* Bytes as a C string would write them, 32 at most. */
+static void text(const unsigned char *s, size_t n, int more) {
+  fputc('"', out);
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = s[i];
+    if (c == '\n') fputs("\\n", out);
+    else if (c == '\t') fputs("\\t", out);
+    else if (c == '"' || c == '\\') fprintf(out, "\\%c", c);
+    else if (c < 32 || c > 126) fprintf(out, "\\%o", c);
+    else fputc(c, out);
+  }
+  fputc('"', out);
+  if (more) fputs("...", out);
+}
+
+static void string(unsigned long at) {
+  unsigned char s[65];
+  size_t n = at ? peek(at, s, 64) : 0, len = 0;
+  if (!at) { fputs("NULL", out); return; }
+  while (len < n && s[len]) len++;
+  text(s, len, len == 64);
+}
+
+static void bytes(unsigned long at, long count) {
+  unsigned char s[32];
+  size_t n = count < 0 ? 0 : peek(at, s, count > 32 ? 32 : (size_t)count);
+  text(s, n, count > 32);
+}
+
+/* Shows arguments from the `from`th on, up to one that is known only at the call's exit (unless this is the exit,
+   whose result is `result`): the argument it stopped before, or -1 when all are shown. */
+static int arguments(const struct call *c, const struct user_regs_struct *r, int from, int exiting, long result) {
+  for (int i = from; c->args[i]; i++) {
+    unsigned long a = r->args[i];
+    if (c->args[i] == 'B' && !exiting) return i;
+    if (i) fputs(", ", out);
+    switch (c->args[i]) {
+      case 'd': fprintf(out, "%ld", (long)a); break;
+      case 'u': fprintf(out, "%lu", a); break;
+      case 'o': fprintf(out, "%#lo", a); break;
+      case 'f': if ((int)a == AT_FDCWD) fputs("AT_FDCWD", out); else fprintf(out, "%ld", (long)a); break;
+      case 's': string(a); break;
+      case 'b': bytes(a, (long)r->args[i + 1]); break;
+      case 'B': if (result < 0) fprintf(out, "%#lx", a); else bytes(a, result); break;
+      case 'a': {
+        fputc('[', out);
+        for (int k = 0; a; k++) {
+          unsigned long word = 0;
+          if (peek(a + (unsigned long)k * sizeof word, &word, sizeof word) != sizeof word || !word) break;
+          if (k) fputs(", ", out);
+          if (k == 8) { fputs("...", out); break; }
+          string(word);
+        }
+        fputc(']', out);
+        break;
+      }
+      case 'p': if (!a) { fputs("NULL", out); break; } /* fall through */
+      default: fprintf(out, "%#lx", a);
+    }
+  }
+  return -1;
+}
+
+static const struct call *find(unsigned long nr) {
+  static struct call unknown;
+  static char name[24];
+  for (size_t i = 0; i < sizeof calls / sizeof *calls; i++) if ((unsigned long)calls[i].nr == nr) return &calls[i];
+  snprintf(name, sizeof name, "syscall_%lu", nr);
+  unknown = (struct call){ (int)nr, name, "xxxxxx" };
+  return &unknown;
+}
+
+static const char *signame(int sig) {
+  static const char *const names[] = { "0", "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGKILL", "SIGUSR1", "SIGSEGV",
+    "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGSTKFLT", "SIGCHLD", "SIGCONT", "SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGURG", "SIGXCPU", "SIGXFSZ",
+    "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGIO", "SIGPWR", "SIGSYS" };
+  static char other[16];
+  if (sig >= 0 && sig < 32) return names[sig];
+  snprintf(other, sizeof other, "SIG%d", sig);
+  return other;
+}
+
+/* A call's line is broken off, for something that happens inside it. */
+static void unfinished(int *entered) {
+  if (*entered == 1) { fputs(" <unfinished ...>\n", out); *entered = 2; }
+}
+
+int main(int argc, char **argv) {
+  // `entered`: 1 inside a call whose line is begun, 2 if that line was broken off.
+  int at = 1, status, entered = 0, deferred = -1;
+  const struct call *call = NULL;
+  struct user_regs_struct regs;
+  struct iovec set = { &regs, sizeof regs };
+  out = stderr;
+  for (; at < argc && argv[at][0] == '-'; at++) {
+    if (!strcmp(argv[at], "-o") && at + 1 < argc) {
+      out = fopen(argv[++at], "we");
+      if (!out) { perror(argv[at]); return 1; }
+    } else if (!strcmp(argv[at], "-f")) { fputs("trace: -f is not there: a program the traced one starts runs untraced\n", stderr); return 2; }
+    else if (!strcmp(argv[at], "--")) { at++; break; }
+    else { at = argc; break; }
+  }
+  if (at >= argc) { fputs("usage: trace [-o file] program [argument...]\n", stderr); return 2; }
+  child = fork();
+  if (child < 0) { perror("trace: fork"); return 1; }
+  if (child == 0) {
+    ptrace(PTRACE_TRACEME, 0, 0, 0);
+    // (So that the tracer has its options set before the exec, and sees that as a call.)
+    raise(SIGSTOP);
+    execvp(argv[at], argv + at);
+    fprintf(stderr, "trace: %s: %s\n", argv[at], strerror(errno));
+    _exit(127);
+  }
+  if (waitpid(child, &status, 0) != child || !WIFSTOPPED(status)) { fputs("trace: the program could not be traced\n", stderr); return 1; }
+  ptrace(PTRACE_SETOPTIONS, child, 0, PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACEEXEC | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK | PTRACE_O_EXITKILL);
+  // (Its own signals are the traced program's to answer: Ctrl-C reaches both, and this waits for the program's end.)
+  signal(SIGINT, SIG_IGN); signal(SIGQUIT, SIG_IGN);
+  for (int sig = 0;;) {
+    if (ptrace(PTRACE_SYSCALL, child, 0, sig) < 0 && errno != ESRCH) { perror("trace: ptrace"); return 1; }
+    sig = 0;
+    if (waitpid(child, &status, 0) != child) { perror("trace: wait"); return 1; }
+    if (WIFEXITED(status)) {
+      if (entered == 1) fputs(") = ?\n", out);
+      fprintf(out, "+++ exited with %d +++\n", WEXITSTATUS(status));
+      fflush(out);
+      return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+      if (entered == 1) fputs(") = ?\n", out);
+      fprintf(out, "+++ killed by %s +++\n", signame(WTERMSIG(status)));
+      fflush(out);
+      return 128 + WTERMSIG(status);
+    }
+    if (!WIFSTOPPED(status)) continue;
+    int stop = WSTOPSIG(status), event = status >> 16;
+    if (stop == (SIGTRAP | 0x80)) {
+      set.iov_len = sizeof regs;
+      if (ptrace(PTRACE_GETREGSET, child, NT_PRSTATUS, &set) < 0) continue;
+      if (!entered) {
+        call = find(regs.nr);
+        fprintf(out, "%s(", call->name);
+        deferred = arguments(call, &regs, 0, 0, 0);
+        entered = 1;
+        // (A call that does not come back has its line now; a wait may be long, so what there is of any line is put out.)
+        fflush(out);
+      } else {
+        // (execve's exit is the new program's: the arguments were the old one's, and were shown at the entry.)
+        int address = call->nr == SYS_brk || call->nr == SYS_mmap2 || call->nr == SYS_mremap;
+        if (entered == 2) fprintf(out, "<... %s resumed> ", call->name);
+        if (deferred >= 0 && (unsigned long)call->nr == regs.nr) arguments(call, &regs, deferred, 1, regs.ret);
+        if (regs.ret < 0 && regs.ret > -4096) fprintf(out, ") = -1 %s\n", strerror((int)-regs.ret));
+        else if (address) fprintf(out, ") = %#lx\n", (unsigned long)regs.ret);
+        else fprintf(out, ") = %ld\n", regs.ret);
+        entered = 0;
+      }
+    } else if (stop == SIGTRAP && event) {
+      // (A fork is not a call here: the event is what shows it. A spawn is a call, whose result is the child.)
+      if (event == PTRACE_EVENT_FORK) {
+        unsigned long message = 0;
+        ptrace(PTRACE_GETEVENTMSG, child, 0, &message);
+        unfinished(&entered);
+        fprintf(out, "fork() = %lu\n", message);
+      }
+    } else {
+      siginfo_t info;
+      memset(&info, 0, sizeof info);
+      ptrace(PTRACE_GETSIGINFO, child, 0, &info);
+      unfinished(&entered);
+      fprintf(out, "--- %s (%d) from %d ---\n", signame(stop), stop, (int)info.si_pid);
+      // (It goes on with its signal.)
+      sig = stop;
+    }
+  }
+}
