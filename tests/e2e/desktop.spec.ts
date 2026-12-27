@@ -521,9 +521,11 @@ test("the busy dots end when an X program's window appears, the X server having 
   await sh(page, term, "filer open /tmp/x");
   await item(viewer(page, "/tmp/x"), "!XTerm").dblclick();
   const busy = page.locator("#busy");
-  await expect(busy).toBeVisible({ timeout: 5000 });
   await expect(canvasOf(page, /^xterm$/)).toBeVisible({ timeout: 180_000 });
-  await expect(busy).toBeHidden();
+  // (On a fast machine the window is there before the dots are due, and they never show: what is checked is that
+  // none are showing a second after it, which a start still awaited would be, for its 30 seconds.)
+  await page.waitForTimeout(1000);
+  await expect(busy).toBeHidden({ timeout: 1 });
 });
 
 test("open a .py file from the Filer in !Edit, save it by dragging, run it from Terminal", async ({ page }) => {
