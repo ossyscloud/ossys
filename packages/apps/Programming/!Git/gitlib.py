@@ -336,6 +336,231 @@ def render_diff(data, hunk_link=None):
     return "<pre>" + "".join(parts) + "</pre>"
 
 
+# ---- Side by side ----
+
+# A diff with more lines or bytes than these is shown in one column (`too_big` says why): the table of a larger one is
+# slow to lay out, and a document holds only so many elements. Within lines, the changed part is marked in the first
+# SIDE_MARKS pairs of a document.
+SIDE_LINES, SIDE_BYTES, SIDE_MARKS = 10_000, 1_000_000, 1000
+_HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)", re.S)
+
+
+def too_big(data):
+    """Why a diff (bytes) is not shown side by side, or ""."""
+    lines = data.count(b"\n")
+    if lines > SIDE_LINES:
+        return f"Shown in one column: this diff has {lines:,} lines, and side by side shows at most {SIDE_LINES:,}."
+    if len(data) > SIDE_BYTES:
+        return f"Shown in one column: this diff is {len(data) // 1000:,} kB, and side by side shows at most {SIDE_BYTES // 1000:,} kB."
+    return ""
+
+
+def split_files(data):
+    """A patch of several files as the bytes of each file's own diff (each starts at its `diff --git` line)."""
+    starts = [m.start() for m in re.finditer(rb"^diff --git ", data, re.M)]
+    if not starts or starts[0]:
+        starts.insert(0, 0)
+    return [part for part in (data[a:b] for a, b in zip(starts, starts[1:] + [len(data)])) if part.strip()]
+
+
+def pair(hunk):
+    r"""One hunk of a unified diff (a list of lines as bytes, its `@@` header first) as rows for two columns:
+    (kind, old number, old line, new number, new line). kind is " " for a line both sides have, "~" for a removed
+    line beside the added line that took its place (the nth removed of a run with the nth added), "-" and "+" for a
+    line only one side has (the other's number and line are None). A `\ No newline at end of file` goes with the side
+    it speaks of, without a number. None if the header is not a two-sided hunk's (a merge's combined diff)."""
+    m = _HUNK.fullmatch(hunk[0])
+    if not m:
+        return None
+    old, new = int(m.group(1)), int(m.group(3))
+    rows, gone, come = [], [], []
+
+    def flush():
+        for i in range(max(len(gone), len(come))):
+            a = gone[i] if i < len(gone) else (None, None)
+            b = come[i] if i < len(come) else (None, None)
+            rows.append(("~" if i < len(gone) and i < len(come) else "-" if i < len(gone) else "+", *a, *b))
+        gone.clear()
+        come.clear()
+
+    last = b" "
+    for line in hunk[1:]:
+        sign, rest = line[:1], line[1:]
+        if sign == b"\\":
+            if last == b"-":
+                gone.append((None, line))
+            elif last == b"+":
+                come.append((None, line))
+            else:
+                rows.append((" ", None, line, None, line))
+            continue
+        last = sign
+        if sign == b"-":
+            if come:
+                flush()
+            gone.append((old, rest))
+            old += 1
+        elif sign == b"+":
+            come.append((new, rest))
+            new += 1
+        else:
+            flush()
+            rows.append((" ", old, rest, new, rest))
+            old += 1
+            new += 1
+    flush()
+    return rows
+
+
+def changed_part(a, b):
+    """Where two lines (str) differ, once what they begin and end with alike is set aside: (start, end in a, end in b).
+    None if they have nothing but spaces in common (the whole line changed: nothing to point at)."""
+    n = min(len(a), len(b))
+    p = 0
+    while p < n and a[p] == b[p]:
+        p += 1
+    s = 0
+    while s < n - p and a[-1 - s] == b[-1 - s]:
+        s += 1
+    if not (a[:p] + a[len(a) - s:]).strip():
+        return None
+    return p, len(a) - s, len(b) - s
+
+
+def _marked(s, start, end):
+    return esc(s) if start >= end else f"{esc(s[:start])}<b><u>{esc(s[start:end])}</u></b>{esc(s[end:])}"
+
+
+def render_side(data, hunk_link=None, marks=None):
+    """One file's diff (bytes) as HTML in two columns, old on the left and new on the right: a table of one row whose
+    two cells each hold a pre, with the same number of lines in each, so that a line and its change sit side by side.
+    Removed lines are <del>, added <ins>, a hunk's header <mark> (the document's own colours, as `render_diff`), each
+    with its line number; within a removed line and the added line beside it the part that differs is <b><u>. A file
+    that was added or removed has one column. `hunk_link(i)` as `render_diff`. `marks` is a list holding how many
+    pairs may still be marked. None if it cannot be shown so (a binary file, a mode change, a merge's combined diff):
+    `render_diff` shows those."""
+    d = Diff(data)
+    hunks = [pair(h) for h in d.hunks]
+    if d.binary or not hunks or None in hunks:
+        return None
+    marks = [SIDE_MARKS] if marks is None else marks
+    names = {line[:4]: line[4:] for line in d.head if line[:4] in (b"--- ", b"+++ ")}
+    one = "+" if names.get(b"--- ") == b"/dev/null" else "-" if names.get(b"+++ ") == b"/dev/null" else ""
+    w = max(3, len(str(max((n or 0 for rows in hunks for r in rows for n in (r[1], r[3])), default=0))))
+    blank = " " * w
+    left, right, shown = [], [], 0
+
+    def line(no, raw, tag, part=None):
+        s = text(raw)
+        body = f"{no if no is not None else '':>{w}}  {_marked(s, *part) if part else esc(s)}"
+        return f"<{tag}>{body}</{tag}>" if tag else body + "\n"
+
+    for i, rows in enumerate(hunks):
+        m = _HUNK.fullmatch(d.hunks[i][0])
+        start, count = int(m.group(1)), int(m.group(2) or 1)
+        hidden = (start if count else start + 1) - 1 - shown
+        shown = start + count - 1 if count else start
+        note = f"  ({hidden:,} unchanged line{'s' if hidden != 1 else ''} not shown)" if hidden > 0 else ""
+        link = " " + hunk_link(i) if hunk_link else ""
+        section = esc(text(m.group(5)))
+        left.append(f"<mark>{blank}  @@ -{start},{count} @@{note}</mark>")
+        right.append(f"<mark>{blank}  @@ +{int(m.group(3))},{int(m.group(4) or 1)} @@ {section}{note if one else ''}{link}</mark>")
+        for kind, a_no, a, b_no, b in rows:
+            if kind == " ":
+                left.append(line(a_no, a, ""))
+                right.append(line(b_no, b, ""))
+            elif kind == "~":
+                part = None
+                if marks[0] > 0 and len(a) < 2000 and len(b) < 2000:
+                    part = changed_part(text(a), text(b))
+                    marks[0] -= 1
+                left.append(line(a_no, a, "del", part and (part[0], part[1])))
+                right.append(line(b_no, b, "ins", part and (part[0], part[2])))
+            elif kind == "-":
+                left.append(line(a_no, a, "del"))
+                right.append(" \n")
+            else:
+                left.append(" \n")
+                right.append(line(b_no, b, "ins"))
+    more = "".join(f"<div><code>{esc(text(l))}</code></div>" for l in d.head if not l.startswith((b"diff --git ", b"index ", b"--- ", b"+++ ")))
+    old, new = esc(text(names.get(b"--- ", b""))), esc(text(names.get(b"+++ ", b"")))
+    if one:
+        # (The pre of the side that has the file: the other's would be blank lines.)
+        lines = "".join(x for x in (right if one == "+" else left) if x != " \n")
+        return f"{more}<table><tr><th>{new if one == '+' else old}</th></tr><tr><td><pre>{lines}</pre></td></tr></table>"
+    return f"{more}<table><tr><th>{old}</th><th>{new}</th></tr><tr><td><pre>{''.join(left)}</pre></td><td><pre>{''.join(right)}</pre></td></tr></table>"
+
+
+def render_sides(data, hunk_link=None):
+    """A patch (bytes: one file's diff, or several files') as HTML, each file side by side where it can be
+    (`render_side`) and in one column where it cannot; all of it in one column, with a line saying why, if it is too
+    long (`too_big`)."""
+    why = too_big(data)
+    if why:
+        return f"<p><i>{why}</i></p>" + render_diff(data, hunk_link)
+    marks = [SIDE_MARKS]
+    return "".join(render_side(part, hunk_link, marks) or render_diff(part, hunk_link) for part in split_files(data))
+
+
+# ---- Conflicts ----
+
+def parse_conflicts(data):
+    """A working file that git left with conflict markers (bytes) as its parts in order: bytes for a stretch both
+    sides agree on, and for each conflict a tuple (ours, theirs, ours' label, theirs' label), ours and theirs being the
+    lines between the markers, ends and all (the common ancestor's, which diff3 style adds, are left out). None if
+    there is no conflict in it, or the markers are not in order (a file already edited by hand, or one whose own text
+    looks like markers): such a file is for an editor."""
+    parts, common, state, found = [], [], 0, False
+    pieces = data.split(b"\n")
+    lines = [p + b"\n" for p in pieces[:-1]] + ([pieces[-1]] if pieces[-1] else [])
+    for line in lines:
+        bare = line.rstrip(b"\r\n")
+        if bare.startswith(b"<<<<<<<") and bare[7:8] in (b"", b" "):
+            if state:
+                return None
+            if common:
+                parts.append(b"".join(common))
+            common, ours, theirs, label, state = [], [], [], bare[8:], 1
+        elif state == 0:
+            common.append(line)
+        elif bare.startswith(b"|||||||") and bare[7:8] in (b"", b" ") and state == 1:
+            state = 2
+        elif bare == b"=======" and state in (1, 2):
+            state = 3
+        elif bare.startswith(b">>>>>>>") and bare[7:8] in (b"", b" ") and state == 3:
+            parts.append((ours, theirs, label, bare[8:]))
+            state, found = 0, True
+        elif state == 1:
+            ours.append(line)
+        elif state == 3:
+            theirs.append(line)
+    if state or not found:
+        return None
+    if common:
+        parts.append(b"".join(common))
+    return parts
+
+
+def resolve(parts, choices):
+    """The file `parse_conflicts` read, with each conflict replaced by what was chosen for it: "ours", "theirs" or
+    "both" (ours, then theirs), one choice a conflict, in order."""
+    made, n = [], 0
+    for part in parts:
+        if isinstance(part, bytes):
+            made.append(part)
+            continue
+        ours, theirs = part[0], part[1]
+        made += {"ours": ours, "theirs": theirs, "both": ours + theirs}[choices[n]]
+        n += 1
+    return b"".join(made)
+
+
+def unmerged_stages(repo, path):
+    """The stages the index holds for a path in conflict: 1 the common ancestor's, 2 ours, 3 theirs."""
+    o = run(repo, ["ls-files", "-u", "-z", "--", path])[1]
+    return {int(entry.split(b"\t", 1)[0].split()[2]) for entry in o.split(b"\0") if b"\t" in entry}
+
+
 # ---- History ----
 
 class Commit:
@@ -388,14 +613,15 @@ def parse_name_status(data):
     return result
 
 
-def commit_changes(repo, sha, parents):
-    """(name-status bytes, patch bytes) of what a commit changed, against its first parent (or nothing, for the first)."""
+def commit_changes(repo, sha, parents, more=()):
+    """(name-status bytes, patch bytes) of what a commit changed, against its first parent (or nothing, for the first).
+    `more` is options for the patch (its lines of context)."""
     if parents:
         names = run(repo, ["diff", "-z", "--name-status", "-M", parents[0], sha])[1]
-        patch = run(repo, ["diff", "--no-ext-diff", "--no-textconv", "-M", parents[0], sha])[1]
+        patch = run(repo, ["diff", "--no-ext-diff", "--no-textconv", "-M", *more, parents[0], sha])[1]
     else:
         names = run(repo, ["diff-tree", "--root", "--no-commit-id", "-r", "-M", "-z", "--name-status", sha])[1]
-        patch = run(repo, ["diff-tree", "--root", "--no-commit-id", "-r", "-M", "-p", "--no-ext-diff", "--no-textconv", sha])[1]
+        patch = run(repo, ["diff-tree", "--root", "--no-commit-id", "-r", "-M", "-p", "--no-ext-diff", "--no-textconv", *more, sha])[1]
     return names, patch
 
 

@@ -9,6 +9,12 @@ the current branch: choose another branch there to switch to it. Below, the file
 <ul>
 <li>Click a file's name to see its diff at the bottom of the window. Added lines are green, removed lines red and the
 header of each hunk blue.</li>
+<li><b>[side by side]</b> under the diff's title shows it in two columns instead: the old file on the left and the new on
+the right, each line with its number, a changed line beside what it became and the part of it that changed in bold and
+underlined. A file that was added or removed has one column. Unchanged lines away from a change are left out, and each
+hunk's header says how many: <b>[more context]</b> shows more of them, and then the whole file. <b>[one column]</b>
+goes back. The choice is remembered (it is also Side by side in the menu), and a commit's window is shown the same way.
+A very long diff, a binary file and a file in conflict are always shown in one column.</li>
 <li><b>[stage]</b> and <b>[unstage]</b> move a whole file; <b>[stage hunk]</b> and <b>[unstage hunk]</b>, in the diff of
 a modified file, move one hunk (a new, deleted, renamed or binary file moves whole).</li>
 <li>The menu button on a file has Edit (opens it in !Edit), Discard changes, Ignore and Copy path.</li>
@@ -26,8 +32,13 @@ finds text in what is shown.</p>
 
 <h2>Branches, merging, stashing</h2>
 <p>The Branch menu makes, renames, deletes (warning if the branch has commits not merged elsewhere) and merges branches.
-When a merge meets a conflict the files appear under Conflicts: use <b>[edit]</b> to open one in !Edit, fix the
-&lt;&lt;&lt;&lt;&lt;&lt;&lt; markers and save, then <b>[mark resolved]</b>, then Commit. Stash and Pop are in the Changes menu.</p>
+When a merge meets a conflict the files appear under Conflicts. <b>[resolve]</b> opens a file with our version of each
+conflict on the left and theirs on the right: choose <b>[ours]</b>, <b>[theirs]</b> or <b>[both]</b> (ours, then theirs)
+for each, or <b>All ours</b> or <b>All theirs</b> for the whole file. What is kept turns green and what is dropped red.
+<b>Save</b>, once every conflict has a choice, writes the file and marks it resolved; nothing is written before that.
+To write something else, use <b>[edit]</b> (or Open in Edit) to open the file in !Edit, fix the
+&lt;&lt;&lt;&lt;&lt;&lt;&lt; markers and save, then <b>[mark resolved]</b>. A file one side deleted, a binary file and one
+without markers are settled that way too. Then Commit. Stash and Pop are in the Changes menu.</p>
 
 <h2>Remotes, and the network helper</h2>
 <p>A remote that is a path in the filing system (<code>/tmp/project.git</code>) works with nothing else. A remote reached

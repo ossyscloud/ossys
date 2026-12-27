@@ -347,6 +347,99 @@ test("branches: create, switch from the toolbar, rename, delete (warning when un
   expect(await sh(page, "git branch --show-current")).toBe("trunk\n");
 });
 
+test("side by side: a changed line beside its change with the changed part marked, added lines one-sided, hostile text and names as text, and back to one column", async ({ page }) => {
+  test.setTimeout(240_000);
+  const seen = watch(page);
+  await boot(page);
+  seen.url = page.url();
+  const NAME = "<img src=x onerror=alert(1)>.txt";
+  await makeRepo(page, `printf 'one\\nTWO changed\\nthree\\nfour\\nfive\\n<img src=x onerror=top.pwned=1>\\n' > a.txt && printf 'x\\n' > '${NAME}'`);
+  const win = await openGit(page);
+  await press(win, "a.txt");
+  await expect(reader(win).locator("pre ins")).toHaveText(["+TWO changed", "+five", "+<img src=x onerror=top.pwned=1>"]);
+  await press(win, "[side by side]");
+  const cell = (n: number) => reader(win).locator(`table td:nth-child(${n}) pre`);
+  await expect(reader(win).locator("table th")).toHaveText(["a/a.txt", "b/a.txt"]);
+  // Old on the left and new on the right, each line with its number; the changed part of the pair is marked.
+  await expect(cell(1).locator("del")).toHaveText(["  2  TWO"]);
+  await expect(cell(2).locator("ins")).toHaveText(["  2  TWO changed", "  5  five", "  6  <img src=x onerror=top.pwned=1>"]);
+  await expect(cell(2).locator("ins b")).toHaveText([" changed"]);
+  await expect(cell(1).locator("mark")).toHaveText("@@ -1,4 @@");
+  // The two sides have the same lines, so a line sits beside its change; the added lines have nothing on the left.
+  const top = (l: Locator) => l.evaluate((e) => Math.round(e.getBoundingClientRect().top));
+  expect(await top(cell(1).locator("del"))).toBe(await top(cell(2).locator("ins").first()));
+  await expect(cell(1).locator("del")).toHaveCount(1);
+  const height = (l: Locator) => l.evaluate((e) => e.getBoundingClientRect().height);
+  expect(await top(cell(1))).toBe(await top(cell(2)));
+  expect(await height(cell(1))).toBe(await height(cell(2)));
+  // (Seven lines each: the hunk's header, four lines of the old file and six of the new, with two blank on the left.)
+  expect(Math.round((await height(cell(2)) - 16) / await height(cell(2).locator("ins").first()))).toBe(7);
+  expect(await reader(win).locator("body").evaluate((b) => b.querySelectorAll("img, script, [onerror], [style], [class]").length)).toBe(0);
+  // An untracked file has one column, and its name is text.
+  await press(win, NAME);
+  await expect(reader(win).locator("table th")).toHaveText([`b/${NAME}`]);
+  await expect(reader(win).locator("table pre ins")).toHaveText(["  1  x"]);
+  expect(await reader(win).locator("body").evaluate((b) => b.querySelectorAll("img, script").length)).toBe(0);
+  // A commit is shown the same way (the choice is the application's, and is kept: the stored option).
+  await tool(win, "history");
+  await front(historyWindow(page));
+  await reader(historyWindow(page)).locator("pre a").first().click();
+  const commit = commitWindow(page);
+  await expect(reader(commit).locator("table td:nth-child(1) pre del")).toHaveText(["  2  two"]);
+  await expect(reader(commit).locator("table td:nth-child(2) pre ins")).toHaveText(["  2  TWO", "  4  four"]);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("ossys-options") ?? "")).toContain('"git.diff","side"');
+  // More context is asked of git; then back to one column, in both windows.
+  await press(win, "[more context]");
+  await expect(link(win, "[more context]")).toHaveCount(1);
+  await expect(reader(win).locator("table pre ins")).toHaveText(["  1  x"]);
+  await press(win, "[one column]");
+  await expect(reader(win).locator("table")).toHaveCount(0);
+  await expect(reader(win).locator("pre ins")).toHaveText(["+x"]);
+  await expect(reader(commit).locator("pre ins")).toHaveText(["+TWO", "+four"]);
+  await expect(link(win, "[side by side]")).toHaveCount(1);
+  await nothingRan(page, seen);
+});
+
+test("a file in conflict: ours beside theirs, a side chosen for each conflict, Save refused until all are chosen, then the file written and marked resolved", async ({ page }) => {
+  test.setTimeout(240_000);
+  await boot(page);
+  await makeRepo(page, CLEAN);
+  await sh(page, "cd /home/proj && seq 1 12 > m.txt && git add m.txt && c commit -qm nums && c switch -qc feature && sed -i 's/^2$/FEAT2/; s/^10$/FEAT10/' m.txt && c commit -qam feat"
+    + " && c switch -q main && sed -i 's/^2$/MAIN2/; s/^10$/MAIN10/' m.txt && c commit -qam mainside; c merge feature; true");
+  const win = await openGit(page);
+  await expect(headings(win)).toHaveText(["Conflicts (1)"]);
+  await press(win, "[resolve]");
+  const merge = titled(page, "document", /^Conflicts in m\.txt — proj$/);
+  await expect(merge.locator(".toolbar button")).toHaveText(["All ours", "All theirs", "Open in Edit", "Save"]);
+  await expect(reader(merge).locator("table th")).toHaveText(["Ours: HEAD", "Theirs: feature"]);
+  await expect(reader(merge).locator("td[id]")).toHaveText([/^Conflict 1 of 2: .*not chosen yet/, /^Conflict 2 of 2: .*not chosen yet/]);
+  await expect(reader(merge).locator("td:not([colspan]):nth-child(1) pre mark")).toHaveText(["  2  MAIN2", " 10  MAIN10"]);
+  await expect(reader(merge).locator("td:nth-child(2) pre mark")).toHaveText(["  2  FEAT2", " 10  FEAT10"]);
+  await expect(reader(merge).locator("td[colspan] pre")).toHaveText(["  1   1  1\n", "  3   3  3\n  4   4  4\n  5   5  5\n  6   6  6\n  7   7  7\n  8   8  8\n  9   9  9\n", " 11  11  11\n 12  12  12\n"], { useInnerText: false });
+  // Save with nothing chosen, and with one conflict chosen, is refused: the file is as git left it.
+  await tool(merge, "save");
+  await expect(said(page).locator("p")).toContainText("2 conflicts have no choice yet");
+  await said(page).locator("button", { hasText: "OK" }).click();
+  await press(merge, "[ours]");
+  // (The status line's own text: while the pointer is over a link the line shows where the link leads.)
+  await expect(status(merge)).toHaveAttribute("data-text", /^1 of 2 conflicts chosen/);
+  await expect(reader(merge).locator("pre ins")).toHaveText(["  2  MAIN2"]);
+  await expect(reader(merge).locator("pre del")).toHaveText(["  2  FEAT2"]);
+  await tool(merge, "save");
+  await expect(said(page).locator("p")).toContainText("1 conflict has no choice yet");
+  await said(page).locator("button", { hasText: "OK" }).click();
+  expect(await sh(page, "grep -c '^<<<<<<<' m.txt; git status --short")).toBe("2\nUU m.txt\n");
+  // Both for the second, then Save: the file is exactly what was chosen, and is staged.
+  await front(merge);
+  await link(merge, "[both]").nth(1).click();
+  await expect(status(merge)).toHaveAttribute("data-text", /^2 of 2 conflicts chosen/);
+  await tool(merge, "save");
+  await expect(merge).toHaveCount(0);
+  await expect(headings(win)).toHaveText(["Staged changes (1)"]);
+  await expect(status(win)).toContainText("Resolved m.txt");
+  expect(await sh(page, "cat m.txt | tr '\\n' ,; echo; git status --short")).toBe("1,MAIN2,3,4,5,6,7,8,9,MAIN10,FEAT10,11,12,\nM  m.txt\n");
+});
+
 test("stash and pop from the Changes menu", async ({ page }) => {
   test.setTimeout(240_000);
   await boot(page);

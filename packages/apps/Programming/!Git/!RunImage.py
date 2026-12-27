@@ -10,8 +10,10 @@ window, opens that repository. Each repository has one window:
   - a toolbar: Rescan, Stage all, Commit, Fetch, Pull (fast-forward only), Push, History, and
     the current branch, which switches branch when you choose another;
   - the files that changed: Unstaged, Staged, Untracked (and Conflicts during a merge). Click a
-    file to see its diff below; [stage], [unstage], [stage hunk] and [unstage hunk] do what they
-    say. The menu button on a file has more (Edit, Discard changes, Ignore);
+    file to see its diff below, in one column or side by side ([side by side], remembered);
+    [stage], [unstage], [stage hunk] and [unstage hunk] do what they say. The menu button on a
+    file has more (Edit, Discard changes, Ignore). [resolve] on a file in conflict opens it with
+    ours beside theirs, to choose a side for each conflict;
   - a status line: the branch, how far ahead or behind its upstream it is, and what the last
     command said.
 
@@ -202,6 +204,7 @@ class Repo(Document):
         self.last = ""           # what the last command said
         self.busy = ""           # what is running, if anything
         self.history = self.commit_view = self.message = None
+        self.merges = {}         # the windows settling files in conflict, by path
         self.merging = self.scroll_to_diff = False
         # Anything the repository's own configuration would run is switched off, and said.
         ignored = g.guard(path)
@@ -275,7 +278,7 @@ class Repo(Document):
             self.sel = None
         parts = [f"<h2>{esc(os.path.basename(self.path.rstrip('/')) or self.path)}</h2>"]
         if self.merging:
-            parts.append("<p><b>A merge is in progress.</b> Resolve the conflicts below (Edit, then Mark resolved), then Commit; "
+            parts.append("<p><b>A merge is in progress.</b> Resolve the conflicts below (Resolve; or Edit, then Mark resolved), then Commit; "
                          f"or {self.href('abort the merge', self.abort_merge)}.</p>")
         if not any(xs for _, _, xs in sections):
             parts.append("<p>Nothing has changed: the working tree is clean.</p>")
@@ -314,22 +317,25 @@ class Repo(Document):
         elif kind == "untracked":
             actions += [self.href("[stage]", lambda x=x: self.stage([x])), self.href("[ignore]", lambda x=x: self.ignore(x))]
         else:
-            actions += [self.href("[edit]", lambda x=x: self.edit(x)), self.href("[mark resolved]", lambda x=x: self.stage([x]))]
+            actions += [self.href("[resolve]", lambda x=x: self.resolve(x)), self.href("[edit]", lambda x=x: self.edit(x)),
+                        self.href("[mark resolved]", lambda x=x: self.stage([x]))]
         view = self.href(label, lambda kind=kind, x=x: self.select(kind, x), lambda kind=kind, x=x: self.file_menu(kind, x))
         return f"<div><code>{esc(letter)}</code> {view} {' '.join(actions)}</div>"
 
     def diff_args(self, kind, x):
+        more = self.app.context_args()
         if kind == "staged":
-            return ["diff", "--cached", "--no-ext-diff", "--no-textconv", "-M", "--", *([x.orig] if x.orig else []), x.path]
+            return ["diff", "--cached", "--no-ext-diff", "--no-textconv", "-M", *more, "--", *([x.orig] if x.orig else []), x.path]
         if kind == "untracked":
-            return ["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "/dev/null", x.path]
-        return ["diff", "--no-ext-diff", "--no-textconv", "--", x.path]
+            return ["diff", "--no-index", "--no-ext-diff", "--no-textconv", *more, "--", "/dev/null", x.path]
+        return ["diff", "--no-ext-diff", "--no-textconv", *more, "--", x.path]
 
     def diff_section(self, kind, path):
         x = next((x for s, _, xs in self.sections() if s == kind for x in xs if x.path == path), None)
         title = f'<h3 id="diff">Diff of {esc(path)} ({"staged" if kind == "staged" else "unstaged" if kind == "unstaged" else kind})</h3>'
         if x is None:
             return title
+        title += self.app.view_links(self)
         rc, o, e = self.git(*self.diff_args(kind, x))
         if rc not in (0, 1) or (rc == 1 and kind != "untracked"):
             return title + f"<p>git diff failed: {esc(g.text(e))}</p>"
@@ -340,7 +346,7 @@ class Repo(Document):
         if kind in ("staged", "unstaged") and d.stageable():
             def hunk(i, d=d, kind=kind):
                 return self.href("[unstage hunk]" if kind == "staged" else "[stage hunk]", lambda: self.apply_hunk(d.patch(i), kind == "staged"))
-        return title + g.render_diff(o, hunk)
+        return title + (g.render_sides(o, hunk) if self.app.side else g.render_diff(o, hunk))
 
     # -- Choosing --
 
@@ -411,6 +417,18 @@ class Repo(Document):
     def edit(self, x):
         self.app.edit_file(os.path.join(self.path, x.path))
 
+    def resolve(self, x):
+        """Opens a file in conflict with ours beside theirs (or says why it is one for the editor)."""
+        data, parts, why = Merge.read(self, x.path)
+        merge = self.merges.get(x.path)
+        if why:
+            if merge:
+                merge.close()
+            return self.app.say(Merge.refusal(x.path, why))
+        if not merge:
+            merge = self.merges[x.path] = Merge(self.app, self, x.path)
+        merge.load(data, parts)
+
     def file_menu(self, kind, x):
         m = Menu()
         name = g.show(x.path)
@@ -421,6 +439,7 @@ class Repo(Document):
         if kind == "staged":
             m.add("Unstage", lambda: self.unstage([x]), file)
         if kind == "conflict":
+            m.add("Resolve conflicts...", lambda: self.resolve(x), file)
             m.add("Mark resolved", lambda: self.stage([x]), file)
         m.add("Edit in !Edit", lambda: self.edit(x), file)
         if kind == "unstaged":
@@ -474,6 +493,7 @@ class Repo(Document):
         for name in list(remotes)[:25]:
             m.add(g.show(name), lambda name=name: self.remove_remote(name), gone)
         m.add("History", self.open_history, keys="F7")
+        m.add("Side by side", app.toggle_side, ticked=app.side)
         m.add("Find...", self.open_find, keys="F4")
         m.add("Help", app.help)
         app.popup("Git", m)
@@ -731,7 +751,7 @@ class Repo(Document):
         self.app.write_file(path, o)
 
     def closed(self):
-        for sub in (self.history, self.commit_view, self.message):
+        for sub in (self.history, self.commit_view, self.message, *self.merges.values()):
             if sub:
                 sub.close()
         self.history = self.commit_view = self.message = None
@@ -877,14 +897,14 @@ class CommitView(Document):
             return
         full, author, date, parents, refs, message = g.text(o).split("\x00", 5)
         parents = parents.split()
-        names, diff = g.commit_changes(repo.path, full, parents)
+        names, diff = g.commit_changes(repo.path, full, parents, self.app.context_args())
         files = "".join(f"<div><code>{esc(l)}</code> {esc(p)}{f' (from {esc(old)})' if old else ''}</div>" for l, p, old in g.parse_name_status(names))
         parent_links = " ".join(self.href(esc(p[:7]), lambda p=p: self.load(p), lambda p=p: self.menu_for(p)) for p in parents) or "none (the first commit)"
         refs = " ".join(f"<b>[{esc(r)}]</b>" for r in refs.split(", ") if r)
         self.window.set_title(f"Commit {full[:7]} — {os.path.basename(repo.path.rstrip('/'))}")
         self.show(f"<h2>Commit {esc(full[:7])} {refs}</h2><p><code>{esc(full)}</code><br>Author: {esc(author)}<br>Date: {esc(date)}<br>Parents: {parent_links}</p>"
                   f"<pre>{esc(message.rstrip())}</pre><h3>Files changed</h3>{files or '<p>No files (an empty or merge commit).</p>'}"
-                  f"<h3>Changes</h3>{g.render_diff(diff) if diff.strip() else '<p>No changes to show.</p>'}")
+                  f"<h3>Changes</h3>{self.app.view_links(self) + (g.render_sides(diff) if self.app.side else g.render_diff(diff)) if diff.strip() else '<p>No changes to show.</p>'}")
         wimp.set_toolbar(self.window, [{"kind": "button", "name": n, "label": label} for n, label in
                                        (("checkout", "Check out"), ("branch", "Branch..."), ("tag", "Tag..."), ("pick", "Cherry-pick"), ("revert", "Revert"))])
         self.window.set_status(f"{full[:7]}: the menu button has Reset and Save patch.")
@@ -893,6 +913,10 @@ class CommitView(Document):
         m = Menu()
         commit_menu_entries(self.app, self.repo, m, sha)
         self.app.popup("Commit", m)
+
+    def render(self):
+        if self.sha:
+            self.load(self.sha)
 
     def popup(self):
         self.menu_for(self.sha)
@@ -904,6 +928,161 @@ class CommitView(Document):
 
     def closed(self):
         self.repo.commit_view = None
+        super().closed()
+
+
+class Merge(Document):
+    """A file in conflict, ours on the left and theirs on the right: a side is chosen for each conflict (or both, ours
+    then theirs), and Save writes the file so and marks it resolved. Nothing is typed here: that is !Edit's."""
+
+    LIMIT = 1 << 20
+    CONTEXT = 3
+    EOL = b"\r\n"
+
+    def __init__(self, app, repo, path):
+        super().__init__(app, f"Conflicts in {g.show(os.path.basename(path))} — {os.path.basename(repo.path.rstrip('/'))}")
+        self.repo, self.path, self.file = repo, path, os.path.join(repo.path, path)
+        self.data, self.parts, self.choices = b"", [], []
+        self.window.set_help("This shows a file in conflict. Choose ours, theirs or both for each conflict, then Save.")
+        wimp.set_toolbar(self.window, [{"kind": "button", "name": n, "label": label} for n, label in
+                                       (("all-ours", "All ours"), ("all-theirs", "All theirs"), ("edit", "Open in Edit"), ("save", "Save"))])
+
+    @classmethod
+    def read(cls, repo, path):
+        """(the file's bytes, its parts, "") for a file whose conflicts can be settled by choosing sides, or
+        (None, None, why not): a link, a file one side deleted, a large or binary one, one without markers in order."""
+        file = os.path.join(repo.path, path)
+        try:
+            if os.path.islink(file) or not os.path.isfile(file):
+                return None, None, "it is not an ordinary file in the working tree (one side may have deleted it)"
+            if not {2, 3} <= g.unmerged_stages(repo.path, path):
+                return None, None, "git does not hold both our version and theirs of it (one side deleted it, or it is already resolved)"
+            if os.path.getsize(file) > cls.LIMIT:
+                return None, None, "it is larger than 1 MiB"
+            with open(file, "rb") as f:
+                data = f.read()
+        except OSError as e:
+            return None, None, f"it could not be read ({e.strerror or e})"
+        if b"\0" in data:
+            return None, None, "it is not a text file"
+        parts = g.parse_conflicts(data)
+        if parts is None:
+            return None, None, "it holds no conflict markers in order (it may have been edited already)"
+        return data, parts, ""
+
+    @staticmethod
+    def refusal(path, why):
+        return f"{g.show(path)} cannot be settled by choosing sides: {why}. Use [edit] to open it in !Edit, then [mark resolved]."
+
+    def load(self, data, parts):
+        """Shows the file as read; choices made are kept if it is the file they were made for."""
+        if data != self.data:
+            self.data, self.parts = data, parts
+            self.choices = [""] * sum(1 for p in parts if not isinstance(p, bytes))
+        self.render("")
+
+    def render(self, at=None):
+        if at is None:
+            y = self.window.scroll_position()
+            at = str(y) if y else ""
+        self.links = {}
+        conflicts = [p for p in self.parts if not isinstance(p, bytes)]
+        total = len(conflicts)
+        # Line numbers are each side's own: a line both have is numbered for both.
+        w = max(3, len(str(self.data.count(b"\n") + 1)))
+        ours = theirs = 1
+        rows, n = [], 0
+        for i, part in enumerate(self.parts):
+            if isinstance(part, bytes):
+                lines = part.split(b"\n")
+                if lines and lines[-1] == b"":
+                    lines.pop()
+                # A few lines each side of a conflict: the end of the stretch before one, the start of the stretch after.
+                head = self.CONTEXT if i > 0 else 0
+                tail = self.CONTEXT if i < len(self.parts) - 1 else 0
+                shown = []
+                if len(lines) <= head + tail + 2:
+                    head = len(lines)
+                for k, line in enumerate(lines):
+                    if k < head or k >= len(lines) - tail:
+                        shown.append(f"{ours + k:>{w}} {theirs + k:>{w}}  {esc(g.text(line))}\n")
+                    elif k == head:
+                        hidden = len(lines) - head - tail
+                        shown.append(f"<mark>{' ' * (2 * w + 3)}{hidden:,} line{'s' if hidden != 1 else ''} the same on both sides</mark>")
+                rows.append(f'<tr><td colspan="2"><pre>{"".join(shown)}</pre></td></tr>')
+                ours += len(lines)
+                theirs += len(lines)
+                continue
+            mine, yours = part[0], part[1]
+            chosen = self.choices[n]
+            links = " ".join(self.href(f"<strong>[{c}]</strong>" if c == chosen else f"[{c}]", lambda n=n, c=c: self.choose(n, c)) for c in ("ours", "theirs", "both"))
+            said = {"": "not chosen yet", "ours": "ours is kept", "theirs": "theirs is kept", "both": "both are kept, ours then theirs"}[chosen]
+            rows.append(f'<tr><td colspan="2" id="c{n + 1}"><b>Conflict {n + 1} of {total}</b>: {links} ({said})</td></tr>')
+            left = {"": "mark", "ours": "ins", "theirs": "del", "both": "ins"}[chosen]
+            right = {"": "mark", "ours": "del", "theirs": "ins", "both": "ins"}[chosen]
+            cells = []
+            for tag, lines, first in ((left, mine, ours), (right, yours, theirs)):
+                body = "".join(f"<{tag}>{first + k:>{w}}  {esc(g.text(line.rstrip(self.EOL)))}</{tag}>" for k, line in enumerate(lines))
+                cells.append(f"<td><pre>{body or '<i>(no lines)</i>'}</pre></td>")
+            rows.append(f"<tr>{''.join(cells)}</tr>")
+            ours += len(mine)
+            theirs += len(yours)
+            n += 1
+        first = conflicts[0]
+        done = sum(1 for c in self.choices if c)
+        self.show(f"<h2>Conflicts in {esc(self.path)}</h2>"
+                  f"<p>{total} conflict{'s' if total != 1 else ''}. Choose a side for each ([both] keeps ours, then theirs), then Save: the file is written "
+                  "with what you chose and marked resolved. Blue is not chosen yet, green is kept, red is dropped.</p>"
+                  f"<table><tr><th>Ours: {esc(g.text(first[2])) or 'the current branch'}</th><th>Theirs: {esc(g.text(first[3])) or 'what is merged in'}</th></tr>{''.join(rows)}</table>", at)
+        self.window.set_status(f"{done} of {total} conflict{'s' if total != 1 else ''} chosen." + (" Save writes the file and marks it resolved." if done == total else ""))
+
+    def choose(self, n, choice):
+        self.choices[n] = choice
+        self.render()
+
+    def choose_all(self, choice):
+        self.choices = [choice] * len(self.choices)
+        self.render()
+
+    def save(self):
+        left = sum(1 for c in self.choices if not c)
+        if left:
+            return self.app.say(f"{left} conflict{'s have' if left != 1 else ' has'} no choice yet. Choose ours, theirs or both for each (or All ours, All theirs), then Save.")
+        # The file is looked at again: it, or the merge, may have changed while this window was open.
+        data, parts, why = self.read(self.repo, self.path)
+        if why:
+            self.close()
+            return self.app.say(self.refusal(self.path, why))
+        if data != self.data:
+            self.app.say(f"{g.show(self.path)} has changed since it was read here. It has been read again: look at the conflicts and choose once more.")
+            return self.load(data, parts)
+        try:
+            # (Not through a link put there meanwhile: it could point out of the work tree.)
+            fd = os.open(self.file, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
+            with open(fd, "wb") as f:
+                f.write(g.resolve(self.parts, self.choices))
+        except OSError as e:
+            return self.app.say(f"Could not write {g.show(self.path)}: {e.strerror or e}.")
+        repo, path = self.repo, self.path
+        self.close()
+        repo.act(f"Resolved {g.show(path)}", "add", "--", path)
+
+    def button(self, name):
+        {"all-ours": lambda: self.choose_all("ours"), "all-theirs": lambda: self.choose_all("theirs"),
+         "edit": lambda: self.app.edit_file(self.file), "save": self.save}.get(name, lambda: None)()
+
+    def popup(self):
+        m = Menu()
+        m.add("All ours", lambda: self.choose_all("ours"))
+        m.add("All theirs", lambda: self.choose_all("theirs"))
+        m.add("Open in !Edit", lambda: self.app.edit_file(self.file), separator=True)
+        m.add("Save", self.save)
+        m.add("Find...", self.open_find, keys="F4")
+        self.app.popup("Conflicts", m)
+
+    def closed(self):
+        if self.repo.merges.get(self.path) is self:
+            del self.repo.merges[self.path]
         super().closed()
 
 
@@ -930,6 +1109,45 @@ class Git:
         # Directories offered by Files (`gitgui dir`) come here.
         self.claim = wimp.claim_files(["git"])
         self.job_stopped = False
+        self._side = None        # diffs side by side: the stored option "git.diff", read when a diff is first shown
+        self.context = 0         # which of CONTEXT a side-by-side diff has
+
+    # -- How diffs are shown --
+
+    # Lines of context round a change, side by side: [more context] goes along these (the last is the whole file).
+    CONTEXT = (3, 10, 40, 1_000_000)
+
+    @property
+    def side(self):
+        if self._side is None:
+            self._side = wimp.get_option("git.diff", "") == "side"
+        return self._side
+
+    def context_args(self):
+        return [f"-U{self.CONTEXT[self.context]}"] if self.side and self.context else []
+
+    def view_links(self, win):
+        """The links under a diff's title: to the other way of showing it, and (side by side) to more of the unchanged lines."""
+        if not self.side:
+            return f"<p>{win.href('[side by side]', self.toggle_side)}</p>"
+        last = self.context == len(self.CONTEXT) - 1
+        return f"<p>{win.href('[one column]', self.toggle_side)} {win.href('[less context]' if last else '[more context]', self.more_context)}</p>"
+
+    def toggle_side(self):
+        self._side = not self.side
+        wimp.set_option("git.diff", "side" if self._side else "one")
+        self.redraw()
+
+    def more_context(self):
+        self.context = (self.context + 1) % len(self.CONTEXT)
+        self.redraw()
+
+    def redraw(self):
+        for repo in list(self.repos.values()):
+            if repo.sel:
+                repo.render()
+            if repo.commit_view:
+                repo.commit_view.render()
 
     # -- Small dialogues --
 

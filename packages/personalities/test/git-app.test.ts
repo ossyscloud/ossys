@@ -133,6 +133,74 @@ False
 `);
   }, 120_000);
 
+  it("side by side: a hunk's lines paired, the changed part of a pair found, a diff in two columns; a conflict's parts and what is chosen of them", async () => {
+    expect(await python(String.raw`
+import os
+hunk = [b"@@ -3,6 +3,7 @@ def f():", b" same", b"-old one", b"-old two", b"-old three", b"+new one", b"+new two", b" mid", b"+added", b"\\ No newline at end of file"]
+for row in g.pair(hunk): print(row)
+print(g.pair([b"@@@ -1,2 -1,2 +1,4 @@@", b"  x"]))
+print(g.changed_part("  call(a, b)", "  call(a, c, b)"), g.changed_part("  call(a)", "  other"), g.changed_part("same", "same"))
+r = "/home/sides"
+os.makedirs(r)
+def git(*a):
+    rc, o, e = g.run(r, list(a))
+    assert rc == 0, (a, e)
+    return o
+git("init", "-q")
+git("config", "user.name", "T"); git("config", "user.email", "t@e")
+lines = [f"line {i}" for i in range(1, 31)]
+open(r + "/f.txt", "w").write("\n".join(lines) + "\n")
+open(r + "/gone.txt", "w").write("bye\n")
+open(r + "/bin.dat", "wb").write(bytes(range(256)))
+git("add", "-A"); git("commit", "-qm", "base")
+lines[1] = "line <script>alert(1)</script> 2"
+lines[27:28] = ["line 28", "extra"]
+open(r + "/f.txt", "w").write("\n".join(lines) + "\n")
+open(r + "/<b>new.txt", "w").write("n\n")
+open(r + "/bin.dat", "wb").write(bytes(range(255, -1, -1)))
+os.unlink(r + "/gone.txt")
+git("add", "-A")
+d = git("diff", "--cached", "--no-ext-diff", "--no-textconv")
+files = g.split_files(d)
+print(len(files), [g.render_side(f) is None for f in files])
+h = g.render_sides(d, lambda i: f"[hunk {i}]")
+print(h.count("<table>"), h.count("<th>"), h.count("<ins>"), h.count("<del>"), h.count("<b><u>"), "<script>" in h, "<b>new" in h, "&lt;b&gt;new.txt" in h)
+f = g.render_side(next(f for f in files if b"f.txt" in f))
+left, right = f.split("</pre></td><td><pre>")
+print(left.count("\n") + left.count("</del>") + left.count("</mark>") == right.count("\n") + right.count("</ins>") + right.count("</mark>"))
+print(left[left.index("<del>"):left.index("</del>")], "|", right[right.index("<ins>"):right.index("</ins>")])
+print(left[left.rindex("<mark>"):left.rindex("</mark>")])
+old = g.SIDE_LINES
+g.SIDE_LINES = 10
+big = g.render_sides(d)
+print(big.count("<table>"), big[:60], g.too_big(b"x" * (g.SIDE_BYTES + 1))[:36])
+g.SIDE_LINES = old
+c = b"a\r\nb\n<<<<<<< HEAD\nours 1\nours 2\n=======\ntheirs 1\n>>>>>>> feature\nmid\n<<<<<<< HEAD\n||||||| base\nwas\n=======\nt\n>>>>>>> feature\nend"
+parts = g.parse_conflicts(c)
+print(parts)
+print(g.resolve(parts, ["both", "ours"]), g.resolve(parts, ["theirs", "theirs"]), g.resolve(parts, ["ours", "both"]))
+print(g.parse_conflicts(b"a\n<<<<<<< x\nb\n"), g.parse_conflicts(b"plain\n=======\n"), g.parse_conflicts(b"<<<<<<< a\n<<<<<<< b\n=======\n>>>>>>> c\n"))
+`)).toBe(`(' ', 3, b'same', 3, b'same')
+('~', 4, b'old one', 4, b'new one')
+('~', 5, b'old two', 5, b'new two')
+('-', 6, b'old three', None, None)
+(' ', 7, b'mid', 6, b'mid')
+('+', None, None, 7, b'added')
+('+', None, None, None, b'\\\\ No newline at end of file')
+None
+(10, 10, 13) None (4, 4, 4)
+4 [False, True, False, False]
+3 4 3 2 1 False False True
+True
+<del>  2  line 2 | <ins>  2  line <b><u>&lt;script&gt;alert(1)&lt;/script&gt; </u></b>2
+<mark>     @@ -26,5 @@  (20 unchanged lines not shown)
+0 <p><i>Shown in one column: this diff has 35 lines, and side  Shown in one column: this diff is 1,
+[b'a\\r\\nb\\n', ([b'ours 1\\n', b'ours 2\\n'], [b'theirs 1\\n'], b'HEAD', b'feature'), b'mid\\n', ([], [b't\\n'], b'HEAD', b'feature'), b'end']
+b'a\\r\\nb\\nours 1\\nours 2\\ntheirs 1\\nmid\\nend' b'a\\r\\nb\\ntheirs 1\\nmid\\nt\\nend' b'a\\r\\nb\\nours 1\\nours 2\\nmid\\nt\\nend'
+None None None
+`);
+  }, 120_000);
+
   it("text from a repository is made harmless: no controls, no direction overrides, HTML escaped", async () => {
     expect(await python(String.raw`
 print(g.esc("<img src=x onerror=alert(1)> & \"q\" 'a'"))
