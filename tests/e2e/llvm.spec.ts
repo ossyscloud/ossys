@@ -1,4 +1,8 @@
+import { readFileSync } from "node:fs";
+import { inflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
+import { COMMAND, plan, type Plan } from "../../packages/personalities/src/stops.ts";
+import { Session } from "../../packages/personalities/test/stops-session.ts";
 
 // The compiler inside OSSys (toolchains/ports/llvm): clang, lld and flang in the image, run in the
 // browser. clang compiles and links C and C++ (the driver starts wasm-ld by posix_spawn) and the
@@ -20,18 +24,70 @@ async function boot(page: Page) {
   await page.locator("#console").click();
 }
 
-/** Types a command at the bash prompt and returns what it printed before the next prompt. */
-async function sh(page: Page, line: string, timeout = 120_000): Promise<string> {
+/** Types a command at the bash prompt and returns what it printed before the next prompt (`PROMPT`: another program's, which the command starts or is typed to). */
+async function sh(page: Page, line: string, timeout = 120_000, prompt = PROMPT): Promise<string> {
   const before = (await consoleText(page).textContent()) ?? "";
   await page.keyboard.type(line);
   await page.keyboard.press("Enter");
   await expect(async () => {
     const now = (await consoleText(page).textContent()) ?? "";
     expect(now.length).toBeGreaterThan(before.length + line.length);
-    expect(now.endsWith(PROMPT)).toBe(true);
+    expect(now.endsWith(prompt)).toBe(true);
   }).toPass({ timeout });
   const now = (await consoleText(page).textContent()) ?? "";
-  return now.slice(before.length + line.length + 1, -PROMPT.length);
+  return now.slice(before.length + line.length + 1, -prompt.length);
+}
+
+/** Writes a file into the filing system (base64, in pieces: a terminal line has a limit). */
+async function put(page: Page, path: string, content: string) {
+  const b64 = Buffer.from(content, "utf8").toString("base64");
+  await sh(page, `: > ${path}.b64`);
+  for (let i = 0; i < b64.length; i += 3000) await sh(page, `printf %s '${b64.slice(i, i + 3000)}' >> ${path}.b64`);
+  expect(await sh(page, `base64 -d ${path}.b64 > ${path} && rm ${path}.b64 && echo ok`)).toBe("ok\n");
+}
+
+/**
+ * A stop-point session (ADR 0150) whose debugger is a program in OSSys (packages/personalities/test/fixtures/stops-debugger.c),
+ * told what to do at its prompt: it holds the region, and this reads the DWARF of the program debugged.
+ */
+class Remote extends Session {
+  #frames: [number, number, number][] = [];
+  /** Whether the engine showed only part of the stack at the last stop. */
+  cut = false;
+  /** The program's end, once it has come: its status, and the milliseconds since it was last told to run. */
+  end: [number, number] | null = null;
+  readonly #ask: (line: string) => Promise<string>;
+  constructor(plan: Plan, ask: (line: string) => Promise<string>) { super(plan); this.#ask = ask; }
+  /** What the debugger said of a stop: the stop point, or null if the program ended. */
+  took(answer: string): number | null {
+    const [what, ...rest] = answer.trim().split(",");
+    const n = rest.map(Number);
+    if (what === "ended") { this.end = [n[0]!, n[1]!]; return null; }
+    expect(what, answer).toBe("stop");
+    this.cut = n[1] === 1;
+    this.#frames = [];
+    for (let i = 2; i + 2 < n.length; i += 3) this.#frames.push([n[i]!, n[i + 1]!, n[i + 2]!]);
+    return n[0]!;
+  }
+  protected raw(): [number, number, number][] { return this.#frames; }
+  async peek(addr: number, length: number): Promise<DataView> {
+    const hex = (await this.#ask(`p ${addr >>> 0} ${length}`)).trim();
+    return new DataView(Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16)).buffer);
+  }
+  async resume(command: number): Promise<number | null> { return this.took(await this.#ask("gsnf"[command - 1]!)); }
+  /** Sets or clears the breakpoint of a line of stops.c. */
+  async mark(line: number, on: boolean): Promise<number> {
+    const ids = this.at("stops.c", line);
+    expect(ids).toHaveLength(1);
+    expect(await this.#ask(`m ${ids[0]} ${on ? 1 : 0}`)).toBe(`marked ${on ? 1 : 0}\n`);
+    return ids[0]!;
+  }
+  /** Runs to a line, by a breakpoint set for that. */
+  async to(line: number): Promise<void> {
+    const id = await this.mark(line, true);
+    expect(await this.resume(COMMAND.go)).toBe(id);
+    await this.mark(line, false);
+  }
 }
 
 /** Runs a command under bash's `time` and returns its output and the seconds it took. */
@@ -178,5 +234,101 @@ test.describe("the compiler in the browser", () => {
     const again = await timed(page, "cmake --build proj/build");
     expect(again.out).toContain("no work to do");
     console.log(`${info.project.name}: cmake configure ${configure.s} s, build ${build.s} s, nothing to do ${again.s} s`);
+  });
+  // Stop points (ADR 0150; packages/personalities/src/stops.ts): a program clang built here with -g (no loop checks,
+  // no Asyncify: the linker is wasm-ld as it is) is rewritten as it is loaded, and debugged from another program of
+  // OSSys, which holds the region the two meet in; this test reads the DWARF. The call stack is the engine's own
+  // (an Error's stack), so this is what tries both engines: Firefox shows the innermost 128 frames at most.
+  test("a program clang builds with -g is debugged by stop points: a breakpoint, the call stack, variables in inner and outer frames, step, next, finish, a call 200 deep, a signal handler, the debugger gone; and what the checks cost", async ({ page }, info) => {
+    test.setTimeout(900_000);
+    await boot(page);
+    const have = await sh(page, "test -x /usr/libexec/ossys-ld && echo yes");
+    test.skip(have !== "yes\n", `the image has no compiler, or one without ossys-ld (${JSON.stringify(have)})`);
+    const fixtures = new URL("../../packages/personalities/test/fixtures/", import.meta.url);
+    await put(page, "stops.c", readFileSync(new URL("stops.c", fixtures), "utf8"));
+    await put(page, "dbg.c", readFileSync(new URL("stops-debugger.c", fixtures), "utf8"));
+    expect(await sh(page, "clang -g stops.c -o stops && clang -O2 dbg.c -o dbg && echo built")).toBe("built\n");
+    const packed = await sh(page, `python -c "import base64, zlib; print(base64.b64encode(zlib.compress(open('stops', 'rb').read(), 9)).decode())"`);
+    const dbg = new Remote(plan(inflateSync(Buffer.from(packed.trim(), "base64"))), (line) => sh(page, line, 60_000, "(dbg) "));
+    const fig: string[] = [];
+    const first = "got 115, again 109, x 21, total 61\n";
+
+    // It stops before it begins; a breakpoint inside the recursive function, reached twice.
+    expect(dbg.took(await sh(page, "./dbg ./stops more", 60_000, "(dbg) "))).toBe(-1);
+    const line20 = await dbg.mark(20, true);
+    expect(await dbg.resume(COMMAND.go)).toBe(line20);
+    expect(dbg.where()).toBe("descend:20 < main:99");
+    expect([await dbg.read("depth"), await dbg.read("scale"), await dbg.read("at", 0, true), await dbg.read("label"), await dbg.read("squares"), await dbg.read("total")])
+      .toEqual([1, 1.5, { x: 11, y: 2.5 }, "hello, stops", [1, 4, 9, 16], 7]);
+    expect([await dbg.read("p", 1), await dbg.read("label", 1), await dbg.read("argc", 1)]).toEqual([{ x: 11, y: 2.5 }, "hello, stops", 2]);
+    expect(await dbg.resume(COMMAND.go)).toBe(line20);
+    expect(dbg.where()).toBe("descend:20 < descend:22 < main:99");
+    expect([await dbg.read("depth"), await dbg.read("depth", 1), await dbg.read("scale"), await dbg.read("scale", 1), await dbg.read("p", 2)]).toEqual([2, 1, 3, 1.5, { x: 13, y: 2.5 }]);
+    await dbg.mark(20, false);
+    // A statement at a time, into a call; out of it; a line at a time over returns and over a call.
+    expect(await dbg.line(COMMAND.step)).toBe("descend:21 < descend:22 < main:99");
+    expect(await dbg.line(COMMAND.step)).toBe("descend:22 < descend:22 < main:99");
+    expect(await dbg.line(COMMAND.step)).toBe("descend:18 < descend:22 < descend:22 < main:99");
+    expect([await dbg.read("depth"), await dbg.read("depth", 1), await dbg.read("depth", 2), await dbg.read("argc", 3)]).toEqual([3, 2, 1, 2]);
+    await dbg.resume(COMMAND.finish);
+    expect(dbg.where()).toBe("descend:23 < descend:22 < main:99");
+    expect([await dbg.read("below"), await dbg.read("depth")]).toEqual([112, 2]);
+    expect(await dbg.line(COMMAND.next)).toBe("descend:26 < descend:22 < main:99");
+    expect(await dbg.line(COMMAND.next)).toBe("descend:23 < main:99");
+    expect(await dbg.line(COMMAND.next)).toBe("descend:26 < main:99");
+    expect(await dbg.line(COMMAND.next)).toBe("main:100");
+    expect(await dbg.line(COMMAND.next)).toBe("main:101");
+    expect([await dbg.read("got"), await dbg.read("again"), await dbg.read("total")]).toEqual([115, 109, 61]);
+
+    // A call 200 deep: a line over it; then at its bottom, where the engine may not show the whole stack (the frames
+    // it shows are right, and their variables); out of the innermost and a line on, which count no frames.
+    await dbg.to(84);
+    expect(await dbg.line(COMMAND.next)).toBe("more:85 < main:102");
+    expect(await dbg.read("d")).toBe(200);
+    expect(await dbg.line(COMMAND.step)).toBe("deep:39 < more:85 < main:102");
+    await dbg.to(41);
+    const names = dbg.frames().filter((f) => f.fn).map((f) => f.name);
+    fig.push(`at the bottom of a call 200 deep the stack shows ${dbg.frames().length} frames, ${names.length} of them the program's own${dbg.cut ? ", the outermost cut off" : ""}`);
+    if (dbg.cut) {
+      expect(info.project.name).toContain("firefox");
+      expect(names.length).toBeGreaterThan(100);
+      expect(names.every((n) => n === "deep")).toBe(true);
+    } else expect(names.join(" ")).toBe(`${"deep ".repeat(201)}more main`);
+    expect([await dbg.read("here"), await dbg.read("n", 1), await dbg.read("n", 100)]).toEqual([0, 1, 100]);
+    await dbg.resume(COMMAND.finish);
+    expect([dbg.where().slice(0, 20), await dbg.read("n")]).toEqual(["deep:42 < deep:40 < ", 1]);
+    expect([(await dbg.line(COMMAND.next)).slice(0, 20), await dbg.read("n")]).toEqual(["deep:42 < deep:40 < ", 2]);
+
+    // A frame that is not of a fixed size as an outer frame; and a signal handler, reached through the system's frames.
+    await dbg.to(57);
+    expect(await dbg.line(COMMAND.step)).toBe("sum:45 < rows:57 < more:86 < main:102");
+    expect([await dbg.read("before", 1), await dbg.read("copy", 1), await dbg.read("e", 2), await dbg.read("argc", 3)]).toEqual([10, "abc", 200, 2]);
+    await dbg.to(64);
+    expect(dbg.where()).toBe("caught:64 < more:87 < main:102");
+    expect([await dbg.read("signal"), await dbg.read("r", 1), await dbg.read("label", 2)]).toEqual([10, 157, "hello, stops"]);
+
+    // The debugger gone, a breakpoint still set: the program sees that its process is no more, and runs to its end.
+    await dbg.mark(89, true);
+    expect(await sh(page, "q")).toBe("");
+    await expect.poll(() => sh(page, "cat stops.out"), { timeout: 30_000 }).toBe(`${first}deep 200 200, rows 157, signals 10, forked -1\n`);
+
+    // To its end under the debugger: its status. And what the checks cost with no breakpoint set: the loop (three
+    // statements a turn, 300 million turns), debugged and not, in turn.
+    expect(dbg.took(await sh(page, "./dbg ./stops", 60_000, "(dbg) "))).toBe(-1);
+    expect(dbg.took(await sh(page, "g"))).toBeNull();
+    expect(dbg.end![0]).toBe(96);
+    expect(await sh(page, "cat stops.out")).toBe(first);
+    const plain: number[] = [], checked: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      dbg.took(await sh(page, "./dbg -plain ./stops 300000000"));
+      plain.push(dbg.end![1]);
+      expect(dbg.took(await sh(page, "./dbg ./stops 300000000", 60_000, "(dbg) "))).toBe(-1);
+      dbg.took(await sh(page, "g"));
+      checked.push(dbg.end![1]);
+      expect(dbg.end![0]).toBe(0);
+    }
+    const median = (v: number[]) => [...v].sort((a, b) => a - b)[1]!;
+    fig.push(`the loop not debugged ${plain.join(", ")} ms, with its checks and no breakpoint ${checked.join(", ")} ms: ${(median(checked) / median(plain)).toFixed(2)} times (medians)`);
+    console.log(`${info.project.name}: stop points\n  ${fig.join("\n  ")}`);
   });
 });

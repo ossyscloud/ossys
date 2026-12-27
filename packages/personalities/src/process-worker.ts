@@ -254,9 +254,14 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
         if (stops) {
           const path = init.args[0]?.startsWith("/") ? init.args[0] : init.state ? (JSON.parse(new TextDecoder().decode(init.state)) as { exe?: string }).exe ?? "" : "";
           try {
-            traced = new stops({ key: init.env.find(([k]) => k === STOPS_ENV)![1], path, root: root.dir, regions: regions(), shared: (init as ProcessInit & { shared?: SharedArrayBuffer }).shared });
+            const process = client.lookup<KernelProcess>("ossys:kernel/process@0.2");
+            traced = new stops({
+              key: init.env.find(([k]) => k === STOPS_ENV)![1], path, root: root.dir, regions: regions(), shared: (init as ProcessInit & { shared?: SharedArrayBuffer }).shared,
+              pid: init.pid, alive: (pid) => { const r = process.kill(pid, 0); return r.ok || r.error !== "not-found"; },
+            });
           } catch (e) {
-            stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: not debugged: ${e instanceof Error ? e.message : String(e)}\n`));
+            // (A program the debugged one started, which has the variable from it, is not the one debugged, and says nothing.)
+            if (!(e as { taken?: boolean }).taken) stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: not debugged: ${e instanceof Error ? e.message : String(e)}\n`));
           }
         }
         const program = traced?.module ?? init.module;
