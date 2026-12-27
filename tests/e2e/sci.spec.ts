@@ -78,10 +78,10 @@ test("[internet] matplotlib's figures open in desktop windows: pixels, the point
   expect(await typeCommand(page, text, "sci-install matplotlib | tail -1", 300_000)).toMatch(/sci-install: \d+ installed/);
   const script = [
     "import matplotlib.pyplot as plt",
+    "plt.figure(); plt.plot([1, 2, 3])",
     "fig, ax = plt.subplots()",
     "ax.plot([0, 1], [0, 1], color='red', linewidth=8)",
     "fig.canvas.mpl_connect('button_press_event', lambda e: print('press', round(e.xdata, 1), round(e.ydata, 1), flush=True))",
-    "plt.figure(); plt.plot([1, 2, 3])",
     "plt.show()",
     "print('closed', flush=True)",
   ];
@@ -90,12 +90,14 @@ test("[internet] matplotlib's figures open in desktop windows: pixels, the point
   await expect(figure(1)).toBeVisible({ timeout: 120_000 });
   await expect(figure(2)).toBeVisible({ timeout: 30_000 });
   const canvas = figure(1).locator("canvas");
-  const pixel = (x: number, y: number) => canvas.evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(","), { x, y });
-  // 640 by 480: the line passes through the Axes' middle; the corner is the figure's white.
-  await expect.poll(() => pixel(328, 242), { timeout: 30_000 }).toBe("255,0,0");
-  expect(await pixel(2, 2)).toBe("255,255,255");
-  const at = (await canvas.boundingBox())!;
-  await page.mouse.click(at.x + 328, at.y + 242);
+  const pixelOf = (n: number, x: number, y: number) => figure(n).locator("canvas").evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(","), { x, y });
+  const pixel = (x: number, y: number) => pixelOf(1, x, y);
+  // 640 by 480: the second figure's line passes through the Axes' middle; the corner is the figure's white.
+  await expect.poll(() => pixelOf(2, 328, 242), { timeout: 30_000 }).toBe("255,0,0");
+  expect(await pixelOf(2, 2, 2)).toBe("255,255,255");
+  // show() draws and raises each figure in turn, so the second covers the first only once it has been
+  // drawn and raised: the press is made on the second, by a click that waits until that place is its own.
+  await figure(2).locator("canvas").click({ position: { x: 328, y: 242 } });
   const log = async () => { await term.locator(".title").click(); return typeCommand(page, text, "cat /tmp/fig.log"); };
   await expect.poll(log).toMatch(/press 0\.5 0\.5/);
   // matplotlib's toolbar, with its own pictures: Zoom is pressed in when chosen.
