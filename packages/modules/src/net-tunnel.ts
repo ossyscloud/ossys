@@ -161,7 +161,9 @@ function hostPort(endpoint: string): { host: string; port: number } | null {
   const port = m ? Number(m[2]) : 0;
   return m && port >= 1 && port <= 65535 ? { host: m[1]!, port } : null;
 }
-const endpointIpOf = (endpoint: string) => { const at = hostPort(endpoint); return at ? parseIp(at.host) : null; };
+/** An IPv4 address written as IPv6 (::ffff:a.b.c.d) is the IPv4 address, as `routes` takes it: reached by IPv4. */
+const unmapped = (ip: Uint8Array) => ip.length === 16 && ip[10] === 0xff && ip[11] === 0xff && ip.subarray(0, 10).every((b) => b === 0) ? ip.slice(12) : ip;
+const endpointIpOf = (endpoint: string) => { const at = hostPort(endpoint); const ip = at ? parseIp(at.host) : null; return ip ? unmapped(ip) : null; };
 
 export class Tunnel implements Transport {
   readonly kind = "tunnel";
@@ -337,17 +339,21 @@ export class Tunnel implements Transport {
       }
       const at = hostPort(this.#config.endpoint)!;
       // (The endpoint's name is looked up outside the tunnel, by the relay: it is how the tunnel is reached.)
-      const found = parseIp(at.host) ? ok([parseIp(at.host)!]) : await t.value.resolve(at.host, 4);
-      const ip = found.ok ? found.value.find((a) => a.length === 4) : undefined;
-      if (!ip) { this.#fail(`the endpoint ${at.host} has no IPv4 address${found.ok ? "" : ` (${ERROR_TEXT[found.error]})`}`); return err("network-unreachable"); }
+      // Either family: a name's IPv4 address when it has one, else its IPv6 one; a literal as written. The one chosen
+      // is kept to (no other is tried if it does not answer).
+      const literal = endpointIpOf(this.#config.endpoint);
+      const found = literal ? ok([literal]) : await t.value.resolve(at.host, 0);
+      const ip = found.ok ? found.value.find((a) => a.length === 4) ?? found.value.find((a) => a.length === 16) : undefined;
+      if (!ip) { this.#fail(`the endpoint ${at.host} has no address${found.ok ? "" : ` (${ERROR_TEXT[found.error]})`}`); return err("network-unreachable"); }
+      const ipv6 = ip.length === 16;
       const endpoint: Endpoint = { ip, port: at.port };
       this.#endpointIp = ip;
       let wire: Wire | null = null;
       const events: DatagramEvents = {
         datagram: (data, from) => { if (sameIp(from.ip, endpoint.ip) && from.port === endpoint.port) wire?.write("P", data); },
-        closed: () => { if (wire && this.#wire === wire) void this.#roam(wire, events); else { this.#fail("the relay's UDP stream to the endpoint closed"); this.#stop(); } },
+        closed: () => { if (wire && this.#wire === wire) void this.#roam(wire, events, ipv6); else { this.#fail("the relay's UDP stream to the endpoint closed"); this.#stop(); } },
       };
-      const d = await t.value.openDatagram(false, 0, events);
+      const d = await t.value.openDatagram(ipv6, 0, events);
       if (!d.ok) { this.#fail(`the relay would not carry UDP to the endpoint (${ERROR_TEXT[d.error]})`); return err(d.error); }
       const c = await this.#service();
       if (!c.ok) { d.value.conn.close(); this.#fail(GONE); return err("network-down"); }
@@ -357,7 +363,7 @@ export class Tunnel implements Transport {
         ...(this.#config.presharedKey.length ? [utf8.encode("psk "), b64Bytes(this.#config.presharedKey), utf8.encode("\n")] : []),
         utf8.encode(`${[...(this.#address ? [`address ${formatIp(this.#address)}/32`] : []), ...(this.carries6 ? [`address ${formatIp(this.#address6!)}/128`] : []),
           `mtu ${this.#config.mtu || 1420}`, `keepalive ${this.#config.keepalive}`,
-          ...this.#routes.filter((r) => r.net.length === 4 || this.carries6).map((r) => `allowed ${prefixText(r)}`), `endpoint ${formatIp(ip)}:${at.port}`].join("\n")}\n`)];
+          ...this.#routes.filter((r) => r.net.length === 4 || this.carries6).map((r) => `allowed ${prefixText(r)}`), `endpoint ${ipv6 ? `[${formatIp(ip)}]` : formatIp(ip)}:${at.port}`].join("\n")}\n`)];
       const configBytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
       parts.reduce((at, p) => { configBytes.set(p, at); return at + p.length; }, 0);
       for (const p of parts) p.fill(0);
@@ -402,7 +408,7 @@ export class Tunnel implements Transport {
    * handshake at once, so that the peer learns the new address even when it is the one with data to send. Packets for
    * the peer meanwhile are lost, and TCP inside sends them again. Given up after ROAM_MS: then as when the service ends.
    */
-  async #roam(wire: Wire, events: DatagramEvents): Promise<void> {
+  async #roam(wire: Wire, events: DatagramEvents, ipv6: boolean): Promise<void> {
     this.#dgram = null;
     this.#host.log("tunnel: the relay's UDP stream to the endpoint was lost: opening it again");
     for (const until = Date.now() + ROAM_MS; Date.now() < until;) {
@@ -411,7 +417,7 @@ export class Tunnel implements Transport {
       const t = await this.#host.transport();
       if (this.#wire !== wire) return;
       if (!t.ok || t.value.kind !== "relay") continue;
-      const d = await t.value.openDatagram(false, 0, events);
+      const d = await t.value.openDatagram(ipv6, 0, events);
       if (this.#wire !== wire) { if (d.ok) d.value.conn.close(); return; }
       if (!d.ok) continue;
       this.#dgram = d.value.conn;

@@ -227,7 +227,11 @@ and no IPv6 range): they are never sent outside it</i>. To carry IPv6 instead, a
 </ul>
 <p>With an IPv6 range smaller than <code>::/0</code>, IPv6 addresses outside the range go as
 they would without a tunnel, even with <code>0.0.0.0/0</code>.</p>
-<p>The endpoint itself is reached by IPv4 only: give it as a name with an IPv4 address, or as an IPv4 address.</p>
+<p>The endpoint itself may be reached by IPv4 or IPv6, whatever the tunnel carries inside. Given as a name, it is
+reached at the name's IPv4 address when it has one, and at its IPv6 address otherwise; to choose, give the address
+itself, an IPv6 one in square brackets: <code>Endpoint = [2001:db8::1]:51820</code>. The address chosen is kept to:
+if the server does not answer there, the other kind is not tried. An IPv6 endpoint needs a relay that has IPv6 to the
+internet.</p>
 
 <h2>Where the key is kept</h2>
 <ul>
@@ -269,9 +273,9 @@ that UDP port in, that the server's <code>[Peer]</code> has exactly the public k
 server, <code>wg show</code> says whether a handshake was made.</dd>
 <dt>&lt;address&gt; is in the tunnel's AllowedIPs, and the tunnel is not working, so it is refused (never sent outside the tunnel): see Configure &gt; Network or `tunnel status`</dt>
 <dd>A program tried an address the tunnel carries while it was not working. The status says why.</dd>
-<dt>the endpoint vpn.example has no IPv4 address</dt>
-<dd>The Endpoint's name has no IPv4 address, or could not be looked up. Use a name with an IPv4 address, or the
-address itself.</dd>
+<dt>the endpoint vpn.example has no address</dt>
+<dd>The Endpoint's name could not be looked up by the relay, or has no address. Check the name, or give the address
+itself (an IPv6 one in square brackets).</dd>
 <dt>the relay would not carry UDP to the endpoint</dt>
 <dd>The relay refused to carry the tunnel's UDP; the reason in brackets is the relay's.</dd>
 <dt>the service Tunnel (/bin/tunneld), which carries the WireGuard tunnel, is not running (*services Tunnel says why)</dt>
@@ -322,7 +326,8 @@ first</i>.</p>
 <h2>What is not supported</h2>
 <ul>
 <li>One tunnel, with one peer (one <code>[Peer]</code> in the file).</li>
-<li>The endpoint is reached by IPv4 only (inside the tunnel, IPv6 is carried: see <a href="#ipv6">IPv6</a>).</li>
+<li>An endpoint whose name has both kinds of address is reached by IPv4 alone: IPv6 is not tried when IPv4 does not
+answer (see <a href="#ipv6">IPv6</a>).</li>
 <li>Nothing can connect in to OSSys through the tunnel: programs cannot listen for connections there.</li>
 <li>No kill switch while it is off: turned off, the addresses in AllowedIPs go as they would without a tunnel, as when
 a VPN is disconnected. (While it is on and not working, they are refused.)</li>

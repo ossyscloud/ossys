@@ -150,7 +150,7 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(await tunnel.statusAsync()).toMatchObject({ state: "idle", allowedIps: ["10.9.0.0/24", "fd00:9::/64"], dns: ["10.9.0.1"] });
     expect(await tunnel.publicKeyAsync()).toBe(Buffer.from(own.publicKey).toString("base64"));
     expect(tunneldPid()).toBe(undefined);
-    expect(await s.run("services Tunnel")).toMatch(/^Tunnel +0\.3\.1 +declared/m);
+    expect(await s.run("services Tunnel")).toMatch(/^Tunnel +0\.3\.2 +declared/m);
   }, 60_000);
 
   it("the service ends after a configuration it refuses (here a peer key whose shared secret is all zeros), not left half set up", async () => {
@@ -294,6 +294,28 @@ describe.skipIf(!existsSync(tunneld))("a WireGuard tunnel (tunneld), to a peer o
     expect(s.host.logs.some((l) => l.includes("a program's HTTP request to 192.0.2.10 is refused: the address is in the tunnel's AllowedIPs"))).toBe(true);
     await tunnel.clearAsync();
     expect(await tunnel.statusAsync()).toMatchObject({ state: "none" });
+    await expect.poll(tunneldPid, { timeout: 10_000 }).toBe(undefined);
+  }, 90_000);
+
+  it("reaches its endpoint by IPv6: a literal [::1]:port, and a name with no IPv4 address; a name with both is reached by IPv4", async (ctx) => {
+    const peer6 = new WgPeer(own.publicKey, "10.9.0.1", psk, v6(1), "::1");
+    onTestFinished(() => { try { peer6.close(); } catch { /* (never bound) */ } });
+    try { await peer6.start(); } catch (e) { ctx.skip(`this machine has no IPv6 loopback to bind (${(e as Error).message})`); }
+    const to6 = { ...config, dns: [], publicKey: peer6.keys.publicKey };
+    expect(await tunnel.setConfigAsync({ ...to6, endpoint: `[::1]:${peer6.port}` })).toEqual({ ok: true, value: undefined });
+    expect(await s.run("/bin/tunneltest ping 10.9.0.1", 30_000)).toMatch(/^ping ok \d+ us/);
+    expect(await s.run("/bin/tunneltest echo 10.9.0.1 7 100000", 30_000)).toMatch(/^echo ok 100000 /);
+    expect(peer6.seen.handshakes).toBe(1);
+    expect(await tunnel.statusAsync()).toMatchObject({ state: "up", endpoint: `[::1]:${peer6.port}` });
+    // six.test has an IPv6 address alone: reached there. two.test has both: reached by IPv4, where the first peer is.
+    expect(await tunnel.setConfigAsync({ ...to6, endpoint: `six.test:${peer6.port}` })).toEqual({ ok: true, value: undefined });
+    expect(await s.run("/bin/tunneltest ping fd00:9::1", 30_000)).toMatch(/^ping ok \d+ us/);
+    expect(peer6.seen.handshakes).toBe(2);
+    const before = peer.seen.handshakes;
+    expect(await tunnel.setConfigAsync({ ...config, dns: [], endpoint: `two.test:${peer.port}` })).toEqual({ ok: true, value: undefined });
+    expect(await s.run("/bin/tunneltest ping 10.9.0.1", 30_000)).toMatch(/^ping ok \d+ us/);
+    expect([peer.seen.handshakes - before, peer6.seen.handshakes]).toEqual([1, 2]);
+    await tunnel.clearAsync();
     await expect.poll(tunneldPid, { timeout: 10_000 }).toBe(undefined);
   }, 90_000);
 });

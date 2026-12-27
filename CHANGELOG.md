@@ -24,6 +24,7 @@ Not yet released. This section is not shown on the public page.
 - esbuild-wasm and Vite 7 work in Node, with npm overrides; `tsx` runs TypeScript.
 - Node programs can serve HTTPS and HTTP/2 to programs in OSSys.
 - A help page for Node.
+- A WireGuard tunnel's endpoint may be an IPv6 address.
 - BBC Micro: disc images (`.ssd`, `.dsd`) open from the Filer and boot; what a program saves is written back.
 - Programs can list network interfaces; timers that run a function in a thread work, and so do message-queue notifications.
 - `npm help-search` finds npm's help pages.

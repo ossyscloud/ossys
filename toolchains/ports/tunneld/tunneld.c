@@ -16,8 +16,8 @@
    The first frame says what the connection is:
      C "key value" lines    the control connection, with the configuration: private, public, psk (base64 keys),
                             address a.b.c.d/n or an IPv6 one (one of each family at most), mtu, keepalive (seconds,
-                            0 none), allowed a.b.c.d/n or an IPv6 prefix (one a line), endpoint a.b.c.d:port (the
-                            peer's, as the module resolved it: IPv4 for now). Answered K, or E,
+                            0 none), allowed a.b.c.d/n or an IPv6 prefix (one a line), endpoint a.b.c.d:port or
+                            [IPv6]:port (the peer's, as the module resolved it). Answered K, or E,
                             after which the program ends (a refused configuration may leave lwIP half set up).
        then, from the module: P packet (an encrypted packet from the peer), S (status wanted), R (the relay was
                               lost and the module's UDP to the endpoint is a new one: a handshake now, so that
@@ -290,9 +290,11 @@ static const char *configure(char *text) {
       if (!prefix(value, &allowed[nallowed], &masks[nallowed])) return "an AllowedIPs entry is not an address with a prefix";
       nallowed++;
     } else if (!strcmp(line, "endpoint")) {
-      char a[32];
+      /* (Only what wireguard-lwip is told the peer's address is: the module does the sending.) */
+      char a[48];
       int port = 0;
-      if (sscanf(value, "%31[0-9.]:%d", a, &port) != 2 || !ipaddr_aton(a, &endpoint) || port < 1 || port > 65535) return "the endpoint is not an IPv4 address and port";
+      if ((sscanf(value, "[%47[0-9a-fA-F:.]]:%d", a, &port) != 2 && sscanf(value, "%47[0-9.]:%d", a, &port) != 2) || !ipaddr_aton(a, &endpoint) || port < 1 || port > 65535)
+        return "the endpoint is not an address and port";
       endpoint_port = (u16_t)port;
     }
   }

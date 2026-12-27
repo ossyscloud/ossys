@@ -145,6 +145,7 @@ export class WgPeer {
   /** The address the packet being answered was sent to: the replies' source. */
   #self: Uint8Array = new Uint8Array(4);
   readonly #socket: Socket;
+  readonly #host: string;
   readonly #initiator: Uint8Array;
   readonly #psk: Uint8Array;
   #sessions: Session[] = [];
@@ -153,18 +154,21 @@ export class WgPeer {
   readonly #timer: ReturnType<typeof setInterval>;
   port = 0;
 
-  constructor(initiatorPublic: Uint8Array, inner: string, psk: Uint8Array = new Uint8Array(32), inner6: Uint8Array | null = null) {
+  /** `host`: the address its socket is bound to, 127.0.0.1 or (an endpoint reached by IPv6) ::1. */
+  constructor(initiatorPublic: Uint8Array, inner: string, psk: Uint8Array = new Uint8Array(32), inner6: Uint8Array | null = null, host = "127.0.0.1") {
+    this.#host = host;
     this.#initiator = initiatorPublic;
     this.#psk = psk;
     this.inner = Uint8Array.from(inner.split(".").map(Number));
     this.inner6 = inner6;
-    this.#socket = createSocket("udp4");
+    this.#socket = createSocket(host.includes(":") ? "udp6" : "udp4");
     this.#socket.on("message", (m, from) => this.#packet(new Uint8Array(m), from));
     this.#timer = setInterval(() => this.#resend(), 100);
   }
 
   async start(): Promise<number> {
-    await new Promise<void>((r) => this.#socket.bind(0, "127.0.0.1", r));
+    // (Rejects where the machine has no such address: no IPv6 loopback, say.)
+    await new Promise<void>((r, no) => { this.#socket.once("error", no); this.#socket.bind(0, this.#host, () => { this.#socket.off("error", no); r(); }); });
     this.port = this.#socket.address().port;
     return this.port;
   }

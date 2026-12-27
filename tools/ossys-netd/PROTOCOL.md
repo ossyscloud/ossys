@@ -48,7 +48,7 @@ An **address** is: one byte of kind (4: four bytes of IPv4 follow; 6: sixteen by
 
 | Op | Name | Payload |
 |---|---|---|
-| 0x81 | WELCOME | UTF-8 JSON: `{"version":1,"name":"ossys-netd 0.4","features":["tcp","udp","dns","websocket","icmp"]}` (only what this relay can do); the site's relay adds `"limits": {"connections": n, "bytes-day": n, "used-today": n}` |
+| 0x81 | WELCOME | UTF-8 JSON: `{"version":1,"name":"ossys-netd 0.5","features":["tcp","udp","dns","websocket","icmp"]}` (only what this relay can do); the site's relay adds `"limits": {"connections": n, "bytes-day": n, "used-today": n}` |
 | 0x82 | OPENED | u16 local port, address (the local end; kind 4 with zeros if unknown) |
 | 0x84 | DATA | as DATA above (for UDP, the port and address are the sender's) |
 | 0x85 | CLOSED | u16 error code (0: closed in the ordinary way). The stream number is free again |
@@ -144,7 +144,11 @@ A TCP or WebSocket stream starts with 262144 bytes of credit each way. DATA uses
 its bytes; a side that has read and passed on what it received sends CREDIT to give more. A
 side with no credit left stops reading from its source, so a slow reader slows the sender
 down and nothing is buffered without limit. Sending beyond the credit is `invalid` and closes
-the stream. Datagrams have no credit: a relay that cannot keep up drops them.
+the stream. Datagrams have no credit: a relay that cannot keep up drops them. ossys-netd (0.5) holds up to 1 MiB of
+datagrams for OSSys on each UDP stream (each counted as its bytes and 64 more), so that a burst is kept (a TCP window
+inside a WireGuard tunnel is some 185 packets; before 0.5 it held 64 datagrams); what comes beyond that, or while more
+than 1 MiB is unsent on the WebSocket, is dropped and counted, and the count logged when the stream closes
+(`dropped-full=`).
 
 ## Where the above is silent (added by ossys-netd; the client must agree)
 

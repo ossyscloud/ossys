@@ -11,7 +11,8 @@ package ossys:tunnel@0.2.0;
 /// configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries
 /// IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged
 /// interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR
-/// 0115): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log
+/// 0115), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes
+/// a private key, which it never gives back. The configuration is kept sealed in this browser (Log
 /// out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused)
 /// until it is cleared or another is imported.
 interface tunnel {
@@ -36,7 +37,8 @@ interface tunnel {
     public-key: list<u8>,
     /// [Peer] PresharedKey; empty for none.
     preshared-key: list<u8>,
-    /// [Peer] Endpoint: "host:port" (the host a name or an address; it is reached by IPv4, so it needs an IPv4 address).
+    /// [Peer] Endpoint: "host:port" or "[IPv6 address]:port" (the host a name or an address; a name is reached at its
+    /// IPv4 address when it has one, else at its IPv6 one).
     endpoint: string,
     /// [Peer] AllowedIPs, at most 64.
     allowed-ips: list<prefix>,

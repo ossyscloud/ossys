@@ -58,7 +58,7 @@ import sys
 import time
 import urllib.parse
 
-VERSION = "0.4"
+VERSION = "0.5"
 NAME = "ossys-netd " + VERSION
 PROTOCOL_VERSION = 1
 URL_PATH = "/ossys-net/1"
@@ -76,7 +76,8 @@ IDLE_PING = 30.0                 # ping a silent client this often; give up on t
 CONNECT_TIMEOUT = 15.0           # per address tried
 RESOLVE_TIMEOUT = 10.0
 MAX_REQUESTS = 16                # RESOLVE and ECHO requests in flight at once
-UDP_QUEUE = 64                   # datagrams waiting to go to OSSys; more are dropped
+UDP_QUEUE = 1 << 20              # bytes of datagrams a UDP stream holds for OSSys; more are dropped, and counted
+UDP_OVERHEAD = 64                # what each datagram held counts for beside its bytes (so empty ones are bounded too)
 WS_BACKLOG = 1 << 20             # drop datagrams while this much is unsent to OSSys
 UDP_PEERS = 64                   # --tickets: the addresses and ports a UDP stream has sent to, heard from (oldest go first)
 UDP_PEER_AGE = 180.0             # --tickets: and for how long after the last datagram either way
@@ -731,7 +732,10 @@ class UdpStream(Stream):
         self.sock = sock
         self.family = family
         self.transport = None
-        self.queue = asyncio.Queue(UDP_QUEUE)
+        # Bounded by bytes, not datagrams: a burst (a TCP window inside a WireGuard tunnel is some 185 packets) is held.
+        self.queue = asyncio.Queue()
+        self.queued = 0      # bytes held in the queue, UDP_OVERHEAD for each datagram among them
+        self.dropped = 0     # datagrams dropped for want of room, here or in the WebSocket to OSSys
         self.dests = []      # the first few destinations datagrams went to, for the gate's log (--tickets)
         self.more = 0        # and how many others
         self.refused = set()  # destinations refused, each reported once
@@ -791,10 +795,12 @@ class UdpStream(Stream):
             def datagram_received(self, data, addr):
                 if stream.peers is not None and not stream.heard(addr[0], addr[1]):
                     return  # (--tickets) from no one this stream sent to: dropped, counted
-                try:
-                    stream.queue.put_nowait((data, addr[0], addr[1]))
-                except asyncio.QueueFull:
-                    pass  # datagrams have no credit: drop
+                size = len(data) + UDP_OVERHEAD
+                if stream.queued + size > UDP_QUEUE:
+                    stream.dropped += 1  # datagrams have no credit: drop
+                    return
+                stream.queued += size
+                stream.queue.put_nowait((data, addr[0], addr[1]))
 
         self.transport, _ = await loop.create_datagram_endpoint(Receiver, sock=self.sock)
         self.tasks = [self.session.spawn(self._read_loop())]
@@ -803,8 +809,10 @@ class UdpStream(Stream):
         s = self.session
         while True:
             data, host, port = await self.queue.get()
+            self.queued -= len(data) + UDP_OVERHEAD
             payload = struct.pack("<H", port) + pack_address(host) + data
             if len(payload) > MAX_PAYLOAD or s.ws.backlog() > WS_BACKLOG:
+                self.dropped += 1
                 continue
             self.moved(rx=len(data))
             await s.send(R_DATA, self.sid, payload)
@@ -1190,8 +1198,9 @@ class Session:
     def finish(self, stream, why):
         del self.streams[stream.sid]
         stream.stop()
-        log.info("%s close %s sent=%d received=%d%s (%s)", stream.kind, stream.desc, stream.tx, stream.rx,
-                 " dropped-unasked=%d" % stream.unasked if getattr(stream, "unasked", 0) else "", why)
+        log.info("%s close %s sent=%d received=%d%s%s (%s)", stream.kind, stream.desc, stream.tx, stream.rx,
+                 " dropped-unasked=%d" % stream.unasked if getattr(stream, "unasked", 0) else "",
+                 " dropped-full=%d" % stream.dropped if getattr(stream, "dropped", 0) else "", why)
         self.report_close(stream)
 
     def spawn(self, coro):

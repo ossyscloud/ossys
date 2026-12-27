@@ -6,8 +6,11 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
-import { FsOpenFlags } from "@ossys/abi";
+import { FsOpenFlags, type Client, type TunnelTunnel } from "@ossys/abi";
+import { NodeRelay } from "@ossys/modules/node";
+import { ETC, loopbackServers } from "../test/net-helpers.ts";
 import { bootStack, type Stack } from "../test/stack.ts";
+import { keyPair, WgPeer } from "../test/wg-peer.ts";
 
 const root = new URL("../../../", import.meta.url);
 const ports = new URL(".cache/ports/out/", root);
@@ -144,6 +147,44 @@ if (haveGit) {
   await repeat("git.status-clean", "ms", REPS, () => timed("git status", 300_000, "/home/g"), `git status in a clean repository of ${count} files`);
   await bash("cd /home/g; for i in 1 2 3; do echo x >> d1/s1/f$i; done; touch d2/new");
   await repeat("git.status-dirty", "ms", REPS, () => timed("git status", 300_000, "/home/g"), "the same with three changed files and one new one");
+}
+
+// A WireGuard tunnel: a 4 MB TCP echo through it and the same by the relay alone, in a stack of its own with the tests'
+// relay and the tests' peer (in this thread, so its own work is in the figure), as "The sitting, 7" of
+// docs/perf-baseline.md measured it. The two alternate, after one of each that is not counted.
+const tunneld = new URL("bin/tunneld", ports), tunneltest = new URL(".cache/programs/posix/tunneltest.wasm", root);
+if (wanted("tunnel") && existsSync(tunneld) && existsSync(tunneltest)) {
+  process.stderr.write("tunnel ... ");
+  const relay = new NodeRelay(), servers = await loopbackServers(), own = keyPair();
+  const peer = new WgPeer(own.publicKey, "10.9.0.1");
+  await peer.start();
+  const t = await bootStack({ "bin/tunneltest": tunneltest, "bin/tunneld": tunneld, "sys/services/tunnel.json": new URL("packages/image/root/sys/services/tunnel.json", root), ...ETC },
+    { net: relay.port(), options: [["network.token", relay.token]] });
+  if (!(await t.kernel.load("services")).ok) throw new Error("the Services module did not load");
+  let client!: Client;
+  await t.kernel.install({ manifest: { title: "TunnelBench", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.2"] }, init: (ctx) => { client = ctx.client; return {}; } });
+  const tunnel = await client.lookupAsync<TunnelTunnel>("ossys:tunnel/tunnel@0.2");
+  const set = await tunnel.setConfigAsync({ privateKey: own.privateKey, addresses: [{ ip: Uint8Array.of(10, 9, 0, 2), bits: 32 }], dns: [], mtu: 1420, publicKey: peer.keys.publicKey,
+    presharedKey: new Uint8Array(0), endpoint: `127.0.0.1:${peer.port}`, allowedIps: [{ ip: Uint8Array.of(10, 9, 0, 0), bits: 24 }], keepalive: 0 });
+  if (!set.ok) throw new Error(`the tunnel's configuration: ${set.error}`);
+  const echo = async (to: string) => {
+    const out = await t.run(`/bin/tunneltest echo ${to} 4000000`, 120_000);
+    const ms = /^echo ok 4000000 (\d+) ms/.exec(out);
+    if (!ms) throw new Error(`tunneltest echo ${to}: ${out}`);
+    return Number(ms[1]);
+  };
+  const through: number[] = [], alone: number[] = [];
+  for (let i = -1; i < REPS; i++) {
+    const a = await echo("10.9.0.1 7"), b = await echo(`127.0.0.1 ${servers.tcp}`);
+    if (i >= 0) { through.push(a); alone.push(b); }
+  }
+  record("tunnel.echo-4MB", "ms", through, "a 4 MB TCP echo through a WireGuard tunnel (tunneltest's own time, connect to the last byte back): the tests' relay, and the tests' peer in this thread");
+  record("tunnel.relay-echo-4MB", "ms", alone, "the same echo by the relay alone, to a server on 127.0.0.1");
+  process.stderr.write(`${figures.at(-2)!.median.toFixed(0)} ms, by the relay alone ${figures.at(-1)!.median.toFixed(0)} ms\n`);
+  await tunnel.clearAsync();
+  relay.kill();
+  peer.close();
+  await servers.close();
 }
 
 // ---- Report ---------------------------------------------------------------------------------------

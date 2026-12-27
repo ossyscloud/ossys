@@ -489,6 +489,68 @@ class UdpTests(Base):
         await c.send(netd.CLOSE, 1)
         self.assertEqual((await c.recv())[0], netd.CLOSED)
 
+    async def test_udp_burst_held(self):
+        """A burst larger than the 64 datagrams once held (a TCP window inside a tunnel) waits for OSSys, none dropped."""
+        c = await self.client()
+        made, start = [], netd.UdpStream.start
+
+        async def noted(stream):
+            made.append(stream)
+            await start(stream)
+
+        with unittest.mock.patch.object(netd.UdpStream, "start", noted):
+            await c.send(netd.OPEN_UDP, 1, u16(0) + bytes([4]))
+            op, sid, payload = await c.recv()
+        self.assertEqual(op, netd.OPENED)
+        bound = struct.unpack("<H", payload[:2])[0]
+        stream = made[0]
+        session = stream.session
+        # The reader paused: nothing goes to OSSys until the WebSocket takes it.
+        ready, send = asyncio.Event(), session.ws.send_binary
+
+        async def held(data):
+            await ready.wait()
+            await send(data)
+
+        session.ws.send_binary = held
+        sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(sender.close)
+        sender.bind(("127.0.0.1", 0))
+        for i in range(300):
+            sender.sendto(struct.pack("<H", i) + bytes(1418), ("127.0.0.1", bound))
+            if i % 20 == 19:
+                await asyncio.sleep(0.005)  # (the relay's turn: its socket's own buffer is not what is tested)
+        for _ in range(400):
+            if stream.queue.qsize() >= 299:
+                break
+            await asyncio.sleep(0.005)
+        self.assertEqual((stream.queue.qsize(), stream.dropped), (299, 0))  # (one is held at the WebSocket)
+        ready.set()
+        got = [await c.recv() for _ in range(300)]
+        head = u16(sender.getsockname()[1]) + addr4()
+        self.assertEqual([(op, sid, p[:len(head)], struct.unpack("<H", p[len(head):len(head) + 2])[0], len(p) - len(head)) for op, sid, p in got],
+                         [(netd.R_DATA, 1, head, i, 1420) for i in range(300)])
+        self.assertEqual(stream.queued, 0)
+        # Past 1 MiB held, the rest are dropped and counted (said when the stream closes).
+        ready.clear()
+        for i in range(900):
+            sender.sendto(bytes(1420), ("127.0.0.1", bound))
+            if i % 20 == 19:
+                await asyncio.sleep(0.005)
+        for _ in range(400):
+            if stream.queue.qsize() + stream.dropped >= 899:
+                break
+            await asyncio.sleep(0.005)
+        self.assertLessEqual(stream.queued, netd.UDP_QUEUE)
+        self.assertEqual(stream.queue.qsize(), netd.UDP_QUEUE // (1420 + netd.UDP_OVERHEAD))
+        self.assertEqual(stream.dropped, 899 - stream.queue.qsize())
+        ready.set()
+        with self.assertLogs(netd.log, "INFO") as logs:
+            await c.send(netd.CLOSE, 1)
+            while (await c.recv())[0] != netd.CLOSED:
+                pass
+        self.assertTrue(any(" dropped-full=%d " % stream.dropped in line for line in logs.output), logs.output)
+
     async def test_udp_to_denied_port(self):
         c = await self.client()
         await c.send(netd.OPEN_UDP, 1, u16(0) + bytes([4]))
