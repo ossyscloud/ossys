@@ -113,7 +113,9 @@ fetch() {
 # A recipe's own download (`[ -f "$file" ] || curl -fsSL -o "$file" <url>`, checked by its SHA-256 on the next line)
 # is noted with the file's SHA-256; the licences recipe keeps only those the recipe names.
 curl() {
-  command curl "$@" || return
+  # (Tried again a few times: a build from an empty cache fetches some hundreds of files over hours, and one site
+  # that did not answer once would otherwise stop it.)
+  command curl --retry 4 --retry-all-errors --retry-delay 5 "$@" || return
   local a prev="" file="" url=""
   for a in "$@"; do
     [ "$prev" = -o ] && file="$a"
