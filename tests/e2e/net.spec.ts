@@ -198,7 +198,8 @@ test.describe("with the ossys-netd helper", () => {
         await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
         const term = page.locator('.window[data-kind="terminal"]').last();
         await expect(term.locator(".window-text")).toHaveText(/\$ $/, { timeout: 30_000 });
-        return async (line: string, timeout = 30_000) => { await term.locator(".titlebar .title").click(); return typeCommand(page, term.locator(".window-text"), line, timeout); };
+        // (Near the title bar's top edge: Configure's form opens over the middle of it, by a pixel or two in Firefox.)
+        return async (line: string, timeout = 30_000) => { await term.locator(".titlebar").click({ position: { x: 200, y: 4 } }); return typeCommand(page, term.locator(".window-text"), line, timeout); };
       };
       let run = await desk();
       const secret = Buffer.from(own.privateKey).toString("base64");
