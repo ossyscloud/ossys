@@ -21,6 +21,7 @@
  *   reach nothing outside.
  * - `frame-src blob: https:`: the sandbox's frame, Browse's framed sites (any secure site) and a PDF to print (`blob:`).
  * - `form-action 'self'`: Log out is a form, to the gate.
+ * - `report-uri`: what a browser refuses under the policy it also tells the site, a POST to `REPORT_PATH` (ADR 0141).
  */
 const PAGE: readonly (readonly [string, ...string[]])[] = [
   ["default-src", "'none'"],
@@ -37,11 +38,20 @@ const PAGE: readonly (readonly [string, ...string[]])[] = [
 ];
 
 /**
+ * Where a browser sends its report of what the policy refused (ADR 0141): a path of the gate's (docs/ref/gate-interface.md
+ * says what a gate does with it), which the dev server and `vite preview` answer themselves. `report-uri` alone, with no
+ * `report-to`: Chromium and Firefox both honour it from the response's header and post at once, in one form
+ * (`application/csp-report`); where `report-to` is given too, each leaves `report-uri` and sends by the Reporting API
+ * instead, later, in batches and in another form.
+ */
+export const REPORT_PATH = "/gate/csp-report";
+
+/**
  * The page's policy. `local`: a developer's machine, where the sandbox and the tests' sites are served over plain http
  * (`http:` added to connections and frames; from an https page a browser refuses those anyway).
  */
 export function pagePolicy(local = false): string {
-  return PAGE.map(([name, ...values]) => [name, ...values, ...(local && (name === "connect-src" || name === "frame-src") ? ["http:"] : [])].join(" ")).join("; ");
+  return [...PAGE, ["report-uri", REPORT_PATH] as const].map(([name, ...values]) => [name, ...values, ...(local && (name === "connect-src" || name === "frame-src") ? ["http:"] : [])].join(" ")).join("; ");
 }
 
 /**

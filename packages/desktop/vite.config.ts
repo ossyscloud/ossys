@@ -10,7 +10,7 @@ import { noticesPlugins } from "../sandbox/notices.ts";
 import { buildNumber } from "../image/src/version.ts";
 import { formatGroups, groupsWithoutGate } from "../abi/src/owners.ts";
 import { CHANGELOG_OFFLINE, changelogHtml } from "./changelog.ts";
-import { OFFLINE_PAGE_POLICY, PAGES_POLICY, pagePolicy } from "./policy.ts";
+import { OFFLINE_PAGE_POLICY, PAGES_POLICY, pagePolicy, REPORT_PATH } from "./policy.ts";
 import { parseSources, SOURCE_OFFLINE, sourceHtml } from "./source.ts";
 
 // Every response must carry these, or SharedArrayBuffer is unavailable.
@@ -28,6 +28,34 @@ const isolation = {
  * `http:` added (a developer's machine serves the sandbox and the tests' sites so), so that every test tries it.
  */
 const csp = { "Content-Security-Policy": pagePolicy(true) };
+
+/**
+ * No gate here, so the dev server and `vite preview` take a browser's report of what the policy refused themselves, as a
+ * gate does (docs/ref/gate-interface.md): a POST of at most `REPORT_MAX` bytes, answered 204, and one line on the
+ * server's console, so that a violation met while developing is seen there too.
+ */
+const REPORT_MAX = 16 * 1024;
+function reports(): Plugin {
+  const take = (server: { middlewares: ViteDevServer["middlewares"]; config: ViteDevServer["config"] }): void => {
+    server.middlewares.use(REPORT_PATH, (req, res) => {
+      if (req.method !== "POST") { res.statusCode = 405; res.setHeader("Allow", "POST"); res.end(); return; }
+      const parts: Buffer[] = [];
+      let size = 0;
+      req.on("data", (part: Buffer) => { if ((size += part.length) <= REPORT_MAX) parts.push(part); });
+      req.on("end", () => {
+        res.statusCode = size > REPORT_MAX ? 413 : 204;
+        res.end();
+        if (size > REPORT_MAX) return;
+        let report: Record<string, unknown> = {};
+        try { report = ((JSON.parse(Buffer.concat(parts).toString("utf8")) as { "csp-report"?: Record<string, unknown> })["csp-report"]) ?? {}; } catch { /* not a report */ }
+        // (Text from outside: only what can be printed, and not much of it.)
+        const word = (name: string): string => String(report[name] ?? "?").replace(/[^\x20-\x7e]/g, "").slice(0, 200);
+        server.config.logger.warn(`Content-Security-Policy (${word("disposition")}): ${word("effective-directive")} refused ${word("blocked-uri")} at ${word("source-file")}:${word("line-number")}`);
+      });
+    });
+  };
+  return { name: "ossys-policy-reports", configureServer: take, configurePreviewServer: take };
+}
 
 // The system image, built by `pnpm image` into a container volume and served as /img/.
 // Stands in for the site's /img/.
@@ -425,7 +453,7 @@ export default defineConfig(({ command }) => {
   // sandbox's files, carried as sandbox/<version>/, have their own.)
   const notices = noticesPlugins("the page", ["packages/desktop"]);
   return {
-    plugins: [image(), sandbox(sandboxBuilt), notices.plugin, changelog(), source(), serviceWorker(), updatesForTests()],
+    plugins: [reports(), image(), sandbox(sandboxBuilt), notices.plugin, changelog(), source(), serviceWorker(), updatesForTests()],
     // (Only a build is tied to an image: the dev server serves whatever `pnpm image` last made. And to a sandbox build.)
     define: {
       "import.meta.env.OSSYS_IMAGE": JSON.stringify(command === "build" ? builtImage() : ""), __OSSYS_BUILD__: JSON.stringify(buildNumber()),

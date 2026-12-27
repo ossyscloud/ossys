@@ -115,3 +115,22 @@ test("the content security policy refuses nothing through boot, a Terminal and a
   await expect(notes.locator("main")).toHaveCSS("padding-bottom", "48px");
   expect(told).toEqual([]);
 });
+
+test("what the policy refuses, the browser reports to the gate's path", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 30_000 });
+  // (A style element written into the page, as injected markup would: refused, and told to the path the policy names,
+  // which the dev server answers as a gate does.)
+  const told = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/gate/csp-report");
+  await page.evaluate(() => {
+    const style = document.createElement("style");
+    style.textContent = "body { outline: 3px solid red }";
+    document.head.append(style);
+  });
+  const request = await told;
+  expect(request.headers()["content-type"]).toBe("application/csp-report");
+  const report = (request.postDataJSON() as { "csp-report": Record<string, unknown> })["csp-report"];
+  expect(report).toMatchObject({ "effective-directive": "style-src-elem", "blocked-uri": "inline", disposition: "enforce" });
+  expect((await request.response())?.status()).toBe(204);
+  await expect(page.locator("body")).toHaveCSS("outline-style", "none");
+});

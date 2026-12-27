@@ -67,10 +67,15 @@ source; `docs/ref/gate-interface.md`; `changelog.html` and `source.html` get `de
 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` in its place):
 
 ```
-Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' blob: https: wss: ws://localhost:* ws://127.0.0.1:*; frame-src blob: https:; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' blob: https: wss: ws://localhost:* ws://127.0.0.1:*; frame-src blob: https:; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; report-uri /gate/csp-report
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```
+
+`report-uri` has a browser tell the site what the policy refused: a POST of a small JSON report to `/gate/csp-report`,
+which a sign-in gate in front of the site answers 204 (limited in size and rate, keeping the directive and the blocked
+origin, nothing of who sent it). A host with nothing at that path answers 404 and nothing follows; the directive may
+also be left off there.
 
 Caching: `img/blobs/*` are named by their content's hash and never change (`Cache-Control: public, max-age=31536000,
 immutable`); `img/manifest.json`, `sw.js`, `index.html` and `changelog.html` (What's new, the release notes) must be revalidated (`no-cache`). A blob named `<hash>.gzip`
