@@ -1187,7 +1187,7 @@ export class Posix {
       return;
     }
     const saved = options.fork ? (options.fork.state as SavedState) : options.state ? (JSON.parse(text.decode(options.state)) as SavedState) : null;
-    if (options.trace) this.#trace = new options.trace(this.#traceHost(), options.fork ? undefined : saved?.ptrace, options.stops);
+    if (options.trace) this.#trace = new options.trace(this.#traceHost(), saved?.ptrace, options.stops);
     if (!saved) {
       options.stdio.forEach((desc, i) => this.#fds.set(i, { cloexec: false, file: this.#open(desc, i === 0 ? 0 : O.WRONLY, null, null) }));
       options.listening?.forEach((l, i) => {
@@ -2037,6 +2037,8 @@ export class Posix {
           try {
             this.#syncAll();
             state = this.#save(false);
+            // (A program with ptrace: its child is told the table, and its slot there if it is a tracee's child to be followed.)
+            if (this.#trace && why.why === "fork") { const told = this.#trace.forking(); if (told) state.ptrace = told; }
             if (this.#o.thread) state.entry = "thread";
             if (this.#linker?.loaded) state.dl = this.#linker.save();
             // (A freeze's goes through the snapshot's JSON, which a module does not survive: the thaw makes each again, dylink.ts.)
@@ -2058,7 +2060,7 @@ export class Posix {
             asyncify: buf, state, ...(why.why === "freeze" ? { freeze: true as const } : {}),
           });
           const r = this.#o.process.fork();
-          if (this.#traced && why.why === "fork" && r.ok) this.#trace!.forked(r.value, false);
+          if (this.#trace && why.why === "fork") this.#trace.forked(r.ok ? r.value : 0, false);
           if (why.why === "freeze") this.#group?.thawed(this.#freezeMark);
           // (Carrying on: the mark a freeze left in the signal word goes, unless a real-time signal is waiting, so
           // that the next wait in an interface call is not cut short at once for nothing.)
@@ -2534,7 +2536,7 @@ export class Posix {
       // (A tracer that asked for the program it starts next to be traced: the program's worker is told, first in its state.)
       const traced = this.#trace?.spawning();
       const r = this.#o.process.startChild(program.exe, program.args, this.#environment(envpPtr, cwd, program.app), stdio, [["/", root]], held, utf8.encode(JSON.stringify(traced ? { ptrace: traced, ...state } : state)), flags & SPAWN.SETSID ? KernelStartOptions.newSession : 0);
-      if (this.#trace) { this.#trace.spawned(r.ok ? r.value : 0); if (r.ok) this.#trace.forked(r.value, true); }
+      if (this.#trace) { this.#trace.spawned(r.ok ? r.value : 0); this.#trace.forked(r.ok ? r.value : 0, true); }
       result = r.ok ? r.value : r.error === "invalid" || r.error === "unsupported" ? -E.NOEXEC : r.error === "failed" ? -E.AGAIN : r.error === "denied" ? -E.ACCES : -E.IO;
       // (As the child's own setpgid(0, group) would have: the group is there before posix_spawn returns.)
       if (r.ok && flags & SPAWN.SETPGROUP) this.#o.process.setGroup(r.value, pgrp || r.value);

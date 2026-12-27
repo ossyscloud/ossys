@@ -737,6 +737,111 @@ describe("stop points: a program debugged, by ptrace, through checks put into it
   }, 180_000);
 });
 
+describe("debugserver: a debugger's remote protocol for a program of OSSys's own (programs/system/debugserver.c, on ptrace; ADR 0150)", () => {
+  it("a session as lldb's WebAssembly support would hold it: the module, a breakpoint by a code address, the call stack, a variable by its frame's base, a step, the output and the end", async () => {
+    const cc = new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname;
+    const dir = mkdtempSync(join(tmpdir(), "stub-"));
+    const build = (name: string, args: string[], env: Record<string, string> = {}): Uint8Array => {
+      const built = spawnSync(cc, [...args, "-o", join(dir, name)], { encoding: "utf8", env: { ...process.env, ...env } });
+      expect(built.stderr).toBe("");
+      return readFileSync(join(dir, name));
+    };
+    let program: Uint8Array, server: Uint8Array;
+    try {
+      program = build("stops.wasm", ["-ossys-debug", new URL("fixtures/stops.c", import.meta.url).pathname], { OSSYS_CC_NOASYNCIFY: "1" });
+      server = build("debugserver.wasm", ["-O2", `-I${new URL("../../c/include", import.meta.url).pathname}`, new URL("../../../programs/system/debugserver.c", import.meta.url).pathname]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const d = await bootStack({ "bin/env": new URL("bin/coreutils", out) });
+    own.push(d);
+    for (const [name, wasm] of [["bin/stops", program], ["bin/debugserver", server]] as const) {
+      const f = await d.root.openAtAsync(name, FsOpenFlags.write | FsOpenFlags.create, 0o755);
+      if (!f.ok) throw new Error(f.error);
+      await f.value.writeAsync(wasm);
+      await f.value.dropAsync();
+    }
+    // The client: packets typed at the stub's terminal and read from it; what the program printed comes as `O` packets.
+    let seen = d.host.output().length, printed = "";
+    const bytes = (hex: string) => Uint8Array.from(hex.match(/../g) ?? [], (h) => parseInt(h, 16));
+    const packet = async (): Promise<string> => {
+      for (const deadline = Date.now() + 60_000; ;) {
+        const m = /\$([^#]*)#[0-9a-f]{2}/.exec(d.host.output().slice(seen));
+        if (m) { seen += m.index + m[0].length; if (/^O[0-9a-f]/.test(m[1]!)) { printed += new TextDecoder().decode(bytes(m[1]!.slice(1))); continue; } return m[1]!; }
+        if (Date.now() > deadline) throw new Error(`the stub did not answer; the console shows:\n${d.host.output()}`);
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    };
+    const framed = (p: string) => `$${p}#${([...p].reduce((a, c) => a + c.charCodeAt(0), 0) & 0xff).toString(16).padStart(2, "0")}`;
+    const rsp = (p: string) => { d.host.type(framed(p)); return packet(); };
+    // (The first packet again until it is answered: the stub's terminal takes whole lines until the stub has it otherwise.)
+    d.host.type("/bin/debugserver - /bin/stops\r");
+    await expect.poll(() => { d.host.type(framed("QStartNoAckMode")); return d.host.output().slice(seen); }, { timeout: 30_000, interval: 300 }).toContain("$OK#9a");
+    await new Promise((r) => setTimeout(r, 500));
+    seen = d.host.output().length;
+
+    expect(await rsp("qSupported:xmlRegisters=i386")).toContain("qXfer:libraries:read+");
+    expect(await rsp("qHostInfo")).toContain(`triple:${Buffer.from("wasm32-unknown-wasi").toString("hex")};`);
+    const first = await rsp("?");
+    expect(first).toMatch(/^T05thread:[0-9a-f]+;name:stops;.*reason:trace;$/);
+    const tid = /thread:([0-9a-f]+)/.exec(first)![1]!;
+    expect([await rsp("qfThreadInfo"), await rsp("qsThreadInfo"), await rsp("qC"), await rsp("qRegisterInfo0")]).toEqual([`m${tid}`, "l", `QC${tid}`, expect.stringContaining("name:pc;")]);
+    // The one module, at lldb's address for module 0 in the space code is in; its file read from there.
+    expect(await rsp("qXfer:libraries:read::0,fff")).toBe('l<library-list><library name="/bin/stops"><section address="0x4000000000000000"/></library></library-list>');
+    expect(await rsp("m4000000000000000,8")).toBe("0061736d01000000");
+    expect(await rsp(`vFile:size:${Buffer.from("/bin/stops").toString("hex")}`)).toBe(`F${program.length.toString(16)}`);
+    // A code address is the instruction's offset in the file: the code section's, plus what DWARF counts.
+    let code = 8;
+    for (;;) { let n = 0, shift = 0, i = code + 1; for (;; shift += 7) { const b = program[i++]!; n += (b & 0x7f) * 2 ** shift; if (!(b & 0x80)) break; } if (program[code] === 10) { code = i; break; } code = i + n; }
+    const p = plan(program), OBJECT = 1n << 62n;
+    const address = (place: number) => (OBJECT + BigInt(code + place)).toString(16);
+    const little = (hex: string) => BigInt(`0x${(hex.match(/../g) ?? ["0"]).reverse().join("")}`);
+    // The debugger's half that reads DWARF is the stop-point session's, its memory read through the stub.
+    const dbg = new Session(p, async (line) => { const [, at, n] = line.split(" ").map(Number); return rsp(`m${at!.toString(16)},${n!.toString(16)}`); });
+    /** The stop: the call stack by qWasmCallStack, each frame's base by qWasmLocal of the local DWARF names for it. */
+    const stopped = async (reply: string, reason: string): Promise<bigint> => {
+      expect(reply).toMatch(new RegExp(`^T05thread:${tid};.*reason:${reason};$`));
+      const pcs = ((await rsp(`qWasmCallStack:${tid}`)).match(/.{16}/g) ?? []).map(little);
+      expect(little(/;00:([0-9a-f]{16});/.exec(reply)![1]!)).toBe(pcs[0]);
+      const frames: number[] = [];
+      for (const [i, pc] of pcs.entries()) {
+        // (An outer frame's address is looked up one before, as a debugger does with a return address.)
+        const place = Number(pc - OBJECT) - code - (i ? 1 : 0), fn = p.info.funcs.find((f) => place >= f.low && place < f.high);
+        const local = fn ? p.locals[p.stops.findIndex((s) => s >= fn.low && s < fn.high)] ?? -1 : -1;
+        const base = local >= 0 ? await rsp(`qWasmLocal:${i};${local}`) : "E03";
+        frames.push(place, base.startsWith("E") ? 0 : Number(little(base)));
+      }
+      dbg.took(`stop,0,0,${frames.join(",")}`);
+      return pcs[0]!;
+    };
+    // A breakpoint at a function's first address is one at its first statement (past its prologue), reported where it was asked for.
+    const descend = p.info.funcs.find((f) => f.name === "descend")!;
+    expect(p.stops).not.toContain(descend.low);
+    expect(await rsp(`Z0,${address(descend.low)},1`)).toBe("OK");
+    expect((await stopped(await rsp("c"), "breakpoint")).toString(16)).toBe(address(descend.low));
+    expect(dbg.where()).toBe("descend:16 < main:99");
+    expect(await rsp(`z0,${address(descend.low)},1`)).toBe("OK");
+    // `b stops.c:20`: the line's row in the line table.
+    const line20 = p.stops[dbg.at("stops.c", 20)[0]!]!;
+    expect(await rsp(`Z0,${address(line20)},1`)).toBe("OK");
+    expect((await stopped(await rsp("vCont;c"), "breakpoint")).toString(16)).toBe(address(line20));
+    expect(dbg.where()).toBe("descend:20 < main:99");
+    expect([await dbg.read("depth"), await dbg.read("scale"), await dbg.read("label"), await dbg.read("squares"), await dbg.read("total"), await dbg.read("argc", 1)])
+      .toEqual([1, 1.5, "hello, stops", [1, 4, 9, 16], 7, 1]);
+    // No other local is to be had, nor the operand stack; the one global is the stack pointer, at or below the frame's base.
+    expect([await rsp("qWasmLocal:0;999"), await rsp("qWasmStackValue:0;0"), await rsp("qWasmGlobal:0;7")]).toEqual(["E03", "E03", "E03"]);
+    expect(Number(little(await rsp(`qWasmGlobal:0;${p.sp}`)))).toBeLessThanOrEqual(dbg.frames()[0]!.base);
+    expect(await rsp(`z0,${address(line20)},1`)).toBe("OK");
+    // A step is a statement on; then to the end, with what the program printed.
+    expect((await stopped(await rsp(`vCont;s:${tid}`), "trace")).toString(16)).not.toBe(address(line20));
+    expect(dbg.where()).toMatch(/^(descend:2[01]|main:\d+)/);
+    expect(await rsp("c")).toBe("W60");
+    expect(printed).toBe("got 115, again 109, x 21, total 61\n");
+    d.host.type(framed("k"));
+    await expect.poll(() => d.kernel.processes().length, { timeout: 20_000 }).toBe(0);
+  }, 120_000);
+});
+
 describe("trace: a program's system calls shown (programs/system/trace.c, on ptrace)", () => {
   it("each call with its arguments and its result, a signal and the end it brings, a program started; the program's own output and status kept", async () => {
     const calls = (text: string) => text.replace(/0x[0-9a-f]+/g, "PTR").replace(/(kill\(|from )\d+/g, "$1N");
@@ -751,8 +856,17 @@ describe("trace: a program's system calls shown (programs/system/trace.c, on ptr
       'openat(AT_FDCWD, "/nowhere", 0x8000, 0) = -1 No such file or directory', "+++ exited with 1 +++", "",
     ].join("\n"));
     // A program the traced one starts is shown starting, and runs untraced; without -o the lines are on standard error.
-    expect(await bash("trace sh -c '/bin/echo child; exit 3' 2>/tmp/t.out; echo status $?; grep -cE '^(fork\\(\\)|ossys_spawn\\(\"/bin/echo\".*) = [0-9]+$' /tmp/t.out; grep -c 'write(1, \"child' /tmp/t.out; tail -n 1 /tmp/t.out; trace -f true; echo $?"))
-      .toBe("child\nstatus 3\n1\n0\n+++ exited with 3 +++\ntrace: -f is not there: a program the traced one starts runs untraced\n2\n");
+    expect(await bash("trace sh -c '/bin/echo child; exit 3' 2>/tmp/t.out; echo status $?; grep -cE '^(fork\\(\\)|ossys_spawn\\(\"/bin/echo\".*) = [0-9]+$' /tmp/t.out; grep -c 'write(1, \"child' /tmp/t.out; tail -n 1 /tmp/t.out"))
+      .toBe("child\nstatus 3\n1\n0\n+++ exited with 3 +++\n");
+    // With -f what it starts is traced too, a fork's child and a spawned program, each line with its process.
+    const pids: string[] = [];
+    const named = (text: string) => text.replace(/\[pid (\d+)\]/g, (_, pid: string) => { if (!pids.includes(pid)) pids.push(pid); return `[${"ABCD"[pids.indexOf(pid)]}]`; }).replace(/= \d+$/gm, "= N").replace(/0x[0-9a-f]+/g, "PTR");
+    expect(named(await bash("trace -f -o /tmp/t.out sh -c '(echo sub; exit 4); cat /etc/motd; exit 3'; echo status $?; grep -E 'write\\(1|exited|\\] (fork|execve)' /tmp/t.out"))).toBe([
+      "sub", "Welcome to OSSys.", "status 3",
+      '[A] execve("/bin/sh", ["sh", "-c", "(echo sub; exit 4); cat /etc/motd; exit 3"], 0xffee4) = N', "[A] fork() = N",
+      '[B] write(1, "sub\\n", 4) = N', "[B] +++ exited with 4 +++", "[A] fork() = N",
+      '[C] execve("/bin/cat", ["cat", "/etc/motd"], PTR) = N', '[C] write(1, "Welcome to OSSys.\\n", 18) = N', "[C] +++ exited with 0 +++", "[A] +++ exited with 3 +++", "",
+    ].join("\n").replace("0xffee4", "PTR"));
   }, 60_000);
 });
 

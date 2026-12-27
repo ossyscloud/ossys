@@ -5,8 +5,14 @@
 //
 // One process cannot reach into another: each is a WebAssembly instance with its own memory. So, as Blink's ptrace
 // does for Linux programs (ADR 0140), a traced program stops itself and answers for itself. Tracer and tracee meet in
-// a table (a region of the buffer processes share, keyed ".ptrace"): a slot a traced process, which holds its tracer,
-// its state, the wait status of its stop, its options and a buffer.
+// a table (a region of the buffer processes share): a slot a traced process, which holds its tracer, its state, the
+// wait status of its stop, its options and a buffer.
+//
+// The table is a tracer's own, and no name finds it: the tracer makes it, and only what the tracer starts is told its
+// token (the child of a fork in the fork's state, a spawned program and an exec'd one in the state they are given),
+// so the processes that can open it are the tracer, its tracees and theirs. What is in it is believed only as far as
+// that: a process outside cannot write a command, read a transfer or make a wait see a stop (the audit in ADR 0150).
+// A tracer does not trust a tracee's lengths, nor a tracee its tracer's.
 //
 // The tracee: where Linux would stop it (a system call's entry and exit under PTRACE_SYSCALL, a signal about to be
 // delivered, exec, fork and exit as its options ask, a stop point of a program loaded with them) it writes the stop's
@@ -20,8 +26,10 @@
 // tracee's answer.
 //
 // Not here: PTRACE_ATTACH, SEIZE, INTERRUPT and LISTEN (EPERM: a running process cannot be made to listen without the
-// kernel), threads (a program with threads is not traced), following a tracee's children (a fork is reported, and the
-// child runs untraced).
+// kernel), threads (a program with threads is not traced). A tracee's children are followed where its tracer asked
+// (PTRACE_O_TRACEFORK for a fork's, TRACEVFORK for a posix_spawn's): the child takes a slot of the same table with the
+// same tracer and options, and stops with SIGSTOP before anything of it runs. It is not its tracer's child, so its end
+// is reported through the table. A forked child has no stop points (it runs the program as its file has it).
 import { FsOpenFlags, KernelWaitOptions, err, ok, meteredWaitOn, type FsDescriptor, type KernelProcess, type KernelWaitStatus, type Result, type SyncRegions } from "@ossys/abi/process";
 
 const E = { PERM: 1, SRCH: 3, IO: 5, AGAIN: 11, FAULT: 14, INVAL: 22, NOSYS: 38 };
@@ -40,19 +48,19 @@ const REQ = {
 } as const;
 export const OPTION = { SYSGOOD: 1, FORK: 2, VFORK: 4, CLONE: 8, EXEC: 16, VFORKDONE: 32, EXIT: 64, EXITKILL: 0x100000, STOPS: 0x01000000 } as const;
 const OPTIONS = 0x7f | OPTION.EXITKILL | OPTION.STOPS;
-const EVENT = { FORK: 1, VFORK: 2, EXEC: 4, EXIT: 6 } as const;
+const EVENT = { FORK: 1, VFORK: 2, EXEC: 4, VFORKDONE: 5, EXIT: 6 } as const;
 /** The register sets: NT_PRSTATUS (struct user_regs_struct), OSSys's own three, and (inside this file) PTRACE_GET_SYSCALL_INFO's. */
-const SET = { PRSTATUS: 1, STOPS: 0x4f530001, FRAMES: 0x4f530002, PLACES: 0x4f530003, SYSCALL_INFO: -1 } as const;
+const SET = { PRSTATUS: 1, STOPS: 0x4f530001, FRAMES: 0x4f530002, PLACES: 0x4f530003, LOCALS: 0x4f530004, SYSCALL_INFO: -1 } as const;
 const ARCH = 0x40004f57;
 const TRAP = { BRKPT: 1, TRACE: 2 };
 
-/** The table: its key, a head, then the slots. */
-const KEY = ".ptrace", HEAD = 64, SLOTS = 32, SLOT = 5120, DATA = 4096;
+/** The table: a head, then the slots. */
+const HEAD = 64, SLOTS = 32, SLOT = 5120, DATA = 4096;
 /** A slot's words (byte offsets), then the siginfo of its stop and a transfer's bytes. */
 const S = {
   pid: 0,        // the tracee: 0 for a free slot, -1 for one a tracer keeps for the program it is about to start
   tracer: 4,
-  state: 8,      // RUNNING or STOPPED
+  state: 8,      // RUNNING, STOPPED, or ENDED (one that is not its tracer's child: `status` is then its end's)
   status: 12,    // the stop's wait status
   reported: 16,  // the tracer's wait has given this stop
   options: 20,   // PTRACE_SETOPTIONS's
@@ -67,9 +75,10 @@ const S = {
   inject: 56,    // a signal the tracer has for it that the kernel would act on unseen (SIGSTOP), carried by SIGCONT
   arg: 60,       // a command's own: which register set, which step
   stops: 64,     // how many stop points its program has
+  parent: 68,    // its parent, where that is not its tracer (a followed child: the kernel tells its tracer nothing of it)
   siginfo: 128, buffer: 1024,
 } as const;
-const RUNNING = 0, STOPPED = 1;
+const RUNNING = 0, STOPPED = 1, ENDED = 2;
 /** What a stop is of a system call (PTRACE_SYSCALL_INFO's op). */
 const KIND = { NONE: 0, ENTRY: 1, EXIT: 2 } as const;
 /** What the tracer asks beyond ptrace's own requests. */
@@ -82,10 +91,12 @@ export interface StopPoints {
   /** Where the stop points' bytes are in the program's memory, and each one's place (an offset in the code section). */
   readonly table: number;
   readonly places: number[];
+  /** Which global is the stack pointer. */
+  readonly global: number;
   /** The program is instantiated: `hit` is called at a check that stops (`stepped`: by a step, not a breakpoint), `leave` as it runs on. */
   attach(instance: WebAssembly.Instance, hit: (id: number, base: number, stepped: boolean) => void): void;
-  /** The call stack now, innermost first, as [place, frame base]; `id` and `base` are the stop point's, if it is at one (-1, 0). */
-  frames(id: number, base: number): { frames: [number, number][]; cut: boolean };
+  /** The call stack now, innermost first, as [place, frame base]; `id` and `base` are the stop point's, if it is at one (-1, 0). `locals`: the local that holds each frame's base (-1: none). */
+  frames(id: number, base: number): { frames: [number, number][]; cut: boolean; locals?: number[] };
   /** It is to stop at the next statement: 0 anywhere, 1 no deeper than now, 2 shallower. */
   step(kind: number, id: number, base: number): void;
   /** Every breakpoint cleared and no step under way: it runs on undebugged. */
@@ -93,7 +104,13 @@ export interface StopPoints {
 }
 
 /** What an exec or a posix_spawn passes of a traced process to the program's worker: first in the state, so that the worker sees it at once (process-worker.ts). */
-export interface SavedTrace { stops: 0 | 1; table: number; slot: number; tracer: number }
+export interface SavedTrace {
+  stops: 0 | 1;
+  /** The table's token, and which slot is this process's (-1: none: a fork's child, which may yet say PTRACE_TRACEME). */
+  table: string; slot: number; tracer: number;
+  /** A tracee's child, followed: it stops before it runs. */
+  followed?: 1;
+}
 
 /** What this part needs of the personality. */
 export interface TraceHost {
@@ -127,14 +144,18 @@ export class Ptrace {
   readonly #h: TraceHost;
   #w: Int32Array | null = null;
   #u8: Uint8Array | null = null;
-  /** Where the table is in the shared buffer (-1: not opened), and whether SIGCHLD is asked of the kernel for a tracer's wait. */
+  /** Where the table is in the shared buffer (-1: not opened), its token, and whether SIGCHLD is asked of the kernel for a tracer's wait. */
   #table = -1;
+  #token = "";
   #watching = false;
   /** A tracee's: where its slot is (-1: not traced) and who traces it. */
   #slot = -1;
   #tracer = 0;
-  /** A tracer's: the slot kept for the program it starts next (PTRACE_OSSYS_SPAWN). */
+  /** A tracer's: the slot kept for the program it starts next (PTRACE_OSSYS_SPAWN). A tracee's: the one kept for the child it is making. */
   #pending = -1;
+  #follow = -1;
+  /** A followed child that has not yet stopped for its tracer. */
+  #born = false;
   /** A tracee's: the system call it is in (number, six arguments, result), and what kind of stop it is at. */
   readonly #regs = new Int32Array(8).fill(-1);
   #kind = 0;
@@ -146,18 +167,25 @@ export class Ptrace {
 
   constructor(host: TraceHost, saved?: SavedTrace, stops?: StopPoints) {
     this.#h = host;
-    if (saved) this.#resume(saved, stops);
+    if (!saved || typeof saved.table !== "string") return;
+    // (A fork's child knows its parent's table, to say PTRACE_TRACEME in; it is traced from here only if followed.)
+    this.#token = saved.table;
+    if (!host.forked || saved.followed) this.#resume(saved, stops);
   }
 
   // ---- The table ----------------------------------------------------------------------------------
 
-  #open(): boolean {
+  /** The table: the one this process was told of, or (`make`) a new one of its own. */
+  #open(make = false): boolean {
     if (this.#table >= 0) return true;
     const regions = this.#h.regions();
-    if (!regions || !this.#h.shared) return false;
-    const r = regions.keyed(KEY, HEAD + SLOTS * SLOT, false);
+    if (!regions || !this.#h.shared || (!this.#token && !make)) return false;
+    const r = this.#token ? regions.open(this.#token) : regions.create(HEAD + SLOTS * SLOT);
     if (!r.ok) return false;
-    this.#table = r.value.place().offset;
+    const place = r.value.place();
+    if (place.size < HEAD + SLOTS * SLOT) { r.value.drop(); return false; }
+    if (!this.#token) this.#token = r.value.token();
+    this.#table = place.offset;
     this.#w = new Int32Array(this.#h.shared);
     this.#u8 = new Uint8Array(this.#h.shared);
     return true;
@@ -167,13 +195,16 @@ export class Ptrace {
   #alive(pid: number): boolean { const r = this.#h.process.kill(pid, 0); return r.ok || r.error !== "not-found"; }
   #free(slot: number): void { this.#put(slot, S.tracer, 0); this.#put(slot, S.state, RUNNING); this.#put(slot, S.pid, 0); }
 
-  /** A slot for `pid` (-1: a program yet to be started), traced by `tracer`: where it is, or -1 when the table is full. One whose process has gone is anyone's. */
+  /**
+   * A slot for `pid` (-1: a program yet to be started), traced by `tracer`: where it is, or -1 when the table is full.
+   * One whose tracer has gone is anyone's (a tracee that has gone is its tracer's wait's to report and free).
+   */
   #claim(pid: number, tracer: number, options: number): number {
     for (let i = 0; i < SLOTS; i++) {
       const s = this.#table + HEAD + i * SLOT, was = this.#get(s, S.pid);
-      if (was > 0 ? !this.#alive(was) : was < 0 && !this.#alive(this.#get(s, S.tracer))) this.#free(s);
+      if (was && !this.#alive(this.#get(s, S.tracer)) && (was < 0 || !this.#alive(was))) this.#free(s);
       if (Atomics.compareExchange(this.#w!, (s + S.pid) >> 2, 0, pid) !== 0) continue;
-      for (const word of [S.state, S.reported, S.command, S.inject, S.stops, S.message]) this.#put(s, word, 0);
+      for (const word of [S.state, S.reported, S.command, S.inject, S.stops, S.message, S.parent]) this.#put(s, word, 0);
       this.#put(s, S.options, options);
       this.#put(s, S.mode, REQ.CONT);
       this.#put(s, S.tracer, tracer);
@@ -197,6 +228,7 @@ export class Ptrace {
   /** PTRACE_TRACEME: the parent is the tracer. Only for a process made by fork, whose parent ran the same program and so has this part too. */
   #traceme(data: number): number {
     if (this.#slot >= 0 || !this.#h.forked || this.#h.threads || !this.#open()) return -E.PERM;
+    // (In a table of its parent's parent's, its parent being traced itself: the slot's tracer says whose it is.)
     const s = this.#claim(this.#h.pid, this.#h.ppid, data & OPTION.STOPS);
     if (s < 0) return -E.AGAIN;
     this.#slot = s; this.#tracer = this.#h.ppid;
@@ -204,19 +236,26 @@ export class Ptrace {
     return 0;
   }
 
-  /** A program started traced (an exec of a traced process, or a tracer's PTRACE_OSSYS_SPAWN): its slot is there already. */
+  /**
+   * A program started traced (an exec of a traced process, a tracer's PTRACE_OSSYS_SPAWN, a tracee's child that is
+   * followed): its slot is there already. What it is told is its starter's word: the slot must be one of the table's.
+   */
   #resume(saved: SavedTrace, stops: StopPoints | undefined): void {
-    if (this.#h.threads || !this.#open() || this.#table !== saved.table) return;
-    const s = saved.slot, pid = this.#get(s, S.pid);
+    if (this.#h.threads || !Number.isInteger(saved.slot) || saved.slot < 0 || saved.slot >= SLOTS || !this.#open()) return;
+    const s = this.#table + HEAD + saved.slot * SLOT, pid = this.#get(s, S.pid);
     if (this.#get(s, S.tracer) !== saved.tracer || (pid !== this.#h.pid && Atomics.compareExchange(this.#w!, (s + S.pid) >> 2, -1, this.#h.pid) !== -1)) return;
     this.#slot = s; this.#tracer = saved.tracer; this.#stops = stops;
     this.#put(s, S.stops, stops ? stops.places.length : 0);
+    if (saved.tracer !== this.#h.ppid) this.#put(s, S.parent, this.#h.ppid);
+    this.#born = saved.followed === 1;
     this.#h.set(true, ALL);
   }
 
+  #index(slot: number): number { return (slot - this.#table - HEAD) / SLOT; }
+
   /** What an exec passes on, for the program's worker to see before it loads the program. */
   save(): SavedTrace {
-    return { stops: this.#get(this.#slot, S.options) & OPTION.STOPS ? 1 : 0, table: this.#table, slot: this.#slot, tracer: this.#tracer };
+    return { stops: this.#get(this.#slot, S.options) & OPTION.STOPS ? 1 : 0, table: this.#token, slot: this.#index(this.#slot), tracer: this.#tracer };
   }
 
   /** It is traced no longer: its tracer has gone, or let it go. */
@@ -283,7 +322,7 @@ export class Ptrace {
         else if (this.#kind === KIND.EXIT) { this.#regs[7] = from.getInt32(28, true); this.#changed = true; }
       } else if (command === REQ.CONT || command === REQ.SYSCALL || command === REQ.OSSYS_STEP || command === REQ.DETACH) {
         sig = this.#get(s, S.sig);
-        if (command === REQ.OSSYS_STEP) this.#stops?.step(this.#get(s, S.arg), ...this.#at);
+        if (command === REQ.OSSYS_STEP) this.#stops?.step(Math.max(0, Math.min(this.#get(s, S.arg), 2)), ...this.#at);
         this.#put(s, S.mode, command === REQ.SYSCALL ? REQ.SYSCALL : REQ.CONT);
         this.#put(s, S.state, RUNNING);
         going = true;
@@ -354,13 +393,50 @@ export class Ptrace {
     if (sig === SIGCHLD || sig === SIGCONT || sig === SIGURG || sig === SIGWINCH) return;
     const stops = sig === SIGTSTP || sig === SIGTTIN || sig === SIGTTOU;
     if (!stops && this.#slot >= 0 && this.#get(this.#slot, S.options) & OPTION.EXIT) this.#event(EVENT.EXIT, sig);
+    if (!stops) this.#ended(sig);
     this.#h.byDefault(sig);
   }
 
-  /** A fork or a posix_spawn made a child (posix.ts): the event, if the tracer asked for it. The child is not traced. */
+  /**
+   * A fork is about to be made (posix.ts): what the child is told. The table, so that it can say PTRACE_TRACEME (a
+   * program with this part that forks is a tracer, or about to be: its table is made here if it has none); and, the
+   * child of a tracee whose tracer follows forks, the slot kept for it.
+   */
+  forking(): SavedTrace | undefined {
+    if (this.#h.threads || !this.#open(true)) return undefined;
+    const follow = this.#following(OPTION.FORK);
+    return { stops: 0, table: this.#token, slot: follow < 0 ? -1 : this.#index(follow), tracer: follow < 0 ? 0 : this.#tracer, ...(follow < 0 ? {} : { followed: 1 as const }) };
+  }
+
+  /** A tracee whose tracer asked for children of this kind to be followed keeps a slot for the one it is making: the slot, or -1. */
+  #following(option: number): number {
+    if (this.#follow >= 0) this.#free(this.#follow);
+    const options = this.#slot >= 0 ? this.#get(this.#slot, S.options) : 0;
+    return (this.#follow = options & option ? this.#claim(-1, this.#tracer, options) : -1);
+  }
+
+  /**
+   * A fork or a posix_spawn made a child (posix.ts; 0: it did not): the event, if the tracer asked for it, which is
+   * also when the child is its tracee (it has the slot kept for it, and stops before it runs).
+   */
   forked(child: number, spawned: boolean): void {
+    const follow = this.#follow;
+    this.#follow = -1;
+    if (follow >= 0) { if (child > 0) Atomics.compareExchange(this.#w!, (follow + S.pid) >> 2, -1, child); else this.#free(follow); }
     if (this.#slot < 0 || child <= 0) return;
-    if (this.#get(this.#slot, S.options) & (spawned ? OPTION.VFORK : OPTION.FORK)) this.#event(spawned ? EVENT.VFORK : EVENT.FORK, child);
+    const options = this.#get(this.#slot, S.options);
+    if (options & (spawned ? OPTION.VFORK : OPTION.FORK)) this.#event(spawned ? EVENT.VFORK : EVENT.FORK, child);
+    if (spawned && this.#slot >= 0 && options & OPTION.VFORKDONE) this.#event(EVENT.VFORKDONE, child);
+  }
+
+  /** A tracee that is not its tracer's child ends (`status`: as wait gives it): the kernel tells its parent, and the table its tracer. */
+  #ended(status: number): void {
+    const s = this.#slot;
+    if (s < 0 || !this.#get(s, S.parent) || this.#get(s, S.tracer) !== this.#tracer) return;
+    this.#put(s, S.status, status);
+    this.#put(s, S.reported, 0);
+    this.#put(s, S.state, ENDED);
+    this.#h.process.kill(this.#tracer, SIGCHLD);
   }
 
   /**
@@ -370,6 +446,9 @@ export class Ptrace {
   started(instance: WebAssembly.Instance): void {
     if (this.#slot < 0) return;
     const s = this.#slot;
+    // (A followed child's first stop is SIGSTOP's, as Linux has it; a fork's child then runs on inside its fork.)
+    if (this.#born) { this.#born = false; this.#stop((SIGSTOP << 8) | 0x7f, KIND.NONE, 0, this.#h.ppid); }
+    if (this.#h.forked || this.#slot < 0) return;
     this.#stops?.attach(instance, (id, base, stepped) => {
       if (this.#slot < 0) return;
       this.#at = [id, base];
@@ -393,13 +472,15 @@ export class Ptrace {
   leave(code: number): void {
     if (this.#slot >= 0) {
       if (this.#get(this.#slot, S.options) & OPTION.EXIT) this.#event(EVENT.EXIT, (code & 0xff) << 8);
-      if (this.#slot >= 0) { this.#free(this.#slot); this.#slot = -1; }
+      this.#ended((code & 0xff) << 8);
+      if (this.#slot >= 0) { if (this.#get(this.#slot, S.state) !== ENDED) this.#free(this.#slot); this.#slot = -1; }
     }
+    if (this.#follow >= 0) this.#free(this.#follow);
     if (this.#table < 0) return;
     for (let i = 0; i < SLOTS; i++) {
       const s = this.#table + HEAD + i * SLOT, pid = this.#get(s, S.pid);
       if (!pid || this.#get(s, S.tracer) !== this.#h.pid) continue;
-      if (pid < 0) { this.#free(s); continue; }
+      if (pid < 0 || this.#get(s, S.state) === ENDED) { this.#free(s); continue; }
       if (this.#get(s, S.options) & OPTION.EXITKILL) this.#h.process.kill(pid, SIGKILL);
       // (A stopped tracee wakes, finds its tracer another, and runs on.)
       this.#put(s, S.tracer, 0);
@@ -421,6 +502,8 @@ export class Ptrace {
     else if (type === SET.STOPS) set = words([this.#stops?.table ?? 0, this.#stops?.places.length ?? 0, this.#at[0], this.#frames().cut ? 1 : 0]);
     else if (type === SET.FRAMES) set = words(this.#frames().frames.flat());
     else if (type === SET.PLACES) set = words(this.#stops?.places ?? []);
+    // (For a debugger that asks by WebAssembly's own names, as DWARF does: the stack pointer's global, then the local that holds each frame's base.)
+    else if (type === SET.LOCALS) set = this.#stops ? new Uint8Array(Int32Array.from([this.#stops.global, ...(this.#frames().locals ?? [])]).buffer) : new Uint8Array(0);
     else if (type === SET.SYSCALL_INFO) {
       // struct ptrace_syscall_info: what kind of stop, the place and the stack pointer, then the call's number and arguments or its result.
       set = new Uint8Array(this.#kind === KIND.ENTRY ? 80 : this.#kind === KIND.EXIT ? 33 : 24);
@@ -434,9 +517,9 @@ export class Ptrace {
     return set;
   }
 
-  #stack: { frames: [number, number][]; cut: boolean } | undefined;
+  #stack: { frames: [number, number][]; cut: boolean; locals?: number[] } | undefined;
   /** The call stack at this stop. A program without stop points gives each frame's place alone: nothing says how large its frames are. */
-  #frames(): { frames: [number, number][]; cut: boolean } {
+  #frames(): { frames: [number, number][]; cut: boolean; locals?: number[] } {
     if (this.#stack) return this.#stack;
     if (this.#stops) return (this.#stack = this.#stops.frames(...this.#at));
     (Error as unknown as { stackTraceLimit: number }).stackTraceLimit = Infinity;
@@ -477,6 +560,9 @@ export class Ptrace {
     return -this.#get(s, S.result);
   }
 
+  /** How many bytes the tracee says it transferred, of `n` asked for: its word is not taken beyond that. */
+  #got(s: number, n: number): number { return Math.max(0, Math.min(this.#get(s, S.length), n)); }
+
   /** Copies `length` bytes between the tracee's memory at `address` and this process's at `mine`: how many were done, or -errno. */
   #transfer(s: number, write: boolean, address: number, mine: number, length: number): number {
     const memory = new Uint8Array(this.#h.memory());
@@ -490,7 +576,7 @@ export class Ptrace {
       if (write) this.#u8!.set(memory.subarray(mine + done, mine + done + n), s + S.buffer);
       const r = this.#ask(s, write ? ASK.POKE : ASK.PEEK);
       if (r < 0) return r;
-      const got = this.#get(s, S.length);
+      const got = this.#got(s, n);
       if (!write) memory.set(this.#u8!.subarray(s + S.buffer, s + S.buffer + got), mine + done);
       done += got;
       if (got < n) break;
@@ -509,7 +595,7 @@ export class Ptrace {
       this.#put(s, S.arg, type); this.#put(s, S.address, done); this.#put(s, S.length, n);
       const r = this.#ask(s, ASK.GET);
       if (r < 0) return r;
-      const got = this.#get(s, S.length);
+      const got = this.#got(s, n);
       memory.set(this.#u8!.subarray(s + S.buffer, s + S.buffer + got), to + done);
       done += got;
       if (got < n) break;
@@ -522,7 +608,7 @@ export class Ptrace {
     if (request === REQ.TRACEME) return this.#traceme(data);
     if (request === REQ.ATTACH || request === REQ.SEIZE || request === REQ.INTERRUPT || request === REQ.LISTEN) return -E.PERM;
     if (request === REQ.OSSYS_SPAWN) {
-      if (data & ~OPTIONS || this.#h.threads || !this.#open()) return data & ~OPTIONS ? -E.INVAL : -E.PERM;
+      if (data & ~OPTIONS || this.#h.threads || !this.#open(true)) return data & ~OPTIONS ? -E.INVAL : -E.PERM;
       if (this.#pending >= 0) this.#free(this.#pending);
       this.#pending = this.#claim(-1, this.#h.pid, data);
       return this.#pending < 0 ? -E.AGAIN : 0;
@@ -540,7 +626,7 @@ export class Ptrace {
         this.#put(s, S.address, addr); this.#put(s, S.length, 4);
         new DataView(this.#u8!.buffer, s + S.buffer, 4).setInt32(0, data, true);
         const r = this.#ask(s, ASK.POKE);
-        return r < 0 ? r : this.#get(s, S.length) < 4 ? -E.IO : 0;
+        return r < 0 ? r : this.#got(s, 4) < 4 ? -E.IO : 0;
       }
       case REQ.CONT: case REQ.SYSCALL: case REQ.DETACH: case REQ.SINGLESTEP: case REQ.OSSYS_STEP: {
         if (data < 0 || data > 64) return -E.IO;
@@ -577,7 +663,7 @@ export class Ptrace {
         this.#put(s, S.arg, SET.SYSCALL_INFO); this.#put(s, S.address, 0); this.#put(s, S.length, 88);
         const r = this.#ask(s, ASK.GET);
         if (r < 0) return r;
-        const n = this.#get(s, S.length), take = Math.min(n, addr >>> 0);
+        const n = this.#got(s, 88), take = Math.min(n, addr >>> 0);
         if (!fits(data, take)) return -E.FAULT;
         new Uint8Array(this.#h.memory(), data >>> 0, take).set(this.#u8!.subarray(s + S.buffer, s + S.buffer + take));
         return n;
@@ -619,20 +705,33 @@ export class Ptrace {
   wait<F>(pid: number, options: number, kernel: (options: number) => Result<KernelWaitStatus, F>, interrupted: F): Result<Waited, F> {
     // (A program with threads traces nothing, and its signals are its threads' to share: its wait is the kernel's.)
     if (this.#h.threads) return kernel(options);
-    if (!this.#watching && this.#open()) { this.#watching = true; this.#h.set(this.#slot >= 0, this.#slot >= 0 ? ALL : bit(SIGCHLD)); }
+    if (!this.#watching && this.#table >= 0) { this.#watching = true; this.#h.set(this.#slot >= 0, this.#slot >= 0 ? ALL : bit(SIGCHLD)); }
     if (this.#table < 0) return kernel(options);
     const w = this.#w!, me = this.#h.pid;
     for (;;) {
       const seen = Atomics.load(this.#h.signals, SIGNAL_WORD);
+      // (`others`: tracees that are not this process's children, of whose ends the kernel says nothing here.)
+      let others = false;
       for (let i = 0; i < SLOTS; i++) {
         const s = this.#table + HEAD + i * SLOT, tracee = this.#get(s, S.pid);
         if (tracee <= 0 || this.#get(s, S.tracer) !== me || (pid > 0 && pid !== tracee)) continue;
-        if (this.#get(s, S.state) === STOPPED && Atomics.compareExchange(w, (s + S.reported) >> 2, 0, 1) === 0) {
+        const state = this.#get(s, S.state);
+        if (state === STOPPED && Atomics.compareExchange(w, (s + S.reported) >> 2, 0, 1) === 0) {
           if (options & KernelWaitOptions.nowait) this.#put(s, S.reported, 0);
           return ok({ pid: tracee, state: "trapped" as const, code: this.#get(s, S.status) >> 8, signal: 0 });
         }
+        if (!this.#get(s, S.parent) || this.#get(s, S.parent) === me) continue;
+        // (One that ended with no time to say so was killed outright.)
+        if (state === ENDED || !this.#alive(tracee)) {
+          if (!(options & KernelWaitOptions.exited)) continue;
+          const status = state === ENDED ? this.#get(s, S.status) : SIGKILL;
+          if (!(options & KernelWaitOptions.nowait)) this.#free(s);
+          return ok({ pid: tracee, state: status & 0x7f ? "killed" as const : "exited" as const, code: (status >> 8) & 0xff, signal: status & 0x7f });
+        }
+        others = true;
       }
-      const r = kernel(options | KernelWaitOptions.nohang);
+      let r = kernel(options | KernelWaitOptions.nohang);
+      if (!r.ok && others) r = ok({ pid: 0, state: "exited" as const, code: 0, signal: 0 });
       if (!r.ok || r.value.pid !== 0) {
         // (A tracee that ended otherwise than by its own exit left its slot behind.)
         if (r.ok && (r.value.state === "exited" || r.value.state === "killed") && !(options & KernelWaitOptions.nowait)) { const s = this.#find(r.value.pid); if (s >= 0) this.#free(s); }
@@ -641,7 +740,7 @@ export class Ptrace {
       if (options & KernelWaitOptions.nohang) return r;
       if (this.#h.interrupted(seen)) return err(interrupted);
       // (SIGCHLD already pending, blocked: another changes nothing in the word, so the table is looked at again soon.)
-      this.#h.sleep(seen, seen & bit(SIGCHLD) ? 20 : 60_000);
+      this.#h.sleep(seen, seen & bit(SIGCHLD) ? 20 : others ? 250 : 60_000);
     }
   }
 
@@ -664,8 +763,11 @@ export class Ptrace {
 
   /** posix_spawn is about to start a program (posix.ts, `#spawn`): what its worker is told, if the tracer asked for it to be traced. */
   spawning(): SavedTrace | undefined {
-    const s = this.#pending;
-    return s < 0 ? undefined : { stops: this.#get(s, S.options) & OPTION.STOPS ? 1 : 0, table: this.#table, slot: s, tracer: this.#h.pid };
+    let s = this.#pending, followed = false;
+    // (A tracee's own posix_spawn, where its tracer follows those: Linux's vfork and exec.)
+    if (s < 0 && this.#slot >= 0) { s = this.#following(OPTION.VFORK); followed = true; }
+    if (s < 0) return undefined;
+    return { stops: this.#get(s, S.options) & OPTION.STOPS ? 1 : 0, table: this.#token, slot: this.#index(s), tracer: this.#get(s, S.tracer), ...(followed ? { followed: 1 as const } : {}) };
   }
   /** And it was started as `pid` (0: it was not). */
   spawned(pid: number): void {

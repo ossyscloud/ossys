@@ -448,7 +448,9 @@ export class Traced implements StopPoints {
     (Error as unknown as { stackTraceLimit: number }).stackTraceLimit = Infinity;
   }
 
+  #bases: Map<number, number> | undefined;
   get table(): number { return this.#code.table; }
+  get global(): number { return this.#plan.sp; }
   get places(): number[] { return this.#plan.stops; }
 
   /** Puts the stop's answer among the personality's imports. */
@@ -526,8 +528,10 @@ export class Traced implements StopPoints {
    * call, which is its base, or (a frame that is not fixed) where it put its base; 0 where neither is known. `cut`:
    * the engine showed only the innermost frames (the outermost shown is not the program's entry), as Firefox does past 128.
    */
-  frames(id: number, base: number): { frames: [number, number][]; cut: boolean } {
+  frames(id: number, base: number): { frames: [number, number][]; cut: boolean; locals: number[] } {
     const p = this.#plan, c = this.#code, stack = this.#stack(), out: [number, number][] = [];
+    // (Which local of each frame's function holds its base, as DWARF names it: what a debugger that asks for that local is told.)
+    if (!this.#bases) { this.#bases = new Map(); this.#within.forEach((fn, i) => { if (p.locals[i]! >= 0) this.#bases!.set(fn, p.locals[i]!); }); }
     const memory = new DataView(this.#memory.buffer);
     let at = base || (this.#sp.value as number), lost = false;
     for (const [fn, pc] of stack) {
@@ -539,6 +543,6 @@ export class Traced implements StopPoints {
       out.push([n === 0 && id >= 0 ? p.stops[id]! : c.was[lo]! + (pc - c.now[lo]!), lost ? 0 : at]);
       at += p.frames[own] ?? 0;
     }
-    return { frames: out, cut: stack.length > 0 && p.entry >= 0 && stack.at(-1)![0] !== p.entry };
+    return { frames: out, cut: stack.length > 0 && p.entry >= 0 && stack.at(-1)![0] !== p.entry, locals: stack.slice(0, out.length).map(([fn]) => this.#bases!.get(fn) ?? -1) };
   }
 }

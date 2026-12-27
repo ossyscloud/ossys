@@ -84,7 +84,8 @@ self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
   const failed = (e: unknown) => self.postMessage({ type: "crash", message: `a part of the POSIX personality could not be loaded: ${e instanceof Error ? e.message : String(e)}` });
   if (init.personality !== "posix" && !init.refused) { loadWasi().then((wasi) => start(init, { wasi }), failed); return; }
   const want = init.personality === "posix" && !init.refused ? partsFor(init.module) : null;
-  const traced = want !== null && !init.fork && !init.thread ? tracedStart(init.state) : 0;
+  // (A fork's child of a traced process is told of ptrace in its state, which is an object: it may be followed, whatever its program imports.)
+  const traced = want === null || init.thread ? 0 : init.fork ? ((init.fork.state as { ptrace?: unknown } | undefined)?.ptrace ? 1 : 0) : tracedStart(init.state);
   if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code && !want.trace && !traced)) { start(init, {}); return; }
   Promise.all([want.gl ? loadGl() : undefined, want.linker ? (early.linker ?? loadLinker()) : undefined, want.surfaces ? (early.surfaces ?? loadSurfaces()) : undefined,
     want.code ? loadCode() : undefined, want.gl ? loadJspi() : undefined, want.trace || traced ? loadTrace() : undefined, traced === 2 ? loadStops() : undefined]).then(

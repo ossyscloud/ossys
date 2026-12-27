@@ -1,7 +1,10 @@
 /* ptrace: a parent tracing the child it forks (ADR 0150, stage 1). The tracee is this program again. */
 #include "probe.h"
+#include <spawn.h>
 #include <sys/uio.h>
 #include "../../../packages/c/include/ossys/ptrace.h"
+#include "../../../packages/c/include/ossys/shared.h"
+extern char **environ;
 
 static volatile int word = 0x1234;
 static char text[8] = "hello";
@@ -20,7 +23,14 @@ static int tracee(const char *what) {
     raise(SIGUSR2);                           /* and lets this one through */
     return (got1 ? 1 : 0) | (got2 ? 2 : 0) | (word == 0x5678 ? 4 : 0) | (!memcmp(text, "HELLO", 5) ? 8 : 0) | (r == 5 ? 16 : 0);
   }
-  if (!strcmp(what, "forks")) { pid_t p = fork(); if (p == 0) _exit(0); waitpid(p, 0, 0); return 3; }
+  if (!strcmp(what, "forks")) { int s = 0; pid_t p = fork(); if (p == 0) { getppid(); _exit(7); } waitpid(p, &s, 0); return WEXITSTATUS(s) == 7 ? 3 : 100; }
+  if (!strcmp(what, "spawns")) {
+    char self[256] = "", *args[] = { "x", "leaves", 0 }; int s = 0; pid_t p = 0;
+    readlink("/proc/self/exe", self, sizeof self - 1);
+    if (posix_spawn(&p, self, 0, 0, args, environ)) return 101;
+    waitpid(p, &s, 0); return WEXITSTATUS(s) == 5 ? 4 : 100;
+  }
+  if (!strcmp(what, "leaves")) return 5;
   signal(SIGUSR1, leave42);
   signal(SIGUSR2, SIG_IGN);
   for (;;) pause();
@@ -38,6 +48,48 @@ static pid_t start(const char *what, int first) {
   return p;
 }
 
+#define STOPPED(st, sig) (WIFSTOPPED(st) && (st) >> 8 == (sig))
+
+/* A process that is nobody's tracer tries what a tracer may, of tracee `p` (stopped): each refusal is a bit. `known`:
+   it is its tracer's own fork, which was told where the table is. A stranger also looks where the table once was. */
+static int outsider(pid_t p, int known) {
+  char buf[4]; struct iovec mine = { buf, 4 }, its = { (void *)&word, 4 }; int bits = 0;
+  errno = 0; if (ptrace(PTRACE_CONT, p, 0, 0) < 0 && errno == ESRCH) bits |= 1;
+  errno = 0; if (ptrace(PTRACE_PEEKDATA, p, (void *)&word, 0) == -1 && errno == ESRCH) bits |= 2;
+  errno = 0; if (process_vm_readv(p, &mine, 1, &its, 1, 0) < 0 && errno == EPERM) bits |= 4;
+  errno = 0; if (process_vm_writev(p, &mine, 1, &its, 1, 0) < 0 && errno == EPERM) bits |= 8;
+  if (!known) {
+    int h = (int)syscall(OSSYS_SYS_SHARED, 7, ".ptrace", 64 + 32 * 5120, 0), found = 0;
+    for (int i = 0; h >= 0 && i < 32; i++) if (ossys_shared_load32(h, 64 + i * 5120) == p) found = 1;
+    if (!found) bits |= 16;
+  }
+  return bits;
+}
+
+/* Follows tracee `p` and the child it makes to their ends, the child by its system calls: what was seen. */
+struct followed { int events, sigstop, calls, execs, child, parent; pid_t pid; unsigned long msg; };
+static struct followed follow(pid_t p, int event) {
+  struct followed f = { 0, 0, 0, 0, -1, -1, 0, 0 }; int st;
+  ptrace(PTRACE_CONT, p, 0, 0);
+  for (int n = 0; n < 400 && (f.parent == -1 || f.child == -1); n++) {
+    pid_t w = waitpid(-1, &st, __WALL);
+    if (w <= 0) break;
+    int sig = WIFSTOPPED(st) && (st >> 8 & 0x7f) != SIGTRAP ? WSTOPSIG(st) : 0;
+    if (w == p) {
+      if (!WIFSTOPPED(st)) { f.parent = st; continue; }
+      if (st >> 8 == (SIGTRAP | event << 8)) { ptrace(PTRACE_GETEVENTMSG, p, 0, &f.msg); f.events++; }
+      ptrace(PTRACE_CONT, p, 0, sig);
+    } else {
+      if (!WIFSTOPPED(st)) { f.child = st; continue; }
+      if (!f.pid) { f.pid = w; f.sigstop = STOPPED(st, SIGSTOP); sig = 0; }
+      else if (st >> 8 == (SIGTRAP | 0x80)) f.calls++;
+      else if (st >> 8 == (SIGTRAP | PTRACE_EVENT_EXEC << 8)) f.execs++;
+      ptrace(PTRACE_SYSCALL, w, 0, sig);
+    }
+  }
+  return f;
+}
+
 /* Goes on by `request` and waits: the status. */
 static int go(pid_t p, int request, int sig) {
   int st = -1;
@@ -45,9 +97,9 @@ static int go(pid_t p, int request, int sig) {
   if (waitpid(p, &st, __WALL) != p) return -1000;
   return st;
 }
-#define STOPPED(st, sig) (WIFSTOPPED(st) && (st) >> 8 == (sig))
 
 int main(int argc, char **argv) {
+  if (argc > 2) return outsider(atoi(argv[2]), 0);
   if (argc > 1) return tracee(argv[1]);
   int st; long r; pid_t p;
   struct user_regs_struct regs; struct iovec set = { &regs, sizeof regs };
@@ -138,18 +190,37 @@ int main(int argc, char **argv) {
   r = ptrace(PTRACE_KILL, p, 0, 0);
   PROBE("ptrace-kill", r == 0 && waitpid(p, &st, 0) == p && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL, "r %ld st %x", r, st);
 
-  /* A fork's event: the child's number. (The tracee's SIGCHLD is a stop too.) */
+  /* Nobody but its tracer: a stranger (another program, which finds no table by any name) and the tracer's own fork are refused, and it is as it was. */
+  p = start("waits", 0);
+  waitpid(p, &st, 0);
+  { char n[16]; int s1 = -1, s2 = -1; pid_t o;
+    snprintf(n, sizeof n, "%d", (int)p);
+    if ((o = fork()) == 0) { execl("/proc/self/exe", "x", "outsider", n, (char *)0); _exit(0); }
+    waitpid(o, &s1, 0);
+    if ((o = fork()) == 0) _exit(outsider(p, 1));
+    waitpid(o, &s2, 0);
+    PROBE("stranger-refused", WIFEXITED(s1) && WEXITSTATUS(s1) == 31, "st %x", s1);
+    PROBE("tracers-fork-refused", WIFEXITED(s2) && WEXITSTATUS(s2) == 15, "st %x", s2);
+    errno = 0; r = ptrace(PTRACE_PEEKDATA, p, (void *)&word, 0); PROBE("tracee-untouched", r == 0x1234 && errno == 0 && waitpid(p, &st, WNOHANG) == 0, "r %#lx errno %d", r, errno); }
+  ptrace(PTRACE_KILL, p, 0, 0); waitpid(p, &st, 0);
+
+  /* A fork's event, and the child followed: it stops before it runs, its calls and its end are its tracer's to see. */
   p = start("forks", 1);
   waitpid(p, &st, 0);
-  ptrace(PTRACE_SETOPTIONS, p, 0, PTRACE_O_TRACEFORK);
-  { unsigned long msg = 0; int seen = 0, n = 0;
-    for (st = go(p, PTRACE_CONT, 0); WIFSTOPPED(st) && n < 20; n++) {
-      int sig = 0;
-      if (st >> 8 == (SIGTRAP | PTRACE_EVENT_FORK << 8)) { ptrace(PTRACE_GETEVENTMSG, p, 0, &msg); seen++; }
-      else if (st >> 8 != SIGTRAP) sig = WSTOPSIG(st);
-      st = go(p, PTRACE_CONT, sig);
-    }
-    PROBE("fork-event", seen == 1 && msg > 1 && msg != (unsigned long)p && WIFEXITED(st) && WEXITSTATUS(st) == 3, "seen %d msg %lu st %x", seen, msg, st); }
+  ptrace(PTRACE_SETOPTIONS, p, 0, PTRACE_O_TRACEFORK | PTRACE_O_TRACESYSGOOD);
+  { struct followed f = follow(p, PTRACE_EVENT_FORK);
+    PROBE("fork-event", f.events == 1 && f.msg > 1 && f.msg == (unsigned long)f.pid && WIFEXITED(f.parent) && WEXITSTATUS(f.parent) == 3, "seen %d msg %lu child %d st %x", f.events, f.msg, (int)f.pid, f.parent);
+    PROBE("fork-followed-sigstop", f.sigstop, "child %d", (int)f.pid);
+    PROBE("fork-followed-calls", f.calls >= 2, "%d", f.calls);
+    PROBE("fork-followed-exit", WIFEXITED(f.child) && WEXITSTATUS(f.child) == 7, "st %x", f.child); }
+  /* posix_spawn is Linux's vfork and exec: the event, and the program followed from its start. */
+  p = start("spawns", 1);
+  waitpid(p, &st, 0);
+  ptrace(PTRACE_SETOPTIONS, p, 0, PTRACE_O_TRACEVFORK | PTRACE_O_TRACEEXEC | PTRACE_O_TRACESYSGOOD);
+  { struct followed f = follow(p, PTRACE_EVENT_VFORK);
+    PROBE("spawn-vfork-event", f.events == 1 && f.msg == (unsigned long)f.pid && WIFEXITED(f.parent) && WEXITSTATUS(f.parent) == 4, "seen %d msg %lu child %d st %x", f.events, f.msg, (int)f.pid, f.parent);
+    PROBE("spawn-followed-sigstop-exec", f.sigstop && f.execs == 1 && f.calls >= 2, "sigstop %d execs %d calls %d", f.sigstop, f.execs, f.calls);
+    PROBE("spawn-followed-exit", WIFEXITED(f.child) && WEXITSTATUS(f.child) == 5, "st %x", f.child); }
 
   /* PTRACE_O_EXITKILL: the tracer ends, and its tracee with it. */
   { int pp[2]; pipe(pp);

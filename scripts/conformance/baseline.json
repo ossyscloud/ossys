@@ -3217,6 +3217,15 @@
  "sweep/trace#ptrace/fork-event": {
   "status": "pass"
  },
+ "sweep/trace#ptrace/fork-followed-calls": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/fork-followed-exit": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/fork-followed-sigstop": {
+  "status": "pass"
+ },
  "sweep/trace#ptrace/gone-ESRCH": {
   "status": "pass"
  },
@@ -3289,6 +3298,18 @@
  "sweep/trace#ptrace/singlestep-without-stop-points-EIO": {
   "status": "pass"
  },
+ "sweep/trace#ptrace/spawn-followed-exit": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/spawn-followed-sigstop-exec": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/spawn-vfork-event": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/stranger-refused": {
+  "status": "pass"
+ },
  "sweep/trace#ptrace/syscall-entry-info": {
   "status": "pass"
  },
@@ -3298,10 +3319,16 @@
  "sweep/trace#ptrace/tracee-saw-the-changes": {
   "status": "pass"
  },
+ "sweep/trace#ptrace/tracee-untouched": {
+  "status": "pass"
+ },
  "sweep/trace#ptrace/traceme-exec-sigtrap": {
   "status": "pass"
  },
  "sweep/trace#ptrace/tracer-sigstop-stop": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/tracers-fork-refused": {
   "status": "pass"
  }
 }

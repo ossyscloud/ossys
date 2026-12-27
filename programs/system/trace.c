@@ -2,13 +2,14 @@
 // trace: shows the system calls a program makes, each with its arguments and its result, the signals it is sent and
 // how it ends. OSSys's own, on its ptrace (ossys/ptrace.h); not strace, though a line reads much as strace's does.
 //
-//   trace [-o file] program [argument...]
+//   trace [-f] [-o file] program [argument...]
 //
 // The program is started here and traced from its exec. Text arguments are shown as text (a path, what was written or
 // read, up to 32 bytes), flags and modes as numbers; a call this does not know by name is shown by its number with its
 // six arguments in hexadecimal. A program the traced one starts is not traced (its fork or spawn is shown, with the
-// child's process number): `-f` is refused. A program that is not one of OSSys's own (a Linux program, a WASI one)
-// shows its exec and its end, and nothing between.
+// child's process number) unless `-f` is given: then every program it and they start is, a fork's child from its first
+// call and a spawned program from its exec, and each line begins with its process, `[pid N]`. A program that is not
+// one of OSSys's own (a Linux program, a WASI one) shows its exec and its end, and nothing between.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -152,15 +153,27 @@ static const char *signame(int sig) {
   return other;
 }
 
-/* A call's line is broken off, for something that happens inside it. */
-static void unfinished(int *entered) {
-  if (*entered == 1) { fputs(" <unfinished ...>\n", out); *entered = 2; }
+/* The programs traced: with -f, the first and those it and they start. `entered`: 1 inside a call whose line is begun,
+   2 if that line was broken off. `begun`: the one whose line is begun and not ended, which anything else breaks off. */
+static struct tracee { pid_t pid; int entered, deferred; const struct call *call; } tracees[32], *begun;
+static int follow;
+
+static struct tracee *tracee(pid_t pid, int make) {
+  struct tracee *spare = NULL;
+  for (struct tracee *t = tracees; t < tracees + 32; t++) { if (t->pid == pid) return t; if (!t->pid && !spare) spare = t; }
+  if (make && spare) *spare = (struct tracee){ pid, 0, -1, NULL };
+  return make ? spare : NULL;
+}
+
+/* A line of `t` begins, or (`resume`) goes on: another's that is begun is broken off, and so is its own unless it goes on. */
+static void line(struct tracee *t, int resume) {
+  if (begun && (begun != t || !resume)) { fputs(" <unfinished ...>\n", out); begun->entered = 2; begun = NULL; }
+  if (begun != t && follow) fprintf(out, "[pid %d] ", (int)t->pid);
 }
 
 int main(int argc, char **argv) {
-  // `entered`: 1 inside a call whose line is begun, 2 if that line was broken off.
-  int at = 1, status, entered = 0, deferred = -1;
-  const struct call *call = NULL;
+  int at = 1, status, result = 0;
+  pid_t first;
   struct user_regs_struct regs;
   struct iovec set = { &regs, sizeof regs };
   out = stderr;
@@ -168,14 +181,14 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[at], "-o") && at + 1 < argc) {
       out = fopen(argv[++at], "we");
       if (!out) { perror(argv[at]); return 1; }
-    } else if (!strcmp(argv[at], "-f")) { fputs("trace: -f is not there: a program the traced one starts runs untraced\n", stderr); return 2; }
+    } else if (!strcmp(argv[at], "-f")) follow = 1;
     else if (!strcmp(argv[at], "--")) { at++; break; }
     else { at = argc; break; }
   }
-  if (at >= argc) { fputs("usage: trace [-o file] program [argument...]\n", stderr); return 2; }
-  child = fork();
-  if (child < 0) { perror("trace: fork"); return 1; }
-  if (child == 0) {
+  if (at >= argc) { fputs("usage: trace [-f] [-o file] program [argument...]\n", stderr); return 2; }
+  first = fork();
+  if (first < 0) { perror("trace: fork"); return 1; }
+  if (first == 0) {
     ptrace(PTRACE_TRACEME, 0, 0, 0);
     // (So that the tracer has its options set before the exec, and sees that as a call.)
     raise(SIGSTOP);
@@ -183,64 +196,82 @@ int main(int argc, char **argv) {
     fprintf(stderr, "trace: %s: %s\n", argv[at], strerror(errno));
     _exit(127);
   }
-  if (waitpid(child, &status, 0) != child || !WIFSTOPPED(status)) { fputs("trace: the program could not be traced\n", stderr); return 1; }
-  ptrace(PTRACE_SETOPTIONS, child, 0, PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACEEXEC | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK | PTRACE_O_EXITKILL);
+  if (waitpid(first, &status, 0) != first || !WIFSTOPPED(status)) { fputs("trace: the program could not be traced\n", stderr); return 1; }
+  // (A fork's child is a tracee from its start, which is how the fork is seen at all: without -f it is let go at once.
+  // A spawn is a call, shown as one, and what it starts is traced only with -f.)
+  ptrace(PTRACE_SETOPTIONS, first, 0, PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACEEXEC | PTRACE_O_TRACEFORK | (follow ? PTRACE_O_TRACEVFORK : 0) | PTRACE_O_EXITKILL);
   // (Its own signals are the traced program's to answer: Ctrl-C reaches both, and this waits for the program's end.)
   signal(SIGINT, SIG_IGN); signal(SIGQUIT, SIG_IGN);
-  for (int sig = 0;;) {
-    if (ptrace(PTRACE_SYSCALL, child, 0, sig) < 0 && errno != ESRCH) { perror("trace: ptrace"); return 1; }
-    sig = 0;
-    if (waitpid(child, &status, 0) != child) { perror("trace: wait"); return 1; }
-    if (WIFEXITED(status)) {
-      if (entered == 1) fputs(") = ?\n", out);
-      fprintf(out, "+++ exited with %d +++\n", WEXITSTATUS(status));
-      fflush(out);
-      return WEXITSTATUS(status);
+  tracee(first, 1);
+  if (ptrace(PTRACE_SYSCALL, first, 0, 0) < 0) { perror("trace: ptrace"); return 1; }
+  for (;;) {
+    int sig = 0;
+    child = waitpid(-1, &status, __WALL);
+    if (child < 0) { perror("trace: wait"); return 1; }
+    struct tracee *t = tracee(child, 0);
+    if (!t) {
+      // (A child of a traced program, at its first stop. Its end, if it was let go: this is not its parent.)
+      if (!WIFSTOPPED(status)) continue;
+      if (!follow || !(t = tracee(child, 1))) { ptrace(PTRACE_DETACH, child, 0, 0); continue; }
+      if (WSTOPSIG(status) == SIGSTOP) { ptrace(PTRACE_SYSCALL, child, 0, 0); continue; }
     }
-    if (WIFSIGNALED(status)) {
-      if (entered == 1) fputs(") = ?\n", out);
-      fprintf(out, "+++ killed by %s +++\n", signame(WTERMSIG(status)));
+    if (WIFEXITED(status) || WIFSIGNALED(status)) {
+      if (t->entered == 1) { line(t, 1); fputs(") = ?\n", out); begun = NULL; }
+      line(t, 0);
+      if (WIFEXITED(status)) fprintf(out, "+++ exited with %d +++\n", WEXITSTATUS(status));
+      else fprintf(out, "+++ killed by %s +++\n", signame(WTERMSIG(status)));
       fflush(out);
-      return 128 + WTERMSIG(status);
+      t->pid = 0;
+      if (child == first) result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+      // (It ends with the first program, as that program's own caller would see it end; with -f, when all have.)
+      int left = 0;
+      for (struct tracee *o = tracees; o < tracees + 32; o++) left += o->pid != 0;
+      if (!left || (child == first && !follow)) return result;
+      continue;
     }
     if (!WIFSTOPPED(status)) continue;
     int stop = WSTOPSIG(status), event = status >> 16;
     if (stop == (SIGTRAP | 0x80)) {
       set.iov_len = sizeof regs;
-      if (ptrace(PTRACE_GETREGSET, child, NT_PRSTATUS, &set) < 0) continue;
-      if (!entered) {
-        call = find(regs.nr);
-        fprintf(out, "%s(", call->name);
-        deferred = arguments(call, &regs, 0, 0, 0);
-        entered = 1;
-        // (A call that does not come back has its line now; a wait may be long, so what there is of any line is put out.)
-        fflush(out);
-      } else {
-        // (execve's exit is the new program's: the arguments were the old one's, and were shown at the entry.)
-        int address = call->nr == SYS_brk || call->nr == SYS_mmap2 || call->nr == SYS_mremap;
-        if (entered == 2) fprintf(out, "<... %s resumed> ", call->name);
-        if (deferred >= 0 && (unsigned long)call->nr == regs.nr) arguments(call, &regs, deferred, 1, regs.ret);
-        if (regs.ret < 0 && regs.ret > -4096) fprintf(out, ") = -1 %s\n", strerror((int)-regs.ret));
-        else if (address) fprintf(out, ") = %#lx\n", (unsigned long)regs.ret);
-        else fprintf(out, ") = %ld\n", regs.ret);
-        entered = 0;
+      if (ptrace(PTRACE_GETREGSET, child, NT_PRSTATUS, &set) == 0) {
+        if (!t->entered) {
+          line(t, 0);
+          t->call = find(regs.nr);
+          fprintf(out, "%s(", t->call->name);
+          t->deferred = arguments(t->call, &regs, 0, 0, 0);
+          t->entered = 1; begun = t;
+          // (A call that does not come back has its line now; a wait may be long, so what there is of any line is put out.)
+          fflush(out);
+        } else {
+          // (execve's exit is the new program's: the arguments were the old one's, and were shown at the entry.)
+          const struct call *call = t->call;
+          int address = call->nr == SYS_brk || call->nr == SYS_mmap2 || call->nr == SYS_mremap;
+          line(t, 1);
+          if (t->entered == 2) fprintf(out, "<... %s resumed> ", call->name);
+          if (t->deferred >= 0 && (unsigned long)call->nr == regs.nr) arguments(call, &regs, t->deferred, 1, regs.ret);
+          if (regs.ret < 0 && regs.ret > -4096) fprintf(out, ") = -1 %s\n", strerror((int)-regs.ret));
+          else if (address) fprintf(out, ") = %#lx\n", (unsigned long)regs.ret);
+          else fprintf(out, ") = %ld\n", regs.ret);
+          t->entered = 0; begun = NULL;
+        }
       }
     } else if (stop == SIGTRAP && event) {
       // (A fork is not a call here: the event is what shows it. A spawn is a call, whose result is the child.)
       if (event == PTRACE_EVENT_FORK) {
         unsigned long message = 0;
         ptrace(PTRACE_GETEVENTMSG, child, 0, &message);
-        unfinished(&entered);
+        line(t, 0);
         fprintf(out, "fork() = %lu\n", message);
       }
-    } else {
+    } else if (stop != SIGTRAP) {
       siginfo_t info;
       memset(&info, 0, sizeof info);
       ptrace(PTRACE_GETSIGINFO, child, 0, &info);
-      unfinished(&entered);
+      line(t, 0);
       fprintf(out, "--- %s (%d) from %d ---\n", signame(stop), stop, (int)info.si_pid);
       // (It goes on with its signal.)
       sig = stop;
     }
+    if (ptrace(PTRACE_SYSCALL, child, 0, sig) < 0 && errno != ESRCH) { perror("trace: ptrace"); return 1; }
   }
 }

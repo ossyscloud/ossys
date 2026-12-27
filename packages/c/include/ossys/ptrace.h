@@ -68,6 +68,8 @@ struct user_regs_struct {
 #define NT_OSSYS_STOPS  0x4f530001 /* struct ptrace_ossys_stops */
 #define NT_OSSYS_FRAMES 0x4f530002 /* the call stack, innermost first: a struct ptrace_ossys_frame each */
 #define NT_OSSYS_PLACES 0x4f530003 /* every stop point's place, by number: an unsigned each */
+#define NT_OSSYS_LOCALS 0x4f530004 /* ints: which global is the stack pointer, then for each frame of the call stack the
+                                      local that holds its base (-1: none), as DWARF's DW_OP_WASM_location names them */
 
 struct ptrace_ossys_stops {
   unsigned table; /* where the stop points' bytes are in the tracee's memory: 1 written to one is a breakpoint, 0 none */
