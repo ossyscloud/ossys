@@ -8,7 +8,7 @@ struct AVFrame;
 typedef struct OssysVdec OssysVdec;
 
 /** The browser's decoder for the stream `avctx` was opened for, or NULL: the program was not started for it
-    (OSSYS_WEBCODECS=1), the browser has none, or it will not decode this stream. */
+    (OSSYS_WEBCODECS=1, or auto), the browser has none, or it will not decode this stream. */
 OssysVdec *ossys_vdec_lavc_open(struct AVCodecContext *avctx);
 /** In place of avcodec_send_packet, avcodec_receive_frame and avcodec_flush_buffers (the caller still flushes `avctx`
     itself), and with their answers. */
@@ -20,4 +20,17 @@ void ossys_vdec_lavc_close(OssysVdec **v);
 int ossys_vdec_lavc_active(const OssysVdec *v);
 /** How many pictures the browser's decoder has given. */
 long ossys_vdec_lavc_frames(const OssysVdec *v);
+
+/* Pictures shown where they are (ADR 0159). While ossys_vdec_lavc_direct(1) stands, the browser's pictures come as frames
+   whose memory is not filled: ossys_vdec_lavc_held says which picture it is, for ossys_vdec_show, and whoever is to read
+   its pixels first calls ossys_vdec_lavc_pixels, which has the browser copy them then. Any thread may; `data` is any
+   address in the frame's memory. A frame that is not one of these is none of theirs, and costs one word read. */
+struct ossys_vdec_held { int ticket, width, height, matrix, range, transfer; };
+void ossys_vdec_lavc_direct(int on);
+/** How many streams the browser decodes in this process now. */
+int ossys_vdec_lavc_open_count(void);
+/** 1, and what it is, if the frame's picture is still in the browser. */
+int ossys_vdec_lavc_held(const void *data, struct ossys_vdec_held *out);
+/** 0 once the frame's memory has its picture; -1 if the browser could not give it (libavcodec then takes the stream over). */
+int ossys_vdec_lavc_pixels(const void *data);
 #endif

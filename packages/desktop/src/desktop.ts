@@ -1526,7 +1526,7 @@ export class Desktop {
         // (A canvas a surface is shown in is one of its pixels to each of the desktop's from then on, as its owner draws them.)
         const win = this.#open.get(command.id), canvas = win?.content.querySelector("canvas");
         if (win && command.buffer) { win.surfaced = true; if (canvas && fineOf(canvas) !== 1) unfine(canvas); }
-        return this.#live.get(command.id)?.attach(command.buffer ?? null);
+        return this.#live.get(command.id)?.attach(command.buffer ?? null, command.owner, command.token);
       }
       case "window-input": return this.#live.get(command.id)?.setInput(command.raw, command.text);
       case "window-pointer": return this.#live.get(command.id)?.setPointer(command.shape);

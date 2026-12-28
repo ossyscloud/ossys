@@ -13,7 +13,7 @@ import { gateBase } from "./base.ts";
 import { ConsoleView } from "./console.ts";
 import { Desktop } from "./desktop.ts";
 import kernelWorkerUrl from "./kernel-worker.ts?worker&url";
-import { keepFramePort, keysTaken } from "./live-canvas.ts";
+import { dropVideo, keepFramePort, keepVideo, keysTaken } from "./live-canvas.ts";
 import { Storage } from "./storage.ts";
 import type { BootMarks, FromKernel, Identity, ToKernel } from "./protocol.ts";
 import { ownScript } from "./trusted/worker.ts";
@@ -568,10 +568,12 @@ function startKernel(): Worker {
       } else {
         // (A frame surface's port: kept for the canvas that shows it.)
         if (reply.port && reply.command.type === "surface-attach") keepFramePort(reply.command.buffer, reply.port);
+        if (reply.video && reply.command.type === "surface-attach") keepVideo(reply.command.owner, reply.video);
         desktop.handle(reply.command);
       }
       return;
     }
+    if (reply.type === "video-gone") { dropVideo(reply.owner); return; }
     clearTimeout(timeout);
     if (reply.type === "boot-failed") fail(`the kernel could not start: ${reply.message}`);
     if (reply.type !== "kernel-up") return;

@@ -6,14 +6,17 @@
 // decoder's words current: pictures waiting, chunks not yet decoded, the first waiting picture's shape and time.
 //
 // A picture stays the browser's (a VideoFrame) until the program takes it: then its planes are copied to where the
-// program said, in the program's own memory, and it is closed. A decoder that fails (its error callback, a chunk it
+// program said, in the program's own memory, and it is closed. Or the program holds it by a ticket, and it is drawn in a
+// layer, a canvas the page put under the program's window and handed over (ADR 0159), with no copy: then it is closed
+// when the ticket is dropped. A decoder that fails (its error callback, a chunk it
 // refuses, a configuration the browser will not have) closes what it holds and says so in its state: the program
 // decodes by itself from there.
+import { LAYER, LAYER_STATE, LAYERS, type LayerMessage } from "@ossys/abi/process";
 import { CTL, OP, SLOT, STATE } from "./vdec.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
-const ENOENT = 2, EIO = 5, EBADF = 9, EINVAL = 22, EMFILE = 24, ENOTSUP = 95;
+const ENOENT = 2, EIO = 5, EBADF = 9, EAGAIN = 11, EINVAL = 22, EMFILE = 24, ENOTSUP = 95;
 /** The formats a picture may come in, as ossys/vdec.h numbers them, and how many planes each has. */
 const FORMATS: Record<string, [code: number, planes: number]> = {
   I420: [1, 3], I420A: [2, 4], I422: [3, 3], I444: [4, 3], NV12: [5, 2], RGBA: [6, 1], RGBX: [7, 1], BGRA: [8, 1], BGRX: [9, 1],
@@ -23,6 +26,14 @@ const FORMATS: Record<string, [code: number, planes: number]> = {
 const MATRIX: Record<string, number> = { rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6, "bt2020-ncl": 9 };
 const PRIMARIES: Record<string, number> = { bt709: 1, bt470bg: 5, smpte170m: 6, bt2020: 9, smpte432: 12 };
 const TRANSFER: Record<string, number> = { bt709: 1, smpte170m: 6, linear: 8, "iec61966-2-1": 13, pq: 16, hlg: 18 };
+
+/**
+ * How many pictures the program may hold before the oldest is copied out of the browser's own memory: a hardware
+ * decoder's pictures are a small pool, and with all of them held it stops.
+ */
+const HELD_MOST = 8;
+/** What a picture with no format of its own (one the browser keeps to itself, as a GPU's may be) is copied as. */
+const OPAQUE_AS = "RGBX";
 
 interface Decoder {
   base: number;
@@ -38,8 +49,10 @@ interface Decoder {
   error: string;
 }
 
-self.onmessage = (message: MessageEvent<{ ctl: SharedArrayBuffer; memory: WebAssembly.Memory }>) => {
-  const { ctl, memory } = message.data;
+interface Layer { used: number; ctx: OffscreenCanvasRenderingContext2D; /** The last picture shown while the window was out of sight. */ owed: (() => void) | null; owedFrame: VideoFrame | null }
+
+self.onmessage = (message: MessageEvent<{ ctl: SharedArrayBuffer; memory: WebAssembly.Memory; port: MessagePort }>) => {
+  const { ctl, memory, port } = message.data;
   const w = new Int32Array(ctl);
   if (typeof VideoDecoder !== "function" || typeof Atomics.waitAsync !== "function") {
     Atomics.store(w, CTL.ALIVE, -1);
@@ -65,7 +78,7 @@ self.onmessage = (message: MessageEvent<{ ctl: SharedArrayBuffer; memory: WebAss
     const f = d.frames[0];
     if (!f) return;
     const b = d.base, c = f.colorSpace;
-    Atomics.store(w, b + SLOT.FORMAT, f.format ? FORMATS[f.format]?.[0] ?? 0 : 0);
+    Atomics.store(w, b + SLOT.FORMAT, FORMATS[f.format ?? OPAQUE_AS]?.[0] ?? 0);
     Atomics.store(w, b + SLOT.WIDTH, f.visibleRect?.width ?? f.codedWidth);
     Atomics.store(w, b + SLOT.HEIGHT, f.visibleRect?.height ?? f.codedHeight);
     Atomics.store(w, b + SLOT.TS_LOW, f.timestamp | 0);
@@ -107,6 +120,69 @@ self.onmessage = (message: MessageEvent<{ ctl: SharedArrayBuffer; memory: WebAss
   });
   const supported = async (config: VideoDecoderConfig): Promise<boolean> => {
     try { return (await VideoDecoder.isConfigSupported(config)).supported === true; } catch { return false; }
+  };
+
+  /** The first waiting picture has gone from the decoder: the next one's shape, and the end if it was the last. */
+  const taken = (d: Decoder) => {
+    d.frames.shift();
+    Atomics.sub(w, d.base + SLOT.FRAMES, 1);
+    head(d);
+    if (d.drained && d.frames.length === 0 && Atomics.load(w, d.base + SLOT.STATE) === STATE.DRAINING) Atomics.store(w, d.base + SLOT.STATE, STATE.ENDED);
+    event(d);
+  };
+  // A plane is three words: where its first row goes, the bytes from one row to the next, and its rows.
+  const copyOut = async (f: VideoFrame, planes: number, count: number): Promise<number> => {
+    if (FORMATS[f.format ?? OPAQUE_AS]?.[1] !== count) return -EINVAL;
+    const p = new Int32Array(memory.buffer, planes, count * 3).slice();
+    let from = Infinity, to = 0;
+    for (let i = 0; i < count; i++) {
+      const at = p[i * 3]! >>> 0, stride = p[i * 3 + 1]!, rows = p[i * 3 + 2]!;
+      if (stride <= 0 || rows <= 0) return -EINVAL;
+      from = Math.min(from, at); to = Math.max(to, at + stride * rows);
+    }
+    if (to > memory.buffer.byteLength) return -EINVAL;
+    const layout = Array.from({ length: count }, (_, i) => ({ offset: (p[i * 3]! >>> 0) - from, stride: p[i * 3 + 1]! }));
+    await f.copyTo(bytes(from, to - from) as Uint8Array<ArrayBuffer>, { layout, ...(f.format ? {} : { format: OPAQUE_AS }) });
+    return 0;
+  };
+
+  /** The pictures the program holds, by ticket; `own`: copied out of the decoder's pool already. */
+  const tickets = new Map<number, { frame: VideoFrame; own: boolean }>();
+  let nextTicket = 0;
+  /** The oldest picture held that is still the decoder's own is copied into memory of ours, and the decoder has it back. */
+  const letPoolGo = async () => {
+    const t = [...tickets.values()].find((x) => !x.own);
+    if (!t) return;
+    t.own = true;
+    const f = t.frame, r = f.visibleRect;
+    if (!r) return;
+    const as = f.format ? {} : { format: OPAQUE_AS } as const, format = f.format ?? OPAQUE_AS;
+    try {
+      const data = new Uint8Array(f.allocationSize(as));
+      const layout = await f.copyTo(data, as);
+      t.frame = new VideoFrame(data, { format, codedWidth: r.width, codedHeight: r.height, displayWidth: f.displayWidth, displayHeight: f.displayHeight, timestamp: f.timestamp, layout, ...(f.format ? { colorSpace: f.colorSpace.toJSON() } : {}) });
+      f.close();
+    } catch { /* it stays as it is */ }
+  };
+
+  // The layers' canvases, as the page hands them over.
+  const layers = new Map<number, Layer>();
+  port.onmessage = (e: MessageEvent<LayerMessage>) => {
+    const { layer, used, canvas, gone } = e.data, base = LAYERS.AT + (layer - 1) * LAYERS.WORDS, now = Atomics.load(w, base + LAYER.USED) === used;
+    const l = layers.get(layer);
+    if (canvas) {
+      l?.owedFrame?.close();
+      const ctx = canvas.getContext("2d", { alpha: false });
+      if (ctx) layers.set(layer, { used, ctx, owed: null, owedFrame: null });
+      if (now) Atomics.store(w, base + LAYER.STATE, ctx ? LAYER_STATE.READY : LAYER_STATE.FAILED);
+    } else if (gone) {
+      if (l?.used === used) { l.owedFrame?.close(); layers.delete(layer); }
+      if (now) Atomics.store(w, base + LAYER.STATE, LAYER_STATE.FAILED);
+    } else if (l?.used === used && l.owed) {
+      try { l.owed(); } catch { /* the next picture is drawn */ }
+      l.owedFrame?.close();
+      l.owedFrame = null; l.owed = null;
+    }
   };
 
   const ops: Record<number, (a: number, b: number, c: number, d: number, e: number, f: number) => number | Promise<number>> = {
@@ -155,38 +231,69 @@ self.onmessage = (message: MessageEvent<{ ctl: SharedArrayBuffer; memory: WebAss
       return 0;
     },
     // (decoder, the planes, how many): the first waiting picture copied to them and let go; no planes, only let go.
-    // A plane is three words: where its first row goes, the bytes from one row to the next, and its rows.
     [OP.TAKE]: async (id, planes, count) => {
       const d = decoder(id);
       if (!d) return -EBADF;
       const f = d.frames[0];
       if (!f) return Atomics.load(w, d.base + SLOT.STATE) === STATE.FAILED ? -EIO : -ENOENT;
       let r = 0;
-      if (count > 0) {
-        try {
-          if (!f.format || FORMATS[f.format]?.[1] !== count) throw new RangeError("not that picture's planes");
-          const p = new Int32Array(memory.buffer, planes, count * 3).slice();
-          let from = Infinity, to = 0;
-          for (let i = 0; i < count; i++) {
-            const at = p[i * 3]! >>> 0, stride = p[i * 3 + 1]!, rows = p[i * 3 + 2]!;
-            if (stride <= 0 || rows <= 0) throw new RangeError("not a plane");
-            from = Math.min(from, at); to = Math.max(to, at + stride * rows);
-          }
-          const layout = Array.from({ length: count }, (_, i) => ({ offset: (p[i * 3]! >>> 0) - from, stride: p[i * 3 + 1]! }));
-          await f.copyTo(bytes(from, to - from) as Uint8Array<ArrayBuffer>, { layout });
-        } catch (e) { d.error = String(e); r = e instanceof RangeError ? -EINVAL : -EIO; }
-      }
+      if (count > 0) { try { r = await copyOut(f, planes, count); } catch (e) { d.error = String(e); r = -EIO; } }
       // (It may have failed while the copy was made: then its pictures are gone already.)
-      if (d.frames[0] === f) {
-        f.close();
-        d.frames.shift();
-        Atomics.sub(w, d.base + SLOT.FRAMES, 1);
-        head(d);
-        if (d.drained && d.frames.length === 0 && Atomics.load(w, d.base + SLOT.STATE) === STATE.DRAINING) Atomics.store(w, d.base + SLOT.STATE, STATE.ENDED);
-        event(d);
-      }
+      if (d.frames[0] === f) { f.close(); taken(d); }
       if (r === -EIO) fail(d, d.error);
       return r;
+    },
+    // (decoder): the first waiting picture held for the program as it is: a ticket for it.
+    [OP.HOLD]: async (id) => {
+      const d = decoder(id);
+      if (!d) return -EBADF;
+      const f = d.frames[0];
+      if (!f) return Atomics.load(w, d.base + SLOT.STATE) === STATE.FAILED ? -EIO : -ENOENT;
+      nextTicket = nextTicket % 0x7ffffffe + 1;
+      const ticket = nextTicket;
+      tickets.set(ticket, { frame: f, own: false });
+      taken(d);
+      if (tickets.size > HELD_MOST) await letPoolGo();
+      return ticket;
+    },
+    // (ticket, the planes, how many): a held picture copied as TAKE copies one; it stays held.
+    [OP.READ]: async (ticket, planes, count) => {
+      const t = tickets.get(ticket);
+      if (!t) return -EBADF;
+      try { return await copyOut(t.frame, planes, count); } catch { return -EIO; }
+    },
+    [OP.DROP]: (ticket) => {
+      const t = tickets.get(ticket);
+      if (!t) return -EBADF;
+      tickets.delete(ticket);
+      t.frame.close();
+      return 0;
+    },
+    // (layer, ticket, six words: the part of the picture shown, x, y, width, height, and how many pixels wide and high it is drawn)
+    [OP.SHOW]: (n, ticket, words) => {
+      const base = LAYERS.AT + (n - 1) * LAYERS.WORDS, l = layers.get(n), t = tickets.get(ticket);
+      if (n < 1 || n > LAYERS.MOST || !t || Atomics.load(w, base + LAYER.USED) <= 0) return -EBADF;
+      if (Atomics.load(w, base + LAYER.STATE) === LAYER_STATE.FAILED) return -EIO;
+      if (!l || l.used !== Atomics.load(w, base + LAYER.USED)) return -EAGAIN;
+      const [sx, sy, sw, sh, width, height] = new Int32Array(memory.buffer, words, 6) as unknown as [number, number, number, number, number, number];
+      if (sw < 1 || sh < 1 || width < 1 || height < 1 || width > 8192 || height > 8192) return -EINVAL;
+      const draw = (f: VideoFrame) => {
+        // (A frame is drawn by its display size, which is not its pixels' where they are not square.)
+        const kx = f.displayWidth / (f.visibleRect?.width ?? f.codedWidth), ky = f.displayHeight / (f.visibleRect?.height ?? f.codedHeight), c = l.ctx.canvas;
+        if (c.width !== width) c.width = width;
+        if (c.height !== height) c.height = height;
+        l.ctx.drawImage(f, sx * kx, sy * ky, sw * kx, sh * ky, 0, 0, width, height);
+      };
+      l.owedFrame?.close();
+      l.owedFrame = null; l.owed = null;
+      try {
+        if (Atomics.load(w, base + LAYER.SEEN) !== 1) {
+          // Out of sight: nothing is drawn but the last, when the window is seen again.
+          const f = t.frame.clone();
+          l.owedFrame = f; l.owed = () => draw(f);
+        } else draw(t.frame);
+      } catch { Atomics.store(w, base + LAYER.STATE, LAYER_STATE.FAILED); return -EIO; }
+      return 0;
     },
     // (decoder): no more is coming: what was sent is decoded, and after its pictures the decoder says it has ended.
     [OP.DRAIN]: (id) => {

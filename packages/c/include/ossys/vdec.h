@@ -1,7 +1,7 @@
 /* ossys/vdec.h: the browser's own video decoder (WebCodecs), for a program that would otherwise decode by itself.
    Header only: the work is the POSIX personality's (packages/personalities/src/vdec.ts and vdec-worker.ts; ADR 0158).
 
-   A program has it only if it was started with OSSYS_WEBCODECS=1 in its environment, has threads (its memory is
+   A program has it only if it was started with OSSYS_WEBCODECS=1 (or auto: Configure's tick) in its environment, has threads (its memory is
    shared with the helper that owns the decoders), and runs in a browser with a VideoDecoder: otherwise every call
    answers ENOSYS, and the program decodes as it always did. A forked child has none. Any thread may call, and a
    decoder may be used from any thread, one at a time.
@@ -30,6 +30,24 @@
    "hvc1.1.6.L120.B0"); an open the browser will not decode answers ENOTSUP, having asked it (isConfigSupported).
    A decoder can fail later too, at any call: the browser's own decoders refuse some streams they said they would
    take, and a browser may take back a decoder of a page left in the background.
+
+   Pictures shown where they are (ADR 0159). A picture need not be copied to be shown: ossys_vdec_hold takes the first
+   waiting one and answers a ticket for it, and ossys_vdec_show draws a ticket's picture in a layer, which stands
+   behind the window this thread draws in by OpenGL ES, under what the program draws there. The program says which
+   picture and when; the pictures it does not show it drops by their tickets, and every ticket is to be dropped (a
+   hardware decoder has only so many pictures: past eight held, the oldest is copied out of the browser's own memory).
+
+       int l = ossys_vdec_layer();
+       if (l > 0 && ossys_vdec_layer_ready(l) == 1) {                // the page has given it its canvas (a frame or two)
+         int t = ossys_vdec_hold(d);
+         ossys_vdec_place(l, &(struct ossys_vdec_rect){ x, y, w, h }, 1);     // in the window's pixels
+         ossys_vdec_show(l, t, &(struct ossys_vdec_rect){ 0, 0, f.width, f.height }, w, h);
+         ...
+         ossys_vdec_drop(t);
+       }
+
+   It is seen where the window's frame is clear, so its EGL configuration must have an alpha. ossys_vdec_read copies a held picture into planes, for whatever wants its pixels. A layer that fails
+   answers EIO: copy the pictures from then on.
 
    Cost: asking and waiting are reads of shared memory; a send and a take are each one exchange with the helper
    (tens of microseconds), and a take copies the picture once, from the browser's memory (or the GPU's) into the
@@ -95,4 +113,24 @@ static inline int ossys_vdec_error(int decoder, char *buf, size_t length) { retu
 static inline int ossys_vdec_poll(int decoder, struct ossys_vdec_frame *frame) { return __ossys_vdec_r(__ossys_vdec(9, decoder, (int)(intptr_t)frame, 0, 0, 0, 0)); }
 /** Waits until something has changed since the poll that gave `event`, or `ms` have passed (at most a second). */
 static inline void ossys_vdec_wait(int decoder, int event, int ms) { __ossys_vdec(10, decoder, event, ms, 0, 0, 0); }
+
+/** The first waiting picture, held as it is: a ticket for it (> 0), or -1 (errno). Its shape and time are what the poll said. */
+static inline int ossys_vdec_hold(int decoder) { return __ossys_vdec_r(__ossys_vdec(11, decoder, 0, 0, 0, 0, 0)); }
+/** A held picture copied into `planes`, as ossys_vdec_take copies one; it stays held. */
+static inline int ossys_vdec_read(int ticket, const struct ossys_vdec_plane *planes, int count) { return __ossys_vdec_r(__ossys_vdec(12, ticket, (int)(intptr_t)planes, count, 0, 0, 0)); }
+static inline int ossys_vdec_drop(int ticket) { return __ossys_vdec_r(__ossys_vdec(13, ticket, 0, 0, 0, 0, 0)); }
+
+struct ossys_vdec_rect { int32_t x, y, width, height; };
+/** A held picture drawn in a layer: the part `from` of it, `width` by `height` pixels (the page scales it to the layer's place). -1 with EAGAIN until the layer is ready. */
+static inline int ossys_vdec_show(int layer, int ticket, const struct ossys_vdec_rect *from, int width, int height) {
+  int32_t w[6] = { from->x, from->y, from->width, from->height, width, height };
+  return __ossys_vdec_r(__ossys_vdec(14, layer, ticket, (int)(intptr_t)w, 0, 0, 0));
+}
+/** A layer behind the window this thread draws in: its number (> 0), or -1 (errno: EBADF, it draws in none). */
+static inline int ossys_vdec_layer(void) { return __ossys_vdec_r(__ossys_vdec(15, 0, 0, 0, 0, 0, 0)); }
+/** 1 once it can be shown in, 0 while the page has yet to give it a canvas, -1 (errno) once it has failed or its window has gone. */
+static inline int ossys_vdec_layer_ready(int layer) { return __ossys_vdec_r(__ossys_vdec(16, layer, 0, 0, 0, 0, 0)); }
+/** Where it stands, in the window's pixels, and whether it is shown. No call is made: it writes. */
+static inline int ossys_vdec_place(int layer, const struct ossys_vdec_rect *at, int shown) { return __ossys_vdec_r(__ossys_vdec(17, layer, (int)(intptr_t)at, shown, 0, 0, 0)); }
+static inline int ossys_vdec_layer_close(int layer) { return __ossys_vdec_r(__ossys_vdec(18, layer, 0, 0, 0, 0, 0)); }
 #endif

@@ -16,7 +16,12 @@
 // come in (I420 or NV12, the RGB orders where a browser has converted already): no conversion is made here.
 // A picture's colours are said as the stream's own (take(), below), so that what the caller shows is what it showed.
 //
-// OSSYS_WEBCODECS=1 turns it on (the personality gives the program a decoder only when it was started so);
+// Direct presentation (ADR 0159): a caller that can show a picture without its pixels asks for pictures left in the
+// browser. They come as ordinary frames, in the same format, whose memory is filled only if somebody asks for it, so a
+// caller may stop showing them so at any picture, and nothing else in it need know. The picture is let go with the
+// frame's last reference.
+//
+// OSSYS_WEBCODECS=1 (or auto, which is Configure's tick) turns it on (the personality gives the program a decoder only when it was started so);
 // OSSYS_WEBCODECS_HW=software or hardware states a preference; OSSYS_WEBCODECS_FAIL=n makes the browser's decoder
 // fail after n pictures (the tests' way to the taking over).
 #include "vdec_lavc.h"
@@ -25,6 +30,8 @@
 #include <libavutil/buffer.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +64,85 @@ struct OssysVdec {
   size_t pool_size;
   char codec[64];
 };
+
+/* The frames whose pictures are still in the browser, whichever stream they are of. */
+struct held {
+  struct held *next;
+  struct ossys_vdec_held of;
+  const uint8_t *from, *to;
+  int filled, nplanes;
+  struct ossys_vdec_plane planes[4];
+  AVBufferRef *memory;
+};
+static pthread_mutex_t held_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct held *held_all;
+static atomic_int held_count, open_count, direct_on, read_failed;
+
+void ossys_vdec_lavc_direct(int on) { atomic_store(&direct_on, on); }
+int ossys_vdec_lavc_open_count(void) { return atomic_load(&open_count); }
+
+static struct held *held_at(const void *data) {
+  struct held *h = held_all;
+  while (h && !((const uint8_t *)data >= h->from && (const uint8_t *)data < h->to)) h = h->next;
+  return h;
+}
+
+int ossys_vdec_lavc_held(const void *data, struct ossys_vdec_held *out) {
+  if (!atomic_load(&held_count)) return 0;
+  pthread_mutex_lock(&held_lock);
+  struct held *h = held_at(data);
+  if (h) *out = h->of;
+  pthread_mutex_unlock(&held_lock);
+  return h != NULL;
+}
+
+int ossys_vdec_lavc_pixels(const void *data) {
+  int r = 0;
+  if (!atomic_load(&held_count)) return 0;
+  pthread_mutex_lock(&held_lock);
+  struct held *h = held_at(data);
+  if (h && !h->filled) {
+    r = ossys_vdec_read(h->of.ticket, h->planes, h->nplanes);
+    h->filled = 1;
+    if (r < 0) { memset(h->memory->data, 0, h->memory->size); atomic_store(&read_failed, 1); }
+  }
+  pthread_mutex_unlock(&held_lock);
+  return r;
+}
+
+/* The frame's last reference has gone (libavutil's callback, on whatever thread that was). */
+static void held_free(void *opaque, uint8_t *data) {
+  struct held *h = opaque;
+  (void)data;
+  pthread_mutex_lock(&held_lock);
+  for (struct held **p = &held_all; *p; p = &(*p)->next) if (*p == h) { *p = h->next; break; }
+  pthread_mutex_unlock(&held_lock);
+  atomic_fetch_sub(&held_count, 1);
+  ossys_vdec_drop(h->of.ticket);
+  av_buffer_unref(&h->memory);
+  av_free(h);
+}
+
+/* The waiting picture left where it is, and `frame`'s memory made to say so; -1 if it is to be copied after all. */
+static int hold(OssysVdec *v, const struct ossys_vdec_frame *f, AVFrame *frame, const struct ossys_vdec_plane *planes, int n) {
+  struct held *h = av_mallocz(sizeof *h);
+  if (!h) return -1;
+  h->memory = frame->buf[0];
+  h->from = h->memory->data; h->to = h->from + h->memory->size;
+  h->nplanes = n;
+  memcpy(h->planes, planes, n * sizeof *planes);
+  // (Read-only, so that whoever would write in it makes a copy, which is a read.)
+  AVBufferRef *b = av_buffer_create(h->memory->data, h->memory->size, held_free, h, AV_BUFFER_FLAG_READONLY);
+  if (!b) { av_free(h); return -1; }
+  int ticket = ossys_vdec_hold(v->id);
+  h->of = (struct ossys_vdec_held){ ticket, f->width, f->height, f->matrix, f->range, f->transfer };
+  frame->buf[0] = b;
+  atomic_fetch_add(&held_count, 1);
+  pthread_mutex_lock(&held_lock);
+  h->next = held_all; held_all = h;
+  pthread_mutex_unlock(&held_lock);
+  return ticket < 0 ? -2 : 0;
+}
 
 static void forget(OssysVdec *v) {
   for (int i = 0; i < v->nkept; i++) av_packet_free(&v->kept[i]);
@@ -119,7 +205,7 @@ OssysVdec *ossys_vdec_lavc_open(AVCodecContext *avctx) {
   const char *on = getenv("OSSYS_WEBCODECS"), *hw = getenv("OSSYS_WEBCODECS_HW"), *fail = getenv("OSSYS_WEBCODECS_FAIL");
   char codec[64];
   int annexb, dlen;
-  if (!on || strcmp(on, "1") || !avctx || codec_name(avctx, codec, sizeof codec, &annexb) < 0) return NULL;
+  if (!on || (strcmp(on, "1") && strcmp(on, "auto")) || !avctx || codec_name(avctx, codec, sizeof codec, &annexb) < 0) return NULL;
   const uint8_t *d = description(avctx, annexb, avctx->extradata, avctx->extradata_size, &dlen);
   int flags = (hw && !strcmp(hw, "software") ? OSSYS_VDEC_SOFTWARE : hw && !strcmp(hw, "hardware") ? OSSYS_VDEC_HARDWARE : 0) | (fail ? atoi(fail) << 8 : 0);
   int id = ossys_vdec_open(codec, avctx->width, avctx->height, d, dlen, flags);
@@ -129,6 +215,7 @@ OssysVdec *ossys_vdec_lavc_open(AVCodecContext *avctx) {
   }
   OssysVdec *v = av_mallocz(sizeof *v);
   if (!v) { ossys_vdec_close(id); return NULL; }
+  atomic_fetch_add(&open_count, 1);
   v->id = id; v->annexb = annexb; v->shown = INT64_MIN;
   snprintf(v->codec, sizeof v->codec, "%s", codec);
   av_log(avctx, AV_LOG_INFO, "ossys: the browser decodes this stream (%s, %dx%d)\n", codec, avctx->width, avctx->height);
@@ -156,6 +243,7 @@ static void take_over(OssysVdec *v, AVCodecContext *avctx) {
   if (v->software) return;
   ossys_vdec_error(v->id, why, sizeof why);
   ossys_vdec_close(v->id);
+  atomic_fetch_sub(&open_count, 1);
   v->software = 1; v->id = 0;
   v->catching = v->shown != INT64_MIN;
   v->wait_key = v->kept_lost || v->nkept == 0;
@@ -259,7 +347,8 @@ static int take(OssysVdec *v, AVCodecContext *avctx, const struct ossys_vdec_fra
     int chroma = (i == 1 || i == 2) && !(d->flags & AV_PIX_FMT_FLAG_RGB);
     planes[i] = (struct ossys_vdec_plane){ frame->data[i], frame->linesize[i], chroma ? AV_CEIL_RSHIFT(f->height, d->log2_chroma_h) : f->height };
   }
-  if (ossys_vdec_take(v->id, planes, n) < 0) { av_frame_unref(frame); return AVERROR_EXTERNAL; }
+  int left = atomic_load(&direct_on) ? hold(v, f, frame, planes, n) : -1;
+  if (left == -2 || (left == -1 && ossys_vdec_take(v->id, planes, n) < 0)) { av_frame_unref(frame); return AVERROR_EXTERNAL; }
   int64_t time = ((int64_t)f->time_high << 32) | (uint32_t)f->time_low;
   frame->pts = time; frame->duration = 0;
   for (unsigned i = 0; i < TIMES && i < v->ntimes; i++) {
@@ -285,6 +374,7 @@ static int take(OssysVdec *v, AVCodecContext *avctx, const struct ossys_vdec_fra
 
 int ossys_vdec_lavc_receive(OssysVdec *v, AVCodecContext *avctx, AVFrame *frame) {
   int idle = 0, last = -1;
+  if (!v->software && atomic_exchange(&read_failed, 0)) take_over(v, avctx);
   while (!v->software) {
     struct ossys_vdec_frame f;
     int r = ossys_vdec_poll(v->id, &f);
@@ -325,7 +415,7 @@ void ossys_vdec_lavc_flush(OssysVdec *v) {
 void ossys_vdec_lavc_close(OssysVdec **pv) {
   OssysVdec *v = pv ? *pv : NULL;
   if (!v) return;
-  if (!v->software) ossys_vdec_close(v->id);
+  if (!v->software) { ossys_vdec_close(v->id); atomic_fetch_sub(&open_count, 1); }
   forget(v);
   for (int i = 0; i < v->nready; i++) av_frame_free(&v->ready[i]);
   av_buffer_pool_uninit(&v->pool);

@@ -36,7 +36,9 @@ const displayPort: DisplayPort = {
     const buffer = command.token ? surfaces.find(command.owner, command.token) : null;
     // (A frame surface's port goes with it the first time it is shown: a control message, once.)
     const port = buffer ? surfaces.takePort(command.owner, command.token) as MessagePort | null : null;
-    if (port) self.postMessage({ type: "display", command: { ...command, buffer }, port } satisfies FromKernel, [port]);
+    // (And with a process's first surface, its video's control block and its helper's port, where it has them: ADR 0159.)
+    const video = buffer ? surfaces.takeVideo(command.owner) as { buffer: SharedArrayBuffer; port: MessagePort } | null : null;
+    if (port || video) self.postMessage({ type: "display", command: { ...command, buffer }, ...(port ? { port } : {}), ...(video ? { video } : {}) } satisfies FromKernel, [...(port ? [port] : []), ...(video ? [video.port] : [])]);
     else send({ type: "display", command: { ...command, buffer } });
   },
   onEvent: null,
@@ -130,6 +132,7 @@ const host: KernelHost = {
       // (A trap that ends the program, said on its standard error too: kept in the kernel's log, for dmesg.)
       else if (event.data?.type === "trap") kernel.note("Kernel", `pid ${init.pid}${init.thread ? ` thread ${init.thread.tid}` : ""} (${init.args[0] ?? "program"}) trapped: ${event.data.message ?? "?"}`, 3);
       else if (event.data?.type === "surface") surfaces.offer(init.pid, worker, event.data.token, event.data.buffer, event.data.port);
+      else if (event.data?.type === "video") surfaces.offerVideo(init.pid, worker, event.data.buffer, event.data.port);
       else if (event.data?.type === "surface-free") surfaces.free(init.pid, event.data.token);
       else if (event.data?.type === "fork-image" && event.data.image) kernel.forkImage(init.pid, event.data.image);
       else if (event.data?.type === "thread" && event.data.image) kernel.threadImage(init.pid, event.data.image);
@@ -137,7 +140,7 @@ const host: KernelHost = {
     worker.postMessage({ ...init, shared: host.shared, ...(processUser ? { user: processUser } : {}) });
     // The next spare, once this start is on its way: an exec that follows a fork finds it made, if not yet loaded.
     if (!init.thread) setTimeout(spareWorker, 0);
-    return { terminate: () => { surfaces.ended(worker); worker.terminate(); } };
+    return { terminate: () => { const video = surfaces.ended(worker); worker.terminate(); if (video !== null) send({ type: "video-gone", owner: video }); } };
   },
   // A module in a worker of its own. An error nobody there caught counts as its death.
   startModule(start, onCrash, onLog) {

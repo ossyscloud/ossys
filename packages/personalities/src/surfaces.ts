@@ -136,6 +136,12 @@ export class Surfaces {
     return 1;
   }
 
+  /** A surface's header, for a video layer to go behind it (vdec.ts). */
+  header(token: number): { token: number; header: Int32Array } | null {
+    const s = this.#all.get(token);
+    return s ? { token, header: s.header } : null;
+  }
+
   /** A frame surface's header and port, for EGL; null if `token` is not one of this thread's. */
   frames(token: number): { header: Int32Array; port: MessagePort; width: number; height: number } | null {
     const s = this.#all.get(token);

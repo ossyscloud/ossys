@@ -135,7 +135,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.47.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.47.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.41.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -857,9 +857,21 @@ export default {
       await (await ctx.lookup("ossys:kernel/events@0.7")).publishAsync("ossys:system/time-zone", new TextEncoder().encode(name)).catch(() => false);
     };
     let zoneHeard: (() => void) | null = null;
+    /**
+     * Configure's tick for the browser's video decoder (ADR 0159), as OSSYS_WEBCODECS=auto for programs started from
+     * now on: a value of its own, so that a program can tell the desktop's setting from one of its user's (1 or 0),
+     * which is left as it is. While the tick has not been touched nothing is asked.
+     */
+    const setVideoDecoder = async () => {
+      const env = await ctx.lookup("ossys:system/env@1");
+      const on = options.get("video.browser-decoder") === "on", now = await env.getAsync("OSSYS_WEBCODECS");
+      if (on && now === undefined) await env.setAsync("OSSYS_WEBCODECS", "auto");
+      else if (!on && now === "auto") await env.unsetAsync("OSSYS_WEBCODECS");
+    };
     performance.mark("ossys:wimp start");
     if (display) await setZone(display.tz ?? "UTC0");
     performance.mark("ossys:wimp zone");
+    if (options.get("video.browser-decoder") === "on") await setVideoDecoder();
     const plainControls = (controls: DesktopControl[]) => controls.map((c) => ({ kind: c.kind, name: c.name, label: c.label, value: c.value, options: [...c.options] }));
     /** Controls with a place (create-form-with), sizes kept to what a screen could show. */
     const clampPx = (n: number) => Math.max(-4096, Math.min(8192, n | 0));
@@ -2459,6 +2471,7 @@ export default {
             display?.send({ type: "option", name, value });
             // (A program started as soon as this returns has the new zone: the page answers with its rule.)
             if (name === "time.zone" && display) await new Promise<void>((heard) => { zoneHeard = heard; setTimeout(heard, 1000); });
+            if (name === "video.browser-decoder") await setVideoDecoder();
             // Fewer workspaces: the screen gathers the windows of those that went (and says if it now shows another).
             if (workspaces() !== counted) {
               workspace = Math.min(workspace, workspaces() - 1);

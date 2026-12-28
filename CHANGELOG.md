@@ -11,7 +11,10 @@ Not yet released. This section is not shown on the public page.
 - Starting OSSys after an update no longer fails now and then in Chrome, Edge and other browsers made from Chromium ("the kernel did not answer within 10s"), nor waits five seconds. The first start on the new version takes about a second longer than others.
 - The volume control and the other icon bar applets appear sooner after the desktop, most of all the first time OSSys is opened in Firefox (about a second sooner there).
 - ScummVM copes with damaged MP3 files: its MP3 decoder checks the lengths a file claims before it reads.
-- WebDog: an experimental setting has video decoded by the decoder of the browser OSSys runs in. It is off unless you turn it on, with the line `experimental_browser_video_decoder:1` in `~/.webdog/Choices`; WebDog's home page says more.
+- Video can be decoded by the browser OSSys runs in, for Player and WebDog together: tick Decode video with the browser's decoder in Configure ▸ System. It is experimental and off unless you turn it on. Player then has the browser show the pictures itself.
+- Playing a video for long no longer fills the computer's memory and ends the page in Chrome, Edge and other browsers made from Chromium; nor does a large game or other program that draws with OpenGL ES (a fault since 1.4.0).
+- Player's picture follows its window when the window is resized, and no longer stops now and then while the sound goes on.
+- `video-bench` in the Terminal plays a clip with OSSys's own video decoder and with the browser's, and prints what each cost on your computer.
 - A BBC Micro costs the computer about a quarter of the work it did: the 6502 code it runs most is translated as it runs (Configure ▸ BBC Micro can turn that off), and the picture is drawn in runs.
 - Doom's window can be made any size: the picture is scaled by the desktop, and the game uses less of the processor.
 - A directory viewer opens tall enough to show everything in it, where the screen has room: Apps needs no scrolling.

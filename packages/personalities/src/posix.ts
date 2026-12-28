@@ -1538,6 +1538,7 @@ export class Posix {
 
   /** An import object satisfying what `module` asks of the personality. */
   imports(): WebAssembly.Imports {
+    let glPart: Gl | null = null;
     const imports = {
       ossys: {
         startup_size: () => this.#startup(0).size,
@@ -1596,7 +1597,8 @@ export class Posix {
         // Shared regions (packages/c/include/ossys/shared.h): reading, writing and atomics, no kernel call.
         ...this.#regions.imports(),
         // The browser's video decoder (packages/c/include/ossys/vdec.h; vdec.ts): not there unless the program was started for it.
-        vdec: this.#o.vdec ? new this.#o.vdec.part({ ctl: this.#o.vdec.ctl, memory: () => this.#memory.buffer, wait: (on, index, value, ms) => meteredWaitOn(this.#o.meter ?? this.#o.signals, on, index, value, ms) }).call : () => -E.NOSYS,
+        vdec: this.#o.vdec ? new this.#o.vdec.part({ ctl: this.#o.vdec.ctl, memory: () => this.#memory.buffer, wait: (on, index, value, ms) => meteredWaitOn(this.#o.meter ?? this.#o.signals, on, index, value, ms),
+          surface: () => this.#surfaces?.header(glPart?.drawing() ?? 0) ?? null }).call : () => -E.NOSYS,
         // Code the program generates and loads (packages/c/include/ossys/code.h; code.ts).
         ...this.#code?.imports(),
         ...(this.#code ? { code_error: (buf: number, len: number) => this.#putString(this.#code!.error, buf, len) } : {}),
@@ -1618,14 +1620,15 @@ export class Posix {
     };
     this.#ossys = imports.ossys;
     // OpenGL ES and EGL: their own import module, there only for a program that imports it.
-    const gl = this.#o.gl ? { ossys_gl: new this.#o.gl({
+    glPart = this.#o.gl ? new this.#o.gl({
       memory: () => this.#memory.buffer,
       frames: (token) => this.#surfaces!.frames(token),
       wait: (on, index, value, ms) => meteredWaitOn(this.#o.meter ?? this.#o.signals, on, index, value, ms),
       waitAsync: (on, index, value, ms) => meteredWaitOnAsync(this.#o.meter ?? this.#o.signals, on, index, value, ms),
       suspends: this.#suspends,
       warn: (line) => void this.#fds.get(2)?.file.desc.write(utf8.encode(`${this.#o.args[0] ?? "program"}: ${line}\n`)),
-    }).imports() } : {};
+    }) : null;
+    const gl = glPart ? { ossys_gl: glPart.imports() } : {};
     // A program with threads imports its memory, and starts threads.
     if (!this.#o.memory) return { ...imports, ...gl } as WebAssembly.Imports;
     imports.ossys.thread_spawn = (start: number) => this.#threadSpawn(start);

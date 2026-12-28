@@ -51,7 +51,7 @@ const loadSurfaces = () => import("./surfaces.ts").then((m) => m.Surfaces);
 const loadTrace = () => import("./ptrace.ts").then((m) => m.Ptrace);
 const loadStops = () => import("./stops.ts").then((m) => m.Traced);
 // (The browser's video decoder, vdec.ts, ADR 0158: for a program that imports `vdec` and was started with
-// OSSYS_WEBCODECS=1, where there is a VideoDecoder and something to make the helper's worker. The helper is started
+// OSSYS_WEBCODECS=1 (or auto, as Configure's tick has it), where there is a VideoDecoder and something to make the helper's worker. The helper is started
 // here, before the program, while this worker still returns to its event loop: a worker made by one that never does
 // is not started in every browser. So the program's memory is made here too, for the helper to be given. A thread is
 // handed the helper's control block by the thread that made it.)
@@ -65,11 +65,11 @@ async function vdecFor(init: ProcessInit): Promise<Parts["vdec"]> {
   const image = init.thread?.image as ThreadImage | undefined;
   if (image) return image.vdec ? { part: (await loadVdec()).Vdec, ctl: image.vdec } : undefined;
   if (!helpers.videoDecoder || !init.memory || init.fork || typeof VideoDecoder !== "function" || typeof Atomics.waitAsync !== "function") return undefined;
-  if (!init.env.some(([k, v]) => k === "OSSYS_WEBCODECS" && v === "1")) return undefined;
+  if (!init.env.some(([k, v]) => k === "OSSYS_WEBCODECS" && (v === "1" || v === "auto"))) return undefined;
   try {
     const [part, make] = await Promise.all([loadVdec(), helpers.videoDecoder()]);
     const memory = new WebAssembly.Memory({ initial: init.memory.initial, maximum: init.memory.maximum, shared: true });
-    const ctl = await part.startHelper(make, memory);
+    const ctl = await part.startHelper(make, memory, (ctl, port) => self.postMessage({ type: "video", buffer: ctl, port }, [port]));
     return ctl ? { part: part.Vdec, ctl, memory } : undefined;
   } catch { return undefined; }
 }

@@ -19,11 +19,14 @@
 //   ACK      the kernel worker's host stores 1 when it has the buffer (the writer waits for it before
 //            the surface is used, so that attach-surface cannot overtake the buffer on its way)
 //   STATE    the page's: ATTACHED while a window shows the surface, SHOWN while that window can be seen
+//   VIDEO    the program's: 1 once it has a video layer behind this surface (video-layer.ts); else the page looks for none
 //   RECTS    MAX_RECTS rectangles, four words each (x, y, width, height)
+
+import { VIDEO_ACK, VIDEO_BYTES } from "./video-layer.ts";
 
 export const SURFACE_MAGIC = 0x4f535046;
 export const SURFACE_HEADER_BYTES = 1024;
-export const SURFACE = { MAGIC: 0, WIDTH: 1, HEIGHT: 2, SEQ: 3, TAKEN: 4, FRAMES: 5, LOCK: 6, COUNT: 7, ALL: 8, ACK: 9, STATE: 10, KIND: 11, CANVAS_W: 12, CANVAS_H: 13, KEY: 14, RECTS: 16 } as const;
+export const SURFACE = { MAGIC: 0, WIDTH: 1, HEIGHT: 2, SEQ: 3, TAKEN: 4, FRAMES: 5, LOCK: 6, COUNT: 7, ALL: 8, ACK: 9, STATE: 10, KIND: 11, CANVAS_W: 12, CANVAS_H: 13, KEY: 14, VIDEO: 15, RECTS: 16 } as const;
 export const SURFACE_MAX_RECTS = 60;
 export const SURFACE_STATE = { ATTACHED: 1, SHOWN: 2 } as const;
 /** Pixel orders a program may hand over: red first (SDL's XBGR8888, a canvas's own), or blue first (X's depth-24 TrueColor on a little-endian machine). FRAMES: no pixels at all, but whole frames. */
@@ -180,6 +183,23 @@ export class SurfaceTable {
     const waiting = this.#later.get(key);
     if (waiting) { this.#later.delete(key); waiting(buffer); }
   }
+  /** The control blocks of processes whose helpers decode video (video-layer.ts), each with the helper's port until the page has it. */
+  readonly #videos = new Map<number, { buffer: SharedArrayBuffer; worker: unknown; port?: unknown }>();
+  offerVideo(pid: number, worker: unknown, buffer: unknown, port: unknown): void {
+    if (!(buffer instanceof SharedArrayBuffer) || buffer.byteLength < VIDEO_BYTES || !port) return;
+    this.#videos.set(pid, { buffer, worker, port });
+    const words = new Int32Array(buffer);
+    Atomics.store(words, VIDEO_ACK, 1);
+    Atomics.notify(words, VIDEO_ACK);
+  }
+  /** A process's control block and port, the first time it shows a surface (they are handed on once). */
+  takeVideo(owner: number): { buffer: SharedArrayBuffer; port: unknown } | null {
+    const v = this.#videos.get(owner);
+    if (!v?.port) return null;
+    const { buffer, port } = v;
+    delete v.port;
+    return { buffer, port };
+  }
   readonly #later = new Map<string, (buffer: SharedArrayBuffer) => void>();
   /** The buffer `owner` posted as `token` when it comes, if it has not yet (a thawed process's worker posts its surfaces as it starts). */
   when(owner: number, token: number, then: (buffer: SharedArrayBuffer) => void): void {
@@ -188,8 +208,12 @@ export class SurfaceTable {
     else this.#later.set(`${owner}:${token}`, then);
   }
   free(pid: number, token: unknown): void { this.#kept.delete(`${pid}:${String(token)}`); }
-  /** A process's worker has ended: what it posted goes (a window showing one keeps it). */
-  ended(worker: unknown): void { for (const [k, v] of this.#kept) if (v.worker === worker) this.#kept.delete(k); }
+  /** A process's worker has ended: what it posted goes (a window showing one keeps it). The process whose video the page still holds, if this was its first worker. */
+  ended(worker: unknown): number | null {
+    for (const [k, v] of this.#kept) if (v.worker === worker) this.#kept.delete(k);
+    for (const [pid, v] of this.#videos) if (v.worker === worker) { this.#videos.delete(pid); return v.port ? null : pid; }
+    return null;
+  }
   /** The buffer `owner` posted as `token`, or null. */
   find(owner: number, token: number): SharedArrayBuffer | null { return this.#kept.get(`${owner}:${token}`)?.buffer ?? null; }
   /** A frame surface's port, the first time it is shown (a port can be handed on only once; the page keeps it, by the buffer's KEY). */

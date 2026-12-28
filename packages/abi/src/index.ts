@@ -10,6 +10,7 @@ export * from "./bar.ts";
 export * from "./styles.ts";
 export * from "./image.ts";
 export * from "./pixel-surface.ts";
+export * from "./video-layer.ts";
 export * from "./app.ts";
 export * from "./owners.ts";
 export * from "./describe.ts";

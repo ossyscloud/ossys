@@ -410,6 +410,10 @@ img.sprite { display: block; pointer-events: none; }
 .window[data-kind="canvas"].extent .content { overflow: auto; overscroll-behavior: contain; }
 /* A work area its owner draws (a pixel surface, desktop 0.28.0): the canvas stays in view, over a spacer the work area's size. */
 .window[data-kind="canvas"].extent.surface canvas { position: sticky; left: 0; top: 0; display: block; }
+/* Decoded video under a canvas (video-layer.ts, ADR 0159): seen where the canvas above it is clear. */
+.window[data-kind="canvas"] .layered { position: relative; isolation: isolate; }
+.window[data-kind="canvas"] .content .video-layers { position: absolute; z-index: -1; width: 100%; height: 100%; overflow: clip; pointer-events: none; background: #000; }
+.window[data-kind="canvas"] .content canvas.video-layer { position: absolute; display: none; image-rendering: auto; }
 /* A popup (a menu or tooltip of a program's): its contents alone, no furniture. */
 #desktop .window.popup { border: none; border-radius: 0; box-shadow: none; background: none; }
 #desktop .window.popup > :not(.content) { display: none; }

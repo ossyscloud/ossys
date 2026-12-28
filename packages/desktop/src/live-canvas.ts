@@ -20,6 +20,7 @@
 // the window goes, or Escape was pressed and the grab is still held a second later (grab-ended).
 import { SURFACE, SURFACE_STATE, INPUT_MOD, clipRect, frameSurfaceOf, surfaceOf, surfaceTaken, takeDamage, type SurfaceRect } from "@ossys/abi";
 import type { DisplayEvent, RawInputKind } from "@ossys/kernel";
+import type { Video, VideoLayers } from "./video-layer.ts";
 
 interface Shown { header: Int32Array; pixels: Uint8Array; width: number; height: number; image: ImageData; taken: number }
 
@@ -36,6 +37,13 @@ export function keepFramePort(buffer: unknown, port: MessagePort): void {
   if (f) framePorts.set(f.key, port);
   else port.close();
 }
+
+// Video layers (video-layer.ts, ADR 0159): the control block and port of each process that decodes video through its
+// helper, by process, from its first surface until it ends. The layers' code is loaded when a surface first asks for one.
+const videos = new Map<number, Video>();
+export function keepVideo(owner: number, video: Video): void { videos.get(owner)?.port.close(); videos.set(owner, video); }
+export function dropVideo(owner: number): void { videos.get(owner)?.port.close(); videos.delete(owner); }
+let layers: typeof VideoLayers | Promise<void> | undefined;
 
 /** CSS cursors a program may name (set-pointer); "" is the desktop's own pointer, "none" hides it. */
 const SHAPES = new Set(["", "none", "default", "pointer", "text", "vertical-text", "crosshair", "move", "wait", "progress", "help", "not-allowed", "no-drop", "grab", "grabbing", "all-scroll", "cell", "copy", "alias", "context-menu", "zoom-in", "zoom-out",
@@ -147,13 +155,32 @@ export class LiveCanvas {
 
   // ---- The surface ------------------------------------------------------------------------------
 
-  /** Shows a surface (null: none; the canvas keeps what it last showed and takes drawing commands again). */
-  attach(buffer: SharedArrayBuffer | null): void {
+  /** The process whose surface it shows, the surface's token, and the video layers behind it. */
+  #owner = 0;
+  #token = 0;
+  #layers: VideoLayers | null = null;
+
+  /** The video layers of a surface that has any, put where they stand (a surface that has none costs one word read a frame). */
+  #video(header: Int32Array, hidden: boolean): void {
+    if (Atomics.load(header, SURFACE.VIDEO) !== 1) return;
+    const video = videos.get(this.#owner);
+    if (this.#layers && (!video || !this.#layers.of(video))) { this.#layers.dispose(); this.#layers = null; }
+    if (!video) return;
+    if (typeof layers !== "function") { layers ??= import("./video-layer.ts").then((m) => { layers = m.VideoLayers; }, () => { layers = undefined; }); return; }
+    this.#layers ??= new layers(this.canvas, video);
+    this.#layers.frame(this.#token, hidden);
+  }
+
+  /** Shows a surface (null: none; the canvas keeps what it last showed and takes drawing commands again), `owner`'s, which it knows as `token`. */
+  attach(buffer: SharedArrayBuffer | null, owner = this.#owner, token = 0): void {
+    if (owner !== this.#owner) { this.#layers?.dispose(); this.#layers = null; }
+    this.#owner = owner;
+    this.#token = token;
     this.#letFramesGo();
     const f = buffer ? frameSurfaceOf(buffer) : null;
     const port = f ? framePorts.get(f.key) : undefined;
     if (f && port) {
-      if (this.#shown) this.attach(null);
+      if (this.#shown) this.attach(null, owner, token);
       this.#frames = { header: f.header, key: f.key, port, queue: [] };
       port.onmessage = (e: MessageEvent<{ seq?: number; bitmap?: ImageBitmap }>) => this.#frameCame(e.data);
       this.#sizeWords(f.header);
@@ -213,9 +240,13 @@ export class LiveCanvas {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, bitmap.width, bitmap.height);
+      // (With video behind it, clear where the program left it clear.)
+      const clear = this.#layers?.shown === true;
+      ctx.globalCompositeOperation = clear ? "copy" : "source-over";
+      if (!clear) {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, bitmap.width, bitmap.height);
+      }
       ctx.drawImage(bitmap, 0, 0);
       ctx.restore();
       bitmap.close();
@@ -250,6 +281,7 @@ export class LiveCanvas {
       const state = SURFACE_STATE.ATTACHED | (hidden ? 0 : SURFACE_STATE.SHOWN);
       if (Atomics.load(fr.header, SURFACE.STATE) !== state) { Atomics.store(fr.header, SURFACE.STATE, state); Atomics.notify(fr.header, SURFACE.STATE); }
       this.#sizeWords(fr.header);
+      this.#video(fr.header, hidden);
       const next = fr.queue.shift();
       if (next) {
         this.#frameOwed?.close();
@@ -402,6 +434,8 @@ export class LiveCanvas {
   dispose(): void {
     const key = this.#frames?.key;
     this.attach(null);
+    this.#layers?.dispose();
+    this.#layers = null;
     // (The port goes with the window that showed it: a frame surface is shown in one window.)
     if (key !== undefined) { framePorts.get(key)?.close(); framePorts.delete(key); }
     this.#ungrab(false);

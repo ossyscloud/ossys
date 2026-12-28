@@ -9,6 +9,7 @@ export * from "./ring.ts";
 export * from "./client.ts";
 export * from "../generated/abi-runtime.ts";
 export * from "./pixel-surface.ts";
+export * from "./video-layer.ts";
 export * from "./app.ts";
 export * from "./owners.ts";
 export * from "./shared-regions.ts";

@@ -47,7 +47,9 @@ export type FromKernel =
   /** Bytes for the on-screen console. */
   | { type: "console-output"; bytes: Uint8Array }
   /** Something for the desktop to do. */
-  | { type: "display"; command: DisplayCommand; /** With a frame surface's surface-attach, the first time: the port its frames come on. */ port?: MessagePort }
+  | { type: "display"; command: DisplayCommand; /** With a frame surface's surface-attach, the first time: the port its frames come on. */ port?: MessagePort; /** With the first surface-attach of a process that decodes video through its helper: the control block and the helper's port (ADR 0159). */ video?: { buffer: SharedArrayBuffer; port: MessagePort } }
+  /** Such a process has ended. */
+  | { type: "video-gone"; owner: number }
   /** The page's end of a port to HostFS's worker, made at each start of it. */
   | { type: "host-port"; port: MessagePort }
   /** CloudFS's end is in its worker; this is the page's. */

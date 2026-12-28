@@ -60,7 +60,9 @@ export function suspendable(): boolean {
   const s = at ? sites() : null;
   if (!s) return false;
   // (This function's frame and its callers' up to the shim, then the shim's and the program's.)
-  const wasm = (f: Site) => f.getFileName()?.startsWith("wasm://") === true;
+  // (A program compiled while it is fetched has its address as its file's name, not `wasm://`: only its place, written
+  // out, says that it is WebAssembly, "<address>:wasm-function[<n>]:0x<offset>".)
+  const wasm = (f: Site) => f.getFileName()?.startsWith("wasm://") === true || String(f).includes(":wasm-function[");
   let i = 0;
   while (i < s.length && !wasm(s[i]!)) i++;
   while (i < s.length && wasm(s[i]!)) i++;

@@ -523,6 +523,9 @@ export class Gl {
     if (c.canvas.height !== s.height) c.canvas.height = s.height;
   }
 
+  /** The token of the window surface now drawn in, or 0. */
+  drawing(): number { const s = this.#c ? this.#surfaces.get(this.#c.draw) : undefined; return s?.window ? s.token : 0; }
+
   /** eglSwapBuffers: the frame posted, then the wait for the page (blocking: the worker never runs its event loop). */
   #swap(dpy: number, id: number): number {
     const p = this.#post(dpy, id);
