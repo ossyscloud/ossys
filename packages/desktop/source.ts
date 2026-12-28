@@ -62,6 +62,10 @@ const HOLDS: Record<string, string> = {
   "ossys-agpl": "MuPDF and Ghostscript",
   "ossys-iconsets": "the Elementary icon set",
   "ossys-riscos": "the RISC OS personality",
+  "ossys-bbc": "the BBC Micro personality",
+  "ossys-dos": "DOSBox Staging, for the MS-DOS personality",
+  "ossys-office": "LibreOffice",
+  "ossys-graphics": "Inkscape and GIMP",
   "ossys-linux": "the recipe for Linux's system files (Debian's packages)",
 };
 

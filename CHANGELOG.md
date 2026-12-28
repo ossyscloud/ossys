@@ -8,6 +8,10 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+## 1.5 (28 December 2026)
+
+### 1.5.0 (28 December 2026)
+
 - Starting OSSys after an update no longer fails now and then in Chrome, Edge and other browsers made from Chromium ("the kernel did not answer within 10s"), nor waits five seconds. The first start on the new version takes about a second longer than others.
 - The volume control and the other icon bar applets appear sooner after the desktop, most of all the first time OSSys is opened in Firefox (about a second sooner there).
 - ScummVM copes with damaged MP3 files: its MP3 decoder checks the lengths a file claims before it reads.
