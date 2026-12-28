@@ -280,8 +280,9 @@ test("Modern: the desktop is up before any applet is started, and the theme was 
 test("Classic: no applets but Volume, and one workspace; iconising goes to the pinboard as before", async ({ page }) => {
   await boot(page, []);
   const term = await openTerminal(page);
-  // (Volume is started when the Filer has set up every directory of Apps, a step each: some seconds in Firefox, and more
-  // with each optional directory. Any other applet would be started with it, so the count is taken after it has come.)
+  // (Volume is started when the Filer has set up Apps and its Utilities, two steps of its set-up: a second or two in
+  // Firefox on a first visit, as a test's is. Any other applet the bar lists would be started with it, or when the
+  // other directories are set up, so the count is taken some seconds after it has come.)
   await expect(volume(page)).toHaveCount(1, { timeout: 60_000 });
   await page.waitForTimeout(3000);
   await expect(page.locator("#iconbar .applet")).toHaveCount(1);

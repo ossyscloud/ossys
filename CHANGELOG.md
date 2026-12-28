@@ -8,6 +8,9 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- The volume control and the other icon bar applets appear sooner after the desktop, most of all the first time OSSys is opened in Firefox (about a second sooner there).
+- ScummVM copes with damaged MP3 files: its MP3 decoder checks the lengths a file claims before it reads.
+- WebDog: an experimental setting has video decoded by the decoder of the browser OSSys runs in. It is off unless you turn it on, with the line `experimental_browser_video_decoder:1` in `~/.webdog/Choices`; WebDog's home page says more.
 - A BBC Micro costs the computer about a quarter of the work it did: the 6502 code it runs most is translated as it runs (Configure ▸ BBC Micro can turn that off), and the picture is drawn in runs.
 - Doom's window can be made any size: the picture is scaled by the desktop, and the game uses less of the processor.
 - A directory viewer opens tall enough to show everything in it, where the screen has room: Apps needs no scrolling.

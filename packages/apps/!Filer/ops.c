@@ -939,11 +939,12 @@ void keep_bar_places(void) {
   free(listed);
 }
 
-void keep_bar(void) {
-  char *listed = keep(option(BAR_LAYOUT)), *entries[BAR_MOST];
+/* The applets among the layout's entries: each one listed whose service is declared is started, unless it runs or the
+   user started it by hand, and (`stop`) each one running that is not listed is stopped. `spoken`: the entries a
+   declared service speaks for. */
+static void bar_applets(char *const entries[], int wanted, bool spoken[], bool stop) {
   char *starts[BAR_MOST], *stops[BAR_MOST];
-  bool spoken[BAR_MOST] = { false };
-  int wanted = bar_entries(listed, entries), starting = 0, stopping = 0;
+  int starting = 0, stopping = 0;
   /* (What the lists hold lasts only until the next call: what is to be done is noted first.) */
   ossys_system_service_info_list_t declared = { NULL, 0 };
   ossys_kernel_process_info_list_t running = { NULL, 0 };
@@ -963,10 +964,29 @@ void keep_bar(void) {
     if (!applet) continue;
     for (uint32_t k = 0; k < running.len; k++) if (!strcmp(running.items[k].name, s->name)) by_hand = !runs;
     if (on_bar && !runs && !by_hand && starting < BAR_MOST) starts[starting++] = keep(s->name);
-    if (!on_bar && runs && stopping < BAR_MOST) stops[stopping++] = keep(s->name);
+    if (stop && !on_bar && runs && stopping < BAR_MOST) stops[stopping++] = keep(s->name);
   }
   for (int i = 0; i < stopping; i++) { ossys_system_service_admin_stop(admin, stops[i], NULL); free(stops[i]); }
   for (int i = 0; i < starting; i++) { ossys_system_service_admin_start(admin, starts[i], NULL); free(starts[i]); }
+}
+
+/* At the start, as soon as the applications of /apps and /apps/Utilities are set up (the system's applets are there, and
+   their services declared by then): the listed applets are started without waiting for the other directories of /apps,
+   each a step of the set-up and, on a first visit, a fetch for each file read. Nothing else of keep_bar is done: no
+   applet is stopped and no launcher made, which the whole set-up comes before (an application's !Boot names its
+   launcher and may declare its service). keep_bar follows when the set-up is done, and finds these running. */
+void start_bar_applets(void) {
+  char *listed = keep(option(BAR_LAYOUT)), *entries[BAR_MOST];
+  bool spoken[BAR_MOST] = { false };
+  bar_applets(entries, bar_entries(listed, entries), spoken, false);
+  free(listed);
+}
+
+void keep_bar(void) {
+  char *listed = keep(option(BAR_LAYOUT)), *entries[BAR_MOST];
+  bool spoken[BAR_MOST] = { false };
+  int wanted = bar_entries(listed, entries);
+  bar_applets(entries, wanted, spoken, true);
   /* Launchers: gone with their entries, made for the entries that are new. */
   for (int i = launchers_len - 1; i >= 0; i--) {
     bool still = false;

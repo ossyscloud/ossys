@@ -151,6 +151,9 @@ void open_file(const char *path, bool as_text);
 void open_path(const char *path, bool directory, bool shift, uint32_t from);
 /* The icon bar's layout, acted on: applets started and stopped, launchers made and taken away. */
 void keep_bar(void);
+/* Only the listed applets whose services are declared, started: at the start, once Utilities is set up, before the other
+   directories of Apps (none stopped, no launcher made: keep_bar does the whole when the set-up is done). */
+void start_bar_applets(void);
 /* Only the Filer's own icons and the directories they open, as the layout lists them: at the start, so that a click
    on one before the rest of keep_bar has been done (after the applications' set-up) opens what it should. */
 void keep_bar_places(void);

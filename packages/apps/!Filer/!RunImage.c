@@ -186,6 +186,9 @@ static bool setup_next(void) {
       if (list_shown(sub, &inner)) { boot_apps_in(sub, &inner); entries_free(&inner); }
       free(sub);
       did = true;
+      /* (The bar's applets as soon as their services are declared, which Utilities' are now: the directories still to
+         come, more of them with each optional component, do not hold them back. ops.c.) */
+      if (setup_pass == 0) start_bar_applets();
     }
     if (!did) { entries_free(&setup_apps); setup_step = 2; }
   } else {
