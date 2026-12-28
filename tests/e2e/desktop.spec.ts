@@ -1067,8 +1067,16 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     // The next start offers it once /home is connected (the browser connects again by itself).
     // The card covers the desktop from the moment it would first be shown (this browser noted at Suspend that sessions
     // are kept), saying that it waits for /home, until the Filer lists what is kept.
+    // (Home may be connected a moment later, so what the card says is noted as it changes.)
+    await page.addInitScript(() => {
+      const said: string[] = (window as unknown as { cardSaid: string[] }).cardSaid = [];
+      new MutationObserver(() => {
+        const now = document.querySelector("#sessions .details")?.textContent;
+        if (now && now !== said.at(-1)) said.push(now);
+      }).observe(document, { childList: true, subtree: true });
+    });
     await page.reload();
-    await expect(chooser).toContainText("Waiting for your home to be connected", { timeout: 60_000 });
+    await expect.poll(() => page.evaluate(() => (window as unknown as { cardSaid: string[] }).cardSaid[0]), { timeout: 60_000 }).toContain("Waiting for your home to be connected");
     await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 60_000 });
     const listed = chooser.locator(".list li");
     await expect(listed).toHaveCount(2, { timeout: 60_000 });
