@@ -122,7 +122,9 @@ test("Files has a Free space display; Configure's Zoom (Look and feel) magnifies
   await bar(page, "Files").click({ button: "right" });
   await page.locator('.menu .entry[data-text="Free..."]').click();
   const free = titled(page, "table", /^Free space$/);
-  await expect(free.locator(".window-text")).toHaveText(/RAM discs \(emptied by a reload\)\nramfs used {2}\d+K\ntmpfs used {2}\d+K/);
+  // (Asked of the Filer as soon as the desktop is up, while it is still at its own start: on a quiet machine the
+  // window is there in a tenth of a second, beside 24 busy threads and three other Firefoxes after 5.4 to 6.5 s.)
+  await expect(free.locator(".window-text")).toHaveText(/RAM discs \(emptied by a reload\)\nramfs used {2}\d+K\ntmpfs used {2}\d+K/, { timeout: 30_000 });
   await free.locator(".close").click();
 
   await runApp(page, "!Configure");
@@ -135,10 +137,17 @@ test("Files has a Free space display; Configure's Zoom (Look and feel) magnifies
   await expect.poll(zoom).toBe("1.25");
   await pane.locator('button[data-name="cancel"]').click();
   await expect.poll(zoom).toBe("1");
+  await expect(pane).toHaveCount(0);
   await item(config, "Look and feel").dblclick();
   await pickFrom(pane.locator('select[data-name="display.scale"]'), "150%");
+  // (Seen as it is chosen, so before Set is pressed: the pane is moved to stay on the magnified screen, and a press
+  // begun before that would miss the button. Set has been acted on when the pane has gone, some tens of milliseconds
+  // after the press; until then the pane lies over the Configuration window's title bar, and a drag begun there would
+  // be a press on the pane. The test once waited for the zoom after Set, which was there already, so for nothing.)
+  await expect.poll(zoom).toBe("1.5");
   await pane.locator('button[data-name="set"]').click();
-  await expect.poll(() => page.locator("#desktop").evaluate((d) => d.style.zoom)).toBe("1.5");
+  await expect(pane).toHaveCount(0);
+  expect(await zoom()).toBe("1.5");
   // A window dragged by its title bar moves as far as the pointer does.
   const before = (await config.boundingBox())!;
   const title = (await config.locator(".titlebar .title").boundingBox())!;
@@ -152,8 +161,11 @@ test("Files has a Free space display; Configure's Zoom (Look and feel) magnifies
   // Back to life size (the option is kept between sessions, so put it back).
   await item(config, "Look and feel").dblclick();
   await pane.locator('button[data-name="default"]').click();
+  // (Default sets the pane out again and then shows its values at once: Set is pressed when that is done.)
+  await expect.poll(zoom).toBe("1");
   await pane.locator('button[data-name="set"]').click();
-  await expect.poll(() => page.locator("#desktop").evaluate((d) => d.style.zoom)).toBe("1");
+  await expect(pane).toHaveCount(0);
+  expect(await zoom()).toBe("1");
 });
 
 test("the backdrop is a texture, a picture or a plain colour, chosen in Configure's Pinboard pane", async ({ page }) => {

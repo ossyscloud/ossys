@@ -131,6 +131,12 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
   const v6 = (last: number) => Uint8Array.of(0xfd, 0, 0, 9, ...new Uint8Array(11), last);
   let config: TunnelTunnelConfig;
   const resolves = () => relay.received.filter((f) => f.op === 0x08).length;
+  /**
+   * How many lines of the log have `text`. Net is a module in a worker of its own: a call's answer comes back by the
+   * call ring and what it logged by a message, so a line may arrive after the answer it goes with (on a busy machine
+   * it does). A line that is expected is waited for (`expect.poll`), never looked for once.
+   */
+  const logged = (text: string | RegExp) => s.host.logs.filter((l) => (typeof text === "string" ? l.includes(text) : text.test(l))).length;
 
   beforeAll(async () => {
     relay = new FakeRelay();
@@ -284,7 +290,7 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
     expect(await s.run("/bin/tunneltest echo fd00:9::1 7 10", 30_000)).toMatch(/^echo: connect: Network unreachable/);
     expect(peer.seen.destinations6.size).toBe(1);
     expect([resolves() - asked, peer.seen.questions.length - questions]).toEqual([0, 0]);
-    expect(s.host.logs.some((l) => /10\.9\.0\.1 is in the tunnel's AllowedIPs, and the tunnel is not working/.test(l))).toBe(true);
+    await expect.poll(() => logged(/10\.9\.0\.1 is in the tunnel's AllowedIPs, and the tunnel is not working/)).toBeGreaterThan(0);
     // A program's HTTP request there is refused at once too, before the service that would make it is asked.
     expect([await get("http://10.9.0.1/"), carrierPid(), peer.seen.requests.length]).toEqual([{ ok: false, error: "network-unreachable" }, undefined, 0]);
     peer.silent = false;
@@ -293,6 +299,8 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
 
   it("with AllowedIPs 0.0.0.0/0 carries everything but the machine's own addresses", async () => {
     peer.exit = true;
+    // (Counted from here, so that the test may be run again: the log and the peer's record are the whole file's.)
+    const REFUSED6 = "IPv6 destinations are refused while the tunnel is on", refused6 = logged(REFUSED6), requests = peer.seen.requests.length;
     expect(await tunnel.setConfigAsync({ ...config, dns: [], allowedIps: [{ ip: v4("0.0.0.0"), bits: 0 }, { ip: new Uint8Array(16), bits: 0 }] })).toEqual({ ok: true, value: undefined });
     expect(await s.run("/bin/tunneltest echo 192.0.2.10 7 100000", 30_000)).toMatch(/^echo ok 100000 /);
     expect(await s.run("/bin/tunneltest udp 198.51.100.7 7", 30_000)).toMatch(/^udp echo ok \d+ us from 198\.51\.100\.7:7\n/);
@@ -305,10 +313,10 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
     if (!udp6.ok) throw new Error(udp6.error);
     const to6 = { ip: Uint8Array.of(0x20, 1, 0xd, 0xb8, ...new Uint8Array(11), 1), port: 7 };
     for (let i = 0; i < 2; i++) expect(await udp6.value.sendToAsync(Uint8Array.of(1), to6, false)).toEqual({ ok: false, error: "network-unreachable" });
-    expect(s.host.logs.filter((l) => l.includes("IPv6 destinations are refused while the tunnel is on")).length).toBe(1);
+    await expect.poll(() => logged(REFUSED6) - refused6).toBe(1);
     const tcp = opens();
     expect(await get("http://[2001:db8::1]/")).toEqual({ ok: false, error: "network-unreachable" });
-    expect(s.host.logs.some((l) => l.includes("a program's HTTP request to [2001:db8::1], made through the tunnel, failed: "))).toBe(true);
+    await expect.poll(() => logged("a program's HTTP request to [2001:db8::1], made through the tunnel, failed: ")).toBeGreaterThan(0);
     // Programs' HTTP requests go through the tunnel, made by the service Carrier (ADR 0143): the peer answers them, and
     // the relay is asked for no TCP connection. What a browser's fetch hid is seen (Set-Cookie), gzip is decoded, and no
     // cookie, Origin or Referer is sent.
@@ -322,7 +330,7 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
     expect(await answer(await get("http://192.0.2.10/big"))).toMatchObject({ body: "b".repeat(300_000) });
     expect(await answer(await get("http://192.0.2.10/head", { method: "HEAD" }))).toMatchObject({ status: 200, body: "" });
     // The connection to a server is kept for the requests that follow: four requests, one connection.
-    expect(new Set(peer.seen.requests.map((r) => r.split(" ")[0])).size).toBe(1);
+    expect(new Set(peer.seen.requests.slice(requests).map((r) => r.split(" ")[0])).size).toBe(1);
     // An upload (create-upload, written in pieces) is sent whole, with no Content-Type of the service's own.
     const up = await net.createUploadAsync();
     if (!up.ok) throw new Error(up.error);
@@ -335,7 +343,7 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
     const before = peer.seen.requests.length;
     expect(await get("http://192.0.2.10/redirect?to=http://[2001:db8::2]/away")).toEqual({ ok: false, error: "network-unreachable" });
     expect(peer.seen.requests.slice(before).map((r) => r.split(" ")[2])).toEqual(["/redirect?to=http://[2001:db8::2]/away"]);
-    expect(s.host.logs.filter((l) => l.includes("IPv6 destinations are refused while the tunnel is on")).length).toBe(1);
+    expect(logged(REFUSED6) - refused6).toBe(1);
     // A server that never answers: the caller's timeout gives the request up.
     expect(await get("http://192.0.2.10/never", { timeoutMs: 500 })).toEqual({ ok: false, error: "timed-out" });
     expect(await answer(await get("http://192.0.2.10/after"))).toMatchObject({ status: 200 });

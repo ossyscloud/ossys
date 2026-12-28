@@ -168,7 +168,7 @@ Source code page; a recipe missing from it stops that recipe.
     ncurses-progs     X11-style (MIT)
     ninja             Apache-2.0
     npm               Artistic-2.0; bundled packages their own
-    numpy             BSD-3-Clause; bundled: their own; Cython, used only while building: Apache-2.0
+    numpy             BSD-3-Clause; bundled: their own; Cython, used only while building: Apache-2.0; liblazyblas.so, which loads OpenBLAS for it: BSD-3-Clause (OSSys's own); changed by the recipe
     openblas          BSD-3-Clause; LAPACK in it: BSD-3-Clause-style (its LICENSE.LAPACK); changed by the recipe
     openmp            Apache-2.0 WITH LLVM-exception
     openssh           OpenSSH (BSD-style)

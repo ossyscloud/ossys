@@ -3854,18 +3854,30 @@ test("Configure ▸ System lists the personalities, POSIX always on; one turned 
   await expect(row("pers-on", /^POSIX programs \(1\.5\.0\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
   await expect(pane.locator('input[data-name="pers-off"]')).toHaveCount(0);
   await expect(disable).toBeDisabled();
+  const enabled = pane.locator("fieldset.control.radio").first();
+  // A row clicked is answered by the pane's owner, which sets the form's controls out again some tens of milliseconds
+  // later: the lists are new elements then. `answered` waits for that, by a mark on the list that was there. Without
+  // it the test went on before the answer to the click on POSIX's row (Disable is greyed before as after, so that
+  // waited for nothing), and the answer arrived about when the list was scrolled: locator.evaluate finds its element,
+  // then runs on it, in two steps, and scrolling a list that has just left the page does nothing (read back as 0).
+  const answered = async (click: () => Promise<void>) => {
+    await enabled.evaluate((el) => { el.dataset.before = "click"; });
+    await click();
+    await expect(pane.locator("fieldset.control.radio[data-before]")).toHaveCount(0);
+  };
   // (The Terminal may lie over the pane: its controls are worked where they are.)
-  await row("pers-on", /^POSIX programs/).dispatchEvent("click");
+  await answered(() => row("pers-on", /^POSIX programs/).dispatchEvent("click"));
+  await expect(row("pers-on", /^POSIX programs/)).toBeChecked();
   await expect(disable).toBeDisabled();
   // (A list scrolled down stays where it is when a row is clicked and the form's controls are made again.)
   // (As a constructed style sheet: the page's policy allows no inline <style>.)
   await page.evaluate((css) => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; },
     ".form-body .side-by-side > fieldset.control.radio { max-height: 2.5em !important; min-height: 0 !important; }");
-  const enabled = pane.locator("fieldset.control.radio").first();
   // (Laid out, and overflowing the small height, before it is scrolled.)
   await expect.poll(() => enabled.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(12);
   await enabled.evaluate((el) => { el.scrollTop = 12; });
-  await row("pers-on", /^Node\.js programs/).dispatchEvent("click");
+  expect(await enabled.evaluate((el) => el.scrollTop)).toBe(12);
+  await answered(() => row("pers-on", /^Node\.js programs/).dispatchEvent("click"));
   await expect(disable).toBeEnabled();
   expect(await enabled.evaluate((el) => el.scrollTop)).toBe(12);
   await disable.dispatchEvent("click");
