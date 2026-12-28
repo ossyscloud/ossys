@@ -11,6 +11,7 @@ import { KERNEL_RELEASE, type Stub } from "@ossys/abi/process";
 import { ALL_SECTIONS, futexWait, SECTION, ThreadGroup, type SavedGroup, type ThreadImage } from "./threads.ts";
 import type { Linker, SavedLinker } from "./dylink.ts";
 import type { SavedSurface, Surfaces, SurfaceHost } from "./surfaces.ts";
+import type { Vdec } from "./vdec.ts";
 import { SharedRegions } from "./shared.ts";
 import type { LoadedCode, SavedCode } from "./code.ts";
 import { caughtCalls, freezeFunction, freezeList, inCatch, stackWhy, wasmFrames, wideParams } from "./freeze.ts";
@@ -131,6 +132,8 @@ export interface PosixOptions {
   code?: typeof LoadedCode;
   /** The entry by which a program can be suspended (jspi.ts), loaded by the worker with OpenGL ES. */
   jspi?: typeof import("./jspi.ts");
+  /** The browser's video decoder (vdec.ts) and its helper's control block: only for a program that imports `vdec` and was started with OSSYS_WEBCODECS=1, where the browser has one. */
+  vdec?: { part: typeof Vdec; ctl: SharedArrayBuffer };
   /** ptrace (ptrace.ts): its object is made at the start for a program that imports it (`tracer`) or is started traced, and otherwise when a tracer attaches; and the stop points of one loaded with them (stops.ts). */
   trace?: typeof Ptrace;
   tracer?: boolean;
@@ -1592,6 +1595,8 @@ export class Posix {
         ...this.#surfaces?.imports(),
         // Shared regions (packages/c/include/ossys/shared.h): reading, writing and atomics, no kernel call.
         ...this.#regions.imports(),
+        // The browser's video decoder (packages/c/include/ossys/vdec.h; vdec.ts): not there unless the program was started for it.
+        vdec: this.#o.vdec ? new this.#o.vdec.part({ ctl: this.#o.vdec.ctl, memory: () => this.#memory.buffer, wait: (on, index, value, ms) => meteredWaitOn(this.#o.meter ?? this.#o.signals, on, index, value, ms) }).call : () => -E.NOSYS,
         // Code the program generates and loads (packages/c/include/ossys/code.h; code.ts).
         ...this.#code?.imports(),
         ...(this.#code ? { code_error: (buf: number, len: number) => this.#putString(this.#code!.error, buf, len) } : {}),
@@ -7665,7 +7670,7 @@ export class Posix {
     const zero = { fn: 0, arg: 0, tp: 0, tls: 0, sp: 0, ptid: 0, ctid: 0 };
     for (const t of frozen.threads ?? []) {
       const slot = t.frozen.thread!.slot;
-      this.#o.sendThread!({ memory: this.#memory, group: g.sab, slot, mask: g.mask(slot), start: zero, thaw: t, asleep: this.#asleep, ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}) });
+      this.#o.sendThread!({ memory: this.#memory, group: g.sab, slot, mask: g.mask(slot), start: zero, thaw: t, asleep: this.#asleep, ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}), ...(this.#o.vdec ? { vdec: this.#o.vdec.ctl } : {}) });
       const r = this.#o.process.startThread();
       if (!r.ok) throw new Error(`a thread could not be started again (${r.error})`);
     }
@@ -7683,7 +7688,7 @@ export class Posix {
     const slot = g.reserve(this.#blocked, this.#blockedHigh);
     g.unlock();
     if (slot < 0) return -E.AGAIN;
-    this.#o.sendThread({ memory: this.#memory, group: g.sab, slot, mask: [this.#blocked, this.#blockedHigh], start, ...(this.#asleep ? { asleep: this.#asleep } : {}), ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}) });
+    this.#o.sendThread({ memory: this.#memory, group: g.sab, slot, mask: [this.#blocked, this.#blockedHigh], start, ...(this.#asleep ? { asleep: this.#asleep } : {}), ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}), ...(this.#o.vdec ? { vdec: this.#o.vdec.ctl } : {}) });
     const r = this.#o.process.startThread();
     if (!r.ok) { g.release(slot); return -E.AGAIN; }
     g.name(slot, r.value);

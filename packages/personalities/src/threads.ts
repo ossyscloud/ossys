@@ -374,6 +374,8 @@ export interface ThreadImage {
   dl?: SavedLinker;
   /** The time the process has spent frozen that the monotonic clock did not count (ms), which CLOCK_BOOTTIME adds. */
   asleep?: number;
+  /** The control block of the helper that owns the process's video decoders (vdec.ts), where it has one. */
+  vdec?: SharedArrayBuffer;
 }
 
 /**
