@@ -5,6 +5,12 @@
 # portable C paths only (no SIMD), no threads (PIXMAN_NO_TLS: its per-thread caches are plain
 # statics, as the X server is single-threaded). Installed under .cache/ports/dev; nothing of it goes in
 # the image. pixman chooses its implementation in a constructor, as meson configures it.
+#
+# The flavour for programs with threads (OSSYS_PORT_THREADS=1) keeps those caches a thread each (TLS, as meson
+# finds it where there are threads): a program that draws from several threads at once (Inkscape's canvas, a
+# thread for each processor) otherwise shares pixman's cache of fast paths with no lock, and a thread that finds
+# its entry while another moves the entries takes a drawing routine meant for other kinds of picture, which reads
+# a colour as an address (28 Dec 2026: the page crashing in Chromium once in five starts on 24 processors).
 source "$(dirname "$0")/../lib.sh"
 source "$(port xorgproto)/x11.sh"
 x_stamp pixman "$x11/x11.sh" && exit 0
@@ -28,10 +34,10 @@ cat > pixman-config.h <<'H'
 #define HAVE_FENV_H 1
 #define HAVE_UNISTD_H 1
 #define HAVE_BUILTIN_CLZ 1
-#define PIXMAN_NO_TLS 1
 #define TOOLCHAIN_SUPPORTS_ATTRIBUTE_CONSTRUCTOR 1
 #define TOOLCHAIN_SUPPORTS_ATTRIBUTE_DESTRUCTOR 1
 H
+if [ -n "$xflavour" ]; then echo '#define TLS __thread' >> pixman-config.h; else echo '#define PIXMAN_NO_TLS 1' >> pixman-config.h; fi
 files=(pixman.c pixman-access.c pixman-access-accessors.c pixman-arm.c pixman-bits-image.c pixman-combine32.c
   pixman-combine-float.c pixman-conical-gradient.c pixman-edge.c pixman-edge-accessors.c pixman-fast-path.c
   pixman-filter.c pixman-glyph.c pixman-general.c pixman-gradient-walker.c pixman-image.c pixman-implementation.c

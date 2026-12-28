@@ -8,6 +8,7 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- A BBC Micro costs the computer about a quarter of the work it did: the 6502 code it runs most is translated as it runs (Configure ▸ BBC Micro can turn that off), and the picture is drawn in runs.
 - Doom's window can be made any size: the picture is scaled by the desktop, and the game uses less of the processor.
 - A directory viewer opens tall enough to show everything in it, where the screen has room: Apps needs no scrolling.
 - A debugger for C programs: `debug`. In the Terminal, `debug ./prog` stops a program built with `-g` at a line or a function, steps by lines, and shows the call stack and variables. The help page "debug: stepping through a C program" says how.
