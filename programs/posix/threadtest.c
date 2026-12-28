@@ -3,8 +3,9 @@
    `ossys-cc -pthread` (the first line says so to scripts/build-programs.sh). Its argument is a
    scratch directory; `threadtest spin MS` keeps two threads busy for MS milliseconds (for the
    task list's figures), `threadtest child` is what a thread execs, `threadtest tasks` looks at
-   /proc/self/task and thread names and waits on an epoll another thread changes, and
-   `threadtest named MS` keeps two named threads for MS milliseconds (for ps -L and top -H). */
+   /proc/self/task and thread names and waits on an epoll another thread changes,
+   `threadtest named MS` keeps two named threads for MS milliseconds (for ps -L and top -H), and
+   `threadtest trap FILE` has a thread trap once standard error is FILE. */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -473,8 +474,31 @@ static int named_mode(long ms) {
     return 0;
 }
 
+/* ---- A thread that traps, after standard error has gone elsewhere ----------------------------- */
+
+static void *trapper(void *arg) {
+    (void)arg;
+    __builtin_trap();
+    return 0;
+}
+
+/* `threadtest trap FILE`: standard error is made FILE (the descriptor the program was started with is let go),
+   a child is started and not waited for (what stands for it takes the number let go), and a thread traps: what
+   went wrong is said in FILE. (It was said to the descriptor the program started with, by then another thing.) */
+static int trap_mode(const char *file, char *self) {
+    int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    pid_t pid;
+    char *child[] = { self, "named", "3000", 0 };
+    pthread_t t;
+    if (fd < 0 || dup2(fd, 2) < 0 || close(fd) || posix_spawn(&pid, self, 0, 0, child, 0)) return 1;
+    pthread_create(&t, 0, trapper, 0);
+    pthread_join(t, 0);
+    return 2;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "child")) return 7;
+    if (argc > 2 && !strcmp(argv[1], "trap")) return trap_mode(argv[2], argv[0]);
     if (argc > 1 && !strcmp(argv[1], "dsp")) return dsp_mode();
     if (argc > 2 && !strcmp(argv[1], "spin")) { spin_mode(atol(argv[2])); return 0; }
     if (argc > 1 && !strcmp(argv[1], "tasks")) return tasks_mode();

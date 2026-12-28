@@ -1866,6 +1866,14 @@ export class Posix {
     return true;
   }
 
+  /** Writes to the program's standard error as it is now (descriptor 2), for a failure its worker reports. False if it has none. */
+  complain(line: Uint8Array): boolean {
+    const desc = this.#fds.get(2)?.file.desc;
+    if (!desc) return false;
+    try { desc.write(line); } catch { /* (ending anyway) */ }
+    return true;
+  }
+
   #suspend(why: Suspension): number {
     const x = this.#exports as unknown as Partial<AsyncifyExports>;
     // (A wait-path build has Asyncify on its waits' functions alone, its section ossys.freeze says so:

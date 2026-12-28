@@ -114,6 +114,16 @@ describe("threads", () => {
     await host.waitFor("spun\n*");
     await expect.poll(() => workers(), { timeout: 5000 }).toBe(0);
   }, 30_000);
+
+  it("a thread that traps says so on the standard error the program has then, not the one it started with", async () => {
+    // (That one is let go, and its handle's number is a child's by then: the report once failed on it, "wrong-type: handle 3
+    // is ossys:kernel/process", and what had gone wrong was never said.)
+    const out = await run("/bin/threadtest trap /tmp/trapped", 20_000);
+    expect(out).not.toContain("wrong-type");
+    expect(await run("type /tmp/trapped")).toMatch(/threadtest: unreachable/);
+    await expect.poll(() => kernel.processes().length, { timeout: 10_000 }).toBe(0);
+    await expect.poll(() => workers(), { timeout: 5000 }).toBe(0);
+  }, 40_000);
 });
 
 describe("the system's own figures", () => {
