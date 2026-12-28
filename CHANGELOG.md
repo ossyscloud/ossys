@@ -8,9 +8,11 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
-- A theme such as Frost is no longer refused at the start ("it hides a box window's mark") when suspended sessions are waiting to be resumed.
-
 ## 1.5 (28 December 2026)
+
+### 1.5.1 (29 December 2026)
+
+- A theme such as Frost is no longer refused at the start ("it hides a box window's mark") when suspended sessions are waiting to be resumed.
 
 ### 1.5.0 (28 December 2026)
 
