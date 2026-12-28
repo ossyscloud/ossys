@@ -357,6 +357,22 @@ ossys-owner { display: none !important; }
   await expect(term.locator(".titlebar")).toBeVisible();
 });
 
+test("the card of suspended sessions over the desktop at the start is not taken for the theme hiding a window's mark", async ({ page }) => {
+  const said: string[] = [];
+  page.on("console", (m) => { if (/^theme /.test(m.text())) said.push(m.text()); });
+  await page.addInitScript(() => {
+    localStorage.setItem("ossys-sessions", "1");
+    localStorage.setItem("ossys-options", JSON.stringify([["desktop.theme", "Frost"]]));
+    const seen = window as unknown as { cardSeen: boolean };
+    new MutationObserver(() => { if (document.querySelector("#sessions .card, #sessions .details")) seen.cardSeen = true; }).observe(document, { childList: true, subtree: true });
+  });
+  await boot(page);
+  await expect(page.locator("#desktop")).toHaveAttribute("data-theme", "Frost", { timeout: 30_000 });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { cardSeen?: boolean }).cardSeen), { timeout: 30_000 }).toBe(true);
+  await page.waitForTimeout(3000);
+  expect(said).toEqual([]);
+});
+
 // ADR 0135: every bundled theme is used whole with whose each window is shown, at any zoom the user picks: none loses a
 // rule to the cleaner (the rules against singling windows out or writing text among them), and none fails the probe.
 test("every bundled theme keeps all its rules and shows the owner mark, at 75%, 100% and 150%", async ({ page }) => {

@@ -149,6 +149,9 @@ export function drawOwner(host: HTMLElement, o: Owner | null): void {
 /** Whether a host is a ring (the frame a system window asking a secret has). */
 export const isRing = (host: Element): boolean => places.get(host) === "ring";
 
+/** The page's own layers, which may lie over the windows. */
+const LAYERS = ".menu, #notices, #notice-history, #switcher, #busy, #signed-out, #saving, #sessions";
+
 /**
  * Whether marks can be seen under the theme in effect: probe windows of each kind, with a title bar as every window has,
  * and each class a program can give one, are made at the top left of the windows' room above everything, measured and
@@ -188,10 +191,10 @@ export function marksSurvive(room: HTMLElement, scale = 1): string | null | unde
       for (const [other] of probes) other.style.setProperty("display", other === win ? "grid" : "none", "important");
       const r = host.getBoundingClientRect(), g = ring.getBoundingClientRect(), w = win.getBoundingClientRect();
       const seen = (el: HTMLElement) => (el as HTMLElement & { checkVisibility?(o: object): boolean }).checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true;
-      const atTop = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      // (One of the page's own layers over the place, a menu left open, says nothing of the theme.)
-      const overlaid = atTop !== host && atTop !== null && !win.contains(atTop) && atTop.closest(".menu, #notices, #notice-history, #switcher, #busy, #signed-out, #saving") !== null;
-      if (r.width < 8 * scale || r.height < 8 * scale || !seen(host) || (atTop !== host && !overlaid)) { failed = `a ${what} window's mark`; break; }
+      // (Looked for beneath the page's own layers, a menu left open or the card of suspended sessions, which covers the
+      // desktop at the start: they say nothing of the theme.)
+      const atTop = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find((el) => win.contains(el) || !el.closest(LAYERS));
+      if (r.width < 8 * scale || r.height < 8 * scale || !seen(host) || atTop !== host) { failed = `a ${what} window's mark`; break; }
       if (g.width < w.width || g.height < w.height || !seen(ring)) { failed = `a ${what} window's frame`; break; }
     }
   } finally {
