@@ -111,6 +111,7 @@ Source code page; a recipe missing from it stops that recipe.
     expat             MIT
     ffmpeg            LGPL-2.1-or-later
     file              BSD-2-Clause
+    flac              BSD-3-Clause
     fonts-noto        OFL-1.1
     freetype          FTL OR GPL-2.0-or-later
     gles              BSD-3-Clause (OSSys's); Khronos headers Apache-2.0 and MIT

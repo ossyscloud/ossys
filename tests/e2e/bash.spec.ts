@@ -394,6 +394,30 @@ test("multiprocessing's Value and Array are shared, also with a process started 
   await expect(consoleText(page)).toHaveText(/\n3 \[0, 9, 0\] 14\nuser@ossys:~\$ $/, { timeout: 30_000 });
 });
 
+test("a killed process does no more: one that was computing writes nothing to a shared region after the kill, and one asleep there is not woken", async ({ page }) => {
+  await boot(page);
+  // Chromium lets a worker that never returns to its event loop run on for two seconds after terminate(): the kernel
+  // marks its call buffer, and the worker stops itself at its next wait or shared access (ring.ts, ENDED).
+  const lines = [
+    "import os, time",
+    "from ossys.shared import Region",
+    "r = Region(16)",
+    "def child(asleep):",
+    "    pid = os.fork()",
+    "    if pid: return pid",
+    "    while asleep and r.load(8) == 0: r.wait(8, 0)",
+    "    while True: r.add(0 if asleep else 4, 1)",
+    "pids = [child(True), child(False)]",
+    "time.sleep(0.3)",
+    "for p in pids: os.kill(p, 9); os.waitpid(p, 0)",
+    "r.store(8, 1); r.wake(8); time.sleep(0.05); was = (r.load(0), r.load(4))",
+    "time.sleep(0.5); print(was[0], was[1] > 0, (r.load(0), r.load(4)) == was)",
+  ];
+  await page.keyboard.type(`printf '%s\\n' ${lines.map((l) => `"${l}"`).join(" ")} > kill.py && python kill.py`);
+  await page.keyboard.press("Enter");
+  await expect(consoleText(page)).toHaveText(/\n0 True True\nuser@ossys:~\$ $/, { timeout: 30_000 });
+});
+
 test("a C++ program with exceptions runs: thrown and caught across frames, destructors run, after a fork", async ({ page }) => {
   await boot(page);
   // The exceptions test of the C++ runtime (toolchains/ports/libcxx/test/except.cpp), as the

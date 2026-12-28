@@ -22,6 +22,34 @@ const HEADER_WORDS = 8;
 export const CPU_WORD = 6;
 export const RUN_WORD = 7;
 
+// ---- A worker whose process has ended --------------------------------------------------------
+//
+// terminate() does not stop a worker at once everywhere: Chromium lets one that never returns to its event loop (a
+// program computing, or asleep in Atomics.wait) run on for two seconds before it is stopped by force, and one asleep
+// may be woken in that time. The kernel answers no call of a process that has ended, but what needs no call would
+// still be done: a word of a shared region written, a lock there taken by a program that is no more. So the kernel
+// sets ENDED in word 4 of the buffer of a worker it has stopped (bit 8, SIGKILL's, which no process is ever sent), and
+// a worker that sees it sleeps until it is stopped: after every wait below, and before every access to a shared
+// region (the personality's shared.ts). A program that only computes still has its processor until Chromium ends it.
+
+export const ENDED = 1 << 8;
+/** The header of this worker's own call buffer (startCpuTime). */
+let own: Int32Array | undefined;
+/** Whether the kernel has ended the process (or the thread) whose call buffer's header this is. */
+const ended = (header: Int32Array | undefined): boolean => header !== undefined && header.length > 4 && (Atomics.load(header, 4) & ENDED) !== 0;
+/** Returns only in a worker whose process has not ended (after a wait: `header` is the buffer the wait was metered in). */
+export function stopIfEnded(header?: Int32Array): void {
+  if (ended(own) || (header !== own && ended(header))) for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+}
+/**
+ * The same before an access to a shared region, which a program may make millions of times a second: a plain read of
+ * the word (the mark is set once and never cleared, so a read that is late by an access loses nothing), 4 ns less
+ * than the atomic one on an access of 50.
+ */
+export function stopIfEndedAtAccess(): void {
+  if (own !== undefined && (own[4]! & ENDED) !== 0) stopIfEnded();
+}
+
 // ---- Processor time -------------------------------------------------------------------------
 //
 // A browser has no clock that says how long a thread has had the processor. But a process is
@@ -60,6 +88,7 @@ export function runStamp(now = performance.now()): number {
  * part of it is waiting, and they cannot be told apart.
  */
 export function startCpuTime(header: Int32Array, micros: number): void {
+  own = header;
   cpuBase = Math.floor(micros);
   ran = 0;
   runningSince = performance.now();
@@ -79,6 +108,7 @@ export function meteredWait(header: Int32Array, index: number, value: number, ti
   Atomics.store(header, RUN_WORD, 0);
   Atomics.store(header, CPU_WORD, (cpuBase + Math.floor(ran * 1000)) >>> 0);
   const r = timeoutMs === undefined ? Atomics.wait(header, index, value) : Atomics.wait(header, index, value, timeoutMs);
+  stopIfEnded(header);
   runningSince = performance.now();
   Atomics.store(header, RUN_WORD, runStamp(runningSince));
   return r;
@@ -92,6 +122,7 @@ export function meteredWaitOn(header: Int32Array, on: Int32Array, index: number,
   Atomics.store(header, RUN_WORD, 0);
   Atomics.store(header, CPU_WORD, (cpuBase + Math.floor(ran * 1000)) >>> 0);
   const r = timeoutMs === undefined ? Atomics.wait(on, index, value) : Atomics.wait(on, index, value, timeoutMs);
+  stopIfEnded(header);
   runningSince = performance.now();
   Atomics.store(header, RUN_WORD, runStamp(runningSince));
   return r;
@@ -102,7 +133,9 @@ export function meteredWaitOnAsync(header: Int32Array, on: Int32Array, index: nu
   Atomics.store(header, RUN_WORD, 0);
   Atomics.store(header, CPU_WORD, (cpuBase + Math.floor(ran * 1000)) >>> 0);
   const w = Atomics.waitAsync(on, index, value, timeoutMs);
-  const back = (r: "ok" | "not-equal" | "timed-out") => {
+  const back = (r: "ok" | "not-equal" | "timed-out"): "ok" | "not-equal" | "timed-out" | Promise<never> => {
+    // (A program set aside is not woken once its process has ended.)
+    if (ended(header) || ended(own)) return new Promise<never>(() => {});
     runningSince = performance.now();
     Atomics.store(header, RUN_WORD, runStamp(runningSince));
     return r;

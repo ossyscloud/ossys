@@ -1,7 +1,7 @@
 // The kernel core: call dispatch, the interface registry, the module manager, the event bus
 // and the process table. Everything else is a module.
 import {
-  applicationDirectory, Client, CodecError, CORE_ID, KERNEL_RELEASE, CPU_WORD, Endpoint, RUN_WORD, Reader, Stub, Writer, compareVersions, createCallBuffer, decode, encode,
+  applicationDirectory, Client, CodecError, CORE_ID, KERNEL_RELEASE, CPU_WORD, ENDED, Endpoint, RUN_WORD, Reader, Stub, Writer, compareVersions, createCallBuffer, decode, encode,
   describeInterface, err, interfaces as builtinInterfaces, FsOpenFlags, STATUS, KernelStartOptions, KernelWaitOptions, ok, parseId, runStamp, satisfies,
   type Conn, type FsDescriptor, type FsFileswitch, type FuncDesc, type HandleSink, type HandleSource, type InterfaceDesc,
   type Caller, type KernelAnswer, type KernelCall, type KernelChildImpl, type KernelCoreImpl, type KernelError, type KernelEventsImpl, type KernelExitStatus,
@@ -1754,11 +1754,15 @@ export class Kernel {
     if (threads.firstEnded && threads.live.size === 0) this.#exit(proc, { code: 0, signal: 0 });
   }
 
+  /** Marks a call buffer ENDED: terminate() is not immediate (Chromium lets a busy worker run on for two seconds), and a worker that sees the mark does no more (ring.ts). */
+  #ended(signals: Int32Array | undefined): void { if (signals) { Atomics.or(signals, SIGNAL_WORD, ENDED); Atomics.notify(signals, SIGNAL_WORD); } }
+
   /** Stops every thread's worker but the first (exit, exec, a fatal signal). */
   #endThreads(proc: Proc): void {
     const threads = proc.threads!;
     for (const t of threads.live.values()) {
       t.worker.terminate();
+      this.#ended(t.signals);
       t.endpoint.stop();
     }
     threads.live.clear();
@@ -2089,6 +2093,7 @@ export class Kernel {
     if (proc.signals) this.#user(proc);
     proc.status = status;
     proc.worker.terminate();
+    this.#ended(proc.signals);
     proc.endpoint.stop();
     if (proc.threads) this.#endThreads(proc);
     proc.principal.dead = true;

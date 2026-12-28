@@ -17,7 +17,7 @@
 //     keeping it for a run sets bit 31, and is sent SIGRTMAX by a waiter of a millisecond)
 // The atomic ones take an offset that is a multiple of 4, inside the region: anything else is a fault (a trap,
 // as a bad pointer would be). Making, opening, closing, waiting and waking are OSSys's system call 1103 (posix.ts).
-import { REGION_HEADER } from "@ossys/abi/process";
+import { REGION_HEADER, stopIfEnded, stopIfEndedAtAccess } from "@ossys/abi/process";
 
 const EBADF = 9, EFAULT = 14, EINVAL = 22;
 /** shared_lock's word: its holder, and a bit set while someone sleeps waiting for it (so that an unlock wakes only then). A woken waiter takes it without the bit: others still asleep then wait out their 5 ms. */
@@ -52,6 +52,8 @@ export class SharedRegions {
   }
 
   #held(h: number): HeldRegion | null {
+    // (A process the kernel has ended touches no region again, though its worker may run on a while: ring.ts.)
+    stopIfEndedAtAccess();
     const r = this.table.get(h);
     return r && this.#i32![(r.at - REGION_HEADER) >> 2] === r.id ? r : null;
   }
@@ -108,6 +110,7 @@ export class SharedRegions {
           const left = until - performance.now();
           if (left <= 0) return was & LOCK_HOLDER;
           if (was & LOCK_WAITED || Atomics.compareExchange(words, i, was, was | LOCK_WAITED) === was) Atomics.wait(words, i, was | LOCK_WAITED, Math.min(left, 5));
+          stopIfEnded();
         }
       },
       shared_unlock: (h, offset) => {
