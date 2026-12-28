@@ -145,14 +145,15 @@ test("in Modern, windows still move, resize, close, iconise and toggle size; men
   await expect(page.locator("#desktop")).toHaveAttribute("data-theme", "Modern", { timeout: 20_000 });
   await openApps(page);
   const win = apps(page);
-  // Move by the title bar.
+  // Move by the title bar. (Across and up: the viewer opens as tall as its items need, which with an optional directory in
+  // Apps is most of the room, and moved down its adjust size icon would be under the icon bar, where no press reaches it.)
   const at = await box(win);
   const title = await box(win.locator(".titlebar .title"));
   await page.mouse.move(title.x + 30, title.y + 8);
   await page.mouse.down();
-  await page.mouse.move(title.x + 130, title.y + 68, { steps: 4 });
+  await page.mouse.move(title.x + 130, title.y - 12, { steps: 4 });
   await page.mouse.up();
-  await expect.poll(async () => { const b = await box(win); return [Math.round(b.x - at.x), Math.round(b.y - at.y)]; }).toEqual([100, 60]);
+  await expect.poll(async () => { const b = await box(win); return [Math.round(b.x - at.x), Math.round(b.y - at.y)]; }).toEqual([100, -20]);
   // Resize by the adjust size icon.
   const was = await box(win);
   const grip = await box(win.locator(".resize"));
