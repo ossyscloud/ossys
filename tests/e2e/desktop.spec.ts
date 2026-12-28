@@ -37,7 +37,7 @@ test("boots to the desktop, with the Terminal app on the icon bar", async ({ pag
   await expect(windows(page)).toHaveCount(0);
   await expect(page.locator('#iconbar .icon[data-icon-name="OSSys"]')).toBeVisible();
   // The Supervisor started the desktop and is waiting at its prompt behind it.
-  await expect(page.locator("#console-text")).toHaveText(/^OSSys v1\.4\.1(_\d+)? supervisor\n\n\*$/);
+  await expect(page.locator("#console-text")).toHaveText(/^OSSys v1\.5\.0(_\d+)? supervisor\n\n\*$/);
 });
 
 // ADR 0135: every window carries whose it is, drawn by the page from the kernel's account; a program that calls its
@@ -732,7 +732,7 @@ test("the OSSys menu: Info shows the version, Shutdown stops everything, Restart
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeHidden();
   await page.locator('.menu .entry[data-text="Info"]').hover();
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeVisible();
-  await expect(page.locator('.menu .entry[data-text="Info"] .menu-info p')).toHaveText(["About this program", "Name: OSSys", "Purpose: A lightweight operating system in the browser", "Licence: BSD-3-Clause", "Others' notices: /THIRD-PARTY-NOTICES.txt (the page), /usr/share/doc/LICENCES (programs)", /^Version: 1\.4\.1(_\d+)?$/]);
+  await expect(page.locator('.menu .entry[data-text="Info"] .menu-info p')).toHaveText(["About this program", "Name: OSSys", "Purpose: A lightweight operating system in the browser", "Licence: BSD-3-Clause", "Others' notices: /THIRD-PARTY-NOTICES.txt (the page), /usr/share/doc/LICENCES (programs)", /^Version: 1\.5\.0(_\d+)?$/]);
   // Sessions are kept in /home: with /home in memory only, Suspend... says so instead of asking for a name.
   await page.locator('.menu .entry[data-text="Suspend..."]').click();
   await expect(box(page)).toContainText("while /home is in memory only");
@@ -2036,7 +2036,7 @@ test("supervisor in a Terminal window gives the * prompt in that window, not on 
   const before = (await page.locator("#console-text").textContent()) ?? "";
   await page.keyboard.type("supervisor");
   await page.keyboard.press("Enter");
-  await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.4\.1(_\d+)? supervisor\n\n\*$/);
+  await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.5\.0(_\d+)? supervisor\n\n\*$/);
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
   await expect(textOf(term)).toHaveText(/\/home {5}ramfs {10}MemFS\n[^]*\*$/);
@@ -2545,11 +2545,19 @@ test("an application dropped on the icon bar with no Configure open is put there
 
 test("the Filer's and Task Manager's applications: run by hand they ask the running ones; on the bar, Tasks is refused and the Filer adds a Home icon whose directory is set from its menu", async ({ page }) => {
   test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 800 });
   await boot(page);
   const bar = page.locator("#iconbar");
   const onBar = () => bar.locator(".icon:visible").evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.iconName));
   await bar.locator('.icon[data-icon-name="Apps"]').click();
   const top = viewer(page, "/apps");
+  // Apps' viewer opens as tall as its items need: nothing of it is scrolled away, and there is room on the desktop for a row
+  // more (an optional component's directory, such as Graphics, may add one).
+  await expect(item(top, "!Filer")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => top.evaluate((el) => {
+    const content = el.querySelector(".content")!, row = content.querySelector(".item")!.getBoundingClientRect().height + 2;
+    return content.scrollHeight <= content.clientHeight && content.clientHeight > 260 && el.getBoundingClientRect().bottom + row <= el.parentElement!.clientHeight;
+  })).toBe(true);
   // A double-click on !Filer shows /home; on !Tasks (in Utilities), the task list.
   await item(top, "!Filer").dblclick({ timeout: 30_000 });
   await expect(viewer(page, "/home")).toHaveCount(1, { timeout: 30_000 });
@@ -2567,8 +2575,6 @@ test("the Filer's and Task Manager's applications: run by hand they ask the runn
   await expect(list.locator(".window-text")).toContainText("Files", { timeout: 60_000 });
   await moveBy(page, list, 500, 0);
   const dropOnBar = async (name: string) => {
-    // (Apps' viewer may hold more than it shows, with the optional components' directories: !Filer was scrolled away when Utilities was opened.)
-    await item(name === "!Filer" ? top : utilities, name).scrollIntoViewIfNeeded();
     const from = (await item(name === "!Filer" ? top : utilities, name).boundingBox())!, to = (await bar.locator('.icon[data-icon-name="Terminal"]').boundingBox())!;
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
@@ -3384,14 +3390,14 @@ test("the OSSys menu has System info; a message box shows whose message it is", 
   await expect(entry.locator(".menu-info")).toContainText(/Graphics: (OpenGL ES 3\.0 on WebGL 2( \(.+\))?|software \(no OpenGL\))/);
   // What's new: a link beside the version, and an entry of the menu, each opening the release notes in a new tab at this
   // version's release (the development server's page shows what is not yet released too).
-  await expect(entry.locator(".menu-info a").first()).toHaveAttribute("href", /\/changelog\.html#1\.4$/);
+  await expect(entry.locator(".menu-info a").first()).toHaveAttribute("href", /\/changelog\.html#1\.5$/);
   // And the Source code page and the page's notices of others' work (ADR 0111), links alike.
   await expect(entry.locator(".menu-info a").nth(1)).toHaveAttribute("href", /\/source\.html$/);
   await expect(entry.locator(".menu-info a").nth(2)).toHaveAttribute("href", /\/THIRD-PARTY-NOTICES\.txt$/);
   const tab = page.context().waitForEvent("page");
   await page.locator('.menu .entry[data-text="What\'s new..."]').click();
   const notes = await tab;
-  await expect(notes).toHaveURL(/\/changelog\.html#1\.4$/);
+  await expect(notes).toHaveURL(/\/changelog\.html#1\.5$/);
   await expect(notes.locator("h1")).toHaveText("What's new in OSSys");
   await expect(notes.locator("h2.unreleased")).toContainText("not yet released");
   await notes.close();
@@ -3845,7 +3851,7 @@ test("Configure ▸ System lists the personalities, POSIX always on; one turned 
   // Two lists: those enabled, with Disable greyed until a row that may be disabled is chosen (never POSIX's), and those disabled.
   const row = (list: string, text: RegExp) => pane.locator(`input[data-name="${list}"]`).and(pane.locator("label", { hasText: text }).locator("input"));
   const disable = pane.locator('button[data-name="pers-disable"]');
-  await expect(row("pers-on", /^POSIX programs \(1\.4\.1\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
+  await expect(row("pers-on", /^POSIX programs \(1\.5\.0\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
   await expect(pane.locator('input[data-name="pers-off"]')).toHaveCount(0);
   await expect(disable).toBeDisabled();
   // (The Terminal may lie over the pane: its controls are worked where they are.)

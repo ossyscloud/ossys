@@ -7,6 +7,10 @@
 //                                                   for one connection; the program has this one's terminal
 //   debugserver - program [argument...]             speaks on its standard input and output; what the program writes
 //                                                   is passed on as the protocol's `O` packets, and it reads nothing
+//   debugserver --fd=N program [argument...]       speaks on descriptor N, which whoever started it gave it (a socket
+//                                                   pair's end: /bin/debug starts it so); the program has this
+//                                                   one's terminal, and the terminal's interrupt stops the program
+//                                                   for the debugger, not this one
 //   debugserver [host:]port|- --attach pid [file]   attaches to a program that runs (PTRACE_ATTACH: this program must
 //                                                   have been granted ossys:kernel/attach, and the program not have
 //                                                   said no); `file` is its program, where its first argument does
@@ -45,7 +49,7 @@
 
 extern char **environ;
 #define OBJECT (1ULL << 62)
-enum { MOST = 2040, FRAMES = 4096, BREAKS = 128 };
+enum { MOST = 2040, FRAMES = 4096, BREAKS = 1024 };
 
 static int in = 0, out = 1, noack, feed = -1, module = -1, status, code_trap;
 static pid_t child;
@@ -62,7 +66,7 @@ static int locals[FRAMES + 1], nframes, nlocals;
 static struct { uint64_t addr; int id; } breaks[BREAKS];
 static char pkt[8192], rep[8192];
 static struct termios cooked;
-static int raw;
+static int raw, own_interrupt;
 
 static void leave(int with) {
   if (child > 0 && !attached) { kill(child, SIGKILL); waitpid(child, NULL, 0); }
@@ -152,6 +156,7 @@ static int is(const char *name) { return !strncmp(pkt, name, strlen(name)); }
 static char *locate(const char *name) {
   char full[4096];
   const char *dirs = getenv("PATH");
+  if (!*name) { errno = ENOENT; return NULL; }
   if (strchr(name, '/') || !dirs) return realpath(name, NULL);
   while (*dirs) {
     size_t n = strcspn(dirs, ":");
@@ -407,7 +412,7 @@ int main(int argc, char **argv) {
   struct stat st;
   int pipes[2] = { -1, -1 }, error;
   char first[4096] = "";
-  if (argc < 3 || (!strcmp(argv[2], "--attach") && argc < 4)) { fputs("usage: debugserver [host:]port|- program [argument...]\n       debugserver [host:]port|- --attach pid [file]\n", stderr); return 2; }
+  if (argc < 3 || (!strcmp(argv[2], "--attach") && argc < 4)) { fputs("usage: debugserver [host:]port|-|--fd=N program [argument...]\n       debugserver [host:]port|-|--fd=N --attach pid [file]\n", stderr); return 2; }
   if (!strcmp(argv[2], "--attach")) {
     // (Its program: the file named, or what its first argument finds.)
     char name[64];
@@ -423,7 +428,12 @@ int main(int argc, char **argv) {
   code = code_start();
   signal(SIGPIPE, SIG_IGN);
   posix_spawn_file_actions_init(&to);
-  if (!strcmp(argv[1], "-")) {
+  if (!strncmp(argv[1], "--fd=", 5)) {
+    // (The terminal's interrupt is the program's to stop for, which the debugger is then told: it must not end this one.)
+    in = out = atoi(argv[1] + 5);
+    signal(SIGINT, SIG_IGN);
+    own_interrupt = 1;
+  } else if (!strcmp(argv[1], "-")) {
     if (!attached && pipe2(pipes, O_CLOEXEC) < 0) { perror("debugserver: pipe"); return 1; }
     posix_spawn_file_actions_addopen(&to, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_adddup2(&to, pipes[1], 1);
@@ -451,7 +461,8 @@ int main(int argc, char **argv) {
     // (Its first stop: SIGSTOP's, wherever it was.)
     pid_t it = child;
     child = 0;
-    if (ptrace(PTRACE_ATTACH, it, 0, 0) < 0) { fprintf(stderr, "debugserver: %d: %s%s\n", (int)it, strerror(errno), errno == EPERM ? " (attaching takes the grant ossys:kernel/attach, a program started after it was granted, and one that has not said no)" : ""); leave(1); }
+    if (ptrace(PTRACE_ATTACH, it, 0, 0) < 0) { fprintf(stderr, "debugserver: %d: %s%s\n", (int)it, strerror(errno), errno == EPERM ? " (attaching takes the grant ossys:kernel/attach, a program started after it was granted, and one that has not said no)"
+      : errno == EAGAIN ? " (it did not answer in five seconds: a program hears at its next system call, or in a loop; one built for debugging has no checks in its loops unless a debugger started it)" : ""); leave(1); }
     child = it;
     if (waitpid(child, &status, __WALL) != child || !WIFSTOPPED(status)) { fputs("debugserver: the program could not be traced\n", stderr); leave(1); }
     look();
@@ -461,6 +472,7 @@ int main(int argc, char **argv) {
   if (ptrace(PTRACE_OSSYS_SPAWN, 0, 0, PTRACE_O_OSSYS_STOPS) < 0) { perror("debugserver: ptrace"); leave(1); }
   // (The program has neither: no signal kept back, and SIGPIPE as it comes.)
   sigemptyset(&none); sigemptyset(&pipe_); sigaddset(&pipe_, SIGPIPE);
+  if (own_interrupt) sigaddset(&pipe_, SIGINT);
   posix_spawnattr_init(&as);
   posix_spawnattr_setsigmask(&as, &none); posix_spawnattr_setsigdefault(&as, &pipe_);
   posix_spawnattr_setflags(&as, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);

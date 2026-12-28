@@ -1,4 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { typeCommand, pickFrom } from "./shell";
 
 // The Terminal's own furniture, after LXTerminal: its menu (on the menu button, where the
@@ -87,6 +93,32 @@ test("/dev/tty is the window's own terminal, even with input redirected", async 
   await expect(text).toHaveText(/answer=typed here\n[^\n]*\$ $/, { timeout: 20_000 });
   // The system console behind the desktop saw none of it.
   await expect(page.locator("#console-text")).not.toContainText("typed here");
+});
+
+test("debug, the line debugger (programs/system/debug.c): a breakpoint is hit in a Terminal, a line is stepped, a variable printed and the program runs to its end", async ({ page }) => {
+  // (The image need not hold a compiler: a small program is built here with its debugging information and typed in, packed.)
+  const dir = mkdtempSync(join(tmpdir(), "debug-"));
+  writeFileSync(join(dir, "tw.c"), "static int twice(int n) {\n  int r = n * 2;\n  return r;\n}\nint main(void) {\n  return twice(21);\n}\n");
+  const built = spawnSync(fileURLToPath(new URL("../../toolchains/musl/ossys-cc", import.meta.url)), ["-ossys-debug", "tw.c", "-o", "tw"], { cwd: dir, encoding: "utf8", env: { ...process.env, OSSYS_CC_NOASYNCIFY: "1" } });
+  const packed = built.status === 0 ? gzipSync(readFileSync(join(dir, "tw")), { level: 9 }).toString("base64") : "";
+  rmSync(dir, { recursive: true, force: true });
+  expect(built.stderr).toBe("");
+  await boot(page);
+  const text = textOf(await openTerminal(page));
+  expect(await typeCommand(page, text, `printf %s '${packed}' | base64 -d | gunzip > tw && chmod +x tw && echo ok`)).toBe("ok\n");
+  const say = async (line: string, then: RegExp) => {
+    await page.keyboard.type(line);
+    await page.keyboard.press("Enter");
+    await expect(text).toHaveText(then, { timeout: 30_000 });
+  };
+  await say("debug ./tw", /Reading symbols from \/home\/tw: \d+ functions, \d+ statements\.\n\(debug\) $/);
+  await say("break twice", /Breakpoint 1: twice at tw\.c:2\.\n\(debug\) $/);
+  await say("run", /\nBreakpoint 1, twice \(n=21\) at tw\.c:2\n\(debug\) $/);
+  await say("next", /\ntwice \(n=21\) at tw\.c:3\n\(debug\) $/);
+  await say("print r", /\$1 = 42\n\(debug\) $/);
+  await say("backtrace", /#0 {2}twice \(n=21\) at tw\.c:3\n#1 {2}main \(\) at tw\.c:6\n\(debug\) $/);
+  await say("continue", /\[Program exited with status 42\]\n\(debug\) $/);
+  await say("quit", /\$ $/);
 });
 
 test("the menu button gives the Terminal menu, never the browser's", async ({ page }) => {

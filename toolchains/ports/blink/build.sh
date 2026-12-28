@@ -109,7 +109,8 @@
 #   x86-trace            ptrace between Linux programs (src/ptrace.c, ours, ISC as Blink; ADR 0140), which Blink
 #                        answered "not implemented": a traced program stops itself where Linux would stop it (a
 #                        system call's entry and exit, a signal, exec, fork, exit) and answers its tracer from a
-#                        table in a shared region of the tree's; the tracer's wait4 reports those stops, of a
+#                        table in a shared region of the tree's (its key ends in a secret made before a process's
+#                        first fork, which only a tracer and what it starts know); the tracer's wait4 reports those stops, of a
 #                        child or of a child's child. PTRACE_TRACEME, SETOPTIONS, SYSCALL, CONT, DETACH, KILL,
 #                        GETREGS, GETREGSET, PEEKDATA, GETEVENTMSG, GETSIGINFO, GET_SYSCALL_INFO and
 #                        process_vm_readv of a tracee: what strace asks, with -f. wait4 takes __WALL. The host's

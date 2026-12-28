@@ -39,7 +39,7 @@ beforeAll(async () => {
   files["bin/templatetest"] = new URL("../../../.cache/programs/posix/templatetest.wasm", import.meta.url);
   files["bin/toolboxtest"] = new URL("../../../.cache/programs/posix/toolboxtest.wasm", import.meta.url);
   files["bin/qjs"] = new URL("bin/qjs", out);
-  files["bin/trace"] = new URL("../../../.cache/programs/system/trace.wasm", import.meta.url);
+  for (const name of ["trace", "debug", "debugserver"]) files[`bin/${name}`] = new URL(`../../../.cache/programs/system/${name}.wasm`, import.meta.url);
   files["bin/tlstest"] = new URL("../../../.cache/programs/posix/tlstest.wasm", import.meta.url);
   files["bin/cxxdltest"] = new URL("../../../.cache/programs/posix/cxxdltest.wasm", import.meta.url);
   files["usr/lib/libcxxdyn.so"] = new URL("../../../.cache/programs/cxx/libcxxdyn.so", import.meta.url);
@@ -878,6 +878,45 @@ describe("trace: a program's system calls shown (programs/system/trace.c, on ptr
     expect(await bash(`p=$(cat /tmp/early); /bin/trace -p $p 2>&1 | sed 's/[0-9]\\+/N/'; kill -0 $p && echo runs; kill $p`)).toBe(refused);
     expect(await bash(`${loop}; /bin/trace -o /tmp/t.out -p $p & t=$!; sleep 2; kill -TERM $t; wait $t; echo status $?; sleep 0.3; kill -0 $p && echo runs; kill $p; grep -c 'write(1, "tick' /tmp/t.out | sed 's/[1-9][0-9]*/some/'`)).toBe("status 0\nruns\nsome\n");
   }, 60_000);
+});
+
+describe("debug: a line debugger, a client of the stub (programs/system/debug.c; ADR 0150)", () => {
+  it("a session: breakpoints by function and by line, next, step and finish by the line table, the call stack, a local, a field and a global, and on to the program's end", async () => {
+    // (The debugger and the stub are the image's, as built: only a program of the image can hold the grant to attach.)
+    const dir = mkdtempSync(join(tmpdir(), "debug-"));
+    try {
+      // (And a program that never ends, to attach to.)
+      writeFileSync(join(dir, "forever.c"), "#include <unistd.h>\nint ticks;\nstatic void count(int by) {\n  for (;;) { ticks += by; usleep(1000); }\n}\nint main(void) {\n  count(2);\n}\n");
+      for (const [name, source] of [["stops", new URL("fixtures/stops.c", import.meta.url).pathname], ["forever", join(dir, "forever.c")]] as const) {
+        expect(spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, ["-ossys-debug", source, "-o", join(dir, name)], { encoding: "utf8", env: { ...process.env, OSSYS_CC_NOASYNCIFY: "1" } }).stderr).toBe("");
+        const f = await s.root.openAtAsync(`bin/${name}`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+        if (!f.ok) throw new Error(f.error);
+        await f.value.writeAsync(readFileSync(join(dir, name)));
+        await f.value.dropAsync();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    // (The source file is not in OSSys: a place is said by function and line. Pointers are as they come.)
+    const commands = ["break descend", "break stops.c:22", "run", "delete 1", "next", "next", "next", "print squares", "print at->x", "print total", "continue", "step", "backtrace", "finish",
+      "delete", "finish", "print below", "up", "print p.y", "print p", "print nosuch", "print total + 1", "x/1x &total", "continue", "quit"];
+    const text = (await bash(`printf '%s\\n' ${commands.map((c) => `'${c}'`).join(" ")} | /bin/debug /bin/stops; echo status $?`)).replace(/0x[0-9a-f]+/g, "PTR");
+    const d = (depth: number, scale: string, line: number) => `descend (depth=${depth}, scale=${scale}, at=PTR, label=PTR "hello, stops") at stops.c:${line}`;
+    expect(text.split("(debug) ").map((t) => t.trim())).toEqual(["Reading symbols from /bin/stops: 23 functions, 355 statements.",
+      "Breakpoint 1: descend at stops.c:18.", "Breakpoint 2: descend at stops.c:22.", `Breakpoint 1, ${d(1, "1.5", 18)}`, "",
+      d(1, "1.5", 19), d(1, "1.5", 20), d(1, "1.5", 21), "$1 = {1, 4, 9, 16}", "$2 = 11", "$3 = 11", `Breakpoint 2, ${d(1, "1.5", 22)}`,
+      // step goes into the call (the function calling itself); finish comes to the breakpoint in it, then out to the caller.
+      d(2, "3", 18), `#0  ${d(2, "3", 18)}\n#1  ${d(1, "1.5", 22)}\n#2  main (argc=1, argv=PTR) at stops.c:99`,
+      `Run till exit from #0  ${d(2, "3", 18)}\n\nBreakpoint 2, ${d(2, "3", 22)}`, "", `Run till exit from #0  ${d(2, "3", 22)}\n${d(1, "1.5", 23)}`, "$4 = 114",
+      "#1  main (argc=1, argv=PTR) at stops.c:99", "$5 = 2.5", "$6 = {x = 16, y = 2.5}", 'No variable "nosuch" is known here.',
+      '"total + 1": this debugger prints a variable, its fields (a.b, p->b), an element (a[3]) and what a pointer points to (*p): no other expression.',
+      "PTR:\tPTR", "got 115, again 109, x 21, total 61\n[Program exited with status 96]", "status 0"]);
+    expect(s.kernel.processes()).toEqual([]);
+    // -p attaches (the stub's --attach, by the grant): the stack by places, a global, no frame's variables and no steps; the program is left running.
+    s.kernel.grant("/bin/debugserver", "ossys:kernel/attach");
+    const attached = await bash("/bin/forever & p=$!; sleep 0.5; printf '%s\\n' backtrace 'print by' 'print ticks' next kill | /bin/debug -p $p /bin/forever 2>&1; kill -0 $p && echo runs; kill $p");
+    expect(attached).toMatch(/\n#\d {2}count \(by=\?\) at forever\.c:4\n#\d {2}main \(\) at forever\.c:7\n\(debug\) by is in a frame whose base is not known here\.\n\(debug\) \$1 = \d+\n\(debug\) A program attached to has no steps[^\n]*\n\(debug\) \[Detached: the program runs on\]\n\(debug\) \nruns\n$/);
+  }, 120_000);
 });
 
 describe("nxproxy, the X2Go proxy (components/ossys-gnu/ports/nx-libs: C++; /usr/bin/nxproxy in the image)", () => {

@@ -403,6 +403,8 @@ interface Win {
   menuClose?: boolean;
   /** For an icons window: the indexes of the selected icons. */
   selected?: Set<number>;
+  /** For an icons window: whether its first items have come (its first size is taken from them). */
+  sized?: boolean;
   /** For a document window: its frames, and how it is to be shown. */
   doc?: DocumentState;
   /** For a text window: its line numbers and colouring, and its scroll bars made to agree with text it was given. */
@@ -4301,6 +4303,21 @@ export class Desktop {
     const text = win.el.querySelector(".window-text");
     if (text) text.textContent = items.map((i) => i.name).join("\n");
     if (!pinboard) this.#ahead.shown(id, win.el, win.content);
+    if (!pinboard && !win.sized) { win.sized = true; this.#firstSize(id, win, items.length); }
+  }
+
+  /**
+   * A viewer's first size: as tall as its items need, when the desktop has the room below where it opened (as RISC OS's
+   * Filer opens a directory). Only when nothing has sized it (a tab's frame, a session's place), and it is not asked
+   * of a directory too large to fit any screen, whose opening so costs nothing: such a viewer opens as it always did.
+   */
+  #firstSize(id: number, win: Win, count: number): void {
+    const { el, content } = win;
+    if (count === 0 || count > 256 || win.group || content.style.height !== "" || el.hidden) return;
+    const more = content.scrollHeight - content.clientHeight;
+    if (more <= 0 || el.offsetTop + el.offsetHeight + more > this.#windows.clientHeight) return;
+    content.style.height = `${parseFloat(getComputedStyle(content).height) + more}px`;
+    requestAnimationFrame(() => { this.#resizers.get(id)?.(); this.#changed(id); });
   }
 
   #setRows(id: number, rows: { label: string; value: string; bar: number; heading: boolean; extra: string }[]): void {

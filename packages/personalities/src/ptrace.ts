@@ -381,6 +381,14 @@ export class Ptrace {
     // (As Linux tells a tracer of a tracee's stop; here it is also what wakes the tracer's wait.)
     if (!this.#h.process.kill(this.#tracer, SIGCHLD).ok) { this.#release(); return otherwise; }
     for (;;) {
+      // (A program killed while it waits here may wake once more before its worker ends, and its tracer's region,
+      // let go, may by then be another tracee's slot at the same place: it answers nothing there and writes nothing.)
+      if (this.#get(s, S.pid) !== this.#h.pid) {
+        this.#slot = -1;
+        try { this.#region?.drop(); } catch { /* (the Sync module has gone) */ }
+        this.#region = null;
+        return otherwise;
+      }
       const command = Atomics.load(w, (s + S.command) >> 2);
       if (!command) {
         if (meteredWaitOn(this.#h.meter, w, (s + S.command) >> 2, 0, WATCH) === "timed-out") {

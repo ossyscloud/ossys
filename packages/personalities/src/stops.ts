@@ -143,6 +143,8 @@ export interface Plan {
   locals: number[];
   /** The program's own functions, in order: where each body begins and ends in the code section, and the bytes its prologue takes from the stack. */
   starts: number[]; ends: number[]; frames: number[];
+  /** Whether each sets the stack pointer to its frame: one that calls nothing need not, and keeps its variables below a stack pointer that is still its caller's. */
+  kept: boolean[];
   /**
    * For each of its functions, -1 if its frame is of a fixed size. One that moves the stack pointer again after its
    * prologue (a variable-length array, alloca) has here the local that holds its frame base, which is spilled around
@@ -204,7 +206,7 @@ export function plan(wasm: Uint8Array): Plan {
     }
   }
 
-  const out: Plan = { stops: [], locals: [], starts: [], ends: [], frames: [], spills: [], calls: [], loops: [], imported, syscall, entry, sp, info: readInfo(custom), lines: readLines(custom) };
+  const out: Plan = { stops: [], locals: [], starts: [], ends: [], frames: [], kept: [], spills: [], calls: [], loops: [], imported, syscall, entry, sp, info: readInfo(custom), lines: readLines(custom) };
   const { info, lines } = out;
   // Each body: where it begins and ends, and where its instructions begin.
   const first: number[] = [], index = new Map<number, number>();
@@ -214,11 +216,13 @@ export function plan(wasm: Uint8Array): Plan {
       let [groups, p] = leb(code, start);
       while (groups-- > 0) p = skip(code, p) + 1;
       index.set(start, out.starts.length);
+      // (A function with no locals of its own and no prologue has its first row at its first instruction, a byte on.)
+      index.set(p, out.starts.length);
       out.starts.push(start); out.ends.push(start + size); first.push(p);
       at = start + size;
     } }
-  // The rows that begin statements, a sequence at a time: one is a function's if it begins where a body does and
-  // ends within it (a function the linker dropped leaves a sequence at an address that means nothing).
+  // The rows that begin statements, a sequence at a time: one is a function's if it begins where a body does (or its
+  // instructions do) and ends within it (a function the linker dropped leaves a sequence at an address that means nothing).
   const wanted = new Map<number, number[]>();
   for (let i = 0, from = 0; i < lines.addr.length; i++) {
     if (!(lines.flags[i]! & ROW.end)) continue;
@@ -257,7 +261,7 @@ export function plan(wasm: Uint8Array): Plan {
       }
       if (type !== 0x7f) local = -1;
     }
-    let k = 0, frame = 0, moved = false;
+    let k = 0, frame = 0, moved = false, kept = false;
     const end = out.ends[f]!, calls: number[] = [];
     known.clear(); held.clear(); stack.length = 0;
     for (let p = first[f]!; p < end;) {
@@ -281,6 +285,7 @@ export function plan(wasm: Uint8Array): Plan {
       } else if (op === 0x24 && leb(code, p + 1)[0] === sp) {
         const v = stack.pop() ?? NaN;
         if (v !== 0 && !(frame > 0 && v === frame)) moved = true;
+        if (frame > 0 && v === frame) kept = true;
       } else {
         if (op === 0x10 || op === 0x11) calls.push(p, q);
         if (op === 0x03) out.loops.push(q);
@@ -288,7 +293,7 @@ export function plan(wasm: Uint8Array): Plan {
       }
       p = q;
     }
-    out.frames.push(frame);
+    out.frames.push(frame); out.kept.push(kept);
     // A frame that is not fixed: the local DWARF names for its base, or one given the frame's address and nothing since.
     const spill = !moved ? -1 : local >= 0 ? local : held.size ? Math.min(...held) : -2;
     out.spills.push(spill);
@@ -534,6 +539,8 @@ export class Traced implements StopPoints {
     if (!this.#bases) { this.#bases = new Map(); this.#within.forEach((fn, i) => { if (p.locals[i]! >= 0) this.#bases!.set(fn, p.locals[i]!); }); }
     const memory = new DataView(this.#memory.buffer);
     let at = base || (this.#sp.value as number), lost = false;
+    // (Stopped elsewhere than at a stop point, in a function that never set the stack pointer to its frame: its base is that much below.)
+    if (!base && stack.length) { const own = stack[0]![0] - p.imported; if (!p.kept[own]) at -= p.frames[own] ?? 0; }
     for (const [fn, pc] of stack) {
       if (out.length >= MOST) break;
       const own = fn - p.imported, spill = p.spills[own] ?? -1, n = out.length;

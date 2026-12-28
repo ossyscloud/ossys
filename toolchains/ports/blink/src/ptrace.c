@@ -3,9 +3,18 @@
 //
 // OSSys has no ptrace, and one process cannot reach into another: each is a WebAssembly instance with its own memory.
 // But a Linux program's registers and memory are Blink's own data, so a traced program can stop itself and answer for
-// itself. Tracer and tracee are both Blink processes, and they meet in a table of the confinement tree's own (a region
-// of OSSys's shared buffer keyed ".blink-ptrace", as shm.c's lock is): one slot a traced process, which holds its
-// tracer, its state, the wait status of its stop, its registers as they were at the stop, and a buffer.
+// itself. Tracer and tracee are both Blink processes, and they meet in a table (a region of OSSys's shared buffer): one
+// slot a traced process, which holds its tracer, its state, the wait status of its stop, its registers as they were
+// at the stop, and a buffer.
+//
+// Whose the table is. A region found by a name anyone can say is anyone's: a program of OSSys's own that is no part
+// of this could open it, command a stopped tracee and read its memory. So the table's key ends in 128 bits that only
+// a tracer and what it starts know (g_secret): a Blink process makes them, from the system's random numbers, before
+// the first fork it makes without having any, and a fork's child has its parent's memory, so a tracee (its tracer's
+// child, or a child of a tracee) names the table its tracer names, and nothing else can. They are Blink's own data,
+// which a Linux program's instructions cannot reach, they are in no file, argument or environment, and an exec of a
+// program that is not a Linux program leaves them behind with Blink. A key cannot be listed. Neither side believes a
+// length the other wrote, and a slot is found by counting, never by a number read from the table.
 //
 // The tracee: where Linux would stop it (a system call's entry and exit under PTRACE_SYSCALL, a signal about to be
 // delivered, exec, fork and exit as its options ask) it writes its registers and the stop's status into its slot,
@@ -119,6 +128,9 @@ enum { kPeek = 0x100, kPoke, kGetFp, kSetFp, kAuxv };
 bool g_ptraced;
 static int g_table = -1;
 static pthread_mutex_t g_tablelock = PTHREAD_MUTEX_INITIALIZER;
+// What the table's key ends in (above): made before this process's first fork, or its parent's.
+static u8 g_secret[16];
+static bool g_secreted;
 // A tracee's: its slot's offset in the table, its tracer, how it was told to go on (kCont, kSyscall), and, for each
 // depth of system calls under way (a handler run inside one makes its own): the call's number, whether its entry was
 // reported (so its exit is), and whether a signal's stop reported its exit already, so that it is entered again.
@@ -165,11 +177,24 @@ static bool Gone(int pid) {
   return kill(pid, 0) == -1 && errno == ESRCH;
 }
 
-static bool Open(void) {
-  int h;
-  if (g_table >= 0) return true;
+// Before a fork (pthread_atfork's): the table's secret, made once, which the child then has too.
+static void BeforeFork(void) {
+  if (g_secreted) return;
   LOCK(&g_tablelock);
-  if (g_table < 0 && (h = (int)syscall(OSSYS_SYS_SHARED, kKeyed, ".blink-ptrace", kHead + kSlots * kSlotSize, 0)) >= 0) {
+  if (!g_secreted && getentropy(g_secret, sizeof(g_secret)) == 0) g_secreted = true;
+  UNLOCK(&g_tablelock);
+}
+
+// The table of this process's tracer, or of its tracees: none for a process that has no secret (it was not made by a
+// Blink process's fork, and has made no child).
+static bool Open(void) {
+  int h, i;
+  char key[14 + 2 * sizeof(g_secret) + 1] = ".blink-ptrace-";
+  if (g_table >= 0) return true;
+  if (!g_secreted) return false;
+  for (i = 0; i < (int)sizeof(g_secret); ++i) snprintf(key + 14 + 2 * i, 3, "%02x", g_secret[i]);
+  LOCK(&g_tablelock);
+  if (g_table < 0 && (h = (int)syscall(OSSYS_SYS_SHARED, kKeyed, key, kHead + kSlots * kSlotSize, 0)) >= 0) {
     g_table = h;
   }
   UNLOCK(&g_tablelock);
@@ -188,6 +213,7 @@ void PtraceInit(void) {
   sa.sa_handler = OnPtraceSignal;
   sigemptyset(&sa.sa_mask);
   sigaction(kPtraceSignal, &sa, 0);
+  pthread_atfork(BeforeFork, 0, 0);
 }
 
 static void Free(int s) {
@@ -749,19 +775,26 @@ static int Ask(int s, int command) {
   return 0;
 }
 
+// A transfer's length as the tracee left it in slot `s`, believed as far as `most` (and the buffer's size).
+static int Length(int s, u32 most) {
+  u32 n = (u32)Word(s + kLength);
+  return (int)MIN(n, MIN(most, kData));
+}
+
 // Reads up to `len` bytes (kData at most) at `addr` of the tracee's memory: how many, or -1.
 static int ReadTracee(int s, i64 addr, u8 *buf, u32 len) {
   int n;
   SetLong(s + kAddress, addr);
   SetWord(s + kLength, (int)len);
   if (Ask(s, kPeek) == -1) return -1;
-  n = Word(s + kLength);
+  n = Length(s, len);
   __ossys_shared_read(g_table, s + kBuffer, buf, n);
   return n;
 }
 
 // Writes `len` bytes (kData at most) at `addr` of the tracee's memory: 0, or -1.
 static int WriteTracee(int s, i64 addr, const u8 *buf, u32 len) {
+  if (len > kData) return (int)einval();
   SetLong(s + kAddress, addr);
   SetWord(s + kLength, (int)len);
   __ossys_shared_write(g_table, s + kBuffer, buf, len);
@@ -993,7 +1026,7 @@ int PtraceOpen(struct Machine *m, const char *path) {
   for (p = path + 6; '0' <= *p && *p <= '9' && pid < 100000000; ++p) pid = pid * 10 + (*p - '0');
   if (!atomic_load(&g_tracing) || p == path + 6 || strcmp(p, "/auxv")) return enoent();
   if (!Open() || (s = Find(pid)) < 0 || Word(s + kState) != kStopped || Ask(s, kAuxv) == -1) return enoent();
-  n = Word(s + kLength);
+  n = Length(s, kData);
   __ossys_shared_read(g_table, s + kBuffer, buf, n);
   snprintf(name, sizeof(name), "/tmp/.blink-auxv-%d-%d", m->system->pid, atomic_fetch_add(&count, 1));
   if ((fd = open(name, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600)) == -1) return enoent();

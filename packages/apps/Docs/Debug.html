@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>debug: stepping through a C program</title></head>
+<body>
+<h1>debug: stepping through a C program</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p><b>debug</b> is a small debugger for programs written in C, used from the Terminal. It stops a program at a
+line or a function, goes on a line at a time, and shows where it is and what its variables hold. It works on a
+program built with its debugging information:</p>
+<pre>clang -g prog.c -o prog
+debug ./prog its arguments</pre>
+<p>(From a computer, <code>ossys-cc -ossys-debug</code> builds the same.) A program built without
+<code>-g</code> is still run, but has no lines to stop at.</p>
+
+<h2 id="session">A session</h2>
+<pre>(debug) break total
+Breakpoint 1: total at prog.c:12.
+(debug) run
+
+Breakpoint 1, total (list=0xffe80, count=4) at prog.c:12
+(debug) next
+total (list=0xffe80, count=4) at prog.c:13
+(debug) print list[2]
+$1 = 9
+(debug) backtrace
+#0  total (list=0xffe80, count=4) at prog.c:13
+#1  main (argc=1, argv=0xffee4) at prog.c:31
+(debug) continue</pre>
+
+<h2 id="commands">The commands</h2>
+<p>A command may be shortened to its first letters (<code>b</code>, <code>c</code>, <code>n</code>,
+<code>s</code>, <code>bt</code>, <code>p</code>), and an empty line repeats <code>next</code>, <code>step</code>,
+<code>continue</code>, <code>finish</code>, <code>list</code>, <code>up</code> and <code>down</code>.</p>
+<ul>
+<li><code>break file.c:20</code>, <code>break 20</code>, <code>break name</code>: stop at a line, or where a
+function begins. <code>info breakpoints</code> lists them; <code>delete 2</code> removes one and
+<code>delete</code> all.</li>
+<li><code>run</code> starts the program (again, once it has ended); <code>continue</code> goes on to the next
+breakpoint or the end.</li>
+<li><code>next</code> goes to the next line, running the functions the line calls; <code>step</code> goes into
+them; <code>finish</code> runs until the function returns to its caller.</li>
+<li><code>backtrace</code> shows the functions being run, the innermost first (<code>backtrace 5</code>: only
+five). <code>frame 2</code>, <code>up</code> and <code>down</code> choose which of them <code>print</code>,
+<code>info locals</code> and <code>list</code> speak of.</li>
+<li><code>print name</code> shows a variable: a local, a parameter or a global, of a number, character, pointer,
+structure or array type. Also a field (<code>a.b</code>, <code>p-&gt;b</code>), an element by its number
+(<code>a[3]</code>), what a pointer points to (<code>*p</code>) and where a variable is (<code>&amp;a</code>).
+<code>info locals</code> shows every variable of the function.</li>
+<li><code>list</code> shows the source around where the program is; <code>list 40</code> and
+<code>list name</code> elsewhere. The source file is read from where it was compiled, or from the current
+directory.</li>
+<li><code>x/8x address</code> shows memory as words in hexadecimal; the address is a number or a variable
+(<code>x/4x &amp;point</code>).</li>
+<li><code>kill</code> ends the program; <code>quit</code> ends it and leaves.</li>
+<li>Ctrl-C stops a running program where it is and comes back to the prompt.</li>
+</ul>
+
+<h2 id="limits">What it does not do</h2>
+<ul>
+<li><code>print</code> does no arithmetic and calls no functions: <code>print a + 1</code> is refused. It cannot
+show a variable the compiler kept only in a register (programs built with <code>-O1</code> or more), a bit
+field, or an array whose length is set as the program runs.</li>
+<li>It reads C's types. A program in another language may stop and step by its lines, but its variables may
+not print.</li>
+<li>A program that calls <code>fork</code> is followed in the parent: the child runs by itself, without
+stopping at breakpoints.</li>
+<li>Programs with threads are not debugged, and neither are Linux programs (those have <code>gdb</code> where
+Linux's files are installed).</li>
+<li>In Firefox <code>backtrace</code> shows at most the innermost 128 functions of a deep recursion, and says
+so.</li>
+</ul>
+
+<h2 id="attach">A program that is already running</h2>
+<p><code>debug -p 123</code> looks at the program with process number 123: <code>backtrace</code>, globals by
+<code>print</code>, <code>x</code>, <code>continue</code> and Ctrl-C work, but there are no breakpoints and no
+steps, which are put into a program as it starts. <code>kill</code> or <code>quit</code> leaves the program
+running. No program may look into another until you allow it: at the Supervisor's prompt type
+<code>*grant /bin/debugserver ossys:kernel/attach</code>, and it then holds for programs started afterwards.</p>
+
+<p>Other debuggers can be used too: <code>debugserver</code>, which <code>debug</code> itself talks to, speaks the
+protocol that LLDB uses for programs of this kind.</p>
+</body>
+</html>
