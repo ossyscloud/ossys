@@ -56,11 +56,11 @@ export class Session {
     const { lines, stops } = this.plan;
     return lines.addr.flatMap((a, i) => (lines.line[i] === line && lines.flags[i]! & ROW.statement && lines.files[lines.file[i]!]!.endsWith(file) ? [stops.indexOf(a)] : [])).filter((id) => id >= 0);
   }
-  /** The call stack, innermost first: each frame's function, line and frame base ("?" for a function with no DWARF). */
-  frames(): { name: string; line: number; base: number; fn?: Func }[] {
+  /** The call stack, innermost first: each frame's function, line, frame base and place ("?" for a function with no DWARF). */
+  frames(): { name: string; line: number; base: number; pc: number; fn?: Func }[] {
     return this.#frames.map(([pc, base]) => {
       const fn = funcAt(this.plan.info, pc);
-      return fn ? { name: fn.name, line: lineAt(this.plan.lines, fn, pc)?.line ?? 0, base, fn } : { name: "?", line: 0, base };
+      return fn ? { name: fn.name, line: lineAt(this.plan.lines, fn, pc)?.line ?? 0, base, pc, fn } : { name: "?", line: 0, base, pc };
     });
   }
   #type(type: number): Type {

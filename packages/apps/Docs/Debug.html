@@ -10,8 +10,8 @@ line or a function, goes on a line at a time, and shows where it is and what its
 program built with its debugging information:</p>
 <pre>clang -g prog.c -o prog
 debug ./prog its arguments</pre>
-<p>(From a computer, <code>ossys-cc -ossys-debug</code> builds the same.) A program built without
-<code>-g</code> is still run, but has no lines to stop at.</p>
+<p>(From a computer, <code>ossys-cc -ossys-debug</code> builds the same; its <code>-g</code> alone is not enough.) A
+program built any other way is still run, and says that it has no lines to stop at.</p>
 
 <h2 id="session">A session</h2>
 <pre>(debug) break total

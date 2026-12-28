@@ -738,26 +738,53 @@ describe("stop points: a program debugged, by ptrace, through checks put into it
   }, 180_000);
 });
 
+/** A small program for the stepping tests: a call in a loop, one in a condition, one that calls itself, and a signal. */
+const STEPS = `#include <signal.h>
+static int small(int x) {
+  int y = x * 2;
+  return y;
+}
+static int fact(int n) {
+  if (n < 2) return 1;
+  int below = fact(n - 1);
+  return n * below;
+}
+int main(void) {
+  int sum = 0;
+  for (int i = 0; i < 2; i++)
+    sum += small(i);
+  if (small(sum) > 100)
+    sum = 1;
+  else
+    sum = fact(4);
+  raise(SIGUSR2);
+  return sum;
+}
+`;
+
 describe("debugserver: a debugger's remote protocol for a program of OSSys's own (programs/system/debugserver.c, on ptrace; ADR 0150)", () => {
-  it("a session as lldb's WebAssembly support would hold it: the module, a breakpoint by a code address, the call stack, a variable by its frame's base, a step, the output and the end", async () => {
-    const cc = new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname;
+  /** Programs built with ossys-cc, by name. */
+  const built = (what: Record<string, string[]>, sources: Record<string, string> = {}): Record<string, Uint8Array> => {
     const dir = mkdtempSync(join(tmpdir(), "stub-"));
-    const build = (name: string, args: string[], env: Record<string, string> = {}): Uint8Array => {
-      const built = spawnSync(cc, [...args, "-o", join(dir, name)], { encoding: "utf8", env: { ...process.env, ...env } });
-      expect(built.stderr).toBe("");
-      return readFileSync(join(dir, name));
-    };
-    let program: Uint8Array, server: Uint8Array;
     try {
-      program = build("stops.wasm", ["-ossys-debug", new URL("fixtures/stops.c", import.meta.url).pathname], { OSSYS_CC_NOASYNCIFY: "1" });
-      server = build("debugserver.wasm", ["-O2", `-I${new URL("../../c/include", import.meta.url).pathname}`, new URL("../../../programs/system/debugserver.c", import.meta.url).pathname]);
+      for (const [name, text] of Object.entries(sources)) writeFileSync(join(dir, name), text);
+      return Object.fromEntries(Object.entries(what).map(([name, args]) => {
+        const made = spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, [...args, "-o", join(dir, name)], { cwd: dir, encoding: "utf8", env: { ...process.env, ...(name === "debugserver" ? {} : { OSSYS_CC_NOASYNCIFY: "1" }) } });
+        expect(made.stderr).toBe("");
+        return [name, readFileSync(join(dir, name))];
+      }));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  };
+  const SERVER = ["-O2", `-I${new URL("../../c/include", import.meta.url).pathname}`, new URL("../../../programs/system/debugserver.c", import.meta.url).pathname];
+
+  /** The stub started on a program, and a client of it. */
+  const client = async (name: string, program: Uint8Array, server: Uint8Array) => {
     const d = await bootStack({ "bin/env": new URL("bin/coreutils", out) });
     own.push(d);
-    for (const [name, wasm] of [["bin/stops", program], ["bin/debugserver", server]] as const) {
-      const f = await d.root.openAtAsync(name, FsOpenFlags.write | FsOpenFlags.create, 0o755);
+    for (const [file, wasm] of [[`bin/${name}`, program], ["bin/debugserver", server]] as const) {
+      const f = await d.root.openAtAsync(file, FsOpenFlags.write | FsOpenFlags.create, 0o755);
       if (!f.ok) throw new Error(f.error);
       await f.value.writeAsync(wasm);
       await f.value.dropAsync();
@@ -776,21 +803,10 @@ describe("debugserver: a debugger's remote protocol for a program of OSSys's own
     const framed = (p: string) => `$${p}#${([...p].reduce((a, c) => a + c.charCodeAt(0), 0) & 0xff).toString(16).padStart(2, "0")}`;
     const rsp = (p: string) => { d.host.type(framed(p)); return packet(); };
     // (The first packet again until it is answered: the stub's terminal takes whole lines until the stub has it otherwise.)
-    d.host.type("/bin/debugserver - /bin/stops\r");
+    d.host.type(`/bin/debugserver - /bin/${name}\r`);
     await expect.poll(() => { d.host.type(framed("QStartNoAckMode")); return d.host.output().slice(seen); }, { timeout: 30_000, interval: 300 }).toContain("$OK#9a");
     await new Promise((r) => setTimeout(r, 500));
     seen = d.host.output().length;
-
-    expect(await rsp("qSupported:xmlRegisters=i386")).toContain("qXfer:libraries:read+");
-    expect(await rsp("qHostInfo")).toContain(`triple:${Buffer.from("wasm32-unknown-wasi").toString("hex")};`);
-    const first = await rsp("?");
-    expect(first).toMatch(/^T05thread:[0-9a-f]+;name:stops;.*reason:trace;$/);
-    const tid = /thread:([0-9a-f]+)/.exec(first)![1]!;
-    expect([await rsp("qfThreadInfo"), await rsp("qsThreadInfo"), await rsp("qC"), await rsp("qRegisterInfo0")]).toEqual([`m${tid}`, "l", `QC${tid}`, expect.stringContaining("name:pc;")]);
-    // The one module, at lldb's address for module 0 in the space code is in; its file read from there.
-    expect(await rsp("qXfer:libraries:read::0,fff")).toBe('l<library-list><library name="/bin/stops"><section address="0x4000000000000000"/></library></library-list>');
-    expect(await rsp("m4000000000000000,8")).toBe("0061736d01000000");
-    expect(await rsp(`vFile:size:${Buffer.from("/bin/stops").toString("hex")}`)).toBe(`F${program.length.toString(16)}`);
     // A code address is the instruction's offset in the file: the code section's, plus what DWARF counts.
     let code = 8;
     for (;;) { let n = 0, shift = 0, i = code + 1; for (;; shift += 7) { const b = program[i++]!; n += (b & 0x7f) * 2 ** shift; if (!(b & 0x80)) break; } if (program[code] === 10) { code = i; break; } code = i + n; }
@@ -801,8 +817,8 @@ describe("debugserver: a debugger's remote protocol for a program of OSSys's own
     const dbg = new Session(p, async (line) => { const [, at, n] = line.split(" ").map(Number); return rsp(`m${at!.toString(16)},${n!.toString(16)}`); });
     /** The stop: the call stack by qWasmCallStack, each frame's base by qWasmLocal of the local DWARF names for it. */
     const stopped = async (reply: string, reason: string): Promise<bigint> => {
-      expect(reply).toMatch(new RegExp(`^T05thread:${tid};.*reason:${reason};$`));
-      const pcs = ((await rsp(`qWasmCallStack:${tid}`)).match(/.{16}/g) ?? []).map(little);
+      expect(reply).toMatch(new RegExp(`^T05thread:[0-9a-f]+;.*reason:${reason};$`));
+      const pcs = ((await rsp(`qWasmCallStack:1`)).match(/.{16}/g) ?? []).map(little);
       expect(little(/;00:([0-9a-f]{16});/.exec(reply)![1]!)).toBe(pcs[0]);
       const frames: number[] = [];
       for (const [i, pc] of pcs.entries()) {
@@ -815,6 +831,22 @@ describe("debugserver: a debugger's remote protocol for a program of OSSys's own
       dbg.took(`stop,0,0,${frames.join(",")}`);
       return pcs[0]!;
     };
+    return { d, rsp, stopped, dbg, p, address, little, framed, printed: () => printed };
+  };
+
+  it("a session as lldb's WebAssembly support would hold it: the module, a breakpoint by a code address, the call stack, a variable by its frame's base, a step, the output and the end", async () => {
+    const { stops: program, debugserver: server } = built({ stops: ["-ossys-debug", new URL("fixtures/stops.c", import.meta.url).pathname], debugserver: SERVER });
+    const { d, rsp, stopped, dbg, p, address, little, framed, printed } = await client("stops", program!, server!);
+    expect(await rsp("qSupported:xmlRegisters=i386")).toContain("qXfer:libraries:read+");
+    expect(await rsp("qHostInfo")).toContain(`triple:${Buffer.from("wasm32-unknown-wasi").toString("hex")};`);
+    const first = await rsp("?");
+    expect(first).toMatch(/^T05thread:[0-9a-f]+;name:stops;.*reason:trace;$/);
+    const tid = /thread:([0-9a-f]+)/.exec(first)![1]!;
+    expect([await rsp("qfThreadInfo"), await rsp("qsThreadInfo"), await rsp("qC"), await rsp("qRegisterInfo0")]).toEqual([`m${tid}`, "l", `QC${tid}`, expect.stringContaining("name:pc;")]);
+    // The one module, at lldb's address for module 0 in the space code is in; its file read from there.
+    expect(await rsp("qXfer:libraries:read::0,fff")).toBe('l<library-list><library name="/bin/stops"><section address="0x4000000000000000"/></library></library-list>');
+    expect(await rsp("m4000000000000000,8")).toBe("0061736d01000000");
+    expect(await rsp(`vFile:size:${Buffer.from("/bin/stops").toString("hex")}`)).toBe(`F${program!.length.toString(16)}`);
     // A breakpoint at a function's first address is one at its first statement (past its prologue), reported where it was asked for.
     const descend = p.info.funcs.find((f) => f.name === "descend")!;
     expect(p.stops).not.toContain(descend.low);
@@ -837,8 +869,73 @@ describe("debugserver: a debugger's remote protocol for a program of OSSys's own
     expect((await stopped(await rsp(`vCont;s:${tid}`), "trace")).toString(16)).not.toBe(address(line20));
     expect(dbg.where()).toMatch(/^(descend:2[01]|main:\d+)/);
     expect(await rsp("c")).toBe("W60");
-    expect(printed).toBe("got 115, again 109, x 21, total 61\n");
+    expect(printed()).toBe("got 115, again 109, x 21, total 61\n");
     d.host.type(framed("k"));
+    await expect.poll(() => d.kernel.processes().length, { timeout: 20_000 }).toBe(0);
+  }, 120_000);
+
+  it("next and finish as lldb makes them, of a step into a call and a breakpoint at its return address: every line in its turn, over calls, in a loop and over a call that calls itself; a signal by the protocol's number, both ways", async () => {
+    const { steps, debugserver } = built({ steps: ["-ossys-debug", "steps.c"], debugserver: SERVER }, { "steps.c": STEPS });
+    const { d, rsp, stopped, dbg, p, address, framed } = await client("steps", steps!, debugserver!);
+    const fn = (name: string) => p.info.funcs.find((f) => f.name === name)!;
+    const line = () => dbg.where().split(" < ")[0]!;
+    const depth = () => dbg.frames().length;
+    /** Out of the innermost call, by a breakpoint at its return address: it is said to be there, however far it really ran. */
+    const finish = async () => {
+      const back = address(dbg.frames()[1]!.pc + 1);
+      expect(await rsp(`Z0,${back},1`)).toBe("OK");
+      expect((await stopped(await rsp("c"), "breakpoint")).toString(16)).toBe(back);
+      expect(await rsp(`z0,${back},1`)).toBe("OK");
+    };
+    const next = async (): Promise<string> => {
+      const from = line(), deep = depth();
+      do { await stopped(await rsp("s"), "trace"); if (depth() > deep) await finish(); } while (line() === from && depth() === deep);
+      return line();
+    };
+    const run = async (place: number) => {
+      expect(await rsp(`Z0,${address(place)},1`)).toBe("OK");
+      expect((await stopped(await rsp("c"), "breakpoint")).toString(16)).toBe(address(place));
+      expect(await rsp(`z0,${address(place)},1`)).toBe("OK");
+    };
+    // (A function without a line table has nowhere to stop: refused, not moved to the next that has one.)
+    expect(await rsp(`Z0,${address(p.starts.find((at) => !p.info.funcs.some((f) => f.low === at))!)},1`)).toBe("E01");
+    await run(fn("main").low);
+    const lines = [];
+    for (let i = 0; i < 9; i++) lines.push(await next());
+    expect(lines).toEqual(["main:12", "main:13", "main:14", "main:13", "main:14", "main:13", "main:15", "main:18", "main:19"]);
+    expect(await rsp("s")).toMatch(/^T1fthread:.*reason:signal;$/);
+    expect(await rsp("C1f")).toBe("X1f");
+    d.host.type(framed("k"));
+    await expect.poll(() => d.kernel.processes().length, { timeout: 20_000 }).toBe(0);
+  }, 120_000);
+
+  it("into a call from a breakpoint inside its statement, out of a call among calls of the same function, and an answer to `k`", async () => {
+    const { steps, debugserver } = built({ steps: ["-ossys-debug", "steps.c"], debugserver: SERVER }, { "steps.c": STEPS });
+    const { d, rsp, stopped, dbg, p, address } = await client("steps", steps!, debugserver!);
+    const at = (line: number) => p.stops[dbg.at("steps.c", line)[0]!]!;
+    const set = async (place: number, on = true) => expect(await rsp(`${on ? "Z" : "z"}0,${address(place)},1`)).toBe("OK");
+    await set(at(18));
+    await stopped(await rsp("c"), "breakpoint");
+    // lldb runs to the next branch by a breakpoint on it (the call, within the statement), and steps from there.
+    const inside = at(18) + 1;
+    await set(inside);
+    expect((await stopped(await rsp("s"), "breakpoint")).toString(16)).toBe(address(inside));
+    await stopped(await rsp("s"), "trace");
+    expect(dbg.where()).toBe("fact:7 < main:18");
+    // fact(4) at its call of itself: over it, past the statements the deeper calls run, to its own next line.
+    await set(at(8));
+    await stopped(await rsp("c"), "breakpoint");
+    await set(at(8), false);
+    await stopped(await rsp("s"), "trace");
+    expect(dbg.where()).toBe("fact:7 < fact:8 < main:18");
+    const back = dbg.frames()[1]!.pc + 1;
+    await set(back);
+    expect((await stopped(await rsp("c"), "breakpoint")).toString(16)).toBe(address(back));
+    expect(dbg.where()).toBe("fact:8 < main:18");
+    expect(await dbg.read("n")).toBe(4);
+    await stopped(await rsp("s"), "trace");
+    expect([dbg.where(), await dbg.read("below")]).toEqual(["fact:9 < main:18", 6]);
+    expect(await rsp("k")).toBe("X09");
     await expect.poll(() => d.kernel.processes().length, { timeout: 20_000 }).toBe(0);
   }, 120_000);
 });
@@ -883,6 +980,8 @@ describe("trace: a program's system calls shown (programs/system/trace.c, on ptr
 describe("debug: a line debugger, a client of the stub (programs/system/debug.c; ADR 0150)", () => {
   it("a session: breakpoints by function and by line, next, step and finish by the line table, the call stack, a local, a field and a global, and on to the program's end", async () => {
     // (The debugger and the stub are the image's, as built: only a program of the image can hold the grant to attach.)
+    // (As many statements as the loader makes stop points: those of functions the linker left out would fall on others'.)
+    let statements = 0;
     const dir = mkdtempSync(join(tmpdir(), "debug-"));
     try {
       // (And a program that never ends, to attach to.)
@@ -891,6 +990,7 @@ describe("debug: a line debugger, a client of the stub (programs/system/debug.c;
         expect(spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, ["-ossys-debug", source, "-o", join(dir, name)], { encoding: "utf8", env: { ...process.env, OSSYS_CC_NOASYNCIFY: "1" } }).stderr).toBe("");
         const f = await s.root.openAtAsync(`bin/${name}`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
         if (!f.ok) throw new Error(f.error);
+        if (name === "stops") statements = plan(readFileSync(join(dir, name))).stops.length;
         await f.value.writeAsync(readFileSync(join(dir, name)));
         await f.value.dropAsync();
       }
@@ -902,7 +1002,7 @@ describe("debug: a line debugger, a client of the stub (programs/system/debug.c;
       "delete", "finish", "print below", "up", "print p.y", "print p", "print nosuch", "print total + 1", "x/1x &total", "continue", "quit"];
     const text = (await bash(`printf '%s\\n' ${commands.map((c) => `'${c}'`).join(" ")} | /bin/debug /bin/stops; echo status $?`)).replace(/0x[0-9a-f]+/g, "PTR");
     const d = (depth: number, scale: string, line: number) => `descend (depth=${depth}, scale=${scale}, at=PTR, label=PTR "hello, stops") at stops.c:${line}`;
-    expect(text.split("(debug) ").map((t) => t.trim())).toEqual(["Reading symbols from /bin/stops: 23 functions, 355 statements.",
+    expect(text.split("(debug) ").map((t) => t.trim())).toEqual([`Reading symbols from /bin/stops: 23 functions, ${statements} statements.`,
       "Breakpoint 1: descend at stops.c:18.", "Breakpoint 2: descend at stops.c:22.", `Breakpoint 1, ${d(1, "1.5", 18)}`, "",
       d(1, "1.5", 19), d(1, "1.5", 20), d(1, "1.5", 21), "$1 = {1, 4, 9, 16}", "$2 = 11", "$3 = 11", `Breakpoint 2, ${d(1, "1.5", 22)}`,
       // step goes into the call (the function calling itself); finish comes to the breakpoint in it, then out to the caller.
@@ -916,6 +1016,34 @@ describe("debug: a line debugger, a client of the stub (programs/system/debug.c;
     s.kernel.grant("/bin/debugserver", "ossys:kernel/attach");
     const attached = await bash("/bin/forever & p=$!; sleep 0.5; printf '%s\\n' backtrace 'print by' 'print ticks' next kill | /bin/debug -p $p /bin/forever 2>&1; kill -0 $p && echo runs; kill $p");
     expect(attached).toMatch(/\n#\d {2}count \(by=\?\) at forever\.c:4\n#\d {2}main \(\) at forever\.c:7\n\(debug\) by is in a frame whose base is not known here\.\n\(debug\) \$1 = \d+\n\(debug\) A program attached to has no steps[^\n]*\n\(debug\) \[Detached: the program runs on\]\n\(debug\) \nruns\n$/);
+  }, 120_000);
+
+  it("next over calls, in a loop and over a recursive one, and a signal by its name; a program built with -g alone says that it cannot be stopped, and how to build it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "debug-"));
+    try {
+      writeFileSync(join(dir, "steps.c"), STEPS);
+      // (steps-in: as clang -g inside OSSys links it, no loop checks and nothing rewritten after the linker.)
+      for (const [name, how] of [["steps", "-ossys-debug"], ["steps-in", "-g"], ["steps-g", "-g"]] as const) {
+        expect(spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, [how, "steps.c", "-o", name], { cwd: dir, encoding: "utf8", env: { ...process.env, OSSYS_CC_NOASYNCIFY: "1", ...(name === "steps-in" ? { OSSYS_CC_NOPOLL: "1" } : {}) } }).stderr).toBe("");
+        const f = await s.root.openAtAsync(`bin/${name}`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+        if (!f.ok) throw new Error(f.error);
+        await f.value.writeAsync(readFileSync(join(dir, name)));
+        await f.value.dropAsync();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const debug = async (program: string, ...commands: string[]) => (await bash(`printf '%s\\n' ${commands.map((c) => `'${c}'`).join(" ")} | /bin/debug /bin/${program} 2>&1`));
+    for (const program of ["steps", "steps-in"]) {
+      const text = await debug(program, "break main", "run", ..."nnnnnnnn", "print sum", "next", "continue");
+      expect([...text.matchAll(/steps\.c:(\d+)$/gm)].map((m) => Number(m[1]))).toEqual([12, 13, 14, 13, 14, 13, 15, 18, 19, 19]);
+      expect(text).toContain("$1 = 24\n");
+      expect(text).toContain("Program received signal SIGUSR2.");
+      expect(text).toContain("Program terminated with signal SIGUSR2.");
+    }
+    const plain = await debug("steps-g", "run");
+    expect(plain).toContain("no stop points: its line table does not fit its code, as when it is built with -g alone (build it with -ossys-debug, or by clang -g in OSSys)\n");
+    expect(plain).toContain("/bin/steps-g can be stopped at none of its lines: it runs, and shows its signals and memory.\n");
   }, 120_000);
 });
 

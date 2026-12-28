@@ -444,6 +444,9 @@ export class Traced implements StopPoints {
     const wasm = concat(parts);
     this.#plan = plan(wasm);
     if (this.#plan.stops.length === 0) throw new Error("it has no line table this reads (build it with -ossys-debug, or by clang -g in OSSys)");
+    // (ossys-cc with -g alone changes the code after its line table is written: a function described where none begins tells it.)
+    const starts = new Set(this.#plan.starts);
+    if (this.#plan.info.funcs.some((f) => !starts.has(f.low))) throw new Error("its line table does not fit its code, as when it is built with -g alone (build it with -ossys-debug, or by clang -g in OSSys)");
     this.#code = rewrite(wasm, this.#plan);
     this.module = new WebAssembly.Module(this.#code.wasm as Uint8Array<ArrayBuffer>);
     const { stops, ends } = this.#plan;

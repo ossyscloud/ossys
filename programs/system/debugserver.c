@@ -20,9 +20,9 @@
 //
 // Addresses are lldb's for WebAssembly: the top two bits say which space (0: the program's memory; 1: its file, which
 // is where code is), the next thirty which module (always 0: there is one), the low 32 an offset. A place in the code
-// is the offset in the file of its instruction, which is the code section's own offset plus what DWARF counts. A
-// breakpoint goes to the stop point at or after its address (a stop point is a statement's beginning, past its
-// function's prologue), and a stop there is reported at the address that was asked for. A step is a statement, not an
+// is the offset in the file of its instruction, which is the code section's own offset plus what DWARF counts. The
+// program can stop only at a stop point (a statement's beginning, past its function's prologue), and a debugger asks for
+// places between them: "Where it is" and "Breakpoints" below say how those are met. A step is a statement, not an
 // instruction. The one register is pc; a frame's base is the local DWARF names for it (qWasmLocal), and no other
 // local can be read; the stack pointer is the one global (qWasmGlobal). A program built without -ossys-debug (or
 // -g by clang in OSSys) has no stop points: it runs, stops for its signals, and shows its call stack and memory.
@@ -46,24 +46,40 @@
 #include <termios.h>
 #include <unistd.h>
 #include <ossys/ptrace.h>
+#include "rsp.h"
 
 extern char **environ;
 #define OBJECT (1ULL << 62)
-enum { MOST = 2040, FRAMES = 4096, BREAKS = 1024 };
+enum { MOST = 2040, FRAMES = 4096, BREAKS = 1024, SPANS = 64 };
 
-static int in = 0, out = 1, noack, feed = -1, module = -1, status, code_trap;
+static int in = 0, out = 1, noack, feed = -1, module = -1, status;
 static pid_t child;
 /* The program was attached to, not started here: it is left running. */
 static int attached;
 static char *path;        // the program's file
 static unsigned code;     // where its code section's contents begin in the file
+static unsigned *bodies;  // each function's body: its place (an offset in the code section), and after the last the end
+static int nbodies;
+static unsigned entry;    // the place of _start's first instruction
 static off_t size;
 static struct user_regs_struct regs;
 static struct ptrace_ossys_stops stops;
 static unsigned *places;  // each stop point's place
 static struct ptrace_ossys_frame frames[FRAMES];
 static int locals[FRAMES + 1], nframes, nlocals;
-static struct { uint64_t addr; int id; } breaks[BREAKS];
+struct span { int from, to; }; // some stop points, by number: `from` up to, not with, `to`
+static struct brk {
+  uint64_t addr;            // as it was asked for (0: none)
+  int id;                   // the stop point it is met at
+  int back, depth, cut;     // it is a return address on the stack: how deep that frame is (the outermost is 1), whether that was of a stack cut short, and its base
+  unsigned base;
+  struct span *of;          // and the stop points that end the wait for it
+  int nof;
+} breaks[BREAKS];
+static unsigned short *marks; // how many breakpoints want each stop point
+static uint64_t shown;    // where the program is said to be
+static int ahead;         // it is really further on: EARLIER or RETURNED
+static int why;           // it was stopped by a breakpoint
 static char pkt[8192], rep[8192];
 static struct termios cooked;
 static int raw, own_interrupt;
@@ -167,16 +183,57 @@ static char *locate(const char *name) {
   return NULL;
 }
 
-/* Where the code section's contents begin in the file (0: it is not WebAssembly, or has none). */
-static unsigned code_start(void) {
-  unsigned char head[8];
-  for (off_t at = 8;;) {
-    unsigned n = 0, shift = 0, i = 1;
-    if (pread(module, head, sizeof head, at) < 2) return 0;
-    for (;; shift += 7) { n |= (unsigned)(head[i] & 0x7f) << shift; if (!(head[i++] & 0x80) || i >= sizeof head) break; }
-    if (head[0] == 10) return (unsigned)at + i;
-    at += i + n;
+static unsigned leb(const unsigned char **p, const unsigned char *end) {
+  unsigned n = 0;
+  for (int shift = 0; *p < end; shift += 7) { unsigned char b = *(*p)++; if (shift < 32) n |= (unsigned)(b & 0x7f) << shift; if (!(b & 0x80)) break; }
+  return n;
+}
+
+/* Reads the program's file for where its code is, its functions' bodies and its entry (nothing, if it is not WebAssembly). */
+static void read_module(void) {
+  unsigned char *file = malloc((size_t)size + 1);
+  const unsigned char *p = file, *end = file + size;
+  unsigned imported = 0, start = 0;
+  if (!file || pread(module, file, (size_t)size, 0) != size || size < 8 || memcmp(file, "\0asm", 4)) { free(file); return; }
+  for (p += 8; p < end;) {
+    int id = *p++;
+    unsigned length = leb(&p, end);
+    const unsigned char *next = length < (size_t)(end - p) ? p + length : end;
+    if (id == 2) for (unsigned n = leb(&p, next); n && p < next; n--) {
+      for (int i = 0; i < 2; i++) { unsigned skip = leb(&p, next); p += skip < (size_t)(next - p) ? skip : (size_t)(next - p); }
+      int kind = p < next ? *p++ : 0;
+      if (kind == 0) { imported++; leb(&p, next); }
+      else if (kind == 3) p += 2;
+      else { if (kind == 1 || kind == 4) p++; if (kind == 4) leb(&p, next); else { int flags = p < next ? *p++ : 0; leb(&p, next); if (flags & 1) leb(&p, next); } }
+    }
+    else if (id == 7) for (unsigned n = leb(&p, next); n && p < next; n--) {
+      unsigned skip = leb(&p, next);
+      int it = skip == 6 && next - p > 6 && !memcmp(p, "_start", 6);
+      p += skip < (size_t)(next - p) ? skip : (size_t)(next - p);
+      if (p < next) p++;
+      unsigned index = leb(&p, next);
+      if (it) start = index;
+    }
+    else if (id == 10) {
+      code = (unsigned)(p - file);
+      unsigned n = leb(&p, next);
+      if (n > length || !(bodies = calloc(n + 1, sizeof *bodies))) break;
+      for (; nbodies < (int)n && p < next; nbodies++) {
+        unsigned body = leb(&p, next);
+        bodies[nbodies] = (unsigned)(p - file) - code;
+        if (start >= imported && start - imported == (unsigned)nbodies) {
+          const unsigned char *q = p;
+          for (unsigned locals = leb(&q, next); locals && q < next; locals--) { leb(&q, next); q++; }
+          entry = (unsigned)(q - file) - code;
+        }
+        p += body < (size_t)(next - p) ? body : (size_t)(next - p);
+      }
+      bodies[nbodies] = (unsigned)(p - file) - code;
+      break;
+    }
+    p = next;
   }
+  free(file);
 }
 
 static size_t peek(uint64_t at, void *to, size_t n) {
@@ -193,7 +250,6 @@ static size_t poke(uint64_t at, const void *from, size_t n) {
 /* What the stopped program says of itself. */
 static void look(void) {
   struct iovec set = { &regs, sizeof regs };
-  siginfo_t info;
   memset(&regs, 0, sizeof regs); memset(&stops, 0, sizeof stops); stops.stop = -1;
   ptrace(PTRACE_GETREGSET, child, NT_PRSTATUS, &set);
   set = (struct iovec){ &stops, sizeof stops };
@@ -206,28 +262,97 @@ static void look(void) {
     set = (struct iovec){ places, stops.count * sizeof *places };
     ptrace(PTRACE_GETREGSET, child, NT_OSSYS_PLACES, &set);
   }
-  memset(&info, 0, sizeof info);
-  ptrace(PTRACE_GETSIGINFO, child, 0, &info);
-  code_trap = info.si_code;
 }
 
-/* Where it is, as the debugger counts: the address of the breakpoint it is stopped at, if one was set for this stop point. */
-static uint64_t pc(void) {
-  for (int i = 0; stops.stop >= 0 && i < BREAKS; i++) if (breaks[i].addr && breaks[i].id == stops.stop) return breaks[i].addr;
-  return OBJECT | (code + (nframes ? frames[0].pc : (unsigned)regs.pc));
+// ---- Where it is ------------------------------------------------------------------------------------
+//
+// Between two stop points the program runs unseen, but a debugger believes in every instruction. So the stub keeps
+// where the program is *said* to be (`shown`) apart from the stop point it is really stopped at:
+//   - A breakpoint inside a statement is met as the statement begins, and the program is said to have come as far as it.
+//   - A call's return is seen only at the next statement to run in the caller (whichever that is: the next in the file may
+//     be one not taken). It is said to be at the return address still, RETURNED; and stopped at a function's first
+//     statement for a breakpoint at its very beginning, at that beginning, EARLIER.
+// A step from a place said to be earlier only says the true one: the program has run that far already.
+enum { EARLIER = 1, RETURNED = 2 };
+
+static uint64_t address(unsigned place) { return OBJECT | (code + place); }
+/* How many of the `n` numbers at `list`, ascending, are at or below `place`. */
+static int upto(const unsigned *list, int n, unsigned place) {
+  int lo = 0;
+  while (lo < n) { int mid = (lo + n) / 2; if (list[mid] <= place) lo = mid + 1; else n = mid; }
+  return lo;
+}
+/* The stop points of the function `place` is in (none: from == to). */
+static struct span function_of(unsigned place) {
+  int f = upto(bodies, nbodies, place) - 1, n = places ? (int)stops.count : 0;
+  if (f < 0 || place >= bodies[f + 1]) return (struct span){ 0, 0 };
+  return (struct span){ upto(places, n, bodies[f]), upto(places, n, bodies[f + 1]) };
+}
+
+static uint64_t here(void) { return address(nframes ? frames[0].pc : regs.pc || attached ? (unsigned)regs.pc : entry); }
+/* Whether the innermost frame is no deeper than the one breakpoint `b` waits to return to: by their bases, or by depth where those do not tell (a function with no frame of its own has its caller's base). */
+static int returned(const struct brk *b) {
+  if (frames[0].base && b->base && (frames[0].base != b->base || b->cut || stops.cut)) return frames[0].base >= b->base;
+  return nframes <= b->depth;
+}
+/* The nearest breakpoint after `after` met at the stop point the program is at, no further on than `last`. */
+static const struct brk *met(uint64_t after, uint64_t last) {
+  const struct brk *best = NULL;
+  for (const struct brk *b = breaks; b < breaks + BREAKS; b++)
+    if (b->addr && !b->back && b->id == stops.stop && b->addr > after && b->addr <= last && (!best || b->addr < best->addr)) best = b;
+  return best;
+}
+/* It is at breakpoint `b`, or (none) where it is. */
+static void at(const struct brk *b) {
+  why = b != NULL;
+  shown = b ? b->addr : here();
+  ahead = b && shown < here() ? EARLIER : 0;
+}
+
+/* The program has stopped: where to say it is. 0: at a statement marked for a return that is still to come (a deeper call of the same function), and it should go on. */
+static int settle(int request) {
+  int out = 0;
+  at(NULL);
+  if ((WSTOPSIG(status) & 0x7f) != SIGTRAP || stops.stop < 0 || !nframes) return 1;
+  for (const struct brk *b = breaks; b < breaks + BREAKS; b++) if (b->addr && b->back && returned(b)) {
+    struct span f = function_of((unsigned)b->addr - code);
+    // (Out of that frame too, which had no statement left to run: it is where it is.)
+    if (stops.stop < f.from || stops.stop >= f.to || (b->cut || stops.cut ? frames[0].base != b->base : nframes != b->depth)) { out = 1; continue; }
+    shown = b->addr; ahead = RETURNED; why = 1;
+    return 1;
+  }
+  const struct brk *b = met(0, request == PTRACE_CONT ? ~0ULL : here());
+  at(b);
+  return b || out || request != PTRACE_CONT;
+}
+
+/* Goes on without running the program, where what it is asked for lies between where it is said to be and where it is, or in the same statement: 1 if so. */
+static int advance(int request) {
+  int was = ahead;
+  if (stops.stop < 0 || !nframes) return 0;
+  // (Straight on in the statement it is said to be in: a step comes to a breakpoint there too, since it would otherwise pass it unseen.)
+  unsigned place = (unsigned)shown - code;
+  int id = was == EARLIER ? -1 : upto(places, (int)stops.count, place) - 1;
+  const struct brk *next = NULL;
+  for (const struct brk *b = breaks; id >= 0 && b < breaks + BREAKS; b++)
+    if (b->addr > shown && b->id == id && !b->back && (!next || b->addr < next->addr)) next = b;
+  if (next) { shown = next->addr; why = 1; return 1; }
+  if (!was) return 0;
+  const struct brk *b = met(was == EARLIER ? shown : 0, request == PTRACE_CONT ? ~0ULL : here());
+  if (request == PTRACE_CONT && !b) return 0;
+  at(b);
+  return 1;
 }
 
 /* The stop's packet: its signal, the thread (the process), where, and why; or the program's end. */
 static void stopped(void) {
   char where[17];
   if (WIFEXITED(status)) { child = 0; say("W%02x", WEXITSTATUS(status)); return; }
-  if (WIFSIGNALED(status)) { child = 0; say("X%02x", WTERMSIG(status)); return; }
-  look();
-  uint64_t at = pc();
+  if (WIFSIGNALED(status)) { child = 0; say("X%02x", rsp_from_signal(WTERMSIG(status))); return; }
   int sig = WSTOPSIG(status) & 0x7f;
-  hex(where, &at, 8);
-  say("T%02xthread:%x;name:%s;thread-pcs:%llx;00:%s;reason:%s;", sig, (unsigned)child, strrchr(path, '/') ? strrchr(path, '/') + 1 : path,
-    (unsigned long long)at, where, sig != SIGTRAP ? "signal" : code_trap == 1 ? "breakpoint" : "trace");
+  hex(where, &shown, 8);
+  say("T%02xthread:%x;name:%s;thread-pcs:%llx;00:%s;reason:%s;", rsp_from_signal(sig), (unsigned)child, strrchr(path, '/') ? strrchr(path, '/') + 1 : path,
+    (unsigned long long)shown, where, sig != SIGTRAP ? "signal" : why ? "breakpoint" : "trace");
 }
 
 /* What the program wrote meanwhile, as `O` packets. */
@@ -248,6 +373,8 @@ static void child_changed(int sig) { (void)sig; }
 static void run(int request, int sig) {
   sigset_t none;
   sigemptyset(&none);
+  if (child > 0 && !sig && advance(request)) { stopped(); return; }
+again:
   if (child <= 0 || ptrace(request, child, 0, sig) < 0) { say("E01"); return; }
   for (;;) {
     struct pollfd p[2] = { { in, POLLIN, 0 }, { feed, POLLIN, 0 } };
@@ -263,33 +390,71 @@ static void run(int request, int sig) {
     }
   }
   output();
+  if (WIFSTOPPED(status)) { look(); if (!settle(request)) { sig = 0; goto again; } }
   stopped();
 }
 
 // ---- Breakpoints ------------------------------------------------------------------------------------
 
-/* The stop point at or after `addr`, an address in the code: its number, or -1. */
-static int stop_point(uint64_t addr) {
-  unsigned place = (unsigned)addr - code, lo = 0, hi = stops.count;
-  if (addr >> 62 != 1 || (addr >> 32 & 0x3fffffff) || (unsigned)addr < code || !places) return -1;
-  while (lo < hi) { unsigned mid = (lo + hi) / 2; if (places[mid] < place) lo = mid + 1; else hi = mid; }
-  return lo < stops.count ? (int)lo : -1;
+//
+// A breakpoint at a statement's beginning is its stop point; inside a statement, that statement's; before a function's
+// first, its first. One at a return address of a frame on the stack is what a debugger sets to run out of a call: it is
+// met at the next statement to run in that frame, or outside it if it has none left. In a function with no statements
+// there is none to set.
+
+/* `by` more (or fewer) breakpoints want the stop points of `s`: their bytes in the program's table. */
+static int mark(struct span s, int by) {
+  size_t n = (size_t)(s.to - s.from);
+  unsigned char *bytes = malloc(n);
+  if (!bytes || (!marks && !(marks = calloc(stops.count, sizeof *marks)))) { free(bytes); return -1; }
+  for (size_t i = 0; i < n; i++) { marks[(size_t)s.from + i] = (unsigned short)(marks[(size_t)s.from + i] + by); bytes[i] = marks[(size_t)s.from + i] != 0; }
+  int ok = poke(stops.table + (unsigned)s.from, bytes, n) == n;
+  free(bytes);
+  return ok ? 0 : -1;
 }
 
-/* Sets or clears the breakpoint asked for at `addr`: a byte of the stop points' table, set while any breakpoint is for it. */
-static int mark(uint64_t addr, int on) {
-  int id = stop_point(addr), spare = -1, others = 0, found = -1;
-  unsigned char byte;
-  if (id < 0 || child <= 0) return -1;
-  for (int i = 0; i < BREAKS; i++) {
-    if (!breaks[i].addr) { if (spare < 0) spare = i; }
-    else if (breaks[i].addr == addr) found = i;
-    else if (breaks[i].id == id) others++;
+static int clear(struct brk *b) {
+  int r = 0;
+  if (b->back) for (int i = 0; i < b->nof; i++) r |= mark(b->of[i], -1);
+  else r = mark((struct span){ b->id, b->id + 1 }, -1);
+  free(b->of);
+  *b = (struct brk){ 0 };
+  return r;
+}
+
+/* Sets or clears the breakpoint asked for at `addr`: 0, or -1 if there can be none. */
+static int breakpoint(uint64_t addr, int on) {
+  struct brk *b = NULL, *spare = NULL;
+  unsigned place = (unsigned)addr - code;
+  int r = 0;
+  if (child <= 0 || addr >> 62 != 1 || (addr >> 32 & 0x3fffffff) || (unsigned)addr < code) return -1;
+  for (struct brk *k = breaks; k < breaks + BREAKS; k++) { if (k->addr == addr) b = k; else if (!k->addr && !spare) spare = k; }
+  if (!on) return b ? clear(b) : 0;
+  if (b) return 0;
+  if (!(b = spare)) return -1;
+  for (int i = 1; i < nframes; i++) if (frames[i].pc + 1 == place) {
+    // (The statements of that frame's function, and of those that called it.)
+    if (!(b->of = calloc(SPANS, sizeof *b->of))) return -1;
+    for (int k = i; k < nframes && b->nof < SPANS; k++) {
+      struct span f = function_of(frames[k].pc);
+      int seen = f.from == f.to;
+      for (int j = 0; j < b->nof && !seen; j++) seen = b->of[j].from == f.from;
+      // (Its own function has none: nowhere to say it has returned to.)
+      if (k == i && seen) { free(b->of); *b = (struct brk){ 0 }; return -1; }
+      if (!seen) b->of[b->nof++] = f;
+    }
+    b->back = 1; b->depth = nframes - i; b->cut = (int)stops.cut; b->base = frames[i].base;
+    break;
   }
-  if (on && found < 0) { if (spare < 0) return -1; breaks[spare].addr = addr; breaks[spare].id = id; }
-  if (!on && found >= 0) breaks[found].addr = 0;
-  byte = on || others ? 1 : 0;
-  return poke(stops.table + (unsigned)id, &byte, 1) == 1 ? 0 : -1;
+  if (b->back) for (int i = 0; i < b->nof; i++) r |= mark(b->of[i], 1);
+  else {
+    struct span f = function_of(place);
+    if (f.from == f.to) return -1;
+    b->id = place < places[f.from] ? f.from : upto(places, (int)stops.count, place) - 1;
+    r = mark((struct span){ b->id, b->id + 1 }, 1);
+  }
+  b->addr = addr;
+  return r;
 }
 
 // ---- The requests -----------------------------------------------------------------------------------
@@ -316,17 +481,17 @@ static void serve(void) {
     if (!strcmp(pkt, "qRegisterInfo0")) say("name:pc;alt-name:pc;bitsize:64;offset:0;encoding:uint;format:hex;set:General Purpose Registers;gcc:16;dwarf:16;generic:pc;");
     else say("E45");
   }
-  else if (pkt[0] == 'g' || is("p0")) { uint64_t at = pc(); *hex(rep, &at, 8) = 0; put(rep, 16); }
+  else if (pkt[0] == 'g' || is("p0")) { *hex(rep, &shown, 8) = 0; put(rep, 16); }
   else if (is("vCont?")) say("vCont;c;C;s;S");
   else if (is("vCont;") || pkt[0] == 'c' || pkt[0] == 'C' || pkt[0] == 's' || pkt[0] == 'S') {
     const char *how = pkt[0] == 'v' ? pkt + 6 : pkt;
-    int sig = *how == 'C' || *how == 'S' ? (int)strtol(how + 1, NULL, 16) : 0;
+    int sig = *how == 'C' || *how == 'S' ? rsp_to_signal((int)strtol(how + 1, NULL, 16)) : 0;
     if (*how == 's' || *how == 'S') { if (stops.count) run(PTRACE_OSSYS_STEP, sig); else say("E01"); }
     else run(PTRACE_CONT, sig);
   }
   else if (pkt[0] == 'Z' || pkt[0] == 'z') {
     if (pkt[1] != '0') say("");
-    else say(mark(strtoull(pkt + 3, NULL, 16), pkt[0] == 'Z') < 0 ? "E01" : "OK");
+    else say(breakpoint(strtoull(pkt + 3, NULL, 16), pkt[0] == 'Z') < 0 ? "E01" : "OK");
   }
   else if (pkt[0] == 'm' || pkt[0] == 'M') {
     static unsigned char bytes[MOST];
@@ -353,7 +518,7 @@ static void serve(void) {
     // (An outer frame's place is its call's: one more, since a debugger looks up the address before a return address.)
     char *to = rep;
     // (Before anything of the program has run there is no frame: the one place it is at stands for one.)
-    for (int i = 0; i < (nframes ? nframes : 1) && to + 16 < rep + sizeof rep; i++) { uint64_t at = i ? OBJECT | (code + frames[i].pc + 1) : pc(); to = hex(to, &at, 8); }
+    for (int i = 0; i < (nframes ? nframes : 1) && to + 16 < rep + sizeof rep; i++) { uint64_t at = i ? address(frames[i].pc + 1) : shown; to = hex(to, &at, 8); }
     put(rep, (size_t)(to - rep));
   }
   else if (is("qWasmLocal:") || is("qWasmGlobal:")) {
@@ -394,13 +559,20 @@ static void serve(void) {
     else say("");
   }
   else if (pkt[0] == 'D') {
-    for (int i = 0; i < BREAKS; i++) if (breaks[i].addr) mark(breaks[i].addr, 0);
+    for (int i = 0; i < BREAKS; i++) if (breaks[i].addr) clear(&breaks[i]);
     if (child > 0) ptrace(PTRACE_DETACH, child, 0, 0);
     say("OK");
     child = 0;
     leave(0);
   }
-  else if (pkt[0] == 'k') leave(0);
+  else if (pkt[0] == 'k') {
+    // (The program first: a debugger may have gone without waiting for the answer.)
+    if (child > 0 && !attached) { kill(child, SIGKILL); waitpid(child, NULL, 0); child = 0; }
+    say("X%02x", rsp_from_signal(SIGKILL));
+    leave(0);
+  }
+  // (Ours: how many stop points the program has, in hex. None: no breakpoint and no step.)
+  else if (is("qOSSysStopPoints")) say("%x", stops.count);
   else say(""); // (Not known here.)
 }
 
@@ -425,7 +597,7 @@ int main(int argc, char **argv) {
   path = locate(argv[2]);
   if (!path || (module = open(path, O_RDONLY | O_CLOEXEC)) < 0 || fstat(module, &st) < 0) { fprintf(stderr, "debugserver: %s: %s\n", argv[2], strerror(errno ? errno : ENOENT)); return 127; }
   size = st.st_size;
-  code = code_start();
+  read_module();
   signal(SIGPIPE, SIG_IGN);
   posix_spawn_file_actions_init(&to);
   if (!strncmp(argv[1], "--fd=", 5)) {
@@ -465,7 +637,7 @@ int main(int argc, char **argv) {
       : errno == EAGAIN ? " (it did not answer in five seconds: a program hears at its next system call, or in a loop; one built for debugging has no checks in its loops unless a debugger started it)" : ""); leave(1); }
     child = it;
     if (waitpid(child, &status, __WALL) != child || !WIFSTOPPED(status)) { fputs("debugserver: the program could not be traced\n", stderr); leave(1); }
-    look();
+    look(); at(NULL);
     while (get() >= 0) serve();
     leave(0);
   }
@@ -480,7 +652,7 @@ int main(int argc, char **argv) {
   if (pipes[0] >= 0) { close(pipes[1]); feed = pipes[0]; }
   // (Its first stop: exec's, before anything of it has run.)
   if (waitpid(child, &status, __WALL) != child || !WIFSTOPPED(status)) { fputs("debugserver: the program could not be traced\n", stderr); leave(1); }
-  look();
+  look(); at(NULL);
   while (get() >= 0) serve();
   leave(0);
 }

@@ -36,6 +36,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "rsp.h"
 
 extern char **environ;
 #define OBJECT (1ULL << 62)
@@ -318,7 +319,7 @@ static void read_lines(void) {
     if (program > end || !line_range) { r.p = end; continue; }
     r.p = program;
     unsigned addr = 0, line = 1, file = 1;
-    int stmt = statement, prologue = 0, first = nrows;
+    int stmt = statement, prologue = 0, first = nrows, dead = 0;
 #define ROW(last) do { MORE(rows, nrows); rows[nrows++] = (struct row){ addr, line, file < (unsigned)nmap ? map[file] : 0, (stmt ? 1 : 0) | ((last) ? 2 : 0) | (prologue ? 4 : 0) }; prologue = 0; } while (0)
     while (r.p < end) {
       unsigned op = u8(&r);
@@ -329,13 +330,15 @@ static void read_lines(void) {
         unsigned sub = u8(&r);
         if (sub == 1) {
           ROW(1);
+          // (A function the linker left out keeps its sequence, at no address: counted on from there its rows would fall on others'.)
+          if (dead) { nrows = first; dead = 0; }
           // (This sequence's stop points: the rows that begin statements, from the end of the prologue.)
           int begin = first + 1;
           for (int k = first; k < nrows - 1; k++) if (rows[k].flags & 4) { begin = k; break; }
           for (int k = begin; k < nrows - 1; k++) if ((rows[k].flags & 1) && rows[k].line > 0 && (k == begin || rows[k].addr != rows[k - 1].addr)) { MORE(places, nplaces); places[nplaces++] = (struct place){ rows[k].addr, k }; }
           first = nrows; addr = 0; line = 1; file = 1; stmt = statement;
         }
-        else if (sub == 2) addr = u32(&r);
+        else if (sub == 2) { addr = u32(&r); dead = !addr || addr == ~0u; }
         else if (sub == 3) { const char *f = str(&r); unsigned d = (unsigned)uleb(&r); if (nmap < 1024) map[nmap++] = file_number(d < (unsigned)ndirs ? dirs[d] : "", f); }
         r.p = next;
       }
@@ -521,6 +524,7 @@ static void took_stop(void) {
   if (!pkt[0]) { stop.kind = 'X'; stop.sig = SIGKILL; live = 0; return; }
   stop.kind = pkt[0];
   stop.sig = (int)little(pkt + 1, 1);
+  if (pkt[0] != 'W') stop.sig = rsp_to_signal(stop.sig); // (ours from here on)
   if (stop.kind != 'T') { live = 0; return; }
   if ((r = strstr(pkt, "thread:"))) tid = (unsigned)strtoul(r + 7, NULL, 16);
   stop.why = strstr(pkt, "reason:breakpoint") ? 1 : strstr(pkt, "reason:trace") ? 2 : 0;
@@ -545,7 +549,7 @@ static unsigned frame_base(int i) {
 static void resume(int how) {
   int sig = stop.kind == 'T' && stop.sig != SIGTRAP && stop.sig != SIGINT && stop.sig != SIGSTOP ? stop.sig : 0;
   char req[16];
-  if (sig) snprintf(req, sizeof req, "%c%02x", toupper(how), sig); else snprintf(req, sizeof req, "%c", how);
+  if (sig) snprintf(req, sizeof req, "%c%02x", toupper(how), rsp_from_signal(sig)); else snprintf(req, sizeof req, "%c", how);
   fflush(stdout);
   interrupted = 0;
   for (;;) {
@@ -555,7 +559,7 @@ static void resume(int how) {
     took_stop();
     // (The signals a program gets in the ordinary way of things are passed on unseen, as debuggers do.)
     if (stop.kind != 'T' || (stop.sig != SIGCHLD && stop.sig != SIGALRM && stop.sig != SIGWINCH && stop.sig != SIGURG && stop.sig != SIGIO && stop.sig != SIGVTALRM && stop.sig != SIGPROF) || interrupted) break;
-    snprintf(req, sizeof req, "%c%02x", toupper(how), stop.sig);
+    snprintf(req, sizeof req, "%c%02x", toupper(how), rsp_from_signal(stop.sig));
   }
   interrupted = 0;
 }
@@ -1192,7 +1196,12 @@ int main(int argc, char **argv) {
   if (!path || load(path) < 0) printf("%s: its file could not be read as a program of OSSys's own: no lines, functions or variables.\n", path ? path : "The program");
   else {
     read_lines(); read_info();
-    if (!nplaces) printf("%s has no debugging information this debugger reads (build it with ossys-cc -ossys-debug, or clang -g inside OSSys): it runs, and shows its signals and memory.\n", path);
+    // (The program has said why on its own standard error, as it was loaded.)
+    const char *points = attached || !nplaces ? "" : ask("qOSSysStopPoints");
+    int none = !strcmp(points, "0");
+    if (none) nplaces = 0;
+    if (none) printf("%s can be stopped at none of its lines: it runs, and shows its signals and memory.\n", path);
+    else if (!nplaces) printf("%s has no debugging information this debugger reads (build it with ossys-cc -ossys-debug, or clang -g inside OSSys): it runs, and shows its signals and memory.\n", path);
     else printf("Reading symbols from %s: %d functions, %d statements%s.\n", path, nfuncs, nplaces, skipped ? " (some of its debugging information is of a kind not read)" : "");
   }
   // (An attached program is somewhere already: its stack again, now that its file says where its code is.)
