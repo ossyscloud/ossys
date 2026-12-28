@@ -24,6 +24,11 @@ const FIREFOX_ALWAYS = /(boot|console|bash|look|terminal|filer-modern|modern|tab
 const DEV = "http://localhost:5173";
 const PREVIEW = "http://localhost:4173";
 const COMPONENTS = componentTests(fileURLToPath(new URL(".", import.meta.url)));
+// Chromium is the browser itself in its headless mode (`channel: "chromium"`), not Playwright's default for headless
+// runs, chrome-headless-shell: in the shell a program's read or write outside its memory ends the page (the renderer,
+// by signal 11) where the browser raises WebAssembly's trap and only the program ends, as it does for people
+// (docs/ref/posix.md, "What a trap looks like from outside").
+const CHROME = { ...devices["Desktop Chrome"], channel: "chromium" };
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -53,12 +58,12 @@ export default defineConfig({
     },
   ],
   projects: [
-    { name: "chromium", testIgnore: [/offline\.spec\.ts/, ...SKIPPED, ...AUDIO_APART], use: { ...devices["Desktop Chrome"] } },
+    { name: "chromium", testIgnore: [/offline\.spec\.ts/, ...SKIPPED, ...AUDIO_APART], use: CHROME },
     { name: "firefox", ...(FULL ? { testIgnore: [/offline\.spec\.ts/, ...AUDIO_APART] } : { testMatch: FIREFOX_ALWAYS, testIgnore: AUDIO_APART }), use: { ...devices["Desktop Firefox"] } },
-    { name: "offline-chromium", testMatch: /offline\.spec\.ts/, use: { ...devices["Desktop Chrome"], baseURL: PREVIEW } },
+    { name: "offline-chromium", testMatch: /offline\.spec\.ts/, use: { ...CHROME, baseURL: PREVIEW } },
     { name: "offline-firefox", testMatch: /offline\.spec\.ts/, use: { ...devices["Desktop Firefox"], baseURL: PREVIEW } },
     // (Only the specs: the Vitest files beside them are Vitest's.)
-    ...COMPONENTS.map((c) => ({ name: `chromium:${c.name}`, testDir: c.dir, testMatch: /\.spec\.ts$/, use: { ...devices["Desktop Chrome"] } })),
+    ...COMPONENTS.map((c) => ({ name: `chromium:${c.name}`, testDir: c.dir, testMatch: /\.spec\.ts$/, use: CHROME })),
     ...(FULL ? COMPONENTS.map((c) => ({ name: `firefox:${c.name}`, testDir: c.dir, testMatch: /\.spec\.ts$/, use: { ...devices["Desktop Firefox"] } })) : []),
   ],
 });

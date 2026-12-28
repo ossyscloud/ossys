@@ -640,6 +640,10 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
     await expect(leave.locator(".buttons button")).toHaveText(["Cancel", "Sync now", "Log out"]);
     await leave.locator("button", { hasText: "Cancel" }).click();
     expect(await stores()).toEqual({ cloud: true, waiting: 2, tokens: true, options: true, kept: true });
+    // (The development server has no gate, and answers the form's POST to /logout with an error: the test answers it
+    // itself, so that what follows is a page of this origin whatever a browser makes of an error with nothing in it.
+    // Chromium's headless shell shows it as a page at /logout; Chromium itself and its error page do not.)
+    await page.route("**/logout", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Signed out</title>" }));
     await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
     await page.locator('.menu .entry[data-text="Log out"]').click();
     await leave.locator("button", { hasText: "Log out" }).click();

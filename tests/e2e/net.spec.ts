@@ -234,6 +234,10 @@ test.describe("with the ossys-netd helper", () => {
       expect(await run("tunnel status")).toMatch(/^State: +up\n/);
       expect(await page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "ossys-tunnel"))).toBe(true);
       // Log out forgets it.
+      // (The development server has no gate, and answers the form's POST to /logout with an error: the test answers it
+      // itself, so that what follows is a page of this origin whatever a browser makes of an error with nothing in it.
+      // Chromium's headless shell shows it as a page at /logout; Chromium itself and its error page do not.)
+      await page.route("**/logout", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Signed out</title>" }));
       await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
       await page.locator('.menu .entry[data-text="Log out"]').click();
       await page.locator('.window[data-kind="box"]', { hasText: "Are you sure you want to log out?" }).locator("button", { hasText: "Log out" }).click();

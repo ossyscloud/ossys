@@ -44,24 +44,30 @@ function builtPaths(): string[] {
 const EXACT_SESSIONS = "ossys-exact-sessions";
 /** The note in this browser that suspended sessions are kept: set at Suspend and whenever the Filer finds some, forgotten when it finds none. */
 const SESSIONS_KEPT = "ossys-sessions";
-/** How long a page waits for a new version of the service worker to take it, once it has taken over, before loading again. */
-const TAKE_OVER_WAIT_MS = 5000;
+/** How long a page waits for a waiting version's answer (it refuses by itself once 3 s have passed). */
+const ANSWER_WAIT_MS = 5000;
+/** How long a page waits for a version that has said yes to be active. (Chromium activates one a second after the old one has ended, always.) */
+const TAKE_OVER_WAIT_MS = 3000;
+/** How often, meanwhile, the browser is reminded of it (takenOver). */
+const REMIND_MS = 60;
 /**
  * A new version of the service worker that is waiting is taken here, at the page's start, before any worker is made:
  * the one moment when nothing of OSSys can be fetching through the old one (no process, thread or module worker, no
  * code imported). Restart reloads the page, so it comes here too. The page asks the waiting version, which takes over
  * only when this page is its own build and the only window (the service worker's "take-update"; vite.config.ts), and
- * then waits until it controls the page, so that every worker made afterwards is fetched through it. Nothing waiting
- * (the usual case): one question to the browser. No service worker (the first visit, the dev server): nothing.
+ * then waits until it is active and controls the page, so that every worker made afterwards is fetched through it.
+ * Nothing waiting (the usual case): one question to the browser. No service worker (the first visit, the dev server):
+ * nothing. Answers whether a version that said yes is still to come: then a worker's script may never be answered (the
+ * old version is ended with the request in its hands), and the first is made with care (kernelWorkerAnswered).
  */
-async function takeUpdate(): Promise<void> {
+async function takeUpdate(): Promise<boolean> {
   const container = "serviceWorker" in navigator ? navigator.serviceWorker : null;
-  if (!import.meta.env.PROD || !container?.controller) return;
+  if (!import.meta.env.PROD || !container?.controller) return false;
   // (Taken whatever sessions are kept: the page is fetched fresh and is the new build already, so a session an
   // earlier build froze is offered as that build's whether the update is taken or not, and one that checkpoints
   // itself is always kept.)
   const registration = await container.getRegistration().catch(() => undefined);
-  if (!registration) return;
+  if (!registration) return false;
   let next: ServiceWorker | null = null;
   if (registration.waiting) {
     const asked = registration.waiting;
@@ -71,25 +77,49 @@ async function takeUpdate(): Promise<void> {
       channel.port1.onmessage = (event: MessageEvent<{ taken?: boolean }>) => answer(event.data?.taken === true);
       // (The version refuses once 3 s have passed since `at`, so that a late yes never comes after this page has gone on.)
       asked.postMessage({ type: "take-update", paths, at: Date.now() }, [channel.port2]);
-      setTimeout(() => answer(false), TAKE_OVER_WAIT_MS);
+      setTimeout(() => answer(false), ANSWER_WAIT_MS);
     });
     if (taken) next = asked;
   } else if (registration.active && registration.active !== container.controller) {
     // (Another page's start had it take over a moment ago, and it has not yet taken this page.)
     next = registration.active;
   }
-  if (!next || container.controller === next) return;
-  const took = next;
-  const done = await new Promise<boolean>((resolve) => {
-    container.addEventListener("controllerchange", () => { if (container.controller === took) resolve(true); });
-    setTimeout(() => resolve(container.controller === took), TAKE_OVER_WAIT_MS);
+  if (!next) return false;
+  if (await takenOver(container, next)) { performance.mark("ossys:page update taken"); return false; }
+  // Active, but it has not taken this page: a load is controlled by the version active when it starts. (Once only, so
+  // that it never loops. And never while it still waits: the load's own request could be the one that is lost.)
+  if (next.state === "activated") {
+    const RELOADED = "ossys-update-reload";
+    let again = false;
+    try { again = sessionStorage.getItem(RELOADED) === null; sessionStorage.setItem(RELOADED, "1"); } catch { /* no storage: go on */ }
+    if (again) { location.reload(); await new Promise(() => {}); }
+  }
+  return true;
+}
+/**
+ * Waits until `next` is active and controls this page; false when it is not in time. Chromium ends the old version as
+ * soon as it has nothing to do, and then activates the new one. A request of the page that comes just as it ends (the
+ * browser's own for the page's icon, a few milliseconds into this) starts the old version again, and Chromium then
+ * forgets to end it until the next page or worker is loaded, whose request goes to it and dies with it. So while
+ * the new one still waits, a worker nobody needs is loaded to be that one, and ended: the service worker's own script,
+ * which in a worker of a page's does nothing.
+ */
+function takenOver(container: ServiceWorkerContainer, next: ServiceWorker): Promise<boolean> {
+  return new Promise((resolve) => {
+    let spent: Worker | null = null;
+    const end = (done: boolean) => { clearInterval(reminding); clearTimeout(late); spent?.terminate(); resolve(done); };
+    const look = () => { if (next.state === "activated" && container.controller === next) end(true); };
+    const reminding = setInterval(() => {
+      if (next.state !== "installed") return;
+      spent?.terminate();
+      spent = new Worker(ownScript("/sw.js"), { name: "ossys-update" });
+      spent.onerror = (event) => event.preventDefault();
+    }, REMIND_MS);
+    const late = setTimeout(() => end(false), TAKE_OVER_WAIT_MS);
+    next.addEventListener("statechange", look);
+    container.addEventListener("controllerchange", look);
+    look();
   });
-  if (done) { performance.mark("ossys:page update taken"); return; }
-  // Not taken in time: a load is controlled by the version active when it starts. (Once only, so that it never loops.)
-  const RELOADED = "ossys-update-reload";
-  let again = false;
-  try { again = sessionStorage.getItem(RELOADED) === null; sessionStorage.setItem(RELOADED, "1"); } catch { /* no storage: go on */ }
-  if (again) { location.reload(); await new Promise(() => {}); }
 }
 /** How often a running session looks for a new version, and how soon again at the most when the tab is seen again. */
 const UPDATE_CHECK_MS = 60 * 60 * 1000;
@@ -224,16 +254,33 @@ function graphicsOfThisBrowser(): string {
 const anotherAccountForgotten = forgetIfAnotherAccount(whoIsUsing());
 /** The account this page runs as (`<name>:<uid>`), whose session key alone it takes (sessions.ts); null without a gate. */
 const runningAs = accountRunningAs(whoIsUsing());
-/** Settled once nothing more about the service worker needs doing before workers are made (nor about what another account left). */
-const beforeWorkers = Promise.all([takeUpdate().catch(() => {}), anotherAccountForgotten]).then(() => {});
-void beforeWorkers.then(() => {
-  try { sessionStorage.removeItem("ossys-update-reload"); } catch { /* none */ }
-  if (!self.crossOriginIsolated || !navigator.locks) return;
+/** Makes the first kernel worker, and keeps what it says until startKernel listens. */
+function makeEarly(): EarlyWorker {
   const worker = makeKernelWorker();
   const made: EarlyWorker = { worker, held: [], error: null };
   worker.onmessage = (event: MessageEvent<FromKernel>) => { made.held.push(event); };
   worker.onerror = (event) => { made.error ??= event; };
-  early = made;
+  return made;
+}
+/**
+ * The same while a new version of the service worker is still to come (takeUpdate), when the request for the worker's
+ * script may never be answered: one that has said nothing (it says something as soon as it runs) is ended and another
+ * made, each given twice as long as the last. The last is left to startKernel, which says so if it fails.
+ */
+async function kernelWorkerAnswered(): Promise<EarlyWorker> {
+  for (let wait = 2000; ; wait *= 2) {
+    const made = makeEarly();
+    const end = performance.now() + wait;
+    while (made.held.length === 0 && !made.error && performance.now() < end) await new Promise((done) => setTimeout(done, 20));
+    if (made.held.length > 0 || made.error || wait >= 8000) return made;
+    made.worker.terminate();
+  }
+}
+/** Settled once nothing more about the service worker needs doing before workers are made (nor about what another account left), and the first is made. */
+const beforeWorkers = Promise.all([takeUpdate().catch(() => false), anotherAccountForgotten]).then(async ([unsettled]) => {
+  try { sessionStorage.removeItem("ossys-update-reload"); } catch { /* none */ }
+  if (!self.crossOriginIsolated || !navigator.locks) return;
+  early = unsettled ? await kernelWorkerAnswered() : makeEarly();
 });
 function dropEarly(): void {
   early?.worker.terminate();

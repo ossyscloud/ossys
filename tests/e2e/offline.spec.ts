@@ -81,7 +81,7 @@ async function newVersion(page: Page, generations: string[]) {
 }
 
 // A new version is never taken under a running session (a process worker's script fetched while the active version is
-// replaced could be lost in Chromium), but at a page's start before it makes any worker, and so at Restart, when it is
+// replaced is lost in Chromium), but at a page's start before it makes any worker, and so at Restart, when it is
 // the only window. Each version here is the build's own worker with its cache named for a generation, as a new build's
 // is: `vite preview` serves it so for the cookie set here (vite.config.ts, updatesForTests).
 test("a new version waits while programs run, and is taken at the next start and at Restart", async ({ page, context, baseURL }) => {
@@ -104,8 +104,7 @@ test("a new version waits while programs run, and is taken at the next start and
   expect(await workerState(page)).toEqual({ waiting: "installed", caches: ["0", "1"], controlled: true });
   expect(await sh(page, "ls / | grep sys")).toBe("sys\n");
 
-  // The next start takes it before making any worker, the old version's cache goes, and everything runs. (Chromium
-  // itself activates it as the only page of the old version unloads; Firefox leaves it to the page. Either way the page
+  // The next start takes it before making any worker, the old version's cache goes, and everything runs. (The page
   // loads once: it never waited in vain for the new version and loaded again.)
   // (A page of the sign-in gate left open in another tab, an admin page say, does not hold it back.)
   const gate = await context.newPage();
@@ -156,6 +155,13 @@ test("a new version waits while programs run, and is taken at the next start and
   await terminal.click();
   await expect(text).toHaveText(/\$ $/, { timeout: 20_000 });
   expect(await typeCommand(page, text, "ls / | grep sys")).toBe("sys\n");
+
+  // Whatever the browser does: a version that says it takes over and never does leaves a start later, not failed.
+  await context.addCookies([{ name: "ossys-test-sw-stuck", value: "1", url: baseURL! }]);
+  await generation(3);
+  await newVersion(page, ["2", "3"]);
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 30_000 });
 });
 
 // After a deploy, an online load fetches the newer image's manifest (and keeps it), and its service worker may never

@@ -163,8 +163,8 @@ function image(): Plugin {
 //     opened, a copy kept in the version's cache, and offline that copy, or a short page saying it is not available.
 //   - A new version never takes over a running session: it waits, installed, until no page of the old one is
 //     left, or until a page asks it to take over at a moment when nothing of OSSys runs. Chromium, replacing the
-//     active worker while a session made process workers, could restart the old one and leave a fetch event of
-//     a worker's script unanswered for good, and that worker never ran. A page loaded meanwhile is still fresh
+//     active worker while a session makes process workers, ends the old one with the request of a worker's script in
+//     its hands (docs/ref/system.md, "Offline and updates"), and that worker never runs. A page loaded meanwhile is still fresh
 //     (it is fetched from the network) and finds its files in the waiting version's cache.
 //   - That moment is a page's start, before it has made any worker (boot.ts, takeUpdate; Restart is a reload,
 //     so it is one too). The page asks the waiting version (a "take-update" message naming the built files the
@@ -293,7 +293,7 @@ self.addEventListener("message", (event) => {
   if (event.data?.type !== "take-update" || !event.ports[0]) return;
   const reply = event.ports[0];
   event.waitUntil((async () => {
-    let taken = false;
+    let take = false;
     try {
       const paths = Array.isArray(event.data.paths) ? event.data.paths : [];
       const asker = event.source && "id" in event.source ? event.source.id : null;
@@ -305,11 +305,14 @@ self.addEventListener("message", (event) => {
         const inTime = typeof event.data.at === "number" && Date.now() - event.data.at < 3000;
         // (The sign-in gate's own pages, an account or admin page left open, are no session and use nothing kept here.)
         const others = windows.filter((client) => client.id !== asker && !GATE.test(new URL(client.url).pathname));
-        if (inTime && others.length === 0) { await self.skipWaiting(); taken = true; }
+        take = inTime && others.length === 0;
       }
     } finally {
-      reply.postMessage({ taken });
+      // (Said before it is done: skipWaiting settles only once this version is active, and a page that took no answer
+      // for a no went on, and made workers, while it was still to come.)
+      reply.postMessage({ taken: take });
     }
+    if (take) await self.skipWaiting();
   })());
 });
 
@@ -391,6 +394,7 @@ self.addEventListener("fetch", (event) => {
 // cache named for generation N, as a new build's would be named. (Playwright cannot stand in for a service worker's
 // script in every browser.) And a request for /img/manifest.json with the cookie `ossys-test-image=N` gets the build's
 // manifest with one more file, /etc/ossys-test-image-N (the contents of another file there), as a newer image's would be.
+// With the cookie `ossys-test-sw-stuck=1` beside a generation, that worker says it takes over and never does.
 function updatesForTests(): Plugin {
   return {
     name: "ossys-updates-for-tests",
@@ -415,7 +419,8 @@ function updatesForTests(): Plugin {
           for (const [name, value] of Object.entries({ ...isolation, ...csp })) res.setHeader(name, value);
           res.setHeader("Content-Type", "text/javascript");
           res.setHeader("Cache-Control", "no-cache");
-          res.end(source.replace(/const CACHE = "(ossys-app-[0-9a-f]+)";/, (_, cache: string) => `const CACHE = "${cache}-${generation}";`));
+          const stuck = /(?:^|;\s*)ossys-test-sw-stuck=1(?:;|$)/.test(req.headers.cookie ?? "");
+          res.end(source.replace(/const CACHE = "(ossys-app-[0-9a-f]+)";/, (_, cache: string) => `const CACHE = "${cache}-${generation}";`).replace("await self.skipWaiting()", (call) => (stuck ? "0" : call)));
         }, () => next());
       });
     },
