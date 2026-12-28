@@ -351,6 +351,54 @@ print(readline.backend, csv.__cached__, compiled)
 `)).toBe("editline /usr/lib/python3.14/__pycache__/csv.cpython-314.pyc []\n");
   }, 60_000);
 
+  it("has ctypes, a module loaded when it is imported: C called and calling back, on any thread and in a forked child", async () => {
+    expect(await python(`
+import ctypes, os, sys, threading
+libc = ctypes.CDLL(None)
+libc.strtol.restype = ctypes.c_long
+libc.strtod.restype = ctypes.c_double
+libc.strtod.argtypes = [ctypes.c_char_p, ctypes.c_void_p]
+buf = ctypes.create_string_buffer(64)
+# (A function of variable arguments says which are fixed, as where the two are passed differently anywhere.)
+libc.snprintf.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p]
+libc.snprintf(buf, 64, b"%d %s %.2f", ctypes.c_int(42), b"x", ctypes.c_double(1.5))
+print(libc.strtol(b"ff", None, 16), libc.strtod(b"2.5", None), buf.value, ctypes.sizeof(ctypes.c_void_p), sys.modules["_ctypes"].__file__)
+CMP = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int))
+libc.qsort.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t, CMP]
+libc.qsort.restype = None
+def sort(values, cmp):
+    a = (ctypes.c_int * len(values))(*values)
+    libc.qsort(a, len(values), 4, cmp)
+    return list(a)
+down = CMP(lambda a, b: b[0] - a[0])
+print(sort([3, 1, 5, 2, 4], CMP(lambda a, b: a[0] - b[0])), sort([3, 1, 5], down))
+# A callback made on one thread, called on others: one running already, one made later; and one made there, called here.
+made, go, got = [], threading.Event(), []
+def early():
+    made.append(CMP(lambda a, b: a[0] - b[0]))
+    go.wait()
+    got.append(sort([2, 3, 1], down))
+t = threading.Thread(target=early); t.start()
+while not made: pass
+up = CMP(lambda a, b: a[0] - b[0])
+go.set(); t.join()
+t = threading.Thread(target=lambda: got.append(sort([9, 7, 8], up))); t.start(); t.join()
+print(got, sort([6, 4, 5], made[0]))
+# Freed closures' slots are used again: the table does not grow with each.
+for i in range(300): sort([2, 1], CMP(lambda a, b: a[0] - b[0]))
+# A forked child has the parent's callbacks.
+sys.stdout.flush()
+pid = os.fork()
+if pid == 0:
+    print("child", sort([1, 3, 2], down), flush=True)
+    os._exit(0)
+os.waitpid(pid, 0)
+print("parent", sort([1, 3, 2], down))
+`)).toBe("255 2.5 b'42 x 1.50' 4 /usr/lib/python3.14/lib-dynload/_ctypes.cpython-314.so\n[1, 2, 3, 4, 5] [5, 3, 1]\n[[3, 2, 1], [7, 8, 9]] [4, 5, 6]\nchild [3, 2, 1]\nparent [3, 2, 1]\n");
+    // Python's start is what it was: the module is not loaded until ctypes is imported.
+    expect(await s.run(`/bin/python -c "import sys; print('_ctypes' in sys.modules, 'ctypes' in sys.modules)"`, 60_000)).toBe("False False\n");
+  }, 120_000);
+
   it("starts a second time quickly, because the program is already compiled", async () => {
     await s.run(`/bin/python -c "pass"`, 60_000);
     const t = performance.now();

@@ -5,10 +5,11 @@
 
 A notebook is a window of its own: its cells down the page, each code cell followed by what it
 last printed, returned or drew. Beside a cell's number are Run and Edit, and the menu button on
-them has the cell's menu (insert, move, delete, clear). Edit opens the cell in the notebook's editor, a text window
-with Run (F5), Run and next (Shift-F5), Complete (F2), the cells before and after, and the
-cell's kind (code, text in Markdown, raw). The notebook's own bar has Run all, Interrupt,
-Restart and Save (F3 or Ctrl-S).
+them has the cell's menu (insert, move, delete, clear, the cell's kind). Edit makes the cell
+itself the place to type, where it is on the page (the window's editor: window.edit_in_document):
+Shift-Return runs it and moves to the next, Ctrl-Return (or F5) runs it, Tab after a name (or F2)
+completes it, and Escape leaves the cell. The notebook's bar has Run all, Interrupt, Restart and
+Save (F3 or Ctrl-S).
 
 Opening a notebook runs nothing and starts no kernel: its saved outputs are shown as they are
 in the file, through nblib's escaping (text escaped, HTML rebuilt from an allow-list, pictures
@@ -32,15 +33,17 @@ import nblib  # noqa: E402
 from ossys import wimp  # noqa: E402
 
 PAGE = "/apps/Docs/Notebook.html"
-HELP = ("This is a notebook. Run beside a cell runs it with Python; Edit opens it in the editor; the menu button on Run or Edit "
-        "has a menu to insert, move and delete cells. The menu button elsewhere has Save, Run all, Restart and Help.")
-EDITOR_HELP = "This is the notebook's editor: the cell being edited. F5 runs it, Shift-F5 runs it and moves to the next, F2 completes the name at the caret."
-KINDS = {"Code": "code", "Text": "markdown", "Raw": "raw"}
+HELP = ("This is a notebook. Run beside a cell runs it with Python; Edit lets you type in the cell (Shift-Return runs it and moves on, "
+        "Ctrl-Return runs it, Tab completes a name, Escape leaves it); the menu button on Run or Edit has a menu to insert, move and "
+        "delete cells. The menu button elsewhere has Save, Run all, Restart and Help.")
+KINDS = {"code": "code", "text": "markdown", "raw": "raw"}
+LANGUAGES = {"code": "python", "markdown": "markdown"}
 EVERY = 0.25            # the page is brought up to date at most this often while a cell runs
+SIZE = 14               # the page's text, in pixels
 
 
 class Book:
-    """One notebook: its window, its editor and its kernel."""
+    """One notebook: its window and its kernel."""
 
     def __init__(self, app, path, nb):
         self.app, self.path, self.nb = app, path, nb
@@ -51,19 +54,16 @@ class Book:
         self.kernel, self.state, self.banner = None, "none", ""
         self.running, self.request, self.queue, self.recent = None, None, [], []
         self.run_state = {}
-        self.editor, self.editing, self.completing = None, None, None
+        self.editing, self.completing = None, None
         self.stale, self.shown_at, self.at = False, 0.0, None
         self.deleted, self.asking, self.box_then = [], None, None
         self.window = wimp.create_document(self.title())
         self.id = self.window.id()
-        self.window.set_style("sans-serif", 14, False)
+        self.window.set_style("sans-serif", SIZE, False)
         self.window.set_ask_close(True)
         self.window.set_help(HELP)
         self.window.set_data(path or "")
-        # (Placed, so that the editor can be put where it leaves the notebook's bar and its cells' numbers in sight.)
-        self.place = (16 + 24 * (app.opened % 8), 30 + 24 * (app.opened % 8))
         app.opened += 1
-        self.window.set_position(*self.place)
         app.windows[self.id] = self
         self.bar()
         self.status()
@@ -103,7 +103,8 @@ class Book:
     def show(self, at=None):
         """Shows the notebook as it now is, where it was scrolled to (or at a cell: `at` is its key)."""
         where = f"#c{at}" if at is not None else str(self.window.scroll_position()) if self.shown_at else ""
-        page = nblib.render(self.nb, self.keys, self.links, selected=self.editing, running=self.running, queued=self.queue, recent=self.recent)
+        page = nblib.render(self.nb, self.keys, self.links, selected=self.editing, running=self.running, queued=self.queue, recent=self.recent,
+                            formulas=self.app.formulas)
         self.window.set_document(page, nblib.BASE, where)
         self.stale, self.shown_at = False, time.monotonic()
 
@@ -116,13 +117,13 @@ class Book:
     # ---- cells ----
 
     def pull(self):
-        """Takes what the editor holds into its cell."""
-        cell = self.cell(self.editing) if self.editor else None
+        """Takes what has been typed in the cell being edited into the notebook."""
+        cell = self.cell(self.editing) if self.editing is not None else None
         if cell is None:
             return
         try:
-            text = self.editor.get_text()
-        except Exception:  # noqa: BLE001 (the editor has gone: the cell is as it was last taken)
+            text = self.window.get_text()
+        except Exception:  # noqa: BLE001 (the window has gone: the cell is as it was last taken)
             return
         if text != nblib.text_of(cell["source"]):
             cell["source"] = nblib.lines_of(text)
@@ -130,51 +131,27 @@ class Book:
             self.later()
 
     def edit(self, key, show=True, at=False):
-        """Opens a cell in the editor (made at the first). With `at` the notebook's window is brought to the cell."""
+        """Makes a cell the one typed in, in its place on the page. With `at` the window is brought to the cell."""
         cell = self.cell(key)
         if cell is None:
             return
         self.pull()
-        if self.editor is None:
-            self.editor = wimp.create_text("Cell")
-            self.editor.set_ask_close(True)
-            self.editor.set_help(EDITOR_HELP)
-            self.editor.set_position(self.place[0] + 400, self.place[1] + 210)
-            self.app.windows[self.editor.id()] = self
-        self.editing = key
-        kind = cell["cell_type"]
-        self.editor.set_title(f"Cell {self.keys.index(key) + 1} of {len(self.keys)} — {self.name()}")
-        self.editor.set_text_view(kind == "code", {"code": "python", "markdown": "markdown"}.get(kind, ""))
-        self.editor.set_text(nblib.text_of(cell["source"]))
-        self.editor_bar()
-        getattr(self.editor, "raise")()
-        self.editor.focus()
+        self.editing, self.completing = key, None
+        self.window.edit_in_document(nblib.editor_id(key), nblib.text_of(cell["source"]), LANGUAGES.get(cell["cell_type"], ""))
         if show:
             self.show(at=key if at else None)
 
-    def editor_bar(self):
-        cell = self.cell(self.editing)
-        if cell is None or self.editor is None:
-            return
-        kind = next(name for name, value in KINDS.items() if value == cell["cell_type"])
-        at = self.keys.index(self.editing)
-        wimp.set_toolbar(self.editor, [
-            {"kind": "button", "name": "run", "label": "Run"},
-            {"kind": "button", "name": "run-next", "label": "Run and next"},
-            {"kind": "button", "name": "previous", "label": "Previous", "value": "" if at > 0 else "disabled"},
-            {"kind": "button", "name": "next", "label": "Next", "value": "" if at + 1 < len(self.keys) else "disabled"},
-            {"kind": "choice", "name": "kind", "label": "", "value": kind, "options": list(KINDS)}])
-
-    def close_editor(self):
-        if self.editor is not None:
+    def leave(self, show=True):
+        """Leaves the cell being edited: it is shown as the rest are."""
+        if self.editing is not None:
             self.pull()
-            self.app.windows.pop(self.editor.id(), None)
-            self.editor.close()
-            self.editor, self.editing = None, None
-            self.show()
+            self.editing, self.completing = None, None
+            self.window.edit_in_document("", "", "")
+            if show:
+                self.show()
 
     def add(self, kind, at, source=""):
-        """A new cell at place `at` (an index), opened in the editor. Returns its key."""
+        """A new cell at place `at` (an index), ready to type in. Returns its key."""
         self.pull()
         key, self.next_key = self.next_key, self.next_key + 1
         self.nb["cells"].insert(at, nblib.new_cell(kind, source, nblib.has_ids(self.nb)))
@@ -192,7 +169,6 @@ class Book:
             cells[at], cells[to] = cells[to], cells[at]
             self.keys[at], self.keys[to] = self.keys[to], self.keys[at]
             self.touch()
-            self.editor_bar()
             self.show()
 
     def delete(self, key):
@@ -200,15 +176,10 @@ class Book:
             return self.say("That cell is running or waiting to run: interrupt it first.")
         at = self.keys.index(key)
         if key == self.editing:
-            self.editing = None
-            if self.editor is not None:
-                self.app.windows.pop(self.editor.id(), None)
-                self.editor.close()
-                self.editor = None
+            self.leave(show=False)
         self.deleted.append((at, self.nb["cells"].pop(at)))
         self.keys.pop(at)
         self.touch()
-        self.editor_bar()
         self.show()
 
     def undelete(self):
@@ -223,6 +194,7 @@ class Book:
 
     def become(self, key, kind):
         """Changes a cell's kind, keeping its source."""
+        self.pull()
         cell = self.cell(key)
         if cell is None or cell["cell_type"] == kind or key == self.running or key in self.queue:
             return
@@ -232,8 +204,8 @@ class Book:
         if kind == "code":
             cell.update(outputs=[], execution_count=None)
         self.touch()
-        if key == self.editing and self.editor is not None:
-            self.editor.set_text_view(kind == "code", {"code": "python", "markdown": "markdown"}.get(kind, ""))
+        if key == self.editing:
+            return self.edit(key)       # (coloured as its new kind)
         self.show()
 
     def clear(self, keys):
@@ -257,6 +229,7 @@ class Book:
                    ("Move down", (lambda: self.move(key, 1)) if at + 1 < len(self.keys) else None)]
         if cell["cell_type"] == "code":
             entries.append(("Clear output", lambda: self.clear([key])))
+        entries += [(f"Change to {name}", (lambda kind=kind: self.become(key, kind)) if cell["cell_type"] != kind else None) for name, kind in KINDS.items()]
         entries.append(("Delete", (lambda: self.delete(key)) if len(self.keys) > 1 else None))
         self.app.popup(f"Cell {at + 1}", entries)
 
@@ -277,8 +250,8 @@ class Book:
     # ---- running ----
 
     def run(self, key, advance=False, at=False):
-        """Runs a cell (a text cell is only shown as it now reads). With `advance` the editor moves to the next cell;
-        with `at` the notebook's window is brought to the cell that ran."""
+        """Runs a cell (a text cell is only shown as it now reads). With `advance` the next cell becomes the one typed
+        in (a new one after the last); with `at` the notebook's window is brought to the cell that ran."""
         self.pull()
         cell = self.cell(key)
         if cell is None:
@@ -286,11 +259,11 @@ class Book:
         if cell["cell_type"] == "code" and key != self.running and key not in self.queue and nblib.text_of(cell["source"]).strip():
             self.queue.append(key)
         if advance:
-            at = self.keys.index(key) + 1
-            if at < len(self.keys):
-                self.edit(self.keys[at], show=False)
+            after = self.keys.index(key) + 1
+            if after < len(self.keys):
+                self.edit(self.keys[after], show=False)
             else:
-                self.add("code", at)
+                self.add("code", after)
         self.kick()
         self.show(at=key if at else None)
 
@@ -408,29 +381,30 @@ class Book:
     # ---- completion ----
 
     def complete(self):
-        """Completes the name at the editor's caret from what Python knows (the kernel must be started and idle)."""
-        if self.editor is None:
+        """Completes the name at the caret of the cell being edited from what Python knows (the kernel must be started and idle)."""
+        if self.editing is None:
             return
         if self.kernel is None or self.running is not None or self.state != "idle":
-            return self.editor.set_status("Completion asks Python, which is busy." if self.kernel else "Completion asks Python: run a cell first to start it.")
-        text = self.editor.get_text()
-        start, end = self.editor.get_selection()
-        self.completing = (self.kernel.send("complete_request", {"code": text, "cursor_pos": end}), text)
+            return self.window.set_status("Completion asks Python, which is busy." if self.kernel else "Completion asks Python: run a cell first to start it.")
+        text = self.window.get_text()
+        start, end = self.window.get_selection()
+        self.completing = (self.kernel.send("complete_request", {"code": text, "cursor_pos": end}), text, self.editing)
 
     def completed(self, parent, content):
-        if self.editor is None or not self.completing or self.completing[0] != parent:
+        if self.editing is None or not self.completing or self.completing[0] != parent or self.completing[2] != self.editing:
             return
         text, self.completing = self.completing[1], None
         matches = [m for m in content.get("matches") or [] if isinstance(m, str)]
         start, end = content.get("cursor_start"), content.get("cursor_end")
         if not matches or not isinstance(start, int) or not isinstance(end, int) or not 0 <= start <= end <= len(text):
-            return self.editor.set_status("Python knows no completion here.")
-        self.editor.set_status("")
+            return self.window.set_status("Python knows no completion here.")
+        self.status()
+        editing = self.editing
 
         def put(match):
-            if self.editor is not None and self.editor.get_text() == text:
-                self.editor.select(start, end)
-                self.editor.insert(match)
+            if self.editing == editing and self.window.get_text() == text:
+                self.window.select(start, end)
+                self.window.insert(match)
         if len(matches) == 1:
             return put(matches[0])
         self.app.popup("Complete", [(nblib.plain(m)[:60], (lambda m=m: put(m))) for m in matches[:40]])
@@ -460,37 +434,25 @@ class Book:
                 path += ".ipynb"
             self.path = path
             self.save(then)
-            if self.editing is not None and self.editor is not None:
-                self.editor.set_title(f"Cell {self.keys.index(self.editing) + 1} of {len(self.keys)} — {self.name()}")
         self.app.save_box(self.name(), write)
 
     # ---- events ----
 
-    def button(self, target, name):
-        if target == self.id:
-            {"run-all": self.run_all, "interrupt": self.interrupt, "restart": self.restart, "save": self.save}.get(name, lambda: None)()
-        elif self.editing is not None:
-            at = self.keys.index(self.editing)
-            if name in ("run", "run-next"):
-                self.run(self.editing, advance=name == "run-next", at=True)
-            elif name == "previous" and at > 0:
-                self.edit(self.keys[at - 1], at=True)
-            elif name == "next" and at + 1 < len(self.keys):
-                self.edit(self.keys[at + 1], at=True)
+    def button(self, name):
+        {"run-all": self.run_all, "interrupt": self.interrupt, "restart": self.restart, "save": self.save}.get(name, lambda: None)()
 
-    def changed(self, target, name):
-        if self.editor is not None and target == self.editor.id() and name == "kind" and self.editing is not None:
-            self.pull()
-            self.become(self.editing, KINDS.get(dict(self.editor.get_values()).get("kind"), "code"))
-
-    def key(self, target, key):
+    def key(self, key):
         if key in ("F3", "Ctrl+s"):
             self.save()
-        elif target != self.id and self.editing is not None:
-            if key in ("F5", "Shift+F5"):
-                self.run(self.editing, advance=key == "Shift+F5", at=True)
-            elif key == "F2":
+        elif self.editing is not None:
+            if key in ("Shift+Enter", "Shift+F5"):
+                self.run(self.editing, advance=True)
+            elif key in ("Ctrl+Enter", "F5"):
+                self.run(self.editing)
+            elif key in ("Tab", "F2"):
                 self.complete()
+            elif key == "Escape":
+                self.leave()
 
     def link(self, text):
         found = nblib.link_of(text)
@@ -511,15 +473,13 @@ class Book:
         elif n in self.keys:
             {"run": self.run, "edit": self.edit}[action](n)
 
-    def text_changed(self, target):
+    def text_changed(self):
         # (Only noted: the text is taken when the cell is run, left, saved or closed. Reading it here would have the
         # Wimp tell of every key, and the notebook's page made again as the user types.)
-        if self.editor is not None and target == self.editor.id():
+        if self.editing is not None:
             self.touch()
 
-    def close_asked(self, target):
-        if target != self.id:
-            return self.close_editor()
+    def close_asked(self):
         self.pull()
         if not self.modified:
             return self.close()
@@ -537,11 +497,8 @@ class Book:
 
     def close(self):
         self.stop_kernel()
-        for window in (self.editor, self.window):
-            if window is not None:
-                self.app.windows.pop(window.id(), None)
-                window.close()
-        self.editor = None
+        self.app.windows.pop(self.id, None)
+        self.window.close()
         if self in self.app.books:
             self.app.books.remove(self)
 
@@ -550,6 +507,10 @@ class Notebook:
     def __init__(self):
         self.windows, self.books, self.boxes, self.saves, self.menu, self.opened = {}, [], {}, {}, [], 0
         self.claim = wimp.claim_files(["ipynb"])
+        # Mathematics is drawn at the screen's density, by a thread (matplotlib is slow to come the first time): a
+        # formula is its source until its picture is ready, and each is kept in the user's cache by what it says.
+        cache = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(os.environ.get("HOME") or "/home", ".cache"), "notebook", "formulas")
+        self.formulas = nblib.Formulas(size=SIZE, density=min(4.0, wimp.screen_density()), cache=cache, wait=False)
 
     def open(self, path):
         """Opens a notebook (or brings its window forward if it is open); with no path, a new one."""
@@ -601,21 +562,15 @@ class Notebook:
         elif kind == "document-link" and book:
             book.link(e["text"])
         elif kind == "window-menu" and book:
-            # (In the editor: the menu of the cell it holds.)
-            book.menu(e["text"]) if target == book.id else book.cell_menu(book.editing)
+            book.menu(e["text"])
         elif kind == "form-button" and book:
-            book.button(target, e["text"])
-        elif kind == "form-changed" and book:
-            book.changed(target, e["text"])
+            book.button(e["text"])
         elif kind == "key-press" and book:
-            book.key(target, e["text"])
+            book.key(e["text"])
         elif kind == "window-changed" and book:
-            book.text_changed(target)
+            book.text_changed()
         elif kind == "close-request" and book:
-            book.close_asked(target)
-        elif kind == "window-focus" and book and target == book.id and book.editor is not None:
-            # (The editor stays in front of its notebook, as a pane would: a press in the notebook does not bury it.)
-            getattr(book.editor, "raise")()
+            book.close_asked()
         elif kind == "menu-choice":
             action = self.menu[e["index"]] if 0 <= e["index"] < len(self.menu) else None
             self.menu = []
@@ -644,7 +599,7 @@ class Notebook:
             self.saves.pop(target, None)
             if book:
                 # (A window that went without asking: the desktop closed it for us.)
-                book.close() if target == book.id else book.close_editor()
+                book.close()
         elif kind == "quit-request":
             for b in self.books:
                 b.pull()
@@ -657,8 +612,14 @@ class Notebook:
         while self.books or self.boxes:
             busy = any(b.kernel is not None and (b.running is not None or b.state == "starting" or b.completing) for b in self.books)
             alive = any(b.kernel is not None for b in self.books)
-            self.handle(wimp.poll(15 if busy else 500 if alive else -1))
+            drawing = self.formulas.pending() or self.formulas.fresh
+            self.handle(wimp.poll(15 if busy else 100 if drawing else 500 if alive else -1))
             now = time.monotonic()
+            if self.formulas.fresh:
+                # (A formula's picture has come: the pages that wait for it are made again.)
+                self.formulas.fresh = False
+                for book in self.books:
+                    book.later()
             for book in list(self.books):
                 book.pump()
                 if book.stale and now - book.shown_at >= EVERY:

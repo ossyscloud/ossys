@@ -1,4 +1,4 @@
-package ossys:desktop@0.40.0;
+package ossys:desktop@0.41.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -124,7 +124,7 @@ interface wimp {
     /// was let go over (0 for none: the backdrop, Escape), with `x` and `y` where, in that
     /// window's pixels.
     item-sent,
-    /// The user changed the text in a text window. Sent once, until the owner next reads or
+    /// The user changed the text in a text window (or in a document window's editor). Sent once, until the owner next reads or
     /// sets the text.
     window-changed,
     /// A link was followed in a document window: `text` is where it leads, made whole against
@@ -483,17 +483,17 @@ interface wimp {
     clear-scrollback: func();
     /// For a text window: replaces its text.
     set-text: func(text: string);
-    /// For a text window: the text as the user has left it.
+    /// For a text window, or a document window with an editor (edit-in-document): the text as the user has left it.
     get-text: func() -> result<string, error>;
-    /// For a text window: where the selection starts and ends, counted in characters from
+    /// For a text window, or a document window's editor: where the selection starts and ends, counted in characters from
     /// the start of the text. With nothing selected both are where the caret is.
     get-selection: func() -> tuple<u32, u32>;
-    /// For a text window: selects from `start` to `end` and brings it into view. Equal values
+    /// For a text window, or a document window's editor: selects from `start` to `end` and brings it into view. Equal values
     /// put the caret there.
     select: func(start: u32, end: u32);
     /// For a text window: whether long lines wrap at the window's edge.
     set-wrap: func(wrap: bool);
-    /// For a text window: replaces the selection with `text`, as if it had been typed, so
+    /// For a text window, or a document window's editor: replaces the selection with `text`, as if it had been typed, so
     /// that the user can undo it.
     insert: func(text: string);
     /// For a text window: takes back the last change (or, with `redo`, puts it back).
@@ -639,6 +639,18 @@ interface wimp {
     find-text: func(text: string, match-case: bool, backwards: bool) -> bool;
     /// For a document window: how far down it is scrolled, in pixels.
     scroll-position: func() -> u32;
+    /// For a document window (desktop 0.41.0): an editor in the document, a text area the user types in, shown in
+    /// place of the element whose id is `at`: as wide as the page and as tall as its text, holding `text` at first,
+    /// coloured as `language` (set-text-view's names; "" for none), with the keyboard if the window has it. A window
+    /// has one at most: a second call moves it, and `at` "" takes it away. It is the desktop's own control, not part
+    /// of the document: set-document leaves it be, with its text, caret and selection, in place of the element of
+    /// that id in the new document, and while a document has no such element it is not shown. While a window has
+    /// one, get-text, get-selection, select and insert are the editor's, and the owner hears window-changed as a
+    /// text window's does, and key-press for the keys a document window sends (but Ctrl with X, V, Z or Y, which
+    /// edit) and also for "Shift+Enter", "Ctrl+Enter", "Escape", and "Tab" when the caret follows a character that
+    /// is not a space (to complete a name: anywhere else Tab indents by four spaces, itself). Nothing happens for a
+    /// window that is not a document.
+    edit-in-document: func(at: string, text: string, language: string);
     /// Puts this window into the frame of window `other` (any window id the caller knows,
     /// its own or another program's) as a new tab, shown in front: the desktop shows windows
     /// that share a frame as tabs of one window. Only the window's owner can do this, and only

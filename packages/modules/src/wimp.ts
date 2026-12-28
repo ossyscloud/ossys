@@ -135,8 +135,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.46.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.40.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.47.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.41.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -270,19 +270,30 @@ export default {
         this.told = false;
         display?.send({ type: "window-text", id: this.number, text });
       }
+      /** For a document window: whether it has an editor (edit-in-document, desktop 0.41.0), whose text and selection are then kept here as a text window's are. */
+      editing = false;
+      get typed() { return this.kind === "text" || (this.kind === "document" && this.editing); }
+      editInDocument(at: string, text: string, language: string) {
+        if (!this.open || this.kind !== "document") return;
+        this.editing = at !== "";
+        this.text = this.editing ? text : "";
+        this.selection = [0, 0];
+        this.told = false;
+        screen({ type: "document-editor", id: this.number, at: at.slice(0, 200), text: this.text, language: language.length <= 32 ? language : "" });
+      }
       getText(): Result<string, DesktopError> {
-        if (this.kind !== "text") return err("invalid");
+        if (!this.typed) return err("invalid");
         this.told = false;
         return ok(this.text);
       }
       getSelection(): [number, number] { return [...this.selection]; }
       select(start: number, end: number) {
-        if (!this.open || this.kind !== "text") return;
+        if (!this.open || !this.typed) return;
         this.selection = [start, end];
         display?.send({ type: "text-select", id: this.number, start, end });
       }
       setWrap(wrap: boolean) { if (this.open && this.kind === "text") display?.send({ type: "text-wrap", id: this.number, wrap }); }
-      insert(text: string) { if (this.open && this.kind === "text") display?.send({ type: "text-insert", id: this.number, text }); }
+      insert(text: string) { if (this.open && this.typed) display?.send({ type: "text-insert", id: this.number, text }); }
       undo(redo: boolean) { if (this.open && this.kind === "text") display?.send({ type: "text-undo", id: this.number, redo }); }
       setStyle(font: string, size: number, invert: boolean) {
         if (!this.open || (this.kind !== "text" && this.kind !== "document")) return;
@@ -2056,7 +2067,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.40.0": {
+        "ossys:desktop/wimp@0.41.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)

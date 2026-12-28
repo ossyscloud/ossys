@@ -473,6 +473,22 @@ interface DocumentState {
   size: number;
   font: string;
   invert: boolean;
+  /** Its editor, if it has one (edit-in-document, desktop 0.41.0). */
+  editor?: DocumentEditor;
+}
+
+/**
+ * A document window's editor: a text area of the desktop's own in the frame's document, in place of the element whose
+ * id is `at` (hidden while the editor stands for it). It is no part of what the owner's HTML made: a new document is
+ * cleaned into the frame without it, and it is put back.
+ */
+interface DocumentEditor {
+  at: string;
+  host: HTMLElement;
+  area: HTMLTextAreaElement;
+  layer: TextLayer;
+  /** Makes it as tall as its text. */
+  fit: () => void;
 }
 
 /** Whether this browser can frame another site from a cross-origin isolated page (an iframe that is credentialless). */
@@ -1444,6 +1460,7 @@ export class Desktop {
       case "window-toolbar": return this.#setToolbar(command.id, command.controls);
       case "window-status": return this.#setStatus(command.id, command.text);
       case "document-set": return void this.#setDocument(command.id, command.html, command.base, command.at);
+      case "document-editor": return void this.#editDocument(command.id, command.at, command.text, command.language);
       case "document-frame": return this.#frameSite(command.id, command.url);
       case "document-find": {
         const doc = this.#open.get(command.id)?.doc;
@@ -1787,12 +1804,14 @@ export class Desktop {
         return;
       }
       case "text-select": {
-        const area = this.#open.get(command.id)?.content.querySelector("textarea");
+        const area = this.#areaOf(command.id);
         if (!area) return;
         area.focus();
         area.setSelectionRange(command.start, command.end);
         // (Said at once, not left to the browser: so that where the caret goes next is always news.)
         area.dispatchEvent(new Event("select"));
+        // (A document's editor is as tall as its text: there is nothing of its own to scroll.)
+        if (this.#open.get(command.id)?.doc) return;
         // Bring it into view: scroll to the line the selection starts on.
         const line = area.value.slice(0, command.start).split("\n").length - 1;
         const height = parseFloat(getComputedStyle(area).lineHeight) || 20;
@@ -1836,12 +1855,14 @@ export class Desktop {
       case "text-insert":
       case "text-undo": {
         // Done as the browser's own editing commands, so that each is one step of its undo history.
-        const area = this.#open.get(command.id)?.content.querySelector("textarea");
+        // (In the document the text area is in: a document window's editor is in its frame's.)
+        const area = this.#areaOf(command.id);
         if (!area) return;
+        const within = area.ownerDocument;
         area.focus();
-        if (command.type === "text-undo") document.execCommand(command.redo ? "redo" : "undo");
-        else if (command.text === "") { if (area.selectionStart !== area.selectionEnd) document.execCommand("delete"); }
-        else document.execCommand("insertText", false, command.text);
+        if (command.type === "text-undo") within.execCommand(command.redo ? "redo" : "undo");
+        else if (command.text === "") { if (area.selectionStart !== area.selectionEnd) within.execCommand("delete"); }
+        else within.execCommand("insertText", false, command.text);
         return;
       }
       case "text-style": {
@@ -4073,7 +4094,9 @@ export class Desktop {
       if ((this.#switch || event.code === "Backquote") && this.#switchKeyDown(event)) return;
       if (event.key === "Escape" && this.#menu) return this.#closeMenu();
       if (event.key === "Enter" && linkOf(event.target)) { event.preventDefault(); return (linkOf(event.target) as HTMLElement).click(); }
-      const ctrl = event.ctrlKey && event.key.length === 1 && !["a", "c"].includes(event.key.toLowerCase());
+      // (In its editor, Ctrl with X, V, Z or Y edits, as in a text window.)
+      const edits = event.target === win.doc?.editor?.area ? ["a", "c", "x", "v", "z", "y"] : ["a", "c"];
+      const ctrl = event.ctrlKey && event.key.length === 1 && !edits.includes(event.key.toLowerCase());
       if (!/^F([1-9]|1[01])$/.test(event.key) && !ctrl) return;
       event.preventDefault();
       this.#send({ type: "key", id, key: `${event.ctrlKey ? "Ctrl+" : ""}${event.shiftKey && !ctrl ? "Shift+" : ""}${ctrl ? event.key.toLowerCase() : event.key}` });
@@ -4117,7 +4140,21 @@ export class Desktop {
     const d = await doc.ready;
     if (!this.#open.has(id)) return;
     this.#unframe(win);
+    // (Its editor is not the document's: it is taken out, and put back where the new document has its place.)
+    const editor = doc.editor;
+    const held = editor && d.activeElement === editor.area ? [editor.area.selectionStart, editor.area.selectionEnd, editor.area.scrollLeft] as const : null;
+    const was = editor?.host.isConnected === true;
+    editor?.host.remove();
     cleanInto(d, html, base);
+    this.#placeEditor(d, doc);
+    if (editor?.host.isConnected && held) {
+      editor.area.focus({ preventScroll: true });
+      editor.area.setSelectionRange(held[0], held[1]);
+      editor.area.scrollLeft = held[2];
+    } else if (editor?.host.isConnected && !was && this.#focused === id) {
+      // (An editor whose place has only now come: it is where the user types next.)
+      editor.area.focus({ preventScroll: true });
+    }
     this.#styleDocument(d, doc);
     // The same as text, for screen readers and tests.
     win.el.querySelector(".window-text")!.textContent = d.body.innerText;
@@ -4126,6 +4163,114 @@ export class Desktop {
     else scroller?.scrollTo(0, Number(at) || 0);
     this.#send({ type: "document-scroll", id, y: scroller?.scrollTop ?? 0 });
     requestAnimationFrame(doc.update);
+  }
+
+  /** The text area a text command is for: a text window's, or a document window's editor. */
+  #areaOf(id: number): HTMLTextAreaElement | null {
+    const win = this.#open.get(id);
+    return win?.doc?.editor?.area ?? win?.content.querySelector("textarea") ?? null;
+  }
+
+  /** Puts a document's editor in place of the element it stands for, if the document has that element. */
+  #placeEditor(d: Document, doc: DocumentState): void {
+    const editor = doc.editor;
+    if (!editor) return;
+    const stood = d.getElementById(editor.at);
+    if (!stood) { editor.host.remove(); return; }
+    stood.hidden = true;
+    stood.after(editor.host);
+    editor.fit();
+  }
+
+  /**
+   * A document window's editor (edit-in-document, desktop 0.41.0): a text area in the frame's document, in place of the
+   * element whose id is `at`, as tall as its text; "" takes it away. It is made here by DOM calls, never from the
+   * owner's HTML (the cleaner still drops every form control), its text is set and read as text, and what the user does
+   * in it is told as a text window's is: text-changed, text-selection and keys. Nothing can run in the frame, so its
+   * listeners are the page's own, as the frame's others are.
+   */
+  async #editDocument(id: number, at: string, text: string, language: string): Promise<void> {
+    const win = this.#open.get(id);
+    const doc = win?.doc;
+    if (!win || !doc) return;
+    const d = await doc.ready;
+    if (!this.#open.has(id)) return;
+    if (doc.editor) {
+      const stood = d.getElementById(doc.editor.at);
+      if (stood) stood.hidden = false;
+      doc.editor.host.remove();
+      delete doc.editor;
+    }
+    if (!at) {
+      // (The keyboard stays with the window: its function keys are still its owner's.)
+      if (this.#focused === id) doc.reader.contentWindow?.focus();
+      return void requestAnimationFrame(doc.update);
+    }
+    const host = d.createElement("div");
+    host.className = "editor";
+    const area = d.createElement("textarea");
+    area.spellcheck = false;
+    area.wrap = "off";
+    area.setAttribute("aria-label", "Cell");
+    area.value = text;
+    host.append(area);
+    const layer = new TextLayer(area, host);
+    layer.setLanguage(language);
+    const fit = () => {
+      const lines = area.value.split("\n").length;
+      // (A line too long to show has a scroll bar across, which takes a line's room.)
+      area.style.height = `calc(${lines} * 1.5em + 16px)`;
+      if (area.scrollWidth > area.clientWidth) area.style.height = `calc(${lines + 1} * 1.5em + 16px)`;
+      doc.update();
+    };
+    /** Typed as the browser's own editing command, so that it is a step of the text area's undo. */
+    const type = (typed: string) => { if (!d.execCommand("insertText", false, typed)) { area.setRangeText(typed, area.selectionStart, area.selectionEnd, "end"); area.dispatchEvent(new Event("input")); } };
+    area.addEventListener("input", () => {
+      fit();
+      // (What a resume makes the editor again with.)
+      const kept = this.#records.get(id)?.get("document-editor") as { text?: string } | undefined;
+      if (kept) kept.text = area.value;
+      this.#send({ type: "text-changed", id, text: area.value });
+    });
+    let last = "";
+    const selection = () => {
+      const now = `${area.selectionStart},${area.selectionEnd}`;
+      if (now === last) return;
+      last = now;
+      this.#send({ type: "text-selection", id, start: area.selectionStart, end: area.selectionEnd });
+    };
+    for (const kind of ["select", "keyup", "pointerup", "input", "contextmenu"]) area.addEventListener(kind, selection);
+    area.addEventListener("keydown", (event) => {
+      if (event.altKey || event.metaKey || this.#menu) return;
+      const key = event.key === "Enter" && event.ctrlKey ? "Ctrl+Enter" : event.key === "Enter" && event.shiftKey ? "Shift+Enter"
+        : event.key === "Escape" && !event.ctrlKey && !event.shiftKey ? "Escape" : event.key === "Tab" && !event.ctrlKey ? "Tab" : "";
+      if (!key) return;
+      event.preventDefault();
+      if (key === "Tab") {
+        if (event.shiftKey) return;
+        // After a name, Tab is the owner's (to complete it); anywhere else it indents to the next fourth column.
+        const before = area.value.slice(area.value.lastIndexOf("\n", area.selectionStart - 1) + 1, area.selectionStart);
+        if (area.selectionStart !== area.selectionEnd || !/\S$/.test(before)) return type(" ".repeat(4 - (before.length % 4)));
+      }
+      selection();
+      this.#send({ type: "key", id, key });
+    });
+    // Cut and copy fill the clipboard every program shares, and paste takes from it, as in a text window.
+    const copied = () => {
+      const cut = area.value.slice(area.selectionStart, area.selectionEnd);
+      if (!cut) return;
+      this.#clip = cut;
+      this.#clipOurs = false;
+      this.#send({ type: "clipboard", text: cut });
+    };
+    area.addEventListener("copy", copied);
+    area.addEventListener("cut", copied);
+    area.addEventListener("paste", (event) => { if (this.#clipOurs) { event.preventDefault(); type(this.#clip); } });
+    // The menu button must not move the caret or drop the selection: the menu acts on them.
+    area.addEventListener("mousedown", (event) => { if (event.button !== 0) event.preventDefault(); });
+    doc.editor = { at, host, area, layer, fit };
+    this.#placeEditor(d, doc);
+    if (this.#focused === id && host.isConnected) area.focus();
   }
 
   #styleDocument(d: Document, doc: DocumentState): void {

@@ -62,6 +62,25 @@ img { max-width: 100%; height: auto; }
 .alt { display: inline-block; border: 1px dashed #999; color: #555; padding: 0 4px; font-size: 0.85em; }
 hr { border: 0; border-top: 1px solid #999; }
 figure { margin: 0.8em 0; }
+/* A document window's editor (edit-in-document): the desktop's own text area, in place of an element of the document
+   (hidden meanwhile), set out as a pre is so that the page does not move when it comes and goes. With a language its
+   text is drawn again, coloured, by a layer behind it (textlayer.ts), as a text window's is. The colours are the
+   frame's own: nothing of the desktop's theme reaches in here. */
+[hidden] { display: none !important; }
+.editor { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); margin: 0.9em 0; background: #fff; outline: 1px solid #7a94c4; }
+.editor textarea, .text-layer .lines { font: 0.9em/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre; tab-size: 4; }
+.editor textarea { grid-area: 1 / 1; box-sizing: border-box; width: 100%; border: 0; margin: 0; padding: 8px 10px; resize: none; outline: none; overflow-x: auto; overflow-y: hidden; background: #fff; color: #111; }
+.editor.layered > textarea { position: relative; z-index: 1; background: transparent; color: transparent; caret-color: #111; }
+.editor.layered > textarea::selection { background: rgb(0 90 255 / 25%); color: transparent; }
+.text-layer { grid-area: 1 / 1; overflow: hidden; pointer-events: none; color: #111; background: #fff; }
+.text-layer .lines { padding: 8px 10px; will-change: transform; }
+.text-layer .line { position: relative; }
+.sx-keyword { color: #0000c0; } .sx-type { color: #00707a; } .sx-string { color: #a31515; } .sx-number { color: #9a4d00; }
+.sx-comment { color: #2e7d32; } .sx-meta { color: #7b1fa2; } .sx-function { color: #795e26; }
+html.inverted .editor, html.inverted .editor textarea, html.inverted .text-layer { background: #1d1d1d; color: #e8e8e8; }
+html.inverted .editor.layered > textarea { background: transparent; color: transparent; caret-color: #e8e8e8; }
+html.inverted .sx-keyword { color: #8cb4ff; } html.inverted .sx-type { color: #5fd0da; } html.inverted .sx-string { color: #f0a0a0; } html.inverted .sx-number { color: #f0b070; }
+html.inverted .sx-comment { color: #8fd494; } html.inverted .sx-meta { color: #d6a0f0; } html.inverted .sx-function { color: #e0cf9a; }
 `;
 
 /** The frame's starting document: the policy first, and an empty body. */

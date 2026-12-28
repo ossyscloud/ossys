@@ -1599,8 +1599,10 @@ export class Posix {
         // trampoline: extension modules built by Emscripten declare methods with fewer than Python passes.
         // A call through OSSys's libffi (ctypes in the scientific Python: toolchains/ports/python-sci/ffi).
         ffi_call: (fn: number, cif: number, rvalue: number, avalue: number, varargs: number) => this.#ffiCall(fn >>> 0, cif >>> 0, rvalue >>> 0, avalue >>> 0, varargs >>> 0),
-        ffi_slot: () => (this.#exports.__indirect_function_table as WebAssembly.Table).grow(1),
-        ffi_closure: (slot: number, closure: number) => this.#ffiClosure(slot >>> 0, closure >>> 0),
+        // (A closure's slot is the loader's to give: every thread's table has it, and a forked child's.)
+        ffi_slot: () => this.#dlClosure((linker, publish) => linker.closureSlot(publish)),
+        ffi_closure: (slot: number, closure: number) => this.#dlClosure((linker, publish) => (linker.closureSet(slot >>> 0, closure >>> 0, publish) ? 0 : -1)),
+        ffi_free: (slot: number) => { this.#dlClosure((linker, publish) => (linker.closureSet(slot >>> 0, 0, publish) ? 0 : -1)); },
         fn_params: (index: number) => {
           try {
             const fn = (this.#exports.__indirect_function_table as WebAssembly.Table).get(index >>> 0) as unknown;
@@ -2188,6 +2190,7 @@ export class Posix {
       alloc: (size, align) => (align > PAGE ? -E.INVAL : this.#alloc(size)),
       programPath: () => this.#exe ?? this.#o.args[0] ?? "",
       unwound: (path) => this.#unwound(path),
+      closure: (index, closure) => { try { return this.#ffiClosure(index, closure) === 0; } catch { return false; } },
       find: (name, runpath) => {
         if (name.includes("/")) return { path: resolvePath(this.#cwd, name) };
         // As ld.so does: LD_LIBRARY_PATH as the program started with it, the needing library's RUNPATH, then the system's directories.
@@ -2230,6 +2233,14 @@ export class Posix {
     if (!this.#group || name === null) return linker.open(name, mode);
     const others = this.#dlEnter();
     try { return linker.open(name, mode, others ? () => this.#dlShare() : undefined); } finally { this.#dlLeave(); }
+  }
+
+  /** A libffi closure's slot taken, set or freed (dylink.ts), the loader's lock held and the other threads told. */
+  #dlClosure(act: (linker: Linker, publish?: () => void) => number): number {
+    const linker = this.#dl();
+    if (!this.#group) return act(linker);
+    const others = this.#dlEnter();
+    try { return act(linker, others ? () => this.#dlShare() : undefined); } finally { this.#dlLeave(); }
   }
 
   /** ossys.dl_sym: a function's table index or a datum's address, or 0. */

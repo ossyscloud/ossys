@@ -19,6 +19,12 @@ export type ScreenCommand =
   | { type: "window-fit"; id: number; fit: boolean }
   /** A fitted canvas shown as `width` to `height` whatever its pixels' shape (0 by 0: its own), smoothed or sharp; with a shape, window-size sizes the canvas alone (set-fit-shape, desktop 0.40.0, ADR 0154). */
   | { type: "window-fit-shape"; id: number; width: number; height: number; smooth: boolean }
+  /**
+   * A document window's editor (edit-in-document, desktop 0.41.0): a text area in place of the element whose id is `at`,
+   * holding `text`, coloured as `language`; `at` "" takes it away. The page answers as for a text window (text-changed,
+   * text-selection, key) and takes text-select and text-insert for it.
+   */
+  | { type: "document-editor"; id: number; at: string; text: string; language: string }
   /** Which of its furniture a canvas shows (set-furniture, desktop 0.35.0): the rest is hidden. */
   | { type: "window-furniture"; id: number; furniture: { title: boolean; back: boolean; close: boolean; toggle: boolean; vertical: boolean; horizontal: boolean; resize: boolean } }
   /**

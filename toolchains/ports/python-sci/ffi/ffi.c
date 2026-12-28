@@ -111,7 +111,12 @@ void *ffi_closure_alloc(size_t size, void **code) {
   if (code) *code = c->code;
   return c;
 }
-void ffi_closure_free(void *closure) { free(closure); }
+__attribute__((import_module("ossys"), import_name("ffi_free"))) void __ossys_ffi_free(int slot);
+void ffi_closure_free(void *closure) {
+  // (The slot is free for another closure, and nothing can be called through it meanwhile.)
+  if (closure) __ossys_ffi_free((int)(uintptr_t)((ffi_closure *)closure)->code);
+  free(closure);
+}
 ffi_status ffi_prep_closure_loc(ffi_closure *closure, ffi_cif *cif, void (*fun)(ffi_cif *, void *, void **, void *), void *user_data, void *code) {
   if (!closure || code != closure->code || cif->nfixed != cif->nargs) return FFI_BAD_ABI;
   closure->cif = cif;

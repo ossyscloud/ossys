@@ -254,6 +254,49 @@ True 11 True True True
 `);
   }, 240_000);
 
+  it.skipIf(!site("matplotlib"))("draws mathematics as pictures, at the screen's density, each once; what mathtext cannot read stays its source; a cell being edited has its editor's place", async () => {
+    const out = await python(String.raw`
+import base64, os, re, shutil, struct, sys, time
+shutil.rmtree("/tmp/formulas", ignore_errors=True)
+t = time.monotonic()
+f = n.Formulas(size=14, density=2.0, cache="/tmp/formulas")
+page = n.markdown(r"Euler: $e^{i\pi} + 1 = 0$, a price of $5 and $6, and $\begin{matrix}1\end{matrix}$." + "\n\n" + r"$$\frac{a}{b}$$", None, f)
+first = (time.monotonic() - t) * 1000
+imgs = re.findall(r'<img src="data:image/png;base64,([^"]+)" alt="([^"]*)" width="(\d+)" height="(\d+)">', page)
+png = base64.b64decode(imgs[0][0])
+across, down = struct.unpack(">II", png[16:24])
+print(len(imgs), [i[1] for i in imgs], png[:4], (across, down) == (2 * int(imgs[0][2]), 2 * int(imgs[0][3])), 60 < int(imgs[0][2]) < 160, 10 < int(imgs[0][3]) < 30)
+print("a price of $5 and $6" in page, page.count("<p>") == 2, r"$\begin{matrix}1\end{matrix}$" in page, sorted(len(name) for name in os.listdir("/tmp/formulas")))
+# Drawn once: again from what is kept, and by another Formulas from the files; at another density, another picture.
+t = time.monotonic(); again = f.shown(r"$e^{i\pi} + 1 = 0$"); kept = (time.monotonic() - t) * 1000
+t = time.monotonic(); filed = n.Formulas(size=14, density=2.0, cache="/tmp/formulas").shown(r"$e^{i\pi} + 1 = 0$"); from_file = (time.monotonic() - t) * 1000
+t = time.monotonic(); other = n.Formulas(size=14, density=1.0).shown(r"$e^{i\pi} + 1 = 0$"); second = (time.monotonic() - t) * 1000
+print(again == filed, imgs[0][0] in again, other != again and other.startswith("<img "))
+print(f"info the first formula (matplotlib imported, its fonts read) {first:.0f} ms; another drawn {second:.0f} ms; one kept {kept:.2f} ms; one from the cache's file {from_file:.1f} ms")
+# A text/latex output is its picture (SymPy's, IPython.display.Math's), and with no Formulas, or where it cannot be drawn, its text.
+out = {"output_type": "execute_result", "execution_count": 1, "metadata": {}, "data": {"text/latex": "$\\displaystyle x^{2}$", "text/plain": "x**2"}}
+cell = dict(n.new_cell("code", "x**2"), outputs=[out])
+with_, without = n.render({"cells": [cell]}, [1], formulas=f), n.render({"cells": [cell]}, [1])
+print('<p><img src="data:image/png' in with_, "x**2</pre>" in with_.split("Out [1]")[1], "<img" in without, "x**2</pre>" in without.split("Out [1]")[1])
+# By a thread, for a window: the source until the picture has come, then the picture.
+g = n.Formulas(size=14, density=1.0, wait=False)
+before = n.markdown(r"$\sqrt{2}$", None, g)
+while g.pending(): time.sleep(0.01)
+print(before, g.fresh, n.markdown(r"$\sqrt{2}$", None, g).startswith('<p><img src="data:image/png;base64,'))
+# The cell being edited: its source in an element of the application's own id, where the window's editor stands.
+page = n.render({"cells": [n.new_cell("code", "a < 1"), n.new_cell("markdown", "# T")]}, [1, 2], selected=2)
+print(re.findall(r'<pre[^>]*>[^<]*</pre>', page), n.editor_id(2))
+`, 600_000);
+    console.log(out.split("\n").find((l) => l.startsWith("info ")));
+    expect(out.split("\n").filter((l) => !l.startsWith("info ")).join("\n")).toBe(`2 ['$e^{i\\\\pi} + 1 = 0$', '$$\\\\frac{a}{b}$$'] b'\\x89PNG' True True True
+True True True [68, 68]
+True True True
+True False False True
+<p>$\\sqrt{2}$</p> True True
+['<pre>a &lt; 1</pre>', '<pre id="e2"># T</pre>'] e2
+`);
+  }, 600_000);
+
   it.skipIf(!site("pandas") || !site("matplotlib"))("runs cells in a kernel: a value, printing, a table, a figure, an error, an interrupt, a restart", async () => {
     const out = await python(String.raw`
 import base64, json, time
@@ -290,16 +333,25 @@ data = cell["outputs"][0]["data"]
 print(status, sorted(data), "<table" in n.text_of(data["text/html"]), n.clean_html(n.text_of(data["text/html"])).replace("\n", "").replace(" ", ""))
 cell, status, _, _ = run(k, "import matplotlib.pyplot as plt\nplt.plot([1, 2, 3], [2, 1, 3]);")
 png = [o for o in cell["outputs"] if o["output_type"] == "display_data"][0]["data"]["image/png"]
-print(status, sorted({o["output_type"] for o in cell["outputs"]} - {"stream"}), base64.b64decode(png)[:8], '<img src="data:image/png;base64,' in n.render({"cells": [cell]}, [1]))
+print(status, [o["output_type"] for o in cell["outputs"]], base64.b64decode(png)[:8], '<img src="data:image/png;base64,' in n.render({"cells": [cell]}, [1]))
 cell, status, _, _ = run(k, "%timeit -n 5 -r 2 sum(range(50))\n1/0")
 print(status, [o["output_type"] for o in cell["outputs"]], cell["outputs"][-1]["ename"], "per loop" in n.text_of(cell["outputs"][0]["text"]), "<del>" in n.render({"cells": [cell]}, [1]), "\x1b[" in "".join(cell["outputs"][-1]["traceback"]))
 cell, status, _, took = run(k, "while True: pass", interrupt=1.5)
 print(status, cell["outputs"][-1]["ename"], took < 20_000)
 cell, status, _, _ = run(k, "import os\nx")
 print(status, n.text_of(cell["outputs"][0]["data"]["text/plain"]), cell["execution_count"])
-k.send("complete_request", {"code": "import os\nos.path.joi", "cursor_pos": 21})
-while (m := k.get(60))["msg_type"] != "complete_reply": pass
-print(m["msg_type"], m["content"]["matches"], m["content"]["cursor_start"], m["content"]["cursor_end"])
+# Completion: of the session's own names, and (jedi's) of what only reading the cell tells, a parameter by its annotation.
+import sys
+def complete(code):
+    t = time.monotonic()
+    k.send("complete_request", {"code": code, "cursor_pos": len(code)})
+    while (m := k.get(240))["msg_type"] != "complete_reply": pass
+    return m["content"]["matches"], m["content"]["cursor_start"], m["content"]["cursor_end"], (time.monotonic() - t) * 1000
+cell, _, _, _ = run(k, "import sys; 'jedi' in sys.modules")
+first = complete("import os\nos.path.joi")
+print(n.text_of(cell["outputs"][0]["data"]["text/plain"]), first[:3], complete("def f(n: int):\n    return n.bit_l")[:3])
+later = sorted(complete(code)[3] for code in ["os.path.joi", "x.bit_l", "import js", "os.path.joi", "x.bit_l"])
+print(f"info2 completion: the first (jedi imported then) {first[3]:.0f} ms, later ones {later[0]:.0f} to {later[-1]:.0f} ms (median {later[2]:.0f})")
 k.stop()
 while (m := k.get(10))["msg_type"] != "dead": pass
 print(m["msg_type"], k.alive())
@@ -312,15 +364,15 @@ nb["cells"] = [n.new_cell("code", "a = 6"), n.new_cell("markdown", "text"), n.ne
 n.run_all(nb, "/tmp")
 print([(c.get("execution_count"), [o["output_type"] for o in c.get("outputs", [])]) for c in nb["cells"]], n.check(nb), nb["metadata"]["language_info"]["name"])
 `, 600_000);
-    console.log(out.split("\n").find((l) => l.startsWith("info ")));
-    expect(out.split("\n").filter((l) => !l.startsWith("info ")).join("\n")).toBe(`True
+    for (const line of out.split("\n").filter((l) => l.startsWith("info"))) console.log(line.replace(/^info2/, "info"));
+    expect(out.split("\n").filter((l) => !l.startsWith("info")).join("\n")).toBe(`True
 ok 1 ['busy', 'execute_input', 'stream', 'stream', 'execute_result'] [{"name": "stdout", "output_type": "stream", "text": ["printed\\n"]}, {"name": "stderr", "output_type": "stream", "text": ["to stderr\\n"]}, {"data": {"text/plain": ["21"]}, "execution_count": 1, "metadata": {}, "output_type": "execute_result"}]
 ok ['text/html', 'text/plain'] True <div><table><thead><tr><th></th><th>a</th><th>b</th></tr></thead><tbody><tr><th>0</th><td>1</td><td>&lt;x&gt;</td></tr><tr><th>1</th><td>2</td><td>y</td></tr></tbody></table></div>
 ok ['display_data'] b'\\x89PNG\\r\\n\\x1a\\n' True
 error ['stream', 'error'] ZeroDivisionError True True True
 error KeyboardInterrupt True
 ok 20 11
-complete_reply ['.join'] 17 21
+False (['join'], 18, 21) (['bit_length'], 28, 33)
 dead False
 error 1 NameError
 [(1, []), (None, []), (2, ['execute_result']), (3, ['error']), (None, [])] [] python

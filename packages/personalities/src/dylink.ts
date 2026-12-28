@@ -75,6 +75,8 @@ export interface LinkerHost {
   programPath(): string;
   /** A fork, setjmp or longjmp is unwinding the stack through a library that cannot be suspended (foreign.ts): end the program, saying so. */
   unwound(path: string): void;
+  /** Puts in table slot `index` this thread's function for the libffi closure at `closure` in the program's memory (owner -6); false if it cannot. */
+  closure?(index: number, closure: number): boolean;
 }
 
 /** A library as fork and a new thread are given it. */
@@ -106,7 +108,7 @@ export interface SavedLibrary {
 
 export interface SavedLinker {
   libs: SavedLibrary[];
-  /** Table slots the Linker filled with a function the program or a library exports: [index, owner (-1: the program; -5: the check of foreign.ts for the library at path `name`), name]. */
+  /** Table slots the Linker filled with a function the program or a library exports: [index, owner (-1: the program; -5: the check of foreign.ts for the library at path `name`; -6: a libffi closure, `name` the address of its record in the program's memory, "0" while it has none), name]. */
   slots: [number, number, string][];
 }
 
@@ -204,6 +206,36 @@ export class Linker {
     return index;
   }
 
+  /**
+   * A table slot for a libffi closure (ffi_closure_alloc): one a closure freed, or a new one at the table's end, which
+   * the other threads' tables are given too (`publish`), so that what any of them loads next has the same place in each.
+   */
+  closureSlot(publish?: () => void): number {
+    const free = this.#slots.find(([, owner, name]) => owner === -6 && name === "");
+    if (free) { free[2] = "0"; return free[0]; }
+    const index = this.#table.grow(1);
+    this.#slots.push([index, -6, "0"]);
+    publish?.();
+    return index;
+  }
+
+  /**
+   * The closure at `closure` is the function of slot `index` (ffi_prep_closure_loc), or with 0 the slot is free again
+   * (ffi_closure_free). The other threads are told (`publish`): each makes its own function for it, of its own
+   * instance of the program, so that a callback may be called on any thread; a thread made later, and a forked
+   * child, are given it as they are given the libraries.
+   */
+  closureSet(index: number, closure: number, publish?: () => void): boolean {
+    const slot = this.#slots.find(([i, owner]) => i === index && owner === -6);
+    if (!slot) return false;
+    slot[2] = closure ? String(closure) : "";
+    let made = true;
+    if (closure) made = this.#h.closure?.(index, closure) ?? false;
+    else this.#table.set(index, null as never);
+    publish?.();
+    return made;
+  }
+
   /** Where each library loaded has its memory (its data and bss), for /proc/self/maps. */
   places(): { path: string; base: number; size: number }[] {
     return this.#libs.filter((l) => l.saved.memorySize > 0).map((l) => ({ path: l.saved.path, base: l.saved.memoryBase, size: l.saved.memorySize }));
@@ -280,9 +312,17 @@ export class Linker {
       if (!l.bytes) throw new Error(`${l.path}: loaded by another thread, which did not share it`);
       return { ...l, module: new WebAssembly.Module(read(l.bytes[0], l.bytes[1]) as Uint8Array<ArrayBuffer>) };
     });
+    const had = this.#slots.length;
     this.#replay(libs, theirs.slots, "thread");
     const table = this.#table;
     if (table.length < theirs.table) table.grow(theirs.table - table.length);
+    // Closures given a slot, or freed, since this thread last looked (those of slots it has just been given are made).
+    for (let i = 0; i < had; i++) {
+      const mine = this.#slots[i]!, [index, owner, name] = theirs.slots[i]!;
+      if (owner !== -6 || mine[2] === name) continue;
+      mine[2] = name;
+      if (Number(name)) this.#h.closure?.(index, Number(name)); else table.set(index, null as never);
+    }
   }
 
   /** What changes when anything is loaded, given a slot or made global: whether another thread is to be told. */
@@ -304,6 +344,12 @@ export class Linker {
       if (kind === 1) {
         const [index, owner, name] = slots[i]!;
         if (table.length <= index) table.grow(index + 1 - table.length);
+        // (A closure's slot: this thread's own function for it, if it has a closure now.)
+        if (owner === -6) {
+          this.#slots.push([index, owner, name]);
+          if (Number(name)) this.#h.closure?.(index, Number(name));
+          continue;
+        }
         const fn = owner === -5 ? this.#check(name) : owner < 0 ? this.#h.program[name] : this.#libs[owner]!.exports[name];
         table.set(index, fn as never);
         // (Known to the index of table slots, if it has been made, so that a pointer to it is not given another.)

@@ -20,24 +20,35 @@ and its pictures; an error is shown on red, with Python's traceback. A text cell
 <b>Interrupt</b> stops the cell that is running, as Ctrl-C would, <b>Restart</b> ends Python so that the next cell
 run starts it afresh with nothing remembered, and <b>Save</b> writes the notebook (F3 or Ctrl-S too).</li>
 <li>The menu button on a cell's <b>Run</b> or <b>Edit</b> has the cell's menu: insert a cell above or below, move
-it up or down, clear its output, delete it. The menu button anywhere else has the notebook's: Save, Save as, Run
+it up or down, clear its output, change it to code, text or raw, delete it. The menu button anywhere else has the notebook's: Save, Save as, Run
 all, Restart and run all, Clear all outputs, Undo delete, and this page.</li>
 <li>The line along the bottom says what Python is doing. A star, <b>In [*]:</b>, marks the cell that is running.</li>
 </ul>
 
-<h2 id="editor">The editor</h2>
-<p><b>Edit</b> opens the cell in the notebook's editor, a window of its own that stays in front of the notebook; the
-cell being edited is tinted in the notebook. Typing, undo, copy and paste work as in any text window, and the menu
-button has the cell's menu.</p>
+<h2 id="editor">Editing a cell</h2>
+<p><b>Edit</b> makes the cell the place you type, where it is on the page: its box is outlined, Python is coloured
+as in Edit, and the box grows with what you type. Typing, selecting, undo, copy and paste work as in any text
+window. One cell is edited at a time; its outputs stay under it and change as it runs.</p>
 <ul>
-<li><b>Run</b> (F5) runs the cell and stays; <b>Run and next</b> (Shift-F5) runs it and moves to the next cell, adding
-one after the last.</li>
-<li><b>Previous</b> and <b>Next</b> move between cells, and the choice beside them makes the cell <b>Code</b>,
-<b>Text</b> (Markdown: headings with <code>#</code>, lists, <code>**bold**</code>, <code>`code`</code>, links, tables)
-or <b>Raw</b>.</li>
-<li><b>F2</b> completes the name at the caret from what Python knows: names you have defined or imported, their
-attributes, files, and IPython's commands. It asks the running Python, so run a cell first.</li>
+<li><b>Shift-Return</b> runs the cell and moves to the next one, adding a cell after the last.
+<b>Ctrl-Return</b> (or F5) runs it and stays.</li>
+<li><b>Escape</b> leaves the cell: it is shown as the others are, and a text cell as it reads.</li>
+<li><b>Tab</b> after a name (or F2 anywhere) completes it from what Python knows: names you have defined or
+imported, their attributes and methods, a function's parameters, files, and IPython's commands. One completion is
+put in; several are a menu. It asks the running Python, so run a cell first; the first completion takes a second
+or two, later ones are immediate. At the start of a line, or after a space, Tab indents by four spaces.</li>
+<li>A cell is <b>code</b>, <b>text</b> (Markdown: headings with <code>#</code>, lists, <code>**bold**</code>,
+<code>`code`</code>, links, tables, and formulas between dollar signs, below) or <b>raw</b>: the cell's menu changes it.</li>
 </ul>
+
+<h2 id="formulas">Formulas</h2>
+<p>A formula in a text cell, written in LaTeX between dollar signs (<code>$e^{i\pi} + 1 = 0$</code>, or between
+two pairs of them), is shown as a picture, and so is a cell's value that is mathematics (SymPy's, or
+<code>IPython.display.Math</code>). They are drawn by matplotlib's own reader of formulas, not by TeX: fractions,
+roots, sums, integrals, Greek, subscripts and superscripts, accents and the common symbols. What it cannot read (a
+matrix, an <code>align</code> environment, a macro of your own) is shown as you wrote it, and a value as its text,
+which <code>sympy.init_printing()</code> makes two-dimensional. The first formula of a session takes a second or
+two to appear (it is its source until then); each is drawn once and kept.</p>
 
 <h2 id="python">The Python</h2>
 <p>Cells are run by IPython in the built-in Python, with NumPy, pandas, matplotlib, SciPy, scikit-learn and SymPy
@@ -49,12 +60,11 @@ closed. Each open notebook has its own.</p>
 <li>A pandas table is shown as a table and a matplotlib figure as a picture under the cell
 (<code>%config InlineBackend.figure_formats = ['svg']</code> makes them drawings). For figures in windows of
 their own, with zoom and pan, call <code>matplotlib.use('module://ossys.mpl')</code> first.</li>
-<li>Mathematics from SymPy, or <code>IPython.display.Math</code>, is drawn by matplotlib where it can draw it
-(fractions, roots, integrals, sums, Greek); what it cannot (a matrix) is shown as text, which
-<code>sympy.init_printing()</code> makes two-dimensional.</li>
+<li>Mathematics from SymPy, or <code>IPython.display.Math</code>, is shown as a picture
+(<a href="#formulas">Formulas</a>, above); the notebook keeps it as LaTeX, as Jupyter does.</li>
 <li><code>input()</code> asks in a box.</li>
 <li>Not there: widgets (<code>ipywidgets</code>) and outputs that are JavaScript, which need Jupyter's own page;
-they are kept in the notebook and shown as their plain text. Kernels for other languages. Completion as you type.</li>
+they are kept in the notebook and shown as their plain text. Kernels for other languages. Completion as you type (it is on Tab).</li>
 </ul>
 <p><code>ipython</code> in a Terminal is the same IPython at a prompt.</p>
 

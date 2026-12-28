@@ -12,6 +12,7 @@
     "libedit",
     "sqlite",
     "python",
+    "ctypes",
     "quickjs",
     "ncurses",
     "vim",
@@ -70,6 +71,7 @@
     "tunneld"
   ],
   "last": [
+    "matplotlib/fontlist.sh",
     "licences"
   ]
 }

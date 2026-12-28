@@ -24,8 +24,8 @@ const LEFT_OUT = new Set(["usr/libexec/libreoffice", "usr/systems"]);
 /** SciPy, scikit-learn and SymPy (about 160 MiB as files): only for the tests that ask (`pythonFiles(files, { sci: true })`). */
 const SCI = new Set(["scipy", "sklearn", "sympy", "mpmath"].map((n) => `${pythonLib}/site-packages/${n}`));
 let sci = false;
-/** IPython and what it needs (about 26 MiB as files; toolchains/ports/ipython): only for the tests that ask (`pythonFiles(files, { ipython: true })`). */
-const IPYTHON = new Set(["IPython", "traitlets", "pygments", "stack_data", "executing", "asttokens", "pure_eval", "decorator", "matplotlib_inline", "ipython_pygments_lexers", "prompt_toolkit", "wcwidth", "pexpect", "ptyprocess"].map((n) => `${pythonLib}/site-packages/${n}`));
+/** IPython and what it needs (about 29 MiB as files, jedi and its stubs for the standard library among them; toolchains/ports/ipython): only for the tests that ask (`pythonFiles(files, { ipython: true })`). */
+const IPYTHON = new Set(["IPython", "traitlets", "pygments", "stack_data", "executing", "asttokens", "pure_eval", "decorator", "matplotlib_inline", "ipython_pygments_lexers", "prompt_toolkit", "wcwidth", "pexpect", "ptyprocess", "jedi", "parso"].map((n) => `${pythonLib}/site-packages/${n}`));
 let ipython = false;
 
 function tree(dir: URL, prefix: string, files: Record<string, URL>, only: (name: string) => boolean = () => true) {

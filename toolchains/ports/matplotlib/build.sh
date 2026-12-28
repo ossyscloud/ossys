@@ -37,7 +37,7 @@ install_stage() {
   local d
   for d in "$stage"/*; do rm -rf "${site:?}/$(basename "$d")"; cp -a "$d" "$site/"; done
 }
-up_to_date matplotlib "$(port numpy)/xenv.sh" "$(port matplotlib)/two-params.py" "$ports/.numpy.built" "$ports/.python.built" "$ports/.libcxx-threads.built" || true
+up_to_date matplotlib "$(port numpy)/xenv.sh" "$(port matplotlib)/two-params.py" "$(port matplotlib)/fontlist-patch.py" "$ports/.numpy.built" "$ports/.python.built" "$ports/.libcxx-threads.built" || true
 if [ "$(cat "$ports/.matplotlib.built" 2>/dev/null)" = "$want" ] && [ -d "$stage/matplotlib" ]; then install_stage; exit 0; fi
 
 # ---- The sources -----------------------------------------------------------------------------------
@@ -172,13 +172,15 @@ for extra in mpl_toolkits pylab.py; do
 done
 rc="$stage/matplotlib/mpl-data/matplotlibrc"
 grep -q '^#\{0,1\}backend: module://ossys.mpl$' "$rc" || { echo "port: matplotlib: no backend line in $rc" >&2; exit 1; }
+# (A new home takes the image's list of fonts, where matplotlib would open every font to make one: fontlist-patch.py.)
+python3 -I "$(port matplotlib)/fontlist-patch.py" "$stage/matplotlib/font_manager.py"
 # (Backends that need what OSSys does not have: Tk, Qt, Wx, GTK, macOS. The pure-Python ones stay.)
 rm -f "$stage/matplotlib"/_tkagg*.so "$stage/matplotlib/backends"/_tkagg*.so
 dist_info matplotlib-3.11.2 "$mpl/PKG-INFO" "$mpl"/LICENSE/LICENSE*
 # (Qhull's licence is not among those it ships: it asks for its text to go with the program.)
 cp "$mpl/subprojects/qhull-8.0.2/COPYING.txt" "$stage/matplotlib-3.11.2.dist-info/LICENSE_QHULL"
 source_note matplotlib-3.11.2.dist-info "matplotlib 3.11.2" "$pypi/e7/c8/9aa712a0afb882649424dd8de8ad9aa6235e796e84c6052e8f6dc1598d0d/matplotlib-3.11.2.tar.gz" cec596316640f2b394b8f0daa0ea61a8eae82d017b620b9f202befb972a59ea4 \
-  "Unchanged, with the FreeType, HarfBuzz, libraqm, SheenBidi and Qhull releases its subprojects/*.wrap files name (with their patches, in its source) and pybind11 3.1.0's headers. Its matplotlibrc names module://ossys.mpl as the backend.\n"
+  "Changed by the recipe (fontlist-patch.py): font_manager.py takes the image's list of fonts, /usr/share/matplotlib, where the user has none and the system's font files are those it was made from. With the FreeType, HarfBuzz, libraqm, SheenBidi and Qhull releases its subprojects/*.wrap files name (with their patches, in its source) and pybind11 3.1.0's headers. Its matplotlibrc names module://ossys.mpl as the backend.\n"
 
 # ---- The pure-Python packages ---------------------------------------------------------------------
 for w in "${wheels[@]}"; do

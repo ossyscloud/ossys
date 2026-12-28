@@ -7,13 +7,19 @@
 #
 #   IPython, traitlets, matplotlib-inline, ipython-pygments-lexers, prompt_toolkit   BSD-3-Clause
 #   Pygments, decorator                                                               BSD-2-Clause
-#   stack_data, executing, pure_eval, wcwidth                                         MIT
+#   stack_data, executing, pure_eval, wcwidth, jedi, parso                            MIT
 #   asttokens                                                                         Apache-2.0
 #   pexpect, ptyprocess                                                               ISC
 #
-# Left out: their tests; jedi and parso (14 MiB, most of it type stubs: IPython completes without them,
-# from the names and objects the session has, and `pip install jedi` adds them); psutil (compiled; IPython
-# asks it only which terminal it is in, to draw pictures in kitty's).
+# jedi and parso are what IPython completes with where the session's own names and objects do not say (the
+# methods of what a call returns, a module not yet imported): IPython imports them at the first completion, never
+# at its start. jedi's type stubs for the standard library (typeshed's, Apache-2.0, in jedi/third_party/typeshed
+# with their licence) are kept, as jedi reads them. Its stubs for 198 packages that are not Python's own, and for
+# Django (10 MiB of its 15), are left out, as every other package's stubs are: jedi then reads such a package's
+# own source, where it is installed.
+#
+# Left out: their tests; psutil (compiled; IPython asks it only which terminal it is in, to draw pictures in
+# kitty's).
 #
 # Python's recipe empties /usr/lib/python3.14 when it builds: the packages are kept in
 # .cache/ports/ipython-stage and copied in at every run.
@@ -35,8 +41,10 @@ wheels=(
   "$pypi/d0/fa/11b9b721d6e4026b4552b5f344e1c115b08684bfb42824d790c060434799/wcwidth-0.9.6-py3-none-any.whl a1e564ff7fc57c735e8d798048c2be7ccad6f6e8caa5e2e44979ec56b98aa85c"
   "$pypi/9e/c3/059298687310d527a58bb01f3b1965787ee3b40dce76752eda8b44e9a2c5/pexpect-4.9.0-py2.py3-none-any.whl 7236d1e080e4936be2dc3e326cec0af72acf9212a7e1d060210e70a47e253523"
   "$pypi/22/a6/858897256d0deac81a172289110f31629fc4cee19b6f01283303e18c8db3/ptyprocess-0.7.0-py2.py3-none-any.whl 4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35"
+  "$pypi/23/e3/9128c281649c71379718df4f3bf56ab9963a328a51ced875182047fb3e92/jedi-0.20.2-py2.py3-none-any.whl cd9f187fc3e25f7ebe0f512b436369db1f9d8b7c242a0b23159a7c0fd012fb1b"
+  "$pypi/3f/fc/0a927d03596f10033d4c46170e06428475e2c805dcd374c1ddb605c561cf/parso-0.8.8-py2.py3-none-any.whl 240c5454e1bd2bcde472260640c1bd2ca64ca208f9e774296275fe9ee231b98c"
 )
-packages="IPython traitlets pygments stack_data executing asttokens pure_eval decorator matplotlib_inline ipython_pygments_lexers prompt_toolkit wcwidth pexpect ptyprocess"
+packages="IPython traitlets pygments stack_data executing asttokens pure_eval decorator matplotlib_inline ipython_pygments_lexers prompt_toolkit wcwidth pexpect ptyprocess jedi parso"
 build_python="$ports/python-host-3.14.10/bin/python3.14"
 [ -x "$build_python" ] || { echo "port: ipython needs the build-machine Python: run toolchains/ports/python/build.sh first" >&2; exit 1; }
 stage="$ports/ipython-stage"
@@ -64,15 +72,18 @@ for w in "${wheels[@]}"; do
   rm -f "$dist/RECORD"
   printf 'Installed from its wheel\n  %s\n  sha256 %s\nby OSSys'"'"'s recipe toolchains/ports/ipython/build.sh, unchanged but for its tests, which are left out.\n' "$url" "$sha" > "$dist/SOURCE"
 done
+rm -rf "$stage/jedi/third_party/typeshed/stubs" "$stage/jedi/third_party/django-stubs"
+printf 'Also left out: its type stubs for packages that are not Python'"'"'s own (third_party/typeshed/stubs) and for Django (third_party/django-stubs).\n' >> "$stage"/jedi-*.dist-info/SOURCE
 # (A wheel's .data directory holds what goes outside site-packages: ipython's manual page.)
 rm -rf "$stage"/*.data
 # (IPython.testing stays: IPython itself imports it.)
 find "$stage" -depth -type d -name tests -exec rm -rf {} +
-find "$stage" -name '*.pyi' -delete
+# (jedi's own stubs are what it reads the standard library's types from.)
+find "$stage" -name '*.pyi' -not -path "$stage/jedi/third_party/*" -delete
 for d in $packages; do
   [ -d "$stage/$d" ] || { echo "port: ipython: no package $d in the wheels" >&2; exit 1; }
   quietly "$ports/ipython-compile-$d.log" "$build_python" -I -m compileall -f -q -j0 -o 0 --invalidation-mode unchecked-hash -d "/usr/lib/python3.14/site-packages/$d" "$stage/$d"
 done
 install_stage
 mark_built ipython
-echo "port: ipython 9.19.1 with traitlets, Pygments, prompt_toolkit and the rest ($(du -sk "$stage" | cut -f1) KiB)"
+echo "port: ipython 9.19.1 with traitlets, Pygments, prompt_toolkit, jedi and the rest ($(du -sk "$stage" | cut -f1) KiB)"

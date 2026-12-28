@@ -109,30 +109,11 @@ class Stream(io.TextIOBase):
             self.channel.send("stream", {"name": self.name, "text": text})
 
 
-def drawn(latex):
-    """Mathematics in LaTeX as a PNG, drawn by matplotlib's own mathtext (no TeX is run), or None where it cannot
-    (no matplotlib, or more than mathtext reads: a matrix, an aligned environment)."""
-    try:
-        from IPython.lib.latextools import latex_to_png
-        text = latex.strip().replace("\\displaystyle", "").strip()
-        if text.startswith("$$") and text.endswith("$$"):
-            text = text[1:-1]
-        return latex_to_png(text, backend="matplotlib", wrap=not text.startswith("$")) if len(text) < 4000 else None
-    except Exception:  # noqa: BLE001 (it is shown as text instead)
-        return None
-
-
 def encoded(data):
-    """A mime bundle as JSON carries it: bytes (a PNG, a JPEG) in base64. An output that is mathematics and has no
-    picture is given one where matplotlib can draw it, since this application's page shows no LaTeX (Jupyter's own
-    page still shows the LaTeX, which it ranks first)."""
-    data = dict(data or {})
-    if isinstance(data.get("text/latex"), str) and not any(mime.startswith("image/") for mime in data):
-        picture = drawn(data["text/latex"])
-        if picture:
-            data["image/png"] = picture
+    """A mime bundle as JSON carries it: bytes (a PNG, a JPEG) in base64. (Nothing is added: mathematics stays the
+    LaTeX the cell gave, as Jupyter keeps it, and the application draws it when it shows it.)"""
     return {mime: base64.b64encode(value).decode("ascii") if isinstance(value, (bytes, bytearray)) else value
-            for mime, value in data.items()}
+            for mime, value in (data or {}).items()}
 
 
 class Publisher(DisplayPublisher):
@@ -251,12 +232,21 @@ def execute(shell, channel, content):
 
 
 def complete(shell, content):
+    """What could stand at the caret: IPython's completions for the whole cell, which are jedi's where jedi can be
+    imported (it is, at the first completion: never at the kernel's start) and the session's own names besides."""
     code, at = content.get("code", ""), content.get("cursor_pos")
-    at = len(code) if at is None else at
-    line_start = code.rfind("\n", 0, at) + 1
-    line = code[line_start:code.find("\n", at) if "\n" in code[at:] else len(code)]
-    text, matches = shell.complete(None, line, at - line_start)
-    return {"status": "ok", "matches": matches, "cursor_start": at - len(text), "cursor_end": at, "metadata": {}}
+    at = len(code) if at is None else max(0, min(at, len(code)))
+    try:
+        from IPython.core.completer import provisionalcompleter, rectify_completions
+        with provisionalcompleter():
+            found = list(rectify_completions(code, shell.Completer.completions(code, at)))
+        matches, start, end = [c.text for c in found], found[0].start if found else at, found[0].end if found else at
+    except Exception:  # noqa: BLE001 (the completer's older way, a line at a time)
+        line_start = code.rfind("\n", 0, at) + 1
+        line = code[line_start:code.find("\n", at) if "\n" in code[at:] else len(code)]
+        text, matches = shell.complete(None, line, at - line_start)
+        start, end = at - len(text), at
+    return {"status": "ok", "matches": matches, "cursor_start": start, "cursor_end": end, "metadata": {}}
 
 
 def inspect(shell, content):

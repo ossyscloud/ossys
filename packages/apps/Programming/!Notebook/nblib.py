@@ -10,6 +10,8 @@
     A notebook from someone else is not trusted, and neither is any output saved in it: nothing
     of it can run script or fetch anything when it is shown. Links are numbers the application
     made, never text from the notebook.
+  * Mathematics as pictures (Formulas): LaTeX in a text cell ($...$) or a text/latex output drawn by matplotlib's
+    mathtext, which runs no TeX and nothing from the notebook; what it cannot read is shown as its source.
   * The kernel's process and its messages (Kernel): kernel.py beside this file, over two pipes.
 
 It runs by itself: `python nblib.py notebook.ipynb` prints the page for a notebook, and
@@ -17,6 +19,7 @@ It runs by itself: `python nblib.py notebook.ipynb` prints the page for a notebo
 """
 
 import base64
+import hashlib
 import html
 import json
 import os
@@ -350,38 +353,42 @@ class Links:
         return self.urls[n] if 0 <= n < len(self.urls) else None
 
 
-_INLINE = re.compile(r"(`+)(.+?)\1|!\[([^\]]*)\]\(([^)\s]*)[^)]*\)|\[([^\]]+)\]\(([^)\s]+)[^)]*\)|\*\*(.+?)\*\*|__(.+?)__|\*(?!\s)(.+?)(?<!\s)\*|(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)|<(https?://[^>\s]+)>")
+_INLINE = re.compile(r"(?P<dmath>\$\$(?!\s*\$).+?\$\$)|(?P<math>(?<![\\\w$])\$(?![\s$])[^$]*?(?<![\s\\])\$(?![\w$]))|(`+)(.+?)\3|!\[([^\]]*)\]\(([^)\s]*)[^)]*\)|\[([^\]]+)\]\(([^)\s]+)[^)]*\)|\*\*(.+?)\*\*|__(.+?)__|\*(?!\s)(.+?)(?<!\s)\*|(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)|<(https?://[^>\s]+)>")
 
 
-def _inline(text, links):
+def _inline(text, links, formulas=None):
     out, at = [], 0
     for m in _INLINE.finditer(text):
         out.append(esc(text[at:m.start()]))
         at = m.end()
-        if m.group(1):
-            out.append(f"<code>{esc(m.group(2).strip())}</code>")
-        elif m.group(3) is not None:
-            out.append(f"<small>[picture: {esc(m.group(3) or m.group(4))}]</small>")
-        elif m.group(5) or m.group(11):
-            label, url = (m.group(5), m.group(6)) if m.group(5) else (m.group(11), m.group(11))
+        if m.group("dmath") or m.group("math"):
+            # (Mathematics: a picture where it can be drawn, its source otherwise.)
+            out.append((formulas.shown(m.group(0)) if formulas is not None else "") or esc(m.group(0)))
+        elif m.group(3):
+            out.append(f"<code>{esc(m.group(4).strip())}</code>")
+        elif m.group(5) is not None:
+            out.append(f"<small>[picture: {esc(m.group(5) or m.group(6))}]</small>")
+        elif m.group(7) or m.group(13):
+            label, url = (m.group(7), m.group(8)) if m.group(7) else (m.group(13), m.group(13))
             n = links.number(url) if links is not None else None
-            out.append(f'<a href="u{n}">{_inline(label, None)}</a>' if n is not None else _inline(label, None))
-        elif m.group(7) or m.group(8):
-            out.append(f"<strong>{_inline(m.group(7) or m.group(8), links)}</strong>")
+            out.append(f'<a href="u{n}">{_inline(label, None, formulas)}</a>' if n is not None else _inline(label, None, formulas))
+        elif m.group(9) or m.group(10):
+            out.append(f"<strong>{_inline(m.group(9) or m.group(10), links, formulas)}</strong>")
         else:
-            out.append(f"<em>{_inline(m.group(9) or m.group(10), links)}</em>")
+            out.append(f"<em>{_inline(m.group(11) or m.group(12), links, formulas)}</em>")
     out.append(esc(text[at:]))
     return "".join(out)
 
 
-def markdown(text, links=None):
+def markdown(text, links=None, formulas=None):
     """A text cell as HTML: headings, paragraphs, lists, quotations, code, rules, tables, emphasis and links, each
-    built here from escaped text. HTML written in the cell is shown as the text it is; mathematics is left as written."""
+    built here from escaped text. HTML written in the cell is shown as the text it is; mathematics between dollar
+    signs is a picture where `formulas` can draw it, and as written otherwise."""
     out, para, lines, i = [], [], plain(text).split("\n"), 0
 
     def flush():
         if para:
-            out.append(f"<p>{_inline(' '.join(para), links)}</p>")
+            out.append(f"<p>{_inline(' '.join(para), links, formulas)}</p>")
             para.clear()
 
     row = lambda line: [c.strip() for c in line.strip().strip("|").split("|")]  # noqa: E731
@@ -401,7 +408,7 @@ def markdown(text, links=None):
             flush()
         elif m := re.match(r"(#{1,6})\s+(.*?)\s*#*$", s):
             flush()
-            out.append(f"<h{len(m.group(1))}>{_inline(m.group(2), links)}</h{len(m.group(1))}>")
+            out.append(f"<h{len(m.group(1))}>{_inline(m.group(2), links, formulas)}</h{len(m.group(1))}>")
         elif re.fullmatch(r"([-*_])(\s*\1){2,}", s):
             flush()
             out.append("<hr>")
@@ -411,7 +418,7 @@ def markdown(text, links=None):
             while i < len(lines) and lines[i].strip().startswith(">"):
                 quote.append(lines[i].strip()[1:].strip())
                 i += 1
-            out.append(f"<blockquote>{markdown(chr(10).join(quote), links)}</blockquote>")
+            out.append(f"<blockquote>{markdown(chr(10).join(quote), links, formulas)}</blockquote>")
             continue
         elif m := re.match(r"\s*([-*+]|\d+[.)])\s+", line):
             flush()
@@ -427,7 +434,7 @@ def markdown(text, links=None):
                 else:
                     break
                 i += 1
-            out.append(f"<{kind}>{''.join(f'<li>{_inline(item, links)}</li>' for item in items)}</{kind}>")
+            out.append(f"<{kind}>{''.join(f'<li>{_inline(item, links, formulas)}</li>' for item in items)}</{kind}>")
             continue
         elif "|" in s and i + 1 < len(lines) and re.fullmatch(r"\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?", lines[i + 1].strip()):
             flush()
@@ -437,7 +444,7 @@ def markdown(text, links=None):
             while i < len(lines) and "|" in lines[i]:
                 body.append(row(lines[i]))
                 i += 1
-            cells = lambda tag, cols: "".join(f"<{tag}>{_inline(c, links)}</{tag}>" for c in cols)  # noqa: E731
+            cells = lambda tag, cols: "".join(f"<{tag}>{_inline(c, links, formulas)}</{tag}>" for c in cols)  # noqa: E731
             out.append(f"<table><thead><tr>{cells('th', head)}</tr></thead><tbody>{''.join(f'<tr>{cells("td", r)}</tr>' for r in body)}</tbody></table>")
             continue
         else:
@@ -447,6 +454,128 @@ def markdown(text, links=None):
     return "".join(out)
 
 
+# ---- Mathematics ----
+
+MOST_FORMULA = 2000
+
+
+def draw_formula(latex, size=14, density=1.0, colour="#111111"):
+    """LaTeX mathematics (between dollar signs) as a PNG with no background, drawn by matplotlib's mathtext at `size`
+    pixels to the em and `density` of the screen's pixels to each of the desktop's: (PNG, width, height) with the
+    size in the desktop's pixels, or None for what mathtext does not read (an environment, a macro it has not) or
+    where there is no matplotlib. mathtext is a parser of its own: no TeX runs, and nothing the text names is read."""
+    text = latex.strip()
+    if text.startswith("$$") and text.endswith("$$") and len(text) > 4:
+        text = text[1:-1]
+    if not (text.startswith("$") and text.endswith("$") and len(text) > 2):
+        text = f"${text}$"
+    text = " ".join(text.replace("\\displaystyle", " ").split())
+    if len(text) > MOST_FORMULA or "$" in text[1:-1].replace("\\$", ""):
+        return None
+    try:
+        import io
+        import struct
+        from matplotlib import figure, font_manager, mathtext
+        prop = font_manager.FontProperties(size=size)
+        width, height, depth, _, _ = mathtext.MathTextParser("path").parse(text, dpi=72, prop=prop)
+        if not (0 < width < 4000 and 0 < height < 2000):
+            return None
+        fig = figure.Figure(figsize=(width / 72, height / 72))
+        fig.text(0, depth / height, text, fontproperties=prop, color=colour)
+        made = io.BytesIO()
+        fig.savefig(made, dpi=72 * density, format="png", transparent=True)
+        png = made.getvalue()
+        across, down = struct.unpack(">II", png[16:24])
+        return png, max(1, round(across / density)), max(1, round(down / density))
+    except Exception:  # noqa: BLE001 (it is shown as its source instead)
+        return None
+
+
+class Formulas:
+    """Formulas as pictures, each drawn once: kept by what it says (with the size and density it was drawn at) here
+    and, as PNG files, in `cache` (a directory, made when first written to; None for no files). With `wait` False a
+    formula not yet drawn is drawn by a thread of this object's, and `shown` gives "" for it until it is: `fresh`
+    turns true when one has come, for whoever shows the page to show it again. matplotlib is imported at the first
+    formula drawn, never before."""
+
+    def __init__(self, size=14, density=1.0, cache=None, wait=True):
+        self.size, self.density, self.cache, self.wait = size, density, cache, wait
+        self.made, self.asked = {}, []
+        self.lock = threading.Lock()
+        self.thread, self.fresh = None, False
+        self.left = [1 << 20]       # what a page may still spend on formulas' pictures: render sets it for each page
+
+    def _key(self, latex):
+        return hashlib.sha256(f"1 {self.size} {self.density} {latex}".encode("utf-8")).hexdigest()
+
+    def _draw(self, key, latex):
+        made = draw_formula(latex, self.size, self.density)
+        if made and self.cache:
+            try:
+                os.makedirs(self.cache, exist_ok=True)
+                with open(os.path.join(self.cache, f"{key}.png.new"), "wb") as f:
+                    f.write(made[0])
+                os.replace(os.path.join(self.cache, f"{key}.png.new"), os.path.join(self.cache, f"{key}.png"))
+            except OSError:
+                pass
+        with self.lock:
+            self.made[key] = made
+            self.fresh = True
+
+    def _work(self):
+        while True:
+            with self.lock:
+                if not self.asked:
+                    self.thread = None
+                    return
+                key, latex = self.asked.pop(0)
+            self._draw(key, latex)
+
+    def get(self, latex):
+        """(PNG, width, height) for a formula; None where it cannot be drawn, or is not drawn yet."""
+        key = self._key(latex)
+        with self.lock:
+            if key in self.made:
+                return self.made[key]
+        if self.cache:
+            try:
+                with open(os.path.join(self.cache, f"{key}.png"), "rb") as f:
+                    png = f.read(1 << 20)
+                import struct
+                across, down = struct.unpack(">II", png[16:24])
+                if png[:8] == b"\x89PNG\r\n\x1a\n" and 0 < across < 40_000 and 0 < down < 40_000:
+                    with self.lock:
+                        self.made[key] = (png, max(1, round(across / self.density)), max(1, round(down / self.density)))
+                    return self.made[key]
+            except (OSError, ValueError):
+                pass
+        if self.wait:
+            self._draw(key, latex)
+            return self.made[key]
+        with self.lock:
+            if all(k != key for k, _ in self.asked):
+                self.asked.append((key, latex))
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._work, daemon=True)
+                self.thread.start()
+        return None
+
+    def pending(self):
+        with self.lock:
+            return self.thread is not None
+
+    def shown(self, latex):
+        """A formula as an <img> (its source as the picture's description), or "" where it is to be shown as text."""
+        made = self.get(latex)
+        if not made:
+            return ""
+        tag = f'<img src="data:image/png;base64,{base64.b64encode(made[0]).decode("ascii")}" alt="{esc(latex)}" width="{made[1]}" height="{made[2]}">'
+        if len(tag) > self.left[0]:
+            return ""
+        self.left[0] -= len(tag)
+        return tag
+
+
 # ---- The page ----
 
 BASE = "/nbapp/"
@@ -454,6 +583,11 @@ BASE = "/nbapp/"
 ACTIONS = ("run", "edit", "add-code", "add-text")
 LIMIT = 880 * 1024       # the page fits one call to the desktop, a mebibyte with its header
 MOST_LINES, MOST_TEXT = 400, 40_000
+
+
+def editor_id(key):
+    """The id of the element that holds a cell's source while the cell is the one edited: where the window's editor stands."""
+    return f"e{key}"
 
 
 def href(action, key=0):
@@ -471,8 +605,9 @@ def link_of(text):
     return (ACTIONS[n % 16], n // 16) if n % 16 < len(ACTIONS) else None
 
 
-def _pre(text, tag="", most=(MOST_LINES, MOST_TEXT)):
-    """Printed text as a <pre>; with `tag` ("del" for errors, "mark" for the cell being edited) each line is one."""
+def _pre(text, tag="", most=(MOST_LINES, MOST_TEXT), ident=""):
+    """Printed text as a <pre> (with the id `ident`, the application's own, if one is given); with `tag` ("del" for
+    errors) each line is one."""
     lines = plain(text).split("\n")
     if lines and lines[-1] == "":
         lines.pop()
@@ -492,10 +627,10 @@ def _pre(text, tag="", most=(MOST_LINES, MOST_TEXT)):
         body = "".join(f"<{tag}>{html.escape(line) or ' '}</{tag}>" for line in lines)
     else:
         body = html.escape("\n".join(lines))
-    return f"<pre>{body or ' '}</pre>{note}"
+    return f"<pre{f' id={chr(34)}{ident}{chr(34)}' if ident else ''}>{body or ' '}</pre>{note}"
 
 
-def _output(out, links, pictures, most):
+def _output(out, links, pictures, most, formulas=None):
     """One output of a cell as HTML. A picture is put in only while `pictures` (a budget of bytes, a list of one) lasts."""
     kind = out.get("output_type")
     if kind == "stream":
@@ -520,7 +655,11 @@ def _output(out, links, pictures, most):
         if made and len(made) <= most[1] * 4:
             return f"{label}<div>{made}</div>"
     if "text/markdown" in data:
-        return f"{label}<div>{markdown(text_of(data['text/markdown']), links)}</div>"
+        return f"{label}<div>{markdown(text_of(data['text/markdown']), links, formulas)}</div>"
+    if "text/latex" in data and formulas is not None:
+        made = formulas.shown(text_of(data["text/latex"]))
+        if made:
+            return f"{label}<p>{made}</p>"
     if "text/plain" in data:
         return label + _pre(text_of(data["text/plain"]), "", most)
     if "text/latex" in data:
@@ -530,32 +669,36 @@ def _output(out, links, pictures, most):
     return f"{label}<p><small>[an output of the kind {esc(', '.join(sorted(str(k) for k in data)) or 'nothing')} is not shown here]</small></p>"
 
 
-def render(nb, keys, links=None, selected=None, running=None, queued=(), recent=()):
+def render(nb, keys, links=None, selected=None, running=None, queued=(), recent=(), formulas=None):
     """The page for a notebook. `keys` are the application's own numbers for the cells, in order (a link names a cell
     by its key); `selected` the key of the cell being edited, `running` of the one a kernel is running, `queued` those
-    waiting; `recent` keys of cells in the order their pictures should be kept when not all fit (the last run first)."""
+    waiting; `recent` keys of cells in the order their pictures should be kept when not all fit (the last run first);
+    `formulas` (a Formulas) draws mathematics, which is shown as its source without one."""
     links = links if links is not None else Links()
     most = (MOST_LINES, MOST_TEXT)
     while True:
         # (Pictures are shared out first: to the cells run last, then down the notebook.)
         left = [LIMIT * 3 // 4]
+        if formulas is not None:
+            formulas.left = [LIMIT // 8]
         made = {}
         order = [k for k in recent if k in keys] + [k for k in keys if k not in recent]
         for key in order:
             cell = nb["cells"][keys.index(key)]
             if cell.get("cell_type") == "code":
-                made[key] = "".join(_output(out, links, left, most) for out in cell.get("outputs") or [] if isinstance(out, dict))
+                made[key] = "".join(_output(out, links, left, most, formulas) for out in cell.get("outputs") or [] if isinstance(out, dict))
         parts = []
         for key, cell in zip(keys, nb["cells"]):
             kind, source = cell.get("cell_type"), text_of(cell.get("source"))
-            tag = "mark" if key == selected else ""
+            # (The cell being edited: the window's editor stands in place of its source.)
+            ident = editor_id(key) if key == selected else ""
             if kind == "code":
                 count = "*" if key == running else "…" if key in queued else cell.get("execution_count") if isinstance(cell.get("execution_count"), int) else " "
                 parts.append(f'<p id="c{key}"><b>In [{count}]:</b> <small><a {href("run", key)}>Run</a> · <a {href("edit", key)}>Edit</a></small></p>'
-                             f'{_pre(source, tag, (2000, 200_000))}{made.get(key, "")}')
+                             f'{_pre(source, "", (2000, 200_000), ident)}{made.get(key, "")}')
             else:
                 name = "Text" if kind == "markdown" else "Raw"
-                body = (markdown(source, links) or "<p><small>(an empty text cell)</small></p>") if kind == "markdown" and key != selected else _pre(source, tag, (2000, 200_000))
+                body = (markdown(source, links, formulas) or "<p><small>(an empty text cell)</small></p>") if kind == "markdown" and key != selected else _pre(source, "", (2000, 200_000), ident)
                 parts.append(f'<div id="c{key}">{body}</div><p><small>{name}: <a {href("edit", key)}>Edit</a></small></p>')
         parts.append(f'<hr><p><small><a {href("add-code")}>Add a code cell</a> · <a {href("add-text")}>Add a text cell</a></small></p>')
         page = "".join(parts)
