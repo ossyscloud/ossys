@@ -1,5 +1,5 @@
 /* ossys/ptrace.h: ptrace for OSSys's own programs. Header only: the work is the POSIX personality's
-   (packages/personalities/src/ptrace.ts), a part of it loaded only for a program that includes this.
+   (packages/personalities/src/ptrace.ts), whose requests are answered only for a program that includes this.
 
        #include <ossys/ptrace.h>
 
@@ -18,8 +18,13 @@
    TRACEEXEC, TRACEEXIT, EXITKILL; TRACEFORK and TRACEVFORK report the event and the child runs untraced),
    GETEVENTMSG, GETSIGINFO, PEEKTEXT/PEEKDATA and POKETEXT/POKEDATA (a program's memory: its code has no address),
    GET_SYSCALL_INFO, GETREGSET and SETREGSET of NT_PRSTATUS over the register set below, process_vm_readv and
-   process_vm_writev of a stopped tracee; and OSSys's own, below. PTRACE_ATTACH, SEIZE, INTERRUPT and LISTEN are
-   EPERM; anything else is EIO. A program with threads is not traced. */
+   process_vm_writev of a stopped tracee; and OSSys's own, below. PTRACE_ATTACH and PTRACE_SEIZE of a program that
+   runs (with PTRACE_INTERRUPT, of one seized), for a tracer whose program has been granted ossys:kernel/attach
+   (`*grant /bin/mydebugger ossys:kernel/attach`, and the tracer started by that whole path): EPERM without the grant,
+   of a program that said prctl(PR_SET_DUMPABLE, 0), is traced already, has threads, holds a grant itself or is not
+   one of OSSys's own POSIX programs. A program attached to has system-call and signal stops, its memory and its
+   call stack, and no stop points (those are put in as a program is loaded). PTRACE_LISTEN is EPERM; anything else is
+   EIO. A program with threads is not traced. */
 #ifndef OSSYS_PTRACE_H
 #define OSSYS_PTRACE_H
 #include <errno.h>

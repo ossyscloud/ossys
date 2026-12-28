@@ -32,7 +32,7 @@ const CRASHED = 134;
  * which must answer at once, could not wait for a module to load. A forked child and a new thread run the same
  * program, so they load what their parent had; an exec decides again for the new program.
  */
-interface Parts { gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces; code?: typeof LoadedCode; jspi?: typeof import("./jspi.ts"); wasi?: typeof Wasi; trace?: typeof Ptrace; stops?: typeof Traced }
+interface Parts { gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces; code?: typeof LoadedCode; jspi?: typeof import("./jspi.ts"); wasi?: typeof Wasi; trace?: typeof Ptrace; tracer?: boolean; stops?: typeof Traced }
 const loadGl = () => import("./gl.ts").then((m) => m.Gl);
 // (gl.ts has loaded jspi.ts already: the entry by which a program that draws can be suspended.)
 const loadJspi = () => import("./jspi.ts");
@@ -41,9 +41,12 @@ const loadCode = () => import("./code.ts").then((m) => m.LoadedCode);
 const loadWasi = () => import("./wasi.ts").then((m) => m.Wasi);
 const loadLinker = () => import("./dylink.ts").then((m) => m.Linker);
 const loadSurfaces = () => import("./surfaces.ts").then((m) => m.Surfaces);
-// (ptrace, ptrace.ts: for a program that imports it, a tracer and the child it forks, and for one started traced: the
-// state an exec or a posix_spawn passes then begins with the mark below. Stop points, stops.ts and its reader of
-// DWARF: only for a program started traced whose tracer asked for them, which the mark's last character says. ADR 0150.)
+// (ptrace, ptrace.ts: for a program that imports it, a tracer and the child it forks; for one started traced: the
+// state an exec or a posix_spawn passes then begins with the mark below; and for one started while a tracer may
+// attach, which the kernel says (`ProcessInit.attach`: some program has been granted that in this session), since a
+// program that runs can load nothing. Its object is made only for the first two, and at an attach. Stop points,
+// stops.ts and its reader of DWARF: only for a program started traced whose tracer asked for them, which the mark's
+// last character says. ADR 0150.)
 const loadTrace = () => import("./ptrace.ts").then((m) => m.Ptrace);
 const loadStops = () => import("./stops.ts").then((m) => m.Traced);
 const TRACED = '{"ptrace":{"stops":';
@@ -86,10 +89,10 @@ self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
   const want = init.personality === "posix" && !init.refused ? partsFor(init.module) : null;
   // (A fork's child of a traced process is told of ptrace in its state, which is an object: it may be followed, whatever its program imports.)
   const traced = want === null || init.thread ? 0 : init.fork ? ((init.fork.state as { ptrace?: unknown } | undefined)?.ptrace ? 1 : 0) : tracedStart(init.state);
-  if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code && !want.trace && !traced)) { start(init, {}); return; }
+  if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code && !want.trace && !traced && !init.attach)) { start(init, {}); return; }
   Promise.all([want.gl ? loadGl() : undefined, want.linker ? (early.linker ?? loadLinker()) : undefined, want.surfaces ? (early.surfaces ?? loadSurfaces()) : undefined,
-    want.code ? loadCode() : undefined, want.gl ? loadJspi() : undefined, want.trace || traced ? loadTrace() : undefined, traced === 2 ? loadStops() : undefined]).then(
-    ([gl, linker, surfaces, code, jspi, trace, stops]) => start(init, { ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(code ? { code } : {}), ...(jspi ? { jspi } : {}), ...(trace ? { trace } : {}), ...(stops ? { stops } : {}) }),
+    want.code ? loadCode() : undefined, want.gl ? loadJspi() : undefined, want.trace || traced || init.attach ? loadTrace() : undefined, traced === 2 ? loadStops() : undefined]).then(
+    ([gl, linker, surfaces, code, jspi, trace, stops]) => start(init, { ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(code ? { code } : {}), ...(jspi ? { jspi } : {}), ...(trace ? { trace, tracer: want.trace } : {}), ...(stops ? { stops } : {}) }),
     failed,
   );
 };
@@ -110,7 +113,7 @@ function startNode(init: ProcessInit): void {
   (import(/* @vite-ignore */ runtime) as Promise<typeof import("../../node/src/worker.ts")>).then(({ runNode }) => runNode(init)).catch((e: unknown) => post({ type: "crash", message: `the Node personality failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}` }));
 }
 
-function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wasi: WasiPart, trace, stops }: Parts): void {
+function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wasi: WasiPart, trace, tracer, stops }: Parts): void {
   let code = CRASHED;
   // The process's count of its processor time (packages/abi/src/ring.ts) carries on across an exec.
   startCpuTime(new Int32Array(init.sab, 0, 8), init.cpu);
@@ -292,7 +295,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
           module: program,
           sendSurface: (message) => (message.type === "surface" && message.port ? self.postMessage(message, [message.port]) : self.postMessage(message)),
           ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(loaded ? { code: loaded } : {}), ...(jspi ? { jspi } : {}),
-          ...(trace ? { trace } : {}), ...(traced ? { stops: traced } : {}),
+          ...(trace ? { trace, tracer: tracer === true } : {}), ...(traced ? { stops: traced } : {}),
           cwd: init.env.find(([k]) => k === "PWD")?.[1] ?? "/",
           onUnimplemented: (nr) => stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: system call ${nr} is not implemented\n`)),
           ...(memory ? { memory, sendThread: (image: ThreadImage) => self.postMessage({ type: "thread", image }) } : {}),

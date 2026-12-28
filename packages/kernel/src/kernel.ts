@@ -43,6 +43,8 @@ const turn = () => new Promise<void>((done) => {
 
 /** How many compiled programs to keep. */
 const COMPILED_CACHE = 32;
+/** What a program must be granted to attach to another as its tracer (ptrace, `#attach`): a grant's name, and no interface. */
+const ATTACH = "ossys:kernel/attach";
 /** (`hash`: the SHA-256 of the program, as a string of 32 characters, one a byte; `confine`: the confined personality it is marked as.) */
 interface Compiled { module: WebAssembly.Module; personality: Personality; memory?: ProcessInit["memory"]; hash?: string; confine?: string }
 /** The personalities that answer a program's imports in its worker, by the import module that marks a program as theirs: only a release adds one. */
@@ -114,7 +116,7 @@ interface Proc {
   worker: { terminate(): void };
   endpoint: Endpoint;
   /** What it is running, kept for fork. `memory`: a program with threads, whose memory its first worker makes (shared). */
-  program: { module: WebAssembly.Module; personality: Personality; args: string[]; env: [string, string][]; stdio: number[]; preopens: { name: string; handle: number }[]; memory?: ProcessInit["memory"]; hash?: string; refused?: string };
+  program: { module: WebAssembly.Module; personality: Personality; args: string[]; env: [string, string][]; stdio: number[]; preopens: { name: string; handle: number }[]; memory?: ProcessInit["memory"]; hash?: string; refused?: string; attach?: boolean };
   /** Waiting on its child handle (a module that spawned it). */
   waiters: ((status: KernelExitStatus) => void)[];
   /** Its own `wait` calls, woken whenever one of its children ends. */
@@ -171,6 +173,8 @@ interface Proc {
   freezing?: { done: (image: ForkImage | null) => void; go: ((r: Result<number, KernelError>) => void)[]; refuse?: (why: string) => void } | null;
   /** A thawed process's threads' ids, for its personality's start-thread calls, in order (kernel 0.7.6). */
   thawTids?: number[];
+  /** A process asks to trace this one (ptrace's attach, `#attach`), until its personality takes the request: who, and the handle it was given for it. */
+  attach?: { pid: number; handle: number };
 }
 
 /**
@@ -1205,7 +1209,7 @@ export class Kernel {
         return options & (KernelWaitOptions.exited | KernelWaitOptions.stopped | KernelWaitOptions.continued) ? this.#wait(p, pid, options) : err("invalid");
       },
       kill: (pid, signal, caller) => this.signal(pid, signal, self(caller)),
-      queueSignal: (pid, signal, value, caller) => (pid > 0 ? this.signal(pid, signal, self(caller), value) : err("invalid")),
+      queueSignal: (pid, signal, value, caller) => (signal === 32 ? this.#attach(self(caller), pid, value) : pid > 0 ? this.signal(pid, signal, self(caller), value) : err("invalid")),
       signalOrigin: (signal, caller) => self(caller)?.origins.get(signal),
       setNoChildWait: (on, caller) => { const p = self(caller); if (p) p.noChildWait = on; },
       terminalAccess: (pid, foreground, signal) => this.#terminalAccess(pid, foreground, signal),
@@ -1251,6 +1255,13 @@ export class Kernel {
         // A freeze is due: signal 0, until the process is frozen or the freeze is given up.
         const me = self(caller);
         if (me?.freezing) { Atomics.or(me.signals, SIGNAL_WORD, RT_WAITING); return { signal: 0, pid: 0, value: 0, queued: false }; }
+        // A tracer asks to attach: signal 32, which no process sends, with the handle it is given as the value.
+        if (me?.attach) {
+          const { pid, handle } = me.attach;
+          me.attach = undefined;
+          if (me.queue) this.#realTimeDue(me, false);
+          return { signal: 32, pid, value: handle, queued: true };
+        }
         const queue = me?.queue;
         if (!queue?.length) return undefined;
         let at = -1;
@@ -1402,6 +1413,7 @@ export class Kernel {
       while (proc.stopped && !proc.status && !proc.freezing) await new Promise<void>((resolve) => proc.resume.push(resolve));
       return this.dispatch(proc.principal, methodId, handle, a);
     });
+    if (!extra.fork) proc.program.attach = [...this.#grantTable.values()].some((bases) => bases.has(ATTACH));
     proc.worker = this.host.startProcess({ pid: proc.pid, ppid: proc.ppid, sab, ...proc.program, ...extra, boot: this.#bootWall, cpu: proc.cpu }, (message) => {
       this.note("Kernel", `pid ${proc.pid} (${proc.name}) crashed: ${message}`, LEVEL.err);
       this.#exit(proc, { code: 128 + 6, signal: 6 });
@@ -1951,6 +1963,27 @@ export class Kernel {
         this.#signal(p, signal);
       }
     }
+    return ok(undefined);
+  }
+
+  /**
+   * ptrace's attach (ADR 0150), asked by `queue-signal` with signal 32, which is no signal: `sender` asks to trace `pid`
+   * and gives it its handle `handle` (the region they are to meet in). Who may: a POSIX program whose own program has
+   * been granted ATTACH, of a program of the POSIX personality that runs now, was started (or its forking parent was)
+   * when some program held that grant, so that its worker has ptrace's part (`ProcessInit.attach`), has no threads, is
+   * no personality's and holds no grant itself (a service), neither of them confined. The process is given the handle
+   * and told through bit 31 of its signal word (`take-high-signal` answers signal 32); its personality says the rest
+   * (whether its program has said no, whether it is traced already) to its tracer itself.
+   */
+  #attach(sender: Proc | undefined, pid: number, handle: number): Result<void, KernelError> {
+    const p = this.#procs.get(pid), obj = sender?.principal.handles.get(handle);
+    if (!sender || !p || p.status) return err("not-found");
+    const plain = (q: Proc) => q.program.personality === "posix" && !q.program.memory && !q.threads && !q.principal.confined && !q.principal.personality;
+    if (!obj || p === sender || p.attach || !p.program.attach || p.stopped || p.freezing || !plain(p) || !plain(sender) || p.principal.program || !this.#holds(sender.principal, ATTACH)) return err("denied");
+    p.attach = { pid: sender.pid, handle: p.principal.add(obj) };
+    Atomics.or(p.signals, SIGNAL_WORD, RT_WAITING);
+    Atomics.notify(p.signals, SIGNAL_WORD);
+    p.principal.interrupt();
     return ok(undefined);
   }
 

@@ -131,8 +131,9 @@ export interface PosixOptions {
   code?: typeof LoadedCode;
   /** The entry by which a program can be suspended (jspi.ts), loaded by the worker with OpenGL ES. */
   jspi?: typeof import("./jspi.ts");
-  /** ptrace (ptrace.ts), loaded by the worker only for a program that imports it or is started traced; and the stop points of one loaded with them (stops.ts). */
+  /** ptrace (ptrace.ts): its object is made at the start for a program that imports it (`tracer`) or is started traced, and otherwise when a tracer attaches; and the stop points of one loaded with them (stops.ts). */
   trace?: typeof Ptrace;
+  tracer?: boolean;
   stops?: StopPoints;
 }
 
@@ -741,6 +742,8 @@ interface Mapping { at: number; len: number; file: OpenFile; offset: bigint; sna
 interface SavedState {
   /** Exec and posix_spawn, of a traced process: its place in ptrace's table. First, so that the program's worker sees it in the state's first bytes (process-worker.ts). */
   ptrace?: SavedTrace;
+  /** prctl(PR_SET_DUMPABLE, 0) was said. */
+  undumpable?: 1;
   cwd: string;
   /** The path of the program being run, as /proc/self/exe says it. */
   exe?: string;
@@ -1024,6 +1027,8 @@ export class Posix {
    */
   #trace: Ptrace | undefined;
   #traced = false;
+  /** prctl(PR_SET_DUMPABLE): 0 says no tracer may attach. Kept across fork and, unlike Linux's, across exec. */
+  #dumpable = true;
   #catching = 0;
   /** What the kernel was last told of SA_NOCLDWAIT (a fork's child starts with its parent's; exec ends it). */
   #noChildWait = false;
@@ -1187,7 +1192,8 @@ export class Posix {
       return;
     }
     const saved = options.fork ? (options.fork.state as SavedState) : options.state ? (JSON.parse(text.decode(options.state)) as SavedState) : null;
-    if (options.trace) this.#trace = new options.trace(this.#traceHost(), saved?.ptrace, options.stops);
+    if (options.trace && (options.tracer || saved?.ptrace)) this.#trace = new options.trace(this.#traceHost(), saved?.ptrace, options.stops);
+    if (saved?.undumpable) this.#dumpable = false;
     if (!saved) {
       options.stdio.forEach((desc, i) => this.#fds.set(i, { cloexec: false, file: this.#open(desc, i === 0 ? 0 : O.WRONLY, null, null) }));
       options.listening?.forEach((l, i) => {
@@ -1447,6 +1453,7 @@ export class Posix {
     }
     return {
       ...(forExec && this.#traced ? { ptrace: this.#trace!.save() } : {}),
+      ...(this.#dumpable ? {} : { undumpable: 1 as const }),
       cwd: this.#cwd, umask: this.#umask, fds, close, actions, blocked: this.#blocked, ...(exe ? { exe } : {}), ...(this.#asleep ? { asleep: this.#asleep } : {}),
       ...(this.#blockedHigh ? { blockedHigh: this.#blockedHigh } : {}), ...(this.#nice ? { nice: this.#nice } : {}), ...timing,
       ...(!forExec && this.#altStack ? { altStack: this.#altStack } : {}),
@@ -2640,11 +2647,17 @@ export class Posix {
 
   // ---- Signals ------------------------------------------------------------------------------
 
+  /** A tracer attaches: the handle the kernel gave this process for it (`value`) is the part's to take or give up. */
+  #attached(q: { pid: number; value: number }): void {
+    if (this.#group || !this.#o.trace) { try { this.#o.wrapRegion?.(q.value).drop(); } catch { /* (no handle) */ } return; }
+    (this.#trace ??= new this.#o.trace(this.#traceHost())).attached(q.pid, q.value, this.#dumpable);
+  }
+
   /** What ptrace.ts is given of this personality. */
   #traceHost(): TraceHost {
     const o = this.#o;
     return {
-      pid: o.pid, ppid: o.ppid, forked: !!o.fork, threads: !!o.memory, process: o.process, regions: () => o.regions?.(), shared: o.sharedBuffer,
+      pid: o.pid, ppid: o.ppid, forked: !!o.fork, threads: !!o.memory, tracer: !!o.tracer, process: o.process, regions: () => o.regions?.(), wrapRegion: o.wrapRegion, shared: o.sharedBuffer,
       signals: o.signals, meter: o.meter ?? o.signals, root: o.root, exe: () => this.#exe ?? "", memory: () => this.#memory.buffer,
       sp: () => (this.#exports.__stack_pointer as WebAssembly.Global).value as number,
       // (Before the program runs, `run` tells the kernel.)
@@ -2661,6 +2674,8 @@ export class Posix {
         if (this.#during !== "interrupt") this.#during = ran;
         return true;
       },
+      // (An empty set takes no signal of the program's: only what the kernel has for the personality.)
+      asked: () => { const q = this.#o.process.takeHighSignal(0); if (q?.signal === 32) this.#attached(q); },
       sleep: (seen, ms) => this.#waitSignals(seen, ms),
     };
   }
@@ -2764,6 +2779,9 @@ export class Posix {
         }
         // A freeze: taken only at a call whose handlers the program runs itself, with nothing but its
         // own frames on the stack, and left for the next such call otherwise. The call is made again after it.
+        // A tracer attaches (ptrace.ts; the kernel decided that it may ask, and gave this process the handle that is the
+        // value): the part's object is made now, in a program that had none. With threads it is not taken (the kernel refuses those).
+        if (q.signal === 32) { this.#attached(q); continue; }
         if (q.signal === 0) {
           // (Taking bit 31 cleared it until the kernel set it again in answer, with no wake: another thread that looked
           // meanwhile, found nothing, and went to sleep on the signal word (a sleep, sigsuspend) is woken now to look again,
@@ -3120,6 +3138,8 @@ export class Posix {
         return sig;
       }
       const q = setHigh ? this.#o.process.takeHighSignal(setHigh) : undefined;
+      // (A tracer attaching, which the kernel gives whoever takes next: no signal of the program's.)
+      if (q?.signal === 32) { this.#attached(q); continue; }
       if (q?.signal) {
         const origin = this.#timerOrigin(q);
         if (info) { this.#bytes(info, 128).fill(0); this.#signalInfo(info, q.signal, origin); }
@@ -8928,7 +8948,12 @@ export class Posix {
       case SYS_RARE.setfsgid: return this.#groupId;
       case SYS_RARE.setgroups: return -E.PERM;
       case SYS.prctl: {
-        const PR_SET_NAME = 15, PR_GET_NAME = 16;
+        const PR_SET_NAME = 15, PR_GET_NAME = 16, PR_GET_DUMPABLE = 3, PR_SET_DUMPABLE = 4, PR_SET_PTRACER = 0x59616d61;
+        // (Whether a tracer may attach, ptrace.ts: a program that holds what others should not read says 0. Nothing here dumps core.)
+        if (a === PR_GET_DUMPABLE) return this.#dumpable ? 1 : 0;
+        if (a === PR_SET_DUMPABLE) { if (b !== 0 && b !== 1) return -E.INVAL; this.#dumpable = b === 1; return 0; }
+        // (Yama's: who may attach is a grant's to say here, not the program's. ADR 0150.)
+        if (a === PR_SET_PTRACER) return -E.INVAL;
         if (a === PR_SET_NAME) {
           // The calling thread's name (the first thread's is the process's too), which the kernel keeps for /proc/<pid>/task.
           const name = new TextDecoder().decode(utf8.encode(this.#cstring(b)).subarray(0, 15)).replace(/\uFFFD$/, "");
@@ -8954,7 +8979,7 @@ export class Posix {
       case SYS_RARE.rt_sigqueueinfo: {
         // sigqueue: the value travels with the signal (the kernel notes it, with the sender, for
         // the receiver's siginfo). A real-time signal (33 to 64) is queued with it, to this process too.
-        if (b < 0 || b > 64) return -E.INVAL;
+        if (b < 0 || b > 64 || b === 32) return -E.INVAL;
         const value = v().getInt32(c + 20, true);
         if (b > 0 && b <= 32 && a === this.#o.pid) this.#origin.set(b, { code: SI.QUEUE, pid: this.#o.pid, value });
         const r = a > 0 && b > 0 && (a !== this.#o.pid || b > 32) ? this.#o.process.queueSignal(a, b, value) : this.#o.process.kill(a, b);

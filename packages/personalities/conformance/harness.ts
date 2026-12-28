@@ -36,6 +36,8 @@ async function copyTree(s: Stack, from: URL, to: string): Promise<void> {
 export async function boot(): Promise<Stack> {
   const s = await bootStack({}, {}, { mounts: "/=memfs /dev=devfs /proc=procfs" });
   for (const dir of ["bin", "etc", "sys"]) await s.root.createDirAtAsync(dir, 0o755);
+  // (The sweep's tracer attaches to programs that run, which takes a grant: scripts/conformance/sweep/trace.c, ADR 0150.)
+  s.kernel.grant("/bin/t_sweep_trace", "ossys:kernel/attach");
   const etc = new URL("packages/image/root/etc/", root);
   // (Only the files: etc/ssl holds a link.)
   for (const f of readdirSync(etc)) if (statSync(new URL(f, etc)).isFile()) await install(s, `etc/${f}`, readFileSync(new URL(f, etc)), 0o644);

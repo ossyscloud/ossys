@@ -3193,7 +3193,43 @@
  "sweep/trace": {
   "status": "pass"
  },
+ "sweep/trace#ptrace/attach": {
+  "status": "pass"
+ },
  "sweep/trace#ptrace/attach-EPERM": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attach-detach-runs-on": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attach-granted-program-EPERM": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attach-nobody-ESRCH": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attach-reads-memory": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attach-syscall-stops": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attach-traced-already-EPERM": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attach-undumpable-EPERM": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attach-without-grant-EPERM": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attached-anothers-child-end": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attached-parent-sees-end": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/attached-signal-stop": {
   "status": "pass"
  },
  "sweep/trace#ptrace/detach": {
@@ -3230,6 +3266,9 @@
   "status": "pass"
  },
  "sweep/trace#ptrace/ignored-signal-stop": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/interrupt-not-a-tracee-ESRCH": {
   "status": "pass"
  },
  "sweep/trace#ptrace/not-a-tracee-ESRCH": {
@@ -3271,7 +3310,13 @@
  "sweep/trace#ptrace/running-wnohang-0": {
   "status": "pass"
  },
+ "sweep/trace#ptrace/seize": {
+  "status": "pass"
+ },
  "sweep/trace#ptrace/seize-EPERM": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/seize-interrupt": {
   "status": "pass"
  },
  "sweep/trace#ptrace/setoptions": {
@@ -3281,6 +3326,9 @@
   "status": "pass"
  },
  "sweep/trace#ptrace/setregset-result": {
+  "status": "pass"
+ },
+ "sweep/trace#ptrace/sibling-tracee-refused": {
   "status": "pass"
  },
  "sweep/trace#ptrace/sigkill-of-stopped": {

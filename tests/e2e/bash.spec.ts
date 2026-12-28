@@ -70,11 +70,18 @@ test("ls / | grep sys", async ({ page }) => {
 });
 
 test("command substitution and pipelines work in bash", async ({ page }) => {
+  // (What the process workers fetch of ptrace's part, ptrace.ts: nothing, until a program that traces is started. ADR 0150.)
+  const fetched: string[] = [];
+  page.on("request", (r) => { if (/\/ptrace[-.]/.test(r.url())) fetched.push(r.url()); });
   await boot(page);
   expect(await sh(page, 'echo "got: $(cat /etc/motd)"')).toBe("got: Welcome to OSSys.\n");
   expect(await sh(page, "seq 1 2000 | sort -rn | head -n 2 | tr '\\n' ,; echo")).toBe("2000,1999,\n");
   expect(await sh(page, "n=$(ls /bin | wc -l); test $n -gt 100 && echo plenty")).toBe("plenty\n");
   expect(await sh(page, "for f in a b c; do echo $f; done | tac | paste -sd,")).toBe("c,b,a\n");
+  // (ptrace on the page, its part loaded for the tracer and for a program traced from its start, and by no program before.)
+  expect(fetched).toEqual([]);
+  expect(await sh(page, "trace -o /tmp/t true; grep -c '+++ exited with 0 +++' /tmp/t")).toBe("1\n");
+  expect(fetched.length).toBeGreaterThan(0);
 });
 
 test("bash starts in an empty home that lasts only until the page is reloaded", async ({ page }) => {

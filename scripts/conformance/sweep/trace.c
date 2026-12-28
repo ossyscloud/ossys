@@ -1,6 +1,9 @@
-/* ptrace: a parent tracing the child it forks (ADR 0150, stage 1). The tracee is this program again. */
+/* ptrace: a parent tracing the child it forks, and attaching to a program that runs (ADR 0150). The tracee is this
+   program again. The conformance stack grants this program ossys:kernel/attach (harness.ts); started again as "x",
+   it is a program without the grant. */
 #include "probe.h"
 #include <spawn.h>
+#include <sys/prctl.h>
 #include <sys/uio.h>
 #include "../../../packages/c/include/ossys/ptrace.h"
 #include "../../../packages/c/include/ossys/shared.h"
@@ -33,7 +36,32 @@ static int tracee(const char *what) {
   if (!strcmp(what, "leaves")) return 5;
   signal(SIGUSR1, leave42);
   signal(SIGUSR2, SIG_IGN);
+  /* A program that runs, to be attached to ("private": it has said that nobody may): descriptor 5 hears that it is ready. */
+  if (!strcmp(what, "ticks") || !strcmp(what, "private")) {
+    if (what[0] == 'p' && prctl(PR_SET_DUMPABLE, 0)) return 97;
+    if (prctl(PR_GET_DUMPABLE) != (what[0] == 't')) return 96;
+    write(5, "r", 1); close(5);
+    for (;;) { usleep(10000); getppid(); }
+  }
   for (;;) pause();
+}
+
+/* Starts a program that runs untraced, `what` of this one under another name, and waits until it is ready. */
+static pid_t run(const char *what) {
+  int pp[2]; char c = 0; pipe(pp);
+  pid_t p = fork();
+  if (p == 0) { close(pp[0]); if (pp[1] != 5) { dup2(pp[1], 5); close(pp[1]); } execl("/proc/self/exe", "x", what, (char *)0); _exit(99); }
+  close(pp[1]); read(pp[0], &c, 1); close(pp[0]);
+  return c == 'r' ? p : -1;
+}
+/* Ends such a program by the signal whose handler leaves with 42: whether it did, which says it ran on untraced. */
+static int ends42(pid_t p) { int st = -1; kill(p, SIGUSR1); return waitpid(p, &st, 0) == p && WIFEXITED(st) && WEXITSTATUS(st) == 42; }
+/* In a child: `request` of `p`, and the errno it got (0: it was let). */
+static int tries(int request, pid_t p) {
+  int st = -1; pid_t c = fork();
+  if (c == 0) { errno = 0; _exit(ptrace(request, p, 0, 0) < 0 ? errno : 0); }
+  waitpid(c, &st, 0);
+  return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
 /* Starts the tracee: it says PTRACE_TRACEME and execs. With `first`, it stops itself before the exec, for options to be set. */
@@ -99,6 +127,7 @@ static int go(pid_t p, int request, int sig) {
 }
 
 int main(int argc, char **argv) {
+  if (argc > 2 && !strcmp(argv[1], "attacher")) { errno = 0; return ptrace(PTRACE_ATTACH, atoi(argv[2]), 0, 0) < 0 ? errno : 0; }
   if (argc > 2) return outsider(atoi(argv[2]), 0);
   if (argc > 1) return tracee(argv[1]);
   int st; long r; pid_t p;
@@ -201,6 +230,10 @@ int main(int argc, char **argv) {
     waitpid(o, &s2, 0);
     PROBE("stranger-refused", WIFEXITED(s1) && WEXITSTATUS(s1) == 31, "st %x", s1);
     PROBE("tracers-fork-refused", WIFEXITED(s2) && WEXITSTATUS(s2) == 15, "st %x", s2);
+    /* Another tracee of the same tracer: each has a slot of its own, and is refused its sibling's memory and commands. */
+    if ((o = fork()) == 0) { if (ptrace(PTRACE_TRACEME, 0, 0, 0) < 0) _exit(98); _exit(outsider(p, 1)); }
+    waitpid(o, &s2, 0);
+    PROBE("sibling-tracee-refused", WIFEXITED(s2) && WEXITSTATUS(s2) == 15, "st %x", s2);
     errno = 0; r = ptrace(PTRACE_PEEKDATA, p, (void *)&word, 0); PROBE("tracee-untouched", r == 0x1234 && errno == 0 && waitpid(p, &st, WNOHANG) == 0, "r %#lx errno %d", r, errno); }
   ptrace(PTRACE_KILL, p, 0, 0); waitpid(p, &st, 0);
 
@@ -236,5 +269,57 @@ int main(int argc, char **argv) {
     pid_t t = 0; read(pp[0], &t, sizeof t); waitpid(tracer, &st, 0);
     int n = 0; while (n < 100 && kill(t, 0) == 0) { usleep(50000); n++; }
     PROBE("exitkill", t > 0 && n < 100, "tracee %d still there", (int)t); close(pp[0]); close(pp[1]); }
+
+  /* Attaching to a program that runs: SIGSTOP's stop, its memory, its calls, a second tracer refused, and on its way again. */
+  p = run("ticks");
+  r = ptrace(PTRACE_ATTACH, p, 0, 0); PROBE("attach", r == 0 && waitpid(p, &st, __WALL) == p && STOPPED(st, SIGSTOP), "r %ld errno %d st %x", r, errno, st);
+  { char buf[8] = ""; struct iovec mine = { buf, 5 }, its = { text, 5 };
+    errno = 0; r = ptrace(PTRACE_PEEKDATA, p, (void *)&word, 0);
+    PROBE("attach-reads-memory", r == 0x1234 && errno == 0 && process_vm_readv(p, &mine, 1, &its, 1, 0) == 5 && !memcmp(buf, "hello", 5), "r %#lx errno %d '%s'", r, errno, buf); }
+  ptrace(PTRACE_SETOPTIONS, p, 0, PTRACE_O_TRACESYSGOOD);
+  { int n = 0, ok = 0;
+    for (; n < 100 && !ok; n++) {
+      st = go(p, PTRACE_SYSCALL, 0);
+      if (!STOPPED(st, SIGTRAP | 0x80)) break;
+      memset(&info, 0, sizeof info); r = ptrace(PTRACE_GET_SYSCALL_INFO, p, sizeof info, &info);
+      ok = r > 0 && info.op == PTRACE_SYSCALL_INFO_ENTRY && info.entry.nr == SYS_getppid;
+    }
+    PROBE("attach-syscall-stops", ok, "after %d stops: st %x r %ld op %d nr %d", n, st, r, info.op, (int)info.entry.nr); }
+  r = tries(PTRACE_SEIZE, p); PROBE("attach-traced-already-EPERM", r == EPERM, "errno %ld", r);
+  r = ptrace(PTRACE_DETACH, p, 0, 0);
+  kill(p, SIGUSR2); usleep(100000); /* which it ignores, and no tracer sees */
+  PROBE("attach-detach-runs-on", r == 0 && waitpid(p, &st, WNOHANG | __WALL) == 0 && ends42(p), "r %ld errno %d st %x", r, errno, st);
+
+  /* PTRACE_SEIZE stops nothing; PTRACE_INTERRUPT does, with its event. A program attached to that is another's child ends in its tracer's sight. */
+  { int pp[2]; pid_t mid, t = 0; pipe(pp);
+    if ((mid = fork()) == 0) { t = run("ticks"); write(pp[1], &t, sizeof t); waitpid(t, &st, 0); _exit(WIFEXITED(st) ? WEXITSTATUS(st) : 1); }
+    read(pp[0], &t, sizeof t); close(pp[0]); close(pp[1]);
+    r = ptrace(PTRACE_SEIZE, t, 0, PTRACE_O_TRACESYSGOOD); usleep(100000);
+    PROBE("seize", r == 0 && waitpid(t, &st, WNOHANG | __WALL) == 0, "r %ld errno %d st %x", r, errno, st);
+    r = ptrace(PTRACE_INTERRUPT, t, 0, 0);
+    PROBE("seize-interrupt", r == 0 && waitpid(t, &st, __WALL) == t && STOPPED(st, SIGTRAP | PTRACE_EVENT_STOP << 8), "r %ld errno %d st %x", r, errno, st);
+    ptrace(PTRACE_CONT, t, 0, 0);
+    kill(t, SIGUSR1);
+    r = waitpid(t, &st, __WALL); PROBE("attached-signal-stop", r == t && STOPPED(st, SIGUSR1), "r %ld st %x", r, st);
+    ptrace(PTRACE_CONT, t, 0, SIGUSR1);
+    r = waitpid(t, &st, __WALL); PROBE("attached-anothers-child-end", r == t && WIFEXITED(st) && WEXITSTATUS(st) == 42, "r %ld st %x", r, st);
+    r = waitpid(mid, &st, 0); PROBE("attached-parent-sees-end", r == mid && WIFEXITED(st) && WEXITSTATUS(st) == 42, "r %ld st %x", r, st); }
+
+  /* Refused, and the program none the worse: one that said no; an attacher without the grant; a program that holds a
+     grant (this one's own fork); what is no process. */
+  p = run("private");
+  errno = 0; r = ptrace(PTRACE_ATTACH, p, 0, 0); PROBE("attach-undumpable-EPERM", r < 0 && errno == EPERM && ends42(p), "r %ld errno %d", r, errno);
+  p = run("ticks");
+  { char n[16]; int s1 = -1; pid_t o;
+    snprintf(n, sizeof n, "%d", (int)p);
+    if ((o = fork()) == 0) { execl("/proc/self/exe", "x", "attacher", n, (char *)0); _exit(0); }
+    waitpid(o, &s1, 0);
+    PROBE("attach-without-grant-EPERM", WIFEXITED(s1) && WEXITSTATUS(s1) == EPERM, "st %x", s1); }
+  errno = 0; r = ptrace(PTRACE_INTERRUPT, p, 0, 0); PROBE("interrupt-not-a-tracee-ESRCH", r < 0 && errno == ESRCH && ends42(p), "r %ld errno %d", r, errno);
+  { int pp[2]; char c; pipe(pp);
+    if ((p = fork()) == 0) { close(pp[1]); read(pp[0], &c, 1); _exit(0); }
+    errno = 0; r = ptrace(PTRACE_ATTACH, p, 0, 0); PROBE("attach-granted-program-EPERM", r < 0 && errno == EPERM, "r %ld errno %d", r, errno);
+    close(pp[0]); close(pp[1]); waitpid(p, &st, 0); }
+  errno = 0; r = ptrace(PTRACE_ATTACH, 99999, 0, 0); PROBE("attach-nobody-ESRCH", r < 0 && errno == ESRCH, "r %ld errno %d", r, errno);
   return 0;
 }

@@ -580,8 +580,9 @@ describe("stop points: a program debugged, by ptrace, through checks put into it
     }
     const output = "got 115, again 109, x 21, total 61\n", status = "Return code 96\n";
     // Not traced: as ever. The parts are loaded only by a start that asks: process-worker.ts names them nowhere else,
-    // and loads ptrace.ts for a program that imports ossys.ptrace or is started traced, stops.ts for one started
-    // traced whose tracer asked for stop points.
+    // and loads ptrace.ts for a program that imports ossys.ptrace, is started traced, or is started while some program
+    // holds the grant to attach (the kernel says: ProcessInit.attach); stops.ts for one started traced whose tracer
+    // asked for stop points.
     expect(await d.run("/bin/stops")).toBe(output + status);
     expect(await d.run("/bin/stops-fork more")).toBe(`${output}deep 200 200, rows 157, signals 10, forked 689\n${status}`);
     const worker = readFileSync(new URL("../src/process-worker.ts", import.meta.url), "utf8");
@@ -591,7 +592,7 @@ describe("stop points: a program debugged, by ptrace, through checks put into it
       'const loadTrace = () => import("./ptrace.ts").then((m) => m.Ptrace);',
       'const loadStops = () => import("./stops.ts").then((m) => m.Traced);',
     ]);
-    expect(worker).toMatch(/want\.trace \|\| traced \? loadTrace\(\) : undefined, traced === 2 \? loadStops\(\) : undefined/);
+    expect(worker).toMatch(/want\.trace \|\| traced \|\| init\.attach \? loadTrace\(\) : undefined, traced === 2 \? loadStops\(\) : undefined/);
     expect(readFileSync(new URL("../src/posix.ts", import.meta.url), "utf8").match(/^import .*["']\.\/(stops|dwarf|ptrace)\.ts["'].*$/gm)).toEqual([
       'import type { Ptrace, SavedTrace, StopPoints, TraceHost, Waited } from "./ptrace.ts";',
     ]);
@@ -867,6 +868,15 @@ describe("trace: a program's system calls shown (programs/system/trace.c, on ptr
       '[B] write(1, "sub\\n", 4) = N', "[B] +++ exited with 4 +++", "[A] fork() = N",
       '[C] execve("/bin/cat", ["cat", "/etc/motd"], PTR) = N', '[C] write(1, "Welcome to OSSys.\\n", 18) = N', "[C] +++ exited with 0 +++", "[A] +++ exited with 3 +++", "",
     ].join("\n").replace("0xffee4", "PTR"));
+    // -p attaches to a program that runs: refused without the grant (the program none the worse), and with it too of a
+    // program started before it was given, whose worker has no part of ptrace; of one started since, its calls from
+    // then on, and it is left running.
+    const loop = "sh -c 'while :; do echo tick; sleep 0.1; done' >/dev/null & p=$!; sleep 0.5";
+    const refused = "trace: N: Operation not permitted (attaching takes the grant ossys:kernel/attach, a program started after it was granted, and one that has not said no)\nruns\n";
+    expect(await bash(`${loop}; echo $p > /tmp/early; /bin/trace -p $p 2>&1 | sed 's/[0-9]\\+/N/'; kill -0 $p && echo runs`)).toBe(refused);
+    s.kernel.grant("/bin/trace", "ossys:kernel/attach");
+    expect(await bash(`p=$(cat /tmp/early); /bin/trace -p $p 2>&1 | sed 's/[0-9]\\+/N/'; kill -0 $p && echo runs; kill $p`)).toBe(refused);
+    expect(await bash(`${loop}; /bin/trace -o /tmp/t.out -p $p & t=$!; sleep 2; kill -TERM $t; wait $t; echo status $?; sleep 0.3; kill -0 $p && echo runs; kill $p; grep -c 'write(1, "tick' /tmp/t.out | sed 's/[1-9][0-9]*/some/'`)).toBe("status 0\nruns\nsome\n");
   }, 60_000);
 });
 

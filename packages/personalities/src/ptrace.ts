@@ -1,18 +1,22 @@
-// ptrace for OSSys's own programs (ADR 0150, stage 1). A part of the POSIX personality loaded only for a program that
-// imports `ossys.ptrace` (a tracer, and the child it forks: packages/c/include/ossys/ptrace.h) or that is started
-// traced (process-worker.ts): no other program's worker loads this file, and what such a program pays is one test of
-// a field at a system call's entry and one at its exit (posix.ts, `syscall`).
+// ptrace for OSSys's own programs (ADR 0150, stage 1). A part of the POSIX personality whose object is made only in a
+// program that imports `ossys.ptrace` (a tracer, and the child it forks: packages/c/include/ossys/ptrace.h), that is
+// started traced (process-worker.ts) or that a tracer attaches to while it runs (posix.ts, `#deliver`): what any other
+// program pays is one test of a field at a system call's entry and one at its exit (posix.ts, `syscall`). An attach
+// comes when nothing can be loaded, so this file is also loaded, and no object made, for a program started while some
+// program holds the grant to attach (`ProcessInit.attach`): no other can be attached to, and the kernel refuses it.
 //
 // One process cannot reach into another: each is a WebAssembly instance with its own memory. So, as Blink's ptrace
 // does for Linux programs (ADR 0140), a traced program stops itself and answers for itself. Tracer and tracee meet in
-// a table (a region of the buffer processes share): a slot a traced process, which holds its tracer, its state, the
-// wait status of its stop, its options and a buffer.
+// a slot (a region of the buffer processes share), which holds the tracee, its tracer, its state, the wait status of
+// its stop, its options and a buffer.
 //
-// The table is a tracer's own, and no name finds it: the tracer makes it, and only what the tracer starts is told its
-// token (the child of a fork in the fork's state, a spawned program and an exec'd one in the state they are given),
-// so the processes that can open it are the tracer, its tracees and theirs. What is in it is believed only as far as
-// that: a process outside cannot write a command, read a transfer or make a wait see a stop (the audit in ADR 0150).
-// A tracer does not trust a tracee's lengths, nor a tracee its tracer's.
+// A slot is a region of its own, and no name finds it: its tracer holds one for each tracee, and a tracee holds its
+// own and no other, so a tracee reaches its own slot and nobody else's (the audit in ADR 0150). The tracer makes the
+// region and tells its token to the program it starts (a fork's child inherits the handle, and drops every other
+// region of ptrace's it inherited); a running program a tracer attaches to is given the handle by the kernel, which
+// decides who may (kernel.ts, `#attach`); a tracee's child that is followed has a region its parent makes, whose
+// token the parent tells its tracer through its own slot. What is in a slot is believed only as far as that: a
+// tracer does not trust a tracee's lengths, nor a tracee its tracer's.
 //
 // The tracee: where Linux would stop it (a system call's entry and exit under PTRACE_SYSCALL, a signal about to be
 // delivered, exec, fork and exit as its options ask, a stop point of a program loaded with them) it writes the stop's
@@ -20,17 +24,17 @@
 // its stack or its program it does itself between two waits; a command to go on ends the stop. A tracer that has gone
 // lets it go.
 //
-// The tracer: its wait looks in the table for a tracee's stop before it asks the kernel for a child's (wait), and
+// The tracer: its wait looks in its slots for a tracee's stop before it asks the kernel for a child's (wait), and
 // sleeps on its own signal word, which SIGCHLD changes: a process with this part has the kernel send it SIGCHLD
 // though it has no handler. ptrace's requests read and write the slot, or put a command in it and wait for the
 // tracee's answer.
 //
-// Not here: PTRACE_ATTACH, SEIZE, INTERRUPT and LISTEN (EPERM: a running process cannot be made to listen without the
-// kernel), threads (a program with threads is not traced). A tracee's children are followed where its tracer asked
-// (PTRACE_O_TRACEFORK for a fork's, TRACEVFORK for a posix_spawn's): the child takes a slot of the same table with the
-// same tracer and options, and stops with SIGSTOP before anything of it runs. It is not its tracer's child, so its end
-// is reported through the table. A forked child has no stop points (it runs the program as its file has it).
-import { FsOpenFlags, KernelWaitOptions, err, ok, meteredWaitOn, type FsDescriptor, type KernelProcess, type KernelWaitStatus, type Result, type SyncRegions } from "@ossys/abi/process";
+// Not here: PTRACE_LISTEN (EPERM), threads (a program with threads is not traced, nor attached to). A tracee's
+// children are followed where its tracer asked (PTRACE_O_TRACEFORK for a fork's, TRACEVFORK for a posix_spawn's): the
+// child has a slot with the same tracer and options, and stops with SIGSTOP before anything of it runs. It is not its
+// tracer's child, so its end is reported through its slot, as an attached program's is. A forked child has no stop
+// points (it runs the program as its file has it), and neither has a program attached to.
+import { FsOpenFlags, KernelWaitOptions, err, ok, meteredWaitOn, type FsDescriptor, type KernelProcess, type KernelWaitStatus, type Result, type SyncRegion, type SyncRegions } from "@ossys/abi/process";
 
 const E = { PERM: 1, SRCH: 3, IO: 5, AGAIN: 11, FAULT: 14, INVAL: 22, NOSYS: 38 };
 const SIGKILL = 9, SIGTRAP = 5, SIGCHLD = 17, SIGCONT = 18, SIGSTOP = 19, SIGTSTP = 20, SIGTTIN = 21, SIGTTOU = 22, SIGURG = 23, SIGWINCH = 28;
@@ -48,19 +52,19 @@ const REQ = {
 } as const;
 export const OPTION = { SYSGOOD: 1, FORK: 2, VFORK: 4, CLONE: 8, EXEC: 16, VFORKDONE: 32, EXIT: 64, EXITKILL: 0x100000, STOPS: 0x01000000 } as const;
 const OPTIONS = 0x7f | OPTION.EXITKILL | OPTION.STOPS;
-const EVENT = { FORK: 1, VFORK: 2, EXEC: 4, VFORKDONE: 5, EXIT: 6 } as const;
+const EVENT = { FORK: 1, VFORK: 2, EXEC: 4, VFORKDONE: 5, EXIT: 6, STOP: 128 } as const;
 /** The register sets: NT_PRSTATUS (struct user_regs_struct), OSSys's own three, and (inside this file) PTRACE_GET_SYSCALL_INFO's. */
 const SET = { PRSTATUS: 1, STOPS: 0x4f530001, FRAMES: 0x4f530002, PLACES: 0x4f530003, LOCALS: 0x4f530004, SYSCALL_INFO: -1 } as const;
 const ARCH = 0x40004f57;
 const TRAP = { BRKPT: 1, TRACE: 2 };
 
-/** The table: a head, then the slots. */
-const HEAD = 64, SLOTS = 32, SLOT = 5120, DATA = 4096;
-/** A slot's words (byte offsets), then the siginfo of its stop and a transfer's bytes. */
+/** How many tracees a tracer may have; a slot's size (a region each), and a transfer's bytes within it. */
+const SLOTS = 32, SLOT = 5120, DATA = 4096;
+/** A slot's words (byte offsets), then the token of a followed child's slot, the siginfo of its stop and a transfer's bytes. */
 const S = {
-  pid: 0,        // the tracee: 0 for a free slot, -1 for one a tracer keeps for the program it is about to start
+  pid: 0,        // the tracee: 0 for a slot nobody has (offered to a fork's child, or given up), -1 for one kept for a program about to start
   tracer: 4,
-  state: 8,      // RUNNING, STOPPED, or ENDED (one that is not its tracer's child: `status` is then its end's)
+  state: 8,      // RUNNING, STOPPED, ENDED (one that is not its tracer's child: `status` is then its end's), or an attach asked or refused
   status: 12,    // the stop's wait status
   reported: 16,  // the tracer's wait has given this stop
   options: 20,   // PTRACE_SETOPTIONS's
@@ -72,13 +76,20 @@ const S = {
   length: 44,    // a transfer's bytes
   address: 48,   // a transfer's address in the tracee, or its offset in a register set
   message: 52,   // PTRACE_GETEVENTMSG's
-  inject: 56,    // a signal the tracer has for it that the kernel would act on unseen (SIGSTOP), carried by SIGCONT
+  inject: 56,    // a signal the tracer has for it that the kernel would act on unseen (SIGSTOP), carried by SIGCONT; INTERRUPT for PTRACE_INTERRUPT
   arg: 60,       // a command's own: which register set, which step
   stops: 64,     // how many stop points its program has
-  parent: 68,    // its parent, where that is not its tracer (a followed child: the kernel tells its tracer nothing of it)
+  parent: 68,    // its parent, where that is not its tracer (a followed child, a program attached to: the kernel tells its tracer nothing of it)
+  seized: 72,    // attached to by PTRACE_SEIZE
+  child: 80,     // 32 bytes: the token of the slot it made for the child it is making, until its tracer has taken it
   siginfo: 128, buffer: 1024,
 } as const;
-const RUNNING = 0, STOPPED = 1, ENDED = 2;
+const RUNNING = 0, STOPPED = 1, ENDED = 2, ATTACHING = 3, SEIZING = 4, REFUSED = 5;
+const INTERRUPT = -1;
+/** What the kernel takes, by `queue-signal`, as a request to attach: no signal has this number (bit 31 of the signal word is the kernel's). */
+const ATTACH_SIGNAL = 32;
+/** How long PTRACE_ATTACH waits for a program to answer (it does at its next system call or loop check), in milliseconds. */
+const ATTACH_WAIT = 5000;
 /** What a stop is of a system call (PTRACE_SYSCALL_INFO's op). */
 const KIND = { NONE: 0, ENTRY: 1, EXIT: 2 } as const;
 /** What the tracer asks beyond ptrace's own requests. */
@@ -106,19 +117,25 @@ export interface StopPoints {
 /** What an exec or a posix_spawn passes of a traced process to the program's worker: first in the state, so that the worker sees it at once (process-worker.ts). */
 export interface SavedTrace {
   stops: 0 | 1;
-  /** The table's token, and which slot is this process's (-1: none: a fork's child, which may yet say PTRACE_TRACEME). */
-  table: string; slot: number; tracer: number;
+  /** The token of this process's slot ("": none, or `handle` says), and its tracer (0: a fork's child offered a slot, which may yet say PTRACE_TRACEME). */
+  table: string; tracer: number;
+  /** The slot's region as a handle the process already holds: a fork's child's (inherited), an exec's (its own). */
+  handle?: number;
   /** A tracee's child, followed: it stops before it runs. */
   followed?: 1;
+  /** A fork's child: the handles on ptrace's regions it inherited that are not its own, which it gives up before it runs. */
+  drop?: number[];
 }
 
 /** What this part needs of the personality. */
 export interface TraceHost {
   pid: number; ppid: number;
-  /** Made by fork and not since replaced by exec; a program with threads. */
-  forked: boolean; threads: boolean;
+  /** Made by fork and not since replaced by exec; a program with threads; one that imports `ossys.ptrace` (a tracer, or its fork). */
+  forked: boolean; threads: boolean; tracer: boolean;
   process: KernelProcess;
   regions(): SyncRegions | null | undefined;
+  /** A region for a handle number this process holds; undefined where there are none. */
+  wrapRegion: ((handle: number) => SyncRegion) | undefined;
   shared: SharedArrayBuffer | undefined;
   /** The process's signal word's array, and the one its waits are metered on. */
   signals: Int32Array; meter: Int32Array;
@@ -133,6 +150,8 @@ export interface TraceHost {
   byDefault(sig: number): void;
   /** In a wait: runs the handlers of signals due; true if one ran (the wait is cut short). */
   interrupted(seen: number): boolean;
+  /** Bit 31 of the signal word is set while this process is stopped for its tracer: if that is a tracer asking to attach, it is answered (`attached`). */
+  asked(): void;
   /** Sleeps until the signal word is no longer `seen`, or `ms` pass. */
   sleep(seen: number, ms: number): void;
 }
@@ -140,20 +159,26 @@ export interface TraceHost {
 /** What a wait reports: a child's change of state, or a tracee's stop (`code` is then the stop's signal, with what ptrace adds to it). */
 export type Waited = KernelWaitStatus | { pid: number; state: "trapped"; code: number; signal: number };
 
+/** A slot: where it is in the shared buffer, and the region that it is. */
+interface Slot { s: number; region: SyncRegion; offer?: number }
+
 export class Ptrace {
   readonly #h: TraceHost;
   #w: Int32Array | null = null;
   #u8: Uint8Array | null = null;
-  /** Where the table is in the shared buffer (-1: not opened), its token, and whether SIGCHLD is asked of the kernel for a tracer's wait. */
-  #table = -1;
-  #token = "";
+  /** A tracer's: its tracees' slots, a region each (`offer`: made for a fork's child, -1 until its number is known, which may say PTRACE_TRACEME). Whether SIGCHLD is asked of the kernel for its wait. */
+  readonly #mine: Slot[] = [];
   #watching = false;
-  /** A tracee's: where its slot is (-1: not traced) and who traces it. */
+  /** A tracee's: its slot's region and where it is (-1: not traced), and who traces it. */
+  #region: SyncRegion | null = null;
   #slot = -1;
   #tracer = 0;
-  /** A tracer's: the slot kept for the program it starts next (PTRACE_OSSYS_SPAWN). A tracee's: the one kept for the child it is making. */
-  #pending = -1;
-  #follow = -1;
+  /** A fork's child's: the slot it was offered, for PTRACE_TRACEME. */
+  #offered: SavedTrace | undefined;
+  /** A tracer's: the slot kept for the program it starts next (PTRACE_OSSYS_SPAWN), or for the child it is forking. A tracee's: the one it made for the child it is making. */
+  #pending: Slot | undefined;
+  #offer: Slot | undefined;
+  #follow: Slot | undefined;
   /** A followed child that has not yet stopped for its tracer. */
   #born = false;
   /** A tracee's: the system call it is in (number, six arguments, result), and what kind of stop it is at. */
@@ -168,105 +193,172 @@ export class Ptrace {
   constructor(host: TraceHost, saved?: SavedTrace, stops?: StopPoints) {
     this.#h = host;
     if (!saved || typeof saved.table !== "string") return;
-    // (A fork's child knows its parent's table, to say PTRACE_TRACEME in; it is traced from here only if followed.)
-    this.#token = saved.table;
-    if (!host.forked || saved.followed) this.#resume(saved, stops);
+    if (host.forked) {
+      // (What a fork's child inherited of its parent's slots, its tracees' and its own: none of them is the child's.)
+      if (Array.isArray(saved.drop)) for (const handle of saved.drop.slice(0, 2 * SLOTS + 4)) this.#wrap(handle)?.drop();
+      if (!saved.followed) { this.#offered = saved; return; }
+    }
+    this.#resume(saved, stops);
   }
 
-  // ---- The table ----------------------------------------------------------------------------------
+  // ---- The slots ----------------------------------------------------------------------------------
 
-  /** The table: the one this process was told of, or (`make`) a new one of its own. */
-  #open(make = false): boolean {
-    if (this.#table >= 0) return true;
-    const regions = this.#h.regions();
-    if (!regions || !this.#h.shared || (!this.#token && !make)) return false;
-    const r = this.#token ? regions.open(this.#token) : regions.create(HEAD + SLOTS * SLOT);
-    if (!r.ok) return false;
-    const place = r.value.place();
-    if (place.size < HEAD + SLOTS * SLOT) { r.value.drop(); return false; }
-    if (!this.#token) this.#token = r.value.token();
-    this.#table = place.offset;
-    this.#w = new Int32Array(this.#h.shared);
-    this.#u8 = new Uint8Array(this.#h.shared);
-    return true;
+  #wrap(handle: unknown): SyncRegion | undefined {
+    try { return Number.isInteger(handle) && (handle as number) > 0 ? this.#h.wrapRegion?.(handle as number) : undefined; } catch { return undefined; }
   }
+  /** Where a region that is to be a slot lies in the shared buffer: -1 if it is no region, or too small. */
+  #place(region: SyncRegion): number {
+    const shared = this.#h.shared;
+    if (!shared) return -1;
+    try {
+      const place = region.place() as { offset: number; size: number } | undefined;
+      if (!place || !Number.isInteger(place.offset) || place.offset < 0 || place.offset & 3 || !(place.size >= SLOT) || place.offset + SLOT > shared.byteLength) return -1;
+      this.#w ??= new Int32Array(shared);
+      this.#u8 ??= new Uint8Array(shared);
+      return place.offset;
+    } catch { return -1; }
+  }
+  /** The slot this process is told of: by a handle it holds, or by its token. */
+  #told(saved: SavedTrace): Slot | undefined {
+    let region: SyncRegion | undefined;
+    if (saved.handle !== undefined) region = this.#wrap(saved.handle);
+    else if (/^[0-9a-f]{32}$/.test(saved.table)) { const r = this.#h.regions()?.open(saved.table); if (r?.ok) region = r.value; }
+    if (!region) return undefined;
+    const s = this.#place(region);
+    if (s < 0) { region.drop(); return undefined; }
+    return { s, region };
+  }
+  #handle(region: SyncRegion): number { return (region as unknown as { handle: number }).handle; }
   #get(slot: number, word: number): number { return Atomics.load(this.#w!, (slot + word) >> 2); }
   #put(slot: number, word: number, value: number): void { Atomics.store(this.#w!, (slot + word) >> 2, value); }
   #alive(pid: number): boolean { const r = this.#h.process.kill(pid, 0); return r.ok || r.error !== "not-found"; }
-  #free(slot: number): void { this.#put(slot, S.tracer, 0); this.#put(slot, S.state, RUNNING); this.#put(slot, S.pid, 0); }
 
   /**
-   * A slot for `pid` (-1: a program yet to be started), traced by `tracer`: where it is, or -1 when the table is full.
-   * One whose tracer has gone is anyone's (a tracee that has gone is its tracer's wait's to report and free).
+   * A new slot, this process's to hold, for `pid` (-1: a program yet to be started; 0: whoever takes it), traced by
+   * `tracer`: undefined when it has as many as it may, or no region is to be had.
    */
-  #claim(pid: number, tracer: number, options: number): number {
-    for (let i = 0; i < SLOTS; i++) {
-      const s = this.#table + HEAD + i * SLOT, was = this.#get(s, S.pid);
-      if (was && !this.#alive(this.#get(s, S.tracer)) && (was < 0 || !this.#alive(was))) this.#free(s);
-      if (Atomics.compareExchange(this.#w!, (s + S.pid) >> 2, 0, pid) !== 0) continue;
-      for (const word of [S.state, S.reported, S.command, S.inject, S.stops, S.message, S.parent]) this.#put(s, word, 0);
-      this.#put(s, S.options, options);
-      this.#put(s, S.mode, REQ.CONT);
-      this.#put(s, S.tracer, tracer);
-      return s;
-    }
-    return -1;
+  #make(pid: number, tracer: number, options: number): Slot | undefined {
+    // (One given up by its tracee, or offered to a fork's child that has ended without it, is forgotten first.)
+    for (const e of [...this.#mine]) if (e !== this.#pending && e !== this.#offer && this.#get(e.s, S.pid) === 0 && !(e.offer && this.#alive(e.offer))) this.#forget(e);
+    if (this.#mine.length >= SLOTS) return undefined;
+    const r = this.#h.regions()?.create(SLOT);
+    if (!r?.ok) return undefined;
+    const s = this.#place(r.value);
+    if (s < 0) { r.value.drop(); return undefined; }
+    this.#put(s, S.options, options);
+    this.#put(s, S.mode, REQ.CONT);
+    this.#put(s, S.tracer, tracer);
+    this.#put(s, S.pid, pid);
+    return { s, region: r.value };
+  }
+  /** A tracer's: the slot is its tracee's no longer (which, if it waits there, finds its tracer another and runs on), and is forgotten. */
+  #forget(e: Slot): void {
+    const at = this.#mine.indexOf(e);
+    if (at >= 0) this.#mine.splice(at, 1);
+    this.#put(e.s, S.tracer, 0);
+    Atomics.notify(this.#w!, (e.s + S.command) >> 2);
+    try { e.region.drop(); } catch { /* (the Sync module has gone) */ }
   }
 
-  /** The slot of `pid`, a tracee of this process: where it is, or -1. */
-  #find(pid: number): number {
-    if (this.#table < 0 || pid <= 0) return -1;
-    for (let i = 0; i < SLOTS; i++) {
-      const s = this.#table + HEAD + i * SLOT;
-      if (this.#get(s, S.pid) === pid && this.#get(s, S.tracer) === this.#h.pid) return s;
+  /** The slots of followed children that this process's tracees have made since it last looked are taken among its own. */
+  #adopt(): void {
+    for (const e of [...this.#mine]) {
+      if (!this.#get(e.s, S.child) || this.#get(e.s, S.tracer) !== this.#h.pid) continue;
+      const token = String.fromCharCode(...this.#u8!.subarray(e.s + S.child, e.s + S.child + 32));
+      const child = this.#mine.length < SLOTS ? this.#told({ stops: 0, table: token, tracer: 0 }) : undefined;
+      // (Believed as far as this: it is a slot whose tracer is this process; what it says of itself is its own word.)
+      if (child && this.#get(child.s, S.tracer) === this.#h.pid && !this.#mine.some((m) => m.s === child.s)) this.#mine.push(child);
+      else child?.region.drop();
+      this.#put(e.s, S.child, 0);
+      Atomics.notify(this.#w!, (e.s + S.child) >> 2);
     }
-    return -1;
   }
+
+  /** The slot of `pid`, a tracee of this process: its entry, or undefined. */
+  #entry(pid: number): Slot | undefined {
+    if (pid <= 0) return undefined;
+    this.#adopt();
+    return this.#mine.find((e) => this.#get(e.s, S.pid) === pid && this.#get(e.s, S.tracer) === this.#h.pid);
+  }
+  #find(pid: number): number { return this.#entry(pid)?.s ?? -1; }
 
   // ---- The tracee ---------------------------------------------------------------------------------
 
-  /** PTRACE_TRACEME: the parent is the tracer. Only for a process made by fork, whose parent ran the same program and so has this part too. */
+  /** PTRACE_TRACEME: the parent is the tracer. Only for a process made by fork, whose parent ran the same program, has this part too, and offered it a slot. */
   #traceme(data: number): number {
-    if (this.#slot >= 0 || !this.#h.forked || this.#h.threads || !this.#open()) return -E.PERM;
-    // (In a table of its parent's parent's, its parent being traced itself: the slot's tracer says whose it is.)
-    const s = this.#claim(this.#h.pid, this.#h.ppid, data & OPTION.STOPS);
-    if (s < 0) return -E.AGAIN;
-    this.#slot = s; this.#tracer = this.#h.ppid;
+    if (this.#slot >= 0 || !this.#h.forked || this.#h.threads || !this.#offered) return -E.PERM;
+    const e = this.#told(this.#offered);
+    this.#offered = undefined;
+    if (!e || this.#get(e.s, S.tracer) !== this.#h.ppid || Atomics.compareExchange(this.#w!, (e.s + S.pid) >> 2, 0, this.#h.pid) !== 0) { e?.region.drop(); return -E.PERM; }
+    this.#put(e.s, S.options, data & OPTION.STOPS);
+    this.#region = e.region; this.#slot = e.s; this.#tracer = this.#h.ppid;
     this.#h.set(true, ALL);
     return 0;
   }
 
   /**
    * A program started traced (an exec of a traced process, a tracer's PTRACE_OSSYS_SPAWN, a tracee's child that is
-   * followed): its slot is there already. What it is told is its starter's word: the slot must be one of the table's.
+   * followed): its slot is there already. What it is told is its starter's word: it must be a slot that names it.
    */
   #resume(saved: SavedTrace, stops: StopPoints | undefined): void {
-    if (this.#h.threads || !Number.isInteger(saved.slot) || saved.slot < 0 || saved.slot >= SLOTS || !this.#open()) return;
-    const s = this.#table + HEAD + saved.slot * SLOT, pid = this.#get(s, S.pid);
-    if (this.#get(s, S.tracer) !== saved.tracer || (pid !== this.#h.pid && Atomics.compareExchange(this.#w!, (s + S.pid) >> 2, -1, this.#h.pid) !== -1)) return;
-    this.#slot = s; this.#tracer = saved.tracer; this.#stops = stops;
+    if (this.#h.threads) return;
+    const e = this.#told(saved);
+    if (!e) return;
+    const s = e.s, pid = this.#get(s, S.pid);
+    if (!saved.tracer || this.#get(s, S.tracer) !== saved.tracer || (pid !== this.#h.pid && Atomics.compareExchange(this.#w!, (s + S.pid) >> 2, -1, this.#h.pid) !== -1)) { e.region.drop(); return; }
+    this.#region = e.region; this.#slot = s; this.#tracer = saved.tracer; this.#stops = stops;
     this.#put(s, S.stops, stops ? stops.places.length : 0);
     if (saved.tracer !== this.#h.ppid) this.#put(s, S.parent, this.#h.ppid);
     this.#born = saved.followed === 1;
     this.#h.set(true, ALL);
   }
 
-  #index(slot: number): number { return (slot - this.#table - HEAD) / SLOT; }
+  /**
+   * A tracer asks to trace this process as it runs (posix.ts, `#deliver`: the kernel, which decided that it may ask,
+   * gave this process `handle`, the slot the tracer made). The program may have said no (`dumpable`), and a process
+   * has one tracer: the slot then says it is refused, and nothing of it is kept. PTRACE_ATTACH's stop is SIGSTOP's.
+   */
+  attached(tracer: number, handle: number, dumpable: boolean): void {
+    const region = this.#wrap(handle);
+    if (!region) return;
+    const s = this.#place(region), w = this.#w!, asked = s < 0 ? 0 : this.#get(s, S.state);
+    // (Not a slot that asks for this process: its tracer gave up waiting, or it is something else.)
+    if (s < 0 || this.#get(s, S.pid) !== this.#h.pid || this.#get(s, S.tracer) !== tracer || (asked !== ATTACHING && asked !== SEIZING)) { region.drop(); return; }
+    const may = dumpable && this.#slot < 0 && !this.#h.threads && tracer !== this.#h.pid;
+    const took = Atomics.compareExchange(w, (s + S.state) >> 2, asked, may ? RUNNING : REFUSED) === asked;
+    if (may && took) {
+      this.#region = region; this.#slot = s; this.#tracer = tracer; this.#stops = undefined;
+      this.#put(s, S.seized, asked === SEIZING ? 1 : 0);
+      if (tracer !== this.#h.ppid) this.#put(s, S.parent, this.#h.ppid);
+      this.#regs.fill(-1);
+      this.#h.set(true, ALL);
+    } else region.drop();
+    Atomics.notify(w, (s + S.state) >> 2);
+    if (may && took && asked === ATTACHING) this.#stop((SIGSTOP << 8) | 0x7f, KIND.NONE, 0, tracer);
+  }
 
   /** What an exec passes on, for the program's worker to see before it loads the program. */
   save(): SavedTrace {
-    return { stops: this.#get(this.#slot, S.options) & OPTION.STOPS ? 1 : 0, table: this.#token, slot: this.#index(this.#slot), tracer: this.#tracer };
+    return { stops: this.#get(this.#slot, S.options) & OPTION.STOPS ? 1 : 0, table: "", tracer: this.#tracer, handle: this.#handle(this.#region!) };
   }
 
   /** It is traced no longer: its tracer has gone, or let it go. */
   #release(): void {
     const s = this.#slot, kill = s >= 0 && (this.#get(s, S.options) & OPTION.EXITKILL) !== 0 && this.#get(s, S.tracer) === this.#tracer && !this.#alive(this.#tracer);
     this.#stops?.clear();
-    if (s >= 0 && this.#get(s, S.pid) === this.#h.pid) this.#free(s);
-    this.#slot = -1;
+    this.#giveUp();
     this.#h.set(false, this.#watching ? bit(SIGCHLD) : 0);
     // (PTRACE_O_EXITKILL, where the tracer ended in a way that left it no time to say so.)
     if (kill) this.#h.process.kill(this.#h.pid, SIGKILL);
+  }
+  /** Its slot is nobody's (unless it holds its end, for its tracer to read), and its region is let go. */
+  #giveUp(): void {
+    const s = this.#slot;
+    if (s >= 0 && this.#get(s, S.state) !== ENDED) Atomics.compareExchange(this.#w!, (s + S.pid) >> 2, this.#h.pid, 0);
+    this.#slot = -1;
+    try { this.#region?.drop(); } catch { /* (the Sync module has gone) */ }
+    this.#region = null;
+    this.#unfollow();
   }
 
   /**
@@ -293,8 +385,10 @@ export class Ptrace {
       if (!command) {
         if (meteredWaitOn(this.#h.meter, w, (s + S.command) >> 2, 0, WATCH) === "timed-out") {
           if (this.#get(s, S.tracer) !== this.#tracer || !this.#alive(this.#tracer)) { this.#release(); return otherwise; }
-          // (A tracer that blocks SIGCHLD and went to sleep as the signal reached it has not looked at the table.)
+          // (A tracer that blocks SIGCHLD and went to sleep as the signal reached it has not looked at its slots.)
           if (!this.#get(s, S.reported)) this.#h.process.kill(this.#tracer, SIGCHLD);
+          // (Another tracer that asks to attach meanwhile is told no now, not when this stop ends.)
+          if (Atomics.load(this.#h.signals, SIGNAL_WORD) < 0) this.#h.asked();
         }
         continue;
       }
@@ -379,7 +473,12 @@ export class Ptrace {
     const s = this.#slot;
     let code = 0;
     // (SIGSTOP from its tracer, or its own: carried by SIGCONT, since the kernel would act on the real one unseen.)
-    if (sig === SIGCONT) { const carried = Atomics.exchange(this.#w!, (s + S.inject) >> 2, 0); if (carried) { sig = carried; pid = undefined; } }
+    if (sig === SIGCONT) {
+      const carried = Atomics.exchange(this.#w!, (s + S.inject) >> 2, 0);
+      // (PTRACE_INTERRUPT: a stop that is no signal's, and nothing to deliver after it.)
+      if (carried === INTERRUPT) { this.#event(EVENT.STOP, 0); return 0; }
+      if (carried) { sig = carried; pid = undefined; }
+    }
     if (sig === SIGKILL) return sig;
     if (pid === undefined) { const from = this.#h.process.signalOrigin(sig === SIGSTOP ? SIGCONT : sig); pid = from?.pid ?? 0; code = from && from.pid === 0 ? 0x80 : 0; }
     return this.#stop((sig << 8) | 0x7f, KIND.NONE, code, pid, sig);
@@ -398,35 +497,60 @@ export class Ptrace {
   }
 
   /**
-   * A fork is about to be made (posix.ts): what the child is told. The table, so that it can say PTRACE_TRACEME (a
-   * program with this part that forks is a tracer, or about to be: its table is made here if it has none); and, the
-   * child of a tracee whose tracer follows forks, the slot kept for it.
+   * A fork is about to be made (posix.ts): what the child is told. The handles on ptrace's regions it will inherit
+   * and must give up; and its own slot: the child of a tracee whose tracer follows forks, the one made for it, and
+   * otherwise, in a program that may trace (one that imports ptrace), one offered it, in which it can say PTRACE_TRACEME.
    */
   forking(): SavedTrace | undefined {
-    if (this.#h.threads || !this.#open(true)) return undefined;
+    if (this.#h.threads) return undefined;
+    const drop = [...this.#mine.map((e) => e.region), ...(this.#region ? [this.#region] : [])].map((r) => this.#handle(r));
     const follow = this.#following(OPTION.FORK);
-    return { stops: 0, table: this.#token, slot: follow < 0 ? -1 : this.#index(follow), tracer: follow < 0 ? 0 : this.#tracer, ...(follow < 0 ? {} : { followed: 1 as const }) };
+    if (follow) return { stops: 0, table: "", tracer: this.#tracer, handle: this.#handle(follow.region), followed: 1, drop };
+    if (this.#offer) this.#forget(this.#offer);
+    const offer = (this.#offer = this.#h.tracer ? this.#make(0, this.#h.pid, 0) : undefined);
+    if (offer) { offer.offer = -1; this.#mine.push(offer); }
+    return offer || drop.length ? { stops: 0, table: "", tracer: 0, ...(offer ? { handle: this.#handle(offer.region) } : {}), drop } : undefined;
   }
 
-  /** A tracee whose tracer asked for children of this kind to be followed keeps a slot for the one it is making: the slot, or -1. */
-  #following(option: number): number {
-    if (this.#follow >= 0) this.#free(this.#follow);
-    const options = this.#slot >= 0 ? this.#get(this.#slot, S.options) : 0;
-    return (this.#follow = options & option ? this.#claim(-1, this.#tracer, options) : -1);
+  /**
+   * A tracee whose tracer asked for children of this kind to be followed makes a slot for the one it is making, and
+   * tells its tracer the slot's token through its own: the slot, or undefined.
+   */
+  #following(option: number): Slot | undefined {
+    this.#unfollow();
+    const s = this.#slot, options = s >= 0 ? this.#get(s, S.options) : 0;
+    if (!(options & option)) return undefined;
+    // (The token of the child before this one is its tracer's to take first: it has, unless it never looked at that child's event.)
+    for (let n = 0; n < 20 && this.#get(s, S.child) && this.#get(s, S.tracer) === this.#tracer; n++) meteredWaitOn(this.#h.meter, this.#w!, (s + S.child) >> 2, this.#get(s, S.child), 50);
+    const e = this.#make(-1, this.#tracer, options);
+    if (!e) return undefined;
+    let token = "";
+    try { token = e.region.token(); } catch { /* (no token: no slot) */ }
+    if (!/^[0-9a-f]{32}$/.test(token)) { e.region.drop(); return undefined; }
+    // (Its first word last and at once: that is what the tracer looks for.)
+    for (let i = 31; i >= 4; i--) Atomics.store(this.#u8!, s + S.child + i, token.charCodeAt(i));
+    this.#put(s, S.child, token.charCodeAt(0) | token.charCodeAt(1) << 8 | token.charCodeAt(2) << 16 | token.charCodeAt(3) << 24);
+    return (this.#follow = e);
+  }
+  /** The slot made for a child is this process's to hold no longer (its tracer has it, and the child). */
+  #unfollow(): void {
+    try { this.#follow?.region.drop(); } catch { /* (the Sync module has gone) */ }
+    this.#follow = undefined;
   }
 
   /**
    * A fork or a posix_spawn made a child (posix.ts; 0: it did not): the event, if the tracer asked for it, which is
-   * also when the child is its tracee (it has the slot kept for it, and stops before it runs).
+   * also when the child is its tracee (it has the slot made for it, and stops before it runs).
    */
   forked(child: number, spawned: boolean): void {
-    const follow = this.#follow;
-    this.#follow = -1;
-    if (follow >= 0) { if (child > 0) Atomics.compareExchange(this.#w!, (follow + S.pid) >> 2, -1, child); else this.#free(follow); }
-    if (this.#slot < 0 || child <= 0) return;
+    const follow = this.#follow, offer = this.#offer;
+    if (offer && !spawned) { this.#offer = undefined; if (child > 0) offer.offer = child; else this.#forget(offer); }
+    if (follow) Atomics.compareExchange(this.#w!, (follow.s + S.pid) >> 2, -1, child > 0 ? child : 0);
+    if (this.#slot < 0 || child <= 0) { this.#unfollow(); return; }
     const options = this.#get(this.#slot, S.options);
     if (options & (spawned ? OPTION.VFORK : OPTION.FORK)) this.#event(spawned ? EVENT.VFORK : EVENT.FORK, child);
     if (spawned && this.#slot >= 0 && options & OPTION.VFORKDONE) this.#event(EVENT.VFORKDONE, child);
+    this.#unfollow();
   }
 
   /** A tracee that is not its tracer's child ends (`status`: as wait gives it): the kernel tells its parent, and the table its tracer. */
@@ -473,18 +597,13 @@ export class Ptrace {
     if (this.#slot >= 0) {
       if (this.#get(this.#slot, S.options) & OPTION.EXIT) this.#event(EVENT.EXIT, (code & 0xff) << 8);
       this.#ended((code & 0xff) << 8);
-      if (this.#slot >= 0) { if (this.#get(this.#slot, S.state) !== ENDED) this.#free(this.#slot); this.#slot = -1; }
+      if (this.#slot >= 0) this.#giveUp();
     }
-    if (this.#follow >= 0) this.#free(this.#follow);
-    if (this.#table < 0) return;
-    for (let i = 0; i < SLOTS; i++) {
-      const s = this.#table + HEAD + i * SLOT, pid = this.#get(s, S.pid);
-      if (!pid || this.#get(s, S.tracer) !== this.#h.pid) continue;
-      if (pid < 0 || this.#get(s, S.state) === ENDED) { this.#free(s); continue; }
-      if (this.#get(s, S.options) & OPTION.EXITKILL) this.#h.process.kill(pid, SIGKILL);
+    for (const e of [...this.#mine]) {
+      const pid = this.#get(e.s, S.pid);
+      if (pid > 0 && this.#get(e.s, S.tracer) === this.#h.pid && this.#get(e.s, S.state) !== ENDED && this.#get(e.s, S.options) & OPTION.EXITKILL) this.#h.process.kill(pid, SIGKILL);
       // (A stopped tracee wakes, finds its tracer another, and runs on.)
-      this.#put(s, S.tracer, 0);
-      Atomics.notify(this.#w!, (s + S.command) >> 2);
+      this.#forget(e);
     }
   }
 
@@ -603,20 +722,54 @@ export class Ptrace {
     return done;
   }
 
+  /**
+   * PTRACE_ATTACH and PTRACE_SEIZE: a slot is made for `pid` and the kernel asked to give it the slot (who may ask is
+   * the kernel's to say: EPERM); the program then answers for itself, at its next system call or loop check (EPERM
+   * if it said no or is traced already; EAGAIN if it did not answer in time, and is then left alone).
+   */
+  #attach(pid: number, seize: boolean, data: number): number {
+    if (seize && data & ~(OPTIONS & ~OPTION.STOPS)) return -E.INVAL;
+    // (Process numbers begin at 2: below that is the system, which nobody traces.)
+    if (pid <= 1 || pid === this.#h.pid || this.#h.threads || this.#entry(pid)) return -E.PERM;
+    const e = this.#make(pid, this.#h.pid, seize ? data : 0);
+    if (!e) return -E.AGAIN;
+    const asking = seize ? SEIZING : ATTACHING, at = (e.s + S.state) >> 2, w = this.#w!;
+    this.#put(e.s, S.state, asking);
+    this.#mine.push(e);
+    const r = this.#h.process.queueSignal(pid, ATTACH_SIGNAL, this.#handle(e.region));
+    if (!r.ok) { this.#forget(e); return r.error === "not-found" ? -E.SRCH : -E.PERM; }
+    for (let waited = 0; Atomics.load(w, at) === asking; waited += 50) {
+      if (meteredWaitOn(this.#h.meter, w, at, asking, 50) !== "timed-out" || (waited < ATTACH_WAIT && this.#alive(pid))) continue;
+      // (Given up: the slot no longer asks, so the program, if it ever looks, takes nothing.)
+      if (Atomics.compareExchange(w, at, asking, REFUSED) === asking) { this.#forget(e); return this.#alive(pid) ? -E.AGAIN : -E.SRCH; }
+    }
+    if (Atomics.load(w, at) === REFUSED) { this.#forget(e); return -E.PERM; }
+    return 0;
+  }
+
   /** The system call: ptrace(request, pid, addr, data). */
   request(request: number, pid: number, addr: number, data: number): number {
     if (request === REQ.TRACEME) return this.#traceme(data);
-    if (request === REQ.ATTACH || request === REQ.SEIZE || request === REQ.INTERRUPT || request === REQ.LISTEN) return -E.PERM;
+    if (request === REQ.ATTACH || request === REQ.SEIZE) return this.#attach(pid, request === REQ.SEIZE, data);
+    if (request === REQ.LISTEN) return -E.PERM;
     if (request === REQ.OSSYS_SPAWN) {
-      if (data & ~OPTIONS || this.#h.threads || !this.#open(true)) return data & ~OPTIONS ? -E.INVAL : -E.PERM;
-      if (this.#pending >= 0) this.#free(this.#pending);
-      this.#pending = this.#claim(-1, this.#h.pid, data);
-      return this.#pending < 0 ? -E.AGAIN : 0;
+      if (data & ~OPTIONS) return -E.INVAL;
+      if (this.#h.threads) return -E.PERM;
+      if (this.#pending) this.#forget(this.#pending);
+      this.#pending = this.#make(-1, this.#h.pid, data);
+      if (this.#pending) this.#mine.push(this.#pending);
+      return this.#pending ? 0 : -E.AGAIN;
     }
-    const s = this.#find(pid);
-    if (s < 0) return -E.SRCH;
+    const entry = this.#entry(pid), s = entry?.s ?? -1, state = entry ? this.#get(s, S.state) : RUNNING;
+    if (!entry || state === ATTACHING || state === SEIZING) return -E.SRCH;
     if (request === REQ.KILL) { this.#h.process.kill(pid, SIGKILL); return 0; }
-    if (this.#get(s, S.state) !== STOPPED) return -E.SRCH;
+    if (request === REQ.INTERRUPT) {
+      // (Of a program attached to by PTRACE_SEIZE, as Linux has it: it stops with PTRACE_EVENT_STOP, at its next system call or loop check.)
+      if (!this.#get(s, S.seized)) return -E.IO;
+      if (state === RUNNING) { this.#put(s, S.inject, INTERRUPT); this.#h.process.kill(pid, SIGCONT); }
+      return 0;
+    }
+    if (state !== STOPPED) return -E.SRCH;
     const v = new DataView(this.#h.memory());
     const fits = (at: number, n: number) => (at >>> 0) + n <= v.byteLength;
     switch (request) {
@@ -634,7 +787,10 @@ export class Ptrace {
         if (step && (!this.#get(s, S.stops) || (request === REQ.OSSYS_STEP && (addr < 0 || addr > 2)))) return -E.IO;
         this.#put(s, S.sig, data);
         this.#put(s, S.arg, request === REQ.OSSYS_STEP ? addr : 0);
-        return this.#ask(s, step ? REQ.OSSYS_STEP : request);
+        const r = this.#ask(s, step ? REQ.OSSYS_STEP : request);
+        // (Let go: the slot is nobody's now.)
+        if (request === REQ.DETACH && r === 0) this.#forget(entry);
+        return r;
       }
       case REQ.SETOPTIONS: if (data & ~OPTIONS) return -E.INVAL; this.#put(s, S.options, data); return 0;
       case REQ.GETEVENTMSG: if (!fits(data, 4)) return -E.FAULT; v.setUint32(data, this.#get(s, S.message), true); return 0;
@@ -705,17 +861,17 @@ export class Ptrace {
   wait<F>(pid: number, options: number, kernel: (options: number) => Result<KernelWaitStatus, F>, interrupted: F): Result<Waited, F> {
     // (A program with threads traces nothing, and its signals are its threads' to share: its wait is the kernel's.)
     if (this.#h.threads) return kernel(options);
-    if (!this.#watching && this.#table >= 0) { this.#watching = true; this.#h.set(this.#slot >= 0, this.#slot >= 0 ? ALL : bit(SIGCHLD)); }
-    if (this.#table < 0) return kernel(options);
+    if (!this.#watching && this.#mine.length) { this.#watching = true; this.#h.set(this.#slot >= 0, this.#slot >= 0 ? ALL : bit(SIGCHLD)); }
+    if (!this.#mine.length) return kernel(options);
     const w = this.#w!, me = this.#h.pid;
     for (;;) {
       const seen = Atomics.load(this.#h.signals, SIGNAL_WORD);
+      this.#adopt();
       // (`others`: tracees that are not this process's children, of whose ends the kernel says nothing here.)
       let others = false;
-      for (let i = 0; i < SLOTS; i++) {
-        const s = this.#table + HEAD + i * SLOT, tracee = this.#get(s, S.pid);
-        if (tracee <= 0 || this.#get(s, S.tracer) !== me || (pid > 0 && pid !== tracee)) continue;
-        const state = this.#get(s, S.state);
+      for (const e of [...this.#mine]) {
+        const s = e.s, tracee = this.#get(s, S.pid), state = this.#get(s, S.state);
+        if (tracee <= 0 || this.#get(s, S.tracer) !== me || (pid > 0 && pid !== tracee) || state === ATTACHING || state === SEIZING) continue;
         if (state === STOPPED && Atomics.compareExchange(w, (s + S.reported) >> 2, 0, 1) === 0) {
           if (options & KernelWaitOptions.nowait) this.#put(s, S.reported, 0);
           return ok({ pid: tracee, state: "trapped" as const, code: this.#get(s, S.status) >> 8, signal: 0 });
@@ -725,7 +881,7 @@ export class Ptrace {
         if (state === ENDED || !this.#alive(tracee)) {
           if (!(options & KernelWaitOptions.exited)) continue;
           const status = state === ENDED ? this.#get(s, S.status) : SIGKILL;
-          if (!(options & KernelWaitOptions.nowait)) this.#free(s);
+          if (!(options & KernelWaitOptions.nowait)) this.#forget(e);
           return ok({ pid: tracee, state: status & 0x7f ? "killed" as const : "exited" as const, code: (status >> 8) & 0xff, signal: status & 0x7f });
         }
         others = true;
@@ -733,13 +889,16 @@ export class Ptrace {
       let r = kernel(options | KernelWaitOptions.nohang);
       if (!r.ok && others) r = ok({ pid: 0, state: "exited" as const, code: 0, signal: 0 });
       if (!r.ok || r.value.pid !== 0) {
-        // (A tracee that ended otherwise than by its own exit left its slot behind.)
-        if (r.ok && (r.value.state === "exited" || r.value.state === "killed") && !(options & KernelWaitOptions.nowait)) { const s = this.#find(r.value.pid); if (s >= 0) this.#free(s); }
+        // (A child that has ended: its slot, a tracee's or one it was offered and never took, goes with it.)
+        if (r.ok && (r.value.state === "exited" || r.value.state === "killed") && !(options & KernelWaitOptions.nowait)) {
+          const gone = r.value.pid;
+          for (const e of this.#mine.filter((m) => m.offer === gone || (this.#get(m.s, S.pid) === gone && this.#get(m.s, S.tracer) === me))) this.#forget(e);
+        }
         return r;
       }
       if (options & KernelWaitOptions.nohang) return r;
       if (this.#h.interrupted(seen)) return err(interrupted);
-      // (SIGCHLD already pending, blocked: another changes nothing in the word, so the table is looked at again soon.)
+      // (SIGCHLD already pending, blocked: another changes nothing in the word, so the slots are looked at again soon.)
       this.#h.sleep(seen, seen & bit(SIGCHLD) ? 20 : others ? 250 : 60_000);
     }
   }
@@ -763,17 +922,19 @@ export class Ptrace {
 
   /** posix_spawn is about to start a program (posix.ts, `#spawn`): what its worker is told, if the tracer asked for it to be traced. */
   spawning(): SavedTrace | undefined {
-    let s = this.#pending, followed = false;
+    let e = this.#pending, followed = false;
     // (A tracee's own posix_spawn, where its tracer follows those: Linux's vfork and exec.)
-    if (s < 0 && this.#slot >= 0) { s = this.#following(OPTION.VFORK); followed = true; }
-    if (s < 0) return undefined;
-    return { stops: this.#get(s, S.options) & OPTION.STOPS ? 1 : 0, table: this.#token, slot: this.#index(s), tracer: this.#get(s, S.tracer), ...(followed ? { followed: 1 as const } : {}) };
+    if (!e && this.#slot >= 0) { e = this.#following(OPTION.VFORK); followed = true; }
+    if (!e) return undefined;
+    let token: string;
+    try { token = e.region.token(); } catch { return undefined; }
+    return { stops: this.#get(e.s, S.options) & OPTION.STOPS ? 1 : 0, table: token, tracer: this.#get(e.s, S.tracer), ...(followed ? { followed: 1 as const } : {}) };
   }
   /** And it was started as `pid` (0: it was not). */
   spawned(pid: number): void {
-    const s = this.#pending;
-    if (s < 0) return;
-    this.#pending = -1;
-    if (pid > 0) Atomics.compareExchange(this.#w!, (s + S.pid) >> 2, -1, pid); else this.#free(s);
+    const e = this.#pending;
+    if (!e) return;
+    this.#pending = undefined;
+    if (pid > 0) Atomics.compareExchange(this.#w!, (e.s + S.pid) >> 2, -1, pid); else this.#forget(e);
   }
 }

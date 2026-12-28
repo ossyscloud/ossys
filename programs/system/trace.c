@@ -3,8 +3,11 @@
 // how it ends. OSSys's own, on its ptrace (ossys/ptrace.h); not strace, though a line reads much as strace's does.
 //
 //   trace [-f] [-o file] program [argument...]
+//   trace [-f] [-o file] -p pid
 //
-// The program is started here and traced from its exec. Text arguments are shown as text (a path, what was written or
+// The program is started here and traced from its exec; or, with `-p`, a program that runs is attached to
+// (PTRACE_SEIZE: this program must have been granted ossys:kernel/attach, `*grant /bin/trace ossys:kernel/attach`, and
+// the program not have said no) and let go again, running, when this one is interrupted. Text arguments are shown as text (a path, what was written or
 // read, up to 32 bytes), flags and modes as numbers; a call this does not know by name is shown by its number with its
 // six arguments in hexadecimal. A program the traced one starts is not traced (its fork or spawn is shown, with the
 // child's process number) unless `-f` is given: then every program it and they start is, a fork's child from its first
@@ -171,8 +174,11 @@ static void line(struct tracee *t, int resume) {
   if (begun != t && follow) fprintf(out, "[pid %d] ", (int)t->pid);
 }
 
+static volatile sig_atomic_t leaving;
+static void interrupted(int sig) { (void)sig; leaving = 1; }
+
 int main(int argc, char **argv) {
-  int at = 1, status, result = 0;
+  int at = 1, status, result = 0, attach = 0;
   pid_t first;
   struct user_regs_struct regs;
   struct iovec set = { &regs, sizeof regs };
@@ -182,10 +188,26 @@ int main(int argc, char **argv) {
       out = fopen(argv[++at], "we");
       if (!out) { perror(argv[at]); return 1; }
     } else if (!strcmp(argv[at], "-f")) follow = 1;
+    else if (!strcmp(argv[at], "-p") && at + 1 < argc) attach = atoi(argv[++at]);
     else if (!strcmp(argv[at], "--")) { at++; break; }
     else { at = argc; break; }
   }
-  if (at >= argc) { fputs("usage: trace [-f] [-o file] program [argument...]\n", stderr); return 2; }
+  if (at >= argc && attach <= 0) { fputs("usage: trace [-f] [-o file] program [argument...]\n       trace [-f] [-o file] -p pid\n", stderr); return 2; }
+  if (attach > 0) {
+    // (No stop of its own: it is seized, and its calls are stops from the next. Ctrl-C here lets it go and leaves it running.)
+    int options = PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACEEXEC | PTRACE_O_TRACEFORK | (follow ? PTRACE_O_TRACEVFORK : 0);
+    first = attach;
+    if (ptrace(PTRACE_SEIZE, first, 0, options) < 0) {
+      fprintf(stderr, "trace: %d: %s%s\n", (int)first, strerror(errno), errno == EPERM ? " (attaching takes the grant ossys:kernel/attach, a program started after it was granted, and one that has not said no)" : "");
+      return 1;
+    }
+    // (Without SA_RESTART: the wait below is to come back.)
+    struct sigaction sa = { .sa_handler = interrupted };
+    sigaction(SIGINT, &sa, NULL); sigaction(SIGTERM, &sa, NULL);
+    tracee(first, 1);
+    if (ptrace(PTRACE_INTERRUPT, first, 0, 0) < 0) { perror("trace: ptrace"); return 1; }
+    goto traced;
+  }
   first = fork();
   if (first < 0) { perror("trace: fork"); return 1; }
   if (first == 0) {
@@ -204,9 +226,21 @@ int main(int argc, char **argv) {
   signal(SIGINT, SIG_IGN); signal(SIGQUIT, SIG_IGN);
   tracee(first, 1);
   if (ptrace(PTRACE_SYSCALL, first, 0, 0) < 0) { perror("trace: ptrace"); return 1; }
+traced:
   for (;;) {
     int sig = 0;
     child = waitpid(-1, &status, __WALL);
+    // (Interrupted, of a program attached to: each is stopped, if it runs, and let go.)
+    if (attach > 0 && leaving) {
+      for (struct tracee *o = tracees; o < tracees + 32; o++) {
+        if (!o->pid) continue;
+        if (ptrace(PTRACE_DETACH, o->pid, 0, 0) == 0 || ptrace(PTRACE_INTERRUPT, o->pid, 0, 0) < 0) continue;
+        if (waitpid(o->pid, &status, __WALL) == o->pid && WIFSTOPPED(status)) ptrace(PTRACE_DETACH, o->pid, 0, 0);
+      }
+      if (begun) fputs(" <detached ...>\n", out);
+      return 0;
+    }
+    if (child < 0 && errno == EINTR) continue;
     if (child < 0) { perror("trace: wait"); return 1; }
     struct tracee *t = tracee(child, 0);
     if (!t) {

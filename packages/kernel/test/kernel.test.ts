@@ -246,7 +246,7 @@ describe("module manager", () => {
     expect(await modules.runCommandAsync("nonsense", out.value)).toEqual({ ok: false, error: "not-found" });
     // The lent handle is still the caller's afterwards.
     expect(await modules.runCommandAsync("modules", out.value)).toEqual({ ok: true, value: 0 });
-    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.18\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
+    expect(written()).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports\n\s+1 Kernel\s+0\.7\.19\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
     expect(written()).toMatch(/\d TestFS\s+0\.1\.0\s+kernel\s+ossys:fs\/filesystem@0\.10\.0/);
     expect(written()).toMatch(/\d Echo\s+0\.1\.0\s+kernel\s+-\n/);
 
@@ -815,12 +815,12 @@ describe("lookup grants", () => {
    * The kernel with Priv and a stand-in FileSwitch whose files are each an inode of their own (a link opened, and
    * stat'd, as its target), and `start`, which starts a program by its path and gives a client calling as that process.
    */
-  async function withTree(extra: ModuleInstance = {}) {
+  async function withTree(extra: ModuleInstance = {}, more: Record<string, Uint8Array> = {}) {
     const s = await setup();
     expect((await s.kernel.install(privileged)).ok).toBe(true);
     const files: Record<string, Uint8Array> = {
       "bin/python": WASI_BINARY, "bin/sh": WASI_BINARY, "home/evil": WASI_BINARY, "apps/!Tool/!RunImage": WASI_BINARY,
-      "apps/Utilities/!TaskList/!RunImage.py": SCRIPT, "home/x.py": SCRIPT, "home/evil.py": SCRIPT,
+      "apps/Utilities/!TaskList/!RunImage.py": SCRIPT, "home/x.py": SCRIPT, "home/evil.py": SCRIPT, ...more,
     };
     const links: Record<string, string> = { "home/link": "/apps/!Tool/!RunImage", "apps/Utilities/!TaskList/evil.py": "/home/evil.py" };
     const real = (path: string) => (links[path] ?? `/${path}`).slice(1);
@@ -880,6 +880,41 @@ describe("lookup grants", () => {
     expect(s.kernel.grant("tool.py", WINDOWS)).toBe(false);
     expect(s.kernel.grant("/home/../apps", WINDOWS)).toBe(false);
     expect(s.kernel.grant("/home", "rubbish")).toBe(false);
+  });
+
+  it("lets a POSIX program granted ossys:kernel/attach ask to trace a plain POSIX program, which is given its handle; nobody else, and nothing else (ptrace's attach, ADR 0150)", async () => {
+    // (module (import "ossys" "x" (func))), and the same marked as a confined personality's.
+    const POSIX = Uint8Array.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 2, 11, 1, 5, ...new TextEncoder().encode("ossys"), 1, 0x78, 0, 0]);
+    const name = new TextEncoder().encode("ossys.confine"), tst = new TextEncoder().encode("tst");
+    const s = await withTree({}, { "bin/dbg": POSIX, "bin/prog": POSIX, "bin/svc": POSIX, "bin/held": Uint8Array.from([...POSIX, 0, 1 + name.length + tst.length, name.length, ...name, ...tst]) });
+    expect((await s.kernel.install({
+      manifest: { title: "Personalities", version: "0.2.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:system/personalities@0.3.0"], imports: [] },
+      init: () => ({ exports: { "ossys:system/personalities@0.3.0": { refused: () => undefined, confinement: () => ok({ interfaces: [["ossys:kernel/process", ["queue-signal", "take-high-signal"]]], files: [], starts: [], commands: [] }) } as never } }),
+    })).ok).toBe(true);
+    const started = async (path: string) => { const { init, proc } = await s.start(path, [path]); return { pid: init.pid, stdin: init.stdio[0]!, attach: init.attach, procs: await proc.lookupAsync<KernelProcess>("ossys:kernel/process@0.2") }; };
+    // (A program started while nothing holds the grant: its worker is told so, loads no part of ptrace, and it is never attached to.)
+    s.kernel.grant("/bin/svc", "ossys:system/services");
+    const early = await started("/bin/prog");
+    s.kernel.grant("/bin/dbg", "ossys:kernel/attach");
+    const dbg = await started("/bin/dbg"), prog = await started("/bin/prog"), other = await started("/bin/prog"), wasi = await started("/bin/sh"), svc = await started("/bin/svc"), held = await started("/bin/held");
+    const denied = { ok: false, error: "denied" };
+    // Without the grant; of itself; of a program of another personality, one that holds a grant (a service), a confined one; by a confined one; with no handle of its own; of nobody.
+    expect(await prog.procs.queueSignalAsync(other.pid, 32, prog.stdin)).toEqual(denied);
+    expect([early.attach, prog.attach]).toEqual([false, true]);
+    for (const target of [dbg, wasi, svc, held, early]) expect(await dbg.procs.queueSignalAsync(target.pid, 32, dbg.stdin), String(target.pid)).toEqual(denied);
+    expect(await held.procs.queueSignalAsync(prog.pid, 32, held.stdin)).toEqual(denied);
+    expect(await dbg.procs.queueSignalAsync(prog.pid, 32, 9999)).toEqual(denied);
+    expect(await dbg.procs.queueSignalAsync(9999, 32, dbg.stdin)).toEqual({ ok: false, error: "not-found" });
+    expect(await prog.procs.takeHighSignalAsync(0xffffffff)).toBeUndefined();
+    // Granted, of a plain program: it is told once, who asks and the handle it now holds; a second asker meanwhile is refused.
+    expect(await dbg.procs.queueSignalAsync(prog.pid, 32, dbg.stdin)).toEqual({ ok: true, value: undefined });
+    expect(await dbg.procs.queueSignalAsync(prog.pid, 32, dbg.stdin)).toEqual(denied);
+    const asked = await prog.procs.takeHighSignalAsync(0);
+    expect(asked).toMatchObject({ signal: 32, pid: dbg.pid, queued: true });
+    expect(asked!.value).toBeGreaterThan(0);
+    expect(await prog.procs.takeHighSignalAsync(0)).toBeUndefined();
+    // Signal 32 is still no signal to send.
+    expect(await dbg.procs.killAsync(prog.pid, 32)).toEqual({ ok: false, error: "invalid" });
   });
 
   it("starts a program a grant covers with a safe environment, its own APP and the real root; exec decides again from the file", async () => {

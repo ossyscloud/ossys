@@ -450,6 +450,8 @@ export interface ProcessInit {
   thread?: { tid: number; process: SharedArrayBuffer; image: unknown };
   /** Its personality is turned off: the worker writes this to standard error and the process ends, 126. */
   refused?: string;
+  /** Some program held the grant to attach as a tracer when this one started (a fork's child: its parent): its worker loads ptrace's part, and only such a process can be attached to. */
+  attach?: boolean;
 }
 
 /** A forking process's state, sent by its worker to the kernel and on to the child's worker. */
