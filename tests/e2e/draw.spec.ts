@@ -150,9 +150,9 @@ test("!Draw draws objects, moves them, saves a Draw file it opens again, and exp
   await expect(icon).toHaveCount(0);
 
   // The SVG file is a standalone picture holding the rectangle where it was moved to.
-  const before = await page.locator(".window").count();
+  const terminals = page.locator('.window[data-kind="terminal"]'), before = await terminals.count();
   await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  const term = page.locator(".window").nth(before).locator(".window-text");
+  const term = terminals.nth(before).locator(".window-text");
   await expect(term).toHaveText(/\$ $/, { timeout: 20_000 });
   await page.keyboard.type(`grep -c '<svg xmlns' pic.svg; grep -o '<rect x="276" y="140" width="100" height="80" fill="#dd0000"' pic.svg; grep -c '<line' pic.svg`);
   await page.keyboard.press("Enter");
@@ -308,9 +308,9 @@ test("!Draw undoes and redoes, resizes by the handle, groups and ungroups, and s
   expect(await pixelOf(again, 250, 220)).toBe(WHITE);
 
   // What the files hold.
-  const before = await page.locator(".window").count();
+  const terminals = page.locator('.window[data-kind="terminal"]'), before = await terminals.count();
   await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  const term = page.locator(".window").nth(before).locator(".window-text");
+  const term = terminals.nth(before).locator(".window-text");
   await expect(term).toHaveText(/\$ $/, { timeout: 20_000 });
   await page.keyboard.type(`grep -c '"kind": "group"' a.draw; grep -c '<g>' a.svg; grep -o '"text": "Hello", "size": 24' b.draw; grep -o '"text": "Hi", "size": 36' c.draw`);
   await page.keyboard.press("Enter");

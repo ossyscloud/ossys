@@ -172,9 +172,10 @@ test("committing asks who you are once, then a message window commits, with sign
   await expect(headings(win)).toHaveText(["Staged changes (2)"]);
   await tool(win, "commit");
   await identify(page);
-  expect(await sh(page, "git config --global user.name; git config --global user.email")).toBe("Tester\nt@example.com\n");
+  // (Seen first: opening, it would come over the Terminal as that is clicked.)
   const message = titled(page, "text", /^Commit message — proj$/);
   await expect(message).toBeVisible();
+  expect(await sh(page, "git config --global user.name; git config --global user.email")).toBe("Tester\nt@example.com\n");
   await expect(message.locator(".toolbar button")).toHaveText(["Cancel", "Commit"]);
   // An empty message is refused.
   await tool(message, "commit");

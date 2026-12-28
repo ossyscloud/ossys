@@ -163,7 +163,8 @@ test.describe("on a dense screen", () => {
     await page.mouse.click(at.x + 328, at.y + 242);
     const log = async () => { await term.locator(".title").click(); return typeCommand(page, text, "cat /tmp/fig.log"); };
     await expect.poll(log).toMatch(/press 0\.5 0\.5/);
-    expect(await log()).toContain("saved (480, 640)");
+    // (The figure takes the click while plt.pause runs, before it is saved.)
+    await expect.poll(log, { timeout: 30_000 }).toContain("saved (480, 640)");
     await term.getByRole("button", { name: "Send to back" }).click();
     await figure.locator(".close").click();
     await expect(figure).toHaveCount(0);
