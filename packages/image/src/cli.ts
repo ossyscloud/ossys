@@ -63,8 +63,9 @@ if (existsSync(sdlWimp)) inputs.push({ path: "bin/posix/sdl2-wimp", data: readFi
 // Likewise SDL's helper libraries on the desktop (toolchains/ports/sdl2-libs/test/show.c), for tests/e2e/sdl.spec.ts.
 const sdlShow = join(programs, "sdl2-libs/show.wasm");
 if (existsSync(sdlShow)) inputs.push({ path: "bin/posix/sdl2-show", data: readFileSync(sdlShow), mode: 0o755 });
-// OpenGL ES's test programs: toolchains/ports/gles/test/gltest.c, and SDL's (toolchains/ports/sdl2/test/gl.c).
-for (const [from, to] of [["gles/gltest.wasm", "gltest"], ["sdl2/gl.wasm", "sdl2-gl"]] as const) {
+// OpenGL ES's test programs: toolchains/ports/gles/test/gltest.c, and SDL's (toolchains/ports/sdl2/test/gl.c); and SDL 3's
+// (toolchains/ports/sdl3/test/show.c), for tests/e2e/sdl.spec.ts.
+for (const [from, to] of [["gles/gltest.wasm", "gltest"], ["sdl2/gl.wasm", "sdl2-gl"], ["sdl3/show.wasm", "sdl3-show"]] as const) {
   const file = join(programs, from);
   if (existsSync(file)) inputs.push({ path: `bin/posix/${to}`, data: readFileSync(file), mode: 0o755 });
 }

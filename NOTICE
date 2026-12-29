@@ -199,6 +199,7 @@ Source code page; a recipe missing from it stops that recipe.
     sdl2-libs         Zlib; DejaVu fonts (test data) Bitstream-Vera
     sdl2-mixer        Zlib
     sdl2-ttf          Zlib
+    sdl3              Zlib
     sjlj-libs         libpng-2.0; FTL OR GPL-2.0-or-later
     speexdsp          BSD-3-Clause
     sqlite            public domain

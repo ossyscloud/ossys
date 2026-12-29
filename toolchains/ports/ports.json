@@ -36,6 +36,7 @@
     "gles",
     "sdl2",
     "sdl2-libs",
+    "sdl3",
     "iir1",
     "double-conversion",
     "lcms2",

@@ -172,7 +172,7 @@ Libraries for pictures, sound and text
   double-conversion 3.4.0                          BSD-3-Clause                         /usr/share/doc/double-conversion/LICENSE
   Little CMS 2.20                                  MIT                                  /usr/share/doc/lcms2/LICENSE
   SDL 2.32.10, SDL_image, SDL_mixer, SDL_ttf,      Zlib (no notice asked of programs)   their recipes, in ossys-ports.tar.xz
-    SDL2_gfx, PhysicsFS
+    SDL2_gfx, PhysicsFS; SDL 3.4.22
   GTK 3.24.52 and 2.24.33, GLib, Pango, cairo,     LGPL-2.1-or-later (cairo also        each GTK application's doc/libraries/,
     ATK, gdk-pixbuf, fribidi, Enchant, gspell,     MPL-1.1; Hunspell MPL-1.1 OR GPL     e.g. /apps/Office/!AbiWord/doc/libraries/
     Hunspell, libgsf, GOffice, wv; HarfBuzz,       OR LGPL; GOffice GPL-2.0 OR 3.0;

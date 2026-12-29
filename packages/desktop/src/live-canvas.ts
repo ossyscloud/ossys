@@ -208,8 +208,14 @@ export class LiveCanvas {
     schedule();
   }
 
-  /** The canvas changed size (the picture is clipped, or has room beside it): everything is drawn again. */
-  resized(): void { this.#whole = this.#shown !== null && this.#shown.taken !== 0; }
+  /**
+   * The canvas changed size (the picture is clipped, or has room beside it): everything is drawn again. (A frame surface's
+   * program finds the new size there by the time it is told window-resized, so that it can draw at once at that size.)
+   */
+  resized(): void {
+    this.#whole = this.#shown !== null && this.#shown.taken !== 0;
+    if (this.#frames) this.#sizeWords(this.#frames.header);
+  }
 
   /** The canvas's size, for a frame surface's drawing buffer to follow. */
   #sizeWords(h: Int32Array): void {
