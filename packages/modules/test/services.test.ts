@@ -523,7 +523,8 @@ describe("a service with an icon, and no Net", () => {
     expect(await (await c.lookupAsync<SystemServices>("ossys:system/services@0.1")).listAsync()).toMatchObject([{ name: "Filer", state: "running", origin: "/sys/services/two.json" }]);
     let granted = "";
     await kernel.runCommand("grants", { write: async (t) => { granted += t; } });
-    expect(granted).toBe("/bin/svc  ossys:desktop/session\n");
+    // (The Wimp's own comes first: the page's question, Angus's alone.)
+    expect(granted).toBe("/apps/Utilities/!Angus  ossys:desktop/consent\n/bin/svc  ossys:desktop/session\n");
     await kernel.kill("Services");
   });
 });
