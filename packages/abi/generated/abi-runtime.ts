@@ -32,6 +32,11 @@ const T_desktop_wimp_furniture: TypeDesc = { k: "record", fields: [["title", "bo
 const T_desktop_wimp_canvas_options: TypeDesc = { k: "record", fields: [["placed", "bool"], ["x", "s32"], ["y", "s32"], ["popup", "bool"], ["transientFor", "u32"]], name: "canvas-options" };
 const T_desktop_wimp_pixels: TypeDesc = { k: "record", fields: [["width", "u32"], ["height", "u32"], ["data", { k: "list", t: "u8" }]], name: "pixels" };
 const T_desktop_wimp_file_choice_options: TypeDesc = { k: "record", fields: [["title", "string"], ["start", "string"], ["types", { k: "list", t: "string" }], ["several", "bool"], ["directory", "bool"]], name: "file-choice-options" };
+const T_desktop_wimp_file_ask_kind: TypeDesc = { k: "enum", cases: ["open", "open-several", "directory", "save"], name: "file-ask-kind" };
+const T_desktop_wimp_file_filter: TypeDesc = { k: "record", fields: [["name", "string"], ["patterns", { k: "list", t: "string" }]], name: "file-filter" };
+const T_desktop_wimp_file_question: TypeDesc = { k: "record", fields: [["label", "string"], ["options", { k: "list", t: "string" }], ["value", "string"]], name: "file-question" };
+const T_desktop_wimp_file_ask: TypeDesc = { k: "record", fields: [["title", "string"], ["start", "string"], ["kind", T_desktop_wimp_file_ask_kind], ["name", "string"], ["filters", { k: "list", t: T_desktop_wimp_file_filter }], ["filter", "u32"], ["questions", { k: "list", t: T_desktop_wimp_file_question }], ["buttons", { k: "list", t: "string" }], ["more", "string"], ["replace", "bool"], ["hidden", "bool"]], name: "file-ask" };
+const T_desktop_wimp_file_answer: TypeDesc = { k: "record", fields: [["button", "s32"], ["filter", "u32"], ["values", { k: "list", t: "string" }], ["hidden", "bool"]], name: "file-answer" };
 const T_desktop_wimp_input_event: TypeDesc = { k: "record", fields: [["event", T_desktop_wimp_event], ["code", "string"], ["key", "string"], ["location", "u8"], ["modifiers", "u32"], ["buttons", "u32"], ["repeat", "bool"], ["time", "u32"], ["dx", "f32"], ["dy", "f32"]], name: "input-event" };
 const T_fs_types_errno: TypeDesc = { k: "enum", cases: ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"], name: "errno" };
 const T_fs_types_file_type: TypeDesc = { k: "enum", cases: ["unknown", "regular", "directory", "character-device", "symlink", "fifo", "socket"], name: "file-type" };
@@ -114,7 +119,7 @@ const T_system_personalities_loan: TypeDesc = { k: "record", fields: [["path", "
 const T_system_services_error: TypeDesc = { k: "enum", cases: ["not-found", "invalid", "exists", "failed"], name: "error" };
 const T_system_services_service_info: TypeDesc = { k: "record", fields: [["name", "string"], ["version", "string"], ["program", "string"], ["provides", { k: "list", t: "string" }], ["needs", { k: "list", t: "string" }], ["start", "string"], ["restart", "string"], ["state", "string"], ["pid", "u32"], ["restarts", "u32"], ["ended", "string"], ["origin", "string"]], name: "service-info" };
 const T_desktop_session_suspended_task: TypeDesc = { k: "record", fields: [["pid", "u32"], ["name", "string"], ["resumes", "bool"], ["why", "string"]], name: "suspended-task" };
-const T_desktop_session_resumed_terminal: TypeDesc = { k: "record", fields: [["window", { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }], ["shell", "u32"]], name: "resumed-terminal" };
+const T_desktop_session_resumed_terminal: TypeDesc = { k: "record", fields: [["window", { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }], ["shell", "u32"]], name: "resumed-terminal" };
 const T_sync_semaphores_semaphore_error: TypeDesc = { k: "enum", cases: ["exists", "not-found", "invalid", "again", "intr", "overflow"], name: "semaphore-error" };
 const T_sync_regions_region_error: TypeDesc = { k: "enum", cases: ["invalid", "no-space", "not-found", "unsupported", "exists", "access"], name: "region-error" };
 const T_sync_regions_shm_state: TypeDesc = { k: "record", fields: [["key", "s32"], ["size", "u32"], ["mode", "u32"], ["cpid", "s32"], ["lpid", "s32"], ["attached", "u32"], ["atime", "s64"], ["dtime", "s64"], ["ctime", "s64"], ["removed", "bool"]], name: "shm-state" };
@@ -178,53 +183,56 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/wimp@0.41.0": {
-    id: "ossys:desktop/wimp@0.41.0",
+  "ossys:desktop/wimp@0.42.0": {
+    id: "ossys:desktop/wimp@0.42.0",
     funcs: [
-      { name: "create-icon", js: "createIcon", params: ["string", "string", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "side"] },
-      { name: "create-placed-icon", js: "createPlacedIcon", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "entry"] },
-      { name: "edit-bar", js: "editBar", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#bar-edit" }, err: T_desktop_wimp_error }, names: [] },
-      { name: "take-icons", js: "takeIcons", params: [], result: { k: "list", t: { k: "own", res: "ossys:desktop/wimp@0.41.0#icon" } }, names: [] },
-      { name: "create-applet", js: "createApplet", params: ["string", "u32", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "width", "side"] },
-      { name: "watch-options", js: "watchOptions", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#option-watch" }, err: T_desktop_wimp_error }, names: ["names"] },
-      { name: "create-canvas", js: "createCanvas", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height"] },
-      { name: "create-canvas-with", js: "createCanvasWith", params: ["string", "u32", "u32", T_desktop_wimp_canvas_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height", "options"] },
-      { name: "create-pinboard", js: "createPinboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "create-icon", js: "createIcon", params: ["string", "string", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "side"] },
+      { name: "create-placed-icon", js: "createPlacedIcon", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "entry"] },
+      { name: "edit-bar", js: "editBar", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#bar-edit" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "take-icons", js: "takeIcons", params: [], result: { k: "list", t: { k: "own", res: "ossys:desktop/wimp@0.42.0#icon" } }, names: [] },
+      { name: "create-applet", js: "createApplet", params: ["string", "u32", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "width", "side"] },
+      { name: "watch-options", js: "watchOptions", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#option-watch" }, err: T_desktop_wimp_error }, names: ["names"] },
+      { name: "create-canvas", js: "createCanvas", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height"] },
+      { name: "create-canvas-with", js: "createCanvasWith", params: ["string", "u32", "u32", T_desktop_wimp_canvas_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height", "options"] },
+      { name: "create-pinboard", js: "createPinboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: [] },
       { name: "request-quit", js: "requestQuit", params: [], result: "bool", names: [] },
       { name: "answer-quit", js: "answerQuit", params: ["bool"], result: null, names: ["agree"] },
-      { name: "create-form", js: "createForm", params: ["string", { k: "list", t: T_desktop_wimp_control }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls"] },
-      { name: "create-form-with", js: "createFormWith", params: ["string", { k: "list", t: T_desktop_wimp_placed_control }, T_desktop_wimp_form_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls", "options"] },
+      { name: "create-form", js: "createForm", params: ["string", { k: "list", t: T_desktop_wimp_control }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls"] },
+      { name: "create-form-with", js: "createFormWith", params: ["string", { k: "list", t: T_desktop_wimp_placed_control }, T_desktop_wimp_form_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls", "options"] },
       { name: "get-option", js: "getOption", params: ["string"], result: "string", names: ["name"] },
       { name: "set-option", js: "setOption", params: ["string", "string"], result: null, names: ["name", "value"] },
       { name: "supply", js: "supply", params: ["string", "string", { k: "list", t: "u8" }, "bool"], result: null, names: ["what", "path", "data", "more"] },
-      { name: "create-table", js: "createTable", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-table", js: "createTable", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
       { name: "power", js: "power", params: ["bool"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["restart"] },
-      { name: "create-console", js: "createConsole", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
-      { name: "create-box", js: "createBox", params: ["string", "string", { k: "option", t: "string" }, { k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title", "message", "field", "buttons"] },
-      { name: "watch-help", js: "watchHelp", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#help-watch" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "create-console", js: "createConsole", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
+      { name: "create-box", js: "createBox", params: ["string", "string", { k: "option", t: "string" }, { k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title", "message", "field", "buttons"] },
+      { name: "watch-help", js: "watchHelp", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#help-watch" }, err: T_desktop_wimp_error }, names: [] },
       { name: "type-text", js: "typeText", params: ["string"], result: null, names: ["text"] },
       { name: "notify", js: "notify", params: ["string", "string", "u8", "u32"], result: null, names: ["summary", "body", "urgency", "timeout"] },
       { name: "rasterise", js: "rasterise", params: [{ k: "list", t: "u8" }, "string", "u32", "u32"], result: { k: "result", ok: T_desktop_wimp_pixels, err: T_desktop_wimp_error }, names: ["data", "media-type", "width", "height"] },
       { name: "measure-text", js: "measureText", params: ["string", "u32", "string"], result: "u32", names: ["text", "size", "family"] },
       { name: "set-clipboard", js: "setClipboard", params: ["string"], result: null, names: ["text"] },
       { name: "get-clipboard", js: "getClipboard", params: [], result: "string", names: [] },
-      { name: "watch-clipboard", js: "watchClipboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#clipboard-watch" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "watch-clipboard", js: "watchClipboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#clipboard-watch" }, err: T_desktop_wimp_error }, names: [] },
       { name: "starting", js: "starting", params: ["u32"], result: null, names: ["pid"] },
-      { name: "starting-soon", js: "startingSoon", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#claim" }, err: T_desktop_wimp_error }, names: [] },
-      { name: "claim-files", js: "claimFiles", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
+      { name: "starting-soon", js: "startingSoon", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#claim" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "claim-files", js: "claimFiles", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
       { name: "offer-file", js: "offerFile", params: ["string", "string"], result: "bool", names: ["path", "file-type"] },
-      { name: "use-transfers", js: "useTransfers", params: ["bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#transfers" }, err: T_desktop_wimp_error }, names: ["send", "receive"] },
+      { name: "use-transfers", js: "useTransfers", params: ["bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#transfers" }, err: T_desktop_wimp_error }, names: ["send", "receive"] },
       { name: "take-transfer", js: "takeTransfer", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_desktop_wimp_error }, names: ["number"] },
-      { name: "create-terminal", js: "createTerminal", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
-      { name: "create-icons", js: "createIcons", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
-      { name: "create-text", js: "createText", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
-      { name: "create-document", js: "createDocument", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-terminal", js: "createTerminal", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
+      { name: "create-icons", js: "createIcons", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-text", js: "createText", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-document", js: "createDocument", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
       { name: "open-url", js: "openUrl", params: ["string"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["url"] },
       { name: "choose-from-host", js: "chooseFromHost", params: ["string"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["what"] },
       { name: "offer-download", js: "offerDownload", params: ["string", "u32", "u32", "u64"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["name", "token", "writer", "since-ms"] },
-      { name: "choose-file", js: "chooseFile", params: [T_desktop_wimp_file_choice_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#file-choice" }, err: T_desktop_wimp_error }, names: ["options"] },
+      { name: "choose-file", js: "chooseFile", params: [T_desktop_wimp_file_choice_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#file-choice" }, err: T_desktop_wimp_error }, names: ["options"] },
       { name: "answer-file-choice", js: "answerFileChoice", params: ["u32", { k: "list", t: "string" }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["number", "paths"] },
-      { name: "create-save", js: "createSave", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title", "name", "sprite"] },
+      { name: "ask-file", js: "askFile", params: [T_desktop_wimp_file_ask], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#file-choice" }, err: T_desktop_wimp_error }, names: ["ask"] },
+      { name: "file-asked", js: "fileAsked", params: ["u32"], result: { k: "result", ok: T_desktop_wimp_file_ask, err: T_desktop_wimp_error }, names: ["number"] },
+      { name: "answer-file-ask", js: "answerFileAsk", params: ["u32", { k: "list", t: "string" }, T_desktop_wimp_file_answer], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["number", "paths", "answer"] },
+      { name: "create-save", js: "createSave", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.42.0#window" }, err: T_desktop_wimp_error }, names: ["title", "name", "sprite"] },
       { name: "show-menu", js: "showMenu", params: ["string", { k: "list", t: T_desktop_wimp_menu_entry }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["title", "entries"] },
       { name: "show-menu-at", js: "showMenuAt", params: ["s32", "s32", "string", { k: "list", t: T_desktop_wimp_menu_entry }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["x", "y", "title", "entries"] },
       { name: "poll", js: "poll", params: ["s32"], result: { k: "result", ok: T_desktop_wimp_event, err: T_desktop_wimp_error }, names: ["timeout-ms"] },
@@ -235,7 +243,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "open-copy", js: "openCopy", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_desktop_wimp_error }, names: ["data"] },
     ],
     resources: {
-      "window": { key: "ossys:desktop/wimp@0.41.0#window", methods: [
+      "window": { key: "ossys:desktop/wimp@0.42.0#window", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "set-title", js: "setTitle", params: ["string"], result: null, names: ["title"] },
         { name: "terminal", js: "terminal", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_desktop_wimp_error }, names: [] },
@@ -301,7 +309,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "grab-pointer", js: "grabPointer", params: ["bool"], result: "bool", names: ["grab"] },
         { name: "close", js: "close", params: [], result: null, names: [] },
       ] },
-      "icon": { key: "ossys:desktop/wimp@0.41.0#icon", methods: [
+      "icon": { key: "ossys:desktop/wimp@0.42.0#icon", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "set-name", js: "setName", params: ["string"], result: null, names: ["name"] },
         { name: "draw", js: "draw", params: ["string"], result: null, names: ["commands"] },
@@ -312,14 +320,15 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "take-back", js: "takeBack", params: [], result: null, names: [] },
         { name: "promise", js: "promise", params: ["u32"], result: null, names: ["batch"] },
       ] },
-      "bar-edit": { key: "ossys:desktop/wimp@0.41.0#bar-edit", methods: [] },
-      "option-watch": { key: "ossys:desktop/wimp@0.41.0#option-watch", methods: [] },
-      "claim": { key: "ossys:desktop/wimp@0.41.0#claim", methods: [] },
-      "help-watch": { key: "ossys:desktop/wimp@0.41.0#help-watch", methods: [] },
-      "clipboard-watch": { key: "ossys:desktop/wimp@0.41.0#clipboard-watch", methods: [] },
-      "transfers": { key: "ossys:desktop/wimp@0.41.0#transfers", methods: [] },
-      "file-choice": { key: "ossys:desktop/wimp@0.41.0#file-choice", methods: [
+      "bar-edit": { key: "ossys:desktop/wimp@0.42.0#bar-edit", methods: [] },
+      "option-watch": { key: "ossys:desktop/wimp@0.42.0#option-watch", methods: [] },
+      "claim": { key: "ossys:desktop/wimp@0.42.0#claim", methods: [] },
+      "help-watch": { key: "ossys:desktop/wimp@0.42.0#help-watch", methods: [] },
+      "clipboard-watch": { key: "ossys:desktop/wimp@0.42.0#clipboard-watch", methods: [] },
+      "transfers": { key: "ossys:desktop/wimp@0.42.0#transfers", methods: [] },
+      "file-choice": { key: "ossys:desktop/wimp@0.42.0#file-choice", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
+        { name: "answer", js: "answer", params: [], result: { k: "result", ok: T_desktop_wimp_file_answer, err: T_desktop_wimp_error }, names: [] },
       ] },
     },
   },

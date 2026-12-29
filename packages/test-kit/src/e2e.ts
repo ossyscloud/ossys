@@ -73,6 +73,21 @@ export async function typeCommand(page: Page, text: Locator, line: string, timeo
   return now.startsWith(was) ? now.slice(was.length + line.length + 1, now.lastIndexOf("\n") + 1) : "";
 }
 
+/**
+ * Answers the system's file chooser (ADR 0139, 0164) as the program `who` asks with it: a path typed in the field for a name
+ * (saving) or for a path (opening), and Return. `before` is done with its window first (a type picked, a tick set).
+ */
+export async function chooseFile(page: Page, who: string, path: string, before?: (chooser: Locator) => Promise<void>): Promise<void> {
+  const chooser = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: new RegExp(`^${who} asks `, "i") }) });
+  await expect(chooser).toBeVisible({ timeout: 60_000 });
+  await before?.(chooser);
+  const saving = await chooser.locator('.toolbar input[data-name="name"]').count();
+  const field = chooser.locator(`.toolbar input[data-name="${saving ? "name" : "path"}"]`);
+  await field.fill(path);
+  await field.press("Enter");
+  await expect(chooser).toHaveCount(0, { timeout: 30_000 });
+}
+
 /** Picks `text` from a choice field's pop-up menu, the desktop's own: opens it with a click, then clicks the entry,
     and puts the pointer back on the field (where the entry was, a link under it would show in a status line). */
 export async function pickFrom(field: Locator, text: string): Promise<void> {

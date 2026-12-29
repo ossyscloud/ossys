@@ -353,7 +353,7 @@ test("a program asks for a file: the system's chooser names it and gives it what
   test.setTimeout(150_000);
   await boot(page);
   const term = await openTerminal(page);
-  await sh(page, term, "mkdir -p /home/Docs && echo one > /home/Docs/a.txt && echo two > /home/Docs/b.md && echo three > /home/c.txt");
+  await sh(page, term, "mkdir -p /home/Docs && echo one > /home/Docs/a.txt && echo two > /home/Docs/b.md && echo three > /home/c.txt && echo four > /home/Docs/x.bin");
   const chooser = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^choosetest asks for a file$/ }) });
   const ask = async (args: string) => {
     await term.locator(".title").click();
@@ -384,6 +384,37 @@ test("a program asks for a file: the system's chooser names it and gives it what
   await page.keyboard.press("Escape");
   await expect(chooser).toHaveCount(0);
   await expect(textOf(term)).toContainText("chosen 0", { timeout: 20_000 });
+  // Saving (ask-file, ADR 0164): a name, a new directory, a type, the program's questions and buttons, and a question before replacing.
+  const saver = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^choosetest asks where to save a file$/ }) });
+  const askSave = async () => {
+    await term.locator(".title").click();
+    await page.keyboard.insertText("/bin/posix/choosetest save /home/Docs new.txt");
+    await page.keyboard.press("Enter");
+    await expect(saver).toBeVisible({ timeout: 30_000 });
+  };
+  await askSave();
+  const name = saver.locator('.toolbar input[data-name="name"]');
+  await expect(name).toHaveValue("new.txt");
+  await expect(name).toBeFocused();
+  await expect(item(saver, "x.bin")).toBeVisible();
+  await pickFrom(saver.locator('.toolbar select[data-name="types"]'), "Notes");
+  await expect(item(saver, "x.bin")).toHaveCount(0);
+  await saver.locator(".toolbar label", { hasText: "Backup" }).locator("input").check();
+  await pickFrom(saver.locator('.toolbar select[data-name="q1"]'), "Latin-1");
+  await item(saver, "a.txt").click();
+  await expect(name).toHaveValue("a.txt");
+  await saver.locator(".toolbar button", { hasText: /^Save$/ }).click();
+  await expect(box(page).locator("p")).toHaveText("'a.txt' already exists in /home/Docs. Replace it?");
+  await box(page).locator("button", { hasText: "Cancel" }).click();
+  await saver.locator(".toolbar button", { hasText: "New directory..." }).click();
+  await box(page).locator("input").fill("Kept");
+  await box(page).locator("button", { hasText: "Create" }).click();
+  await expect(saver.locator('.toolbar input[data-name="path"]')).toHaveValue("/home/Docs/Kept");
+  await saver.locator(".toolbar button", { hasText: "Save a copy" }).click();
+  await expect(saver).toHaveCount(0);
+  await expect(textOf(term)).toContainText("chosen 1 /home/Docs/Kept/a.txt", { timeout: 20_000 });
+  await expect(textOf(term)).toContainText("button 1 filter 1 values on,Latin-1");
+  await expect(textOf(term)).toContainText("written");
 });
 
 // ---- Apps, !Edit and saving by dragging ---------------------------------------------

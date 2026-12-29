@@ -2537,6 +2537,11 @@ export class Desktop {
       bar.addEventListener("auxclick", (event) => { if (event.button === 1) menu(event); });
     }
     bar.replaceChildren(...controls.map((c) => this.#control(id, c, true)));
+    // (A field with the option `focus` takes the keyboard as it is made, if its window has it, a file's name selected up to
+    // its extension: the file chooser's, to save as.)
+    const first = controls.find((c) => c.kind === "field" && c.options[0] === "focus");
+    const field = first && this.#focused === id ? [...bar.querySelectorAll("input")].find((i) => i.dataset.name === first.name) : undefined;
+    if (field) { field.focus(); field.setSelectionRange(0, field.value.lastIndexOf(".") > 0 ? field.value.lastIndexOf(".") : field.value.length); }
     // (Its rows wrap; a control wider than the window widens the window, once it is laid out.)
     requestAnimationFrame(() => this.#holdLeast(id));
   }

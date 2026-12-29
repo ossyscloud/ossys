@@ -2,7 +2,7 @@
 // each, and a queue of events per owner. The screen (the page) draws them and does the moving,
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
-import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFormOptions, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
@@ -30,6 +30,8 @@ export const webAddress = (url: string): string | null => {
 };
 
 const NOTHING: DesktopEvent = { kind: "none", target: 0, button: 0, index: -1, text: "", shift: false, x: 0, y: 0 };
+/** Text from a program that is to be one line of an event's. */
+const oneLine = (t: string) => t.replace(/[\n\r\t]/g, " ");
 const event = (kind: DesktopEvent["kind"], target: number, more: Partial<DesktopEvent> = {}): DesktopEvent => ({ ...NOTHING, kind, target, ...more });
 
 /** What raw input says about an event, beside it in the queue. */
@@ -135,8 +137,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.47.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.41.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.48.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.42.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -1372,14 +1374,42 @@ export default {
      * of the asker (what the user chooses is lent to its tree, as a drop is: ADR 0136), and the chooser it went to: the
      * pinboard's owner, the Filer. Nothing is kept or done here for a desktop on which nothing asks.
      */
-    interface Choice { number: number; owner: number; chooser: number; confined?: Caller["confined"]; id(): number; drop(): void }
+    interface Choice { number: number; owner: number; chooser: number; text: string; confined?: Caller["confined"]; ask?: DesktopFileAsk; answered?: DesktopFileAnswer; id(): number; answer(): Result<DesktopFileAnswer, DesktopError>; drop(): void }
     const choices = new Map<number, Choice>();
+    /** Every handle to one, over or not, for a suspend: what is held is kept (wimp-checkpoint.ts). */
+    const choiceHandles = new WeakSet<object>();
     let choiceNumber = 1;
+    const makeChoice = (c: Pick<Choice, "number" | "owner" | "chooser" | "text"> & Partial<Pick<Choice, "confined" | "ask" | "answered">>): Choice => {
+      const choice: Choice = { ...c, id: () => choice.number,
+        answer: () => (choice.answered ? ok(choice.answered) : err("invalid")),
+        drop() { if (choices.get(choice.number) === choice) { choices.delete(choice.number); post(choice.chooser, event("file-choice-asked", choice.number, { index: 1 })); } } };
+      choiceHandles.add(choice);
+      return choice;
+    };
+    const pinboardOwner = () => [...windows.values()].find((w) => w.open && w.kind === "pinboard")?.owner;
     /** A request over: its asker told what was chosen (nothing: cancelled), what is chosen lent to it first if it is confined. */
     const endChoice = (c: Choice, paths: string[]) => {
       if (!choices.delete(c.number)) return;
       if (c.confined) for (const p of paths) { const path = splitAbsolute(p); if (path?.length) lend(c.confined, path, true, c.owner); }
       post(c.owner, event("file-chosen", c.number, { text: paths.join("\n"), index: paths.length }));
+    };
+    /**
+     * A request handed to the chooser, which is the Filer's: the pinboard's owner, the Filer service's process (or a
+     * module). `flags` and `types` as file-choice-asked's lines have them; `ask`: all of it, for an ask-file.
+     */
+    const askChooser = async (o: { title: string; start: string }, types: string, flags: string, caller: Caller, ask?: DesktopFileAsk): Promise<Result<Choice, DesktopError>> => {
+      const owner = who(caller);
+      const chooser = pinboardOwner();
+      if (chooser === undefined || (chooser >= 0 && !(await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === chooser))) return err("invalid");
+      // (Named by the kernel's account of the asker, as its windows' mark is: never its own word.)
+      const mark = await markFor(caller);
+      const open = [...choices.values()].find((c) => c.owner === owner);
+      if (open) { post(open.chooser, event("file-choice-asked", open.number, { index: 2 })); return err("invalid"); }
+      const name = mark.personality ? `${mark.task} (${mark.personality})` : mark.task || caller.name;
+      const c = makeChoice({ number: choiceNumber++, owner, chooser, text: [oneLine(name), oneLine(o.title), oneLine(o.start), types, flags].join("\n"), ...(caller.confined ? { confined: caller.confined } : {}), ...(ask ? { ask } : {}) });
+      choices.set(c.number, c);
+      post(chooser, event("file-choice-asked", c.number, { index: 0, text: c.text }));
+      return ok(c);
     };
     /** The chooser has gone (the Filer's pinboard went with its process): what it was asked is cancelled. */
     const chooserGone = (chooser: number) => { for (const c of [...choices.values()]) if (c.chooser === chooser) endChoice(c, []); };
@@ -2079,7 +2109,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.41.0": {
+        "ossys:desktop/wimp@0.42.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -2557,24 +2587,32 @@ export default {
           },
           async chooseFile(o, caller) {
             if (!display) return err("no-display");
-            const owner = who(caller);
             // (A start that is not absolute, or that would make the request's lines more than they are, is refused.)
-            const line = (t: string) => t.replace(/[\n\r\t]/g, " ");
             if ((o.start && !o.start.startsWith("/")) || o.types.some((t) => !/^[A-Za-z0-9_+-]{1,16}$/.test(t))) return err("invalid");
-            // The chooser is the Filer's: the pinboard's owner, which is the Filer service's process (or a module).
-            const chooser = [...windows.values()].find((w) => w.open && w.kind === "pinboard")?.owner;
-            if (chooser === undefined || (chooser >= 0 && !(await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === chooser))) return err("invalid");
-            // (Named by the kernel's account of the asker, as its windows' mark is: never its own word.)
-            const mark = await markFor(caller);
-            const open = [...choices.values()].find((c) => c.owner === owner);
-            if (open) { post(open.chooser, event("file-choice-asked", open.number, { index: 2 })); return err("invalid"); }
-            const c: Choice = { number: choiceNumber++, owner, chooser, ...(caller.confined ? { confined: caller.confined } : {}), id: () => c.number,
-              drop() { if (choices.has(c.number)) { choices.delete(c.number); post(c.chooser, event("file-choice-asked", c.number, { index: 1 })); } } };
-            choices.set(c.number, c);
-            const name = mark.personality ? `${mark.task} (${mark.personality})` : mark.task || caller.name;
-            const flags = [o.several ? "several" : "", o.directory ? "directory" : ""].filter(Boolean).join(" ");
-            post(chooser, event("file-choice-asked", c.number, { index: 0, text: [line(name), line(o.title), line(o.start), o.types.map((t) => t.toLowerCase()).join(","), flags].join("\n") }));
-            return ok(c);
+            return askChooser(o, o.types.map((t) => t.toLowerCase()).join(","), [o.several ? "several" : "", o.directory ? "directory" : ""].filter(Boolean).join(" "), caller);
+          },
+          async askFile(o, caller) {
+            if (!display) return err("no-display");
+            const long = (t: string, most: number) => t.length > most;
+            if ((o.start && !o.start.startsWith("/")) || o.name.includes("/") || long(o.name, 255) || o.filters.length > 512 || o.questions.length > 16 || o.buttons.length > 4
+              || (o.filters.length > 0 && o.filter >= o.filters.length) || o.filters.some((f) => f.patterns.length > 512 || f.patterns.some((p) => !p || long(p, 128)))
+              || o.questions.some((q) => q.options.length > 1024)) return err("invalid");
+            // (Every word of the program's is one line, and no longer than a control has room for: they are shown in the system's window.)
+            const word = (t: string) => oneLine(t).slice(0, 80);
+            const ask: DesktopFileAsk = { ...o, title: oneLine(o.title).slice(0, 200), name: oneLine(o.name), filters: o.filters.map((f) => ({ ...f, name: word(f.name) })), buttons: o.buttons.map(word), more: word(o.more),
+              questions: o.questions.map((q) => ({ label: word(q.label), options: q.options.map(word), value: word(q.value) })) };
+            return askChooser(ask, "", "asked", caller, ask);
+          },
+          fileAsked(number, caller) {
+            const c = choices.get(number);
+            return c?.ask && c.chooser === who(caller) ? ok(c.ask) : err("invalid");
+          },
+          answerFileAsk(number, paths, answer, caller) {
+            const c = choices.get(number);
+            if (!c?.ask || c.chooser !== who(caller) || paths.some((p) => !p.startsWith("/") || p.includes("\n"))) return err("invalid");
+            c.answered = answer;
+            endChoice(c, paths);
+            return ok(undefined);
           },
           answerFileChoice(number, paths, caller) {
             const c = choices.get(number);
@@ -2885,6 +2923,15 @@ export default {
         makeWindow: (owner, n) => { sessionId = Math.max(sessionId, n + 1); unmarked.add(owner); return new Window(owner, n); },
         makeIcon: (owner, n) => { sessionId = Math.max(sessionId, n + 1); return new Icon(owner, n); },
         reserve: (n) => { sessionId = Math.max(sessionId, n + 1); },
+        isChoice: (rep): rep is Choice => choiceHandles.has(rep), choices,
+        makeChoice: (d) => { choiceNumber = Math.max(choiceNumber, d.number + 1); return makeChoice({ ...d, chooser: 0 } as Choice); },
+        // (The Filer's window for it went with the desktop: it is asked anew, as the request was; with no Filer, it is cancelled.)
+        askAgain: (c) => {
+          const chooser = pinboardOwner();
+          if (chooser === undefined) return endChoice(c as Choice, []);
+          (c as Choice).chooser = chooser;
+          post(chooser, event("file-choice-asked", c.number, { index: 0, text: c.text }));
+        },
         watches: { options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, transfers: transferers },
         makeWatch: (set, owner, d) => {
           const into = ({ options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, transfers: transferers } as Record<string, Set<{ owner: number; drop(): void }>>)[set]!;

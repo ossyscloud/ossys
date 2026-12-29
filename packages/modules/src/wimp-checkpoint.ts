@@ -5,12 +5,14 @@
 // Its pixel surfaces' windows too: the personality makes the surfaces again under their tokens as the
 // thawed program starts, and each window is attached to its own again, and the pointer grabbed again if it was.
 // Its use of saves handed over through a pipe (use-transfers) is kept; a transfer under way is not.
+// A request to the file chooser that is open is asked of the Filer again, its chooser as it first was.
 // A terminal window of its own, an icon handed to it, a drag in progress are not kept: such a program is started again.
 import type { CheckpointPart, DisplayPort } from "@ossys/kernel";
 
 interface Watch { owner: number; names?: string[]; types?: string[]; send?: boolean; receive?: boolean; drop(): void }
 interface Win { number: number; owner: number; open: boolean; tty: unknown; surface: boolean; surfaceToken: number; raw: boolean; kind: string }
 interface Ico { number: number; owner: number; giver: number | null }
+interface Choice { number: number; owner: number; text: string; confined?: unknown; ask?: unknown; answered?: unknown }
 type Queue = { events: unknown[]; wake: (() => void) | null };
 
 /** What the Wimp lends its part: its tables, and how its objects are made. */
@@ -29,6 +31,11 @@ export interface WimpInside {
   /** The sets of watches a process may hold, by name; and one made again in a set (its `drop` as the Wimp's own). */
   watches: Record<string, Set<Watch>>;
   makeWatch(set: string, owner: number, data: { names?: string[]; types?: string[]; send?: boolean; receive?: boolean }): Watch;
+  /** Requests to the file chooser: whether a handle is one, those open, one made again (not yet among those open), and one asked of the Filer again. */
+  isChoice(rep: object): rep is Choice;
+  choices: Map<number, Choice>;
+  makeChoice(d: Choice): Choice;
+  askAgain(c: Choice): void;
   /** What the page said of each window and icon kept (set by the suspend, from the page's answer). */
   pages: Map<number, unknown>;
   /** Processes that were given text typed into a secret field (a password, a bucket's key): not kept exactly. */
@@ -49,6 +56,9 @@ export function wimpPart(w: WimpInside): CheckpointPart {
   const described = new Map<number, Record<string, unknown>>();
   // Windows made again that showed a pixel surface: attached to it once their programs are thawed (restore).
   const attach: { win: Win; grabbed: boolean }[] = [];
+  // Requests to the file chooser that were open, made again: asked again then too. `asking`: a suspend described one.
+  const again: Choice[] = [];
+  let asking = false;
   return {
     describe(rep) {
       if (w.isWindow(rep)) {
@@ -67,6 +77,11 @@ export function wimpPart(w: WimpInside): CheckpointPart {
         described.set(rep.number, d);
         return d;
       }
+      if (w.isChoice(rep)) {
+        const open = w.choices.get(rep.number) === rep;
+        asking ||= open;
+        return { what: "choice", owner: rep.owner, number: rep.number, text: rep.text, open, ...(rep.ask ? { ask: rep.ask } : {}), ...(rep.answered ? { answered: rep.answered } : {}) };
+      }
       for (const [name, set] of Object.entries(w.watches)) {
         if (!set.has(rep as Watch)) continue;
         const x = rep as Watch;
@@ -80,6 +95,8 @@ export function wimpPart(w: WimpInside): CheckpointPart {
       if ((w.isWindow(rep) || w.isIcon(rep)) && w.secretTyped.has(rep.owner)) return "it was given a secret typed in one of its windows (a key or a password), which a snapshot does not keep";
       if (w.isWindow(rep)) return !rep.open ? "it holds a window it has closed" : rep.tty ? "it has a terminal window of its own" : "";
       if (w.isIcon(rep)) return rep.giver !== null ? "it holds an icon another program handed it" : !w.icons.has(rep.number) ? "it holds an icon it has removed" : "";
+      // (What a confined program chooses is lent to its tree, which a thaw does not make again.)
+      if (w.isChoice(rep) && rep.confined) return "it asked for a file with the system's file chooser, confined";
       return "";
     },
     reserve(data) {
@@ -88,6 +105,13 @@ export function wimpPart(w: WimpInside): CheckpointPart {
     remake(data) {
       const d = data as { what: string; n: number; owner: number; fields: Record<string, unknown>; page?: unknown; set?: string; names?: string[]; types?: string[]; send?: boolean; receive?: boolean; grabbed?: true };
       if (d.what === "watch") return w.makeWatch(d.set!, d.owner, d);
+      if (d.what === "choice") {
+        const { number, owner, text, open, ask, answered } = data as Choice & { open: boolean };
+        if (open && w.choices.has(number)) throw new Error(`file choice ${number} is in use`);
+        const c = w.makeChoice({ number, owner, text, ...(ask ? { ask } : {}), ...(answered ? { answered } : {}) });
+        if (open) { w.choices.set(number, c); again.push(c); }
+        return c;
+      }
       if (d.what === "icon") {
         if (w.icons.has(d.n)) throw new Error(`icon ${d.n} is in use`);
         const icon = Object.assign(w.makeIcon(d.owner, d.n), d.fields);
@@ -108,7 +132,8 @@ export function wimpPart(w: WimpInside): CheckpointPart {
       // (The page's half of each window and icon described, now that the page has given it.)
       for (const [n, d] of described) if (w.pages.has(n)) d.page = w.pages.get(n);
       // (Kept whenever windows were, so that restore is called for their surfaces.)
-      const some = [...described.values()].some((d) => d.what === "window");
+      const some = asking || [...described.values()].some((d) => d.what === "window");
+      asking = false;
       described.clear();
       const queues: [number, unknown[]][] = [];
       for (const pid of pids) {
@@ -124,6 +149,7 @@ export function wimpPart(w: WimpInside): CheckpointPart {
         w.display?.send({ type: "surface-attach", id: win.number, owner: win.owner, token: win.surfaceToken, later: true });
         if (grabbed) w.grab(win);
       }
+      for (const c of again.splice(0)) if (pids.has(c.owner) && w.choices.get(c.number) === c) w.askAgain(c);
       for (const [pid, events] of (data as { queues: [number, unknown[]][] } | null)?.queues ?? []) {
         if (!pids.has(pid)) continue;
         const q = w.queue(pid);

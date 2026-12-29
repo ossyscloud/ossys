@@ -19,7 +19,7 @@
 // What is here is only what saves writing: wimp() is the whole interface.
 import * as native from "../native.ts";
 import * as ossys from "./ossys.ts";
-import type { DesktopControl, DesktopEvent, DesktopFileChoice, DesktopIcon, DesktopInputEvent, DesktopMenuEntry, DesktopRow, DesktopWimp, DesktopWindow } from "./abi.ts";
+import type { DesktopControl, DesktopEvent, DesktopFileAsk, DesktopFileChoice, DesktopIcon, DesktopInputEvent, DesktopMenuEntry, DesktopRow, DesktopWimp, DesktopWindow } from "./abi.ts";
 
 let service: DesktopWimp | undefined;
 /** The Wimp's interface itself, looked up when first wanted. */
@@ -63,6 +63,12 @@ export const createBox = (title: string, message: string, field?: string, button
  */
 export const chooseFile = (title = "", start = "", types: string[] = [], several = false, directory = false): DesktopFileChoice =>
   wimp().chooseFile({ title, start, types, several, directory });
+/**
+ * As chooseFile, with all a program's own file dialog has (ADR 0164): a place to save (kind "save"), types to pull down, questions
+ * and buttons beside the file. After the file-chosen event, answer() on the handle gives what the user left them at.
+ */
+export const askFile = (ask: Partial<DesktopFileAsk>): DesktopFileChoice =>
+  wimp().askFile({ title: "", start: "", kind: "open", name: "", filters: [], filter: 0, questions: [], buttons: [], more: "", replace: true, hidden: false, ...ask });
 
 const control = (c: Partial<DesktopControl> & { kind: DesktopControl["kind"] }): DesktopControl =>
   ({ kind: c.kind, name: c.name ?? "", label: c.label ?? "", value: String(c.value ?? ""), options: (c.options ?? []).map(String) });
