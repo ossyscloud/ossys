@@ -23,6 +23,7 @@ Not yet released. This section is not shown on the public page.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
+- Text copied outside OSSys can be pasted, with the keys that paste, in every program that draws its own window: WebDog's address bar, the GTK applications, xterm.
 - First support for phones: windows fill the screen one at a time, a finger scrolls the Terminal, and a row of keys gives it and Edit Esc, Tab, Ctrl and arrows. Title bars and menus are larger wherever the main pointer is a finger. Hold for the menu, in every window; hold, then drag to move files or select text; a drag scrolls WebDog too. OSSys can go on the home screen, can keep your session as you leave it (Configure ▸ Checkpointing), and says so at the next start if the phone ended it. See "OSSys on a phone" in Apps ▸ Docs.
 - A browser closed at the very end of a checkpoint no longer spoils the session kept in Dropbox or other cloud storage.
 - An urgent notification stays until you click it.
@@ -31,6 +32,8 @@ Not yet released. This section is not shown on the public page.
 - A help page says what confining a program does, and what it does not: it can still read and change your files in /home, and use the network.
 - Videos in WebDog no longer stay blank where the network relay allows few connections.
 - WebDog shows a page while it is still loading, in place of a white window.
+- WebDog finds the pages you have visited again as you type in the address bar, by their address or title. They are kept in your home directory, for 90 days at most; the menu button in the address bar clears them or stops them being kept.
+- WebDog keeps its cookies from one run to the next, which it never did before.
 - YouTube's own pages work in WebDog, signed out: the home page, searching, channels, and a video's page with its description, comments and the list of others, with YouTube's embedded player in it. The page with the player alone is still there (`video_player_page` in WebDog's choices opens videos in it).
 
 ## 1.5 (28 to 29 December 2026)

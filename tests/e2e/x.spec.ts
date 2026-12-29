@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { typeCommand } from "./shell";
+import { copyOutside } from "@ossys/test-kit/e2e";
 
 // X on the desktop. Rootless: X programs started in a
 // Terminal with no xstart (the X service starts on the first connection) are desktop windows of their own;
@@ -161,6 +162,16 @@ test("rootless X: the clipboard is the desktop's: pasted in xterm, and xterm's s
     await term.locator(".titlebar .title").click();
     return sh(page, term, "cat /tmp/pasted 2>&1");
   }, { timeout: 40_000 }).toBe("From-the-desktop\n");
+
+  // Copied outside OSSys, and pasted by the key: the page hears of the text only then, and the X server's clipboard has
+  // it before xterm has the key (once is enough).
+  await copyOutside(page, "echo From-outside >/tmp/pasted; ");
+  await page.mouse.click(box.x + 40, box.y + 30);
+  await page.keyboard.press("Shift+Insert");
+  await page.waitForTimeout(1000);
+  await typeKeys(page, "\n");
+  await term.locator(".titlebar .title").click();
+  await expect.poll(() => sh(page, term, "cat /tmp/pasted 2>&1"), { timeout: 10_000 }).toBe("From-outside\n");
 
   // A word double-clicked in xterm (its selection, CLIPBOARD here) is on the desktop's clipboard. xterm's
   // font is 6 by 13 with a border of 2: after Ctrl-L the echoed word is the second line, from the left.

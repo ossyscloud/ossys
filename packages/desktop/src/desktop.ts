@@ -1200,7 +1200,7 @@ export class Desktop {
     // browser would not let a program's own copy into its clipboard.
     const copied = (event: Event) => {
       const t = event.target;
-      const text = t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement ? t.value.slice(t.selectionStart ?? 0, t.selectionEnd ?? 0) : "";
+      const text = t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement ? t.value.slice(t.selectionStart ?? 0, t.selectionEnd ?? 0) : getSelection()?.toString() ?? "";
       if (!text) return;
       this.#clip = text;
       this.#clipOurs = false;
@@ -3384,6 +3384,17 @@ export class Desktop {
     else this.#focus(id);
   }
 
+  /**
+   * The browser's clipboard, as the user pastes in a window that draws itself: text copied outside OSSys becomes the
+   * desktop's, where the window's program looks for it. (Not while the browser has yet to be given the desktop's own.)
+   */
+  #copiedOutside(pasted: string): void {
+    const text = pasted.replace(/\r\n/g, "\n");
+    if (this.#clipOurs || text === this.#clip) return;
+    this.#clip = text;
+    this.#send({ type: "clipboard", text });
+  }
+
   /** Text the page itself copied (a terminal's selection): onto the clipboard every program shares, and the browser's. */
   #copied(text: string): void {
     if (!text) return;
@@ -3632,6 +3643,7 @@ export class Desktop {
       hidden: () => el.hidden === true || el.classList.contains("tab-hidden") || el.classList.contains("off-workspace") || document.body.dataset.view !== "desktop" || document.hidden,
       takesFocus: () => !how.popup,
       scrolls: () => this.#extents.get(id)?.on === true,
+      pasted: (text) => this.#copiedOutside(text),
       layer: () => this.#windows,
     });
     this.#live.set(id, live);
