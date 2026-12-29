@@ -2146,6 +2146,101 @@ export interface KernelEventsImpl {
   publish(topic: string, payload: Uint8Array, caller: Caller): MaybePromise<boolean>;
 }
 
+// ---- ossys:model/types@0.1.0 ---------------------------------------------------------
+
+/** Where the model is. */
+export type ModelProvider = "none" | "openai" | "anthropic" | "openrouter" | "compatible" | "inside";
+const T_model_types_provider: TypeDesc = { k: "enum", cases: ["none", "openai", "anthropic", "openrouter", "compatible", "inside"], name: "provider" };
+
+/** Why nothing was asked, or no answer came. */
+export type ModelFailure = "off" | "no-key" | "unreadable" | "unreachable" | "needs-helper" | "redirected" | "network-off" | "too-large" | "timed-out" | "intr";
+const T_model_types_failure: TypeDesc = { k: "enum", cases: ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"], name: "failure" };
+
+/** What is set. Never the key. */
+export interface ModelSettings {
+  provider: ModelProvider;
+  address: string;
+  model: string;
+  hasKey: boolean;
+  dailyLimit: number;
+}
+const T_model_types_settings: TypeDesc = { k: "record", fields: [["provider", T_model_types_provider], ["address", "string"], ["model", "string"], ["hasKey", "bool"], ["dailyLimit", "u32"]], name: "settings" };
+
+/** An answer: its status, and its body as it comes. */
+export interface ModelReply {
+  status: number;
+  retryAfter: number;
+  body: ModelAnswer;
+}
+const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.1.0#answer" }]], name: "reply" };
+
+export interface ModelAnswer extends Handle {
+  /** Up to `len` bytes (at most 256 KiB), as they arrive. An empty list is the end. The key, should the server have written it back, is replaced by "[key]". */
+  read(len: number): Result<Uint8Array, ModelFailure>;
+  readAsync(len: number): Promise<Result<Uint8Array, ModelFailure>>;
+}
+export interface ModelAnswerImpl {
+  /** Up to `len` bytes (at most 256 KiB), as they arrive. An empty list is the end. The key, should the server have written it back, is replaced by "[key]". */
+  read(len: number, caller: Caller): MaybePromise<Result<Uint8Array, ModelFailure>>;
+  /** Called when the last handle to this object is closed. */
+  drop?(): MaybePromise<void>;
+}
+
+/** The language model Angus talks to (ADR 0170): where it is asked, by which key, and the asking itself, the Net module's. Two interfaces, since a grant goes by an interface's name: `keeper` for the program that sets it (/apps/!Configure), `asker` for the one that asks (/apps/Utilities/!Angus). Both are privileged, granted by path as the kernel found the program it loaded (ADR 0115). Neither gives the key back, or says anything of it but that there is one: it is kept sealed in this browser alone (Log out forgets it) and added, by the module, to requests to the address it was set with and to no other. Nothing is asked of any provider, and none of the code is loaded, until one of the two is first called. */
+export interface ModelTypes extends Handle {
+
+}
+export interface ModelTypesImpl {
+
+}
+
+// ---- ossys:model/keeper@0.1.0 --------------------------------------------------------
+
+/** For the program that sets the model: /apps/!Configure alone. */
+export interface ModelKeeper extends Handle {
+  status(): ModelSettings;
+  statusAsync(): Promise<ModelSettings>;
+  /** Sets where the model is. `address` is used only for `compatible`; the others' are the module's own. A key is kept with the address it is set with: a new address (another provider is one) forgets the key there was, whatever else is given. `key`: the new one, or empty to leave what there is. An error says what is wrong, and changes nothing. */
+  set(provider: ModelProvider, address: string, model: string, dailyLimit: number, key: Uint8Array): Result<void, string>;
+  setAsync(provider: ModelProvider, address: string, model: string, dailyLimit: number, key: Uint8Array): Promise<Result<void, string>>;
+  /** Forgets everything set, the key first. */
+  forget(): void;
+  forgetAsync(): Promise<void>;
+  /** The provider's own list of its models, as it gives it (JSON). */
+  models(): Result<ModelReply, ModelFailure>;
+  modelsAsync(): Promise<Result<ModelReply, ModelFailure>>;
+  /** A question of the module's own ("Say OK."), as `asker.ask` asks one, to see that the address, the key and the model go together. It costs a few tokens. */
+  test(): Result<ModelReply, ModelFailure>;
+  testAsync(): Promise<Result<ModelReply, ModelFailure>>;
+}
+export interface ModelKeeperImpl {
+  status(caller: Caller): MaybePromise<ModelSettings>;
+  /** Sets where the model is. `address` is used only for `compatible`; the others' are the module's own. A key is kept with the address it is set with: a new address (another provider is one) forgets the key there was, whatever else is given. `key`: the new one, or empty to leave what there is. An error says what is wrong, and changes nothing. */
+  set(provider: ModelProvider, address: string, model: string, dailyLimit: number, key: Uint8Array, caller: Caller): MaybePromise<Result<void, string>>;
+  /** Forgets everything set, the key first. */
+  forget(caller: Caller): MaybePromise<void>;
+  /** The provider's own list of its models, as it gives it (JSON). */
+  models(caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
+  /** A question of the module's own ("Say OK."), as `asker.ask` asks one, to see that the address, the key and the model go together. It costs a few tokens. */
+  test(caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
+}
+
+// ---- ossys:model/asker@0.1.0 ---------------------------------------------------------
+
+/** For the program that asks: /apps/Utilities/!Angus alone. */
+export interface ModelAsker extends Handle {
+  status(): ModelSettings;
+  statusAsync(): Promise<ModelSettings>;
+  /** Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the caller's. */
+  ask(body: Uint8Array): Result<ModelReply, ModelFailure>;
+  askAsync(body: Uint8Array): Promise<Result<ModelReply, ModelFailure>>;
+}
+export interface ModelAskerImpl {
+  status(caller: Caller): MaybePromise<ModelSettings>;
+  /** Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the caller's. */
+  ask(body: Uint8Array, caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
+}
+
 // ---- ossys:net/network@0.5.0 ---------------------------------------------------------
 
 /** What went wrong, as the POSIX error a program would see (in brackets). */
@@ -3728,6 +3823,36 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
+  "ossys:model/types@0.1.0": {
+    id: "ossys:model/types@0.1.0",
+    funcs: [],
+    resources: {
+      "answer": { key: "ossys:model/types@0.1.0#answer", methods: [
+        { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_model_types_failure }, names: ["len"] },
+      ] },
+    },
+  },
+  "ossys:model/keeper@0.1.0": {
+    id: "ossys:model/keeper@0.1.0",
+    funcs: [
+      { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
+      { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
+      { name: "forget", js: "forget", params: [], result: null, names: [] },
+      { name: "models", js: "models", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
+      { name: "test", js: "test", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
+    ],
+    resources: {
+    },
+  },
+  "ossys:model/asker@0.1.0": {
+    id: "ossys:model/asker@0.1.0",
+    funcs: [
+      { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
+      { name: "ask", js: "ask", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: ["body"] },
+    ],
+    resources: {
+    },
+  },
   "ossys:net/network@0.5.0": {
     id: "ossys:net/network@0.5.0",
     funcs: [
@@ -4137,6 +4262,15 @@ export interface InterfaceMap {
   "ossys:kernel/events@0.5": KernelEvents;
   "ossys:kernel/events@0.6": KernelEvents;
   "ossys:kernel/events@0.7": KernelEvents;
+  "ossys:model/types@0.1.0": ModelTypes;
+  "ossys:model/types@0.0": ModelTypes;
+  "ossys:model/types@0.1": ModelTypes;
+  "ossys:model/keeper@0.1.0": ModelKeeper;
+  "ossys:model/keeper@0.0": ModelKeeper;
+  "ossys:model/keeper@0.1": ModelKeeper;
+  "ossys:model/asker@0.1.0": ModelAsker;
+  "ossys:model/asker@0.0": ModelAsker;
+  "ossys:model/asker@0.1": ModelAsker;
   "ossys:net/network@0.5.0": NetNetwork;
   "ossys:net/network@0.0": NetNetwork;
   "ossys:net/network@0.1": NetNetwork;
@@ -4246,6 +4380,9 @@ export interface ImplMap {
   "ossys:kernel/process@0.7.0": KernelProcessImpl;
   "ossys:kernel/modules@0.7.0": KernelModulesImpl;
   "ossys:kernel/events@0.7.0": KernelEventsImpl;
+  "ossys:model/types@0.1.0": ModelTypesImpl;
+  "ossys:model/keeper@0.1.0": ModelKeeperImpl;
+  "ossys:model/asker@0.1.0": ModelAskerImpl;
   "ossys:net/network@0.5.0": NetNetworkImpl;
   "ossys:net/local@0.5.0": NetLocalImpl;
   "ossys:system/personalities@0.3.0": SystemPersonalitiesImpl;

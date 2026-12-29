@@ -340,8 +340,8 @@ describe("the Services module", () => {
       const code = await kernel.runCommand(line, { write: async (t) => { out.push(t); } }, caller as never);
       return [code.ok ? code.value : code.error, out.join("")];
     };
-    // *grant and *grants, as the Grants module had them. (The Net module's own come first: its tunnel, Configure's and tunnel's.)
-    const net = "/apps/!Configure  ossys:tunnel/tunnel\n/bin/tunnel  ossys:tunnel/tunnel\n/apps/Internet/!PIA  ossys:tunnel/tunnel\n";
+    // *grant and *grants, as the Grants module had them. (The Net module's own come first: its tunnel, Configure's and tunnel's, and Angus's model.)
+    const net = "/apps/!Configure  ossys:tunnel/tunnel\n/apps/!Configure  ossys:model/keeper\n/bin/tunnel  ossys:tunnel/tunnel\n/apps/Internet/!PIA  ossys:tunnel/tunnel\n/apps/Utilities/!Angus  ossys:model/asker\n";
     expect(await run("grants")).toEqual([0, net]);
     expect(await run("grant /apps/Utilities/!TaskList ossys:desktop/windows@0.1")).toEqual([0, ""]);
     expect((await run("grant !TaskList ossys:desktop/windows@0.1"))[0]).toBe(1);

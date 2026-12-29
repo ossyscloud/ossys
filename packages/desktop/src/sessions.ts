@@ -365,7 +365,8 @@ export function showSuspended(name: string, gate: { logOut(): void; waiting: num
       const details = card.querySelector(".details")!;
       details.textContent = `Log out? This browser then forgets your storage: its connection to ${to}, the copy of your files kept here and anything not yet sent. Your files there, and this session, stay in your home folder.${n ? ` ${n} change${n === 1 ? "" : "s"} waiting to be sent will be lost.` : ""}`;
       // (A VPN tunnel kept here, its key with it, is forgotten too: said when there is one, as the task manager's question says it.)
-      void tunnelKept().then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets the VPN tunnel set here, with its configuration and private key."; });
+      void keptHere("ossys-tunnel").then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets the VPN tunnel set here, with its configuration and private key."; });
+      void keptHere("ossys-model").then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets the model chosen for Angus, with its key."; });
       buttons.replaceChildren(button("Cancel", "cancel"), button("Log out", "logout-now"));
       card.querySelector<HTMLButtonElement>('[data-do="cancel"]')!.focus();
     } else if (what === "cancel") { root.remove(); showSuspended(name, gate, lost); }
@@ -374,10 +375,10 @@ export function showSuspended(name: string, gate: { logOut(): void; waiting: num
   root.querySelector<HTMLButtonElement>('[data-do="start"]')!.focus();
 }
 
-/** Whether this browser keeps a WireGuard tunnel (the Net module's IndexedDB `ossys-tunnel`, which Log out deletes). */
-async function tunnelKept(): Promise<boolean> {
+/** Whether this browser keeps a WireGuard tunnel, or a model for Angus (the Net module's IndexedDBs `ossys-tunnel` and `ossys-model`, which Log out deletes). */
+async function keptHere(name: string): Promise<boolean> {
   const all = await indexedDB.databases?.().catch(() => null);
-  return !!all?.some((d) => d.name === "ossys-tunnel");
+  return !!all?.some((d) => d.name === name);
 }
 
 /** What the page's chooser needs of the page (boot.ts). */

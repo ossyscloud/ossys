@@ -14,7 +14,8 @@
    ones pays for one TLS handshake); it ends when it has had no request for IDLE_MS, and the next starts it again.
 
    Both ways the connection carries frames: a type (one byte), a length (four bytes, low first) and that many bytes.
-     from the module:  Q "METHOD\nURL\nname: value\n..."   the request (the module has checked the URL and the headers)
+     from the module:  N                                    (first, if at all) a redirect is not followed: it is the answer
+                       Q "METHOD\nURL\nname: value\n..."   the request (the module has checked the URL and the headers)
                        D bytes                              a piece of its body
                        F                                    the body's end: the request is made now
      to the module:    H "status\nURL\nstatus text\nname: value\n..."   the response's head (the last one's, after any
@@ -55,7 +56,7 @@ struct conn {
   size_t body_len, body_cap, head_len, head_cap;
   CURL *easy;
   struct curl_slist *headers;
-  bool asked, started, head_sent, paused, closing, dead;
+  bool stay, asked, started, head_sent, paused, closing, dead;
   char error[CURL_ERROR_SIZE];
 };
 
@@ -221,7 +222,7 @@ static void start(struct conn *c) {
   curl_easy_setopt(e, CURLOPT_ACCEPT_ENCODING, "");
   /* Redirects are followed here, each hop a connection the Net module routes: as a browser follows them (20 at most;
      GET after a 301, 302 or 303, the method and body kept by 307 and 308), and only to http and https. */
-  curl_easy_setopt(e, CURLOPT_FOLLOWLOCATION, CURLFOLLOW_OBEYCODE);
+  if (!c->stay) curl_easy_setopt(e, CURLOPT_FOLLOWLOCATION, CURLFOLLOW_OBEYCODE);
   curl_easy_setopt(e, CURLOPT_MAXREDIRS, 20L);
   curl_easy_setopt(e, CURLOPT_PROTOCOLS_STR, "http,https");
   curl_easy_setopt(e, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
@@ -269,7 +270,8 @@ static void finished(struct conn *c, CURLcode r) {
 
 static void frame(struct conn *c, char type, const unsigned char *data, size_t len) {
   if (c->started) return;
-  if (type == 'Q' && !c->asked) {
+  if (type == 'N' && !c->asked) c->stay = true;
+  else if (type == 'Q' && !c->asked) {
     c->asked = true;
     if (!(c->ask = strndup((const char *)data, len))) c->dead = true;
   } else if (type == 'D' && c->asked) {

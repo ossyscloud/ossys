@@ -1,0 +1,102 @@
+package ossys:model@0.1.0;
+
+/// The language model Angus talks to (ADR 0170): where it is asked, by which key, and the asking itself, the Net
+/// module's. Two interfaces, since a grant goes by an interface's name: `keeper` for the program that sets it
+/// (/apps/!Configure), `asker` for the one that asks (/apps/Utilities/!Angus). Both are privileged, granted by path as
+/// the kernel found the program it loaded (ADR 0115). Neither gives the key back, or says anything of it but that there
+/// is one: it is kept sealed in this browser alone (Log out forgets it) and added, by the module, to requests to the
+/// address it was set with and to no other. Nothing is asked of any provider, and none of the code is loaded, until one
+/// of the two is first called.
+interface types {
+  /// Where the model is.
+  enum provider {
+    /// Nowhere: as shipped. `ask` answers `off`.
+    none,
+    openai,
+    anthropic,
+    openrouter,
+    /// Another address that speaks OpenAI's format (chat completions). https:, or http: to this computer or an address
+    /// of a private network, which only the relay helper on this computer (ossys-netd) reaches.
+    compatible,
+    /// The model that runs inside OSSys (/usr/bin/llama-talk). Nothing goes through this interface: `ask` answers `off`.
+    inside,
+  }
+
+  /// Why nothing was asked, or no answer came.
+  enum failure {
+    /// No provider is set, or the model is inside OSSys.
+    off,
+    /// The provider needs a key and there is none.
+    no-key,
+    /// What is kept in this browser could not be opened: set it again.
+    unreadable,
+    /// The address could not be reached, or does not allow a page of this site to ask it.
+    unreachable,
+    /// It is an address of this computer or a private network, and the relay helper is not there.
+    needs-helper,
+    /// The address answered with a redirect, which is never followed: the key is for that address alone.
+    redirected,
+    /// Networking is off (Configure > Network).
+    network-off,
+    /// The request is larger than a call.
+    too-large,
+    timed-out,
+    intr,
+  }
+
+  /// What is set. Never the key.
+  record settings {
+    provider: provider,
+    /// The address asked, whole up to its version ("https://api.openai.com/v1"); "" with none, or inside.
+    address: string,
+    /// The model's name, as the provider writes it.
+    model: string,
+    /// Whether a key is kept for that address.
+    has-key: bool,
+    /// The most tokens a day Angus may use, by the provider's own count; 0: no limit.
+    daily-limit: u32,
+  }
+
+  /// An answer: its status, and its body as it comes.
+  record reply {
+    status: u16,
+    /// The seconds its Retry-After asked for, where it did and the browser shows it; else 0.
+    retry-after: u32,
+    body: answer,
+  }
+
+  resource answer {
+    /// Up to `len` bytes (at most 256 KiB), as they arrive. An empty list is the end. The key, should the server have
+    /// written it back, is replaced by "[key]".
+    read: func(len: u32) -> result<list<u8>, failure>;
+  }
+}
+
+/// For the program that sets the model: /apps/!Configure alone.
+interface keeper {
+  use types.{provider, settings, failure, reply};
+
+  status: func() -> settings;
+  /// Sets where the model is. `address` is used only for `compatible`; the others' are the module's own. A key is kept
+  /// with the address it is set with: a new address (another provider is one) forgets the key there was, whatever else
+  /// is given. `key`: the new one, or empty to leave what there is. An error says what is wrong, and changes nothing.
+  set: func(provider: provider, address: string, model: string, daily-limit: u32, key: list<u8>) -> result<_, string>;
+  /// Forgets everything set, the key first.
+  forget: func();
+  /// The provider's own list of its models, as it gives it (JSON).
+  models: func() -> result<reply, failure>;
+  /// A question of the module's own ("Say OK."), as `asker.ask` asks one, to see that the address, the key and the model
+  /// go together. It costs a few tokens.
+  test: func() -> result<reply, failure>;
+}
+
+/// For the program that asks: /apps/Utilities/!Angus alone.
+interface asker {
+  use types.{settings, failure, reply};
+
+  status: func() -> settings;
+  /// Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question
+  /// there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the
+  /// caller's.
+  ask: func(body: list<u8>) -> result<reply, failure>;
+}

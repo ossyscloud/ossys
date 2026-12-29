@@ -1,0 +1,59 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "icon": {
+      "class": "Iconbar",
+      "auto": true,
+      "text": "Angus",
+      "sprite": "!angus",
+      "side": "right",
+      "menu": "icon-menu",
+      "event": "main"
+    },
+    "icon-menu": {
+      "class": "Menu",
+      "title": "Angus",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "new",
+          "text": "New conversation",
+          "event": "new"
+        },
+        {
+          "name": "talks",
+          "text": "Conversations...",
+          "event": "talks"
+        },
+        {
+          "name": "configure",
+          "text": "Configure...",
+          "event": "configure"
+        },
+        {
+          "name": "help",
+          "text": "Help",
+          "event": "help"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "event": "quit"
+        }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "Angus",
+      "purpose": "Talk with a language model",
+      "licence": "BSD-3-Clause",
+      "version": "0.1.0",
+      "sprite": "!angus"
+    }
+  }
+}

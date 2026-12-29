@@ -36,6 +36,9 @@
 // A WireGuard tunnel (ossys:tunnel, ADR 0114) carries what is sent to the peer's AllowedIPs, once one is set, and
 // the lookups of names while its configuration names DNS servers: net-tunnel.ts, loaded only then (or at the start,
 // when this browser keeps one). Until then `net.tunnel` is null, and testing it is all it costs.
+//
+// The language model Angus talks to (ossys:model, ADR 0170), its key and its requests, are net-model.ts, loaded at that
+// interface's first call and never before.
 import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type DesktopWimp, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result, type TunnelTunnelStatus } from "@ossys/abi";
 import type { ModuleDefinition, NetPort } from "@ossys/kernel";
 import { Browser, RELAY_NEEDED } from "./net-browser.ts";
@@ -989,8 +992,8 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed: looked up then, ADR 0030.)
-    title: "Net", version: "0.10.0", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.3.0"], grantOnly: ["ossys:tunnel/tunnel@0.3.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36"],
+    title: "Net", version: "0.11.0", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.1.0", "ossys:model/asker@0.1.0"], grantOnly: ["ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.1.0", "ossys:model/asker@0.1.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   async init(ctx, args = "") {
@@ -1084,6 +1087,11 @@ export default {
     let tunnels: ReturnType<typeof import("./net-tunnel.ts")["control"]> | undefined;
     const control = async () => (tunnels ??= (await tunnelCode()).control(net, local, undefined, (...a) => told(...a)));
     for (const program of ["/apps/!Configure", "/bin/tunnel", "/apps/Internet/!PIA"]) ctx.grant?.(program, "ossys:tunnel/tunnel@0.3");
+    // Angus's model: its key set by Configure alone, asked by Angus alone (two interfaces: a grant goes by the name).
+    let models: Promise<ReturnType<typeof import("./net-model.ts")["control"]>> | undefined;
+    const model = () => (models ??= import("./net-model.ts").then((m) => m.control(net, ctx.host.net, (line) => ctx.log(line))));
+    ctx.grant?.("/apps/!Configure", "ossys:model/keeper@0.1");
+    ctx.grant?.("/apps/Utilities/!Angus", "ossys:model/asker@0.1");
     const shut = await keepsTunnel() ? await (await control()).restore() : "";
     // Any program may run /bin/tunnel, so each change of the configuration is said, as the system's, naming where the
     // traffic now goes and which program changed it (as the kernel found it: only a granted one can), and logged.
@@ -1128,6 +1136,13 @@ export default {
           sessionKey: async () => (await control()).sessionKey(), setSession: async (c, caller) => (await control()).setSession(c, caller), endSession: async (caller) => (await control()).endSession(caller),
           session: async () => (await control()).session(), keepTicket: async (t) => (await control()).keepTicket(t), ticket: async () => (await control()).ticket(), setForward: async (p, caller) => (await control()).setForward(p, caller),
         },
+        "ossys:model/keeper@0.1.0": {
+          status: async () => (await model()).status(),
+          set: async (provider, address, name, limit, key) => (await model()).set(provider, address, name, limit, key),
+          forget: async () => (await model()).forget(),
+          models: async (caller) => (await model()).models(caller), test: async (caller) => (await model()).test(caller),
+        },
+        "ossys:model/asker@0.1.0": { status: async () => (await model()).status(), ask: async (body, caller) => (await model()).ask(body, caller) },
         "ossys:net/network@0.5.0": {
           createSocket: async (ipv6, kind) => {
             if (kind === "icmp" && !net.tunnel) {

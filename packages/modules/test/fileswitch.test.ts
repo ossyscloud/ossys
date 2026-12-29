@@ -282,6 +282,8 @@ describe("a confined caller's reach", () => {
     expect([at(linux, "/home/x"), at(linux, "/home/!Boot"), at(linux, "/home/!Boot/!Run"), at(linux, "/home/!BOOT/!Run"), at(linux, "/home/!boot./!Run"), at(linux, "/home/!Bo\u200bot/!Run"), at(linux, "/home/\uff01Boot/x")])
       .toEqual(["rw", "ro", "ro", "ro", "ro", "ro", "ro"]);
     expect([at(linux, "/home/!Boot/snapshots"), at(linux, "/home/!boot/SNAPSHOTS/s/session.json"), at(linux, "/home/!Boot/Recovery/doc"), at(linux, "/etc/passwd")]).toEqual([null, null, null, null]);
+    // (Angus's conversations too, which its unconfined owner reads; and what leads to them cannot be renamed away: ADR 0170.)
+    expect([at(linux, "/home/.local/share/angus"), at(linux, "/home/.Local/share/ANGUS/x.jsonl"), at(undefined as never, "/home/.local/share/angus/x"), at(linux, "/home/.local/share")]).toEqual([null, null, "rw", "ro"]);
     // (A personality's own choices, as its manifest spells them, stay its own; another's, and another spelling, do not.)
     expect([at(riscos, "/home/!Boot/Choices/emulators/RISCOS/x"), at(riscos, "/home/!Boot/Choices/emulators/riscos/x"), at(linux, "/home/!Boot/Choices/emulators/RISCOS/x"), at(riscos, "/home/!Boot/Choices/Boot.json")])
       .toEqual(["rw", "ro", "ro", "ro"]);

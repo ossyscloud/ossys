@@ -1,0 +1,207 @@
+"""The Angus section's pane: which language model answers in !Angus, its key, and the day's limit (ADR 0170).
+
+Nothing here is an option: options may be set by any program. The Net module keeps all of it, behind an interface granted to
+Configure alone (ossys:model/keeper): the key goes in and never comes back, so the pane can only say that there is one.
+What a later version lets Angus do, action by action, belongs in this pane and behind that interface too.
+"""
+
+import json
+import sys
+import textwrap
+import threading
+
+import ossys
+from ossys import wimp
+
+sys.path.insert(1, "/apps/Utilities/!Angus")
+import anguslib  # noqa: E402
+
+CLAIM, WAKE = "angus-configure", "angus:asked"
+PROVIDERS = [("none", "Off"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"),
+             ("compatible", "Another compatible address"), ("inside", "The model inside OSSys")]
+WORDS = dict(PROVIDERS)
+LIMIT = 200_000     # tokens a day, until another number is given
+# (A sentence a line: a form is as wide as its longest.)
+WHERE = {
+    "none": ["Angus is off. Nothing is sent anywhere."],
+    "openai": ["What you write to Angus, with the conversation so far, is sent to OpenAI (api.openai.com).", "It charges your account there."],
+    "anthropic": ["What you write to Angus, with the conversation so far, is sent to Anthropic (api.anthropic.com).", "It charges your account there."],
+    "openrouter": ["What you write to Angus, with the conversation so far, is sent to OpenRouter (openrouter.ai),", "and by it to the company whose model it is. It charges your account there."],
+    "compatible": ["What you write to Angus, with the conversation so far, is sent to the address above.", "The server there must take OpenAI's chat completions.",
+                   "One on this computer (Ollama: http://127.0.0.1:11434/v1) needs the helper ossys-netd running: see Help."],
+    "inside": ["What you write to Angus goes nowhere: the model runs inside OSSys.", "It is small, so expect simple answers.", "Angus asks before it downloads it (1.02 GB, once)."],
+}
+
+
+def lines(name, texts):
+    return [{"kind": "label", "name": f"{name}-{n}", "label": t} for n, t in enumerate(texts)]
+
+
+class Form:
+    """The pane, as Configure's other forms are: `controls`, `attach`, `refresh`, `handle`, `close`."""
+
+    def __init__(self):
+        self.pane, self.said, self.found, self.busy = None, "", [], False
+        self.keeper = ossys.lookup("ossys:model/keeper@0.1")
+        self.claim = wimp.claim_files([CLAIM])
+        self.kept()
+
+    def kept(self):
+        """What is kept, as what the pane shows."""
+        s = self.keeper.status()
+        self.has_key = s["has_key"]
+        self.now = {"provider": s["provider"], "address": s["address"] if s["provider"] == "compatible" else "", "model": s["model"],
+                    "limit": str(s["daily_limit"] if s["provider"] != "none" else LIMIT)}
+        self.set = dict(self.now)
+
+    def controls(self):
+        n, provider = self.now, self.now["provider"]
+        out = [{"kind": "heading", "name": "heading", "label": "Angus, the assistant"},
+               {"kind": "choice", "name": "provider", "label": "The model that answers", "value": WORDS[provider], "options": [w for _, w in PROVIDERS]}]
+        if provider not in ("none", "inside"):
+            if provider == "compatible":
+                out.append({"kind": "field", "name": "address", "label": "Address", "value": n["address"]})
+            has = self.has_key and provider == self.set["provider"]
+            out += [
+                {"kind": "field", "name": "key", "label": "Key (one is kept; type here to replace it)" if has else "Key (if the server wants one)" if provider == "compatible" else "Key", "value": "", "options": ["secret"]},
+                {"kind": "field", "name": "model", "label": "Model", "value": n["model"]},
+                *([{"kind": "choice", "name": "found", "label": "Models it has", "value": n["model"] if n["model"] in self.found else "", "options": self.found}] if self.found else []),
+                {"kind": "number", "name": "limit", "label": "Tokens a day at most (0: no limit)", "value": n["limit"], "options": ["0", "100000000"]},
+                *lines("limit-note", [f"Used today: {anguslib.Used().today():,}. A token is about four letters, and the whole conversation counts with each question.",
+                                      "This counts tokens, not money: set a limit on the provider's website as well."]),
+            ]
+        out += lines("where", WHERE[provider])
+        if provider not in ("none", "inside"):
+            out += lines("key-note", ["The key is sealed in this browser, and sent only to that address.", "No program can read it, Angus included. Log out forgets it."])
+        if self.said:
+            out += lines("said", textwrap.wrap(self.said, 95))
+        out.append({"kind": "button", "name": "help", "label": "Help"})
+        if provider not in ("none", "inside"):
+            out += [{"kind": "button", "name": "list", "label": "List models"}, {"kind": "button", "name": "test", "label": "Test"}]
+        if self.set["provider"] != "none":
+            out.append({"kind": "button", "name": "forget", "label": "Turn off and forget the key" if self.has_key else "Turn off"})
+        out.append({"kind": "button", "name": "save", "label": "Save"})
+        return out
+
+    def attach(self, pane):
+        self.pane = pane
+
+    def refresh(self):
+        if self.pane is not None:
+            wimp.set_controls(self.pane, self.controls())
+
+    def say(self, words):
+        self.said = anguslib.show(words)
+        self.refresh()
+
+    def read(self):
+        """What the pane holds now, into `now`; the key typed is given back, and kept nowhere here."""
+        v = dict(self.pane.get_values())
+        for k in ("address", "model", "limit"):
+            if k in v:
+                self.now[k] = v[k].strip()
+        return v.get("key", "")
+
+    def save(self):
+        """Keeps what the pane shows. True if it was taken."""
+        key = self.read()
+        n = self.now
+        try:
+            limit = max(0, min(int(n["limit"] or 0), 100_000_000))
+        except ValueError:
+            self.say("The limit is a number of tokens.")
+            return False
+        try:
+            self.keeper.set(n["provider"], n["address"], n["model"], limit, key.encode("utf-8", "replace"))
+        except ossys.Error as e:
+            self.say(str(e.code))
+            return False
+        self.kept()
+        return True
+
+    def ask(self, what):
+        """List models and Test: what the pane shows is kept first; then a thread asks, since a server may be slow."""
+        if self.busy or not self.save():
+            return
+        if what == "test" and not self.now["model"]:
+            return self.say("Give a model's name first, or press List models and choose one.")
+        self.busy = True
+        self.say("Asking...")
+        provider = anguslib.Provider(None, self.keeper.status())
+
+        def work():
+            try:
+                r = (self.keeper.models if what == "list" else self.keeper.test)()
+                body = b""
+                while len(body) < 8_000_000 and (piece := bytes(r["body"].read(262144))):
+                    body += piece
+                r["body"].close()
+                answer = body if r["status"] == 200 else anguslib.explain(r["status"], body, provider.who, provider.model)
+            except (ossys.Error, ossys.CallError) as e:
+                answer = anguslib.unasked(getattr(e, "code", "unreachable"), provider.who)
+            except Exception as e:
+                answer = anguslib.Failure(f"Something went wrong ({type(e).__name__}).")
+            self.answer = (what, provider.who, answer)
+            wimp.offer_file(WAKE, CLAIM)
+        threading.Thread(target=work, daemon=True).start()
+
+    def answered(self):
+        what, who, answer = self.answer
+        self.busy = False
+        self.read()
+        if isinstance(answer, Exception):
+            return self.say(str(answer))
+        try:
+            said = json.loads(answer)
+            if what == "test":
+                worked = isinstance(said.get("choices") or said.get("content"), list) or said.get("type") == "message"
+                return self.say(f"It works: {who} answered." if worked else f"{who} answered, but not as a language model does. Check the address.")
+            names = sorted({anguslib.one_line(m["id"], 200) for m in said["data"] if isinstance(m.get("id"), str)})
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self.say(f"{who} answered, but not as a language model's server does. Check the address.")
+        # (Hundreds, at some: what is typed in Model narrows them.)
+        part = self.now["model"].lower()
+        some = [m for m in names if part in m.lower()]
+        self.found = some if part and some and some != [self.now["model"]] else names
+        self.say(f"{who} has {len(names)} model{'' if len(names) == 1 else 's'}" + (f", {len(self.found)} of them with '{self.now['model']}' in the name" if len(self.found) < len(names) else "")
+                 + ". Choose one under 'Models it has', then Save." if names else f"{who} lists no models: type the name of one.")
+
+    def handle(self, event):
+        kind, target, text = event["kind"], event["target"], event["text"]
+        if kind == "file-offered" and text == WAKE:
+            self.answered()
+            return True
+        if self.pane is None or target != self.pane.id():
+            return False
+        if kind == "form-changed" and text == "provider":
+            self.read()
+            chosen = dict(self.pane.get_values()).get("provider", "")
+            provider = next((p for p, w in PROVIDERS if w == chosen), "none")
+            same = provider == self.set["provider"]
+            self.now.update(provider=provider, model=self.set["model"] if same else "", address=self.set["address"] if same else "")
+            self.found, self.said = [], ""
+            self.refresh()
+        elif kind == "form-changed" and text == "found":
+            self.now["model"] = dict(self.pane.get_values()).get("found", "")
+            self.pane.update_controls([{"kind": "field", "name": "model", "label": "Model", "value": self.now["model"], "options": []}])
+        elif kind == "form-button" and text == "save":
+            if self.save():
+                self.say("Saved." if self.set["provider"] != "none" else "Angus is off.")
+        elif kind == "form-button" and text in ("list", "test"):
+            self.ask(text)
+        elif kind == "form-button" and text == "forget":
+            self.keeper.forget()
+            self.kept()
+            self.found = []
+            self.say("Angus is off, and nothing of the key is kept.")
+        elif kind == "form-button" and text == "help":
+            import helppage
+            helppage.open_page("Angus.html")
+        return True
+
+    def close(self):
+        try:
+            self.claim.close()
+        except Exception:
+            pass
+        self.pane = None

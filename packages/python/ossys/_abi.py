@@ -392,6 +392,34 @@ INTERFACES = {
         "resources": {
         },
     },
+    "ossys:model/types@0.1.0": {
+        "funcs": {
+        },
+        "resources": {
+            "answer": {
+                "read": ("read", ["u32"], ("result", ("list", "u8"), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            },
+        },
+    },
+    "ossys:model/keeper@0.1.0": {
+        "funcs": {
+            "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
+            "set": ("set", [("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"]), "string", "string", "u32", ("list", "u8")], ("result", None, "string")),
+            "forget": ("forget", [], None),
+            "models": ("models", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.1.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            "test": ("test", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.1.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+        },
+        "resources": {
+        },
+    },
+    "ossys:model/asker@0.1.0": {
+        "funcs": {
+            "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
+            "ask": ("ask", [("list", "u8")], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.1.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+        },
+        "resources": {
+        },
+    },
     "ossys:net/network@0.5.0": {
         "funcs": {
             "websocket_open": ("websocket-open", ["string", ("list", "string"), ("list", ("record", [("name", "string"), ("value", "string")])), "u32"], ("result", ("own", "ossys:net/network@0.5.0#websocket"), ("enum", ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"]))),

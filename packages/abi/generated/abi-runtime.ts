@@ -92,6 +92,10 @@ const T_kernel_process_thread_info: TypeDesc = { k: "record", fields: [["tid", "
 const T_kernel_modules_module_info: TypeDesc = { k: "record", fields: [["title", "string"], ["version", "string"], ["kind", "string"], ["isolation", "string"], ["exports", { k: "list", t: "string" }], ["commands", { k: "list", t: "string" }]], name: "module-info" };
 const T_kernel_modules_area: TypeDesc = { k: "record", fields: [["module", "string"], ["name", "string"], ["bytes", "u64"]], name: "area" };
 const T_kernel_modules_log_entry: TypeDesc = { k: "record", fields: [["seq", "u64"], ["timeUs", "u64"], ["level", "u8"], ["source", "string"], ["text", "string"]], name: "log-entry" };
+const T_model_types_provider: TypeDesc = { k: "enum", cases: ["none", "openai", "anthropic", "openrouter", "compatible", "inside"], name: "provider" };
+const T_model_types_failure: TypeDesc = { k: "enum", cases: ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"], name: "failure" };
+const T_model_types_settings: TypeDesc = { k: "record", fields: [["provider", T_model_types_provider], ["address", "string"], ["model", "string"], ["hasKey", "bool"], ["dailyLimit", "u32"]], name: "settings" };
+const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.1.0#answer" }]], name: "reply" };
 const T_net_network_error: TypeDesc = { k: "enum", cases: ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"], name: "error" };
 const T_net_network_socket_kind: TypeDesc = { k: "enum", cases: ["stream", "datagram", "icmp"], name: "socket-kind" };
 const T_net_network_address: TypeDesc = { k: "record", fields: [["ip", { k: "list", t: "u8" }], ["port", "u16"]], name: "address" };
@@ -529,6 +533,36 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     id: "ossys:kernel/events@0.7.0",
     funcs: [
       { name: "publish", js: "publish", params: ["string", { k: "list", t: "u8" }], result: "bool", names: ["topic", "payload"] },
+    ],
+    resources: {
+    },
+  },
+  "ossys:model/types@0.1.0": {
+    id: "ossys:model/types@0.1.0",
+    funcs: [],
+    resources: {
+      "answer": { key: "ossys:model/types@0.1.0#answer", methods: [
+        { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_model_types_failure }, names: ["len"] },
+      ] },
+    },
+  },
+  "ossys:model/keeper@0.1.0": {
+    id: "ossys:model/keeper@0.1.0",
+    funcs: [
+      { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
+      { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
+      { name: "forget", js: "forget", params: [], result: null, names: [] },
+      { name: "models", js: "models", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
+      { name: "test", js: "test", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
+    ],
+    resources: {
+    },
+  },
+  "ossys:model/asker@0.1.0": {
+    id: "ossys:model/asker@0.1.0",
+    funcs: [
+      { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
+      { name: "ask", js: "ask", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: ["body"] },
     ],
     resources: {
     },

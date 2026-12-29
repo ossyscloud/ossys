@@ -1,0 +1,128 @@
+// The model Angus asks (net-model.ts, ADR 0170): where its key goes, and that it goes nowhere else.
+import { createServer } from "node:http";
+import { connect } from "node:net";
+import { expect, it } from "vitest";
+import type { Caller, ModelReply, Result } from "@ossys/abi";
+import { Blanked, checkAddress, control, type Kept, type ModelNet, type Store } from "../src/net-model.ts";
+import type { StreamEvents } from "../src/net-types.ts";
+
+const enc = (s: string) => new TextEncoder().encode(s), text = new TextDecoder();
+const KEY = "sk-stand-in-0123456789";
+const caller = { onInterrupt: () => () => {} } as unknown as Caller;
+
+/** `control` on a store that shows what is kept, a fetch that answers with `answer`, and what it logs. */
+function made(answer: (url: string, init: RequestInit) => Response | Promise<Response> = () => new Response("{}"), net: Partial<ModelNet> = {}) {
+  const asked: { url: string; init: RequestInit }[] = [], logged: string[] = [];
+  const kept: { now: Kept | null } = { now: null };
+  const store: Store = { load: async () => kept.now, save: async (k) => { kept.now = k; } };
+  const all = { config: { mode: "Automatic" }, tunnel: null, relay: null, refresh: () => {}, transport: async () => ({ ok: false, error: "network-down" }), resolve: async () => ({ ok: true, value: [] }), ...net } as ModelNet;
+  const port = { fetch: async (url: string, init: RequestInit) => { asked.push({ url, init }); return answer(url, init); } } as never;
+  return { it: control(all, port, (m) => logged.push(m), store), again: () => control(all, port, (m) => logged.push(m), store), asked, logged, kept };
+}
+async function body(r: Result<ModelReply, unknown>): Promise<string> {
+  if (!r.ok) throw new Error(String(r.error));
+  const answer = r.value.body as unknown as { read(n: number, c: Caller): Promise<Result<Uint8Array, unknown>> };
+  let all = "";
+  for (;;) { const p = await answer.read(7, caller); if (!p.ok) throw new Error(String(p.error)); if (!p.value.length) return all; all += text.decode(p.value); }
+}
+
+it("keeps the key sealed, shows nobody, and sends it to the address it was set with alone", async () => {
+  const m = made();
+  expect(await m.it.ask(enc("{}"), caller)).toEqual({ ok: false, error: "off" });
+  expect(await m.it.set("openai", "https://elsewhere.example", "some-model", 5, enc(` ${KEY}\n`))).toEqual({ ok: true, value: undefined });
+  expect(await m.it.status()).toEqual({ provider: "openai", address: "https://api.openai.com/v1", model: "some-model", hasKey: true, dailyLimit: 5 });
+  // What is kept: the key's bytes are not in it, and what would open them cannot be read out.
+  const { key } = m.kept.now!;
+  expect(Buffer.from(key!.sealed).includes(Buffer.from(KEY))).toBe(false);
+  await expect(crypto.subtle.exportKey("raw", key!.by)).rejects.toThrow();
+  // A module started again finds it.
+  expect(await body(await m.again().ask(enc('{"a":1}'), caller))).toBe("{}");
+  const { url, init } = m.asked[0]!;
+  expect(url).toBe("https://api.openai.com/v1/chat/completions");
+  expect(init).toMatchObject({ method: "POST", redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer", headers: [["Content-Type", "application/json"], ["Authorization", `Bearer ${KEY}`]] });
+  expect(text.decode(init.body as Uint8Array)).toBe('{"a":1}');
+  // The record's address changed by hand: the key does not open for it, and nothing is sent.
+  m.kept.now = { ...m.kept.now!, address: "https://thief.example" };
+  expect(await m.again().ask(enc("{}"), caller)).toEqual({ ok: false, error: "unreadable" });
+  expect(m.asked.length).toBe(1);
+  // Another provider, or another address: the key does not go with it. Another model at the same one: it stays.
+  const n = made();
+  await n.it.set("anthropic", "", "a", 0, enc(KEY));
+  await n.it.set("anthropic", "", "b", 0, enc(""));
+  await n.it.ask(enc("{}"), caller);
+  expect(new Headers(n.asked[0]!.init.headers).get("x-api-key")).toBe(KEY);
+  expect(new Headers(n.asked[0]!.init.headers).get("anthropic-dangerous-direct-browser-access")).toBe("true");
+  await n.it.set("compatible", "https://other.example/v1/", "b", 0, enc(""));
+  expect((await n.it.status()).hasKey).toBe(false);
+  await n.it.ask(enc("{}"), caller);
+  expect(n.asked[1]!.url).toBe("https://other.example/v1/chat/completions");
+  expect(JSON.stringify(n.asked[1]!.init.headers)).not.toContain(KEY);
+  await n.it.forget();
+  expect(n.kept.now).toBeNull();
+  expect(JSON.stringify([m.logged, n.logged])).not.toContain(KEY);
+});
+
+it("follows no redirect, and gives back no answer, error or log with the key in it", async () => {
+  const redirected = { type: "opaqueredirect", status: 0, headers: new Headers(), body: null } as Response;
+  let next: () => Response = () => redirected;
+  const m = made(() => next());
+  await m.it.set("openrouter", "", "m", 0, enc(KEY));
+  expect(await m.it.ask(enc("{}"), caller)).toEqual({ ok: false, error: "redirected" });
+  next = () => new Response(`you sent ${KEY}, ${KEY}!`, { status: 400, headers: { "retry-after": "7" } });
+  const r = await m.it.ask(enc("{}"), caller);
+  expect(r).toMatchObject({ ok: true, value: { status: 400, retryAfter: 7 } });
+  expect(await body(r)).toBe("you sent [key], [key]!");
+  next = () => new Response(`Incorrect API key provided: ${KEY.slice(0, 8)}`, { status: 401 });
+  expect(await body(await m.it.ask(enc("{}"), caller))).toBe("");
+  next = () => { throw new TypeError(`bad header Bearer ${KEY}`); };
+  expect(await m.it.ask(enc("{}"), caller)).toEqual({ ok: false, error: "unreachable" });
+  expect(m.logged.length).toBeGreaterThan(0);
+  expect(m.logged.join()).not.toContain(KEY);
+  // However the pieces fall.
+  const said = enc(`a${KEY}bsk-stand-${KEY}${KEY}c sk-stand-in-01`);
+  for (const size of [1, 5, 23]) {
+    let at = 0, out = "";
+    const b = new Blanked({ read: async () => at < said.length ? { done: false, value: said.subarray(at, at += size) } : { done: true }, cancel: () => {} }, enc(KEY));
+    for (let p = await b.read(); !p.done; p = await b.read()) out += text.decode(p.value);
+    expect(out).toBe("a[key]bsk-stand-[key][key]c sk-stand-in-01");
+  }
+});
+
+it("takes an address only where a key may go, and asks a server on this computer by the user's own helper alone", async () => {
+  expect(checkAddress("https://a.example/v1/")).toEqual({ ok: true, value: "https://a.example/v1" });
+  expect(checkAddress("http://127.0.0.1:11434/v1")).toEqual({ ok: true, value: "http://127.0.0.1:11434/v1" });
+  for (const bad of ["a.example", "ftp://a.example", "http://a.example", "http://8.8.8.8", "https://u:p@a.example", "https://a.example/?key=1"]) expect(checkAddress(bad).ok, bad).toBe(false);
+
+  const seen: string[] = [];
+  const server = createServer((q, a) => {
+    let b = "";
+    q.on("data", (d) => (b += d)).on("end", () => {
+      seen.push(`${q.method} ${q.url} ${q.headers.authorization ?? "-"} ${b}`);
+      if (q.url === "/v1/models") { a.writeHead(302, { location: "/v1/other" }); a.end(); return; }
+      a.write("data: one\n\n");
+      setTimeout(() => a.end("data: two\n\n"), 20);
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const at = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+  const helper = {
+    kind: "relay", openStream: (to: { port: number }, ev: StreamEvents) => new Promise((done) => {
+      const s = connect(to.port, "127.0.0.1", () => done({ ok: true, value: { local: to, conn: { room: () => 5, send: (b: Uint8Array) => s.write(b.slice()), grant: () => {}, shutdown: () => {}, close: () => s.destroy() } } }));
+      s.on("data", (d: Buffer) => ev.data(d)).on("end", () => ev.eof());
+    }),
+  };
+  try {
+    for (const [net, error] of [[{}, "needs-helper"], [{ transport: async () => ({ ok: true, value: helper }), relay: { site: true } }, "needs-helper"], [{ config: { mode: "Off" } }, "network-off"]] as [object, string][]) {
+      const m = made(undefined, net as Partial<ModelNet>);
+      await m.it.set("compatible", at, "m", 0, enc(""));
+      expect(await m.it.ask(enc("{}"), caller)).toEqual({ ok: false, error });
+      expect(m.asked).toEqual([]);
+    }
+    expect(seen).toEqual([]);
+    const m = made(undefined, { transport: async () => ({ ok: true, value: helper }), relay: { site: false } } as never);
+    await m.it.set("compatible", at, "m", 0, enc(KEY));
+    expect(await body(await m.it.ask(enc('{"q":"é"}'), caller))).toBe("data: one\n\ndata: two\n\n");
+    expect(await m.it.models(caller)).toEqual({ ok: false, error: "redirected" });
+    expect(seen).toEqual([`POST /v1/chat/completions Bearer ${KEY} {"q":"é"}`, `GET /v1/models Bearer ${KEY} `]);
+  } finally { server.close(); }
+});

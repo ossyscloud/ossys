@@ -79,12 +79,12 @@ function ruleOf(files: readonly (readonly [string, boolean])[], abs: readonly st
 /**
  * What every confined caller is held to, whatever its manifest: /home/!Boot is read-only (the Filer runs its !Boot and
  * !Run and applies its Choices, unconfined, at every connection), and its suspended sessions (`snapshots`, the memory of
- * unconfined programs) and Edit's Recovery copies are not there at all. A personality keeps its own choices and
+ * unconfined programs) and Edit's Recovery copies are not there at all, nor are Angus's conversations (ADR 0170). A personality keeps its own choices and
  * resources there writable if its manifest names their directory, spelt as it spells it, under one of OWN (RISC OS:
  * Choices/emulators/RISCOS, Resources/emulators/RISCOS), which only that personality reads. Compared folded.
  */
 const BOOT = ["home", "!boot"];
-const HIDDEN = [["home", "!boot", "snapshots"], ["home", "!boot", "recovery"]];
+const HIDDEN = [["home", "!boot", "snapshots"], ["home", "!boot", "recovery"], ["home", ".local", "share", "angus"]];
 const OWN = [["home", "!boot", "choices", "emulators"], ["home", "!boot", "resources", "emulators"]];
 const under = (path: readonly string[], prefix: readonly string[]) => prefix.length <= path.length && prefix.every((p, i) => path[i] === p);
 /**
@@ -106,6 +106,8 @@ for (const path of [
   ".local/lib/python*", ".local/bin", ".config/pip", ".pip", ".config/matplotlib", ".npmrc", ".npm-global",
   ".ssh", ".gitconfig", ".config/git", ".vimrc", ".vim", ".exrc", ".muttrc", ".neomuttrc", ".config/neomutt", ".config/mutt", ".mailcap",
   ".gtkrc-2.0", ".config/gtk-2.0", ".config/gtk-3.0", ".config/hexchat", ".config/geany", ".claws-mail",
+  // (Hidden, and here too so that `.local/share` cannot be renamed to bring it into sight.)
+  ".local/share/angus",
 ]) {
   const parts = ["home", ...path.split("/")].map(foldName);
   STARTUP.set(parts[1]!, [...(STARTUP.get(parts[1]!) ?? []), parts]);
@@ -130,8 +132,8 @@ export function leadsToStartup(caller: Caller | undefined, abs: readonly string[
   return !!caller?.confined && startupOf(abs.map(foldName)) === "above";
 }
 function capOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: readonly string[]): Reach {
-  if (!under(folded, BOOT)) return startupOf(folded) === null ? "rw" : "ro";
   if (HIDDEN.some((h) => under(folded, h))) return null;
+  if (!under(folded, BOOT)) return startupOf(folded) === null ? "rw" : "ro";
   for (const [path, writable] of files) {
     const parts = partsOf(path);
     if (writable && OWN.some((o) => parts.folded.length > o.length && under(parts.folded, o)) && under(abs, parts.exact)) return "rw";
@@ -902,7 +904,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.12.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.12.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.11.0", "ossys:fs/locks@0.11.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     // (And the kernel's modules, to load a filing system mounted ",demand" when it is first looked in.)

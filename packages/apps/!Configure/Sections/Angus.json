@@ -1,0 +1,9 @@
+{
+  "title": "Angus",
+  "sprite": "!angus",
+  "order": 106,
+  "style": "both",
+  "live": false,
+  "form": "angus",
+  "controls": []
+}

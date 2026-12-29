@@ -212,6 +212,12 @@ ${extra}`;
     expect(service.wrote).toBe("Q\x31\0\0\0POST\nhttps://intranet.example/a%20b?q=1\nX-One: 1\nD\x04\0\0\0bodyF\0\0\0\0");
     expect({ ...got.value, reader: 0 }).toEqual({ status: 200, statusText: "Fine", url: "https://intranet.example/final", headers: [{ name: "content-type", value: "text/plain" }, { name: "set-cookie", value: "a=b" }], reader: 0 });
     expect(new TextDecoder().decode(await got.value.reader.bytes())).toBe("hello there");
+    // Told not to follow a redirect (the model's requests: net-model.ts), it tells the service so first.
+    service.wrote = "";
+    service.answers = [frame("H", "302\nhttps://intranet.example/a\nFound\n"), frame("F", "")];
+    const stay = await t.carry({ method: "GET", url: "https://intranet.example/a", headers: [], body: new Uint8Array(0), timeoutMs: 0 }, new Uint8Array(0), caller, false);
+    expect([stay.ok && stay.value.status, service.wrote.slice(0, 6)]).toEqual([302, "N\0\0\0\0Q"]);
+    service.keys.length = 1;
     // A header that would make another line is refused before anything is sent; the service's error is the answer, and logged; with no service it is refused.
     expect(await ask({ headers: [{ name: "X", value: "1\r\nEvil: 2" }] })).toEqual({ ok: false, error: "invalid" });
     expect(service.keys.length).toBe(1);

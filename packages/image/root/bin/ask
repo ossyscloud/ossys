@@ -15,24 +15,15 @@ Nothing you type or give it leaves this computer. Answers can be wrong: check wh
   --speed       measures how fast the model reads and writes here
 """
 import argparse
-import hashlib
 import os
 import re
 import signal
 import subprocess
 import sys
 
-MODELS = "/var/cache/models"  # the browser's own storage, not /home, which may be in Dropbox (ADR 0165)
-NAME = "granite-4.0-1b-Q4_K_M.gguf"
-URL = "https://huggingface.co/ibm-granite/granite-4.0-1b-GGUF/resolve/638f3dd95f5183fadecdc7b57064b5f7eb6f8b87/" + NAME
-SIZE = 1023645440
-SHA256 = "22ec0f9cc99a90185312de3c882c84e7bd6789bdd050389844380a01a831d7f1"
-ABOUT = f"""\
-  Model:    Granite 4.0 1B, made by IBM (1.6 billion parameters; English and eleven other languages)
-  Licence:  Apache-2.0: anyone may use it, for any purpose
-  Size:     1.02 GB to download, once, from huggingface.co
-  Kept in:  {MODELS}, which is this browser's own storage on this computer, not your home folder
+from ossys.localmodel import FACTS, PATH, download, threads
 
+ABOUT = "".join(f"  {name + ':':<10}{what}\n" for name, what in FACTS) + """
 It stays until you delete it (ask --remove) or log out of OSSys. The browser may also clear it when the disk is
 nearly full. Once it is here, ask works offline.
 """
@@ -46,8 +37,8 @@ def fail(message, status=1):
     sys.exit(status)
 
 
-def get(path):
-    """Downloads the model to `path`, if the user says yes."""
+def get():
+    """Downloads the model, if the user says yes."""
     if not sys.stdin.isatty() and not os.path.exists("/dev/tty"):
         fail("there is no model here yet. Type `ask --get` in a Terminal to download one.", 2)
     print(ABOUT, file=sys.stderr)
@@ -59,33 +50,12 @@ def get(path):
         fail("there is no model here yet. Type `ask --get` in a Terminal to download one.", 2)
     if not yes:
         fail("nothing was downloaded.")
-    from ossys import net
-    part = path + ".part"
     try:
-        os.listdir(MODELS)
-        room = os.statvfs(MODELS)
-        if room.f_bavail * room.f_frsize < SIZE * 1.05:
-            fail(f"the browser allows this site only {room.f_bavail * room.f_frsize / 1e9:.1f} GB more; the model needs 1.1 GB.")
-        digest, done, shown = hashlib.sha256(), 0, -1
-        with net.urlopen(URL) as answer, open(part, "wb") as file:
-            while piece := answer.read(1 << 18):
-                file.write(piece)
-                digest.update(piece)
-                done += len(piece)
-                if done * 100 // SIZE != shown:
-                    shown = done * 100 // SIZE
-                    print(f"\r{shown}% of 1.02 GB\x1b[K", end="", file=sys.stderr, flush=True)
-        print(file=sys.stderr)
-        if done != SIZE or digest.hexdigest() != SHA256:
-            fail("what came is not the model expected, or not all of it. It was deleted; try again.")
-        os.rename(part, path)
+        download(lambda n: print(f"\r{n}% of 1.02 GB\x1b[K", end="", file=sys.stderr, flush=True))
     except OSError as e:
         print(file=sys.stderr)
         fail(f"the model could not be downloaded: {e.strerror or e}. What came was deleted.")
-    finally:
-        if os.path.exists(part):
-            os.remove(part)
-    print("The model is here.", file=sys.stderr)
+    print("\nThe model is here.", file=sys.stderr)
 
 
 def answer(model, threads, prompt):
@@ -138,8 +108,7 @@ def main():
     parser.add_argument("words", nargs="*")
     parser.add_argument("-f", action="append", default=[])
     parser.add_argument("-m")
-    # (Half the processors, since two are often one core; the threads wait for each other by spinning, so more than there are cores free are slower.)
-    parser.add_argument("-t", type=int, default=max(1, min(8, (os.cpu_count() or 2) // 2)))
+    parser.add_argument("-t", type=int, default=threads())
     for flag in ("--get", "--remove", "--speed", "--help"):
         parser.add_argument(flag, action="store_true")
     parser.add_argument("-h", action="store_true", dest="help")
@@ -147,14 +116,14 @@ def main():
     if args.help:
         print(__doc__.strip())
         return 0
-    model = args.m or f"{MODELS}/{NAME}"
+    model = args.m or PATH
     if args.remove:
-        if not os.path.exists(f"{MODELS}/{NAME}"):
+        if not os.path.exists(PATH):
             fail("there is no downloaded model.")
-        os.remove(f"{MODELS}/{NAME}")
+        os.remove(PATH)
         print("The model was deleted.")
         return 0
-    if args.get and os.path.exists(f"{MODELS}/{NAME}"):
+    if args.get and os.path.exists(PATH):
         print("The model is here already.")
         return 0
 
@@ -176,14 +145,14 @@ def main():
             fail(f"{model}: there is no such file")
         if not args.get:
             print("ask needs a language model, and there is none here yet.\n", file=sys.stderr)
-        get(model)
+        get()
         if args.get:
             return 0
     if args.speed:
         cpus = os.cpu_count() or 1
-        threads = ",".join(str(n) for n in (1, 2, 4, 6, 8, 12) if n <= cpus)
+        counts = ",".join(str(n) for n in (1, 2, 4, 6, 8, 12) if n <= cpus)
         print(f"This takes some minutes. {cpus} processors. pp128 is reading, tg32 writing; t/s is tokens (words or parts of words) a second.\n", flush=True)
-        return subprocess.call(["/usr/bin/llama-bench", "-m", model, "-lm", "none", "-t", threads, "-p", "128", "-n", "32", "-r", "3"])
+        return subprocess.call(["/usr/bin/llama-bench", "-m", model, "-lm", "none", "-t", counts, "-p", "128", "-n", "32", "-r", "3"])
     return answer(model, args.t, prompt)
 
 
