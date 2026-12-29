@@ -504,6 +504,8 @@ interface OpenFile {
   noReadAt?: boolean;
   /** Set once the object has answered that it has no `write-at`: pwrite then seeks, writes and seeks back. */
   noWriteAt?: boolean;
+  /** Set once the object has answered that it has no `data-at`: its filing system keeps no holes, and it is all data. */
+  noDataAt?: boolean;
   /** What its last fstat said of it (device, inode, size): FICLONE's checks read it rather than ask again. */
   seen?: { dev: bigint; ino: bigint; size: bigint };
   /** Made up by this personality (the directory /proc/self/fd): no handle, and nothing to pass on to a child. */
@@ -5349,9 +5351,10 @@ export class Posix {
    * Copies up to `count` bytes from one descriptor to another, for sendfile, copy_file_range
    * and splice: read at `inAt` (and written at `outAt`) without moving that descriptor's
    * position, or at its position when null. Through a buffer of the program's memory, by
-   * #read and #write, so pipes, sockets and SIGPIPE behave as they do there.
+   * #read and #write, so pipes, sockets and SIGPIPE behave as they do there. With `holes` (copy_file_range)
+   * a hole met is made one in the copy: asked about only where a whole piece read is zeros, so that data costs nothing more.
    */
-  #copy(inFd: number, inAt: bigint | null, outFd: number, outAt: bigint | null, count: number): { done: number; error: number } {
+  #copy(inFd: number, inAt: bigint | null, outFd: number, outAt: bigint | null, count: number, holes = false): { done: number; error: number } {
     const src = this.#fds.get(inFd), dst = this.#fds.get(outFd);
     if (!src || !dst || (src.file.flags & 3) === O.WRONLY || (dst.file.flags & 3) === 0) return { done: 0, error: -E.BADF };
     if (src.file.dsp || src.file.listing || this.#kind(src.file) === "directory") return { done: 0, error: -E.INVAL };
@@ -5366,11 +5369,38 @@ export class Posix {
       return this.#positioned(fd, Number(x & 0xffffffffn), Number(x >> 32n), io);
     };
     let done = 0;
+    /** Where the run of data last asked about ends. */
+    let dataTo = 0n;
+    count = Math.min(count, 0x7ffff000); // (as Linux: what is answered must be a positive number)
     while (done < count) {
       const want = Math.min(CHUNK, count - done);
       const got = inAt === null ? this.#read(inFd, buf, want) : this.#readAtOffset(src.file, buf, want, inAt + BigInt(done)) ?? at(inFd, inAt, done, () => this.#read(inFd, buf, want));
       if (got < 0) return { done, error: got };
       if (got === 0) break;
+      if (holes && got === CHUNK && this.#bytes(buf, CHUNK).every((x) => x === 0)) {
+        const now = inAt === null ? src.file.desc.seek(0n, "cur") : null;
+        const from = inAt !== null ? inAt + BigInt(done) : now!.ok ? now!.value - BigInt(got) : null;
+        if (from === null) holes = false;
+        else if (from >= dataTo) {
+          const run = this.#dataAt(src.file, from);
+          if (typeof run === "number" || src.file.noDataAt) holes = false;
+          else if (run && run.start === from) dataTo = run.end;
+          else {
+            const size = run ? null : src.file.desc.stat();
+            const room = BigInt(count - done), wide = (run ? run.start : size!.ok ? size!.value.size : from) - from;
+            const skip = wide < room ? wide : room;
+            // (One that ends within the piece read is written with it.)
+            if (skip >= BigInt(got)) {
+              if (this.#leaveHole(dst.file, outAt === null ? null : outAt + BigInt(done), skip)) {
+                if (inAt === null) src.file.desc.seek(from + skip, "set");
+                done += Number(skip);
+                continue;
+              }
+              holes = false;
+            }
+          }
+        }
+      }
       for (let put = 0; put < got;) {
         const w = outAt === null ? this.#write(outFd, buf + put, got - put)
           : this.#writeAtOffset(dst.file, buf + put, got - put, outAt + BigInt(done + put)) ?? at(outFd, outAt, done + put, () => this.#write(outFd, buf + put, got - put));
@@ -5382,6 +5412,47 @@ export class Posix {
       if (got < want) break;
     }
     return { done, error: 0 };
+  }
+
+  /**
+   * The first run of a regular file's data at `offset` or after it (`data-at`), null if there is only a hole from there to
+   * its end, or an error (ENXIO: at the end or past it). Where the object has no such call (remembered) it is all data.
+   */
+  #dataAt(f: OpenFile, offset: bigint): { start: bigint; end: bigint } | null | number {
+    if (!f.noDataAt) {
+      try {
+        const r = f.desc.dataAt(offset);
+        return r.ok ? r.value ?? null : fail(r.error);
+      } catch (e) {
+        if (!(e instanceof CallError && e.status === "no-such-method")) throw e;
+        f.noDataAt = true;
+      }
+    }
+    const st = f.desc.stat();
+    if (!st.ok) return fail(st.error);
+    return offset >= st.value.size ? -E.NXIO : { start: offset, end: st.value.size };
+  }
+
+  /** FALLOC_FL_PUNCH_HOLE: 0 or an error, EOPNOTSUPP where the filing system keeps no holes. */
+  #punch(f: OpenFile, offset: bigint, len: bigint): number {
+    try {
+      const r = f.desc.punchHole(offset, len);
+      return r.ok ? 0 : fail(r.error);
+    } catch (e) {
+      if (!(e instanceof CallError && e.status === "no-such-method")) throw e;
+      return -E.OPNOTSUPP;
+    }
+  }
+
+  /** `len` bytes of zeros at `at` (or the position, which moves past them) without writing any: past the end by the file's size, before it by a hole. False if it cannot be done so. */
+  #leaveHole(f: OpenFile, at: bigint | null, len: bigint): boolean {
+    if (f.flags & O.APPEND || this.#kind(f) !== "regular") return false;
+    const st = f.desc.stat(), now = at === null ? f.desc.seek(0n, "cur") : null;
+    if (!st.ok || (now && !now.ok)) return false;
+    const from = at ?? now!.value!, end = from + len;
+    if (from < st.value.size && this.#punch(f, from, len) !== 0) return false;
+    if (end > st.value.size && !f.desc.setSize(end).ok) return false;
+    return at !== null || f.desc.seek(end, "set").ok;
   }
 
   /**
@@ -8247,12 +8318,13 @@ export class Posix {
     if (entry.file.sock || entry.file.dsp) return -E.SPIPE;
     const offset = BigInt.asIntN(64, (BigInt(b >>> 0) << 32n) | BigInt(c >>> 0));
     if (e === 3 || e === 4) {
-      // SEEK_DATA, SEEK_HOLE: a file here is all data, with the hole at its end.
-      const st = entry.file.desc.stat();
-      if (!st.ok) return fail(st.error);
-      if (st.value.kind !== "regular") return -E.INVAL;
-      if (offset < 0n || offset >= st.value.size) return -E.NXIO;
-      const to = entry.file.desc.seek(e === 3 ? offset : st.value.size, "set");
+      // SEEK_DATA, SEEK_HOLE. (On a filing system that keeps no holes a file is all data, with the hole at its end.)
+      if (this.#kind(entry.file) !== "regular") return -E.INVAL;
+      if (offset < 0n) return -E.NXIO;
+      const run = this.#dataAt(entry.file, offset);
+      if (typeof run === "number") return run;
+      if (!run && e === 3) return -E.NXIO;
+      const to = entry.file.desc.seek(e === 3 ? run!.start : run?.start === offset ? run.end : offset, "set");
       if (!to.ok) return fail(to.error);
       this.#view().setBigUint64(d, to.value, true);
       return 0;
@@ -8788,15 +8860,18 @@ export class Posix {
         return r.ok ? 0 : fail(r.error);
       }
       case SYS_RARE.fallocate: {
-        // Space is not set aside ahead of time here, so allocating is making the file long enough (mode 0) or nothing (FALLOC_FL_KEEP_SIZE).
+        // Space is not set aside ahead of time here, so allocating is making the file long enough (mode 0) or nothing
+        // (FALLOC_FL_KEEP_SIZE, 1). A hole is made (FALLOC_FL_PUNCH_HOLE, 2, only with KEEP_SIZE) where the filing system keeps
+        // them. The rest (ZERO_RANGE, COLLAPSE_RANGE, ...) are refused as Linux's tmpfs refuses them.
         const entry = this.#fds.get(a);
         if (!entry) return -E.BADF;
         const base = BigInt.asIntN(64, (BigInt(d >>> 0) << 32n) | BigInt(c >>> 0)), len = BigInt.asIntN(64, (BigInt(f >>> 0) << 32n) | BigInt(e >>> 0));
         if (base < 0n || len <= 0n) return -E.INVAL;
-        if (b & ~1) return -E.OPNOTSUPP;
+        if (b & ~3 || b === 2) return -E.OPNOTSUPP;
         if ((entry.file.flags & 3) === 0) return -E.BADF;
         if (entry.file.sock || this.#kind(entry.file) === "fifo") return -E.SPIPE;
         if (this.#kind(entry.file) !== "regular") return -E.NODEV;
+        if (b & 2) return this.#punch(entry.file, base, len);
         const st = entry.file.desc.stat();
         if (!st.ok) return fail(st.error);
         if (b & 1 || base + len <= st.value.size) return 0;
@@ -8851,7 +8926,7 @@ export class Posix {
         const inAt = b ? v().getBigInt64(b, true) : null, outAt = d ? v().getBigInt64(d, true) : null;
         if ((inAt !== null && inAt < 0n) || (outAt !== null && outAt < 0n)) return -E.INVAL;
         if (n === SYS_RARE.splice && this.#kind(this.#fds.get(a)!.file) !== "fifo" && (!this.#fds.has(c) || this.#kind(this.#fds.get(c)!.file) !== "fifo")) return -E.INVAL;
-        const r = this.#copy(a, inAt, c, outAt, e >>> 0);
+        const r = this.#copy(a, inAt, c, outAt, e >>> 0, n === SYS_RARE.copy_file_range);
         if (r.done > 0) {
           if (b) v().setBigInt64(b, inAt! + BigInt(r.done), true);
           if (d) v().setBigInt64(d, outAt! + BigInt(r.done), true);

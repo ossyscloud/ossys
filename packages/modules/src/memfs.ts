@@ -12,7 +12,8 @@
 // truncation would leave a hole of 64 KiB or more past its end: then it is held in chunks of 64 KiB,
 // only those that something was written to being there (a hole reads as zeros and holds nothing, as
 // on Linux's tmpfs), until it is truncated to nothing. A chunked file counts against the volume by
-// the chunks it holds, a file in one array by its size.
+// the chunks it holds, a file in one array by its size. `data-at` says where its data and its holes are,
+// and `punch-hole` lets go of the chunks in a range.
 //
 // It keeps symbolic links (the target as text) and hard links (a node with more than one name;
 // it counts them), but follows neither: a path that goes through a link fails with `link`, and
@@ -22,7 +23,7 @@
 // is told to the watches on what changed and on the directory holding its name, as Linux's inotify
 // tells them. A volume nobody watches pays one
 // test of a number for it per change.
-import { err, FsChangeKinds as K, FsOpenFlags, ok, type Caller, type FsDescriptorImpl, type FsFileType, type FsFsStat, type FsDirEntry, type FsErrno, type FsLinkFound, type FsStat, type Result } from "@ossys/abi";
+import { err, FsChangeKinds as K, FsOpenFlags, ok, type Caller, type FsDescriptorImpl, type FsFileType, type FsFsStat, type FsDirEntry, type FsErrno, type FsExtent, type FsLinkFound, type FsStat, type Result } from "@ossys/abi";
 import type { ModuleDefinition } from "@ossys/kernel";
 import { ChangeQueue, NotAFile } from "./watches.ts";
 
@@ -118,11 +119,12 @@ export class MemFs {
   /** What a file counts against the volume: its size, or the chunks it holds. */
   held(n: FileNode): number { return n.chunks === undefined ? n.size : n.chunks.size * this.chunk; }
 
-  /** Holds a file in chunks from now on, its bytes copied into them. False if memory ran out (it is left as it was). */
-  chunked(n: FileNode): boolean {
+  /** Holds a file in chunks from now on, its bytes copied into them, but for those `hole` names, which are zeros. False if memory ran out (it is left as it was). */
+  chunked(n: FileNode, hole?: (chunk: number) => boolean): boolean {
     const chunks = new Map<number, Uint8Array>();
     try {
       for (let at = 0; at < n.size; at += this.chunk) {
+        if (hole?.(at / this.chunk)) continue;
         const c = this.allocate(this.chunk);
         c.set(n.data.subarray(at, Math.min(n.size, at + this.chunk)));
         chunks.set(at / this.chunk, c);
@@ -238,6 +240,12 @@ function readChunks(chunks: Map<number, Uint8Array>, chunk: number, at: number, 
     p += k;
   }
   return out;
+}
+
+/** Whether bytes are all zeros. */
+function blank(bytes: Uint8Array): boolean {
+  for (let i = 0; i < bytes.length; i++) if (bytes[i] !== 0) return false;
+  return true;
 }
 
 /** The owner's bits (there is one user, who owns every file): search (x) to look up a name in a directory; write and search to change its names. */
@@ -474,6 +482,61 @@ export class MemDescriptor implements FsDescriptorImpl {
     return ok(undefined);
   }
 
+  /** The first run of data at `offset` or after it (none: a hole to the end). A file in one array is all data. */
+  dataAt(offset: bigint): Result<FsExtent | undefined, FsErrno> {
+    const n = this.#node;
+    if (n.kind !== "regular") return err(n.kind === "directory" ? "isdir" : "nxio");
+    if (offset >= BigInt(n.size)) return err("nxio");
+    if (n.chunks === undefined) return ok({ start: offset, end: BigInt(n.size) });
+    const { chunk } = this.#fs, chunks = n.chunks, at = Number(offset), first = Math.floor(at / chunk);
+    // (The next chunk held is most often near; past a wide hole, it is looked for among those there are.)
+    let i = first;
+    while (i < first + 64 && !chunks.has(i)) i += 1;
+    if (!chunks.has(i)) {
+      i = Infinity;
+      for (const k of chunks.keys()) if (k > first && k < i) i = k;
+      if (i === Infinity) return ok(undefined);
+    }
+    let end = i + 1;
+    while (chunks.has(end)) end += 1;
+    return ok({ start: BigInt(Math.max(at, i * chunk)), end: BigInt(Math.min(n.size, end * chunk)) });
+  }
+
+  /**
+   * Zeros a range and lets go of every chunk that then holds nothing but zeros. A file in one array goes into chunks if
+   * that lets go of a whole one, and is only written with zeros if not (or if there is no memory to do it).
+   */
+  punchHole(offset: bigint, len: bigint): Result<void, FsErrno> {
+    const n = this.#node;
+    if (n.kind !== "regular") return err(n.kind === "directory" ? "isdir" : "nxio");
+    if (!(this.#flags & FsOpenFlags.write)) return err("badf");
+    const fs = this.#fs, { chunk } = fs, size = BigInt(n.size);
+    if (offset < size && len > 0n) {
+      const from = Number(offset), to = Number(offset + len > size ? size : offset + len);
+      if (n.chunks === undefined) {
+        n.data.fill(0, from, to);
+        const freed = new Set<number>();
+        for (let i = Math.floor(from / chunk); i * chunk < to; i++) if (blank(n.data.subarray(i * chunk, Math.min(n.size, (i + 1) * chunk)))) freed.add(i);
+        if ([...freed].some((i) => (i + 1) * chunk <= n.size)) fs.chunked(n, (i) => freed.has(i));
+      } else {
+        // (By the chunks there are where they are fewer than those of the range.)
+        const first = Math.floor(from / chunk), last = Math.ceil(to / chunk);
+        const each = (i: number) => {
+          const c = n.chunks!.get(i);
+          if (!c) return;
+          const whole = i * chunk >= from && Math.min(n.size, (i + 1) * chunk) <= to;
+          if (!whole) c.fill(0, Math.max(0, from - i * chunk), Math.min(chunk, to - i * chunk));
+          if (whole || blank(c)) { n.chunks!.delete(i); if (n.links > 0) fs.used -= chunk; }
+        };
+        if (last - first <= n.chunks.size) for (let i = first; i < last; i++) each(i);
+        else for (const i of [...n.chunks.keys()]) if (i >= first && i < last) each(i);
+      }
+      n.ctime = n.mtime = now();
+    }
+    if (fs.watching) this.#changed(K.modify);
+    return ok(undefined);
+  }
+
   readDir(): Result<FsDirEntry[], FsErrno> {
     const d = this.#dir();
     if (!d.ok) return d;
@@ -697,8 +760,8 @@ export class MemDescriptor implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "MemFS", version: "0.10.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
-    exports: ["ossys:fs/filesystem@0.10.0"], imports: ["ossys:fs/fileswitch@0.3"],
+    title: "MemFS", version: "0.11.0", kind: "js", entry: "modules/memfs", isolation: "kernel",
+    exports: ["ossys:fs/filesystem@0.11.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx, args) {
     // One separate tree per name. With no argument there is a single one, called "memfs".
@@ -726,7 +789,7 @@ export default {
       // Each volume is an area of memory, as the RAM disc was on RISC OS.
       areas: () => volumes.map((v) => ({ name: v.name, bytes: size(v.fs, v.fs.root) })),
       exports: {
-        "ossys:fs/filesystem@0.10.0": { root: () => ok(rootOf(volumes[0]!.fs)) },
+        "ossys:fs/filesystem@0.11.0": { root: () => ok(rootOf(volumes[0]!.fs)) },
       },
     };
   },

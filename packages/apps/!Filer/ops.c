@@ -1400,7 +1400,18 @@ static int copy_tree(const char *from, const char *to, struct action *a) {
   }
   char *piece = grab(1 << 16);
   int failed = 0;
+  /* (One that holds less than its size has holes, which the copy keeps: each is passed over, and the size set after.) */
+  bool holes = (off_t)st.st_blocks * 512 < st.st_size;
+  off_t data_to = 0;
   for (;;) {
+    if (holes) {
+      off_t at = lseek(source, 0, SEEK_CUR);
+      if (at >= data_to) {
+        off_t data = lseek(source, at, SEEK_DATA);
+        if (data < 0 && errno == ENXIO) { if (ftruncate(target, st.st_size) != 0) failed = errno; break; }
+        if (data < 0 || (data_to = lseek(source, data, SEEK_HOLE)) < 0 || lseek(source, data, SEEK_SET) < 0 || lseek(target, data, SEEK_SET) < 0) { failed = errno; break; }
+      }
+    }
     ssize_t n = read(source, piece, 1 << 16);
     if (n < 0) { failed = errno; break; }
     if (n == 0) break;

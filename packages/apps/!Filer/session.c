@@ -339,21 +339,29 @@ static bool zeros(const char *p, size_t n) {
   return true;
 }
 
+/* What a file holds, of its size: less for one with holes. */
+static uint64_t held(const struct stat *st) {
+  uint64_t blocks = (uint64_t)st->st_blocks * 512;
+  return blocks < (uint64_t)st->st_size ? blocks : (uint64_t)st->st_size;
+}
+
 static void put_file(const char *path, const char *rel, const struct stat *st) {
   static char block[BLOCK];
   int fd = open(path, O_RDONLY);
   if (fd < 0) { w.unread++; return; }
   header('f', st, (uint64_t)st->st_size, rel, "");
-  /* A file that holds no block (all hole, as `truncate -s 1T` makes one on a memory volume) is kept by its size alone,
-     never read; the restore's ftruncate makes it as sparse again. (One with some data and large holes is still read
-     through: finding its holes would take SEEK_DATA, which the file interface does not give.) */
-  if (st->st_size > 0 && st->st_blocks == 0) {
-    fputs("@-\n", w.out);
-    close(fd);
-    return;
-  }
-  uint64_t off = 0;
-  for (ssize_t got; (got = read(fd, block, BLOCK)) > 0; off += (uint64_t)got) {
+  /* The holes of a file that holds less than its size are passed over, never read (`truncate -s 1T` makes one that is
+     all hole on a memory volume); the restore's pieces and its ftruncate make it as sparse again. */
+  bool holes = held(st) < (uint64_t)st->st_size;
+  uint64_t off = 0, data_to = 0;
+  for (ssize_t got;; off += (uint64_t)got) {
+    if (holes && off >= data_to) {
+      off_t data = lseek(fd, (off_t)off, SEEK_DATA), hole = data < 0 ? -1 : lseek(fd, data, SEEK_HOLE);
+      if (hole < 0 || lseek(fd, data, SEEK_SET) < 0) break;
+      off = (uint64_t)data;
+      data_to = (uint64_t)hole;
+    }
+    if ((got = read(fd, block, BLOCK)) <= 0) break;
     if (!zeros(block, (size_t)got)) {
       fprintf(w.out, "@%llu %zd\n", (unsigned long long)off, got);
       fwrite(block, 1, (size_t)got, w.out);
@@ -397,7 +405,7 @@ static int put_entry(const char *path, const struct stat *st, int kind, struct F
 static int count_entry(const char *path, const struct stat *st, int kind, struct FTW *at) {
   (void)at;
   (void)path;
-  if (kind == FTW_F && S_ISREG(st->st_mode) && st->st_blocks > 0) w.total += (uint64_t)st->st_size;
+  if (kind == FTW_F && S_ISREG(st->st_mode)) w.total += held(st);
   return 0;
 }
 

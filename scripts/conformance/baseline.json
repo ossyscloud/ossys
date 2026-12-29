@@ -1179,6 +1179,12 @@
   "status": "pass",
   "note": "passes since 29 Nov 2026 (it failed because: O_TMPFILE is not understood (EISDIR))"
  },
+ "sweep/files#files/SEEK_DATA-after-the-last-ENXIO": {
+  "status": "pass"
+ },
+ "sweep/files#files/SEEK_HOLE-finds-holes": {
+  "status": "pass"
+ },
  "sweep/files#files/access-R_OK-denied": {
   "status": "pass",
   "note": "passes since 29 Nov 2026 (it failed because: faccessat tests existence only (R_OK on a file with no read bit succeeds))"
@@ -1205,6 +1211,9 @@
  "sweep/files#files/copy_file_range": {
   "status": "pass",
   "note": "passes since 29 Nov 2026 (it failed because: system call absent (truncate64, fdatasync (fixed in the audit), fallocate, sendfile64, copy_file_range))"
+ },
+ "sweep/files#files/copy_file_range-holes": {
+  "status": "pass"
  },
  "sweep/files#files/ctime-chmod": {
   "status": "pass"
@@ -1458,6 +1467,18 @@
  "sweep/files#files/fallocate": {
   "status": "pass",
   "note": "passes since 29 Nov 2026 (it failed because: system call absent (truncate64, fdatasync (fixed in the audit), fallocate, sendfile64, copy_file_range))"
+ },
+ "sweep/files#files/fallocate-KEEP_SIZE": {
+  "status": "pass"
+ },
+ "sweep/files#files/fallocate-PUNCH_HOLE": {
+  "status": "pass"
+ },
+ "sweep/files#files/fallocate-PUNCH_HOLE-alone-EOPNOTSUPP": {
+  "status": "pass"
+ },
+ "sweep/files#files/fallocate-PUNCH_HOLE-read-only-EBADF": {
+  "status": "pass"
  },
  "sweep/files#files/fdatasync": {
   "status": "pass"

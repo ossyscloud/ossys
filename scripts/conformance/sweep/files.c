@@ -112,6 +112,26 @@ int main(void) {
     PROBE("pwrite-at-3GiB-blocks", w == 1 && st.st_size == (3LL << 30) + 1 && st.st_blocks > 0 && st.st_blocks < 1024, "wrote %zd size %lld blocks %lld", w, (long long)st.st_size, (long long)st.st_blocks); }
   close(fd);
   unlink("sp3");
+  /* holes: found, made, and kept by a copy (1 MiB pieces at 0, 4 and 6 MiB of 8; tmpfs and ext4 agree on these) */
+  { const off_t M = 1 << 20; char *p = malloc(M); struct stat a, b; memset(p, 'd', M);
+    fd = open("ho", O_RDWR|O_CREAT|O_TRUNC, 0644); ftruncate(fd, 8 * M);
+    pwrite(fd, p, M, 0); pwrite(fd, p, M, 4 * M); pwrite(fd, p, M, 6 * M);
+    off_t h = lseek(fd, 0, SEEK_HOLE), d = lseek(fd, h, SEEK_DATA), h2 = lseek(fd, d + 5, SEEK_HOLE), h3 = lseek(fd, 2 * M, SEEK_HOLE);
+    PROBE("SEEK_HOLE-finds-holes", h == M && d == 4 * M && h2 == 5 * M && h3 == 2 * M, "hole %lld data %lld hole %lld in a hole %lld", (long long)h, (long long)d, (long long)h2, (long long)h3);
+    d = lseek(fd, 7 * M, SEEK_DATA); int e1 = errno; h = lseek(fd, 8 * M, SEEK_HOLE);
+    PROBE("SEEK_DATA-after-the-last-ENXIO", d == -1 && e1 == ENXIO && h == -1 && errno == ENXIO, "data %lld errno %d, at the end %lld errno %d", (long long)d, e1, (long long)h, errno);
+    fstat(fd, &a); r = fallocate(fd, 3, 4 * M, M); fstat(fd, &b); char z[2] = {1, 1}; pread(fd, z, 2, 5 * M - 2);
+    PROBE("fallocate-PUNCH_HOLE", r == 0 && b.st_size == 8 * M && a.st_blocks - b.st_blocks == M / 512 && !z[0] && !z[1] && lseek(fd, M, SEEK_DATA) == 6 * M, "r %d errno %d size %lld blocks %lld then %lld", r, errno, (long long)b.st_size, (long long)a.st_blocks, (long long)b.st_blocks);
+    r = fallocate(fd, 2, 0, M); PROBE("fallocate-PUNCH_HOLE-alone-EOPNOTSUPP", r == -1 && errno == EOPNOTSUPP, "r %d errno %d", r, errno);
+    r = fallocate(fd, 1, 8 * M, M); fstat(fd, &b); PROBE("fallocate-KEEP_SIZE", r == 0 && b.st_size == 8 * M, "r %d errno %d size %lld", r, errno, (long long)b.st_size);
+    int ro = open("ho", O_RDONLY); r = fallocate(ro, 3, 0, M); PROBE("fallocate-PUNCH_HOLE-read-only-EBADF", r == -1 && errno == EBADF, "r %d errno %d", r, errno); close(ro);
+    /* (Linux's copy_file_range may write the holes out: only what is read back is checked, over what was there before.) */
+    int o2 = open("ho2", O_RDWR|O_CREAT|O_TRUNC, 0644); for (int i = 0; i < 3; i++) write(o2, p, M);
+    lseek(fd, 0, SEEK_SET); lseek(o2, 0, SEEK_SET); long long done = 0; ssize_t c; while ((c = copy_file_range(fd, 0, o2, 0, 1 << 30, 0)) > 0) done += c;
+    char *q = malloc(M), *q2 = malloc(M); int same = done == 8 * M && lseek(fd, 0, SEEK_CUR) == 8 * M && lseek(o2, 0, SEEK_CUR) == 8 * M;
+    for (int i = 0; i < 8; i++) same = same && pread(fd, q, M, i * M) == M && pread(o2, q2, M, i * M) == M && !memcmp(q, q2, M);
+    PROBE("copy_file_range-holes", same, "copied %lld errno %d", done, errno);
+    free(p); free(q); free(q2); close(fd); close(o2); unlink("ho"); unlink("ho2"); }
 
   /* ftruncate, truncate */
   wr("tr", "0123456789");

@@ -201,7 +201,7 @@ export function loansOf(pid: number): [string, boolean][] {
 }
 
 /** A file opened for reading where a confined caller may not change things, on a filing system that may: it refuses every change, fchmod's too. */
-const READ_ONLY = new Set(["write", "setSize", "setModeAt", "setTimeAt", "setTimesAt", "setLinkTimeAt", "createDirAt", "unlinkAt", "removeDirAt", "renameAt", "linkAt", "copyAt", "symlinkAt", "makeNodeAt"]);
+const READ_ONLY = new Set(["write", "setSize", "punchHole", "setModeAt", "setTimeAt", "setTimesAt", "setLinkTimeAt", "createDirAt", "unlinkAt", "removeDirAt", "renameAt", "linkAt", "copyAt", "symlinkAt", "makeNodeAt"]);
 function readOnlyFile(file: FsDescriptor): object {
   return new Proxy({}, { get: (_, k) => (typeof k !== "string" ? undefined : READ_ONLY.has(k) ? () => err("rofs")
     : k === "drop" ? () => file.dropAsync() : (...a: unknown[]) => (file as unknown as Record<string, (...b: unknown[]) => unknown>)[`${k}Async`]?.(...a.slice(0, -1))) });
@@ -899,8 +899,8 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.10.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
-    exports: ["ossys:fs/fileswitch@0.10.0", "ossys:fs/locks@0.10.0"], imports: [],
+    title: "FileSwitch", version: "0.11.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    exports: ["ossys:fs/fileswitch@0.11.0", "ossys:fs/locks@0.11.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     optional: ["ossys:kernel/process@0.2", "ossys:io/terminals@0.2"],
     // The zone Configure chose, from the Wimp, for /etc/localtime and /etc/timezone.
@@ -983,7 +983,7 @@ export default {
     return {
       checkpoint: () => part,
       exports: {
-        "ossys:fs/fileswitch@0.10.0": {
+        "ossys:fs/fileswitch@0.11.0": {
           root: () => ok(new TreeDir(fsw, [])),
           register(name, root, caller) {
             if (!/^[a-z][a-z0-9-]*$/.test(name)) return err("inval");
@@ -1014,7 +1014,7 @@ export default {
           watcher: () => new Watcher(resolveWatch) as never,
         },
         // Advisory locks, for every filing system, by file identity.
-        "ossys:fs/locks@0.10.0": createLocks(),
+        "ossys:fs/locks@0.11.0": createLocks(),
       },
       event(topic, payload) {
         if (topic === "ossys:system/time-zone") fsw.zone = new TextDecoder().decode(payload) || null;

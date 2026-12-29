@@ -884,7 +884,7 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     const chooser = page.locator("#sessions.chooser");
     await expect(chooser).toHaveCount(0);
     const term = await openTerminal(page);
-    expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && mkdir '!Wait' && printf '#!/bin/sh\\nsleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run' && ln -s notes.txt link && truncate -s 1T sparse && echo marker-$((6*7))")).toBe("marker-42\n");
+    expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && mkdir '!Wait' && printf '#!/bin/sh\\nsleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run' && ln -s notes.txt link && truncate -s 1T sparse && printf deep | dd of=sparse bs=1M seek=500000 conv=notrunc 2>/dev/null && echo marker-$((6*7))")).toBe("marker-42\n");
     expect(await sh(page, term, "echo run-kept > /run/kept")).toBe("");
     await sh(page, term, "mkdir '/tmp/proj/!Hello' && printf '#!/bin/sh\\nexec xclock >/dev/null 2>&1\\n' > '/tmp/proj/!Hello/!Run' && chmod +x '/tmp/proj/!Hello/!Run'");
     // (A Python application that draws once in a canvas whose pointer has a picture of its own, then waits: what the page
@@ -1173,8 +1173,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(textOf(again)).toContainText(`done-go pid-${pid}`, { timeout: 20_000 });
     await expect(textOf(again)).toHaveText(/\$ $/, { timeout: 20_000 });
     expect(await sh(page, again, "pwd; readlink link")).toBe("/tmp/proj\nnotes.txt\n");
-    // (A terabyte's hole was kept by its size alone, not read through, and is a hole again.)
-    expect(await sh(page, again, "stat -c '%s %b' sparse")).toBe("1099511627776 0\n");
+    // (A terabyte's holes were kept by their sizes alone, not read through, and are holes again round the four bytes written.)
+    expect(await sh(page, again, "stat -c '%s %b' sparse; dd if=sparse bs=1M skip=500000 count=1 2>/dev/null | head -c 4; echo")).toBe("1099511627776 128\ndeep\n");
     // /run's files are kept as /tmp's are.
     expect(await sh(page, again, "cat /run/kept")).toBe("run-kept\n");
     expect(await sh(page, again, "for f in /proc/[0-9]*/comm; do [ \"$(cat $f)\" = Edit ] && echo ${f%/comm}; done")).toBe(editPid);
@@ -2686,7 +2686,7 @@ test("Filer: Ctrl-C, Ctrl-X and Ctrl-V copy, cut and paste files between viewers
   test.setTimeout(120_000);
   await boot(page);
   const term = await openTerminal(page);
-  expect(await sh(page, term, "mkdir one two && for n in a b c; do echo $n > one/$n.txt; done && echo old > two/c.txt")).toBe("");
+  expect(await sh(page, term, "mkdir one two && for n in a b c; do echo $n > one/$n.txt; done && truncate -s 1G one/b.txt && echo old > two/c.txt")).toBe("");
   await term.locator(".close").click();
   await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
   const home = viewer(page, "/home");
@@ -2777,6 +2777,8 @@ test("Filer: Ctrl-C, Ctrl-X and Ctrl-V copy, cut and paste files between viewers
   }
   const shell = await openTerminal(page);
   expect(await sh(page, shell, `python -c "from ossys import wimp; print(repr(wimp.get_clipboard()))"; ls -1 two; cat two/c.txt`)).toBe("'/home/one/c.txt'\nb.txt\nc.txt\nc\n");
+  // (b.txt was a gigabyte with one part written: its hole was copied as one.)
+  expect(await sh(page, shell, "stat -c '%s %b' one/b.txt two/b.txt; head -c 1 two/b.txt; echo")).toBe("1073741824 128\n1073741824 128\nb\n");
 });
 
 test("Filer and pinboard extras: a selection box, Find, pins that are kept, and tasks started and quit from the Task Manager", async ({ page }) => {
