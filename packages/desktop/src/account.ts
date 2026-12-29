@@ -40,7 +40,7 @@ const NOTES_KEPT = ["ossys-sessions", "ossys-exact-sessions"];
  * Deletes what this browser kept of the user, as against the system (Log out; another account signing in here): the
  * storage's connections (IndexedDB `ossys-storage`: tokens, a bucket's keys, host folders' handles, and `ossys-host`
  * of before), the copy of the files kept for offline use and the changes waiting to be sent (OPFS `ossys-cloud`, and
- * `ossys-home` of OPFSFS), the look drawn before the Choices are read (`ossys-look`: theme, icons, backdrop picture), the
+ * `ossys-home`, of OPFSFS before 1.6), the language models downloaded (OPFS `ossys-models`), the look drawn before the Choices are read (`ossys-look`: theme, icons, backdrop picture), the
  * WireGuard tunnel's configuration and key (IndexedDB `ossys-tunnel`, sealed by the Net module: net-tunnel.ts), and
  * local storage (the Choices' copy, the buckets agreed to, and the rest) but the notes above, and the Net module's kept
  * downloads of the account (`whose`, the note's `<name>:<uid>`: Cache Storage `ossys-net-kept <name>:<uid>`,
@@ -59,7 +59,7 @@ export async function forgetAccount(noted = false, whose: string | null = note()
     const remove = (root: FileSystemDirectoryHandle, name: string) => root.removeEntry(name, { recursive: true })
       .catch((e: unknown) => (e as { name?: string } | null)?.name === "NotFoundError" ? undefined : new Promise((later) => setTimeout(later, 300)).then(() => root.removeEntry(name, { recursive: true })))
       .catch(() => {});
-    jobs.push(navigator.storage.getDirectory().then((root) => Promise.all(["ossys-cloud", "ossys-home", "ossys-look"].map((name) => remove(root, name)))));
+    jobs.push(navigator.storage.getDirectory().then((root) => Promise.all(["ossys-cloud", "ossys-home", "ossys-models", "ossys-look"].map((name) => remove(root, name)))));
   }
   if (typeof indexedDB !== "undefined") jobs.push(...["ossys-storage", "ossys-host", "ossys-tunnel"].map(deleteDatabase));
   if (typeof caches !== "undefined") {

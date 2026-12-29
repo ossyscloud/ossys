@@ -229,6 +229,29 @@ describe("FileSwitch", () => {
     expect(await root.openAtAsync("fresh", write | create, 0o644)).toMatchObject({ ok: true });
   });
 
+  it("loads a filing system mounted on demand when something first looks in it, once, and not for the mount table", async () => {
+    const loaded: string[] = [];
+    host = createTestHost();
+    host.loadModule = async (name) => { loaded.push(name); return name === "kept" && loaded.length > 1 ? fixedFs("Kept", "hello") : null; };
+    kernel = new Kernel(host);
+    await kernel.install(fileswitch, null, "/=memfs /var/cache/kept=kept,demand");
+    await kernel.install(memfs, null, "");
+    await kernel.install({
+      manifest: { title: "User", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+      init: (ctx) => { client = ctx.client; return {}; },
+    });
+    const r = await (await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+    if (!r.ok) throw new Error("no root");
+    root = r.value;
+    expect(await root.statAtAsync("var/cache")).toMatchObject({ ok: true, value: { kind: "directory" } });
+    expect(await readAll("etc/mtab")).toContain("/var/cache/kept");
+    expect(loaded).toEqual([]);
+    // (A module that will not load is an I/O error, and is tried again the next time.)
+    expect(await readAll("var/cache/kept/motd")).toBe("error: io");
+    expect(await Promise.all([readAll("var/cache/kept/motd"), readAll("var/cache/kept/motd")])).toEqual(["hello", "hello"]);
+    expect(loaded).toEqual(["kept", "kept"]);
+  });
+
   it("provides *mounts, *mount and *unmount", async () => {
     await kernel.install(memfs);
     await kernel.install(consoleModule);

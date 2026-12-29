@@ -253,6 +253,8 @@ class FileSwitch {
   readonly roots = new Map<string, FsDescriptor>();
   /** Who registered each filing system: a module's title. */
   readonly providers = new Map<string, string>();
+  /** The stand-ins in `roots` for filing systems not loaded until something looks in them (`onDemand`). */
+  readonly waiting = new Set<FsDescriptor>();
   readonly mounts: Mount[] = [];
   /** The named pipes open now (fifos.ts). */
   fifos: ReturnType<typeof createFifos> | null = null;
@@ -595,7 +597,8 @@ class TreeDir implements FsDescriptorImpl {
       const root = this.#fsw.roots.get(m.filesystem);
       if (!root && !boot) continue; // not loaded: nothing is there
       if (!root) { rows.push({ path: show(m.path), fsType: m.filesystem, label: m.filesystem, readOnly: m.readOnly, dev: 0n }); continue; }
-      const info = await guard(root.statFsAsync());
+      // (One not loaded yet is not loaded for this: programs read the table at their start.)
+      const info: Result<FsFsStat, FsErrno> = this.#fsw.waiting.has(root) ? err("notsup") : await guard(root.statFsAsync());
       rows.push({
         path: show(m.path), fsType: info.ok ? info.value.fsType : m.filesystem, label: info.ok ? info.value.label : m.filesystem,
         readOnly: m.readOnly || (info.ok && info.value.readOnly), dev: info.ok ? info.value.dev : 0n,
@@ -899,10 +902,11 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.11.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.12.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.11.0", "ossys:fs/locks@0.11.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
-    optional: ["ossys:kernel/process@0.2", "ossys:io/terminals@0.2"],
+    // (And the kernel's modules, to load a filing system mounted ",demand" when it is first looked in.)
+    optional: ["ossys:kernel/process@0.2", "ossys:io/terminals@0.2", "ossys:kernel/modules@0.2"],
     // The zone Configure chose, from the Wimp, for /etc/localtime and /etc/timezone.
     events: ["ossys:system/time-zone"],
     commands: [
@@ -926,6 +930,26 @@ export default {
     let processes: Promise<KernelProcess | null> | null = null, terminals: Promise<IoTerminals | null> | null = null;
     fsw.processes = () => (processes ??= ctx.lookup("ossys:kernel/process@0.2").catch(() => { processes = null; return null; }));
     fsw.terminals = () => (terminals ??= ctx.lookup("ossys:io/terminals@0.2").catch(() => { terminals = null; return null; }));
+    /**
+     * Stands for the root of a filing system mounted ",demand" at boot until its module, loaded when something is first
+     * asked of it, registers the real one: a filing system few use then costs a start nothing.
+     */
+    const onDemand = (name: string): FsDescriptor => {
+      let loading: Promise<unknown> | null = null;
+      const real = async (): Promise<FsDescriptor> => {
+        await (loading ??= ctx.lookup("ossys:kernel/modules@0.2").then((modules) => modules.loadAsync(name)).finally(() => { loading = null; }));
+        const root = fsw.roots.get(name);
+        if (!root || root === stub) throw new CallError("fault", `the module '${name}' could not be loaded`);
+        return root;
+      };
+      const stub = new Proxy({}, {
+        // (No `then`, nor anything by a symbol: it is not a promise, to whoever hands it on from an async function.)
+        get: (_, method: keyof FsDescriptor) => typeof method !== "string" || String(method) === "then" ? undefined : String(method) === "dropAsync" ? async () => {}
+          : async (...args: unknown[]) => { const root = await real(); return (root[method] as (...a: unknown[]) => unknown).apply(root, args); },
+      }) as FsDescriptor;
+      fsw.waiting.add(stub);
+      return stub;
+    };
     const tree = new TreeDir(fsw, []);
     /** The currently selected directory (*dir). */
     let current: string[] = [];
@@ -966,6 +990,7 @@ export default {
       const [path = "", rest = ""] = spec.split("=");
       const [filesystem = "", option] = rest.split(",");
       if (!mount(path, filesystem, option === "ro").ok) throw new Error(`bad boot mount '${spec}'`);
+      if (option === "demand") fsw.roots.set(filesystem, onDemand(filesystem));
     }
     fsw.bootMounts.push(...fsw.mounts);
     const resolveWatch: Resolve = (path, follow, caller) => tree.resolveWatch(path, follow, caller);
@@ -990,7 +1015,7 @@ export default {
             const provider = caller.kind === "process" ? `process ${caller.id}` : caller.name;
             // A module that died without unregistering (one in a worker of its own) and has been
             // loaded again takes its filing system back: the old root is revoked and of no use to anyone.
-            if (fsw.roots.has(name) && (caller.kind !== "module" || fsw.providers.get(name) !== provider)) return err("exist");
+            if (fsw.roots.has(name) && !fsw.waiting.has(fsw.roots.get(name)!) && (caller.kind !== "module" || fsw.providers.get(name) !== provider)) return err("exist");
             void fsw.roots.get(name)?.dropAsync().catch(() => {});
             fsw.roots.set(name, root);
             fsw.providers.set(name, provider);

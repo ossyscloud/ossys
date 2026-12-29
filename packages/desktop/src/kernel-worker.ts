@@ -229,7 +229,8 @@ async function boot(supervisor: string): Promise<void> {
     // files are not kept in the browser (they belong in the cloud), so both are
     // empty again after a reload. /var/tmp is /tmp again (the same volume, which lives as long), and /run a
     // small volume of its own (programs' sockets and pid files). Mounts take effect as filing systems load.
-    ["fileswitch", `/=httpfs,ro /home=ramfs /tmp=tmpfs /var/tmp=tmpfs /run=run /dev=devfs /proc=procfs /host=hostfs${userArg()}`],
+    // (OPFSFS, for language models, which are large and public, is loaded when something first looks there: ADR 0165.)
+    ["fileswitch", `/=httpfs,ro /home=ramfs /tmp=tmpfs /var/tmp=tmpfs /run=run /dev=devfs /proc=procfs /host=hostfs /var/cache/models=opfsfs,demand${userArg()}`],
     // Served by the dev server locally; by the site, beside the page, in production. (A production build names the manifest it was
     // built with: offline, only that one is used, never a newer one a later build's page fetched: ImageOptions.)
     ["httpfs", `${new URL("/img/", self.location.href).href}${user && groups ? ` groups=${groups}` : ""}${BUILT_IMAGE ? ` image=${BUILT_IMAGE}` : ""}`],

@@ -62,7 +62,7 @@ test("*modules lists modules, and one can be loaded and killed at run time", asy
   const listing = await run(page, "*modules");
   expect(listing).toMatch(/No\. Title\s+Version\s+Runs in\s+Exports/);
   expect(listing).toMatch(/1 Kernel\s+0\.7\.20\s+kernel\s+ossys:kernel\/core@0\.7\.0/);
-  expect(listing).toMatch(/2 FileSwitch\s+0\.11\.0\s+kernel\s+ossys:fs\/fileswitch@0\.11\.0/);
+  expect(listing).toMatch(/2 FileSwitch\s+0\.12\.0\s+kernel\s+ossys:fs\/fileswitch@0\.11\.0/);
   expect(listing).toMatch(/3 HTTPFS\s+0\.11\.0\s+kernel\s+ossys:fs\/filesystem@0\.11\.0/);
   expect(listing).toMatch(/4 MemFS\s+0\.11\.0\s+kernel\s+ossys:fs\/filesystem@0\.11\.0/);
   expect(listing).toMatch(/5 Console\s+0\.4\.2\s+kernel\s+ossys:io\/console@0\.2\.0, ossys:io\/terminals@0\.2\.0/);
@@ -99,7 +99,7 @@ test("line editing works on the console", async ({ page }) => {
 test("mounts show the image at / and memory at /tmp", async ({ page }) => {
   await boot(page);
   // (HostFS may still be loading at the first prompt.)
-  await expect.poll(() => run(page, "mounts")).toBe("Path      Filing system  Module\n/         httpfs         HTTPFS  read-only\n/home     ramfs          MemFS\n/tmp      tmpfs          MemFS\n/var/tmp  tmpfs          MemFS\n/run      run            MemFS\n/dev      devfs          DevFS\n/proc     procfs         ProcFS\n/host     hostfs         HostFS\n");
+  await expect.poll(() => run(page, "mounts")).toBe("Path               Filing system  Module\n/                  httpfs         HTTPFS        read-only\n/home              ramfs          MemFS\n/tmp               tmpfs          MemFS\n/var/tmp           tmpfs          MemFS\n/run               run            MemFS\n/dev               devfs          DevFS\n/proc              procfs         ProcFS\n/host              hostfs         HostFS\n/var/cache/models  opfsfs         (not loaded)\n");
 });
 
 test("a second visit boots from the cached image with the image server unreachable", async ({ page, context }) => {

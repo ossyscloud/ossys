@@ -1,5 +1,7 @@
 // OPFSFS: files kept in the browser's origin-private file system, so they survive a reload.
-// Mounted at /home. Runs in the kernel worker, where OPFS offers fast synchronous file access.
+// Mounted at /var/cache/models, for what is large, public and can be fetched again (ADR 0165): the browser
+// may drop it when the disk is short, and Log out forgets it (forgetAccount in the page's account.ts). It is
+// loaded when something first looks there, in a worker of its own, so that a slow disk holds up nothing else.
 //
 // Limits of the backing store, to be lifted by a metadata sidecar later:
 //   - no permission bits (every file reads as 0644, every directory as 0755), no symlinks;
@@ -7,7 +9,7 @@
 import { err, FsOpenFlags, ok, type FsDescriptorImpl, type FsDirEntry, type FsFsStat, type FsErrno, type FsStat, type Result } from "@ossys/abi";
 import type { ModuleDefinition } from "@ossys/kernel";
 
-const STORE = "ossys-home";
+const STORE = "ossys-models";
 const now = () => BigInt(Date.now()) * 1_000_000n;
 /** OPFSFS's device number (devfs is 3, the image 2, MemFS volumes 16 and up). */
 const OPFS_DEV = 4n;
@@ -365,19 +367,19 @@ class OpfsDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "OPFSFS", version: "0.11.0", kind: "js", entry: "modules/opfsfs", isolation: "kernel",
+    title: "OPFSFS", version: "0.12.0", kind: "js", entry: "modules/opfsfs", isolation: "worker",
     exports: ["ossys:fs/filesystem@0.11.0"], imports: ["ossys:fs/fileswitch@0.3"],
   },
   async init(ctx) {
     const storage = (globalThis as { navigator?: { storage?: { getDirectory?: () => Promise<FileSystemDirectoryHandle> } } }).navigator?.storage;
     if (!storage?.getDirectory) throw new Error("this browser has no origin-private file system");
-    const home = await (await storage.getDirectory()).getDirectoryHandle(STORE, { create: true });
+    const store = await (await storage.getDirectory()).getDirectoryHandle(STORE, { create: true });
     const fs = new OpfsFs();
     const fileswitch = await ctx.lookup("ossys:fs/fileswitch@0.3");
-    const offered = await fileswitch.registerAsync("opfsfs", new OpfsDir(fs, [home], []) as never);
+    const offered = await fileswitch.registerAsync("opfsfs", new OpfsDir(fs, [store], []) as never);
     if (!offered.ok) throw new Error(`FileSwitch refused the registration (${offered.error})`);
     return {
-      exports: { "ossys:fs/filesystem@0.11.0": { root: () => ok(new OpfsDir(fs, [home], [])) } },
+      exports: { "ossys:fs/filesystem@0.11.0": { root: () => ok(new OpfsDir(fs, [store], [])) } },
       async final() {
         await fileswitch.unregisterAsync("opfsfs");
         fs.closeAll();

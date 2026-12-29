@@ -618,6 +618,7 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
     // Log out with a change waiting: the box says what this browser forgets and that the change is lost; Cancel keeps
     // everything; Log out leaves no connection, offline copy or waiting change in the browser's stores.
     await waitingOne("echo pending > /home/p.txt");
+    expect(await sh("echo a model > /var/cache/models/m.gguf; cat /var/cache/models/m.gguf")).toBe("a model\n");
     const stores = () => page.evaluate(async () => {
       const root = await navigator.storage.getDirectory(), top: string[] = [], waiting: string[] = [];
       for await (const name of (root as unknown as { keys(): AsyncIterable<string> }).keys()) top.push(name);
@@ -627,7 +628,7 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
           try { for await (const n of (await h.getDirectoryHandle("waiting") as unknown as { keys(): AsyncIterable<string> }).keys()) waiting.push(`${name}/${n}`); } catch { /* none */ }
         }
       }
-      return { cloud: top.includes("ossys-cloud"), waiting: waiting.length, tokens: (await indexedDB.databases()).some((d) => d.name === "ossys-storage"), options: localStorage.getItem("ossys-options") !== null,
+      return { cloud: top.includes("ossys-cloud"), models: top.includes("ossys-models"), waiting: waiting.length, tokens: (await indexedDB.databases()).some((d) => d.name === "ossys-storage"), options: localStorage.getItem("ossys-options") !== null,
         kept: (await caches.keys()).includes("ossys-net-kept user:1000") };
     });
     // (The Net module's kept downloads of the account, which may have been fetched with its Authorization header.)
@@ -639,7 +640,7 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
     await expect(leave).toContainText("1 change waiting for the S3-compatible bucket has not been sent and will be lost. Sync now tries to send them first.");
     await expect(leave.locator(".buttons button")).toHaveText(["Cancel", "Sync now", "Log out"]);
     await leave.locator("button", { hasText: "Cancel" }).click();
-    expect(await stores()).toEqual({ cloud: true, waiting: 2, tokens: true, options: true, kept: true });
+    expect(await stores()).toEqual({ cloud: true, models: true, waiting: 2, tokens: true, options: true, kept: true });
     // (The development server has no gate, and answers the form's POST to /logout with an error: the test answers it
     // itself, so that what follows is a page of this origin whatever a browser makes of an error with nothing in it.
     // Chromium's headless shell shows it as a page at /logout; Chromium itself and its error page do not.)
@@ -648,7 +649,7 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
     await page.locator('.menu .entry[data-text="Log out"]').click();
     await leave.locator("button", { hasText: "Log out" }).click();
     await page.waitForURL(/\/logout$/, { timeout: 30_000 });
-    expect(await stores()).toEqual({ cloud: false, waiting: 0, tokens: false, options: false, kept: false });
+    expect(await stores()).toEqual({ cloud: false, models: false, waiting: 0, tokens: false, options: false, kept: false });
   } finally {
     server.close();
   }

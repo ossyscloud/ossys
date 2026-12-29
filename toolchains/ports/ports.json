@@ -70,7 +70,8 @@
     "alpine",
     "npm",
     "blink",
-    "tunneld"
+    "tunneld",
+    "llama-cpp"
   ],
   "last": [
     "matplotlib/fontlist.sh",

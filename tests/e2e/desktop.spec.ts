@@ -2047,7 +2047,7 @@ test("supervisor in a Terminal window gives the * prompt in that window, not on 
   await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.5\.2(_\d+)? supervisor\n\n\*$/);
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
-  await expect(textOf(term)).toHaveText(/\/home {5}ramfs {10}MemFS\n[^]*\*$/);
+  await expect(textOf(term)).toHaveText(/\/home {14}ramfs {10}MemFS\n[^]*\*$/);
   // A program run from that prompt uses the window too.
   await page.keyboard.type("hello");
   await page.keyboard.press("Enter");

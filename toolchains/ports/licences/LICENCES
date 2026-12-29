@@ -117,6 +117,8 @@ Shells and tools
   libarchive 3.8.11 (in /bin/archivefs)           BSD-2-Clause                         /usr/share/doc/libarchive/COPYING
   git 2.56.1                                       GPL-2.0-only                         /usr/share/doc/git/
   jq 1.8.2, with Oniguruma and decNumber           MIT; BSD-2-Clause; ICU               /usr/share/doc/jq/
+  llama.cpp 1.2.0 (llama-completion, llama-bench), MIT; subprocess.h: public domain     /usr/share/doc/llama-cpp/
+    with JSON for Modern C++ and cpp-httplib
   bc 7.0.3 by Gavin D. Howard (bc, dc)             BSD-2-Clause                         /usr/share/doc/bc/
   tmux 3.8a, with libevent 2.1.13                  ISC; libevent: BSD-3-Clause          /usr/share/doc/tmux/
   GNU nano 9.4                                     GPL-3.0-or-later                     /usr/share/doc/nano/
