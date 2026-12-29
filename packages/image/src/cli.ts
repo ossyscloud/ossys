@@ -9,6 +9,7 @@ import { NODE_STUB } from "../../node/src/stub.ts";
 import { strip } from "../../quickjs/tools/strip.ts";
 import { buildImage, collect, type ImageGroup, type ImageInput } from "./build.ts";
 import { appNeeds, readComponents } from "./components.ts";
+import { nodeTestParts } from "./node-test.ts";
 import { readStartLists } from "./start-lists.ts";
 import { buildNumber, componentsText, imageTime } from "./version.ts";
 
@@ -133,6 +134,7 @@ if (existsSync(system)) {
 }
 // /usr/bin/node: a stub whose only import names the Node personality, which the kernel starts for it.
 inputs.push({ path: "usr/bin/node", data: NODE_STUB, mode: 0o755 });
+for (const part of nodeTestParts()) inputs.push({ ...part, mode: 0o644 }); // node:test's, read when a program asks for it
 // npm (toolchains/ports/npm): /usr/lib/node_modules/npm as published, with /usr/bin/npm and npx linked to its programs,
 // staged in .cache/ports/npm/root as the image has it.
 const npm = join(repo, ".cache/ports/npm/root");

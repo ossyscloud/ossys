@@ -205,6 +205,8 @@ class Loop {
   }
 
   alive(): boolean { return this.refs > 0; }
+  /** Whether nothing is to come but one timer: node:test's own, which keeps the process while the last tests end. */
+  idle(): boolean { return this.refs <= 1 && this.#timers.items.length <= 1; }
 
   /** Calls `fn`, then the ticks it queued, then lets the microtasks run: what Node does around every callback. */
   async #call(fn: () => void): Promise<void> {

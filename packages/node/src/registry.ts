@@ -41,6 +41,7 @@ import * as ossysWimp from "./lib/ossys/wimp.ts";
 import * as ossysTemplates from "./lib/ossys/templates.ts";
 import * as ossysToolbox from "./lib/ossys/toolbox.ts";
 import { sys } from "./sys.ts";
+import { lib } from "./test.ts";
 
 type Factory = () => unknown;
 const made = new Map<string, unknown>();
@@ -107,6 +108,8 @@ const FACTORIES: Record<string, Factory> = {
   _http_common: () => ({ methods: (builtin("http") as Record<string, unknown>).METHODS }),
   _tls_wrap: () => ({ TLSSocket: (builtin("tls") as Record<string, unknown>).TLSSocket }),
   _tls_common: () => ({ SecureContext: (builtin("tls") as Record<string, unknown>).SecureContext, createSecureContext: (builtin("tls") as Record<string, unknown>).createSecureContext }),
+  // node:test (src/test/, read from the image when first asked for: src/test.ts).
+  test: () => lib.part("runner").module, "test/reporters": () => lib.part("reporters"),
   // OSSys's own (lib/ossys/), not Node's: not in builtinModules.
   ossys: () => ({ ...ossysApi }), "ossys/wimp": () => ({ ...ossysWimp }), "ossys/templates": () => ({ ...ossysTemplates }), "ossys/toolbox": () => ({ ...ossysToolbox }),
 };
@@ -117,7 +120,6 @@ const OSSYS_MODULES = new Set(["ossys", "ossys/wimp", "ossys/templates", "ossys/
 const LATER: Record<string, string> = {
   trace_events: "not planned",
   wasi: "not yet planned", domain: "not yet planned", sea: "not planned", sqlite: "not yet planned",
-  test: "not yet planned", "test/reporters": "not yet planned",
   _stream_duplex: "", _stream_passthrough: "", _stream_readable: "", _stream_transform: "", _stream_writable: "", _stream_wrap: "",
 };
 const LEGACY_STREAMS: Record<string, string> = { _stream_duplex: "Duplex", _stream_passthrough: "PassThrough", _stream_readable: "Readable", _stream_transform: "Transform", _stream_writable: "Writable" };

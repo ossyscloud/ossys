@@ -13,6 +13,7 @@ Not yet released. This section is not shown on the public page.
 - Player and WebDog have the browser OSSys runs in decode video, where it can: skipping about in a film is quicker. To have OSSys's own decoder always, untick Decode video with the browser's decoder in Configure ▸ System.
 - A video in WebDog whose sound stops before its pictures plays to its end, and the page is told that it ended.
 - Files with holes (parts never written, which take no room) keep them when copied, archived with `tar -S` or kept in a suspended session, and `fallocate` can free a part of a file in /tmp or a memory folder.
+- Node's own test runner: `node --test`, and `node:test` in programs.
 
 ## 1.5 (28 December 2026)
 

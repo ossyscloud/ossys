@@ -109,6 +109,23 @@ test("wave 2 in the sandbox: crypto, zlib, a child process and fetch", async ({ 
   expect(await sh(page, "node /tmp/wave2.js; echo status $?", 60_000)).toBe("ba7816bf8f01cfea\nround trip\nfrom a child\nfetched\nstatus 0\n");
 });
 
+test("node --test in the sandbox: each file a process of its own, a test found by its stack after an await", async ({ page }) => {
+  test.setTimeout(120_000);
+  await boot(page);
+  const program = [
+    "const { test, describe, it } = require(\"node:test\"), assert = require(\"node:assert\");",
+    "test(\"outer\", async () => {",
+    "  await new Promise((r) => setTimeout(r, 5));",
+    "  await test(\"inner\", () => {});",
+    "});",
+    "describe(\"group\", () => { it(\"wrong\", () => { assert.equal(1, 2); }); });",
+  ];
+  await page.keyboard.type(`mkdir /tmp/nt; cat > /tmp/nt/a.test.js <<'END'\n${program.join("\n")}\nEND\n`);
+  await expect(consoleText(page)).toHaveText(/END\n\S*\$ $/, { timeout: 20_000 });
+  const said = await sh(page, "echo 'require(\"node:test\")(\"second file\", () => {})' > /tmp/nt/b.test.js; NO_COLOR=1 node --test /tmp/nt; echo status $?", 60_000);
+  expect(said.replace(/ \([\d.]+ms\)/g, "")).toMatch(/^▶ outer\n {2}✔ inner\n✔ outer\n▶ group\n {2}✖ wrong\n✖ group\n✔ second file\nℹ tests 4\n[^]*AssertionError[^\n]*: 1 == 2\n[^\n]*a\.test\.js:6:\d+[^]*status 1\n$/);
+});
+
 test("loopback TCP in the sandbox: an http server on localhost, fetched by the same program", async ({ page }) => {
   test.setTimeout(120_000);
   await boot(page);

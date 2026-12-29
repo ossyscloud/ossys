@@ -820,7 +820,10 @@ export const Transform = callable(TransformClass, function (this: object, opts?:
 export type Transform = TransformClass;
 export const PassThrough = callable(PassThroughClass, function (this: object, opts?: unknown) { Transform.call(this, opts as never); });
 export type PassThrough = PassThroughClass;
-Object.defineProperty(Writable, Symbol.hasInstance, { value: (obj: unknown) => obj instanceof WritableClass || obj instanceof DuplexClass });
+// (A class made from Writable inherits this, and is asked the ordinary way: a stream is not an instance of every one of them.)
+Object.defineProperty(Writable, Symbol.hasInstance, { value(this: unknown, obj: unknown): boolean {
+  return this === Writable ? obj instanceof WritableClass || obj instanceof DuplexClass : (Function.prototype[Symbol.hasInstance].call(this as () => void, obj) as boolean);
+} });
 (Stream as unknown as Any).Stream = Stream;
 
 // ---- helpers ----

@@ -543,29 +543,49 @@ function randomName(n: number): string {
   return Array.from(bytes, (b) => chars[b % chars.length]).join("");
 }
 
-/** fs.globSync and fs.glob: `*`, `?`, `[...]` within a name and `**` across directories. */
+/** `a{b,c}d` as `abd` and `acd`, braces within braces too. */
+function braces(p: string): string[] {
+  const open = p.indexOf("{");
+  if (open < 0) return [p];
+  const parts: string[] = [];
+  let depth = 0, from = open + 1, end = -1;
+  for (let i = open; i < p.length && end < 0; i++) {
+    if (p[i] === "{") depth++;
+    else if (p[i] === "}" && --depth === 0) end = i;
+    if (end >= 0 || (p[i] === "," && depth === 1)) { parts.push(p.slice(from, i)); from = i + 1; }
+  }
+  if (end < 0 || parts.length < 2) return braces(p.slice(open + 1)).map((r) => p.slice(0, open + 1) + r);
+  const rest = braces(p.slice(end + 1));
+  return parts.flatMap(braces).flatMap((x) => rest.map((r) => p.slice(0, open) + x + r));
+}
+/** fs.globSync and fs.glob: `*`, `?`, `[...]` within a name, `{a,b}`, and `**` across directories (but hidden ones, as Node's). */
 function glob(patterns: string[], o: { cwd?: string; exclude?: (p: string) => boolean; withFileTypes?: boolean }): (string | Dirent)[] {
   const cwd = o.cwd ? toPath(o.cwd) : sys().cwd;
   const out = new Set<string>();
+  let lead = "";
   const toRe = (seg: string) => new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`);
   const visit = (dir: string, rel: string, segs: string[]) => {
-    if (segs.length === 0) { if (rel && !o.exclude?.(rel)) out.add(rel); return; }
+    if (segs.length === 0) { if (rel && !o.exclude?.(rel)) out.add(lead + rel); return; }
     const [seg, ...rest] = segs as [string, ...string[]];
     if (seg === "**") {
       visit(dir, rel, rest);
       let entries: Dirent[];
-      try { entries = sync.readdirSync(dir, { withFileTypes: true }) as Dirent[]; } catch { return; }
-      for (const e of entries) if (e.isDirectory()) visit(`${dir}/${e.name}`, rel ? `${rel}/${e.name}` : e.name, segs);
+      try { entries = sync.readdirSync(dir || "/", { withFileTypes: true }) as Dirent[]; } catch { return; }
+      for (const e of entries) {
+        const next = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory() && !e.name.startsWith(".") && !o.exclude?.(next)) visit(`${dir}/${e.name}`, next, segs);
+      }
       return;
     }
     if (!/[*?[]/.test(seg)) { const next = `${dir}/${seg}`; if (sync.existsSync(next)) visit(next, rel ? `${rel}/${seg}` : seg, rest); return; }
     let names: string[];
-    try { names = sync.readdirSync(dir) as string[]; } catch { return; }
+    try { names = sync.readdirSync(dir || "/") as string[]; } catch { return; }
     const re = toRe(seg);
     for (const name of names) if (re.test(name) && (!name.startsWith(".") || seg.startsWith("."))) visit(`${dir}/${name}`, rel ? `${rel}/${name}` : name, rest);
   };
-  for (const p of patterns) {
-    visit(p.startsWith("/") ? "/" : cwd, "", p.split("/").filter(Boolean));
+  for (const p of patterns.flatMap(braces)) {
+    lead = p.startsWith("/") ? "/" : "";
+    visit(lead ? "" : cwd, "", p.split("/").filter((seg) => seg && seg !== "."));
   }
   const list = [...out];
   if (!o.withFileTypes) return list;
