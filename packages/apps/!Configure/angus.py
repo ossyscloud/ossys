@@ -2,7 +2,8 @@
 
 Nothing here is an option: options may be set by any program. The Net module keeps all of it, behind an interface granted to
 Configure alone (ossys:model/keeper): the key goes in and never comes back, so the pane can only say that there is one.
-What Angus may do is kept there too (`choices`, ADR 0171), for the same reason: today, whether windows' titles are sent.
+What Angus may do is kept there too (`choices`, ADR 0171), for the same reason: whether windows' titles are sent, and
+whether each action asks first. Those are the pane's second page (`rights`).
 """
 
 import json
@@ -17,6 +18,20 @@ sys.path.insert(1, "/apps/Utilities/!Angus")
 import anguslib  # noqa: E402
 
 TITLES = "window-titles"
+# What it may do: each choice of the keeper's, its tick, and what turning the question off risks. As the owner shipped them: SHIPPED.
+RIGHTS = [
+    ("ask-look", "look at the list of your windows", "Titles are sent to the company whose model answers, unless you turn them off below."),
+    ("ask-arrange", "arrange your windows", "Windows may move about while Angus answers. You can undo it."),
+    ("ask-close", "close a window", "If you turn this off, work not saved in a window may be lost."),
+    ("ask-read", "read a file or folder you did not show it", "If you turn this off, a text that misleads the model could have any of your files sent to the company, but for those that hold keys."),
+    ("ask-open-reviewed", "open OSSys's simple applications (Edit, Clock, Paint...)", "They only open."),
+    ("ask-open-others", "open any other application, or a program of yours", "If you turn this off, programs in your files may run without your knowing, and can do anything you can."),
+    ("ask-open-documents", "open plain documents (text, pictures, sound, PDF)", "They only open."),
+    ("ask-open-files", "open any other file, or show a folder", "If you turn this off, a file that acts when it is opened may do so without your knowing."),
+    ("ask-open-addresses", "open a web address", "If you turn this off, an address can carry your words to any site."),
+]
+SHIPPED = {TITLES: True, "ask-look": False, "ask-arrange": False, "ask-close": True, "ask-read": True, "ask-open-reviewed": False, "ask-open-others": True,
+           "ask-open-documents": False, "ask-open-files": True, "ask-open-addresses": True}
 CLAIM, WAKE = "angus-configure", "angus:asked"
 PROVIDERS = [("none", "Off"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"),
              ("compatible", "Another compatible address"), ("inside", "The model inside OSSys")]
@@ -42,7 +57,7 @@ class Form:
     """The pane, as Configure's other forms are: `controls`, `attach`, `refresh`, `handle`, `close`."""
 
     def __init__(self):
-        self.pane, self.said, self.found, self.busy = None, "", [], False
+        self.pane, self.said, self.found, self.busy, self.rights = None, "", [], False, False
         self.keeper = ossys.lookup("ossys:model/keeper@0.2")
         self.claim = wimp.claim_files([CLAIM])
         self.kept()
@@ -53,10 +68,52 @@ class Form:
         self.has_key = s["has_key"]
         self.now = {"provider": s["provider"], "address": s["address"] if s["provider"] == "compatible" else "", "model": s["model"],
                     "limit": str(s["daily_limit"] if s["provider"] != "none" else LIMIT)}
-        self.now["titles"] = self.titles = any(c["name"] == TITLES and c["on"] for c in self.keeper.choices())
         self.set = dict(self.now)
+        self.kept_choices()
+
+    def kept_choices(self):
+        # (One this pane does not know of, or that is not told of, is not shown.)
+        self.choices = {c["name"]: c["on"] for c in self.keeper.choices() if c["name"] in SHIPPED}
+        self.ticks = dict(self.choices)
+
+    def rights_controls(self):
+        """The second page: what Angus may do."""
+        out = [{"kind": "heading", "name": "heading", "label": "What Angus may do: ask me first before it may..."}]
+        if self.said:
+            out += lines("said", textwrap.wrap(self.said, 95))
+        for name, what, risk in RIGHTS:
+            if name in self.ticks:
+                out.append({"kind": "tick", "name": name, "label": what[:1].upper() + what[1:], "value": "on" if self.ticks[name] else "off"})
+                out += lines(name + "-note", textwrap.wrap(risk, 95))
+        out.append({"kind": "heading", "name": "sent", "label": "What is sent"})
+        out.append({"kind": "tick", "name": TITLES, "label": "Angus may send the titles of your windows, when it looks at them for you", "value": "on" if self.ticks.get(TITLES) else "off"})
+        out += lines("titles-note", ["A title may hold a document's name or a web page's. What is in a window is never sent."])
+        out += lines("never", ["Whatever is ticked: Angus is never given keys or passwords, sends no mail, and cannot change these choices.", "Each thing it does is a line in the conversation."])
+        return out + [{"kind": "button", "name": "help", "label": "Help"}, {"kind": "button", "name": "shipped", "label": "As shipped"},
+                      {"kind": "button", "name": "back", "label": "Back"}, {"kind": "button", "name": "save", "label": "Save"}]
+
+    def save_rights(self):
+        """Keeps the second page's ticks: those changed, one by one. Then the first page, where what is said can be seen (the second is longer than most screens)."""
+        self.read_rights()
+        self.rights = False
+        try:
+            for name, on in self.ticks.items():
+                if on != self.choices[name]:
+                    self.keeper.set_choice(name, on)
+        except ossys.Error as e:
+            self.kept_choices()
+            return self.say(str(e.code))
+        self.kept_choices()
+        self.say("Saved.")
+
+    def read_rights(self):
+        for k, v in self.pane.get_values():
+            if k in self.ticks:
+                self.ticks[k] = v == "on"
 
     def controls(self):
+        if self.rights:
+            return self.rights_controls()
         n, provider = self.now, self.now["provider"]
         out = [{"kind": "heading", "name": "heading", "label": "Angus, the assistant"},
                {"kind": "choice", "name": "provider", "label": "The model that answers", "value": WORDS[provider], "options": [w for _, w in PROVIDERS]}]
@@ -75,13 +132,12 @@ class Form:
         out += lines("where", WHERE[provider])
         if provider not in ("none", "inside"):
             out += lines("key-note", ["The key is sealed in this browser, and sent only to that address.", "No program can read it, Angus included. Log out forgets it."])
-            out.append({"kind": "tick", "name": "titles", "label": "Angus may send the titles of your windows, when it looks at them for you", "value": "on" if n["titles"] else "off"})
-            out += lines("titles-note", ["A title may hold a document's name or a web page's. Each time it is said in the conversation. What is in a window is never sent."])
         if self.said:
             out += lines("said", textwrap.wrap(self.said, 95))
         out.append({"kind": "button", "name": "help", "label": "Help"})
         if provider not in ("none", "inside"):
-            out += [{"kind": "button", "name": "list", "label": "List models"}, {"kind": "button", "name": "test", "label": "Test"}]
+            out += [{"kind": "button", "name": "list", "label": "List models"}, {"kind": "button", "name": "test", "label": "Test"},
+                    {"kind": "button", "name": "rights", "label": "What it may do..."}]
         if self.set["provider"] != "none":
             out.append({"kind": "button", "name": "forget", "label": "Turn off and forget the key" if self.has_key else "Turn off"})
         out.append({"kind": "button", "name": "save", "label": "Save"})
@@ -104,8 +160,6 @@ class Form:
         for k in ("address", "model", "limit"):
             if k in v:
                 self.now[k] = v[k].strip()
-        if "titles" in v:
-            self.now["titles"] = v["titles"] == "on"
         return v.get("key", "")
 
     def save(self):
@@ -120,13 +174,6 @@ class Form:
         try:
             self.keeper.set(n["provider"], n["address"], n["model"], limit, key.encode("utf-8", "replace"))
         except ossys.Error as e:
-            self.say(str(e.code))
-            return False
-        try:
-            if n["provider"] not in ("none", "inside") and n["titles"] != self.titles:
-                self.keeper.set_choice(TITLES, n["titles"])
-        except ossys.Error as e:
-            self.kept()
             self.say(str(e.code))
             return False
         self.kept()
@@ -161,7 +208,7 @@ class Form:
     def answered(self):
         what, who, answer = self.answer
         self.busy = False
-        self.read()
+        self.read_rights() if self.rights else self.read()
         if isinstance(answer, Exception):
             return self.say(str(answer))
         try:
@@ -197,6 +244,19 @@ class Form:
         elif kind == "form-changed" and text == "found":
             self.now["model"] = dict(self.pane.get_values()).get("found", "")
             self.pane.update_controls([{"kind": "field", "name": "model", "label": "Model", "value": self.now["model"], "options": []}])
+        elif kind == "form-button" and text == "rights":
+            self.read()
+            self.rights = True
+            self.say("")
+        elif kind == "form-button" and text == "back":
+            self.rights = False
+            self.kept_choices()
+            self.say("")
+        elif kind == "form-button" and text == "shipped":
+            self.ticks.update({k: v for k, v in SHIPPED.items() if k in self.ticks})
+            self.say("These are as shipped. Press Save to keep them.")
+        elif kind == "form-button" and text == "save" and self.rights:
+            self.save_rights()
         elif kind == "form-button" and text == "save":
             if self.save():
                 self.say("Saved." if self.set["provider"] != "none" else "Angus is off.")

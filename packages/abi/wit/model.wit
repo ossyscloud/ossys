@@ -61,6 +61,10 @@ interface types {
   /// version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be
   /// read is given as the safe choice. The names:
   /// - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off.
+  /// - `ask-...`: whether Angus asks before each kind of action (safe: on). As shipped off: `ask-look` (the list of windows),
+  ///   `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents` (of a plain type). As
+  ///   shipped on: `ask-close` (a window), `ask-read` (a file or folder not shown to it), `ask-open-others` (any other
+  ///   application or program), `ask-open-files` (any other file, a folder shown), `ask-open-addresses`.
   record choice {
     name: string,
     on: bool,

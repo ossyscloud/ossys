@@ -1,0 +1,215 @@
+// The page's own question (ossys:desktop/consent, ADR 0171): whether Angus may do something. Loaded when the first one is
+// asked. The Wimp module says who asks, what kind of thing it is and its details; every word else in the box is here.
+//
+// What holds the box against a program, a theme or a fooled model:
+//  - it is no window of the desktop's: an element of its own in the browser's top layer (a popover), above every window,
+//    menu, notice and full-screen canvas, until it is answered or taken back. Its box is held by important declarations in
+//    its style attribute and its contents are in a closed shadow root, as an owner mark's are (owner-mark.ts);
+//  - a detail is put in as text, whole, with what cannot be seen in it, or would turn it round, written as a code;
+//  - only a real press of Yes says yes: one begun on the button, half a second or more after the box was shown to a
+//    page in view. Return, Escape and the cross say no, whatever has the keyboard;
+//  - it takes the keyboard from whatever window has it, so that one that fills the screen gives way; Return and Space then
+//    count only half a second after the last key, so that what was being typed answers nothing.
+import { element } from "./dom.ts";
+
+/** A question as the Wimp module gives it. */
+export interface Question { id: number; task: string; kind: string; details: [string, string][]; also: boolean; keyboard: boolean }
+
+/** Presses in the first of these milliseconds count for nothing: they were meant for what was there before. */
+const SETTLE_MS = 500;
+/** A detail longer than this cannot be judged by anyone: it is not asked about. */
+const MOST = 20_000;
+
+interface Words {
+  /** The question; the details it must have, each with the label it is shown under ("": none); what is said below them; and the button that says yes. */
+  ask: string; details: [name: string, label: string][]; note(d: Record<string, string>): string; yes: string;
+}
+const SENT = (what: string) => (d: Record<string, string>) => `${what} will be sent to ${d.to}.`;
+const ACTS = "It may act as soon as it starts: reach the network, or change files and settings.";
+const KINDS: Record<string, Words> = {
+  "look-at-windows": { ask: "Let Angus look at the list of your windows?", details: [["to", ""]], note: SENT("Their titles, unless you turned titles off, and the names of the programs running"), yes: "Let it look" },
+  "arrange-windows": { ask: "Let Angus arrange your windows?", details: [["steps", ""]], note: () => "", yes: "Arrange" },
+  "close-window": { ask: "Close this window?", details: [["title", "Window"], ["program", "Program"]], note: () => "What is not saved in it may be lost, and a terminal's command ends.", yes: "Close it" },
+  "read-file": { ask: "Let Angus read this file?", details: [["path", "File"], ["size", "Size"], ["to", ""]], note: SENT("What is in it"), yes: "Let it read" },
+  "list-folder": { ask: "Let Angus see what is in this folder?", details: [["path", "Folder"], ["to", ""]], note: SENT("The names in it, not the files,"), yes: "Let it see" },
+  "open-application": { ask: "Open this application?", details: [["name", "Application"], ["path", "Program"]], note: () => "", yes: "Open" },
+  "start-application": { ask: "Open this application?", details: [["name", "Application"], ["path", "Program"]], note: () => ACTS, yes: "Open" },
+  "run-program": { ask: "Run this program?", details: [["path", "Program"]], note: () => "It is a program in your files, and can do anything you can.", yes: "Run" },
+  "open-document": { ask: "Open this document?", details: [["path", "File"], ["program", "With"]], note: () => "", yes: "Open" },
+  "open-file": { ask: "Open this file?", details: [["path", "File"], ["program", "With"]], note: () => "A file of this kind may act when it is opened: run what is in it, or reach the network.", yes: "Open" },
+  "show-folder": { ask: "Show this folder?", details: [["path", "Folder"]], note: () => "Showing a folder acts on the set-up files (!Boot) of the applications in it, which may change what opens your files.", yes: "Show" },
+  "open-address": { ask: "Open this address in your browser?", details: [["address", "Address"]], note: () => "Whatever is in the address is sent to that site.", yes: "Open" },
+};
+
+/** Not seen, or not as they are: controls, spaces that are none, marks that turn text round, joiners, tags. */
+const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
+
+/** A detail as it is shown: its text and, apart, the codes in it. Only `steps` have lines of their own. */
+export function shown(value: string, lines = false): { text: string; code: boolean }[] {
+  const out: { text: string; code: boolean }[] = [];
+  const push = (text: string, code: boolean) => { if (text) out.push({ text, code }); };
+  let at = 0;
+  for (const m of value.matchAll(UNSEEN)) {
+    if (lines && m[0] === "\n") continue;
+    push(value.slice(at, m.index), false);
+    push(`[U+${m[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`, true);
+    at = m.index + m[0].length;
+  }
+  push(value.slice(at), false);
+  return out;
+}
+
+/** The address a yes opens, as the browser reads it, which is how it is shown: http or https, nobody's name or password in it. Null for any other. */
+export function addressOf(value: string): string | null {
+  try {
+    const u = new URL(value);
+    return ["http:", "https:"].includes(u.protocol) && !u.username && !u.password ? u.href : null;
+  } catch { return null; }
+}
+
+/** The words of a question, or null for one that cannot be asked: a kind or a detail not known, one missing, empty or too long. */
+export function wordsOf(q: Question): { words: Words; details: Record<string, string> } | null {
+  const words = Object.hasOwn(KINDS, q.kind) ? KINDS[q.kind]! : null, details = Object.fromEntries(q.details);
+  if (!words || q.details.length !== words.details.length || words.details.some(([name]) => !Object.hasOwn(details, name) || !details[name]) || q.details.some(([, v]) => v.length > MOST)) return null;
+  if (q.kind === "open-address") {
+    const href = addressOf(details.address!);
+    if (!href) return null;
+    details.address = href;
+  }
+  return { words, details };
+}
+
+const SHEET = `
+:host { }
+* { box-sizing: border-box; }
+.box { display: flex; flex-direction: column; max-height: inherit; background: #fff; color: #000; border: 3px solid #b00020; border-radius: 6px; box-shadow: 0 0 0 1px #fff, 0 6px 30px rgba(0, 0, 0, .5); font: 15px/1.4 system-ui, "Segoe UI", Helvetica, Arial, sans-serif; overflow: hidden; }
+header { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; background: #b00020; color: #fff; font-weight: 600; font-size: 13px; }
+header span { flex: 1; overflow-wrap: anywhere; }
+header button { flex: none; width: 32px; height: 32px; border: 0; background: none; color: inherit; font: 20px/1 system-ui, sans-serif; cursor: pointer; }
+.body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px 16px 4px; }
+h2 { margin: 0 0 10px; font-size: 17px; line-height: 1.3; }
+.label { font-size: 12px; color: #444; }
+.value { margin: 1px 0 10px; padding: 6px 8px; border: 1px solid #999; border-radius: 3px; background: #f3f3f3; font: 14px/1.4 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; direction: ltr; user-select: text; }
+.code { background: #ffd54a; border-radius: 2px; }
+.note { margin: 0 0 10px; }
+footer { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 10px 16px 14px; }
+footer button { min-width: 96px; min-height: 40px; padding: 4px 16px; border: 1px solid #333; border-radius: 4px; background: #eee; color: #000; font: inherit; cursor: pointer; }
+footer .no { background: #fff; border-width: 2px; font-weight: 600; }
+footer .yes[aria-disabled="true"] { opacity: .5; }
+button:focus-visible { outline: 3px solid #1f5fbf; outline-offset: 2px; }
+header button:focus-visible { outline-color: #fff; outline-offset: -4px; }
+`;
+
+/** The questions' box: one at a time. */
+export class Consent {
+  readonly #answer: (id: number, yes: boolean, also: boolean) => void;
+  #host: HTMLElement | null = null;
+  #id = 0;
+  #done: (() => void) | null = null;
+
+  constructor(answer: (id: number, yes: boolean, also: boolean) => void) { this.#answer = answer; }
+
+  /** Takes a question from the screen. */
+  withdraw(id: number): void { if (this.#host && this.#id === id) this.#close(); }
+
+  #close(): void {
+    this.#done?.();
+    this.#done = null;
+    this.#host?.remove();
+    this.#host = null;
+  }
+
+  /** `take` takes the keyboard from another's window, and gives what puts it back. */
+  ask(q: Question, scale: number, take: () => () => void): void {
+    const what = wordsOf(q);
+    if (this.#host || !what) return this.#answer(q.id, false, false);
+    const { words, details } = what;
+    const host = document.createElement("ossys-consent"), s = host.style;
+    s.setProperty("all", "initial", "important");
+    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(520px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
+      ["visibility", "visible"], ["opacity", "1"], ["pointer-events", "auto"], ["z-index", "2147483647"], ["zoom", String(scale)]]) s.setProperty(k!, v!, "important");
+    host.setAttribute("popover", "manual");
+    host.setAttribute("role", "alertdialog");
+    host.setAttribute("aria-label", words.ask);
+    const shadow = host.attachShadow({ mode: "closed" });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(SHEET);
+    shadow.adoptedStyleSheets = [sheet];
+
+    const cross = element("button", "", { type: "button", "aria-label": "Don't" }, "\u00d7");
+    const no = element("button", "no", { type: "button" }, "Don't"), yes = element("button", "yes", { type: "button", "aria-disabled": "true" }, words.yes);
+    const body = element("div", "body", { tabindex: "0" }, element("h2", "", {}, words.ask));
+    for (const [name, label] of words.details) {
+      if (name === "to") continue;
+      const value = element("div", "value");
+      for (const piece of shown(details[name]!, name === "steps")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
+      if (label) body.append(element("div", "label", {}, label));
+      body.append(value);
+    }
+    const note = words.note(Object.fromEntries(Object.entries(details).map(([k, v]) => [k, shown(v).map((p) => p.text).join("")])));
+    if (note) body.append(element("p", "note", {}, note));
+    // (The asker by the kernel's name for it, as a window's mark says it.)
+    shadow.append(element("div", "box", {}, element("header", "", {}, element("span", "", {}, `OSSys asks, for ${shown(q.task || "a program").map((p) => p.text).join("")}`), cross), body, element("footer", "", {}, no, yes)));
+
+    const end = (said: boolean) => { const { id } = q; this.#close(); this.#answer(id, said, false); };
+    let live = Infinity, down = false;
+    const settle = () => {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", settle);
+      live = performance.now() + SETTLE_MS;
+      setTimeout(() => yes.setAttribute("aria-disabled", "false"), SETTLE_MS);
+    };
+    document.addEventListener("visibilitychange", settle);
+    no.addEventListener("click", (e) => { if (e.isTrusted && performance.now() >= live) end(false); });
+    cross.addEventListener("click", (e) => { if (e.isTrusted) end(false); });
+    // (A press begun before the box was live, or begun elsewhere, is not one of Yes.)
+    yes.addEventListener("pointerdown", (e) => { down = e.isTrusted && performance.now() >= live; });
+    yes.addEventListener("click", (e) => {
+      const pressed = e.isTrusted && performance.now() >= live && (down || e.detail === 0);
+      down = false;
+      if (!pressed) return;
+      // (Opened here, by the user's own press, so that the browser lets it be and what opens is what was shown.)
+      if (q.kind === "open-address") window.open(addressOf(details.address!)!, "_blank", "noopener,noreferrer");
+      end(true);
+    });
+    // Every key pressed in the box stays in it. (The desktop's own listener lets those for this element pass: keysIn.)
+    let held = "", keyAt = -Infinity;
+    host.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      const quiet = performance.now() - keyAt >= SETTLE_MS;
+      if (e.key !== "Tab" && e.key !== "Shift") keyAt = performance.now();
+      if (e.key === "Enter" && !quiet) e.preventDefault();
+      else if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); if (e.isTrusted && !e.repeat && performance.now() >= live) end(false); }
+      else if (e.key === "Tab") {
+        const ring = [no, yes, cross, body], i = ring.indexOf(shadow.activeElement as HTMLButtonElement);
+        e.preventDefault();
+        ring[(i + (e.shiftKey ? ring.length - 1 : 1)) % ring.length]!.focus();
+      } else if (e.key === " " && shadow.activeElement !== body) { if (!quiet || e.repeat || performance.now() < live) { e.preventDefault(); held = "early"; } else held = ""; }
+    });
+    host.addEventListener("keyup", (e) => { e.stopPropagation(); if (e.key === " " && held) { e.preventDefault(); held = ""; } });
+
+    const before = document.activeElement as HTMLElement | null;
+    const back = q.keyboard ? null : take();
+    // (What fills the browser's screen after the box came would be above it.)
+    const above = () => { try { host.hidePopover(); host.showPopover(); if (document.hasFocus()) no.focus({ preventScroll: true }); } catch { /* no top layer */ } };
+    document.addEventListener("fullscreenchange", above);
+    this.#host = host;
+    this.#id = q.id;
+    this.#done = () => {
+      document.removeEventListener("visibilitychange", settle);
+      document.removeEventListener("fullscreenchange", above);
+      const mine = document.activeElement === host;
+      back?.();
+      if (mine && before?.isConnected) before.focus();
+    };
+    // (Nothing holds the pointer, nor the whole screen, from it: a canvas that had them asks again.)
+    if (document.pointerLockElement) document.exitPointerLock();
+    document.body.append(host);
+    try { host.showPopover(); } catch { /* no top layer in this browser: above by its z-index */ }
+    no.focus({ preventScroll: true });
+    settle();
+  }
+
+  /** Whether a key is the box's, and no window's. */
+  keysIn(event: Event): boolean { return this.#host !== null && event.target === this.#host; }
+}

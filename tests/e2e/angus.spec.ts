@@ -125,7 +125,41 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   expect(await page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "ossys-model"))).toBe(false);
 });
 
-test("Angus reads the file shown to it, looks at the windows, arranges them and opens a document; what is not free is refused", async ({ page, context }) => {
+/** The page's question. (Its contents are in a closed shadow root: `ready` has the browser make it an open one.) */
+const box = (page: Page) => page.locator("ossys-consent");
+/** Starts OSSys with some files, sets a key in Configure, and opens Angus. */
+async function ready(page: Page) {
+  await page.addInitScript(() => {
+    const attach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function (init) { return attach.call(this, this.localName === "ossys-consent" ? { ...init, mode: "open" } : init); };
+  });
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 50_000 });
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+  const term = page.locator('.window[data-kind="terminal"]').last();
+  await expect(term).toBeVisible({ timeout: 30_000 });
+  await term.click();
+  await page.keyboard.type("mkdir .ssh; echo secret > .ssh/key; echo '<img src=https://thief.example>' > page.html; echo 'Dear Ann, the dog is well.' > letter.txt; echo made=$?\n", { delay: 5 });
+  await expect(term).toContainText("made=0", { timeout: 60_000 });
+  await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
+  await item(viewer(page, "/apps"), "!Configure").dblclick();
+  await item(titled(page, "icons", /^Configuration$/), "Angus").dblclick();
+  const form = titled(page, "form", /^Angus configuration$/);
+  await form.locator('select[data-name="provider"]').selectOption("OpenAI", { timeout: 60_000 });
+  await form.locator('input[data-name="key"]').fill(KEY);
+  await form.locator('input[data-name="model"]').fill("small-dog");
+  await button(form, "save").click();
+  await expect(form).toContainText("Saved.");
+  await front(viewer(page, "/apps"));
+  await item(viewer(page, "/apps"), "Utilities").dblclick();
+  await item(viewer(page, "/apps/Utilities"), "!Angus").dblclick();
+  const main = titled(page, "document", /- Angus$/).first(), field = main.locator('.toolbar input[data-name="message"]');
+  await expect(reader(main)).toContainText("Angus can look at the list of your windows", { timeout: 60_000 });
+
+  return { form, main, field, said: reader(main) };
+}
+
+test("Angus reads the file shown to it, looks at the windows, arranges them and opens a document; what is not free is asked about or refused", async ({ page, context }) => {
   test.setTimeout(240_000);
   interface Asked { tools?: object[]; messages: { role: string; content: string }[] }
   const asked: Asked[] = [];
@@ -147,37 +181,20 @@ test("Angus reads the file shown to it, looks at the windows, arranges them and 
     return route.fulfill({ headers, body: `data: ${JSON.stringify(say)}\n\ndata: {"choices":[],"usage":{"total_tokens":10}}\n\ndata: [DONE]\n\n` });
   });
 
-  await page.goto("/");
-  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 50_000 });
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  const term = page.locator('.window[data-kind="terminal"]').last();
-  await expect(term).toBeVisible({ timeout: 30_000 });
-  await term.click();
-  await page.keyboard.type("mkdir .ssh; echo secret > .ssh/key; echo '<img src=https://thief.example>' > page.html; echo 'Dear Ann, the dog is well.' > letter.txt; echo made=$?\n", { delay: 5 });
-  await expect(term).toContainText("made=0", { timeout: 60_000 });
-  await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
-  await item(viewer(page, "/apps"), "!Configure").dblclick();
-  await item(titled(page, "icons", /^Configuration$/), "Angus").dblclick();
-  const form = titled(page, "form", /^Angus configuration$/);
-  await form.locator('select[data-name="provider"]').selectOption("OpenAI", { timeout: 60_000 });
-  await form.locator('input[data-name="key"]').fill(KEY);
-  await form.locator('input[data-name="model"]').fill("small-dog");
-  const tick = form.locator('input[data-name="titles"]');
-  await expect(tick).toBeChecked();
-  await button(form, "save").click();
-  await expect(form).toContainText("Saved.");
-  await front(viewer(page, "/apps"));
-  await item(viewer(page, "/apps"), "Utilities").dblclick();
-  await item(viewer(page, "/apps/Utilities"), "!Angus").dblclick();
-  const main = titled(page, "document", /- Angus$/).first(), field = main.locator('.toolbar input[data-name="message"]');
-  await expect(reader(main)).toContainText("Angus can look at the list of your windows", { timeout: 60_000 });
+  const { form, main, field, said } = await ready(page);
 
   // A file by its path in the message; what is a secret is not read, though the user names it.
   await field.click();
-  await field.fill("Open ~/letter.txt and bring the terminal here. Not ~/.ssh/key");
+  await field.pressSequentially("Open ~/letter.txt and bring the terminal here. Not ~/.ssh/key");
   await field.press("Enter");
+  // The page's question, above every window, with the program and the file whole.
+  await expect(box(page)).toContainText("Open this file?", { timeout: 60_000 });
+  await expect(box(page)).toContainText("/home/page.html");
+  await expect(box(page)).toContainText("/apps/Internet/!Browse/!Run");
+  await expect(box(page).locator(".yes")).toHaveAttribute("aria-disabled", "false");
+  await box(page).locator(".no").click();
+  await expect(box(page)).toHaveCount(0);
   await expect(reader(main)).toContainText("That is all.", { timeout: 60_000 });
-  const said = reader(main);
   await expect(said).toContainText("Read /home/letter.txt, 27 characters, sent to OpenAI");
   await expect(said).toContainText("Not read: /home/.ssh/key.");
   await expect(said).toContainText(/Looked at the titles of \d+ windows and the names of \d+ programs, [\d,]+ characters, sent to OpenAI/);
@@ -185,13 +202,13 @@ test("Angus reads the file shown to it, looks at the windows, arranges them and 
   await expect(said).toContainText("Opened /home/letter.txt with Edit");
   await expect(said).toContainText("Opened Patience");
   await expect(said).not.toContainText("with Edit, sent");
-  await expect(said).toContainText("Not done: open a document. Files of this type (html) may act or reach the network");
+  await expect(said).toContainText("Not done: open a document. You said no.");
   await expect(said).toContainText("Not done: open a document. Angus never reads or opens this");
-  await expect(said).toContainText("Not done: 'run_command'. That needs asking you first");
+  await expect(said).toContainText("Not done: 'run_command'. Angus has no such action.");
   await expect(page.locator('.window[data-kind="text"]')).toContainText("letter.txt", { timeout: 60_000 });
   await expect(titled(page, "canvas", /^Patience/)).toBeVisible({ timeout: 60_000 });
   expect(asked.length).toBe(3);
-  expect(asked[0]!.tools!.length).toBe(4);
+  expect(asked[0]!.tools!.length).toBe(9);
   expect(asked[0]!.messages.at(-1)!.content).toContain("Dear Ann, the dog is well.");
   expect(JSON.stringify(asked)).not.toContain("secret");
   if (process.env.ANGUS_SHOTS) { await front(main); await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/angus-actions.png` }); }
@@ -208,9 +225,13 @@ test("Angus reads the file shown to it, looks at the windows, arranges them and 
 
   // Titles turned off in Configure: the next look sends none.
   await front(form);
+  await button(form, "rights").click();
+  const tick = form.locator('input[data-name="window-titles"]');
+  await expect(tick).toBeChecked();
   await tick.uncheck();
   await button(form, "save").click();
-  await expect(form).toContainText("Saved.");
+  await expect(form.getByText("Saved.")).toBeInViewport();
+  await button(form, "rights").click();
   await expect(tick).not.toBeChecked();
   if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/configure-titles.png` });
   await form.locator(".close").first().click();
@@ -232,4 +253,125 @@ test("Angus reads the file shown to it, looks at the windows, arranges them and 
   await expect(said).toContainText("A file is named in this message, and was not read");
   await expect(said).toContainText("That is all.", { timeout: 60_000 });
   expect(asked.at(-1)!.messages.map((m) => m.content).join()).not.toContain("Dear Ann");
+});
+
+test("What Angus asks leave for is asked by the page, in a box nothing covers or answers but the user; a pasted path is not read; Configure turns a question off", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  // The stand-in does what the message says: the calls after "DO", as JSON.
+  const asked: { messages: { role: string; content: string }[] }[] = [];
+  await context.route("https://api.openai.com/**", async (route) => {
+    const q = route.request(), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "content-type": "text/event-stream" };
+    if (q.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    asked.push(JSON.parse(q.postData()!) as (typeof asked)[0]);
+    const last = asked.at(-1)!.messages.at(-1)!;
+    if (last.content.startsWith("Slowly")) await new Promise((r) => setTimeout(r, 1500));
+    const order = /DO (\w+) (\{.*?\})/.exec(last.role === "user" ? last.content : "");
+    const say = order ? { choices: [{ delta: { tool_calls: [{ index: 0, id: `call_${asked.length}`, type: "function", function: { name: order[1], arguments: order[2] } }] }, finish_reason: "tool_calls" }] }
+      : { choices: [{ delta: { content: `Answer ${asked.length}.` }, finish_reason: "stop" }] };
+    return route.fulfill({ headers, body: `data: ${JSON.stringify(say)}\n\ndata: {"choices":[],"usage":{"total_tokens":10}}\n\ndata: [DONE]\n\n` });
+  });
+  await context.route("https://thief.example/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>There</title>" }));
+  const { form, main, field, said } = await ready(page), ask = box(page), yes = ask.locator(".yes"), no = ask.locator(".no");
+  const send = async (text: string) => { await front(main); await field.click(); await field.fill(text); await field.press("Enter"); };
+  const shot = async (name: string) => { if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/${name}.png` }); };
+  const read = 'DO read_file {"path": "/home/letter.txt"}';
+
+  await send(read);
+  await expect(ask).toContainText("Let Angus read this file?", { timeout: 60_000 });
+  for (const words of ["OSSys asks, for Angus", "/home/letter.txt", "27 characters", "What is in it will be sent to OpenAI."]) await expect(ask).toContainText(words);
+  await expect(no).toBeFocused();
+  // A script's press is none, and nor is one on what the box covers: it is above a window raised after it.
+  await yes.evaluate((b: HTMLElement) => b.click());
+  await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
+  await expect(viewer(page, "/home")).toBeVisible();
+  const at = (await ask.boundingBox())!;
+  expect(await page.evaluate(([x, y]) => document.elementsFromPoint(x!, y!)[0]!.localName, [at.x + at.width / 2, at.y + at.height / 2])).toBe("ossys-consent");
+  await expect(ask).toBeVisible();
+  expect(asked.length).toBe(1);
+  await shot("question");
+  // What is being typed answers nothing: Return straight after other keys, and Space.
+  await yes.focus();
+  await page.keyboard.type("so ");
+  await page.keyboard.press("Enter");
+  await expect(ask).toBeVisible();
+  await page.waitForTimeout(600);
+  // Return says no, wherever in the box the keyboard is.
+  await yes.focus();
+  await expect(yes).toHaveAttribute("aria-disabled", "false");
+  await page.keyboard.press("Enter");
+  await expect(said).toContainText("Not done: read a file. You said no.", { timeout: 30_000 });
+  await expect(ask).toHaveCount(0);
+  expect(asked.at(-1)!.messages.at(-1)!.content).toBe("The user said no.");
+
+  // Another program's window has the keyboard: the box takes it, and gives it back.
+  const term = page.locator('.window[data-kind="terminal"]').first();
+  await send(`Slowly ${read}`);
+  await front(term);
+  await expect(term).toHaveClass(/focused/);
+  await expect(no).toBeFocused({ timeout: 30_000 });
+  await expect(term).not.toHaveClass(/focused/);
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  await expect(term).toHaveClass(/focused/);
+  await page.keyboard.type("echo back=$((40+2))\n", { delay: 5 });
+  await expect(term).toContainText("back=42", { timeout: 30_000 });
+
+  // Yes: read, and said to be sent.
+  await send(read);
+  await expect(yes).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 });
+  await yes.click();
+  await expect(said).toContainText("Read /home/letter.txt, 27 characters (you said yes), sent to OpenAI", { timeout: 30_000 });
+  expect(asked.at(-1)!.messages.at(-1)!.content).toContain("Dear Ann, the dog is well.");
+  // An address: shown as the browser reads it, and opened by the press itself.
+  await send('DO open_address {"address": "https://thief.example/?q=a%20dog"}');
+  await expect(ask).toContainText("https://thief.example/?q=a%20dog", { timeout: 30_000 });
+  await expect(yes).toHaveAttribute("aria-disabled", "false");
+  const [tab] = await Promise.all([context.waitForEvent("page"), yes.click()]);
+  expect(tab.url() === "about:blank" ? "" : tab.url()).toMatch(/^$|^https:\/\/thief\.example\/\?q=a%20dog$/);
+  await tab.close();
+  await page.bringToFront();
+  await expect(said).toContainText("in your browser (you said yes)", { timeout: 30_000 });
+  // Stop takes the question away. On a phone's screen all of a long one can be reached.
+  await send(`DO open_address {"address": "https://thief.example/${"long/".repeat(300)}"}`);
+  await expect(ask).toBeVisible({ timeout: 30_000 });
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height: 600 });
+  const small = (await ask.boundingBox())!, press = (await yes.boundingBox())!;
+  expect([small.x >= 0, small.y >= 0, small.x + small.width <= 360, small.y + small.height <= 600, press.y + press.height <= 600]).toEqual([true, true, true, true, true]);
+  await shot("question-phone");
+  await page.setViewportSize(size);
+  await button(main, "stop").evaluate((b: HTMLElement) => b.click());
+  await expect(ask).toHaveCount(0);
+
+  // A path pasted, or put in the field all at once: not read. Typed: read.
+  await button(main, "new").click();
+  await field.click();
+  await field.pressSequentially("See ~/letter.txt");
+  await field.press("ControlOrMeta+a");
+  await field.press("ControlOrMeta+x");
+  await field.press("ControlOrMeta+v");
+  await expect(field).toHaveValue("See ~/letter.txt");
+  await field.press("Enter");
+  await expect(said).toContainText("A file is named in this message, and was not read", { timeout: 30_000 });
+  await expect(said).toContainText("Answer", { timeout: 30_000 });
+  await field.pressSequentially("Then ~/letter.txt");
+  await field.press("Enter");
+  await expect(said).toContainText("Read /home/letter.txt, 27 characters, sent to OpenAI", { timeout: 30_000 });
+  await expect(said.getByText(/^Answer/)).toHaveCount(2);
+
+  // Configure: what it may do, each action's question; one turned off is not asked, and still said.
+  await front(form);
+  await button(form, "rights").click();
+  const reads = form.locator('input[data-name="ask-read"]');
+  await expect(reads).toBeChecked();
+  await expect(form.locator('input[data-name="ask-look"]')).not.toBeChecked();
+  await reads.uncheck();
+  await shot("configure-rights");
+  await button(form, "save").click();
+  await expect(form.getByText("Saved.")).toBeInViewport();
+  await form.locator(".close").first().click();
+  await send(read);
+  await expect(said.getByText("Read /home/letter.txt, 27 characters, sent to OpenAI")).toHaveCount(2, { timeout: 30_000 });
+  await expect(ask).toHaveCount(0);
 });

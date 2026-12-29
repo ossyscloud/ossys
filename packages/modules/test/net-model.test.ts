@@ -142,4 +142,12 @@ it("keeps what Angus may do beside the model, as shipped until changed, and as t
   expect(m.kept.choices).toBeUndefined();
   for (const bad of ["broken", "text", [], { "window-titles": "on" }, { "window-titles": null }]) { m.kept.choices = bad; expect(await titles()).toBe(false); }
   expect((await m.it.setChoice("constructor", true)).ok).toBe(false);
+  // Each action's question: on where what is kept cannot be read, whatever was shipped.
+  const asks = async () => (await m.again().choices()).filter((c) => c.name.startsWith("ask-") && !c.on).map((c) => c.name);
+  m.kept.choices = undefined;
+  expect(await asks()).toEqual(["ask-look", "ask-arrange", "ask-open-reviewed", "ask-open-documents"]);
+  m.kept.choices = { "ask-look": 0, "ask-read": "off" };
+  expect(await asks()).toEqual(["ask-arrange", "ask-open-reviewed", "ask-open-documents"]);
+  m.kept.choices = "broken";
+  expect(await asks()).toEqual([]);
 });

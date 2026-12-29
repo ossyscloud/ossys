@@ -23,11 +23,12 @@ downloads it (1.02 GB, once). It needs 1.5 to 2 GB of free memory while the wind
 question. If a company's list is long, type part of a name in Model first.</p>
 
 <h2 id="show">Showing it a file</h2>
-<p>Drop a file on Angus's window, press <b>Show a file...</b>, or write its path in your message (<code>~/letter.txt</code>; in quotes
-if there are spaces in it). Angus reads a file only when you do one of these. A dropped or chosen file waits for your next message: until
+<p>Drop a file on Angus's window, press <b>Show a file...</b>, or type its path in your message (<code>~/letter.txt</code>; in quotes
+if there are spaces in it). Angus reads a file only when you do one of these, or say yes when
+<a href="#ask">OSSys asks</a>. A dropped or chosen file waits for your next message: until
 then you can look at it or take it out. A path in your
-message is read when you press Send, but only in a message of one line and under 120 characters. In a longer one, which may be text pasted from
-elsewhere, no file is read, and Angus says that one was named.</p>
+message is read when you press Send, but only if you typed the whole message. If any of it was pasted, no file is read, since text from
+elsewhere may name a file you did not mean; Angus then says that one was named.</p>
 <ul>
 <li>Text files only. From a PDF, a picture or an office document, copy the words and paste them.</li>
 <li>At most five files and 40,000 characters with one message (9,000 with the model inside OSSys). Of a longer file only the beginning
@@ -51,12 +52,21 @@ Mechanism, Paint, Patience, Player, Puzzle, ResEd, SciCalc, Scrapyard, Scribble 
 <li><b>Open a document</b> for you to look at: plain text, pictures (png, jpg, gif, webp), sound (wav, mp3, ogg) and PDF, in OSSys's own
 program for it. Angus is not given what is in it.</li>
 </ul>
-<p>Everything else it may try is refused, and the conversation says so. A later version will ask you about more. It moves and opens
+<p>These need your yes first: <b>reading</b> a file you did not show it or the names in a folder, <b>closing</b> a window, opening <b>any other
+application</b>, a program in your own files, any other kind of file or a web address, and showing a folder. Anything else it may try is refused, and the
+conversation says so. It moves and opens
 windows only while you wait for its answer with its window in front and nothing written in the field, so that it does not take the
 keyboard from you. It does at most 20 things in one answer, and <b>Stop</b> ends them all.</p>
+<h2 id="ask">When OSSys asks</h2>
+<p>The question comes from OSSys itself, in a box with a red frame that is always in front. It shows the whole file name, address or program,
+not Angus's description of it. <b>Read it before you say yes.</b> Return, Escape and Don't all mean no. If you say no twice, Angus stops and waits for you.
+A yellow mark such as <code>[U+202E]</code> is a character that cannot be seen: be careful with a name that has one.</p>
+<p>In Configure &#9656; Angus, <b>What it may do...</b> has a tick for each action: ticked, OSSys asks first. Each says what you risk
+without it, and As shipped puts them back. Angus cannot change them.</p>
+<p><b>Never, whatever you choose:</b> keys and passwords, mail, and Angus's own files and choices.</p>
 <p>A file or a web page's title can hold words meant to mislead a model. That is why Angus itself, not the model, decides what may be done.</p>
 <p><b>Titles are sent to the company whose model answers</b> each time Angus looks at your windows, and the conversation says so. To send none,
-untick <b>Angus may send the titles of your windows</b> in Configure &#9656; Angus.</p>
+untick <b>Angus may send the titles of your windows</b> in Configure &#9656; Angus &#9656; What it may do.</p>
 <p><b>Record of actions</b>, in the menu of Angus's icon, opens a list of everything done, refused or shown this month: names and sizes, no
 contents. It is a text file, one for each month.</p>
 <p>The model inside OSSys only talks. So do some online models, by the way Angus asks them: it says so under the answer.</p>

@@ -1,7 +1,7 @@
 #!/bin/python
 """!Angus: OSSys's assistant: a conversation with a language model (ADR 0170), which the user may show a file, and which may
-look at the list of windows, arrange them, and open an application or a document where that is harmless (ADR 0171: all of
-it, with its checks, is actions.py). It can do nothing else yet, and the model is told so; the model inside OSSys only talks.
+look at the list of windows, arrange them, read files and open things, some of it only once the user has said yes (ADR
+0171: all of it, with its checks, is actions.py). The model inside OSSys only talks.
 
 One window: the conversation, with a field along the top to write in (Return or Send; Stop while an answer comes), Show a
 file (or drop one on the window, or write its path), New, and Conversations, a second window with those kept: a click on
@@ -41,6 +41,7 @@ SHOW_EVERY = 0.25   # seconds between two showings of an answer as it comes
 ENDS = {"length": "The answer stopped here, at the most it may have. Ask Angus to go on.",
         "refused": "The model declined to answer this.", "stopped": "Stopped.",
         "actions": f"Angus stopped here: it does at most {actions.ACTIONS_MOST} actions in one answer. Ask it to go on.",
+        "refusals": "You said no twice, so Angus stopped here. Tell it what you want instead.",
         "budget": "Angus stopped here: today's limit of tokens is reached."}
 _started = []
 
@@ -58,7 +59,7 @@ class Work(threading.Thread):
         super().__init__(daemon=True)
         self.app, self.talk, self.model, self.fetch, self.budget = app, talk, model, fetch, budget
         self.text, self.halt, self.over, self.note = "", threading.Event(), False, ""
-        self.actions = actions.Actions(app.desk, app.record, app.mine, app.titles, self.halt.is_set) if isinstance(model, a.Provider) else None
+        self.actions = actions.Actions(app.desk, app.record, app.mine, app.choices, self.halt.is_set, model.who) if isinstance(model, a.Provider) else None
 
     def did(self):
         return list(self.actions.done) if self.actions else []
@@ -197,9 +198,9 @@ class Main(Window):
         if app.settings["provider"] == "inside":
             may = "This model holds a conversation and nothing more: it sees a file only if you show it one, and cannot do anything on your computer."
         else:
-            may = ("Angus can look at the list of your windows, arrange them, and open some applications and documents, when you ask. It sees a file only if you "
-                   "show it one, and nothing of what is in your windows. Each thing it does is a line here: press the line to see exactly what was sent.")
-        return ("<h2>Angus</h2><p>Write in the field along the top and press Return. To show it a file, drop it on this window, press Show a file, or write its path in a short message.</p>"
+            may = ("Angus can look at the list of your windows, arrange them, and open applications and documents, when you ask. It reads a file only if you "
+                   "show it one or say yes when OSSys asks, and sees nothing of what is in your windows. Each thing it does is a line here: press the line to see exactly what was sent.")
+        return ("<h2>Angus</h2><p>Write in the field along the top and press Return. To show it a file, drop it on this window, press Show a file, or type its path.</p>"
                 f"<p>{may} {esc(app.where())} What it says may be wrong.</p><p>{self.href('Help', app.help)}</p>")
 
     def done(self, did, undo=None):
@@ -208,8 +209,8 @@ class Main(Window):
         for d in did:
             to = f", sent to {d['to']}" if isinstance(d.get("to"), str) else ""
             see = [("The model asked for", d["asked"]), (f"It was told{to and ' (' + to[2:] + ')'}", d["sent"])]
-            # (Only what looking found is said to be sent, on the line: "Opened letter.txt, sent to" would say that the file was.)
-            out.append(f"<li><small>{self.href(esc(d['line'] + (to if d['asked'].startswith('list_windows') and not d['line'].startswith('Not done') else '')), lambda see=see: self.app.see('What Angus did', see))}</small></li>")
+            # (Only what was read or found is said to be sent, on the line: "Opened letter.txt, sent to" would say that the file was.)
+            out.append(f"<li><small>{self.href(esc(d['line'] + (to if d.get('sends') is True else '')), lambda see=see: self.app.see('What Angus did', see))}</small></li>")
         put_back = f"<p><small>{self.href('Undo arrangement', lambda: self.app.undo(undo))}</small></p>" if undo and undo.before else ""
         return (f"<ul>{''.join(out)}</ul>" if out else "") + put_back
 
@@ -347,12 +348,12 @@ class Angus:
         del self.showing[n:n + 1]
         self.main.render()
 
-    def typed(self, text):
-        """The files whose paths are in the user's own message: (those read, a note of each that was not)."""
+    def typed(self, text, pasted):
+        """The files whose paths the user typed in their message: (those read, a note of each that was not)."""
         files, notes, room = [], [], self.room()
-        paths, named = actions.given(text)
+        paths, named = actions.given(text, pasted)
         if named:
-            notes.append("A file is named in this message, and was not read: Angus reads a path only from a short message of one line, as a longer one may be pasted. "
+            notes.append("A file is named in this message, and was not read: Angus reads a path only where you typed the message yourself, as pasted text may name a file you did not mean. "
                          "To show it the file, drop it on this window or press Show a file...")
         for path in paths:
             if any(f["path"] == path for f in self.showing):
@@ -368,14 +369,21 @@ class Angus:
                     notes.append(f"Not read: {a.one_line(path, 200)}. {e}")
         return files, notes
 
-    def send(self, text):
+    def pasted(self):
+        """Whether anything in the message was pasted, or put there otherwise than by typing. What cannot be known counts as yes."""
+        try:
+            return self.main.window.was_pasted("message") is not False
+        except (ossys.Error, ossys.CallError, AttributeError):
+            return True
+
+    def send(self, text, pasted=True):
         if self.work or not text.strip():
             return self.showing and not self.work and self.box("Write what Angus is to do with the file, then press Send.")
         self.look()
         if self.settings["provider"] == "none":
             return self.box("Angus is off: choose the model that answers in Configure.", "Configure", self.configure)
-        if self.ready(lambda: self.send(text)):
-            files, notes = self.typed(text.strip())
+        if self.ready(lambda: self.send(text, pasted)):
+            files, notes = self.typed(text.strip(), pasted)
             files = [*self.showing, *files]
             who = a.Provider(None, self.settings).who if self.settings["provider"] != "inside" else a.Inside.who
             try:
@@ -453,12 +461,9 @@ class Angus:
         main = self.main
         return None if main is None or dict(main.window.get_values()).get("message", "") else main.id
 
-    def titles(self):
-        """Whether the user lets windows' titles be sent. What cannot be read counts as no. (Called by a Work's thread.)"""
-        try:
-            return any(c["name"] == "window-titles" and c["on"] is True for c in self.asker.choices())
-        except (ossys.Error, ossys.CallError, LookupError, KeyError, TypeError):
-            return False
+    def choices(self):
+        """What the user chose in Configure that Angus may do, by name, as it is now. (Called by a Work's thread.)"""
+        return {c["name"]: c["on"] for c in self.asker.choices()}
 
     def undo(self, done):
         if self.work is None and self.main:
@@ -483,6 +488,8 @@ class Angus:
         if work and not work.halt.is_set():
             work.halt.set()
             work.model.halt()
+            if work.actions:
+                work.actions.withdraw()
             work.note = "Stopping..."
             # (A provider that has not begun to answer cannot be hurried: its thread is left to end by itself.)
             if isinstance(work.model, a.Provider):
@@ -581,6 +588,8 @@ class Angus:
                 work.over, self.work = True, None
                 work.halt.set()
                 work.model.halt()
+                if work.actions:
+                    work.actions.withdraw()
                 if work.model is self.inside:
                     self.let_go()
             try:
@@ -632,10 +641,13 @@ class Angus:
             self.box(f"The help page could not be opened: {e.strerror or e}.")
 
     def open_web(self, url):
-        try:
-            wimp.open_url(url)
-        except (ossys.Error, ossys.CallError):
-            self.box(f"Could not open {url}")
+        """A link in an answer, pressed: the page asks, showing the address whole, as an address can carry words of the user's out."""
+        def ask():
+            try:
+                actions.ask_page("open-address", {"address": actions.web_address(url)}).answer()
+            except (actions.Refused, ossys.Error, ossys.CallError, LookupError):
+                pass
+        threading.Thread(target=ask, daemon=True).start()
 
     def leave(self):
         # (What has come of an answer is kept.)
@@ -654,7 +666,7 @@ class Angus:
             if self.work:
                 self.main.status()
             else:
-                self.send(text)
+                self.send(text, self.pasted())
         else:
             {"stop": self.stop, "new": self.new, "talks": self.show_talks, "show": self.choose}.get(name, lambda: None)()
 

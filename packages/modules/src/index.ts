@@ -7,7 +7,7 @@ import personalities from "./personalities.ts";
 // Where the account's key for suspended sessions comes from, which the host says; and the Checkpoint module's offer, once loaded.
 export { checkpointOf, keySource } from "./checkpoint-api.ts";
 // What the Wimp module tells the screen beyond the kernel's DisplayCommand (desktop 0.29.0).
-export type { ScreenCommand } from "./screen.ts";
+export type { ScreenCommand, ScreenEvent } from "./screen.ts";
 
 const catalogue: Record<string, () => Promise<{ default: ModuleDefinition }>> = {
   fileswitch: () => import("./fileswitch.ts"),

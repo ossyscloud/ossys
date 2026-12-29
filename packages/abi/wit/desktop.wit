@@ -1,4 +1,4 @@
-package ossys:desktop@0.42.0;
+package ossys:desktop@0.44.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -516,6 +516,10 @@ interface wimp {
     set-controls: func(controls: list<control>);
     /// For a form window, or a window with a toolbar: each control's name and its value as the user has left it.
     get-values: func() -> list<tuple<string, string>>;
+    /// Whether any of what is in the field `name` (of a form or a toolbar) was put there otherwise than by typing: pasted,
+    /// dropped, or typed for the user by a program. True until the field is emptied or given another value (0.44): text so
+    /// put may be somebody else's words.
+    was-pasted: func(name: string) -> bool;
     /// For a form: replaces its controls and how they are set out, as create-form-with has them
     /// (desktop 0.20.0). Values are as given; in edit mode the selection is kept, by name.
     set-form: func(controls: list<placed-control>, options: form-options);
