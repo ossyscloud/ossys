@@ -60,6 +60,8 @@ class Session {
   readonly #close: () => void;
   welcomed = false;
   readonly streams = new Map<number, Tcp | Udp | Ws>();
+  /** Connections being made, which count as streams, as they do at ossys-netd. */
+  #opening = 0;
   constructor(relay: NodeRelay, toClient: (b: Uint8Array) => void, close: () => void) {
     this.relay = relay;
     this.#toClient = toClient;
@@ -81,7 +83,8 @@ class Session {
     const s = this.streams.get(stream);
     switch (op) {
       case 0x02: { // OPEN_TCP
-        if (this.streams.size >= 256) { this.error(stream, 11, "too many streams"); return; }
+        if (this.streams.size + this.#opening >= this.relay.maxStreams) { this.relay.refused++; this.error(stream, 11, "too many streams"); return; }
+        this.#opening++;
         const port = v.getUint16(0, true);
         const host = readAddr(p, 2).host;
         const ip = this.relay.names[host]?.[0] ?? host;
@@ -90,13 +93,14 @@ class Session {
         let opened = false;
         sock.on("connect", () => {
           opened = true;
+          this.#opening--;
           this.streams.set(stream, t);
           this.send(0x82, stream, cat(u16(sock.localPort ?? 0), addr(sock.localAddress ?? "0.0.0.0")));
         });
         sock.on("data", (d: Buffer) => { t.held.push(d); this.#flush(stream, t); });
         sock.on("end", () => { t.held.push(Buffer.alloc(0)); this.#flush(stream, t); });
         sock.on("error", (e: NodeJS.ErrnoException) => {
-          if (!opened) { this.error(stream, e.code === "ECONNREFUSED" ? 1 : 13, e.message); return; }
+          if (!opened) { this.#opening--; this.error(stream, e.code === "ECONNREFUSED" ? 1 : 13, e.message); return; }
           if (this.streams.get(stream) === t) { this.streams.delete(stream); this.send(0x85, stream, u16(5)); }
         });
         return;
@@ -269,6 +273,10 @@ export class NodeRelay {
   /** The address echo replies come from, if not the one pinged (as an unconnected ICMP socket may be answered). */
   echoFrom: string | undefined;
   resolveDelayMs = 0;
+  /** The most streams at once: an open past it is refused at once (too-many), as a site's relay refuses an account's. */
+  maxStreams = 256;
+  /** Opens refused so. */
+  refused = 0;
   /** Frames sent to and received from ossys. */
   sent: { op: number; stream: number; size: number }[] = [];
   received: { op: number; stream: number; size: number }[] = [];

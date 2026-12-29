@@ -18,6 +18,9 @@ Not yet released. This section is not shown on the public page.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
+- Videos in WebDog no longer stay blank where the network relay allows few connections.
+- WebDog shows a page while it is still loading, in place of a white window.
+- YouTube's own pages work in WebDog, signed out: the home page, searching, channels, and a video's page with its description, comments and the list of others, with YouTube's embedded player in it. The page with the player alone is still there (`video_player_page` in WebDog's choices opens videos in it).
 
 ## 1.5 (28 to 29 December 2026)
 
