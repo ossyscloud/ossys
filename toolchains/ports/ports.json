@@ -71,6 +71,7 @@
     "npm",
     "blink",
     "tunneld",
+    "webgpu",
     "llama-cpp"
   ],
   "last": [

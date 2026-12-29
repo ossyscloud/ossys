@@ -16,6 +16,9 @@
     ["heading", "", "Video", "", null],
     ["tick", "video.browser-decoder", "Decode video with the browser's decoder", "on", null],
     ["label", "", "For Player and web pages, where the browser can decode the video: it may use the computer's video hardware, and OSSys's own decoder does the rest, or takes over if it fails. Untick it to have OSSys's own always. Applies to programs started after the change. A program's own setting, where it has one, is used instead.", "", null],
+    ["heading", "", "Graphics card", "", null],
+    ["tick", "compute.graphics-card", "Let programs use the graphics card for computing", "off", null],
+    ["label", "", "For programs that compute with it, such as ask (a language model), where the browser has WebGPU and a card to offer: on a good one they may be much faster. It takes the card's time and memory from everything else on the screen, and more power. A program may take up to 4 GB of the card's memory. Confined programs may never use it. Applies to programs started after the change.", "", null],
     ["heading", "", "Boot", "", null]
   ]
 }

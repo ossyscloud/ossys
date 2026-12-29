@@ -13,6 +13,7 @@ import { ALL_SECTIONS, futexWait, SECTION, ThreadGroup, type SavedGroup, type Th
 import type { Linker, SavedLinker } from "./dylink.ts";
 import type { SavedSurface, Surfaces, SurfaceHost } from "./surfaces.ts";
 import type { Vdec } from "./vdec.ts";
+import type { webgpuImport } from "./webgpu.ts";
 import { SharedRegions } from "./shared.ts";
 import type { LoadedCode, SavedCode } from "./code.ts";
 import { caughtCalls, freezeFunction, freezeList, inCatch, stackWhy, wasmFrames, wideParams } from "./freeze.ts";
@@ -135,6 +136,8 @@ export interface PosixOptions {
   jspi?: typeof import("./jspi.ts");
   /** The browser's video decoder (vdec.ts) and its helper's control block: only for a program that imports `vdec` and was started with OSSYS_WEBCODECS=1, where the browser has one. */
   vdec?: { part: typeof Vdec; ctl: SharedArrayBuffer };
+  /** WebGPU (webgpu.ts) and its helper's control block, for a program that imports `webgpu`; or why it has none, as -errno. */
+  webgpu?: { part: typeof webgpuImport; ctl: SharedArrayBuffer } | number;
   /** ptrace (ptrace.ts): its object is made at the start for a program that imports it (`tracer`) or is started traced, and otherwise when a tracer attaches; and the stop points of one loaded with them (stops.ts). */
   trace?: typeof Ptrace;
   tracer?: boolean;
@@ -1606,6 +1609,8 @@ export class Posix {
         // The browser's video decoder (packages/c/include/ossys/vdec.h; vdec.ts): not there unless the program was started for it.
         vdec: this.#o.vdec ? new this.#o.vdec.part({ ctl: this.#o.vdec.ctl, memory: () => this.#memory.buffer, wait: (on, index, value, ms) => meteredWaitOn(this.#o.meter ?? this.#o.signals, on, index, value, ms),
           surface: () => this.#surfaces?.header(glPart?.drawing() ?? 0) ?? null }).call : () => -E.NOSYS,
+        // WebGPU (toolchains/ports/webgpu; webgpu.ts): the helper that has the device, or why there is none.
+        webgpu: this.#webgpu(),
         // Code the program generates and loads (packages/c/include/ossys/code.h; code.ts).
         ...this.#code?.imports(),
         ...(this.#code ? { code_error: (buf: number, len: number) => this.#putString(this.#code!.error, buf, len) } : {}),
@@ -1663,6 +1668,11 @@ export class Posix {
     throw new PosixExit(134); // (not reached: the kernel has stopped this worker)
   }
 
+  #webgpu(): (op: number, ring: number, words: number) => number {
+    const w = this.#o.webgpu;
+    if (typeof w !== "object") return () => w ?? -E.NOSYS;
+    return w.part(w.ctl, (on, index, value, ms) => meteredWaitOn(this.#o.meter ?? this.#o.signals, on, index, value, ms));
+  }
   /**
    * libffi's ffi_call (ffi.h): calls the function at table index `fn` as the call interface `cif`
    * describes, following WebAssembly's C ABI: integers, pointers and floating point by value (64-bit
@@ -7765,7 +7775,7 @@ export class Posix {
     const zero = { fn: 0, arg: 0, tp: 0, tls: 0, sp: 0, ptid: 0, ctid: 0 };
     for (const t of frozen.threads ?? []) {
       const slot = t.frozen.thread!.slot;
-      this.#o.sendThread!({ memory: this.#memory, group: g.sab, slot, mask: g.mask(slot), start: zero, thaw: t, asleep: this.#asleep, ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}), ...(this.#o.vdec ? { vdec: this.#o.vdec.ctl } : {}) });
+      this.#o.sendThread!({ memory: this.#memory, group: g.sab, slot, mask: g.mask(slot), start: zero, thaw: t, asleep: this.#asleep, ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}), ...(this.#o.vdec ? { vdec: this.#o.vdec.ctl } : {}), ...(this.#o.webgpu !== undefined ? { webgpu: typeof this.#o.webgpu === "object" ? this.#o.webgpu.ctl : this.#o.webgpu } : {}) });
       const r = this.#o.process.startThread();
       if (!r.ok) throw new Error(`a thread could not be started again (${r.error})`);
     }
@@ -7783,7 +7793,7 @@ export class Posix {
     const slot = g.reserve(this.#blocked, this.#blockedHigh);
     g.unlock();
     if (slot < 0) return -E.AGAIN;
-    this.#o.sendThread({ memory: this.#memory, group: g.sab, slot, mask: [this.#blocked, this.#blockedHigh], start, ...(this.#asleep ? { asleep: this.#asleep } : {}), ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}), ...(this.#o.vdec ? { vdec: this.#o.vdec.ctl } : {}) });
+    this.#o.sendThread({ memory: this.#memory, group: g.sab, slot, mask: [this.#blocked, this.#blockedHigh], start, ...(this.#asleep ? { asleep: this.#asleep } : {}), ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}), ...(this.#o.vdec ? { vdec: this.#o.vdec.ctl } : {}), ...(this.#o.webgpu !== undefined ? { webgpu: typeof this.#o.webgpu === "object" ? this.#o.webgpu.ctl : this.#o.webgpu } : {}) });
     const r = this.#o.process.startThread();
     if (!r.ok) { g.release(slot); return -E.AGAIN; }
     g.name(slot, r.value);

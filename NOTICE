@@ -212,6 +212,7 @@ Source code page; a recipe missing from it stops that recipe.
     tzdata            public domain
     unzip             Info-ZIP
     vim               Vim licence (modified); xxd MIT OR GPL-2.0
+    webgpu            BSD-3-Clause (OSSys's; webgpu.h, the WebGPU-Native developers; webgpu_cpp.h, the Dawn & Tint authors)
     x11-clients       MIT/X11
     xbitmaps          MIT/X11
     xcb-proto         MIT/X11

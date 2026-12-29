@@ -8,6 +8,7 @@
     "./wasi": "./src/wasi.ts",
     "./process-worker": "./src/process-worker.ts",
     "./vdec-worker": "./src/vdec-worker.ts",
+    "./webgpu-worker": "./src/webgpu-worker.ts",
     "./node": "./src/node/index.ts"
   },
   "scripts": {
