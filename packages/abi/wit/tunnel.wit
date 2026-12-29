@@ -1,4 +1,4 @@
-package ossys:tunnel@0.2.0;
+package ossys:tunnel@0.3.0;
 
 /// A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a
 /// connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel,
@@ -13,7 +13,7 @@ package ossys:tunnel@0.2.0;
 /// configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries
 /// IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged
 /// interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR
-/// 0115), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes
+/// 0115), to /apps/Internet/!PIA (which sets sessions, below), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes
 /// a private key, which it never gives back. The configuration is kept sealed in this browser (Log
 /// out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused)
 /// until it is cleared or another is imported.
@@ -87,4 +87,40 @@ interface tunnel {
   new-key: func() -> result<string, string>;
   /// (0.2) The public key (base64) of the private key in use, or of the one new-key made; "" with neither.
   public-key: func() -> string;
+
+  /// (0.3) How a session stands: a tunnel an application sets for a while (a VPN provider's, whose keys are
+  /// temporary), the user's own put aside meanwhile.
+  record session-status {
+    /// Whether the tunnel in force is a session's.
+    active: bool,
+    /// The endpoint of the user's own tunnel, put aside while the session lasts; "" with none.
+    aside: string,
+    /// The port on which connections are taken in through the tunnel (set-forward); 0: none, as shipped.
+    forward: u16,
+    /// How many connections have been taken in and handed to a program here since forward was set.
+    taken: u32,
+  }
+  /// (0.3) Makes a key pair for the next set-session and gives its public key (base64), to be registered with the
+  /// server. Nothing in force changes; the private key never leaves the Net module.
+  session-key: func() -> result<string, string>;
+  /// (0.3) Sets a session's configuration, its private-key empty: the one session-key made is used. It takes the
+  /// place of what is in force in one step, on, and its handshake is made now; the user's own tunnel, if there is
+  /// one, is put aside, kept sealed with the rest. In place of a session it changes only the session. An error from
+  /// a configuration that is wrong changes nothing; one from a tunnel that could not start leaves the session in
+  /// force, refusing what it would carry, until end-session or another set-session.
+  set-session: func(config: tunnel-config) -> result<_, string>;
+  /// (0.3) Ends the session: the user's own tunnel is put back, on or off as it was, or there is none. With no
+  /// session, nothing.
+  end-session: func() -> result<_, string>;
+  session: func() -> session-status;
+  /// (0.3) Keeps up to 8 KiB for the application that sets sessions (what it signs in again with), sealed with the
+  /// tunnel in this browser and forgotten with it; empty: forgets it. No other program is given it.
+  keep-ticket: func(ticket: list<u8>) -> result<_, string>;
+  /// (0.3) What keep-ticket kept; empty with nothing.
+  ticket: func() -> list<u8>;
+  /// (0.3) Takes TCP connections in through the session's tunnel, on this one port of its IPv4 address (from 1024; 0:
+  /// none any more, and those taken in are ended). Each is handed to the program here that listens on that port on
+  /// every address (0.0.0.0 or ::); with none, or one that listens on 127.0.0.1 alone, it is refused. Not kept: gone
+  /// with the session, at set-session, when the tunnel is turned off and at a reload.
+  set-forward: func(port: u16) -> result<_, string>;
 }

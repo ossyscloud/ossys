@@ -44,6 +44,13 @@ packages/apps/Internet/!Browse/entities.h
     HTML5's named character references, generated from Python's
     html.entities.html5, which follows the WHATWG HTML Standard's table
     (Copyright WHATWG (Apple, Google, Mozilla, Microsoft); CC BY 4.0).
+packages/apps/Internet/!PIA/ca.rsa.4096.crt
+    Private Internet Access's certificate authority, unchanged from its
+    manual-connections scripts (Copyright Private Internet Access, Inc.;
+    MIT). The licence is LICENSE.ca beside it, and goes into the image with
+    it. pialib.py there is OSSys's own, written from what those scripts and
+    documents describe; the application is not made or endorsed by Private
+    Internet Access.
 toolchains/musl/overlay, overlay-threads
     Among OSSys's files there, changed copies of files of musl (Copyright Rich
     Felker et al.; MIT). musl's COPYRIGHT file, from the pinned release, is
@@ -192,6 +199,7 @@ Source code page; a recipe missing from it stops that recipe.
     sdl2-libs         Zlib; DejaVu fonts (test data) Bitstream-Vera
     sdl2-mixer        Zlib
     sdl2-ttf          Zlib
+    sdl3              Zlib
     sjlj-libs         libpng-2.0; FTL OR GPL-2.0-or-later
     speexdsp          BSD-3-Clause
     sqlite            public domain

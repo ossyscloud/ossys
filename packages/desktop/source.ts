@@ -58,7 +58,7 @@ const HOLDS: Record<string, string> = {
   webdog: "WebDog (based on NetSurf) and ELinks",
   "ossys-lgpl": "GTK 3 and 2, GLib, mpv, FluidSynth, GnuTLS, gnuplot, Graphviz, calc",
   "ossys-gtk-apps": "Geany, Mousepad, AbiWord, Gnumeric, Claws Mail, HexChat",
-  "ossys-games": "Chocolate Doom, LinCity-NG, LinCity, OpenTTD, Widelands, Yamagi Quake II, Vanilla Conquer",
+  "ossys-games": "Chocolate Doom, LinCity-NG, LinCity, OpenTTD, Freeciv, Widelands, Yamagi Quake II, Vanilla Conquer",
   "ossys-agpl": "MuPDF and Ghostscript",
   "ossys-iconsets": "the Elementary icon set",
   "ossys-riscos": "the RISC OS personality",
@@ -108,7 +108,7 @@ pnpm build                    # build the page</pre>
 <h2 id="agpl">Programs under the AGPL</h2>
 <p>MuPDF (in ${code("mutool")} and the PDF application) and Ghostscript are under the GNU Affero General Public License, version 3 or later. OSSys's version of MuPDF is modified (its viewer added as a ${code("mutool")} command). If you use them through a website, the website offers you their source through this page (OSSys's modified MuPDF is in the ossys-agpl repository, at the commit below), as section 13 of that licence asks. If you change them and let others use your version over a network, you must offer them its source in the same way.</p>
 <h2 id="data">Games and other data</h2>
-<p>Freedoom, OpenGFX, OpenSFX, OpenMSX and the data of LinCity-NG and Widelands are free data under their own licences (see each game's ${code("doc")} folder). Yamagi Quake II and Vanilla Conquer come with no game data: you supply your own copy of the original game's files.</p>
+<p>Freedoom, OpenGFX, OpenSFX, OpenMSX and the data of LinCity-NG, Freeciv and Widelands are free data under their own licences (see each game's ${code("doc")} folder). Yamagi Quake II and Vanilla Conquer come with no game data: you supply your own copy of the original game's files.</p>
 <h2 id="page">The page itself</h2>
 <p>The page's own code and its dependencies' licences are listed in <a href="THIRD-PARTY-NOTICES.txt">THIRD-PARTY-NOTICES.txt</a>, beside this page.</p>`;
 }

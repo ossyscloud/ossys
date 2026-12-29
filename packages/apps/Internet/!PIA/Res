@@ -1,0 +1,59 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "icon": {
+      "class": "Iconbar",
+      "auto": true,
+      "text": "PIA",
+      "sprite": "!pia",
+      "side": "right",
+      "menu": "icon-menu",
+      "event": "main"
+    },
+    "icon-menu": {
+      "class": "Menu",
+      "title": "PIA",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "main",
+          "text": "Connection...",
+          "event": "main"
+        },
+        {
+          "name": "connect",
+          "text": "Connect",
+          "event": "connect"
+        },
+        {
+          "name": "disconnect",
+          "text": "Disconnect",
+          "event": "disconnect"
+        },
+        {
+          "name": "help",
+          "text": "Help",
+          "event": "help"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "event": "quit"
+        }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "PIA",
+      "purpose": "Private Internet Access's VPN, on OSSys's tunnel. Not made or endorsed by Private Internet Access.",
+      "licence": "BSD-3-Clause",
+      "version": "0.1.0",
+      "sprite": "!pia"
+    }
+  }
+}

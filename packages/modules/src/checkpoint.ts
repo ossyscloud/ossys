@@ -30,7 +30,7 @@ const WAIT_MS = 500;
 const FORMAT = TABLE_FORMAT;
 /** The open flags the POSIX personality keeps (O_ACCMODE, O_APPEND): how a file is opened again. */
 const O_WRONLY = 1, O_RDWR = 2, O_APPEND = 0o2000;
-const DESCRIPTOR = "ossys:fs/types@0.10.0#descriptor";
+const DESCRIPTOR = "ossys:fs/types@0.11.0#descriptor";
 const CONSOLE = deviceNumber(5, 1);
 const SIGWINCH = 28;
 /** The devices that hold nothing, which a thaw opens again by their paths. */
@@ -46,7 +46,7 @@ type Saved =
   | { kind: "tty"; rdev: string }
   | { kind: "ptm"; n: number }
   | { kind: "dir"; path: string }
-  | { kind: "file"; path: string; flags: number; offset: string; bytes?: Uint8Array }
+  | { kind: "file"; path: string; flags: number; offset: string; bytes?: Uint8Array; /** (Of one with holes: its size and its runs of data, `bytes` then empty.) */ sparse?: { size: string; runs: [at: string, bytes: Uint8Array][] } }
   /** One of /dev's devices that hold nothing: opened again by its path. */
   | { kind: "device"; path: string; flags: number }
   /** An object of a module's that its part describes and makes again (the Wimp's windows). */
@@ -111,7 +111,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.11.8", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.11.9", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-p] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -p: its pages in packs in <file>.packs, only those changed since the last written there added. -t: how long each has to come to a wait.", trusted: true },
@@ -641,12 +641,16 @@ async function object(ctx: Ctx, hooks: CheckpointHooks, h: FrozenProcess["handle
       // (Where it cannot be, offline, it waits as it did; a filing system that writes at once has no sync.)
       if (file.flags & (O_WRONLY | O_RDWR)) await d.syncAsync(false).catch(() => null);
       // A file deleted while open: its bytes go with the snapshot.
-      let bytes: Uint8Array | undefined;
+      let bytes: Uint8Array | undefined, sparse: { size: string; runs: [string, Uint8Array][] } | undefined;
       if (st.value.nlink === 0) {
-        bytes = await readAll(d);
+        // (One that holds less than its size has holes, which are not read.)
+        if (st.value.blocks !== undefined && st.value.blocks * 512n < st.value.size) {
+          sparse = { size: String(st.value.size), runs: await runsOf(d, st.value.size) };
+          bytes = new Uint8Array(0);
+        } else bytes = await readAll(d);
         await d.seekAsync(at.value, "set");
       }
-      return { kind: "file", path: file.path, flags: file.flags, offset: String(at.value), ...(bytes ? { bytes } : {}) };
+      return { kind: "file", path: file.path, flags: file.flags, offset: String(at.value), ...(bytes ? { bytes } : {}), ...(sparse ? { sparse } : {}) };
     }
     // (/dev/null and its kin hold nothing: opened again by path.)
     if (st.ok && st.value.kind === "character-device" && file?.path && DEVICES.test(file.path)) return { kind: "device", path: file.path, flags: file.flags };
@@ -1024,7 +1028,6 @@ function terminalDevice(path: string): bigint {
 
 /** An object made again, in this module's table. */
 async function remake(ctx: Ctx, o: Saved, dir: FsDescriptor, ends: { r: FsDescriptor; w: FsDescriptor }[], pairEnds: [FsDescriptor, FsDescriptor][], ttys: Map<string, string>): Promise<Stub> {
-  const must = <T>(r: { ok: true; value: T } | { ok: false; error: string }, what: string): T => { if (!r.ok) throw new Error(`${what}: ${r.error}`); return r.value; };
   switch (o.kind) {
     case "service": return await ctx.client.lookupAsync(o.type as never) as unknown as Stub;
     case "pipe": return (o.reads ? ends[o.pipe]!.r : ends[o.pipe]!.w) as unknown as Stub;
@@ -1055,6 +1058,7 @@ async function remake(ctx: Ctx, o: Saved, dir: FsDescriptor, ends: { r: FsDescri
         // A file that was deleted while open: made, opened, and deleted again.
         path = `tmp/.thaw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
         await writeFile(dir, path, o.bytes);
+        if (o.sparse) await writeRuns(dir, path, o.sparse.size, o.sparse.runs);
       }
       const f = must(await dir.openAtAsync(path, flags, 0), o.path);
       if (o.bytes) await dir.unlinkAtAsync(path);
@@ -1385,6 +1389,33 @@ async function readAll(f: FsDescriptor): Promise<Uint8Array> {
   let at = 0;
   for (const p of parts) { out.set(p, at); at += p.length; }
   return out;
+}
+
+function must<T>(r: { ok: true; value: T } | { ok: false; error: string }, what: string): T { if (!r.ok) throw new Error(`${what}: ${r.error}`); return r.value; }
+
+/** The runs of data of an open file with holes. */
+async function runsOf(f: FsDescriptor, size: bigint): Promise<[string, Uint8Array][]> {
+  const runs: [string, Uint8Array][] = [];
+  for (let at = 0n; at < size;) {
+    const run = must(await f.dataAtAsync(at), "a file with holes");
+    if (!run) break;
+    for (at = run.start; at < run.end;) {
+      const bytes = must(await f.readAtAsync(at, Number(run.end - at > BigInt(PIECE) ? BigInt(PIECE) : run.end - at)), "a file with holes");
+      if (bytes.length === 0) return runs;
+      runs.push([String(at), bytes]);
+      at += BigInt(bytes.length);
+    }
+  }
+  return runs;
+}
+
+/** Puts a file's runs of data into it, the rest of its size being holes. */
+async function writeRuns(dir: FsDescriptor, path: string, size: string, runs: [string, Uint8Array][]): Promise<void> {
+  const f = must(await dir.openAtAsync(path, FsOpenFlags.write, 0), path);
+  try {
+    must(await f.setSizeAsync(BigInt(size)), path);
+    for (const [at, bytes] of runs) if (must(await f.writeAtAsync(BigInt(at), bytes), path) < bytes.length) throw new Error(`${path}: there is no room for it`);
+  } finally { await f.dropAsync(); }
 }
 
 async function readFile(dir: FsDescriptor, path: string): Promise<Uint8Array> {

@@ -15,6 +15,14 @@ in structure and logic, rewritten in TypeScript:
                        destroy.js, end-of-stream.js, pipeline.js and others)
   src/lib/inspect.ts   lib/internal/util/inspect.js
   src/lib/events.ts    lib/events.js
+  src/test/runner.ts   lib/internal/test_runner/ (test.js, harness.js,
+                       tests_stream.js)
+  src/test/files.ts    lib/internal/test_runner/ (runner.js, utils.js)
+  src/test/mock.ts     lib/internal/test_runner/mock/ (mock.js, mock_timers.js)
+  src/test/reporters.ts  lib/internal/test_runner/reporter/
+
+The files of src/test are in the system image too, as /usr/lib/node/test, with
+this file beside them.
 
 Each says so in its first lines. The rest of the runtime is written to Node's
 documented behaviour, its API, error codes and messages, not from its code.

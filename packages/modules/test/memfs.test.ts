@@ -417,6 +417,29 @@ describe("MemFS large and sparse files", () => {
     expect(g.writeAt(200n, new Uint8Array(1))).toEqual({ ok: false, error: "nospc" });
   });
 
+  it("says where its data and holes are, and lets go of the chunks of a hole made in it", async () => {
+    const { fs, r, f } = await volume();
+    const at = (n: number) => { const x = f.dataAt(BigInt(n)); return x.ok ? (x.value ? [Number(x.value.start), Number(x.value.end)] : null) : x.error; };
+    f.write(new Uint8Array(100).fill(1));
+    // One array: all data. A hole of less than a chunk is only zeros; one that frees a whole chunk makes chunks of the file.
+    expect([at(0), at(7), at(100)]).toEqual([[0, 100], [7, 100], "nxio"]);
+    expect(f.punchHole(2n, 10n)).toEqual({ ok: true, value: undefined });
+    expect([blocks(f.stat()), fs.used, at(0)]).toEqual([undefined, 100, [0, 100]]);
+    expect(f.punchHole(10n, 30n)).toEqual({ ok: true, value: undefined });
+    expect([fs.used, at(0), at(16), at(40), at(99)]).toEqual([6 * 16, [0, 16], [32, 100], [40, 100], [99, 100]]);
+    expect(f.readAt(0n, 45)).toEqual({ ok: true, value: Uint8Array.from({ length: 45 }, (_, i) => (i < 2 || i >= 40 ? 1 : 0)) });
+    // In chunks: the last, partly past the end, goes whole; one zeroed a part at a time goes with its last part; the size stays.
+    expect(f.punchHole(90n, 1n << 62n).ok && f.punchHole(80n, 10n).ok && f.punchHole(64n, 8n).ok && f.punchHole(72n, 8n).ok).toBe(true);
+    expect([fs.used, at(32), at(64), at(99), f.stat()]).toMatchObject([3 * 16, [32, 64], null, null, { value: { size: 100n } }]);
+    // Far apart: found without going through the hole a chunk at a time.
+    f.writeAt(1n << 45n, enc("z"));
+    expect(at(64)).toEqual([2 ** 45, 2 ** 45 + 1]);
+    expect(f.punchHole(0n, 1n << 50n)).toEqual({ ok: true, value: undefined });
+    expect([fs.used, at(0)]).toEqual([0, null]);
+    const reading = r.openAt("f", read, 0);
+    expect(reading.ok && reading.value.punchHole(0n, 1n)).toEqual({ ok: false, error: "badf" });
+  });
+
   it("does not count a removed file's chunks", async () => {
     const { fs, r, f } = await volume();
     f.writeAt(1000n, enc("x"));

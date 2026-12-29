@@ -4,7 +4,7 @@
 import { startCpuTime } from "../../abi/src/process.ts";
 import { installGlobals } from "./globals.ts";
 import { forgetKinds, kindOf } from "./loader/resolve.ts";
-import { compileFunction, Module, makeRequire, resolveFilename, runMain } from "./loader/cjs.ts";
+import { compileFunction, esmHooks, Module, makeRequire, resolveFilename, runMain } from "./loader/cjs.ts";
 import { importEntry, importFile, importSource, installEsm, setUrlKind } from "./loader/esm.ts";
 import { hooksOn } from "./loader/hooks.ts";
 import { hasModuleSyntax } from "./loader/lexer.ts";
@@ -17,29 +17,30 @@ import { loop } from "./loop.ts";
 import { surfaceHost } from "./lib/ossys/surfaces.ts";
 import { addBuiltinGlobals, builtin } from "./registry.ts";
 import { startSys, sys, type StartMessage } from "./sys.ts";
+import { isTestOption, lib as testLib, takesValue, testing } from "./test.ts";
 
 interface Options {
   script?: string; eval?: string; print?: boolean; inputType?: "module" | "commonjs"; check?: boolean; stdin?: boolean;
   require: string[]; import: string[]; noWarnings: boolean; noDeprecation: boolean; traceWarnings: boolean; envFiles: string[];
-  version?: boolean; help?: boolean; interactive?: boolean; execArgv: string[]; args: string[]; bad?: string;
+  test?: boolean; version?: boolean; help?: boolean; interactive?: boolean; execArgv: string[]; args: string[]; bad?: string;
 }
 
 /** Options that take a value, and those that are accepted and change nothing here (V8's, the experimental switches). */
 const WITH_VALUE = new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--input-type", "--env-file", "--env-file-if-exists", "-C", "--conditions", "--stack-size", "--max-old-space-size", "--title", "--unhandled-rejections", "--loader", "--experimental-loader", "--inspect-port", "--redirect-warnings", "--disable-warning", "--max-semi-space-size"]);
-const IGNORED = /^--(no-)?(experimental-[\w-]+|harmony[\w-]*|enable-source-maps|preserve-symlinks(-main)?|expose[-_]gc|abort-on-uncaught-exception|trace-uncaught|trace-exit|trace-sigint|frozen-intrinsics|pending-deprecation|throw-deprecation|trace-deprecation|use-strict|zero-fill-buffers|stack-trace-limit=\d+|max-old-space-size=\d+|max-semi-space-size=\d+|stack-size=\d+|title=.*|unhandled-rejections=[\w-]+|disable-warning=.*|enable-fips|force-fips|jitless|no-addons|addons|global-search-paths|network-family-autoselection(-attempt-timeout=\d+)?|deprecation|warnings|insecure-http-parser|openssl-legacy-provider|security-revert=.*|strip-types|disable-proto=\w+|allow-[\w-]+|permission|conditions=.*|input-type=\w+|env-file(-if-exists)?=.*|import=.*|require=.*|inspect[\w-]*(=.*)?|prof[\w-]*|cpu-prof[\w-]*|heap-prof[\w-]*|perf-[\w-]+|report[\w-]*(=.*)?|watch[\w-]*(=.*)?|test[\w-]*(=.*)?)$/;
+const IGNORED = /^--(no-)?(experimental-[\w-]+|harmony[\w-]*|enable-source-maps|preserve-symlinks(-main)?|expose[-_]gc|abort-on-uncaught-exception|trace-uncaught|trace-exit|trace-sigint|frozen-intrinsics|pending-deprecation|throw-deprecation|trace-deprecation|use-strict|zero-fill-buffers|stack-trace-limit=\d+|max-old-space-size=\d+|max-semi-space-size=\d+|stack-size=\d+|title=.*|unhandled-rejections=[\w-]+|disable-warning=.*|enable-fips|force-fips|jitless|no-addons|addons|global-search-paths|network-family-autoselection(-attempt-timeout=\d+)?|deprecation|warnings|insecure-http-parser|openssl-legacy-provider|security-revert=.*|strip-types|disable-proto=\w+|allow-[\w-]+|permission|conditions=.*|input-type=\w+|env-file(-if-exists)?=.*|import=.*|require=.*|inspect[\w-]*(=.*)?|prof[\w-]*|cpu-prof[\w-]*|heap-prof[\w-]*|perf-[\w-]+|report[\w-]*(=.*)?|watch[\w-]*(=.*)?)$/;
 
 function parseOptions(args: string[], env: Record<string, string>): Options {
   const o: Options = { require: [], import: [], noWarnings: false, noDeprecation: false, traceWarnings: false, envFiles: [], execArgv: [], args: [] };
   const take = (list: string[], fromEnv: boolean) => {
     for (let i = 0; i < list.length; i++) {
       const a = list[i]!;
-      if (!fromEnv && (a === "-" || !a.startsWith("-"))) { if (a === "-") o.stdin = true; else o.script = a; o.args = list.slice(i + 1); return; }
-      if (a === "--") { const s = list[i + 1]; if (!fromEnv && s !== undefined) { o.script = s; o.args = list.slice(i + 2); } return; }
+      if (!fromEnv && (a === "-" || !a.startsWith("-"))) { if (o.test) { o.args = list.slice(i); return; } if (a === "-") o.stdin = true; else o.script = a; o.args = list.slice(i + 1); return; }
+      if (a === "--") { const s = list[i + 1]; if (o.test) o.args = list.slice(i + 1); else if (!fromEnv && s !== undefined) { o.script = s; o.args = list.slice(i + 2); } return; }
       if (!fromEnv) o.execArgv.push(a);
       const eq = a.indexOf("=");
       const name = a.startsWith("--") && eq > 0 ? a.slice(0, eq) : a;
       let value: string | undefined = a.startsWith("--") && eq > 0 ? a.slice(eq + 1) : undefined;
-      if (WITH_VALUE.has(name) && value === undefined) {
+      if ((WITH_VALUE.has(name) || takesValue(name)) && value === undefined) {
         value = list[++i];
         if (!fromEnv && value !== undefined) o.execArgv.push(value);
         if (value === undefined) { o.bad = `${name} requires an argument`; return; }
@@ -61,7 +62,10 @@ function parseOptions(args: string[], env: Record<string, string>): Options {
         case "--trace-warnings": o.traceWarnings = true; break;
         case "-C": case "--conditions": case "--stack-size": case "--max-old-space-size": case "--title": case "--unhandled-rejections":
         case "--loader": case "--experimental-loader": case "--inspect-port": case "--redirect-warnings": case "--disable-warning": case "--max-semi-space-size": break;
+        case "--test": o.test = true; testing.options.push([name, ""]); break;
         default:
+          // (What node:test is told: src/test/files.ts reads them, and refuses what it does not know, when it is asked for.)
+          if (isTestOption(name) || name.startsWith("--watch")) { testing.options.push([name, value ?? ""]); break; }
           if (!IGNORED.test(a)) { o.bad = `bad option: ${a}`; return; }
       }
     }
@@ -72,6 +76,7 @@ function parseOptions(args: string[], env: Record<string, string>): Options {
 }
 
 const HELP = `Usage: node [options] [ script.js | -e "script" | - ] [arguments]
+       node --test [options] [ file | directory | pattern ... ]
 
   -e, --eval script          evaluate script
   -p, --print script         evaluate script and print the result
@@ -79,6 +84,8 @@ const HELP = `Usage: node [options] [ script.js | -e "script" | - ] [arguments]
   --import module            import an ES module before the program
   --input-type=module        evaluate -e, -p and standard input as an ES module
   -c, --check                check the script's syntax without running it
+  --test                     run the test files (node:test); with --test-name-pattern=re, --test-only,
+                             --test-reporter=spec|tap|dot|junit, --test-concurrency=n, --test-timeout=ms
   --env-file=file            read the environment from a .env file
   --no-warnings              do not print process warnings
   -v, --version              print Node.js's version
@@ -119,7 +126,7 @@ export async function runNode(init: StartMessage): Promise<never> {
   const script = o.script !== undefined ? s.abs(o.script) : undefined;
   const p = makeProcess({
     argv: ["/usr/bin/node", ...(script !== undefined ? [script] : []), ...o.args], execArgv: o.execArgv, env,
-    noWarnings: o.noWarnings, noDeprecation: o.noDeprecation, traceWarnings: o.traceWarnings,
+    noWarnings: o.noWarnings || envMap.NODE_NO_WARNINGS === "1", noDeprecation: o.noDeprecation, traceWarnings: o.traceWarnings,
   });
   const fatal = p._fatal as (e: unknown, origin?: "uncaughtException" | "unhandledRejection") => void;
 
@@ -146,15 +153,26 @@ export async function runNode(init: StartMessage): Promise<never> {
     addListener("error", (e) => { e.preventDefault(); fatal((e as ErrorEvent).error ?? (e as ErrorEvent).message); });
   }
 
+  Object.assign(testing, { loading: true, compile: compileFunction, import: esmHooks.dynamicImport });
+  const loaded = () => { testing.loading = false; };
   try {
     for (const r of o.require) makeRequire(Object.assign(new Module(`${s.cwd}/[preload]`), { filename: `${s.cwd}/[preload]`, paths: Module._nodeModulePaths(s.cwd) }))(r);
     for (const i of o.import) await loop.hold(importFile(i.startsWith(".") || i.startsWith("/") ? s.abs(i) : resolveBare(i)));
-    if (o.eval !== undefined || o.stdin || (script === undefined && !o.interactive && !isTerminal(0))) {
+    if (o.test) {
+      try { testLib.part("files").main(o.args); } catch (e) {
+        // (What is wrong with the command line is said in a line.)
+        if (!/^ERR_(OSSYS_NOT_SUPPORTED|INVALID_ARG_VALUE)$/.test(String((e as { code?: string }).code))) throw e;
+        say(`node: ${(e as Error).message}\n`);
+        return p.exit(9);
+      }
+    } else if (o.eval !== undefined || o.stdin || (script === undefined && !o.interactive && !isTerminal(0))) {
       const code = o.eval ?? readAllStdin();
       const name = o.eval !== undefined ? "[eval]" : "[stdin]";
       if (o.check) { syntaxCheck(code, name, o.inputType === "module"); return p.exit(0); }
       await runSource(code, name, o.inputType === "module" || (o.inputType === undefined && hasModuleSyntax(code)), o.print ?? false);
+      loaded();
     } else if (script === undefined) {
+      loaded();
       startRepl(true);
     } else {
       // (As Node finds its main module: `node install/check` runs install/check.js, a directory its main or index.js.)
@@ -162,9 +180,9 @@ export async function runNode(init: StartMessage): Promise<never> {
       if (kindOf(main) !== "file") { try { main = resolveFilename(script, null); } catch { throw Object.assign(new Error(`Cannot find module '${script}'`), { code: "MODULE_NOT_FOUND", requireStack: [] }); } }
       if (o.check) { syntaxCheck(readText(main), main, isModule(main)); return p.exit(0); }
       // (With module.registerHooks' hooks registered by a preload, as `tsx` registers them, the main file goes through them.)
-      if (hooksOn()) void loop.hold(importEntry(main)).catch((e) => fatal(e));
-      else if (isModule(main)) void loop.hold(importFile(main)).catch((e) => fatal(e));
-      else runMain(main);
+      if (hooksOn()) void loop.hold(importEntry(main)).finally(loaded).catch((e) => fatal(e));
+      else if (isModule(main)) void loop.hold(importFile(main)).finally(loaded).catch((e) => fatal(e));
+      else { runMain(main); loaded(); }
     }
     // -i: the prompt after the script or -e has run.
     if (o.interactive && (script !== undefined || o.eval !== undefined || o.stdin)) startRepl(false);

@@ -48,6 +48,9 @@
 #define TCP_QUEUE_OOSEQ 1
 #define TCP_OOSEQ_MAX_BYTES (512 * 1024)
 #define LWIP_TCP_KEEPALIVE 1
+/* A port that takes connections in (tunneld.c's L frame) holds this many half-open ones at most, not any number. */
+#define TCP_LISTEN_BACKLOG 1
+#define SO_REUSE 1
 /* TCP's timers every 100 ms (lwIP's default is 250): a retransmission timeout is counted in steps of twice this, so a
    packet lost at the end of a burst through the relay is sent again after a few hundred milliseconds, not over one
    second (measured on 25 Dec 2026: three such stalls in 24 runs of a 4 MB echo before, none of them in 24 after). */

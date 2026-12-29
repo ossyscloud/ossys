@@ -341,7 +341,7 @@ describe("the Services module", () => {
       return [code.ok ? code.value : code.error, out.join("")];
     };
     // *grant and *grants, as the Grants module had them. (The Net module's own come first: its tunnel, Configure's and tunnel's.)
-    const net = "/apps/!Configure  ossys:tunnel/tunnel\n/bin/tunnel  ossys:tunnel/tunnel\n";
+    const net = "/apps/!Configure  ossys:tunnel/tunnel\n/bin/tunnel  ossys:tunnel/tunnel\n/apps/Internet/!PIA  ossys:tunnel/tunnel\n";
     expect(await run("grants")).toEqual([0, net]);
     expect(await run("grant /apps/Utilities/!TaskList ossys:desktop/windows@0.1")).toEqual([0, ""]);
     expect((await run("grant !TaskList ossys:desktop/windows@0.1"))[0]).toBe(1);

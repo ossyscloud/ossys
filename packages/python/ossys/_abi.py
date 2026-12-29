@@ -81,7 +81,7 @@ INTERFACES = {
             "claim_files": ("claim-files", [("list", "string")], ("result", ("own", "ossys:desktop/wimp@0.41.0#claim"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "offer_file": ("offer-file", ["string", "string"], "bool"),
             "use_transfers": ("use-transfers", ["bool", "bool"], ("result", ("own", "ossys:desktop/wimp@0.41.0#transfers"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "take_transfer": ("take-transfer", ["u32"], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "take_transfer": ("take-transfer", ["u32"], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "create_terminal": ("create-terminal", ["string", "u32", "u32"], ("result", ("own", "ossys:desktop/wimp@0.41.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "create_icons": ("create-icons", ["string"], ("result", ("own", "ossys:desktop/wimp@0.41.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "create_text": ("create-text", ["string"], ("result", ("own", "ossys:desktop/wimp@0.41.0#window"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
@@ -105,7 +105,7 @@ INTERFACES = {
             "window": {
                 "id": ("id", [], "u32"),
                 "set_title": ("set-title", ["string"], None),
-                "terminal": ("terminal", [], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+                "terminal": ("terminal", [], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
                 "set_terminal_style": ("set-terminal-style", [("record", [("font_size", "u32"), ("foreground", "string"), ("background", "string"), ("palette", ("list", "string")), ("scrollback", "u32"), ("cursor", ("enum", ["block", "underline", "bar"])), ("blink", "bool"), ("bell", "bool")])], None),
                 "selected_text": ("selected-text", [], "string"),
                 "paste": ("paste", ["string"], None),
@@ -196,7 +196,7 @@ INTERFACES = {
             },
         },
     },
-    "ossys:fs/types@0.10.0": {
+    "ossys:fs/types@0.11.0": {
         "funcs": {
         },
         "resources": {
@@ -208,7 +208,7 @@ INTERFACES = {
                 "stat_fs": ("stat-fs", [], ("result", ("record", [("fs_type", "string"), ("label", "string"), ("dev", "u64"), ("block_size", "u32"), ("blocks", "u64"), ("free", "u64"), ("available", "u64"), ("files", "u64"), ("files_free", "u64"), ("name_max", "u32"), ("read_only", "bool")]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "set_size": ("set-size", ["u64"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "read_dir": ("read-dir", [], ("result", ("list", ("record", [("name", "string"), ("kind", ("enum", ["unknown", "regular", "directory", "character-device", "symlink", "fifo", "socket"])), ("ino", "u64")])), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
-                "open_at": ("open-at", ["string", ("flags", ["read", "write", "create", "exclusive", "truncate", "append", "directory", "nofollow", "nonblock"]), "u32"], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+                "open_at": ("open-at", ["string", ("flags", ["read", "write", "create", "exclusive", "truncate", "append", "directory", "nofollow", "nonblock"]), "u32"], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "stat_at": ("stat-at", ["string"], ("result", ("record", [("kind", ("enum", ["unknown", "regular", "directory", "character-device", "symlink", "fifo", "socket"])), ("size", "u64"), ("mtime_ns", "u64"), ("mode", "u32"), ("ino", "u64"), ("dev", "u64"), ("nlink", "u32"), ("atime_ns", ("option", "u64")), ("btime_ns", ("option", "u64")), ("ctime_ns", ("option", "u64")), ("blocks", ("option", "u64")), ("read_only", ("option", "bool"))]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "create_dir_at": ("create-dir-at", ["string", "u32"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "unlink_at": ("unlink-at", ["string"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
@@ -223,11 +223,11 @@ INTERFACES = {
                 "get_terminal": ("get-terminal", [], ("result", ("record", [("iflag", "u32"), ("oflag", "u32"), ("cflag", "u32"), ("lflag", "u32"), ("cc", ("list", "u8")), ("rows", "u16"), ("cols", "u16"), ("foreground", "u32")]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "set_terminal": ("set-terminal", [("record", [("iflag", "u32"), ("oflag", "u32"), ("cflag", "u32"), ("lflag", "u32"), ("cc", ("list", "u8")), ("rows", "u16"), ("cols", "u16"), ("foreground", "u32")])], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "make_node_at": ("make-node-at", ["string", ("enum", ["unknown", "regular", "directory", "character-device", "symlink", "fifo", "socket"]), "u32"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
-                "accept": ("accept", ["bool"], ("result", ("record", [("end", ("own", "ossys:fs/types@0.10.0#descriptor")), ("peer_pid", "u32"), ("peer_name", ("list", "u8"))]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+                "accept": ("accept", ["bool"], ("result", ("record", [("end", ("own", "ossys:fs/types@0.11.0#descriptor")), ("peer_pid", "u32"), ("peer_name", ("list", "u8"))]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "control": ("control", ["u32", "u32"], ("result", "u32", ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
-                "send_with": ("send-with", [("list", "u8"), ("list", ("borrow", "ossys:fs/types@0.10.0#descriptor")), ("list", "u8")], ("result", "u32", ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
-                "receive_with": ("receive-with", ["u32"], ("result", ("record", [("data", ("list", "u8")), ("handles", ("list", ("own", "ossys:fs/types@0.10.0#descriptor"))), ("notes", ("list", "u8"))]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
-                "peek": ("peek", ["u32", "bool"], ("result", ("record", [("data", ("list", "u8")), ("handles", ("list", ("own", "ossys:fs/types@0.10.0#descriptor"))), ("notes", ("list", "u8"))]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+                "send_with": ("send-with", [("list", "u8"), ("list", ("borrow", "ossys:fs/types@0.11.0#descriptor")), ("list", "u8")], ("result", "u32", ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+                "receive_with": ("receive-with", ["u32"], ("result", ("record", [("data", ("list", "u8")), ("handles", ("list", ("own", "ossys:fs/types@0.11.0#descriptor"))), ("notes", ("list", "u8"))]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+                "peek": ("peek", ["u32", "bool"], ("result", ("record", [("data", ("list", "u8")), ("handles", ("list", ("own", "ossys:fs/types@0.11.0#descriptor"))), ("notes", ("list", "u8"))]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "lstat_at": ("lstat-at", ["string"], ("result", ("record", [("kind", ("enum", ["unknown", "regular", "directory", "character-device", "symlink", "fifo", "socket"])), ("size", "u64"), ("mtime_ns", "u64"), ("mode", "u32"), ("ino", "u64"), ("dev", "u64"), ("nlink", "u32"), ("atime_ns", ("option", "u64")), ("btime_ns", ("option", "u64")), ("ctime_ns", ("option", "u64")), ("blocks", ("option", "u64")), ("read_only", ("option", "bool"))]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "read_link_at": ("read-link-at", ["string"], ("result", ("record", [("at", "u32"), ("target", "string")]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "symlink_at": ("symlink-at", ["string", "string"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
@@ -236,7 +236,7 @@ INTERFACES = {
                 "set_link_time_at": ("set-link-time-at", ["string", "u64"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "set_times_at": ("set-times-at", ["string", ("option", "u64"), ("option", "u64"), "bool"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "real_path_at": ("real-path-at", ["string"], ("result", "string", ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
-                "watch_at": ("watch-at", ["string", ("flags", ["access", "modify", "attrib", "close_write", "close_nowrite", "open", "moved_from", "moved_to", "create", "delete", "delete_self", "move_self", "reserved", "unmount", "overflow", "ignored"])], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+                "watch_at": ("watch-at", ["string", ("flags", ["access", "modify", "attrib", "close_write", "close_nowrite", "open", "moved_from", "moved_to", "create", "delete", "delete_self", "move_self", "reserved", "unmount", "overflow", "ignored"])], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "take_changes": ("take-changes", ["u32", "bool"], ("result", ("list", ("record", [("watch", "s32"), ("kinds", ("flags", ["access", "modify", "attrib", "close_write", "close_nowrite", "open", "moved_from", "moved_to", "create", "delete", "delete_self", "move_self", "reserved", "unmount", "overflow", "ignored"])), ("cookie", "u32"), ("name", "string"), ("is_dir", "bool")])), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "add_watch": ("add-watch", ["string", ("flags", ["access", "modify", "attrib", "close_write", "close_nowrite", "open", "moved_from", "moved_to", "create", "delete", "delete_self", "move_self", "reserved", "unmount", "overflow", "ignored"]), ("flags", ["only_dir", "no_follow", "add", "oneshot"])], ("result", "s32", ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "remove_watch": ("remove-watch", ["s32"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
@@ -247,40 +247,42 @@ INTERFACES = {
                 "write_at": ("write-at", ["u64", ("list", "u8")], ("result", "u32", ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "pipe_capacity": ("pipe-capacity", [], ("result", "u32", ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
                 "set_pipe_capacity": ("set-pipe-capacity", ["u32"], ("result", "u32", ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+                "data_at": ("data-at", ["u64"], ("result", ("option", ("record", [("start", "u64"), ("end", "u64")])), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+                "punch_hole": ("punch-hole", ["u64", "u64"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
             },
         },
     },
-    "ossys:fs/fileswitch@0.10.0": {
+    "ossys:fs/fileswitch@0.11.0": {
         "funcs": {
-            "root": ("root", [], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
-            "register": ("register", ["string", ("own", "ossys:fs/types@0.10.0#descriptor")], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+            "root": ("root", [], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+            "register": ("register", ["string", ("own", "ossys:fs/types@0.11.0#descriptor")], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
             "unregister": ("unregister", ["string"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
             "mount": ("mount", ["string", "string", "bool"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
             "unmount": ("unmount", ["string"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
             "mounts": ("mounts", [], ("list", ("record", [("path", "string"), ("filesystem", "string"), ("read_only", "bool")]))),
             "get_dir": ("get-dir", [], "string"),
             "set_dir": ("set-dir", ["string"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
-            "watcher": ("watcher", [], ("own", "ossys:fs/types@0.10.0#descriptor")),
+            "watcher": ("watcher", [], ("own", "ossys:fs/types@0.11.0#descriptor")),
         },
         "resources": {
         },
     },
-    "ossys:fs/locks@0.10.0": {
+    "ossys:fs/locks@0.11.0": {
         "funcs": {
-            "new_owner": ("new-owner", ["bool"], ("own", "ossys:fs/locks@0.10.0#lock-owner")),
+            "new_owner": ("new-owner", ["bool"], ("own", "ossys:fs/locks@0.11.0#lock-owner")),
         },
         "resources": {
             "lock-owner": {
-                "flock": ("flock", [("borrow", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["shared", "exclusive", "unlocked"]), "s32"], ("result", None, ("enum", ["again", "deadlock", "intr", "invalid"]))),
-                "lock": ("lock", [("borrow", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["shared", "exclusive", "unlocked"]), "u64", "u64", "s32"], ("result", "u32", ("enum", ["again", "deadlock", "intr", "invalid"]))),
-                "test": ("test", [("borrow", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["shared", "exclusive", "unlocked"]), "u64", "u64"], ("result", ("option", ("record", [("type", ("enum", ["shared", "exclusive", "unlocked"])), ("start", "u64"), ("len", "u64"), ("pid", "s32")])), ("enum", ["again", "deadlock", "intr", "invalid"]))),
-                "release": ("release", [("borrow", "ossys:fs/types@0.10.0#descriptor")], ("result", "u32", ("enum", ["again", "deadlock", "intr", "invalid"]))),
+                "flock": ("flock", [("borrow", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["shared", "exclusive", "unlocked"]), "s32"], ("result", None, ("enum", ["again", "deadlock", "intr", "invalid"]))),
+                "lock": ("lock", [("borrow", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["shared", "exclusive", "unlocked"]), "u64", "u64", "s32"], ("result", "u32", ("enum", ["again", "deadlock", "intr", "invalid"]))),
+                "test": ("test", [("borrow", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["shared", "exclusive", "unlocked"]), "u64", "u64"], ("result", ("option", ("record", [("type", ("enum", ["shared", "exclusive", "unlocked"])), ("start", "u64"), ("len", "u64"), ("pid", "s32")])), ("enum", ["again", "deadlock", "intr", "invalid"]))),
+                "release": ("release", [("borrow", "ossys:fs/types@0.11.0#descriptor")], ("result", "u32", ("enum", ["again", "deadlock", "intr", "invalid"]))),
             },
         },
     },
-    "ossys:fs/filesystem@0.10.0": {
+    "ossys:fs/filesystem@0.11.0": {
         "funcs": {
-            "root": ("root", [], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+            "root": ("root", [], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
         },
         "resources": {
         },
@@ -295,7 +297,7 @@ INTERFACES = {
     },
     "ossys:io/console@0.2.0": {
         "funcs": {
-            "open": ("open", [], ("own", "ossys:fs/types@0.10.0#descriptor")),
+            "open": ("open", [], ("own", "ossys:fs/types@0.11.0#descriptor")),
         },
         "resources": {
         },
@@ -330,7 +332,7 @@ INTERFACES = {
             "start_thread": ("start-thread", [], ("result", "u32", ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
             "end_thread": ("end-thread", ["u32"], None),
             "wake": ("wake", [], None),
-            "exec": ("exec", [("borrow", "ossys:fs/types@0.10.0#descriptor"), ("list", "string"), ("list", ("tuple", ["string", "string"])), ("list", "u32"), ("list", ("tuple", ["string", "u32"])), ("list", "u8")], ("result", None, ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
+            "exec": ("exec", [("borrow", "ossys:fs/types@0.11.0#descriptor"), ("list", "string"), ("list", ("tuple", ["string", "string"])), ("list", "u32"), ("list", ("tuple", ["string", "u32"])), ("list", "u8")], ("result", None, ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
             "wait": ("wait", ["s32", "bool", "bool"], ("result", ("record", [("pid", "u32"), ("state", ("enum", ["exited", "killed", "stopped", "continued"])), ("code", "s32"), ("signal", "u8")]), ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
             "wait_for": ("wait-for", ["s32", ("flags", ["nohang", "exited", "stopped", "continued", "nowait"])], ("result", ("record", [("pid", "u32"), ("state", ("enum", ["exited", "killed", "stopped", "continued"])), ("code", "s32"), ("signal", "u8")]), ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
             "kill": ("kill", ["s32", "u8"], ("result", None, ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
@@ -346,12 +348,12 @@ INTERFACES = {
             "set_group": ("set-group", ["u32", "u32"], ("result", None, ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
             "get_session": ("get-session", ["u32"], ("result", "u32", ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
             "new_session": ("new-session", [], ("result", "u32", ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
-            "watch": ("watch", ["u32"], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
-            "pipe": ("pipe", [], ("tuple", [("own", "ossys:fs/types@0.10.0#descriptor"), ("own", "ossys:fs/types@0.10.0#descriptor")])),
-            "socket_pair": ("socket-pair", ["bool"], ("tuple", [("own", "ossys:fs/types@0.10.0#descriptor"), ("own", "ossys:fs/types@0.10.0#descriptor")])),
-            "spawn": ("spawn", [("list", "u8"), ("list", "string"), ("list", ("tuple", ["string", "string"])), ("list", ("own", "ossys:fs/types@0.10.0#descriptor")), ("list", ("record", [("name", "string"), ("dir", ("own", "ossys:fs/types@0.10.0#descriptor"))]))], ("result", ("own", "ossys:kernel/process@0.7.0#child"), ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
-            "start": ("start", ["string", ("list", "string"), ("option", ("list", ("tuple", ["string", "string"]))), "string", ("list", ("own", "ossys:fs/types@0.10.0#descriptor")), ("list", ("record", [("name", "string"), ("dir", ("own", "ossys:fs/types@0.10.0#descriptor"))])), ("flags", ["new_session"])], ("result", ("own", "ossys:kernel/process@0.7.0#child"), ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
-            "start_child": ("start-child", [("borrow", "ossys:fs/types@0.10.0#descriptor"), ("list", "string"), ("list", ("tuple", ["string", "string"])), ("list", "u32"), ("list", ("tuple", ["string", "u32"])), ("list", "u32"), ("list", "u8"), ("flags", ["new_session"])], ("result", "u32", ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
+            "watch": ("watch", ["u32"], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
+            "pipe": ("pipe", [], ("tuple", [("own", "ossys:fs/types@0.11.0#descriptor"), ("own", "ossys:fs/types@0.11.0#descriptor")])),
+            "socket_pair": ("socket-pair", ["bool"], ("tuple", [("own", "ossys:fs/types@0.11.0#descriptor"), ("own", "ossys:fs/types@0.11.0#descriptor")])),
+            "spawn": ("spawn", [("list", "u8"), ("list", "string"), ("list", ("tuple", ["string", "string"])), ("list", ("own", "ossys:fs/types@0.11.0#descriptor")), ("list", ("record", [("name", "string"), ("dir", ("own", "ossys:fs/types@0.11.0#descriptor"))]))], ("result", ("own", "ossys:kernel/process@0.7.0#child"), ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
+            "start": ("start", ["string", ("list", "string"), ("option", ("list", ("tuple", ["string", "string"]))), "string", ("list", ("own", "ossys:fs/types@0.11.0#descriptor")), ("list", ("record", [("name", "string"), ("dir", ("own", "ossys:fs/types@0.11.0#descriptor"))])), ("flags", ["new_session"])], ("result", ("own", "ossys:kernel/process@0.7.0#child"), ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
+            "start_child": ("start-child", [("borrow", "ossys:fs/types@0.11.0#descriptor"), ("list", "string"), ("list", ("tuple", ["string", "string"])), ("list", "u32"), ("list", ("tuple", ["string", "u32"])), ("list", "u32"), ("list", "u8"), ("flags", ["new_session"])], ("result", "u32", ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
             "list_threads": ("list-threads", ["u32"], ("list", ("record", [("tid", "u32"), ("name", "string"), ("user_time", "u64"), ("running", "bool"), ("started", "u64")]))),
             "name_thread": ("name-thread", ["u32", "string"], ("result", None, ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
         },
@@ -371,7 +373,7 @@ INTERFACES = {
             "ensure": ("ensure", ["string", "string"], ("result", None, ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
             "areas": ("areas", [], ("list", ("record", [("module", "string"), ("name", "string"), ("bytes", "u64")]))),
             "enumerate": ("enumerate", [], ("list", ("record", [("title", "string"), ("version", "string"), ("kind", "string"), ("isolation", "string"), ("exports", ("list", "string")), ("commands", ("list", "string"))]))),
-            "run_command": ("run-command", ["string", ("borrow", "ossys:fs/types@0.10.0#descriptor")], ("result", "s32", ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
+            "run_command": ("run-command", ["string", ("borrow", "ossys:fs/types@0.11.0#descriptor")], ("result", "s32", ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
             "unplugged": ("unplugged", [], ("list", ("record", [("title", "string"), ("version", "string"), ("kind", "string"), ("isolation", "string"), ("exports", ("list", "string")), ("commands", ("list", "string"))]))),
             "describe": ("describe", ["string"], ("result", ("list", "string"), ("enum", ["not-found", "denied", "invalid", "exists", "unsupported", "busy", "failed", "interrupted"]))),
             "messages": ("messages", ["u64"], ("list", ("record", [("seq", "u64"), ("time_us", "u64"), ("level", "u8"), ("source", "string"), ("text", "string")]))),
@@ -433,9 +435,9 @@ INTERFACES = {
     },
     "ossys:net/local@0.5.0": {
         "funcs": {
-            "listen": ("listen", ["string", ("list", "u8"), "u8", "u32"], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"]))),
-            "connect": ("connect", ["string", ("list", "u8"), "u8", "bool"], ("result", ("record", [("end", ("own", "ossys:fs/types@0.10.0#descriptor")), ("peer_pid", "u32"), ("peer_name", ("list", "u8"))]), ("enum", ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"]))),
-            "bind_datagram": ("bind-datagram", ["string", ("list", "u8")], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"]))),
+            "listen": ("listen", ["string", ("list", "u8"), "u8", "u32"], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"]))),
+            "connect": ("connect", ["string", ("list", "u8"), "u8", "bool"], ("result", ("record", [("end", ("own", "ossys:fs/types@0.11.0#descriptor")), ("peer_pid", "u32"), ("peer_name", ("list", "u8"))]), ("enum", ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"]))),
+            "bind_datagram": ("bind-datagram", ["string", ("list", "u8")], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"]))),
             "send_datagram": ("send-datagram", ["string", ("list", "u8"), ("list", "u8"), "bool"], ("result", "u32", ("enum", ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"]))),
         },
         "resources": {
@@ -447,7 +449,7 @@ INTERFACES = {
             "recognise": ("recognise", ["string", ("list", "u8")], ("result", ("list", "string"), ("enum", ["not-found", "unconfined"]))),
             "refused": ("refused", ["string"], ("option", "string")),
             "confinement": ("confinement", ["string"], ("result", ("record", [("interfaces", ("list", ("tuple", ["string", ("list", "string")]))), ("files", ("list", ("tuple", ["string", "bool"]))), ("starts", ("list", ("tuple", ["u64", "u64"]))), ("commands", ("list", "string"))]), ("enum", ["not-found", "unconfined"]))),
-            "lend": ("lend", ["string", "bool"], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["not-found", "unconfined"]))),
+            "lend": ("lend", ["string", "bool"], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["not-found", "unconfined"]))),
             "loans": ("loans", ["u32"], ("list", ("record", [("path", "string"), ("writable", "bool")]))),
         },
         "resources": {
@@ -456,7 +458,7 @@ INTERFACES = {
     "ossys:system/services@0.4.0": {
         "funcs": {
             "list": ("list", [], ("list", ("record", [("name", "string"), ("version", "string"), ("program", "string"), ("provides", ("list", "string")), ("needs", ("list", "string")), ("start", "string"), ("restart", "string"), ("state", "string"), ("pid", "u32"), ("restarts", "u32"), ("ended", "string"), ("origin", "string")]))),
-            "watch": ("watch", [], ("own", "ossys:fs/types@0.10.0#descriptor")),
+            "watch": ("watch", [], ("own", "ossys:fs/types@0.11.0#descriptor")),
             "output": ("output", ["string"], ("result", ("list", "string"), ("enum", ["not-found", "invalid", "exists", "failed"]))),
         },
         "resources": {
@@ -471,7 +473,7 @@ INTERFACES = {
             "stop": ("stop", ["string"], ("result", None, ("enum", ["not-found", "invalid", "exists", "failed"]))),
             "restart": ("restart", ["string"], ("result", None, ("enum", ["not-found", "invalid", "exists", "failed"]))),
             "adopt": ("adopt", ["string", "u32"], ("result", None, ("enum", ["not-found", "invalid", "exists", "failed"]))),
-            "output_for": ("output-for", ["u32"], ("tuple", [("own", "ossys:fs/types@0.10.0#descriptor"), ("own", "ossys:fs/types@0.10.0#descriptor")])),
+            "output_for": ("output-for", ["u32"], ("tuple", [("own", "ossys:fs/types@0.11.0#descriptor"), ("own", "ossys:fs/types@0.11.0#descriptor")])),
         },
         "resources": {
         },
@@ -527,12 +529,12 @@ INTERFACES = {
     },
     "ossys:sync/events@0.8.0": {
         "funcs": {
-            "counter": ("counter", ["u64", "bool"], ("own", "ossys:fs/types@0.10.0#descriptor")),
-            "timer": ("timer", [], ("own", "ossys:fs/types@0.10.0#descriptor")),
-            "timer_on": ("timer-on", [("enum", ["realtime", "monotonic", "boottime"])], ("own", "ossys:fs/types@0.10.0#descriptor")),
-            "set_timer": ("set-timer", [("borrow", "ossys:fs/types@0.10.0#descriptor"), ("record", [("value_ns", "u64"), ("interval_ns", "u64")])], ("result", ("record", [("value_ns", "u64"), ("interval_ns", "u64")]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
-            "get_timer": ("get-timer", [("borrow", "ossys:fs/types@0.10.0#descriptor")], ("result", ("record", [("value_ns", "u64"), ("interval_ns", "u64")]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
-            "set_nonblocking": ("set-nonblocking", [("borrow", "ossys:fs/types@0.10.0#descriptor"), "bool"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+            "counter": ("counter", ["u64", "bool"], ("own", "ossys:fs/types@0.11.0#descriptor")),
+            "timer": ("timer", [], ("own", "ossys:fs/types@0.11.0#descriptor")),
+            "timer_on": ("timer-on", [("enum", ["realtime", "monotonic", "boottime"])], ("own", "ossys:fs/types@0.11.0#descriptor")),
+            "set_timer": ("set-timer", [("borrow", "ossys:fs/types@0.11.0#descriptor"), ("record", [("value_ns", "u64"), ("interval_ns", "u64")])], ("result", ("record", [("value_ns", "u64"), ("interval_ns", "u64")]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+            "get_timer": ("get-timer", [("borrow", "ossys:fs/types@0.11.0#descriptor")], ("result", ("record", [("value_ns", "u64"), ("interval_ns", "u64")]), ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
+            "set_nonblocking": ("set-nonblocking", [("borrow", "ossys:fs/types@0.11.0#descriptor"), "bool"], ("result", None, ("enum", ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"]))),
         },
         "resources": {
         },
@@ -554,13 +556,13 @@ INTERFACES = {
             "set_values": ("set-values", ["s32"], ("result", ("list", ("record", [("value", "u32"), ("pid", "s32"), ("ncount", "u32"), ("zcount", "u32")])), ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "set_value": ("set-value", ["s32", "s32", ("list", "u16")], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "sets": ("sets", [], ("list", "s32")),
-            "queue_open": ("queue-open", ["string", "bool", "bool", "u32", "u32", "u32", "bool", "bool"], ("result", ("own", "ossys:fs/types@0.10.0#descriptor"), ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
+            "queue_open": ("queue-open", ["string", "bool", "bool", "u32", "u32", "u32", "bool", "bool"], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
             "queue_unlink": ("queue-unlink", ["string"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
-            "queue_put": ("queue-put", [("borrow", "ossys:fs/types@0.10.0#descriptor"), ("list", "u8"), "u32", "s32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
-            "queue_take": ("queue-take", [("borrow", "ossys:fs/types@0.10.0#descriptor"), "u32", "s32"], ("result", ("tuple", [("list", "u8"), "u32"]), ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
-            "queue_attributes": ("queue-attributes", [("borrow", "ossys:fs/types@0.10.0#descriptor")], ("result", ("record", [("maxmsg", "u32"), ("msgsize", "u32"), ("curmsgs", "u32")]), ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
-            "queue_notify": ("queue-notify", [("borrow", "ossys:fs/types@0.10.0#descriptor"), "u32", "u32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
-            "queue_notified": ("queue-notified", [("borrow", "ossys:fs/types@0.10.0#descriptor"), "s32"], ("result", "bool", ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
+            "queue_put": ("queue-put", [("borrow", "ossys:fs/types@0.11.0#descriptor"), ("list", "u8"), "u32", "s32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
+            "queue_take": ("queue-take", [("borrow", "ossys:fs/types@0.11.0#descriptor"), "u32", "s32"], ("result", ("tuple", [("list", "u8"), "u32"]), ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
+            "queue_attributes": ("queue-attributes", [("borrow", "ossys:fs/types@0.11.0#descriptor")], ("result", ("record", [("maxmsg", "u32"), ("msgsize", "u32"), ("curmsgs", "u32")]), ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
+            "queue_notify": ("queue-notify", [("borrow", "ossys:fs/types@0.11.0#descriptor"), "u32", "u32"], ("result", None, ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
+            "queue_notified": ("queue-notified", [("borrow", "ossys:fs/types@0.11.0#descriptor"), "s32"], ("result", "bool", ("enum", ["access", "again", "exists", "not-found", "invalid", "intr", "no-space", "removed", "no-message", "too-big", "range", "timed-out", "too-long", "too-many", "bad"]))),
         },
         "resources": {
             "semaphore-user": {
@@ -580,12 +582,12 @@ INTERFACES = {
     },
     "ossys:system/supervisor@1.1.0": {
         "funcs": {
-            "run": ("run", [("borrow", "ossys:fs/types@0.10.0#descriptor")], "s32"),
+            "run": ("run", [("borrow", "ossys:fs/types@0.11.0#descriptor")], "s32"),
         },
         "resources": {
         },
     },
-    "ossys:tunnel/tunnel@0.2.0": {
+    "ossys:tunnel/tunnel@0.3.0": {
         "funcs": {
             "set_config": ("set-config", [("record", [("private_key", ("list", "u8")), ("addresses", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("dns", ("list", ("list", "u8"))), ("mtu", "u16"), ("public_key", ("list", "u8")), ("preshared_key", ("list", "u8")), ("endpoint", "string"), ("allowed_ips", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("keepalive", "u16")])], ("result", None, "string")),
             "clear": ("clear", [], None),
@@ -594,6 +596,13 @@ INTERFACES = {
             "import_config": ("import-config", ["string"], ("result", ("list", "string"), "string")),
             "new_key": ("new-key", [], ("result", "string", "string")),
             "public_key": ("public-key", [], "string"),
+            "session_key": ("session-key", [], ("result", "string", "string")),
+            "set_session": ("set-session", [("record", [("private_key", ("list", "u8")), ("addresses", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("dns", ("list", ("list", "u8"))), ("mtu", "u16"), ("public_key", ("list", "u8")), ("preshared_key", ("list", "u8")), ("endpoint", "string"), ("allowed_ips", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("keepalive", "u16")])], ("result", None, "string")),
+            "end_session": ("end-session", [], ("result", None, "string")),
+            "session": ("session", [], ("record", [("active", "bool"), ("aside", "string"), ("forward", "u16"), ("taken", "u32")])),
+            "keep_ticket": ("keep-ticket", [("list", "u8")], ("result", None, "string")),
+            "ticket": ("ticket", [], ("list", "u8")),
+            "set_forward": ("set-forward", ["u16"], ("result", None, "string")),
         },
         "resources": {
         },

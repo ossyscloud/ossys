@@ -1093,7 +1093,7 @@ export interface DesktopWimpImpl {
   openCopy(data: Uint8Array, caller: Caller): MaybePromise<Result<Uint8Array, DesktopError>>;
 }
 
-// ---- ossys:fs/types@0.10.0 -----------------------------------------------------------
+// ---- ossys:fs/types@0.11.0 -----------------------------------------------------------
 
 export type FsErrno = "access" | "again" | "badf" | "busy" | "exist" | "intr" | "inval" | "io" | "isdir" | "noent" | "nospc" | "nosys" | "notdir" | "notempty" | "notsup" | "notty" | "perm" | "pipe" | "rofs" | "spipe" | "xdev" | "nxio" | "loop" | "link";
 const T_fs_types_errno: TypeDesc = { k: "enum", cases: ["access", "again", "badf", "busy", "exist", "intr", "inval", "io", "isdir", "noent", "nospc", "nosys", "notdir", "notempty", "notsup", "notty", "perm", "pipe", "rofs", "spipe", "xdev", "nxio", "loop", "link"], name: "errno" };
@@ -1148,6 +1148,13 @@ export interface FsFsStat {
 }
 const T_fs_types_fs_stat: TypeDesc = { k: "record", fields: [["fsType", "string"], ["label", "string"], ["dev", "u64"], ["blockSize", "u32"], ["blocks", "u64"], ["free", "u64"], ["available", "u64"], ["files", "u64"], ["filesFree", "u64"], ["nameMax", "u32"], ["readOnly", "bool"]], name: "fs-stat" };
 
+/** A run of a file's data (`data-at`; fs 0.11.0): from `start` up to, not including, `end`. */
+export interface FsExtent {
+  start: bigint;
+  end: bigint;
+}
+const T_fs_types_extent: TypeDesc = { k: "record", fields: [["start", "u64"], ["end", "u64"]], name: "extent" };
+
 export interface FsDirEntry {
   name: string;
   kind: FsFileType;
@@ -1186,7 +1193,7 @@ export interface FsConnection {
   peerPid: number;
   peerName: Uint8Array;
 }
-const T_fs_types_connection: TypeDesc = { k: "record", fields: [["end", { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }], ["peerPid", "u32"], ["peerName", { k: "list", t: "u8" }]], name: "connection" };
+const T_fs_types_connection: TypeDesc = { k: "record", fields: [["end", { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }], ["peerPid", "u32"], ["peerName", { k: "list", t: "u8" }]], name: "connection" };
 
 /** What a socket pair carries besides bytes: handles (SCM_RIGHTS), and the sender's notes on them, which the kernel passes on untouched. */
 export interface FsMessage {
@@ -1194,7 +1201,7 @@ export interface FsMessage {
   handles: FsDescriptor[];
   notes: Uint8Array;
 }
-const T_fs_types_message: TypeDesc = { k: "record", fields: [["data", { k: "list", t: "u8" }], ["handles", { k: "list", t: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" } }], ["notes", { k: "list", t: "u8" }]], name: "message" };
+const T_fs_types_message: TypeDesc = { k: "record", fields: [["data", { k: "list", t: "u8" }], ["handles", { k: "list", t: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" } }], ["notes", { k: "list", t: "u8" }]], name: "message" };
 
 /** What a watch reports (`watch-at`, `add-watch`, `take-changes`). The order is that of Linux's inotify bits, so a set of them is the same number as Linux's mask. */
 export type FsChangeKinds = number;
@@ -1348,6 +1355,12 @@ export interface FsDescriptor extends Handle {
   /** Optional: as `pipe-capacity` (F_SETPIPE_SZ). Sets how many bytes the pipe holds, from 4096 to 1 MiB (`inval` outside), for every holder of either end; `busy` if more than that is waiting in it now. Answers the capacity set. A named pipe goes back to 65536 when its last end closes. */
   setPipeCapacity(bytes: number): Result<number, FsErrno>;
   setPipeCapacityAsync(bytes: number): Promise<Result<number, FsErrno>>;
+  /** Optional: for files of a filing system that keeps holes (fs 0.11.0; MemFS). The first run of data that is at `offset` or after it: its start is `offset` where that is in data, and what lies between the two where it is not is a hole. None if there is only a hole from there to the end of the file; `nxio` at the end or past it. (SEEK_DATA and SEEK_HOLE. What it calls data may hold zeros.) Where it is left out a file is all data. */
+  dataAt(offset: bigint): Result<FsExtent | undefined, FsErrno>;
+  dataAtAsync(offset: bigint): Promise<Result<FsExtent | undefined, FsErrno>>;
+  /** Optional: for files of a filing system that keeps holes (fs 0.11.0). Makes `len` bytes from `offset` read as zeros, letting go of what held them where it can; the file keeps its size, and what of the range is past its end is left alone (FALLOC_FL_PUNCH_HOLE). The file must be open for writing (`badf`). */
+  punchHole(offset: bigint, len: bigint): Result<void, FsErrno>;
+  punchHoleAsync(offset: bigint, len: bigint): Promise<Result<void, FsErrno>>;
 }
 export interface FsDescriptorImpl {
   /** Reads up to `len` bytes at the current position. An empty list means end of file. */
@@ -1434,6 +1447,10 @@ export interface FsDescriptorImpl {
   pipeCapacity?(caller: Caller): MaybePromise<Result<number, FsErrno>>;
   /** Optional: as `pipe-capacity` (F_SETPIPE_SZ). Sets how many bytes the pipe holds, from 4096 to 1 MiB (`inval` outside), for every holder of either end; `busy` if more than that is waiting in it now. Answers the capacity set. A named pipe goes back to 65536 when its last end closes. */
   setPipeCapacity?(bytes: number, caller: Caller): MaybePromise<Result<number, FsErrno>>;
+  /** Optional: for files of a filing system that keeps holes (fs 0.11.0; MemFS). The first run of data that is at `offset` or after it: its start is `offset` where that is in data, and what lies between the two where it is not is a hole. None if there is only a hole from there to the end of the file; `nxio` at the end or past it. (SEEK_DATA and SEEK_HOLE. What it calls data may hold zeros.) Where it is left out a file is all data. */
+  dataAt?(offset: bigint, caller: Caller): MaybePromise<Result<FsExtent | undefined, FsErrno>>;
+  /** Optional: for files of a filing system that keeps holes (fs 0.11.0). Makes `len` bytes from `offset` read as zeros, letting go of what held them where it can; the file keeps its size, and what of the range is past its end is left alone (FALLOC_FL_PUNCH_HOLE). The file must be open for writing (`badf`). */
+  punchHole?(offset: bigint, len: bigint, caller: Caller): MaybePromise<Result<void, FsErrno>>;
   /** Called when the last handle to this object is closed. */
   drop?(): MaybePromise<void>;
 }
@@ -1445,7 +1462,7 @@ export interface FsTypesImpl {
 
 }
 
-// ---- ossys:fs/fileswitch@0.10.0 ------------------------------------------------------
+// ---- ossys:fs/fileswitch@0.11.0 ------------------------------------------------------
 
 export interface FsMountInfo {
   path: string;
@@ -1501,7 +1518,7 @@ export interface FsFileswitchImpl {
   watcher(caller: Caller): MaybePromise<FsDescriptorImpl | FsDescriptor>;
 }
 
-// ---- ossys:fs/locks@0.10.0 -----------------------------------------------------------
+// ---- ossys:fs/locks@0.11.0 -----------------------------------------------------------
 
 export type FsLockError = "again" | "deadlock" | "intr" | "invalid";
 const T_fs_locks_lock_error: TypeDesc = { k: "enum", cases: ["again", "deadlock", "intr", "invalid"], name: "lock-error" };
@@ -1557,7 +1574,7 @@ export interface FsLocksImpl {
   newOwner(process: boolean, caller: Caller): MaybePromise<FsLockOwnerImpl | FsLockOwner>;
 }
 
-// ---- ossys:fs/filesystem@0.10.0 ------------------------------------------------------
+// ---- ossys:fs/filesystem@0.11.0 ------------------------------------------------------
 
 /** What a filing system module exports. */
 export interface FsFilesystem extends Handle {
@@ -1700,7 +1717,7 @@ export interface KernelPreopen {
   name: string;
   dir: FsDescriptor;
 }
-const T_kernel_process_preopen: TypeDesc = { k: "record", fields: [["name", "string"], ["dir", { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }]], name: "preopen" };
+const T_kernel_process_preopen: TypeDesc = { k: "record", fields: [["name", "string"], ["dir", { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }]], name: "preopen" };
 
 /** `signal` is 0 if the process exited by itself. */
 export interface KernelExitStatus {
@@ -3033,7 +3050,7 @@ export interface SystemSupervisorImpl {
   run(terminal: FsDescriptor, caller: Caller): MaybePromise<number>;
 }
 
-// ---- ossys:tunnel/tunnel@0.2.0 -------------------------------------------------------
+// ---- ossys:tunnel/tunnel@0.3.0 -------------------------------------------------------
 
 /** An address and its prefix length (IPv4: 4 bytes, IPv6: 16). */
 export interface TunnelPrefix {
@@ -3069,7 +3086,16 @@ export interface TunnelTunnelStatus {
 }
 const T_tunnel_tunnel_tunnel_status: TypeDesc = { k: "record", fields: [["state", "string"], ["endpoint", "string"], ["handshakeAgeMs", "s64"], ["sent", "u64"], ["received", "u64"], ["allowedIps", { k: "list", t: "string" }], ["dns", { k: "list", t: "string" }], ["message", "string"]], name: "tunnel-status" };
 
-/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor the relay can carry one through the tunnel. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported. */
+/** (0.3) How a session stands: a tunnel an application sets for a while (a VPN provider's, whose keys are temporary), the user's own put aside meanwhile. */
+export interface TunnelSessionStatus {
+  active: boolean;
+  aside: string;
+  forward: number;
+  taken: number;
+}
+const T_tunnel_tunnel_session_status: TypeDesc = { k: "record", fields: [["active", "bool"], ["aside", "string"], ["forward", "u16"], ["taken", "u32"]], name: "session-status" };
+
+/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor the relay can carry one through the tunnel. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115), to /apps/Internet/!PIA (which sets sessions, below), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported. */
 export interface TunnelTunnel extends Handle {
   /** Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
   setConfig(config: TunnelTunnelConfig): Result<void, string>;
@@ -3091,6 +3117,26 @@ export interface TunnelTunnel extends Handle {
   /** (0.2) The public key (base64) of the private key in use, or of the one new-key made; "" with neither. */
   publicKey(): string;
   publicKeyAsync(): Promise<string>;
+  /** (0.3) Makes a key pair for the next set-session and gives its public key (base64), to be registered with the server. Nothing in force changes; the private key never leaves the Net module. */
+  sessionKey(): Result<string, string>;
+  sessionKeyAsync(): Promise<Result<string, string>>;
+  /** (0.3) Sets a session's configuration, its private-key empty: the one session-key made is used. It takes the place of what is in force in one step, on, and its handshake is made now; the user's own tunnel, if there is one, is put aside, kept sealed with the rest. In place of a session it changes only the session. An error from a configuration that is wrong changes nothing; one from a tunnel that could not start leaves the session in force, refusing what it would carry, until end-session or another set-session. */
+  setSession(config: TunnelTunnelConfig): Result<void, string>;
+  setSessionAsync(config: TunnelTunnelConfig): Promise<Result<void, string>>;
+  /** (0.3) Ends the session: the user's own tunnel is put back, on or off as it was, or there is none. With no session, nothing. */
+  endSession(): Result<void, string>;
+  endSessionAsync(): Promise<Result<void, string>>;
+  session(): TunnelSessionStatus;
+  sessionAsync(): Promise<TunnelSessionStatus>;
+  /** (0.3) Keeps up to 8 KiB for the application that sets sessions (what it signs in again with), sealed with the tunnel in this browser and forgotten with it; empty: forgets it. No other program is given it. */
+  keepTicket(ticket: Uint8Array): Result<void, string>;
+  keepTicketAsync(ticket: Uint8Array): Promise<Result<void, string>>;
+  /** (0.3) What keep-ticket kept; empty with nothing. */
+  ticket(): Uint8Array;
+  ticketAsync(): Promise<Uint8Array>;
+  /** (0.3) Takes TCP connections in through the session's tunnel, on this one port of its IPv4 address (from 1024; 0: none any more, and those taken in are ended). Each is handed to the program here that listens on that port on every address (0.0.0.0 or ::); with none, or one that listens on 127.0.0.1 alone, it is refused. Not kept: gone with the session, at set-session, when the tunnel is turned off and at a reload. */
+  setForward(port: number): Result<void, string>;
+  setForwardAsync(port: number): Promise<Result<void, string>>;
 }
 export interface TunnelTunnelImpl {
   /** Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
@@ -3106,6 +3152,19 @@ export interface TunnelTunnelImpl {
   newKey(caller: Caller): MaybePromise<Result<string, string>>;
   /** (0.2) The public key (base64) of the private key in use, or of the one new-key made; "" with neither. */
   publicKey(caller: Caller): MaybePromise<string>;
+  /** (0.3) Makes a key pair for the next set-session and gives its public key (base64), to be registered with the server. Nothing in force changes; the private key never leaves the Net module. */
+  sessionKey(caller: Caller): MaybePromise<Result<string, string>>;
+  /** (0.3) Sets a session's configuration, its private-key empty: the one session-key made is used. It takes the place of what is in force in one step, on, and its handshake is made now; the user's own tunnel, if there is one, is put aside, kept sealed with the rest. In place of a session it changes only the session. An error from a configuration that is wrong changes nothing; one from a tunnel that could not start leaves the session in force, refusing what it would carry, until end-session or another set-session. */
+  setSession(config: TunnelTunnelConfig, caller: Caller): MaybePromise<Result<void, string>>;
+  /** (0.3) Ends the session: the user's own tunnel is put back, on or off as it was, or there is none. With no session, nothing. */
+  endSession(caller: Caller): MaybePromise<Result<void, string>>;
+  session(caller: Caller): MaybePromise<TunnelSessionStatus>;
+  /** (0.3) Keeps up to 8 KiB for the application that sets sessions (what it signs in again with), sealed with the tunnel in this browser and forgotten with it; empty: forgets it. No other program is given it. */
+  keepTicket(ticket: Uint8Array, caller: Caller): MaybePromise<Result<void, string>>;
+  /** (0.3) What keep-ticket kept; empty with nothing. */
+  ticket(caller: Caller): MaybePromise<Uint8Array>;
+  /** (0.3) Takes TCP connections in through the session's tunnel, on this one port of its IPv4 address (from 1024; 0: none any more, and those taken in are ended). Each is handed to the program here that listens on that port on every address (0.0.0.0 or ::); with none, or one that listens on 127.0.0.1 alone, it is refused. Not kept: gone with the session, at set-session, when the tunnel is turned off and at a reload. */
+  setForward(port: number, caller: Caller): MaybePromise<Result<void, string>>;
 }
 
 // ---- ossys:desktop/windows@0.1.0 -----------------------------------------------------
@@ -3293,7 +3352,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "claim-files", js: "claimFiles", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
       { name: "offer-file", js: "offerFile", params: ["string", "string"], result: "bool", names: ["path", "file-type"] },
       { name: "use-transfers", js: "useTransfers", params: ["bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#transfers" }, err: T_desktop_wimp_error }, names: ["send", "receive"] },
-      { name: "take-transfer", js: "takeTransfer", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_desktop_wimp_error }, names: ["number"] },
+      { name: "take-transfer", js: "takeTransfer", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_desktop_wimp_error }, names: ["number"] },
       { name: "create-terminal", js: "createTerminal", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
       { name: "create-icons", js: "createIcons", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
       { name: "create-text", js: "createText", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.41.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
@@ -3317,7 +3376,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       "window": { key: "ossys:desktop/wimp@0.41.0#window", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "set-title", js: "setTitle", params: ["string"], result: null, names: ["title"] },
-        { name: "terminal", js: "terminal", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_desktop_wimp_error }, names: [] },
+        { name: "terminal", js: "terminal", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_desktop_wimp_error }, names: [] },
         { name: "set-terminal-style", js: "setTerminalStyle", params: [T_desktop_wimp_terminal_style], result: null, names: ["style"] },
         { name: "selected-text", js: "selectedText", params: [], result: "string", names: [] },
         { name: "paste", js: "paste", params: ["string"], result: null, names: ["text"] },
@@ -3402,11 +3461,11 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:fs/types@0.10.0": {
-    id: "ossys:fs/types@0.10.0",
+  "ossys:fs/types@0.11.0": {
+    id: "ossys:fs/types@0.11.0",
     funcs: [],
     resources: {
-      "descriptor": { key: "ossys:fs/types@0.10.0#descriptor", methods: [
+      "descriptor": { key: "ossys:fs/types@0.11.0#descriptor", methods: [
         { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_fs_types_errno }, names: ["len"] },
         { name: "write", js: "write", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: ["data"] },
         { name: "seek", js: "seek", params: ["s64", T_fs_types_whence], result: { k: "result", ok: "u64", err: T_fs_types_errno }, names: ["offset", "whence"] },
@@ -3414,7 +3473,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "stat-fs", js: "statFs", params: [], result: { k: "result", ok: T_fs_types_fs_stat, err: T_fs_types_errno }, names: [] },
         { name: "set-size", js: "setSize", params: ["u64"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["size"] },
         { name: "read-dir", js: "readDir", params: [], result: { k: "result", ok: { k: "list", t: T_fs_types_dir_entry }, err: T_fs_types_errno }, names: [] },
-        { name: "open-at", js: "openAt", params: ["string", T_fs_types_open_flags, "u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_fs_types_errno }, names: ["path", "flags", "mode"] },
+        { name: "open-at", js: "openAt", params: ["string", T_fs_types_open_flags, "u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_fs_types_errno }, names: ["path", "flags", "mode"] },
         { name: "stat-at", js: "statAt", params: ["string"], result: { k: "result", ok: T_fs_types_stat, err: T_fs_types_errno }, names: ["path"] },
         { name: "create-dir-at", js: "createDirAt", params: ["string", "u32"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path", "mode"] },
         { name: "unlink-at", js: "unlinkAt", params: ["string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path"] },
@@ -3431,7 +3490,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "make-node-at", js: "makeNodeAt", params: ["string", T_fs_types_file_type, "u32"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path", "kind", "mode"] },
         { name: "accept", js: "accept", params: ["bool"], result: { k: "result", ok: T_fs_types_connection, err: T_fs_types_errno }, names: ["wait"] },
         { name: "control", js: "control", params: ["u32", "u32"], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: ["request", "arg"] },
-        { name: "send-with", js: "sendWith", params: [{ k: "list", t: "u8" }, { k: "list", t: { k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" } }, { k: "list", t: "u8" }], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: ["data", "handles", "notes"] },
+        { name: "send-with", js: "sendWith", params: [{ k: "list", t: "u8" }, { k: "list", t: { k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" } }, { k: "list", t: "u8" }], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: ["data", "handles", "notes"] },
         { name: "receive-with", js: "receiveWith", params: ["u32"], result: { k: "result", ok: T_fs_types_message, err: T_fs_types_errno }, names: ["len"] },
         { name: "peek", js: "peek", params: ["u32", "bool"], result: { k: "result", ok: T_fs_types_message, err: T_fs_types_errno }, names: ["len", "wait"] },
         { name: "lstat-at", js: "lstatAt", params: ["string"], result: { k: "result", ok: T_fs_types_stat, err: T_fs_types_errno }, names: ["path"] },
@@ -3442,7 +3501,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "set-link-time-at", js: "setLinkTimeAt", params: ["string", "u64"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path", "mtime-ns"] },
         { name: "set-times-at", js: "setTimesAt", params: ["string", { k: "option", t: "u64" }, { k: "option", t: "u64" }, "bool"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path", "atime-ns", "mtime-ns", "follow"] },
         { name: "real-path-at", js: "realPathAt", params: ["string"], result: { k: "result", ok: "string", err: T_fs_types_errno }, names: ["path"] },
-        { name: "watch-at", js: "watchAt", params: ["string", T_fs_types_change_kinds], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_fs_types_errno }, names: ["path", "kinds"] },
+        { name: "watch-at", js: "watchAt", params: ["string", T_fs_types_change_kinds], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_fs_types_errno }, names: ["path", "kinds"] },
         { name: "take-changes", js: "takeChanges", params: ["u32", "bool"], result: { k: "result", ok: { k: "list", t: T_fs_types_change }, err: T_fs_types_errno }, names: ["room", "wait"] },
         { name: "add-watch", js: "addWatch", params: ["string", T_fs_types_change_kinds, T_fs_types_watch_options], result: { k: "result", ok: "s32", err: T_fs_types_errno }, names: ["path", "kinds", "options"] },
         { name: "remove-watch", js: "removeWatch", params: ["s32"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["watch"] },
@@ -3453,43 +3512,45 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "write-at", js: "writeAt", params: ["u64", { k: "list", t: "u8" }], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: ["offset", "data"] },
         { name: "pipe-capacity", js: "pipeCapacity", params: [], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: [] },
         { name: "set-pipe-capacity", js: "setPipeCapacity", params: ["u32"], result: { k: "result", ok: "u32", err: T_fs_types_errno }, names: ["bytes"] },
+        { name: "data-at", js: "dataAt", params: ["u64"], result: { k: "result", ok: { k: "option", t: T_fs_types_extent }, err: T_fs_types_errno }, names: ["offset"] },
+        { name: "punch-hole", js: "punchHole", params: ["u64", "u64"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["offset", "len"] },
       ] },
     },
   },
-  "ossys:fs/fileswitch@0.10.0": {
-    id: "ossys:fs/fileswitch@0.10.0",
+  "ossys:fs/fileswitch@0.11.0": {
+    id: "ossys:fs/fileswitch@0.11.0",
     funcs: [
-      { name: "root", js: "root", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_fs_types_errno }, names: [] },
-      { name: "register", js: "register", params: ["string", { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["name", "root"] },
+      { name: "root", js: "root", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_fs_types_errno }, names: [] },
+      { name: "register", js: "register", params: ["string", { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["name", "root"] },
       { name: "unregister", js: "unregister", params: ["string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["name"] },
       { name: "mount", js: "mount", params: ["string", "string", "bool"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path", "filesystem", "read-only"] },
       { name: "unmount", js: "unmount", params: ["string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path"] },
       { name: "mounts", js: "mounts", params: [], result: { k: "list", t: T_fs_fileswitch_mount_info }, names: [] },
       { name: "get-dir", js: "getDir", params: [], result: "string", names: [] },
       { name: "set-dir", js: "setDir", params: ["string"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["path"] },
-      { name: "watcher", js: "watcher", params: [], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: [] },
+      { name: "watcher", js: "watcher", params: [], result: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, names: [] },
     ],
     resources: {
     },
   },
-  "ossys:fs/locks@0.10.0": {
-    id: "ossys:fs/locks@0.10.0",
+  "ossys:fs/locks@0.11.0": {
+    id: "ossys:fs/locks@0.11.0",
     funcs: [
-      { name: "new-owner", js: "newOwner", params: ["bool"], result: { k: "own", res: "ossys:fs/locks@0.10.0#lock-owner" }, names: ["process"] },
+      { name: "new-owner", js: "newOwner", params: ["bool"], result: { k: "own", res: "ossys:fs/locks@0.11.0#lock-owner" }, names: ["process"] },
     ],
     resources: {
-      "lock-owner": { key: "ossys:fs/locks@0.10.0#lock-owner", methods: [
-        { name: "flock", js: "flock", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, T_fs_locks_lock_type, "s32"], result: { k: "result", ok: null, err: T_fs_locks_lock_error }, names: ["file", "type", "timeout-ms"] },
-        { name: "lock", js: "lock", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, T_fs_locks_lock_type, "u64", "u64", "s32"], result: { k: "result", ok: "u32", err: T_fs_locks_lock_error }, names: ["file", "type", "start", "len", "timeout-ms"] },
-        { name: "test", js: "test", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, T_fs_locks_lock_type, "u64", "u64"], result: { k: "result", ok: { k: "option", t: T_fs_locks_lock_holder }, err: T_fs_locks_lock_error }, names: ["file", "type", "start", "len"] },
-        { name: "release", js: "release", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }], result: { k: "result", ok: "u32", err: T_fs_locks_lock_error }, names: ["file"] },
+      "lock-owner": { key: "ossys:fs/locks@0.11.0#lock-owner", methods: [
+        { name: "flock", js: "flock", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, T_fs_locks_lock_type, "s32"], result: { k: "result", ok: null, err: T_fs_locks_lock_error }, names: ["file", "type", "timeout-ms"] },
+        { name: "lock", js: "lock", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, T_fs_locks_lock_type, "u64", "u64", "s32"], result: { k: "result", ok: "u32", err: T_fs_locks_lock_error }, names: ["file", "type", "start", "len", "timeout-ms"] },
+        { name: "test", js: "test", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, T_fs_locks_lock_type, "u64", "u64"], result: { k: "result", ok: { k: "option", t: T_fs_locks_lock_holder }, err: T_fs_locks_lock_error }, names: ["file", "type", "start", "len"] },
+        { name: "release", js: "release", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }], result: { k: "result", ok: "u32", err: T_fs_locks_lock_error }, names: ["file"] },
       ] },
     },
   },
-  "ossys:fs/filesystem@0.10.0": {
-    id: "ossys:fs/filesystem@0.10.0",
+  "ossys:fs/filesystem@0.11.0": {
+    id: "ossys:fs/filesystem@0.11.0",
     funcs: [
-      { name: "root", js: "root", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_fs_types_errno }, names: [] },
+      { name: "root", js: "root", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_fs_types_errno }, names: [] },
     ],
     resources: {
     },
@@ -3506,7 +3567,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
   "ossys:io/console@0.2.0": {
     id: "ossys:io/console@0.2.0",
     funcs: [
-      { name: "open", js: "open", params: [], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: [] },
+      { name: "open", js: "open", params: [], result: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, names: [] },
     ],
     resources: {
     },
@@ -3543,7 +3604,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "start-thread", js: "startThread", params: [], result: { k: "result", ok: "u32", err: T_kernel_core_error }, names: [] },
       { name: "end-thread", js: "endThread", params: ["u32"], result: null, names: ["tid"] },
       { name: "wake", js: "wake", params: [], result: null, names: [] },
-      { name: "exec", js: "exec", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: "u32" }, { k: "list", t: { k: "tuple", ts: ["string", "u32"] } }, { k: "list", t: "u8" }], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["exe", "args", "env", "stdio", "preopens", "state"] },
+      { name: "exec", js: "exec", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: "u32" }, { k: "list", t: { k: "tuple", ts: ["string", "u32"] } }, { k: "list", t: "u8" }], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["exe", "args", "env", "stdio", "preopens", "state"] },
       { name: "wait", js: "wait", params: ["s32", "bool", "bool"], result: { k: "result", ok: T_kernel_process_wait_status, err: T_kernel_core_error }, names: ["pid", "nohang", "stopped"] },
       { name: "wait-for", js: "waitFor", params: ["s32", T_kernel_process_wait_options], result: { k: "result", ok: T_kernel_process_wait_status, err: T_kernel_core_error }, names: ["pid", "options"] },
       { name: "kill", js: "kill", params: ["s32", "u8"], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["pid", "signal"] },
@@ -3559,12 +3620,12 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "set-group", js: "setGroup", params: ["u32", "u32"], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["pid", "group"] },
       { name: "get-session", js: "getSession", params: ["u32"], result: { k: "result", ok: "u32", err: T_kernel_core_error }, names: ["pid"] },
       { name: "new-session", js: "newSession", params: [], result: { k: "result", ok: "u32", err: T_kernel_core_error }, names: [] },
-      { name: "watch", js: "watch", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_kernel_core_error }, names: ["pid"] },
-      { name: "pipe", js: "pipe", params: [], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }] }, names: [] },
-      { name: "socket-pair", js: "socketPair", params: ["bool"], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }] }, names: ["datagram"] },
-      { name: "spawn", js: "spawn", params: [{ k: "list", t: "u8" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" } }, { k: "list", t: T_kernel_process_preopen }], result: { k: "result", ok: { k: "own", res: "ossys:kernel/process@0.7.0#child" }, err: T_kernel_core_error }, names: ["image", "args", "env", "stdio", "preopens"] },
-      { name: "start", js: "start", params: ["string", { k: "list", t: "string" }, { k: "option", t: { k: "list", t: { k: "tuple", ts: ["string", "string"] } } }, "string", { k: "list", t: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" } }, { k: "list", t: T_kernel_process_preopen }, T_kernel_process_start_options], result: { k: "result", ok: { k: "own", res: "ossys:kernel/process@0.7.0#child" }, err: T_kernel_core_error }, names: ["path", "args", "env", "cwd", "stdio", "preopens", "options"] },
-      { name: "start-child", js: "startChild", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: "u32" }, { k: "list", t: { k: "tuple", ts: ["string", "u32"] } }, { k: "list", t: "u32" }, { k: "list", t: "u8" }, T_kernel_process_start_options], result: { k: "result", ok: "u32", err: T_kernel_core_error }, names: ["exe", "args", "env", "stdio", "preopens", "handles", "state", "options"] },
+      { name: "watch", js: "watch", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_kernel_core_error }, names: ["pid"] },
+      { name: "pipe", js: "pipe", params: [], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }] }, names: [] },
+      { name: "socket-pair", js: "socketPair", params: ["bool"], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }] }, names: ["datagram"] },
+      { name: "spawn", js: "spawn", params: [{ k: "list", t: "u8" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" } }, { k: "list", t: T_kernel_process_preopen }], result: { k: "result", ok: { k: "own", res: "ossys:kernel/process@0.7.0#child" }, err: T_kernel_core_error }, names: ["image", "args", "env", "stdio", "preopens"] },
+      { name: "start", js: "start", params: ["string", { k: "list", t: "string" }, { k: "option", t: { k: "list", t: { k: "tuple", ts: ["string", "string"] } } }, "string", { k: "list", t: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" } }, { k: "list", t: T_kernel_process_preopen }, T_kernel_process_start_options], result: { k: "result", ok: { k: "own", res: "ossys:kernel/process@0.7.0#child" }, err: T_kernel_core_error }, names: ["path", "args", "env", "cwd", "stdio", "preopens", "options"] },
+      { name: "start-child", js: "startChild", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, { k: "list", t: "string" }, { k: "list", t: { k: "tuple", ts: ["string", "string"] } }, { k: "list", t: "u32" }, { k: "list", t: { k: "tuple", ts: ["string", "u32"] } }, { k: "list", t: "u32" }, { k: "list", t: "u8" }, T_kernel_process_start_options], result: { k: "result", ok: "u32", err: T_kernel_core_error }, names: ["exe", "args", "env", "stdio", "preopens", "handles", "state", "options"] },
       { name: "list-threads", js: "listThreads", params: ["u32"], result: { k: "list", t: T_kernel_process_thread_info }, names: ["pid"] },
       { name: "name-thread", js: "nameThread", params: ["u32", "string"], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["tid", "name"] },
     ],
@@ -3585,7 +3646,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "ensure", js: "ensure", params: ["string", "string"], result: { k: "result", ok: null, err: T_kernel_core_error }, names: ["title", "version"] },
       { name: "areas", js: "areas", params: [], result: { k: "list", t: T_kernel_modules_area }, names: [] },
       { name: "enumerate", js: "enumerate", params: [], result: { k: "list", t: T_kernel_modules_module_info }, names: [] },
-      { name: "run-command", js: "runCommand", params: ["string", { k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }], result: { k: "result", ok: "s32", err: T_kernel_core_error }, names: ["line", "out"] },
+      { name: "run-command", js: "runCommand", params: ["string", { k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }], result: { k: "result", ok: "s32", err: T_kernel_core_error }, names: ["line", "out"] },
       { name: "unplugged", js: "unplugged", params: [], result: { k: "list", t: T_kernel_modules_module_info }, names: [] },
       { name: "describe", js: "describe", params: ["string"], result: { k: "result", ok: { k: "list", t: "string" }, err: T_kernel_core_error }, names: ["id"] },
       { name: "messages", js: "messages", params: ["u64"], result: { k: "list", t: T_kernel_modules_log_entry }, names: ["after"] },
@@ -3650,9 +3711,9 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
   "ossys:net/local@0.5.0": {
     id: "ossys:net/local@0.5.0",
     funcs: [
-      { name: "listen", js: "listen", params: ["string", { k: "list", t: "u8" }, "u8", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_net_network_error }, names: ["key", "name", "kind", "backlog"] },
+      { name: "listen", js: "listen", params: ["string", { k: "list", t: "u8" }, "u8", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_net_network_error }, names: ["key", "name", "kind", "backlog"] },
       { name: "connect", js: "connect", params: ["string", { k: "list", t: "u8" }, "u8", "bool"], result: { k: "result", ok: T_fs_types_connection, err: T_net_network_error }, names: ["key", "name", "kind", "wait"] },
-      { name: "bind-datagram", js: "bindDatagram", params: ["string", { k: "list", t: "u8" }], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_net_network_error }, names: ["key", "name"] },
+      { name: "bind-datagram", js: "bindDatagram", params: ["string", { k: "list", t: "u8" }], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_net_network_error }, names: ["key", "name"] },
       { name: "send-datagram", js: "sendDatagram", params: ["string", { k: "list", t: "u8" }, { k: "list", t: "u8" }, "bool"], result: { k: "result", ok: "u32", err: T_net_network_error }, names: ["key", "data", "name", "wait"] },
     ],
     resources: {
@@ -3665,7 +3726,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "recognise", js: "recognise", params: ["string", { k: "list", t: "u8" }], result: { k: "result", ok: { k: "list", t: "string" }, err: T_system_personalities_personality_error }, names: ["name", "head"] },
       { name: "refused", js: "refused", params: ["string"], result: { k: "option", t: "string" }, names: ["name"] },
       { name: "confinement", js: "confinement", params: ["string"], result: { k: "result", ok: T_system_personalities_confinement, err: T_system_personalities_personality_error }, names: ["name"] },
-      { name: "lend", js: "lend", params: ["string", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_system_personalities_personality_error }, names: ["path", "writable"] },
+      { name: "lend", js: "lend", params: ["string", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_system_personalities_personality_error }, names: ["path", "writable"] },
       { name: "loans", js: "loans", params: ["u32"], result: { k: "list", t: T_system_personalities_loan }, names: ["pid"] },
     ],
     resources: {
@@ -3675,7 +3736,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     id: "ossys:system/services@0.4.0",
     funcs: [
       { name: "list", js: "list", params: [], result: { k: "list", t: T_system_services_service_info }, names: [] },
-      { name: "watch", js: "watch", params: [], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: [] },
+      { name: "watch", js: "watch", params: [], result: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, names: [] },
       { name: "output", js: "output", params: ["string"], result: { k: "result", ok: { k: "list", t: "string" }, err: T_system_services_error }, names: ["name"] },
     ],
     resources: {
@@ -3691,7 +3752,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "stop", js: "stop", params: ["string"], result: { k: "result", ok: null, err: T_system_services_error }, names: ["name"] },
       { name: "restart", js: "restart", params: ["string"], result: { k: "result", ok: null, err: T_system_services_error }, names: ["name"] },
       { name: "adopt", js: "adopt", params: ["string", "u32"], result: { k: "result", ok: null, err: T_system_services_error }, names: ["name", "pid"] },
-      { name: "output-for", js: "outputFor", params: ["u32"], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }] }, names: ["pid"] },
+      { name: "output-for", js: "outputFor", params: ["u32"], result: { k: "tuple", ts: [{ k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }] }, names: ["pid"] },
     ],
     resources: {
     },
@@ -3751,12 +3812,12 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
   "ossys:sync/events@0.8.0": {
     id: "ossys:sync/events@0.8.0",
     funcs: [
-      { name: "counter", js: "counter", params: ["u64", "bool"], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: ["value", "semaphore"] },
-      { name: "timer", js: "timer", params: [], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: [] },
-      { name: "timer-on", js: "timerOn", params: [T_sync_events_timer_clock], result: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, names: ["clock"] },
-      { name: "set-timer", js: "setTimer", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, T_sync_events_timer_setting], result: { k: "result", ok: T_sync_events_timer_setting, err: T_fs_types_errno }, names: ["timer", "setting"] },
-      { name: "get-timer", js: "getTimer", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }], result: { k: "result", ok: T_sync_events_timer_setting, err: T_fs_types_errno }, names: ["timer"] },
-      { name: "set-nonblocking", js: "setNonblocking", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "bool"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["d", "on"] },
+      { name: "counter", js: "counter", params: ["u64", "bool"], result: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, names: ["value", "semaphore"] },
+      { name: "timer", js: "timer", params: [], result: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, names: [] },
+      { name: "timer-on", js: "timerOn", params: [T_sync_events_timer_clock], result: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, names: ["clock"] },
+      { name: "set-timer", js: "setTimer", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, T_sync_events_timer_setting], result: { k: "result", ok: T_sync_events_timer_setting, err: T_fs_types_errno }, names: ["timer", "setting"] },
+      { name: "get-timer", js: "getTimer", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }], result: { k: "result", ok: T_sync_events_timer_setting, err: T_fs_types_errno }, names: ["timer"] },
+      { name: "set-nonblocking", js: "setNonblocking", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, "bool"], result: { k: "result", ok: null, err: T_fs_types_errno }, names: ["d", "on"] },
     ],
     resources: {
     },
@@ -3779,13 +3840,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "set-values", js: "setValues", params: ["s32"], result: { k: "result", ok: { k: "list", t: T_sync_ipc_semaphore_state }, err: T_sync_ipc_ipc_error }, names: ["id"] },
       { name: "set-value", js: "setValue", params: ["s32", "s32", { k: "list", t: "u16" }], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["id", "num", "values"] },
       { name: "sets", js: "sets", params: [], result: { k: "list", t: "s32" }, names: [] },
-      { name: "queue-open", js: "queueOpen", params: ["string", "bool", "bool", "u32", "u32", "u32", "bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.10.0#descriptor" }, err: T_sync_ipc_ipc_error }, names: ["name", "create", "exclusive", "mode", "maxmsg", "msgsize", "read", "write"] },
+      { name: "queue-open", js: "queueOpen", params: ["string", "bool", "bool", "u32", "u32", "u32", "bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_sync_ipc_ipc_error }, names: ["name", "create", "exclusive", "mode", "maxmsg", "msgsize", "read", "write"] },
       { name: "queue-unlink", js: "queueUnlink", params: ["string"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["name"] },
-      { name: "queue-put", js: "queuePut", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, { k: "list", t: "u8" }, "u32", "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["queue", "text", "priority", "timeout-ms"] },
-      { name: "queue-take", js: "queueTake", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "u32", "s32"], result: { k: "result", ok: { k: "tuple", ts: [{ k: "list", t: "u8" }, "u32"] }, err: T_sync_ipc_ipc_error }, names: ["queue", "size", "timeout-ms"] },
-      { name: "queue-attributes", js: "queueAttributes", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }], result: { k: "result", ok: T_sync_ipc_queue_attributes, err: T_sync_ipc_ipc_error }, names: ["queue"] },
-      { name: "queue-notify", js: "queueNotify", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["queue", "signal", "value"] },
-      { name: "queue-notified", js: "queueNotified", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }, "s32"], result: { k: "result", ok: "bool", err: T_sync_ipc_ipc_error }, names: ["queue", "timeout-ms"] },
+      { name: "queue-put", js: "queuePut", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, { k: "list", t: "u8" }, "u32", "s32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["queue", "text", "priority", "timeout-ms"] },
+      { name: "queue-take", js: "queueTake", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, "u32", "s32"], result: { k: "result", ok: { k: "tuple", ts: [{ k: "list", t: "u8" }, "u32"] }, err: T_sync_ipc_ipc_error }, names: ["queue", "size", "timeout-ms"] },
+      { name: "queue-attributes", js: "queueAttributes", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }], result: { k: "result", ok: T_sync_ipc_queue_attributes, err: T_sync_ipc_ipc_error }, names: ["queue"] },
+      { name: "queue-notify", js: "queueNotify", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, "u32", "u32"], result: { k: "result", ok: null, err: T_sync_ipc_ipc_error }, names: ["queue", "signal", "value"] },
+      { name: "queue-notified", js: "queueNotified", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }, "s32"], result: { k: "result", ok: "bool", err: T_sync_ipc_ipc_error }, names: ["queue", "timeout-ms"] },
     ],
     resources: {
       "semaphore-user": { key: "ossys:sync/ipc@0.8.0#semaphore-user", methods: [
@@ -3807,13 +3868,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
   "ossys:system/supervisor@1.1.0": {
     id: "ossys:system/supervisor@1.1.0",
     funcs: [
-      { name: "run", js: "run", params: [{ k: "borrow", res: "ossys:fs/types@0.10.0#descriptor" }], result: "s32", names: ["terminal"] },
+      { name: "run", js: "run", params: [{ k: "borrow", res: "ossys:fs/types@0.11.0#descriptor" }], result: "s32", names: ["terminal"] },
     ],
     resources: {
     },
   },
-  "ossys:tunnel/tunnel@0.2.0": {
-    id: "ossys:tunnel/tunnel@0.2.0",
+  "ossys:tunnel/tunnel@0.3.0": {
+    id: "ossys:tunnel/tunnel@0.3.0",
     funcs: [
       { name: "set-config", js: "setConfig", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
       { name: "clear", js: "clear", params: [], result: null, names: [] },
@@ -3822,6 +3883,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "import-config", js: "importConfig", params: ["string"], result: { k: "result", ok: { k: "list", t: "string" }, err: "string" }, names: ["text"] },
       { name: "new-key", js: "newKey", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
       { name: "public-key", js: "publicKey", params: [], result: "string", names: [] },
+      { name: "session-key", js: "sessionKey", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
+      { name: "set-session", js: "setSession", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
+      { name: "end-session", js: "endSession", params: [], result: { k: "result", ok: null, err: "string" }, names: [] },
+      { name: "session", js: "session", params: [], result: T_tunnel_tunnel_session_status, names: [] },
+      { name: "keep-ticket", js: "keepTicket", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["ticket"] },
+      { name: "ticket", js: "ticket", params: [], result: { k: "list", t: "u8" }, names: [] },
+      { name: "set-forward", js: "setForward", params: ["u16"], result: { k: "result", ok: null, err: "string" }, names: ["port"] },
     ],
     resources: {
     },
@@ -3903,7 +3971,7 @@ export interface InterfaceMap {
   "ossys:desktop/wimp@0.39": DesktopWimp;
   "ossys:desktop/wimp@0.40": DesktopWimp;
   "ossys:desktop/wimp@0.41": DesktopWimp;
-  "ossys:fs/types@0.10.0": FsTypes;
+  "ossys:fs/types@0.11.0": FsTypes;
   "ossys:fs/types@0.0": FsTypes;
   "ossys:fs/types@0.1": FsTypes;
   "ossys:fs/types@0.2": FsTypes;
@@ -3915,7 +3983,8 @@ export interface InterfaceMap {
   "ossys:fs/types@0.8": FsTypes;
   "ossys:fs/types@0.9": FsTypes;
   "ossys:fs/types@0.10": FsTypes;
-  "ossys:fs/fileswitch@0.10.0": FsFileswitch;
+  "ossys:fs/types@0.11": FsTypes;
+  "ossys:fs/fileswitch@0.11.0": FsFileswitch;
   "ossys:fs/fileswitch@0.0": FsFileswitch;
   "ossys:fs/fileswitch@0.1": FsFileswitch;
   "ossys:fs/fileswitch@0.2": FsFileswitch;
@@ -3927,7 +3996,8 @@ export interface InterfaceMap {
   "ossys:fs/fileswitch@0.8": FsFileswitch;
   "ossys:fs/fileswitch@0.9": FsFileswitch;
   "ossys:fs/fileswitch@0.10": FsFileswitch;
-  "ossys:fs/locks@0.10.0": FsLocks;
+  "ossys:fs/fileswitch@0.11": FsFileswitch;
+  "ossys:fs/locks@0.11.0": FsLocks;
   "ossys:fs/locks@0.0": FsLocks;
   "ossys:fs/locks@0.1": FsLocks;
   "ossys:fs/locks@0.2": FsLocks;
@@ -3939,7 +4009,8 @@ export interface InterfaceMap {
   "ossys:fs/locks@0.8": FsLocks;
   "ossys:fs/locks@0.9": FsLocks;
   "ossys:fs/locks@0.10": FsLocks;
-  "ossys:fs/filesystem@0.10.0": FsFilesystem;
+  "ossys:fs/locks@0.11": FsLocks;
+  "ossys:fs/filesystem@0.11.0": FsFilesystem;
   "ossys:fs/filesystem@0.0": FsFilesystem;
   "ossys:fs/filesystem@0.1": FsFilesystem;
   "ossys:fs/filesystem@0.2": FsFilesystem;
@@ -3951,6 +4022,7 @@ export interface InterfaceMap {
   "ossys:fs/filesystem@0.8": FsFilesystem;
   "ossys:fs/filesystem@0.9": FsFilesystem;
   "ossys:fs/filesystem@0.10": FsFilesystem;
+  "ossys:fs/filesystem@0.11": FsFilesystem;
   "ossys:fs/host@0.1.0": FsHost;
   "ossys:fs/host@0.0": FsHost;
   "ossys:fs/host@0.1": FsHost;
@@ -4081,10 +4153,11 @@ export interface InterfaceMap {
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
   "ossys:system/supervisor@1": SystemSupervisor;
-  "ossys:tunnel/tunnel@0.2.0": TunnelTunnel;
+  "ossys:tunnel/tunnel@0.3.0": TunnelTunnel;
   "ossys:tunnel/tunnel@0.0": TunnelTunnel;
   "ossys:tunnel/tunnel@0.1": TunnelTunnel;
   "ossys:tunnel/tunnel@0.2": TunnelTunnel;
+  "ossys:tunnel/tunnel@0.3": TunnelTunnel;
   "ossys:desktop/windows@0.1.0": DesktopWindows;
   "ossys:desktop/windows@0.0": DesktopWindows;
   "ossys:desktop/windows@0.1": DesktopWindows;
@@ -4095,10 +4168,10 @@ export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.5.0": FsCloudImpl;
   "ossys:desktop/wimp@0.41.0": DesktopWimpImpl;
-  "ossys:fs/types@0.10.0": FsTypesImpl;
-  "ossys:fs/fileswitch@0.10.0": FsFileswitchImpl;
-  "ossys:fs/locks@0.10.0": FsLocksImpl;
-  "ossys:fs/filesystem@0.10.0": FsFilesystemImpl;
+  "ossys:fs/types@0.11.0": FsTypesImpl;
+  "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;
+  "ossys:fs/locks@0.11.0": FsLocksImpl;
+  "ossys:fs/filesystem@0.11.0": FsFilesystemImpl;
   "ossys:fs/host@0.1.0": FsHostImpl;
   "ossys:io/console@0.2.0": IoConsoleImpl;
   "ossys:io/terminals@0.2.0": IoTerminalsImpl;
@@ -4118,6 +4191,6 @@ export interface ImplMap {
   "ossys:sync/ipc@0.8.0": SyncIpcImpl;
   "ossys:system/env@1.1.0": SystemEnvImpl;
   "ossys:system/supervisor@1.1.0": SystemSupervisorImpl;
-  "ossys:tunnel/tunnel@0.2.0": TunnelTunnelImpl;
+  "ossys:tunnel/tunnel@0.3.0": TunnelTunnelImpl;
   "ossys:desktop/windows@0.1.0": DesktopWindowsImpl;
 }

@@ -4,10 +4,12 @@
 // inside the tunnel at `inner` and `inner6` (or at any address, as an exit to the internet would, with `exit`) the least
 // of IPv4 and IPv6: ICMP and ICMPv6 echo, a UDP echo and a TCP echo on port 7 (in order only, sent again from the first
 // byte not acknowledged after 300 ms), and DNS on port 53 answering the A records in `names` and the AAAA records in
-// `names6`; and on port 80 a small HTTP/1.1 server (`#http`: connections kept, a redirect, a gzip body, a body echoed).
+// `names6`; and on port 80 a small HTTP/1.1 server (`#http`: connections kept, a redirect, a gzip body, a body echoed). A port may be handed to a server of this machine
+// (`bridges`), and connections made into the initiator from any address, as from the internet (`dial`).
 // Test code only.
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, randomBytes } from "node:crypto";
 import { createSocket, type Socket } from "node:dgram";
+import { connect, type Socket as TcpSocket } from "node:net";
 import { gzipSync } from "node:zlib";
 
 // ---- BLAKE2s (RFC 7693), HMAC and the KDF over it -------------------------------------------------
@@ -100,7 +102,9 @@ const IDENTIFIER = new TextEncoder().encode("WireGuard v1 zx2c4 Jason@zx2c4.com"
 const LABEL_MAC1 = new TextEncoder().encode("mac1----");
 
 interface Session { local: number; remote: number; send: Uint8Array; recv: Uint8Array; sent: bigint; confirmed: boolean }
-interface Tcb { rport: number; rcvNxt: number; dataStart: number; sndNxt: number; sndWnd: number; shift: number; buf: Buffer; store: Buffer; finRecv: boolean; finSeq: number | null; progress: number; self: Uint8Array; lport: number; asked: Buffer }
+interface Tcb { rport: number; rcvNxt: number; dataStart: number; sndNxt: number; sndWnd: number; shift: number; buf: Buffer; store: Buffer; finRecv: boolean; finSeq: number | null; progress: number; self: Uint8Array; lport: number; asked: Buffer; socket?: TcpSocket; ended?: boolean; dialled?: Dialled }
+/** A connection made into the initiator: what came back, and how it stands. */
+export interface Dialled { state: "asked" | "open" | "refused" | "closed"; text: string; write(data: string): void; end(): void }
 
 const seqLt = (a: number, b: number) => ((a - b) | 0) < 0;
 /** Data received, put after what waits to be echoed: in the room after it, else in a new store twice the size (not a copy of all of it each time). */
@@ -148,7 +152,10 @@ export class WgPeer {
   #self: Uint8Array = new Uint8Array(4);
   readonly #socket: Socket;
   readonly #host: string;
-  readonly #initiator: Uint8Array;
+  /** The initiator's public key: whoever registers one (a VPN provider's server) sets it. */
+  #initiator: Uint8Array;
+  /** Ports inside the tunnel handed to a TCP server on this machine's loopback: the port there. */
+  readonly bridges = new Map<number, number>();
   readonly #psk: Uint8Array;
   #sessions: Session[] = [];
   #to: { address: string; port: number } | null = null;
@@ -176,6 +183,7 @@ export class WgPeer {
   }
   close(): void { clearInterval(this.#timer); this.#socket.close(); }
   /** As if it had restarted: every session and connection forgotten (the keys and the port kept). */
+  register(initiatorPublic: Uint8Array): void { this.#initiator = initiatorPublic; this.forget(); }
   forget(): void { this.#sessions = []; this.#tcbs.clear(); this.#to = null; }
 
   #packet(m: Uint8Array, from: { address: string; port: number }): void {
@@ -401,6 +409,28 @@ export class WgPeer {
     this.#send(this.#ipv4(6, to, cat(head, data), t.self));
   }
 
+  #key(t: { lport: number; rport: number }): number { return t.rport * 65536 + t.lport; }
+
+  /** Connects from `from`:`fromPort` to the initiator's `to`:`port`, through the tunnel. */
+  dial(from: string, fromPort: number, to: string, port: number): Dialled {
+    const v4 = (a: string) => Uint8Array.from(a.split(".").map(Number)), dst = v4(to);
+    const iss = randomBytes(4).readUInt32BE(0);
+    const t: Tcb = { rport: port, lport: fromPort, rcvNxt: 0, dataStart: (iss + 1) >>> 0, sndNxt: (iss + 1) >>> 0, sndWnd: 0, shift: 0, buf: Buffer.alloc(0), store: Buffer.alloc(0), finRecv: false, finSeq: null, progress: Date.now(), self: v4(from), asked: Buffer.alloc(0) };
+    const d: Dialled = { state: "asked", text: "", write: (data) => { append(t, Buffer.from(data)); this.#push(dst, t); }, end: () => { t.ended = true; this.#push(dst, t); } };
+    t.dialled = d;
+    this.#tcbs.set(this.#key(t), t);
+    this.#peerAddress.set(this.#key(t), dst);
+    const syn = Buffer.alloc(20);
+    syn.writeUInt16BE(fromPort, 0);
+    syn.writeUInt16BE(port, 2);
+    syn.writeUInt32BE(iss, 4);
+    syn[12] = 5 << 4;
+    syn[13] = 0x02;
+    syn.writeUInt16BE(32767, 14);
+    this.#send(this.#ipv4(6, dst, syn, t.self));
+    return d;
+  }
+
   /** Sends what the window allows, and the FIN once everything is sent. */
   #push(to: Uint8Array, t: Tcb): void {
     for (;;) {
@@ -410,7 +440,7 @@ export class WgPeer {
       this.#segment(to, t, t.sndNxt, 0x08, t.buf.subarray(sent, sent + n));
       t.sndNxt = (t.sndNxt + n) >>> 0;
     }
-    if (t.finRecv && t.finSeq === null && ((t.sndNxt - t.dataStart) | 0) === t.buf.length) {
+    if ((t.socket || t.dialled ? t.ended : t.finRecv) && t.finSeq === null && ((t.sndNxt - t.dataStart) | 0) === t.buf.length) {
       t.finSeq = t.sndNxt;
       this.#segment(to, t, t.sndNxt, 0x01);
       t.sndNxt = (t.sndNxt + 1) >>> 0;
@@ -420,9 +450,25 @@ export class WgPeer {
   #tcp(src: Uint8Array, s: Buffer): void {
     const rport = s.readUInt16BE(0), seq = s.readUInt32BE(4), ack = s.readUInt32BE(8), off = (s[12]! >> 4) * 4, flags = s[13]!, win = s.readUInt16BE(14);
     const data = s.subarray(off);
-    if (flags & 0x04) { this.#tcbs.delete(rport); return; }
-    const lport = s.readUInt16BE(2);
-    if (lport !== 7 && lport !== 80) {
+    const lport = s.readUInt16BE(2), key = this.#key({ lport, rport });
+    if (flags & 0x04) {
+      const gone = this.#tcbs.get(key);
+      if (gone?.dialled) gone.dialled.state = gone.dialled.state === "asked" ? "refused" : "closed";
+      gone?.socket?.destroy();
+      this.#tcbs.delete(key);
+      return;
+    }
+    const dialled = this.#tcbs.get(key)?.dialled, bridge = this.bridges.get(lport);
+    if (dialled && flags & 0x02) {
+      const t = this.#tcbs.get(key)!;
+      t.rcvNxt = (seq + 1) >>> 0;
+      t.sndWnd = win;
+      dialled.state = "open";
+      this.#segment(src, t, t.sndNxt, 0);
+      this.#push(src, t);
+      return;
+    }
+    if (lport !== 7 && lport !== 80 && !dialled && bridge === undefined) {
       // Nothing listens there: refused (RST and ACK).
       const head = Buffer.alloc(20);
       head.writeUInt16BE(s.readUInt16BE(2), 0);
@@ -444,12 +490,19 @@ export class WgPeer {
       }
       const iss = randomBytes(4).readUInt32BE(0);
       const t: Tcb = { rport, rcvNxt: (seq + 1) >>> 0, dataStart: (iss + 1) >>> 0, sndNxt: (iss + 1) >>> 0, sndWnd: win, shift: Math.max(shift, 0), buf: Buffer.alloc(0), store: Buffer.alloc(0), finRecv: false, finSeq: null, progress: Date.now(), self: this.#self, lport, asked: Buffer.alloc(0) };
-      this.#tcbs.set(rport, t);
+      this.#tcbs.set(key, t);
+      if (bridge !== undefined) {
+        const to = Uint8Array.from(src);
+        t.socket = connect(bridge, "127.0.0.1");
+        t.socket.on("data", (d: Buffer) => { append(t, d); this.#push(to, t); });
+        t.socket.on("close", () => { t.ended = true; this.#push(to, t); });
+        t.socket.on("error", () => {});
+      }
       this.seen.connections++;
       this.#segment(src, t, iss, 0x02, new Uint8Array(0), shift >= 0 ? Uint8Array.of(2, 4, 1380 >> 8, 1380 & 0xff, 1, 3, 3, 3) : Uint8Array.of(2, 4, 1380 >> 8, 1380 & 0xff));
       return;
     }
-    const t = this.#tcbs.get(rport);
+    const t = this.#tcbs.get(key);
     if (!t) return;
     t.sndWnd = win << t.shift;
     if (seqLt(t.dataStart, ack)) {
@@ -457,22 +510,27 @@ export class WgPeer {
       t.buf = t.buf.subarray(n);
       t.dataStart = (t.dataStart + n) >>> 0;
       t.progress = Date.now();
-      if (t.finSeq !== null && ack === ((t.finSeq + 1) >>> 0)) { this.#tcbs.delete(rport); return; }
+      if (t.finSeq !== null && ack === ((t.finSeq + 1) >>> 0)) {
+        if (t.finRecv) { this.#tcbs.delete(key); return; }
+        t.dataStart = t.sndNxt; // (The other way is still open: what comes on it is taken.)
+      }
     }
     let ackNow = false;
     if (data.length || flags & 0x01) {
       ackNow = true;
       if (seq === t.rcvNxt) {
-        if (lport === 80) this.#http(t, data);
+        if (t.socket) t.socket.write(data);
+        else if (dialled) dialled.text += Buffer.from(data).toString();
+        else if (lport === 80) this.#http(t, data);
         else append(t, data);
         t.rcvNxt = (t.rcvNxt + data.length) >>> 0;
-        if (flags & 0x01) { t.rcvNxt = (t.rcvNxt + 1) >>> 0; t.finRecv = true; }
+        if (flags & 0x01) { t.rcvNxt = (t.rcvNxt + 1) >>> 0; t.finRecv = true; t.socket?.end(); if (dialled) dialled.state = "closed"; }
       }
     }
     const before = t.sndNxt;
     this.#push(src, t);
     if (ackNow && before === t.sndNxt) this.#segment(src, t, t.sndNxt, 0);
-    this.#peerAddress.set(rport, src);
+    this.#peerAddress.set(key, src);
   }
   readonly #peerAddress = new Map<number, Uint8Array>();
 
@@ -509,12 +567,12 @@ export class WgPeer {
   /** Anything sent and not acknowledged for 300 ms is sent again from the first byte not acknowledged. */
   #resend(): void {
     if (this.#owed && Date.now() - this.#owed >= 10_000) this.#send(new Uint8Array(0));
-    for (const [port, t] of this.#tcbs) {
+    for (const [key, t] of this.#tcbs) {
       if (t.sndNxt === t.dataStart || Date.now() - t.progress < 300) continue;
       t.sndNxt = t.dataStart;
       if (t.finSeq !== null && t.buf.length === 0) t.finSeq = null;
       t.progress = Date.now();
-      this.#push(this.#peerAddress.get(port)!, t);
+      this.#push(this.#peerAddress.get(key)!, t);
     }
   }
 }

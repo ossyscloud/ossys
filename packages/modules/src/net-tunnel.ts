@@ -9,11 +9,14 @@
 // Here too: a standard WireGuard configuration file read (`parseConf`), key pairs made (`newKeyPair`), and the
 // configuration kept sealed in this browser's storage (`loadKept`, `keep`), as the storage's own secrets are.
 //
+// A session (0.3): a tunnel an application sets for a while (!PIA's), the user's own put aside and kept with it, and
+// the one port on which it may have connections taken in through its tunnel (`setForward`, `#arrived`).
+//
 // And programs' HTTP requests (ADR 0143): what Net's http-request would give the browser's fetch, which cannot go through
 // a tunnel, is handed, when its address is one the tunnel carries, to the service Carrier (/bin/carrierd,
 // toolchains/ports/carrierd/carrierd.c: libcurl), whose sockets are a program's own and so are routed here like any
 // other (`Tunnel.road`, `Tunnel.carry`). Its frames are listed at the top of carrierd.c; its socket is a module's alone too.
-import { err, ok, type Caller, type FsDescriptor, type NetEchoReply, type NetError, type NetHttpHeader, type NetHttpRequest, type NetLocalImpl, type Result, type TunnelPrefix, type TunnelTunnelConfig, type TunnelTunnelStatus } from "@ossys/abi";
+import { err, ok, type Caller, type FsDescriptor, type NetEchoReply, type NetError, type NetHttpHeader, type NetHttpRequest, type NetLocalImpl, type Result, type TunnelPrefix, type TunnelSessionStatus, type TunnelTunnelConfig, type TunnelTunnelStatus } from "@ossys/abi";
 import { buildQuery, TYPE } from "./net-dns.ts";
 import { ERROR_TEXT, formatIp, parseIp, sameIp, WINDOW, type DatagramConn, type DatagramEvents, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
 
@@ -60,6 +63,8 @@ function unb64(t: string): Uint8Array | null {
   }
   return out;
 }
+/** An IPv4 address and port as the bytes of a sockaddr_in: what a local listener's accept is told of a connection's ends (posix.ts, "Loopback TCP"). */
+function sockaddr(ip: Uint8Array, port: number): number[] { return [2, 0, port >> 8, port & 0xff, ...ip, 0, 0, 0, 0, 0, 0, 0, 0]; }
 /** The refusal of an address the tunnel carries while it cannot: what a user can act on, said once. */
 const DOWN = "is in the tunnel's AllowedIPs, and the tunnel is not working, so it is refused (never sent outside the tunnel): see Configure > Network or `tunnel status`";
 /** How long the relay's UDP to the endpoint is waited for after the relay is lost, the sessions kept meanwhile. */
@@ -398,6 +403,19 @@ export class Tunnel implements Transport {
     this.#host.log(`tunnel: ${message}`);
   }
 
+  /** The C frame's bytes, for the endpoint found: made here, the keys' base64 written straight into them, never a string; the caller wipes them. */
+  #configFrame(endpoint: string): Uint8Array {
+    const parts: Uint8Array[] = [utf8.encode("private "), b64Bytes(this.#config.privateKey), utf8.encode(`\npublic ${b64(this.#config.publicKey)}\n`),
+      ...(this.#config.presharedKey.length ? [utf8.encode("psk "), b64Bytes(this.#config.presharedKey), utf8.encode("\n")] : []),
+      utf8.encode(`${[...(this.#address ? [`address ${formatIp(this.#address)}/32`] : []), ...(this.carries6 ? [`address ${formatIp(this.#address6!)}/128`] : []),
+        `mtu ${this.#config.mtu || 1420}`, `keepalive ${this.#config.keepalive}`,
+        ...this.#routes.filter((r) => r.net.length === 4 || this.carries6).map((r) => `allowed ${prefixText(r)}`), `endpoint ${endpoint}`].join("\n")}\n`)];
+    const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    parts.reduce((at, p) => { bytes.set(p, at); return at + p.length; }, 0);
+    for (const p of parts) p.fill(0);
+    return bytes;
+  }
+
   /** The control connection, made when first wanted: the relay's datagram stream to the endpoint, then the service, configured. */
   #start(): Promise<Result<Wire, NetError>> {
     if (this.blocked) return Promise.resolve(this.#shut("the tunnel"));
@@ -426,29 +444,29 @@ export class Tunnel implements Transport {
       };
       const d = await t.value.openDatagram(ipv6, 0, events);
       if (!d.ok) { this.#fail(`the relay would not carry UDP to the endpoint (${ERROR_TEXT[d.error]})`); return err(d.error); }
-      const c = await this.#service();
-      if (!c.ok) { d.value.conn.close(); this.#fail(GONE); return err("network-down"); }
-      wire = new Wire(c.value.end);
-      // (The frame's bytes are made here, the keys' base64 written straight into them: never a string, all wiped after.)
-      const parts: Uint8Array[] = [utf8.encode("private "), b64Bytes(this.#config.privateKey), utf8.encode(`\npublic ${b64(this.#config.publicKey)}\n`),
-        ...(this.#config.presharedKey.length ? [utf8.encode("psk "), b64Bytes(this.#config.presharedKey), utf8.encode("\n")] : []),
-        utf8.encode(`${[...(this.#address ? [`address ${formatIp(this.#address)}/32`] : []), ...(this.carries6 ? [`address ${formatIp(this.#address6!)}/128`] : []),
-          `mtu ${this.#config.mtu || 1420}`, `keepalive ${this.#config.keepalive}`,
-          ...this.#routes.filter((r) => r.net.length === 4 || this.carries6).map((r) => `allowed ${prefixText(r)}`), `endpoint ${ipv6 ? `[${formatIp(ip)}]` : formatIp(ip)}:${at.port}`].join("\n")}\n`)];
-      const configBytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-      parts.reduce((at, p) => { configBytes.set(p, at); return at + p.length; }, 0);
-      for (const p of parts) p.fill(0);
-      wire.write("C", configBytes);
-      configBytes.fill(0);
-      const f = await wire.read();
-      if (f?.type !== "K") {
-        wire.close();
+      // (The service a tunnel replaced a moment ago used ends by itself, and may take the connection and go without a
+      // word: asked again then, a new one is started.)
+      let f: Awaited<ReturnType<Wire["read"]>> = null;
+      for (let tries = 0; !f && tries < 5 && this.#on; tries++) {
+        if (tries) await new Promise((r) => setTimeout(r, 100 * tries));
+        const c = await this.#service();
+        if (!c.ok) break;
+        wire = new Wire(c.value.end);
+        const conf = this.#configFrame(ipv6 ? `[${formatIp(ip)}]:${at.port}` : `${formatIp(ip)}:${at.port}`);
+        wire.write("C", conf);
+        conf.fill(0);
+        f = await wire.read();
+        if (f?.type !== "K") wire.close();
+      }
+      if (f?.type !== "K" || !wire || !this.#on) { // (off, or replaced, meanwhile: nothing of it is left)
+        wire?.close();
         d.value.conn.close();
         this.#fail(f?.type === "E" ? `the configuration was refused: ${said(f.bytes).message}` : GONE);
         return err(f?.type === "E" ? "invalid" : "network-down");
       }
       this.#wire = wire;
       this.#dgram = d.value.conn;
+      if (this.#forward) wire.write("L", utf8.encode(String(this.#forward)));
       this.#problem = "";
       void this.#serve(wire, endpoint);
       return ok(wire);
@@ -468,7 +486,7 @@ export class Tunnel implements Transport {
         this.#state = s.get("up") === "1" ? "up" : this.#state === "failed" ? "failed" : "connecting";
         if (this.#state === "up") this.#problem = this.#lastRefusal = "";
         this.#statusWaiters.splice(0).forEach((w) => w(s));
-      }
+      } else if (f.type === "A") void this.#arrived(wire, text.decode(f.bytes));
     }
     if (this.#wire === wire) { if (this.#on) this.#fail(`the tunnel stopped: ${GONE}`); this.#stop(); }
   }
@@ -547,6 +565,62 @@ export class Tunnel implements Transport {
     // (A connection that fails is the program's to hear of, not the tunnel's state: logged, not kept as its problem.)
     if (f?.type === "E") { const e = this.#heard(f.bytes); if (e.message) this.#host.log(`tunnel: ${formatIp(remote.ip)}:${remote.port}: ${e.message}`); return err(e.error); }
     return err("connection-reset");
+  }
+
+  // ---- Connections taken in: one port, asked for by a session (setForward), closed as shipped ----
+
+  #forward = 0;
+  #taken = 0;
+  /** The port connections are taken in on (0: none), and how many have been handed to a program since it was set. */
+  get forward(): number { return this.#forward; }
+  get taken(): number { return this.#taken; }
+
+  /** Takes TCP connections in on `port` of the tunnel's IPv4 address, or (0) no more, those taken in ended. What is wrong, or "". */
+  async setForward(port: number): Promise<string> {
+    if (port && (port < 1024 || port > 65535)) return "only a port from 1024 to 65535 can be taken in";
+    if (port && (!this.#on || !this.#address)) return "connections are taken in only while the tunnel is on and has an IPv4 address";
+    this.#forward = port;
+    this.#taken = 0;
+    if (!port) { this.#wire?.write("L", utf8.encode("0")); return ""; }
+    const w = await this.#start();
+    if (!w.ok) { this.#forward = 0; return this.#problem || ERROR_TEXT[w.error]; }
+    w.value.write("L", utf8.encode(String(port)));
+    if ((await this.#asked()).get("listen") === String(port)) return "";
+    this.#forward = 0;
+    return `port ${port} is in use by a connection inside the tunnel: try again shortly`;
+  }
+
+  /**
+   * A connection has come in on the forwarded port: "id address port". It goes to the program here that listens on that
+   * port on every address, as a loopback connection does (net-local.ts, posix.ts's "tcp:*4:<port>"), told where it
+   * really comes from. One that listens on 127.0.0.1 alone asked not to be reached from outside, and a confined
+   * personality's listeners are under names of their own: neither is looked for. Nor may a sender claim to be this machine.
+   */
+  async #arrived(wire: Wire, what: string): Promise<void> {
+    const [id = "", from = "", fromPort = ""] = what.split(" ");
+    const port = this.#forward, ip = parseIp(from);
+    const refuse = () => wire.write("X", utf8.encode(id));
+    if (!port || !this.#address || ip?.length !== 4 || ip[0] === 127 || ip[0] === 0) return refuse();
+    const name = Uint8Array.from([...sockaddr(ip, Number(fromPort)), ...sockaddr(this.#address, port)]);
+    let end: FsDescriptor | null = null;
+    for (const key of [`tcp:*4:${port}`, `tcp:*6:${port}`]) {
+      const c = await this.#local.connect(key, name, 1, false, SELF);
+      if (c.ok) { end = c.value.end as FsDescriptor; break; }
+    }
+    if (!end) {
+      const line = `tunnel: a connection to the forwarded port ${port} was refused: no program here listens on that port on every address (0.0.0.0)`;
+      if (!this.#told.has(line)) this.#host.log(line);
+      this.#told.add(line);
+      return refuse();
+    }
+    const drop = () => void end.dropAsync().catch(() => {});
+    const c = await this.#service();
+    if (!c.ok) { drop(); return refuse(); }
+    const w = new Wire(c.value.end);
+    w.write("J", utf8.encode(id));
+    if ((await w.read())?.type !== "K") { w.close(); return drop(); }
+    this.#taken++;
+    void splice(w, end).finally(() => { w.close(); drop(); });
   }
 
   /** An E frame read; a handshake that was never made is the tunnel's problem, kept for its status. */
@@ -639,19 +713,22 @@ export class Tunnel implements Transport {
    */
   async setOn(on: boolean, now = true): Promise<Result<void, string>> {
     this.#on = on;
-    if (!on) { this.#stop(); this.#state = "idle"; this.#problem = ""; return ok(undefined); }
+    if (!on) { this.#forward = 0; this.#stop(); this.#state = "idle"; this.#problem = ""; return ok(undefined); }
     if (!now) return ok(undefined);
     const r = await this.#start();
     return r.ok ? ok(undefined) : err(this.#problem || ERROR_TEXT[r.error]);
   }
 
+  /** The service's status, asked now; empty while it is not running. */
+  #asked(): Promise<Map<string, string>> {
+    if (!this.#wire) return Promise.resolve(new Map());
+    const answer = new Promise<Map<string, string>>((resolve) => this.#statusWaiters.push(resolve));
+    this.#wire.write("S", new Uint8Array(0));
+    return answer;
+  }
+
   async status(): Promise<TunnelTunnelStatus> {
-    let s = new Map<string, string>();
-    if (this.#wire) {
-      const answer = new Promise<Map<string, string>>((resolve) => this.#statusWaiters.push(resolve));
-      this.#wire.write("S", new Uint8Array(0));
-      s = await answer;
-    }
+    const s = await this.#asked();
     if (this.blocked) return { state: "failed", endpoint: "", handshakeAgeMs: -1n, sent: 0n, received: 0n, allowedIps: this.#routes.map(prefixText), dns: [], message: this.blocked };
     return {
       state: !this.#on ? "off" : this.#state, endpoint: this.#config.endpoint,
@@ -703,6 +780,34 @@ export class CarriedBody {
     return all;
   }
   cancel(): Promise<void> { this.#done = true; this.#wire.close(); return Promise.resolve(); }
+}
+
+/**
+ * A connection taken in, `w` to the service and `end` to the program that accepted it: bytes both ways, each direction
+ * held to its reader's pace and ended by itself; done when both have ended, either side has gone, or the program has
+ * closed its end altogether (so a far end that never closes holds nothing here).
+ */
+async function splice(w: Wire, end: FsDescriptor): Promise<void> {
+  const out = async () => {
+    for (;;) {
+      const r = await end.readAsync(65536);
+      if (!r.ok) throw new Error(r.error);
+      if (!r.value.length) break;
+      await new Promise<void>((done) => w.write("D", r.value, done));
+    }
+    await new Promise<void>((done) => w.write("F", new Uint8Array(0), done));
+  };
+  const back = async () => {
+    for (let f = await w.read(); f?.type !== "F"; f = await w.read()) {
+      if (f?.type !== "D" || !(await end.writeAsync(f.bytes)).ok) throw new Error("gone");
+    }
+    await end.shutDownAsync(false, true);
+  };
+  const sent = out();
+  const closed = sent.then(() => end.pollAsync(0, -1)); // (asks for nothing: answered when the program's end has gone)
+  await Promise.race([Promise.all([sent, back()]), closed]).catch(() => {});
+  // (Whichever way it ended, the caller lets both ends go, which ends what still waits.)
+  closed.catch(() => {});
 }
 
 /** One stream through the tunnel: what the program sends goes to the service, and what comes back is handed on as the window allows. */
@@ -972,7 +1077,17 @@ export async function publicKeyOf(privateKey: Uint8Array): Promise<string> {
  * cannot be read out (a non-extractable WebCrypto key kept beside it), as the storage's own secrets are; never in
  * /home, Choices, a snapshot or a log. Log out forgets it with the rest (forgetAccount in the page's account.ts).
  */
-export interface Kept { config: TunnelTunnelConfig | null; on: boolean; key: Uint8Array | null }
+export interface Kept {
+  config: TunnelTunnelConfig | null;
+  on: boolean;
+  key: Uint8Array | null;
+  /** The configuration is a session's (set-session), and the user's own tunnel put aside meanwhile, if there is one. */
+  session?: boolean;
+  aside?: Aside | null;
+  /** What the application that sets sessions keeps (keep-ticket). */
+  ticket?: Uint8Array | null;
+}
+export interface Aside { config: TunnelTunnelConfig; on: boolean }
 export const KEPT_DB = "ossys-tunnel";
 
 function kept<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
@@ -998,27 +1113,31 @@ export const canKeep = () => typeof indexedDB !== "undefined";
  * key and the peer's public key (32 bytes each), the preshared key's length (0 or 32) and it, the MTU and keepalive (two
  * bytes each, high first), the endpoint (its length in two bytes, then UTF-8), and the addresses, AllowedIPs and DNS
  * servers, each list a count (one byte) of entries (an address's length, 4 or 16, the address, and but for DNS its
- * prefix length).
+ * prefix length). Then, since tunnel 0.3, each only if its flag is set: the user's own tunnel put aside (16: a byte, 1 if
+ * it was on, and a configuration as above) and the ticket (32: its length in two bytes, and it); 8 says that the
+ * configuration is a session's.
  */
 const MAGIC = [0x4f, 0x53, 0x54, 0x4b, 1];
 
 export function recordOf(k: Kept): Uint8Array<ArrayBuffer> {
-  const out: number[] = [...MAGIC, (k.on ? 1 : 0) | (k.config ? 2 : 0) | (k.key ? 4 : 0)];
+  const out: number[] = [...MAGIC, (k.on ? 1 : 0) | (k.config ? 2 : 0) | (k.key ? 4 : 0) | (k.session ? 8 : 0) | (k.aside ? 16 : 0) | (k.ticket?.length ? 32 : 0)];
   const put = (b: Uint8Array) => { for (const x of b) out.push(x); };
   const u16 = (n: number) => out.push((n >> 8) & 0xff, n & 0xff);
   const list = (l: Uint8Array[] | TunnelPrefix[]) => {
     out.push(l.length);
     for (const e of l) { const ip = e instanceof Uint8Array ? e : e.ip; out.push(ip.length); put(ip); if (!(e instanceof Uint8Array)) out.push(e.bits); }
   };
-  if (k.key) put(k.key);
-  const c = k.config;
-  if (c) {
+  const conf = (c: TunnelTunnelConfig) => {
     put(c.privateKey); put(c.publicKey); out.push(c.presharedKey.length); put(c.presharedKey);
     u16(c.mtu); u16(c.keepalive);
     const e = utf8.encode(c.endpoint);
     u16(e.length); put(e);
     list(c.addresses); list(c.allowedIps); list(c.dns);
-  }
+  };
+  if (k.key) put(k.key);
+  if (k.config) conf(k.config);
+  if (k.aside) { out.push(k.aside.on ? 1 : 0); conf(k.aside.config); }
+  if (k.ticket?.length) { u16(k.ticket.length); put(k.ticket); }
   const bytes = Uint8Array.from(out);
   out.fill(0);
   return bytes;
@@ -1039,13 +1158,15 @@ export function keptOf(b: Uint8Array): Kept & { old: boolean } {
   const prefixes = () => Array.from({ length: u8() }, () => ({ ip: ip(), bits: u8() }));
   const flags = u8();
   const key = flags & 4 ? take(32) : null;
-  let config: TunnelTunnelConfig | null = null;
-  if (flags & 2) {
+  const conf = (): TunnelTunnelConfig => {
     const privateKey = take(32), publicKey = take(32), presharedKey = take(u8()), mtu = u16(), keepalive = u16(), endpoint = text.decode(take(u16()));
-    config = { privateKey, publicKey, presharedKey, mtu, keepalive, endpoint, addresses: prefixes(), allowedIps: prefixes(), dns: Array.from({ length: u8() }, ip) };
-  }
+    return { privateKey, publicKey, presharedKey, mtu, keepalive, endpoint, addresses: prefixes(), allowedIps: prefixes(), dns: Array.from({ length: u8() }, ip) };
+  };
+  const config = flags & 2 ? conf() : null;
+  const aside = flags & 16 ? { on: u8() === 1, config: conf() } : null;
+  const ticket = flags & 32 ? take(u16()) : null;
   if (at !== b.length) throw new Error("a kept tunnel has bytes after its end");
-  return { on: (flags & 1) !== 0, key, config, old: false };
+  return { on: (flags & 1) !== 0, key, config, old: false, ...(flags & 8 ? { session: true } : {}), ...(aside ? { aside } : {}), ...(ticket ? { ticket } : {}) };
 }
 
 /** 1.4.0's kept record: JSON, keys in base64. Read only, to be written again as a record of bytes. */
@@ -1064,7 +1185,7 @@ function fromJson(t: string): Kept {
 /** Keeps the tunnel's state (null: forgets it). */
 export async function keep(k: Kept | null): Promise<void> {
   if (!canKeep()) return;
-  if (!k || (!k.config && !k.key)) {
+  if (!k || (!k.config && !k.key && !k.ticket?.length)) {
     // (The whole database, its sealing key with it: so nothing says a tunnel is kept, and the next start opens nothing.)
     await new Promise<void>((done, fail) => { const r = indexedDB.deleteDatabase(KEPT_DB); r.onsuccess = () => done(); r.onerror = () => fail(r.error); r.onblocked = () => done(); });
     return;
@@ -1103,11 +1224,17 @@ export async function loadKept(): Promise<(Kept & { old: boolean }) | null | "un
 export interface TunnelNet extends TunnelHost { tunnel: Tunnel | null; forgetNames(): void }
 
 /** The work of ossys:tunnel's methods, on the Net module's tunnel, each change kept (`store.keep`: tests give their own store). */
-export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loadKept, keep }) {
+export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loadKept, keep }, told: (summary: string, body: string, caller: Caller) => void = () => {}) {
   /** A key New key made while no tunnel was set, for the next file imported. */
   let key: Uint8Array | null = null;
+  // A session (0.3): whether the tunnel in force is one's, the user's own put aside, the key for the next set-session
+  // (in memory alone), and what the application keeps.
+  let session = false, aside: Aside | null = null, next: Uint8Array | null = null, ticket: Uint8Array | null = null;
+  const forgetAside = () => { aside?.config.privateKey.fill(0); aside?.config.presharedKey.fill(0); aside = null; };
+  /** The tunnel in force is the user's own from now on: no session, and what was put aside replaced. */
+  const own = () => { session = false; forgetAside(); };
   // (A tunnel held shut is never kept: what this browser keeps stays as it was, to be cleared or imported over.)
-  const save = async () => net.tunnel?.blocked ? undefined : store.keep({ config: net.tunnel?.config ?? null, on: net.tunnel?.on ?? false, key })
+  const save = async () => net.tunnel?.blocked ? undefined : store.keep({ config: net.tunnel?.config ?? null, on: net.tunnel?.on ?? false, key, session, aside, ticket })
     .catch((e: unknown) => net.log(`tunnel: could not keep the configuration in this browser (${e instanceof Error ? e.message : String(e)})`));
   const shutWhy = (what: string) => `this browser keeps a WireGuard tunnel, but ${what}, so every address it might carry is refused, names too, rather than sent outside it. Forget the tunnel (Configure > Network, or tunnel forget) to go without it, or import its configuration file again`;
   const notShut = (): Result<never, string> | null => net.tunnel?.blocked ? err(`${net.tunnel.blocked}: nothing else can be done with it`) : null;
@@ -1124,6 +1251,7 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
       if (k === "unreadable") return shut(shutWhy("its configuration could not be read"));
       if (!k) return "";
       key = k.key;
+      ticket = k.ticket ?? null;
       if (!k.config) { if (k.old) await save(); return ""; }
       const t = Tunnel.make(k.config, net, local);
       k.config.privateKey.fill(0);
@@ -1131,6 +1259,8 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
       if (typeof t === "string") return shut(shutWhy(`its configuration could not be set again (${t})`));
       await t.setOn(k.on, false);
       use(t);
+      session = !!k.session;
+      aside = k.aside ?? null;
       if (k.old) await save();
       return "";
     },
@@ -1140,13 +1270,17 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
       config.presharedKey.fill(0);
       if (typeof t === "string") return err(t);
       use(t);
+      own();
       await save();
       return ok(undefined);
     },
     async clear(): Promise<void> {
       use(null);
+      own();
       key?.fill(0);
-      key = null;
+      next?.fill(0);
+      ticket?.fill(0);
+      key = next = ticket = null;
       await store.keep(null).catch(() => {});
     },
     async setOn(on: boolean): Promise<Result<void, string>> {
@@ -1168,6 +1302,7 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
       // ever routed outside meanwhile. Its handshake is made at the first use, as at a start from the kept configuration.)
       await t.setOn(net.tunnel?.on ?? false, false);
       use(t);
+      own();
       key?.fill(0);
       key = null;
       await save();
@@ -1176,6 +1311,7 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
     async newKey(): Promise<Result<string, string>> {
       const shut = notShut();
       if (shut) return shut;
+      if (session) return err("the tunnel in force is an application's, which registers its own keys: disconnect there first");
       const pair = await newKeyPair();
       if (typeof pair === "string") return err(pair);
       if (net.tunnel) {
@@ -1191,6 +1327,65 @@ export function control(net: TunnelNet, local: NetLocalImpl, store = { load: loa
       }
       await save();
       return ok(b64(pair.publicKey));
+    },
+    async sessionKey(): Promise<Result<string, string>> {
+      const shut = notShut();
+      if (shut) return shut;
+      const pair = await newKeyPair();
+      if (typeof pair === "string") return err(pair);
+      next?.fill(0);
+      next = pair.privateKey;
+      return ok(b64(pair.publicKey));
+    },
+    async setSession(config: TunnelTunnelConfig, caller: Caller): Promise<Result<void, string>> {
+      const shut = notShut();
+      if (shut) return shut;
+      if (config.privateKey.length || !next) return err("a session uses the key session-key makes");
+      const t = Tunnel.make({ ...config, privateKey: next }, net, local);
+      config.presharedKey.fill(0);
+      if (typeof t === "string") return err(t);
+      next.fill(0);
+      next = null;
+      const was = net.tunnel, from = was?.config.endpoint;
+      // (The user's own, copied before `use` wipes it. Then the one takes the other's place in one step.)
+      if (!session && was) aside = { on: was.on, config: { ...was.config, privateKey: was.config.privateKey.slice(), presharedKey: was.config.presharedKey.slice() } };
+      const fresh = !session;
+      session = true;
+      use(t);
+      await save();
+      if (fresh || from !== t.config.endpoint) told("The tunnel's configuration was set", `Traffic to the tunnel's addresses now goes to ${t.config.endpoint}, for an application${aside ? "; your own tunnel is put aside until it ends" : ""}.`, caller);
+      return t.setOn(true);
+    },
+    async endSession(caller: Caller): Promise<Result<void, string>> {
+      if (!session) return ok(undefined);
+      const back = aside;
+      const t = back ? Tunnel.make(back.config, net, local) : null;
+      if (typeof t === "string") return err(t); // (it was in force before: cannot be)
+      if (t && back) await t.setOn(back.on, false);
+      use(t);
+      own();
+      await save();
+      told("The application's tunnel ended", t ? `Your own tunnel, to ${t.config.endpoint}, is back, ${t.on ? "on" : "off"}, as it was.` : "Programs' connections go as without a tunnel.", caller);
+      return ok(undefined);
+    },
+    session: (): Promise<TunnelSessionStatus> => Promise.resolve({ active: session, aside: aside?.config.endpoint ?? "", forward: net.tunnel?.forward ?? 0, taken: net.tunnel?.taken ?? 0 }),
+    async keepTicket(bytes: Uint8Array): Promise<Result<void, string>> {
+      const shut = notShut();
+      if (shut) return shut;
+      if (bytes.length > 8192) return err("at most 8 KiB is kept");
+      ticket?.fill(0);
+      ticket = bytes.length ? bytes.slice() : null;
+      await save();
+      return ok(undefined);
+    },
+    ticket: (): Promise<Uint8Array> => Promise.resolve(ticket?.slice() ?? new Uint8Array(0)),
+    async setForward(port: number, caller: Caller): Promise<Result<void, string>> {
+      if (!port) { await net.tunnel?.setForward(0); return ok(undefined); }
+      if (!session || !net.tunnel) return err("connections are taken in only through an application's tunnel (set-session)");
+      const was = net.tunnel.forward, why = was === port ? "" : await net.tunnel.setForward(port);
+      if (why) return err(why);
+      if (was !== port) told("A port is open to the internet", `Connections to port ${port} of the tunnel's address now reach the program here that listens on that port on every address, if there is one; no other port is open.`, caller);
+      return ok(undefined);
     },
     async publicKey(): Promise<string> {
       const k = net.tunnel?.config.privateKey ?? key;

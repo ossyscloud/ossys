@@ -989,8 +989,8 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed: looked up then, ADR 0030.)
-    title: "Net", version: "0.9.0", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.2.0"], grantOnly: ["ossys:tunnel/tunnel@0.2.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36"],
+    title: "Net", version: "0.10.0", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.3.0"], grantOnly: ["ossys:tunnel/tunnel@0.3.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   async init(ctx, args = "") {
@@ -1078,12 +1078,12 @@ export default {
         if (timer !== undefined) clearTimeout(timer);
       }
     };
-    // The tunnel's interface: Configure's and the tunnel command's alone. Its code is loaded at the first call, or now if
+    // The tunnel's interface: Configure's, the tunnel command's and !PIA's alone. Its code is loaded at the first call, or now if
     // this browser keeps a tunnel, which is set again before anything is routed.
     const tunnelCode = () => (tunnelLoading ??= import("./net-tunnel.ts"));
     let tunnels: ReturnType<typeof import("./net-tunnel.ts")["control"]> | undefined;
-    const control = async () => (tunnels ??= (await tunnelCode()).control(net, local));
-    for (const program of ["/apps/!Configure", "/bin/tunnel"]) ctx.grant?.(program, "ossys:tunnel/tunnel@0.2");
+    const control = async () => (tunnels ??= (await tunnelCode()).control(net, local, undefined, (...a) => told(...a)));
+    for (const program of ["/apps/!Configure", "/bin/tunnel", "/apps/Internet/!PIA"]) ctx.grant?.(program, "ossys:tunnel/tunnel@0.3");
     const shut = await keepsTunnel() ? await (await control()).restore() : "";
     // Any program may run /bin/tunnel, so each change of the configuration is said, as the system's, naming where the
     // traffic now goes and which program changed it (as the kernel found it: only a granted one can), and logged.
@@ -1112,7 +1112,7 @@ export default {
     return {
       exports: {
         "ossys:net/local@0.5.0": local,
-        "ossys:tunnel/tunnel@0.2.0": {
+        "ossys:tunnel/tunnel@0.3.0": {
           setConfig: async (config, caller) => set(await (await control()).setConfig(config), caller),
           clear: async (caller) => {
             const had = net.tunnel?.config.endpoint;
@@ -1124,6 +1124,9 @@ export default {
           importConfig: async (text, caller) => set(await (await control()).importConfig(text), caller),
           newKey: async () => (await control()).newKey(),
           publicKey: async () => (await control()).publicKey(),
+          // (An application's tunnel, and what it may take in: all in net-tunnel.ts.)
+          sessionKey: async () => (await control()).sessionKey(), setSession: async (c, caller) => (await control()).setSession(c, caller), endSession: async (caller) => (await control()).endSession(caller),
+          session: async () => (await control()).session(), keepTicket: async (t) => (await control()).keepTicket(t), ticket: async () => (await control()).ticket(), setForward: async (p, caller) => (await control()).setForward(p, caller),
         },
         "ossys:net/network@0.5.0": {
           createSocket: async (ipv6, kind) => {

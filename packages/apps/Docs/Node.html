@@ -42,6 +42,10 @@ properties are refused. <code>tsx</code> (with esbuild-wasm, as above) runs the 
 compiler, <code>tsc</code>, works up to TypeScript 5 (<code>npx -p typescript@5 tsc</code>): TypeScript 7 is a native
 program.</p>
 
+<h2>Tests: <code>node --test</code></h2>
+<p><code>node --test</code> finds a project's test files and runs them, and <code>node:test</code> is there for programs,
+as in Node 24. Coverage, <code>--watch</code>, snapshots and mocks of modules are not, and say so when asked for.</p>
+
 <h2>Images: sharp</h2>
 <p>sharp does not run in OSSys yet: its WebAssembly build needs threads that share WebAssembly memory. Requiring it
 fails at once with a message saying so (a package that tries sharp and falls back when it is missing falls back).

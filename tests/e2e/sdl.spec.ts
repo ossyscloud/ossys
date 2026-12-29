@@ -139,3 +139,83 @@ test("Mechanism runs from /apps/Games: the first puzzle, its solution placed fro
   await page.mouse.click(...at(764, 23));
   await expect(win.locator(".title")).toHaveText("Mechanism: 1. Down the slope (solved!)", { timeout: 30_000 });
 });
+
+// SDL 3 (toolchains/ports/sdl3): /bin/posix/sdl3-show (its test/show.c), entered by SDL's main callbacks, says each event it is
+// given. By the software renderer: keys, text, the mouse and wheel, the clipboard, a pointer, the window's size by the program and by the
+// user, full screen, relative mode, a tone; then by the OpenGL ES one, where the browser has WebGL 2. Closed, each leaves nothing running.
+test("SDL 3: a window, both renderers, keys, text, the mouse, sizes, a tone, and a clean end", async ({ page }) => {
+  test.setTimeout(180_000);
+  await boot(page);
+  const term = await openTerminal(page);
+  const webgl2 = await page.evaluate(() => { try { return !!new OffscreenCanvas(1, 1).getContext("webgl2"); } catch { return false; } });
+  for (const renderer of webgl2 ? ["software", "opengles2"] : ["software"]) {
+    await sh(page, term, `/bin/posix/sdl3-show ${renderer} > /tmp/sdl3.log 2>&1 &`);
+    const win = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator(`.title:text-is("SDL 3 ${renderer}")`) });
+    await expect(win).toBeVisible({ timeout: 30_000 });
+    const canvas = win.locator("canvas");
+    const rgb = (x: number, y: number) => canvas.evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(","), { x, y });
+    const size = () => canvas.evaluate((c) => `${(c as HTMLCanvasElement).width}x${(c as HTMLCanvasElement).height}`);
+    const log = async () => {
+      await term.locator(".titlebar .title").click();
+      return sh(page, term, "cat /tmp/sdl3.log");
+    };
+    // The square, and the texture's four quarters.
+    await expect.poll(() => rgb(15, 15)).toBe("255,128,0");
+    expect([await rgb(2, 2), await rgb(105, 15), await rgb(135, 15), await rgb(105, 45), await rgb(135, 45)]).toEqual(["0,0,128", "255,0,0", "0,255,0", "0,0,255", "255,255,255"]);
+    const at = (await canvas.boundingBox())!;
+    await page.mouse.click(at.x + 30, at.y + 40);
+    await page.keyboard.press("Shift+A");
+    // What was typed is drawn (SDL's own small letters, white), each letter a frame: the last of a burst is shown too.
+    await page.keyboard.type("bdeghijk");
+    await expect.poll(() => canvas.evaluate((c) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(74, 100, 8, 8).data].filter((v) => v === 255).length), `${renderer}, the last letter`).toBeGreaterThan(64);
+    if (renderer === "software") {
+      await page.keyboard.press("Control+q");
+      await page.mouse.click(at.x + 6, at.y + 8, { button: "right" });
+      await page.mouse.wheel(0, 100);
+      await page.keyboard.press("c");
+      await page.keyboard.press("p");
+      await expect.poll(() => canvas.evaluate((c) => getComputedStyle(c).cursor)).toBe("pointer");
+      await page.keyboard.press("t");
+      await page.waitForTimeout(1500);
+      // Relative mode is pointer lock, given at the next press.
+      const locked = () => page.evaluate(() => document.pointerLockElement?.tagName ?? "");
+      await page.keyboard.press("r");
+      await page.mouse.click(at.x + 20, at.y + 15);
+      await expect.poll(locked).toBe("CANVAS");
+      await page.mouse.move(at.x + 30, at.y + 20, { steps: 2 });
+      await page.waitForTimeout(300);
+      await page.keyboard.press("r");
+      await expect.poll(locked).toBe("");
+      await page.keyboard.press("f");
+      await expect.poll(size).not.toBe("160x120");
+      await page.keyboard.press("f");
+      await expect.poll(size).toBe("160x120");
+    }
+    await page.keyboard.press("s");
+    await expect.poll(size).toBe("200x150");
+    await expect.poll(() => rgb(190, 140), `${renderer}, drawn at the size it asked for`).toBe("0,0,128");
+    // By the user, at the corner.
+    const grip = (await win.locator(".resize").boundingBox())!;
+    await page.mouse.move(grip.x + 8, grip.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 68, grip.y + 48, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(size).toMatch(/^2[56]\dx1[89]\d$/);
+    await expect.poll(() => rgb(240, 170), `${renderer}, drawn at the new size`).toBe("0,0,128");
+    const now = await size();
+    await win.locator(".close").click();
+    await expect(win).toHaveCount(0);
+    await expect.poll(log).toContain("PASS");
+    const said = await log();
+    expect(said).toContain("gpu no: SDL not built with GPU support");
+    expect(said).toContain(`renderer ${renderer}\nread 255,128,0\n`);
+    const heard = said.split("\n");
+    const order = ["press 1 at 30,40", "release 1 at 30,40", "down Left Shift +shift", "down A +shift", "text A", "up A +shift",
+      ...(renderer === "software" ? ["down Q +ctrl", "press 3 at 6,8", "wheel down", "clipboard from SDL 3", "pointer 1", "tone done", "relative 1", "fullscreen 1"] : []),
+      "size 1", "resized 200x150", `resized ${now}`, "close", "quit", "PASS"].map((l) => [l, heard.indexOf(l)] as const);
+    expect(order.filter(([, i]) => i < 0)).toEqual([]);
+    expect(order.map(([, i]) => i)).toEqual(order.map(([, i]) => i).sort((a, b) => a - b));
+    if (renderer === "software") expect(said).toMatch(/\nmoved -?\d/);
+    expect(await sh(page, term, "ps | grep -c '[s]dl3-show'")).toBe("0\n");
+  }
+});

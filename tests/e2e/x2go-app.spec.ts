@@ -71,7 +71,7 @@ test("X2Go keeps connections, says what is missing, and runs x2go on a terminal 
   await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
   await item(viewer(page, "/apps"), "Internet").dblclick();
   // (Claws Mail and HexChat are ossys-gtk-apps's, WebDog webdog's: there or not.)
-  await expect(viewer(page, "/apps/Internet").locator(".window-text")).toHaveText(listing(["!Browse", "!Calendar", "!Chat", "!ClawsMail", "!HexChat", "!Mail", "!WebDog", "!X2Go"], ["!ClawsMail", "!HexChat", "!WebDog"]));
+  await expect(viewer(page, "/apps/Internet").locator(".window-text")).toHaveText(listing(["!Browse", "!Calendar", "!Chat", "!ClawsMail", "!HexChat", "!Mail", "!PIA", "!WebDog", "!X2Go"], ["!ClawsMail", "!HexChat", "!WebDog"]));
   await item(viewer(page, "/apps/Internet"), "!X2Go").dblclick();
   const win = main(page);
   await expect(win).toBeVisible({ timeout: 60_000 });

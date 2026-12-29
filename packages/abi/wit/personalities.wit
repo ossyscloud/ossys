@@ -7,7 +7,7 @@ package ossys:system@0.3.0;
 /// say). Turning one off refuses new starts only: what runs carries on. The Personalities module exports it; the kernel
 /// asks it only for a start that is not a POSIX program's, and (0.2.0) for a confined personality's reach.
 interface personalities {
-  use ossys:fs/types@0.10.0.{descriptor};
+  use ossys:fs/types@0.11.0.{descriptor};
 
   enum personality-error {
     not-found,

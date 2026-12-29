@@ -15,6 +15,13 @@ Not yet released. This section is not shown on the public page.
 - Find offers to search the mounted folders it passed over, and adds what it finds there to the list.
 - Git's side-by-side view keeps old and new at the same width, each scrolling by itself, and shades the part of a line that changed.
 - In Firefox, a program that starts too many threads is told so, where before nothing more could be started in OSSys until some had ended.
+- Player and WebDog have the browser OSSys runs in decode video, where it can: skipping about in a film is quicker. To have OSSys's own decoder always, untick Decode video with the browser's decoder in Configure ▸ System.
+- A video in WebDog whose sound stops before its pictures plays to its end, and the page is told that it ended.
+- Files with holes (parts never written, which take no room) keep them when copied, archived with `tar -S` or kept in a suspended session, and `fallocate` can free a part of a file in /tmp or a memory folder.
+- Node's own test runner: `node --test`, and `node:test` in programs.
+- PIA, an application for Private Internet Access's VPN (Apps ▸ Internet): sign in, choose a region, connect. It is OSSys's own, not made or endorsed by Private Internet Access, and needs the network relay.
+- PIA can take connections in: tick it, and the one port PIA forwards reaches a program of yours that listens on it. Off unless you tick it.
+- Freeciv, a turn-based game of building an empire, against computer players or other people (Apps ▸ Games). Join Game reaches a server elsewhere, through the network relay; `freeciv-host` in the Terminal runs a game that others can join, with a password.
 
 ## 1.5 (28 December 2026)
 

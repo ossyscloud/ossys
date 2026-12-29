@@ -1,0 +1,179 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -3542,6 +3542,29 @@
+   endif()
+ endif()
+ 
++# OSSys (OSSYS_C: the directory of its C bindings, packages/c).
++if(SDL_VIDEO AND OSSYS_C)
++  set(SDL_VIDEO_DRIVER_OSSYS 1)
++  set(SDL_VIDEO_OPENGL_ES2 1)
++  set(SDL_VIDEO_RENDER_OGL_ES2 1)
++  sdl_glob_sources(
++    "${SDL3_SOURCE_DIR}/src/video/ossys/*.c"
++    "${SDL3_SOURCE_DIR}/src/video/ossys/*.h"
++  )
++  sdl_sources("${OSSYS_C}/ossys.c")
++  sdl_include_directories(PRIVATE SYSTEM "${OSSYS_C}/include")
++  # The last hop is SDL 2's driver's own source, which names SDL's headers without their directory.
++  sdl_include_directories(PRIVATE AFTER "${SDL3_SOURCE_DIR}/include/SDL3")
++  set_source_files_properties(
++    "${SDL3_SOURCE_DIR}/src/video/ossys/SDL_ossyshop_wimp.c"
++    "${SDL3_SOURCE_DIR}/src/video/ossys/SDL_ossyshop_null.c"
++    PROPERTIES SKIP_PRECOMPILE_HEADERS ON
++    COMPILE_OPTIONS "-DSDL_ENABLE_OLD_NAMES;-include;${SDL3_SOURCE_DIR}/src/video/ossys/SDL_ossyscompat.h"
++  )
++  set(HAVE_OPENGLES TRUE)
++  set(HAVE_SDL_VIDEO TRUE)
++endif()
++
+ sdl_glob_sources(${SDL3_SOURCE_DIR}/src/tray/*.c)
+ 
+ if(SDL_GPU)
+--- a/include/build_config/SDL_build_config.h.cmake
++++ b/include/build_config/SDL_build_config.h.cmake
+@@ -409,6 +409,7 @@
+ #cmakedefine SDL_VIDEO_DRIVER_N3DS 1
+ #cmakedefine SDL_VIDEO_DRIVER_NGAGE 1
+ #cmakedefine SDL_VIDEO_DRIVER_OFFSCREEN 1
++#cmakedefine SDL_VIDEO_DRIVER_OSSYS 1
+ #cmakedefine SDL_VIDEO_DRIVER_PS2 1
+ #cmakedefine SDL_VIDEO_DRIVER_PSP 1
+ #cmakedefine SDL_VIDEO_DRIVER_RISCOS 1
+--- a/src/audio/dsp/SDL_dspaudio.c
++++ b/src/audio/dsp/SDL_dspaudio.c
+@@ -204,6 +204,20 @@
+     const unsigned long ioctlreq = device->recording ? SNDCTL_DSP_GETISPACE : SNDCTL_DSP_GETOSPACE;
+     struct SDL_PrivateAudioData *h = device->hidden;
+ 
++#ifdef __ossys__
++    /* One blocking write a buffer, as SDL 2 does it, made here where the device's lock is not held. Each call on the device from
++       the audio thread is dear, and asking for room every 10 ms made silence cost four times what it does in SDL 2. */
++    if (!device->recording) {
++        const int pending = h->pending;
++        h->pending = 0;
++        if (pending > 0 && write(h->audio_fd, h->mixbuf, pending) == -1) {
++            perror("Audio write");
++            return false;
++        }
++        return true;
++    }
++#endif
++
+     while (!SDL_GetAtomicInt(&device->shutdown)) {
+         audio_buf_info info;
+         const int rc = ioctl(h->audio_fd, ioctlreq, &info);
+@@ -227,6 +241,11 @@
+ static bool DSP_PlayDevice(SDL_AudioDevice *device, const Uint8 *buffer, int buflen)
+ {
+     struct SDL_PrivateAudioData *h = device->hidden;
++#ifdef __ossys__
++    // (The buffer is h->mixbuf, which DSP_GetDeviceBuf gave.)
++    h->pending = buflen;
++    return true;
++#endif
+     if (write(h->audio_fd, buffer, buflen) == -1) {
+         perror("Audio write");
+         return false;
+--- a/src/audio/dsp/SDL_dspaudio.h
++++ b/src/audio/dsp/SDL_dspaudio.h
+@@ -32,6 +32,10 @@
+ 
+     // Raw mixing buffer
+     Uint8 *mixbuf;
++#ifdef __ossys__
++    // What of it DSP_PlayDevice has been given and DSP_WaitDevice is to write
++    int pending;
++#endif
+ };
+ 
+ #endif // SDL_dspaudio_h_
+--- a/src/dynapi/SDL_dynapi.h
++++ b/src/dynapi/SDL_dynapi.h
+@@ -55,6 +55,8 @@
+ #define SDL_DYNAMIC_API 0
+ #elif defined(SDL_PLATFORM_PSP) && SDL_PLATFORM_PSP
+ #define SDL_DYNAMIC_API 0
++#elif defined(__ossys__) // OSSys: programs are linked statically, and there is no SDL to load in its place.
++#define SDL_DYNAMIC_API 0
+ #elif defined(SDL_PLATFORM_RISCOS) // probably not useful on RISC OS, since dlopen() can't be used when using static linking.
+ #define SDL_DYNAMIC_API 0
+ #elif defined(__clang_analyzer__) || defined(__INTELLISENSE__) || defined(SDL_THREAD_SAFETY_ANALYSIS) || defined(__RESHARPER__)
+--- a/src/process/posix/SDL_posixprocess.c
++++ b/src/process/posix/SDL_posixprocess.c
+@@ -339,6 +339,14 @@
+ 
+     // Spawn the new process
+     int result = 0;
++#ifdef __ossys__
++    /* A background process is spawned in a session of its own, and stays this program's child (SDL_SYS_WaitProcess): a fork here would
++       have every program that links SDL built to be able to fork, which one in C++ with exceptions had better not be. */
++    if (process->background && posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID) != 0) {
++        SDL_SetError("posix_spawnattr_setflags failed: %s", strerror(errno));
++        goto posix_spawn_fail_all;
++    }
++#else
+     if (process->background) {
+         int status = -1;
+         int pid_pipe[2];
+@@ -385,7 +393,9 @@
+             }
+             break;
+         }
+-    } else {
++    } else
++#endif
++    {
+         result = posix_spawnp(&data->pid, args[0], &fa, &attr, args, envp);
+         if (result != 0) {
+             SDL_SetError("posix_spawn() failed: %s", strerror(result));
+@@ -469,6 +479,14 @@
+     pid_t pid = process->internal->pid;
+ 
+     if (process->background) {
++#ifdef __ossys__
++        ret = waitpid(pid, &wstatus, block ? 0 : WNOHANG);
++        if (ret == 0) {
++            return false;
++        }
++        *exitcode = 0;
++        return true;
++#endif
+         // We can't wait on the status, so we'll poll to see if it's alive
+         if (block) {
+             while (kill(pid, 0) == 0) {
+--- a/src/video/SDL_sysvideo.h
++++ b/src/video/SDL_sysvideo.h
+@@ -554,6 +554,8 @@
+ extern VideoBootStrap VIVANTE_bootstrap;
+ extern VideoBootStrap Emscripten_bootstrap;
+ extern VideoBootStrap OFFSCREEN_bootstrap;
++extern VideoBootStrap OSSYS_bootstrap;
++extern VideoBootStrap OSSYS_null_bootstrap;
+ extern VideoBootStrap QNX_bootstrap;
+ extern VideoBootStrap OPENVR_bootstrap;
+ 
+--- a/src/video/SDL_video.c
++++ b/src/video/SDL_video.c
+@@ -86,6 +86,10 @@
+ 
+ // Available video drivers
+ static VideoBootStrap *bootstrap[] = {
++#ifdef SDL_VIDEO_DRIVER_OSSYS
++    &OSSYS_bootstrap,
++    &OSSYS_null_bootstrap,
++#endif
+ #ifdef SDL_VIDEO_DRIVER_PRIVATE
+     &PRIVATE_bootstrap,
+ #endif
+@@ -3640,6 +3644,10 @@
+ #ifdef SDL_PLATFORM_EMSCRIPTEN
+         attempt_texture_framebuffer = false;
+ #endif
++#ifdef SDL_VIDEO_DRIVER_OSSYS
++        // The desktop shows a window's pixels from shared memory: uploading them as a texture would be a copy more.
++        attempt_texture_framebuffer = false;
++#endif
+     }
+     return attempt_texture_framebuffer;
+ }

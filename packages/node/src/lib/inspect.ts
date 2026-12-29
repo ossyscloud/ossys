@@ -326,12 +326,20 @@ function functionBase(fn: (...a: unknown[]) => unknown, constructor: string | nu
   return b;
 }
 
+/** An error's stack as V8 writes it: Firefox's has only the frames, "f@/file:1:2", without the error's name and message. */
+export function stackText(err: Error): string {
+  const stack = typeof err.stack === "string" ? err.stack : "";
+  if (!/^[^\n]*@[^\n]*:\d+:\d+(\n|$)/.test(stack) || /^\s+at /m.test(stack)) return stack;
+  const frames = stack.trimEnd().split("\n").map((l) => { const at = l.lastIndexOf("@"), f = l.slice(0, at).replace(/[/<]+$/, ""); return f ? `    at ${f} (${l.slice(at + 1)})` : `    at ${l.slice(at + 1)}`; });
+  return `${Error.prototype.toString.call(err)}\n${frames.join("\n")}`;
+}
+
 function formatError(err: Error, constructor: string | null, tag: string, ctx: Ctx, keys: PropertyKey[]): string {
   void tag; void keys;
   const name = String(err.name ?? "Error");
   const message = String(err.message ?? "");
   let stack: string;
-  try { stack = typeof err.stack === "string" && err.stack ? err.stack : Error.prototype.toString.call(err); } catch { stack = Error.prototype.toString.call(err); }
+  try { stack = stackText(err) || Error.prototype.toString.call(err); } catch { stack = Error.prototype.toString.call(err); }
   // Where the constructor's name is not in the stack's first line (a subclass that kept "Error"), say it.
   if (constructor !== null && constructor !== name && !stack.slice(0, stack.indexOf("\n") >>> 0 || stack.length).includes(constructor) && stack.startsWith(name)) {
     stack = `${constructor} [${name}]${stack.slice(name.length)}`;

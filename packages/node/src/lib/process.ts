@@ -7,7 +7,7 @@ import { addonError, hintFor } from "../loader/resolve.ts";
 import { builtin } from "../registry.ts";
 import { resolvePath, signalName, sys, SIGNALS } from "../sys.ts";
 import { EventEmitter, hooks as eventHooks } from "./events.ts";
-import { inspect } from "./inspect.ts";
+import { inspect, stackText } from "./inspect.ts";
 import { FdReadStream, FdWriteStream, isatty, ReadStream, restoreTerminals, WriteStream } from "./tty.ts";
 import { host as utilHost } from "./util.ts";
 
@@ -328,7 +328,7 @@ export function parseEnv(text: string): Record<string, string> {
 /** Where the error was thrown, as Node shows it above the stack: the line of the program, and a caret under the place. */
 export const sources = new Map<string, string>();
 function sourceContext(e: Error): string {
-  const stack = typeof e.stack === "string" ? e.stack : "";
+  const stack = stackText(e);
   const m = /\n\s+at (?:.*?\()?((?:file:\/\/)?\/[^:()]+):(\d+):(\d+)\)?/.exec(stack);
   if (!m) return "";
   const file = m[1]!.replace(/^file:\/\//, "");
@@ -343,15 +343,15 @@ function sourceContext(e: Error): string {
   return `${file}:${m[2]}\n${line}\n${" ".repeat(Math.max(0, col))}^\n\n`;
 }
 /** The error with the runtime's own frames left out of its stack (Node's are `node:internal`, which it shows; ours would only confuse). */
-function cleanStack(e: Error): Error {
-  const stack = typeof e.stack === "string" ? e.stack : "";
+export function cleanStack(e: Error): Error {
+  const stack = stackText(e);
   const lines = stack.split("\n");
   const kept = lines.filter((l, i) => i === 0 || !/^\s+at /.test(l) || !RUNTIME_FRAME.test(l));
-  if (kept.length === lines.length) return e;
+  if (kept.length === lines.length && stack === e.stack) return e;
   const copy = Object.create(Object.getPrototypeOf(e) as object) as Error;
   for (const k of Reflect.ownKeys(e)) Object.defineProperty(copy, k, Object.getOwnPropertyDescriptor(e, k)!);
   Object.defineProperty(copy, "stack", { value: kept.join("\n"), configurable: true, writable: true, enumerable: false });
   return copy;
 }
 /** A frame of the runtime itself (packages/node, or the bundle the sandbox serves it as). */
-export const RUNTIME_FRAME = /packages\/(node|personalities)\/src\/|ossys-node-runtime|\(native\)|<anonymous>\)$/;
+export const RUNTIME_FRAME = /packages\/(node|personalities)\/src\/|node:internal\/test\/|ossys-node-runtime|\(native\)|<anonymous>\)$/;

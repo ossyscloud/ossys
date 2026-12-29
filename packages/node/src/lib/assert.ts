@@ -7,15 +7,20 @@ import { inspect } from "./inspect.ts";
 const show = (v: unknown) => inspect(v, { depth: 1000, compact: false, sorted: true, getters: true, customInspect: false });
 
 export class AssertionError extends Error {
-  actual: unknown; expected: unknown; operator: string; generatedMessage: boolean; code = "ERR_ASSERTION";
+  // (In the order Node shows them.)
+  generatedMessage: boolean; code = "ERR_ASSERTION"; actual: unknown; expected: unknown; operator: string;
   constructor(o: { message?: string | Error; actual?: unknown; expected?: unknown; operator?: string; stackStartFn?: (...a: never[]) => unknown }) {
     super(typeof o.message === "string" ? o.message : describe(o.actual, o.expected, o.operator ?? "fail"));
-    this.name = "AssertionError";
+    // (The stack's first line has the code, as Node's: the name is with it while the stack is taken.)
+    const name = (value: string) => Object.defineProperty(this, "name", { value, configurable: true, writable: true, enumerable: false });
+    name("AssertionError [ERR_ASSERTION]");
+    Error.captureStackTrace?.(this, o.stackStartFn);
+    void this.stack; // (V8 writes it when it is first read.)
+    name("AssertionError");
+    this.generatedMessage = o.message === undefined;
     this.actual = o.actual;
     this.expected = o.expected;
     this.operator = o.operator ?? "fail";
-    this.generatedMessage = o.message === undefined;
-    if (o.stackStartFn) Error.captureStackTrace?.(this, o.stackStartFn);
   }
   toString(): string { return `${this.name} [${this.code}]: ${this.message}`; }
 }

@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FsOpenFlags } from "../../abi/src/index.ts";
 import { bootStack, type Stack } from "../../personalities/test/stack.ts";
+import { nodeTestParts } from "../../image/src/node-test.ts";
 import { NODE_STUB } from "../src/stub.ts";
 import { hasModuleSyntax } from "../src/loader/lexer.ts";
 
@@ -256,6 +257,34 @@ describe.skipIf(!ready)("the Node personality", () => {
     await put("home/ts/node_modules/dep/index.ts", "export const x: number = 1;\n");
     await put("home/ts/dep.js", 'require("dep/index.ts");\n');
     expect(await bash("cd /home/ts; /usr/bin/node dep.js 2>&1")).toMatch(/ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING/);
+  }, 60_000);
+
+  it("runs tests: node:test's tree, hooks, mocks and patterns, node --test's files and statuses, and says what it has not", async () => {
+    for (const p of nodeTestParts()) await put(p.path, new TextDecoder().decode(p.data));
+    const plain = "| /usr/bin/node -e 'process.stdin.on(`data`, (d) => { t = (globalThis.t ?? ``) + d; }).on(`end`, () => console.log(t.replace(/ \\\\([\\\\d.]+ms\\\\)|\\\\n.*duration_ms.*/g, ``).split(/\\\\n\\\\n/)[0]))'".replaceAll("\\\\", "\\");
+    await put("home/t/a.test.js", `const { test, describe, it, beforeEach, mock } = require("node:test"), assert = require("node:assert");
+test("adds", async (t) => { t.plan(2); t.assert.equal(1 + 1, 2); await t.test("inner", () => {}); });
+describe("suite", () => {
+  let n = 0;
+  beforeEach(() => { n++; });
+  it("one", async () => { await null; assert.equal(n, 1); });
+  it("skipped", { skip: "why" }, () => { throw new Error("ran"); });
+  it("clock", (t) => { t.mock.timers.enable({ apis: ["setTimeout"] }); const f = t.mock.fn(); setTimeout(f, 5000); t.mock.timers.tick(5000); assert.equal(f.mock.callCount(), 1); });
+});
+test("late", { timeout: 20 }, () => new Promise((r) => setTimeout(r, 5000).unref()));
+`);
+    await put("home/t/b.test.mjs", 'import { test } from "node:test";\nimport assert from "node:assert/strict";\nconst v = await Promise.resolve(3);\ntest("module", () => { assert.equal(v, 3); });\n');
+    await put("home/t/not-one.js", 'throw new Error("not a test");\n');
+    expect(await bash(`cd t; /usr/bin/node --test ${plain}`)).toBe([
+      "✔ adds".replace("✔", "▶"), "  ✔ inner", "✔ adds", "▶ suite", "  ✔ one", "  ﹣ skipped # why", "  ✔ clock", "✔ suite", "✖ late", "✔ module",
+      "ℹ tests 7", "ℹ suites 1", "ℹ pass 5", "ℹ fail 0", "ℹ cancelled 1", "ℹ skipped 1", "ℹ todo 0", "",
+    ].join("\n"));
+    // The statuses: 1 for a test that failed (here one that took too long), 0 with it left out by a pattern; a program's own tests too.
+    expect(await bash("cd t; /usr/bin/node --test --test-reporter=dot >/dev/null; echo $?; /usr/bin/node --test --test-name-pattern='/modu|inner/' --test-reporter=dot; echo $?; /usr/bin/node b.test.mjs >/dev/null; echo $?; /usr/bin/node a.test.js > /dev/null; echo $?"))
+      .toBe("1\n..\n0\n0\n1\n");
+    // What is not here is refused in a line, never passed over.
+    for (const o of ["--experimental-test-coverage", "--watch", "--test-update-snapshots"]) expect(await bash(`cd t; /usr/bin/node --test ${o} 2>&1; echo $?`)).toMatch(/^node: .* not available in OSSys's Node\n9\n$/);
+    expect(await bash("/usr/bin/node --test --test-reporter=tap nothere.js 2>&1; echo $?")).toMatch(/Could not find 'nothere\.js'\n1\n$/);
   }, 60_000);
 
   it("gives Node's prompt: values, multi-line input, _, await, require, errors, history, .exit", async () => {

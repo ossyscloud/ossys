@@ -1,4 +1,4 @@
-package ossys:fs@0.10.0;
+package ossys:fs@0.11.0;
 
 interface types {
   enum errno {
@@ -124,6 +124,12 @@ interface types {
     files-free: u64,
     name-max: u32,
     read-only: bool,
+  }
+
+  /// A run of a file's data (`data-at`; fs 0.11.0): from `start` up to, not including, `end`.
+  record extent {
+    start: u64,
+    end: u64,
   }
 
   record dir-entry {
@@ -399,6 +405,15 @@ interface types {
     /// 1 MiB (`inval` outside), for every holder of either end; `busy` if more than that is waiting in
     /// it now. Answers the capacity set. A named pipe goes back to 65536 when its last end closes.
     set-pipe-capacity: func(bytes: u32) -> result<u32, errno>;
+    /// Optional: for files of a filing system that keeps holes (fs 0.11.0; MemFS). The first run of data that is
+    /// at `offset` or after it: its start is `offset` where that is in data, and what lies between the two where
+    /// it is not is a hole. None if there is only a hole from there to the end of the file; `nxio` at the end or past it.
+    /// (SEEK_DATA and SEEK_HOLE. What it calls data may hold zeros.) Where it is left out a file is all data.
+    data-at: func(offset: u64) -> result<option<extent>, errno>;
+    /// Optional: for files of a filing system that keeps holes (fs 0.11.0). Makes `len` bytes from `offset` read as
+    /// zeros, letting go of what held them where it can; the file keeps its size, and what of the range is past its
+    /// end is left alone (FALLOC_FL_PUNCH_HOLE). The file must be open for writing (`badf`).
+    punch-hole: func(offset: u64, len: u64) -> result<_, errno>;
   }
 }
 

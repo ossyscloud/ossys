@@ -16,10 +16,10 @@ import type { Vdec } from "./vdec.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
-const DESCRIPTOR = "ossys:fs/types@0.10.0#descriptor";
+const DESCRIPTOR = "ossys:fs/types@0.11.0#descriptor";
 const SOCKET = "ossys:net/network@0.5.0#socket";
 const WEBSOCKET = "ossys:net/network@0.5.0#websocket";
-const LOCK_OWNER = "ossys:fs/locks@0.10.0#lock-owner";
+const LOCK_OWNER = "ossys:fs/locks@0.11.0#lock-owner";
 const STREAM = "ossys:audio/output@0.1.0#stream";
 const SEMAPHORE = "ossys:sync/semaphores@0.8.0#semaphore";
 const REGION = "ossys:sync/regions@0.8.0#region";

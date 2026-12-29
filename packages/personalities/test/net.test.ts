@@ -154,8 +154,8 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
       { net: relay.port(), options: [["network.token", relay.token]] });
     expect((await s.kernel.load("services")).ok).toBe(true);
     let client!: Client;
-    await s.kernel.install({ manifest: { title: "TunnelTest", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.2", "ossys:kernel/process@0.2", "ossys:net/network@0.5", "ossys:net/local@0.5"] }, init: (ctx) => { client = ctx.client; return {}; } });
-    tunnel = await client.lookupAsync<TunnelTunnel>("ossys:tunnel/tunnel@0.2");
+    await s.kernel.install({ manifest: { title: "TunnelTest", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:tunnel/tunnel@0.3", "ossys:kernel/process@0.2", "ossys:net/network@0.5", "ossys:net/local@0.5"] }, init: (ctx) => { client = ctx.client; return {}; } });
+    tunnel = await client.lookupAsync<TunnelTunnel>("ossys:tunnel/tunnel@0.3");
     procs = await client.lookupAsync<KernelProcess>("ossys:kernel/process@0.2");
     net = await client.lookupAsync<NetNetwork>("ossys:net/network@0.5");
     local = await client.lookupAsync<NetLocal>("ossys:net/local@0.5");
@@ -170,7 +170,7 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
     expect(await tunnel.statusAsync()).toMatchObject({ state: "idle", allowedIps: ["10.9.0.0/24", "fd00:9::/64"], dns: ["10.9.0.1"] });
     expect(await tunnel.publicKeyAsync()).toBe(Buffer.from(own.publicKey).toString("base64"));
     expect(tunneldPid()).toBe(undefined);
-    expect(await s.run("services Tunnel")).toMatch(/^Tunnel +0\.3\.2 +declared/m);
+    expect(await s.run("services Tunnel")).toMatch(/^Tunnel +0\.4\.0 +declared/m);
   }, 60_000);
 
   it("the service ends after a configuration it refuses (here a peer key whose shared secret is all zeros), not left half set up", async () => {
@@ -352,6 +352,62 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
     expect(await tunnel.statusAsync()).toMatchObject({ state: "none" });
     await expect.poll(tunneldPid, { timeout: 10_000 }).toBe(undefined);
   }, 90_000);
+
+  it("a session takes connections in on one port alone, once asked, and only for a program that listens on every address", async () => {
+    peer.exit = true;
+    const key = await tunnel.sessionKeyAsync();
+    if (!key.ok) throw new Error(key.error);
+    peer.register(Buffer.from(key.value, "base64"));
+    onTestFinished(() => { peer.register(own.publicKey); });
+    expect(await tunnel.setSessionAsync({ ...config, privateKey: new Uint8Array(0), addresses: [{ ip: v4("10.9.0.2"), bits: 32 }], allowedIps: [{ ip: v4("0.0.0.0"), bits: 0 }] })).toEqual({ ok: true, value: undefined });
+    await expect.poll(async () => (await tunnel.statusAsync()).state).toBe("up");
+    let port = 40000;
+    const dial = (to = 45678, from = "203.0.113.9") => peer.dial(from, port++, "10.9.0.2", to);
+    const serve = (ip: string, count: number) => s.run(`/bin/tunneltest serve ${ip} 45678 ${count}`, 60_000);
+    const told = async (d: ReturnType<typeof dial>, state: string) => { await expect.poll(() => d.state, { timeout: 8000 }).toBe(state); };
+    // As shipped: a program listens, and nothing comes in.
+    const first = serve("0.0.0.0", 2);
+    await new Promise((r) => setTimeout(r, 500));
+    await told(dial(), "refused");
+    // Opened: that port alone, the program told who connects, bytes both ways and each end by itself.
+    expect(await tunnel.setForwardAsync(45678)).toEqual({ ok: true, value: undefined });
+    await told(dial(45679), "refused");
+    // (One that says it comes from this machine itself never reaches a program.)
+    const liar = dial(45678, "127.0.0.1");
+    const a = dial();
+    a.write("hello in there");
+    await told(a, "open");
+    await expect.poll(() => a.text).toBe("hello in there");
+    const big = "x".repeat(300_000);
+    a.write(big);
+    a.end();
+    await expect.poll(() => a.text.length, { timeout: 20_000 }).toBe(14 + big.length + 3);
+    await told(a, "closed");
+    expect(a.text.endsWith("xbye")).toBe(true);
+    expect(liar.text).toBe("");
+    // Closed again: those open are ended, and nothing more comes in.
+    const b = dial();
+    b.write("still here");
+    await expect.poll(() => b.text).toBe("still here");
+    expect(await tunnel.sessionAsync()).toMatchObject({ active: true, forward: 45678, taken: 2 });
+    expect(await tunnel.setForwardAsync(0)).toEqual({ ok: true, value: undefined });
+    await told(b, "closed");
+    await told(dial(), "refused");
+    expect(await first).toMatch(/^listening\nfrom 203\.0\.113\.9:\d+ to 10\.9\.0\.2:45678\nfrom 203\.0\.113\.9:\d+ to 10\.9\.0\.2:45678\n/);
+    // Open with no program there, or one on 127.0.0.1 alone: refused.
+    expect((await tunnel.setForwardAsync(45678)).ok).toBe(true);
+    const own1 = dial();
+    await expect.poll(() => own1.state === "refused" || own1.state === "closed", { timeout: 8000 }).toBe(true);
+    const second = serve("127.0.0.1", 1);
+    await new Promise((r) => setTimeout(r, 500));
+    const c = dial();
+    await expect.poll(() => c.state === "refused" || c.state === "closed", { timeout: 8000 }).toBe(true);
+    expect((await tunnel.sessionAsync()).taken).toBe(0);
+    await procs.killAsync(s.kernel.processes().find((p) => p.name.includes("tunneltest"))!.pid, 9);
+    expect(await second).not.toContain("from");
+    await tunnel.clearAsync();
+    await expect.poll(tunneldPid, { timeout: 10_000 }).toBe(undefined);
+  }, 120_000);
 
   it("a request outside a split tunnel that is redirected into it is made again by the service, and arrives through the tunnel", async () => {
     // (The browser, told to follow no redirect while a tunnel is on, answers with one it will not show: here a stand-in

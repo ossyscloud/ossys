@@ -148,16 +148,17 @@ describe("a bash tree frozen and thawed in a new system", () => {
     expect(b.host.output().slice(at)).toMatch(/slept \d+\n\[1\]\+ +\d+ Stopped/);
   }, 60_000);
 
-  it("a file half read goes on from its place, and a file deleted while open keeps its bytes", async () => {
+  it("a file half read goes on from its place, and a file deleted while open keeps its bytes, and its holes", async () => {
     await write(a.root, "tmp/data", "line one\nline two\nline three\n");
     await write(a.root, "tmp/gone", "the deleted file's bytes\n");
-    await start("exec 3</tmp/data 4</tmp/gone 5>/dev/null; rm /tmp/gone; read -u 3 l; echo \"first: $l\"; read x; read -u 3 l; echo \"then: $l\"; cat <&4; echo gone >&5 && echo null-ok; ls /tmp", "first: line one\n");
+    // (Sized 3 TiB, "end" written at 1 GiB: read whole, it would take for ever.)
+    await start("exec 3</tmp/data 4</tmp/gone 5>/dev/null; exec 6<>/tmp/wide; truncate -s 3T /tmp/wide; printf end | dd of=/tmp/wide bs=1M seek=1024 conv=notrunc 2>/dev/null; rm /tmp/gone /tmp/wide; read -u 3 l; echo \"first: $l\"; read x; read -u 3 l; echo \"then: $l\"; cat <&4; echo gone >&5 && echo null-ok; stat -c '%s %b' - <&6; dd bs=1M skip=1024 count=1 <&6 2>/dev/null | head -c 3; ls /tmp", "first: line one\n");
     const { b } = await freezeAndThaw(["tmp/data"]);
     const at = b.host.output().length;
     b.host.type("\r");
     await wait(() => b.host.output().endsWith("\n*"), "the script did not finish", b);
     const shown = b.host.output().slice(at);
-    expect(shown).toContain("then: line two\nthe deleted file's bytes\nnull-ok\n");
+    expect(shown).toContain("then: line two\nthe deleted file's bytes\nnull-ok\n3298534883328 128\nend");
     expect(shown).not.toContain("gone");
     expect(shown).not.toContain(".thaw-");
   }, 60_000);
