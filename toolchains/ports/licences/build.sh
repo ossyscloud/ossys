@@ -54,6 +54,9 @@ node "$here/sources.ts" --notes "$out"
 # (What the recipes noted they fetched counts as input too: sources.ts reads it.)
 noted=()
 for f in "$ports"/sources/*.tsv; do [ -f "$f" ] && noted+=("$f"); done
+# (Whether lldb is staged decides whether its licence is.)
+lldb="$ports/lldb/root/usr/bin/lldb"
+[ -f "$lldb" ] && noted+=("$ports/.lldb.built")
 up_to_date licences "${files[@]/#/$repo/}" "${noted[@]}" && [ -f "$docs/LICENCES" ] && [ -f "$docs/SOURCES.json" ] && [ -f "$docs/ossys-source/ossys-ports.tar.xz" ] && exit 0
 
 rm -rf "$work" && mkdir -p "$work"
@@ -175,6 +178,17 @@ what it includes). OSSys changed files of the release: toolchains/ports/llvm/pat
 toolchains/ports/openmp/patches, in the archive below, are the changes, each a notice of the files it modifies.
 The compiler that built every program (wasi-sdk's clang and its compiler-rt builtins, linked into programs) is
 the same project's, under the same licence; the archive's README names it."
+
+if [ -f "$lldb" ]; then
+  stage lldb ports/lldb/build.sh llvm-project- lldb/LICENSE.TXT
+  # (libxml2's own text goes with it: the image has no other copy where the components that link it are left out.)
+  tar -xJf "$ports/libxml2-2.15.4.tar.xz" -O libxml2-2.15.4/Copyright > "$docs/lldb/libxml2-Copyright"
+  note lldb "LLDB, LLVM's debugger, as built for OSSys: /usr/bin/lldb. It contains LLVM's and clang's libraries. Licence:
+Apache-2.0 WITH LLVM-exception (LICENSE.TXT). OSSys changed two files of the release: toolchains/ports/lldb/patches, in
+the archive below, are the changes, each a notice of the file it modifies. Linked into it are libedit (BSD-3-Clause:
+/usr/share/doc/libedit), ncurses (MIT, X11-style: /usr/share/doc/ncurses) and libxml2 2.15.4 (MIT: libxml2-Copyright)."
+elif grep -qx lldb "$made"; then rm -rf "${docs:?}/lldb"
+fi
 
 stage xossys ports/xorg-server/build.sh xorg-server- COPYING
 note xossys "Xossys, the X server on OSSys's desktop: the kdrive server of the X.Org server's release, with OSSys's own

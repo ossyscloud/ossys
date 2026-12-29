@@ -1,0 +1,5 @@
+# Read by every lldb as it starts, before the user's own ~/.lldbinit. A program is run here by the system's service for
+# debuggers, which is the wasm platform's runtime; and that platform is chosen, since lldb, being for wasm32 itself,
+# would otherwise take a program for its host's own and look for lldb-server.
+platform select wasm
+settings set platform.plugin.wasm.runtime-path /bin/debugserver

@@ -1,0 +1,14 @@
+--- a/source/Interpreter/CommandInterpreter.cpp	2026-12-28 23:45:27.017825603 +0000
++++ b/source/Interpreter/CommandInterpreter.cpp	2026-12-28 23:45:27.026554884 +0000
+@@ -3436,7 +3436,10 @@
+   // Now emit the command output text from the command we just executed
+   if ((result.Succeeded() &&
+        io_handler.GetFlags().Test(eHandleCommandFlagPrintResult)) ||
+-      io_handler.GetFlags().Test(eHandleCommandFlagPrintErrors)) {
++      // OSSys: errors only. The system's lldbinit chooses the platform, which
++      // was otherwise reported at every start.
++      (!result.Succeeded() &&
++       io_handler.GetFlags().Test(eHandleCommandFlagPrintErrors))) {
+     auto DefaultPrintCallback = [&](const CommandReturnObject &result) {
+       // Display any inline diagnostics first.
+       const bool inline_diagnostics = !result.GetImmediateErrorStream() &&

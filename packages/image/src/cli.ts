@@ -114,6 +114,9 @@ if (existsSync(join(x11, "usr/bin/Xossys"))) inputs.push(...collect(x11));
 // against and flang's runtime and modules, staged in .cache/ports/llvm/root as the image has them.
 const llvm = join(repo, ".cache/ports/llvm/root");
 if (existsSync(join(llvm, "usr/bin/llvm"))) inputs.push(...collect(llvm));
+// lldb (toolchains/ports/lldb, over that build of LLVM), with its system-wide start-up file: staged only where it is wanted.
+const lldb = join(repo, ".cache/ports/lldb/root");
+if (existsSync(join(lldb, "usr/bin/lldb"))) inputs.push(...collect(lldb));
 // The system's own programs (programs/system), e.g. `supervisor`.
 const system = join(programs, "system");
 if (existsSync(system)) {

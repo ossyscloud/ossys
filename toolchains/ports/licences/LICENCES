@@ -41,7 +41,8 @@ The C library, compilers and runtimes
   tz database 2026f (/usr/share/zoneinfo)          public domain                        /usr/share/doc/tzdata/LICENSE
   LLVM 23.1.0: clang, lld, LLVM tools, MLIR,       Apache-2.0 WITH LLVM-exception       /usr/share/doc/llvm/
     flang and its runtime; libc++, libc++abi,
-    libunwind, OpenMP's runtime; compiler-rt
+    libunwind, OpenMP's runtime; compiler-rt;
+    LLDB, where it is built (/usr/share/doc/lldb)
   CPython 3.14.10 (python, python-sci, the         PSF-2.0 and the terms LICENSE lists  /usr/share/doc/python/LICENSE
     standard library)
   NumPy 2.5.5 (/bin/python's)                      BSD-3-Clause; bundled: their own     /usr/lib/python3.14/site-packages/numpy-2.5.5.dist-info/

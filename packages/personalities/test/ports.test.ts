@@ -9,6 +9,7 @@ import type { DisplayEvent, RawInputKind } from "@ossys/kernel";
 import { strip } from "../../quickjs/tools/strip.ts";
 import { COMMAND, plan } from "../src/stops.ts";
 import { Session } from "./stops-session.ts";
+import { ETC } from "./net-helpers.ts";
 import { bootStack, type Stack } from "./stack.ts";
 import { SharedStack, shutDown } from "../../test-kit/src/index.ts";
 
@@ -1045,6 +1046,44 @@ describe("debug: a line debugger, a client of the stub (programs/system/debug.c;
     expect(plain).toContain("no stop points: its line table does not fit its code, as when it is built with -g alone (build it with -ossys-debug, or by clang -g in OSSys)\n");
     expect(plain).toContain("/bin/steps-g can be stopped at none of its lines: it runs, and shows its signals and memory.\n");
   }, 120_000);
+});
+
+describe("lldb, LLVM's debugger, on the stub (toolchains/ports/lldb; ADR 0160)", () => {
+  const root = new URL("../../../.cache/ports/lldb/root/", import.meta.url);
+  it.skipIf(!existsSync(new URL("usr/bin/lldb", root)))("a session: a breakpoint, the stack, next, step into a call and finish out of it, a frame's variables, an expression, and on to an abort", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "lldb-"));
+    const put = async (path: string, from: string | URL, mode: number) => {
+      const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, mode);
+      if (!f.ok) throw new Error(f.error);
+      await f.value.writeAsync(readFileSync(from));
+      await f.value.dropAsync();
+    };
+    try {
+      writeFileSync(join(dir, "sum.c"), ["#include <stdlib.h>", "struct pair { int a; double b; };", "static int twice(int n) {", "  int r = n * 2;", "  return r;", "}",
+        "int main(void) {", "  struct pair p = {3, 1.5};", "  p.a = twice(p.a);", "  p.a += 1;", "  if (p.a == 7) abort();", "  return 0;", "}", ""].join("\n"));
+      expect(spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, ["-ossys-debug", "sum.c", "-o", "sum"], { cwd: dir, encoding: "utf8", env: { ...process.env, OSSYS_CC_NOASYNCIFY: "1" } }).stderr).toBe("");
+      await put("bin/sum", join(dir, "sum"), 0o755);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    await put("bin/lldb", new URL("usr/bin/lldb", root), 0o755);
+    await s.root.createDirAtAsync("etc/lldb", 0o755);
+    // (It speaks to the stub at "localhost", by name.)
+    await put("etc/hosts", ETC["etc/hosts"]!, 0o644);
+    await put("etc/lldb/lldbinit", new URL("etc/lldb/lldbinit", root), 0o644);
+    const commands = ["b sum.c:9", "run", "bt", "step", "next", "frame variable", "finish", "next", "print p.a * 2 + p.b", "continue"];
+    // (After a crash lldb stays at its prompt, even with -b, once it has done what -k says.)
+    const text = await bash(`/bin/lldb -b ${commands.map((c) => `-o '${c}'`).join(" ")} -k 'print 6 * 7' -k kill -k quit /bin/sum 2>&1 | cat`);
+    expect(text).not.toContain("error:");
+    // (The system's start-up file is read without a word.)
+    expect(text).toMatch(/^\(lldb\) target create/);
+    expect([...text.matchAll(/frame #0: \S+ sum`(\w+)(?:\([^)]*\))? at sum\.c:(\d+)/g)].map((m) => `${m[1]} ${m[2]}`)).toEqual(["main 9", "main 9", "twice 4", "twice 5", "main 9", "main 10"]);
+    expect([...text.matchAll(/stop reason = (.*)/g)].map((m) => m[1])).toEqual(["breakpoint 1.1", "breakpoint 1.1", "step in", "step over", "step out", "step over", "signal SIGABRT"]);
+    expect(text).toMatch(/\(int\) n = 3\n\(int\) r = 6\n/);
+    expect(text).toContain("(double) 13.5\n");
+    expect(text).toContain("(int) 42\n");
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
 });
 
 describe("nxproxy, the X2Go proxy (components/ossys-gnu/ports/nx-libs: C++; /usr/bin/nxproxy in the image)", () => {

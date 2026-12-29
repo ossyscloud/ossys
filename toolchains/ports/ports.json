@@ -49,6 +49,7 @@
     "mechanism",
     "qpdf",
     "llvm/package.sh",
+    "lldb",
     "ninja",
     "cmake",
     "less",

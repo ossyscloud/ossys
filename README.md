@@ -42,6 +42,8 @@ deal of disk; later runs build only what changed. Settings, in the environment o
 
 - `OSSYS_LLVM=0` leaves the compilers out (an image with no compiler: its tests skip). A build already in the cache is
   still packed. The build is stamped, so it is made once.
+- `OSSYS_LLDB=0` leaves out the debugger lldb, which is otherwise built after the compilers (about 10 minutes), and is
+  left out with them.
 - `OSSYS_LIBREOFFICE=1` builds LibreOffice (about three hours and 9 GB); without it the recipe is left out until built.
 - `OSSYS_RISCOS_MODULES=1` puts RISC OS 5's system files in the image; the recipe fetches them (RISC OS Open's
   Apache-2.0 ROM and the SharedUnixLibrary module, each checked against its pinned SHA-256) on its first run.

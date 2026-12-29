@@ -158,6 +158,7 @@ Source code page; a recipe missing from it stops that recipe.
     libxrender        MIT/X11
     libxt             MIT/X11
     libxtst           MIT/X11
+    lldb              Apache-2.0 WITH LLVM-exception; libedit BSD-3-Clause; ncurses X11-style (MIT); libxml2 MIT
     llvm              Apache-2.0 WITH LLVM-exception
     lua               MIT
     matplotlib        PSF-based (matplotlib's LICENSE); NumPy's and the others' bundled: their own; Pillow MIT-CMU; fontTools, pyparsing, six MIT; packaging Apache-2.0 OR BSD-2-Clause; python-dateutil BSD-3-Clause; contourpy, kiwisolver, cycler BSD-3-Clause; zlib Zlib

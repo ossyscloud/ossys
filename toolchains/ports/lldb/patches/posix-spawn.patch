@@ -1,0 +1,96 @@
+--- a/source/Host/posix/ProcessLauncherPosixFork.cpp	2026-12-28 22:43:03.348171213 +0000
++++ b/source/Host/posix/ProcessLauncherPosixFork.cpp	2026-12-28 22:43:03.359847759 +0000
+@@ -18,7 +18,11 @@
+ 
+ #include <climits>
+ #include <fcntl.h>
++#ifdef __wasm__
++#include <spawn.h>
++#else
+ #include <sys/ptrace.h>
++#endif
+ #include <sys/wait.h>
+ #include <unistd.h>
+ 
+@@ -32,6 +36,76 @@
+ using namespace lldb;
+ using namespace lldb_private;
+ 
++#ifdef __wasm__
++// OSSys: a program built without Asyncify cannot fork, so what the child would do to itself is asked of posix_spawn.
++HostProcess
++ProcessLauncherPosixFork::LaunchProcess(const ProcessLaunchInfo &launch_info,
++                                        Status &error) {
++  if (launch_info.GetFlags().Test(eLaunchFlagDebug)) {
++    error = Status::FromErrorString(
++        "a program is debugged here through its platform's runtime, not ptrace");
++    return HostProcess();
++  }
++
++  posix_spawnattr_t attr;
++  posix_spawn_file_actions_t actions;
++  posix_spawnattr_init(&attr);
++  posix_spawn_file_actions_init(&actions);
++
++  sigset_t none;
++  sigemptyset(&none);
++  short flags = POSIX_SPAWN_SETSIGMASK;
++  int err = posix_spawnattr_setsigmask(&attr, &none);
++  if (launch_info.GetFlags().Test(eLaunchFlagLaunchInSeparateProcessGroup)) {
++    flags |= POSIX_SPAWN_SETPGROUP;
++    if (!err)
++      err = posix_spawnattr_setpgroup(&attr, 0);
++  }
++  if (!err)
++    err = posix_spawnattr_setflags(&attr, flags);
++
++  for (size_t i = 0; i < launch_info.GetNumFileActions() && !err; ++i) {
++    const FileAction &action = *launch_info.GetFileActionAtIndex(i);
++    switch (action.GetAction()) {
++    case FileAction::eFileActionClose:
++      err = posix_spawn_file_actions_addclose(&actions, action.GetFD());
++      break;
++    case FileAction::eFileActionDuplicate:
++      err = posix_spawn_file_actions_adddup2(&actions, action.GetFD(),
++                                             action.GetActionArgument());
++      break;
++    case FileAction::eFileActionOpen:
++      err = posix_spawn_file_actions_addopen(
++          &actions, action.GetFD(), action.GetFileSpec().GetPath().c_str(),
++          action.GetActionArgument(), 0666);
++      break;
++    case FileAction::eFileActionNone:
++      break;
++    }
++  }
++  const std::string wd = launch_info.GetWorkingDirectory().GetPath();
++  if (!err && !wd.empty())
++    err = posix_spawn_file_actions_addchdir_np(&actions, wd.c_str());
++
++  ::pid_t pid = LLDB_INVALID_PROCESS_ID;
++  Environment::Envp envp = launch_info.GetEnvironment().getEnvp();
++  if (!err)
++    err = posix_spawn(
++        &pid, launch_info.GetExecutableFile().GetPath().c_str(), &actions,
++        &attr,
++        const_cast<char *const *>(
++            launch_info.GetArguments().GetConstArgumentVector()),
++        envp);
++  posix_spawn_file_actions_destroy(&actions);
++  posix_spawnattr_destroy(&attr);
++  if (err) {
++    error = Status(err, eErrorTypePOSIX);
++    return HostProcess();
++  }
++  return HostProcess(pid);
++}
++#else
++
+ // Begin code running in the child process
+ // NB: This code needs to be async-signal safe, since we're invoking fork from
+ // multithreaded contexts.
+@@ -298,3 +372,4 @@
+ 
+   return HostProcess();
+ }
++#endif // __wasm__
