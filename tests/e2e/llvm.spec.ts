@@ -287,4 +287,18 @@ test.describe("the compiler in the browser", () => {
     fig.push(`the loop not debugged ${plain.join(", ")} ms, with its checks and no breakpoint ${checked.join(", ")} ms: ${(median(checked) / median(plain)).toFixed(2)} times (medians)`);
     console.log(`${info.project.name}: stop points\n  ${fig.join("\n  ")}`);
   });
+
+  // lldb on the stub (ADR 0160), for what only an engine shows: the call stack its error tells after a trap, and one cut
+  // at the innermost frames (Firefox), where lldb must still tell a frame from those deeper.
+  test("lldb: next and finish inside a recursion 200 deep stop in the right call, and a trap is a stop at its line, with its variables", async ({ page }) => {
+    test.setTimeout(300_000);
+    await boot(page);
+    test.skip((await sh(page, "test -x /usr/bin/lldb && echo yes")) !== "yes\n", "the image has no lldb (toolchains/ports/lldb)");
+    await put(page, "deep.c", ["int down(int n) {", "  int r = 0;", "  if (n > 0)", "    r = down(n - 1);", "  r += 1;", "  return r;", "}",
+      "static int divide(int a, int b) {", "  int before = a + 1;", "  return a / b + before;", "}", "int main(void) {", "  return divide(down(200), 0);", "}", ""].join("\n"));
+    expect(await sh(page, "clang -g deep.c -o deep")).toBe("");
+    const said = await sh(page, `lldb -b -o 'breakpoint set -f deep.c -l 4 -c "n == 30"' -o run -o 'breakpoint delete -f' -o next -o finish -o continue -k 'frame variable' -k continue -k quit ./deep >o 2>&1; grep -aoE 'stop reason = .*|frame #0: .*|^\\(int\\) .*|status = .*' o | sed 's/frame.*\`//'`);
+    expect(said.split("\n")).toEqual(["stop reason = breakpoint 1.1", "down(n=30) at deep.c:4:14", "stop reason = step over", "down(n=30) at deep.c:5:5", "stop reason = step out", "down(n=31) at deep.c:4:9",
+      "stop reason = signal SIGFPE", "divide(a=201, b=0) at deep.c:10:12", "(int) a = 201", "(int) b = 0", "(int) before = 202", "status = 134 (0x00000086)", ""]);
+  });
 });

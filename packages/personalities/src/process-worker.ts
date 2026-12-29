@@ -173,6 +173,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
       // (And to the host, for the system's log: a standard error nobody reads, a thawed program's whose console was left
       // out at the freeze, say, would otherwise lose it.)
       self.postMessage({ type: "trap", message: what });
+      posixRef?.trapped(e);
       return true;
     };
     try {

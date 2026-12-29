@@ -37,7 +37,7 @@
 import { FsOpenFlags, KernelWaitOptions, err, ok, meteredWaitOn, type FsDescriptor, type KernelProcess, type KernelWaitStatus, type Result, type SyncRegion, type SyncRegions } from "@ossys/abi/process";
 
 const E = { PERM: 1, SRCH: 3, IO: 5, AGAIN: 11, FAULT: 14, INVAL: 22, NOSYS: 38 };
-const SIGKILL = 9, SIGTRAP = 5, SIGCHLD = 17, SIGCONT = 18, SIGSTOP = 19, SIGTSTP = 20, SIGTTIN = 21, SIGTTOU = 22, SIGURG = 23, SIGWINCH = 28;
+const SIGILL = 4, SIGFPE = 8, SIGSEGV = 11, SIGKILL = 9, SIGTRAP = 5, SIGCHLD = 17, SIGCONT = 18, SIGSTOP = 19, SIGTSTP = 20, SIGTTIN = 21, SIGTTOU = 22, SIGURG = 23, SIGWINCH = 28;
 const SIGNAL_WORD = 4;
 const SYS_SCHED_YIELD = 124, SYS_EXECVE = 221;
 const bit = (sig: number) => (1 << (sig - 1)) >>> 0;
@@ -106,8 +106,8 @@ export interface StopPoints {
   readonly global: number;
   /** The program is instantiated: `hit` is called at a check that stops (`stepped`: by a step, not a breakpoint), `leave` as it runs on. */
   attach(instance: WebAssembly.Instance, hit: (id: number, base: number, stepped: boolean) => void): void;
-  /** The call stack now, innermost first, as [place, frame base]; `id` and `base` are the stop point's, if it is at one (-1, 0). `locals`: the local that holds each frame's base (-1: none). */
-  frames(id: number, base: number): { frames: [number, number][]; cut: boolean; locals?: number[] };
+  /** The call stack now (or the one `stack` tells, an engine's error's), innermost first, as [place, frame base]; `id` and `base` are the stop point's, if it is at one (-1, 0). `locals`: the local that holds each frame's base (-1: none). */
+  frames(id: number, base: number, stack?: string): { frames: [number, number][]; cut: boolean; locals?: number[] };
   /** It is to stop at the next statement: 0 anywhere, 1 no deeper than now, 2 shallower. */
   step(kind: number, id: number, base: number): void;
   /** Every breakpoint cleared and no step under way: it runs on undebugged. */
@@ -186,6 +186,8 @@ export class Ptrace {
   #kind = 0;
   /** The stop point it is at, and that check's frame base. */
   #at: [number, number] = [-1, 0];
+  /** The program has trapped: the engine's account of the stack it was on. */
+  #fallen: string | undefined;
   #stops: StopPoints | undefined;
   /** Where the program's code section begins in its file (for a program without stop points: found when first asked). */
   #code: number | undefined;
@@ -493,6 +495,24 @@ export class Ptrace {
   }
 
   /**
+   * The program failed with `e`, and its process is about to end for it (process-worker.ts). If that is a trap, its
+   * tracer sees it first, as the signal Linux would have sent. The engine has unwound its own stack, but the error
+   * tells it, and a trap runs nobody's epilogue: the stack pointer is the faulting frame's still, and the program's
+   * memory, where its variables are, is as it was. There is no going on from it: whatever signal comes back, the process ends.
+   */
+  trapped(e: unknown): void {
+    if (this.#slot < 0 || this.#fallen !== undefined || !(e instanceof Error) || !e.stack?.includes("wasm-function[")) return;
+    // (Too deep a recursion is not a RuntimeError: V8's RangeError, Firefox's InternalError.)
+    const deep = /call stack|recursion/.test(e.message);
+    if (!deep && !(e instanceof WebAssembly.RuntimeError)) return;
+    const [sig, code] = !deep && /unreachable/.test(e.message) ? [SIGILL, 2]
+      : !deep && /divi|remainder|overflow|unrepresentable|conversion/.test(e.message) ? [SIGFPE, /zero/.test(e.message) ? 1 : 2] : [SIGSEGV, 1];
+    this.#fallen = e.stack;
+    this.#at = [-1, 0];
+    this.#stop((sig << 8) | 0x7f, KIND.NONE, code);
+  }
+
+  /**
    * A signal the kernel sent this process only because it is traced (or is a tracer, for SIGCHLD) has no handler:
    * what the kernel would have done with it is done now. One that ends the process is an exit to report first.
    */
@@ -648,11 +668,11 @@ export class Ptrace {
   /** The call stack at this stop. A program without stop points gives each frame's place alone: nothing says how large its frames are. */
   #frames(): { frames: [number, number][]; cut: boolean; locals?: number[] } {
     if (this.#stack) return this.#stack;
-    if (this.#stops) return (this.#stack = this.#stops.frames(...this.#at));
+    if (this.#stops) return (this.#stack = this.#stops.frames(...this.#at, this.#fallen));
     (Error as unknown as { stackTraceLimit: number }).stackTraceLimit = Infinity;
     const code = (this.#code ??= this.#codeStart());
     const frames: [number, number][] = [];
-    if (code > 0) for (const m of (new Error().stack ?? "").matchAll(/wasm-function\[\d+\]:0x([0-9a-f]+)/g)) frames.push([parseInt(m[1]!, 16) - code, 0]);
+    if (code > 0) for (const m of (this.#fallen ?? new Error().stack ?? "").matchAll(/wasm-function\[\d+\]:0x([0-9a-f]+)/g)) frames.push([parseInt(m[1]!, 16) - code, 0]);
     return (this.#stack = { frames, cut: false });
   }
 

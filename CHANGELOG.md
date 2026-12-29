@@ -8,6 +8,9 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- LLDB, a full debugger for C and C++ programs built inside OSSys. It and `debug` now stop where a program crashes.
+- Icons for GIMP and Archives.
+
 ## 1.5 (28 December 2026)
 
 ### 1.5.1 (29 December 2026)

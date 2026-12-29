@@ -1876,6 +1876,9 @@ export class Posix {
     return true;
   }
 
+  /** The program failed with `e`: a tracer sees a trap before the process ends for it (ptrace.ts). */
+  trapped(e: unknown): void { if (this.#traced) this.#trace!.trapped(e); }
+
   /** Writes to the program's standard error as it is now (descriptor 2), for a failure its worker reports. False if it has none. */
   complain(line: Uint8Array): boolean {
     const desc = this.#fds.get(2)?.file.desc;
@@ -2898,6 +2901,8 @@ export class Posix {
         // A longjmp out of the handler keeps the handler's signal mask, as musl's
         // longjmp does: siglongjmp to a sigsetjmp that saved the mask puts it back itself.
         left = e instanceof HandlerJump;
+        // (A trap in it: while the stack pointer is still its own.)
+        if (!left) this.trapped(e);
         throw e;
       } finally {
         this.#inHandler--;

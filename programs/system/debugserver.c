@@ -60,6 +60,7 @@ static char *path;        // the program's file
 static unsigned code;     // where its code section's contents begin in the file
 static unsigned *bodies;  // each function's body: its place (an offset in the code section), and after the last the end
 static int nbodies;
+static int threads;       // it imports its memory, as a program with threads does
 static unsigned entry;    // the place of _start's first instruction
 static off_t size;
 static struct user_regs_struct regs;
@@ -202,6 +203,7 @@ static void read_module(void) {
     if (id == 2) for (unsigned n = leb(&p, next); n && p < next; n--) {
       for (int i = 0; i < 2; i++) { unsigned skip = leb(&p, next); p += skip < (size_t)(next - p) ? skip : (size_t)(next - p); }
       int kind = p < next ? *p++ : 0;
+      if (kind == 2) threads = 1;
       if (kind == 0) { imported++; leb(&p, next); }
       else if (kind == 3) p += 2;
       else { if (kind == 1 || kind == 4) p++; if (kind == 4) leb(&p, next); else { int flags = p < next ? *p++ : 0; leb(&p, next); if (flags & 1) leb(&p, next); } }
@@ -571,6 +573,22 @@ static void serve(void) {
     say("X%02x", rsp_from_signal(SIGKILL));
     leave(0);
   }
+  // (Ours: for each frame qWasmCallStack gives, a number that is that frame's as long as it is there, less for a deeper one:
+  // where it is in memory's stack, and among those at one place (functions with no frame of their own) how many are outside
+  // it. A debugger that numbers frames from the outermost would mistake them where the engine shows only the innermost.)
+  else if (is("qOSSysFrames")) {
+    int n = nframes ? nframes : 1;
+    if (n > (int)(sizeof rep - 1) / 16) n = (int)(sizeof rep - 1) / 16;
+    char *to = rep;
+    for (int i = 0; i < n; i++) {
+      // (The outermost, whose bases are not known, are above all that are.)
+      int out = 0;
+      while (out < 255 && i + out + 1 < nframes && frames[i + out + 1].base == frames[i].base) out++;
+      uint64_t at = ((nframes && frames[i].base ? (uint64_t)frames[i].base : 1ULL << 32) << 8) - (unsigned)out;
+      to = hex(to, &at, 8);
+    }
+    put(rep, (size_t)(to - rep));
+  }
   // (Ours: how many stop points the program has, in hex. None: no breakpoint and no step.)
   else if (is("qOSSysStopPoints")) say("%x", stops.count);
   else say(""); // (Not known here.)
@@ -641,6 +659,8 @@ int main(int argc, char **argv) {
     while (get() >= 0) serve();
     leave(0);
   }
+  // (Said before it starts: it would run to its end undebugged.)
+  if (threads) { fprintf(stderr, "debugserver: %s has threads: such a program cannot be debugged, and was not started\n", path); leave(1); }
   if (ptrace(PTRACE_OSSYS_SPAWN, 0, 0, PTRACE_O_OSSYS_STOPS) < 0) { perror("debugserver: ptrace"); leave(1); }
   // (The program has neither: no signal kept back, and SIGPIPE as it comes.)
   sigemptyset(&none); sigemptyset(&pipe_); sigaddset(&pipe_, SIGPIPE);

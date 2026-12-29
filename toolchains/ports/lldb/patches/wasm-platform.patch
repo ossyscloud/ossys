@@ -1,0 +1,48 @@
+--- a/source/Plugins/Platform/WebAssembly/PlatformWasm.cpp	2026-12-29 00:37:56.707371339 +0000
++++ b/source/Plugins/Platform/WebAssembly/PlatformWasm.cpp	2026-12-29 00:38:41.870835808 +0000
+@@ -6,6 +6,9 @@
+ //
+ //===----------------------------------------------------------------------===//
+ 
++#include <poll.h>
++#include <unistd.h>
++
+ #include "Plugins/Platform/WebAssembly/PlatformWasm.h"
+ #include "Plugins/Platform/WebAssembly/PlatformWasmRemoteGDBServer.h"
+ #include "Plugins/Platform/WebAssembly/PlatformWebInspectorWasm.h"
+@@ -123,7 +126,7 @@
+ 
+ llvm::Expected<uint16_t> PlatformWasm::FindFreeTCPPort() {
+   TCPSocket sock(/*should_close=*/true);
+-  Status status = sock.Listen("localhost:0", /*backlog=*/5);
++  Status status = sock.Listen("127.0.0.1:0", /*backlog=*/5);
+   if (status.Fail())
+     return status.takeError();
+   return sock.GetLocalPortNumber();
+@@ -224,7 +227,7 @@
+   process_sp->HijackProcessEvents(launch_info.GetHijackListener());
+ 
+   error = process_sp->ConnectRemote(
+-      llvm::formatv("connect://localhost:{0}", port).str());
++      llvm::formatv("connect://127.0.0.1:{0}", port).str());
+   if (error.Fail()) {
+     // If we know the runtime has exited, that's a better error message than
+     // failing to connect.
+@@ -233,6 +236,17 @@
+           llvm::createStringErrorV(
+               "WebAssembly runtime exited with exit code {0}", **exit_code),
+           error.takeError()));
++    // OSSys: and what the runtime said of it, which is on its terminal.
++    std::string said;
++    char text[1024];
++    const int fd = launch_info.GetPTY().GetPrimaryFileDescriptor();
++    struct pollfd ready = {fd, POLLIN, 0};
++    for (ssize_t n; fd >= 0 && said.size() < 4096 && poll(&ready, 1, 0) > 0 &&
++                    (n = read(fd, text, sizeof text)) > 0;)
++      said.append(text, n);
++    if (!said.empty())
++      error = Status::FromErrorStringWithFormatv(
++          "{0}\n{1}", llvm::StringRef(said).trim(), error.AsCString());
+ 
+     return nullptr;
+   }

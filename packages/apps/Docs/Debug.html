@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>debug: stepping through a C program</title></head>
+<head><meta charset="utf-8"><title>debug and lldb: stepping through a program</title></head>
 <body>
-<h1>debug: stepping through a C program</h1>
+<h1>debug and lldb: stepping through a program</h1>
 <p><a href="Index.html">All help pages</a></p>
 
 <p><b>debug</b> is a small debugger for programs written in C, used from the Terminal. It stops a program at a
@@ -11,7 +11,8 @@ program built with its debugging information:</p>
 <pre>clang -g prog.c -o prog
 debug ./prog its arguments</pre>
 <p>(From a computer, <code>ossys-cc -ossys-debug</code> builds the same; its <code>-g</code> alone is not enough.) A
-program built any other way is still run, and says that it has no lines to stop at.</p>
+program built any other way is still run, and says that it has no lines to stop at. For C++, or for expressions such
+as <code>a + 1</code>, use <a href="#lldb">lldb</a>, a much larger debugger.</p>
 
 <h2 id="session">A session</h2>
 <pre>(debug) break total
@@ -56,6 +57,13 @@ directory.</li>
 <li>Ctrl-C stops a running program where it is and comes back to the prompt.</li>
 </ul>
 
+<h2 id="crash">When a program crashes</h2>
+<p>A program that divides by zero, uses an address outside its memory, or calls itself without end stops at the line
+that did it, in <code>debug</code> and in <code>lldb</code>: the signal is SIGFPE, SIGSEGV or SIGILL, and
+<code>backtrace</code> and <code>print</code> show how it came there. It cannot go on from there:
+<code>continue</code> ends it. Address 0 is ordinary memory in OSSys, so reading through a null pointer does not
+stop a program.</p>
+
 <h2 id="limits">What it does not do</h2>
 <ul>
 <li><code>print</code> does no arithmetic and calls no functions: <code>print a + 1</code> is refused. It cannot
@@ -78,7 +86,26 @@ steps, which are put into a program as it starts. <code>kill</code> or <code>qui
 running. No program may look into another until you allow it: at the Supervisor's prompt type
 <code>*grant /bin/debugserver ossys:kernel/attach</code>, and it then holds for programs started afterwards.</p>
 
-<p>Other debuggers can be used too: <code>debugserver</code>, which <code>debug</code> itself talks to, speaks the
-protocol that LLDB uses for programs of this kind.</p>
+<h2 id="lldb">lldb</h2>
+<p><b>lldb</b> is LLVM's debugger, for C and C++, in every OSSys built with it. The first start fetches it (17
+MB).</p>
+<pre>clang++ -g prog.cpp -o prog
+lldb ./prog
+(lldb) b total
+(lldb) run
+(lldb) bt
+(lldb) frame variable
+(lldb) print count * 2
+(lldb) continue</pre>
+<p><code>b</code> (a name, or <code>file.cpp:20</code>), <code>next</code>, <code>step</code>, <code>finish</code>,
+<code>up</code> and <code>down</code> are as in <code>debug</code>. Strings, vectors and maps are shown by what they
+hold. The up arrow brings back earlier commands, Tab completes, <code>help</code> explains, and <code>quit</code>
+leaves. Arguments for the program follow two dashes: <code>lldb ./prog -- one two</code>.</p>
+<p>It cannot call the program's functions in an expression (<code>print list.size()</code>), and does not debug
+programs with threads. <code>finish</code> does not stop when it leaves a function that the C library called, such
+as <code>qsort</code>'s comparison. To look at a program already running, allow it as above, then type
+<code>/bin/debugserver 4444 --attach 123 &amp;</code> and, in <code>lldb ./prog</code>,
+<code>process connect --plugin wasm connect://127.0.0.1:4444</code>; <code>detach</code> leaves it running.
+Breakpoints set there are never reached.</p>
 </body>
 </html>

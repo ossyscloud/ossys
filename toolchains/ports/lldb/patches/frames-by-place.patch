@@ -1,0 +1,72 @@
+--- a/source/Plugins/Process/wasm/ProcessWasm.cpp	2026-12-29 00:49:03.911419637 +0000
++++ b/source/Plugins/Process/wasm/ProcessWasm.cpp	2026-12-29 00:49:03.928109533 +0000
+@@ -105,9 +105,9 @@
+ }
+ 
+ llvm::Expected<std::vector<lldb::addr_t>>
+-ProcessWasm::GetWasmCallStack(lldb::tid_t tid) {
++ProcessWasm::GetWasmCallStack(lldb::tid_t tid, const char *what) {
+   StreamString packet;
+-  packet.Printf("qWasmCallStack:");
++  packet.Printf("%s:", what);
+   packet.Printf("%" PRIx64, tid);
+ 
+   StringExtractorGDBRemote response;
+--- a/source/Plugins/Process/wasm/ProcessWasm.h	2026-12-29 00:49:03.912142977 +0000
++++ b/source/Plugins/Process/wasm/ProcessWasm.h	2026-12-29 00:49:03.932841311 +0000
+@@ -72,7 +72,7 @@
+                 bool plugin_specified_by_name) override;
+ 
+   /// Retrieve the current call stack from the WebAssembly remote process.
+-  llvm::Expected<std::vector<lldb::addr_t>> GetWasmCallStack(lldb::tid_t tid);
++  llvm::Expected<std::vector<lldb::addr_t>> GetWasmCallStack(lldb::tid_t tid, const char *what = "qWasmCallStack");
+ 
+   /// Query the value of a WebAssembly variable from the WebAssembly
+   /// remote process.
+--- a/source/Plugins/Process/wasm/UnwindWasm.cpp	2026-12-29 00:49:03.912721635 +0000
++++ b/source/Plugins/Process/wasm/UnwindWasm.cpp	2026-12-29 00:49:03.933000761 +0000
+@@ -57,6 +57,15 @@
+   }
+ 
+   m_frames = *call_stack_pcs;
++  // OSSys: Firefox shows only the innermost frames of a deep stack, and a
++  // distance from the outermost shown is then no frame's own.
++  llvm::Expected<std::vector<lldb::addr_t>> places =
++      static_cast<ProcessWasm *>(wasm_thread.GetProcess().get())
++          ->GetWasmCallStack(wasm_thread.GetID(), "qOSSysFrames");
++  if (!places)
++    llvm::consumeError(places.takeError());
++  else if (places->size() == m_frames.size() && !llvm::is_contained(*places, 0))
++    m_places = *places;
+   return m_frames.size();
+ }
+ 
+@@ -76,7 +85,8 @@
+   // fixed as frames are pushed and popped above it, inverted so younger frames
+   // compare lower.
+   const size_t depth_from_outermost = m_frames.size() - 1 - frame_idx;
+-  cfa = kWasmSyntheticCFABase - depth_from_outermost;
++  cfa = m_places.empty() ? kWasmSyntheticCFABase - depth_from_outermost
++                         : m_places[frame_idx];
+   pc = m_frames[frame_idx];
+   return true;
+ }
+--- a/source/Plugins/Process/wasm/UnwindWasm.h	2026-12-29 00:49:03.913405461 +0000
++++ b/source/Plugins/Process/wasm/UnwindWasm.h	2026-12-29 00:49:03.932950897 +0000
+@@ -25,6 +25,7 @@
+ protected:
+   void DoClear() override {
+     m_frames.clear();
++    m_places.clear();
+     m_unwind_complete = false;
+   }
+ 
+@@ -39,6 +40,8 @@
+ 
+ private:
+   std::vector<lldb::addr_t> m_frames;
++  // OSSys: what the stub says tells each frame from the others, if it does.
++  std::vector<lldb::addr_t> m_places;
+   bool m_unwind_complete = false;
+ 
+   UnwindWasm(const UnwindWasm &);

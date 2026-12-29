@@ -9,7 +9,6 @@ import type { DisplayEvent, RawInputKind } from "@ossys/kernel";
 import { strip } from "../../quickjs/tools/strip.ts";
 import { COMMAND, plan } from "../src/stops.ts";
 import { Session } from "./stops-session.ts";
-import { ETC } from "./net-helpers.ts";
 import { bootStack, type Stack } from "./stack.ts";
 import { SharedStack, shutDown } from "../../test-kit/src/index.ts";
 
@@ -1050,7 +1049,7 @@ describe("debug: a line debugger, a client of the stub (programs/system/debug.c;
 
 describe("lldb, LLVM's debugger, on the stub (toolchains/ports/lldb; ADR 0160)", () => {
   const root = new URL("../../../.cache/ports/lldb/root/", import.meta.url);
-  it.skipIf(!existsSync(new URL("usr/bin/lldb", root)))("a session: a breakpoint, the stack, next, step into a call and finish out of it, a frame's variables, an expression, and on to an abort", async () => {
+  it.skipIf(!existsSync(new URL("usr/bin/lldb", root)))("a session: a breakpoint, the stack, next, step into a call and finish out of it, a frame's variables, an expression, and on to an abort; a trap is a stop at its line, in a signal's handler too, with the stack and the variables; a program with threads is refused before it starts", async () => {
     const dir = mkdtempSync(join(tmpdir(), "lldb-"));
     const put = async (path: string, from: string | URL, mode: number) => {
       const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, mode);
@@ -1063,13 +1062,16 @@ describe("lldb, LLVM's debugger, on the stub (toolchains/ports/lldb; ADR 0160)",
         "int main(void) {", "  struct pair p = {3, 1.5};", "  p.a = twice(p.a);", "  p.a += 1;", "  if (p.a == 7) abort();", "  return 0;", "}", ""].join("\n"));
       expect(spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, ["-ossys-debug", "sum.c", "-o", "sum"], { cwd: dir, encoding: "utf8", env: { ...process.env, OSSYS_CC_NOASYNCIFY: "1" } }).stderr).toBe("");
       await put("bin/sum", join(dir, "sum"), 0o755);
+      writeFileSync(join(dir, "traps.c"), ["#include <signal.h>", "#include <string.h>", "static int divide(int a, int b) {", "  int before = a + 1;", "  return a / b + before;", "}",
+        "static void handler(int sig) { divide(sig, 0); }", "int main(int argc, char **argv) {", "  int (*volatile none)(int) = 0;", "  switch (argv[1][0]) {", "  case 'd': return divide(42, argc - 2);",
+        "  case 'u': __builtin_trap();", "  case 'n': return none(1);", "  case 's': return (int)strlen((const char *)0xfffffff0u);", "  case 'h': signal(SIGUSR2, handler); raise(SIGUSR2);", "  }", "  return 0;", "}", ""].join("\n"));
+      expect(spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, ["-ossys-debug", "traps.c", "-o", "traps"], { cwd: dir, encoding: "utf8", env: { ...process.env, OSSYS_CC_NOASYNCIFY: "1" } }).stderr).toBe("");
+      await put("bin/traps", join(dir, "traps"), 0o755);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
     await put("bin/lldb", new URL("usr/bin/lldb", root), 0o755);
     await s.root.createDirAtAsync("etc/lldb", 0o755);
-    // (It speaks to the stub at "localhost", by name.)
-    await put("etc/hosts", ETC["etc/hosts"]!, 0o644);
     await put("etc/lldb/lldbinit", new URL("etc/lldb/lldbinit", root), 0o644);
     const commands = ["b sum.c:9", "run", "bt", "step", "next", "frame variable", "finish", "next", "print p.a * 2 + p.b", "continue"];
     // (After a crash lldb stays at its prompt, even with -b, once it has done what -k says.)
@@ -1082,6 +1084,20 @@ describe("lldb, LLVM's debugger, on the stub (toolchains/ports/lldb; ADR 0160)",
     expect(text).toMatch(/\(int\) n = 3\n\(int\) r = 6\n/);
     expect(text).toContain("(double) 13.5\n");
     expect(text).toContain("(int) 42\n");
+    // Traps: the signal Linux would have sent, the innermost frame of the program's with a line, and 134 from going on.
+    const trap = (what: string, ...more: string[]) => bash(`/bin/lldb -b -o 'process handle -s false SIGUSR2' -o run ${["bt", ...more, "continue", "quit"].map((c) => `-k '${c}'`).join(" ")} /bin/traps -- ${what} 2>&1 | cat`);
+    for (const [what, signal, where] of [["d", "SIGFPE", "divide(a=42, b=0) at traps.c:5"], ["u", "SIGILL", "main(argc=2, argv="], ["n", "SIGSEGV", "main(argc=2, argv="], ["s", "SIGSEGV", "strlen"], ["h", "SIGFPE", "divide(a=12, b=0) at traps.c:5"]] as const) {
+      const said = await trap(what, ...(what === "d" ? ["frame variable"] : []));
+      expect(said, what).toContain(`stop reason = signal ${signal}\n`);
+      expect(/\* frame #0: \S+ traps`(.*)/.exec(said)?.[1], what).toContain(where);
+      expect(said, what).toMatch(/frame #\d+: \S+ traps`main\(argc=2, argv=0x[0-9a-f]+\) at traps\.c:1\d/);
+      expect(said, what).toContain("exited with status = 134");
+      if (what === "d") expect(said).toContain("(int) before = 43\n");
+    }
+    // (And undebugged, a trap is what it was.)
+    expect(await bash("/bin/traps d; echo status $?")).toMatch(/divide by zero[^\n]*\n(.*\n)?status 134\n$/);
+    const threads = await bash("/bin/lldb -b -o run /bin/tlstest 2>&1 | cat");
+    expect(threads).toContain("/bin/tlstest has threads: such a program cannot be debugged, and was not started");
     expect(s.kernel.processes()).toEqual([]);
   }, 60_000);
 });
