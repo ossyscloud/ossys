@@ -147,6 +147,7 @@ Source code page; a recipe missing from it stops that recipe.
     libsm             MIT/X11
     libtiff           libtiff
     libvorbis         BSD-3-Clause
+    libwebp           BSD-3-Clause
     libx11            MIT/X11
     libxau            MIT/X11
     libxaw            MIT/X11

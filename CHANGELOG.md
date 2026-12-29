@@ -8,26 +8,32 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
-- LLDB, a full debugger for C and C++ programs built inside OSSys. It and `debug` now stop where a program crashes.
-- Icons for GIMP and Archives.
-- The BBC Micro is now for the members of the group `bbc`, as MS-DOS programs are for `dos`. Your ROMs and saved states stay where they are. A BBC Micro left running in a session suspended before this version does not come back: start it again.
-- `*ungrant` at the Supervisor's prompt takes away what `*grant` gave.
-- Find offers to search the mounted folders it passed over, and adds what it finds there to the list.
-- Git's side-by-side view keeps old and new at the same width, each scrolling by itself, and shades the part of a line that changed.
-- In Firefox, a program that starts too many threads is told so, where before nothing more could be started in OSSys until some had ended.
-- Player and WebDog have the browser OSSys runs in decode video, where it can: skipping about in a film is quicker. To have OSSys's own decoder always, untick Decode video with the browser's decoder in Configure ▸ System.
-- A video in WebDog whose sound stops before its pictures plays to its end, and the page is told that it ended.
 - Files with holes (parts never written, which take no room) keep them when copied, archived with `tar -S` or kept in a suspended session, and `fallocate` can free a part of a file in /tmp or a memory folder.
 - Node's own test runner: `node --test`, and `node:test` in programs.
 - PIA, an application for Private Internet Access's VPN (Apps ▸ Internet): sign in, choose a region, connect. It is OSSys's own, not made or endorsed by Private Internet Access, and needs the network relay.
 - PIA can take connections in: tick it, and the one port PIA forwards reaches a program of yours that listens on it. Off unless you tick it.
 - Freeciv, a turn-based game of building an empire, against computer players or other people (Apps ▸ Games). Join Game reaches a server elsewhere, through the network relay; `freeciv-host` in the Terminal runs a game that others can join, with a password.
+- Open Annihilation, an engine for Total Annihilation, with your own game data (Apps ▸ Games).
 - Geany, Mousepad, AbiWord, Gnumeric, Claws Mail, LibreOffice, GIMP and Inkscape open and save files with OSSys's own file chooser, their own choices (an encoding, a file format) on it. Where a program's dialog has more than it can show, More options... brings that dialog up.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
 
-## 1.5 (28 December 2026)
+## 1.5 (28 to 29 December 2026)
+
+### 1.5.2 (29 December 2026)
+
+- LLDB, a full debugger for C and C++ programs built inside OSSys. It and `debug` now stop where a program crashes.
+- Icons for GIMP and Archives.
+- GIMP opens and exports WebP pictures.
+- Player and WebDog have the browser OSSys runs in decode video, where it can: skipping about in a film is quicker. To have OSSys's own decoder always, untick Decode video with the browser's decoder in Configure ▸ System.
+- A video in WebDog whose sound stops before its pictures plays to its end, and the page is told that it ended.
+- The BBC Micro is now for the members of the group `bbc`, as MS-DOS programs are for `dos`. Your ROMs and saved states stay where they are. A BBC Micro left running in a session suspended before this version does not come back: start it again.
+- `*ungrant` at the Supervisor's prompt takes away what `*grant` gave.
+- Find offers to search the mounted folders it passed over, and adds what it finds there to the list.
+- Git's side-by-side view keeps old and new at the same width, each scrolling by itself, and shades the part of a line that changed.
+- `rm -r`, `find`, `du` and `grep -r` no longer stop with "Operation not permitted" in directories more than a few levels deep.
+- In Firefox, a program that starts too many threads is told so, where before nothing more could be started in OSSys until some had ended.
 
 ### 1.5.1 (29 December 2026)
 

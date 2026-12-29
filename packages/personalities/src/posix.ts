@@ -4495,6 +4495,15 @@ export class Posix {
     if (!entry) return -E.BADF;
     // (A socket or the sound device is no directory: its object has no methods of one.)
     if (entry.file.sock || entry.file.dsp || entry.file.unix) return -E.NOTDIR;
+    if (entry.file.path !== null && !entry.file.virtual && path.includes("..") && /(?:^|\/)\.\.(?:\/|$)/.test(path)) {
+      // The filing system's handle refuses a ".." that leads out of its directory, so the path is given from the root, after
+      // where the directory really is (find, du, rm -r and grep -r climb back so from a tree deeper than a few levels).
+      const real = optionalCall(() => entry.file.desc.realPathAt("./"), () => err("nosys" as FsErrno));
+      if (real.ok) {
+        const full = walkPath(real.value, path);
+        return { dir: this.#o.root, rel: full, abs: resolvePath(real.value, path), full };
+      }
+    }
     const abs = entry.file.path === null ? null : resolvePath(entry.file.path, path);
     return { dir: entry.file.desc, rel: path || ".", abs, full: entry.file.path === null ? null : walkPath(entry.file.path, path) };
   }

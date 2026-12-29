@@ -190,6 +190,12 @@ test("SDL 3: a window, both renderers, keys, text, the mouse, sizes, a tone, and
       await expect.poll(size).not.toBe("160x120");
       await page.keyboard.press("f");
       await expect.poll(size).toBe("160x120");
+      // A message box is one of the desktop's own.
+      await page.keyboard.press("m");
+      const box = page.locator(".window").filter({ hasText: "Which of the two?" });
+      await box.locator('button:text-is("Seven")').click();
+      await expect(box).toHaveCount(0);
+      await win.locator(".titlebar .title").click();
     }
     await page.keyboard.press("s");
     await expect.poll(size).toBe("200x150");
@@ -211,7 +217,7 @@ test("SDL 3: a window, both renderers, keys, text, the mouse, sizes, a tone, and
     expect(said).toContain(`renderer ${renderer}\nread 255,128,0\n`);
     const heard = said.split("\n");
     const order = ["press 1 at 30,40", "release 1 at 30,40", "down Left Shift +shift", "down A +shift", "text A", "up A +shift",
-      ...(renderer === "software" ? ["down Q +ctrl", "press 3 at 6,8", "wheel down", "clipboard from SDL 3", "pointer 1", "tone done", "relative 1", "fullscreen 1"] : []),
+      ...(renderer === "software" ? ["down Q +ctrl", "press 3 at 6,8", "wheel down", "clipboard from SDL 3", "pointer 1", "tone done", "relative 1", "fullscreen 1", "box 7"] : []),
       "size 1", "resized 200x150", `resized ${now}`, "close", "quit", "PASS"].map((l) => [l, heard.indexOf(l)] as const);
     expect(order.filter(([, i]) => i < 0)).toEqual([]);
     expect(order.map(([, i]) => i)).toEqual(order.map(([, i]) => i).sort((a, b) => a - b));

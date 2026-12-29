@@ -207,6 +207,12 @@ describe("the personality sweep, as bash and coreutils see it", () => {
     expect(await bash("cd /tmp && mkdir -p tp/d && echo y > tp/d/f && chmod 555 tp/d && tar -cf tp.tar -C tp d && mkdir tx && tar -xpf tp.tar -C tx; echo tar=$?; stat -c %a tx/d; cat tx/d/f; touch tx/d/new 2>&1; chmod 755 tp/d tx/d; rm -rf tx tp tp.tar")).toBe("tar=0\n555\ny\ntouch: cannot touch 'tx/d/new': Permission denied\n");
   }, 30_000);
 
+  it("climbs back by \"..\" from an open directory: find, du, grep -r and rm -r in a deep tree, and from one opened through a link", async () => {
+    expect(await bash("cd /tmp && mkdir -p dt/1/2/3/4/5/6/7/8 dt/1/b/c && echo deep > dt/1/2/3/4/5/6/7/8/f && find dt | wc -l; du dt | wc -l; grep -r deep dt; rm -r dt; echo rm=$?; ls -d dt 2>&1 | wc -l"))
+      .toBe("12\n11\ndt/1/2/3/4/5/6/7/8/f:deep\nrm=0\n1\n");
+    expect(await bash("mkdir -p /tmp/ld/real/1/2/3/4/5/6/7/8 && ln -s real /tmp/ld/l && find -L /tmp/ld/l | wc -l; echo find=$?; rm -r /tmp/ld; echo rm=$?")).toBe("9\nfind=0\nrm=0\n");
+  });
+
   it("tail -f follows a growing file by inotify", async () => {
     // With -s 1000 a tail that polled would look again only after 1000 seconds: the lines arrive because it is woken.
     expect(await bash("cd /tmp && echo a > tf.log && { tail -s 1000 -f tf.log > tf.out 2>&1 & } ; t=$!; for i in 1 2; do sleep 0.3; echo l$i >> tf.log; for n in $(seq 50); do grep -q l$i tf.out && break; sleep 0.1; done; done; kill $t; cat tf.out; rm tf.log tf.out")).toBe("a\nl1\nl2\n");

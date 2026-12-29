@@ -254,6 +254,10 @@ int main(void) {
   char *lp = malloc(5000); memset(lp, 'a', 4999); lp[4999] = 0; for (int i = 100; i < 4999; i += 100) lp[i] = '/';
   r = open(lp, O_RDONLY); PROBE("ENAMETOOLONG-path", r < 0 && errno == ENAMETOOLONG, "errno %d", errno);
   r = stat("/tmp/sw/../sw/./plain", &st); PROBE("dot-dotdot", r == 0, "errno %d", errno);
+  { struct stat up; int d = open("/tmp/sw", O_RDONLY | O_DIRECTORY), u = openat(d, "..", O_RDONLY | O_DIRECTORY);
+    PROBE("openat-dotdot-from-a-directory", u >= 0 && fstat(u, &up) == 0 && stat("/tmp", &st) == 0 && up.st_ino == st.st_ino, "fd %d errno %d", u, errno);
+    if (u >= 0) close(u);
+    close(d); }
   r = stat("/..", &st); PROBE("root-dotdot-is-root", r == 0, "errno %d", errno);
   r = stat("/tmp//sw///plain", &st); PROBE("double-slashes", r == 0, "errno %d", errno);
   char rp[PATH_MAX]; 
