@@ -11,6 +11,6 @@ x_need libICE.a
 src="$(fetch https://www.x.org/releases/individual/lib/libSM-1.2.6.tar.gz 166b4b50d606cdd83f1ddc61b5b9162600034f848b3e32ccbb0e63536b7d6cdd)"
 cd "$src"
 x_library --disable-docs --disable-ipv6 --disable-tcp-transport --enable-unix-transport --without-libuuid
-[ -f "$ports/dev/lib/libSM.a" ]
-mark_built libsm
-echo "port: libSM 1.2.6"
+[ -f "$xdev/lib/libSM.a" ]
+x_mark_built libsm
+echo "port: libSM 1.2.6${xflavour:+ (threads)}"
