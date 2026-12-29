@@ -12,11 +12,18 @@ games) are not expected to be usable. iPhones and iPads have not been tried.</p>
 <h2 id="fingers">What a finger does</h2>
 <ul>
 <li><b>Tap</b> is a click. <b>Tap twice</b> to open a file or an application.</li>
-<li><b>Hold</b> is the menu button: hold on a file, in a window or on an icon of the icon bar. An entry with an arrow
-opens what it leads to beneath it. Tap beside the menu to put it away.</li>
-<li><b>Drag</b> scrolls a viewer, a page or the Terminal. To move files, use <b>Cut</b> or <b>Copy</b> in the Filer's
-menu, and <b>Paste</b> where they are to go.</li>
+<li><b>Hold</b> is the menu button: hold on a file, in a window or on an icon of the icon bar until a ring shows round your
+finger, then lift it. An entry with an arrow opens what it leads to beneath it. Tap beside the menu to put it away.</li>
+<li><b>Drag</b> scrolls a viewer, a page, the Terminal, and programs such as WebDog. In Paint and Draw it draws.</li>
+<li><b>Hold, then drag</b> is a drag with the mouse's button down. In a viewer it moves a file into a directory you can see
+there, or, from between the icons, draws a box round several. In Edit and the Terminal it selects text; then hold again for
+the menu, to copy it. In Edit a hold alone selects the word under your finger.</li>
+<li><b>Two fingers</b> scroll a window that is drawn in, such as Paint's.</li>
 </ul>
+<p>To put files in a directory elsewhere, use <b>Cut</b> or <b>Copy</b> in the Filer's menu, and <b>Paste</b> there.</p>
+<p>Some programs, games above all, need the button held down as soon as you touch. Tap the ring in the window's title bar
+(<b>Direct touch</b>, there once you have touched the window): a finger is then the mouse's button, nothing more, until you
+tap it again.</p>
 
 <h2 id="windows">Windows</h2>
 <p>Each window fills the screen above the icon bar. The button with two squares in its title bar lists the windows that
@@ -25,7 +32,8 @@ there are more icons on the icon bar than fit, drag along it.</p>
 
 <h2 id="typing">Typing</h2>
 <p>The phone's keyboard comes when you tap text: in the Terminal, in Edit or in a field. The Terminal and Edit have a
-row of keys the phone's keyboard lacks: <b>Esc</b>, <b>Tab</b>, <b>Ctrl</b> and the arrows. Tap <b>Ctrl</b> and then a
+row of keys the phone's keyboard lacks: <b>Esc</b>, <b>Tab</b>, <b>Ctrl</b> and the arrows, and <code>|</code>, <code>/</code> and <code>-</code>
+where the screen is wide enough (with the phone on its side it always is). Tap <b>Ctrl</b> and then a
 letter (Ctrl, then <code>c</code>, stops a program); tap it twice to keep it down, and once more to let it go. Hold an
 arrow to repeat it. To paste, use the menu.</p>
 
@@ -34,10 +42,20 @@ arrow to repeat it. To paste, use the menu.</p>
 only in memory is then lost. So:</p>
 <ul>
 <li>keep your home folder somewhere lasting: see <a href="Storage.html">Storage</a>;</li>
-<li>save your work before turning to something else, and do not count on programs going on meanwhile.</li>
+<li>save your work before turning to something else, and do not count on programs going on meanwhile;</li>
+<li>if your home folder is kept in your storage, you can have OSSys keep the whole session as you leave it: in Configure's
+<b>Checkpointing</b> section, set <b>Checkpoint every</b> to <b>Only as a phone leaves it</b>. The next start then offers
+the session, as "Automatic". It is off unless you choose it, because each time you leave, what has changed is sent over
+whatever network the phone has.</li>
 </ul>
+<p>If the phone did end OSSys, the next start says so.</p>
 <p>After you have touched the screen OSSys asks before Back or a reload ends the session, unless you have set
 <b>Ask before leaving the page</b> yourself in Configure's System section.</p>
+
+<h2 id="home-screen">On the home screen</h2>
+<p>In Chrome's menu, choose <b>Add to Home screen</b> or <b>Install app</b>. OSSys then opens from its own icon, without
+the browser's address bar, which leaves more room. It is the same OSSys, with the same storage, and only one of the two,
+the icon's or a tab, runs at a time.</p>
 
 <h2 id="memory">If a program will not start</h2>
 <p>Python and some other programs share a large memory between their threads. If a program says that the browser cannot

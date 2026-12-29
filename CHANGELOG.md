@@ -23,10 +23,15 @@ Not yet released. This section is not shown on the public page.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
-- First support for phones: windows fill the screen one at a time, a finger scrolls the Terminal, and a row of keys gives it and Edit Esc, Tab, Ctrl and arrows. Title bars and menus are larger wherever the main pointer is a finger. See "OSSys on a phone" in Apps ▸ Docs.
+- First support for phones: windows fill the screen one at a time, a finger scrolls the Terminal, and a row of keys gives it and Edit Esc, Tab, Ctrl and arrows. Title bars and menus are larger wherever the main pointer is a finger. Hold for the menu, in every window; hold, then drag to move files or select text; a drag scrolls WebDog too. OSSys can go on the home screen, can keep your session as you leave it (Configure ▸ Checkpointing), and says so at the next start if the phone ended it. See "OSSys on a phone" in Apps ▸ Docs.
+- A browser closed at the very end of a checkpoint no longer spoils the session kept in Dropbox or other cloud storage.
+- An urgent notification stays until you click it.
 - Programs you confine in Configure ▸ System are held more tightly. They no longer change any name in /home that begins with a dot, or an application's `!Boot`; take the keyboard from your shell in a Terminal; reach other programs' UDP on this machine; or read the system's log. As before, nothing is confined unless you tick it.
 - Confined Linux programs have a home of their own, /home/linux/home, for their settings. What apt installed runs at the prompt by name, confined. Settings they made in /home before are not moved: copy what you want to keep.
 - A help page says what confining a program does, and what it does not: it can still read and change your files in /home, and use the network.
+- Videos in WebDog no longer stay blank where the network relay allows few connections.
+- WebDog shows a page while it is still loading, in place of a white window.
+- YouTube's own pages work in WebDog, signed out: the home page, searching, channels, and a video's page with its description, comments and the list of others, with YouTube's embedded player in it. The page with the player alone is still there (`video_player_page` in WebDog's choices opens videos in it).
 
 ## 1.5 (28 to 29 December 2026)
 

@@ -277,6 +277,7 @@ void session_suspend(void);
 double session_due(void);
 void session_tick(void);
 void session_every(void);
+void session_away(void);
 const char *session_checkpoint(const char *name);
 
 /* ---- Menus ----------------------------------------------------------------------------------------- */

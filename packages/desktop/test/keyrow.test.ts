@@ -9,6 +9,7 @@ describe("the row of keys", () => {
   it("sends a terminal's codes, the arrows' in the mode the program asked for and with Ctrl", () => {
     expect(keyBytes("Escape")).toBe("\x1b");
     expect(keyBytes("Tab", true)).toBe("\t");
+    expect(keyBytes("|", true)).toBe("|");
     expect((["ArrowUp", "ArrowDown", "ArrowRight", "ArrowLeft"] as const).map((k) => keyBytes(k))).toEqual(["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"]);
     expect(keyBytes("ArrowUp", false, true)).toBe("\x1bOA");
     expect(keyBytes("ArrowLeft", true, true)).toBe("\x1b[1;5D");

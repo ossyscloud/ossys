@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
 import { boot, sh, textOf } from "../../packages/test-kit/src/e2e.ts";
 
 // OSSys on a phone (ADR 0168), as Chromium makes believe: a phone's size, and touch as the main pointer. It has no
@@ -9,15 +10,20 @@ const SIZE = { width: 360, height: 740 };
 test.skip(({ browserName }) => browserName !== "chromium");
 test.use({ viewport: SIZE, hasTouch: true, isMobile: true });
 
-/** One finger down at the first place, through the others, and up. */
-async function drag(page: Page, places: [x: number, y: number][]) {
+type Place = [x: number, y: number];
+/** One finger down at the first place, held there so long, through the others, and up. */
+async function drag(page: Page, places: Place[], hold = 0) {
   const cdp = await page.context().newCDPSession(page);
   const at = ([x, y]: [number, number]) => [{ x, y }];
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(places[0]!) });
+  if (hold) await page.waitForTimeout(hold);
   for (const place of places.slice(1)) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(place) });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await cdp.detach();
 }
+/** From one place to another in ten steps. */
+const along = ([ax, ay]: Place, [bx, by]: Place): Place[] => Array.from({ length: 11 }, (_, i) => [ax + (bx - ax) * i / 10, ay + (by - ay) * i / 10]);
+const HELD = 700;
 /** A word as a phone's keyboard composes it: each its letters so far; `end` puts it in place. */
 async function compose(page: Page, words: string[], end = true) {
   const cdp = await page.context().newCDPSession(page);
@@ -49,19 +55,6 @@ test("a phone: one window at a time, the switcher, the Terminal with its row of 
   expect(await apps.boundingBox()).toEqual(await room.boundingBox());
   expect((await apps.locator(".titlebar").boundingBox())!.height).toBeGreaterThanOrEqual(36);
   await expect(page.locator("#keyrow")).toBeHidden();
-
-  // A drag between its icons that the browser takes leaves nothing behind: no box, nothing chosen, now or at the next move.
-  const box = (await apps.locator(".content").boundingBox())!;
-  await apps.locator(".content").evaluate((el, at) => {
-    const send = (target: EventTarget, type: string, x: number, y: number) => target.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: "touch", isPrimary: true, bubbles: true, clientX: x, clientY: y }));
-    send(el, "pointerdown", at.x + 2, at.y + 2);
-    send(window, "pointermove", at.x + 200, at.y + 200);
-    (window as unknown as { banded: number }).banded = el.querySelectorAll(".rubber-band").length;
-    send(window, "pointercancel", at.x + 200, at.y + 200);
-    send(window, "pointermove", at.x + 250, at.y + 250);
-  }, box);
-  expect(await page.evaluate(() => (window as unknown as { banded: number }).banded)).toBe(1);
-  await expect(apps.locator(".rubber-band, .item.selected")).toHaveCount(0);
 
   // The menu by a long press: entries for a finger, and what one leads to opened within it, all on the screen.
   await apps.locator(".item").first().dispatchEvent("contextmenu", { clientX: 300, clientY: 300, button: 2 });
@@ -150,4 +143,142 @@ test("a phone: one window at a time, the switcher, the Terminal with its row of 
   await rows.nth(1).locator(".switch-close").tap();
   await expect(term).toHaveCount(0);
   await expect(rows).toHaveCount(1);
+});
+
+test("a finger's holds and drags: files moved, text selected, menus, and what a drawn window and an X window hear", async ({ page }) => {
+  test.setTimeout(150_000);
+  await boot(page);
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').tap();
+  const term = page.locator('.window[data-kind="terminal"]:not([hidden])');
+  await expect(textOf(term)).toHaveText(/\$ $/, { timeout: 20_000 });
+  await term.locator(".content").tap();
+  // (Room for no more keys at this width; the keys of a keyboard's second page come when the phone is turned.)
+  const bar = page.locator('#keyrow [data-key="|"]');
+  await expect(bar).toBeHidden();
+  await sh(page, term, "mkdir -p ~/held/dir; cd ~/held; touch a; for i in $(seq 60); do echo > f$i; done; printf 'hello wide world\\nsecond line\\n' > words; echo ok");
+  // (What Configure shows of the question before leaving, never set: it is asked, as a finger has pressed.)
+  expect(await sh(page, term, "python3 -c 'import ossys.wimp as w; print(w.get_option(\"theme.ask-leaving\"))'")).toMatch(/^on\s*$/);
+  await sh(page, term, "filer open ~/held; echo ok");
+  const viewer = page.locator('.window[data-kind="icons"]'), content = viewer.locator(".content"), menu = page.locator(".menu");
+  const item = (name: string) => viewer.locator(".item").filter({ has: page.locator(`span:text-is("${name}")`) });
+  const middle = async (of: ReturnType<typeof item>): Promise<Place> => { const b = (await of.boundingBox())!; return [b.x + b.width / 2, b.y + b.height / 2]; };
+  await expect(item("a")).toBeVisible();
+
+  // A drag at once is the browser's: it scrolls, and leaves nothing chosen and nothing drawn.
+  await drag(page, along([150, 480], [150, 220]));
+  await expect.poll(() => content.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  await expect(viewer.locator(".rubber-band, .item.selected")).toHaveCount(0);
+  // (The browser's fling goes on for a while.)
+  await expect.poll(() => content.evaluate(async (el) => { el.scrollTop = 0; await new Promise((r) => setTimeout(r, 200)); return el.scrollTop; })).toBe(0);
+  // Held first, it moves a file into a directory; and held and lifted, it has the menu, which lifting does not choose from.
+  await drag(page, along(await middle(item("a")), await middle(item("dir"))), HELD);
+  await expect(item("a")).toHaveCount(0);
+  await expect(menu).toHaveCount(0);
+  await drag(page, [await middle(item("dir"))], HELD);
+  await expect(menu).toBeVisible();
+  await expect(item("dir")).toHaveClass(/selected/);
+  await page.touchscreen.tap(SIZE.width - 4, 60);
+  await expect(menu).toHaveCount(0);
+
+  // Edit: the word held is selected, for the menu; dragged on, more is.
+  await item("words").scrollIntoViewIfNeeded();
+  await item("words").dblclick();
+  const area = page.locator('.window[data-kind="text"] textarea').first();
+  await expect(area).toHaveValue(/second line/);
+  const text = (await area.boundingBox())!, chosen = () => area.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd));
+  await drag(page, [[text.x + 60, text.y + 10]], HELD);
+  await expect.poll(chosen).toBe("wide");
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await drag(page, along([text.x + 60, text.y + 10], [text.x + 120, text.y + 10]), HELD);
+  await expect.poll(chosen).toMatch(/^wide wor/);
+  await expect(menu).toHaveCount(0);
+
+  // An X window hears a mouse: a click as the finger lifts, the menu button for a hold, the wheel for a drag, and a drag for one
+  // held first; two taps near each other are in one place; with Direct touch a drag is a drag.
+  const toTerminal = async () => {
+    await page.locator(".window.focused .titlebar .windows").tap();
+    await page.locator("#switcher .switch-row", { hasText: "Terminal" }).tap();
+    await term.locator(".content").tap();
+  };
+  await toTerminal();
+  await page.keyboard.type("xev -event button -event mouse > ~/heard 2>&1 &");
+  await page.keyboard.press("Enter");
+  const x = page.locator('.window[data-kind="canvas"]').last();
+  await expect(x).toBeVisible({ timeout: 60_000 });
+  await expect(x).toHaveClass(/focused/);
+  await drag(page, [[60, 100]]);
+  await drag(page, [[60, 160]], HELD);
+  await drag(page, along([100, 500], [100, 250]));
+  await drag(page, along([100, 300], [150, 300]), HELD);
+  await drag(page, [[100, 400]]);
+  await drag(page, [[112, 408]]);
+  await x.locator(".direct").tap();
+  await drag(page, along([200, 300], [200, 500]));
+  await toTerminal();
+  expect((await sh(page, term, "grep -A2 ^ButtonPress ~/heard | grep -o 'button .' | cut -c8 | tr -d '\\n' | tr -s 5; echo")).trim()).toBe("1351111");
+});
+
+test("a phone that ended OSSys: the next start says so, and the page can go on the home screen", async ({ page }) => {
+  test.setTimeout(90_000);
+  const note = () => page.evaluate(() => JSON.parse(localStorage.getItem("ossys-running") ?? "null") as { away: boolean } | null);
+  // (As a session put away and never heard of again leaves it.)
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("once")) return;
+    sessionStorage.setItem("once", "1");
+    localStorage.setItem("ossys-running", JSON.stringify({ id: "other", at: Date.now() - 60_000, away: true, home: "" }));
+  });
+  await boot(page);
+  const said = page.locator(".notice", { hasText: "Your phone ended OSSys" });
+  await expect(said).toContainText("in memory");
+  await page.waitForTimeout(1000);
+  await said.tap();
+  await expect(said).toHaveCount(0);
+  expect(await page.evaluate(async () => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!, answer = await fetch(link.href);
+    return [answer.headers.get("content-type"), ((await answer.json()) as { display: string }).display];
+  })).toEqual(["application/manifest+json", "standalone"]);
+  expect(await note()).toMatchObject({ away: false });
+  // A reload is no such end: nothing is said after it.
+  await boot(page);
+  await expect(page.locator("#iconbar .icon").first()).toBeVisible();
+  await expect(said).toHaveCount(0);
+});
+
+test("a phone that leaves OSSys: the session is kept if the user has chosen it, and not otherwise", async ({ page }) => {
+  test.setTimeout(120_000);
+  const dropbox = new FakeDropbox();
+  const server = await dropbox.listen(4196);
+  try {
+    const at = "http://localhost:4196";
+    await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
+    await boot(page);
+    const connect = page.locator(".window.ask-open");
+    await expect(connect).toContainText("Connect this browser to it?", { timeout: 30_000 });
+    const popup = page.waitForEvent("popup");
+    await connect.locator("button", { hasText: "Connect" }).tap();
+    await popup;
+    await expect.poll(() => dropbox.text("/!Boot/Choices/Desktop.json") ?? null, { timeout: 30_000 }).toMatch(/^\{/);
+    await page.locator('#iconbar .icon[data-icon-name="Terminal"]').tap();
+    const term = page.locator('.window[data-kind="terminal"]');
+    await expect(textOf(term)).toHaveText(/\$ $/, { timeout: 20_000 });
+    await term.locator(".content").tap();
+    // (Out of sight, as the page is told of it; a phone's own freeze is not to be had here.)
+    const seen = (state: string) => page.evaluate((state) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+    const option = (set: string) => sh(page, term, `python3 -c "from ossys import wimp; ${set}print(wimp.get_option('system.away'))"`);
+    const kept = () => dropbox.text("/!Boot/snapshots/Automatic/session.json") ?? "";
+    await seen("hidden");
+    await expect.poll(() => option("")).toContain("on");
+    await page.waitForTimeout(3000);
+    expect(kept()).toBe("");
+    await seen("visible");
+    expect(await option("wimp.set_option('sessions.checkpoint', 'away'); ")).toContain("off");
+    await seen("hidden");
+    await expect.poll(kept, { timeout: 60_000 }).toContain('"name":"Automatic"');
+  } finally {
+    server.close();
+  }
 });

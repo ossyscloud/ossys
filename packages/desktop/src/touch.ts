@@ -4,11 +4,13 @@
 //    bars and menus), `data-small` (and the screen a phone's: one window at a time, filling the room), `data-keyboard`
 //    (the on-screen keyboard is up), `data-keys` (the row of keys is shown);
 //  - lets the on-screen keyboard come only when text is tapped;
-//  - has a finger scroll a terminal, and the row of keys (keyrow.ts) type into the Terminal and Edit.
+//  - has a finger scroll a terminal, and the row of keys (keyrow.ts) type into the Terminal and Edit;
+//  - makes of a finger's press what a mouse would have done: gestures.ts (ADR 0173).
 // Nothing here is stored: it is what this device is, not a choice, and the user's choices may be shared with a computer.
 // What it goes by of a phone was seen on one (docs/touch-study.md, "What the phone said"): the numbers below are where to change it.
 import type { TerminalView } from "./console.ts";
 import { element } from "./dom.ts";
+import { Gestures } from "./gestures.ts";
 import { ctrlBytes, keyBytes, KeyRow, typedKeys, type RowKey } from "./keyrow.ts";
 
 /** The main pointer is a finger. */
@@ -19,6 +21,8 @@ const PHONE_UNDER = 600;
 const KEYBOARD_LEAST = 150;
 /** The browser's bar and the keyboard come and go in a dozen steps: the desktop is laid out anew this long after the last. */
 const SETTLED_MS = 150;
+/** The keys a phone's keyboard has only on a second page (| / -) are on the row where each key of it is still this wide. */
+const KEY_LEAST = 42;
 /** What stands in a terminal's field, for Backspace to have something to take: with an empty one a keyboard says nothing. */
 const FILLED = " ".repeat(32);
 /** Fields the on-screen keyboard is for. */
@@ -41,6 +45,9 @@ export interface TouchHost {
   windows(): Iterable<HTMLElement>;
   resized(window: HTMLElement): void;
   switcher(): void;
+  /** Whether a finger's drag scrolls in a canvas window (WebDog, X, SDL), not draws in it (Paint); and the menu shown, if any, put away. */
+  scrolls(window: HTMLElement): boolean;
+  closeMenu(): void;
 }
 
 export class Touch {
@@ -48,6 +55,9 @@ export class Touch {
   small = false;
   readonly #host: TouchHost;
   readonly #coarse = matchMedia(COARSE);
+  readonly #gestures: Gestures;
+  /** Ends a finger's scrolling of a terminal, while there is any. */
+  #scrolled: (() => void) | null = null;
   readonly #keys = new KeyRow((key, ctrl) => this.#pressed(key, ctrl), (held) => this.#held(held));
   /** Where the letter after the row's Ctrl is written, so that none is left in the window's own field; and what it held last. */
   readonly #letters = element("input", "", { id: "keyrow-letters", type: "text", tabindex: "-1", "aria-label": "Control and a letter" });
@@ -94,11 +104,17 @@ export class Touch {
     const settle = () => { clearTimeout(this.#settling); this.#settling = setTimeout(() => this.#measure(), SETTLED_MS); };
     window.addEventListener("resize", settle);
     window.visualViewport?.addEventListener("resize", settle);
-    window.addEventListener("pointerdown", (event) => { this.#finger = event.pointerType !== "mouse"; }, true);
+    window.addEventListener("pointerdown", (event) => { if (event.isTrusted) this.#finger = event.pointerType !== "mouse"; }, true);
+    this.#gestures = new Gestures({
+      root, scale: host.scale, small: () => this.small, scrolls: host.scrolls,
+      held: () => this.#scrolled?.(),
+      // (The emulator puts its selection in the field for its menu: it is made as new.)
+      asked: (window) => { const area = window.dataset.kind === "terminal" ? this.#fieldOf(window) : null; if (area) setTimeout(() => this.#fill(area)); },
+    });
     // A tap on text brings the keyboard. (A tap is a mousedown and a click once the finger lifts, which neither a scroll
     // nor a long press gives; where the page took the press for its own, only the click comes.)
     for (const type of ["mousedown", "click"]) root.addEventListener(type, (event) => {
-      if (!this.#finger || (event as MouseEvent).button !== 0) return;
+      if (!this.#finger || !event.isTrusted || (event as MouseEvent).button !== 0) return;
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>(TYPED_IN) ?? target.closest(".window > .content")?.querySelector<HTMLElement>(".xterm-helper-textarea, textarea.raw-text");
       if (field) this.#type(field, field === target);
@@ -125,6 +141,9 @@ export class Touch {
     this.#measure();
   }
 
+  /** Whether a press among a viewer's icons is to wait until it has been held (gestures.ts). */
+  waits(event: PointerEvent): boolean { return this.#gestures.waits(event); }
+
   /** What kind of screen this is now, and whether the on-screen keyboard is up. */
   #measure(): void {
     const { root } = this.#host, view = window.visualViewport;
@@ -133,8 +152,14 @@ export class Touch {
     const { clientWidth: wide, clientHeight: high } = document.documentElement;
     // (What is seen, less any zoom of the user's: a browser that lays the keyboard over the page makes only this smaller.)
     const seen = view ? Math.min(high, Math.round(view.height * view.scale)) : high;
-    if (wide !== this.#wide) { this.#wide = wide; this.#tall = 0; }
-    this.#tall = Math.max(this.#tall, seen);
+    if (wide !== this.#wide) {
+      if (this.#wide) this.#turned();
+      this.#wide = wide;
+      this.#tall = 0;
+      this.#keys.more(wide >= KEY_LEAST * this.#keys.count);
+    }
+    // (Its own height too: turned with the keyboard up, it has never been seen whole.)
+    this.#tall = Math.max(this.#tall, high);
     const coarse = this.#coarse.matches;
     const small = coarse && Math.min(this.#wide, this.#tall) < PHONE_UNDER;
     const keyboard = coarse && this.#tall - seen >= KEYBOARD_LEAST;
@@ -156,6 +181,12 @@ export class Touch {
       for (const window of this.#host.windows()) if (small) this.framed(window); else requestAnimationFrame(() => this.#host.resized(window));
     }
     this.#row();
+  }
+
+  /** The phone was turned: a menu is not where it was asked for, and a form's height was for the other way up. */
+  #turned(): void {
+    this.#host.closeMenu();
+    if (this.small) for (const window of this.#host.windows()) if (window.dataset.kind === "form") Object.assign(window.querySelector<HTMLElement>(":scope > .content")!.style, { maxHeight: "", overflowY: "" });
   }
 
   /** A window was made (or the screen became a phone's): the tool that shows the window switcher, and its size watched. */
@@ -303,15 +334,13 @@ export class Touch {
     };
     const end = (event: PointerEvent) => {
       if (event.pointerId !== down.pointerId) return;
+      this.#scrolled = null;
       globalThis.removeEventListener("pointermove", move, true);
       globalThis.removeEventListener("pointerup", end, true);
       globalThis.removeEventListener("pointercancel", end, true);
-      globalThis.removeEventListener("contextmenu", held, true);
     };
-    // (Held, it has the menu, and goes on moving: not to scroll then. The emulator puts its selection in the field, which is
-    // made as new.)
-    const held = () => { end(down); const area = this.#fieldOf(window); if (area) setTimeout(() => this.#fill(area)); };
-    globalThis.addEventListener("contextmenu", held, true);
+    // (Held, it selects, or asks for the menu, and scrolls no more.)
+    this.#scrolled = () => end(down);
     globalThis.addEventListener("pointermove", move, true);
     globalThis.addEventListener("pointerup", end, true);
     globalThis.addEventListener("pointercancel", end, true);
@@ -333,7 +362,7 @@ export class Touch {
 
   /** A key of the row in a text window. */
   #edit(area: HTMLTextAreaElement, key: RowKey, ctrl: boolean): void {
-    if (key === "Tab") document.execCommand("insertText", false, "\t");
+    if (key === "Tab" || key.length === 1) document.execCommand("insertText", false, key === "Tab" ? "\t" : key);
     else if (key === "Escape") area.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }));
     else {
       const down = key === "ArrowDown", across = key === "ArrowLeft" || key === "ArrowRight";

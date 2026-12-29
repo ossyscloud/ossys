@@ -620,8 +620,8 @@ def apply(section, values, only=None, live=False):
         if name in shown_values and (only is None or name == only) and not (live and name in section["at_set"]):
             value = shown_values[name]
             value = next((v for s, v in pairs(choices) if s == value), value) if choices else value
-            if default.startswith("@style.") and not wimp.get_option("stored." + name) and value == wimp.get_option(default[1:]):
-                # (Never set, and shown as the theme's style has it: left unset, to follow the theme chosen.)
+            if (default.startswith("@style.") or default == "@theme.ask-leaving") and not wimp.get_option("stored." + name) and value == wimp.get_option(default[1:]):
+                # (Never set, and shown as the theme's style has it, or as this device does: left unset, to follow the theme chosen, or each device.)
                 continue
             # (Only what has changed is set, so that nothing is redrawn for no reason.)
             changed = wimp.get_option(name) != value

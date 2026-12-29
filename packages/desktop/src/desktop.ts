@@ -999,7 +999,12 @@ export class Desktop {
         windows: () => [...this.#open.values()].map((w) => w.el),
         resized: (window) => this.#resizers.get(id(window))?.(),
         switcher: () => this.#tapSwitcher(),
+        closeMenu: () => this.#closeMenu(),
+        // (X's windows, and those with raw input that want text: SDL's, WebDog among them, and RISC OS's. Not Paint, or a plot.)
+        scrolls: (window) => { const live = this.#live.get(id(window)); return live?.raw === true && (this.#managed.has(id(window)) || live.focusTarget !== live.canvas); },
       });
+      // (What is in force where the user has not said, for Configure: ask-leaving, #themeValues.)
+      this.#themeChanged();
     }).catch((e: unknown) => console.warn("the desktop under a finger:", e));
   }
 
@@ -3491,7 +3496,7 @@ export class Desktop {
     content.addEventListener("auxclick", (event) => { if (event.button === 1) menu(event); });
     // A drag that starts on no icon draws a box: whatever it touches is selected.
     content.addEventListener("pointerdown", (down) => {
-      if (down.button !== 0 || (down.target as HTMLElement).closest(".item") || down.target !== content) return;
+      if (down.button !== 0 || (down.target as HTMLElement).closest(".item") || down.target !== content || this.#touch?.waits(down)) return;
       const band = document.createElement("div");
       band.className = "rubber-band";
       const from = content.getBoundingClientRect();
@@ -3523,7 +3528,8 @@ export class Desktop {
           if (drawn) { selected().clear(); for (const i of before) selected().add(i); show(); }
           return;
         }
-        banded = drawn;
+        // (No click follows a finger's.)
+        banded = drawn && e.pointerType === "mouse";
         if (drawn) this.#send({ type: "item-click", id, index: -1, button: 1, double: false, selection: [...selected()].sort((a, b) => a - b) });
       };
       window.addEventListener("pointermove", onMove);
@@ -3910,8 +3916,8 @@ export class Desktop {
     content.addEventListener("pointerdown", (down) => {
       const item = (down.target as HTMLElement).closest<HTMLElement>(".item");
       if (!item || down.button !== 0) return;
-      // (On a phone a finger drags to scroll a viewer, and there is one window at a time: nowhere to drag an item to.)
-      if (this.#touch?.small && down.pointerType !== "mouse" && item.closest('.window[data-kind="icons"]')) return;
+      // (On a phone a finger scrolls a viewer: it drags once it has held, and is then heard as a mouse.)
+      if (this.#touch?.waits(down)) return;
       const index = Number(item.dataset.index);
       let ghost: HTMLElement | null = null;
       const onMove = (e: PointerEvent) => {
@@ -3973,12 +3979,13 @@ export class Desktop {
         if (dest === id && !pinboard && (over < 0 || over === index)) return;
         const box = onto.getBoundingClientRect();
         this.#send({
-          type: "item-drop", id: dest, index: pinboard ? -1 : over, data, from: id, shift: e.shiftKey,
+          // (A finger has no Shift: on a phone, where files go no further than a directory of the same viewer, it moves them.)
+          type: "item-drop", id: dest, index: pinboard ? -1 : over, data, from: id, shift: e.shiftKey || (dest === id && !pinboard && this.#touch?.small === true && (e as PointerEvent).pointerType === "touch"),
           x: Math.round((e.clientX - box.left) / this.#scale - 48), y: Math.round((e.clientY - box.top) / this.#scale - 24),
         });
       };
       // Where a file may be dragged out to the computer, the drag is the browser's own (dragout.ts).
-      if (this.#dragOut && this.#dragNative(item, index, dataOf, land)) return;
+      if (this.#dragOut && !this.#touch?.small && this.#dragNative(item, index, dataOf, land)) return;
       // Escape abandons the drag.
       const escape = (e: KeyboardEvent) => {
         if (e.key !== "Escape") return;
@@ -5595,6 +5602,8 @@ export class Desktop {
       ["reduced-motion", matchMedia(REDUCE_MOTION).matches ? "on" : "off"],
       // (Nor this: the screen's pixels to each of the desktop's, which the Wimp gives as display.density.)
       ["density", String(+(devicePixelRatio * this.#scale).toFixed(3))],
+      // (Nor this: whether leaving the page is asked about while desktop.ask-leaving is unset, which Configure shows as "theme.ask-leaving".)
+      ["ask-leaving", this.touched ? "on" : "off"],
     ];
     probe.remove();
     return values;

@@ -223,7 +223,7 @@ keySource(host, (fresh) => new Promise((resolve) => {
   send({ type: "snapshot-key-wanted", request, ...(fresh ? { fresh } : {}) });
   setTimeout(() => { if (keysAsked.delete(request)) resolve("the page did not answer for the account's key"); }, 30_000);
 }));
-async function boot(supervisor: string): Promise<void> {
+async function boot(supervisor: string, sparing: boolean): Promise<void> {
   const modules: Parameters<Kernel["boot"]>[0] = [
     // The read-only image is the root. /home and /tmp are memory, as separate volumes: user
     // files are not kept in the browser (they belong in the cloud), so both are
@@ -255,8 +255,8 @@ async function boot(supervisor: string): Promise<void> {
     // they are there (sockets for services started on demand, icons for those with one: the task
     // manager's OSSys icon at the far right). Everything on the icon bar is a program it starts: the
     // Filer once the desktop has been shown, the Terminal and the task manager when their icons are
-    // used.
-    "services",
+    // used. (`sparing`, on a phone: /sys/warm is not run.)
+    ["services", sparing ? "sparing" : ""],
     // The Supervisor starts what /etc/boot names (the desktop), unless asked otherwise.
     // It is told which modules would not load, and says so at its prompt.
     ["supervisor", (failed) => [supervisor, ...failed.map((f) => `failed=${f.name}:${f.error}`)].join(" ")],
@@ -316,7 +316,7 @@ self.onmessage = async (event: MessageEvent<ToKernel>) => {
   if (message?.type === "hello") {
     try {
       if (!booted) { displayPort.options = message.options ?? []; if (message.tz) displayPort.tz = message.tz; user = checkedUser(message.user); if (user) groups = checkedGroups(message.user?.groups); else { user = "user:1000:1000"; groups = formatGroups([ALL_USERS]); } processUser = { uid: Number(user.split(":")[1]), gid: Number(user.split(":")[2]), ...(groups ? { groups: parseGroups(groups).map((g) => g.gid) } : {}) }; }
-      await (booted ??= boot(message.safe === true ? "safe" : message.boot ? `boot=${message.boot}` : ""));
+      await (booted ??= boot(message.safe === true ? "safe" : message.boot ? `boot=${message.boot}` : "", message.sparing === true));
       send({ type: "kernel-up", version: KERNEL_VERSION, caps: probeCaps(), modules: kernel.enumerate().map((m) => m.title), marks: bootMarks() });
     } catch (e) {
       send({ type: "boot-failed", message: e instanceof Error ? e.message : String(e) });

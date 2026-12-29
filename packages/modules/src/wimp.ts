@@ -162,7 +162,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.51.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.52.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.44.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1144,7 +1144,8 @@ export default {
           }
           if (e.name === "system.suspend") suspendHeard?.(e.value);
           // (The page's answer to the suspended sessions offered on its card, for the Filer, which watches every option.)
-          if (e.name === "system.session-chosen") {
+          // (And that a phone's page has been out of sight for a moment, "on", or is seen again, "off": the Filer keeps the session then, if the user has chosen it.)
+          if (e.name === "system.session-chosen" || e.name === "system.away") {
             options.set(e.name, e.value);
             optionSet(e.name);
           }
