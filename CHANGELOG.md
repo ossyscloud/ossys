@@ -8,6 +8,10 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+## 1.5 (28 to 29 December 2026)
+
+### 1.5.2 (29 December 2026)
+
 - LLDB, a full debugger for C and C++ programs built inside OSSys. It and `debug` now stop where a program crashes.
 - Icons for GIMP and Archives.
 - GIMP opens and exports WebP pictures.
@@ -17,9 +21,8 @@ Not yet released. This section is not shown on the public page.
 - `*ungrant` at the Supervisor's prompt takes away what `*grant` gave.
 - Find offers to search the mounted folders it passed over, and adds what it finds there to the list.
 - Git's side-by-side view keeps old and new at the same width, each scrolling by itself, and shades the part of a line that changed.
+- `rm -r`, `find`, `du` and `grep -r` no longer stop with "Operation not permitted" in directories more than a few levels deep.
 - In Firefox, a program that starts too many threads is told so, where before nothing more could be started in OSSys until some had ended.
-
-## 1.5 (28 December 2026)
 
 ### 1.5.1 (29 December 2026)
 

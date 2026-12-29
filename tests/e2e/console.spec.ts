@@ -10,7 +10,7 @@ async function boot(page: Page) {
   // ?safe stops at the Supervisor's prompt instead of going on to start bash.
   await page.goto("/?safe");
   await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 30_000 });
-  await expect(consoleText(page)).toHaveText(/^OSSys v1\.5\.1(_\d+)? supervisor\n\n\*$/);
+  await expect(consoleText(page)).toHaveText(/^OSSys v1\.5\.2(_\d+)? supervisor\n\n\*$/);
   await page.locator("#console").click();
 }
 
@@ -83,7 +83,7 @@ test("*modules lists modules, and one can be loaded and killed at run time", asy
   expect(await run(page, "*modules")).toMatch(/1[78] DevFS\s+0\.3\.4/);
   expect(await run(page, "cat /dev")).toMatch(/^Dir\. \/dev\nconsole\s+0\n/);
   expect(await run(page, "*rmload devfs")).toBe("Module 'devfs' is already loaded\n");
-  expect(await run(page, "help commands")).toBe("Kernel: modules, rmload, rmkill, rmreinit, rmensure, sessionpids, help\nFileSwitch: mounts, mount, unmount, dir, cat, type, up, info, cdir, copy, rename, delete\nEnv: set, unset, show\nPersonalities: personalities\nAudio: audio\nNet: net\nWimp: desktop, iconsprites\nServices: services, svload, svkill, svensure, svstart, svstop, svreinit, grant, grants\nSupervisor: exit\nServedFS: servefs\n");
+  expect(await run(page, "help commands")).toBe("Kernel: modules, rmload, rmkill, rmreinit, rmensure, sessionpids, help\nFileSwitch: mounts, mount, unmount, dir, cat, type, up, info, cdir, copy, rename, delete\nEnv: set, unset, show\nPersonalities: personalities\nAudio: audio\nNet: net\nWimp: desktop, iconsprites\nServices: services, svload, svkill, svensure, svstart, svstop, svreinit, grant, ungrant, grants\nSupervisor: exit\nServedFS: servefs\n");
   // Programs still run after modules have come and gone.
   expect(await run(page, "hello")).toBe("Hello from OSSys!\n");
 });
