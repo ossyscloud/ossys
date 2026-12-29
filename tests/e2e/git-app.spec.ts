@@ -370,6 +370,10 @@ test("side by side: a changed line beside its change with the changed part marke
   const top = (l: Locator) => l.evaluate((e) => Math.round(e.getBoundingClientRect().top));
   expect(await top(cell(1).locator("del"))).toBe(await top(cell(2).locator("ins").first()));
   await expect(cell(1).locator("del")).toHaveCount(1);
+  // The sides are of one width, each scrolling by itself, and the changed part has a colour of its own (document.ts).
+  const width = (l: Locator) => l.evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  expect(Math.abs(await width(cell(1)) - await width(cell(2)))).toBeLessThan(2);
+  await expect(cell(2).locator("ins u")).toHaveCSS("background-color", "rgb(150, 221, 150)");
   const height = (l: Locator) => l.evaluate((e) => e.getBoundingClientRect().height);
   expect(await top(cell(1))).toBe(await top(cell(2)));
   expect(await height(cell(1))).toBe(await height(cell(2)));

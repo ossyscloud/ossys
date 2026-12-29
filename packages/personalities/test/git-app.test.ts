@@ -164,7 +164,7 @@ d = git("diff", "--cached", "--no-ext-diff", "--no-textconv")
 files = g.split_files(d)
 print(len(files), [g.render_side(f) is None for f in files])
 h = g.render_sides(d, lambda i: f"[hunk {i}]")
-print(h.count("<table>"), h.count("<th>"), h.count("<ins>"), h.count("<del>"), h.count("<b><u>"), "<script>" in h, "<b>new" in h, "&lt;b&gt;new.txt" in h)
+print(h.count("<table "), h.count("<th>"), h.count("<ins>"), h.count("<del>"), h.count("<b><u>"), "<script>" in h, "<b>new" in h, "&lt;b&gt;new.txt" in h)
 f = g.render_side(next(f for f in files if b"f.txt" in f))
 left, right = f.split("</pre></td><td><pre>")
 print(left.count("\n") + left.count("</del>") + left.count("</mark>") == right.count("\n") + right.count("</ins>") + right.count("</mark>"))
@@ -173,7 +173,7 @@ print(left[left.rindex("<mark>"):left.rindex("</mark>")])
 old = g.SIDE_LINES
 g.SIDE_LINES = 10
 big = g.render_sides(d)
-print(big.count("<table>"), big[:60], g.too_big(b"x" * (g.SIDE_BYTES + 1))[:36])
+print(big.count("<table "), big[:60], g.too_big(b"x" * (g.SIDE_BYTES + 1))[:36])
 g.SIDE_LINES = old
 c = b"a\r\nb\n<<<<<<< HEAD\nours 1\nours 2\n=======\ntheirs 1\n>>>>>>> feature\nmid\n<<<<<<< HEAD\n||||||| base\nwas\n=======\nt\n>>>>>>> feature\nend"
 parts = g.parse_conflicts(c)
