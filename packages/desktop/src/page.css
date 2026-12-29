@@ -699,6 +699,7 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 #desktop[data-small] .window:is([data-kind="box"], [data-kind="save"], [data-kind="form"], .fixed, [data-transient]):not(.popup) > .content { max-width: 100%; box-sizing: border-box; min-width: 0; min-height: 0; overflow: auto; }
 #desktop[data-small] .window.fixed canvas { touch-action: pan-x pan-y; }
 #desktop[data-small] .form-body:not(.placed) { grid-template-columns: minmax(0, 1fr); }
+#desktop[data-small] .form-body:not(.placed) p.wrap { width: auto; }
 #desktop[data-small] .form-body:not(.placed) :is(.control, input[type="text"], input[type="password"]) { min-width: 0; }
 /* Close, the title, and the tool that shows the window switcher (at the other end from close): nowhere to go back or be
    iconised to, no size to toggle. */
