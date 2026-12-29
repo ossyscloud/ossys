@@ -122,8 +122,10 @@ if (existsSync(join(lldb, "usr/bin/lldb"))) inputs.push(...collect(lldb));
 // The system's own programs (programs/system), e.g. `supervisor`.
 const system = join(programs, "system");
 if (existsSync(system)) {
+  // (Not a command of anybody's: what starts Angus's commands, confined whoever runs it.)
+  const elsewhere: Record<string, string> = { "angus-command": "usr/libexec/angus-command" };
   for (const name of readdirSync(system).filter((f) => f.endsWith(".wasm")).sort()) {
-    inputs.push({ path: `bin/${basename(name, ".wasm")}`, data: readFileSync(join(system, name)), mode: 0o755 });
+    inputs.push({ path: elsewhere[basename(name, ".wasm")] ?? `bin/${basename(name, ".wasm")}`, data: readFileSync(join(system, name)), mode: 0o755 });
   }
   // One program under several names (identical contents are stored once): lpr is lp and lpstat too; sshfs is
   // fusermount (for -u) and ssh-askpass (ssh's question in a box on the desktop).

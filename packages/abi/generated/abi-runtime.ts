@@ -13,7 +13,7 @@ const T_audio_output_status: TypeDesc = { k: "record", fields: [["state", T_audi
 const T_audio_output_latency: TypeDesc = { k: "record", fields: [["bufferedFrames", "u32"], ["latencyUs", "u32"]], name: "latency" };
 const T_audio_output_stream_info: TypeDesc = { k: "record", fields: [["sampleRate", "u32"], ["channels", "u8"], ["format", T_audio_output_sample_format], ["bufferBytes", "u32"], ["framesPlayed", "u64"], ["underruns", "u32"], ["peak", "f32"]], name: "stream-info" };
 const T_fs_cloud_cloud_status: TypeDesc = { k: "record", fields: [["provider", "string"], ["state", "string"], ["account", "string"], ["pending", "u32"], ["suggested", "string"], ["failed", { k: "list", t: "string" }], ["unsaved", "bool"]], name: "cloud-status" };
-const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting"], name: "kind" };
+const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free"], name: "kind" };
 const T_desktop_consent_detail: TypeDesc = { k: "record", fields: [["name", "string"], ["value", "string"]], name: "detail" };
 const T_desktop_consent_answer: TypeDesc = { k: "record", fields: [["yes", "bool"], ["also", "bool"]], name: "answer" };
 const T_desktop_wimp_error: TypeDesc = { k: "enum", cases: ["no-display", "invalid", "closed", "interrupted"], name: "error" };
@@ -191,13 +191,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.2.0": {
-    id: "ossys:desktop/consent@0.2.0",
+  "ossys:desktop/consent@0.3.0": {
+    id: "ossys:desktop/consent@0.3.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.2.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.3.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.2.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.3.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
@@ -644,14 +644,15 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:system/personalities@0.3.0": {
-    id: "ossys:system/personalities@0.3.0",
+  "ossys:system/personalities@0.4.0": {
+    id: "ossys:system/personalities@0.4.0",
     funcs: [
       { name: "list", js: "list", params: [], result: { k: "list", t: T_system_personalities_personality }, names: [] },
       { name: "recognise", js: "recognise", params: ["string", { k: "list", t: "u8" }], result: { k: "result", ok: { k: "list", t: "string" }, err: T_system_personalities_personality_error }, names: ["name", "head"] },
       { name: "refused", js: "refused", params: ["string"], result: { k: "option", t: "string" }, names: ["name"] },
       { name: "confinement", js: "confinement", params: ["string"], result: { k: "result", ok: T_system_personalities_confinement, err: T_system_personalities_personality_error }, names: ["name"] },
       { name: "lend", js: "lend", params: ["string", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_system_personalities_personality_error }, names: ["path", "writable"] },
+      { name: "end-tree", js: "endTree", params: ["u32"], result: { k: "result", ok: null, err: T_system_personalities_personality_error }, names: ["pid"] },
       { name: "loans", js: "loans", params: ["u32"], result: { k: "list", t: T_system_personalities_loan }, names: ["pid"] },
     ],
     resources: {

@@ -65,7 +65,8 @@ interface types {
   ///   `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents` (of a plain type). As
   ///   shipped on: `ask-close` (a window), `ask-read` (a file or folder not shown to it), `ask-open-others` (any other
   ///   application or program), `ask-open-files` (any other file, a folder shown), `ask-open-addresses`,
-  ///   `ask-write` (a file; one that something may run later is asked about whatever this says), `ask-settings`.
+  ///   `ask-write` (a file; one that something may run later is asked about whatever this says), `ask-settings`, `ask-commands` (a confined
+  ///   command that only reads; any other is asked about whatever this says); and `confine-commands`, that commands are confined.
   record choice {
     name: string,
     on: bool,

@@ -91,7 +91,7 @@ const WINDOWS_ID = "ossys:desktop/windows@0.1.0";
 /** Ending the session: also granted, not for every process. */
 const SESSION_ID = "ossys:desktop/session@0.6.0";
 /** The page's question, for !Angus alone (ADR 0171). */
-const CONSENT_ID = "ossys:desktop/consent@0.2.0";
+const CONSENT_ID = "ossys:desktop/consent@0.3.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
 /** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
 const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
@@ -162,7 +162,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.52.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.53.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.44.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -176,7 +176,7 @@ export default {
     /** What the screen is told beyond the kernel's DisplayCommand (desktop 0.29.0: screen.ts). */
     const screen = (command: ScreenCommand) => display?.send(command as DisplayCommand);
     const procs = await ctx.lookup("ossys:kernel/process@0.2");
-    ctx.grant?.("/apps/Utilities/!Angus", "ossys:desktop/consent@0.2");
+    ctx.grant?.("/apps/Utilities/!Angus", "ossys:desktop/consent@0.3");
     /** The question being asked, if any: one at a time. */
     let asked: { id: number; end(yes: boolean, also: boolean): void } | null = null, askedId = 0;
     const terminals = terminalsOf(ctx.host);

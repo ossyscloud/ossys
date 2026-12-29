@@ -342,8 +342,8 @@ describe("Wimp", () => {
   });
 
   it("asks a question for !Angus alone, one at a time, and says no for one taken back; says whether a field's text was pasted (ADR 0171)", async () => {
-    await expect(client.lookupAsync("ossys:desktop/consent@0.2")).rejects.toThrow();
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.2.0"]!;
+    await expect(client.lookupAsync("ossys:desktop/consent@0.3")).rejects.toThrow();
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.3.0"]!;
     const as = { id: 890, kind: "process", name: "Angus", onInterrupt: () => () => {} }, details = [{ name: "address", value: "https://a.example/" }];
     type Question = { ok: true; value: { answer(): Promise<{ yes: boolean }>; withdraw(): void; drop(): void } };
     const ask = async () => await api.ask!("open-address", details, false, as) as Question;

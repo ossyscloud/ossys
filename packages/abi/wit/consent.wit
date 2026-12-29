@@ -1,4 +1,4 @@
-package ossys:desktop@0.2.0;
+package ossys:desktop@0.3.0;
 
 /// The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program
 /// that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a
@@ -45,6 +45,14 @@ interface consent {
     make-file,
     /// `setting`, `from`, `to`: one of the desktop's settings, in Configure's words (0.2).
     change-setting,
+    /// `command`, `folder`, `to`: a shell command, confined (0.3): it reads the folder and all below it ("none": no folder),
+    /// changes nothing, reaches nothing else of the user's and no network. `to` is sent what it prints.
+    run-command,
+    /// `command`, `folder`, `kept`, `to`: the same, but it may change what is in the folder. `kept`: "days" or "session", as
+    /// above, or "none": it cannot be put back.
+    run-command-writing,
+    /// `command`, `folder`, `to`: a command that is not confined, started in the folder: it can do all that the user can.
+    run-command-free,
   }
 
   record detail { name: string, value: string }

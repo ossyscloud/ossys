@@ -176,6 +176,11 @@ export function loansOf(pid: number): [string, boolean][] {
   return whose ? [...(LOANS.get(whose) ?? [])] : [];
 }
 
+/** The confined tree the process `pid` was lent something in, while any of it runs. */
+export const treeOf = (pid: number): object | undefined => LENT_TO.get(pid)?.deref();
+/** Takes back all that a tree was lent. */
+export function unlend(tree: object): void { LOANS.delete(tree); }
+
 /** A file opened for reading where a confined caller may not change things, on a filing system that may: it refuses every change, fchmod's too. */
 const READ_ONLY = new Set(["write", "setSize", "punchHole", "setModeAt", "setTimeAt", "setTimesAt", "setLinkTimeAt", "createDirAt", "unlinkAt", "removeDirAt", "renameAt", "linkAt", "copyAt", "symlinkAt", "makeNodeAt"]);
 function readOnlyFile(file: FsDescriptor): object {
@@ -870,7 +875,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.12.2", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.12.3", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.11.0", "ossys:fs/locks@0.11.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     // (And the kernel's modules, to load a filing system mounted ",demand" when it is first looked in.)

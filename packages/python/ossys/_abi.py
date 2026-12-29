@@ -46,9 +46,9 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:desktop/consent@0.2.0": {
+    "ossys:desktop/consent@0.3.0": {
         "funcs": {
-            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.2.0#question"), "string")),
+            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.3.0#question"), "string")),
         },
         "resources": {
             "question": {
@@ -490,13 +490,14 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:system/personalities@0.3.0": {
+    "ossys:system/personalities@0.4.0": {
         "funcs": {
             "list": ("list", [], ("list", ("record", [("name", "string"), ("title", "string"), ("version", "string"), ("kind", "string"), ("on", "bool"), ("may_be_off", "bool"), ("recognises", "string")]))),
             "recognise": ("recognise", ["string", ("list", "u8")], ("result", ("list", "string"), ("enum", ["not-found", "unconfined"]))),
             "refused": ("refused", ["string"], ("option", "string")),
             "confinement": ("confinement", ["string"], ("result", ("record", [("interfaces", ("list", ("tuple", ["string", ("list", "string")]))), ("files", ("list", ("tuple", ["string", "bool"]))), ("starts", ("list", ("tuple", ["u64", "u64"]))), ("commands", ("list", "string"))]), ("enum", ["not-found", "unconfined"]))),
             "lend": ("lend", ["string", "bool"], ("result", ("own", "ossys:fs/types@0.11.0#descriptor"), ("enum", ["not-found", "unconfined"]))),
+            "end_tree": ("end-tree", ["u32"], ("result", None, ("enum", ["not-found", "unconfined"]))),
             "loans": ("loans", ["u32"], ("list", ("record", [("path", "string"), ("writable", "bool")]))),
         },
         "resources": {

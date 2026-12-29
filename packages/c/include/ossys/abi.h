@@ -48,8 +48,8 @@ typedef struct { bool yes; bool also; } ossys_desktop_answer_t;
 static inline void ossys_put_desktop_answer(const ossys_desktop_answer_t *v) { ossys_w_bool(v->yes); ossys_w_bool(v->also); }
 static inline void ossys_get_desktop_answer(ossys_desktop_answer_t *v) { v->yes = ossys_r_bool(); v->also = ossys_r_bool(); }
 
-typedef enum { OSSYS_DESKTOP_KIND_LOOK_AT_WINDOWS, OSSYS_DESKTOP_KIND_ARRANGE_WINDOWS, OSSYS_DESKTOP_KIND_CLOSE_WINDOW, OSSYS_DESKTOP_KIND_READ_FILE, OSSYS_DESKTOP_KIND_LIST_FOLDER, OSSYS_DESKTOP_KIND_OPEN_APPLICATION, OSSYS_DESKTOP_KIND_START_APPLICATION, OSSYS_DESKTOP_KIND_RUN_PROGRAM, OSSYS_DESKTOP_KIND_OPEN_DOCUMENT, OSSYS_DESKTOP_KIND_OPEN_FILE, OSSYS_DESKTOP_KIND_SHOW_FOLDER, OSSYS_DESKTOP_KIND_OPEN_ADDRESS, OSSYS_DESKTOP_KIND_CHANGE_FILE, OSSYS_DESKTOP_KIND_MAKE_FILE, OSSYS_DESKTOP_KIND_CHANGE_SETTING } ossys_desktop_kind_t;
-static inline const char *ossys_desktop_kind_name(ossys_desktop_kind_t v) { static const char *const names[] = { "look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting" }; return (unsigned)v < 15 ? names[v] : "?"; }
+typedef enum { OSSYS_DESKTOP_KIND_LOOK_AT_WINDOWS, OSSYS_DESKTOP_KIND_ARRANGE_WINDOWS, OSSYS_DESKTOP_KIND_CLOSE_WINDOW, OSSYS_DESKTOP_KIND_READ_FILE, OSSYS_DESKTOP_KIND_LIST_FOLDER, OSSYS_DESKTOP_KIND_OPEN_APPLICATION, OSSYS_DESKTOP_KIND_START_APPLICATION, OSSYS_DESKTOP_KIND_RUN_PROGRAM, OSSYS_DESKTOP_KIND_OPEN_DOCUMENT, OSSYS_DESKTOP_KIND_OPEN_FILE, OSSYS_DESKTOP_KIND_SHOW_FOLDER, OSSYS_DESKTOP_KIND_OPEN_ADDRESS, OSSYS_DESKTOP_KIND_CHANGE_FILE, OSSYS_DESKTOP_KIND_MAKE_FILE, OSSYS_DESKTOP_KIND_CHANGE_SETTING, OSSYS_DESKTOP_KIND_RUN_COMMAND, OSSYS_DESKTOP_KIND_RUN_COMMAND_WRITING, OSSYS_DESKTOP_KIND_RUN_COMMAND_FREE } ossys_desktop_kind_t;
+static inline const char *ossys_desktop_kind_name(ossys_desktop_kind_t v) { static const char *const names[] = { "look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free" }; return (unsigned)v < 18 ? names[v] : "?"; }
 static inline void ossys_put_desktop_kind(const ossys_desktop_kind_t *v) { ossys_w_u8((uint8_t)*v); }
 static inline void ossys_get_desktop_kind(ossys_desktop_kind_t *v) { *v = (ossys_desktop_kind_t)ossys_r_u8(); }
 
@@ -1132,15 +1132,15 @@ static inline int ossys_fs_cloud_discard_waiting(ossys_handle self, const char *
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:desktop/consent@0.2.0 ----------------------------------------------------- */
+/* ---- ossys:desktop/consent@0.3.0 ----------------------------------------------------- */
 
 /* The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a !Boot).  The page draws the box and writes its words: `kind` picks a sentence of the page's, and `details` fills its gaps, each shown whole (scrolled if it is long) with what cannot be seen in it shown as codes. So a program can say what it is about to do, and nothing else. The box is above every window until it is answered; no program can cover, draw or answer it. It takes a real press only, and none in its first half second. Return, Escape and closing it mean no. */
-#define OSSYS_DESKTOP_CONSENT "ossys:desktop/consent@0.2"
+#define OSSYS_DESKTOP_CONSENT "ossys:desktop/consent@0.3"
 
 /* Waits for the user. No, for a question taken back. */
 static inline int ossys_desktop_question_answer(ossys_handle self, ossys_desktop_answer_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.2.0", "question.answer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.3.0", "question.answer"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_desktop_answer_t got; ossys_get_desktop_answer(&got); if (out) *out = got; }
@@ -1150,7 +1150,7 @@ static inline int ossys_desktop_question_answer(ossys_handle self, ossys_desktop
 /* Takes it back: whoever waits for the answer has no. */
 static inline int ossys_desktop_question_withdraw(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.2.0", "question.withdraw"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.3.0", "question.withdraw"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1159,7 +1159,7 @@ static inline int ossys_desktop_question_withdraw(ossys_handle self) {
 /* Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known or too long): the thing is then not to be done. */
 static inline int ossys_desktop_consent_ask(ossys_handle self, ossys_desktop_kind_t kind, ossys_desktop_detail_list_t details, bool also, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.2.0", "ask"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.3.0", "ask"))) return -1;
   ossys_w_reset(); ossys_put_desktop_kind(&kind); ossys_put_desktop_detail_list(&details); ossys_w_bool(also);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4218,15 +4218,15 @@ static inline int ossys_net_local_send_datagram(ossys_handle self, const char *k
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:system/personalities@0.3.0 ------------------------------------------------ */
+/* ---- ossys:system/personalities@0.4.0 ------------------------------------------------ */
 
 /* The personalities: the ways OSSys runs programs of different kinds, each described by a manifest in /usr/lib/personalities and turned on or off in Configure > System (the stored option `personalities.off`, names comma-separated). An in-worker personality is a shim of the system's that answers a program's imports in its worker (POSIX, WASI, Node); a confined one is an ordinary program started for the files it recognises (an emulator, say). Turning one off refuses new starts only: what runs carries on. The Personalities module exports it; the kernel asks it only for a start that is not a POSIX program's, and (0.2.0) for a confined personality's reach. */
-#define OSSYS_SYSTEM_PERSONALITIES "ossys:system/personalities@0.3"
+#define OSSYS_SYSTEM_PERSONALITIES "ossys:system/personalities@0.4"
 
 /* Every personality whose manifest there is, the system's first. */
 static inline int ossys_system_personalities_list(ossys_handle self, ossys_system_personality_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "list"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.4.0", "list"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_system_personality_list_t got; ossys_get_system_personality_list(&got); if (out) *out = got; }
@@ -4236,7 +4236,7 @@ static inline int ossys_system_personalities_list(ossys_handle self, ossys_syste
 /* The words a file is started with, as a "#!" line's (the file's path and its arguments follow them), if a personality recognises it by its name (`name`, its leaf) and its first bytes (`head`, at most 256): its program, or, while it is turned off, a command that says so and fails. `not-found` if none does. Never asked of WebAssembly or a "#!" script. */
 static inline int ossys_system_personalities_recognise(ossys_handle self, const char *name, ossys_bytes head, ossys_string_list_t *out, ossys_system_personality_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "recognise"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.4.0", "recognise"))) return -1;
   ossys_w_reset(); ossys_w_string(name); ossys_w_bytes(head.data, head.len);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_system_personality_error_t got; ossys_get_system_personality_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4247,17 +4247,17 @@ static inline int ossys_system_personalities_recognise(ossys_handle self, const 
 /* Why a program of the personality `name` may not start now ("Node.js programs are turned off (Configure > System > Personalities)"); none if it may. */
 static inline int ossys_system_personalities_refused(ossys_handle self, const char *name, ossys_string_option_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "refused"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.4.0", "refused"))) return -1;
   ossys_w_reset(); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_string_option_t got; ossys_get_string_option(&got); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name (nothing of it starts); `unconfined` (0.3.0, ADR 0138) if the user has not chosen to confine it (Configure > System, the stored option `personalities.confined`): the program then runs as any other of the user's does. */
+/* What the confined personality `name` lets its programs reach (0.2.0): the kernel asks when a program marked as its own (the custom section "ossys.confine" naming it) is started by a process that is not confined, and holds that process, and every process it starts, to it. `not-found` if no confined personality has the name (nothing of it starts); `unconfined` (0.3.0, ADR 0138) if the user has not chosen to confine it (Configure > System, the stored option `personalities.confined`): the program then runs as any other of the user's does. A manifest that says `always` (0.4.0) is never `unconfined`, and `list` leaves it out. */
 static inline int ossys_system_personalities_confinement(ossys_handle self, const char *name, ossys_system_confinement_t *out, ossys_system_personality_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "confinement"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.4.0", "confinement"))) return -1;
   ossys_w_reset(); ossys_w_string(name);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_system_personality_error_t got; ossys_get_system_personality_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4268,7 +4268,7 @@ static inline int ossys_system_personalities_confinement(ossys_handle self, cons
 /* A loan of `path` (absolute: a directory and all beneath it, or one file, as named, so that a link in it or beneath it leads only where the program may go anyway), to be handed to a confined program as it starts, as a preopen named "lent" (0.3.0, ADR 0136). The first confined process to `stat` it (the POSIX personality does, before the program runs) is lent the path, with the process tree of its entry into the personality, until the last of them ends: only what its reach does not already hold, read-only unless `writable`, and never more than the place itself allows. For the program the user opens a file or folder with; never given to a confined caller. `not-found` for a path that is not absolute, or is the root. */
 static inline int ossys_system_personalities_lend(ossys_handle self, const char *path, bool writable, ossys_handle *out, ossys_system_personality_error_t *error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "lend"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.4.0", "lend"))) return -1;
   ossys_w_reset(); ossys_w_string(path); ossys_w_bool(writable);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { ossys_system_personality_error_t got; ossys_get_system_personality_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -4276,10 +4276,20 @@ static inline int ossys_system_personalities_lend(ossys_handle self, const char 
   return ossys_r_ok() ? 0 : -1;
 }
 
+/* Ends every process of the confined tree in which something was lent to the process `pid`, whatever sessions they made for themselves, and first takes back what the tree was lent (0.4.0, ADR 0171). `not-found` if there is no such tree, or none left; never answered to a confined caller. */
+static inline int ossys_system_personalities_end_tree(ossys_handle self, uint32_t pid, ossys_system_personality_error_t *error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.4.0", "end-tree"))) return -1;
+  ossys_w_reset(); ossys_w_u32(pid);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { ossys_system_personality_error_t got; ossys_get_system_personality_error(&got); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
 /* What has been lent to the process `pid` (0.3.0), the loans of its tree: for Tasks. */
 static inline int ossys_system_personalities_loans(ossys_handle self, uint32_t pid, ossys_system_loan_list_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.3.0", "loans"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:system/personalities@0.4.0", "loans"))) return -1;
   ossys_w_reset(); ossys_w_u32(pid);
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_system_loan_list_t got; ossys_get_system_loan_list(&got); if (out) *out = got; }

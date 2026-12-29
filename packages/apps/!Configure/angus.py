@@ -17,7 +17,7 @@ from ossys import wimp
 sys.path.insert(1, "/apps/Utilities/!Angus")
 import anguslib  # noqa: E402
 
-TITLES = "window-titles"
+TITLES, CONFINE = "window-titles", "confine-commands"
 # What it may do: each choice of the keeper's, its tick, and what turning the question off risks. As the owner shipped them: SHIPPED.
 RIGHTS = [
     "Windows",
@@ -34,11 +34,16 @@ RIGHTS = [
     ("ask-open-documents", "open plain documents (text, pictures, sound, PDF)", "They only open."),
     ("ask-open-files", "open any other file, or show a folder", "If you turn this off, a file that acts when it is opened may do so without your knowing."),
     ("ask-open-addresses", "open a web address", "If you turn this off, an address can carry your words to any site."),
+    "Commands",
+    ("ask-commands", "run a command that reads no folder, or only reads one", "If you turn this off, such commands run without your knowing, and what they print is sent to the company. "
+     "Reading a folder still asks, unless reading does not. A command that may change files, or is not confined, is always asked about."),
+    (CONFINE, "confine commands: one folder that you see in the question, no network, nothing else of yours", "If you turn this off, a command can do all that you can: read your keys and "
+     "passwords, change or delete any file, use the network. Each is then asked about."),
     "Settings",
     ("ask-settings", "change a setting (theme, zoom, backdrop, tabs, workspaces, sound)", "If you turn this off, your desktop may change while Angus answers. You can put it back."),
 ]
 SHIPPED = {TITLES: True, "ask-look": False, "ask-arrange": False, "ask-close": True, "ask-read": True, "ask-open-reviewed": False, "ask-open-others": True,
-           "ask-open-documents": False, "ask-open-files": True, "ask-open-addresses": True, "ask-write": True, "ask-settings": True}
+           "ask-open-documents": False, "ask-open-files": True, "ask-open-addresses": True, "ask-write": True, "ask-settings": True, "ask-commands": True, CONFINE: True}
 CLAIM, WAKE = "angus-configure", "angus:asked"
 PROVIDERS = [("none", "Off"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"),
              ("compatible", "Another compatible address"), ("inside", "The model inside OSSys")]
@@ -85,7 +90,7 @@ class Form:
 
     def rights_controls(self):
         """The second page: what Angus may do."""
-        out = lines("heading", ["Angus asks you first before it does what is ticked."])
+        out = lines("heading", ["Angus asks you first before it does what is ticked. (But for Confine commands, and the last.)"])
         if self.said:
             out += lines("said", textwrap.wrap(self.said, 95))
         for row in RIGHTS:
