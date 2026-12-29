@@ -13,7 +13,10 @@
                                              100 bytes, reads them back and closes: "many ok <count> <ms> ms"
    tunneltest name <name>                    its IPv4 addresses (getaddrinfo, so the resolver at 127.0.0.53): "name <a> ...",
                                              or "name: <why>"
-   tunneltest name6 <name>                   its IPv6 addresses, likewise: "name6 <a> ..." */
+   tunneltest name6 <name>                   its IPv6 addresses, likewise: "name6 <a> ..."
+   tunneltest serve <a.b.c.d> <port> <count> listens there and takes that many connections, one after another: each
+                                             "from <a>:<port> to <b>:<port>", its bytes sent back until it has sent all,
+                                             then "bye" */
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netdb.h>
@@ -188,6 +191,29 @@ static int name(const char *host, int family) {
   return 0;
 }
 
+static int serve(const char *ip, int port, int count) {
+  struct sockaddr_storage a;
+  socklen_t alen = at(ip, port, &a);
+  int l = socket(a.ss_family, SOCK_STREAM, 0);
+  if (bind(l, (struct sockaddr *)&a, alen) || listen(l, 8)) { printf("serve: %s\n", strerror(errno)); return 1; }
+  printf("listening\n");
+  fflush(stdout);
+  while (count--) {
+    struct sockaddr_in from, to;
+    socklen_t n = sizeof from, m = sizeof to;
+    int c = accept(l, (struct sockaddr *)&from, &n);
+    if (c < 0 || getsockname(c, (struct sockaddr *)&to, &m)) { printf("serve: accept: %s\n", strerror(errno)); return 1; }
+    char f[INET_ADDRSTRLEN], t[INET_ADDRSTRLEN], buf[4096];
+    printf("from %s:%d to %s:%d\n", inet_ntop(AF_INET, &from.sin_addr, f, sizeof f), ntohs(from.sin_port), inet_ntop(AF_INET, &to.sin_addr, t, sizeof t), ntohs(to.sin_port));
+    fflush(stdout);
+    ssize_t got;
+    while ((got = read(c, buf, sizeof buf)) > 0) if (write(c, buf, (size_t)got) != got) break;
+    if (got == 0) (void)!write(c, "bye", 3);
+    close(c);
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "ping")) return ping(argv[2]);
   if (argc == 5 && !strcmp(argv[1], "echo")) return echo(argv[2], atoi(argv[3]), atol(argv[4]));
@@ -195,6 +221,7 @@ int main(int argc, char **argv) {
   if (argc == 6 && !strcmp(argv[1], "many")) return many(argv[2], atoi(argv[3]), atoi(argv[4]), atoi(argv[5]));
   if (argc == 3 && !strcmp(argv[1], "name")) return name(argv[2], AF_INET);
   if (argc == 3 && !strcmp(argv[1], "name6")) return name(argv[2], AF_INET6);
-  fprintf(stderr, "usage: tunneltest ping IP | echo IP PORT BYTES | udp IP PORT [BYTES] | many IP PORT COUNT AT-ONCE | name NAME | name6 NAME\n");
+  if (argc == 5 && !strcmp(argv[1], "serve")) return serve(argv[2], atoi(argv[3]), atoi(argv[4]));
+  fprintf(stderr, "usage: tunneltest ping IP | echo IP PORT BYTES | udp IP PORT [BYTES] | many IP PORT COUNT AT-ONCE | name NAME | name6 NAME | serve IP PORT COUNT\n");
   return 2;
 }

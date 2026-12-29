@@ -21,13 +21,18 @@
                             after which the program ends (a refused configuration may leave lwIP half set up).
        then, from the module: P packet (an encrypted packet from the peer), S (status wanted), R (the relay was
                               lost and the module's UDP to the endpoint is a new one: a handshake now, so that
-                              the peer learns the new address at once)
+                              the peer learns the new address at once), L "port" (TCP connections are taken in
+                              on that port of the tunnel's IPv4 address, one port at most; 0: none, as at the
+                              start, and those taken in before are ended), X "id" (the one waiting is refused)
              to the module:   P packet (an encrypted packet for the peer), S "key value" lines (up 0|1,
                               handshake <ms since the last, or -1>, sent, received, streams <connections open>,
-                              tcp <TCP connections lwIP holds, those closing included>, memory <bytes>), as an
-                              answer and unasked whenever up changes
+                              tcp <TCP connections lwIP holds, those closing included>, memory <bytes>, listen
+                              <the port taken in, or 0>), as an answer and unasked whenever up changes,
+                              A "id address port" (a connection has come in on L's port from there: it waits
+                              for a J connection or an X, a few seconds)
      T "address port"       a TCP connection to that address (IPv4 or IPv6) inside the tunnel. Answered K when
                             connected, or E; then D bytes and F (no more will be sent) both ways
+     J "id"                 the connection that came in as A's id, from now on as a T one: K, or E if it has gone
      I "address seq size timeout-ms"
                             one ICMP (or ICMPv6) echo; answered D "round-trip-us ttl", or E
      U ""                   a UDP socket inside the tunnel, on a port of its own, both families; answered K "port",
@@ -88,6 +93,11 @@ void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, cons
 /* Handshake initiations from the peer (it may start one: we answer) taken at most this often, before the costly part
    (X25519) and after the cheap one (mac1): a flood of them with our public key costs little. */
 #define INITIATION_GAP_MS 500
+/* Connections come in (L): this many may wait for the module at once, each this long, and this many be open. More are
+   reset. (Those whose handshake is not done yet are bounded by the listener's backlog, lwIP's, the same number.) */
+#define MOST_ARRIVALS 32
+#define ARRIVAL_WAIT_MS 5000
+#define MOST_TAKEN 128
 
 /* ---- The platform, for lwIP and wireguard-lwip ------------------------------------------------- */
 
@@ -142,7 +152,7 @@ struct conn {
   uint64_t deadline;
   /* A stream. */
   struct tcp_pcb *pcb;
-  bool tx_fin, shut;
+  bool tx_fin, shut, taken; /* (taken: it came in) */
   u32_t unrecved;
   /* An echo. */
   u16_t ident, seq, size;
@@ -164,6 +174,11 @@ static ip_addr_t endpoint;
 static u16_t endpoint_port;
 static uint64_t sent_bytes, received_bytes;
 static struct raw_pcb *icmp, *icmp6;
+/* The port connections are taken in on (none: NULL), and those that have come in and wait for the module. */
+static struct tcp_pcb *listener;
+static u16_t listen_port;
+static struct arrival { u32_t id; struct tcp_pcb *pcb; uint64_t deadline; bool fin; } arrivals[MOST_ARRIVALS];
+static u32_t next_arrival;
 static u16_t next_ident;
 /* When data first went to the peer with nothing back since (0: none waits); when data first came from it with nothing
    sent back since (WireGuard's passive keepalive is owed 10 s after: the peer's own rule above needs it); when an
@@ -342,8 +357,8 @@ static void status(struct conn *c) {
   int tcp = 0;
   for (struct tcp_pcb *t = tcp_active_pcbs; t; t = t->next) tcp++;
   for (struct tcp_pcb *t = tcp_tw_pcbs; t; t = t->next) tcp++;
-  say(c, 'S', "up %d\nhandshake %lld\nsent %llu\nreceived %llu\nstreams %d\ntcp %d\nmemory %lu\n", tunnel_up(), age,
-      (unsigned long long)sent_bytes, (unsigned long long)received_bytes, nconns - 1, tcp, (unsigned long)__builtin_wasm_memory_size(0) * 65536ul);
+  say(c, 'S', "up %d\nhandshake %lld\nsent %llu\nreceived %llu\nstreams %d\ntcp %d\nmemory %lu\nlisten %u\n", tunnel_up(), age,
+      (unsigned long long)sent_bytes, (unsigned long long)received_bytes, nconns - 1, tcp, (unsigned long)__builtin_wasm_memory_size(0) * 65536ul, (unsigned)listen_port);
 }
 
 /* ---- Streams: TCP inside the tunnel ------------------------------------------------------------ */
@@ -428,6 +443,88 @@ static void start_stream(struct conn *c) {
     c->pcb = NULL;
     fail(c, "network-unreachable", "the tunnel's interface would not take it");
   }
+}
+
+/* ---- Connections that come in, on the one port L names ------------------------------------------- */
+
+/* While one waits, what it sends stays with lwIP (refused, and so offered again), which holds its window shut. */
+static err_t on_early(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) {
+  (void)pcb, (void)err;
+  if (p) return ERR_MEM;
+  ((struct arrival *)arg)->fin = true;
+  return ERR_OK;
+}
+static void on_early_err(void *arg, err_t err) {
+  (void)err;
+  ((struct arrival *)arg)->pcb = NULL; /* lwIP has freed it */
+}
+
+static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
+  (void)arg;
+  if (err != ERR_OK || !pcb || !control || control->dead) return ERR_CONN; /* (lwIP resets it) */
+  int open = 0;
+  for (int i = 0; i < nconns; i++) open += conns[i]->taken;
+  struct arrival *a = NULL;
+  for (int i = 0; i < MOST_ARRIVALS && !a; i++) if (!arrivals[i].pcb) a = &arrivals[i];
+  if (!a || open >= MOST_TAKEN) return ERR_CONN;
+  *a = (struct arrival){ .id = ++next_arrival, .pcb = pcb, .deadline = now_us() + ARRIVAL_WAIT_MS * 1000ull };
+  tcp_arg(pcb, a);
+  tcp_recv(pcb, on_early);
+  tcp_err(pcb, on_early_err);
+  say(control, 'A', "%lu %s %u", (unsigned long)a->id, ipaddr_ntoa(&pcb->remote_ip), (unsigned)pcb->remote_port);
+  return ERR_OK;
+}
+
+static struct arrival *arrival(const char *id) {
+  u32_t n = (u32_t)strtoul(id, NULL, 10);
+  for (int i = 0; i < MOST_ARRIVALS; i++) if (arrivals[i].pcb && arrivals[i].id == n) return &arrivals[i];
+  return NULL;
+}
+
+/* Resets one that waits. */
+static void turn_away(struct arrival *a) {
+  struct tcp_pcb *pcb = a->pcb;
+  a->pcb = NULL;
+  tcp_arg(pcb, NULL);
+  tcp_err(pcb, NULL);
+  tcp_abort(pcb);
+}
+
+/* Takes connections in on `port` of the tunnel's IPv4 address from now on, and on no other (0: on none). */
+static void listen_on(int port) {
+  if (listener) tcp_close(listener);
+  listener = NULL;
+  listen_port = 0;
+  for (int i = 0; i < MOST_ARRIVALS; i++) if (arrivals[i].pcb) turn_away(&arrivals[i]);
+  for (int i = 0; i < nconns; i++) if (conns[i]->taken) conns[i]->dead = true;
+  if (port < 1024 || port > 65535 || ip4_addr_isany(netif_ip4_addr(&wg))) return;
+  struct tcp_pcb *p = tcp_new_ip_type(IPADDR_TYPE_V4), *l;
+  if (!p) return;
+  ip_set_option(p, SOF_REUSEADDR); /* (connections taken in before may still be closing on the port) */
+  if (tcp_bind(p, netif_ip_addr4(&wg), (u16_t)port) != ERR_OK || !(l = tcp_listen_with_backlog(p, MOST_ARRIVALS))) {
+    tcp_close(p);
+    return;
+  }
+  listener = l;
+  listen_port = (u16_t)port;
+  tcp_accept(l, on_accept);
+}
+
+/* One that waited is this connection's from now on: as a T connection that is open. */
+static void take_arrival(struct conn *c, struct arrival *a) {
+  c->kind = STREAM;
+  c->taken = true;
+  c->pcb = a->pcb;
+  c->ip = a->pcb->remote_ip;
+  c->state = OPEN;
+  a->pcb = NULL;
+  tcp_arg(c->pcb, c);
+  tcp_recv(c->pcb, on_recv);
+  tcp_sent(c->pcb, on_sent);
+  tcp_err(c->pcb, on_err);
+  tcp_nagle_disable(c->pcb);
+  put(c, 'K', NULL, 0);
+  if (a->fin) put(c, 'F', NULL, 0);
 }
 
 /* ---- Echoes: ICMP inside the tunnel ------------------------------------------------------------ */
@@ -566,6 +663,11 @@ static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
       c->seq = (u16_t)seq;
       c->size = (u16_t)size;
       c->deadline = now_us() + (uint64_t)(timeout > 0 ? timeout : 10000) * 1000ull;
+    } else if (type == 'J') {
+      struct arrival *a = arrival((char *)data);
+      if (a) take_arrival(c, a);
+      else fail(c, "connection-reset", "");
+      return;
     } else if (type == 'U') {
       c->kind = DGRAM;
       c->deadline = now_us() + HANDSHAKE_WAIT_MS * 1000ull;
@@ -600,6 +702,12 @@ static void frame(struct conn *c, char type, unsigned char *data, size_t len) {
         if (len > 32 && data[0] == MESSAGE_TRANSPORT_DATA && !owed_since) owed_since = sys_now() | 1;
       }
     } else if (type == 'S') status(c);
+    else if (type == 'L') { data[len] = 0; listen_on(atoi((char *)data)); }
+    else if (type == 'X') {
+      data[len] = 0;
+      struct arrival *a = arrival((char *)data);
+      if (a) turn_away(a);
+    }
     else if (type == 'R') {
       struct wireguard_peer *w = the_peer();
       if (w) w->send_handshake = true;
@@ -775,6 +883,10 @@ int main(void) {
     if (w && owed_since && since(owed_since) >= KEEPALIVE_TIMEOUT * 1000) {
       owed_since = 0;
       wireguardif_keepalive(&wg, peer);
+    }
+    if (listener) {
+      uint64_t t = now_us();
+      for (int i = 0; i < MOST_ARRIVALS; i++) if (arrivals[i].pcb && t > arrivals[i].deadline) turn_away(&arrivals[i]);
     }
     /* Those waiting for the first handshake go on once it is made, or fail when their time is up; echoes not answered in time fail. */
     bool up = tunnel_up();

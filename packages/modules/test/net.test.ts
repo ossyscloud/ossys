@@ -301,6 +301,54 @@ ${extra}`;
     expect([net.tunnel, kept.at(-1)]).toEqual([null, null]);
   });
 
+  it("a session: an application's tunnel set in one step, the user's own put aside, kept with it and put back; the ticket kept apart", async () => {
+    const r = parseConf(conf().replace("vpn.example", "192.0.2.1"), null);
+    if (typeof r === "string") throw new Error(r);
+    const logs: string[] = [], told: string[] = [], kept: (Kept | null)[] = [];
+    const caller = { id: 5, kind: "process", name: "PIA" } as never;
+    const make = (load: Kept | null) => {
+      const net = { tunnel: null as Tunnel | null, forgetNames: () => {}, transport: async () => ({ ok: false as const, error: "network-down" as const }), log: (m: string) => logs.push(m) };
+      return { net, c: control(net, {} as never, { load: async () => load && { ...load, old: false }, keep: async (x) => { kept.push(x && keptOf(recordOf(x))); } }, (summary) => told.push(summary)) };
+    };
+    const { net, c } = make(null);
+    const theirs = (endpoint = "198.51.100.4:1337"): Parameters<typeof c.setSession>[0] => ({ ...r.config, privateKey: new Uint8Array(0), presharedKey: new Uint8Array(0), publicKey: new Uint8Array(32).fill(8), endpoint, addresses: [{ ip: Uint8Array.of(10, 4, 0, 9), bits: 32 }], allowedIps: [{ ip: new Uint8Array(4), bits: 0 }] });
+    expect((await c.importConfig(conf().replace("vpn.example", "192.0.2.1"))).ok).toBe(true);
+    // No key made for it, or one of the caller's own: refused, and nothing is changed.
+    expect((await c.setSession(theirs(), caller)).ok).toBe(false);
+    const key = await c.sessionKey();
+    expect((await c.setSession({ ...theirs(), privateKey: new Uint8Array(32).fill(9) }, caller)).ok).toBe(false);
+    expect((await c.setSession({ ...theirs(), publicKey: new Uint8Array(32) }, caller)).ok).toBe(false);
+    expect([net.tunnel!.config.endpoint, net.tunnel!.on, (await c.session()).active]).toEqual(["192.0.2.1:51820", false, false]);
+    // (No relay here: the handshake cannot start, which is said; the session is in force and refuses what it carries.)
+    expect(await c.setSession(theirs(), caller)).toMatchObject({ ok: false });
+    expect(await c.session()).toEqual({ active: true, aside: "192.0.2.1:51820", forward: 0, taken: 0 });
+    expect([net.tunnel!.on, net.tunnel!.routes(Uint8Array.of(8, 8, 8, 8)), net.tunnel!.routes(Uint8Array.of(198, 51, 100, 4)), key.ok && key.value === await c.publicKey()]).toEqual([true, true, false, true]);
+    expect((await c.newKey()).ok).toBe(false);
+    expect((await c.setForward(80, caller)).ok).toBe(false);
+    await c.keepTicket(Uint8Array.of(1, 2, 3));
+    // Registered anew: the user's own stays the one put aside. Started again from what was kept: as it was.
+    await c.sessionKey();
+    await c.setSession(theirs("198.51.100.5:1337"), caller);
+    const last = kept.at(-1)!;
+    expect(last).toMatchObject({ on: true, session: true, aside: { on: false, config: { endpoint: "192.0.2.1:51820" } }, ticket: Uint8Array.of(1, 2, 3) });
+    net.tunnel!.close();
+    const again = make(last);
+    expect(await again.c.restore()).toBe("");
+    expect([again.net.tunnel!.config.endpoint, again.net.tunnel!.on, (await again.c.session()).aside, [...await again.c.ticket()]]).toEqual(["198.51.100.5:1337", true, "192.0.2.1:51820", [1, 2, 3]]);
+    // Ended: the user's own is back, off as it was, with its key; the ticket stays until it is forgotten.
+    expect((await again.c.endSession(caller)).ok).toBe(true);
+    expect([again.net.tunnel!.config.endpoint, again.net.tunnel!.on, again.net.tunnel!.config.privateKey[0]]).toEqual(["192.0.2.1:51820", false, 1]);
+    expect(kept.at(-1)).toEqual({ config: again.net.tunnel!.config, on: false, key: null, ticket: Uint8Array.of(1, 2, 3), old: false });
+    expect(told).toEqual(["The tunnel's configuration was set", "The tunnel's configuration was set", "The application's tunnel ended"]);
+    // An import while a session is in force replaces both; Forget forgets everything.
+    await again.c.sessionKey();
+    await again.c.setSession(theirs(), caller);
+    expect((await again.c.importConfig(conf())).ok).toBe(true);
+    expect(await again.c.session()).toMatchObject({ active: false, aside: "" });
+    await again.c.clear();
+    expect([kept.at(-1), (await again.c.ticket()).length]).toEqual([null, 0]);
+  });
+
   it("makes key pairs here, and knows a private key's public key", async () => {
     const pair = await newKeyPair();
     if (typeof pair === "string") throw new Error(pair);

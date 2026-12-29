@@ -42,6 +42,7 @@ own network.</p>
 <h2>Getting a configuration</h2>
 
 <h3>From a VPN provider</h3>
+<p>For Private Internet Access there is an application, <a href="PIA.html">PIA</a>, which needs no file.</p>
 <p>Download the WireGuard configuration file (a <code>.conf</code> file) from your provider's web pages. It holds
 everything: your private key, your address in the tunnel, the provider's public key and endpoint, and which addresses
 go through the tunnel. Then <a href="#import">import it</a>.</p>
@@ -359,7 +360,8 @@ first</i>.</p>
 <li>One tunnel, with one peer (one <code>[Peer]</code> in the file).</li>
 <li>An endpoint whose name has both kinds of address is reached by IPv4 alone: IPv6 is not tried when IPv4 does not
 answer (see <a href="#ipv6">IPv6</a>).</li>
-<li>Nothing can connect in to OSSys through the tunnel: programs cannot listen for connections there.</li>
+<li>Nothing can connect in to OSSys through a tunnel of your own: programs cannot listen for connections there. (The
+application PIA can take connections in on <a href="PIA.html#port">one port</a>.)</li>
 <li>No kill switch while it is off: turned off, the addresses in AllowedIPs go as they would without a tunnel, as when
 a VPN is disconnected. (While it is on and not working, they are refused.)</li>
 <li>Programs' WebSockets do not go through it: to the tunnel's addresses they are refused.</li>

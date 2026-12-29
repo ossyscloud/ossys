@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>PIA: Private Internet Access's VPN</title></head>
+<body>
+<h1>PIA: Private Internet Access's VPN</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p><b>PIA</b> (in Apps &#9656; Internet) connects OSSys to the VPN of Private Internet Access, if you have an account
+there, over OSSys's own <a href="WireGuard.html">WireGuard tunnel</a>. It is OSSys's own program: it is not made or
+endorsed by Private Internet Access.</p>
+
+<h2>What you need</h2>
+<ul>
+<li>An account with Private Internet Access: its user name (such as p1234567) and password.</li>
+<li>A <b>relay</b>, since a web page cannot send what WireGuard uses: see
+<a href="WireGuard.html#relay">Is a relay there?</a></li>
+</ul>
+
+<h2>Connecting</h2>
+<ol>
+<li>Click PIA's icon on the icon bar, then <b>Sign in...</b>. Your user name and password are sent to PIA once, for a
+token good for a day, and are not kept. The token is kept sealed in this browser until you press <b>Sign out</b> or
+log out of OSSys.</li>
+<li>Choose a <b>Region</b> (they are in order of name).</li>
+<li>Press <b>Connect</b>. The window says <i>Connected</i> once PIA's server has answered, with the region, the address
+PIA gave you, and how long ago the last handshake was. A little over two minutes is as old as it gets while all is
+well.</li>
+</ol>
+<p><b>Change region</b> connects to the region chosen, in one step. <b>Disconnect</b> ends it, and connections then go as
+they did before.</p>
+<p>How quick each region is from here is not shown: what could be measured is the way from the relay, not from your
+computer, and it would mean asking every server.</p>
+
+<h2>What goes through it</h2>
+<p>What <a href="WireGuard.html#through">goes through any tunnel of OSSys's</a>: programs' connections, their names,
+<code>ping</code>. What your browser does itself does not: Browse's Framed and Tab views, your storage, OSSys's own
+updates. <b>This does not hide your computer's own browsing.</b> The relay sees that you talk to PIA's server, but not
+what is said. IPv6 is refused while you are connected, since PIA's servers carry IPv4 alone.</p>
+
+<h2>If you have a WireGuard tunnel of your own</h2>
+<p>There is one tunnel at a time. If you have imported one in Configure, PIA asks first: yours is put aside, not lost,
+and Disconnect puts it back, on or off as it was. Importing a file in Configure while PIA is connected ends PIA's and
+replaces the one put aside; <b>Forget the tunnel</b> there forgets both, and PIA's sign-in.</p>
+
+<h2>When something goes wrong</h2>
+<p>If a first connection does not come up it is undone, and everything is as it was before. Once connected, whatever
+happens, what programs send is <b>refused rather than sent outside the tunnel</b>, until you press Disconnect (or turn
+the tunnel off in Configure).</p>
+<ul>
+<li><b>After a reload</b>, or a session suspended and resumed, the tunnel is on as it was, and connects when first used.
+PIA's keys are temporary: if the server has forgotten yours, open PIA, which registers a new one by itself.</li>
+<li><b>If the server forgets the key</b>, or the relay is lost, while PIA is running, it says so in a notification and
+registers a new key, trying again after 5 seconds, then less often, up to every 5 minutes.</li>
+<li><b>The sign-in lasts a day.</b> A connection goes on after that, but a new key or port needs a new sign-in.
+You can sign in while connected. If the connection has failed as well, PIA's sign-in cannot be reached without going
+outside the tunnel, so press Disconnect first, then sign in and connect.</li>
+<li><b>Quit</b> leaves the tunnel as it is. Nothing then registers a new key when one is needed, and a port taken in is
+closed.</li>
+</ul>
+<dl>
+<dt>PIA needs the network relay</dt>
+<dd>See <a href="WireGuard.html#relay">Is a relay there?</a></dd>
+<dt>its certificate could not be checked, so nothing was sent to it</dt>
+<dd>What answered could not show that it is PIA's server. Something between may be answering in its place. Try another
+network, or another region.</dd>
+<dt>PIA's list of servers is not signed by PIA, so it is not used</dt>
+<dd>The list came altered or cut short. Try again; if it stays so, PIA may have changed how it signs it.</dd>
+<dt>The tunnel to ... did not come up</dt>
+<dd>The server took the key but does not answer by UDP: the relay's network may not let UDP out, or the server is busy.
+Try again, or another region.</dd>
+</dl>
+
+<h2 id="port">Taking connections in</h2>
+<p>Tick <b>Take connections in</b> to have PIA forward a port to you: connections from the internet to PIA's
+address, at that port, then come through the tunnel to a program of yours. It is off unless you tick it, and PIA offers it
+in most regions but not those in the United States. The window shows the port's number. PIA chooses it, and it stays the
+same for about two months, whichever server you use; it is renewed every 15 minutes while PIA is running.</p>
+<ul>
+<li><b>What can be reached</b>: the one port shown, by TCP, and only while a program here listens on <i>that</i> port on
+every address (0.0.0.0, what most servers do unless told otherwise). For instance, with port 47654:
+<code>python -m http.server 47654</code>. <b>Anyone on the internet can then connect to that program</b>, so run one
+that is fit for it: that example shows everything in the current directory.</li>
+<li>A program that listens on 127.0.0.1 alone, or on any other port, is not reached. With no program there, the
+connection is refused. UDP to the port is not taken in.</li>
+<li>The port is closed when you untick it, Disconnect, quit PIA or reload OSSys, when it cannot be renewed, and when the
+tunnel is turned off. Connections open through it then end. While the tick stays on, opening PIA again after a reload or
+a Quit takes the same port in again, and a notification says so: untick it when you are done.</li>
+</ul>
+</body>
+</html>

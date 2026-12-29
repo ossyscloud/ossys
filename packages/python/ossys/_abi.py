@@ -587,7 +587,7 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:tunnel/tunnel@0.2.0": {
+    "ossys:tunnel/tunnel@0.3.0": {
         "funcs": {
             "set_config": ("set-config", [("record", [("private_key", ("list", "u8")), ("addresses", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("dns", ("list", ("list", "u8"))), ("mtu", "u16"), ("public_key", ("list", "u8")), ("preshared_key", ("list", "u8")), ("endpoint", "string"), ("allowed_ips", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("keepalive", "u16")])], ("result", None, "string")),
             "clear": ("clear", [], None),
@@ -596,6 +596,13 @@ INTERFACES = {
             "import_config": ("import-config", ["string"], ("result", ("list", "string"), "string")),
             "new_key": ("new-key", [], ("result", "string", "string")),
             "public_key": ("public-key", [], "string"),
+            "session_key": ("session-key", [], ("result", "string", "string")),
+            "set_session": ("set-session", [("record", [("private_key", ("list", "u8")), ("addresses", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("dns", ("list", ("list", "u8"))), ("mtu", "u16"), ("public_key", ("list", "u8")), ("preshared_key", ("list", "u8")), ("endpoint", "string"), ("allowed_ips", ("list", ("record", [("ip", ("list", "u8")), ("bits", "u8")]))), ("keepalive", "u16")])], ("result", None, "string")),
+            "end_session": ("end-session", [], ("result", None, "string")),
+            "session": ("session", [], ("record", [("active", "bool"), ("aside", "string"), ("forward", "u16"), ("taken", "u32")])),
+            "keep_ticket": ("keep-ticket", [("list", "u8")], ("result", None, "string")),
+            "ticket": ("ticket", [], ("list", "u8")),
+            "set_forward": ("set-forward", ["u16"], ("result", None, "string")),
         },
         "resources": {
         },

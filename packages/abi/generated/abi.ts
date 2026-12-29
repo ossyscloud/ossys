@@ -3050,7 +3050,7 @@ export interface SystemSupervisorImpl {
   run(terminal: FsDescriptor, caller: Caller): MaybePromise<number>;
 }
 
-// ---- ossys:tunnel/tunnel@0.2.0 -------------------------------------------------------
+// ---- ossys:tunnel/tunnel@0.3.0 -------------------------------------------------------
 
 /** An address and its prefix length (IPv4: 4 bytes, IPv6: 16). */
 export interface TunnelPrefix {
@@ -3086,7 +3086,16 @@ export interface TunnelTunnelStatus {
 }
 const T_tunnel_tunnel_tunnel_status: TypeDesc = { k: "record", fields: [["state", "string"], ["endpoint", "string"], ["handshakeAgeMs", "s64"], ["sent", "u64"], ["received", "u64"], ["allowedIps", { k: "list", t: "string" }], ["dns", { k: "list", t: "string" }], ["message", "string"]], name: "tunnel-status" };
 
-/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor the relay can carry one through the tunnel. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported. */
+/** (0.3) How a session stands: a tunnel an application sets for a while (a VPN provider's, whose keys are temporary), the user's own put aside meanwhile. */
+export interface TunnelSessionStatus {
+  active: boolean;
+  aside: string;
+  forward: number;
+  taken: number;
+}
+const T_tunnel_tunnel_session_status: TypeDesc = { k: "record", fields: [["active", "bool"], ["aside", "string"], ["forward", "u16"], ["taken", "u32"]], name: "session-status" };
+
+/** A WireGuard tunnel for programs' connections (ADR 0114): the Net module's. While a tunnel is set and on, a connection, an echo or a datagram to an address in the peer's AllowedIPs goes through it (the service Tunnel, /bin/tunneld, carries it; its encrypted packets go to the endpoint as UDP through the relay, which the tunnel needs); anything else goes as it would without one. IPv6 goes through it while the configuration has an IPv6 Address and an IPv6 range in AllowedIPs; IPv6 it cannot carry is refused, every IPv6 destination while AllowedIPs has 0.0.0.0/0 and no IPv6 range. While it is on and not working, what it would carry is refused, never sent outside it. A program's http-request (an upload, a kept download) to an address the tunnel carries goes through it too, made by the service Carrier (/bin/carrierd) over sockets in place of the browser's fetch (ADR 0143); one whose name cannot be looked up is refused. A program's WebSocket to such an address is refused: neither the browser nor the relay can carry one through the tunnel. While its configuration names DNS servers it can reach, names are looked up through it (an IPv6 server only while it carries IPv6); otherwise outside it. A package of its own, so that ossys:net's version is not moved by it. A privileged interface, granted by path to /apps/!Configure and /bin/tunnel (as the kernel found the program it loaded, ADR 0115), to /apps/Internet/!PIA (which sets sessions, below), and to /apps/Utilities/!Tasks by its service's `needs` (to read `status` for Log out's question): it takes a private key, which it never gives back. The configuration is kept sealed in this browser (Log out forgets it); one kept that cannot be read holds the tunnel shut (status "failed", every address refused) until it is cleared or another is imported. */
 export interface TunnelTunnel extends Handle {
   /** Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
   setConfig(config: TunnelTunnelConfig): Result<void, string>;
@@ -3108,6 +3117,26 @@ export interface TunnelTunnel extends Handle {
   /** (0.2) The public key (base64) of the private key in use, or of the one new-key made; "" with neither. */
   publicKey(): string;
   publicKeyAsync(): Promise<string>;
+  /** (0.3) Makes a key pair for the next set-session and gives its public key (base64), to be registered with the server. Nothing in force changes; the private key never leaves the Net module. */
+  sessionKey(): Result<string, string>;
+  sessionKeyAsync(): Promise<Result<string, string>>;
+  /** (0.3) Sets a session's configuration, its private-key empty: the one session-key made is used. It takes the place of what is in force in one step, on, and its handshake is made now; the user's own tunnel, if there is one, is put aside, kept sealed with the rest. In place of a session it changes only the session. An error from a configuration that is wrong changes nothing; one from a tunnel that could not start leaves the session in force, refusing what it would carry, until end-session or another set-session. */
+  setSession(config: TunnelTunnelConfig): Result<void, string>;
+  setSessionAsync(config: TunnelTunnelConfig): Promise<Result<void, string>>;
+  /** (0.3) Ends the session: the user's own tunnel is put back, on or off as it was, or there is none. With no session, nothing. */
+  endSession(): Result<void, string>;
+  endSessionAsync(): Promise<Result<void, string>>;
+  session(): TunnelSessionStatus;
+  sessionAsync(): Promise<TunnelSessionStatus>;
+  /** (0.3) Keeps up to 8 KiB for the application that sets sessions (what it signs in again with), sealed with the tunnel in this browser and forgotten with it; empty: forgets it. No other program is given it. */
+  keepTicket(ticket: Uint8Array): Result<void, string>;
+  keepTicketAsync(ticket: Uint8Array): Promise<Result<void, string>>;
+  /** (0.3) What keep-ticket kept; empty with nothing. */
+  ticket(): Uint8Array;
+  ticketAsync(): Promise<Uint8Array>;
+  /** (0.3) Takes TCP connections in through the session's tunnel, on this one port of its IPv4 address (from 1024; 0: none any more, and those taken in are ended). Each is handed to the program here that listens on that port on every address (0.0.0.0 or ::); with none, or one that listens on 127.0.0.1 alone, it is refused. Not kept: gone with the session, at set-session, when the tunnel is turned off and at a reload. */
+  setForward(port: number): Result<void, string>;
+  setForwardAsync(port: number): Promise<Result<void, string>>;
 }
 export interface TunnelTunnelImpl {
   /** Sets the configuration (in place of any before), on: nothing starts until an address in AllowedIPs is first used. An error says what is wrong with it. */
@@ -3123,6 +3152,19 @@ export interface TunnelTunnelImpl {
   newKey(caller: Caller): MaybePromise<Result<string, string>>;
   /** (0.2) The public key (base64) of the private key in use, or of the one new-key made; "" with neither. */
   publicKey(caller: Caller): MaybePromise<string>;
+  /** (0.3) Makes a key pair for the next set-session and gives its public key (base64), to be registered with the server. Nothing in force changes; the private key never leaves the Net module. */
+  sessionKey(caller: Caller): MaybePromise<Result<string, string>>;
+  /** (0.3) Sets a session's configuration, its private-key empty: the one session-key made is used. It takes the place of what is in force in one step, on, and its handshake is made now; the user's own tunnel, if there is one, is put aside, kept sealed with the rest. In place of a session it changes only the session. An error from a configuration that is wrong changes nothing; one from a tunnel that could not start leaves the session in force, refusing what it would carry, until end-session or another set-session. */
+  setSession(config: TunnelTunnelConfig, caller: Caller): MaybePromise<Result<void, string>>;
+  /** (0.3) Ends the session: the user's own tunnel is put back, on or off as it was, or there is none. With no session, nothing. */
+  endSession(caller: Caller): MaybePromise<Result<void, string>>;
+  session(caller: Caller): MaybePromise<TunnelSessionStatus>;
+  /** (0.3) Keeps up to 8 KiB for the application that sets sessions (what it signs in again with), sealed with the tunnel in this browser and forgotten with it; empty: forgets it. No other program is given it. */
+  keepTicket(ticket: Uint8Array, caller: Caller): MaybePromise<Result<void, string>>;
+  /** (0.3) What keep-ticket kept; empty with nothing. */
+  ticket(caller: Caller): MaybePromise<Uint8Array>;
+  /** (0.3) Takes TCP connections in through the session's tunnel, on this one port of its IPv4 address (from 1024; 0: none any more, and those taken in are ended). Each is handed to the program here that listens on that port on every address (0.0.0.0 or ::); with none, or one that listens on 127.0.0.1 alone, it is refused. Not kept: gone with the session, at set-session, when the tunnel is turned off and at a reload. */
+  setForward(port: number, caller: Caller): MaybePromise<Result<void, string>>;
 }
 
 // ---- ossys:desktop/windows@0.1.0 -----------------------------------------------------
@@ -3831,8 +3873,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:tunnel/tunnel@0.2.0": {
-    id: "ossys:tunnel/tunnel@0.2.0",
+  "ossys:tunnel/tunnel@0.3.0": {
+    id: "ossys:tunnel/tunnel@0.3.0",
     funcs: [
       { name: "set-config", js: "setConfig", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
       { name: "clear", js: "clear", params: [], result: null, names: [] },
@@ -3841,6 +3883,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "import-config", js: "importConfig", params: ["string"], result: { k: "result", ok: { k: "list", t: "string" }, err: "string" }, names: ["text"] },
       { name: "new-key", js: "newKey", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
       { name: "public-key", js: "publicKey", params: [], result: "string", names: [] },
+      { name: "session-key", js: "sessionKey", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
+      { name: "set-session", js: "setSession", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
+      { name: "end-session", js: "endSession", params: [], result: { k: "result", ok: null, err: "string" }, names: [] },
+      { name: "session", js: "session", params: [], result: T_tunnel_tunnel_session_status, names: [] },
+      { name: "keep-ticket", js: "keepTicket", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["ticket"] },
+      { name: "ticket", js: "ticket", params: [], result: { k: "list", t: "u8" }, names: [] },
+      { name: "set-forward", js: "setForward", params: ["u16"], result: { k: "result", ok: null, err: "string" }, names: ["port"] },
     ],
     resources: {
     },
@@ -4104,10 +4153,11 @@ export interface InterfaceMap {
   "ossys:system/env@1": SystemEnv;
   "ossys:system/supervisor@1.1.0": SystemSupervisor;
   "ossys:system/supervisor@1": SystemSupervisor;
-  "ossys:tunnel/tunnel@0.2.0": TunnelTunnel;
+  "ossys:tunnel/tunnel@0.3.0": TunnelTunnel;
   "ossys:tunnel/tunnel@0.0": TunnelTunnel;
   "ossys:tunnel/tunnel@0.1": TunnelTunnel;
   "ossys:tunnel/tunnel@0.2": TunnelTunnel;
+  "ossys:tunnel/tunnel@0.3": TunnelTunnel;
   "ossys:desktop/windows@0.1.0": DesktopWindows;
   "ossys:desktop/windows@0.0": DesktopWindows;
   "ossys:desktop/windows@0.1": DesktopWindows;
@@ -4141,6 +4191,6 @@ export interface ImplMap {
   "ossys:sync/ipc@0.8.0": SyncIpcImpl;
   "ossys:system/env@1.1.0": SystemEnvImpl;
   "ossys:system/supervisor@1.1.0": SystemSupervisorImpl;
-  "ossys:tunnel/tunnel@0.2.0": TunnelTunnelImpl;
+  "ossys:tunnel/tunnel@0.3.0": TunnelTunnelImpl;
   "ossys:desktop/windows@0.1.0": DesktopWindowsImpl;
 }

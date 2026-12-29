@@ -132,6 +132,7 @@ const T_sync_ipc_queue_attributes: TypeDesc = { k: "record", fields: [["maxmsg",
 const T_tunnel_tunnel_prefix: TypeDesc = { k: "record", fields: [["ip", { k: "list", t: "u8" }], ["bits", "u8"]], name: "prefix" };
 const T_tunnel_tunnel_tunnel_config: TypeDesc = { k: "record", fields: [["privateKey", { k: "list", t: "u8" }], ["addresses", { k: "list", t: T_tunnel_tunnel_prefix }], ["dns", { k: "list", t: { k: "list", t: "u8" } }], ["mtu", "u16"], ["publicKey", { k: "list", t: "u8" }], ["presharedKey", { k: "list", t: "u8" }], ["endpoint", "string"], ["allowedIps", { k: "list", t: T_tunnel_tunnel_prefix }], ["keepalive", "u16"]], name: "tunnel-config" };
 const T_tunnel_tunnel_tunnel_status: TypeDesc = { k: "record", fields: [["state", "string"], ["endpoint", "string"], ["handshakeAgeMs", "s64"], ["sent", "u64"], ["received", "u64"], ["allowedIps", { k: "list", t: "string" }], ["dns", { k: "list", t: "string" }], ["message", "string"]], name: "tunnel-status" };
+const T_tunnel_tunnel_session_status: TypeDesc = { k: "record", fields: [["active", "bool"], ["aside", "string"], ["forward", "u16"], ["taken", "u32"]], name: "session-status" };
 const T_desktop_windows_window_info: TypeDesc = { k: "record", fields: [["id", "u32"], ["title", "string"], ["task", "string"], ["kind", "string"], ["sprite", "string"], ["workspace", "s32"], ["iconised", "bool"], ["focused", "bool"], ["group", "u32"], ["front", "bool"], ["x", "s32"], ["y", "s32"], ["width", "u32"], ["height", "u32"], ["z", "s32"]], name: "window-info" };
 export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
   "ossys:audio/output@0.1.0": {
@@ -734,8 +735,8 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:tunnel/tunnel@0.2.0": {
-    id: "ossys:tunnel/tunnel@0.2.0",
+  "ossys:tunnel/tunnel@0.3.0": {
+    id: "ossys:tunnel/tunnel@0.3.0",
     funcs: [
       { name: "set-config", js: "setConfig", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
       { name: "clear", js: "clear", params: [], result: null, names: [] },
@@ -744,6 +745,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "import-config", js: "importConfig", params: ["string"], result: { k: "result", ok: { k: "list", t: "string" }, err: "string" }, names: ["text"] },
       { name: "new-key", js: "newKey", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
       { name: "public-key", js: "publicKey", params: [], result: "string", names: [] },
+      { name: "session-key", js: "sessionKey", params: [], result: { k: "result", ok: "string", err: "string" }, names: [] },
+      { name: "set-session", js: "setSession", params: [T_tunnel_tunnel_tunnel_config], result: { k: "result", ok: null, err: "string" }, names: ["config"] },
+      { name: "end-session", js: "endSession", params: [], result: { k: "result", ok: null, err: "string" }, names: [] },
+      { name: "session", js: "session", params: [], result: T_tunnel_tunnel_session_status, names: [] },
+      { name: "keep-ticket", js: "keepTicket", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["ticket"] },
+      { name: "ticket", js: "ticket", params: [], result: { k: "list", t: "u8" }, names: [] },
+      { name: "set-forward", js: "setForward", params: ["u16"], result: { k: "result", ok: null, err: "string" }, names: ["port"] },
     ],
     resources: {
     },
