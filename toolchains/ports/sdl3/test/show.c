@@ -4,6 +4,7 @@
    tests/e2e/sdl.spec.ts can compare; nothing is drawn or run between events. Keys:
      t  a tone of half a second ("tone done" when it has all been taken)   c  copies, and reads the clipboard back
      r  relative mode on and off     f  full screen on and off     s  the window to 200 by 150     p  a hand for a pointer
+     m  a message box ("box 7" when its second button was pressed)
    It ends when its window is closed, with "PASS". */
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
@@ -153,6 +154,14 @@ static void key(const SDL_KeyboardEvent *e)
         hand = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_POINTER);
         printf("pointer %d\n", SDL_SetCursor(hand));
         break;
+    case SDLK_M: {
+        static const SDL_MessageBoxButtonData buttons[] = { { 0, 3, "Three" }, { 0, 7, "Seven" } };
+        const SDL_MessageBoxData box = { SDL_MESSAGEBOX_INFORMATION, window, "A box", "Which of the two?", 2, buttons, NULL };
+        int pressed = 0;
+        const bool shown = SDL_ShowMessageBox(&box, &pressed);
+        printf("box %d%s\n", pressed, shown ? "" : SDL_GetError());
+        break;
+    }
     default:
         break;
     }

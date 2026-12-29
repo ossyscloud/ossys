@@ -42,6 +42,8 @@ extern SDL_Scancode OSSYS_ScancodeFromCode(const char *code);
 extern void OSSYS_PumpEvents(SDL_VideoDevice *_this);
 extern int OSSYS_WaitEventTimeout(SDL_VideoDevice *_this, Sint64 timeoutNS);
 extern void OSSYS_SendWakeupEvent(SDL_VideoDevice *_this, SDL_Window *window);
+/* The desktop's boxes (SDL_ossysmessagebox.c). */
+extern bool OSSYS_ShowMessageBox(const SDL_MessageBoxData *data, int *button);
 /* OpenGL ES (SDL_ossysopengles.c), with SDL_VIDEO_OPENGL_ES2. */
 extern void OSSYS_GLES_Setup(SDL_VideoDevice *device);
 extern void OSSYS_GLES_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window);
