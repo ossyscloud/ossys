@@ -13,6 +13,7 @@ import type { Wasi } from "./wasi.ts";
 import type { Traced } from "./stops.ts";
 import type { Ptrace } from "./ptrace.ts";
 import type { Vdec } from "./vdec.ts";
+import { sharedMemory } from "./shared-memory.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -68,7 +69,7 @@ async function vdecFor(init: ProcessInit): Promise<Parts["vdec"]> {
   if (!init.env.some(([k, v]) => k === "OSSYS_WEBCODECS" && (v === "1" || v === "auto"))) return undefined;
   try {
     const [part, make] = await Promise.all([loadVdec(), helpers.videoDecoder()]);
-    const memory = new WebAssembly.Memory({ initial: init.memory.initial, maximum: init.memory.maximum, shared: true });
+    const memory = sharedMemory(init.memory);
     const ctl = await part.startHelper(make, memory, (ctl, port) => self.postMessage({ type: "video", buffer: ctl, port }, [port]));
     return ctl ? { part: part.Vdec, ctl, memory } : undefined;
   } catch { return undefined; }
@@ -280,7 +281,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
         if (!init.state && !init.fork && !init.thread) for (const p of preopens) if (p.name === "lent") { try { p.dir.stat(); } catch { /* not a loan */ } }
         // A program with threads imports its memory, shared: the first thread makes it, the others are given it.
         const image = init.thread?.image as ThreadImage | undefined;
-        const memory = image?.memory ?? vdec?.memory ?? (init.memory ? new WebAssembly.Memory({ initial: init.memory.initial, maximum: init.memory.maximum, shared: true }) : undefined);
+        const memory = image?.memory ?? vdec?.memory ?? (init.memory ? sharedMemory(init.memory) : undefined);
         // Its size is in the section ossys.memory, which ossys-cc adds after linking; a strip afterwards takes it away.
         if (!memory && WebAssembly.Module.imports(init.module).some((i) => i.kind === "memory")) {
           throw new Error("this program imports its memory (it has threads) but has no ossys.memory section to say how large: was it stripped after linking? (strip only the name section: llvm-objcopy --remove-section=name)");

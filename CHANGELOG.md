@@ -18,6 +18,7 @@ Not yet released. This section is not shown on the public page.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
+- First support for phones: windows fill the screen one at a time, a finger scrolls the Terminal, and a row of keys gives it and Edit Esc, Tab, Ctrl and arrows. Title bars and menus are larger wherever the main pointer is a finger. See "OSSys on a phone" in Apps ▸ Docs.
 
 ## 1.5 (28 to 29 December 2026)
 

@@ -317,6 +317,9 @@ const storage = new Storage({
 desktop.onOptionsStored = (options) => storage.optionsStored(options);
 desktop.onMountFolder = (writable) => storage.chooseFolder(writable);
 desktop.onAllowFolders = () => storage.allowFolders();
+// A phone may end a page out of sight with no further word: what waits to be saved to the user's storage goes as it is put
+// away. (Only where a finger is used: a computer's tab saves when it would have.)
+document.addEventListener("visibilitychange", () => { if (desktop.touched && document.visibilityState === "hidden") void storage.flush(); });
 // What the Wimp asks the page (System info's Graphics line; Check for updates), answered when found out.
 desktop.onSystem = (name, value) => {
   if (name === "system.graphics") setTimeout(() => desktop.tellSystem(name, graphicsOfThisBrowser()), 0);
@@ -507,20 +510,26 @@ function startKernel(): Worker {
   early = null;
   const worker = made?.worker ?? makeKernelWorker();
 
-  const timeout = setTimeout(
-    () => fail(`the kernel did not answer within ${HELLO_TIMEOUT_MS / 1000}s.`),
-    HELLO_TIMEOUT_MS,
-  );
+  // (Counted from the last it said of its progress: a slow phone may take longer than this over the whole of a first boot.)
+  const answering = () => setTimeout(() => { answered.abort(); fail(`the kernel did not answer within ${HELLO_TIMEOUT_MS / 1000}s.`); }, HELLO_TIMEOUT_MS);
+  let timeout = answering();
+  // (A phone stops a page out of sight after a minute, and the clock goes on: the time away is not the kernel's.)
+  const answered = new AbortController();
+  document.addEventListener("resume", () => { clearTimeout(timeout); timeout = answering(); }, { signal: answered.signal });
 
   worker.onerror = (event) => {
     clearTimeout(timeout);
+    answered.abort();
     fail(`the kernel worker failed to start${event.message ? `: ${event.message}` : "."}`);
   };
 
   worker.onmessage = (event: MessageEvent<FromKernel>) => {
     const reply = event.data;
     if (reply.type === "console-output") return consoleView.write(reply.bytes);
-    if (reply.type === "boot-progress") return progress(0.04 + 0.76 * (reply.done / Math.max(1, reply.of)));
+    if (reply.type === "boot-progress") {
+      if (!kernelUp) { clearTimeout(timeout); timeout = answering(); }
+      return progress(0.04 + 0.76 * (reply.done / Math.max(1, reply.of)));
+    }
     if (reply.type === "marks") { takeMarks(reply); for (const resolve of marksWaiting.splice(0)) resolve(); return; }
     if (reply.type === "audio-hello") return audio.attach(reply.status);
     if (reply.type === "audio") return audio.handle(reply.command);
@@ -575,6 +584,7 @@ function startKernel(): Worker {
     }
     if (reply.type === "video-gone") { dropVideo(reply.owner); return; }
     clearTimeout(timeout);
+    answered.abort();
     if (reply.type === "boot-failed") fail(`the kernel could not start: ${reply.message}`);
     if (reply.type !== "kernel-up") return;
     kernelVersion = reply.version;
