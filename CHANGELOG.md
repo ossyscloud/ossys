@@ -13,6 +13,11 @@ Not yet released. This section is not shown on the public page.
 - GIMP opens and exports WebP pictures.
 - Player and WebDog have the browser OSSys runs in decode video, where it can: skipping about in a film is quicker. To have OSSys's own decoder always, untick Decode video with the browser's decoder in Configure ▸ System.
 - A video in WebDog whose sound stops before its pictures plays to its end, and the page is told that it ended.
+- The BBC Micro is now for the members of the group `bbc`, as MS-DOS programs are for `dos`. Your ROMs and saved states stay where they are. A BBC Micro left running in a session suspended before this version does not come back: start it again.
+- `*ungrant` at the Supervisor's prompt takes away what `*grant` gave.
+- Find offers to search the mounted folders it passed over, and adds what it finds there to the list.
+- Git's side-by-side view keeps old and new at the same width, each scrolling by itself, and shades the part of a line that changed.
+- In Firefox, a program that starts too many threads is told so, where before nothing more could be started in OSSys until some had ended.
 
 ## 1.5 (28 December 2026)
 

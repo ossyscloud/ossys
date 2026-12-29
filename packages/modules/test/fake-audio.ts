@@ -87,10 +87,20 @@ export class FakeAudio implements AudioPort {
     }
   }
 
-  /** Plays in the background at `speed` times real time, in steps of 5 ms of real time. */
+  /**
+   * Plays in the background at `speed` times real time, about every 5 ms: as much as the clock says has gone by, as a
+   * device does. (A timer of 5 ms comes a little late each time: 5 ms a turn made this device 1% slow, and a program
+   * that keeps real time, DOSBox, had to drop some of its sound every 80 ms.) A turn that comes very late, on a machine
+   * with too much to do, plays 50 ms at most, and the device has then stood still for the rest.
+   */
   run(speed = 1): void {
     this.stop();
-    this.#timer = setInterval(() => this.advance(5 * speed), 5);
+    let last = performance.now();
+    this.#timer = setInterval(() => {
+      const now = performance.now();
+      this.advance(Math.min(now - last, 50) * speed);
+      last = now;
+    }, 5);
   }
 
   stop(): void {

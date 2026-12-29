@@ -342,6 +342,9 @@ def render_diff(data, hunk_link=None):
 # slow to lay out, and a document holds only so many elements. Within lines, the changed part is marked in the first
 # SIDE_MARKS pairs of a document.
 SIDE_LINES, SIDE_BYTES, SIDE_MARKS = 10_000, 1_000_000, 1000
+# The table old and new stand in: the desktop's style sheet for documents gives one of this id sides of one width, each
+# scrolling by itself (packages/desktop/src/document.ts).
+COLUMNS = '<table id="ossys-columns">'
 _HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)", re.S)
 
 
@@ -487,8 +490,8 @@ def render_side(data, hunk_link=None, marks=None):
     if one:
         # (The pre of the side that has the file: the other's would be blank lines.)
         lines = "".join(x for x in (right if one == "+" else left) if x != " \n")
-        return f"{more}<table><tr><th>{new if one == '+' else old}</th></tr><tr><td><pre>{lines}</pre></td></tr></table>"
-    return f"{more}<table><tr><th>{old}</th><th>{new}</th></tr><tr><td><pre>{''.join(left)}</pre></td><td><pre>{''.join(right)}</pre></td></tr></table>"
+        return f"{more}{COLUMNS}<tr><th>{new if one == '+' else old}</th></tr><tr><td><pre>{lines}</pre></td></tr></table>"
+    return f"{more}{COLUMNS}<tr><th>{old}</th><th>{new}</th></tr><tr><td><pre>{''.join(left)}</pre></td><td><pre>{''.join(right)}</pre></td></tr></table>"
 
 
 def render_sides(data, hunk_link=None):

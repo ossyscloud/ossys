@@ -1033,7 +1033,7 @@ class Merge(Document):
         self.show(f"<h2>Conflicts in {esc(self.path)}</h2>"
                   f"<p>{total} conflict{'s' if total != 1 else ''}. Choose a side for each ([both] keeps ours, then theirs), then Save: the file is written "
                   "with what you chose and marked resolved. Blue is not chosen yet, green is kept, red is dropped.</p>"
-                  f"<table><tr><th>Ours: {esc(g.text(first[2])) or 'the current branch'}</th><th>Theirs: {esc(g.text(first[3])) or 'what is merged in'}</th></tr>{''.join(rows)}</table>", at)
+                  f"{g.COLUMNS}<tr><th>Ours: {esc(g.text(first[2])) or 'the current branch'}</th><th>Theirs: {esc(g.text(first[3])) or 'what is merged in'}</th></tr>{''.join(rows)}</table>", at)
         self.window.set_status(f"{done} of {total} conflict{'s' if total != 1 else ''} chosen." + (" Save writes the file and marks it resolved." if done == total else ""))
 
     def choose(self, n, choice):

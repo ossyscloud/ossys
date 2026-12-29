@@ -64,6 +64,8 @@ export async function typeCommand(page: Page, text: Locator, line: string, timeo
     const scrolledAway = head !== "" && !now.startsWith(head);
     if (!scrolledAway) expect(count(now)).toBeGreaterThan(before);
     expect(now).toMatch(/\$ ?$/);
+    // (A command that itself ends in "$", as `echo $$` does, is no prompt: it is only the echo of what was typed.)
+    expect(squash(now).endsWith(`$${squash(line)}`)).toBe(false);
   }).toPass({ timeout });
   const at = now.lastIndexOf(typed);
   if (at >= 0) return now.slice(at + typed.length, now.lastIndexOf("\n") + 1);

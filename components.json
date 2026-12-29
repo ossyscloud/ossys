@@ -98,7 +98,7 @@
   },
   "ossys-bbc": {
     "repository": "https://github.com/ossyscloud/ossys-bbc",
-    "commit": "f2b377cf953701de1e899e9dff597e31e276efd6",
+    "commit": "34969a02197d8cbaf7955b07fe94f8f0ba852b4d",
     "licence": "BSD-3-Clause",
     "required": false,
     "needs": [
