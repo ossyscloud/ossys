@@ -15,6 +15,7 @@ Not yet released. This section is not shown on the public page.
 - Freeciv, a turn-based game of building an empire, against computer players or other people (Apps ▸ Games). Join Game reaches a server elsewhere, through the network relay; `freeciv-host` in the Terminal runs a game that others can join, with a password.
 - Open Annihilation, an engine for Total Annihilation, with your own game data (Apps ▸ Games).
 - Geany, Mousepad, AbiWord, Gnumeric, Claws Mail, LibreOffice, GIMP and Inkscape open and save files with OSSys's own file chooser, their own choices (an encoding, a file format) on it. Where a program's dialog has more than it can show, More options... brings that dialog up.
+- An application that a resumed session starts again (GIMP, LibreOffice and Inkscape are) gets the settings it starts with. GIMP lost its icons.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.

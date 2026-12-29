@@ -2717,7 +2717,8 @@ export class Desktop {
       // A display field with a pop-up menu of the choices.
       const select = document.createElement("select");
       select.dataset.name = c.name;
-      select.append(...c.options.map((option) => { const o = document.createElement("option"); o.textContent = option; o.selected = option === c.value; return o; }));
+      // (Its value said too: without one it is the text with runs of spaces made one, which the program does not know as its option.)
+      select.append(...c.options.map((option) => { const o = document.createElement("option"); o.textContent = o.value = option; o.selected = option === c.value; return o; }));
       select.addEventListener("change", () => changed(c.name, select.value));
       // (The browser's own list never opens: the desktop's menu does, with the value ticked.)
       select.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; e.preventDefault(); select.focus(); this.#choiceMenu(select, changed); });
@@ -5298,8 +5299,9 @@ export class Desktop {
     if (had) this.#focused = null;
     const recent = this.#recent.indexOf(id);
     if (recent >= 0) this.#recent.splice(recent, 1);
-    // (A save or question box gives the keyboard back to the window that had it before, where that is: the keys go on there.)
-    if (had && ["save", "box"].includes(win.el.dataset.kind ?? "")) {
+    // (A save or question box, or the system's file chooser, gives the keyboard back to the window that had it before,
+    // where that is: the keys go on there.)
+    if (had && (["save", "box"].includes(win.el.dataset.kind ?? "") || win.el.querySelector('.toolbar [data-name="cancel"]'))) {
       const before = this.#recent[0], to = before === undefined ? undefined : this.#open.get(before);
       if (to && !to.iconised && to.el.getClientRects().length) this.#focus(before!, false);
     }

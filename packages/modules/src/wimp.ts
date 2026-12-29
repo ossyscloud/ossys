@@ -117,6 +117,11 @@ const NODE = /(^|\/)node$/;
 /** Where a session's own pids begin (the kernel's *sessionpids), and its programs' window and icon numbers. */
 const SESSION_PIDS = 1000;
 const SESSION_NUMBERS = 1_000_000;
+/**
+ * How the Filer says what it started a program as, "<pid>" and its words, with tabs between: a suspend's lines name that, not
+ * what the program is by then, so that it is started again through its application's !Run, with all that sets.
+ */
+const STARTED_OPTION = "system.program-started";
 
 /**
  * Who a caller is, as one number: what windows, icons and event queues are kept by. Process
@@ -137,7 +142,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.48.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.48.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.42.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1405,9 +1410,10 @@ export default {
       const mark = await markFor(caller);
       const open = [...choices.values()].find((c) => c.owner === owner);
       if (open) { post(open.chooser, event("file-choice-asked", open.number, { index: 2 })); return err("invalid"); }
-      // (A program inside an application of the system's is the application, whatever its own file is called: GIMP, not gimp-3.2.)
+      // (A program inside an application of the system's, or in a directory of its own in /usr/libexec, is that, whatever its
+      // own file is called: GIMP, not gimp-3.2; libreoffice, not soffice.bin.)
       const started = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.args[0] : undefined;
-      const name = mark.personality ? `${mark.task} (${mark.personality})` : /^\/apps\/(?:[^/]+\/)*!([^/]+)\//.exec(started ?? "")?.[1] ?? (mark.task || caller.name);
+      const name = mark.personality ? `${mark.task} (${mark.personality})` : /^\/(?:apps\/(?:[^/]+\/)*!|usr\/libexec\/)([^/]+)\//.exec(started ?? "")?.[1] ?? (mark.task || caller.name);
       const c = makeChoice({ number: choiceNumber++, owner, chooser, text: [oneLine(name), oneLine(o.title), oneLine(o.start), types, flags].join("\n"), ...(caller.confined ? { confined: caller.confined } : {}), ...(ask ? { ask } : {}) });
       choices.set(c.number, c);
       post(chooser, event("file-choice-asked", c.number, { index: 0, text: c.text }));
@@ -1509,6 +1515,10 @@ export default {
       for (const t of tasks) if (!taskNames.has(t.pid)) taskNames.set(t.pid, t.name);
       const report: { pid: number; name: string; resumes: boolean; why: string }[] = [];
       const resume: string[] = [];
+    /** Whether a caller is the system's Filer: a module, or the process Services runs as the service declared from FILER_SERVICE. */
+    const isFiler = async (caller: Caller) => caller.kind !== "process" || (await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === caller.id);
+    /** What the Filer started each program as (STARTED_OPTION): the words, tabs between. */
+    const startedAs = new Map<number, string>();
       // (Whether each shell's tree can be frozen exactly, as far as can be told before it is tried.)
       const tree = (root: number) => {
         const pids = [root];
@@ -1517,6 +1527,7 @@ export default {
       };
       // (Less the members a freeze would leave out, which will not resume: their parents see them end.)
       const lost = new Map<number, string>();
+      for (const pid of startedAs.keys()) if (!tasks.some((t) => t.pid === pid)) startedAs.delete(pid);
       const keptOf = async (root: number) => { const all = tree(root); for (const [pid, why] of await exact!.apart(all)) lost.set(pid, why); return all.filter((p) => !lost.has(p)); };
       const unfrozen = new Map(await Promise.all([...shells.keys()].map(async (pid) => [pid, exact ? await exact.check(await keptOf(pid)) : "it was not looked at"] as const)));
       // The desktop programs the Filer started, each frozen exactly where it can be: the rest started again.
@@ -1557,7 +1568,7 @@ export default {
           else if (why === kind) ordinary.add(t.pid);
           report.push({ pid: t.pid, name: t.name, resumes: true, why: why ? `started again (${why})` : "resumes as it is" });
           if (!why) for (const p of tasks) if (lost.has(p.pid) && tree(t.pid).includes(p.pid)) report.push({ pid: p.pid, name: p.name, resumes: false, why: `will not resume (it ran under ${t.name}: ${lost.get(p.pid)})` });
-          resume.push(["program", String(t.pid), ...t.args].join("\t"));
+          resume.push(["program", String(t.pid), startedAs.get(t.pid) ?? t.args.join("\t")].join("\t"));
         }
       }
       // (The services frozen with them, thawed first at a resume and given back to Services: "service" lines, which the Filer passes over.)
@@ -2459,7 +2470,7 @@ export default {
             if (name === FILES_OPTION) {
               const [how, n, ...rest] = value.split(" ");
               if (!how || !["send", "seal", "same", "none", "open", "details"].includes(how) || !n) return;
-              if (caller.kind === "process" && !(await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === caller.id)) return;
+              if (!(await isFiler(caller))) return;
               options.set(name, `${n} ${await sessionFiles(how, rest.join(" "), who(caller))}`);
               optionSet(name);
               return;
@@ -2482,6 +2493,12 @@ export default {
             // Read-only names: what modules and the page say, and what reads differently, are never stored,
             // whoever asks (reads ignored them, but they were kept, and copied into the user's Choices).
             if (!isStoredOption(name)) return;
+            // (And what it started a program as, for a suspend: the Filer's alone to say, and told to nobody.)
+            if (name === STARTED_OPTION) {
+              const tab = value.indexOf("\t"), pid = Number(value.slice(0, tab));
+              if (tab > 0 && pid > 0 && (await isFiler(caller))) startedAs.set(pid, value.slice(tab + 1));
+              return;
+            }
             const counted = workspaces();
             const motion = reducedMotion();
             const was = styleOf(options.get("desktop.style") ?? "");

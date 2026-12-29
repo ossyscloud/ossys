@@ -169,6 +169,7 @@ void bar_drop(const event_t *e);
 void terminal_here(const char *dir);
 /* Starts a program as a double-click would (its console appearing only if it prints). Its pid, or 0. */
 uint32_t start_program(const char *const argv[], uint32_t argc, const char *cwd);
+void started_as(uint32_t pid, const char *const argv[], uint32_t argc);
 void start_pinboard(void);
 /* Whether a directory is open may have changed (NULL: any): the pinboard's icons of it drawn again. */
 void pins_open_changed(const char *path);

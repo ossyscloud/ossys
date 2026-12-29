@@ -1371,7 +1371,8 @@ static void start_again(const struct list *lines, const struct list *thawed) {
     if (argc == 2 && !strcmp(argv[0], "viewer")) { if (stat(argv[1], &st) == 0 && S_ISDIR(st.st_mode)) view_open(argv[1]); continue; }
     const char **args = argv + 1;
     if (argc >= 3 && !strcmp(argv[0], "program")) {
-      if (list_has(&resuming.programs, argv[1])) continue;
+      /* (Thawed: only said again what it was started as, for the next suspend.) */
+      if (list_has(&resuming.programs, argv[1])) { started_as((uint32_t)strtoul(argv[1], NULL, 10), argv + 2, argc - 2); continue; }
       args++;
     } else if (strcmp(argv[0], "run")) continue;
     uint32_t n = argc - (uint32_t)(args - argv);
