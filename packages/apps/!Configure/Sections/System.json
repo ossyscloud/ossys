@@ -14,8 +14,8 @@
     ["tick", "desktop.ask-leaving", "Ask before leaving the page", "off", null],
     ["label", "", "When the tab is closed or reloaded, or Back is pressed, OSSys asks first and offers to suspend the session. For a tab being closed the browser asks, in its own words; OSSys's offer follows if you stay.", "", null],
     ["heading", "", "Video", "", null],
-    ["tick", "video.browser-decoder", "Decode video with the browser's decoder (experimental)", "off", null],
-    ["label", "", "For Player and web pages, where the browser can decode the video: it may use the computer's video hardware, and OSSys's own decoder takes over if it fails. Applies to programs started after the change. A program's own setting, where it has one, is used instead.", "", null],
+    ["tick", "video.browser-decoder", "Decode video with the browser's decoder", "on", null],
+    ["label", "", "For Player and web pages, where the browser can decode the video: it may use the computer's video hardware, and OSSys's own decoder does the rest, or takes over if it fails. Untick it to have OSSys's own always. Applies to programs started after the change. A program's own setting, where it has one, is used instead.", "", null],
     ["heading", "", "Boot", "", null]
   ]
 }

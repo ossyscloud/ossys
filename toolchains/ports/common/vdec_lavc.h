@@ -15,11 +15,20 @@ OssysVdec *ossys_vdec_lavc_open(struct AVCodecContext *avctx);
 int ossys_vdec_lavc_send(OssysVdec *v, struct AVCodecContext *avctx, const struct AVPacket *pkt);
 int ossys_vdec_lavc_receive(OssysVdec *v, struct AVCodecContext *avctx, struct AVFrame *frame);
 void ossys_vdec_lavc_flush(OssysVdec *v);
+/** The pictures of the packets sent from now on (until told 0) are likely to be passed over, being before a place sought:
+    they come as frames whose memory is not filled, as below, so whoever may look at one calls ossys_vdec_lavc_pixels
+    first. `v` may be NULL. */
+void ossys_vdec_lavc_passing(OssysVdec *v, int on);
+/** A receive that has waited `ms` for the browser answers AVERROR(ETIMEDOUT), to be asked again when the caller has seen
+    to its other work (0, as opened: it waits until there is an answer). `v` may be NULL. */
+void ossys_vdec_lavc_patience(OssysVdec *v, int ms);
 void ossys_vdec_lavc_close(OssysVdec **v);
 /** 1 while the browser decodes, 0 once libavcodec has taken over. */
 int ossys_vdec_lavc_active(const OssysVdec *v);
 /** How many pictures the browser's decoder has given. */
 long ossys_vdec_lavc_frames(const OssysVdec *v);
+/** How many pictures have been copied out of the browser, by every stream of the process. */
+long ossys_vdec_lavc_copied(void);
 
 /* Pictures shown where they are (ADR 0159). While ossys_vdec_lavc_direct(1) stands, the browser's pictures come as frames
    whose memory is not filled: ossys_vdec_lavc_held says which picture it is, for ossys_vdec_show, and whoever is to read

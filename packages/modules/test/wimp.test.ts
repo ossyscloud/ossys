@@ -1441,12 +1441,12 @@ describe("Wimp", () => {
     expect(await vars.getAsync("TZ")).toBe("CET-1CEST,M3.5.0,M10.5.0/3");
   });
 
-  it("gives programs Configure's tick for the browser's video decoder, and leaves a value of the user's alone", async () => {
+  it("gives programs Configure's tick for the browser's video decoder, on unless turned off, and leaves a value of the user's alone", async () => {
     const vars = await client.lookupAsync<SystemEnv>("ossys:system/env@1");
     const after = async (tick: string) => { await wimp.setOptionAsync("video.browser-decoder", tick); return vars.getAsync("OSSYS_WEBCODECS"); };
-    expect(await vars.getAsync("OSSYS_WEBCODECS")).toBeUndefined();
-    expect(await after("on")).toBe("auto");
+    expect(await vars.getAsync("OSSYS_WEBCODECS")).toBe("auto");
     expect(await after("off")).toBeUndefined();
+    expect(await after("on")).toBe("auto");
     await vars.setAsync("OSSYS_WEBCODECS", "0");
     expect([await after("on"), await after("off")]).toEqual(["0", "0"]);
   });

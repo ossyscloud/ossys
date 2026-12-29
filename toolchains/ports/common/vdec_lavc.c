@@ -21,6 +21,13 @@
 // caller may stop showing them so at any picture, and nothing else in it need know. The picture is let go with the
 // frame's last reference.
 //
+// Seeking: an exact seek decodes from the key frame before the place asked for, and most of what comes out is passed
+// over. The caller says so as it sends those packets (ossys_vdec_lavc_passing), and their pictures are left in the
+// browser in the same way, whether or not it shows any directly: a copy out of a GPU's memory costs milliseconds, and
+// nobody was to look at it. Those that are to be shown are copied at once as ever, on the thread that decodes, so
+// playing has nothing more to do where it draws. A packet flagged AV_PKT_FLAG_DISCARD gives no picture at all, as
+// libavcodec's own decoder gives none.
+//
 // OSSYS_WEBCODECS=1 (or auto, which is Configure's tick) turns it on (the personality gives the program a decoder only when it was started so);
 // OSSYS_WEBCODECS_HW=software or hardware states a preference; OSSYS_WEBCODECS_FAIL=n makes the browser's decoder
 // fail after n pictures (the tests' way to the taking over).
@@ -35,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* The packets kept since the last key frame: no more than this many, or this many bytes (then none: libavcodec starts at the next key frame). */
 #define KEPT_MOST 600
@@ -43,8 +51,12 @@
 #define TIMES 256
 /* Pictures waiting to be taken, beyond which no more is sent. */
 #define WAITING_MOST 8
-/* How long the browser's decoder may have work and give nothing before it is taken to have stopped (ms). */
-#define STUCK_MS 10000
+/* How long the browser's decoder may have work and give nothing before it is taken to have stopped (ms), at a start or
+   after a seek, when it may be a new one, and with pictures coming; and how many packets it may
+   take with no picture (far more than a stream may hold back: 16 for H.264 and HEVC). */
+#define STUCK_NEW_MS 2000
+#define STUCK_MS 1000
+#define UNANSWERED_MOST 64
 
 struct OssysVdec {
   int id;
@@ -55,8 +67,19 @@ struct OssysVdec {
   int64_t shown, count;
   AVPacket *kept[KEPT_MOST];
   int nkept, kept_lost;
+  /* libavcodec has yet to be given kept[replayed] and those after it. */
+  int replaying, replayed;
   size_t kept_bytes;
-  struct { int64_t time, pts, duration; } times[TIMES];
+  struct { int64_t time, pts, duration; int passing, discard; } times[TIMES];
+  /* The packets sent now are on the way to a place sought; the pictures given since the last seek, and `copies` then. */
+  int passing;
+  long given, copies_then;
+  /* Packets sent since a picture last came. */
+  int unanswered;
+  /* How long a receive may wait (0: for as long as it takes), what the decoder's words last were, for how long
+     they have stood so, and when that was last looked at (ms). */
+  int patience, event, still;
+  int64_t looked;
   unsigned ntimes;
   AVFrame *ready[64];
   int nready;
@@ -77,9 +100,14 @@ struct held {
 static pthread_mutex_t held_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct held *held_all;
 static atomic_int held_count, open_count, direct_on, read_failed;
+/* Pictures copied out of the browser, in the whole process. */
+static atomic_long copies;
 
 void ossys_vdec_lavc_direct(int on) { atomic_store(&direct_on, on); }
 int ossys_vdec_lavc_open_count(void) { return atomic_load(&open_count); }
+void ossys_vdec_lavc_passing(OssysVdec *v, int on) { if (v) v->passing = on; }
+void ossys_vdec_lavc_patience(OssysVdec *v, int ms) { if (v) v->patience = ms; }
+long ossys_vdec_lavc_copied(void) { return atomic_load(&copies); }
 
 static struct held *held_at(const void *data) {
   struct held *h = held_all;
@@ -105,6 +133,7 @@ int ossys_vdec_lavc_pixels(const void *data) {
     r = ossys_vdec_read(h->of.ticket, h->planes, h->nplanes);
     h->filled = 1;
     if (r < 0) { memset(h->memory->data, 0, h->memory->size); atomic_store(&read_failed, 1); }
+    else atomic_fetch_add(&copies, 1);
   }
   pthread_mutex_unlock(&held_lock);
   return r;
@@ -142,6 +171,12 @@ static int hold(OssysVdec *v, const struct ossys_vdec_frame *f, AVFrame *frame, 
   h->next = held_all; held_all = h;
   pthread_mutex_unlock(&held_lock);
   return ticket < 0 ? -2 : 0;
+}
+
+static int64_t now_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
 static void forget(OssysVdec *v) {
@@ -216,7 +251,7 @@ OssysVdec *ossys_vdec_lavc_open(AVCodecContext *avctx) {
   OssysVdec *v = av_mallocz(sizeof *v);
   if (!v) { ossys_vdec_close(id); return NULL; }
   atomic_fetch_add(&open_count, 1);
-  v->id = id; v->annexb = annexb; v->shown = INT64_MIN;
+  v->id = id; v->annexb = annexb; v->shown = INT64_MIN; v->copies_then = atomic_load(&copies);
   snprintf(v->codec, sizeof v->codec, "%s", codec);
   av_log(avctx, AV_LOG_INFO, "ossys: the browser decodes this stream (%s, %dx%d)\n", codec, avctx->width, avctx->height);
   return v;
@@ -247,13 +282,23 @@ static void take_over(OssysVdec *v, AVCodecContext *avctx) {
   v->software = 1; v->id = 0;
   v->catching = v->shown != INT64_MIN;
   v->wait_key = v->kept_lost || v->nkept == 0;
-  av_log(avctx, AV_LOG_WARNING, "ossys: the browser's decoder failed after %ld pictures (%s): libavcodec decodes from here%s\n", v->frames, why[0] ? why : "no reason given",
+  av_log(avctx, AV_LOG_INFO, "ossys: the browser's decoder failed after %ld pictures (%s): libavcodec decodes from here%s\n", v->frames, why[0] ? why : "no reason given",
          v->wait_key ? ", at the next key frame" : "");
-  for (int i = 0; i < v->nkept; i++) {
-    for (int tries = 0; avcodec_send_packet(avctx, v->kept[i]) == AVERROR(EAGAIN) && tries < 4; tries++) ready_from(v, avctx);
+  v->replaying = 1; v->replayed = 0;
+}
+
+/* The kept packets given to libavcodec, until a picture is ready or, if the caller is not to be kept, `until` has come (0 then). */
+static int replay(OssysVdec *v, AVCodecContext *avctx, int64_t until) {
+  while (v->replayed < v->nkept && !v->nready) {
+    if (until && now_ms() >= until) return 0;
+    if (avcodec_send_packet(avctx, v->kept[v->replayed]) != AVERROR(EAGAIN)) v->replayed++;
+    ready_from(v, avctx);
   }
+  if (v->replayed < v->nkept) return 1;
+  v->replaying = 0;
   forget(v);
   if (v->draining) avcodec_send_packet(avctx, NULL);
+  return 1;
 }
 
 int ossys_vdec_lavc_send(OssysVdec *v, AVCodecContext *avctx, const AVPacket *pkt) {
@@ -290,7 +335,8 @@ int ossys_vdec_lavc_send(OssysVdec *v, AVCodecContext *avctx, const AVPacket *pk
       v->count++;
       unsigned at = v->ntimes++ % TIMES;
       v->times[at].time = time; v->times[at].pts = pkt->pts; v->times[at].duration = pkt->duration;
-      if (ossys_vdec_send(v->id, pkt->data, pkt->size, time, key) == 0) return 0;
+      v->times[at].passing = v->passing; v->times[at].discard = !!(pkt->flags & AV_PKT_FLAG_DISCARD);
+      if (ossys_vdec_send(v->id, pkt->data, pkt->size, time, key) == 0) { v->unanswered++; return 0; }
       // (The packet is among those kept, so libavcodec has it now.)
       int lost = v->kept_lost;
       take_over(v, avctx);
@@ -300,6 +346,14 @@ int ossys_vdec_lavc_send(OssysVdec *v, AVCodecContext *avctx, const AVPacket *pk
   if (pkt && v->wait_key) {
     if (!(pkt->flags & AV_PKT_FLAG_KEY)) return 0;
     v->wait_key = 0;
+  }
+  if (v->replaying) {
+    // (After those still to be given to it.)
+    if (!pkt) { v->draining = 1; return 0; }
+    AVPacket *copy = v->nkept < KEPT_MOST ? av_packet_clone(pkt) : NULL;
+    if (!copy) return AVERROR(EAGAIN);
+    v->kept[v->nkept++] = copy;
+    return 0;
   }
   return avcodec_send_packet(avctx, pkt);
 }
@@ -322,8 +376,18 @@ static enum AVPixelFormat format_of(int f) {
   }
 }
 
-/* The waiting picture, copied by the browser into a frame of ours. */
-static int take(OssysVdec *v, AVCodecContext *avctx, const struct ossys_vdec_frame *f, AVFrame *frame) {
+/* Which of `times` the waiting picture's packet is, or -1. */
+static int sent_as(const OssysVdec *v, const struct ossys_vdec_frame *f) {
+  int64_t time = ((int64_t)f->time_high << 32) | (uint32_t)f->time_low;
+  for (unsigned i = 0; i < TIMES && i < v->ntimes; i++) {
+    unsigned at = (v->ntimes - 1 - i) % TIMES;
+    if (v->times[at].time == time) return (int)at;
+  }
+  return -1;
+}
+
+/* The waiting picture as a frame of ours: copied into it by the browser, or left there until somebody asks (hold). */
+static int take(OssysVdec *v, AVCodecContext *avctx, const struct ossys_vdec_frame *f, int sent, AVFrame *frame) {
   enum AVPixelFormat fmt = format_of(f->format);
   const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(fmt);
   if (!d || f->width <= 0 || f->height <= 0 || av_image_check_size(f->width, f->height, 0, avctx) < 0) return AVERROR_EXTERNAL;
@@ -347,14 +411,11 @@ static int take(OssysVdec *v, AVCodecContext *avctx, const struct ossys_vdec_fra
     int chroma = (i == 1 || i == 2) && !(d->flags & AV_PIX_FMT_FLAG_RGB);
     planes[i] = (struct ossys_vdec_plane){ frame->data[i], frame->linesize[i], chroma ? AV_CEIL_RSHIFT(f->height, d->log2_chroma_h) : f->height };
   }
-  int left = atomic_load(&direct_on) ? hold(v, f, frame, planes, n) : -1;
+  int left = atomic_load(&direct_on) || (sent >= 0 && v->times[sent].passing) ? hold(v, f, frame, planes, n) : -1;
   if (left == -2 || (left == -1 && ossys_vdec_take(v->id, planes, n) < 0)) { av_frame_unref(frame); return AVERROR_EXTERNAL; }
-  int64_t time = ((int64_t)f->time_high << 32) | (uint32_t)f->time_low;
-  frame->pts = time; frame->duration = 0;
-  for (unsigned i = 0; i < TIMES && i < v->ntimes; i++) {
-    unsigned at = (v->ntimes - 1 - i) % TIMES;
-    if (v->times[at].time == time) { frame->pts = v->times[at].pts; frame->duration = v->times[at].duration; break; }
-  }
+  if (left == -1) atomic_fetch_add(&copies, 1);
+  frame->pts = sent >= 0 ? v->times[sent].pts : ((int64_t)f->time_high << 32) | (uint32_t)f->time_low;
+  frame->duration = sent >= 0 ? v->times[sent].duration : 0;
   frame->pkt_dts = AV_NOPTS_VALUE;
   frame->best_effort_timestamp = frame->pts;
   frame->sample_aspect_ratio = avctx->sample_aspect_ratio;
@@ -368,28 +429,46 @@ static int take(OssysVdec *v, AVCodecContext *avctx, const struct ossys_vdec_fra
   frame->color_trc = avctx->color_trc != AVCOL_TRC_UNSPECIFIED ? avctx->color_trc : wide && f->transfer ? f->transfer : AVCOL_TRC_UNSPECIFIED;
   frame->color_range = avctx->color_range != AVCOL_RANGE_UNSPECIFIED ? avctx->color_range : f->range == 2 ? AVCOL_RANGE_JPEG : AVCOL_RANGE_UNSPECIFIED;
   if (frame->pts != AV_NOPTS_VALUE) v->shown = frame->pts;
-  v->frames++;
+  v->frames++; v->given++;
   return 0;
 }
 
+/* What was given since the last seek, and what of it was copied (in the whole process: one stream is the usual). */
+static void say_given(OssysVdec *v) {
+  long now = atomic_load(&copies);
+  if (v->given) av_log(NULL, AV_LOG_VERBOSE, "ossys: %ld pictures from the browser since the last seek, %ld copied\n", v->given, now - v->copies_then);
+  v->given = 0; v->copies_then = now;
+}
+
 int ossys_vdec_lavc_receive(OssysVdec *v, AVCodecContext *avctx, AVFrame *frame) {
-  int idle = 0, last = -1;
+  int64_t until = v->patience ? now_ms() + v->patience : 0;
   if (!v->software && atomic_exchange(&read_failed, 0)) take_over(v, avctx);
   while (!v->software) {
     struct ossys_vdec_frame f;
     int r = ossys_vdec_poll(v->id, &f);
     if (r == OSSYS_VDEC_FRAME) {
-      if (take(v, avctx, &f, frame) == 0) return 0;
+      v->unanswered = 0; v->looked = 0;
+      int sent = sent_as(v, &f);
+      if (sent >= 0 && v->times[sent].discard && ossys_vdec_take(v->id, NULL, 0) == 0) continue;
+      if (take(v, avctx, &f, sent, frame) == 0) return 0;
       take_over(v, avctx);
-    } else if (r == OSSYS_VDEC_SEND) return AVERROR(EAGAIN);
+    } else if (r == OSSYS_VDEC_SEND) {
+      v->looked = 0;
+      if (v->unanswered <= UNANSWERED_MOST) return AVERROR(EAGAIN);
+      take_over(v, avctx);
+    }
     else if (r == OSSYS_VDEC_END) return AVERROR_EOF;
     else if (r == OSSYS_VDEC_BUSY) {
-      idle = f.event == last ? idle + 20 : 0;
-      last = f.event;
-      if (idle > STUCK_MS) take_over(v, avctx);
+      // (Counted in short steps: the computer may have slept, or the program been stopped, between two of them.)
+      int64_t now = now_ms(), step = now - v->looked;
+      v->still = !v->looked || f.event != v->event ? 0 : v->still + (step > 50 ? 50 : (int)step);
+      v->event = f.event; v->looked = now;
+      if (v->still > (v->given ? STUCK_MS : STUCK_NEW_MS)) take_over(v, avctx);
+      else if (until && now >= until) return AVERROR(ETIMEDOUT);
       else ossys_vdec_wait(v->id, f.event, 20);
     } else take_over(v, avctx);
   }
+  if (v->replaying && !replay(v, avctx, until)) return AVERROR(ETIMEDOUT);
   if (v->nready == 0) {
     int r = ready_from(v, avctx);
     if (v->nready == 0) return r < 0 ? r : AVERROR(EAGAIN);
@@ -403,9 +482,10 @@ int ossys_vdec_lavc_receive(OssysVdec *v, AVCodecContext *avctx, AVFrame *frame)
 
 void ossys_vdec_lavc_flush(OssysVdec *v) {
   if (!v) return;
+  say_given(v);
   forget(v);
   for (int i = 0; i < v->nready; i++) av_frame_free(&v->ready[i]);
-  v->nready = 0; v->ntimes = 0; v->draining = 0; v->catching = 0; v->kept_lost = 0;
+  v->nready = 0; v->ntimes = 0; v->draining = 0; v->unanswered = 0; v->looked = 0; v->replaying = 0; v->catching = 0; v->kept_lost = 0;
   v->shown = INT64_MIN;
   if (v->software) { v->wait_key = 0; return; }
   // (One that will not start again has failed: the next call finds that out, and libavcodec starts at the key frame a seek goes to.)
@@ -415,6 +495,7 @@ void ossys_vdec_lavc_flush(OssysVdec *v) {
 void ossys_vdec_lavc_close(OssysVdec **pv) {
   OssysVdec *v = pv ? *pv : NULL;
   if (!v) return;
+  say_given(v);
   if (!v->software) { ossys_vdec_close(v->id); atomic_fetch_sub(&open_count, 1); }
   forget(v);
   for (int i = 0; i < v->nready; i++) av_frame_free(&v->ready[i]);
