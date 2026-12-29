@@ -1125,6 +1125,35 @@ def _(s):
     s.circle(25.9, 11.1, 1.2, "#fff", 0.6)
 
 
+@icon("!gimp")
+def _(s):
+    s.shadow(16, 31, 14, 2)
+    # a picture on its layers, and the brush that paints on it
+    s.rect(10.5, 3, 20.5, 15, 1.4, s.body("#e0302a"), 1.1)
+    s.rect(6.8, 7, 20.5, 15, 1.4, s.body("#f2b93b"), 1.1)
+    s.rect(3, 11, 20.5, 15.5, 1.4, s.lin([(0, "#6fb2f2"), (1, "#cfe8ff")]), 1.1)
+    s.p("M3.8 25.7l5.4-7.300 3.800 4.600 2.600-3 5.300 5.700Z", s.body("#3c9a4a"), 0.8)
+    s.glossrect(4, 11.9, 18.5, 4.5, 1, 0.55)
+    s.line("M21.500 25.500l8.800-11.300", O, 4.4)
+    s.line("M21.500 25.500l8.800-11.300", "#b9783a", 2.4)
+    s.line("M19.900 27.500l1.800-2.300", O, 4.6, cap="butt")
+    s.line("M19.900 27.500l1.800-2.300", "#c3cad4", 2.8, cap="butt")
+    s.p("M12.8 31.300c1.900-1 2-3.300 5.200-4.600l3 2.300c-1 2-4 3-8.200 2.300Z", s.body("#4a5566"), 0.9)
+
+
+@icon("!archives")
+def _(s):
+    s.shadow(17, 31, 14, 2)
+    # a box with its lid on, zipped shut
+    s.rect(5, 11, 24, 18.8, 1.6, s.body("#d8a868"), 1.1)
+    s.rect(2.8, 4, 28.4, 8, 1.6, s.body("#e2b878"), 1.1)
+    s.glossrect(3.9, 4.8, 26.2, 3.2, 1, 0.7)
+    for i in range(5):
+        s.rect(17 if i % 2 else 14.6, 4.8 + i * 2.2, 2.4, 1.6, 0.3, "#3a4452", stroke=None)
+    s.rect(14.3, 16, 5.4, 8.6, 1.6, s.body("#c9cfd8"), 1)
+    s.rect(15.9, 20.2, 2.2, 2.7, 0.7, "#fff", 0.8)
+
+
 @icon("!git")
 def _(s):
     s.shadow(17, 31.5, 12, 2)
