@@ -1084,8 +1084,9 @@ export class Desktop {
         event.stopImmediatePropagation();
         return this.#send({ type: "key", id: this.#focused!, key: "Alt+t" });
       }
-      // (Escape in a viewer's toolbar field is the owner's too: the file chooser cancels with it, ADR 0139.)
-      if (focused?.el.dataset.kind === "icons" && event.key === "Escape" && event.target instanceof HTMLInputElement && event.target.closest(".toolbar") && !this.#menu) {
+      // (Escape in a viewer's or a document window's toolbar field is the owner's too: the file chooser cancels with it,
+      // ADR 0139, and Angus stops. Not one that ends what an input method is composing.)
+      if ((focused?.el.dataset.kind === "icons" || focused?.el.dataset.kind === "document") && event.key === "Escape" && !event.isComposing && event.target instanceof HTMLInputElement && event.target.closest(".toolbar") && !this.#menu) {
         event.preventDefault();
         return this.#send({ type: "key", id: this.#focused!, key: "Escape" });
       }
@@ -4216,7 +4217,8 @@ export class Desktop {
       // (In its editor, Ctrl with X, V, Z or Y edits, as in a text window.)
       const edits = event.target === win.doc?.editor?.area ? ["a", "c", "x", "v", "z", "y"] : ["a", "c"];
       const ctrl = event.ctrlKey && event.key.length === 1 && !edits.includes(event.key.toLowerCase());
-      if (!/^F([1-9]|1[01])$/.test(event.key) && !ctrl) return;
+      const escape = event.key === "Escape" && !event.isComposing && event.target !== win.doc?.editor?.area;
+      if (!/^F([1-9]|1[01])$/.test(event.key) && !ctrl && !escape) return;
       event.preventDefault();
       this.#send({ type: "key", id, key: `${event.ctrlKey ? "Ctrl+" : ""}${event.shiftKey && !ctrl ? "Shift+" : ""}${ctrl ? event.key.toLowerCase() : event.key}` });
     });

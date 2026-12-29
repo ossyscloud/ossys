@@ -1,4 +1,4 @@
-package ossys:desktop@0.1.0;
+package ossys:desktop@0.2.0;
 
 /// The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program
 /// that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a
@@ -35,13 +35,24 @@ interface consent {
     show-folder,
     /// `address`: http or https, whole. The page opens it, by the user's press of yes.
     open-address,
+    /// `path`, `change`, `later`, `kept`: a file that is there is given other contents (0.2). `change` is the whole
+    /// difference, a line each, by its first character: "-" goes, "+" comes, " " stays, "@" says where. `later`: whether
+    /// something may run the file or act by it afterwards: "no", "start" (settings programs read as they start),
+    /// "application", "git", "schedule", "script", or "other" (a kind not known to be plain). `kept`: how long the old
+    /// contents are: "days" (30) or "session".
+    change-file,
+    /// `path`, `change`, `later`, `kept`: a file is made; all of it is in `change` (0.2).
+    make-file,
+    /// `setting`, `from`, `to`: one of the desktop's settings, in Configure's words (0.2).
+    change-setting,
   }
 
   record detail { name: string, value: string }
 
   record answer {
     yes: bool,
-    /// The box's tick, where the kind has one and it was asked for (none has yet).
+    /// The box's tick, where the kind has one and it was asked for: with read-file, that the other files of the same
+    /// folder may be read for a while without asking (0.2). Never offered for the home folder itself.
     also: bool,
   }
 

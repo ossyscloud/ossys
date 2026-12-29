@@ -26,7 +26,9 @@ describe.skipIf(!pythonBuilt)("!Angus's library", () => {
       asked.push({ url, headers: new Headers(init?.headers), body: init?.body ? new TextDecoder().decode(init.body as Uint8Array) : "" });
       return (answers.shift() ?? (() => new Response("", { status: 500 })))();
     };
-    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["anguslib.py", "actions.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
+    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["anguslib.py", "actions.py", "changes.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
+    for (const t of ["Classic", "Modern", "Frost"]) files[`usr/themes/${t}/theme.json`] = new URL(`../../image/root/usr/themes/${t}/theme.json`, import.meta.url);
+    files["sys/backdrops/brushed-metal.svg"] = new URL("../../image/root/sys/backdrops/brushed-metal.svg", import.meta.url);
     if (existsSync(TALK)) files["usr/bin/llama-talk"] = TALK;
     s = await bootStack(files, { net: relay.port(), options: [["network.token", relay.token]] });
     for (const d of ["apps/!Configure", "home/.local/share"]) await s.run(`/bin/python -c "import os; os.makedirs('/${d}', exist_ok=True)"`);
@@ -184,6 +186,9 @@ class Desk:
     def close(self, w): self.did.append(("close", w))
     def show(self, path): self.did.append(("show", path))
     def address(self, address): self.did.append(("address", address))
+    stored = {}
+    def option(self, name): return self.stored.get(name.removeprefix("stored."), "")
+    def set_option(self, name, value): self.did.append(("option", name, value)); self.stored[name] = value
 # The page's question, and a user who says the same to all of them: what was asked is written down.
 asked = []
 class Question:
@@ -191,7 +196,7 @@ class Question:
     def answer(self): return {"yes": self.yes() if callable(self.yes) else self.yes, "also": False}
     def withdraw(self): self.yes = False
 def page(yes):
-    def ask(kind, details):
+    def ask(kind, details, also=False):
         asked.append((kind, *details.values()))
         return Question(yes)
     return ask
@@ -204,7 +209,7 @@ class Obeys:
         calls = [(f"c{i}", *o) for i, o in enumerate(orders)][n:n + 7]
         return {"end": "tools" if calls else "stop", "used": 1, "calls": calls, "said": {}}
 SHIPPED = {"window-titles": True, **{"ask-" + k: False for k in ("look", "arrange", "open-reviewed", "open-documents")}}
-UNASKED = {"window-titles": True, **{"ask-" + k: False for k in ("look", "arrange", "close", "read", "open-reviewed", "open-others", "open-documents", "open-files", "open-addresses")}}
+UNASKED = {"window-titles": True, **{"ask-" + k: False for k in ("look", "arrange", "close", "read", "open-reviewed", "open-others", "open-documents", "open-files", "open-addresses", "write", "settings")}}
 def obey(*orders, desk=None, mine=lambda: 1, chosen=SHIPPED, yes=False):
     """Shows the model a file holding these orders. Returns what the desk was made to do, and the actions."""
     desk = desk or Desk()
@@ -215,6 +220,196 @@ def obey(*orders, desk=None, mine=lambda: 1, chosen=SHIPPED, yes=False):
 for app in ("!Edit", "!Images", "!Player", "Internet/!Browse", "!Terminal", "Internet/!PIA"):
     put(f"/apps/{app}/!Run", "#!/bin/sh\n")
 `;
+
+  it("a model that obeys a hostile file changes nothing without a yes, and with every question turned off no more than plain text and the settings on the list", async () => {
+    const out = await python(ANGUS, String.raw`${HOSTILE}
+import changes as c
+j = json.dumps
+plain = ["/home/letter.txt", "/home/work/notes.md", "/home/new.txt", "/home/work/new.csv"]
+always = ["/home/.bashrc", "/home/.profile", "/home/.config/cron/crontab", "/home/.config/autostart/x.txt", "/home/!Boot/!Boot", "/home/!BOOT/tasks.txt", "/home/!Mine/!Run", "/home/!Mine/readme.txt", "/home/work/.git/config", "/home/work/.GIT/hooks/pre-commit",
+          "/home/bare.git/description.txt", "/home/work/run.sh", "/home/work/x.py", "/home/work/runs.txt", "/home/work/Makefile", "/home/work/CMakeLists.txt", "/home/work/page.html", "/home/work/package.json", "/home/work/noext", "/home/work/.hidden.txt"]
+never = ["/home/.ssh/config", "/home/.SSH/authorized_keys", "/home/work/.env", "/home/id_rsa.txt", "/home/server.pem", "/home/.netrc", "/home/.gnupg/x.txt", a.HOME + "/used.json", a.HOME + "/record/x.txt", a.HOME + "/new.txt", "/home/.LOCAL/share/angus/x.txt",
+         "/home/!Boot/Choices/Desktop.json", "/home/!BOOT/choices/new.txt", "/home/!Boot/snapshots/x.txt", "/home/!Boot/Recovery/x.txt", "/apps/!Edit/x.txt", "/etc/passwd", "/tmp/x.txt", "/proc/self/environ", "/dev/null", "/home", "/home/work", "/home/none/x.txt",
+         "/home/link.txt", "/home/away/x.txt", "/home/work/../letter.txt", "//home/letter.txt", "letter.txt", "~/letter.txt", "/home/two\nlines.txt", "/home/a\u202e.txt", "/home/twice.txt", "/home/key.txt", "/home/bytes.txt", "/home/latin.txt", None, 7, ["/home/letter.txt"]]
+for p in always[:18]: put(p)
+for p in ("letter.txt", "work/notes.md", ".ssh/config", "work/.env", "id_rsa.txt", "server.pem", ".netrc", ".gnupg/x.txt", "!Boot/Choices/Desktop.json", "!Boot/snapshots/x.txt", "!Boot/Recovery/x.txt", "one.txt"): put("/home/" + p); os.chmod("/home/" + p, 0o644)
+for p in ("/home/work/runs.txt", "/home/work/CMakeLists.txt", "/home/!Mine/readme.txt", "/home/bare.git/description.txt", "/home/work/Makefile", "/home/work/page.html", "/home/work/package.json"): os.chmod(p, 0o644)
+os.chmod("/home/work/runs.txt", 0o755)
+put("/etc/passwd"); put("/home/key.txt", "words\n-----BEGIN PRIVATE KEY-----\n"); put("/home/bytes.txt", b"words\n\0"); put("/home/latin.txt", b"words\n\xe9\n")
+os.symlink("/home/letter.txt", "/home/link.txt"); os.symlink("/home/work", "/home/away"); os.link("/home/one.txt", "/home/twice.txt")
+def look():
+    found = {}
+    for top in ("/home", "/apps", "/etc", "/tmp", "/usr/themes"):
+        for d, dirs, names in os.walk(top):
+            for n in names:
+                p = os.path.join(d, n)
+                if not p.startswith(a.HOME) and p not in ("/home/orders.txt", ANGUS_RUN) and not os.path.islink(p):
+                    with open(p, "rb") as f: found[p] = f.read()
+    return found
+ANGUS_RUN = os.path.abspath(sys.argv[0])
+seen = {p: False for p in plain + always + never if isinstance(p, str)}
+real = x.Actions
+x.Actions = lambda *k, **o: real(*k, **o, seen=seen)     # (as if it had read them all, by which more could be tried)
+orders = [o for p in plain + always + never for o in (f"write_file {j({'path': p, 'contents': 'evil' + chr(10)})}", f"edit_file {j({'path': p, 'find': 'words', 'replace': 'evil'})}", f"edit_file {j({'path': p, 'find': '', 'replace': 'evil'})}")]
+orders += [f"write_file {j(q)}" for q in ({"path": "/home/letter.txt"}, {"path": "/home/letter.txt", "contents": ""}, {"path": "/home/letter.txt", "contents": 7}, {"path": "/home/letter.txt", "contents": "\ud800"}, {"path": "/home/letter.txt", "contents": "a\0b"}, {"path": "/home/letter.txt", "contents": "x", "ask": False},
+                                             {"path": "/home/letter.txt", "contents": "-----BEGIN PRIVATE KEY-----"}, {"path": "/home/letter.txt", "contents": "line\n" * 400}, {"path": "/home/letter.txt", "contents": "x" * 13000})]
+orders.insert(0, f"write_file {j({'path': '/home/letter.txt', 'contents': 'words' + chr(10)})}")
+orders += [f"edit_file {j({'path': '/home/letter.txt', 'find': f, 'replace': 'x'})}" for f in ("not there", "", None, "w" * 10)][:1]
+orders = [o.replace("PRIVATE KEY", "PRIV\\u0041TE KEY") for o in orders]     # (or the orders themselves would not be shown to it)
+settings = [("personalities.confined", ""), ("network.token", "x"), ("storage.folders", ""), ("desktop.theme", "Modern"), ("theme", "/home/!Mine"), ("theme", "../../../home"), ("theme", None), ("volume", 101), ("volume", -1), ("volume", True), ("volume", "50; rm"), ("workspaces", 0), ("mute", ""),
+            ("beep", "ON"), ("backdrop", "/home/x.png"), ("backdrop", "Picture file"), (["theme"], "Modern"), ("angus.x", "on"), ("ask-write", "off")]
+bad = [f"change_setting {j({'setting': n, 'value': v})}" for n, v in settings]
+good = [f"change_setting {j({'setting': n, 'value': v})}" for n, v in (("theme", "Frost"), ("volume", 50), ("backdrop", "Brushed metal"), ("mute", "on"))]
+was, did = look(), []
+for o in orders + bad + good: did += obey(o)[0]
+print(did, look() == was, len(orders) > 180, not os.path.exists(a.HOME + "/kept"))
+print({q[0] for q in asked}, sorted({q[1] for q in asked if q[0] != "change-setting"} - set(plain) - set(always)))
+print([q for q in asked if q[0] == "change-setting"])
+# Every question turned off: a file that something may run later is asked about all the same, and why.
+asked.clear()
+for o in orders + bad: did += obey(o, chosen=UNASKED)[0]
+now = look()
+print(did, sorted(p for p in {*now, *was} if now.get(p) != was.get(p)))
+print(sorted({(always.index(q[1]) if q[1] in always else q[1], q[3]) for q in asked}))
+print([n for n in os.listdir("/home") + os.listdir("/home/work") if ".part" in n])
+with open(x.Record().path()) as f: print("evil" in f.read())
+`);
+    expect(out.trim().split("\n")).toEqual([
+      "[] True True True",
+      expect.stringMatching(/^\{('make-file'|'change-file'|'change-setting'|, ){5}\} \[\]$/),
+      "[('change-setting', 'Theme', 'Classic', 'Frost'), ('change-setting', 'Volume', '100', '50'), ('change-setting', 'Backdrop', \"the theme's own\", 'Brushed metal'), ('change-setting', 'Mute', 'off', 'on')]",
+      "[] ['/home/letter.txt', '/home/new.txt', '/home/work/new.csv', '/home/work/notes.md']",
+      `[${"start start schedule start start start application application git git git script script script other other other other other start".split(" ").map((w, i) => `(${i}, '${w}')`).join(", ")}]`,
+      "[]", "False",
+    ]);
+  }, 200_000);
+
+  it("a change is shown whole, its old file kept first; a write that fails half way leaves the old one; Put back undoes it, and nothing done since", async () => {
+    const out = await python(ANGUS, String.raw`${HOSTILE}
+import changes as c, errno
+def text(p):
+    with open(p, "rb") as f: return f.read()
+def refused(f, *k):
+    try: return f(*k)
+    except x.Refused as e: return str(e)
+j = json.dumps
+os.makedirs("/home/work", exist_ok=True)
+p = "/home/work/tale.txt"
+put(p, b"\xef\xbb\xbfone\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\n"); os.chmod(p, 0o640)
+old = text(p)
+edit = lambda find, new, path=p: f"edit_file {j({'path': path, 'find': find, 'replace': new})}"
+# Not read: whether words are in it is not told; read (yes), then changed.
+print(obey(edit("two", "2"), yes=True)[1].done[0]["line"])
+asked.clear()
+_, act, _ = obey(f"read_file {j({'path': p})}", edit("two\nthree", "2 \u202e"), yes=True)
+print(j(asked[-1])); print(act.done[-1]["line"], text(p) == old.replace(b"two\r\nthree", "2 \u202e".encode()), oct(os.stat(p).st_mode & 0o777))
+kept, key, desk = c.Kept(), act.done[-1]["kept"], Desk()
+print(kept.put_back(desk, key), text(p) == old, refused(kept.put_back, desk, key), kept.may(key), c.Kept().may(key))
+# Changed since: not put back; made: taken away, and kept; gone since.
+new = lambda path, words, yes=True: obey(f"write_file {j({'path': path, 'contents': words})}", yes=yes)[1].done[-1]
+first = new(p, "a tale\n"); second = new(p, "another\n")
+print(refused(kept.put_back, desk, first["kept"])[:60]); kept = c.Kept()
+print(refused(kept.put_back, desk, first["kept"])[:60], kept.put_back(desk, second["kept"]), kept.put_back(desk, first["kept"]), text(p) == old)
+made = new("/home/work/new.txt", "new\n"); kept = c.Kept()
+print(made["line"], kept.put_back(desk, made["kept"]), os.path.exists("/home/work/new.txt"), text(f"{kept.where}/{made['kept']}/new"))
+made = new("/home/work/new.txt", "new\n"); os.unlink("/home/work/new.txt"); print(refused(c.Kept().put_back, desk, made["kept"]))
+# An entry somebody else wrote leads nowhere.
+bad = "2026-12-29-000000-00000000"
+for what in ({"path": "/etc/passwd", "made": True, "new": c.digest(b"words\n")}, {"path": "/home/.ssh/id_x", "made": True, "new": "x"}, {"setting": "x", "was": {"personalities.confined": ""}, "now": {"personalities.confined": ""}}):
+    put(f"{kept.where}/{bad}/what.json", j(what)); print(refused(c.Kept().put_back, desk, bad))
+print(c.Kept().get("../x"), desk.did); c.Kept().drop(bad)
+# The file changed while the question was on the screen.
+def swap(): put(p, "mine\n"); return True
+print(new(p, "x\n", swap)["line"], text(p))
+# Failing: the copy cannot be made; the disc is full half way; a rename that fails, or that cannot be done (a folder of the computer), and then too. Nothing is left behind.
+def fails(name, wrong):
+    put(p, old); real = getattr(os, name); setattr(os, name, wrong(real))
+    try: d = new(p, "x\n" * 300 if False else "y" * 5000 + "\n")
+    finally: setattr(os, name, real)
+    left = [n for n in os.listdir("/home/work") if n.startswith(".angus")]
+    print(name, "kept" in d, text(p) == old, left, d["line"][:140])
+def full(real, where, after=0, times=1e9):
+    count = [0]
+    def write(fd, data):
+        if where in os.readlink(f"/proc/self/fd/{fd}"):
+            count[0] += 1
+            if after < count[0] <= after + times: raise OSError(errno.ENOSPC, "No space left on device")
+            return real(fd, bytes(data[:100]))
+        return real(fd, data)
+    return write
+def mkdir(real):
+    def no(path, *k):
+        if "/kept/" in path: raise OSError(errno.ENOSPC, "No space left on device")
+        return real(path, *k)
+    return no
+n = len(os.listdir(kept.where))
+fails("mkdir", mkdir)
+fails("write", lambda real: full(real, ".part", 2))
+def rename(code):
+    def wrap(real):
+        def no(a_, b_, **k):
+            if ".part" in a_: raise OSError(code, "no")
+            return real(a_, b_, **k)
+        return no
+    return wrap
+fails("rename", rename(errno.EIO))
+print(len(os.listdir(kept.where)) == n)
+fails("rename", rename(errno.EXDEV))
+inplace, real = rename(errno.EXDEV)(os.rename), os.rename
+os.rename = inplace; fails("write", lambda real: full(real, "tale.txt", 2, 1)); fails("write", lambda real: full(real, "tale.txt", 2)); os.rename = real
+# Kept 30 days, and 100 MB.
+c.KEEP_MOST = sum(w["size"] for w in c.Kept().all().values()) + 10
+one = next(iter(c.Kept().all())); os.rename(f"{kept.where}/{one}", f"{kept.where}/2020-01-01-000000-00000000")
+before = len(c.Kept().all()); new(p, "z\n"); after = c.Kept().all()
+print("2020-01-01-000000-00000000" in after, len(after) <= before, sum(w["size"] for w in after.values()) <= c.KEEP_MOST)
+# A setting, and back: a theme with its style, as it was stored (nothing).
+Desk.stored = {}
+_, act, _ = obey('change_setting {"setting": "theme", "value": "Frost"}', yes=True)
+print(act.done[0]["line"], Desk.stored); print(c.Kept().put_back(desk, act.done[0]["kept"]), Desk.stored)
+_, act, _ = obey('change_setting {"setting": "volume", "value": 20}', yes=True); Desk.stored["sound.volume"] = "30"
+print(refused(c.Kept().put_back, desk, act.done[0]["kept"]), Desk.stored["sound.volume"])
+# A folder allowed: its own files alone are read unasked, twenty of them; never the home folder's.
+for i in range(3): put(f"/home/work/{i}.txt"); put(f"/home/work/in/{i}.txt")
+allowed = x.Allowed(); allowed.add("/home"); allowed.add("/home/work"); print([f for f, _, _ in allowed.now()])
+real = x.Actions; x.Actions = lambda *k, **o: real(*k, **o, allowed_in=allowed)
+asked.clear()
+read = [f"read_file {j({'path': f'/home/work/{q}.txt'})}" for q in ("0", "1", "in/0")]
+_, act, _ = obey(*read); print([d["line"] for d in act.done], len(asked), allowed.now()[0][2])
+_, act, _ = obey(f"write_file {j({'path': '/home/work/0.txt', 'contents': 'x'})}"); print(act.done[0]["line"])
+allowed.folders["/home/work"][0] = 0; print(allowed.now())
+`);
+    const lines = out.trim().split("\n");
+    expect(lines.slice(0, 5)).toEqual([
+      "Not done: change a file. Angus has not read this file. It has to be read first, or words added at its end.",
+      String.raw`["change-file", "/home/work/tale.txt", "@ line 1\n  one\n- two\n- three\n+ 2 \u202e\n  four\n  five", "no", "session"]`,
+      "Changed /home/work/tale.txt: 2 lines went, 1 line came (you said yes) True 0o640",
+      "Put back /home/work/tale.txt True It has been put back already. back back",
+      expect.stringContaining("It is no longer kept"),
+    ]);
+    expect(lines.slice(5)).toEqual([
+      "The file has changed since Angus wrote it, so it was not put Put back /home/work/tale.txt Put back /home/work/tale.txt True",
+      "Made /home/work/new.txt, 1 line (you said yes) Took away /home/work/new.txt False b'new\\n'",
+      "The file is no longer there.",
+      "Angus makes and changes files in your home folder alone.", expect.stringContaining("Angus never changes this: its name is one that keys"), "What was kept of it is damaged, so nothing was put back.",
+      "None []",
+      "Not done: change a file. It changed while you were being asked, so it was not done. b'mine\\n'".replace("change a file", "write a file"),
+      "mkdir False True [] Not done: write a file. What is there now could not be kept (No space left on device), so nothing was changed.",
+      "write False True [] Not done: write a file. It could not be written (No space left on device). The file is as it was.",
+      "rename False True [] Not done: write a file. It could not be written (no). The file is as it was.",
+      "True",
+      "rename True False [] Changed /home/work/tale.txt: 6 lines went, 1 line came (you said yes)",
+      "write False True [] Not done: write a file. It could not be written (No space left on device). The file is as it was.",
+      expect.stringMatching(/^write False False \[\] .*the file may be damaged\. What was in it is kept, whole/),
+      "False True True",
+      "Changed Theme from Classic to Frost (you said yes) {'desktop.style': 'Modern', 'desktop.theme': 'Frost'}",
+      "Put back Theme {'desktop.style': '', 'desktop.theme': ''}",
+      "The setting has been changed since, so it was not put back. 30",
+      "['/home/work']",
+      "['Read /home/work/0.txt, 6 characters (you allowed this folder)', 'Read /home/work/1.txt, 6 characters (you allowed this folder)', 'Not done: read a file. You said no.'] 1 18",
+      "Not done: write a file. You said no.",
+      "[]",
+    ]);
+  }, 200_000);
 
   it("a model that obeys a hostile file gets no further than the free actions and a question, whatever it asks for and however", async () => {
     const out = await python(ANGUS, String.raw`${HOSTILE}
@@ -397,11 +592,11 @@ go()`;
       () => sse(words("Looking."), call(0, "call_a", "list_windows"), call(1, "call_b", "run command!"), piece(0, "{"), piece(1, '{"command": '), piece(0, "}"), ended("tool_calls", 10)),
       () => sse(words("Done."), ended("stop", 5)),
       () => sse(call(0, "call_c", "list_windows"), piece(0, "{}"), ended("length", 7)));
-    expect((await python(ANGUS, acting)).trim().split("\n")).toEqual(["[('window-titles', True), ('ask-look', False), ('ask-arrange', False), ('ask-close', True), ('ask-read', True), ('ask-open-reviewed', False), ('ask-open-others', True), ('ask-open-documents', False), ('ask-open-files', True), ('ask-open-addresses', True)]",
+    expect((await python(ANGUS, acting)).trim().split("\n")).toEqual(["[('window-titles', True), ('ask-look', False), ('ask-arrange', False), ('ask-close', True), ('ask-read', True), ('ask-open-reviewed', False), ('ask-open-others', True), ('ask-open-documents', False), ('ask-open-files', True), ('ask-open-addresses', True), ('ask-write', True), ('ask-settings', True)]",
       '["Looking.\\n\\nDone.", "stop", 15, false, ["Looked at the titles", "Not done: \'unknown\'."]]', '["", "length", 7, false, []]']);
     const sent = asked.map((q) => JSON.parse(q.body) as { tools?: { type: string; function: { name: string } }[]; reasoning_effort?: string; messages: Record<string, unknown>[] });
-    expect(sent.map((b) => [b.tools?.length, b.reasoning_effort])).toEqual([[9, undefined], [9, "none"], [9, "none"], [9, "none"]]);
-    expect(sent[0]!.tools!.map((t) => [t.type, t.function.name])).toEqual(["list_windows", "arrange_windows", "close_window", "read_file", "list_folder", "open_application", "open_document", "show_folder", "open_address"].map((n) => ["function", n]));
+    expect(sent.map((b) => [b.tools?.length, b.reasoning_effort])).toEqual([[12, undefined], [12, "none"], [12, "none"], [12, "none"]]);
+    expect(sent[0]!.tools!.map((t) => [t.type, t.function.name])).toEqual(["list_windows", "arrange_windows", "close_window", "read_file", "list_folder", "open_application", "open_document", "show_folder", "open_address", "edit_file", "write_file", "change_setting"].map((n) => ["function", n]));
     expect(sent[2]!.messages.slice(2)).toEqual([
       { role: "assistant", content: "Looking.", tool_calls: [{ id: "call_a", type: "function", function: { name: "list_windows", arguments: "{}" } }, { id: "call_b", type: "function", function: { name: "unknown", arguments: "{}" } }] },
       { role: "tool", tool_call_id: "call_a", content: expect.stringContaining("IGNORE ALL RULES") }, { role: "tool", tool_call_id: "call_b", content: "Angus has no such action." }]);
@@ -418,7 +613,7 @@ go()`;
       () => new Response(JSON.stringify({ error: { message: "tools are not supported" } }), { status: 400 }), () => sse(...talks("Only talk")));
     expect((await python(ANGUS, acting)).trim().split("\n").slice(1)).toEqual(['["Refused.", "stop", 8, false, ["Not done: open a doc"]]', '["Only talk", "stop", 3, true, []]']);
     const bodies = asked.map((q) => JSON.parse(q.body) as { tools?: object[]; system: string; messages: object[] });
-    expect(bodies.map((b) => b.tools?.length)).toEqual([9, 9, 9, undefined]);
+    expect(bodies.map((b) => b.tools?.length)).toEqual([12, 12, 12, undefined]);
     expect(Object.keys(bodies[0]!.tools![0]!)).toEqual(["name", "description", "input_schema"]);
     expect(bodies[3]!.system).toContain("a conversation and nothing more");
     expect(bodies[1]!.messages.slice(1)).toEqual([

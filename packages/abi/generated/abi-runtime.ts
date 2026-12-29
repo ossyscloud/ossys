@@ -13,7 +13,7 @@ const T_audio_output_status: TypeDesc = { k: "record", fields: [["state", T_audi
 const T_audio_output_latency: TypeDesc = { k: "record", fields: [["bufferedFrames", "u32"], ["latencyUs", "u32"]], name: "latency" };
 const T_audio_output_stream_info: TypeDesc = { k: "record", fields: [["sampleRate", "u32"], ["channels", "u8"], ["format", T_audio_output_sample_format], ["bufferBytes", "u32"], ["framesPlayed", "u64"], ["underruns", "u32"], ["peak", "f32"]], name: "stream-info" };
 const T_fs_cloud_cloud_status: TypeDesc = { k: "record", fields: [["provider", "string"], ["state", "string"], ["account", "string"], ["pending", "u32"], ["suggested", "string"], ["failed", { k: "list", t: "string" }], ["unsaved", "bool"]], name: "cloud-status" };
-const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address"], name: "kind" };
+const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting"], name: "kind" };
 const T_desktop_consent_detail: TypeDesc = { k: "record", fields: [["name", "string"], ["value", "string"]], name: "detail" };
 const T_desktop_consent_answer: TypeDesc = { k: "record", fields: [["yes", "bool"], ["also", "bool"]], name: "answer" };
 const T_desktop_wimp_error: TypeDesc = { k: "enum", cases: ["no-display", "invalid", "closed", "interrupted"], name: "error" };
@@ -191,13 +191,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.1.0": {
-    id: "ossys:desktop/consent@0.1.0",
+  "ossys:desktop/consent@0.2.0": {
+    id: "ossys:desktop/consent@0.2.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.1.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.2.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.1.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.2.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },

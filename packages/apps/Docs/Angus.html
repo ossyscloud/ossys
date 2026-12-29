@@ -7,7 +7,7 @@
 
 <p><b>Angus</b> (Apps &#9656; Utilities) is a window to talk with a language model in: type in the field along the top, press
 Return, and the answer appears below. Stop ends an answer early.</p>
-<p>You can <a href="#show">show it a file</a>, and with an online model or a server of your own it can do <a href="#do">a few simple
+<p>You can <a href="#show">show it a file</a>, and with an online model or a server of your own it can do <a href="#do">some
 things</a> when you ask. It can do nothing else, whatever it may say. <b>Its answers can be wrong</b>: check what matters.</p>
 
 <h2 id="model">Choosing the model</h2>
@@ -53,17 +53,30 @@ Mechanism, Paint, Patience, Player, Puzzle, ResEd, SciCalc, Scrapyard, Scribble 
 program for it. Angus is not given what is in it.</li>
 </ul>
 <p>These need your yes first: <b>reading</b> a file you did not show it or the names in a folder, <b>closing</b> a window, opening <b>any other
-application</b>, a program in your own files, any other kind of file or a web address, and showing a folder. Anything else it may try is refused, and the
+application</b>, a program in your own files, any other kind of file or a web address, showing a folder, and <a href="#change"><b>changing</b> a
+file or a setting</a>. Anything else it may try is refused, and the
 conversation says so. It moves and opens
 windows only while you wait for its answer with its window in front and nothing written in the field, so that it does not take the
-keyboard from you. It does at most 20 things in one answer, and <b>Stop</b> ends them all.</p>
+keyboard from you. It does at most 20 things in one answer, and <b>Stop</b>, or Escape with nothing written in the field, ends them all.</p>
+<h2 id="change">Changing files and settings</h2>
+<p>Angus can make a text file in your home folder, change one, or add to the end of one, and change these settings: theme, zoom, backdrop, tabs, workspaces,
+volume, mute and the beep. The question shows every line that goes (-) and comes (+). If there is more than fits, scroll to the end; only then can you
+say yes. A change too long to be read through is refused: ask for a smaller part at a time.</p>
+<p>If something may run the file later, as with a script, an application's files, or names that begin with a dot such as <code>.bashrc</code>, OSSys always asks, whatever you chose in
+Configure, and says so in red. Say yes to those only if you understand each line.</p>
+<p><b>Put back</b>, beside the line in the conversation, undoes a change. <b>Put back...</b> in the menu of Angus's icon lists them all. What was there before is kept for 30
+days, up to 100 MB, in <code>.local/share/angus/kept</code>, even if you delete the file or the conversation. If the file has been changed since, by you or a program, it is not put back, so that nothing
+of yours is undone; Angus says where the old contents are. If your home folder is only in memory, all this goes when you close OSSys's page.</p>
+<p>Angus cannot delete, move or rename a file.</p>
 <h2 id="ask">When OSSys asks</h2>
 <p>The question comes from OSSys itself, in a box with a red frame that is always in front. It shows the whole file name, address or program,
 not Angus's description of it. <b>Read it before you say yes.</b> Return, Escape and Don't all mean no. If you say no twice, Angus stops and waits for you.
 A yellow mark such as <code>[U+202E]</code> is a character that cannot be seen: be careful with a name that has one.</p>
+<p>When it asks to read a file in one of your folders, you can tick <b>let it read the other files in this folder without asking</b>: for 30 minutes or 20 files, not the folders in
+it. A line in the conversation says so, with <b>End this</b> beside it. Stop, New or closing the window ends it too.</p>
 <p>In Configure &#9656; Angus, <b>What it may do...</b> has a tick for each action: ticked, OSSys asks first. Each says what you risk
 without it, and As shipped puts them back. Angus cannot change them.</p>
-<p><b>Never, whatever you choose:</b> keys and passwords, mail, and Angus's own files and choices.</p>
+<p><b>Never, whatever you choose:</b> keys and passwords, mail, Angus's own files and choices, and what is kept in !Boot's Choices.</p>
 <p>A file or a web page's title can hold words meant to mislead a model. That is why Angus itself, not the model, decides what may be done.</p>
 <p><b>Titles are sent to the company whose model answers</b> each time Angus looks at your windows, and the conversation says so. To send none,
 untick <b>Angus may send the titles of your windows</b> in Configure &#9656; Angus &#9656; What it may do.</p>

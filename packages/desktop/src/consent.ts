@@ -23,14 +23,41 @@ const MOST = 20_000;
 interface Words {
   /** The question; the details it must have, each with the label it is shown under ("": none); what is said below them; and the button that says yes. */
   ask: string; details: [name: string, label: string][]; note(d: Record<string, string>): string; yes: string;
+  /** What the box's tick says, for a kind that has one. */
+  also?(d: Record<string, string>): string | null;
+  /** Said above the change, where a long one does not hide it. */
+  warn?: (details: Record<string, string>) => string;
+  /** What some details may be, and no other. */
+  only?: Record<string, readonly string[]>;
 }
 const SENT = (what: string) => (d: Record<string, string>) => `${what} will be sent to ${d.to}.`;
 const ACTS = "It may act as soon as it starts: reach the network, or change files and settings.";
+/** What may come of a file afterwards, for the user to weigh: `later`, by its word. */
+const LATER: Record<string, string> = {
+  no: "",
+  start: "Be careful: programs read this file as they start, or act by it. What is put in it can run later, without asking you.",
+  application: "Be careful: this file is part of an application. What is put in it runs when the application is opened or shown.",
+  git: "Be careful: git reads this file and may run what it says.",
+  schedule: "Be careful: this file says what is run by the clock. What is put in it will run by itself.",
+  script: "Be careful: this file is a program. What is put in it runs when somebody runs the file.",
+  other: "Be careful: a file of this kind may be run, or tell a program what to do.",
+};
+const KEPT: Record<string, string> = {
+  days: "Put back, in the conversation, undoes this for 30 days.",
+  session: "Put back, in the conversation, undoes this until OSSys's page is closed: your home folder is only in memory.",
+};
+const CHANGES = { details: [["path", "File"], ["change", "What goes (-) and what comes (+)"], ["later", ""], ["kept", ""]] as [string, string][], warn: (d: Record<string, string>) => LATER[d.later!]!, note: (d: Record<string, string>) => KEPT[d.kept!]!, only: { later: Object.keys(LATER), kept: Object.keys(KEPT) } };
+/** The folder a file is in, where it is one whose other files may be let be read too: never the home folder, nor one above it. */
+export function folderOf(path: string): string | null {
+  const folder = path.slice(0, path.lastIndexOf("/"));
+  return /^\/[^/]+\/[^/]/.test(folder) ? folder : null;
+}
 const KINDS: Record<string, Words> = {
   "look-at-windows": { ask: "Let Angus look at the list of your windows?", details: [["to", ""]], note: SENT("Their titles, unless you turned titles off, and the names of the programs running"), yes: "Let it look" },
   "arrange-windows": { ask: "Let Angus arrange your windows?", details: [["steps", ""]], note: () => "", yes: "Arrange" },
   "close-window": { ask: "Close this window?", details: [["title", "Window"], ["program", "Program"]], note: () => "What is not saved in it may be lost, and a terminal's command ends.", yes: "Close it" },
-  "read-file": { ask: "Let Angus read this file?", details: [["path", "File"], ["size", "Size"], ["to", ""]], note: SENT("What is in it"), yes: "Let it read" },
+  "read-file": { ask: "Let Angus read this file?", details: [["path", "File"], ["size", "Size"], ["to", ""]], note: SENT("What is in it"), yes: "Let it read",
+    also: (d) => { const folder = folderOf(d.path!); return folder && `For 30 minutes, let it read the other files in this folder without asking: ${folder}`; } },
   "list-folder": { ask: "Let Angus see what is in this folder?", details: [["path", "Folder"], ["to", ""]], note: SENT("The names in it, not the files,"), yes: "Let it see" },
   "open-application": { ask: "Open this application?", details: [["name", "Application"], ["path", "Program"]], note: () => "", yes: "Open" },
   "start-application": { ask: "Open this application?", details: [["name", "Application"], ["path", "Program"]], note: () => ACTS, yes: "Open" },
@@ -39,12 +66,15 @@ const KINDS: Record<string, Words> = {
   "open-file": { ask: "Open this file?", details: [["path", "File"], ["program", "With"]], note: () => "A file of this kind may act when it is opened: run what is in it, or reach the network.", yes: "Open" },
   "show-folder": { ask: "Show this folder?", details: [["path", "Folder"]], note: () => "Showing a folder acts on the set-up files (!Boot) of the applications in it, which may change what opens your files.", yes: "Show" },
   "open-address": { ask: "Open this address in your browser?", details: [["address", "Address"]], note: () => "Whatever is in the address is sent to that site.", yes: "Open" },
+  "change-file": { ask: "Change this file?", ...CHANGES, yes: "Change it" },
+  "make-file": { ask: "Make this file?", ...CHANGES, yes: "Make it" },
+  "change-setting": { ask: "Change this setting?", details: [["setting", "Setting"], ["from", "From"], ["to", "To"]], note: () => "Put back, in the conversation, undoes this.", yes: "Change it" },
 };
 
 /** Not seen, or not as they are: controls, spaces that are none, marks that turn text round, joiners, tags. */
 const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
 
-/** A detail as it is shown: its text and, apart, the codes in it. Only `steps` have lines of their own. */
+/** A detail as it is shown: its text and, apart, the codes in it. Only `steps` and `change` have lines of their own. */
 export function shown(value: string, lines = false): { text: string; code: boolean }[] {
   const out: { text: string; code: boolean }[] = [];
   const push = (text: string, code: boolean) => { if (text) out.push({ text, code }); };
@@ -70,7 +100,7 @@ export function addressOf(value: string): string | null {
 /** The words of a question, or null for one that cannot be asked: a kind or a detail not known, one missing, empty or too long. */
 export function wordsOf(q: Question): { words: Words; details: Record<string, string> } | null {
   const words = Object.hasOwn(KINDS, q.kind) ? KINDS[q.kind]! : null, details = Object.fromEntries(q.details);
-  if (!words || q.details.length !== words.details.length || words.details.some(([name]) => !Object.hasOwn(details, name) || !details[name]) || q.details.some(([, v]) => v.length > MOST)) return null;
+  if (!words || q.details.length !== words.details.length || words.details.some(([name]) => !Object.hasOwn(details, name) || !details[name] || (Object.hasOwn(words.only ?? {}, name) && !words.only![name]!.includes(details[name]))) || q.details.some(([, v]) => v.length > MOST)) return null;
   if (q.kind === "open-address") {
     const href = addressOf(details.address!);
     if (!href) return null;
@@ -90,8 +120,17 @@ header button { flex: none; width: 32px; height: 32px; border: 0; background: no
 h2 { margin: 0 0 10px; font-size: 17px; line-height: 1.3; }
 .label { font-size: 12px; color: #444; }
 .value { margin: 1px 0 10px; padding: 6px 8px; border: 1px solid #999; border-radius: 3px; background: #f3f3f3; font: 14px/1.4 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; direction: ltr; user-select: text; }
+.line { padding: 0 2px 0 1.5ch; text-indent: -1.5ch; min-height: 1.4em; }
+.goes { background: #ffdcd7; }
+.comes { background: #d3f3d3; }
+.where { color: #555; border-top: 1px solid #bbb; }
+.also { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 10px; overflow-wrap: anywhere; }
+.also input { flex: none; width: 20px; height: 20px; margin: 0; }
 .code { background: #ffd54a; border-radius: 2px; }
-.note { margin: 0 0 10px; }
+.note { margin: 0 0 10px; white-space: pre-line; }
+.warn { font-weight: 600; color: #b00020; }
+.more { flex: 1 1 100%; font-size: 13px; color: #444; text-align: right; }
+.more[hidden] { display: none; }
 footer { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 10px 16px 14px; }
 footer button { min-width: 96px; min-height: 40px; padding: 4px 16px; border: 1px solid #333; border-radius: 4px; background: #eee; color: #000; font: inherit; cursor: pointer; }
 footer .no { background: #fff; border-width: 2px; font-weight: 600; }
@@ -126,7 +165,7 @@ export class Consent {
     const { words, details } = what;
     const host = document.createElement("ossys-consent"), s = host.style;
     s.setProperty("all", "initial", "important");
-    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(520px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
+    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${details.change ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
       ["visibility", "visible"], ["opacity", "1"], ["pointer-events", "auto"], ["z-index", "2147483647"], ["zoom", String(scale)]]) s.setProperty(k!, v!, "important");
     host.setAttribute("popover", "manual");
     host.setAttribute("role", "alertdialog");
@@ -140,32 +179,55 @@ export class Consent {
     const no = element("button", "no", { type: "button" }, "Don't"), yes = element("button", "yes", { type: "button", "aria-disabled": "true" }, words.yes);
     const body = element("div", "body", { tabindex: "0" }, element("h2", "", {}, words.ask));
     for (const [name, label] of words.details) {
-      if (name === "to") continue;
+      if (name === "to" && !label || name === "later" || name === "kept") continue;
       const value = element("div", "value");
+      // (Each line of a change is a box of its own, coloured by its first character, so that a long one, or one that begins with another's sign, is not taken for two.)
+      if (name === "change") {
+        const warning = words.warn?.(details);
+        if (warning) body.append(element("p", "note warn", {}, warning));
+        for (const line of details.change!.split("\n")) {
+          const row = element("div", `line ${{ "-": "goes", "+": "comes", "@": "where" }[line[0] ?? ""] ?? ""}`.trim());
+          for (const piece of shown(line)) row.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
+          value.append(row);
+        }
+        body.append(element("div", "label", {}, label), value);
+        continue;
+      }
       for (const piece of shown(details[name]!, name === "steps")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
       if (label) body.append(element("div", "label", {}, label));
       body.append(value);
     }
     const note = words.note(Object.fromEntries(Object.entries(details).map(([k, v]) => [k, shown(v).map((p) => p.text).join("")])));
     if (note) body.append(element("p", "note", {}, note));
+    const more = q.also ? words.also?.(details) : null, tick = more ? element("input", "", { type: "checkbox" }) : null;
+    if (tick) body.append(element("label", "also", {}, tick, element("span", "", {}, shown(more!).map((p) => p.text).join(""))));
+    // A change is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
+    const rest = element("div", "more", { hidden: "" }, "Scroll down to see all of it, then answer.");
+    let live = Infinity, seen = !details.change;
+    const look = () => {
+      if (!seen && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = true;
+      rest.hidden = seen;
+      yes.setAttribute("aria-disabled", String(!seen || performance.now() < live));
+    };
+    body.addEventListener("scroll", look);
     // (The asker by the kernel's name for it, as a window's mark says it.)
-    shadow.append(element("div", "box", {}, element("header", "", {}, element("span", "", {}, `OSSys asks, for ${shown(q.task || "a program").map((p) => p.text).join("")}`), cross), body, element("footer", "", {}, no, yes)));
+    shadow.append(element("div", "box", {}, element("header", "", {}, element("span", "", {}, `OSSys asks, for ${shown(q.task || "a program").map((p) => p.text).join("")}`), cross), body, element("footer", "", {}, rest, no, yes)));
 
-    const end = (said: boolean) => { const { id } = q; this.#close(); this.#answer(id, said, false); };
-    let live = Infinity, down = false;
+    const end = (said: boolean) => { const { id } = q; this.#close(); this.#answer(id, said, said && tick?.checked === true); };
+    let down = false;
     const settle = () => {
       if (document.visibilityState !== "visible") return;
       document.removeEventListener("visibilitychange", settle);
       live = performance.now() + SETTLE_MS;
-      setTimeout(() => yes.setAttribute("aria-disabled", "false"), SETTLE_MS);
+      setTimeout(look, SETTLE_MS);
     };
     document.addEventListener("visibilitychange", settle);
     no.addEventListener("click", (e) => { if (e.isTrusted && performance.now() >= live) end(false); });
     cross.addEventListener("click", (e) => { if (e.isTrusted) end(false); });
     // (A press begun before the box was live, or begun elsewhere, is not one of Yes.)
-    yes.addEventListener("pointerdown", (e) => { down = e.isTrusted && performance.now() >= live; });
+    yes.addEventListener("pointerdown", (e) => { down = e.isTrusted && seen && performance.now() >= live; });
     yes.addEventListener("click", (e) => {
-      const pressed = e.isTrusted && performance.now() >= live && (down || e.detail === 0);
+      const pressed = e.isTrusted && seen && performance.now() >= live && (down || e.detail === 0);
       down = false;
       if (!pressed) return;
       // (Opened here, by the user's own press, so that the browser lets it be and what opens is what was shown.)
@@ -181,7 +243,7 @@ export class Consent {
       if (e.key === "Enter" && !quiet) e.preventDefault();
       else if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); if (e.isTrusted && !e.repeat && performance.now() >= live) end(false); }
       else if (e.key === "Tab") {
-        const ring = [no, yes, cross, body], i = ring.indexOf(shadow.activeElement as HTMLButtonElement);
+        const ring = [no, yes, cross, body, ...(tick ? [tick] : [])], i = ring.indexOf(shadow.activeElement as HTMLButtonElement & HTMLInputElement);
         e.preventDefault();
         ring[(i + (e.shiftKey ? ring.length - 1 : 1)) % ring.length]!.focus();
       } else if (e.key === " " && shadow.activeElement !== body) { if (!quiet || e.repeat || performance.now() < live) { e.preventDefault(); held = "early"; } else held = ""; }

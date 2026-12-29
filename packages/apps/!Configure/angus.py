@@ -20,18 +20,25 @@ import anguslib  # noqa: E402
 TITLES = "window-titles"
 # What it may do: each choice of the keeper's, its tick, and what turning the question off risks. As the owner shipped them: SHIPPED.
 RIGHTS = [
+    "Windows",
     ("ask-look", "look at the list of your windows", "Titles are sent to the company whose model answers, unless you turn them off below."),
     ("ask-arrange", "arrange your windows", "Windows may move about while Angus answers. You can undo it."),
     ("ask-close", "close a window", "If you turn this off, work not saved in a window may be lost."),
+    "Files",
     ("ask-read", "read a file or folder you did not show it", "If you turn this off, a text that misleads the model could have any of your files sent to the company, but for those that hold keys."),
+    ("ask-write", "make or change a plain text file (txt, md, csv, log)", "If you turn this off, your files may be changed without your knowing until you look. The old one is kept for 30 days. "
+     "Any other kind, and any file that something may run later, is always asked about."),
+    "Opening things",
     ("ask-open-reviewed", "open OSSys's simple applications (Edit, Clock, Paint...)", "They only open."),
     ("ask-open-others", "open any other application, or a program of yours", "If you turn this off, programs in your files may run without your knowing, and can do anything you can."),
     ("ask-open-documents", "open plain documents (text, pictures, sound, PDF)", "They only open."),
     ("ask-open-files", "open any other file, or show a folder", "If you turn this off, a file that acts when it is opened may do so without your knowing."),
     ("ask-open-addresses", "open a web address", "If you turn this off, an address can carry your words to any site."),
+    "Settings",
+    ("ask-settings", "change a setting (theme, zoom, backdrop, tabs, workspaces, sound)", "If you turn this off, your desktop may change while Angus answers. You can put it back."),
 ]
 SHIPPED = {TITLES: True, "ask-look": False, "ask-arrange": False, "ask-close": True, "ask-read": True, "ask-open-reviewed": False, "ask-open-others": True,
-           "ask-open-documents": False, "ask-open-files": True, "ask-open-addresses": True}
+           "ask-open-documents": False, "ask-open-files": True, "ask-open-addresses": True, "ask-write": True, "ask-settings": True}
 CLAIM, WAKE = "angus-configure", "angus:asked"
 PROVIDERS = [("none", "Off"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"),
              ("compatible", "Another compatible address"), ("inside", "The model inside OSSys")]
@@ -78,17 +85,21 @@ class Form:
 
     def rights_controls(self):
         """The second page: what Angus may do."""
-        out = [{"kind": "heading", "name": "heading", "label": "What Angus may do: ask me first before it may..."}]
+        out = lines("heading", ["Angus asks you first before it does what is ticked."])
         if self.said:
             out += lines("said", textwrap.wrap(self.said, 95))
-        for name, what, risk in RIGHTS:
+        for row in RIGHTS:
+            if isinstance(row, str):
+                out.append({"kind": "heading", "name": "about-" + row.lower().replace(" ", "-"), "label": row})
+                continue
+            name, what, risk = row
             if name in self.ticks:
                 out.append({"kind": "tick", "name": name, "label": what[:1].upper() + what[1:], "value": "on" if self.ticks[name] else "off"})
                 out += lines(name + "-note", textwrap.wrap(risk, 95))
         out.append({"kind": "heading", "name": "sent", "label": "What is sent"})
         out.append({"kind": "tick", "name": TITLES, "label": "Angus may send the titles of your windows, when it looks at them for you", "value": "on" if self.ticks.get(TITLES) else "off"})
         out += lines("titles-note", ["A title may hold a document's name or a web page's. What is in a window is never sent."])
-        out += lines("never", ["Whatever is ticked: Angus is never given keys or passwords, sends no mail, and cannot change these choices.", "Each thing it does is a line in the conversation."])
+        out += lines("never", ["Whatever is ticked: Angus is never given keys or passwords, sends no mail, and cannot change its own files or these choices.", "Each thing it does is a line in the conversation."])
         return out + [{"kind": "button", "name": "help", "label": "Help"}, {"kind": "button", "name": "shipped", "label": "As shipped"},
                       {"kind": "button", "name": "back", "label": "Back"}, {"kind": "button", "name": "save", "label": "Save"}]
 

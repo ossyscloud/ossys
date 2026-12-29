@@ -46,9 +46,9 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:desktop/consent@0.1.0": {
+    "ossys:desktop/consent@0.2.0": {
         "funcs": {
-            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.1.0#question"), "string")),
+            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.2.0#question"), "string")),
         },
         "resources": {
             "question": {

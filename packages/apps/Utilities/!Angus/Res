@@ -41,6 +41,11 @@
           "event": "record"
         },
         {
+          "name": "changes",
+          "text": "Put back...",
+          "event": "changes"
+        },
+        {
           "name": "configure",
           "text": "Configure...",
           "event": "configure"
@@ -62,7 +67,7 @@
       "name": "Angus",
       "purpose": "An assistant: talk, and simple actions",
       "licence": "BSD-3-Clause",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "sprite": "!angus"
     }
   }

@@ -199,11 +199,11 @@ export interface FsCloudImpl {
   discardWaiting(provider: string, caller: Caller): MaybePromise<string>;
 }
 
-// ---- ossys:desktop/consent@0.1.0 -----------------------------------------------------
+// ---- ossys:desktop/consent@0.2.0 -----------------------------------------------------
 
 /** What is asked about, and the details each must have (no other is taken): */
-export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address";
-const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address"], name: "kind" };
+export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting";
+const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting"], name: "kind" };
 
 export interface DesktopDetail {
   name: string;
@@ -2218,7 +2218,7 @@ export interface ModelSettings {
 }
 const T_model_types_settings: TypeDesc = { k: "record", fields: [["provider", T_model_types_provider], ["address", "string"], ["model", "string"], ["hasKey", "bool"], ["dailyLimit", "u32"]], name: "settings" };
 
-/** One thing Angus may do or must ask about, as the user chose it (0.2, ADR 0171). Named, not numbered, so that a later version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be read is given as the safe choice. The names: - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off. - `ask-...`: whether Angus asks before each kind of action (safe: on). As shipped off: `ask-look` (the list of windows), `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents` (of a plain type). As shipped on: `ask-close` (a window), `ask-read` (a file or folder not shown to it), `ask-open-others` (any other application or program), `ask-open-files` (any other file, a folder shown), `ask-open-addresses`. */
+/** One thing Angus may do or must ask about, as the user chose it (0.2, ADR 0171). Named, not numbered, so that a later version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be read is given as the safe choice. The names: - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off. - `ask-...`: whether Angus asks before each kind of action (safe: on). As shipped off: `ask-look` (the list of windows), `ask-arrange`, `ask-open-reviewed` (applications looked at one by one), `ask-open-documents` (of a plain type). As shipped on: `ask-close` (a window), `ask-read` (a file or folder not shown to it), `ask-open-others` (any other application or program), `ask-open-files` (any other file, a folder shown), `ask-open-addresses`, `ask-write` (a file; one that something may run later is asked about whatever this says), `ask-settings`. */
 export interface ModelChoice {
   name: string;
   on: boolean;
@@ -3547,13 +3547,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.1.0": {
-    id: "ossys:desktop/consent@0.1.0",
+  "ossys:desktop/consent@0.2.0": {
+    id: "ossys:desktop/consent@0.2.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.1.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.2.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.1.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.2.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
@@ -4209,9 +4209,10 @@ export interface InterfaceMap {
   "ossys:fs/cloud@0.3": FsCloud;
   "ossys:fs/cloud@0.4": FsCloud;
   "ossys:fs/cloud@0.5": FsCloud;
-  "ossys:desktop/consent@0.1.0": DesktopConsent;
+  "ossys:desktop/consent@0.2.0": DesktopConsent;
   "ossys:desktop/consent@0.0": DesktopConsent;
   "ossys:desktop/consent@0.1": DesktopConsent;
+  "ossys:desktop/consent@0.2": DesktopConsent;
   "ossys:desktop/wimp@0.44.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
@@ -4466,7 +4467,7 @@ export interface InterfaceMap {
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.5.0": FsCloudImpl;
-  "ossys:desktop/consent@0.1.0": DesktopConsentImpl;
+  "ossys:desktop/consent@0.2.0": DesktopConsentImpl;
   "ossys:desktop/wimp@0.44.0": DesktopWimpImpl;
   "ossys:fs/types@0.11.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;

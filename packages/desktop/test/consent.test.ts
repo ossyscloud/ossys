@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { addressOf, shown, wordsOf } from "../src/consent.ts";
+import { addressOf, folderOf, shown, wordsOf } from "../src/consent.ts";
 import { putIn } from "../src/pasted.ts";
 
 // The words of the page's question (consent.ts, ADR 0171); its box is tried in a browser (tests/e2e/angus.spec.ts).
@@ -16,13 +16,18 @@ it("shows a detail whole, with what cannot be seen in it as codes", () => {
 
 it("has words for every kind of the interface, and asks only with the details each has", () => {
   const wit = readFileSync(new URL("../../abi/wit/consent.wit", import.meta.url), "utf8"), body = wit.slice(wit.indexOf("enum kind {"), wit.indexOf("record detail"));
-  const kinds = [...body.matchAll(/((?:\s*\/\/\/.*\n)+)\s+([a-z-]+),/g)].map(([, doc, kind]) => [kind!, [...doc!.matchAll(/`(\w+)`/g)].map((m) => m[1]!)] as const);
-  expect(kinds.length).toBe(12);
+  const kinds = [...body.matchAll(/((?:\s*\/\/\/.*\n)+)\s+([a-z-]+),/g)].map(([, doc, kind]) => [kind!, [...new Set([...doc!.matchAll(/`(\w+)`/g)].map((m) => m[1]!))]] as const);
+  expect(kinds.length).toBe(15);
   for (const [kind, names] of kinds) {
-    const details = names.map((n): [string, string] => [n, n === "address" ? "https://a.example/" : "x"]);
+    const details = names.map((n): [string, string] => [n, n === "address" ? "https://a.example/" : n === "later" ? "script" : n === "kept" ? "days" : "x"]);
     expect([kind, ask(kind, details) !== null, ask(kind, details.slice(1)), ask(kind, [...details, ["more", "x"]]), ask(kind, [[names[0]!, "x".repeat(20_001)], ...details.slice(1)])]).toEqual([kind, true, null, null, null]);
   }
   expect(ask("constructor", [])).toBeNull();
+  // What may come of a file is one of the page's own sentences, and nothing the asker writes.
+  const change = (later: string, kept = "days") => ask("change-file", [["path", "/home/x"], ["change", "+ y"], ["later", later], ["kept", kept]]);
+  expect([change("script") !== null, change("It is quite safe."), change("constructor"), change("no", "for ever")]).toEqual([true, null, null, null]);
+  // A folder may be let be read, but never the home folder.
+  expect(["/home/a.txt", "/home/work/a.txt", "/a.txt", "/work/x/a.txt"].map(folderOf)).toEqual([null, "/home/work", null, "/work/x"]);
 });
 
 it("opens web addresses alone, shown as the browser reads them", () => {

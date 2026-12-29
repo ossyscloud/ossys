@@ -51,7 +51,7 @@ const CHOICES: Record<string, { shipped: boolean; safe: boolean }> = {
   // Whether each action asks first. Shipped as the owner's table has it; the safe choice is always to ask.
   ...Object.fromEntries(Object.entries({
     "ask-look": false, "ask-arrange": false, "ask-close": true, "ask-read": true, "ask-open-reviewed": false, "ask-open-others": true,
-    "ask-open-documents": false, "ask-open-files": true, "ask-open-addresses": true,
+    "ask-open-documents": false, "ask-open-files": true, "ask-open-addresses": true, "ask-write": true, "ask-settings": true,
   }).map(([name, shipped]) => [name, { shipped, safe: true }])),
 };
 
