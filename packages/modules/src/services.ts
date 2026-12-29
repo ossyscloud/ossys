@@ -33,7 +33,7 @@
 // here, the last lines of each for *services <name>, and is also sent to /dev/log, a datagram a line
 // (daemon.info for standard output, daemon.err for standard error), when something is bound there.
 //
-// Lookup grants live here too: *grant and *grants, and a manifest's `needs` and
+// Lookup grants live here too: *grant, *ungrant and *grants, and a manifest's `needs` and
 // `users` are grants made with the service and taken away with it. The kernel keeps the table
 // and makes the check; who may change it is decided by who may run the trusted commands.
 //
@@ -204,6 +204,15 @@ export function createTable(deps: TableDeps) {
     grantSources.set(key, g);
     g.by.add(by);
     return true;
+  }
+  /** *ungrant: takes away what *grant gave (or an application's !Boot, or a module). Null, or why it stays: a service's manifest asks for it. */
+  function takeGrant(program: string, iface: string): string | null {
+    const key = `${program}\n${iface.replace(/@.*/, "")}`;
+    const g = grantSources.get(key);
+    g?.by.delete("*grant");
+    if (g && g.by.size > 0) return `${program} keeps ${iface}: ${[...g.by].join(", ")} needs it (*svkill takes a service's grants away with it)`;
+    grantSources.delete(key);
+    return deps.ungrant(program, iface) ? null : `${program} has no grant of ${iface} (*grants lists them)`;
   }
   function dropGrants(by: string): void {
     for (const [key, g] of grantSources) {
@@ -473,6 +482,7 @@ export function createTable(deps: TableDeps) {
     find: (name: string) => { const e = find(name); return e ? info(e) : null; },
     pids: () => [...table.values()].flatMap((e) => (e.run ? [e.run.pid] : [])),
     grant: (program: string, iface: string) => addGrant(program, iface, "*grant"),
+    ungrant: takeGrant,
   };
 
   function info(e: Entry): SystemServiceInfo {
@@ -520,7 +530,7 @@ const rel = (path: string) => path.replace(/^\/+/, "") || ".";
 
 export default {
   manifest: {
-    title: "Services", version: "0.10.1", kind: "js", entry: "modules/services", isolation: "worker",
+    title: "Services", version: "0.10.2", kind: "js", entry: "modules/services", isolation: "worker",
     exports: ["ossys:system/services@0.4.0", "ossys:system/service-admin@0.4.0"],
     grantOnly: ["ossys:system/service-admin@0.4.0"],
     imports: ["ossys:fs/fileswitch@0.3", "ossys:kernel/process@0.2", "ossys:system/env@1"],
@@ -536,6 +546,7 @@ export default {
       { name: "svstop", syntax: "*svstop <name>", help: "Stops a service (SIGTERM, then SIGKILL after three seconds).", trusted: true },
       { name: "svreinit", syntax: "*svreinit <name>", help: "Stops a service and starts it again.", trusted: true },
       { name: "grant", syntax: "*grant <program> <interface>", help: "Lets the program (a whole path; a directory covers the programs in it) look up a privileged interface, such as ossys:desktop/windows@0.1.", trusted: true },
+      { name: "ungrant", syntax: "*ungrant <program> <interface>", help: "Takes away what *grant gave, named as *grants lists it. A program that has looked the interface up already keeps it until it ends.", trusted: true },
       { name: "grants", syntax: "*grants", help: "Lists the programs granted privileged interfaces." },
     ],
   },
@@ -981,6 +992,14 @@ export default {
             const all = (ctx.grants?.() ?? []).filter(([, iface]) => iface !== MARK);
             await out.write(all.length ? all.map(([program, iface]) => `${program}  ${iface}\n`).join("") : "No grants\n");
             return 0;
+          }
+          case "ungrant": {
+            const [program, iface, ...rest] = tail.split(/\s+/).filter(Boolean);
+            if (!program || !iface || rest.length) { await out.write("Syntax: *ungrant <program> <interface>\n"); return 1; }
+            const why = iface.replace(/@.*/, "") === MARK ? `${iface} is not a grant to take away` : table.ungrant(program, iface);
+            if (why === null) return 0;
+            await out.write(`${why}\n`);
+            return 1;
           }
           case "grant": {
             const [program, iface, ...rest] = tail.split(/\s+/).filter(Boolean);

@@ -84,7 +84,8 @@ so.</li>
 <code>print</code>, <code>x</code>, <code>continue</code> and Ctrl-C work, but there are no breakpoints and no
 steps, which are put into a program as it starts. <code>kill</code> or <code>quit</code> leaves the program
 running. No program may look into another until you allow it: at the Supervisor's prompt type
-<code>*grant /bin/debugserver ossys:kernel/attach</code>, and it then holds for programs started afterwards.</p>
+<code>*grant /bin/debugserver ossys:kernel/attach</code>, and it then holds for programs started afterwards.
+When you have finished, <code>*ungrant /bin/debugserver ossys:kernel/attach</code> takes it away again.</p>
 
 <h2 id="lldb">lldb</h2>
 <p><b>lldb</b> is LLVM's debugger, for C and C++, in every OSSys built with it. The first start fetches it (17

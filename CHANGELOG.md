@@ -11,6 +11,7 @@ Not yet released. This section is not shown on the public page.
 - LLDB, a full debugger for C and C++ programs built inside OSSys. It and `debug` now stop where a program crashes.
 - Icons for GIMP and Archives.
 - The BBC Micro is now for the members of the group `bbc`, as MS-DOS programs are for `dos`. Your ROMs and saved states stay where they are. A BBC Micro left running in a session suspended before this version does not come back: start it again.
+- `*ungrant` at the Supervisor's prompt takes away what `*grant` gave.
 
 ## 1.5 (28 December 2026)
 
