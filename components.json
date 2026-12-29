@@ -30,7 +30,7 @@
   },
   "ossys-gtk-apps": {
     "repository": "https://github.com/ossyscloud/ossys-gtk-apps",
-    "commit": "12384a2ebf60073df8886c47891e463549a8ffc3",
+    "commit": "cc66f3023c674b98023b1536853fd14b53664184",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
