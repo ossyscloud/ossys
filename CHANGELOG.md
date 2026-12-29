@@ -11,6 +11,7 @@ Not yet released. This section is not shown on the public page.
 - LLDB, a full debugger for C and C++ programs built inside OSSys. It and `debug` now stop where a program crashes.
 - Icons for GIMP and Archives.
 - Player and WebDog have the browser OSSys runs in decode video, where it can: skipping about in a film is quicker. To have OSSys's own decoder always, untick Decode video with the browser's decoder in Configure ▸ System.
+- A video in WebDog whose sound stops before its pictures plays to its end, and the page is told that it ended.
 
 ## 1.5 (28 December 2026)
 
