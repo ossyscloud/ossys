@@ -553,7 +553,7 @@ static SDL_VideoDevice *OSSYS_CreateNullDevice(void)
 VideoBootStrap OSSYS_bootstrap = {
     "ossys", "OSSys desktop",
     OSSYS_CreateDevice,
-    NULL, /* (no message boxes yet: the Wimp's boxes could carry them) */
+    OSSYS_ShowMessageBox,
     false
 };
 

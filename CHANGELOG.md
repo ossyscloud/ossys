@@ -17,6 +17,7 @@ Not yet released. This section is not shown on the public page.
 - PIA, an application for Private Internet Access's VPN (Apps ▸ Internet): sign in, choose a region, connect. It is OSSys's own, not made or endorsed by Private Internet Access, and needs the network relay.
 - PIA can take connections in: tick it, and the one port PIA forwards reaches a program of yours that listens on it. Off unless you tick it.
 - Freeciv, a turn-based game of building an empire, against computer players or other people (Apps ▸ Games). Join Game reaches a server elsewhere, through the network relay; `freeciv-host` in the Terminal runs a game that others can join, with a password.
+- Open Annihilation, an engine for Total Annihilation, with your own game data (Apps ▸ Games).
 
 ## 1.5 (28 December 2026)
 
