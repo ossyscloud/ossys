@@ -52,7 +52,7 @@ test("boots through the Supervisor into bash, and back when bash exits", async (
   // The recovery console still works, and bash can be started again from it.
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
-  await expect(consoleText(page)).toHaveText(/\/home {5}ramfs {10}MemFS\n[^]*\*$/);
+  await expect(consoleText(page)).toHaveText(/\/home {14}ramfs {10}MemFS\n[^]*\*$/);
   await page.keyboard.type("bash");
   await page.keyboard.press("Enter");
   await expect(consoleText(page)).toHaveText(/\$ $/);
@@ -301,11 +301,11 @@ test("supervisor gives a Supervisor prompt from bash, and exit returns to bash",
 test("df, stat -f and the mount table report the image, /home and /tmp as they are", async ({ page }) => {
   test.setTimeout(90_000);
   await boot(page);
-  expect(await sh(page, "cat /etc/mtab")).toBe("image / httpfs ro,nosuid 0 0\nramfs /home memfs rw,nosuid 0 0\ntmpfs /tmp memfs rw,nosuid 0 0\ntmpfs /var/tmp memfs rw,nosuid 0 0\nrun /run memfs rw,nosuid 0 0\ndevfs /dev devfs rw,nosuid 0 0\nproc /proc proc rw,nosuid 0 0\nhost /host hostfs rw,nosuid 0 0\n");
+  expect(await sh(page, "cat /etc/mtab")).toBe("image / httpfs ro,nosuid 0 0\nramfs /home memfs rw,nosuid 0 0\ntmpfs /tmp memfs rw,nosuid 0 0\ntmpfs /var/tmp memfs rw,nosuid 0 0\nrun /run memfs rw,nosuid 0 0\ndevfs /dev devfs rw,nosuid 0 0\nproc /proc proc rw,nosuid 0 0\nhost /host hostfs rw,nosuid 0 0\nopfsfs /var/cache/models opfsfs rw,nosuid 0 0\n");
   const table = await sh(page, "df -TP");
   const rows = new Map(table.trim().split("\n").slice(1).map((l) => [l.trim().split(/\s+/).at(-1)!, l.trim().split(/\s+/)]));
   // (/var/tmp is /tmp's volume again: df lists it once.)
-  expect([...rows.keys()].sort()).toEqual(["/", "/home", "/run", "/tmp"]);
+  expect([...rows.keys()].sort()).toEqual(["/", "/home", "/run", "/tmp", "/var/cache/models"]);
   expect(rows.get("/")!.slice(0, 2)).toEqual(["image", "httpfs"]);
   // The image is all used, and has nothing free; the volumes are a gigabyte and 256 MiB.
   expect(rows.get("/")![4]).toBe("0");
@@ -341,13 +341,14 @@ test("/proc shows the system's own state: uptime, the process itself, the mounts
   expect(await sh(page, "grep MemTotal /proc/meminfo")).toBe("MemTotal:       1048576 kB\n");
   // The mounts, with the device numbers stat gives; df takes its table from them.
   const info = (await sh(page, "cat /proc/self/mountinfo")).trim().split("\n").map((l) => l.split(" "));
-  expect(info.map((l) => l[4])).toEqual(["/", "/home", "/tmp", "/var/tmp", "/run", "/dev", "/proc", "/host"]);
-  expect(info.map((l) => l.slice(7, 9).join(" "))).toEqual(["httpfs image", "memfs ramfs", "memfs tmpfs", "memfs tmpfs", "memfs run", "devfs devfs", "proc proc", "hostfs host"]);
+  expect(info.map((l) => l[4])).toEqual(["/", "/home", "/tmp", "/var/tmp", "/run", "/dev", "/proc", "/host", "/var/cache/models"]);
+  expect(info.map((l) => l.slice(7, 9).join(" "))).toEqual(["httpfs image", "memfs ramfs", "memfs tmpfs", "memfs tmpfs", "memfs run", "devfs devfs", "proc proc", "hostfs host", expect.stringMatching(/^opfsfs /)]);
+  // (The last is loaded when something first looks in it, and has its number from then on.)
   const devs = (await sh(page, "stat -c %d / /home /tmp /var/tmp /run /dev /proc /host")).trim().split("\n");
-  expect(info.map((l) => l[2]!.split(":")[1])).toEqual(devs);
+  expect(info.slice(0, -1).map((l) => l[2]!.split(":")[1])).toEqual(devs);
   expect(await sh(page, "cat /proc/mounts")).toBe(await sh(page, "cat /etc/mtab"));
   const rows = (await sh(page, "df -TP")).trim().split("\n").slice(1).map((l) => l.trim().split(/\s+/));
-  expect(rows.map((r) => r.at(-1)).sort()).toEqual(["/", "/home", "/run", "/tmp"]);
+  expect(rows.map((r) => r.at(-1)).sort()).toEqual(["/", "/home", "/run", "/tmp", "/var/cache/models"]);
   expect(await sh(page, "stat -f -c %T /proc")).toBe("proc\n");
   // Python and the C test see the same.
   expect(await sh(page, "/bin/python -c 'import os; print(os.cpu_count() >= 1, os.readlink(\"/proc/self/exe\"), sorted(os.listdir(\"/proc/self/fd\"))[:3])'")).toBe("True /bin/python ['0', '1', '2']\n");

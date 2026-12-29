@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 // The body of every process worker. The kernel posts one init message; after that the
 // process talks to the kernel only through its call buffer.
-import { Client, HEADER_WORDS, interfaces, RingConn, startCpuTime, type Conn, type FsDescriptor, type FsFileswitch, type FsLockOwner, type FsLocks, type KernelCore, type KernelModules, type AudioOutput, type AudioStream, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type SyncRegion, type SyncRegions, type SyncSemaphore, type SyncSemaphores, type SyncEvents, type SyncIpc, type SyncSemaphoreUser, type SystemPersonalities } from "@ossys/abi/process";
+import { CallError, Client, HEADER_WORDS, interfaces, LookupError, RingConn, startCpuTime, type Conn, type DesktopWimp, type FsDescriptor, type FsFileswitch, type FsLockOwner, type FsLocks, type KernelCore, type KernelModules, type AudioOutput, type AudioStream, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type SyncRegion, type SyncRegions, type SyncSemaphore, type SyncSemaphores, type SyncEvents, type SyncIpc, type SyncSemaphoreUser, type SystemPersonalities } from "@ossys/abi/process";
 import type { ProcessInit } from "@ossys/kernel";
 import type { Linker } from "./dylink.ts";
 import type { Gl } from "./gl.ts";
@@ -14,6 +14,7 @@ import type { Traced } from "./stops.ts";
 import type { Ptrace } from "./ptrace.ts";
 import type { Vdec } from "./vdec.ts";
 import { sharedMemory } from "./shared-memory.ts";
+import type { webgpuImport } from "./webgpu.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -34,7 +35,7 @@ const CRASHED = 134;
  * which must answer at once, could not wait for a module to load. A forked child and a new thread run the same
  * program, so they load what their parent had; an exec decides again for the new program.
  */
-interface Parts { vdec?: { part: typeof Vdec; ctl: SharedArrayBuffer; memory?: WebAssembly.Memory }; gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces; code?: typeof LoadedCode; jspi?: typeof import("./jspi.ts"); wasi?: typeof Wasi; trace?: typeof Ptrace; tracer?: boolean; stops?: typeof Traced }
+interface Parts { vdec?: { part: typeof Vdec; ctl: SharedArrayBuffer }; webgpu?: { part: typeof webgpuImport; ctl: SharedArrayBuffer } | number; memory?: WebAssembly.Memory; gl?: typeof Gl; linker?: typeof Linker; surfaces?: typeof Surfaces; code?: typeof LoadedCode; jspi?: typeof import("./jspi.ts"); wasi?: typeof Wasi; trace?: typeof Ptrace; tracer?: boolean; stops?: typeof Traced }
 const loadGl = () => import("./gl.ts").then((m) => m.Gl);
 // (gl.ts has loaded jspi.ts already: the entry by which a program that draws can be suspended.)
 const loadJspi = () => import("./jspi.ts");
@@ -61,18 +62,44 @@ const loadVdec = () => import("./vdec.ts");
  * What the host gives that the personality cannot make for itself: the helper's worker, whose script's address is the
  * host's to write (the page's build, under its policy for workers' addresses). None in Node.
  */
-export const helpers: { videoDecoder?: () => Promise<() => Worker> } = {};
-async function vdecFor(init: ProcessInit): Promise<Parts["vdec"]> {
+export const helpers: { videoDecoder?: () => Promise<() => Worker>; webgpu?: () => Promise<() => Worker> } = {};
+async function vdecFor(init: ProcessInit, shared: () => WebAssembly.Memory): Promise<Parts["vdec"]> {
   const image = init.thread?.image as ThreadImage | undefined;
   if (image) return image.vdec ? { part: (await loadVdec()).Vdec, ctl: image.vdec } : undefined;
   if (!helpers.videoDecoder || !init.memory || init.fork || typeof VideoDecoder !== "function" || typeof Atomics.waitAsync !== "function") return undefined;
   if (!init.env.some(([k, v]) => k === "OSSYS_WEBCODECS" && (v === "1" || v === "auto"))) return undefined;
   try {
     const [part, make] = await Promise.all([loadVdec(), helpers.videoDecoder()]);
-    const memory = sharedMemory(init.memory);
-    const ctl = await part.startHelper(make, memory, (ctl, port) => self.postMessage({ type: "video", buffer: ctl, port }, [port]));
-    return ctl ? { part: part.Vdec, ctl, memory } : undefined;
+    const ctl = await part.startHelper(make, shared(), (ctl, port) => self.postMessage({ type: "video", buffer: ctl, port }, [port]));
+    return ctl ? { part: part.Vdec, ctl } : undefined;
   } catch { return undefined; }
+}
+// (WebGPU, webgpu.ts, ADR 0167: for a program that imports `webgpu` (one linked with libwebgpu.a), by a helper started
+// here for the same reasons. What it has instead of the helper's block is why there is none, as -errno, which the
+// library puts into words: this browser has no WebGPU (nothing more is then asked or loaded), the user has not ticked
+// it, or the program is confined, whose reach does not have the question; or it was started with OSSYS_WEBGPU=0, by one
+// that knows it is better without (ask, where the card is the slower: then nothing of the card is taken, not even this).)
+const loadWebgpu = () => import("./webgpu.ts");
+/** The tick in Configure > System, "Let programs use the graphics card for computing". */
+const COMPUTE_OPTION = "compute.graphics-card";
+const EPERM = 1, EIO = 5, EACCES = 13, ENOTSUP = 95, ECANCELED = 125;
+async function webgpuFor(init: ProcessInit, shared: () => WebAssembly.Memory): Promise<Parts["webgpu"]> {
+  const image = init.thread?.image as ThreadImage | undefined;
+  if (image) return typeof image.webgpu === "object" ? { part: (await loadWebgpu()).webgpuImport, ctl: image.webgpu } : image.webgpu;
+  if (init.fork || !init.memory) return undefined;
+  if (init.env.some(([k, v]) => k === "OSSYS_WEBGPU" && v === "0")) return -ECANCELED;
+  if (!helpers.webgpu || !(navigator as Partial<WorkerNavigator>).gpu || typeof Atomics.waitAsync !== "function") return -ENOTSUP;
+  try {
+    const wimp = new Client(new RingConn(init.sab), interfaces).lookup<DesktopWimp>("ossys:desktop/wimp@0.1");
+    const ticked = wimp.getOption(COMPUTE_OPTION) === "on";
+    wimp.drop();
+    if (!ticked) return -EPERM;
+  } catch (e) { return e instanceof CallError || (e instanceof LookupError && e.reason === "denied") ? -EACCES : -EPERM; }
+  try {
+    const [part, make] = await Promise.all([loadWebgpu(), helpers.webgpu()]);
+    const ctl = await part.startHelper(make, shared());
+    return ctl ? { part: part.webgpuImport, ctl } : -EIO;
+  } catch { return -EIO; }
 }
 const TRACED = '{"ptrace":{"stops":';
 /** How a program is started as to ptrace, from the first bytes of the state it is given: 0 not traced, 1 traced, 2 traced and to be loaded with stop points. */
@@ -87,9 +114,9 @@ const early: { linker?: Promise<typeof Linker>; surfaces?: Promise<typeof Surfac
 /** What of the parts `module` needs: OpenGL ES if it imports `ossys_gl`; the dynamic loader if it can
  * dlopen; pixel surfaces if it imports them, draws with OpenGL ES, or can dlopen (a library it loads may import them);
  * loaded code if it imports code_* or can dlopen (as for pixel surfaces); ptrace if it imports that; the browser's
- * video decoder if it imports that (and then only if it was started for it: vdecFor). */
-function partsFor(module: WebAssembly.Module): { gl: boolean; linker: boolean; surfaces: boolean; code: boolean; trace: boolean; vdec: boolean } {
-  let gl = false, linker = false, surfaces = false, code = false, trace = false, vdec = false;
+ * video decoder if it imports that (and then only if it was started for it: vdecFor); WebGPU likewise (webgpuFor). */
+function partsFor(module: WebAssembly.Module): { gl: boolean; linker: boolean; surfaces: boolean; code: boolean; trace: boolean; vdec: boolean; webgpu: boolean } {
+  let gl = false, linker = false, surfaces = false, code = false, trace = false, vdec = false, webgpu = false;
   for (const i of WebAssembly.Module.imports(module)) {
     if (i.module === "ossys_gl") gl = true;
     else if (i.module === "ossys" && i.name.startsWith("dl_")) linker = true;
@@ -97,8 +124,9 @@ function partsFor(module: WebAssembly.Module): { gl: boolean; linker: boolean; s
     else if (i.module === "ossys" && i.name.startsWith("code_")) code = true;
     else if (i.module === "ossys" && i.name === "ptrace") trace = true;
     else if (i.module === "ossys" && i.name === "vdec") vdec = true;
+    else if (i.module === "ossys" && i.name === "webgpu") webgpu = true;
   }
-  return { gl, linker, surfaces: surfaces || gl || linker, code: code || linker, trace, vdec };
+  return { gl, linker, surfaces: surfaces || gl || linker, code: code || linker, trace, vdec, webgpu };
 }
 
 self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
@@ -116,11 +144,14 @@ self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
   const want = init.personality === "posix" && !init.refused ? partsFor(init.module) : null;
   // (A fork's child of a traced process is told of ptrace in its state, which is an object: it may be followed, whatever its program imports.)
   const traced = want === null || init.thread ? 0 : init.fork ? ((init.fork.state as { ptrace?: unknown } | undefined)?.ptrace ? 1 : 0) : tracedStart(init.state);
-  if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code && !want.trace && !want.vdec && !traced && !init.attach)) { start(init, {}); return; }
+  if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code && !want.trace && !want.vdec && !want.webgpu && !traced && !init.attach)) { start(init, {}); return; }
+  // (A helper is given the program's memory before the program runs: made here then, once.)
+  let memory: WebAssembly.Memory | undefined;
+  const shared = () => (memory ??= sharedMemory(init.memory!));
   Promise.all([want.gl ? loadGl() : undefined, want.linker ? (early.linker ?? loadLinker()) : undefined, want.surfaces ? (early.surfaces ?? loadSurfaces()) : undefined,
     want.code ? loadCode() : undefined, want.gl ? loadJspi() : undefined, want.trace || traced || init.attach ? loadTrace() : undefined, traced === 2 ? loadStops() : undefined,
-    want.vdec ? vdecFor(init) : undefined]).then(
-    ([gl, linker, surfaces, code, jspi, trace, stops, vdec]) => start(init, { ...(vdec ? { vdec } : {}), ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(code ? { code } : {}), ...(jspi ? { jspi } : {}), ...(trace ? { trace, tracer: want.trace } : {}), ...(stops ? { stops } : {}) }),
+    want.vdec ? vdecFor(init, shared) : undefined, want.webgpu ? webgpuFor(init, shared) : undefined]).then(
+    ([gl, linker, surfaces, code, jspi, trace, stops, vdec, webgpu]) => start(init, { ...(memory ? { memory } : {}), ...(webgpu !== undefined ? { webgpu } : {}), ...(vdec ? { vdec } : {}), ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(code ? { code } : {}), ...(jspi ? { jspi } : {}), ...(trace ? { trace, tracer: want.trace } : {}), ...(stops ? { stops } : {}) }),
     failed,
   );
 };
@@ -141,7 +172,7 @@ function startNode(init: ProcessInit): void {
   (import(/* @vite-ignore */ runtime) as Promise<typeof import("../../node/src/worker.ts")>).then(({ runNode }) => runNode(init)).catch((e: unknown) => post({ type: "crash", message: `the Node personality failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}` }));
 }
 
-function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wasi: WasiPart, trace, tracer, stops, vdec }: Parts): void {
+function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wasi: WasiPart, trace, tracer, stops, vdec, webgpu, memory: made }: Parts): void {
   let code = CRASHED;
   // The process's count of its processor time (packages/abi/src/ring.ts) carries on across an exec.
   startCpuTime(new Int32Array(init.sab, 0, 8), init.cpu);
@@ -281,7 +312,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
         if (!init.state && !init.fork && !init.thread) for (const p of preopens) if (p.name === "lent") { try { p.dir.stat(); } catch { /* not a loan */ } }
         // A program with threads imports its memory, shared: the first thread makes it, the others are given it.
         const image = init.thread?.image as ThreadImage | undefined;
-        const memory = image?.memory ?? vdec?.memory ?? (init.memory ? sharedMemory(init.memory) : undefined);
+        const memory = image?.memory ?? made ?? (init.memory ? sharedMemory(init.memory) : undefined);
         // Its size is in the section ossys.memory, which ossys-cc adds after linking; a strip afterwards takes it away.
         if (!memory && WebAssembly.Module.imports(init.module).some((i) => i.kind === "memory")) {
           throw new Error("this program imports its memory (it has threads) but has no ossys.memory section to say how large: was it stripped after linking? (strip only the name section: llvm-objcopy --remove-section=name)");
@@ -327,7 +358,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
           sendImage: (image) => self.postMessage({ type: "fork-image", image }, image.memory ? [image.memory] : []),
           module: program,
           sendSurface: (message) => (message.type === "surface" && message.port ? self.postMessage(message, [message.port]) : self.postMessage(message)),
-          ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(loaded ? { code: loaded } : {}), ...(jspi ? { jspi } : {}), ...(vdec ? { vdec: { part: vdec.part, ctl: vdec.ctl } } : {}),
+          ...(gl ? { gl } : {}), ...(linker ? { linker } : {}), ...(surfaces ? { surfaces } : {}), ...(loaded ? { code: loaded } : {}), ...(jspi ? { jspi } : {}), ...(vdec ? { vdec } : {}), ...(webgpu !== undefined ? { webgpu } : {}),
           ...(trace ? { trace, tracer: tracer === true } : {}), ...(traced ? { stops: traced } : {}),
           cwd: init.env.find(([k]) => k === "PWD")?.[1] ?? "/",
           onUnimplemented: (nr) => stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: system call ${nr} is not implemented\n`)),

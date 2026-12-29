@@ -1,0 +1,196 @@
+#!/bin/python
+"""ask: puts a question, or a text and what to do with it, to a language model that runs on this computer.
+
+  ask "Why is the sky blue?"
+  ask -f letter.txt "Summarise this in three sentences."
+  cat notes.txt | ask "Rewrite this in plain English."
+
+Nothing you type or give it leaves this computer. Answers can be wrong: check what matters.
+
+  -f <file>     the text (more than one -f: one after another); or give it on standard input
+  -m <file>     another model, a GGUF file
+  -t <number>   how many threads to use
+  --get         downloads the model, after saying what it is and asking
+  --remove      deletes the downloaded model
+  --speed       measures how fast the model reads and writes here
+"""
+import argparse
+import hashlib
+import os
+import re
+import signal
+import subprocess
+import sys
+
+MODELS = "/var/cache/models"  # the browser's own storage, not /home, which may be in Dropbox (ADR 0165)
+NAME = "granite-4.0-1b-Q4_K_M.gguf"
+URL = "https://huggingface.co/ibm-granite/granite-4.0-1b-GGUF/resolve/638f3dd95f5183fadecdc7b57064b5f7eb6f8b87/" + NAME
+SIZE = 1023645440
+SHA256 = "22ec0f9cc99a90185312de3c882c84e7bd6789bdd050389844380a01a831d7f1"
+ABOUT = f"""\
+  Model:    Granite 4.0 1B, made by IBM (1.6 billion parameters; English and eleven other languages)
+  Licence:  Apache-2.0: anyone may use it, for any purpose
+  Size:     1.02 GB to download, once, from huggingface.co
+  Kept in:  {MODELS}, which is this browser's own storage on this computer, not your home folder
+
+It stays until you delete it (ask --remove) or log out of OSSys. The browser may also clear it when the disk is
+nearly full. Once it is here, ask works offline.
+"""
+MOST = 8192    # tokens held at once, text and answer together: 80 KB of memory each with this model
+ANSWER = 1024  # of which at least so many are kept for the answer
+END = b" [end of text]"
+
+
+def fail(message, status=1):
+    print(f"ask: {message}", file=sys.stderr)
+    sys.exit(status)
+
+
+def get(path):
+    """Downloads the model to `path`, if the user says yes."""
+    if not sys.stdin.isatty() and not os.path.exists("/dev/tty"):
+        fail("there is no model here yet. Type `ask --get` in a Terminal to download one.", 2)
+    print(ABOUT, file=sys.stderr)
+    try:
+        with open("/dev/tty") as tty:
+            print("Download it now? [y/N] ", end="", file=sys.stderr, flush=True)
+            yes = tty.readline().strip().lower() in ("y", "yes")
+    except OSError:
+        fail("there is no model here yet. Type `ask --get` in a Terminal to download one.", 2)
+    if not yes:
+        fail("nothing was downloaded.")
+    from ossys import net
+    part = path + ".part"
+    try:
+        os.listdir(MODELS)
+        room = os.statvfs(MODELS)
+        if room.f_bavail * room.f_frsize < SIZE * 1.05:
+            fail(f"the browser allows this site only {room.f_bavail * room.f_frsize / 1e9:.1f} GB more; the model needs 1.1 GB.")
+        digest, done, shown = hashlib.sha256(), 0, -1
+        with net.urlopen(URL) as answer, open(part, "wb") as file:
+            while piece := answer.read(1 << 18):
+                file.write(piece)
+                digest.update(piece)
+                done += len(piece)
+                if done * 100 // SIZE != shown:
+                    shown = done * 100 // SIZE
+                    print(f"\r{shown}% of 1.02 GB\x1b[K", end="", file=sys.stderr, flush=True)
+        print(file=sys.stderr)
+        if done != SIZE or digest.hexdigest() != SHA256:
+            fail("what came is not the model expected, or not all of it. It was deleted; try again.")
+        os.rename(part, path)
+    except OSError as e:
+        print(file=sys.stderr)
+        fail(f"the model could not be downloaded: {e.strerror or e}. What came was deleted.")
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    print("The model is here.", file=sys.stderr)
+
+
+def answer(model, threads, prompt):
+    """Runs the model on `prompt`, its words going to standard output as they come. Returns the exit status."""
+    # (A token is a word or a part of one: about four letters of English. If this is too few, the program says how many.)
+    room = min(MOST, max(2048, len(prompt.encode()) // 3 + ANSWER))
+    while True:
+        command = ["/usr/bin/llama-completion", "-m", model, "-t", str(threads), "-c", str(room), "-f", "/dev/stdin", "--temp", "0",
+                   "-lm", "none", "-fit", "off", "-st", "--no-display-prompt", "--simple-io", "--no-perf", "-co", "off", "--log-colors", "off", "-lv", "1"]
+        waiting = sys.stderr.isatty()
+        if waiting:
+            print("(reading: a long text takes minutes; Ctrl-C stops)" if len(prompt) > 6000 else "(reading...)", end="", file=sys.stderr, flush=True)
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+            try:
+                p.stdin.write(prompt.encode())
+                p.stdin.close()
+                held = b""  # (kept back: the program's own note that the answer is over)
+                while piece := os.read(p.stdout.fileno(), 4096):
+                    if waiting:
+                        print("\r\x1b[K", end="", file=sys.stderr, flush=True)
+                        waiting = False
+                    held += piece
+                    if len(held) > 32:
+                        sys.stdout.buffer.write(held[:-32])
+                        sys.stdout.flush()
+                        held = held[-32:]
+                errors = p.stderr.read().decode(errors="replace")
+            except BaseException:
+                p.kill()
+                raise
+        if waiting:
+            print("\r\x1b[K", end="", file=sys.stderr, flush=True)
+        if p.returncode == 0:
+            sys.stdout.buffer.write(held.rstrip().removesuffix(END).rstrip() + b"\n")
+            sys.stdout.flush()
+            return 0
+        long = re.search(r"prompt is too long \((\d+) tokens", errors)
+        if long and room < MOST and int(long[1]) + ANSWER <= MOST:
+            room = MOST
+            continue
+        if long:
+            fail(f"that is too long: ask takes about {(MOST - ANSWER) * 3 // 4000},000 words at a time. Give it a part.")
+        if "insufficient memory" in errors or "failed to allocate" in errors:
+            fail("there is not enough memory for this model here. Close some programs, or use a smaller model (-m).")
+        fail(f"the model could not be run (status {p.returncode}).\n{errors.strip()[-600:]}")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="ask", usage=__doc__, add_help=False)
+    parser.add_argument("words", nargs="*")
+    parser.add_argument("-f", action="append", default=[])
+    parser.add_argument("-m")
+    # (Half the processors, since two are often one core; the threads wait for each other by spinning, so more than there are cores free are slower.)
+    parser.add_argument("-t", type=int, default=max(1, min(8, (os.cpu_count() or 2) // 2)))
+    for flag in ("--get", "--remove", "--speed", "--help"):
+        parser.add_argument(flag, action="store_true")
+    parser.add_argument("-h", action="store_true", dest="help")
+    args = parser.parse_args()
+    if args.help:
+        print(__doc__.strip())
+        return 0
+    model = args.m or f"{MODELS}/{NAME}"
+    if args.remove:
+        if not os.path.exists(f"{MODELS}/{NAME}"):
+            fail("there is no downloaded model.")
+        os.remove(f"{MODELS}/{NAME}")
+        print("The model was deleted.")
+        return 0
+    if args.get and os.path.exists(f"{MODELS}/{NAME}"):
+        print("The model is here already.")
+        return 0
+
+    texts = []
+    try:
+        for name in args.f:
+            with open(name, encoding="utf-8", errors="replace") as file:
+                texts.append(file.read())
+    except OSError as e:
+        fail(f"{e.filename}: {e.strerror}")
+    if not (args.f or args.get or args.speed or sys.stdin.isatty()):
+        texts.append(sys.stdin.read())
+    prompt = "\n\n".join(t for t in [" ".join(args.words), *texts] if t.strip())
+    if not (prompt or args.get or args.speed):
+        fail("what is the question? For example: ask \"Why is the sky blue?\" (ask --help says more)", 2)
+
+    if not os.path.exists(model):
+        if args.m:
+            fail(f"{model}: there is no such file")
+        if not args.get:
+            print("ask needs a language model, and there is none here yet.\n", file=sys.stderr)
+        get(model)
+        if args.get:
+            return 0
+    if args.speed:
+        cpus = os.cpu_count() or 1
+        threads = ",".join(str(n) for n in (1, 2, 4, 6, 8, 12) if n <= cpus)
+        print(f"This takes some minutes. {cpus} processors. pp128 is reading, tg32 writing; t/s is tokens (words or parts of words) a second.\n", flush=True)
+        return subprocess.call(["/usr/bin/llama-bench", "-m", model, "-lm", "none", "-t", threads, "-p", "128", "-n", "32", "-r", "3"])
+    return answer(model, args.t, prompt)
+
+
+# (So that the model's program ends with this one, however it is ended.)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+try:
+    sys.exit(main())
+except KeyboardInterrupt:
+    print(file=sys.stderr)
+    sys.exit(130)

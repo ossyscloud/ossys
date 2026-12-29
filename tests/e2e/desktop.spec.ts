@@ -28,7 +28,7 @@ async function openTerminal(page: Page): Promise<Locator> {
 }
 
 /** Types a command in the window that has the keyboard and returns what it printed. */
-const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 20_000);
+const sh = (page: Page, win: Locator, line: string, timeout = 20_000) => typeCommand(page, textOf(win), line, timeout);
 
 test("boots to the desktop, with the Terminal app on the icon bar", async ({ page }) => {
   await boot(page);
@@ -1923,6 +1923,31 @@ test("OpenGL ES on WebGL 2 in the program's own worker: EGL and SDL draw, read b
   expect(log).toMatch(/sdlgl resized (\d+)x(\d+) drawable \1x\2/);
 });
 
+// (In a Chromium of its own, whose flags give it a graphics card imitated in software, SwiftShader: headless it has none otherwise.)
+test("WebGPU: a program computes on the graphics card and reads it back, where the user lets it", async ({ browserName, playwright, baseURL }, info) => {
+  test.skip(browserName !== "chromium", "Playwright's Firefox has no graphics card here, and no flag for one in software");
+  test.setTimeout(120_000);
+  const browser = await playwright.chromium.launch({ channel: "chromium", args: ["--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--enable-unsafe-webgpu"] });
+  try {
+    const page = await (await browser.newContext({ baseURL: baseURL!, storageState: info.project.use.storageState! })).newPage();
+    await boot(page);
+    const adapter = await page.evaluate(async () => !!(await (navigator as Partial<Navigator>).gpu?.requestAdapter()));
+    test.skip(!adapter, "this Chromium has no WebGPU adapter even in software");
+    const term = await openTerminal(page);
+    // As shipped the tick is off, and the program is told so, in words.
+    expect(await sh(page, term, "webgpuinfo")).toMatch(/^none: programs may not use the graphics card for computing: the tick/);
+    await sh(page, term, `python -c "from ossys import wimp; wimp.set_option('compute.graphics-card', 'on')"`);
+    // An imitation is refused but where a test asks for it.
+    expect(await sh(page, term, "webgpuinfo")).toContain("only a graphics card imitated in software");
+    const said = await sh(page, term, "OSSYS_WEBGPU_SOFTWARE=1 WEBGPUINFO_ERRORS=1 webgpuinfo --test 2>/dev/null", 60_000);
+    expect(said).toMatch(/4096 bytes there and back: .* 0 wrong/);
+    expect(said).toContain("two threads at once: 0 and 0 wrong");
+    expect(said).toContain("more than it may have: refused");
+    expect(said).toContain("after the device is destroyed: not read");
+    expect(said).toMatch(/passed\s*$/);
+  } finally { await browser.close(); }
+});
+
 test("an SDL program draws on the desktop through a pixel surface and hears real keys and buttons", async ({ page }) => {
   test.setTimeout(120_000);
   await boot(page);
@@ -2078,7 +2103,7 @@ test("supervisor in a Terminal window gives the * prompt in that window, not on 
   await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.5\.2(_\d+)? supervisor\n\n\*$/);
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
-  await expect(textOf(term)).toHaveText(/\/home {5}ramfs {10}MemFS\n[^]*\*$/);
+  await expect(textOf(term)).toHaveText(/\/home {14}ramfs {10}MemFS\n[^]*\*$/);
   // A program run from that prompt uses the window too.
   await page.keyboard.type("hello");
   await page.keyboard.press("Enter");

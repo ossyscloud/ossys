@@ -20,6 +20,8 @@ beforeAll(async () => {
     "bin/sh": new URL("bin/sh", out),
     "bin/uname": new URL("bin/coreutils", out),
     "bin/cp": new URL("bin/coreutils", out),
+    "bin/ask": new URL("../../image/root/bin/ask", import.meta.url),
+    "usr/bin/llama-completion": new URL("usr/bin/llama-completion", out),
   };
   s = await bootStack(pythonFiles(files));
   // A confined personality, for programs beginning "\x7fTST" (read at the first question, so written before any).
@@ -710,4 +712,76 @@ print(wimp.screen_density(), s.density, s.width, s.height, len(s.pixels), t.dens
     // (The Wimp module's own command to the page, beyond the kernel's.)
     expect(s.host.displayed.some((c) => { const d = c as unknown as { type: string; density?: number }; return d.type === "window-density" && d.density === 1.5; })).toBe(true);
   }, 60_000);
+});
+
+/**
+ * A language model of 90 KB, made here: one layer that adds nothing, over the 256 bytes as tokens, so that what follows a
+ * byte is what `says` gives after it, a chain that ends the answer at its last.
+ */
+function smallModel(says: string): Uint8Array {
+  const vocab = 259, dim = 32, byte = (c: string) => 3 + c.charCodeAt(0), end = 2;
+  const out: Uint8Array[] = [];
+  const bytes = (n: number, set: (v: DataView) => void) => { const b = new Uint8Array(n); set(new DataView(b.buffer)); out.push(b); };
+  const u32 = (n: number) => bytes(4, (v) => v.setUint32(0, n, true)), u64 = (n: number) => bytes(8, (v) => v.setBigUint64(0, BigInt(n), true));
+  const f32 = (n: number) => bytes(4, (v) => v.setFloat32(0, n, true));
+  const str = (t: string) => { const b = new TextEncoder().encode(t); u64(b.length); out.push(b); };
+  const array = <T>(type: number, items: T[], put: (item: T) => void) => { u32(9); u32(type); u64(items.length); items.forEach(put); };
+  const meta: [string, () => void][] = [
+    ["general.architecture", () => { u32(8); str("llama"); }],
+    ...([["context_length", 512], ["embedding_length", dim], ["block_count", 1], ["feed_forward_length", dim], ["attention.head_count", 1]] as const)
+      .map(([k, n]): [string, () => void] => [`llama.${k}`, () => { u32(4); u32(n); }]),
+    ["llama.attention.layer_norm_rms_epsilon", () => { u32(6); f32(1e-5); }],
+    ["tokenizer.ggml.model", () => { u32(8); str("llama"); }],
+    ["tokenizer.ggml.tokens", () => array(8, ["<unk>", "<s>", "</s>", ...Array.from({ length: 256 }, (_, i) => `<0x${i.toString(16).toUpperCase().padStart(2, "0")}>`)], str)],
+    ["tokenizer.ggml.scores", () => array(6, Array(vocab).fill(0) as number[], f32)],
+    ["tokenizer.ggml.token_type", () => array(5, Array.from({ length: vocab }, (_, i) => (i === 0 ? 2 : i < 3 ? 3 : 6)), u32)],
+    ["tokenizer.chat_template", () => { u32(8); str("{% for m in messages %}{{ '<|im_start|>' + m['role'] + '\\n' + m['content'] + '<|im_end|>\\n' }}{% endfor %}{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n' }}{% endif %}"); }],
+  ];
+  // Each token a direction of its own, near enough; a token's place in the output is the direction of the one before it.
+  let seed = 1;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647 - 0.5;
+  const embed = Array.from({ length: vocab }, () => { const v = Array.from({ length: dim }, random), l = Math.hypot(...v); return v.map((x) => x / l); });
+  const next = Array.from({ length: vocab }, () => Array(dim).fill(0) as number[]);
+  [...says].forEach((c, i) => { next[i + 1 < says.length ? byte(says[i + 1]!) : end] = embed[byte(c)]!; });
+  const zeros = Array(dim * dim).fill(0) as number[], ones = Array(dim).fill(1) as number[];
+  const tensors: [string, number[], number[]][] = [
+    ["token_embd.weight", [dim, vocab], embed.flat()], ["output_norm.weight", [dim], ones], ["output.weight", [dim, vocab], next.flat()],
+    ["blk.0.attn_norm.weight", [dim], ones], ["blk.0.ffn_norm.weight", [dim], ones],
+    ...["attn_q", "attn_k", "attn_v", "attn_output", "ffn_gate", "ffn_down", "ffn_up"].map((n): [string, number[], number[]] => [`blk.0.${n}.weight`, [dim, dim], zeros]),
+  ];
+  out.push(new TextEncoder().encode("GGUF")); u32(3); u64(tensors.length); u64(meta.length);
+  for (const [key, put] of meta) { str(key); put(); }
+  let at = 0;
+  for (const [name, shape, data] of tensors) { str(name); u32(shape.length); shape.forEach(u64); u32(0); u64(at); at += data.length * 4; }
+  out.push(new Uint8Array((32 - (out.reduce((n, b) => n + b.length, 0) % 32)) % 32));
+  for (const [, , data] of tensors) out.push(new Uint8Array(Float32Array.from(data).buffer));
+  return Uint8Array.from(Buffer.concat(out));
+}
+
+describe("ask, on llama.cpp", () => {
+  it("answers a question, a file and standard input with the model it is given; says what is too long; downloads nothing unless told yes", async () => {
+    const put = async (path: string, data: Uint8Array) => {
+      const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+      if (!f.ok) throw new Error(f.error);
+      await f.value.writeAsync(data);
+      await f.value.dropAsync();
+    };
+    await put("tmp/small.gguf", smallModel("\nYes."));
+    await put("tmp/ask.sh", new TextEncoder().encode(`
+      say() { "$@" 2>/tmp/said; echo "=$? $(</tmp/said)"; }
+      say ask -m /tmp/small.gguf Is it so?
+      echo 'Is it?' > /tmp/q
+      say ask -m /tmp/small.gguf -t 2 -f /tmp/q
+      say ask -m /tmp/small.gguf < /tmp/q
+      python -c 'print(9000 * "?")' > /tmp/q
+      say ask -m /tmp/small.gguf < /tmp/q
+      say ask Is it so?
+    `));
+    const all = s.run("/bin/bash /tmp/ask.sh", 100_000);
+    // (Typed while bash runs, for the last, which asks whether to download a model.)
+    s.host.type("n\r");
+    const said = (await all).replace(/\(reading[^)]*\)/g, "").replaceAll("\r\x1b[K", "");
+    expect(said).toMatch(/Yes\.\n=0 *\nYes\.\n=0 *\nYes\.\n=0 *\n=1 ask: that is too long: ask takes about 5,000 words/);
+    expect(said).toMatch(/=1 ask needs a language model[^]*Apache-2\.0[^]*1\.02 GB[^]*nothing was downloaded/);
+  }, 120_000);
 });
