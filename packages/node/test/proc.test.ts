@@ -96,6 +96,16 @@ const { promisify } = require("util");
     ].join("\n"));
   }, 90_000);
 
+  it("has parent 1 once its parent has ended", async () => {
+    await put("home/orphan.js", `
+const had = process.ppid > 1;
+setInterval(() => { if (process.ppid === 1) { console.log(had, process.ppid); process.exit(); } }, 20);
+`);
+    await put("home/orphan.sh", "/bin/sh -c '/usr/bin/node /home/orphan.js & sleep 1' | cat\n");
+    // (The inner shell ends; cat reads until the orphan has let go of the pipe.)
+    expect(await s.run("/bin/sh /home/orphan.sh", 30_000)).toBe("true 1\n");
+  }, 40_000);
+
   it("ends while an unref'ed child still writes to the pipes it reads (esbuild's service)", async () => {
     await put("home/unref.js", `
 const { spawn } = require("child_process");

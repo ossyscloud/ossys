@@ -12,7 +12,7 @@
 // word and sends what is new; the process clears bits as it takes them, and its half reports the word, with the number
 // of the last signals it was sent, so the kernel's half clears in the kernel's copy only what the process has taken
 // since those were sent (one the kernel raises again meanwhile is not lost).
-import { Ring } from "../../abi/src/ring.ts";
+import { HEADER_WORDS, PARENT_WORD, Ring } from "../../abi/src/ring.ts";
 import { REPORT, REPORT_BYTES, type PortControl, type SurfaceOp } from "./protocol.ts";
 
 const SIGNALS = 4;
@@ -58,7 +58,7 @@ async function readEach(ring: Ring, each: (frame: Uint8Array) => void, stopped: 
  * process (its worker is then to be ended). Returns what stops it; `crash` sends why the process's worker failed.
  */
 export function sandboxHalf(sab: SharedArrayBuffer, port: MessagePort, onEnd: () => void, onWords: (words: [number, number, number, number, number]) => void = () => {}): { stop(): void; crash(why: string): void; thread(image: unknown): void; surface(op: SurfaceOp): void } {
-  const header = new Int32Array(sab, 0, 8);
+  const header = new Int32Array(sab, 0, HEADER_WORDS);
   const requests = new Ring(sab, "request");
   const replies = new Writer(new Ring(sab, "reply"));
   let stopped = false;
@@ -82,6 +82,8 @@ export function sandboxHalf(sab: SharedArrayBuffer, port: MessagePort, onEnd: ()
       Atomics.notify(header, SIGNALS);
     } else if ("unsig" in data && typeof data.unsig === "number") {
       Atomics.and(header, SIGNALS, ~data.unsig);
+    } else if ("parent" in data && typeof data.parent === "number") {
+      Atomics.store(header, PARENT_WORD, data.parent);
     } else if ("end" in data) {
       stop();
       onEnd();
@@ -119,7 +121,7 @@ export function sandboxHalf(sab: SharedArrayBuffer, port: MessagePort, onEnd: ()
  * tells the sandbox to end the process).
  */
 export function kernelHalf(sab: SharedArrayBuffer, port: MessagePort, onCrash: (why: string) => void, onThread: (image: unknown) => void = () => {}, onSurface: (op: SurfaceOp, words: (w: [number, number, number, number, number]) => void) => void = () => {}): () => void {
-  const header = new Int32Array(sab, 0, 8);
+  const header = new Int32Array(sab, 0, HEADER_WORDS);
   const requests = new Writer(new Ring(sab, "request"));
   const replies = new Ring(sab, "reply");
   let stopped = false;
@@ -177,6 +179,13 @@ export function kernelHalf(sab: SharedArrayBuffer, port: MessagePort, onCrash: (
     }
   })();
 
+  // Its parent's end, which the kernel says once and wakes this for.
+  void (async () => {
+    const w = Atomics.waitAsync(header, PARENT_WORD, 0);
+    if (w.async) await w.value;
+    if (!stopped) port.postMessage({ parent: Atomics.load(header, PARENT_WORD) } satisfies PortControl);
+  })();
+
   void readEach(replies, (frame) => port.postMessage(frame, [frame.buffer]), () => stopped);
 
   return () => {
@@ -188,6 +197,7 @@ export function kernelHalf(sab: SharedArrayBuffer, port: MessagePort, onCrash: (
     port.close();
     // (Wakes this half's own waits, so that they end. Nobody else waits on these words in this worker.)
     Atomics.notify(header, SIGNALS);
+    Atomics.notify(header, PARENT_WORD);
     Atomics.notify(replies.i32, replies.tail);
   };
 }

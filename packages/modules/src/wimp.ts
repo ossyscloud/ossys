@@ -182,7 +182,7 @@ export default {
     const endSession = (tasks: KernelProcessInfo[], group: number, owner: number) => {
       const session = tasks.find((t) => t.group === group)?.session;
       const leader = tasks.find((t) => t.pid === session);
-      if (!leader || (leader.ppid !== 0 && leader.ppid !== owner)) return;
+      if (!leader || (leader.ppid > 1 && leader.ppid !== owner)) return;
       const signal = (sig: number) => void procs.killAsync(leader.pid, sig).catch(() => {});
       signal(SIGHUP);
       signal(SIGCONT);

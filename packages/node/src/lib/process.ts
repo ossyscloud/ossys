@@ -177,6 +177,7 @@ export function makeProcess(m: Made): NodeProcess {
     stdout: { get: () => (streams.stdout ??= stdioWrite(1)), enumerable: true, configurable: true },
     stderr: { get: () => (streams.stderr ??= stdioWrite(2)), enumerable: true, configurable: true },
     stdin: { get: () => (streams.stdin ??= stdioRead()), enumerable: true, configurable: true },
+    ppid: { get: () => s.ppid, enumerable: true, configurable: true },
     env: { value: env, writable: true, enumerable: true, configurable: true },
     [Symbol.toStringTag]: { value: "process", enumerable: false, writable: true, configurable: true },
   });
@@ -193,7 +194,6 @@ export function makeProcess(m: Made): NodeProcess {
     execArgv: m.execArgv,
     execPath: "/usr/bin/node",
     pid: s.pid,
-    ppid: s.ppid,
     features: { inspector: false, debug: false, uv: true, ipv6: true, tls_alpn: false, tls_sni: false, tls_ocsp: false, tls: false, cached_builtins: true, require_module: true, typescript: false },
     config: { target_defaults: {}, variables: { host_arch: "wasm32", node_shared: false, napi_build_version: "10" } },
     allowedNodeEnvironmentFlags: new Set<string>(),

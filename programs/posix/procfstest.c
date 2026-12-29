@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/sysinfo.h>
@@ -199,6 +200,44 @@ int main(int argc, char **argv) {
     CHECK("it ends", waitpid(child, &status, 0) == child);
     snprintf(buf, sizeof buf, "/proc/%d/stat", (int)child);
     CHECK("then it is gone", open(buf, O_RDONLY) == -1 && errno == ENOENT);
+
+    /* An orphan: its parent ends while it waits. It has the signal it asked for, and getppid, stat and status agree on 1. */
+    int ready[2], told[2];
+    CHECK("two pipes", pipe(ready) == 0 && pipe(told) == 0);
+    fflush(stdout);
+    pid_t middle = fork();
+    if (middle == 0) {
+        pid_t before = getpid();
+        if (fork() == 0) {
+            sigset_t set;
+            siginfo_t info = {0};
+            struct timespec limit = {10, 0};
+            int asked = 0, reaper = 7, said = 0;
+            sigemptyset(&set);
+            sigaddset(&set, SIGUSR1);
+            sigprocmask(SIG_BLOCK, &set, NULL);
+            prctl(PR_SET_PDEATHSIG, SIGUSR1);
+            prctl(PR_GET_PDEATHSIG, &asked);
+            prctl(PR_GET_CHILD_SUBREAPER, &reaper);
+            int ok = getppid() == before && asked == SIGUSR1 && reaper == 0 && prctl(PR_SET_CHILD_SUBREAPER, 1) == -1 && errno == EINVAL;
+            (void)!write(ready[1], "r", 1);
+            int sig = sigtimedwait(&set, &info, &limit);
+            slurp("/proc/self/stat", text, sizeof text);
+            char *after = strrchr(text, ')');
+            ok = ok && after && sscanf(after + 1, " %c %d", &state, &said) == 2;
+            slurp("/proc/self/status", text, sizeof text);
+            dprintf(told[1], "%d %d %d %d %d", ok, sig == SIGUSR1 && info.si_pid == before, getppid(), said, strstr(text, "\nPPid:\t1\n") != NULL);
+            _exit(0);
+        }
+        (void)!read(ready[0], buf, 1);
+        _exit(0);
+    }
+    close(told[1]);
+    waitpid(middle, &status, 0);
+    ssize_t heard = read(told[0], buf, sizeof buf - 1);
+    buf[heard > 0 ? heard : 0] = 0;
+    CHECK("an orphan has PR_SET_PDEATHSIG's signal, and its parent is 1 to getppid, stat and status", strcmp(buf, "1 1 1 1 1") == 0);
+    if (strcmp(buf, "1 1 1 1 1")) printf("     (%s)\n", buf);
 
     printf("%s\n", failures ? "procfstest: FAILED" : "procfstest: all passed");
     return failures ? 1 : 0;

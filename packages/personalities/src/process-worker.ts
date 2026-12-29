@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 // The body of every process worker. The kernel posts one init message; after that the
 // process talks to the kernel only through its call buffer.
-import { Client, interfaces, RingConn, startCpuTime, type Conn, type FsDescriptor, type FsFileswitch, type FsLockOwner, type FsLocks, type KernelCore, type KernelModules, type AudioOutput, type AudioStream, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type SyncRegion, type SyncRegions, type SyncSemaphore, type SyncSemaphores, type SyncEvents, type SyncIpc, type SyncSemaphoreUser, type SystemPersonalities } from "@ossys/abi/process";
+import { Client, HEADER_WORDS, interfaces, RingConn, startCpuTime, type Conn, type FsDescriptor, type FsFileswitch, type FsLockOwner, type FsLocks, type KernelCore, type KernelModules, type AudioOutput, type AudioStream, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type SyncRegion, type SyncRegions, type SyncSemaphore, type SyncSemaphores, type SyncEvents, type SyncIpc, type SyncSemaphoreUser, type SystemPersonalities } from "@ossys/abi/process";
 import type { ProcessInit } from "@ossys/kernel";
 import type { Linker } from "./dylink.ts";
 import type { Gl } from "./gl.ts";
@@ -319,7 +319,7 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
           wrapStream: (handle) => client.wrap(STREAM, handle) as unknown as AudioStream,
           wrapSocket: (handle) => client.wrap(SOCKET, handle) as unknown as NetSocket, fork: init.fork,
           wrapWebsocket: (handle) => client.wrap(WEBSOCKET, handle) as unknown as NetWebsocket,
-          signals: new Int32Array(init.thread?.process ?? init.sab, 0, 8), boot: init.boot,
+          signals: new Int32Array(init.thread?.process ?? init.sab, 0, HEADER_WORDS), boot: init.boot,
           // Who the process runs as: the kernel's host adds it to the start message.
           ...((init as ProcessInit & { user?: { uid: number; gid: number } }).user ? { user: (init as ProcessInit & { user: { uid: number; gid: number } }).user } : {}),
           call: (methodId, handle, args) => ring.call(methodId, handle, args),
