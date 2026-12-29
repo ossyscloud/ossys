@@ -14,6 +14,7 @@ Not yet released. This section is not shown on the public page.
 - `*ungrant` at the Supervisor's prompt takes away what `*grant` gave.
 - Find offers to search the mounted folders it passed over, and adds what it finds there to the list.
 - Git's side-by-side view keeps old and new at the same width, each scrolling by itself, and shades the part of a line that changed.
+- In Firefox, a program that starts too many threads is told so, where before nothing more could be started in OSSys until some had ended.
 
 ## 1.5 (28 December 2026)
 
