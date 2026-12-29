@@ -13,7 +13,7 @@
 // (net-tunnel.ts's `carry`, told to follow nothing); http:, allowed only to this computer or a private network, by a
 // stream of the relay helper's (`plainHttp`), so that a program here listening on the same port of 127.0.0.1 is never
 // asked in its place, and the page's Content-Security-Policy stays as it is.
-import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelFailure, type ModelProvider, type ModelReply, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
+import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelChoice, type ModelFailure, type ModelProvider, type ModelReply, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
 import type { NetPort } from "@ossys/kernel";
 import type { Tunnel } from "./net-tunnel.ts";
 import { parseIp, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
@@ -38,25 +38,38 @@ export interface Kept {
   dailyLimit: number;
   key: { by: CryptoKey; iv: Uint8Array<ArrayBuffer>; sealed: ArrayBuffer } | null;
 }
-export interface Store { load(): Promise<Kept | null>; save(k: Kept | null): Promise<void> }
+export interface Store {
+  load(): Promise<Kept | null>; save(k: Kept | null): Promise<void>;
+  /** What the user changed of CHOICES (undefined: nothing), as it was found. */
+  loadChoices(): Promise<unknown>; saveChoices(c: Record<string, boolean> | null): Promise<void>;
+}
 const NOTHING: Kept = { provider: "none", address: "", model: "", dailyLimit: 0, key: null };
+
+/** What Angus may do (ADR 0171): each choice as it is shipped, and what it counts as where what the user chose cannot be read. */
+const CHOICES: Record<string, { shipped: boolean; safe: boolean }> = {
+  "window-titles": { shipped: true, safe: false },
+};
 
 /** This browser's IndexedDB; in Node, which has none, nothing is kept beyond the module. */
 export const browserStore: Store = {
-  async load() {
-    // (Not made by being looked in: that it is there is what Log out goes by, to say that it forgets a key.)
-    if (typeof indexedDB === "undefined" || !((await indexedDB.databases?.()) ?? [{ name: KEPT_DB }]).some((d) => d.name === KEPT_DB)) return null;
-    return (await inStore("readonly", (s) => s.get("model") as IDBRequest<Kept | undefined>)) ?? null;
-  },
-  async save(k) {
-    if (typeof indexedDB === "undefined") return;
-    if (k) { await inStore("readwrite", (s) => s.put(k, "model")); return; }
-    // (This record alone: others the user sets by Configure may come to stand beside it, and Log out deletes them all.)
-    await inStore("readwrite", (s) => s.delete("model"));
-    if (await inStore("readonly", (s) => s.count())) return;
-    await new Promise<void>((done, fail) => { const r = indexedDB.deleteDatabase(KEPT_DB); r.onsuccess = r.onblocked = () => done(); r.onerror = () => fail(r.error); });
-  },
+  load: async () => ((await find("model")) as Kept | undefined) ?? null,
+  save: (k) => put("model", k),
+  loadChoices: () => find("choices"),
+  saveChoices: (c) => put("choices", c),
 };
+async function find(name: string): Promise<unknown> {
+  // (Not made by being looked in: that it is there is what Log out goes by, to say that it forgets a key.)
+  if (typeof indexedDB === "undefined" || !((await indexedDB.databases?.()) ?? [{ name: KEPT_DB }]).some((d) => d.name === KEPT_DB)) return undefined;
+  return inStore("readonly", (s) => s.get(name) as IDBRequest<unknown>);
+}
+/** Keeps a record, or (null) deletes it, and the database with its last. */
+async function put(name: string, value: unknown): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  if (value) { await inStore("readwrite", (s) => s.put(value, name)); return; }
+  await inStore("readwrite", (s) => s.delete(name));
+  if (await inStore("readonly", (s) => s.count())) return;
+  await new Promise<void>((done, fail) => { const r = indexedDB.deleteDatabase(KEPT_DB); r.onsuccess = r.onblocked = () => done(); r.onerror = () => fail(r.error); });
+}
 function inStore<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((done, fail) => {
     const open = indexedDB.open(KEPT_DB, 1);
@@ -343,6 +356,19 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
     const { provider, address, model, dailyLimit, key } = k === "unreadable" ? NOTHING : k;
     return { provider, address, model, hasKey: !!key, dailyLimit };
   };
+  /** What was last set here, as it was kept. */
+  let changed: { to: Record<string, boolean> | null } | null = null;
+  /** The user's choices, all of them: each the safe one where what is kept could not be read. */
+  const chosen = async (): Promise<ModelChoice[]> => {
+    let kept: unknown, readable = true;
+    try { kept = changed ? changed.to : await store.loadChoices(); } catch { readable = false; }
+    if (kept !== undefined && kept !== null && (typeof kept !== "object" || Array.isArray(kept))) readable = false;
+    const own = (readable && kept ? kept : {}) as Record<string, unknown>;
+    return Object.entries(CHOICES).map(([name, c]) => {
+      const v = Object.hasOwn(own, name) ? own[name] : c.shipped;
+      return { name, on: readable && typeof v === "boolean" ? v : c.safe };
+    });
+  };
   const asking = (k: Kept) => (k.provider === "anthropic" ? "/messages" : "/chat/completions");
   return {
     status,
@@ -370,7 +396,16 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
         secret.fill(0);
       }
     },
+    // (The choices stay: turning Angus off and on again does not make it freer than the user left it.)
     forget: () => keep(null),
+    choices: chosen,
+    async setChoice(name: string, on: boolean): Promise<Result<void, string>> {
+      if (!Object.hasOwn(CHOICES, name)) return err("There is no such choice.");
+      const all = (await chosen()).map((c) => (c.name === name ? { name, on } : c)).filter((c) => c.on !== CHOICES[c.name]!.shipped);
+      const to = all.length ? Object.fromEntries(all.map((c) => [c.name, c.on])) : null;
+      try { await store.saveChoices(to); changed = { to }; } catch { return err("This browser would not keep it (its storage may be full or turned off)."); }
+      return ok(undefined);
+    },
     models: (caller: Caller) => request("GET", (k) => (k.provider === "anthropic" ? "/models?limit=1000" : "/models"), () => new Uint8Array(0), caller),
     test: (caller: Caller) => request("POST", asking, (k) => utf8.encode(JSON.stringify({ model: k.model, messages: [{ role: "user", content: "Say OK." }], ...(k.provider === "anthropic" ? { max_tokens: 64 } : {}), ...(k.provider === "openai" ? { store: false } : {}) })), caller),
     ask: (body: Uint8Array, caller: Caller) => request("POST", asking, () => body, caller),

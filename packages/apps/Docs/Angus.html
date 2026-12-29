@@ -7,8 +7,8 @@
 
 <p><b>Angus</b> (Apps &#9656; Utilities) is a window to talk with a language model in: type in the field along the top, press
 Return, and the answer appears below. Stop ends an answer early.</p>
-<p><b>It is a conversation and nothing more.</b> Angus cannot see your files, windows or settings, cannot look anything up and
-cannot do anything on your computer, whatever it may say. <b>Its answers can be wrong</b>: check what matters.</p>
+<p>You can <a href="#show">show it a file</a>, and with an online model or a server of your own it can do <a href="#do">a few simple
+things</a> when you ask. It can do nothing else, whatever it may say. <b>Its answers can be wrong</b>: check what matters.</p>
 
 <h2 id="model">Choosing the model</h2>
 <p>Angus is off until you choose who answers, in <b>Configure &#9656; Angus</b>:</p>
@@ -22,8 +22,47 @@ downloads it (1.02 GB, once). It needs 1.5 to 2 GB of free memory while the wind
 <p>Paste the key, press <b>List models</b> and choose one (or type a model's name), then <b>Test</b>, which asks one very short
 question. If a company's list is long, type part of a name in Model first.</p>
 
+<h2 id="show">Showing it a file</h2>
+<p>Drop a file on Angus's window, press <b>Show a file...</b>, or write its path in your message (<code>~/letter.txt</code>; in quotes
+if there are spaces in it). Angus reads a file only when you do one of these. A dropped or chosen file waits for your next message: until
+then you can look at it or take it out. A path in your
+message is read when you press Send, but only in a message of one line and under 120 characters. In a longer one, which may be text pasted from
+elsewhere, no file is read, and Angus says that one was named.</p>
+<ul>
+<li>Text files only. From a PDF, a picture or an office document, copy the words and paste them.</li>
+<li>At most five files and 40,000 characters with one message (9,000 with the model inside OSSys). Of a longer file only the beginning
+goes, and Angus says so.</li>
+<li>Files that keys and passwords are kept in are never read: names that begin with a dot at the top of your home folder, !Boot, and
+names such as <code>.env</code>, <code>id_rsa</code> or <code>*.pem</code>, wherever they are. Links are not followed. A password in
+an ordinary file is not noticed: look before you show it.</li>
+</ul>
+<p>The conversation has a line for each file: what was read, how much, and to whom it went. Press the line to see exactly what was sent.
+What you showed stays in the conversation, is sent again with each later question in it, and is kept in the conversation's file until you
+delete the conversation.</p>
+
+<h2 id="do">What it can do</h2>
+<p>With OpenAI, Anthropic, OpenRouter or another compatible address, and a model that can use tools, Angus can do these when you ask:</p>
+<ul>
+<li><b>Look at your windows</b>: their titles, kinds and workspaces, and the names of the programs running. Never what is in a window.</li>
+<li><b>Arrange them</b>: bring to the front, iconise, restore, move to another workspace, or show another workspace. <b>Undo
+arrangement</b>, under the answer, puts them back.</li>
+<li><b>Open an application</b>, with nothing in it: Alarm, Apps, Browse, Chars, Clock, Configure, Draw, Edit, Find, Help, Images,
+Mechanism, Paint, Patience, Player, Puzzle, ResEd, SciCalc, Scrapyard, Scribble and WinEd.</li>
+<li><b>Open a document</b> for you to look at: plain text, pictures (png, jpg, gif, webp), sound (wav, mp3, ogg) and PDF, in OSSys's own
+program for it. Angus is not given what is in it.</li>
+</ul>
+<p>Everything else it may try is refused, and the conversation says so. A later version will ask you about more. It moves and opens
+windows only while you wait for its answer with its window in front and nothing written in the field, so that it does not take the
+keyboard from you. It does at most 20 things in one answer, and <b>Stop</b> ends them all.</p>
+<p>A file or a web page's title can hold words meant to mislead a model. That is why Angus itself, not the model, decides what may be done.</p>
+<p><b>Titles are sent to the company whose model answers</b> each time Angus looks at your windows, and the conversation says so. To send none,
+untick <b>Angus may send the titles of your windows</b> in Configure &#9656; Angus.</p>
+<p><b>Record of actions</b>, in the menu of Angus's icon, opens a list of everything done, refused or shown this month: names and sizes, no
+contents. It is a text file, one for each month.</p>
+<p>The model inside OSSys only talks. So do some online models, by the way Angus asks them: it says so under the answer.</p>
+
 <h2 id="where">Where your words go</h2>
-<p>With a company's model, what you write and the conversation so far go to that company with every question, and its own rules
+<p>With a company's model, what you write, the files you show, what Angus's actions found and the conversation so far go to that company with every question, and its own rules
 say what it does with them. With the model inside OSSys they go nowhere. The line along the bottom of Angus's window always says
 which.</p>
 <p>The key is sealed in this browser. No program in OSSys can read it, Angus included, and it is sent only to the address it was

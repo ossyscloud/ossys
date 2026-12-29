@@ -13,8 +13,11 @@ const caller = { onInterrupt: () => () => {} } as unknown as Caller;
 /** `control` on a store that shows what is kept, a fetch that answers with `answer`, and what it logs. */
 function made(answer: (url: string, init: RequestInit) => Response | Promise<Response> = () => new Response("{}"), net: Partial<ModelNet> = {}) {
   const asked: { url: string; init: RequestInit }[] = [], logged: string[] = [];
-  const kept: { now: Kept | null } = { now: null };
-  const store: Store = { load: async () => kept.now, save: async (k) => { kept.now = k; } };
+  const kept: { now: Kept | null; choices?: unknown } = { now: null };
+  const store: Store = {
+    load: async () => kept.now, save: async (k) => { kept.now = k; },
+    loadChoices: async () => { if (kept.choices === "broken") throw new Error("no"); return kept.choices; }, saveChoices: async (c) => { kept.choices = c ?? undefined; },
+  };
   const all = { config: { mode: "Automatic" }, tunnel: null, relay: null, refresh: () => {}, transport: async () => ({ ok: false, error: "network-down" }), resolve: async () => ({ ok: true, value: [] }), ...net } as ModelNet;
   const port = { fetch: async (url: string, init: RequestInit) => { asked.push({ url, init }); return answer(url, init); } } as never;
   return { it: control(all, port, (m) => logged.push(m), store), again: () => control(all, port, (m) => logged.push(m), store), asked, logged, kept };
@@ -125,4 +128,18 @@ it("takes an address only where a key may go, and asks a server on this computer
     expect(await m.it.models(caller)).toEqual({ ok: false, error: "redirected" });
     expect(seen).toEqual([`POST /v1/chat/completions Bearer ${KEY} {"q":"é"}`, `GET /v1/models Bearer ${KEY} `]);
   } finally { server.close(); }
+});
+
+it("keeps what Angus may do beside the model, as shipped until changed, and as the safe choice where it cannot be read", async () => {
+  const m = made(), titles = async (on = m.again()) => (await on.choices()).find((c) => c.name === "window-titles")!.on;
+  expect(await titles()).toBe(true);
+  expect((await m.it.setChoice("window-titles", false)).ok).toBe(true);
+  expect(m.kept.choices).toEqual({ "window-titles": false });
+  await m.it.forget();
+  expect([await titles(m.it), await titles()]).toEqual([false, false]);
+  // Set back, nothing is kept of it (so that a browser that keeps nothing says so).
+  expect((await m.it.setChoice("window-titles", true)).ok).toBe(true);
+  expect(m.kept.choices).toBeUndefined();
+  for (const bad of ["broken", "text", [], { "window-titles": "on" }, { "window-titles": null }]) { m.kept.choices = bad; expect(await titles()).toBe(false); }
+  expect((await m.it.setChoice("constructor", true)).ok).toBe(false);
 });

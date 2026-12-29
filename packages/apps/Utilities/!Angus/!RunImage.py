@@ -1,10 +1,11 @@
 #!/bin/python
-"""!Angus: OSSys's assistant. This first version holds a conversation with a language model and does nothing else: it has
-no way to see or change anything, and the model is told so (ADR 0170).
+"""!Angus: OSSys's assistant: a conversation with a language model (ADR 0170), which the user may show a file, and which may
+look at the list of windows, arrange them, and open an application or a document where that is harmless (ADR 0171: all of
+it, with its checks, is actions.py). It can do nothing else yet, and the model is told so; the model inside OSSys only talks.
 
-One window: the conversation, with a field along the top to write in (Return or Send; Stop while an answer comes), New, and
-Conversations, a second window with those kept: a click on a title opens it to go on with, and each can be renamed or
-deleted, or all of them deleted.
+One window: the conversation, with a field along the top to write in (Return or Send; Stop while an answer comes), Show a
+file (or drop one on the window, or write its path), New, and Conversations, a second window with those kept: a click on
+a title opens it to go on with, and each can be renamed or deleted, or all of them deleted.
 
 The model is chosen in Configure (Angus), which alone can set the key. This program asks through the Net module, which adds
 the key and chooses the address: it cannot read the key. Or it is the model inside OSSys, which is held in memory while
@@ -25,6 +26,7 @@ import time
 APP = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, APP)
 
+import actions  # noqa: E402
 import anguslib as a  # noqa: E402
 import ossys  # noqa: E402
 from ossys import localmodel, toolbox, wimp  # noqa: E402
@@ -37,7 +39,9 @@ SECTION = "/apps/!Configure/Sections/Angus.json"
 IDLE = 600          # seconds after which the model inside OSSys is let go
 SHOW_EVERY = 0.25   # seconds between two showings of an answer as it comes
 ENDS = {"length": "The answer stopped here, at the most it may have. Ask Angus to go on.",
-        "refused": "The model declined to answer this.", "stopped": "Stopped."}
+        "refused": "The model declined to answer this.", "stopped": "Stopped.",
+        "actions": f"Angus stopped here: it does at most {actions.ACTIONS_MOST} actions in one answer. Ask it to go on.",
+        "budget": "Angus stopped here: today's limit of tokens is reached."}
 _started = []
 
 
@@ -50,10 +54,14 @@ def start(argv):
 class Work(threading.Thread):
     """A question being answered: the thread that asks, and what has come. `over`: the window has done with it."""
 
-    def __init__(self, app, talk, model, fetch):
+    def __init__(self, app, talk, model, fetch, budget=None):
         super().__init__(daemon=True)
-        self.app, self.talk, self.model, self.fetch = app, talk, model, fetch
+        self.app, self.talk, self.model, self.fetch, self.budget = app, talk, model, fetch, budget
         self.text, self.halt, self.over, self.note = "", threading.Event(), False, ""
+        self.actions = actions.Actions(app.desk, app.record, app.mine, app.titles, self.halt.is_set) if isinstance(model, a.Provider) else None
+
+    def did(self):
+        return list(self.actions.done) if self.actions else []
 
     def tell(self, note=None):
         if note is not None:
@@ -73,7 +81,7 @@ class Work(threading.Thread):
                     raise a.Stopped if self.halt.is_set() else a.Failure(f"The model could not be downloaded: {e.strerror or e}. What came was deleted.") from None
             local = isinstance(self.model, a.Inside)
             self.tell("Reading the model into memory..." if local and self.model.process is None else "Thinking...")
-            result = a.converse(self.model, self.talk.messages, self.say, self.halt)
+            result = a.converse(self.model, self.talk.messages, self.say, self.halt, self.actions, self.budget)
         except a.Stopped:
             result = {"text": "", "end": "stopped", "left_out": 0, "used": 0, "why": None}
         except Exception as e:  # (a fault of ours is said, not lost with the thread)
@@ -114,6 +122,14 @@ class Window:
             pass
 
 
+class Sent(Window):
+    """Exactly what was sent, or what an action was asked and answered: a window to read, with nothing to press in it."""
+
+    def __init__(self, app, title, parts):
+        super().__init__(app, a.one_line(title, 80))
+        self.window.set_document("".join(f"<p><b>{esc(head)}</b></p><pre>{esc(text)}</pre>" for head, text in parts), BASE, "")
+
+
 class Main(Window):
     def __init__(self, app):
         super().__init__(app, "Angus")
@@ -129,6 +145,7 @@ class Main(Window):
         wimp.set_toolbar(self.window, [
             {"kind": "field", "name": "message", "label": "", "value": self.typed, "options": ["focus"]},
             {"kind": "button", "name": "stop" if self.answering else "send", "label": "Stop" if self.answering else "Send"},
+            {"kind": "button", "name": "show", "label": "Show a file..."},
             {"kind": "button", "name": "new", "label": "New"},
             {"kind": "button", "name": "talks", "label": "Conversations"}])
 
@@ -145,12 +162,16 @@ class Main(Window):
             parts.append(self.said(m))
         work = app.work if app.work and app.work.talk is talk else None
         if work:
-            parts.append(f"<p><b>Angus</b></p>{a.render(work.text, self.web_link)}")
+            parts.append(f"<p><b>Angus</b></p>{self.done(work.did())}{a.render(work.text, self.web_link)}")
         elif talk.messages and talk.messages[-1]["role"] == "user":
             again = self.href("Try again", app.ask)
             why = app.why.get(talk.name)
             setup = f" &nbsp; {self.href('Configure...', app.configure)}" if why and why.setup else ""
             parts.append(f"<p><i>{esc(why) if why else 'This was not answered.'}</i></p><p>{again}{setup}</p>")
+        for n, f in enumerate(app.showing):
+            see = self.href("See it", lambda f=f: app.see("Goes with your next message", [(f["path"], f["text"])]))
+            out = self.href("Take it out", lambda n=n: app.take_out(n))
+            parts.append(f"<p><small>Goes with your next message{esc(app.to_whom())}: {esc(actions.file_words(f))} &nbsp; {see} &nbsp; {out}</small></p>")
         # (While an answer comes the end is kept in sight, until the user scrolls back up.)
         try:
             now = int(self.window.scroll_position())
@@ -173,18 +194,44 @@ class Main(Window):
             return ("<h2>Angus</h2><p>Angus is OSSys's assistant. It is <b>off</b> until you choose the model that answers: a company's, with a key of "
                     "your own; one on a computer of yours; or the small one that runs inside OSSys, which sends nothing anywhere.</p>"
                     f"<p>{self.href('Choose in Configure...', app.configure)} &nbsp; {self.href('Help', app.help)}</p>")
-        return ("<h2>Angus</h2><p>Write in the field along the top and press Return.</p><p>This is a conversation and nothing more: Angus cannot see your "
-                f"files, windows or settings, and cannot do anything on your computer. {app.where()} What it says may be wrong.</p><p>{self.href('Help', app.help)}</p>")
+        if app.settings["provider"] == "inside":
+            may = "This model holds a conversation and nothing more: it sees a file only if you show it one, and cannot do anything on your computer."
+        else:
+            may = ("Angus can look at the list of your windows, arrange them, and open some applications and documents, when you ask. It sees a file only if you "
+                   "show it one, and nothing of what is in your windows. Each thing it does is a line here: press the line to see exactly what was sent.")
+        return ("<h2>Angus</h2><p>Write in the field along the top and press Return. To show it a file, drop it on this window, press Show a file, or write its path in a short message.</p>"
+                f"<p>{may} {esc(app.where())} What it says may be wrong.</p><p>{self.href('Help', app.help)}</p>")
+
+    def done(self, did, undo=None):
+        """The lines of what an answer did. `undo`: the Actions that arranged windows, while they can be put back."""
+        out = []
+        for d in did:
+            to = f", sent to {d['to']}" if isinstance(d.get("to"), str) else ""
+            see = [("The model asked for", d["asked"]), (f"It was told{to and ' (' + to[2:] + ')'}", d["sent"])]
+            # (Only what looking found is said to be sent, on the line: "Opened letter.txt, sent to" would say that the file was.)
+            out.append(f"<li><small>{self.href(esc(d['line'] + (to if d['asked'].startswith('list_windows') and not d['line'].startswith('Not done') else '')), lambda see=see: self.app.see('What Angus did', see))}</small></li>")
+        put_back = f"<p><small>{self.href('Undo arrangement', lambda: self.app.undo(undo))}</small></p>" if undo and undo.before else ""
+        return (f"<ul>{''.join(out)}</ul>" if out else "") + put_back
 
     def said(self, m):
         when = time.strftime("%d %b %Y, %H:%M", time.localtime(m["at"]))
         if m["role"] == "user":
-            return f"{'' if m is self.app.talk.messages[0] else '<hr>'}<p><b>You</b> <small>{esc(when)}</small></p><p>{esc(m['text']).replace(chr(10), '<br>')}</p>"
+            shown, to = [], self.app.talk.went_to(m)
+            for f in m.get("files") or ():
+                see = [("Sent, with your words", a.content(m))]
+                line = f"Read {actions.file_words(f)}, " + (f"sent to {', '.join(to)}" if to else "not sent yet")
+                shown.append(f"<li><small>{self.href(esc(line), lambda see=see: self.app.see('What was sent', see))}</small></li>")
+            shown += [f"<li><small>{esc(n)}</small></li>" for n in m.get("notes") or () if isinstance(n, str)]
+            return (f"{'' if m is self.app.talk.messages[0] else '<hr>'}<p><b>You</b> <small>{esc(when)}</small></p><p>{esc(m['text']).replace(chr(10), '<br>')}</p>"
+                    + (f"<ul>{''.join(shown)}</ul>" if shown else ""))
         copy = self.href("Copy", lambda: wimp.set_clipboard(a.show(m["text"])))
-        out = [f"<p><b>Angus</b> <small>{esc(a.one_line(m.get('model', ''), 80))} &nbsp; {copy}</small></p>", a.render(m["text"], self.web_link)]
+        out = [f"<p><b>Angus</b> <small>{esc(a.one_line(m.get('model', ''), 80))} &nbsp; {copy}</small></p>",
+               self.done(m.get("did") or (), self.app.undos.get(id(m))), a.render(m["text"], self.web_link)]
         if m.get("left_out"):
             n = m["left_out"]
             out.append(f"<p><small><i>This conversation is long: the oldest {n} message{'s were' if n > 1 else ' was'} not sent with this question, so the model did not know of {'them' if n > 1 else 'it'}.</i></small></p>")
+        if m.get("unable"):
+            out.append("<p><small><i>This model could only talk: by the way Angus asks it, it does not take actions.</i></small></p>")
         if m.get("end") in ENDS:
             out.append(f"<p><small><i>{ENDS[m['end']]}</i></small></p>")
         return "".join(out)
@@ -223,11 +270,13 @@ class Angus:
     def __init__(self):
         self.tb = toolbox.load(os.path.join(APP, "Res"))
         self.claim = wimp.claim_files([CLAIM])
-        self.asker = ossys.lookup("ossys:model/asker@0.1")
+        self.asker = ossys.lookup("ossys:model/asker@0.2")
         self.history, self.used = a.History(), a.Used()
         self.main = self.talks = self.work = self.inside = None
         self.talk, self.why, self.boxes, self.done = self.history.new(), {}, {}, queue.SimpleQueue()
         self.woken, self.shown, self.last = False, 0, 0
+        self.desk, self.record = actions.Desk(), actions.Record()
+        self.showing, self.choosing, self.sheets, self.undos, self.agreed = [], None, {}, {}, set()
         self.look()
 
     # -- The model --
@@ -244,26 +293,98 @@ class Angus:
         if p == "none":
             return "Angus is off: no model is chosen."
         if p == "inside":
-            return "The model runs inside OSSys: what you write goes nowhere."
+            return "The model runs inside OSSys: what you write and show goes nowhere."
         who = a.Provider(None, self.settings).who
-        return f"What you write is sent to {who} ({self.settings['model'] or 'no model chosen'})."
+        return f"What you write and show is sent to {who} ({self.settings['model'] or 'no model chosen'})."
 
     def let_go(self):
         if self.inside is not None:
             self.inside.close()
             self.inside = None
 
+    def to_whom(self):
+        return "" if self.settings["provider"] in ("none", "inside") else f" to {a.Provider(None, self.settings).who}"
+
+    # -- What the user shows --
+
+    def room(self):
+        most = actions.INSIDE_MOST if self.settings["provider"] == "inside" else actions.SHOWN_MOST
+        return most - sum(f["chars"] for f in self.showing)
+
+    def show_files(self, paths):
+        """Files the user dropped or chose: read now, sent with the next message. (Never called for what a program or a model says.)"""
+        self.look()
+        refused = []
+        for path in paths:
+            try:
+                if len(self.showing) >= actions.FILES_MOST:
+                    raise actions.Refused(f"At most {actions.FILES_MOST} files go with one message.")
+                if all(f["path"] != path for f in self.showing):
+                    self.showing.append(actions.show_file(path, self.room()))
+            except actions.Refused as e:
+                refused.append(f"{a.one_line(path, 200)}\n{e}")
+        self.show()
+        self.main.follow = True
+        self.main.render("#end")
+        if refused:
+            self.box("Not read:\n\n" + "\n\n".join(refused[:6]))
+
+    def choose(self):
+        """The system's file chooser. What is chosen comes as a file-chosen event."""
+        if self.choosing is None:
+            try:
+                self.choosing = wimp.choose_file("Show Angus a file", several=True)
+            except (ossys.Error, ossys.CallError):
+                self.box("The file chooser could not be opened. Drop the file on Angus's window, or write its path.")
+
+    def chosen(self, event):
+        self.choosing.close()
+        self.choosing = None
+        if event["index"] > 0:
+            self.show_files(event["text"].split("\n"))
+
+    def take_out(self, n):
+        del self.showing[n:n + 1]
+        self.main.render()
+
+    def typed(self, text):
+        """The files whose paths are in the user's own message: (those read, a note of each that was not)."""
+        files, notes, room = [], [], self.room()
+        paths, named = actions.given(text)
+        if named:
+            notes.append("A file is named in this message, and was not read: Angus reads a path only from a short message of one line, as a longer one may be pasted. "
+                         "To show it the file, drop it on this window or press Show a file...")
+        for path in paths:
+            if any(f["path"] == path for f in self.showing):
+                continue
+            try:
+                if len(self.showing) + len(files) >= actions.FILES_MOST:
+                    raise actions.Refused(f"At most {actions.FILES_MOST} files go with one message.")
+                files.append(actions.show_file(path, room))
+                room -= files[-1]["chars"]
+            except actions.Refused as e:
+                # (A path of the system's may be only spoken of: nothing is said of one that is no text file.)
+                if path.startswith("/home/"):
+                    notes.append(f"Not read: {a.one_line(path, 200)}. {e}")
+        return files, notes
+
     def send(self, text):
         if self.work or not text.strip():
-            return
+            return self.showing and not self.work and self.box("Write what Angus is to do with the file, then press Send.")
         self.look()
         if self.settings["provider"] == "none":
             return self.box("Angus is off: choose the model that answers in Configure.", "Configure", self.configure)
         if self.ready(lambda: self.send(text)):
+            files, notes = self.typed(text.strip())
+            files = [*self.showing, *files]
+            who = a.Provider(None, self.settings).who if self.settings["provider"] != "inside" else a.Inside.who
             try:
-                self.talk.add("user", text.strip())
+                for f in files:
+                    self.record.write("shown", a.one_line(f["path"], 1000), f"{f['size']:,} bytes, {f['chars']:,} characters given to {who}")
+                self.talk.add("user", text.strip(), **{k: v for k, v in (("files", files), ("notes", notes)) if v})
             except OSError as e:
                 return self.box(f"The conversation could not be kept, so nothing was sent: {e.strerror or e}.")
+            self.showing = []
             self.main.typed = ""
             self.main.toolbar()
             self.ask(ready=True)
@@ -271,6 +392,16 @@ class Angus:
     def ready(self, go):
         """True if a question may be asked now; else the user is told, or asked, and `go` is done if they agree."""
         limit = self.settings["daily_limit"]
+        # (The whole conversation goes with each question: a file shown to one model is not to reach another unseen.)
+        who = a.Provider(None, self.settings).who if self.settings["provider"] != "inside" else ""
+        had = [m for m in self.talk.messages if m.get("files") and (to := self.talk.went_to(m)) and who not in to]
+        if who and had and (self.talk.name, who) not in self.agreed:
+            def agree(key=(self.talk.name, who)):
+                self.agreed.add(key)
+                go()
+            self.box(f"This conversation holds what you showed to another model ({a.one_line(had[0]['files'][0]['path'], 200)}). To go on with it sends all of it to {who}. "
+                     "New begins a conversation without it.", f"Send to {who}"[:40], agree)
+            return False
         if self.settings["provider"] == "inside":
             if os.path.exists(localmodel.PATH) or self.fetch:
                 return True
@@ -305,12 +436,47 @@ class Angus:
         else:
             model = a.Provider(self.asker, self.settings)
         self.why.pop(self.talk.name, None)
-        self.work, self.fetch, fetch = Work(self, self.talk, model, self.fetch), False, self.fetch
+        limit = self.settings["daily_limit"]
+        try:
+            self.talk.asking(model.who)
+        except OSError as e:
+            return self.box(f"The conversation could not be kept, so nothing was sent: {e.strerror or e}.")
+        self.work, self.fetch, fetch = Work(self, self.talk, model, self.fetch, max(0, limit - self.used.today()) if limit else None), False, self.fetch
         self.work.fetch = fetch and not os.path.exists(localmodel.PATH)
         self.work.note = "Asking..."
         self.work.start()
         self.main.follow = True
         self.main.render("#end")
+
+    def mine(self):
+        """The number of Angus's window, or None if there is none or the user is writing in it. (Called by a Work's thread.)"""
+        main = self.main
+        return None if main is None or dict(main.window.get_values()).get("message", "") else main.id
+
+    def titles(self):
+        """Whether the user lets windows' titles be sent. What cannot be read counts as no. (Called by a Work's thread.)"""
+        try:
+            return any(c["name"] == "window-titles" and c["on"] is True for c in self.asker.choices())
+        except (ossys.Error, ossys.CallError, LookupError, KeyError, TypeError):
+            return False
+
+    def undo(self, done):
+        if self.work is None and self.main:
+            try:
+                done.undo(self.main.id)
+            except (ossys.Error, ossys.CallError, OSError):
+                self.box("Not every window could be put back.")
+            self.main.render()
+
+    def see(self, title, parts):
+        w = Sent(self, title, parts)
+        self.sheets[w.id] = w
+
+    def open_record(self):
+        if os.path.exists(self.record.path()):
+            self.desk.start("/apps/!Edit", self.record.path())
+        else:
+            self.box("Angus has done nothing yet this month, and was shown nothing.")
 
     def stop(self):
         work = self.work
@@ -333,10 +499,13 @@ class Angus:
         work.over, self.work, self.last = True, None, time.monotonic()
         if result["end"] == "failed":
             self.why[work.talk.name] = result["why"]
-        if result["text"].strip() or result["end"] == "refused":
-            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else "")) if v}
+        did = work.did()
+        if result["text"].strip() or did or result["end"] == "refused":
+            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("unable", result.get("unable"))) if v}
             try:
-                work.talk.add("assistant", result["text"], model=a.one_line(self.settings["model"] or work.model.who, 80), **more)
+                m = work.talk.add("assistant", result["text"], model=a.one_line(self.settings["model"] or work.model.who, 80), **more)
+                if work.actions and work.actions.before:
+                    self.undos = {id(m): work.actions}   # (the last arrangement alone, while the program runs)
             except OSError as e:
                 self.box(f"The answer could not be kept: {e.strerror or e}.")
         if result["end"] == "failed" and result["text"].strip():
@@ -374,7 +543,7 @@ class Angus:
     def new(self):
         self.show()
         self.main.remember()
-        self.talk = self.history.new()
+        self.talk, self.showing = self.history.new(), []
         self.main.follow = True
         self.main.render("#end")
 
@@ -382,6 +551,7 @@ class Angus:
         try:
             # (One being answered is the very object the answer is added to.)
             self.talk = self.work.talk if self.work and self.work.talk.name == name else self.history.open(name)
+            self.showing = []
         except (OSError, ValueError):
             return self.box("That conversation is no longer there.")
         self.show()
@@ -486,7 +656,7 @@ class Angus:
             else:
                 self.send(text)
         else:
-            {"stop": self.stop, "new": self.new, "talks": self.show_talks}.get(name, lambda: None)()
+            {"stop": self.stop, "new": self.new, "talks": self.show_talks, "show": self.choose}.get(name, lambda: None)()
 
     def handle(self, event):
         kind, target = event["kind"], event["target"]
@@ -494,14 +664,20 @@ class Angus:
         if e is None:
             return
         if e.name:
-            do = {"main": self.show, "new": self.new, "talks": self.show_talks, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
+            do = {"main": self.show, "new": self.new, "talks": self.show_talks, "show": self.choose, "record": self.open_record, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
             return do and do()
         win = next((w for w in (self.main, self.talks) if w and w.id == target), None)
         if kind == "file-offered":
+            # (Any program may offer anything here: what is offered so is never taken for a file the user shows.)
             if event["text"] == WAKE:
                 self.woken = False
             else:
                 self.show()
+        elif kind == "item-drop" and event["index"] != -2 and target not in self.sheets:
+            if paths := [line for line in event["text"].split("\n") if line.startswith("/")]:
+                self.show_files(paths)
+        elif kind == "file-chosen" and self.choosing is not None and target == self.choosing.id():
+            self.chosen(event)
         elif kind == "document-link" and win:
             win.link(event["text"])
         elif kind == "form-button" and win is self.main and win:
@@ -514,6 +690,8 @@ class Angus:
             self.look()
             if had != self.settings:
                 win.render()
+        elif kind in ("close-request", "window-closed") and target in self.sheets:
+            self.sheets.pop(target).close()
         elif kind == "close-request" and win:
             win.close()
             self.closed(win)

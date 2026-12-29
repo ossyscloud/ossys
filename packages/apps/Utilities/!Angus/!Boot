@@ -1,0 +1,3 @@
+#!/bin/sh
+# !Boot for Angus: the window list it needs to look at the windows and arrange them when asked (ADR 0171).
+filer grant ossys:desktop/windows@0.1

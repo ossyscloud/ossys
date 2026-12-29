@@ -1,4 +1,4 @@
-package ossys:model@0.1.0;
+package ossys:model@0.2.0;
 
 /// The language model Angus talks to (ADR 0170): where it is asked, by which key, and the asking itself, the Net
 /// module's. Two interfaces, since a grant goes by an interface's name: `keeper` for the program that sets it
@@ -57,6 +57,15 @@ interface types {
     daily-limit: u32,
   }
 
+  /// One thing Angus may do or must ask about, as the user chose it (0.2, ADR 0171). Named, not numbered, so that a later
+  /// version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be
+  /// read is given as the safe choice. The names:
+  /// - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off.
+  record choice {
+    name: string,
+    on: bool,
+  }
+
   /// An answer: its status, and its body as it comes.
   record reply {
     status: u16,
@@ -74,7 +83,7 @@ interface types {
 
 /// For the program that sets the model: /apps/!Configure alone.
 interface keeper {
-  use types.{provider, settings, failure, reply};
+  use types.{provider, settings, choice, failure, reply};
 
   status: func() -> settings;
   /// Sets where the model is. `address` is used only for `compatible`; the others' are the module's own. A key is kept
@@ -83,6 +92,10 @@ interface keeper {
   set: func(provider: provider, address: string, model: string, daily-limit: u32, key: list<u8>) -> result<_, string>;
   /// Forgets everything set, the key first.
   forget: func();
+  /// What Angus may do, every choice there is (0.2).
+  choices: func() -> list<choice>;
+  /// Sets one of them. An error for a name that is not there, or where it could not be kept.
+  set-choice: func(name: string, on: bool) -> result<_, string>;
   /// The provider's own list of its models, as it gives it (JSON).
   models: func() -> result<reply, failure>;
   /// A question of the module's own ("Say OK."), as `asker.ask` asks one, to see that the address, the key and the model
@@ -92,9 +105,11 @@ interface keeper {
 
 /// For the program that asks: /apps/Utilities/!Angus alone.
 interface asker {
-  use types.{settings, failure, reply};
+  use types.{settings, choice, failure, reply};
 
   status: func() -> settings;
+  /// What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else.
+  choices: func() -> list<choice>;
   /// Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question
   /// there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the
   /// caller's.

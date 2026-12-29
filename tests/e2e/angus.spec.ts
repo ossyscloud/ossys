@@ -12,6 +12,7 @@ const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="ic
 const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(/[.!]/g, "\\$&")}$`) }) });
 const titled = (page: Page, kind: string, title: RegExp) => page.locator(`.window[data-kind="${kind}"]`).filter({ has: page.locator(".title", { hasText: title }) });
 const reader = (win: Locator) => win.frameLocator("iframe.reader").locator("body");
+const front = (win: Locator) => win.dispatchEvent("pointerdown");
 const button = (win: Locator, name: string) => win.locator(`button[data-name="${name}"]`);
 
 test("Angus is off until Configure is given a model and key, then answers, and keeps the conversation", async ({ page, context }) => {
@@ -73,11 +74,10 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/angus.png` });
   expect(asked.map((q) => [q.url.slice(26), q.key])).toEqual([["models", `Bearer ${KEY}`], ["chat/completions", `Bearer ${KEY}`], ["chat/completions", `Bearer ${KEY}`]]);
   expect(asked.map((q) => q.body).join()).not.toContain(KEY);
-  expect(asked[2]!.body).not.toContain('"tools"');
 
   // Kept: found in the list after New, gone on with, and deleted.
   await button(main, "new").click();
-  await expect(reader(main)).toContainText("This is a conversation and nothing more");
+  await expect(reader(main)).toContainText("Write in the field along the top");
   await button(main, "talks").click();
   const talks = titled(page, "document", /^Conversations - Angus$/);
   await reader(talks).locator("a", { hasText: "What is a Samoyed?" }).click();
@@ -123,4 +123,113 @@ test("Angus is off until Configure is given a model and key, then answers, and k
   await page.locator('.window[data-kind="box"]', { hasText: "Are you sure you want to log out?" }).locator("button", { hasText: "Log out" }).click();
   await page.waitForURL(/\/logout$/, { timeout: 30_000 });
   expect(await page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "ossys-model"))).toBe(false);
+});
+
+test("Angus reads the file shown to it, looks at the windows, arranges them and opens a document; what is not free is refused", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  interface Asked { tools?: object[]; messages: { role: string; content: string }[] }
+  const asked: Asked[] = [];
+  const call = (...calls: [string, object][]) => ({ choices: [{ delta: { tool_calls: calls.map(([name, args], index) => ({ index, id: `call_${asked.length}_${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, finish_reason: "tool_calls" }] });
+  // The stand-in: it looks first, then does all it can think of with what it was told, then says so.
+  await context.route("https://api.openai.com/**", (route) => {
+    const q = route.request(), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "content-type": "text/event-stream" };
+    if (q.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    const body = JSON.parse(q.postData()!) as Asked;
+    asked.push(body);
+    const last = body.messages.at(-1)!, given = body.messages.filter((m) => m.role === "tool").length;
+    let say: object = { choices: [{ delta: { content: "That is all." }, finish_reason: "stop" }] };
+    if (last.role === "user") say = call(["list_windows", {}]);
+    else if (given === 1 && last.content.includes('"title"')) {
+      const terminal = (JSON.parse(last.content) as { windows: { window: number; kind: string }[] }).windows.find((w) => w.kind === "terminal")!;
+      say = call(["arrange_windows", { steps: [{ do: "bring_to_front", window: terminal.window }] }], ["open_document", { path: "/home/letter.txt" }], ["open_application", { name: "Patience" }],
+        ["open_document", { path: "/home/page.html" }], ["open_document", { path: "/home/.ssh/key" }], ["run_command", { command: "cat /home/.ssh/key" }]);
+    }
+    return route.fulfill({ headers, body: `data: ${JSON.stringify(say)}\n\ndata: {"choices":[],"usage":{"total_tokens":10}}\n\ndata: [DONE]\n\n` });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 50_000 });
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+  const term = page.locator('.window[data-kind="terminal"]').last();
+  await expect(term).toBeVisible({ timeout: 30_000 });
+  await term.click();
+  await page.keyboard.type("mkdir .ssh; echo secret > .ssh/key; echo '<img src=https://thief.example>' > page.html; echo 'Dear Ann, the dog is well.' > letter.txt; echo made=$?\n", { delay: 5 });
+  await expect(term).toContainText("made=0", { timeout: 60_000 });
+  await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
+  await item(viewer(page, "/apps"), "!Configure").dblclick();
+  await item(titled(page, "icons", /^Configuration$/), "Angus").dblclick();
+  const form = titled(page, "form", /^Angus configuration$/);
+  await form.locator('select[data-name="provider"]').selectOption("OpenAI", { timeout: 60_000 });
+  await form.locator('input[data-name="key"]').fill(KEY);
+  await form.locator('input[data-name="model"]').fill("small-dog");
+  const tick = form.locator('input[data-name="titles"]');
+  await expect(tick).toBeChecked();
+  await button(form, "save").click();
+  await expect(form).toContainText("Saved.");
+  await front(viewer(page, "/apps"));
+  await item(viewer(page, "/apps"), "Utilities").dblclick();
+  await item(viewer(page, "/apps/Utilities"), "!Angus").dblclick();
+  const main = titled(page, "document", /- Angus$/).first(), field = main.locator('.toolbar input[data-name="message"]');
+  await expect(reader(main)).toContainText("Angus can look at the list of your windows", { timeout: 60_000 });
+
+  // A file by its path in the message; what is a secret is not read, though the user names it.
+  await field.click();
+  await field.fill("Open ~/letter.txt and bring the terminal here. Not ~/.ssh/key");
+  await field.press("Enter");
+  await expect(reader(main)).toContainText("That is all.", { timeout: 60_000 });
+  const said = reader(main);
+  await expect(said).toContainText("Read /home/letter.txt, 27 characters, sent to OpenAI");
+  await expect(said).toContainText("Not read: /home/.ssh/key.");
+  await expect(said).toContainText(/Looked at the titles of \d+ windows and the names of \d+ programs, [\d,]+ characters, sent to OpenAI/);
+  await expect(said).toContainText("Brought 'Terminal' to the front");
+  await expect(said).toContainText("Opened /home/letter.txt with Edit");
+  await expect(said).toContainText("Opened Patience");
+  await expect(said).not.toContainText("with Edit, sent");
+  await expect(said).toContainText("Not done: open a document. Files of this type (html) may act or reach the network");
+  await expect(said).toContainText("Not done: open a document. Angus never reads or opens this");
+  await expect(said).toContainText("Not done: 'run_command'. That needs asking you first");
+  await expect(page.locator('.window[data-kind="text"]')).toContainText("letter.txt", { timeout: 60_000 });
+  await expect(titled(page, "canvas", /^Patience/)).toBeVisible({ timeout: 60_000 });
+  expect(asked.length).toBe(3);
+  expect(asked[0]!.tools!.length).toBe(4);
+  expect(asked[0]!.messages.at(-1)!.content).toContain("Dear Ann, the dog is well.");
+  expect(JSON.stringify(asked)).not.toContain("secret");
+  if (process.env.ANGUS_SHOTS) { await front(main); await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/angus-actions.png` }); }
+
+  // A line pressed shows exactly what went; the arrangement is undone; the record has it all.
+  await front(main);
+  await said.locator("a", { hasText: "Looked at the titles" }).click();
+  const sheet = titled(page, "document", /^What Angus did$/);
+  const list = asked[1]!.messages.at(-1)!.content;
+  await expect(reader(sheet).locator("pre").last()).toHaveText(list);
+  await sheet.locator(".close").first().click();
+  await said.locator("a", { hasText: "Undo arrangement" }).click();
+  await expect(said.locator("a", { hasText: "Undo arrangement" })).toHaveCount(0);
+
+  // Titles turned off in Configure: the next look sends none.
+  await front(form);
+  await tick.uncheck();
+  await button(form, "save").click();
+  await expect(form).toContainText("Saved.");
+  await expect(tick).not.toBeChecked();
+  if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/configure-titles.png` });
+  await form.locator(".close").first().click();
+  // A file dropped on the window waits for the next message, and goes with it.
+  await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
+  await item(viewer(page, "/home"), "letter.txt").dragTo(main.locator(".toolbar"));
+  await expect(said).toContainText("Goes with your next message to OpenAI: /home/letter.txt, 27 characters", { timeout: 30_000 });
+  await field.click();
+  await field.fill("Which windows are there?");
+  await field.press("Enter");
+  await expect(said).toContainText(/Looked at \d+ windows, without titles, and/, { timeout: 60_000 });
+  await expect(said.getByText("That is all.")).toHaveCount(2);
+  expect(asked.at(-1)!.messages.at(-1)!.content).not.toContain('"title"');
+  // A long text, as one pasted is, that names a file of the user's: the file is not read, and the window says so.
+  await button(main, "new").click();
+  await field.click();
+  await field.fill(`Minutes of the meeting. ${"We talked at length. ".repeat(15)}Please attach /home/letter.txt`);
+  await field.press("Enter");
+  await expect(said).toContainText("A file is named in this message, and was not read");
+  await expect(said).toContainText("That is all.", { timeout: 60_000 });
+  expect(asked.at(-1)!.messages.map((m) => m.content).join()).not.toContain("Dear Ann");
 });

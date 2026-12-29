@@ -26,9 +26,19 @@
           "event": "new"
         },
         {
+          "name": "show",
+          "text": "Show a file...",
+          "event": "show"
+        },
+        {
           "name": "talks",
           "text": "Conversations...",
           "event": "talks"
+        },
+        {
+          "name": "record",
+          "text": "Record of actions",
+          "event": "record"
         },
         {
           "name": "configure",
@@ -50,9 +60,9 @@
     "info": {
       "class": "ProgInfo",
       "name": "Angus",
-      "purpose": "Talk with a language model",
+      "purpose": "An assistant: talk, and simple actions",
       "licence": "BSD-3-Clause",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "sprite": "!angus"
     }
   }

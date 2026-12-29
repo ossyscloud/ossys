@@ -2,7 +2,7 @@
 
 Nothing here is an option: options may be set by any program. The Net module keeps all of it, behind an interface granted to
 Configure alone (ossys:model/keeper): the key goes in and never comes back, so the pane can only say that there is one.
-What a later version lets Angus do, action by action, belongs in this pane and behind that interface too.
+What Angus may do is kept there too (`choices`, ADR 0171), for the same reason: today, whether windows' titles are sent.
 """
 
 import json
@@ -16,6 +16,7 @@ from ossys import wimp
 sys.path.insert(1, "/apps/Utilities/!Angus")
 import anguslib  # noqa: E402
 
+TITLES = "window-titles"
 CLAIM, WAKE = "angus-configure", "angus:asked"
 PROVIDERS = [("none", "Off"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"),
              ("compatible", "Another compatible address"), ("inside", "The model inside OSSys")]
@@ -24,12 +25,12 @@ LIMIT = 200_000     # tokens a day, until another number is given
 # (A sentence a line: a form is as wide as its longest.)
 WHERE = {
     "none": ["Angus is off. Nothing is sent anywhere."],
-    "openai": ["What you write to Angus, with the conversation so far, is sent to OpenAI (api.openai.com).", "It charges your account there."],
-    "anthropic": ["What you write to Angus, with the conversation so far, is sent to Anthropic (api.anthropic.com).", "It charges your account there."],
-    "openrouter": ["What you write to Angus, with the conversation so far, is sent to OpenRouter (openrouter.ai),", "and by it to the company whose model it is. It charges your account there."],
-    "compatible": ["What you write to Angus, with the conversation so far, is sent to the address above.", "The server there must take OpenAI's chat completions.",
+    "openai": ["What you write to Angus and show it, with the conversation so far, is sent to OpenAI (api.openai.com).", "It charges your account there."],
+    "anthropic": ["What you write to Angus and show it, with the conversation so far, is sent to Anthropic (api.anthropic.com).", "It charges your account there."],
+    "openrouter": ["What you write to Angus and show it, with the conversation so far, is sent to OpenRouter (openrouter.ai),", "and by it to the company whose model it is. It charges your account there."],
+    "compatible": ["What you write to Angus and show it, with the conversation so far, is sent to the address above.", "The server there must take OpenAI's chat completions.",
                    "One on this computer (Ollama: http://127.0.0.1:11434/v1) needs the helper ossys-netd running: see Help."],
-    "inside": ["What you write to Angus goes nowhere: the model runs inside OSSys.", "It is small, so expect simple answers.", "Angus asks before it downloads it (1.02 GB, once)."],
+    "inside": ["What you write to Angus and show it goes nowhere: the model runs inside OSSys.", "It is small, so expect simple answers.", "Angus asks before it downloads it (1.02 GB, once)."],
 }
 
 
@@ -42,7 +43,7 @@ class Form:
 
     def __init__(self):
         self.pane, self.said, self.found, self.busy = None, "", [], False
-        self.keeper = ossys.lookup("ossys:model/keeper@0.1")
+        self.keeper = ossys.lookup("ossys:model/keeper@0.2")
         self.claim = wimp.claim_files([CLAIM])
         self.kept()
 
@@ -52,6 +53,7 @@ class Form:
         self.has_key = s["has_key"]
         self.now = {"provider": s["provider"], "address": s["address"] if s["provider"] == "compatible" else "", "model": s["model"],
                     "limit": str(s["daily_limit"] if s["provider"] != "none" else LIMIT)}
+        self.now["titles"] = self.titles = any(c["name"] == TITLES and c["on"] for c in self.keeper.choices())
         self.set = dict(self.now)
 
     def controls(self):
@@ -73,6 +75,8 @@ class Form:
         out += lines("where", WHERE[provider])
         if provider not in ("none", "inside"):
             out += lines("key-note", ["The key is sealed in this browser, and sent only to that address.", "No program can read it, Angus included. Log out forgets it."])
+            out.append({"kind": "tick", "name": "titles", "label": "Angus may send the titles of your windows, when it looks at them for you", "value": "on" if n["titles"] else "off"})
+            out += lines("titles-note", ["A title may hold a document's name or a web page's. Each time it is said in the conversation. What is in a window is never sent."])
         if self.said:
             out += lines("said", textwrap.wrap(self.said, 95))
         out.append({"kind": "button", "name": "help", "label": "Help"})
@@ -100,6 +104,8 @@ class Form:
         for k in ("address", "model", "limit"):
             if k in v:
                 self.now[k] = v[k].strip()
+        if "titles" in v:
+            self.now["titles"] = v["titles"] == "on"
         return v.get("key", "")
 
     def save(self):
@@ -114,6 +120,13 @@ class Form:
         try:
             self.keeper.set(n["provider"], n["address"], n["model"], limit, key.encode("utf-8", "replace"))
         except ossys.Error as e:
+            self.say(str(e.code))
+            return False
+        try:
+            if n["provider"] not in ("none", "inside") and n["titles"] != self.titles:
+                self.keeper.set_choice(TITLES, n["titles"])
+        except ossys.Error as e:
+            self.kept()
             self.say(str(e.code))
             return False
         self.kept()

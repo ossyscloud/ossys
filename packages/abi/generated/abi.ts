@@ -2146,7 +2146,7 @@ export interface KernelEventsImpl {
   publish(topic: string, payload: Uint8Array, caller: Caller): MaybePromise<boolean>;
 }
 
-// ---- ossys:model/types@0.1.0 ---------------------------------------------------------
+// ---- ossys:model/types@0.2.0 ---------------------------------------------------------
 
 /** Where the model is. */
 export type ModelProvider = "none" | "openai" | "anthropic" | "openrouter" | "compatible" | "inside";
@@ -2166,13 +2166,20 @@ export interface ModelSettings {
 }
 const T_model_types_settings: TypeDesc = { k: "record", fields: [["provider", T_model_types_provider], ["address", "string"], ["model", "string"], ["hasKey", "bool"], ["dailyLimit", "u32"]], name: "settings" };
 
+/** One thing Angus may do or must ask about, as the user chose it (0.2, ADR 0171). Named, not numbered, so that a later version may add names alone. Kept beside the model and never as an option, which any program may set; what cannot be read is given as the safe choice. The names: - `window-titles`: titles of windows are sent to the provider when Angus looks at the windows. As shipped on; safe: off. */
+export interface ModelChoice {
+  name: string;
+  on: boolean;
+}
+const T_model_types_choice: TypeDesc = { k: "record", fields: [["name", "string"], ["on", "bool"]], name: "choice" };
+
 /** An answer: its status, and its body as it comes. */
 export interface ModelReply {
   status: number;
   retryAfter: number;
   body: ModelAnswer;
 }
-const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.1.0#answer" }]], name: "reply" };
+const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.2.0#answer" }]], name: "reply" };
 
 export interface ModelAnswer extends Handle {
   /** Up to `len` bytes (at most 256 KiB), as they arrive. An empty list is the end. The key, should the server have written it back, is replaced by "[key]". */
@@ -2194,7 +2201,7 @@ export interface ModelTypesImpl {
 
 }
 
-// ---- ossys:model/keeper@0.1.0 --------------------------------------------------------
+// ---- ossys:model/keeper@0.2.0 --------------------------------------------------------
 
 /** For the program that sets the model: /apps/!Configure alone. */
 export interface ModelKeeper extends Handle {
@@ -2206,6 +2213,12 @@ export interface ModelKeeper extends Handle {
   /** Forgets everything set, the key first. */
   forget(): void;
   forgetAsync(): Promise<void>;
+  /** What Angus may do, every choice there is (0.2). */
+  choices(): ModelChoice[];
+  choicesAsync(): Promise<ModelChoice[]>;
+  /** Sets one of them. An error for a name that is not there, or where it could not be kept. */
+  setChoice(name: string, on: boolean): Result<void, string>;
+  setChoiceAsync(name: string, on: boolean): Promise<Result<void, string>>;
   /** The provider's own list of its models, as it gives it (JSON). */
   models(): Result<ModelReply, ModelFailure>;
   modelsAsync(): Promise<Result<ModelReply, ModelFailure>>;
@@ -2219,24 +2232,33 @@ export interface ModelKeeperImpl {
   set(provider: ModelProvider, address: string, model: string, dailyLimit: number, key: Uint8Array, caller: Caller): MaybePromise<Result<void, string>>;
   /** Forgets everything set, the key first. */
   forget(caller: Caller): MaybePromise<void>;
+  /** What Angus may do, every choice there is (0.2). */
+  choices(caller: Caller): MaybePromise<ModelChoice[]>;
+  /** Sets one of them. An error for a name that is not there, or where it could not be kept. */
+  setChoice(name: string, on: boolean, caller: Caller): MaybePromise<Result<void, string>>;
   /** The provider's own list of its models, as it gives it (JSON). */
   models(caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
   /** A question of the module's own ("Say OK."), as `asker.ask` asks one, to see that the address, the key and the model go together. It costs a few tokens. */
   test(caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
 }
 
-// ---- ossys:model/asker@0.1.0 ---------------------------------------------------------
+// ---- ossys:model/asker@0.2.0 ---------------------------------------------------------
 
 /** For the program that asks: /apps/Utilities/!Angus alone. */
 export interface ModelAsker extends Handle {
   status(): ModelSettings;
   statusAsync(): Promise<ModelSettings>;
+  /** What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else. */
+  choices(): ModelChoice[];
+  choicesAsync(): Promise<ModelChoice[]>;
   /** Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the caller's. */
   ask(body: Uint8Array): Result<ModelReply, ModelFailure>;
   askAsync(body: Uint8Array): Promise<Result<ModelReply, ModelFailure>>;
 }
 export interface ModelAskerImpl {
   status(caller: Caller): MaybePromise<ModelSettings>;
+  /** What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else. */
+  choices(caller: Caller): MaybePromise<ModelChoice[]>;
   /** Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the caller's. */
   ask(body: Uint8Array, caller: Caller): MaybePromise<Result<ModelReply, ModelFailure>>;
 }
@@ -3823,31 +3845,34 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/types@0.1.0": {
-    id: "ossys:model/types@0.1.0",
+  "ossys:model/types@0.2.0": {
+    id: "ossys:model/types@0.2.0",
     funcs: [],
     resources: {
-      "answer": { key: "ossys:model/types@0.1.0#answer", methods: [
+      "answer": { key: "ossys:model/types@0.2.0#answer", methods: [
         { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_model_types_failure }, names: ["len"] },
       ] },
     },
   },
-  "ossys:model/keeper@0.1.0": {
-    id: "ossys:model/keeper@0.1.0",
+  "ossys:model/keeper@0.2.0": {
+    id: "ossys:model/keeper@0.2.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
       { name: "forget", js: "forget", params: [], result: null, names: [] },
+      { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
+      { name: "set-choice", js: "setChoice", params: ["string", "bool"], result: { k: "result", ok: null, err: "string" }, names: ["name", "on"] },
       { name: "models", js: "models", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
       { name: "test", js: "test", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
     ],
     resources: {
     },
   },
-  "ossys:model/asker@0.1.0": {
-    id: "ossys:model/asker@0.1.0",
+  "ossys:model/asker@0.2.0": {
+    id: "ossys:model/asker@0.2.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
+      { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
       { name: "ask", js: "ask", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: ["body"] },
     ],
     resources: {
@@ -4262,15 +4287,18 @@ export interface InterfaceMap {
   "ossys:kernel/events@0.5": KernelEvents;
   "ossys:kernel/events@0.6": KernelEvents;
   "ossys:kernel/events@0.7": KernelEvents;
-  "ossys:model/types@0.1.0": ModelTypes;
+  "ossys:model/types@0.2.0": ModelTypes;
   "ossys:model/types@0.0": ModelTypes;
   "ossys:model/types@0.1": ModelTypes;
-  "ossys:model/keeper@0.1.0": ModelKeeper;
+  "ossys:model/types@0.2": ModelTypes;
+  "ossys:model/keeper@0.2.0": ModelKeeper;
   "ossys:model/keeper@0.0": ModelKeeper;
   "ossys:model/keeper@0.1": ModelKeeper;
-  "ossys:model/asker@0.1.0": ModelAsker;
+  "ossys:model/keeper@0.2": ModelKeeper;
+  "ossys:model/asker@0.2.0": ModelAsker;
   "ossys:model/asker@0.0": ModelAsker;
   "ossys:model/asker@0.1": ModelAsker;
+  "ossys:model/asker@0.2": ModelAsker;
   "ossys:net/network@0.5.0": NetNetwork;
   "ossys:net/network@0.0": NetNetwork;
   "ossys:net/network@0.1": NetNetwork;
@@ -4380,9 +4408,9 @@ export interface ImplMap {
   "ossys:kernel/process@0.7.0": KernelProcessImpl;
   "ossys:kernel/modules@0.7.0": KernelModulesImpl;
   "ossys:kernel/events@0.7.0": KernelEventsImpl;
-  "ossys:model/types@0.1.0": ModelTypesImpl;
-  "ossys:model/keeper@0.1.0": ModelKeeperImpl;
-  "ossys:model/asker@0.1.0": ModelAskerImpl;
+  "ossys:model/types@0.2.0": ModelTypesImpl;
+  "ossys:model/keeper@0.2.0": ModelKeeperImpl;
+  "ossys:model/asker@0.2.0": ModelAskerImpl;
   "ossys:net/network@0.5.0": NetNetworkImpl;
   "ossys:net/local@0.5.0": NetLocalImpl;
   "ossys:system/personalities@0.3.0": SystemPersonalitiesImpl;
