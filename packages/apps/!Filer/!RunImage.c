@@ -275,9 +275,11 @@ int main(int argc, char **argv) {
 
   for (;;) {
     event_t e;
-    double now = now_ms(), next = view_due(), home = home_due(), kept = session_due();
+    double now = now_ms(), next = view_due(), home = home_due(), kept = session_due(), preview = chooser_due();
     if (home >= 0 && home <= now) { home_tick(); continue; }
     if (kept >= 0 && kept <= now) { session_tick(); continue; }
+    if (preview >= 0 && preview <= now) { chooser_tick(); continue; }
+    if (preview >= 0 && (next < 0 || preview < next)) next = preview;
     if (home >= 0 && (next < 0 || home < next)) next = home;
     if (kept >= 0 && (next < 0 || kept < next)) next = kept;
     for (int i = 0; i < later_len; i++) {

@@ -417,6 +417,37 @@ test("a program asks for a file: the system's chooser names it and gives it what
   await expect(textOf(term)).toContainText("written");
 });
 
+test("the chooser shows the picture selected, small, under the items; nothing for another file or a damaged picture", async ({ page }) => {
+  await boot(page);
+  const term = await openTerminal(page);
+  // (A 2 by 2 PNG, all red, and one cut short.)
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==";
+  await sh(page, term, `mkdir -p /home/Pics && cd /home/Pics && echo ${png} | base64 -d > a.png && cp a.png b.png && head -c 40 a.png > bad.png && echo no > c.txt && cd`);
+  await page.keyboard.insertText("/bin/posix/choosetest - /home/Pics");
+  await page.keyboard.press("Enter");
+  const chooser = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^choosetest asks for a file$/ }) });
+  await expect(item(chooser, "a.png")).toBeVisible({ timeout: 30_000 });
+  const preview = chooser.locator(".toolbar > img.sprite"), field = chooser.locator('.toolbar input[data-name="path"]');
+  await field.fill("/hom");
+  await item(chooser, "a.png").click();
+  await expect(preview).toHaveAttribute("alt", "Preview of a.png");
+  await expect(preview).toHaveAttribute("data-sprite-name", /^file_png__/);
+  // What had been typed is still there; the picture is under the items and above the status line.
+  await expect(field).toHaveValue("/hom");
+  const [picture, items, line] = await Promise.all([preview, chooser.locator(".content"), chooser.locator(".status")].map(async (l) => (await l.boundingBox())!));
+  expect(picture!.y).toBeGreaterThanOrEqual(items!.y + items!.height);
+  expect(picture!.y + picture!.height).toBeLessThanOrEqual(line!.y);
+  await item(chooser, "b.png").click();
+  await expect(preview).toHaveAttribute("alt", "Preview of b.png");
+  for (const other of ["bad.png", "a.png", "c.txt"]) {
+    await item(chooser, other).click();
+    await expect(preview).toHaveCount(other === "a.png" ? 1 : 0);
+  }
+  await item(chooser, "a.png").dblclick();
+  await expect(chooser).toHaveCount(0);
+  await expect(textOf(term)).toContainText("chosen 1 /home/Pics/a.png", { timeout: 20_000 });
+});
+
 // ---- Apps, !Edit and saving by dragging ---------------------------------------------
 
 const editor = (page: Page) => page.locator('.window[data-kind="text"]');
