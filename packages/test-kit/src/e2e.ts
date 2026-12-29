@@ -31,6 +31,18 @@ export async function openTerminal(page: Page): Promise<Locator> {
 /** A command typed into a Terminal window that has the keyboard, and what it printed. */
 export const sh = (page: Page, win: Locator, line: string, timeout = 20_000): Promise<string> => typeCommand(page, textOf(win), line, timeout);
 
+/** Copies text outside OSSys, as another program on the computer does: in another tab, which OSSys's page hears nothing of. */
+export async function copyOutside(page: Page, text: string): Promise<void> {
+  const other = await page.context().newPage();
+  await other.setContent("<textarea></textarea>");
+  const area = other.locator("textarea");
+  await area.fill(text);
+  await area.press("Control+a");
+  await area.press("Control+c");
+  await other.close();
+  await page.bringToFront();
+}
+
 /** A Filer viewer of a directory, by its path (the window's help; its title is only the directory's name). */
 export const viewer = (page: Page, path: string): Locator => page.locator(`.window[data-kind="icons"][data-help="${path}"]`);
 /** An item of a viewer, by its name. */

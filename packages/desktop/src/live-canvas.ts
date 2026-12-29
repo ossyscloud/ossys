@@ -95,7 +95,16 @@ export interface LiveHost {
   layer?(): HTMLElement;
   /** Whether the wheel scrolls the window's work area (desktop 0.28.0), rather than going to the owner. */
   scrolls?(): boolean;
+  /** The text of the browser's own clipboard, as the user pastes (never at another time): the desktop's is to have it, before the key that pastes. */
+  pasted?(text: string): void;
 }
+
+/** How long a key that pastes waits for the browser's paste, which comes at once where it comes at all. */
+const PASTE_MS = 60;
+/** Ctrl-V, Cmd-V, either with Shift, and Shift-Insert. */
+const pastes = (e: KeyboardEvent): boolean => !e.altKey && !e.getModifierState("AltGraph") && (e.code === "Insert" || e.key === "Insert"
+  ? e.shiftKey && !e.ctrlKey && !e.metaKey && e.key === "Insert"
+  : e.ctrlKey !== e.metaKey && (e.key.toLowerCase() === "v" || (e.code === "KeyV" && !/^[a-z]$/i.test(e.key))));
 
 /** How long after Escape a pointer grab still held is ended by the desktop. */
 const GRAB_ESCAPE_MS = 1000;
@@ -438,6 +447,7 @@ export class LiveCanvas {
 
   /** The window has gone. */
   dispose(): void {
+    this.#pasted();
     const key = this.#frames?.key;
     this.attach(null);
     this.#layers?.dispose();
@@ -510,10 +520,46 @@ export class LiveCanvas {
     return { x: Math.round((e.clientX - box.left) / this.#host.scale()), y: Math.round((e.clientY - box.top) / this.#host.scaleDown()) };
   }
 
+  /** What waits behind a key that pastes, in order (null: nothing waits), and the end of the wait. */
+  #behind: DisplayEvent[] | null = null;
+  #pasted = () => {};
+
+  #send(event: DisplayEvent): void {
+    if (this.#behind) this.#behind.push(event);
+    else this.#host.send(event);
+  }
+
+  /**
+   * A key that pastes is about to be sent, and the browser left to do its own pasting: text copied outside OSSys is known
+   * to the page only from that event. The key, and all that comes after it, goes once the event has come and the
+   * desktop's clipboard has its text, or shortly without it (nothing to paste, or a browser that sends none here).
+   */
+  #awaitPaste(): void {
+    this.#pasted();
+    this.#behind = [];
+    const heard = (e: ClipboardEvent) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const text = e.clipboardData?.getData("text/plain") ?? "";
+      if (text) this.#host.pasted?.(text);
+      this.#pasted();
+    };
+    const timer = setTimeout(() => this.#pasted(), PASTE_MS);
+    window.addEventListener("paste", heard, true);
+    this.#pasted = () => {
+      this.#pasted = () => {};
+      clearTimeout(timer);
+      window.removeEventListener("paste", heard, true);
+      const events = this.#behind ?? [];
+      this.#behind = null;
+      for (const event of events) this.#host.send(event);
+    };
+  }
+
   #input(kind: RawInputKind, more: Partial<Extract<DisplayEvent, { type: "input" }>> = {}): void {
     // (A movement not yet sent goes first: events keep their order.)
     if (kind !== "pointer-move") this.#flushMove();
-    this.#host.send({ type: "input", id: this.id, kind, x: this.#at.x, y: this.#at.y, button: 0, buttons: this.#ourButtons(), clicks: 0, code: "", key: "", location: 0, mods: 0, repeat: false, dx: 0, dy: 0, time: Math.round(performance.now()) >>> 0, text: "", ...more });
+    this.#send({ type: "input", id: this.id, kind, x: this.#at.x, y: this.#at.y, button: 0, buttons: this.#ourButtons(), clicks: 0, code: "", key: "", location: 0, mods: 0, repeat: false, dx: 0, dy: 0, time: Math.round(performance.now()) >>> 0, text: "", ...more });
   }
 
   #ourButtons(): number {
@@ -526,7 +572,7 @@ export class LiveCanvas {
     const m = this.#move;
     if (!m) return;
     this.#move = null;
-    this.#host.send({ type: "input", id: this.id, kind: "pointer-move", x: m.x, y: m.y, button: 0, buttons: this.#ourButtons(), clicks: 0, code: "", key: "", location: 0, mods: m.mods, repeat: false, dx: m.dx, dy: m.dy, time: m.time, text: "" });
+    this.#send({ type: "input", id: this.id, kind: "pointer-move", x: m.x, y: m.y, button: 0, buttons: this.#ourButtons(), clicks: 0, code: "", key: "", location: 0, mods: m.mods, repeat: false, dx: m.dx, dy: m.dy, time: m.time, text: "" });
   }
 
   /** Presses and releases: whichever of the DOM's button bits changed (a second button while one is held comes as a pointermove). */
@@ -566,9 +612,11 @@ export class LiveCanvas {
       // Text is left to the text area to compose, where it is wanted; everything else is the program's alone.
       const typing = this.#wantsText && el === this.#area && !e.metaKey && (!e.ctrlKey || e.getModifierState("AltGraph"))
         && (e.key.length === 1 || e.key === "Dead" || e.key === "Process" || e.isComposing);
-      if (!typing) e.preventDefault();
+      const paste = !e.isComposing && this.#host.pasted !== undefined && pastes(e);
+      if (!typing && !paste) e.preventDefault();
       e.stopPropagation();
       if (e.isComposing || e.key === "Process") return;
+      if (paste) this.#awaitPaste();
       this.#held.add(e.code);
       this.#input("key-down", { code: e.code, key: e.key, location: e.location, repeat: e.repeat, mods: this.#mods(e), time: Math.round(e.timeStamp) >>> 0 });
     });
