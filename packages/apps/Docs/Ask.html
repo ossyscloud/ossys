@@ -24,9 +24,22 @@ nearly full; <code>ask</code> then offers to download it again.</li>
 <li><code>ask -m file.gguf "..."</code> uses another model, any GGUF file that fits in memory.</li>
 </ul>
 
+<h2 id="card">The graphics card</h2>
+<p>A graphics card can read a long text several times as fast as the processor. To let <code>ask</code> use it, tick
+<b>Let programs use the graphics card for computing</b> in Configure &#9656; System; the browser must have WebGPU.</p>
+<ul>
+<li>The next question then takes a minute or so longer, once, while <code>ask</code> tries both. From then on it uses the
+one that should finish first, and says which. Graphics built into a laptop are often no faster than its processor.</li>
+<li><code>ask --card</code> and <code>ask --processor</code> use the one you say.</li>
+<li>With another model (<code>-m</code>) <code>ask</code> uses the processor unless you say <code>--card</code>: some models
+give wrong answers by the card.</li>
+<li>On a Windows laptop with two graphics cards, Chrome uses the one Windows gives it, often the slower. To have the
+faster, set <code>chrome://flags/#force-high-performance-gpu</code> to Enabled and start Chrome again.</li>
+</ul>
+
 <h2 id="limits">Limits</h2>
 <p>A text can be about 5,000 words at a time. The model reads before it answers: a thousand
 words may take half a minute, five thousand a few minutes. Each question stands alone: it does not remember the last one. Ctrl-C stops
-an answer. <code>ask --speed</code> measures how fast the model reads and writes on this computer.</p>
+an answer. <code>ask --speed</code> measures how fast the model reads and writes on this computer, by the processor and by the graphics card.</p>
 </body>
 </html>

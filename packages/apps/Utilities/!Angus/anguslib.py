@@ -539,7 +539,10 @@ class Inside:
         if self.process is None or self.process.poll() is not None:
             self.close()
             try:
-                self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                # (By the processor: llama.cpp hands long sums to a graphics card it finds, layers there or not, and its 16-bit
+                # shaders spoil this model's: ADR 0167.)
+                self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                                env={**os.environ, "OSSYS_WEBGPU": "0"})
             except OSError as e:
                 raise Failure(f"The model inside OSSys could not be started: {e.strerror or e}.") from None
             if "error" in (first := self.line()):
