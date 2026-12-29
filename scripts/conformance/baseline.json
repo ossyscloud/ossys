@@ -1579,6 +1579,9 @@
   "status": "pass",
   "note": "passes since 29 Nov 2026 (it failed because: open('') gives EACCES, not ENOENT)"
  },
+ "sweep/files#files/openat-dotdot-from-a-directory": {
+  "status": "pass"
+ },
  "sweep/files#files/owner-is-getuid": {
   "status": "pass"
  },
