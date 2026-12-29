@@ -759,13 +759,13 @@ function smallModel(says: string): Uint8Array {
 }
 
 describe("ask, on llama.cpp", () => {
+  const put = async (path: string, data: Uint8Array) => {
+    const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(data);
+    await f.value.dropAsync();
+  };
   it("answers a question, a file and standard input with the model it is given; says what is too long; downloads nothing unless told yes", async () => {
-    const put = async (path: string, data: Uint8Array) => {
-      const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
-      if (!f.ok) throw new Error(f.error);
-      await f.value.writeAsync(data);
-      await f.value.dropAsync();
-    };
     await put("tmp/small.gguf", smallModel("\nYes."));
     await put("tmp/ask.sh", new TextEncoder().encode(`
       say() { "$@" 2>/tmp/said; echo "=$? $(</tmp/said)"; }
@@ -783,5 +783,42 @@ describe("ask, on llama.cpp", () => {
     const said = (await all).replace(/\(reading[^)]*\)/g, "").replaceAll("\r\x1b[K", "");
     expect(said).toMatch(/Yes\.\n=0 *\nYes\.\n=0 *\nYes\.\n=0 *\n=1 ask: that is too long: ask takes about 5,000 words/);
     expect(said).toMatch(/=1 ask needs a language model[^]*Apache-2\.0[^]*1\.02 GB[^]*nothing was downloaded/);
+  }, 120_000);
+
+  it("uses the graphics card where the answer should come sooner by it, and not where it fails", async () => {
+    // (Stand-ins for the card and for llama-bench, which say what they are told to; the model's program is the real one.)
+    await put("tmp/granite-4.0-1b-Q4_K_M.gguf", smallModel("\nYes."));
+    await put("bin/webgpuinfo", new TextEncoder().encode(`#!/bin/python\nprint('graphics card: maker "acme", kind "one"\\n16-bit numbers: yes; subgroups: no')\n`));
+    await put("usr/bin/llama-bench", new TextEncoder().encode(`#!/bin/python
+import json, os, sys, time
+card = os.environ.get("OSSYS_WEBGPU") != "0"
+if card and os.path.exists("/tmp/card"):
+    sys.exit("ggml_webgpu: Device error! Reason: 3, Message: too large")
+if card:
+    time.sleep(1)
+for run in (512, 0, 1000 if card else 100), (0, 16, 50):
+    print(json.dumps(dict(zip(("n_prompt", "n_gen", "avg_ts"), run), avg_ns=1000, n_threads=8, samples_ts=[run[2]] * 3)))
+`));
+    await put("tmp/card.py", new TextEncoder().encode(`
+import json, os, subprocess
+os.makedirs("/var/cache/models")
+for name in ("/bin/webgpuinfo", "/usr/bin/llama-bench"):
+    os.chmod(name, 0o755)
+def ask(*args):
+    print(*(line for line in subprocess.run(["ask", "-m", "/tmp/granite-4.0-1b-Q4_K_M.gguf", *args], capture_output=True, text=True).stdout.splitlines() if line.startswith(("For", "Yes", "   8 threads"))), sep="\\n")
+ask("--speed")
+print(len(json.load(open("/var/cache/models/faster.json"))), "kept")
+open("/tmp/card", "w").close()
+ask("--speed")
+ask("Is it so?")
+for name in ("/bin/webgpuinfo", "/usr/bin/llama-bench", "/var/cache/models/faster.json"):
+    os.remove(name)
+os.rmdir("/var/cache/models")
+`));
+    const said = await s.run("/bin/python /tmp/card.py", 100_000);
+    expect(said).toMatch(/ 8 threads, reading 512 +100\.0 .*\n.* writing 16 +50\.0 .*\n.* reading 512 +1000\.0 /);
+    expect(said).toMatch(/For a text of 100 tokens ask uses the processor: about 5 s; the graphics card, acme one, about [56]\n/);
+    expect(said).toMatch(/For a text of 7000 tokens ask uses the graphics card: acme one, about 1\d s; the processor about 7\d\n/);
+    expect(said).toMatch(/\n1 kept\n[^]*\nFor a text of 100 tokens ask uses the processor: not the graphics card, acme one: it failed: too large \(ask --speed tries it again\)\n[^]*\nYes\.\n/);
   }, 120_000);
 });

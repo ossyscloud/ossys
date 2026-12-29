@@ -10,17 +10,27 @@ Nothing you type or give it leaves this computer. Answers can be wrong: check wh
   -f <file>     the text (more than one -f: one after another); or give it on standard input
   -m <file>     another model, a GGUF file
   -t <number>   how many threads to use
+  --processor   uses the processor, or
+  --card        the graphics card, whichever is the faster here. Without either, ask
+                tries both once, and from then on uses the one that should be done
+                first, by the length of the text. (The card only where Configure >
+                System lets programs use it. With another model than ask's own,
+                the processor unless you say --card: some models give wrong
+                answers by the card.)
   --get         downloads the model, after saying what it is and asking
   --remove      deletes the downloaded model
-  --speed       measures how fast the model reads and writes here
+  --speed       measures how fast the model reads and writes here, by the processor
+                and by the graphics card
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 import signal
 import subprocess
 import sys
+import time
 
 MODELS = "/var/cache/models"  # the browser's own storage, not /home, which may be in Dropbox (ADR 0165)
 NAME = "granite-4.0-1b-Q4_K_M.gguf"
@@ -39,6 +49,14 @@ nearly full. Once it is here, ask works offline.
 MOST = 8192    # tokens held at once, text and answer together: 80 KB of memory each with this model
 ANSWER = 1024  # of which at least so many are kept for the answer
 END = b" [end of text]"
+PLAIN = ["--temp", "0", "-lm", "none", "-fit", "off", "-st", "--no-display-prompt", "--simple-io", "--no-perf", "-co", "off", "--log-colors", "off", "-lv", "1"]
+CHOICES = MODELS + "/faster.json"  # by the processor or by the graphics card, for each model measured here
+OTHERS = "Le ciel est bleu parce que l'air diffuse la lumière. Der Hund schläft. 日本の首都は東京です。 Сколько будет 1024 × 768 = 786432?"
+NO_SHORT = "llama.cpp needs 16-bit numbers in shaders, which this graphics card, or the browser with it, has not"
+VERSION = 1  # of llama.cpp here, as far as its speed goes: another number has everything measured again
+# llama.cpp's WebGPU shaders multiply matrices in 16-bit numbers, the greatest 65,504. What goes into these two products of
+# Granite 4.0 1B is up to 152,000 and 40,000 or more, and the answer was nonsense: they stay on the processor.
+ON_PROCESSOR = ["-ot", r"blk\.(4|39)\.ffn_down=CPU"]
 
 
 def fail(message, status=1):
@@ -88,17 +106,113 @@ def get(path):
     print("The model is here.", file=sys.stderr)
 
 
-def answer(model, threads, prompt):
-    """Runs the model on `prompt`, its words going to standard output as they come. Returns the exit status."""
+def bench(model, more, card):
+    """How fast the model is by the card or the processor: tokens read a second, tokens written a second, seconds to
+    start; or why it did not run, as text."""
+    command = ["/usr/bin/llama-bench", "-m", model, "-lm", "none", "-p", "512", "-n", "16", "-r", "1", "-o", "jsonl", *more]
+    begun = time.monotonic()
+    done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=environment(card))
+    took = time.monotonic() - begun
+    runs = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+    if done.returncode != 0 or len(runs) != 2:
+        return failure(done.stderr) or f"llama-bench ended with status {done.returncode}"
+    read, write = sorted(runs, key=lambda run: run["n_gen"])
+    return [read["avg_ts"], write["avg_ts"], max(0, took - (read["avg_ns"] + write["avg_ns"]) / 1e9)]
+
+
+def words(model, threads, more, card):
+    """The first words of the model's answer about a long mixed text (this program, and other languages), by the card or the processor."""
+    with open(__file__, encoding="utf-8") as file:
+        text = f"{file.read()[:4500]}\n{OTHERS}\nSay in one sentence what the program above is for."
+    command = ["/usr/bin/llama-completion", "-m", model, "-t", str(threads), "-c", str(MOST), "-f", "/dev/stdin", "-n", "16", *PLAIN, *more]
+    done = subprocess.run(command, input=text.encode(), capture_output=True, env=environment(card))
+    return done.stdout.removesuffix(END).split()[:8] if done.returncode == 0 else None
+
+
+def environment(card):
+    """The environment of a model's program: told to leave the card alone, it takes nothing of it."""
+    return os.environ if card else {**os.environ, "OSSYS_WEBGPU": "0"}
+
+
+def card_info():
+    """What webgpuinfo says of the graphics card programs have here ("none: " and why, if none)."""
+    try:
+        return subprocess.run(["webgpuinfo"], capture_output=True, text=True).stdout
+    except OSError:
+        return "none: "
+
+
+def failure(errors):
+    """What went wrong with the graphics card, from what the program said ("...Device error! Reason: 3, Message: a buffer of...")."""
+    line = next((line for line in errors.splitlines() if "webgpu" in line.lower() and re.search("rror|ail|lost|timed out", line)), "")
+    return line.rpartition("essage: ")[2].rpartition("ggml_webgpu: ")[2].strip()[:300]
+
+
+def choose(model, threads, more, tokens, again=False):
+    """Whether the graphics card is to be used for `model` to read so many tokens and answer, and why, in a few words
+    ("" if there is nothing to tell).
+
+    Each is measured once with the model, and what was found is kept beside the models with the card's name and the
+    browser's version: another card or browser is measured anew. The one that should be done first is used. A card may
+    be the slower: many laptops have one that shares the processor's memory. One that gives other words than the
+    processor is not used at all (llama.cpp's shaders compute in 16-bit numbers, too small for some models)."""
+    info = card_info()
+    if info.startswith("none: "):
+        # (The tick is off, as shipped, or the browser has no WebGPU: nothing new to anyone.)
+        return False, info[6:].strip() if "the browser offers" in info else ""
+    if "16-bit numbers: yes" not in info:
+        return False, NO_SHORT
+    name = " ".join(filter(None, re.findall(r'"([^"]*)"', info.splitlines()[0])))
+    the_card = f"the graphics card, {name}," if name else "the graphics card"  # (Firefox gives no name)
+    key = hashlib.sha256(json.dumps([os.path.abspath(model), os.path.getsize(model), info, threads, more, VERSION]).encode()).hexdigest()
+    try:
+        with open(CHOICES) as file:
+            known = json.load(file)
+    except (OSError, ValueError):
+        known = {}
+    if key not in known or again:
+        if sys.stderr.isatty():
+            print(f"(trying {the_card} against the processor: a minute or so, this once)", file=sys.stderr, flush=True)
+        slow, fast = bench(model, ["-t", str(threads)], False), bench(model, ["-t", str(threads), *more], True)
+        if isinstance(slow, str):
+            return False, ""  # (the model does not run at all: the answer will say why)
+        no = f"it failed: {fast}" if isinstance(fast, str) else ""
+        # (Whether it is right is worth knowing only if it is ever the faster.)
+        if not no and expected(fast, MOST) < expected(slow, MOST) and not (words(model, threads, [], False) or [0]) == words(model, threads, more, True):
+            no = "it gives other words than the processor with this model"
+        # (Of a few models and cards at most.)
+        known = {**dict(list(known.items())[-15:]), key: [slow, fast, no]}
+        try:
+            os.listdir(MODELS)
+            with open(CHOICES, "w") as file:
+                json.dump(known, file)
+        except OSError:
+            pass
+    slow, fast, no = known[key]
+    if no:
+        return False, f"not {the_card}: {no} (ask --speed tries it again)".replace(",:", ":")
+    card = expected(fast, tokens) < 0.9 * expected(slow, tokens)
+    used, other = (fast, slow) if card else (slow, fast)
+    return card, f"{name + ', ' if card and name else ''}about {expected(used, tokens):.0f} s; {'the processor' if card else the_card} about {expected(other, tokens):.0f}"
+
+
+def expected(rates, tokens):
+    """Seconds until an answer of 200 tokens to `tokens` of text is written."""
+    read, write, start = rates
+    return start + tokens / read + 200 / write
+
+
+def answer(model, threads, prompt, card, more):
+    """Runs the model on `prompt`, by the card or the processor, its words going to standard output as they come. Returns the exit status."""
     # (A token is a word or a part of one: about four letters of English. If this is too few, the program says how many.)
     room = min(MOST, max(2048, len(prompt.encode()) // 3 + ANSWER))
     while True:
-        command = ["/usr/bin/llama-completion", "-m", model, "-t", str(threads), "-c", str(room), "-f", "/dev/stdin", "--temp", "0",
-                   "-lm", "none", "-fit", "off", "-st", "--no-display-prompt", "--simple-io", "--no-perf", "-co", "off", "--log-colors", "off", "-lv", "1"]
+        written = False
+        command = ["/usr/bin/llama-completion", "-m", model, "-t", str(threads), "-c", str(room), "-f", "/dev/stdin", *PLAIN, *(more if card else [])]
         waiting = sys.stderr.isatty()
         if waiting:
             print("(reading: a long text takes minutes; Ctrl-C stops)" if len(prompt) > 6000 else "(reading...)", end="", file=sys.stderr, flush=True)
-        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment(card)) as p:
             try:
                 p.stdin.write(prompt.encode())
                 p.stdin.close()
@@ -111,6 +225,7 @@ def answer(model, threads, prompt):
                     if len(held) > 32:
                         sys.stdout.buffer.write(held[:-32])
                         sys.stdout.flush()
+                        written = True
                         held = held[-32:]
                 errors = p.stderr.read().decode(errors="replace")
             except BaseException:
@@ -128,9 +243,56 @@ def answer(model, threads, prompt):
             continue
         if long:
             fail(f"that is too long: ask takes about {(MOST - ANSWER) * 3 // 4000},000 words at a time. Give it a part.")
+        if card and (why := failure(errors)):
+            if written:
+                print()
+                fail(f"the graphics card failed in the middle of the answer ({why}). ask --processor does without it.")
+            print(f"(the graphics card failed, so the processor is used: {why})", file=sys.stderr)
+            card = False
+            continue
         if "insufficient memory" in errors or "failed to allocate" in errors:
             fail("there is not enough memory for this model here. Close some programs, or use a smaller model (-m).")
         fail(f"the model could not be run (status {p.returncode}).\n{errors.strip()[-600:]}")
+
+
+def table(model, threads, texts, more, card):
+    """Prints how fast the model reads and writes, a line for each measurement as it is done. Returns the exit status."""
+    command = ["/usr/bin/llama-bench", "-m", model, "-lm", "none", "-p", texts, "-n", "32", "-r", "3", "-t", ",".join(map(str, threads)), "-o", "jsonl", *more]
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment(card)) as p:
+        for line in p.stdout:
+            if line.startswith("{"):
+                run = json.loads(line)
+                what = f"reading {run['n_prompt']}" if run["n_prompt"] else f"writing {run['n_gen']}"
+                print(f"  {run['n_threads']:2} threads, {what:11} {sorted(run['samples_ts'])[len(run['samples_ts']) // 2]:8.1f}  ({min(run['samples_ts']):.1f} to {max(run['samples_ts']):.1f})", flush=True)
+        errors = p.stderr.read()
+    if p.returncode:
+        print(f"  it failed: {failure(errors) or f'llama-bench ended with status {p.returncode}'}")
+    return p.returncode
+
+
+def speed(model, threads, more, own):
+    """Measures the model by the processor and by the graphics card, and says what card that is."""
+    cpus = os.cpu_count() or 1
+    print("The graphics card, as programs have it (webgpuinfo --test):", flush=True)
+    card = subprocess.run(["webgpuinfo", "--test"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print("  " + card.stdout.strip().replace("\n", "\n  "))
+    print(f"\nThis takes some minutes. {cpus} processors; tokens (words or parts of words) a second, the middle of three.", flush=True)
+    print("\nBy the processor:", flush=True)
+    status = table(model, [n for n in (1, 2, 4, 6, 8, 12) if n <= cpus], "128", [], False)
+    print("\nBy the graphics card:", flush=True)
+    if card.returncode != 0:
+        print("  not measured: " + ("programs have none here (see above)" if card.stdout.startswith("none") else "it did not pass its test (see above)"))
+    elif "16-bit numbers: yes" not in card.stdout:
+        print(f"  not measured: {NO_SHORT}")
+    else:
+        status = table(model, [threads], "128,512", more, True) or status
+        for tokens in (100, 1000, 7000) if own else ():
+            chosen, why = choose(model, threads, more, tokens, again=tokens == 100)
+            print(f"\nFor a text of {tokens} tokens ask uses the {'graphics card: ' if chosen else 'processor: '}{why}", end="")
+        if not own:
+            print("\nWith another model than its own ask uses the processor, unless told --card.", end="")
+        print()
+    return status
 
 
 def main():
@@ -140,7 +302,7 @@ def main():
     parser.add_argument("-m")
     # (Half the processors, since two are often one core; the threads wait for each other by spinning, so more than there are cores free are slower.)
     parser.add_argument("-t", type=int, default=max(1, min(8, (os.cpu_count() or 2) // 2)))
-    for flag in ("--get", "--remove", "--speed", "--help"):
+    for flag in ("--get", "--remove", "--processor", "--card", "--speed", "--help"):
         parser.add_argument(flag, action="store_true")
     parser.add_argument("-h", action="store_true", dest="help")
     args = parser.parse_args()
@@ -152,6 +314,8 @@ def main():
         if not os.path.exists(f"{MODELS}/{NAME}"):
             fail("there is no downloaded model.")
         os.remove(f"{MODELS}/{NAME}")
+        if os.path.exists(CHOICES):
+            os.remove(CHOICES)
         print("The model was deleted.")
         return 0
     if args.get and os.path.exists(f"{MODELS}/{NAME}"):
@@ -179,12 +343,21 @@ def main():
         get(model)
         if args.get:
             return 0
+    own = os.path.basename(model) == NAME
+    more = ON_PROCESSOR if own else []
     if args.speed:
-        cpus = os.cpu_count() or 1
-        threads = ",".join(str(n) for n in (1, 2, 4, 6, 8, 12) if n <= cpus)
-        print(f"This takes some minutes. {cpus} processors. pp128 is reading, tg32 writing; t/s is tokens (words or parts of words) a second.\n", flush=True)
-        return subprocess.call(["/usr/bin/llama-bench", "-m", model, "-lm", "none", "-t", threads, "-p", "128", "-n", "32", "-r", "3"])
-    return answer(model, args.t, prompt)
+        return speed(model, args.t, more, own)
+    if args.card and not args.processor:
+        info = card_info()
+        if info.startswith("none: "):
+            fail(info[6:].strip() or "programs have no graphics card here")
+        if "16-bit numbers: yes" not in info:
+            fail(NO_SHORT)
+    # (What a model multiplies has to be measured, over many texts, before the card can be trusted with it: see ON_PROCESSOR.)
+    card, why = (args.card, "" if own or not args.card else "as you said; look its answer over, as not every model is right by it") if args.card or args.processor or not own else choose(model, args.t, more, len(prompt.encode()) // 4)
+    if why and sys.stderr.isatty():
+        print(f"(by the {'graphics card, ' if card else 'processor: '}{why})", file=sys.stderr)
+    return answer(model, args.t, prompt, card, more)
 
 
 # (So that the model's program ends with this one, however it is ended.)

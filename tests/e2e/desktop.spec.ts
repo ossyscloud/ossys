@@ -28,7 +28,7 @@ async function openTerminal(page: Page): Promise<Locator> {
 }
 
 /** Types a command in the window that has the keyboard and returns what it printed. */
-const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 20_000);
+const sh = (page: Page, win: Locator, line: string, timeout = 20_000) => typeCommand(page, textOf(win), line, timeout);
 
 test("boots to the desktop, with the Terminal app on the icon bar", async ({ page }) => {
   await boot(page);
