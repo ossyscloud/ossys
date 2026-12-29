@@ -16,7 +16,9 @@ then, in a thread of its own, and is forgotten when the window closes. Where the
 kept outside this browser (a /home in Dropbox, Google Drive, OneDrive or a bucket, a host or SSH
 folder), searching contents would fetch every file: Find first counts them, says how many files
 and how much it would read, and waits for Go ahead. Searching names only lists directories, and
-just runs. The walk and the matching, and their rules, are findlib.py's.
+just runs. A search does not enter a directory where other storage is mounted; when it has finished
+and passed some, a button offers to search those as well, adding to what is listed (and asking
+first in the same way where their contents would be fetched). The walk and the matching, and their rules, are findlib.py's.
 """
 
 import os
@@ -97,6 +99,9 @@ class Find:
         self.lock = threading.Lock()
         self.found, self.shown = [], 0  # (path, directory, line number, line); how many of them the window shows
         self.tally, self.top, self.ended, self.box, self.place, self.asked = findlib.Tally(), directory, None, None, "", None
+        self.tops, self.sought = [directory], ("", False)   # what the search looks in, and for: (text, contents too)
+        self.apart = []                 # the mounted folders a finished search passed, which the button offers
+        self.kept = findlib.Tally()     # what the search had looked at, while a count is made for those folders
         self.bar()
         self.window.set_status("Type what to find and press Search.")
         if text:
@@ -112,6 +117,10 @@ class Find:
         if self.state == "asking":
             controls.append({"kind": "button", "name": "cancel", "label": "Cancel"})
         controls.append({"kind": "button", "name": "go", "label": "Stop" if busy else "Go ahead" if self.state == "asking" else "Search"})
+        if self.state == "idle" and self.apart:
+            one = os.path.relpath(self.apart[0], self.top)
+            controls.append({"kind": "button", "name": "more", "label": f"Search {one} too" if len(self.apart) == 1 and len(one) <= 24
+                             else f"Search {len(self.apart)} mounted folder{'' if len(self.apart) == 1 else 's'} too"})
         wimp.set_toolbar(self.window, controls)
 
     def read_bar(self):
@@ -155,12 +164,16 @@ class Find:
         if self.state in ("counting", "searching"):
             self.run += 1
             self.list()
-            return self.be("idle", self.progress("Stopped") if self.state == "searching" else "Stopped.")
+            if self.state == "counting":
+                return self.unasked("Stopped.")
+            return self.be("idle", self.progress("Stopped"))
         if self.state == "asking":
             self.read_bar()
-            # (Go ahead is for what was counted: a directory or choice changed since is counted afresh.)
-            if (self.directory, self.what) == self.asked:
-                return self.begin(self.search_thread, "searching", "Searching...")
+            # (Go ahead is for what was counted: a directory or choice changed since is counted afresh, and so is
+            # another text where the folders were to be added to what the first found.)
+            if (self.directory, self.what) == self.asked and (self.text == self.sought[0] or not self.adding()):
+                self.sought = (self.text, self.sought[1])
+                return self.begin(self.search_thread, "searching", "Searching...", self.kept)
         self.search()
 
     def search(self):
@@ -173,24 +186,45 @@ class Find:
         self.top, self.found, self.shown = top, [], -1
         self.list()
         self.window.set_title(f"Find: {top}")
-        place = kept_in(top) if self.what == INSIDE else ""
-        if place:
-            # Kept elsewhere: reading every file would fetch it. Count first, and ask.
-            self.place, self.asked = place, (self.directory, self.what)
-            return self.begin(self.count_thread, "counting", f"Counting what a search of contents would read from {place}...")
-        self.begin(self.search_thread, "searching", "Searching...")
+        self.sought = (self.text, self.what == INSIDE)
+        self.look([top], findlib.Tally())
 
-    def begin(self, target, state, status):
+    def more(self):
+        """Searches the mounted folders the search passed, for the same thing, adding to what is listed."""
+        self.read_bar()
+        tops, self.tally.apart = self.apart, [p for p in self.tally.apart if p not in self.apart]
+        self.look(tops, self.tally)
+
+    def adding(self):
+        """Whether what is being searched is mounted folders a finished search passed."""
+        return self.tops != [self.top]
+
+    def unasked(self, status):
+        """A count stopped, or its question answered no: folders that were offered are offered again."""
+        if self.adding():
+            self.apart, self.tally = self.tops, self.kept
+        self.be("idle", status)
+
+    def look(self, tops, tally):
+        """Searches `tops`, going on with `tally`; where their contents are kept elsewhere, counts first, and asks."""
+        self.tops, self.kept, self.apart = tops, tally, []
+        places = sorted({kept_in(top) for top in tops} - {""}) if self.sought[1] else []
+        if places:
+            self.place, self.asked = " and ".join(places), (self.directory, self.what)
+            return self.begin(self.count_thread, "counting", f"Counting what a search of contents would read from {self.place}...", findlib.Tally())
+        self.begin(self.search_thread, "searching", "Searching...", tally)
+
+    def begin(self, target, state, status, tally):
         self.run += 1
-        self.tally, self.ended = findlib.Tally(), None
+        self.tally, self.ended = tally, None
         self.be(state, status)
         self.updated = time.monotonic()
-        threading.Thread(target=target, args=(self.run, self.top, self.text, self.what == INSIDE, self.tally), daemon=True).start()
+        threading.Thread(target=target, args=(self.run, self.tops, *self.sought, tally), daemon=True).start()
 
-    def search_thread(self, run, top, text, inside, tally):
+    def search_thread(self, run, tops, text, inside, tally):
         stop = lambda: self.run != run  # noqa: E731
         try:
-            for hit in findlib.search(top, text, inside, tally, stop):
+            for hit in (hit for top in tops for hit in findlib.search(top, text, inside, tally, stop)):
                 with self.lock:
                     if stop():
                         return
@@ -202,9 +236,11 @@ class Find:
             return
         self.ended = (run, "")
 
-    def count_thread(self, run, top, _text, _inside, tally):
+    def count_thread(self, run, tops, _text, _inside, tally):
         try:
-            findlib.count(top, tally, lambda: self.run != run)
+            for top in tops:
+                if kept_in(top):
+                    findlib.count(top, tally, lambda: self.run != run)
         except findlib.Stopped:
             return
         except Exception as e:  # noqa: BLE001
@@ -225,6 +261,7 @@ class Find:
                                   f"{self.place}, fetching those not already here. Go ahead?")
             else:
                 self.list()
+                self.apart = [path for path in self.tally.apart if findlib.searchable(path)]
                 self.be("idle", self.progress("Finished"))
         elif self.state == "searching" and time.monotonic() - self.updated >= EVERY:
             self.list()
@@ -298,7 +335,9 @@ class Find:
                 return
             if kind == "form-button" and e["target"] == self.id:
                 if e["text"] == "cancel":
-                    self.be("idle", "Not searched.")
+                    self.unasked("Not searched.")
+                elif e["text"] == "more" and self.apart:
+                    self.more()
                 elif e["text"] == "go" or self.state == "idle":
                     self.press()
             elif kind == "item-open" and e["target"] == self.id:

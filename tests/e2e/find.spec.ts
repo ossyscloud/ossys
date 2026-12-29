@@ -11,11 +11,11 @@ const field = (win: Locator, name: string): Locator => win.locator(`.toolbar inp
 const go = (win: Locator): Locator => win.locator('.toolbar button[data-name="go"]');
 const status = (win: Locator): Locator => win.locator(":scope > .status");
 
-test("Find: by name with a wildcard from the Filer's menu, by contents with the line, a binary skipped, a result opened, Stop, and from Apps", async ({ page }) => {
+test("Find: by name with a wildcard from the Filer's menu, by contents with the line, a binary skipped, a result opened, Stop, a mounted folder, and from Apps", async ({ page }) => {
   test.setTimeout(240_000);
   await boot(page);
   const term = await openTerminal(page);
-  expect(await sh(page, term, "mkdir -p work/sub; printf 'one\\nthe Needle is here\\nthree\\n' > work/notes.txt; echo x > work/sub/Report-1.md; printf 'a\\0needle' > work/blob.bin")).toBe("");
+  expect(await sh(page, term, "mkdir -p work/sub; printf 'one\\nthe Needle is here\\nthree\\n' > work/notes.txt; echo x > work/sub/Report-1.md; printf 'a\\0needle' > work/blob.bin; echo x > /var/tmp/apart-1.txt")).toBe("");
   await term.locator(".close").click();
 
   // Find on a viewer's menu: what is typed is looked for by name, in that directory and below, in Find's window.
@@ -58,6 +58,16 @@ test("Find: by name with a wildcard from the Filer's menu, by contents with the 
   await go(find).click();
   await expect(status(find)).toHaveText(/^Stopped: [\d,]+ found in [\d,]+ files/);
   await expect(go(find)).toHaveText("Search");
+
+  // A mounted folder is not entered, and is offered: what is found there joins what is listed.
+  await field(find, "in").fill("/var");
+  await field(find, "text").fill("apart-");
+  await go(find).click();
+  await expect(status(find)).toHaveText(/^Finished: 0 found in \d+ files?; 1 mounted folder not entered\.$/);
+  await find.locator('.toolbar button[data-name="more"]', { hasText: "Search tmp too" }).click();
+  await expect(find.locator(".item span")).toHaveText(["tmp/apart-1.txt"]);
+  await expect(status(find)).toHaveText(/^Finished: 1 found in \d+ files?\.$/);
+  await expect(find.locator('.toolbar button[data-name="more"]')).toHaveCount(0);
   await find.locator(".close").click();
 
   // And from Apps: Find is in Utilities, and opens on the home directory with nothing searched.
