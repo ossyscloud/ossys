@@ -137,7 +137,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.48.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.48.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.42.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -1405,7 +1405,9 @@ export default {
       const mark = await markFor(caller);
       const open = [...choices.values()].find((c) => c.owner === owner);
       if (open) { post(open.chooser, event("file-choice-asked", open.number, { index: 2 })); return err("invalid"); }
-      const name = mark.personality ? `${mark.task} (${mark.personality})` : mark.task || caller.name;
+      // (A program inside an application of the system's is the application, whatever its own file is called: GIMP, not gimp-3.2.)
+      const started = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.args[0] : undefined;
+      const name = mark.personality ? `${mark.task} (${mark.personality})` : /^\/apps\/(?:[^/]+\/)*!([^/]+)\//.exec(started ?? "")?.[1] ?? (mark.task || caller.name);
       const c = makeChoice({ number: choiceNumber++, owner, chooser, text: [oneLine(name), oneLine(o.title), oneLine(o.start), types, flags].join("\n"), ...(caller.confined ? { confined: caller.confined } : {}), ...(ask ? { ask } : {}) });
       choices.set(c.number, c);
       post(chooser, event("file-choice-asked", c.number, { index: 0, text: c.text }));
