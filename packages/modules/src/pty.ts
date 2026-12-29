@@ -4,6 +4,7 @@
 // is written to the master is typed at the slave. Opening /dev/ptmx makes one, numbered from 0
 // (the lowest free number), locked until unlockpt; closing the master hangs the slave up.
 import { err, FsReadiness, ok, type Caller, type FsDescriptorImpl, type FsErrno, type FsPollState, type FsStat, type FsTerminalState, type KernelProcess, type Result } from "@ossys/abi";
+import type { Trees } from "./trees.ts";
 import { createTerminal, deviceNumber, PKT, type Screen, type Terminal } from "./tty.ts";
 
 /** The pseudo-terminal ioctls a master answers (Linux's numbers, <asm-generic/ioctls.h>). */
@@ -69,7 +70,7 @@ export class Pty {
   readonly #gone: (pty: Pty) => void;
   readonly #screen: Screen;
 
-  constructor(n: number, procs: KernelProcess, log: (message: string) => void, gone: (pty: Pty) => void) {
+  constructor(n: number, procs: KernelProcess, log: (message: string) => void, gone: (pty: Pty) => void, trees?: Trees) {
     this.n = n;
     this.#gone = gone;
     const screen: Screen = {
@@ -83,7 +84,7 @@ export class Pty {
       full: () => this.#outSize >= CAPACITY,
     };
     this.#terminal = createTerminal(screen, procs, log, {
-      ino: PTS_INO + BigInt(n), rdev: deviceNumber(136, n), hangUpFails: true,
+      ino: PTS_INO + BigInt(n), rdev: deviceNumber(136, n), hangUpFails: true, ...(trees ? { trees } : {}),
       onCount: (open) => {
         this.#slaves = open;
         if (open > 0) this.#slaveOpened = true;
@@ -195,7 +196,7 @@ export class Pty {
         this.#terminal.resize(next.rows, next.cols);
         return ok(undefined);
       },
-      control: (request: number, arg: number): Result<number, FsErrno> => {
+      control: (request: number, arg: number, caller?: Caller): Result<number, FsErrno> | Promise<Result<number, FsErrno>> => {
         switch (request) {
           case PTY.TIOCGPTN: return ok(this.n);
           case PTY.TIOCSPTLCK: this.locked = arg !== 0; return ok(0);
@@ -204,6 +205,8 @@ export class Pty {
           case PTY.TIOCGPKT: return ok(this.#packet ? 1 : 0);
           case PTY.TIOCSIG:
             if (arg < 1 || arg > 31) return err("inval");
+            // (A confined program's: only to a group wholly its own tree's.)
+            if (caller?.confined) return this.#terminal.foregroundIsOf(caller).then((is) => { if (!is) return err("perm"); this.#terminal.signalForeground(arg); return ok(0); });
             this.#terminal.signalForeground(arg);
             return ok(0);
         }

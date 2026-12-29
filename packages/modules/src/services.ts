@@ -530,7 +530,7 @@ const rel = (path: string) => path.replace(/^\/+/, "") || ".";
 
 export default {
   manifest: {
-    title: "Services", version: "0.10.2", kind: "js", entry: "modules/services", isolation: "worker",
+    title: "Services", version: "0.10.3", kind: "js", entry: "modules/services", isolation: "worker",
     exports: ["ossys:system/services@0.4.0", "ossys:system/service-admin@0.4.0"],
     grantOnly: ["ossys:system/service-admin@0.4.0"],
     imports: ["ossys:fs/fileswitch@0.3", "ossys:kernel/process@0.2", "ossys:system/env@1"],
@@ -551,9 +551,9 @@ export default {
     ],
   },
   // (Its argument "headless", the `ossys` command's: there is no desktop, so the services with icons are left declared,
-  // and /sys/warm is not run, as each run is a process of its own.)
+  // and /sys/warm is not run, as each run is a process of its own. "sparing", a phone's: /sys/warm is not run there either.)
   async init(ctx: ModuleContext, args = "") {
-    const headless = args.split(/\s+/).includes("headless");
+    const headless = args.split(/\s+/).includes("headless"), sparing = args.split(/\s+/).includes("sparing");
     const fs = await ctx.lookup("ossys:fs/fileswitch@0.3");
     const procs = await ctx.lookup("ossys:kernel/process@0.2");
     const vars = await ctx.lookup("ossys:system/env@1");
@@ -857,7 +857,7 @@ export default {
       await Promise.all(table.boot());
       performance.mark("ossys:services started");
       // (Warmed once in a session: not again by an instance loaded after another died.)
-      if (noted.length || headless) return;
+      if (noted.length || headless || sparing) return;
       warmTimer = setTimeout(() => void warm().catch((e) => ctx.log(`warm: ${String(e)}`)), WARM_DELAY_MS);
       (warmTimer as unknown as { unref?: () => void }).unref?.();
     };

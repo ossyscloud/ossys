@@ -343,6 +343,16 @@ describe.skipIf(!existsSync(tunneld) || !existsSync(carrierd))("a WireGuard tunn
     const before = peer.seen.requests.length;
     expect(await get("http://192.0.2.10/redirect?to=http://[2001:db8::2]/away")).toEqual({ ok: false, error: "network-unreachable" });
     expect(peer.seen.requests.slice(before).map((r) => r.split(" ")[2])).toEqual(["/redirect?to=http://[2001:db8::2]/away"]);
+    // Told not to (the frame N, for the model's requests: ADR 0170), the service gives the redirect as the answer.
+    const c = await local.connectAsync("@ossys-tunnel-http", new Uint8Array(0), 1, false);
+    if (!c.ok) throw new Error(c.error);
+    const frame = (type: string, body: string) => { const b = Buffer.from(body), h = Buffer.alloc(5); h.write(type); h.writeUInt32LE(b.length, 1); return Buffer.concat([h, b]); };
+    const asked = peer.seen.requests.length;
+    await c.value.end.writeAsync(Buffer.concat([frame("N", ""), frame("Q", "GET\nhttp://192.0.2.10/redirect?to=http://198.51.100.7/there\n"), frame("F", "")]));
+    let told = Buffer.alloc(0);
+    for (let r; told.length < 9 && (r = await c.value.end.readAsync(4096)).ok && r.value.length;) told = Buffer.concat([told, r.value]);
+    expect([told.toString("latin1", 0, 1), told.toString("latin1", 5, 8), peer.seen.requests.length - asked]).toEqual(["H", "302", 1]);
+    await c.value.end.dropAsync();
     expect(logged(REFUSED6) - refused6).toBe(1);
     // A server that never answers: the caller's timeout gives the request up.
     expect(await get("http://192.0.2.10/never", { timeoutMs: 500 })).toEqual({ ok: false, error: "timed-out" });

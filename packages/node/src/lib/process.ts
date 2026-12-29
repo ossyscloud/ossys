@@ -4,7 +4,7 @@
 import { argType, nodeError, sysError } from "../errors.ts";
 import { loop } from "../loop.ts";
 import { addonError, hintFor } from "../loader/resolve.ts";
-import { builtin } from "../registry.ts";
+import { builtin, builtinName, isBuiltin, isLater } from "../registry.ts";
 import { resolvePath, signalName, sys, SIGNALS } from "../sys.ts";
 import { EventEmitter, hooks as eventHooks } from "./events.ts";
 import { inspect, stackText } from "./inspect.ts";
@@ -260,6 +260,12 @@ export function makeProcess(m: Made): NodeProcess {
     setuid: notPermitted("setuid"), seteuid: notPermitted("seteuid"), setgid: notPermitted("setgid"), setegid: notPermitted("setegid"),
     setgroups: () => { throw sysError("EPERM", "setgroups"); },
     initgroups: () => { throw sysError("EPERM", "initgroups"); },
+    /** A built-in module by its name, or undefined for one that is not here (those Node has and OSSys has not among them). */
+    getBuiltinModule(id: unknown) {
+      if (typeof id !== "string") throw argType("id", "of type string", id);
+      const name = isBuiltin(id) ? builtinName(id) : null;
+      return name === null || isLater(name) ? undefined : builtin(name);
+    },
     // (Only 'constants', which Emscripten's file system reads for the open flags: what os, fs, crypto and zlib give.)
     binding: (name: string) => {
       if (name !== "constants") throw nodeError("ERR_INVALID_MODULE", `No such module: ${name}`);

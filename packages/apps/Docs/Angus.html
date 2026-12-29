@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Angus: the assistant</title></head>
+<body>
+<h1>Angus: the assistant</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p><b>Angus</b> (Apps &#9656; Utilities) is a window to talk with a language model in: type in the field along the top, press
+Return, and the answer appears below. Stop ends an answer early.</p>
+<p>You can <a href="#show">show it a file</a>, and with an online model or a server of your own it can do <a href="#do">some
+things</a> when you ask. It can do nothing else, whatever it may say. <b>Its answers can be wrong</b>: check what matters.</p>
+
+<h2 id="model">Choosing the model</h2>
+<p>Angus is off until you choose who answers, in <b>Configure &#9656; Angus</b>:</p>
+<ul>
+<li><b>OpenAI</b>, <b>Anthropic</b> or <b>OpenRouter</b>: you need an account there, with credit, and a key made on its website.
+They charge your account for what you use. A subscription to a chat website is usually not the same thing as credit for a key.</li>
+<li><b>Another compatible address</b>: any server that takes OpenAI's format, one on your own computer too (below).</li>
+<li><b>The model inside OSSys</b>: free, private and small. It is the one <a href="Ask.html">ask</a> uses, and Angus asks before it
+downloads it (1.02 GB, once). It needs 1.5 to 2 GB of free memory while the window is open, and is slower.</li>
+</ul>
+<p>Paste the key, press <b>List models</b> and choose one (or type a model's name), then <b>Test</b>, which asks one very short
+question. If a company's list is long, type part of a name in Model first.</p>
+
+<h2 id="show">Showing it a file</h2>
+<p>Drop a file on Angus's window, press <b>Show a file...</b>, or type its path in your message (<code>~/letter.txt</code>; in quotes
+if there are spaces in it). Angus reads a file only when you do one of these, or say yes when
+<a href="#ask">OSSys asks</a>. A dropped or chosen file waits for your next message: until
+then you can look at it or take it out. A path in your
+message is read when you press Send, but only if you typed the whole message. If any of it was pasted, no file is read, since text from
+elsewhere may name a file you did not mean; Angus then says that one was named.</p>
+<ul>
+<li>Text files only. From a PDF, a picture or an office document, copy the words and paste them.</li>
+<li>At most five files and 40,000 characters with one message (9,000 with the model inside OSSys). Of a longer file only the beginning
+goes, and Angus says so.</li>
+<li>Files that keys and passwords are kept in are never read: names that begin with a dot at the top of your home folder, !Boot, and
+names such as <code>.env</code>, <code>id_rsa</code> or <code>*.pem</code>, wherever they are. Links are not followed. A password in
+an ordinary file is not noticed: look before you show it.</li>
+</ul>
+<p>The conversation has a line for each file: what was read, how much, and to whom it went. Press the line to see exactly what was sent.
+What you showed stays in the conversation, is sent again with each later question in it, and is kept in the conversation's file until you
+delete the conversation.</p>
+
+<h2 id="do">What it can do</h2>
+<p>With OpenAI, Anthropic, OpenRouter or another compatible address, and a model that can use tools, Angus can do these when you ask:</p>
+<ul>
+<li><b>Look at your windows</b>: their titles, kinds and workspaces, and the names of the programs running. Never what is in a window.</li>
+<li><b>Arrange them</b>: bring to the front, iconise, restore, move to another workspace, or show another workspace. <b>Undo
+arrangement</b>, under the answer, puts them back.</li>
+<li><b>Open an application</b>, with nothing in it: Alarm, Apps, Browse, Chars, Clock, Configure, Draw, Edit, Find, Help, Images,
+Mechanism, Paint, Patience, Player, Puzzle, ResEd, SciCalc, Scrapyard, Scribble and WinEd.</li>
+<li><b>Open a document</b> for you to look at: plain text, pictures (png, jpg, gif, webp), sound (wav, mp3, ogg) and PDF, in OSSys's own
+program for it. Angus is not given what is in it.</li>
+</ul>
+<p>These need your yes first: <b>reading</b> a file you did not show it or the names in a folder, <b>closing</b> a window, opening <b>any other
+application</b>, a program in your own files, any other kind of file or a web address, showing a folder, and <a href="#change"><b>changing</b> a
+file or a setting</a>. Anything else it may try is refused, and the
+conversation says so. It moves and opens
+windows only while you wait for its answer with its window in front and nothing written in the field, so that it does not take the
+keyboard from you. It does at most 20 things in one answer, and <b>Stop</b>, or Escape with nothing written in the field, ends them all.</p>
+<h2 id="change">Changing files and settings</h2>
+<p>Angus can make a text file in your home folder, change one, or add to the end of one, and change these settings: theme, zoom, backdrop, tabs, workspaces,
+volume, mute and the beep. The question shows every line that goes (-) and comes (+). If there is more than fits, scroll to the end; only then can you
+say yes. A change too long to be read through is refused: ask for a smaller part at a time.</p>
+<p>If something may run the file later, as with a script, an application's files, or names that begin with a dot such as <code>.bashrc</code>, OSSys always asks, whatever you chose in
+Configure, and says so in red. Say yes to those only if you understand each line.</p>
+<p><b>Put back</b>, beside the line in the conversation, undoes a change. <b>Put back...</b> in the menu of Angus's icon lists them all. What was there before is kept for 30
+days, up to 100 MB, in <code>.local/share/angus/kept</code>, even if you delete the file or the conversation. If the file has been changed since, by you or a program, it is not put back, so that nothing
+of yours is undone; Angus says where the old contents are. If your home folder is only in memory, all this goes when you close OSSys's page.</p>
+<p>Angus cannot delete, move or rename a file.</p>
+<h2 id="ask">When OSSys asks</h2>
+<p>The question comes from OSSys itself, in a box with a red frame that is always in front. It shows the whole file name, address or program,
+not Angus's description of it. <b>Read it before you say yes.</b> Return, Escape and Don't all mean no. If you say no twice, Angus stops and waits for you.
+A yellow mark such as <code>[U+202E]</code> is a character that cannot be seen: be careful with a name that has one.</p>
+<p>When it asks to read a file in one of your folders, you can tick <b>let it read the other files in this folder without asking</b>: for 30 minutes or 20 files, not the folders in
+it. A line in the conversation says so, with <b>End this</b> beside it. Stop, New or closing the window ends it too.</p>
+<p>In Configure &#9656; Angus, <b>What it may do...</b> has a tick for each action: ticked, OSSys asks first. Each says what you risk
+without it, and As shipped puts them back. Angus cannot change them.</p>
+<p><b>Never, whatever you choose:</b> keys and passwords, mail, Angus's own files and choices, and what is kept in !Boot's Choices.</p>
+<p>A file or a web page's title can hold words meant to mislead a model. That is why Angus itself, not the model, decides what may be done.</p>
+<p><b>Titles are sent to the company whose model answers</b> each time Angus looks at your windows, and the conversation says so. To send none,
+untick <b>Angus may send the titles of your windows</b> in Configure &#9656; Angus &#9656; What it may do.</p>
+<p><b>Record of actions</b>, in the menu of Angus's icon, opens a list of everything done, refused or shown this month: names and sizes, no
+contents. It is a text file, one for each month.</p>
+<p>The model inside OSSys only talks. So do some online models, by the way Angus asks them: it says so under the answer.</p>
+
+<h2 id="where">Where your words go</h2>
+<p>With a company's model, what you write, the files you show, what Angus's actions found and the conversation so far go to that company with every question, and its own rules
+say what it does with them. With the model inside OSSys they go nowhere. The line along the bottom of Angus's window always says
+which.</p>
+<p>The key is sealed in this browser. No program in OSSys can read it, Angus included, and it is sent only to the address it was
+given for. Turning Angus off, choosing another provider or logging out of OSSys forgets it.</p>
+
+<h2 id="limit">The daily limit</h2>
+<p>Companies count text in tokens, about four letters each. The whole conversation is sent with each question, so a long
+conversation costs more with every one: start a new one for a new subject. Angus stops asking once the day's limit is passed
+(200,000 tokens unless you change it in Configure &#9656; Angus), after finishing the answer in hand. This counts tokens, not
+money: <b>set a spending limit on the company's website as well.</b></p>
+
+<h2 id="own">A server on your own computer</h2>
+<p>A web page may not reach a server on your computer by itself, so OSSys goes through its helper, a small program you run beside
+the browser. For Ollama:</p>
+<ol>
+<li>Start Ollama, and fetch a model with it.</li>
+<li>Start the helper: <code>python3 ossys-netd.py --origin</code> followed by this site's address, as
+<a href="WireGuard.html">WireGuard's page</a> describes. Give the token it prints in Configure &#9656; Network.</li>
+<li>In Configure &#9656; Angus choose Another compatible address and give <code>http://127.0.0.1:11434/v1</code>. No key is needed.</li>
+<li>Press List models, choose one, and Test.</li>
+</ol>
+<p>The site's own relay cannot do this: to it, 127.0.0.1 is the site's computer. Plain <code>http://</code> is taken only for your
+own computer or an address of your own network written in numbers; anything else must be <code>https://</code>.</p>
+
+<h2 id="history">Your conversations</h2>
+<p><b>Conversations</b> lists them: click one to go on with it, rename it or delete it, or delete them all. They are files in your
+home folder (<code>.local/share/angus</code>), kept wherever that is kept, Dropbox included. Programs of other systems that OSSys runs
+confined cannot see them; other programs of yours can, as they can the rest of your files.</p>
+<p>When a conversation is too long for the model, its oldest messages are left out of what is sent, and the window says so.</p>
+
+<h2 id="trouble">When it does not answer</h2>
+<dl>
+<dt>It did not accept the key</dt><dd>Paste the key again. Make sure it belongs to the provider chosen.</dd>
+<dt>There is no credit left</dt><dd>Add credit, or raise the spending limit, on the company's website.</dd>
+<dt>It could not be reached</dt><dd>You may be offline, or the address may be wrong. A server elsewhere must also allow web pages to
+ask it (CORS).</dd>
+<dt>It does not take requests from a browser</dt><dd>Your organisation's settings at Anthropic refuse them. An administrator there
+can change that.</dd>
+</dl>
+</body>
+</html>

@@ -6,8 +6,8 @@ import type { NodeStart } from "../../sandbox/src/protocol.ts";
 export type ToKernel =
   /** `safe` boots to the Supervisor's prompt and starts nothing; `boot` names a program to
       start in place of what /etc/boot says (the desktop); `options` are the desktop's stored options, `tz` the time zone programs are to have (a POSIX TZ rule);
-      `user` who is using OSSys, as the gate said (none: `user`, 1000). */
-  | { type: "hello"; safe?: boolean; boot?: string; options?: [string, string][]; tz?: string; user?: Identity }
+      `user` who is using OSSys, as the gate said (none: `user`, 1000); `sparing`: nothing is run only to have it ready (/sys/warm). */
+  | { type: "hello"; safe?: boolean; sparing?: boolean; boot?: string; options?: [string, string][]; tz?: string; user?: Identity }
   /** What the user did on the desktop. */
   | { type: "display-event"; event: DisplayEvent }
   /** What the user typed, as UTF-8. The Console module applies the line discipline. */

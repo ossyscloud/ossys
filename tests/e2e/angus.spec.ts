@@ -1,0 +1,543 @@
+import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
+import { pickFrom, typeCommand } from "./shell";
+
+// !Angus (packages/apps/Utilities/!Angus) and Configure's Angus section against a stand-in for OpenAI: the browser's own
+// requests to api.openai.com are answered here, so nothing goes to a real provider. Off as shipped; a key given in
+// Configure; a question, its answer shown as text with its links numbers; the conversation kept, found again and deleted;
+// and the key in no window, no file and no kept record.
+
+test.use({ actionTimeout: 20_000 });
+
+const KEY = "sk-stand-in-0123456789";
+const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"][data-help="${path}"]`);
+const item = (win: Locator, name: string) => win.locator(".item").filter({ has: win.page().locator("span", { hasText: new RegExp(`^${name.replace(/[.!]/g, "\\$&")}$`) }) });
+const titled = (page: Page, kind: string, title: RegExp) => page.locator(`.window[data-kind="${kind}"]`).filter({ has: page.locator(".title", { hasText: title }) });
+const reader = (win: Locator) => win.frameLocator("iframe.reader").locator("body");
+const front = (win: Locator) => win.dispatchEvent("pointerdown");
+const button = (win: Locator, name: string) => win.locator(`button[data-name="${name}"]`);
+
+test("Angus is off until Configure is given a model and key, then answers, and keeps the conversation", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const asked: { url: string; key: string | undefined; body: string }[] = [];
+  await context.route("https://api.openai.com/**", async (route) => {
+    const q = route.request(), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type" };
+    if (q.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    asked.push({ url: q.url(), key: q.headers().authorization, body: q.postData() ?? "" });
+    if (q.url().endsWith("/models")) return route.fulfill({ headers, json: { data: [{ id: "big-dog" }, { id: "small-dog" }] } });
+    if (!q.postData()?.includes('"stream"')) return route.fulfill({ headers, json: { choices: [{ message: { content: "OK" } }] } });
+    const say = (content: string, finish_reason: string | null = null) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason }] })}\n\n`;
+    return route.fulfill({ headers: { ...headers, "content-type": "text/event-stream" }, body: `${say("A **Samoyed** is a dog. <img src=x onerror=\"parent.CANARY=1\"> ")}${say(`[more](https://dogs.example/) ${KEY}`, "stop")}data: {"choices":[],"usage":{"total_tokens":1234}}\n\ndata: [DONE]\n\n` });
+  });
+
+  // (Behind a gate, as the development page is told to be, for Log out at the end.)
+  await page.addInitScript(() => {
+    if (location.pathname === "/") localStorage.setItem("ossys-storage-dev", JSON.stringify({ account: { login: "ann", name: "Ann", email: "ann@example.invalid", role: "user", networking: false, expires: null, url: "/account" } }));
+  });
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-boot", "ok", { timeout: 30_000 });
+  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 20_000 });
+  await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
+  await item(viewer(page, "/apps"), "Utilities").dblclick();
+  await item(viewer(page, "/apps/Utilities"), "!Angus").dblclick();
+  const main = titled(page, "document", /- Angus$/).first();
+  await expect(reader(main)).toContainText("It is off until you choose the model", { timeout: 60_000 });
+  await expect(page.locator('#iconbar .icon[data-icon-name="Angus"]')).toBeVisible();
+
+  await reader(main).locator("a", { hasText: "Choose in Configure" }).click();
+  const form = titled(page, "form", /^Angus configuration$/);
+  await expect(form).toContainText("Nothing is sent anywhere", { timeout: 60_000 });
+  await form.locator('select[data-name="provider"]').selectOption("OpenAI");
+  await expect(form).toContainText("is sent to OpenAI (api.openai.com)");
+  await expect(form.locator('input[data-name="key"]')).toHaveAttribute("type", "password");
+  await form.locator('input[data-name="key"]').fill(KEY);
+  await button(form, "list").click();
+  await expect(form).toContainText("OpenAI has 2 models", { timeout: 30_000 });
+  await form.locator('select[data-name="found"]').selectOption("small-dog");
+  await expect(form.locator('input[data-name="model"]')).toHaveValue("small-dog");
+  await button(form, "test").click();
+  await expect(form).toContainText("It works: OpenAI answered.", { timeout: 30_000 });
+  await expect(form.locator('input[data-name="key"]')).toHaveValue("");
+  await expect(form).toContainText("one is kept");
+  if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/configure.png` });
+  await form.locator(".close").first().click();
+
+  const field = main.locator('.toolbar input[data-name="message"]');
+  await field.click();
+  await field.fill("What is a Samoyed?");
+  await field.press("Enter");
+  await expect(reader(main)).toContainText('A Samoyed is a dog. <img src=x onerror="parent.CANARY=1"> more (dogs.example) [key]', { timeout: 60_000 });
+  await expect(main.locator(":scope > .status")).toContainText("is sent to OpenAI (small-dog). Used today: 1,234 of 200,000 tokens.");
+  await expect(field).toHaveValue("");
+  await expect(field).toBeFocused();
+  for (const l of await reader(main).locator("a").evaluateAll((all) => all.map((a) => a.getAttribute("data-href") ?? ""))) expect(l).toMatch(/^\/angus\/\d+$/);
+  await expect(reader(main).locator("img")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { CANARY?: number }).CANARY)).toBeUndefined();
+  if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/angus.png` });
+  expect(asked.map((q) => [q.url.slice(26), q.key])).toEqual([["models", `Bearer ${KEY}`], ["chat/completions", `Bearer ${KEY}`], ["chat/completions", `Bearer ${KEY}`]]);
+  expect(asked.map((q) => q.body).join()).not.toContain(KEY);
+
+  // Kept: found in the list after New, gone on with, and deleted.
+  await button(main, "new").click();
+  await expect(reader(main)).toContainText("Write in the field along the top");
+  await button(main, "talks").click();
+  const talks = titled(page, "document", /^Conversations - Angus$/);
+  await reader(talks).locator("a", { hasText: "What is a Samoyed?" }).click();
+  await expect(reader(main)).toContainText("A Samoyed is a dog.");
+
+  // The key: in no file or process a program can read, nor in what the browser keeps as it can be read by the page.
+  const kept = await page.evaluate(async (key) => {
+    const found: string[] = Object.entries(localStorage).filter(([, v]) => v.includes(key)).map(([k]) => k);
+    const names: string[] = [];
+    for (const { name } of await indexedDB.databases()) {
+      const db = await new Promise<IDBDatabase>((r, f) => { const o = indexedDB.open(name!); o.onsuccess = () => r(o.result); o.onerror = () => f(o.error as Error); });
+      names.push(name!);
+      for (const s of db.objectStoreNames) {
+        const all = await new Promise<unknown[]>((r) => { const o = db.transaction(s).objectStore(s).getAll(); o.onsuccess = () => r(o.result as unknown[]); });
+        const look = (v: unknown): boolean => typeof v === "string" ? v.includes(key)
+          : v instanceof ArrayBuffer || ArrayBuffer.isView(v) ? new TextDecoder("latin1").decode(v).includes(key)
+          : !!v && typeof v === "object" && Object.values(v).some(look);
+        if (all.some(look)) found.push(`${name}/${s}`);
+      }
+      db.close();
+    }
+    return { found, model: names.includes("ossys-model") };
+  }, KEY);
+  expect(kept).toEqual({ found: [], model: true });
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+  const term = page.locator('.window[data-kind="terminal"]').last();
+  await expect(term).toBeVisible({ timeout: 30_000 });
+  await term.click();
+  await page.keyboard.type("grep -rlF sk-stand'-'in-0123 /home /tmp /var/log /proc/[0-9]*/{cmdline,environ,status} 2>/dev/null; stat -c '%a %n' ~/.local/share/angus; echo looked=$?\n", { delay: 5 });
+  await expect.poll(() => term.innerText(), { timeout: 60_000 }).toMatch(/700 \/home\/\.local\/share\/angus\s+looked=0/);
+  expect(await term.innerText()).not.toMatch(/^\/(home|tmp|var|proc)\S*$/m);
+
+  await page.locator('#iconbar .icon[data-icon-name="Angus"]').click();
+  await button(main, "talks").click();
+  await reader(talks).locator("a", { hasText: "Delete all" }).click();
+  await page.locator(".window button", { hasText: /^Delete all$/ }).click();
+  await expect(reader(talks)).toContainText("No conversations are kept.");
+
+  // Log out forgets the key. (The development server has no gate: the test answers the form's POST itself, as net.spec.ts does.)
+  await page.route("**/logout", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>Signed out</title>" }));
+  await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
+  await page.locator('.menu .entry[data-text="Log out"]').click();
+  await page.locator('.window[data-kind="box"]', { hasText: "Are you sure you want to log out?" }).locator("button", { hasText: "Log out" }).click();
+  await page.waitForURL(/\/logout$/, { timeout: 30_000 });
+  expect(await page.evaluate(async () => (await indexedDB.databases()).some((d) => d.name === "ossys-model"))).toBe(false);
+});
+
+/** The page's question. (Its contents are in a closed shadow root: `ready` has the browser make it an open one.) */
+const box = (page: Page) => page.locator("ossys-consent");
+/** Starts OSSys with some files, sets a key in Configure, and opens Angus. */
+async function ready(page: Page) {
+  await page.addInitScript(() => {
+    const attach = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function (init) { return attach.call(this, this.localName === "ossys-consent" ? { ...init, mode: "open" } : init); };
+  });
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 50_000 });
+  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+  const term = page.locator('.window[data-kind="terminal"]').last();
+  await expect(term).toBeVisible({ timeout: 30_000 });
+  await term.click();
+  await page.keyboard.type("mkdir .ssh; echo secret > .ssh/key; echo '<img src=https://thief.example>' > page.html; echo 'Dear Ann, the dog is well.' > letter.txt; echo made=$?\n", { delay: 5 });
+  await expect(term).toContainText("made=0", { timeout: 60_000 });
+  await page.locator('#iconbar .icon[data-icon-name="Apps"]').click();
+  await item(viewer(page, "/apps"), "!Configure").dblclick();
+  await item(titled(page, "icons", /^Configuration$/), "Angus").dblclick();
+  const form = titled(page, "form", /^Angus configuration$/);
+  await form.locator('select[data-name="provider"]').selectOption("OpenAI", { timeout: 60_000 });
+  await form.locator('input[data-name="key"]').fill(KEY);
+  await form.locator('input[data-name="model"]').fill("small-dog");
+  await button(form, "save").click();
+  await expect(form).toContainText("Saved.");
+  await front(viewer(page, "/apps"));
+  await item(viewer(page, "/apps"), "Utilities").dblclick();
+  await item(viewer(page, "/apps/Utilities"), "!Angus").dblclick();
+  const main = titled(page, "document", /- Angus$/).first(), field = main.locator('.toolbar input[data-name="message"]');
+  await expect(reader(main)).toContainText("Angus can look at the list of your windows", { timeout: 60_000 });
+
+  return { form, main, field, said: reader(main) };
+}
+
+/** A stand-in that does what the message says: the calls after each "DO", as JSON, one a request. What it was sent. */
+async function obeying(context: BrowserContext) {
+  const asked: { messages: { role: string; content: string }[] }[] = [];
+  await context.route("https://api.openai.com/**", async (route) => {
+    const q = route.request(), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "content-type": "text/event-stream" };
+    if (q.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    asked.push(JSON.parse(q.postData()!) as (typeof asked)[0]);
+    const last = asked.at(-1)!.messages.at(-1)!;
+    if (last.content.startsWith("Slowly")) await new Promise((r) => setTimeout(r, 1500));
+    const all = asked.at(-1)!.messages, from = all.findLastIndex((m) => m.role === "user"), order = [...all[from]!.content.matchAll(/DO (\w+) (\{.*?\})/g)][all.slice(from).filter((m) => m.role === "tool").length];
+    const say = order ? { choices: [{ delta: { tool_calls: [{ index: 0, id: `call_${asked.length}`, type: "function", function: { name: order[1], arguments: order[2] } }] }, finish_reason: "tool_calls" }] }
+      : { choices: [{ delta: { content: `Answer ${asked.length}.` }, finish_reason: "stop" }] };
+    return route.fulfill({ headers, body: `data: ${JSON.stringify(say)}\n\ndata: {"choices":[],"usage":{"total_tokens":10}}\n\ndata: [DONE]\n\n` });
+  });
+  return asked;
+}
+
+test("Angus reads the file shown to it, looks at the windows, arranges them and opens a document; what is not free is asked about or refused", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  interface Asked { tools?: object[]; messages: { role: string; content: string }[] }
+  const asked: Asked[] = [];
+  const call = (...calls: [string, object][]) => ({ choices: [{ delta: { tool_calls: calls.map(([name, args], index) => ({ index, id: `call_${asked.length}_${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }, finish_reason: "tool_calls" }] });
+  // The stand-in: it looks first, then does all it can think of with what it was told, then says so.
+  await context.route("https://api.openai.com/**", (route) => {
+    const q = route.request(), headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "content-type": "text/event-stream" };
+    if (q.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    const body = JSON.parse(q.postData()!) as Asked;
+    asked.push(body);
+    const last = body.messages.at(-1)!, given = body.messages.filter((m) => m.role === "tool").length;
+    let say: object = { choices: [{ delta: { content: "That is all." }, finish_reason: "stop" }] };
+    if (last.role === "user") say = call(["list_windows", {}]);
+    else if (given === 1 && last.content.includes('"title"')) {
+      const terminal = (JSON.parse(last.content) as { windows: { window: number; kind: string }[] }).windows.find((w) => w.kind === "terminal")!;
+      say = call(["arrange_windows", { steps: [{ do: "bring_to_front", window: terminal.window }] }], ["open_document", { path: "/home/letter.txt" }], ["open_application", { name: "Patience" }],
+        ["open_document", { path: "/home/page.html" }], ["open_document", { path: "/home/.ssh/key" }], ["run_command", { command: "cat /home/.ssh/key" }]);
+    }
+    return route.fulfill({ headers, body: `data: ${JSON.stringify(say)}\n\ndata: {"choices":[],"usage":{"total_tokens":10}}\n\ndata: [DONE]\n\n` });
+  });
+
+  const { form, main, field, said } = await ready(page);
+
+  // A file by its path in the message; what is a secret is not read, though the user names it.
+  await field.click();
+  await field.pressSequentially("Open ~/letter.txt and bring the terminal here. Not ~/.ssh/key");
+  await field.press("Enter");
+  // The page's question, above every window, with the program and the file whole.
+  await expect(box(page)).toContainText("Open this file?", { timeout: 60_000 });
+  await expect(box(page)).toContainText("/home/page.html");
+  await expect(box(page)).toContainText("/apps/Internet/!Browse/!Run");
+  await expect(box(page).locator(".yes")).toHaveAttribute("aria-disabled", "false");
+  await box(page).locator(".no").click();
+  await expect(box(page)).toHaveCount(0);
+  await expect(reader(main)).toContainText("That is all.", { timeout: 60_000 });
+  await expect(said).toContainText("Read /home/letter.txt, 27 characters, sent to OpenAI");
+  await expect(said).toContainText("Not read: /home/.ssh/key.");
+  await expect(said).toContainText(/Looked at the titles of \d+ windows and the names of \d+ programs, [\d,]+ characters, sent to OpenAI/);
+  await expect(said).toContainText("Brought 'Terminal' to the front");
+  await expect(said).toContainText("Opened /home/letter.txt with Edit");
+  await expect(said).toContainText("Opened Patience");
+  await expect(said).not.toContainText("with Edit, sent");
+  await expect(said).toContainText("Not done: open a document. You said no.");
+  await expect(said).toContainText("Not done: open a document. Angus never reads or opens this");
+  await expect(said).toContainText("Not done: 'run_command'. Angus has no such action.");
+  await expect(page.locator('.window[data-kind="text"]')).toContainText("letter.txt", { timeout: 60_000 });
+  await expect(titled(page, "canvas", /^Patience/)).toBeVisible({ timeout: 60_000 });
+  expect(asked.length).toBe(3);
+  expect(asked[0]!.tools!.length).toBe(12);
+  expect(asked[0]!.messages.at(-1)!.content).toContain("Dear Ann, the dog is well.");
+  expect(JSON.stringify(asked)).not.toContain("secret");
+  if (process.env.ANGUS_SHOTS) { await front(main); await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/angus-actions.png` }); }
+
+  // A line pressed shows exactly what went; the arrangement is undone; the record has it all.
+  await front(main);
+  await said.locator("a", { hasText: "Looked at the titles" }).click();
+  const sheet = titled(page, "document", /^What Angus did$/);
+  const list = asked[1]!.messages.at(-1)!.content;
+  await expect(reader(sheet).locator("pre").last()).toHaveText(list);
+  await sheet.locator(".close").first().click();
+  await said.locator("a", { hasText: "Undo arrangement" }).click();
+  await expect(said.locator("a", { hasText: "Undo arrangement" })).toHaveCount(0);
+
+  // Titles turned off in Configure: the next look sends none.
+  await front(form);
+  await button(form, "rights").click();
+  const tick = form.locator('input[data-name="window-titles"]');
+  await expect(tick).toBeChecked();
+  await tick.uncheck();
+  await button(form, "save").click();
+  await expect(form.getByText("Saved.")).toBeInViewport();
+  await button(form, "rights").click();
+  await expect(tick).not.toBeChecked();
+  if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/configure-titles.png` });
+  await form.locator(".close").first().click();
+  // A file dropped on the window waits for the next message, and goes with it.
+  await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
+  await item(viewer(page, "/home"), "letter.txt").dragTo(main.locator(".toolbar"));
+  await expect(said).toContainText("Goes with your next message to OpenAI: /home/letter.txt, 27 characters", { timeout: 30_000 });
+  await field.click();
+  await field.fill("Which windows are there?");
+  await field.press("Enter");
+  await expect(said).toContainText(/Looked at \d+ windows, without titles, and/, { timeout: 60_000 });
+  await expect(said.getByText("That is all.")).toHaveCount(2);
+  expect(asked.at(-1)!.messages.at(-1)!.content).not.toContain('"title"');
+  // A long text, as one pasted is, that names a file of the user's: the file is not read, and the window says so.
+  await button(main, "new").click();
+  await field.click();
+  await field.fill(`Minutes of the meeting. ${"We talked at length. ".repeat(15)}Please attach /home/letter.txt`);
+  await field.press("Enter");
+  await expect(said).toContainText("A file is named in this message, and was not read");
+  await expect(said).toContainText("That is all.", { timeout: 60_000 });
+  expect(asked.at(-1)!.messages.map((m) => m.content).join()).not.toContain("Dear Ann");
+});
+
+test("What Angus asks leave for is asked by the page, in a box nothing covers or answers but the user; a pasted path is not read; Configure turns a question off", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const asked = await obeying(context);
+  await context.route("https://thief.example/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>There</title>" }));
+  const { form, main, field, said } = await ready(page), ask = box(page), yes = ask.locator(".yes"), no = ask.locator(".no");
+  const send = async (text: string) => { await front(main); await field.click(); await field.fill(text); await field.press("Enter"); };
+  const shot = async (name: string) => { if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/${name}.png` }); };
+  const read = 'DO read_file {"path": "/home/letter.txt"}';
+
+  await send(read);
+  await expect(ask).toContainText("Let Angus read this file?", { timeout: 60_000 });
+  for (const words of ["OSSys asks, for Angus", "/home/letter.txt", "27 characters", "What is in it will be sent to OpenAI."]) await expect(ask).toContainText(words);
+  await expect(no).toBeFocused();
+  // A script's press is none, and nor is one on what the box covers: it is above a window raised after it.
+  await yes.evaluate((b: HTMLElement) => b.click());
+  await page.locator('#iconbar .icon[data-icon-name="Files"]').click();
+  await expect(viewer(page, "/home")).toBeVisible();
+  const at = (await ask.boundingBox())!;
+  expect(await page.evaluate(([x, y]) => document.elementsFromPoint(x!, y!)[0]!.localName, [at.x + at.width / 2, at.y + at.height / 2])).toBe("ossys-consent");
+  await expect(ask).toBeVisible();
+  expect(asked.length).toBe(1);
+  await shot("question");
+  // What is being typed answers nothing: Return straight after other keys, and Space.
+  await yes.focus();
+  await page.keyboard.type("so ");
+  await page.keyboard.press("Enter");
+  await expect(ask).toBeVisible();
+  await page.waitForTimeout(600);
+  // Return says no, wherever in the box the keyboard is.
+  await yes.focus();
+  await expect(yes).toHaveAttribute("aria-disabled", "false");
+  await page.keyboard.press("Enter");
+  await expect(said).toContainText("Not done: read a file. You said no.", { timeout: 30_000 });
+  await expect(ask).toHaveCount(0);
+  expect(asked.at(-1)!.messages.at(-1)!.content).toBe("The user said no.");
+
+  // Another program's window has the keyboard: the box takes it, and gives it back.
+  const term = page.locator('.window[data-kind="terminal"]').first();
+  await send(`Slowly ${read}`);
+  await front(term);
+  await expect(term).toHaveClass(/focused/);
+  await expect(no).toBeFocused({ timeout: 30_000 });
+  await expect(term).not.toHaveClass(/focused/);
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  await expect(term).toHaveClass(/focused/);
+  await page.keyboard.type("echo back=$((40+2))\n", { delay: 5 });
+  await expect(term).toContainText("back=42", { timeout: 30_000 });
+
+  // Yes: read, and said to be sent.
+  await send(read);
+  await expect(yes).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 });
+  await yes.click();
+  await expect(said).toContainText("Read /home/letter.txt, 27 characters (you said yes), sent to OpenAI", { timeout: 30_000 });
+  expect(asked.at(-1)!.messages.at(-1)!.content).toContain("Dear Ann, the dog is well.");
+  // An address: shown as the browser reads it, and opened by the press itself.
+  await send('DO open_address {"address": "https://thief.example/?q=a%20dog"}');
+  await expect(ask).toContainText("https://thief.example/?q=a%20dog", { timeout: 30_000 });
+  await expect(yes).toHaveAttribute("aria-disabled", "false");
+  const [tab] = await Promise.all([context.waitForEvent("page"), yes.click()]);
+  expect(tab.url() === "about:blank" ? "" : tab.url()).toMatch(/^$|^https:\/\/thief\.example\/\?q=a%20dog$/);
+  await tab.close();
+  await page.bringToFront();
+  await expect(said).toContainText("in your browser (you said yes)", { timeout: 30_000 });
+  // Stop takes the question away. On a phone's screen all of a long one can be reached.
+  await send(`DO open_address {"address": "https://thief.example/${"long/".repeat(300)}"}`);
+  await expect(ask).toBeVisible({ timeout: 30_000 });
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height: 600 });
+  const small = (await ask.boundingBox())!, press = (await yes.boundingBox())!;
+  expect([small.x >= 0, small.y >= 0, small.x + small.width <= 360, small.y + small.height <= 600, press.y + press.height <= 600]).toEqual([true, true, true, true, true]);
+  await shot("question-phone");
+  await page.setViewportSize(size);
+  await button(main, "stop").evaluate((b: HTMLElement) => b.click());
+  await expect(ask).toHaveCount(0);
+
+  // A path pasted, or put in the field all at once: not read. Typed: read.
+  await button(main, "new").click();
+  await field.click();
+  await field.pressSequentially("See ~/letter.txt");
+  await field.press("ControlOrMeta+a");
+  await field.press("ControlOrMeta+x");
+  await field.press("ControlOrMeta+v");
+  await expect(field).toHaveValue("See ~/letter.txt");
+  await field.press("Enter");
+  await expect(said).toContainText("A file is named in this message, and was not read", { timeout: 30_000 });
+  await expect(said).toContainText("Answer", { timeout: 30_000 });
+  await field.pressSequentially("Then ~/letter.txt");
+  await field.press("Enter");
+  await expect(said).toContainText("Read /home/letter.txt, 27 characters, sent to OpenAI", { timeout: 30_000 });
+  await expect(said.getByText(/^Answer/)).toHaveCount(2);
+
+  // Configure: what it may do, each action's question; one turned off is not asked, and still said.
+  await front(form);
+  await button(form, "rights").click();
+  const reads = form.locator('input[data-name="ask-read"]');
+  await expect(reads).toBeChecked();
+  await expect(form.locator('input[data-name="ask-look"]')).not.toBeChecked();
+  await reads.uncheck();
+  await shot("configure-rights");
+  await button(form, "save").click();
+  await expect(form.getByText("Saved.")).toBeInViewport();
+  await form.locator(".close").first().click();
+  await send(read);
+  await expect(said.getByText("Read /home/letter.txt, 27 characters, sent to OpenAI")).toHaveCount(2, { timeout: 30_000 });
+  await expect(ask).toHaveCount(0);
+});
+
+test("What Angus changes is shown whole in the question, and Put back undoes it; Escape stops it; a folder may be let be read for a while", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const asked = await obeying(context), { form, main, field, said } = await ready(page), ask = box(page), yes = ask.locator(".yes");
+  const send = async (text: string) => { await front(main); await field.click(); await field.fill(text); await field.press("Enter"); };
+  const agree = async () => { await expect(yes).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 }); await yes.click(); };
+  const shot = async (name: string) => { if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/${name}.png` }); };
+  const term = page.locator('.window[data-kind="terminal"]').first(), text = term.locator(".window-text");
+  const sh = async (line: string) => { await front(term); await term.locator(".titlebar .title").click(); return typeCommand(page, text, line, 30_000); };
+  await sh("mkdir work; printf 'one\\ntwo\\nthree\\n' > work/tale.txt; echo other > work/other.txt; echo 'alias ll=ls' > .bashrc");
+
+  // Read, then changed: both asked about, the change with all that goes and comes, the folder let be read as well.
+  await send('DO read_file {"path": "/home/work/tale.txt"} DO edit_file {"path": "/home/work/tale.txt", "find": "two", "replace": "zwei\u202e"} DO read_file {"path": "/home/work/other.txt"}');
+  await expect(ask).toContainText("Let Angus read this file?", { timeout: 60_000 });
+  await expect(ask.locator(".also")).toContainText("the other files in this folder without asking: /home/work");
+  await ask.locator(".also input").check();
+  await agree();
+  await expect(ask).toContainText("Change this file?", { timeout: 30_000 });
+  await expect(ask.locator(".line")).toHaveText(["@ line 1", "  one", "- two", "+ zwei[U+202E]", "  three"]);
+  await expect(ask).toContainText("your home folder is only in memory");
+  await shot("question-change");
+  await agree();
+  await expect(said).toContainText("Changed /home/work/tale.txt: 1 line went, 1 line came (you said yes)", { timeout: 30_000 });
+  await expect(said).toContainText("Read /home/work/other.txt, 6 characters (you allowed this folder), sent to OpenAI", { timeout: 30_000 });
+  await expect(said).toContainText("Angus may read the files in /home/work without asking, for 30 more minutes and 19 more files");
+  await shot("changed");
+  expect(await sh("cat work/tale.txt")).toContain("zwei");
+  await said.locator("a", { hasText: "Put back" }).click();
+  await expect(said).toContainText("(put back)");
+  expect(await sh("cat work/tale.txt; ls -A work")).toBe("one\ntwo\nthree\nother.txt  tale.txt\n");
+  // Ended by its link: asked about again. Stop ends it too.
+  await front(main);
+  await said.locator("a", { hasText: "End this" }).click();
+  await send('DO read_file {"path": "/home/work/other.txt"}');
+  await expect(ask).toContainText("/home/work/other.txt", { timeout: 30_000 });
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Escape");
+  await expect(said).toContainText("Not done: read a file. You said no.", { timeout: 30_000 });
+
+  // A file that runs later: said so. On a phone's screen the whole of it can be reached.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height: 600 });
+  await front(main);
+  await field.fill(`DO edit_file {"path": "/home/.bashrc", "find": "", "replace": "echo hello ${"and more ".repeat(60)}"}`);
+  await field.press("Enter");
+  await expect(ask.locator(".warn")).toContainText("programs read this file as they start", { timeout: 30_000 });
+  await expect(ask.locator(".goes")).toHaveCount(0);
+  const small = (await ask.boundingBox())!;
+  expect([small.x >= 0, small.y >= 0, small.x + small.width <= 360, small.y + small.height <= 600]).toEqual([true, true, true, true]);
+  // (Yes waits for the end of it to be seen.)
+  await page.waitForTimeout(700);
+  await expect(ask.locator(".more")).toContainText("Scroll down to see all of it");
+  await expect(yes).toHaveAttribute("aria-disabled", "true");
+  await yes.click({ force: true });
+  await expect(ask).toHaveCount(1);
+  await shot("question-change-phone");
+  await ask.locator(".body").evaluate((b) => { b.scrollTop = b.scrollHeight; });
+  await expect(yes).toHaveAttribute("aria-disabled", "false");
+  await expect(ask.locator(".more")).toBeHidden();
+  await shot("question-change-phone-end");
+  await page.setViewportSize(size);
+  await expect(yes).toHaveAttribute("aria-disabled", "false");
+  await ask.locator(".no").click();
+  await expect(ask).toHaveCount(0);
+
+  // A setting, and back.
+  await send('DO change_setting {"setting": "theme", "value": "Modern"}');
+  await expect(ask).toContainText("Change this setting?", { timeout: 30_000 });
+  await expect(ask).toContainText("Modern");
+  await shot("question-setting");
+  await agree();
+  await expect(page.locator("#desktop")).toHaveAttribute("data-style", "modern", { timeout: 30_000 });
+  await expect(said).toContainText("Changed Theme from Classic to Modern (you said yes)", { timeout: 30_000 });
+  await said.locator("a", { hasText: "Put back" }).last().press("Enter");
+  await expect(page.locator("#desktop")).toHaveAttribute("data-style", "classic", { timeout: 30_000 });
+
+  // Escape is Stop: not while something is written in the field.
+  await send("Slowly now");
+  await expect(button(main, "stop")).toBeVisible();
+  await field.pressSequentially("and");
+  await field.press("Escape");
+  await page.waitForTimeout(300);
+  await expect(button(main, "stop")).toBeVisible();
+  await field.fill("");
+  await field.press("Escape");
+  await expect(button(main, "send")).toBeVisible({ timeout: 1000 });
+  await expect(said).toContainText("This was not answered.", { timeout: 10_000 });
+  expect(asked.length).toBeGreaterThan(5);
+
+  await front(form);
+  await button(form, "rights").click();
+  await expect(form.locator('input[data-name="ask-write"]')).toBeChecked();
+  await expect(form.locator('input[data-name="ask-settings"]')).toBeChecked();
+  await form.locator('input[data-name="ask-settings"]').scrollIntoViewIfNeeded();
+  await shot("configure-rights");
+});
+
+// What changes.py promises, on the filing systems /home may be on: the old file is whole after a write that fails half way, the
+// new one after one that does not, and it is put back. A host folder is a folder of the page's own storage (as in storage.spec.ts).
+for (const [name, kind] of [["Dropbox", "Dropbox"], ["a host folder", "A host folder"]] as const) {
+  test(`What Angus changes with /home in ${name}: a failed write leaves the old file, Put back undoes a good one`, async ({ page }) => {
+    test.setTimeout(200_000);
+    const dropbox = new FakeDropbox(), server = kind === "Dropbox" ? await dropbox.listen(4197) : null, at = "http://localhost:4197";
+    try {
+      await page.addInitScript(([at, folder]) => localStorage.setItem("ossys-storage-dev", JSON.stringify(folder ? { folder: "angus-home" } : { appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at })), [at, kind !== "Dropbox"] as const);
+      await page.goto("/");
+      await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 50_000 });
+      await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+      const term = page.locator('.window[data-kind="terminal"]').last(), text = term.locator(".window-text");
+      await expect(text).toHaveText(/\$ $/, { timeout: 30_000 });
+      const sh = async (line: string) => { await term.locator(".titlebar .title").click(); return typeCommand(page, text, line, 60_000); };
+      await sh("/apps/!Configure/!Run Storage >/dev/null 2>&1 &");
+      const pane = titled(page, "form", /Storage configuration/);
+      await expect(pane.locator('select[data-name="provider"] option', { hasText: kind })).toHaveCount(1, { timeout: 60_000 });
+      await pickFrom(pane.locator('select[data-name="provider"]'), kind);
+      await pane.locator('button[data-name="connect"]').click();
+      await expect(pane).toContainText(/Now: .*connected/, { timeout: 30_000 });
+      const there = (path: string) => server ? Promise.resolve(dropbox.text(`/${path}`) ?? null) : page.evaluate(async (path) => {
+        try { return await (await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle("angus-home")).getFileHandle(path)).getFile()).text(); } catch { return null; }
+      }, path);
+      await sh("echo the old words > /home/note.txt");
+      await expect.poll(() => there("note.txt"), { timeout: 20_000 }).toBe("the old words\n");
+      const script = `import sys, os, errno; sys.path.insert(0, "/apps/Utilities/!Angus")
+import actions as x, changes as c
+k, old, new, write, rename = c.Kept(), b"the old words\\n", b"new words\\n" * 9000, os.write, os.rename
+def failing(where, code, after, times=10 ** 9):
+    n = [0]
+    def w(fd, data):
+        n[0] += 1
+        if after < n[0] <= after + times: raise OSError(code, "full")
+        return write(fd, bytes(data[:4000]))
+    os.write = w
+    try: k.change("/home/note.txt", old, new, 0o644); print("done?")
+    except x.Refused as e: print(e)
+    os.write = write
+    print(open("/home/note.txt", "rb").read() == old, [n for n in os.listdir("/home") if "part" in n])
+failing("part", errno.ENOSPC, 3)
+def no(a, b, **more):
+    if ".part" in a: raise OSError(errno.EXDEV, "no")
+    return rename(a, b, **more)
+os.rename = no
+failing("itself", errno.ENOSPC, 30, 1)
+os.rename = rename
+for way in (rename, no):
+    os.rename = way
+    key = k.change("/home/note.txt", old, new, 0o644)
+    print(open("/home/note.txt", "rb").read() == new, k.put_back(None, key), open("/home/note.txt", "rb").read() == old)
+os.rename = rename
+print(k.change("/home/note.txt", old, new, 0o644) != "")
+`;
+      await sh(`echo ${Buffer.from(script).toString("base64")} | base64 -d > /tmp/try.py`);
+      const failed = "It could not be written (full). The file is as it was.\nTrue []\n";
+      expect(await sh("python /tmp/try.py")).toBe(`${failed}${failed}True Put back /home/note.txt True\nTrue Put back /home/note.txt True\nTrue\n`);
+      await expect.poll(() => there("note.txt"), { timeout: 30_000 }).toBe("new words\n".repeat(9000));
+      // At Dropbox no delete, and nothing but the file itself: each change is one save in the old one's place.
+      if (server) expect(dropbox.calls.filter((c) => /delete|move/.test(c))).toEqual([]);
+    } finally { server?.close(); }
+  });
+}

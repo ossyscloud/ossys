@@ -235,6 +235,17 @@ export class TerminalView {
     const buffer = this.#term.buffer.active;
     return { top: buffer.viewportY, rows: this.#term.rows, lines: buffer.length };
   }
+  /** Whether the program asked for the cursor keys' other codes. */
+  get applicationKeys(): boolean { return this.#term.modes.applicationCursorKeysMode; }
+  /**
+   * A finger dragged the text down by so many lines (up, if fewer than none): the scrollback follows it, and a program that has
+   * the whole screen (less, vim), which has none, hears the cursor keys, as it does of a wheel.
+   */
+  drag(lines: number): void {
+    const alternate = this.#term.buffer.active.type === "alternate";
+    if (alternate) this.type(`\x1b${this.applicationKeys ? "O" : "["}${lines > 0 ? "A" : "B"}`.repeat(Math.abs(lines)));
+    else this.scrollTo(this.scroll.top - lines);
+  }
   scrollTo(line: number): void { this.#term.scrollToLine(Math.max(0, Math.round(line))); }
   /** The size of the text, in pixels. */
   get fontSize(): number { return this.#term.options.fontSize ?? 14; }

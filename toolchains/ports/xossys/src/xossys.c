@@ -192,14 +192,21 @@ static Bool holds(WindowPtr w, Atom name, Atom value) {
   return FALSE;
 }
 
-/* The window's title: _NET_WM_NAME (UTF-8), else WM_NAME (Latin-1 made UTF-8, or UTF-8 as it is). */
+/* The window's title: _NET_WM_NAME (UTF-8), else WM_NAME (Latin-1 made UTF-8, or UTF-8 as it is), else its class. */
 static void title_of(WindowPtr w, char *out, int len) {
   PropertyPtr p = property(w, atom_net_wm_name);
   int i, n = 0;
   if (!p || p->format != 8 || p->size == 0) p = property(w, XA_WM_NAME);
   out[0] = 0;
-  if (!p || p->format != 8) return;
-  for (i = 0; i < (int) p->size && n < len - 3; i++) {
+  i = 0;
+  /* (None, or an empty one, as GTK's message boxes have: the class the program gives its windows, WM_CLASS's second name.) */
+  if (!p || p->format != 8 || p->size == 0 || !((char *) p->data)[0]) {
+    p = property(w, XA_WM_CLASS);
+    if (!p || p->format != 8) return;
+    while (i < (int) p->size && ((char *) p->data)[i]) i++;
+    i++;
+  }
+  for (; i < (int) p->size && n < len - 3; i++) {
     unsigned char c = ((unsigned char *) p->data)[i];
     if (c == 0) break;
     if (c >= 0x80 && p->type == XA_STRING) {

@@ -317,6 +317,15 @@ const storage = new Storage({
 desktop.onOptionsStored = (options) => storage.optionsStored(options);
 desktop.onMountFolder = (writable) => storage.chooseFolder(writable);
 desktop.onAllowFolders = () => storage.allowFolders();
+// A phone may end a page out of sight with no further word: what waits to be saved to the user's storage goes as it is put
+// away. (Only where a finger is used: a computer's tab saves when it would have.)
+document.addEventListener("visibilitychange", () => { if (desktop.touched && document.visibilityState === "hidden") void storage.flush(); });
+/** What a session needs on a phone (phone.ts, ADR 0173): loaded only where the main pointer is a finger. */
+const phone = matchMedia("(pointer: coarse)").matches ? import("./phone.ts").then((m) => new m.PhoneSession({
+  home: () => storage.provider,
+  notify: (summary, body) => desktop.handle({ type: "notify", from: "Session", summary, body, urgency: 2, timeout: 0, program: "", system: true }),
+  away: (away) => desktop.tellSystem("system.away", away ? "on" : "off"),
+})).catch((e: unknown) => { console.warn("OSSys on a phone:", e); return null; }) : null;
 // What the Wimp asks the page (System info's Graphics line; Check for updates), answered when found out.
 desktop.onSystem = (name, value) => {
   if (name === "system.graphics") setTimeout(() => desktop.tellSystem(name, graphicsOfThisBrowser()), 0);
@@ -448,7 +457,7 @@ function tellShown(whatever = false) {
   if (!kernelUp || shownTold || (!whatever && document.body.dataset.view !== "desktop")) return;
   shownTold = true;
   let told = false;
-  const tell = () => { if (!told) { told = true; performance.mark("ossys:page shown"); kernel?.postMessage({ type: "shown" } satisfies ToKernel); desktop.lookShown(); renewSession(); storage.shown(); noticeUpdates(); shownForAccount(); } };
+  const tell = () => { if (!told) { told = true; performance.mark("ossys:page shown"); kernel?.postMessage({ type: "shown" } satisfies ToKernel); desktop.lookShown(); renewSession(); storage.shown(); noticeUpdates(); shownForAccount(); void phone?.then((p) => p?.shown()); } };
   requestAnimationFrame(() => setTimeout(tell, 0));
   setTimeout(tell, 1000);
 }
@@ -507,20 +516,26 @@ function startKernel(): Worker {
   early = null;
   const worker = made?.worker ?? makeKernelWorker();
 
-  const timeout = setTimeout(
-    () => fail(`the kernel did not answer within ${HELLO_TIMEOUT_MS / 1000}s.`),
-    HELLO_TIMEOUT_MS,
-  );
+  // (Counted from the last it said of its progress: a slow phone may take longer than this over the whole of a first boot.)
+  const answering = () => setTimeout(() => { answered.abort(); fail(`the kernel did not answer within ${HELLO_TIMEOUT_MS / 1000}s.`); }, HELLO_TIMEOUT_MS);
+  let timeout = answering();
+  // (A phone stops a page out of sight after a minute, and the clock goes on: the time away is not the kernel's.)
+  const answered = new AbortController();
+  document.addEventListener("resume", () => { clearTimeout(timeout); timeout = answering(); }, { signal: answered.signal });
 
   worker.onerror = (event) => {
     clearTimeout(timeout);
+    answered.abort();
     fail(`the kernel worker failed to start${event.message ? `: ${event.message}` : "."}`);
   };
 
   worker.onmessage = (event: MessageEvent<FromKernel>) => {
     const reply = event.data;
     if (reply.type === "console-output") return consoleView.write(reply.bytes);
-    if (reply.type === "boot-progress") return progress(0.04 + 0.76 * (reply.done / Math.max(1, reply.of)));
+    if (reply.type === "boot-progress") {
+      if (!kernelUp) { clearTimeout(timeout); timeout = answering(); }
+      return progress(0.04 + 0.76 * (reply.done / Math.max(1, reply.of)));
+    }
     if (reply.type === "marks") { takeMarks(reply); for (const resolve of marksWaiting.splice(0)) resolve(); return; }
     if (reply.type === "audio-hello") return audio.attach(reply.status);
     if (reply.type === "audio") return audio.handle(reply.command);
@@ -575,6 +590,7 @@ function startKernel(): Worker {
     }
     if (reply.type === "video-gone") { dropVideo(reply.owner); return; }
     clearTimeout(timeout);
+    answered.abort();
     if (reply.type === "boot-failed") fail(`the kernel could not start: ${reply.message}`);
     if (reply.type !== "kernel-up") return;
     kernelVersion = reply.version;
@@ -617,12 +633,13 @@ function startKernel(): Worker {
   // (Beside the start, never before it.)
   checkAccount();
   // (Under ?shell and ?noboot the Filer offers no suspended sessions.)
-  worker.postMessage({ type: "hello", safe: query.has("safe"), ...(query.has("shell") ? { boot: "/bin/bash" } : {}), options: [...desktop.storedOptions(), desktop.unsavedOption(), ...(query.has("noboot") ? [["system.noboot", "on"] as [string, string]] : []), ...(query.has("sessions") ? [["system.sessions-ask", "on"] as [string, string]] : []), ...(query.has("shell") ? [["system.shell", "on"] as [string, string]] : [])], tz: desktop.timeZone(), ...(user ? { user } : {}) } satisfies ToKernel);
+  worker.postMessage({ type: "hello", safe: query.has("safe"), ...(phone ? { sparing: true } : {}), ...(query.has("shell") ? { boot: "/bin/bash" } : {}), options: [...desktop.storedOptions(), desktop.unsavedOption(), ...(query.has("noboot") ? [["system.noboot", "on"] as [string, string]] : []), ...(query.has("sessions") ? [["system.sessions-ask", "on"] as [string, string]] : []), ...(query.has("shell") ? [["system.shell", "on"] as [string, string]] : [])], tz: desktop.timeZone(), ...(user ? { user } : {}) } satisfies ToKernel);
   return worker;
 }
 
 /** Runs OSSys for as long as this tab holds the instance lock. */
-async function runWhileHolding(): Promise<void> {
+async function runWhileHolding(tookOver = false): Promise<void> {
+  void phone?.then((p) => p?.start(tookOver));
   takeOver.hidden = true;
   setState("booting", "booting…");
   kernelUp = shownTold = false;
@@ -635,6 +652,7 @@ async function runWhileHolding(): Promise<void> {
     await new Promise<void>((resolve) => { shutDown = () => { off = true; resolve(); }; });
   } finally {
     shutDown = null;
+    void phone?.then((p) => p?.over());
     consoleView.detach();
     kernel = null;
     worker.terminate();
@@ -691,6 +709,7 @@ function anotherAccount(account: string): void {
 function superseded(error: unknown) {
   if (error instanceof DOMException && error.name === "AbortError") {
     delete document.body.dataset.kernelCaps;
+    void phone?.then((p) => p?.over());
     setState("superseded", "OSSys moved to another tab. Reload this tab to bring it back here.");
     return;
   }
@@ -780,7 +799,7 @@ if (!navigator.locks) {
 }
 
 takeOver.addEventListener("click", () => {
-  navigator.locks.request(INSTANCE_LOCK, { steal: true }, runWhileHolding).catch(superseded);
+  navigator.locks.request(INSTANCE_LOCK, { steal: true }, () => runWhileHolding(true)).catch(superseded);
 });
 
 // (Once the service worker is settled: takeUpdate.)

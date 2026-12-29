@@ -127,6 +127,11 @@
 #                        A traced program that gives a signal its default action still has it caught, for its
 #                        tracer to see (sigaction); the start notes where the auxiliary vector is. gdb 13 runs a
 #                        single-threaded program it starts; no hardware breakpoints, no threads, no attaching
+#   z-own-home           for Linux programs the user has confined, and no others (ADR 0169): a home of their own,
+#                        ~/linux/home (made the first time), as HOME, since the filing system lets them change no name in
+#                        the user's home that begins with a dot; a script given to blink by name started as a program
+#                        here starts it, its #! OSSys's own sh too; and "blink -c", whose status says whether they are
+#                        confined. Told by one refused call; unconfined, all is as it was
 #
 # Blink's own JIT writes x86-64 or Arm64 machine code, so here it is off; src/wasmjit.c (compiled in with -DWASMJIT,
 # linked with ossys-cc -ossys-jit, ossys/code.h) translates hot runs of instructions to WebAssembly instead.

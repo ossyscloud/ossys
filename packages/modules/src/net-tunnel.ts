@@ -347,9 +347,10 @@ export class Tunnel implements Transport {
    * tunnel where the tunnel carries the address and refused where it cannot, never sent outside it. `body` goes whole
    * (the caller has it whole for fetch too). The answer comes when the response's head has: its body is then read a
    * piece at a time (`reader`), the service holding the transfer while nothing reads. A timeout or the caller's
-   * interrupt before then closes the connection, which gives the request up.
+   * interrupt before then closes the connection, which gives the request up. `follow` false: a redirect is the answer,
+   * not followed (the model's requests, whose key is for one address: net-model.ts).
    */
-  async carry(request: NetHttpRequest, body: Uint8Array, caller: Caller): Promise<Result<Carried, NetError>> {
+  async carry(request: NetHttpRequest, body: Uint8Array, caller: Caller, follow = true): Promise<Result<Carried, NetError>> {
     let url: URL;
     try { url = new URL(request.url); } catch { return err("invalid"); }
     url.hash = "";
@@ -371,6 +372,7 @@ export class Tunnel implements Transport {
         if (ended) { if (c.ok) void c.value.end.dropAsync().catch(() => {}); return err(ended); }
         if (!c.ok) break;
         wire = new Wire(c.value.end);
+        if (!follow) wire.write("N", new Uint8Array(0));
         wire.write("Q", head);
         if (method !== "GET" && method !== "HEAD") for (let at = 0; at < body.length; at += 262144) wire.write("D", body.subarray(at, at + 262144));
         wire.write("F", new Uint8Array(0));

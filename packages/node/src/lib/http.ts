@@ -265,9 +265,13 @@ export class IncomingMessage extends Readable {
   setTimeout(ms: number, cb?: () => void): this { this.socket?.setTimeout(ms, cb); return this; }
   _dump(): void { if (!this._dumped) { this._dumped = true; this.removeAllListeners("data"); this.resume(); } }
   _destroy(err: Error | null, cb: Cb): void {
-    if (!this.readableEnded || !this.complete) this.aborted = true;
-    if (err && this.socket && !this.complete) this.socket.destroy(err);
-    cb(err);
+    if (!this.readableEnded || !this.complete) {
+      this.aborted = true;
+      this.emit("aborted");
+      if (this.socket && !this.socket.destroyed) this.socket.destroy(err ?? undefined);
+    }
+    // (An error nobody listens for is not thrown: a client that leaves does not end a server.)
+    loop.nextTick(() => cb(err && this.listenerCount("error") > 0 ? err : null), []);
   }
 }
 
@@ -286,6 +290,7 @@ export class OutgoingMessage extends Stream {
   writableEnded = false;
   writableFinished = false;
   destroyed = false;
+  _closed = false;
   strictContentLength = false;
   _hasBody = true;
   _contentLength: number | null = null;
@@ -299,6 +304,7 @@ export class OutgoingMessage extends Stream {
 
   get connection(): Socket | null { return this.socket; }
   get writable(): boolean { return !this.writableEnded && !this.destroyed; }
+  get closed(): boolean { return this._closed; }
   get writableLength(): number { return this.#pendingBytes + (this.socket?.writableLength ?? 0); }
   get writableCorked(): number { return this.#corked; }
   get writableNeedDrain(): boolean { return this.writableLength >= this.writableHighWaterMark; }
@@ -364,6 +370,8 @@ export class OutgoingMessage extends Stream {
       loop.nextTick(() => { cb?.(e); this.emit("error", e); }, []);
       return false;
     }
+    // (The connection has gone: what is written is dropped, not kept.)
+    if (this.destroyed) { const e = nodeError("ERR_STREAM_DESTROYED", "Cannot call write after a stream was destroyed"); if (cb) loop.nextTick(cb as never, [e]); return false; }
     if (chunk === null) throw nodeError("ERR_STREAM_NULL_VALUES", "May not write null values to stream", TypeError);
     if (typeof chunk !== "string" && !(chunk instanceof Uint8Array)) throw argType("chunk", "of type string or an instance of Buffer or Uint8Array", chunk);
     this.#wrote = true;
@@ -390,10 +398,10 @@ export class OutgoingMessage extends Stream {
     this.writableEnded = true;
     this.finished = true;
     const last = this.chunkedEncoding && this._hasBody ? Buffer.from("0\r\n\r\n") : new Uint8Array(0);
-    this._send(last, () => { this.writableFinished = true; this.emit("finish"); this._finished(); }, true);
+    this._send(last, () => { this.writableFinished = true; this._finished(); this.emit("finish"); }, true);
     return this;
   }
-  /** After 'finish'. */
+  /** As it finishes, before 'finish' is emitted. */
   _finished(): void {}
   flushHeaders(): void { if (!this._header) this._implicitHeader(); this._send(new Uint8Array(0)); }
   cork(): void { this.#corked++; this.socket?.cork(); }
@@ -409,6 +417,7 @@ export class OutgoingMessage extends Stream {
       this.headersSent = true;
     }
     void last;
+    if (this.socket?.destroyed) return false;
     if (!this._attached()) {
       this.#pending.push({ bytes, cb });
       this.#pendingBytes += bytes.length;
@@ -721,7 +730,8 @@ export class ClientRequest extends OutgoingMessage {
       };
       const onEnd = () => {
         const err = this.#parser?.end();
-        if (err && !this.#gotResponse) { this.#fail(this.res ? Object.assign(new Error("aborted"), { code: "ECONNRESET" }) : hangUp()); return; }
+        // (Once there is a response, it is the response that failed, not the request.)
+        if (err && !this.#gotResponse && !this.res) { this.#fail(hangUp()); return; }
         if (this.res && !this.res.complete) this.res.destroy(Object.assign(new Error("aborted"), { code: "ECONNRESET" }));
       };
       const onClose = () => {
@@ -764,7 +774,7 @@ export class ClientRequest extends OutgoingMessage {
   #finishClose(): void {
     if (this.#closed) return;
     this.#closed = true;
-    loop.nextTick(() => { if (this.res && !this.res.complete) this.res.destroy(); this.emit("close"); }, []);
+    loop.nextTick(() => { if (this.res && !this.res.complete) this.res.destroy(); this._closed = true; this.emit("close"); }, []);
   }
   #fail(e: Error): void {
     if (this.#closed) return;
@@ -838,8 +848,15 @@ export class ServerResponse extends OutgoingMessage {
     const lines = Object.entries(hints).flatMap(([k, v]) => (Array.isArray(v) ? v : [v]).map((x) => `${k}: ${x}\r\n`)).join("");
     this.socket?.write(`HTTP/1.1 103 Early Hints\r\n${lines}\r\n`, cb);
   }
-  assignSocket(s: Socket): void { this.socket = s; this._flushPending(); }
-  detachSocket(): void { this.socket = null; }
+  assignSocket(s: Socket): void { this.socket = s; s.on("close", this._close); this._flushPending(); }
+  detachSocket(): void { this.socket?.removeListener("close", this._close); this.socket = null; }
+  /** The response is over, sent or not (its connection closed under it): 'close', once. */
+  readonly _close = (): void => {
+    if (this._closed) return;
+    this.destroyed = true;
+    this._closed = true;
+    this.emit("close");
+  };
   _finished(): void { this.#onFinish(); }
 }
 
@@ -891,6 +908,8 @@ export class Server extends NetServer {
         }
         const res = new ServerResponse(r, () => {
           queue.shift();
+          res.detachSocket();
+          loop.nextTick(res._close, []);
           if (!r.complete || !r.readableEnded) r._dump();
           if (!res.shouldKeepAlive) { socket.end(); return; }
           if (!queue.length) this.#idle.add(socket);
@@ -926,7 +945,13 @@ export class Server extends NetServer {
     socket.on("data", onData);
     socket.on("end", () => { if (!upgraded) socket.end(); });
     socket.on("error", (e: Error) => { if (this.listenerCount("clientError")) this.emit("clientError", e, socket); });
-    socket.on("close", () => { this.#idle.delete(socket); const r = req; if (r && !r.complete) { r.aborted = true; r.destroy(Object.assign(new Error("aborted"), { code: "ECONNRESET" })); } });
+    // The connection gone: each request not answered yet is told (before its response's 'close': this listener was there first).
+    socket.on("close", () => {
+      this.#idle.delete(socket);
+      const left = queue.map((r) => r.req);
+      if (req && !req.complete && !left.includes(req)) left.push(req);
+      for (const r of left) r.destroy(Object.assign(new Error("aborted"), { code: "ECONNRESET" }));
+    });
   }
 }
 

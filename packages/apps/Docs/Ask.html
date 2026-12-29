@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>ask: a language model on your own computer</title></head>
+<body>
+<h1>ask: a language model on your own computer</h1>
+<p><a href="Index.html">All help pages</a></p>
+
+<p><b>ask</b>, typed in a Terminal, puts a question or a text to a small language model. The model runs in OSSys, on this
+computer: nothing you ask or give it is sent anywhere, and once the model is here it works offline.</p>
+<pre>ask "Why is the sky blue?"
+ask -f letter.txt "Summarise this in three sentences."
+cat notes.txt | ask "Rewrite this in plain English."</pre>
+<p><b>Its answers can be wrong</b>, and it says wrong things as confidently as right ones. A model this small is better at
+working on a text you give it than at facts: check what matters.</p>
+
+<h2 id="model">The model</h2>
+<p>The first time, <code>ask</code> says which model it needs and asks before downloading it: Granite 4.0 1B, made by IBM,
+under the Apache-2.0 licence, 1.02 GB. It needs 1.5 to 2 GB of free memory while it answers.</p>
+<ul>
+<li>It is kept in this browser's own storage on this computer (<code>/var/cache/models</code>), not in your home folder,
+so it is never sent to Dropbox or wherever your files are kept.</li>
+<li><code>ask --remove</code> deletes it. Logging out of OSSys deletes it too. The browser may clear it when the disk is
+nearly full; <code>ask</code> then offers to download it again.</li>
+<li><code>ask -m file.gguf "..."</code> uses another model, any GGUF file that fits in memory.</li>
+</ul>
+
+<h2 id="card">The graphics card</h2>
+<p>A graphics card can read a long text several times as fast as the processor. To let <code>ask</code> use it, tick
+<b>Let programs use the graphics card for computing</b> in Configure &#9656; System; the browser must have WebGPU.</p>
+<ul>
+<li>The next question then takes a minute or so longer, once, while <code>ask</code> tries both. From then on it uses the
+one that should finish first, and says which. Graphics built into a laptop are often no faster than its processor.</li>
+<li><code>ask --card</code> and <code>ask --processor</code> use the one you say.</li>
+<li>With another model (<code>-m</code>) <code>ask</code> uses the processor unless you say <code>--card</code>: some models
+give wrong answers by the card.</li>
+<li>On a Windows laptop with two graphics cards, Chrome uses the one Windows gives it, often the slower. To have the
+faster, set <code>chrome://flags/#force-high-performance-gpu</code> to Enabled and start Chrome again.</li>
+</ul>
+
+<h2 id="limits">Limits</h2>
+<p>A text can be about 5,000 words at a time. The model reads before it answers: a thousand
+words may take half a minute, five thousand a few minutes. Each question stands alone: it does not remember the last one. Ctrl-C stops
+an answer. <code>ask --speed</code> measures how fast the model reads and writes on this computer, by the processor and by the graphics card.</p>
+</body>
+</html>

@@ -11,11 +11,14 @@
     ["choice", "time.zone", "Time zone", "Automatic", ["Automatic", "UTC", "Europe/London", "Europe/Dublin", "Europe/Lisbon", "Europe/Paris", "Europe/Berlin", "Europe/Madrid", "Europe/Rome", "Europe/Amsterdam", "Europe/Stockholm", "Europe/Warsaw", "Europe/Athens", "Europe/Helsinki", "Europe/Kyiv", "Europe/Istanbul", "Europe/Moscow", "America/New_York", "America/Toronto", "America/Chicago", "America/Denver", "America/Phoenix", "America/Los_Angeles", "America/Vancouver", "America/Anchorage", "Pacific/Honolulu", "America/Mexico_City", "America/Bogota", "America/Sao_Paulo", "Africa/Lagos", "Africa/Cairo", "Africa/Johannesburg", "Africa/Nairobi", "Asia/Jerusalem", "Asia/Dubai", "Asia/Karachi", "Asia/Kolkata", "Asia/Dhaka", "Asia/Bangkok", "Asia/Singapore", "Asia/Hong_Kong", "Asia/Shanghai", "Asia/Tokyo", "Asia/Seoul", "Australia/Perth", "Australia/Adelaide", "Australia/Brisbane", "Australia/Sydney", "Australia/Melbourne", "Pacific/Auckland"]],
     ["label", "", "Automatic follows the browser. Programs already running keep the zone they started with.", "", null],
     ["heading", "", "Leaving", "", null],
-    ["tick", "desktop.ask-leaving", "Ask before leaving the page", "off", null],
+    ["tick", "desktop.ask-leaving", "Ask before leaving the page", "@theme.ask-leaving", null],
     ["label", "", "When the tab is closed or reloaded, or Back is pressed, OSSys asks first and offers to suspend the session. For a tab being closed the browser asks, in its own words; OSSys's offer follows if you stay.", "", null],
     ["heading", "", "Video", "", null],
     ["tick", "video.browser-decoder", "Decode video with the browser's decoder", "on", null],
     ["label", "", "For Player and web pages, where the browser can decode the video: it may use the computer's video hardware, and OSSys's own decoder does the rest, or takes over if it fails. Untick it to have OSSys's own always. Applies to programs started after the change. A program's own setting, where it has one, is used instead.", "", null],
+    ["heading", "", "Graphics card", "", null],
+    ["tick", "compute.graphics-card", "Let programs use the graphics card for computing", "off", null],
+    ["label", "", "For programs that compute with it, such as ask (a language model), where the browser has WebGPU and a card to offer: on a good one they may be much faster. It takes the card's time and memory from everything else on the screen, and more power. A program may take up to 4 GB of the card's memory. Confined programs may never use it. Applies to programs started after the change.", "", null],
     ["heading", "", "Boot", "", null]
   ]
 }

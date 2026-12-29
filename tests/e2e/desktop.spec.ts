@@ -28,7 +28,7 @@ async function openTerminal(page: Page): Promise<Locator> {
 }
 
 /** Types a command in the window that has the keyboard and returns what it printed. */
-const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 20_000);
+const sh = (page: Page, win: Locator, line: string, timeout = 20_000) => typeCommand(page, textOf(win), line, timeout);
 
 test("boots to the desktop, with the Terminal app on the icon bar", async ({ page }) => {
   await boot(page);
@@ -384,6 +384,8 @@ test("a program asks for a file: the system's chooser names it and gives it what
   await page.keyboard.press("Escape");
   await expect(chooser).toHaveCount(0);
   await expect(textOf(term)).toContainText("chosen 0", { timeout: 20_000 });
+  // The keyboard is the program's window's again.
+  await expect(term).toHaveClass(/\bfocused\b/);
   // Saving (ask-file, ADR 0164): a name, a new directory, a type, the program's questions and buttons, and a question before replacing.
   const saver = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^choosetest asks where to save a file$/ }) });
   const askSave = async () => {
@@ -915,7 +917,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     const chooser = page.locator("#sessions.chooser");
     await expect(chooser).toHaveCount(0);
     const term = await openTerminal(page);
-    expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && mkdir '!Wait' && printf '#!/bin/sh\\nsleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run' && ln -s notes.txt link && truncate -s 1T sparse && printf deep | dd of=sparse bs=1M seek=500000 conv=notrunc 2>/dev/null && echo marker-$((6*7))")).toBe("marker-42\n");
+    expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && ln -s notes.txt link && truncate -s 1T sparse && printf deep | dd of=sparse bs=1M seek=500000 conv=notrunc 2>/dev/null && echo marker-$((6*7))")).toBe("marker-42\n");
+    expect(await sh(page, term, "mkdir '!Wait' && printf '#!/bin/sh\\necho ran >> /tmp/proj/ran\\nexec sleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run'")).toBe("");
     expect(await sh(page, term, "echo run-kept > /run/kept")).toBe("");
     await sh(page, term, "mkdir '/tmp/proj/!Hello' && printf '#!/bin/sh\\nexec xclock >/dev/null 2>&1\\n' > '/tmp/proj/!Hello/!Run' && chmod +x '/tmp/proj/!Hello/!Run'");
     // (A Python application that draws once in a canvas whose pointer has a picture of its own, then waits: what the page
@@ -1053,7 +1056,7 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(form).toContainText("Pointer: resumes as it is");
     await expect(form).not.toContainText("connected to the X server");
     await expect(form).not.toContainText("xclock: started again");
-    await expect(form).toContainText("Wait: started again (it has no windows)");
+    await expect(form).toContainText("sleep: started again (it has no windows)");
     await expect(form).toContainText("resumes as it is");
     await expect(form).toContainText("Kept in /home/!Boot/snapshots");
     await form.locator("input").first().fill("Test session");
@@ -1217,6 +1220,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     expect(await supervisor(again, "modules")).toContain("OPFSFS");
     // The X service's server (the first X server, the Filer's X program having been started first) is the service's again.
     expect(await supervisor(again, "services X")).toMatch(new RegExp(`^X\\s+\\S+\\s+running\\s+${xPids.split("\n")[0]}\\s`, "m"));
+    // What could not be frozen is started again through its application's !Run, not as the program that became.
+    expect(await sh(page, again, "cat ran")).toBe("ran\nran\n");
     // Kept: ten seconds after the programs were started again only the resume's marker goes, and it may be resumed again.
     await expect.poll(() => dropbox.text("/!Boot/snapshots/Renamed/taken") ?? null, { timeout: 30_000 }).toBeNull();
     expect(dropbox.text("/!Boot/snapshots/Renamed/session.json")).toContain('"name":"Renamed"');
@@ -1569,12 +1574,17 @@ test("a tab lost while a checkpoint is written over the last leaves the last who
     // And one lost once all of it was stored, as its old session.json went: the new one is put in place and offered.
     dropbox.touch("/!Boot/snapshots/Mid/session.json.new", JSON.stringify({ format: 2, name: "Mid", time: Date.UTC(2026, 11, 14, 9, 30), tasks: [], resume: [] }));
     dropbox.touch("/!Boot/snapshots/Mid/files.new", "OSSYS-FILES 1\ne\n");
+    // Or with its files moved already and the old session.json still there (Dropbox is sent a delete after the moves): alike.
+    dropbox.touch("/!Boot/snapshots/Part/session.json", JSON.stringify({ format: 2, name: "Part", time: Date.UTC(2026, 11, 14, 9, 20), tasks: [], resume: [] }));
+    dropbox.touch("/!Boot/snapshots/Part/session.json.new", JSON.stringify({ format: 2, name: "Part", time: Date.UTC(2026, 11, 14, 9, 40), tasks: [], resume: [] }));
+    dropbox.touch("/!Boot/snapshots/Part/files", "OSSYS-FILES 1\ne\n");
     await page.reload();
     const chooser = page.locator("#sessions.chooser");
-    await expect(chooser.locator(".list li")).toHaveCount(2, { timeout: 60_000 });
+    await expect(chooser.locator(".list li")).toHaveCount(3, { timeout: 60_000 });
     await expect(chooser.locator(".list")).toContainText("T");
     await expect(chooser.locator(".list")).toContainText("Mid");
     await expect.poll(() => dropbox.text("/!Boot/snapshots/Mid/files") ?? null, { timeout: 30_000 }).toBe("OSSYS-FILES 1\ne\n");
+    await expect.poll(() => dropbox.text("/!Boot/snapshots/Part/session.json") ?? "", { timeout: 30_000 }).toContain(String(Date.UTC(2026, 11, 14, 9, 40)));
   } finally {
     server.close();
   }
@@ -1923,6 +1933,31 @@ test("OpenGL ES on WebGL 2 in the program's own worker: EGL and SDL draw, read b
   expect(log).toMatch(/sdlgl resized (\d+)x(\d+) drawable \1x\2/);
 });
 
+// (In a Chromium of its own, whose flags give it a graphics card imitated in software, SwiftShader: headless it has none otherwise.)
+test("WebGPU: a program computes on the graphics card and reads it back, where the user lets it", async ({ browserName, playwright, baseURL }, info) => {
+  test.skip(browserName !== "chromium", "Playwright's Firefox has no graphics card here, and no flag for one in software");
+  test.setTimeout(120_000);
+  const browser = await playwright.chromium.launch({ channel: "chromium", args: ["--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--enable-unsafe-webgpu"] });
+  try {
+    const page = await (await browser.newContext({ baseURL: baseURL!, storageState: info.project.use.storageState! })).newPage();
+    await boot(page);
+    const adapter = await page.evaluate(async () => !!(await (navigator as Partial<Navigator>).gpu?.requestAdapter()));
+    test.skip(!adapter, "this Chromium has no WebGPU adapter even in software");
+    const term = await openTerminal(page);
+    // As shipped the tick is off, and the program is told so, in words.
+    expect(await sh(page, term, "webgpuinfo")).toMatch(/^none: programs may not use the graphics card for computing: the tick/);
+    await sh(page, term, `python -c "from ossys import wimp; wimp.set_option('compute.graphics-card', 'on')"`);
+    // An imitation is refused but where a test asks for it.
+    expect(await sh(page, term, "webgpuinfo")).toContain("only a graphics card imitated in software");
+    const said = await sh(page, term, "OSSYS_WEBGPU_SOFTWARE=1 WEBGPUINFO_ERRORS=1 webgpuinfo --test 2>/dev/null", 60_000);
+    expect(said).toMatch(/4096 bytes there and back: .* 0 wrong/);
+    expect(said).toContain("two threads at once: 0 and 0 wrong");
+    expect(said).toContain("more than it may have: refused");
+    expect(said).toContain("after the device is destroyed: not read");
+    expect(said).toMatch(/passed\s*$/);
+  } finally { await browser.close(); }
+});
+
 test("an SDL program draws on the desktop through a pixel surface and hears real keys and buttons", async ({ page }) => {
   test.setTimeout(120_000);
   await boot(page);
@@ -2078,7 +2113,7 @@ test("supervisor in a Terminal window gives the * prompt in that window, not on 
   await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.5\.2(_\d+)? supervisor\n\n\*$/);
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
-  await expect(textOf(term)).toHaveText(/\/home {5}ramfs {10}MemFS\n[^]*\*$/);
+  await expect(textOf(term)).toHaveText(/\/home {14}ramfs {10}MemFS\n[^]*\*$/);
   // A program run from that prompt uses the window too.
   await page.keyboard.type("hello");
   await page.keyboard.press("Enter");
@@ -2318,7 +2353,7 @@ test("!Configure sets the desktop up: panes with Default, Cancel and Set; settin
   await item(viewer(page, "/apps"), "!Configure").dblclick();
   const config = viewer(page, "Configuration");
   // (A personality's own section, which a component in the image may bring, comes after System: none is assumed.)
-  await expect(config.locator(".window-text")).toHaveText(/^Look and feel\nFiler\nFile types\nWindows\nSound\nIcon bar\nPinboard\nNetwork\nStorage\nScheduled tasks\nCheckpointing\nSystem\n(?:[^\n]+\n)*?Terminal\nCPU load\nTask list\nClock\nMail$/, { timeout: 60_000 });
+  await expect(config.locator(".window-text")).toHaveText(/^Look and feel\nFiler\nFile types\nWindows\nSound\nIcon bar\nPinboard\nNetwork\nStorage\nAngus\nScheduled tasks\nCheckpointing\nSystem\n(?:[^\n]+\n)*?Terminal\nCPU load\nTask list\nClock\nMail$/, { timeout: 60_000 });
   const pane = page.locator('.window[data-kind="form"]');
   const backdrop = () => page.locator("#desktop").evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(await backdrop()).toBe("rgb(138, 138, 138)");

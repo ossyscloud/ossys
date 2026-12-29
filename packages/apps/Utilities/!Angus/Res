@@ -1,0 +1,74 @@
+{
+  "format": "ossys-res",
+  "version": 1,
+  "objects": {
+    "icon": {
+      "class": "Iconbar",
+      "auto": true,
+      "text": "Angus",
+      "sprite": "!angus",
+      "side": "right",
+      "menu": "icon-menu",
+      "event": "main"
+    },
+    "icon-menu": {
+      "class": "Menu",
+      "title": "Angus",
+      "entries": [
+        {
+          "name": "info",
+          "text": "Info",
+          "submenu": "info"
+        },
+        {
+          "name": "new",
+          "text": "New conversation",
+          "event": "new"
+        },
+        {
+          "name": "show",
+          "text": "Show a file...",
+          "event": "show"
+        },
+        {
+          "name": "talks",
+          "text": "Conversations...",
+          "event": "talks"
+        },
+        {
+          "name": "record",
+          "text": "Record of actions",
+          "event": "record"
+        },
+        {
+          "name": "changes",
+          "text": "Put back...",
+          "event": "changes"
+        },
+        {
+          "name": "configure",
+          "text": "Configure...",
+          "event": "configure"
+        },
+        {
+          "name": "help",
+          "text": "Help",
+          "event": "help"
+        },
+        {
+          "name": "quit",
+          "text": "Quit",
+          "event": "quit"
+        }
+      ]
+    },
+    "info": {
+      "class": "ProgInfo",
+      "name": "Angus",
+      "purpose": "An assistant: talk, and simple actions",
+      "licence": "BSD-3-Clause",
+      "version": "0.4.0",
+      "sprite": "!angus"
+    }
+  }
+}

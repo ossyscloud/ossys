@@ -3,7 +3,7 @@ import { createServer, type Server, type Socket as TcpSocket } from "node:net";
 import { createSocket } from "node:dgram";
 import { createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub } from "@ossys/abi";
+import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, readCaller, Reader, writeCaller, Writer, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub } from "@ossys/abi";
 import { Kernel, type NetPort, type WebSocketLike } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import fileswitch from "../src/fileswitch.ts";
@@ -212,6 +212,12 @@ ${extra}`;
     expect(service.wrote).toBe("Q\x31\0\0\0POST\nhttps://intranet.example/a%20b?q=1\nX-One: 1\nD\x04\0\0\0bodyF\0\0\0\0");
     expect({ ...got.value, reader: 0 }).toEqual({ status: 200, statusText: "Fine", url: "https://intranet.example/final", headers: [{ name: "content-type", value: "text/plain" }, { name: "set-cookie", value: "a=b" }], reader: 0 });
     expect(new TextDecoder().decode(await got.value.reader.bytes())).toBe("hello there");
+    // Told not to follow a redirect (the model's requests: net-model.ts), it tells the service so first.
+    service.wrote = "";
+    service.answers = [frame("H", "302\nhttps://intranet.example/a\nFound\n"), frame("F", "")];
+    const stay = await t.carry({ method: "GET", url: "https://intranet.example/a", headers: [], body: new Uint8Array(0), timeoutMs: 0 }, new Uint8Array(0), caller, false);
+    expect([stay.ok && stay.value.status, service.wrote.slice(0, 6)]).toEqual([302, "N\0\0\0\0Q"]);
+    service.keys.length = 1;
     // A header that would make another line is refused before anything is sent; the service's error is the answer, and logged; with no service it is refused.
     expect(await ask({ headers: [{ name: "X", value: "1\r\nEvil: 2" }] })).toEqual({ ok: false, error: "invalid" });
     expect(service.keys.length).toBe(1);
@@ -694,8 +700,8 @@ describe("Net over a relay", () => {
     await boot();
     const said: { summary: string; body: string; from: string }[] = [];
     await kernel!.install({
-      manifest: { title: "Desk", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:desktop/wimp@0.42.0"], imports: [] },
-      init: () => ({ exports: { "ossys:desktop/wimp@0.42.0": { notify: (summary: string, body: string, _u: number, _t: number, caller: { name: string }) => { said.push({ summary, body, from: caller.name }); } } as never } }),
+      manifest: { title: "Desk", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: ["ossys:desktop/wimp@0.44.0"], imports: [] },
+      init: () => ({ exports: { "ossys:desktop/wimp@0.44.0": { notify: (summary: string, body: string, _u: number, _t: number, caller: { name: string }) => { said.push({ summary, body, from: caller.name }); } } as never } }),
     });
     let tunnel!: { importConfigAsync(text: string): Promise<{ ok: boolean }>; clearAsync(): Promise<void> };
     await kernel!.install({
@@ -717,6 +723,24 @@ describe("Net over a relay", () => {
     expect(await s.connectAsync({ ip: LOOP, port: 80 }, false)).toEqual({ ok: false, error: "network-down" });
     expect((await api.statusAsync()).transport).toBe("none");
     expect(relay.connects).toBe(0);
+  });
+
+  it("keeps a confined personality's UDP on the machine's own address apart from everyone else's (ADR 0169)", async () => {
+    // Net's worker is told the personality's name with each call.
+    const w = new Writer();
+    writeCaller(w, 7, { id: 5, kind: "process", name: "p", program: "/bin/x", confined: { name: "linux", files: [["/home", true]] }, onInterrupt: () => () => {} });
+    const r = new Reader(w.finish());
+    expect([r.u32(), readCaller(r, () => () => {})]).toMatchObject([7, { id: 5, kind: "process", name: "p", program: "/bin/x", confined: { name: "linux", files: [] } }]);
+    const module = await net.init({ log: () => {}, host: createTestHost({ net }) } as never, "");
+    const make = (module.exports!["ossys:net/network@0.5.0"] as unknown as { createSocket(six: boolean, kind: string, caller: object): Promise<{ value: Record<string, (...a: unknown[]) => Promise<{ ok: boolean; error?: string; value: { port: number } }>> }> }).createSocket;
+    const socket = async (personality?: string) => (await make(false, "datagram", personality ? { confined: { name: personality, files: [] } } : {})).value;
+    const mine = await socket(), guest = await socket("linux"), other = await socket("dos"), sibling = await socket("linux");
+    // Each has the same port to itself, and a datagram goes to its own.
+    for (const s of [mine, guest, other]) expect(await s.bind!({ ip: LOOP, port: 45454 })).toMatchObject({ ok: true });
+    expect(await sibling.bind!({ ip: LOOP, port: 45454 })).toMatchObject({ ok: false, error: "address-in-use" });
+    await sibling.sendTo!(utf8.encode("hello"), { ip: LOOP, port: 45454 }, false, {});
+    const heard = await Promise.all([mine, guest, other].map((s) => s.receiveFrom!(10, NetReceiveFlags.dontWait, { onInterrupt: () => () => {} })));
+    expect(heard.map((h) => h.ok || h.error)).toEqual(["again", true, "again"]);
   });
 
   it("carries UDP to the machine's own address itself, networking off: addresses, boundaries, a connected pair, a port no one holds", async () => {

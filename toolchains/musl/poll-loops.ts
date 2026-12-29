@@ -192,6 +192,15 @@ function next(b: Uint8Array, at: number): number {
     if (sub === 9 || sub === 11 || sub === 13 || (sub >= 15 && sub <= 17)) return skip(b, p); // data.drop, memory.fill, elem.drop, table.grow/size/fill
     throw new Error(`poll-loops: unknown instruction 0xfc ${sub}`);
   }
+  if (op === 0xfd) {                                                                 // SIMD (a program built with -msimd128)
+    const [sub, p] = leb(b, at);
+    if (sub <= 11 || sub === 92 || sub === 93) return skip(b, skip(b, p));           // v128.load..., v128.store, load32_zero, load64_zero: memarg
+    if (sub === 12 || sub === 13) return p + 16;                                     // v128.const, i8x16.shuffle: 16 bytes
+    if (sub >= 21 && sub <= 34) return p + 1;                                        // extract_lane, replace_lane: the lane
+    if (sub >= 84 && sub <= 91) return skip(b, skip(b, p)) + 1;                      // load_lane, store_lane: memarg, the lane
+    if (sub <= 0x113) return p;                                                      // the rest, the relaxed ones (from 0x100) too
+    throw new Error(`poll-loops: unknown instruction 0xfd ${sub}`);
+  }
   if (op === 0xfe) {                                                                 // atomics (programs with threads)
     const [sub, p] = leb(b, at);
     if (sub === 3) return p + 1;                                                     // atomic.fence: a reserved byte

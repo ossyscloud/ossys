@@ -10,15 +10,26 @@ Not yet released. This section is not shown on the public page.
 
 - Files with holes (parts never written, which take no room) keep them when copied, archived with `tar -S` or kept in a suspended session, and `fallocate` can free a part of a file in /tmp or a memory folder.
 - Node's own test runner: `node --test`, and `node:test` in programs.
+- More npm packages run in Node, the coding agent Pi among them (see "Node.js programs" in Apps ▸ Docs).
 - PIA, an application for Private Internet Access's VPN (Apps ▸ Internet): sign in, choose a region, connect. It is OSSys's own, not made or endorsed by Private Internet Access, and needs the network relay.
 - PIA can take connections in: tick it, and the one port PIA forwards reaches a program of yours that listens on it. Off unless you tick it.
 - Freeciv, a turn-based game of building an empire, against computer players or other people (Apps ▸ Games). Join Game reaches a server elsewhere, through the network relay; `freeciv-host` in the Terminal runs a game that others can join, with a password.
+- `ask`, in the Terminal: puts a question, or a text to summarise or rewrite, to a small language model that runs entirely on your computer. The first time, it offers to download the model (1 GB); after that it works offline.
+- Programs can compute on the graphics card, where the browser has WebGPU and you tick Let programs use the graphics card for computing in Configure ▸ System (off unless you do). `ask` then uses the card for the texts it should finish sooner.
+- Angus, an assistant to talk with (Apps ▸ Utilities). It is off until you choose the model that answers in Configure ▸ Angus: OpenAI, Anthropic or OpenRouter with a key of your own, a server of yours, or the small model that runs inside OSSys and sends nothing anywhere. It reads a file only if you show it one or say yes, and with an online model or your own server it can, when you ask, look at the list of your windows, arrange them, and open applications and documents. For anything that could do harm, OSSys asks you first, in a box of its own that no program can cover; you choose in Configure what is asked about. Each thing it does is said in the window, with exactly what was sent. It can also write and change text files in your home folder, and a few settings: you are shown every line that goes and comes before you say yes, and Put back undoes it for 30 days. It cannot delete files, run commands or see what is in your windows.
 - Open Annihilation, an engine for Total Annihilation, with your own game data (Apps ▸ Games).
 - Geany, Mousepad, AbiWord, Gnumeric, Claws Mail, LibreOffice, GIMP and Inkscape open and save files with OSSys's own file chooser, their own choices (an encoding, a file format) on it. Where a program's dialog has more than it can show, More options... brings that dialog up.
+- An application that a resumed session starts again (GIMP, LibreOffice and Inkscape are) gets the settings it starts with. GIMP lost its icons.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
 - Text copied outside OSSys can be pasted, with the keys that paste, in every program that draws its own window: WebDog's address bar, the GTK applications, xterm.
+- First support for phones: windows fill the screen one at a time, a finger scrolls the Terminal, and a row of keys gives it and Edit Esc, Tab, Ctrl and arrows. Title bars and menus are larger wherever the main pointer is a finger. Hold for the menu, in every window; hold, then drag to move files or select text; a drag scrolls WebDog too. OSSys can go on the home screen, can keep your session as you leave it (Configure ▸ Checkpointing), and says so at the next start if the phone ended it. See "OSSys on a phone" in Apps ▸ Docs.
+- A browser closed at the very end of a checkpoint no longer spoils the session kept in Dropbox or other cloud storage.
+- An urgent notification stays until you click it.
+- Programs you confine in Configure ▸ System are held more tightly. They no longer change any name in /home that begins with a dot, or an application's `!Boot`; take the keyboard from your shell in a Terminal; reach other programs' UDP on this machine; or read the system's log. As before, nothing is confined unless you tick it.
+- Confined Linux programs have a home of their own, /home/linux/home, for their settings. What apt installed runs at the prompt by name, confined. Settings they made in /home before are not moved: copy what you want to keep.
+- A help page says what confining a program does, and what it does not: it can still read and change your files in /home, and use the network.
 - Videos in WebDog no longer stay blank where the network relay allows few connections.
 - WebDog shows a page while it is still loading, in place of a white window.
 - WebDog finds the pages you have visited again as you type in the address bar, by their address or title. They are kept in your home directory, for 90 days at most; the menu button in the address bar clears them or stops them being kept.

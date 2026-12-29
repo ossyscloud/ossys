@@ -20,6 +20,7 @@
  *   `blob:`: the page's own `blob:` URLs may be read back (the tests read a printed or saved file, or a sprite, so); they
  *   reach nothing outside.
  * - `frame-src blob: https:`: the sandbox's frame, Browse's framed sites (any secure site) and a PDF to print (`blob:`).
+ * - `manifest-src 'self'`: what a phone needs to put OSSys on its home screen (`/manifest.webmanifest`, ADR 0173).
  * - `form-action 'self'`: Log out is a form, to the gate.
  * - `report-uri`: what a browser refuses under the policy it also tells the site, a POST to `REPORT_PATH` (ADR 0141).
  */
@@ -31,6 +32,7 @@ const PAGE: readonly (readonly [string, ...string[]])[] = [
   ["img-src", "'self'", "data:", "blob:"],
   ["connect-src", "'self'", "blob:", "https:", "wss:", "ws://localhost:*", "ws://127.0.0.1:*"],
   ["frame-src", "blob:", "https:"],
+  ["manifest-src", "'self'"],
   ["object-src", "'none'"],
   ["form-action", "'self'"],
   ["base-uri", "'none'"],

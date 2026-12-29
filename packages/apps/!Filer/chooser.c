@@ -130,7 +130,7 @@ static void toolbar(struct chooser *c, bool anew) {
   }
   if (c->more && *c->more) ADD(BUTTON, "more", c->more, "", PLAIN);
   for (uint32_t i = 0; i < c->nbuttons; i++) ADD(BUTTON, text("b%u", i + 1), c->buttons[i], "", PLAIN);
-  ADD(BUTTON, "open", c->save ? "Save" : "Open", "", PLAIN);
+  ADD(BUTTON, "open", c->save ? "Save" : c->directory ? "Choose" : "Open", "", PLAIN);
   ADD(BUTTON, "cancel", "Cancel", "", PLAIN);
   ossys_desktop_window_set_toolbar(c->win, (ossys_desktop_control_list_t){ bar, n });
 }

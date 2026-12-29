@@ -376,6 +376,8 @@ export interface ThreadImage {
   asleep?: number;
   /** The control block of the helper that owns the process's video decoders (vdec.ts), where it has one. */
   vdec?: SharedArrayBuffer;
+  /** The same of the helper that owns its GPU device (webgpu.ts), or why it has none, as -errno. */
+  webgpu?: SharedArrayBuffer | number;
 }
 
 /**

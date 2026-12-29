@@ -1,0 +1,389 @@
+// The desktop under a finger (ADR 0168, docs/ref/desktop.md, "Phones"): loaded by desktop.ts when a finger first presses,
+// or at the start where the main pointer is one, and never otherwise, so a mouse pays for none of it. What it does:
+//  - says on #desktop what kind of screen it is, for page.css: `data-touch` (the main pointer is a finger: larger title
+//    bars and menus), `data-small` (and the screen a phone's: one window at a time, filling the room), `data-keyboard`
+//    (the on-screen keyboard is up), `data-keys` (the row of keys is shown);
+//  - lets the on-screen keyboard come only when text is tapped;
+//  - has a finger scroll a terminal, and the row of keys (keyrow.ts) type into the Terminal and Edit;
+//  - makes of a finger's press what a mouse would have done: gestures.ts (ADR 0173).
+// Nothing here is stored: it is what this device is, not a choice, and the user's choices may be shared with a computer.
+// What it goes by of a phone was seen on one (docs/touch-study.md, "What the phone said"): the numbers below are where to change it.
+import type { TerminalView } from "./console.ts";
+import { element } from "./dom.ts";
+import { Gestures } from "./gestures.ts";
+import { ctrlBytes, keyBytes, KeyRow, typedKeys, type RowKey } from "./keyrow.ts";
+
+/** The main pointer is a finger. */
+export const COARSE = "(pointer: coarse)";
+/** A screen whose shorter side is under this many CSS pixels is a phone's. */
+const PHONE_UNDER = 600;
+/** What is seen of the page losing at least this much of its height (its width the same) is the on-screen keyboard, not the browser's own bar. */
+const KEYBOARD_LEAST = 150;
+/** The browser's bar and the keyboard come and go in a dozen steps: the desktop is laid out anew this long after the last. */
+const SETTLED_MS = 150;
+/** The keys a phone's keyboard has only on a second page (| / -) are on the row where each key of it is still this wide. */
+const KEY_LEAST = 42;
+/** What stands in a terminal's field, for Backspace to have something to take: with an empty one a keyboard says nothing. */
+const FILLED = " ".repeat(32);
+/** Fields the on-screen keyboard is for. */
+const TYPED_IN = 'textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"])';
+
+/** Windows that stay boxes on a phone (as page.css has them): their size is their own, and nobody is told of another. */
+const BOXES = '[data-kind="box"], [data-kind="save"], [data-kind="form"], .fixed, [data-transient], .popup';
+/** A drag in a terminal is the page's alone: the browser, left to make a fling of it, takes the next tap for the fling's end. */
+const ours = (event: TouchEvent) => { if (event.cancelable && event.touches.length === 1) event.preventDefault(); };
+
+/** What it needs of the desktop. */
+export interface TouchHost {
+  root: HTMLElement;
+  /** How much the desktop is magnified. */
+  scale(): number;
+  /** The window with the keyboard, if any, and any window's terminal. */
+  focused(): HTMLElement | null;
+  terminal(window: HTMLElement): TerminalView | null;
+  /** Every window's element; one's contents have another size; the window switcher asked for by its tool. */
+  windows(): Iterable<HTMLElement>;
+  resized(window: HTMLElement): void;
+  switcher(): void;
+  /** Whether a finger's drag scrolls in a canvas window (WebDog, X, SDL), not draws in it (Paint); and the menu shown, if any, put away. */
+  scrolls(window: HTMLElement): boolean;
+  closeMenu(): void;
+}
+
+export class Touch {
+  /** Whether windows are shown one at a time, filling the room: a phone. */
+  small = false;
+  readonly #host: TouchHost;
+  readonly #coarse = matchMedia(COARSE);
+  readonly #gestures: Gestures;
+  /** Ends a finger's scrolling of a terminal, while there is any. */
+  #scrolled: (() => void) | null = null;
+  readonly #keys = new KeyRow((key, ctrl) => this.#pressed(key, ctrl), (held) => this.#held(held));
+  /** Where the letter after the row's Ctrl is written, so that none is left in the window's own field; and what it held last. */
+  readonly #letters = element("input", "", { id: "keyrow-letters", type: "text", tabindex: "-1", "aria-label": "Control and a letter" });
+  #lettersWere = "";
+  /** The keyboard is being lent to the window's field and taken back: Ctrl stays held. */
+  #lent = false;
+  /** The terminal's field as it was last seen, and whether a word is being composed in it. */
+  #field = "";
+  #composing = false;
+  /** A key that says what it is is down: the emulator sends it, whatever the field gets. */
+  #real = false;
+  #settling: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the last press was a finger's (or a pen's), not a mouse's. */
+  #finger = true;
+  /** What was tapped to type in: the one field the on-screen keyboard comes for. */
+  #typing: HTMLElement | null = null;
+  /** The page's width, and the greatest height it has had at that width: what it has without the on-screen keyboard. */
+  #wide = 0;
+  #tall = 0;
+  #keyboard = false;
+  /** While windows fill the room their programs hear of a new size as it comes about (the keyboard, a turn of the screen). */
+  readonly #sizes = new ResizeObserver((entries) => {
+    if (this.small) for (const { target } of entries) {
+      const window = target.parentElement!, canvas = target.querySelector("canvas");
+      if ((target as HTMLElement).offsetWidth === 0 || window.matches(BOXES)) continue;
+      if (canvas && !this.#asked.has(window)) this.#asked.set(window, { width: `${canvas.offsetWidth}px`, height: `${canvas.offsetHeight}px` });
+      this.#host.resized(window);
+    }
+  });
+  /** The size a canvas was made with, before it filled the room. */
+  readonly #asked = new WeakMap<HTMLElement, { width: string; height: string }>();
+
+  constructor(host: TouchHost) {
+    this.#host = host;
+    const root = host.root;
+    root.dataset.finger = "";
+    this.#keys.show(false);
+    quiet(this.#letters);
+    this.#letters.removeAttribute("inputmode");
+    this.#keys.el.append(this.#letters);
+    root.append(this.#keys.el);
+    for (const field of root.querySelectorAll<HTMLElement>(TYPED_IN)) if (field !== this.#letters) quiet(field);
+    this.#coarse.addEventListener("change", () => this.#measure());
+    const settle = () => { clearTimeout(this.#settling); this.#settling = setTimeout(() => this.#measure(), SETTLED_MS); };
+    window.addEventListener("resize", settle);
+    window.visualViewport?.addEventListener("resize", settle);
+    window.addEventListener("pointerdown", (event) => { if (event.isTrusted) this.#finger = event.pointerType !== "mouse"; }, true);
+    this.#gestures = new Gestures({
+      root, scale: host.scale, small: () => this.small, scrolls: host.scrolls,
+      held: () => this.#scrolled?.(),
+      // (The emulator puts its selection in the field for its menu: it is made as new.)
+      asked: (window) => { const area = window.dataset.kind === "terminal" ? this.#fieldOf(window) : null; if (area) setTimeout(() => this.#fill(area)); },
+    });
+    // A tap on text brings the keyboard. (A tap is a mousedown and a click once the finger lifts, which neither a scroll
+    // nor a long press gives; where the page took the press for its own, only the click comes.)
+    for (const type of ["mousedown", "click"]) root.addEventListener(type, (event) => {
+      if (!this.#finger || !event.isTrusted || (event as MouseEvent).button !== 0) return;
+      const target = event.target as HTMLElement;
+      const field = target.closest<HTMLElement>(TYPED_IN) ?? target.closest(".window > .content")?.querySelector<HTMLElement>(".xterm-helper-textarea, textarea.raw-text");
+      if (field) this.#type(field, field === target);
+    }, true);
+    // A field given the keyboard by the page (a window opened, a menu put away) does not bring it.
+    root.addEventListener("focusin", (event) => {
+      const field = event.target as HTMLElement;
+      if (field.matches(".xterm-helper-textarea")) this.#fill(field as HTMLTextAreaElement);
+      if (!this.#finger || field === this.#typing || field === this.#letters) return;
+      this.#typing = null;
+      if (field.matches(TYPED_IN)) quiet(field);
+    });
+    // One that loses it is made quiet at once, not when it has it again: the browser may have answered by then.
+    root.addEventListener("focusout", (event) => {
+      const field = event.target as HTMLElement;
+      if (field === this.#letters) { if (!this.#lent) this.#keys.release(); return; }
+      if (field === this.#typing) this.#typing = null;
+      if (this.#finger && field.matches(TYPED_IN)) quiet(field);
+    });
+    for (const type of ["keydown", "keyup", "compositionstart", "compositionupdate", "compositionend", "beforeinput", "input"]) root.addEventListener(type, (event) => this.#written(event), true);
+    this.#letters.addEventListener("input", () => this.#letter());
+    this.#letters.addEventListener("keydown", (event) => { if (["Enter", "Escape", "Tab"].includes(event.key)) { event.preventDefault(); this.#keys.release(); } });
+    root.addEventListener("pointerdown", (event) => { if (event.pointerType === "touch") this.#scroll(event); }, true);
+    this.#measure();
+  }
+
+  /** Whether a press among a viewer's icons is to wait until it has been held (gestures.ts). */
+  waits(event: PointerEvent): boolean { return this.#gestures.waits(event); }
+
+  /** What kind of screen this is now, and whether the on-screen keyboard is up. */
+  #measure(): void {
+    const { root } = this.#host, view = window.visualViewport;
+    // (The page's own size, not innerWidth and innerHeight, which are larger while something wider than the screen, as the
+    // system console is, has the browser show the page smaller.)
+    const { clientWidth: wide, clientHeight: high } = document.documentElement;
+    // (What is seen, less any zoom of the user's: a browser that lays the keyboard over the page makes only this smaller.)
+    const seen = view ? Math.min(high, Math.round(view.height * view.scale)) : high;
+    if (wide !== this.#wide) {
+      if (this.#wide) this.#turned();
+      this.#wide = wide;
+      this.#tall = 0;
+      this.#keys.more(wide >= KEY_LEAST * this.#keys.count);
+    }
+    // (Its own height too: turned with the keyboard up, it has never been seen whole.)
+    this.#tall = Math.max(this.#tall, high);
+    const coarse = this.#coarse.matches;
+    const small = coarse && Math.min(this.#wide, this.#tall) < PHONE_UNDER;
+    const keyboard = coarse && this.#tall - seen >= KEYBOARD_LEAST;
+    // (The desktop is as high as what is seen, and only from here: it keeps its height while the browser's bar moves.)
+    root.style.setProperty("--seen", `${seen}px`);
+    root.toggleAttribute("data-touch", coarse);
+    root.toggleAttribute("data-keyboard", keyboard);
+    // The keyboard put away stays away until text is tapped again.
+    if (this.#keyboard && !keyboard) {
+      this.#keys.release();
+      if (this.#typing) quiet(this.#typing);
+      this.#typing = null;
+    }
+    this.#keyboard = keyboard;
+    if (small !== this.small) {
+      this.small = small;
+      root.toggleAttribute("data-small", small);
+      this.#sizes.disconnect();
+      for (const window of this.#host.windows()) if (small) this.framed(window); else requestAnimationFrame(() => this.#host.resized(window));
+    }
+    this.#row();
+  }
+
+  /** The phone was turned: a menu is not where it was asked for, and a form's height was for the other way up. */
+  #turned(): void {
+    this.#host.closeMenu();
+    if (this.small) for (const window of this.#host.windows()) if (window.dataset.kind === "form") Object.assign(window.querySelector<HTMLElement>(":scope > .content")!.style, { maxHeight: "", overflowY: "" });
+  }
+
+  /** A window was made (or the screen became a phone's): the tool that shows the window switcher, and its size watched. */
+  framed(window: HTMLElement): void {
+    if (!this.small) return;
+    const content = window.querySelector(":scope > .content"), bar = window.querySelector(":scope > .titlebar");
+    if (!content || !bar) return;
+    this.#sizes.observe(content);
+    if (bar.querySelector(".windows")) return;
+    const tool = element("button", "windows", { type: "button", "aria-label": "Windows", title: "Windows" });
+    tool.addEventListener("click", () => this.#host.switcher());
+    bar.append(tool);
+  }
+
+  /** A program said its canvas keeps its size (set-fixed), having made it: it has the size it asked for again, and is a box. */
+  fixed(window: HTMLElement): void {
+    const size = this.#asked.get(window);
+    if (!this.small || !size) return;
+    Object.assign(window.querySelector<HTMLElement>(":scope > .content")!.style, size);
+    this.#host.resized(window);
+  }
+
+  /** Another window has the keyboard (or none): the on-screen keyboard waits for a tap there, and the row of keys comes or goes with it. */
+  focusMoved(): void {
+    if (this.#typing && !this.#host.focused()?.contains(this.#typing)) this.#typing = null;
+    this.#row();
+  }
+
+  /** The row of keys is there for the Terminal and Edit. */
+  #row(): void {
+    const window = this.#host.focused();
+    // (The same listener twice is one.)
+    if (window?.dataset.kind === "terminal") window.querySelector<HTMLElement>(":scope > .content")!.addEventListener("touchmove", ours, { passive: false });
+    const on = this.#coarse.matches && !!window?.matches('[data-kind="terminal"], [data-kind="text"]');
+    if (on === this.#keys.el.hidden) this.#keys.show(on);
+    this.#host.root.toggleAttribute("data-keys", on);
+  }
+
+  /** Text was tapped: its field may have the on-screen keyboard. */
+  #type(field: HTMLElement, itself: boolean): void {
+    if (this.#typing === field) return;
+    this.#typing = field;
+    quiet(field);
+    field.removeAttribute("inputmode");
+    // (A field tapped itself has the focus by the tap. A hidden one is given it afresh: having it already, it would not
+    // bring the keyboard.)
+    if (!itself) { field.blur(); this.#give(field); }
+  }
+
+  /** Gives a field the focus with leave to bring the on-screen keyboard, or keep it. */
+  #give(field: HTMLElement): void {
+    this.#typing = field;
+    field.removeAttribute("inputmode");
+    field.focus({ preventScroll: true });
+  }
+
+  /** The field of the window with the keyboard. */
+  #fieldOf(window: HTMLElement | null): HTMLTextAreaElement | null {
+    return window?.querySelector<HTMLTextAreaElement>(":scope > .content .xterm-helper-textarea, :scope > .content > textarea") ?? null;
+  }
+
+  /** A terminal's field made as new: nothing in it a keyboard could go back to. */
+  #fill(area: HTMLTextAreaElement): void {
+    this.#composing = false;
+    this.#field = area.value = FILLED;
+  }
+
+  /**
+   * What an on-screen keyboard writes for a terminal reaches the program as it is typed. The emulator would wait for the
+   * word's end, and take a word made shorter by several letters for one Backspace: it is not told of these events, but of
+   * what changed in its field. (Keys that say what they are, as Enter and a real keyboard's do, are the emulator's as ever.)
+   */
+  #written(event: Event): void {
+    const area = event.target as HTMLTextAreaElement;
+    if (!this.#finger || !this.#coarse.matches || !area.matches(".xterm-helper-textarea")) return;
+    if (event.type === "keyup") { this.#real = false; return; }
+    if (event.type === "keydown") {
+      const { keyCode, key } = event as KeyboardEvent;
+      this.#real = keyCode !== 229;
+      if (keyCode === 229) event.stopPropagation();
+      // (The line is sent: what was written of it is no longer there to be mended.)
+      else if (key === "Enter") setTimeout(() => { if (!this.#composing && document.activeElement === area) this.#fill(area); });
+      return;
+    }
+    if (this.#real) { if (event.type === "input") this.#field = area.value; return; }
+    event.stopPropagation();
+    if (event.type === "compositionstart") this.#composing = true;
+    if (event.type === "input") {
+      const before = this.#field, terminal = this.#host.terminal(area.closest<HTMLElement>(".window")!);
+      this.#field = area.value;
+      const keys = typedKeys(before, area.value);
+      if (keys) terminal?.type(keys);
+    }
+    if (event.type === "compositionend") this.#composing = false;
+    if (!this.#composing && event.type !== "beforeinput" && (area.value.length < FILLED.length / 4 || area.value.length > 1000)) this.#fill(area);
+  }
+
+  /** The row's Ctrl is held: the next letter is written in a field of the row's. Let go: the window's has the focus back. */
+  #held(on: boolean): void {
+    if (on) {
+      this.#lettersWere = this.#letters.value = "";
+      this.#letters.focus({ preventScroll: true });
+    } else if (document.activeElement === this.#letters) {
+      const field = this.#fieldOf(this.#host.focused());
+      if (field) this.#give(field); else this.#letters.blur();
+    }
+  }
+
+  /** A letter for the row's Ctrl, however the keyboard wrote it. */
+  #letter(): void {
+    const letters = typedKeys(this.#lettersWere, this.#letters.value).replaceAll("\x7f", "");
+    this.#lettersWere = this.#letters.value;
+    for (const letter of letters) {
+      if (!this.#keys.take()) return;
+      const window = this.#host.focused(), terminal = window && this.#host.terminal(window), field = this.#fieldOf(window);
+      if (terminal) {
+        const code = ctrlBytes(new TextEncoder().encode(letter));
+        terminal.type(code ? new TextDecoder().decode(code) : letter);
+      } else if (field) this.#lend(field, () => shortcut(field, letter));
+    }
+  }
+
+  /** Does something in a window's field with the focus there, which goes back to the row's while Ctrl is still held. */
+  #lend(field: HTMLElement, act: () => void): void {
+    this.#lent = true;
+    if (document.activeElement !== field) field.focus({ preventScroll: true });
+    act();
+    if (this.#keys.ctrl) { this.#lettersWere = this.#letters.value = ""; this.#letters.focus({ preventScroll: true }); }
+    this.#lent = false;
+  }
+
+  /** A finger drags a terminal's text under it, a line at a time. */
+  #scroll(down: PointerEvent): void {
+    const window = (down.target as HTMLElement).closest<HTMLElement>('.window[data-kind="terminal"]');
+    const terminal = window && (down.target as HTMLElement).closest(".content") ? this.#host.terminal(window) : null;
+    const line = (terminal?.cell?.h ?? 0) * this.#host.scale();
+    if (!terminal || !line || !down.isPrimary) return;
+    let at = down.clientY;
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== down.pointerId) return;
+      const lines = Math.trunc((event.clientY - at) / line);
+      if (!lines) return;
+      at += lines * line;
+      terminal.drag(lines);
+    };
+    const end = (event: PointerEvent) => {
+      if (event.pointerId !== down.pointerId) return;
+      this.#scrolled = null;
+      globalThis.removeEventListener("pointermove", move, true);
+      globalThis.removeEventListener("pointerup", end, true);
+      globalThis.removeEventListener("pointercancel", end, true);
+    };
+    // (Held, it selects, or asks for the menu, and scrolls no more.)
+    this.#scrolled = () => end(down);
+    globalThis.addEventListener("pointermove", move, true);
+    globalThis.addEventListener("pointerup", end, true);
+    globalThis.addEventListener("pointercancel", end, true);
+  }
+
+  /** A key of the row, for the window with the keyboard. */
+  #pressed(key: RowKey, ctrl: boolean): void {
+    const window = this.#host.focused();
+    if (!window) return;
+    const terminal = this.#host.terminal(window);
+    const area = this.#fieldOf(window);
+    if (terminal) {
+      // (The word being written ends here, for the keyboard too, or it would be mended where the cursor no longer is.)
+      if (area && area === this.#typing && area.value !== FILLED) { area.blur(); this.#give(area); }
+      return terminal.type(keyBytes(key, ctrl, terminal.applicationKeys));
+    }
+    if (area) this.#lend(area, () => this.#edit(area, key, ctrl));
+  }
+
+  /** A key of the row in a text window. */
+  #edit(area: HTMLTextAreaElement, key: RowKey, ctrl: boolean): void {
+    if (key === "Tab" || key.length === 1) document.execCommand("insertText", false, key === "Tab" ? "\t" : key);
+    else if (key === "Escape") area.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true }));
+    else {
+      const down = key === "ArrowDown", across = key === "ArrowLeft" || key === "ArrowRight";
+      getSelection()?.modify("move", down || key === "ArrowRight" ? "forward" : "backward", across ? (ctrl ? "word" : "character") : ctrl ? "paragraph" : "line");
+    }
+  }
+}
+
+/** Keeps the on-screen keyboard down while a field has the focus, and the keyboard from mending what is typed when it does come. */
+function quiet(field: HTMLElement): void {
+  field.setAttribute("inputmode", "none");
+  for (const name of ["autocapitalize", "autocorrect", "autocomplete"]) field.setAttribute(name, "off");
+  field.setAttribute("spellcheck", "false");
+}
+
+/** A letter with Ctrl in a text window: what the browser would have done with it, else the key itself, for the desktop (Ctrl-S). */
+function shortcut(area: HTMLTextAreaElement, letter: string): void {
+  const key = letter.slice(0, 1).toLowerCase();
+  const command = { a: "selectAll", c: "copy", x: "cut" }[key];
+  // (The page has one history: the letters written for Ctrl are steps of it, undone first. They end what could be redone.)
+  if (key === "z") { const was = area.value; for (let i = 0; i < 4 && area.value === was; i++) document.execCommand("undo"); return; }
+  if (command) document.execCommand(command);
+  else area.dispatchEvent(new KeyboardEvent("keydown", { key, code: `Key${key.toUpperCase()}`, ctrlKey: true, bubbles: true, cancelable: true }));
+}

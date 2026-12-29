@@ -3,8 +3,14 @@
 // Ctrl-Z into signals for the foreground process group. The screen only supplies keystrokes and
 // shows bytes. The system console is one of these; so is the terminal in each Terminal window,
 // and the slave side of each pseudo-terminal (pty.ts), whose screen is a program.
+//
+// A confined program (ADR 0169) may put in the foreground, or signal, only a process group that is wholly its own
+// tree's, and only take the keyboard from such a group; it reads only while the foreground is its tree's, or is the group
+// it was started in. Checked when a confined caller asks, and again for a read of its that waits when the foreground
+// changes. For any other caller each is one test of `caller.confined`.
 import { err, FsReadiness, ok, type Caller, type FsDescriptorImpl, type FsErrno, type FsFsStat, type FsPollState, type FsStat, type FsTerminalState, type KernelProcess, type Result } from "@ossys/abi";
 import type { ConsolePort } from "@ossys/kernel";
+import type { Tree, Trees } from "./trees.ts";
 
 const BACKSPACE = 8, LF = 10, CR = 13;
 const ERASE = new Uint8Array([8, 32, 8]);
@@ -73,8 +79,8 @@ function cooked(): FsTerminalState {
 
 const SIGHUP = 1, SIGCONT = 18;
 
-/** A read waiting for input. `checking`: the kernel has not yet said whether this reader may read (job control), so no input is given to it yet. */
-interface Reader { owner: object; len: number; resolve: (r: Result<Uint8Array, FsErrno>) => void; forget: () => void; timer?: ReturnType<typeof setTimeout>; checking?: boolean }
+/** A read waiting for input. `checking`: the kernel has not yet said whether this reader may read (job control), so no input is given to it yet. `confined`: its caller, if confined. */
+interface Reader { owner: object; len: number; resolve: (r: Result<Uint8Array, FsErrno>) => void; forget: () => void; timer?: ReturnType<typeof setTimeout>; checking?: boolean; asked?: number; confined?: Caller }
 
 /** Waits to be woken through any of `lists` for at most `timeoutMs` (negative: no limit). */
 function waitOn(lists: (() => void)[][], caller: Caller, timeoutMs: number): Promise<"woken" | "timeout" | "intr"> {
@@ -104,6 +110,8 @@ export interface TerminalOptions {
   ino?: bigint;
   /** Its device number (`device-number`, st_rdev): 5:1, /dev/console's, unless given. */
   rdev?: bigint;
+  /** The system's confined trees (trees.ts). Without them a confined caller is refused what it would be asked about. */
+  trees?: Trees;
   /** Once hung up, writes fail with EIO, as Linux's do (a pseudo-terminal; the console and windows let them vanish). */
   hangUpFails?: boolean;
   /** Told how many descriptors are open on the terminal whenever that changes. */
@@ -134,6 +142,8 @@ export interface Terminal {
   roomMade(): void;
   /** Sends a signal to the foreground process group (TIOCSIG on a master). */
   signalForeground(sig: number): void;
+  /** Whether the foreground group is wholly a confined caller's tree's, so that it may signal it. */
+  foregroundIsOf(caller: Caller): Promise<boolean>;
   /** The session that took it as its controlling terminal (TIOCSCTTY), 0 if none has said so. */
   session(): number;
   /** What a snapshot keeps of it, and putting that back (the screen's own size is kept). */
@@ -147,6 +157,56 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
   let session = 0;
   const ino = options.ino ?? CONSOLE_INO;
   const rdev = options.rdev ?? deviceNumber(5, 1);
+
+  /** The confined tree that last set the foreground group, if one did: a group of its that has ended is still its to replace. */
+  let holder: object | undefined;
+  const trees = options.trees;
+  const treeOf = async (caller: Caller): Promise<Tree | null> => {
+    if (!trees) return null;
+    const first = trees.note(caller);
+    if (first) await first;
+    const list = await procs.listAsync().catch(() => null);
+    return list && trees.of(caller, list);
+  };
+  /** Whether every live process of `group` is the tree's; null if there is none. */
+  const wholly = (t: Tree, group: number): boolean | null => {
+    const live = t.list.filter((p) => p.group === group);
+    return live.length ? live.every((p) => t.pids.has(p.pid)) : null;
+  };
+  /**
+   * Whether a confined caller may make `group` the foreground: the group is wholly its tree's, and so is the one that has
+   * the keyboard now (or it ended, and this tree had set it; or, on a terminal nobody has taken, there is none).
+   * `leader`: it takes the terminal for its session (TIOCSCTTY), which must be its tree's, as Linux has it.
+   */
+  const mayTake = async (caller: Caller, group: number, leader = false): Promise<boolean> => {
+    for (;;) {
+      const was = state.foreground, by = holder, belonged = session;
+      const t = await treeOf(caller);
+      if (!t) return false;
+      // (Changed meanwhile, by the shell that has taken the keyboard back, say: looked at again.)
+      if (was !== state.foreground || by !== holder || belonged !== session) continue;
+      if (wholly(t, group) !== true) return false;
+      if (leader) {
+        if (!t.list.some((p) => p.pid === group && p.session === group)) return false;
+        const owner = belonged || t.list.find((p) => p.group === was)?.session || 0;
+        if (owner && !t.pids.has(owner) && t.list.some((p) => p.session === owner)) return false;
+      }
+      return was ? wholly(t, was) ?? by === caller.confined : !belonged || t.pids.has(belonged);
+    }
+  };
+  /** What a confined caller's read is to do: go on (as the kernel says, for job control), wait until a program is given the keyboard, or fail. */
+  const mayRead = async (caller: Caller): Promise<"yes" | "wait" | "no"> => {
+    const t = await treeOf(caller);
+    const fg = state.foreground;
+    if (!t?.me) return "no";
+    // (No foreground: a pseudo-terminal no one has taken is anyone's who has it; at a window or the console the
+    // Supervisor is reading, or this program has just been started and is about to be given the keyboard.)
+    if (!fg) return rdev >> 32n === 136n ? "yes" : "wait";
+    const own = wholly(t, fg);
+    if (own ?? holder === caller.confined) return "yes";
+    if (t.me.group === fg) return trees!.entered(caller) === fg ? "yes" : "no";
+    return t.list.find((p) => p.group === fg)?.session === t.me.session ? "yes" : "no";
+  };
 
   /** Output processing: a newline becomes carriage return + newline on its way to the screen. */
   const emit = (bytes: Uint8Array) => {
@@ -314,12 +374,36 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
   /**
    * Job control: a process outside the foreground group that reads (or, with TOSTOP, writes) is
    * stopped by SIGTTIN (SIGTTOU), or refused (EIO), as the kernel decides (`terminal-access`):
-   * null to go on, else the answer for the call (`intr`: the call is made again once continued).
+   * null to go on, else the answer for the call (`intr`: the call is made again once continued). A confined reader is
+   * held to its tree's part of the terminal first, and may have to `wait` until the foreground changes.
    */
-  const jobControl = async (caller: Caller, sig: number): Promise<Result<never, FsErrno> | null> => {
+  const jobControl = async (caller: Caller, sig: number): Promise<Result<never, FsErrno> | "wait" | null> => {
+    if (caller.confined && sig === SIGTTIN) {
+      const may = await mayRead(caller);
+      if (may !== "yes") return may === "wait" ? "wait" : err("io");
+    }
     if (!state.foreground || caller.kind !== "process") return null;
     const a = await procs.terminalAccessAsync(caller.id, state.foreground, sig).catch(() => "allowed" as const);
     return a === "allowed" ? null : err(a === "refused" ? "io" : "intr");
+  };
+  /** Asks whether a waiting reader may read, and gives it input from then on if so. */
+  const admit = (reader: Reader, caller: Caller, go: () => void) => {
+    const asked = reader.asked = (reader.asked ?? 0) + 1;
+    reader.checking = true;
+    void jobControl(caller, SIGTTIN).then((refused) => {
+      // (Ended meanwhile: a signal, a hang-up, or its process has gone. Or asked again since.)
+      if (!readers.includes(reader) || reader.asked !== asked || refused === "wait") return;
+      if (refused) return finish(reader, refused);
+      reader.checking = false;
+      go();
+    });
+  };
+  /** Gives a process group the keyboard. A confined program's read that waits is asked about again: it may no longer be its to make. */
+  const setForeground = (group: number, by: Caller | undefined) => {
+    holder = by?.confined;
+    if (group === state.foreground) return;
+    state = { ...state, foreground: group };
+    for (const r of [...readers]) if (r.confined) admit(r, r.confined, serve);
   };
 
   class Tty implements FsDescriptorImpl {
@@ -333,14 +417,16 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
       if (len === 0 || hungUp) return Promise.resolve(ok(new Uint8Array(0)));
       const raw = !(state.lflag & ICANON);
       const min = state.cc[VMIN]!, time = state.cc[VTIME]! * 100;
-      const check = state.foreground !== 0 && caller.kind === "process";
+      const check = (state.foreground !== 0 || caller.confined !== undefined) && caller.kind === "process";
       // VMIN 0 and VTIME 0: what there is, at once (it never waits, so it has no place in the queue).
       if (raw && min === 0 && time === 0) {
         if (!check) return Promise.resolve(ok(takeBytes(len)));
-        return jobControl(caller, SIGTTIN).then((refused) => refused ?? ok(takeBytes(len)));
+        const fg = state.foreground;
+        return jobControl(caller, SIGTTIN).then((refused) => (caller.confined && fg !== state.foreground ? this.read(len, caller)
+          : refused === "wait" ? ok(new Uint8Array(0)) : refused ?? ok(takeBytes(len))));
       }
       return new Promise((resolve) => {
-        const reader: Reader = { owner: this, len, resolve, forget: () => {}, checking: check };
+        const reader: Reader = { owner: this, len, resolve, forget: () => {}, checking: check, ...(caller.confined ? { confined: caller } : {}) };
         // A signal for the reading process ends the read, so that it never takes the next line.
         reader.forget = caller.onInterrupt(() => finish(reader, err("intr")));
         // VMIN 0 with VTIME: wait that long for a byte, then give up with none.
@@ -350,19 +436,13 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
         };
         readers.push(reader);
         if (!check) return go();
-        void jobControl(caller, SIGTTIN).then((refused) => {
-          // (Ended meanwhile: a signal, a hang-up, or its process has gone.)
-          if (!readers.includes(reader)) return;
-          if (refused) return finish(reader, refused);
-          reader.checking = false;
-          go();
-        });
+        admit(reader, caller, go);
       });
     }
     write(data: Uint8Array, caller: Caller): Result<number, FsErrno> | Promise<Result<number, FsErrno>> {
       // (Only with TOSTOP does a background writer wait: then the kernel is asked.)
       if (state.lflag & TOSTOP && state.foreground && caller.kind === "process") {
-        return jobControl(caller, SIGTTOU).then((refused) => refused ?? this.#write(data, caller));
+        return jobControl(caller, SIGTTOU).then((refused) => (refused && refused !== "wait" ? refused : this.#write(data, caller)));
       }
       return this.#write(data, caller);
     }
@@ -409,14 +489,20 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
       }
     }
     getTerminal(): Result<FsTerminalState, FsErrno> { return ok({ ...state, cc: state.cc.slice() }); }
-    setTerminal(next: FsTerminalState): Result<void, FsErrno> {
+    setTerminal(next: FsTerminalState, caller?: Caller): Result<void, FsErrno> | Promise<Result<void, FsErrno>> {
+      if (caller?.confined && next.foreground !== state.foreground) return mayTake(caller, next.foreground).then((may) => (may ? this.#set(next, caller) : err("perm")));
+      return this.#set(next, caller);
+    }
+    #set(next: FsTerminalState, caller: Caller | undefined): Result<void, FsErrno> {
       const wasCanonical = (state.lflag & ICANON) !== 0;
       const was = state;
       const cc = new Uint8Array(32);
       cc.set(next.cc.subarray(0, 32));
       // A program may set the size too (TIOCSWINSZ), as on Linux; the screen's next resize sets it again.
       const { rows, cols } = state;
-      state = { ...next, cc, rows, cols };
+      const { foreground } = state;
+      state = { ...next, cc, rows, cols, foreground };
+      if (next.foreground !== foreground) setForeground(next.foreground, caller);
       resize(next.rows, next.cols);
       // (Packet mode: whether ^S and ^Q now stop and start output, if that changed; IXON off restarts it.)
       if (flow && ((was.iflag ^ state.iflag) & IXON || was.cc[VSTART] !== cc[VSTART] || was.cc[VSTOP] !== cc[VSTOP])) {
@@ -434,16 +520,15 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
     }
     /** TIOCSCTTY: a session takes this as its controlling terminal, and its group has the keyboard. TCXONC: output
         stopped or started (TCOOFF, TCOON). TCFLSH: what was typed and not read thrown away (TCIFLUSH, TCIOFLUSH). */
-    control(request: number, arg: number): Result<number, FsErrno> {
+    control(request: number, arg: number, caller?: Caller): Result<number, FsErrno> | Promise<Result<number, FsErrno>> {
       if (request === TCXONC) { if (arg < 2) setStopped(arg === 0); return ok(0); }
       // (TCFLSH's 0, 1 and 2 are FLUSHREAD, FLUSHWRITE and both, less one.)
       if (request === TCFLSH) { if (arg !== 1) { ready.length = 0; line = []; } flow?.(arg + 1); return ok(0); }
       if (request !== TIOCSCTTY) return err("notty");
-      if (arg && session !== arg) {
-        session = arg;
-        state = { ...state, foreground: arg };
-      }
-      return ok(0);
+      if (!arg || session === arg) return ok(0);
+      if (caller?.confined) return mayTake(caller, arg, true).then((may) => (may ? take() : err("perm")));
+      return take();
+      function take(): Result<number, FsErrno> { session = arg; setForeground(arg, caller); return ok(0); }
     }
     seek() { return err("spipe" as const); }
     setSize() { return err("inval" as const); }
@@ -486,6 +571,7 @@ export function createTerminal(port: Screen, procs: KernelProcess, log: (message
     resize,
     roomMade: () => { for (const wake of roomWaiters.splice(0)) wake(); },
     signalForeground: (sig) => signalGroup(sig),
+    foregroundIsOf: async (caller) => { const t = await treeOf(caller); return !!t && !!state.foreground && wholly(t, state.foreground) === true; },
     session: () => session,
     save: () => ({ state: { ...state, cc: state.cc.slice() }, session, line: [...line], ready: ready.map((c) => c.slice()) }),
     restore(saved) {

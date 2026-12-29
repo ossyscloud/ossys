@@ -3,7 +3,7 @@ import { err, FsChangeKinds, FsOpenFlags, FsWatchOptions, ok, type Client, type 
 import { Kernel, type ModuleDefinition } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import consoleModule from "../src/console.ts";
-import fileswitch, { leadsToOwn, leadsToStartup, reachOf, splitAbsolute } from "../src/fileswitch.ts";
+import fileswitch, { leadsToOwn, reachOf, splitAbsolute } from "../src/fileswitch.ts";
 import memfs from "../src/memfs.ts";
 import { ChangeQueue, QUEUE_LIMIT } from "../src/watches.ts";
 
@@ -229,6 +229,29 @@ describe("FileSwitch", () => {
     expect(await root.openAtAsync("fresh", write | create, 0o644)).toMatchObject({ ok: true });
   });
 
+  it("loads a filing system mounted on demand when something first looks in it, once, and not for the mount table", async () => {
+    const loaded: string[] = [];
+    host = createTestHost();
+    host.loadModule = async (name) => { loaded.push(name); return name === "kept" && loaded.length > 1 ? fixedFs("Kept", "hello") : null; };
+    kernel = new Kernel(host);
+    await kernel.install(fileswitch, null, "/=memfs /var/cache/kept=kept,demand");
+    await kernel.install(memfs, null, "");
+    await kernel.install({
+      manifest: { title: "User", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:fs/fileswitch@0.3"] },
+      init: (ctx) => { client = ctx.client; return {}; },
+    });
+    const r = await (await client.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3")).rootAsync();
+    if (!r.ok) throw new Error("no root");
+    root = r.value;
+    expect(await root.statAtAsync("var/cache")).toMatchObject({ ok: true, value: { kind: "directory" } });
+    expect(await readAll("etc/mtab")).toContain("/var/cache/kept");
+    expect(loaded).toEqual([]);
+    // (A module that will not load is an I/O error, and is tried again the next time.)
+    expect(await readAll("var/cache/kept/motd")).toBe("error: io");
+    expect(await Promise.all([readAll("var/cache/kept/motd"), readAll("var/cache/kept/motd")])).toEqual(["hello", "hello"]);
+    expect(loaded).toEqual(["kept", "kept"]);
+  });
+
   it("provides *mounts, *mount and *unmount", async () => {
     await kernel.install(memfs);
     await kernel.install(consoleModule);
@@ -259,18 +282,22 @@ describe("a confined caller's reach", () => {
     expect([at(linux, "/home/x"), at(linux, "/home/!Boot"), at(linux, "/home/!Boot/!Run"), at(linux, "/home/!BOOT/!Run"), at(linux, "/home/!boot./!Run"), at(linux, "/home/!Bo\u200bot/!Run"), at(linux, "/home/\uff01Boot/x")])
       .toEqual(["rw", "ro", "ro", "ro", "ro", "ro", "ro"]);
     expect([at(linux, "/home/!Boot/snapshots"), at(linux, "/home/!boot/SNAPSHOTS/s/session.json"), at(linux, "/home/!Boot/Recovery/doc"), at(linux, "/etc/passwd")]).toEqual([null, null, null, null]);
+    // (Angus's conversations too, which its unconfined owner reads; and what leads to them cannot be renamed away: ADR 0170.)
+    expect([at(linux, "/home/.local/share/angus"), at(linux, "/home/.Local/share/ANGUS/x.jsonl"), at(undefined as never, "/home/.local/share/angus/x"), at(linux, "/home/.local/share")]).toEqual([null, null, "rw", "ro"]);
     // (A personality's own choices, as its manifest spells them, stay its own; another's, and another spelling, do not.)
     expect([at(riscos, "/home/!Boot/Choices/emulators/RISCOS/x"), at(riscos, "/home/!Boot/Choices/emulators/riscos/x"), at(linux, "/home/!Boot/Choices/emulators/RISCOS/x"), at(riscos, "/home/!Boot/Choices/Boot.json")])
       .toEqual(["rw", "ro", "ro", "ro"]);
     expect(at(undefined as never, "/home/!Boot/!Run")).toBe("rw");
     // (The directories on the way to its own may be made by it, nothing beside them.)
     expect([leadsToOwn(riscos, ["home", "!Boot", "Choices", "emulators"]), leadsToOwn(riscos, ["home", "!Boot", "Choices", "other"]), leadsToOwn(linux, ["home", "!Boot", "Choices", "emulators"])]).toEqual([true, false, false]);
-    // The start-up files unconfined programs act on are read-only too, by any spelling; the directories on the way to them
-    // may be made as directories and nothing more; the rest of /home is as the manifest says (ADR 0115).
-    expect([at(linux, "/home/.config/cron/crontab"), at(linux, "/home/.BashRC"), at(linux, "/home/.local/lib/python3.14/site-packages/x.pth"), at(linux, "/home/.ssh/config"), at(linux, "/home/.config")])
-      .toEqual(["ro", "ro", "ro", "ro", "ro"]);
-    expect([at(linux, "/home/.config/app/rc"), at(linux, "/home/.local/share/x"), at(linux, "/home/linux/usr/bin/x"), at(linux, "/home/.bashrc2"), at(undefined as never, "/home/.bashrc")]).toEqual(["rw", "rw", "rw", "rw", "rw"]);
-    expect([leadsToStartup(linux, ["home", ".config"]), leadsToStartup(linux, ["home", ".local", "lib"]), leadsToStartup(linux, ["home", ".config", "cron"]), leadsToStartup(undefined, ["home", ".config"])]).toEqual([true, true, false, false]);
+    // What unconfined programs act on unasked (ADR 0169): every dot-name at the top of /home, by any spelling, but a
+    // personality's own as its manifest spells it; and an application's !Boot wherever it is. The rest is as the manifest says.
+    const dos = { confined: { name: "d", files: [["/home", true], ["/home/.config/dosbox", true], ["/tmp", true]] as [string, boolean][] } } as never;
+    for (const p of ["/home/.config/cron/crontab", "/home/.BashRC", "/home/.sqliterc", "/home/.anything", "/home/.config/app/rc", "/home/\u2024bashrc", "/home/\u200b.bashrc", "/home/...", "/home/.git/config",
+      "/home/!App/!Boot", "/home/a/b/!App/!BOOT", "/home/a/!boot./x", "/tmp/show/!App/!Boot", "/home/.config/dosbox/!App/!Boot"]) expect([p, at(linux, p), at(dos, p)]).toEqual([p, "ro", "ro"]);
+    for (const p of ["/home/linux/home/.config/app/rc", "/home/x/.git/config", "/home/!App/!Run", "/home/!App/!Boot,feb", "/home/a.b"]) expect([p, at(linux, p)]).toEqual([p, "rw"]);
+    expect([at(dos, "/home/.config/dosbox/x.conf"), at(dos, "/home/.config/DOSBOX/x.conf"), at(dos, "/home/.config"), at(undefined as never, "/home/.bashrc"), at(undefined as never, "/home/!App/!Boot")]).toEqual(["rw", "ro", "ro", "rw", "rw"]);
+    expect([leadsToOwn(dos, ["home", ".config"]), leadsToOwn(dos, ["home", ".local"]), leadsToOwn(linux, ["home", ".config"])]).toEqual([true, false, false]);
   });
 });
 

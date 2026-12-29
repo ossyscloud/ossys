@@ -4,9 +4,11 @@
 // WebSocket) says so when used.
 import { nodeError } from "./errors.ts";
 import { Buffer } from "./lib/buffer.ts";
+import { extendPerformance } from "./lib/perf_hooks.ts";
 import { NODE_VERSION, type NodeProcess } from "./lib/process.ts";
 import { timers } from "./lib/timers.ts";
 import { installNetGlobals } from "./lib/fetch.ts";
+import { noteHolders } from "./lib/webfinished.ts";
 import { makeGlobalConsole } from "./registry.ts";
 
 /** Browser globals no Node program has. (The sandbox may take away more: it decides what the page's origin keeps.) */
@@ -52,6 +54,11 @@ export function installGlobals(p: NodeProcess): void {
       : class { constructor() { throw nodeError("ERR_OSSYS_NOT_SUPPORTED", `${what} is not available in OSSys's Node (Node 24 has it only with --experimental-eventsource)`); } });
   }
   installNetGlobals(define);
+  // (Under Node, the host's fetch leaves its dispatcher where npm's undici looks for one, which would then go by the
+  // host's network and not by the Net module: put out of its sight, so that undici makes its own.)
+  for (const key of Object.getOwnPropertySymbols(globalThis)) if (key.description?.startsWith("undici.globalDispatcher.")) (globalThis as unknown as Record<symbol, unknown>)[key] = undefined;
+  extendPerformance();
+  noteHolders();
   define("global", globalThis);
   define("process", p);
   define("Buffer", Buffer);

@@ -1,7 +1,7 @@
 // The built-in modules, by name: each made the first time it is required, from its file in lib/. One
 // to come later is named here with the stage that brings it, and requiring it says so: a module object whose every
 // member throws (so a program that requires it at the top and never uses it still runs), and an ES import of it fails.
-import { nodeError } from "./errors.ts";
+import { argType, nodeError } from "./errors.ts";
 import { makeAssert } from "./lib/assert.ts";
 import { makeAsyncHooks, makeDiagnosticsChannel } from "./lib/async_hooks.ts";
 import { makeCrypto } from "./lib/crypto.ts";
@@ -42,6 +42,13 @@ import * as ossysTemplates from "./lib/ossys/templates.ts";
 import * as ossysToolbox from "./lib/ossys/toolbox.ts";
 import { sys } from "./sys.ts";
 import { lib } from "./test.ts";
+
+/** node:sea as it is outside a single-executable application: isSea() is false, and the assets are refused. */
+function makeSea(): Record<string, unknown> {
+  const refuse = (): never => { throw nodeError("ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION", "Operation cannot be invoked when not in a single-executable application"); };
+  const none = (key: unknown): never => { if (typeof key !== "string") throw argType("key", "of type string", key); return refuse(); };
+  return { isSea: () => false, getAsset: none, getRawAsset: none, getAssetAsBlob: none, getAssetKeys: refuse };
+}
 
 type Factory = () => unknown;
 const made = new Map<string, unknown>();
@@ -110,6 +117,7 @@ const FACTORIES: Record<string, Factory> = {
   _tls_common: () => ({ SecureContext: (builtin("tls") as Record<string, unknown>).SecureContext, createSecureContext: (builtin("tls") as Record<string, unknown>).createSecureContext }),
   // node:test (src/test/, read from the image when first asked for: src/test.ts).
   test: () => lib.part("runner").module, "test/reporters": () => lib.part("reporters"),
+  sea: makeSea,
   // OSSys's own (lib/ossys/), not Node's: not in builtinModules.
   ossys: () => ({ ...ossysApi }), "ossys/wimp": () => ({ ...ossysWimp }), "ossys/templates": () => ({ ...ossysTemplates }), "ossys/toolbox": () => ({ ...ossysToolbox }),
 };
@@ -119,7 +127,7 @@ const OSSYS_MODULES = new Set(["ossys", "ossys/wimp", "ossys/templates", "ossys/
 /** Built-ins not here yet, and what will bring them. */
 const LATER: Record<string, string> = {
   trace_events: "not planned",
-  wasi: "not yet planned", domain: "not yet planned", sea: "not planned", sqlite: "not yet planned",
+  wasi: "not yet planned", domain: "not yet planned", sqlite: "not yet planned",
   _stream_duplex: "", _stream_passthrough: "", _stream_readable: "", _stream_transform: "", _stream_writable: "", _stream_wrap: "",
 };
 const LEGACY_STREAMS: Record<string, string> = { _stream_duplex: "Duplex", _stream_passthrough: "PassThrough", _stream_readable: "Readable", _stream_transform: "Transform", _stream_writable: "Writable" };

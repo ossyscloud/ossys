@@ -23,6 +23,8 @@ static const char *const WORDS[][2] = {
   { "The mouse", "The left button selects, opens (double-click) and drags. The right button (or the middle one) is the menu button: "
                  "press it over anything, a window, an icon, the backdrop, for that thing's menu. There is no third button; "
                  "Ctrl-click adds to a selection." },
+  { "With a finger", "A tap selects, a double tap opens, and holding is the menu button. On a phone each window fills the screen: the button "
+                     "in its title bar lists the others." },
   { "The icon bar", "Along the foot of the screen. On its left, Files, Apps and Terminal; running applications put their icons on "
                     "its right. The OSSys icon at the far right lists the tasks running; its menu has Configure..., Welcome... "
                     "(this window again), Restart and Shutdown." },
