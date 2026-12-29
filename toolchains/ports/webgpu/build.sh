@@ -52,7 +52,7 @@ rm -rf "$stage" && mkdir -p "$stage"
   echo "webgpu.h (in /usr/bin/webgpuinfo and what else is linked with libwebgpu.a): Copyright 2019-2023 WebGPU-Native developers."
   echo "webgpu_cpp.h (in the llama.cpp programs, which are written to it): Copyright 2017-2026 The Dawn & Tint Authors."
   echo "Both under the BSD-3-Clause licence; the library itself is OSSys's own, under the same."
-  sed -n '2,/^$/{s,^// \{0,1\},,;p}' "$work/include/webgpu/webgpu_cpp.h"
+  sed -n '2,/^$/{s|^// \{0,1\}||;p}' "$work/include/webgpu/webgpu_cpp.h"
 } > "$stage/LICENSE"
 mark_built webgpu
 echo "port: webgpu -> $dev/lib/libwebgpu.a ($(( $(stat -c %s "$dev/lib/libwebgpu.a") / 1024 )) KiB), webgpuinfo $(( $(stat -c %s "$out/usr/bin/webgpuinfo") / 1024 )) KiB"

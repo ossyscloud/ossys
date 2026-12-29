@@ -204,7 +204,7 @@ class Server {
     to[ABOUT.FEATURES] = bits;
     to[ABOUT.FLAGS] = info?.isFallbackAdapter ? 1 : 0;
     to[ABOUT.SUBGROUP_MIN] = info?.subgroupMinSize ?? 0; to[ABOUT.SUBGROUP_MAX] = info?.subgroupMaxSize ?? 0;
-    [info?.vendor, info?.architecture, info?.device, info?.description].forEach((said, i) => {
+    [info?.vendor, info?.architecture, info?.device, info?.description, browser()].forEach((said, i) => {
       const at = ABOUT.TEXTS + i * ABOUT.TEXT_WORDS, text = utf8.encode(said ?? "").subarray(0, (ABOUT.TEXT_WORDS - 1) * 4);
       to[at] = text.length;
       new Uint8Array(to.buffer, to.byteOffset + (at + 1) * 4, text.length).set(text);
@@ -408,6 +408,8 @@ class Server {
   }
 }
 
+/** "Chrome 160": what a program that keeps what it measured of a card has to know as well. */
+const browser = (): string => /(Firefox|Edg|Chrome|Safari)\/(\d+)/.exec((navigator as Partial<WorkerNavigator>).userAgent ?? "")?.slice(1).join(" ").replace("Edg", "Edge") ?? "";
 const WHOLE = 0xffffffff;
 const utf8 = { encode: (s: string) => new TextEncoder().encode(s), decode: (b: Uint8Array) => new TextDecoder().decode(b) };
 const said = (e: unknown): string => (e instanceof Error ? e.message : String(e));

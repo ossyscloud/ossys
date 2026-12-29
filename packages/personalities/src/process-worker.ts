@@ -76,15 +76,17 @@ async function vdecFor(init: ProcessInit, shared: () => WebAssembly.Memory): Pro
 // (WebGPU, webgpu.ts, ADR 0167: for a program that imports `webgpu` (one linked with libwebgpu.a), by a helper started
 // here for the same reasons. What it has instead of the helper's block is why there is none, as -errno, which the
 // library puts into words: this browser has no WebGPU (nothing more is then asked or loaded), the user has not ticked
-// it, or the program is confined, whose reach does not have the question.)
+// it, or the program is confined, whose reach does not have the question; or it was started with OSSYS_WEBGPU=0, by one
+// that knows it is better without (ask, where the card is the slower: then nothing of the card is taken, not even this).)
 const loadWebgpu = () => import("./webgpu.ts");
 /** The tick in Configure > System, "Let programs use the graphics card for computing". */
 const COMPUTE_OPTION = "compute.graphics-card";
-const EPERM = 1, EIO = 5, EACCES = 13, ENOTSUP = 95;
+const EPERM = 1, EIO = 5, EACCES = 13, ENOTSUP = 95, ECANCELED = 125;
 async function webgpuFor(init: ProcessInit, shared: () => WebAssembly.Memory): Promise<Parts["webgpu"]> {
   const image = init.thread?.image as ThreadImage | undefined;
   if (image) return typeof image.webgpu === "object" ? { part: (await loadWebgpu()).webgpuImport, ctl: image.webgpu } : image.webgpu;
   if (init.fork || !init.memory) return undefined;
+  if (init.env.some(([k, v]) => k === "OSSYS_WEBGPU" && v === "0")) return -ECANCELED;
   if (!helpers.webgpu || !(navigator as Partial<WorkerNavigator>).gpu || typeof Atomics.waitAsync !== "function") return -ENOTSUP;
   try {
     const wimp = new Client(new RingConn(init.sab), interfaces).lookup<DesktopWimp>("ossys:desktop/wimp@0.1");

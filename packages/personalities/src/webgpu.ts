@@ -47,8 +47,8 @@ export const LIMITS = ["maxTextureDimension1D", "maxTextureDimension2D", "maxTex
   "maxStorageTexturesPerShaderStage", "maxUniformBuffersPerShaderStage", "maxUniformBufferBindingSize", "maxStorageBufferBindingSize", "minUniformBufferOffsetAlignment", "minStorageBufferOffsetAlignment",
   "maxVertexBuffers", "maxBufferSize", "maxVertexAttributes", "maxVertexBufferArrayStride", "maxInterStageShaderVariables", "maxColorAttachments", "maxColorAttachmentBytesPerSample",
   "maxComputeWorkgroupStorageSize", "maxComputeInvocationsPerWorkgroup", "maxComputeWorkgroupSizeX", "maxComputeWorkgroupSizeY", "maxComputeWorkgroupSizeZ", "maxComputeWorkgroupsPerDimension", "maxImmediateSize"] as const;
-/** What the helper writes of an adapter or a device: the limits (two words each), the features, a word of flags (1: a software one), the subgroup sizes, then four texts (maker, architecture, device, description) of a length and 124 bytes. */
-export const ABOUT = { LIMITS: 0, FEATURES: 64, FLAGS: 65, SUBGROUP_MIN: 66, SUBGROUP_MAX: 67, TEXTS: 68, TEXT_WORDS: 32, WORDS: 196 } as const;
+/** What the helper writes of an adapter or a device: the limits (two words each), the features, a word of flags (1: a software one), the subgroup sizes, then five texts (maker, architecture, device, description, and the browser with its version) of a length and 124 bytes. */
+export const ABOUT = { LIMITS: 0, FEATURES: 64, FLAGS: 65, SUBGROUP_MIN: 66, SUBGROUP_MAX: 67, TEXTS: 68, TEXT_WORDS: 32, WORDS: 228 } as const;
 
 /** The block the process and its helper share beside the program's memory: whether it serves, a ring introduced and taken. */
 export const CTL = { ALIVE: 0, ASKED: 1, TAKEN: 2, RING: 3, WORDS: 4, RESULT: 5, SIZE: 16 } as const;

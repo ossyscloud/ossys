@@ -79,6 +79,7 @@ const char *ossysWebGPUWhy(void) {
     case EPERM: return "programs may not use the graphics card for computing: the tick for it in Configure > System is off";
     case EACCES: return "this program is confined, and confined programs may not use the graphics card for computing";
     case ENOTSUP: return "this browser has no WebGPU here (or not in this place: it wants an https: address)";
+    case ECANCELED: return "OSSYS_WEBGPU=0 in the program's environment says not to use it";
     case ENOMEM: return "there is not enough memory";
     case EIO: return "the helper that would have the graphics card for this program did not start";
     default: return "a child that a program made by fork has no WebGPU: only the program itself";
@@ -199,7 +200,7 @@ enum kind { INSTANCE, ADAPTER, DEVICE, QUEUE, BUFFER, SHADER, PIPELINE, LAYOUT, 
 struct object { atomic_uint refs; enum kind kind; uint32_t id; struct object *parent; };
 
 /** What the helper says of an adapter or a device (webgpu.ts, ABOUT). */
-struct about { uint32_t limits[32][2]; uint32_t features, flags, subgroup_min, subgroup_max; struct { uint32_t length; char text[124]; } texts[4]; };
+struct about { uint32_t limits[32][2]; uint32_t features, flags, subgroup_min, subgroup_max; struct { uint32_t length; char text[124]; } texts[5]; };
 
 struct WGPUInstanceImpl { struct object o; };
 struct WGPUAdapterImpl { struct object o; struct about about; };
@@ -490,7 +491,7 @@ WGPUFuture wgpuInstanceRequestAdapter(WGPUInstance instance, WGPURequestAdapterO
   X(maxInterStageShaderVariables) X(maxColorAttachments) X(maxColorAttachmentBytesPerSample) X(maxComputeWorkgroupStorageSize) X(maxComputeInvocationsPerWorkgroup) \
   X(maxComputeWorkgroupSizeX) X(maxComputeWorkgroupSizeY) X(maxComputeWorkgroupSizeZ) X(maxComputeWorkgroupsPerDimension) X(maxImmediateSize)
 #define ONE(name) +1
-_Static_assert(LIMITS(ONE) == 32 && sizeof(struct about) == 196 * 4 && sizeof(struct answer) == 64 * 4, "webgpu.ts has the same sizes");
+_Static_assert(LIMITS(ONE) == 32 && sizeof(struct about) == 228 * 4 && sizeof(struct answer) == 64 * 4, "webgpu.ts has the same sizes");
 
 static WGPUStatus limits_of(struct about *about, WGPULimits *limits) {
   int i = 0;
@@ -526,6 +527,11 @@ static WGPUStatus info_of(struct about *about, WGPUAdapterInfo *info) {
 }
 WGPUStatus wgpuAdapterGetInfo(WGPUAdapter adapter, WGPUAdapterInfo *info) { return info_of(&adapter->about, info); }
 WGPUStatus wgpuDeviceGetAdapterInfo(WGPUDevice device, WGPUAdapterInfo *info) { return info_of(&((WGPUAdapter)device->o.parent)->about, info); }
+size_t ossysWebGPUBrowser(WGPUAdapter adapter, char *text, size_t room) {
+  size_t n = adapter->about.texts[4].length;
+  if (room) snprintf(text, room, "%.*s", (int)n, adapter->about.texts[4].text);
+  return n;
+}
 void wgpuAdapterInfoFreeMembers(WGPUAdapterInfo info) { free((void *)info.vendor.data); }
 
 // ---- Device, queue, buffers ----

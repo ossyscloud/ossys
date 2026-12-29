@@ -148,6 +148,9 @@ int main(int argc, char **argv) {
   printf("graphics card: maker \"%.*s\", kind \"%.*s\"", TEXT(info.vendor), TEXT(info.architecture));
   if (info.device.length || info.description.length) printf(", \"%.*s\" \"%.*s\"", TEXT(info.device), TEXT(info.description));
   puts(info.adapterType == WGPUAdapterType_CPU ? " (imitated in software)" : "");
+  char browser[64];
+  ossysWebGPUBrowser(adapter, browser, sizeof browser);
+  printf("browser: %s\n", browser);
   printf("limits: a buffer %" PRIu64 " MB, a shader's view of one %" PRIu64 " MB, %u buffers a shader; a program may have %" PRIu64 " MB\n", limits.maxBufferSize >> 20,
     limits.maxStorageBufferBindingSize >> 20, limits.maxStorageBuffersPerShaderStage, OSSYS_WEBGPU_MEMORY >> 20);
   printf("16-bit numbers: %s; subgroups: ", wgpuAdapterHasFeature(adapter, WGPUFeatureName_ShaderF16) ? "yes" : "no (llama.cpp needs them)");
