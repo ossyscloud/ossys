@@ -19,7 +19,9 @@ Not yet released. This section is not shown on the public page.
 - Angus, an assistant to talk with (Apps ▸ Utilities). It is off until you choose the model that answers in Configure ▸ Angus: OpenAI, Anthropic or OpenRouter with a key of your own, a server of yours, or the small model that runs inside OSSys and sends nothing anywhere. It reads a file only if you show it one, and with an online model or your own server it can, when you ask, look at the list of your windows, arrange them, and open some applications and documents. Each thing it does is said in the window, with exactly what was sent. It cannot change or delete files, run commands or see what is in your windows.
 - Open Annihilation, an engine for Total Annihilation, with your own game data (Apps ▸ Games).
 - Geany, Mousepad, AbiWord, Gnumeric, Claws Mail, LibreOffice, GIMP and Inkscape open and save files with OSSys's own file chooser, their own choices (an encoding, a file format) on it. Where a program's dialog has more than it can show, More options... brings that dialog up.
+- Games and other programs that go full screen fill the whole screen, and come back to their window as it was. Hold Esc for a second to leave, whatever the program does, or press the mark in the top left corner, which says whose window it is.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
+- The file chooser shows a small preview of the picture selected.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
 - First support for phones: windows fill the screen one at a time, a finger scrolls the Terminal, and a row of keys gives it and Edit Esc, Tab, Ctrl and arrows. Title bars and menus are larger wherever the main pointer is a finger. See "OSSys on a phone" in Apps ▸ Docs.

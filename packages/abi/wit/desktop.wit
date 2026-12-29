@@ -1,4 +1,4 @@
-package ossys:desktop@0.42.0;
+package ossys:desktop@0.43.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -244,6 +244,10 @@ interface wimp {
     /// of it, desktop 0.42.0). `index` 1: withdrawn (the asker dropped it, or ended): the
     /// chooser closes, unanswered. `index` 2: asked again while open: brought to the front.
     file-choice-asked,
+    /// For a canvas window that fills the screen (window.set-full-screen; desktop 0.43.0): it does no longer, by the
+    /// user's doing (the way out the desktop keeps for them), or was not let. The window is as it was before; its owner
+    /// leaves whatever it calls full screen, and may ask again when the user next presses a button or a key in it.
+    full-screen-ended,
   }
 
   record event {
@@ -716,6 +720,18 @@ interface wimp {
     /// Nothing changes for the window while another has the keyboard. False, changing nothing,
     /// for a window that is not a canvas.
     set-capture-keys: func(capture: bool) -> bool;
+    /// For a canvas window that is not a popup (desktop 0.43.0, ADR 0172): on, its contents fill the whole
+    /// screen while it has the keyboard, over its own furniture, the other windows and the icon bar; off, it is again
+    /// as it was, where it was. A canvas that follows its window's size hears window-resized both times; one shown
+    /// scaled to fit (set-fit) keeps its size and is scaled to the screen, and set-size changes the canvas alone
+    /// meanwhile. What set-size, set-fit, set-fit-shape and set-density change meanwhile is undone at the end.
+    /// The user always has a way out that the owner cannot take away or hide: Escape held for a second, or the
+    /// mark in the screen's top left corner, which the desktop draws and which says whose window it is. The owner then
+    /// hears full-screen-ended, and until the user next presses a button or a key in the window each further call is
+    /// answered with that event again. So is a call by a program held to a confinement that is not an answer to a press or a key
+    /// of the user's in the window. While another window has the keyboard, the screen is the desktop's as ever, and is
+    /// filled again when this one has it. True if the desktop was asked; false, changing nothing, for any other window.
+    set-full-screen: func(on: bool) -> bool;
     /// For a canvas window: the pointer's shape over it, a CSS cursor name ("crosshair", "text",
     /// "grab", "ew-resize", ...); "" for the desktop's own, "none" to hide it.
     set-pointer: func(shape: string);

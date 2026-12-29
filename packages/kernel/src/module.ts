@@ -241,6 +241,8 @@ export type DisplayEvent =
   | { type: "window-resized"; id: number; width: number; height: number }
   /** A canvas made with create-canvas-with is now with its contents here (desktop pixels), after opening or a move. */
   | { type: "window-moved"; id: number; x: number; y: number }
+  /** A canvas that filled the screen (or asked to) does not: the user's doing, or it was not let (desktop 0.43.0). */
+  | { type: "full-screen-ended"; id: number }
   /** What is seen of a canvas's work area now starts at (x, y) (desktop 0.25.0). */
   | { type: "window-scrolled"; id: number; x: number; y: number }
   /** OK in a save box, with what its name field held. */

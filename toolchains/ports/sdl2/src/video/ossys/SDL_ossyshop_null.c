@@ -268,6 +268,7 @@ const OSSYS_Hop OSSYS_hop_null = {
     NULL, /* (no pointer to give a look) */
     NULL, /* (nor to lock) */
     NULL, /* (one pixel to a point) */
+    NULL, /* (no screen to fill) */
 };
 
 #endif /* SDL_VIDEO_DRIVER_OSSYS */

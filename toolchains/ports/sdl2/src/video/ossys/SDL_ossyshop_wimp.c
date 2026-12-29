@@ -57,6 +57,13 @@
   F12, Ctrl-F2, Ctrl-Alt-Left and -Right go to the program; the window switcher and Shift-Ctrl-F12
   stay the desktop's), as a whole emulated machine wants. Without it, nothing changes.
 
+  Full screen. The window's contents fill the screen (window.set-full-screen, desktop 0.43.0, ADR
+  0172): with SDL's desktop form the canvas takes the screen's size, which comes as a resize; with
+  a display mode it is the mode's size, scaled to the screen by the desktop. The desktop keeps the
+  window as it was and gives it back. The user can always leave (Escape held for a second, or the
+  desktop's mark in the corner), and the program is then taken out of SDL's full screen as if it
+  had asked. While another window has the keyboard the window is a window, and a resize says so.
+
   The clipboard, titles, sizes, closing (asked first, as SDL expects) and focus are real. Files
   dropped on a window (the Wimp's item-drop, from a Filer viewer) become SDL_DROPFILE, one a path;
   a program may show the desktop's menu (SDL_ossys.h), whose choice comes back as an SDL event.
@@ -118,6 +125,10 @@ struct OSSYS_HopSurface
     SDL_Rect where;    /* where in the window, in points, the picture stands */
     SDL_bool unpaced;  /* its presents never wait for the screen (SDL_OSSYS_PACE=0) */
     SDL_bool locked;   /* the pointer is locked to it */
+    SDL_bool hint_fit; /* SDL_OSSYS_FIT: fitted whenever it does not fill the screen */
+    SDL_bool full;     /* it fills the screen, or is to when its window opens */
+    int mode_w, mode_h; /* at this size, scaled (0: the screen's own) */
+    int back_w, back_h; /* and its size before, in points */
     int last_x, last_y;
     OSSYS_HopSurface *next;
 };
@@ -290,6 +301,41 @@ static OSSYS_HopSurface *wimp_surface_create(const char *title, int w, int h, SD
     return s;
 }
 
+static OSSYS_HopEvent *push(OSSYS_HopEventKind kind, Uint32 surface);
+
+/* An open window made to fill the screen, as s->full and the mode say. What the window is besides is kept by the desktop. */
+static void fill_screen(OSSYS_HopSurface *s)
+{
+    bool ok = false;
+    if (ossys_desktop_window_set_full_screen(s->window, true, &ok) != 0 || !ok) {
+        push(OSSYS_HOP_FULLSCREEN_ENDED, s->id);
+        return;
+    }
+    if (s->picture) {
+        return; /* (a picture is scaled to whatever its window is) */
+    }
+    if (s->mode_w > 0) {
+        /* (The canvas is SDL's framebuffer, a high-density window's too, whose positions are still made points here.) */
+        if (s->density > 1) {
+            ossys_desktop_window_set_density(s->window, 1, NULL);
+        }
+        s->fit = ossys_desktop_window_set_fit(s->window, true, &ok) == 0 && ok;
+        s->w = s->mode_w;
+        s->h = s->mode_h;
+        ossys_desktop_window_set_size(s->window, (uint32_t)pixels_of(s, s->w), (uint32_t)pixels_of(s, s->h));
+        /* (A low resolution keeps its sharp pixels, as set-fit has them.) */
+        ossys_desktop_window_set_fit_shape(s->window, 0, 0, pixels_of(s, s->h) >= 480, &ok);
+        return;
+    }
+    if (s->fit) {
+        ossys_desktop_window_set_fit(s->window, false, &ok);
+        s->fit = SDL_FALSE;
+    }
+    if (s->density > 1) {
+        ossys_desktop_window_set_density(s->window, s->density, NULL);
+    }
+}
+
 /* Opens the desktop's window for a surface, as the program has set it out so far. 0, or -1 with SDL_SetError. */
 static int open_window(OSSYS_HopSurface *s)
 {
@@ -297,7 +343,7 @@ static int open_window(OSSYS_HopSurface *s)
     if (s->window || s->gone) {
         return 0;
     }
-    if (ossys_desktop_wimp_create_canvas(wimp, s->title ? s->title : "", (uint32_t)s->w, (uint32_t)s->h, &s->window, &error) != 0) {
+    if (ossys_desktop_wimp_create_canvas(wimp, s->title ? s->title : "", (uint32_t)(s->full ? s->back_w : s->w), (uint32_t)(s->full ? s->back_h : s->h), &s->window, &error) != 0) {
         s->window = 0;
         return SDL_SetError("ossys: cannot make a window (%s)", ossys_error()[0] ? ossys_error() : ossys_desktop_error_name(error));
     }
@@ -307,7 +353,7 @@ static int open_window(OSSYS_HopSurface *s)
         ossys_desktop_window_set_density(s->window, s->density, NULL);
     } else if (SDL_GetHintBoolean("SDL_OSSYS_FIT", SDL_FALSE)) {
         bool fitted = false;
-        s->fit = ossys_desktop_window_set_fit(s->window, true, &fitted) == 0 && fitted;
+        s->fit = s->hint_fit = ossys_desktop_window_set_fit(s->window, true, &fitted) == 0 && fitted;
     }
     s->unpaced = !SDL_GetHintBoolean("SDL_OSSYS_PACE", SDL_TRUE);
     SDL_free(s->title);
@@ -325,6 +371,9 @@ static int open_window(OSSYS_HopSurface *s)
     if (s->want_lock) {
         ossys_desktop_window_lock_pointer(s->window, true);
         s->want_lock = SDL_FALSE;
+    }
+    if (s->full) {
+        fill_screen(s);
     }
     return 0;
 }
@@ -389,6 +438,9 @@ static int wimp_surface_present(OSSYS_HopSurface *s, const void *pixels, int w, 
         ossys_desktop_window_set_size(s->window, (uint32_t)pixels_of(s, s->w), (uint32_t)pixels_of(s, s->h));
         s->picture = SDL_FALSE;
         s->pw = s->ph = 0;
+        if (s->full) {
+            fill_screen(s);
+        }
     }
     /* SDL's framebuffer is a new size: a surface to match, shown in place of the old one. */
     if (s->pixels <= 0 || s->pw != w || s->ph != h) {
@@ -424,13 +476,60 @@ static int wimp_surface_present(OSSYS_HopSurface *s, const void *pixels, int w, 
 static void wimp_surface_resize(OSSYS_HopSurface *s, int w, int h)
 {
     if (!s->gone && (w != s->w || h != s->h)) {
-        /* (While it shows a picture, the canvas is the picture's size, not the window's.) */
-        if (s->window && !s->picture) {
+        /* (While it shows a picture, the canvas is the picture's size, not the window's; at the screen's size, that is the desktop's to give.) */
+        if (s->window && !s->picture && !(s->full && s->mode_w == 0)) {
             ossys_desktop_window_set_size(s->window, (uint32_t)pixels_of(s, w), (uint32_t)pixels_of(s, h));
         }
         s->w = w;
         s->h = h;
     }
+}
+
+static void wimp_surface_fullscreen(OSSYS_HopSurface *s, SDL_bool on, int w, int h)
+{
+    bool ok = false;
+    if (s->gone || (on ? s->full && s->mode_w == w && s->mode_h == h : !s->full)) {
+        return;
+    }
+    if (on) {
+        if (!s->full) {
+            s->back_w = s->w;
+            s->back_h = s->h;
+        }
+        s->full = SDL_TRUE;
+        s->mode_w = w;
+        s->mode_h = h;
+        if (s->window) {
+            fill_screen(s);
+        }
+        return;
+    }
+    s->full = SDL_FALSE;
+    s->mode_w = s->mode_h = 0;
+    s->w = s->back_w;
+    s->h = s->back_h;
+    if (s->window) {
+        /* The desktop puts the window back. What it shows is what it showed when it opened: a picture is set out again by the next. */
+        ossys_desktop_window_set_full_screen(s->window, false, &ok);
+        if (s->own_density > 1) {
+            s->density = s->own_density;
+            s->own_density = 0;
+        }
+        if (s->picture) {
+            s->picture = SDL_FALSE;
+            s->pw = s->ph = 0;
+        }
+        s->own_fit = SDL_FALSE;
+        s->fit = s->hint_fit;
+        ossys_desktop_window_set_fit_shape(s->window, 0, 0, false, &ok);
+        ossys_desktop_window_set_fit(s->window, s->fit ? true : false, &ok);
+        if (s->density > 1) {
+            ossys_desktop_window_set_density(s->window, s->density, NULL);
+        }
+        ossys_desktop_window_set_fixed(s->window, !s->resizable && !s->fit);
+    }
+    /* (The program gave it another size meanwhile.) */
+    wimp_surface_resize(s, w, h);
 }
 
 static void wimp_surface_set_title(OSSYS_HopSurface *s, const char *title)
@@ -645,7 +744,14 @@ static void translate(const ossys_desktop_input_event_t *in)
     case OSSYS_DESKTOP_EVENT_KIND_POINTER_LOCK:
         s->locked = we->text && SDL_strcmp(we->text, "on") == 0 ? SDL_TRUE : SDL_FALSE;
         break;
+    case OSSYS_DESKTOP_EVENT_KIND_FULL_SCREEN_ENDED:
+        push(OSSYS_HOP_FULLSCREEN_ENDED, s->id);
+        break;
     case OSSYS_DESKTOP_EVENT_KIND_WINDOW_RESIZED:
+        /* (Scaled to fit, its size is the program's: this is from before it was.) */
+        if (s->fit) {
+            break;
+        }
         s->w = s->density > 1 ? (int)(we->x / (double)s->density + 0.5) : we->x;
         s->h = s->density > 1 ? (int)(we->y / (double)s->density + 0.5) : we->y;
         if ((e = push(OSSYS_HOP_RESIZED, s->id)) != NULL) {
@@ -977,6 +1083,7 @@ const OSSYS_Hop OSSYS_hop_wimp = {
     wimp_cursor_set,
     wimp_relative_mode,
     wimp_density,
+    wimp_surface_fullscreen,
 };
 
 #endif /* SDL_VIDEO_DRIVER_OSSYS */

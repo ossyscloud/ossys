@@ -140,6 +140,73 @@ test("Mechanism runs from /apps/Games: the first puzzle, its solution placed fro
   await expect(win.locator(".title")).toHaveText("Mechanism: 1. Down the slope (solved!)", { timeout: 30_000 });
 });
 
+// Full screen (ADR 0172): the window's contents over everything, by both of SDL's forms, and the window as it was afterwards;
+// the user's ways out; the desktop back while another window has the keyboard. `confined`: the same program as the page would
+// have it if the kernel confined it, which has the screen only for a press in its window.
+for (const confined of [false, true]) test(`SDL 2: full screen${confined ? ", a confined program" : ""}`, async ({ page }) => {
+  test.setTimeout(120_000);
+  // (The Wimp's word on the owner, changed on its way to the page.)
+  if (confined) await page.addInitScript(() => {
+    const hears = Object.getOwnPropertyDescriptor(Worker.prototype, "onmessage")!;
+    Object.defineProperty(Worker.prototype, "onmessage", { ...hears, set(this: Worker, f: (e: MessageEvent) => void) {
+      hears.set!.call(this, f && ((e: MessageEvent) => { if (e.data?.command?.type === "window-owner" && e.data.command.task === "sdl2-show") e.data.command.confined = true; f(e); }));
+    } });
+  });
+  await boot(page);
+  const term = await openTerminal(page);
+  await sh(page, term, "/bin/posix/sdl2-show -f > /tmp/full.log 2>&1 &");
+  const win = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator('.title:text-is("SDL helpers")') }), canvas = win.locator("canvas");
+  const mark = page.locator("#desktop > ossys-owner"), bar = page.locator("#iconbar");
+  const size = () => canvas.evaluate((c) => `${(c as HTMLCanvasElement).width}x${(c as HTMLCanvasElement).height}`);
+  const { width, height } = page.viewportSize()!, whole = { x: 0, y: 0, width, height };
+  // Started in full screen: at once, or for a confined program not.
+  if (!confined) {
+    await expect(win).toHaveClass(/full-screen/, { timeout: 30_000 });
+    await expect.poll(size).toBe(`${width}x${height}`);
+    await page.keyboard.press("f");
+  }
+  await expect.poll(size, { timeout: 30_000 }).toBe("160x80");
+  await expect(mark).toHaveCount(0);
+  await expect(bar).toBeVisible();
+  const was = await win.boundingBox();
+  // At the screen's size, over the icon bar, the picture drawn at that size; out by the program.
+  await page.keyboard.press("f");
+  await expect.poll(size).toBe(`${width}x${height}`);
+  expect(await canvas.boundingBox()).toEqual(whole);
+  await expect(bar).toBeHidden();
+  await expect(mark).toHaveAttribute("aria-label", confined ? /^sdl2-show, confined, fills the screen\. Hold Esc/ : /^sdl2-show, a program of yours, fills the screen\. Hold Esc/);
+  await expect.poll(() => canvas.evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(), { x: width - 5, y: height - 5 })).toBe("0,0,128");
+  await page.keyboard.press("f");
+  await expect.poll(size).toBe("160x80");
+  expect(await win.boundingBox()).toEqual(was);
+  // In a mode of 640 by 480: scaled to the screen, its shape kept. Out by Escape held, and not in again before a press.
+  await page.keyboard.press("g");
+  await expect.poll(size).toBe("640x480");
+  await expect.poll(async () => Math.round((await canvas.boundingBox())!.width)).toBe(Math.round(height * 4 / 3));
+  await page.keyboard.down("Escape");
+  await expect(win).not.toHaveClass(/full-screen/, { timeout: 5000 });
+  await page.keyboard.up("Escape");
+  await expect.poll(size).toBe("160x80");
+  expect(await win.boundingBox()).toEqual(was);
+  // Another window with the keyboard: the desktop as ever, and the screen filled again after. Out by the mark.
+  await page.keyboard.press("f");
+  await expect(bar).toBeHidden();
+  await page.keyboard.press("Control+Backquote");
+  await expect(bar).toBeVisible();
+  await expect(mark).toHaveCount(0);
+  expect(await win.boundingBox()).toEqual(was);
+  await expect.poll(size).toBe("160x80");
+  await page.keyboard.press("Control+Backquote");
+  await expect.poll(size).toBe(`${width}x${height}`);
+  await page.mouse.click(10, 10);
+  await expect.poll(size).toBe("160x80");
+  expect(await win.boundingBox()).toEqual(was);
+  await win.locator(".close").click();
+  await expect(win).toHaveCount(0);
+  await term.locator(".titlebar .title").click();
+  await expect.poll(() => sh(page, term, "tail -n 2 /tmp/full.log")).toContain("PASS");
+});
+
 // SDL 3 (toolchains/ports/sdl3): /bin/posix/sdl3-show (its test/show.c), entered by SDL's main callbacks, says each event it is
 // given. By the software renderer: keys, text, the mouse and wheel, the clipboard, a pointer, the window's size by the program and by the
 // user, full screen, relative mode, a tone; then by the OpenGL ES one, where the browser has WebGL 2. Closed, each leaves nothing running.
@@ -187,7 +254,7 @@ test("SDL 3: a window, both renderers, keys, text, the mouse, sizes, a tone, and
       await page.keyboard.press("r");
       await expect.poll(locked).toBe("");
       await page.keyboard.press("f");
-      await expect.poll(size).not.toBe("160x120");
+      await expect.poll(size).toBe(`${page.viewportSize()!.width}x${page.viewportSize()!.height}`);
       await page.keyboard.press("f");
       await expect.poll(size).toBe("160x120");
       // A message box is one of the desktop's own.

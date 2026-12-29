@@ -137,8 +137,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.48.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.42.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.49.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.43.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -502,6 +502,12 @@ export default {
       setCaptureKeys(capture: boolean): boolean {
         if (!this.open || this.kind !== "canvas") return false;
         screen({ type: "window-keys", id: this.number, capture });
+        return true;
+      }
+      /** A canvas that fills the screen (desktop 0.43.0, ADR 0172): the page decides, and says when it ends. */
+      setFullScreen(on: boolean): boolean {
+        if (!this.open || this.kind !== "canvas" || this.popup) return false;
+        screen({ type: "window-full-screen", id: this.number, on });
         return true;
       }
       setPointer(shape: string) { if (this.open && this.kind === "canvas") display?.send({ type: "window-pointer", id: this.number, shape }); }
@@ -1325,6 +1331,8 @@ export default {
           if (win.managed) post(win.owner, event("window-moved", e.id, { x: e.x, y: e.y }));
         } else if (e.type === "window-resized") {
           post(win.owner, event("window-resized", e.id, { x: e.width, y: e.height }));
+        } else if (e.type === "full-screen-ended") {
+          post(win.owner, event("full-screen-ended", e.id));
         } else if (e.type === "window-scrolled") {
           // (A program slow to collect them gets the latest, not a backlog.)
           const q = queue(win.owner), last = q.events.at(-1);
@@ -2109,7 +2117,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.42.0": {
+        "ossys:desktop/wimp@0.43.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)

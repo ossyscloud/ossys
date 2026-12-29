@@ -268,6 +268,10 @@ static void handle(SDL_VideoDevice *_this, const OSSYS_HopEvent *e)
     case OSSYS_HOP_SHOWN:
         SDL_SendWindowEvent(window, SDL_EVENT_WINDOW_RESTORED, 0, 0);
         break;
+    case OSSYS_HOP_FULLSCREEN_ENDED:
+        /* The user left full screen (or the desktop would not give it): as if the program had. It hears the resize. */
+        SDL_SetWindowFullscreen(window, false);
+        break;
     case OSSYS_HOP_CLOSED: {
         /* The desktop closed it: it is hidden now (showing it again makes another), and the program is asked to close it. */
         SDL_WindowData *data = window->internal;

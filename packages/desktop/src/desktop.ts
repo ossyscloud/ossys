@@ -16,6 +16,7 @@ import { element } from "./dom.ts";
 import { startDocument } from "./trusted/frame.ts";
 import { BACKDROPS_DIR, BASE_THEME_DIR, backdropNames, CLASSIC_THEME, filesIn, iconsetDir, MAX_KEPT, MAX_SUPPLY, pack, pictureType, readIconset, readTheme, themeDir, unpack, type Files, type Picture, type Theme, type ThemeFacts } from "./look.ts";
 import { cleanThemeCss, kindOfSprite } from "./theme.ts";
+import { FullScreen } from "./full-screen.ts";
 import { drawOwner, marksSurvive, ownerHost, ownerWords, type Owner } from "./owner-mark.ts";
 import { posixZone } from "./zones.ts";
 import { HostFiles } from "./host.ts";
@@ -375,6 +376,9 @@ function menuFits(inside: HTMLElement): void {
 /** What the page does not keep of a window or icon for a resume: what adds to what is there, or passes. */
 const UNRECORDED = new Set(["text-insert", "text-undo", "text-select", "terminal-output", "terminal-paste", "terminal-clear", "terminal-style", "window-select", "window-act",
   "window-raise", "document-find", "window-draw", "applet-draw", "pointer-grab", "pointer-lock", "surface-attach", "window-group", "window-workspace", "window-thawed", "icon-thawed", "canvas-drag"]);
+
+/** What says how a canvas is shown, which is one thing in its window and another filling the screen (full-screen.ts). */
+const CANVAS_SHAPE = new Set(["window-size", "window-fit", "window-fit-shape", "window-density"]);
 
 const SESSION_WORDS = ["system.suspend", "system.suspend-state", "system.suspended", "system.resume-layout", "system.exact-sessions", "system.sessions-kept"];
 
@@ -987,9 +991,33 @@ export class Desktop {
     }).catch((e: unknown) => console.warn("the desktop under a finger:", e));
   }
 
+  /** The window that fills the screen, if any (set-full-screen, desktop 0.43.0, ADR 0172). */
+  readonly #full: FullScreen;
+  /** Its canvas's size, density and scaling to fit, as they are to be when it no longer does. */
+  #keepCanvas(id: number): () => void {
+    const win = this.#open.get(id)!, canvas = win.content.querySelector("canvas")!;
+    // (A window never resized is as large as its canvas: it is given that size, for the canvas is to be another.)
+    const { width, height } = getComputedStyle(win.content);
+    if (win.content.style.width === "" && parseFloat(width) > 0) Object.assign(win.content.style, { width, height });
+    const was = { density: win.density, fit: win.fit, smooth: win.el.classList.contains("smooth"), w: canvas.width, h: canvas.height };
+    return () => {
+      if (this.#open.get(id) !== win) return;
+      win.density = was.density;
+      win.fit = was.fit;
+      win.el.classList.toggle("fit", was.fit !== undefined);
+      win.el.classList.toggle("smooth", was.smooth);
+      if (was.fit) this.#canvasSize(id, canvas, was.fit.w, was.fit.h);
+      else canvas.style.margin = canvas.style.width = canvas.style.height = "";
+    };
+  }
+
   constructor(root: HTMLElement, send: (event: DisplayEvent) => void) {
     this.#send = send;
     this.#root = root;
+    this.#full = new FullScreen({
+      root, focused: () => this.#focused, window: (id) => this.#open.get(id)?.el, owner: (id) => this.#owners.get(id)?.owner ?? null,
+      resized: (id) => { const seen = (this.#open.get(id)?.content.clientWidth ?? 0) > 0; if (seen) this.#resizers.get(id)?.(); return seen; }, ended: (id) => this.#send({ type: "full-screen-ended", id }), keep: (id) => this.#keepCanvas(id), touched: () => this.touched,
+    });
     this.#notices = new Notices(root);
     // The browser's own menu never shows on the desktop: the menu button gives the desktop's menu where
     // there is one (handlers on the elements run first), and nothing anywhere else (title bars, scroll
@@ -1250,6 +1278,8 @@ export class Desktop {
   #record(command: DisplayCommand): void {
     const id = (command as { id?: unknown }).id;
     if (typeof id !== "number" || UNRECORDED.has(command.type)) return;
+    // (What a canvas is made while it fills the screen is undone when it no longer does, and it does not at a resume.)
+    if (this.#full.holds(id) && CANVAS_SHAPE.has(command.type)) return;
     if (command.type === "window-close" || command.type === "icon-remove") { this.#records.delete(id); return; }
     let r = this.#records.get(id);
     if (!r) this.#records.set(id, (r = new Map()));
@@ -1289,6 +1319,8 @@ export class Desktop {
       // (A pointer's picture comes as numbers; one kept by an earlier build, as the object JSON made of its bytes, is read as that.)
       if (c.type === "window-pointer-image") { const rgba = c.rgba as unknown; c = { ...c, rgba: Uint8Array.from(Array.isArray(rgba) ? rgba as number[] : Object.values(rgba ?? {}) as number[]) }; }
       // (One that will not do is passed over: the window is still put where it was, with what it held.)
+      // (A window that filled the screen comes back as the window it was, and its program is told.)
+      if ((c as ScreenCommand).type === "window-full-screen") { if ((c as { on?: boolean }).on) this.#full.none(id); continue; }
       try { this.#handleCommand(c); this.#record(c); } catch (e) { console.warn(`resume: window ${id}: ${c.type} not made again (${String(e)})`); }
     }
     const win = window ? this.#open.get(id) : undefined;
@@ -1363,6 +1395,7 @@ export class Desktop {
   /** How the windows named were laid out, as a suspended session keeps it (their order is the Wimp's: the order they were made). */
   #laidOut(list: { id: number; task: string; kind: string; shell: boolean }[]): LaidOut[] {
     // (The one of them that had the keyboard last: Suspend...'s own form has had it since.)
+    this.#full.pause();
     const listed = new Set(list.map((w) => w.id)), keyboard = this.#recent.find((id) => listed.has(id));
     return list.flatMap(({ id, task, kind, shell }) => {
       const win = this.#open.get(id);
@@ -1474,6 +1507,8 @@ export class Desktop {
       this.#listening = true;
       this.#themeChanged();
     }
+    // (Meant for the screen, which the window no longer fills: its owner is yet to hear.)
+    if (CANVAS_SHAPE.has(command.type) && this.#full.over((command as { id: number }).id)) return;
     switch (command.type) {
       case "window-open":
         if (command.kind === "terminal") return this.#openTerminal(command.id, command.title, command.cols, command.rows, command.lazy === true, command.screen);
@@ -1688,6 +1723,8 @@ export class Desktop {
         const win = this.#open.get(command.id);
         if (!win) return;
         if (win.fit) return this.#fitSize(command.id, win, command.width, command.height);
+        // (While it is the screen's size, and to be the size it was, its owner's say changes nothing.)
+        if (this.#full.asked(command.id)) return;
         win.content.style.width = `${command.width / (win.density ?? 1)}px`;
         win.content.style.height = `${command.height / (win.density ?? 1)}px`;
         // (Held to the least width its furniture needs: the owner then hears the size it got.)
@@ -1798,6 +1835,11 @@ export class Desktop {
       }
       // (Desktop 0.38.0, ADR 0125: a canvas that takes the desktop's keys while it has the keyboard.)
       case "window-keys": return this.#live.get(command.id)?.captureKeys(command.capture);
+      case "window-full-screen": {
+        const el = this.#open.get(command.id)?.el;
+        if (el?.dataset.kind === "canvas" && !el.classList.contains("popup")) this.#full.set(command.id, command.on);
+        return;
+      }
       case "window-owner": return this.#setOwner(command.id, { task: command.task, personality: command.personality, confined: command.confined, system: command.system, secret: command.secret }, command.who);
       case "menu-from": this.#menuFrom = command.who; return;
       case "window-fit": {
@@ -2883,6 +2925,7 @@ export class Desktop {
       if (!marks.ring) { marks.ring = ownerHost("ring"); win?.el.append(marks.ring); }
     } else if (marks.ring) { marks.ring.remove(); delete marks.ring; }
     this.#placeMarks(id);
+    this.#full.redraw(id);
     this.#holdSecret();
     if (this.#switch?.el) this.#drawSwitcher();
   }
@@ -3076,16 +3119,9 @@ export class Desktop {
     const canvas = win.content.querySelector("canvas")!;
     const shape = win.fit?.shape;
     win.fit = { w, h, shape };
-    if (canvas.width !== w || canvas.height !== h) {
-      const kept = document.createElement("canvas");
-      kept.width = canvas.width;
-      kept.height = canvas.height;
-      kept.getContext("2d")!.drawImage(canvas, 0, 0);
-      canvas.width = w;
-      canvas.height = h;
-      canvas.getContext("2d")!.drawImage(kept, 0, 0);
-      this.#live.get(id)?.resized();
-    }
+    this.#canvasSize(id, canvas, w, h);
+    // (Filling the screen, the picture is scaled to that.)
+    if (this.#full.asked(id)) return this.#resizers.get(id)?.();
     // (With a shape of its own, the picture has new pixels and the window stays as the user has it.)
     if (shape) return;
     const roomW = this.#windows.clientWidth, roomH = this.#windows.clientHeight;
@@ -3097,6 +3133,19 @@ export class Desktop {
     if (roomW > 0 && win.el.offsetLeft + win.el.offsetWidth > roomW) win.el.style.left = `${Math.max(0, roomW - win.el.offsetWidth)}px`;
     this.#resizers.get(id)?.();
     this.#changed(id);
+  }
+
+  /** Gives a canvas a size in its own pixels, keeping what was drawn. */
+  #canvasSize(id: number, canvas: HTMLCanvasElement, w: number, h: number): void {
+    if (canvas.width === w && canvas.height === h) return;
+    const kept = document.createElement("canvas");
+    kept.width = canvas.width;
+    kept.height = canvas.height;
+    kept.getContext("2d")!.drawImage(canvas, 0, 0);
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext("2d")!.drawImage(kept, 0, 0);
+    this.#live.get(id)?.resized();
   }
 
   /** The screen's pixels to each of a canvas's own: its size on the screen over its size (the desktop's magnification, its density, or the fit). */
@@ -5093,6 +5142,7 @@ export class Desktop {
   #join(id: number, withId: number, at?: number): void {
     const win = this.#open.get(id), lead = this.#open.get(withId);
     if (!win || !lead || id === withId || !this.#groupable(id) || !this.#groupable(withId)) return;
+    this.#full.pause();
     if (win.group && win.group === lead.group) return;
     if (win.group) this.#leave(id);
     let group = lead.group;
@@ -5125,6 +5175,7 @@ export class Desktop {
   #show(group: Group, id: number): void {
     const now = this.#open.get(id);
     if (!now || !group.members.includes(id)) return;
+    this.#full.pause();
     const before = group.active;
     const frame = before !== id && this.#open.has(before) ? this.#frameOf(group) : null;
     group.active = id;
@@ -5164,6 +5215,7 @@ export class Desktop {
     const win = this.#open.get(id);
     const group = win?.group;
     if (!win || !group) return;
+    this.#full.pause();
     const focused = this.#focused === id;
     const i = group.members.indexOf(id);
     if (group.active === id) this.#show(group, group.members[i + 1] ?? group.members[i - 1]!);
@@ -5335,6 +5387,7 @@ export class Desktop {
       if (this.#focused !== null) this.#open.get(this.#focused)?.terminal?.blur();
       if (this.#focused !== null) this.#changed(this.#focused);
       this.#focused = id;
+      this.#full.settle();
       if (id !== null) this.#send({ type: "window-focus", id });
       this.#touch?.focusMoved();
       // (Most recently given the keyboard first: the window switcher's order.)
@@ -5346,6 +5399,7 @@ export class Desktop {
     }
     const win = id === null ? null : this.#open.get(id);
     if (!win) return;
+    this.#full.settle();
     if (raise) {
       win.el.style.zIndex = String(++this.#top);
       this.#raiseTransients(id!);
@@ -5390,6 +5444,7 @@ export class Desktop {
     this.#windows.querySelector(`.iconised[data-iconised="${id}"]`)?.remove();
     const had = this.#focused === id;
     if (had) { this.#focused = null; this.#touch?.focusMoved(); }
+    this.#full.closed(id);
     const recent = this.#recent.indexOf(id);
     if (recent >= 0) this.#recent.splice(recent, 1);
     // (A save or question box gives the keyboard back to the window that had it before, where that is: the keys go on there.)
@@ -5494,12 +5549,12 @@ export class Desktop {
     this.#reportSoon = false;
     for (const id of this.#dirty) {
       const win = this.#open.get(id);
-      if (this.#managed.has(id)) this.#reportMove(id);
+      if (this.#managed.has(id) && !this.#full.fills(id)) this.#reportMove(id);
       if (!win || win.el.dataset.kind === "pinboard") continue;
       // A frame of tabs is where its tab in front is (a window off the screen measures nothing: its last size is kept).
       const leadId = win.group?.active ?? id;
       const el = this.#open.get(leadId)?.el ?? win.el;
-      if (el.offsetWidth > 0) this.#sizes.set(leadId, { w: el.offsetWidth, h: el.offsetHeight });
+      if (el.offsetWidth > 0 && !this.#full.fills(leadId)) this.#sizes.set(leadId, { w: el.offsetWidth, h: el.offsetHeight });
       const size = this.#sizes.get(leadId) ?? { w: 0, h: 0 };
       const state: DisplayEvent = {
         type: "window-state", id, shown: !win.el.hidden || win.iconised === true || !!win.group, workspace: Number(el.dataset.workspace ?? 0),
