@@ -166,7 +166,8 @@ export class Notices {
     const stay = n.timeout || STAY_MS[n.urgency] || 0;
     if (stay) box.dataset.stay = String(stay);
     this.#corner.append(box);
-    if (document.visibilityState === "visible") this.#time(box);
+    // (A critical one has no time: it stays until it is clicked.)
+    if (stay && document.visibilityState === "visible") this.#time(box);
   }
 
   #time(box: HTMLElement): void {

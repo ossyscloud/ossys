@@ -4,11 +4,13 @@
 import { element } from "./dom.ts";
 
 /** A key of the row, by the name a KeyboardEvent has for it, and what is written on it. */
-export type RowKey = "Escape" | "Tab" | "Control" | "ArrowLeft" | "ArrowDown" | "ArrowUp" | "ArrowRight";
+export type RowKey = "Escape" | "Tab" | "Control" | "ArrowLeft" | "ArrowDown" | "ArrowUp" | "ArrowRight" | "|" | "/" | "-";
 const KEYS: readonly [key: RowKey, text: string, label: string][] = [
   ["Escape", "Esc", "Escape"], ["Tab", "Tab", "Tab"], ["Control", "Ctrl", "Control"],
   ["ArrowLeft", "\u2190", "Left"], ["ArrowDown", "\u2193", "Down"], ["ArrowUp", "\u2191", "Up"], ["ArrowRight", "\u2192", "Right"],
 ];
+/** What a phone's keyboard has only on a second page, and a shell wants often: at the end of the row, where it is wide enough. */
+const MORE: typeof KEYS = [["|", "|", "Bar"], ["/", "/", "Slash"], ["-", "-", "Minus"]];
 /** A key held goes on after this long, and then this often, in milliseconds. */
 const REPEAT_AFTER_MS = 450, REPEAT_MS = 60;
 
@@ -16,6 +18,7 @@ const REPEAT_AFTER_MS = 450, REPEAT_MS = 60;
 export function keyBytes(key: RowKey, ctrl = false, application = false): string {
   if (key === "Escape") return "\x1b";
   if (key === "Tab") return "\t";
+  if (key.length === 1) return key;
   const arrow = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D" }[key as string];
   if (!arrow) return "";
   return ctrl ? `\x1b[1;5${arrow}` : application ? `\x1bO${arrow}` : `\x1b[${arrow}`;
@@ -60,7 +63,7 @@ export class KeyRow {
   constructor(press: (key: RowKey, ctrl: boolean) => void, hold: (held: boolean) => void) {
     this.#hear = hold;
     this.el = element("div", "", { id: "keyrow", role: "toolbar", "aria-label": "Keys" },
-      ...KEYS.map(([key, text, label]) => element("button", "", { type: "button", "data-key": key, "aria-label": label, tabindex: "-1" }, text)));
+      ...[...KEYS, ...MORE].map(([key, text, label]) => element("button", "", { type: "button", "data-key": key, "aria-label": label, tabindex: "-1" }, text)));
     this.#ctrl = this.el.querySelector<HTMLElement>('[data-key="Control"]')!;
     this.el.addEventListener("pointerdown", (event) => {
       // (The focus stays where it is, or the on-screen keyboard would go.)
@@ -78,6 +81,10 @@ export class KeyRow {
     this.el.addEventListener("mousedown", (event) => event.preventDefault());
     for (const type of ["pointerup", "pointercancel", "pointerleave"]) this.el.addEventListener(type, () => this.#stop());
   }
+
+  /** How many keys there are, those of a second page too; and whether those are shown. */
+  readonly count = KEYS.length + MORE.length;
+  more(on: boolean): void { for (const [key] of MORE) this.el.querySelector<HTMLElement>(`[data-key="${key}"]`)!.hidden = !on; }
 
   /** Whether Ctrl is held for the next key. */
   get ctrl(): boolean { return this.#held !== ""; }

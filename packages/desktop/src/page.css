@@ -672,6 +672,14 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 #desktop[data-touch] .menu-panel .entry { min-height: 40px; box-sizing: border-box; align-items: center; }
 #desktop[data-touch] .menu-title { line-height: 32px; }
 #desktop[data-touch] .menu-panel input { min-height: 36px; box-sizing: border-box; }
+/* What is small keeps its look and takes presses a little way round it. The bars only where a finger's drag does not scroll
+   (a drawn window): elsewhere a finger at the edge is scrolling. */
+#desktop[data-touch] :is(.gadget > button, .form-body button, .buttons button, .toolbar button, .save-name button, .bumped button, .tab-close) { position: relative; }
+#desktop[data-touch] :is(.gadget > button, .form-body button, .buttons button, .toolbar button, .save-name button)::after { content: ""; position: absolute; inset: -8px -2px; }
+#desktop[data-touch] :is(.tab-close, .bumped button)::after { content: ""; position: absolute; inset: -10px -4px; }
+#desktop[data-touch] .form-body:not(.placed) .control:has(> input:is([type="checkbox"], [type="radio"])), #desktop[data-touch] .form-body:not(.placed) fieldset.control label { min-height: 32px; }
+#desktop[data-touch] .window[data-kind="canvas"] .vbar :is(.slider, .arrow)::after { content: ""; position: absolute; inset: 0 0 0 -20px; }
+#desktop[data-touch] .window[data-kind="canvas"] .hbar :is(.slider, .arrow)::after { content: ""; position: absolute; inset: -20px 0 0 0; }
 /* A terminal is scrolled by touch.ts. (Two fingers still zoom the page.) */
 #desktop[data-finger] .window[data-kind="terminal"] :is(.content, .xterm, .xterm-viewport, .xterm-scrollable-element, .xterm-screen) { touch-action: pinch-zoom; }
 /* The row of keys, above the icon bar, or above the on-screen keyboard, which takes the bar's place. (--seen: how much of
@@ -687,6 +695,9 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 #keyrow button { flex: 1; min-width: 0; padding: 0; border: 0; border-right: 1px solid var(--edge-colour); background: none; color: var(--bar-text, var(--text-colour)); font: 15px/1 var(--font, var(--desktop-font)), sans-serif; box-shadow: inset 1px 1px 0 var(--bevel-light), inset -1px -1px 0 var(--bevel-dark); }
 #keyrow button:active, #keyrow button[data-held="once"], #keyrow button[data-held="locked"] { background: var(--menu-highlight-bg); color: var(--menu-highlight-colour); }
 #keyrow button[data-held="locked"] { text-decoration: underline; }
+/* A press that has been held (gestures.ts): a ring to be seen round a finger. */
+#finger-held { position: absolute; z-index: 100001; width: 88px; height: 88px; margin: -44px 0 0 -44px; box-sizing: border-box; border: 3px solid var(--selection-bg); border-radius: 50%; box-shadow: 0 0 0 1px #fff, inset 0 0 0 1px #fff; pointer-events: none; }
+#finger-held[hidden] { display: none; }
 /* A phone: an ordinary window fills the room, over the place and size it keeps for when the rule ends. (Its contents' row
    is the one that takes what is left: after the title bar, a tab strip and a toolbar.) */
 #desktop[data-small] .window:not([data-kind="box"], [data-kind="save"], [data-kind="form"], .popup, .fixed, [data-transient]) {
@@ -706,13 +717,22 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 #desktop[data-small] .form-body:not(.placed) :is(.control, input[type="text"], input[type="password"]) { min-width: 0; }
 /* Close, the title, and the tool that shows the window switcher (at the other end from close): nowhere to go back or be
    iconised to, no size to toggle. */
-#desktop[data-small] .window > .titlebar :is(.back, .iconise, .toggle), #desktop[data-small] .window > .resize, #desktop:not([data-small]) .titlebar .windows,
+#desktop[data-small] .window > .titlebar :is(.back, .iconise, .toggle), #desktop[data-small] .window > .resize, #desktop:not([data-small]) .titlebar :is(.windows, .direct),
 #desktop[data-small] .window:is([data-kind="box"], [data-kind="save"], [data-kind="form"]) > .titlebar .windows { display: none; }
-#desktop[data-small] .titlebar .windows { flex: none; order: 1; border-right: 0; border-left: var(--tool-line); }
-#desktop[data-small] .titlebar:has(> .close[data-side="right"]) .windows { order: -1; border-left: 0; border-right: var(--tool-line); }
+#desktop[data-small] .titlebar :is(.windows, .direct) { flex: none; order: 1; border-right: 0; border-left: var(--tool-line); }
+#desktop[data-small] .titlebar:has(> .close[data-side="right"]) :is(.windows, .direct) { order: -1; border-left: 0; border-right: var(--tool-line); }
 .titlebar .windows::before { content: "\29c9"; font-size: 15px; }
+/* Direct touch: presses as they are, for a program with raw input. A dot in a ring, filled while it is on. */
+#desktop .titlebar button.direct[aria-pressed]::before { display: block; content: ""; width: 14px; height: 14px; box-sizing: border-box; margin: auto; border: 2px solid currentColor; border-radius: 50%; background: radial-gradient(currentColor 25%, transparent 30%); }
+#desktop .titlebar button.direct[aria-pressed="true"]::before { background: currentColor; }
 #desktop.tools .titlebar .windows::before { background-image: var(--tool-back); }
-/* The icon bar is scrolled sideways when it is full. */
+/* The icon bar is scrolled sideways when it is full (from an applet too); on a phone on its side, where height is short, it has no names. */
+#desktop[data-small] .applet canvas { touch-action: pan-x; }
+@media (max-height: 480px) {
+  #desktop[data-small] { --bar-height: 44px !important; --bar-icon-size: 30px !important; }
+  #desktop[data-small] #iconbar .icon { min-width: 0; padding: 0 9px; }
+  #desktop[data-small] #iconbar .icon > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 #desktop[data-small] #iconbar { overflow: auto hidden; scrollbar-width: none; }
 #desktop[data-small] #iconbar > * { flex-shrink: 0; }
 /* Bars: the one along the bottom only when there is something to it, and to the corner the resize icon had. */

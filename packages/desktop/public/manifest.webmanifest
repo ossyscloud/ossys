@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "OSSys",
+  "short_name": "OSSys",
+  "description": "An operating system in your browser",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#777777",
+  "theme_color": "#0a3d8f",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

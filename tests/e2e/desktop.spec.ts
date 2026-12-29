@@ -1574,12 +1574,17 @@ test("a tab lost while a checkpoint is written over the last leaves the last who
     // And one lost once all of it was stored, as its old session.json went: the new one is put in place and offered.
     dropbox.touch("/!Boot/snapshots/Mid/session.json.new", JSON.stringify({ format: 2, name: "Mid", time: Date.UTC(2026, 11, 14, 9, 30), tasks: [], resume: [] }));
     dropbox.touch("/!Boot/snapshots/Mid/files.new", "OSSYS-FILES 1\ne\n");
+    // Or with its files moved already and the old session.json still there (Dropbox is sent a delete after the moves): alike.
+    dropbox.touch("/!Boot/snapshots/Part/session.json", JSON.stringify({ format: 2, name: "Part", time: Date.UTC(2026, 11, 14, 9, 20), tasks: [], resume: [] }));
+    dropbox.touch("/!Boot/snapshots/Part/session.json.new", JSON.stringify({ format: 2, name: "Part", time: Date.UTC(2026, 11, 14, 9, 40), tasks: [], resume: [] }));
+    dropbox.touch("/!Boot/snapshots/Part/files", "OSSYS-FILES 1\ne\n");
     await page.reload();
     const chooser = page.locator("#sessions.chooser");
-    await expect(chooser.locator(".list li")).toHaveCount(2, { timeout: 60_000 });
+    await expect(chooser.locator(".list li")).toHaveCount(3, { timeout: 60_000 });
     await expect(chooser.locator(".list")).toContainText("T");
     await expect(chooser.locator(".list")).toContainText("Mid");
     await expect.poll(() => dropbox.text("/!Boot/snapshots/Mid/files") ?? null, { timeout: 30_000 }).toBe("OSSYS-FILES 1\ne\n");
+    await expect.poll(() => dropbox.text("/!Boot/snapshots/Part/session.json") ?? "", { timeout: 30_000 }).toContain(String(Date.UTC(2026, 11, 14, 9, 40)));
   } finally {
     server.close();
   }

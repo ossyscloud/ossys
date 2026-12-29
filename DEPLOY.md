@@ -67,7 +67,7 @@ source; `docs/ref/gate-interface.md`; `changelog.html` and `source.html` get `de
 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` in its place):
 
 ```
-Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' blob: https: wss: ws://localhost:* ws://127.0.0.1:*; frame-src blob: https:; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; report-uri /gate/csp-report
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' blob: https: wss: ws://localhost:* ws://127.0.0.1:*; frame-src blob: https:; manifest-src 'self'; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'; report-uri /gate/csp-report
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 ```

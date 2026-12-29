@@ -68,10 +68,13 @@
    Beside: a keeping writes each part that changed beside the last session's (files.new and session.json.new here,
    stored before going on; processes.new by the Wimp, before this program is asked), and only then puts them in place:
    the old session.json goes, files.new and processes.new take their places, the marker goes, and session.json.new
-   takes its own last. Until the old session.json goes, the last session is whole; once it has gone, the new one is,
-   beside it, and settle() puts it in place at the next keeping or listing. So a tab lost at any moment leaves one
-   session to resume, the last or the new. A keeping that changed only `processes` (an idle checkpoint's) puts it in
-   place alone. The cost: the moves (a request each to Dropbox; nothing more is written), and the old parts kept
+   takes its own last. session.json.new is written once every other part is stored, so while there is none the last
+   session is whole; once there is one the new session is, each of its parts beside or in its place already, and
+   settle() puts the rest in place at the next keeping or listing. (Whether the old session.json is still there says
+   nothing: to Dropbox a move goes at once and a delete a second later, so the parts moved first may be the new ones
+   beside the old session.json.) So a tab lost at any moment leaves one session to resume, the last or the new. A
+   keeping that changed only `processes`, or only the details, puts it in place alone; one that changed both writes
+   session.json too, as they name each other. The cost: the moves (a request each to Dropbox; nothing more is written), and the old parts kept
    until the new are stored. */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -832,23 +835,24 @@ static bool stands(const struct stat *was, const char *path) {
          st.st_mtim.tv_sec == was->st_mtim.tv_sec && st.st_mtim.tv_nsec == was->st_mtim.tv_nsec;
 }
 
-/* What a keeping stopped part way left in a session's directory dir (see "Beside" above): with no session.json but a
-   session.json.new, the new session was all stored, and is put in place; with a session.json, what this program wrote
-   beside it is left over and goes. processes.new is the Wimp's, written before a keeping asks this program, so it is
+/* What a keeping stopped part way left in a session's directory dir (see "Beside" above): with a session.json.new, whole,
+   the new session was all stored, and what is not yet in its place is put there; without, what this program wrote
+   beside session.json is left over and goes. processes.new is the Wimp's, written before a keeping asks this program, so it is
    left, but where the session names frozen processes and has none: the last step of a keeping that changed only them. */
 static void settle(const char *dir) {
   struct stat st;
   char *json = keepf("%s/session.json", dir), *next = keepf("%s/session.json" BESIDE, dir);
   char *files = keepf("%s/files", dir), *procs = keepf("%s/" PROCESSES, dir);
-  if (stat(json, &st) != 0) {
-    if (stat(next, &st) == 0) {
-      rename(text("%s" BESIDE, files), files);
-      rename(text("%s/" DETAILS BESIDE, dir), text("%s/" DETAILS, dir));
-      rename(text("%s" BESIDE, procs), procs);
-      unlink(text("%s/" TAKEN, dir));
-      if (rename(next, json) != 0) say("%s could not be put in place (%s)", json, strerror(errno));
-    }
-  } else {
+  char *stored = stat(next, &st) == 0 ? read_whole(next, JSON_MOST) : NULL;
+  bool all = stored && member(stored, "name");
+  free(stored);
+  if (all) {
+    rename(text("%s" BESIDE, files), files);
+    rename(text("%s/" DETAILS BESIDE, dir), text("%s/" DETAILS, dir));
+    rename(text("%s" BESIDE, procs), procs);
+    unlink(text("%s/" TAKEN, dir));
+    if (rename(next, json) != 0) say("%s could not be put in place (%s)", json, strerror(errno));
+  } else if (stat(json, &st) == 0) {
     unlink(next);
     unlink(text("%s" BESIDE, files));
     unlink(text("%s/" DETAILS BESIDE, dir));
@@ -924,6 +928,9 @@ static const char *keep_snapshot(const char *page) {
     if (wrong) { why = text("its files could not be kept: %s", wrong); unlink(files_next); }
   }
   bool written = false;
+  struct stat pst;
+  bool procs_next = !why && stat(text("%s" BESIDE, procs), &pst) == 0;
+  bool details_next = !why && stat(text("%s/" DETAILS BESIDE, dir), &pst) == 0;
   if (!why) {
     /* session.json: the page's, with the configuration, the volumes kept and what was left out. */
     struct buf b = { 0 };
@@ -935,7 +942,7 @@ static const char *keep_snapshot(const char *page) {
     if (unkept) buf_add(&b, ",\n \"files\": false");
     buf_addf(&b, ",\n \"left\": %u, \"unread\": %u\n}\n", w.left, w.unread);
     json_sum(b.data, jsum);
-    if (same && !memcmp(jsum, last.json, sizeof jsum)) say("the checkpoint '%s' is as it was last kept: its files and session.json are not written again", name);
+    if (same && !(procs_next && details_next) && !memcmp(jsum, last.json, sizeof jsum)) say("the checkpoint '%s' is as it was last kept: its files and session.json are not written again", name);
     else {
       int fd = open(json_next, O_WRONLY | O_CREAT | O_TRUNC, 0644);
       bool ok = fd >= 0 && write(fd, b.data, b.len) == (ssize_t)b.len && fsync(fd) == 0;
@@ -945,11 +952,8 @@ static const char *keep_snapshot(const char *page) {
     }
     free(b.data);
   }
-  /* All of it stored: put in place. Once the old session.json has gone the new session is the one kept, and settle()
-     finishes this if it stops (a session.json.new with nothing to replace). */
-  struct stat pst;
-  bool procs_next = !why && stat(text("%s" BESIDE, procs), &pst) == 0;
-  bool details_next = !why && stat(text("%s/" DETAILS BESIDE, dir), &pst) == 0;
+  /* All of it stored, session.json.new last: put in place. The new session is now the one kept, and settle() finishes
+     this if it stops. */
   if (written) {
     if (unlink(json) != 0 && errno != ENOENT) why = text("%s could not be replaced (%s)", json, strerror(errno));
     else {
@@ -962,7 +966,7 @@ static const char *keep_snapshot(const char *page) {
       if (!why && rename(json_next, json) != 0) why = text("%s could not be put in place (%s)", json, strerror(errno));
     }
   } else {
-    /* (A keeping that changed only the frozen processes or the details, or both: those put in place.) */
+    /* (A keeping that changed only the frozen processes, or only the details: put in place.) */
     if (!why && details_next && rename(text("%s/" DETAILS BESIDE, dir), text("%s/" DETAILS, dir)) != 0) why = text("%s/" DETAILS " could not be put in place (%s)", dir, strerror(errno));
     if (!why && procs_next && rename(text("%s" BESIDE, procs), procs) != 0) why = text("%s could not be put in place (%s)", procs, strerror(errno));
   }
@@ -1523,6 +1527,11 @@ static const char *checkpoint_name(void) {
   return *mine ? mine : CHECKPOINT_NAME;
 }
 static void checkpoint_due(void) { checkpoint(checkpoint_name()); }
+/* A phone has left OSSys, and may end it (the page says so, "system.away"): the same now, for a user who has chosen
+   checkpoints, timed or for this alone (EVERY_OPTION "away", which no timer is set for). */
+void session_away(void) {
+  if (!strcmp(option("system.away"), "on") && *option(EVERY_OPTION)) checkpoint_due();
+}
 /* `filer session checkpoint [<name>]`: the same, asked for by hand or by a scheduled task. */
 const char *session_checkpoint(const char *name) {
   if (name && (!*name || *name == '.' || strchr(name, '/') || strlen(name) > 100)) return "a session's name has no '/', does not start with '.', and is at most 100 bytes";
