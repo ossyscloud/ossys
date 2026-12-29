@@ -41,7 +41,7 @@
   },
   "ossys-games": {
     "repository": "https://github.com/ossyscloud/ossys-games",
-    "commit": "e2608e716e27f143b31940d275874124ae5f9d4b",
+    "commit": "a3278fb4eca784dd1fa8ff38f8bd86608405ca43",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
