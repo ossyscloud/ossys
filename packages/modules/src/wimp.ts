@@ -9,6 +9,7 @@ import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, ty
 import { readFile } from "./launch.ts";
 import { lend, reachOf, splitAbsolute } from "./fileswitch.ts";
 import { createTerminal, deviceNumber, terminalsOf, TTY_INO, type Terminal } from "./tty.ts";
+import { treesOf } from "./trees.ts";
 
 /** How long a shell has to act on a hangup when its Terminal window goes, before it is ended outright (the Terminal's own grace). */
 const HANG_GRACE_MS = 1500;
@@ -30,6 +31,23 @@ export const webAddress = (url: string): string | null => {
 };
 
 const NOTHING: DesktopEvent = { kind: "none", target: 0, button: 0, index: -1, text: "", shift: false, x: 0, y: 0 };
+/**
+ * The items of a drop, which the page sends a line each. A name may hold a line break too, and then says no more than
+ * itself (ADR 0169): from a viewer an item is one of the viewer's own (`items`; the longest that fits), and what is none of
+ * them is taken whole; from the computer (no `items`) each begins at a "/", which no name there holds.
+ */
+export function droppedItems(data: string, items?: readonly { data: string }[]): string[] {
+  if (!data.includes("\n")) return [data];
+  if (!items) return data.split(/\n(?=\/)/);
+  const out: string[] = [];
+  for (let rest = data; rest; ) {
+    let item = "";
+    for (const i of items) if (i.data.length > item.length && (rest === i.data || rest.startsWith(`${i.data}\n`))) item = i.data;
+    out.push((item ||= rest));
+    rest = rest.slice(item.length + 1);
+  }
+  return out;
+}
 /** Text from a program that is to be one line of an event's. */
 const oneLine = (t: string) => t.replace(/[\n\r\t]/g, " ");
 const event = (kind: DesktopEvent["kind"], target: number, more: Partial<DesktopEvent> = {}): DesktopEvent => ({ ...NOTHING, kind, target, ...more });
@@ -99,6 +117,11 @@ const UNKEPT = "unkept ";
 const FILER_SERVICE = "/sys/services/filer.json";
 /** How the Filer asks for a session's files to be sealed or opened, and is answered (`sessionFiles`). */
 const FILES_OPTION = "system.session-files";
+/**
+ * How the Filer says what it started a program as, "<pid>" and its words, with tabs between: a suspend's lines name that, not
+ * what the program is by then, so that it is started again through its application's !Run, with all that sets.
+ */
+const STARTED_OPTION = "system.program-started";
 /** How long a Terminal's processes have to come to a wait when a session is suspended. */
 const FREEZE_MS = 2000;
 /** How many times a suspend tries to freeze a desktop program it found busy (BUSY), and how long it waits between. */
@@ -137,7 +160,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.48.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.48.2", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.42.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -791,7 +814,7 @@ export default {
     const lendDropped = (owner: number, data: string, from: number) => {
       const to = confinedOwners.get(owner), source = from ? windows.get(from) : undefined;
       if (!to || (from && (!source || confinedOwners.has(source.owner)))) return;
-      for (const line of data.split("\n")) { const path = splitAbsolute(line); if (path?.length) lend(to, path, true, owner); }
+      for (const item of droppedItems(data, source?.items)) { const path = splitAbsolute(item); if (path?.length) lend(to, path, true, owner); }
     };
     const register = (win: Window, title: string, caller: Caller) => {
       if (win.kind !== "terminal" || win.shown) appeared(win.owner);
@@ -1405,7 +1428,10 @@ export default {
       const mark = await markFor(caller);
       const open = [...choices.values()].find((c) => c.owner === owner);
       if (open) { post(open.chooser, event("file-choice-asked", open.number, { index: 2 })); return err("invalid"); }
-      const name = mark.personality ? `${mark.task} (${mark.personality})` : mark.task || caller.name;
+      // (A program inside an application of the system's, or in a directory of its own in /usr/libexec, is that, whatever its
+      // own file is called: GIMP, not gimp-3.2; libreoffice, not soffice.bin.)
+      const started = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.args[0] : undefined;
+      const name = mark.personality ? `${mark.task} (${mark.personality})` : /^\/(?:apps\/(?:[^/]+\/)*!|usr\/libexec\/)([^/]+)\//.exec(started ?? "")?.[1] ?? (mark.task || caller.name);
       const c = makeChoice({ number: choiceNumber++, owner, chooser, text: [oneLine(name), oneLine(o.title), oneLine(o.start), types, flags].join("\n"), ...(caller.confined ? { confined: caller.confined } : {}), ...(ask ? { ask } : {}) });
       choices.set(c.number, c);
       post(chooser, event("file-choice-asked", c.number, { index: 0, text: c.text }));
@@ -1424,7 +1450,7 @@ export default {
       win.port = { write: (bytes) => { win.wrote = true; display.send({ type: "terminal-output", id, bytes }); }, onInput: null, rows, cols, onResize: null };
       // Each terminal window is /dev/ttyN (4:N, the lowest number free), so tty, ps and /proc name it.
       const n = thawed && thawed.number > 0 && !terminals.get(deviceNumber(4, thawed.number)) ? thawed.number : terminals.nextWindow();
-      win.tty = createTerminal(win.port, procs, (m) => ctx.log(m), { ino: TTY_INO + BigInt(n), rdev: deviceNumber(4, n) });
+      win.tty = createTerminal(win.port, procs, (m) => ctx.log(m), { ino: TTY_INO + BigInt(n), rdev: deviceNumber(4, n), trees: treesOf(ctx.host) });
       win.ttyNumber = n;
       terminals.add(deviceNumber(4, n), `/dev/tty${n}`, win.tty);
       win.shown = !lazy;
@@ -1489,6 +1515,10 @@ export default {
       return true;
     };
 
+    /** Whether a caller is the system's Filer: a module, or the process Services runs as the service declared from FILER_SERVICE. */
+    const isFiler = async (caller: Caller) => caller.kind !== "process" || (await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === caller.id);
+    /** What the Filer started each program as (STARTED_OPTION): the words, tabs between. */
+    const startedAs = new Map<number, string>();
     /**
      * What a suspend keeps of the programs running: each program the Filer started (its arguments, to be
      * started again by the Filer, as "run" lines), and each Terminal window's shell (the screen adds the directory it was
@@ -1497,6 +1527,7 @@ export default {
      */
     const suspendPlan = async (exact?: CheckpointApi) => {
       const tasks = await procs.listAsync();
+      for (const pid of startedAs.keys()) if (!tasks.some((t) => t.pid === pid)) startedAs.delete(pid);
       const filer = [...windows.values()].find((w) => w.open && w.kind === "pinboard")?.owner ?? 0;
       const shells = new Map<number, Window>();
       for (const w of windows.values()) {
@@ -1555,7 +1586,7 @@ export default {
           else if (why === kind) ordinary.add(t.pid);
           report.push({ pid: t.pid, name: t.name, resumes: true, why: why ? `started again (${why})` : "resumes as it is" });
           if (!why) for (const p of tasks) if (lost.has(p.pid) && tree(t.pid).includes(p.pid)) report.push({ pid: p.pid, name: p.name, resumes: false, why: `will not resume (it ran under ${t.name}: ${lost.get(p.pid)})` });
-          resume.push(["program", String(t.pid), ...t.args].join("\t"));
+          resume.push(["program", String(t.pid), startedAs.get(t.pid) ?? t.args.join("\t")].join("\t"));
         }
       }
       // (The services frozen with them, thawed first at a resume and given back to Services: "service" lines, which the Filer passes over.)
@@ -2457,9 +2488,15 @@ export default {
             if (name === FILES_OPTION) {
               const [how, n, ...rest] = value.split(" ");
               if (!how || !["send", "seal", "same", "none", "open", "details"].includes(how) || !n) return;
-              if (caller.kind === "process" && !(await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === caller.id)) return;
+              if (!(await isFiler(caller))) return;
               options.set(name, `${n} ${await sessionFiles(how, rest.join(" "), who(caller))}`);
               optionSet(name);
+              return;
+            }
+            // (And what it started a program as, for a suspend: the Filer's alone to say, and told to nobody.)
+            if (name === STARTED_OPTION) {
+              const tab = value.indexOf("\t"), pid = Number(value.slice(0, tab));
+              if (tab > 0 && pid > 0 && (await isFiler(caller))) startedAs.set(pid, value.slice(tab + 1));
               return;
             }
             // (And Leave chosen where the page asked about being left: its own word back, for it to go.)

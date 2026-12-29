@@ -228,6 +228,24 @@ describe("a confined program", () => {
     s.host.display.options = chosen?.filter(([n]) => n !== "personalities.confined");
     try {
       expect(await bash("/bin/cbash -c 'cat /etc/secret /home/link; echo x > /home/ro/new2 && echo writes'")).toBe("secret\nsecret\nwrites\n");
+      // (What ADR 0169 holds back from a confined one: a dot-name of /home, an application's !Boot, the kernel's log, the keyboard, UDP of others.)
+      expect(await bash([
+        `/bin/python -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 45459)); open("/tmp/bound", "w").close(); print(s.recvfrom(9)[0].decode())' & until [ -e /tmp/bound ]; do sleep 0.1; done`,
+        `/bin/cbash -c 'cd /home; mkdir -p "!U" && echo x > .untickedrc && mv .untickedrc .untickedrc2 && echo x > "!U/!Boot" && head -c 1 /proc/kmsg > /tmp/k && [ -s /tmp/k ] && echo all; echo -n hello > /dev/udp/127.0.0.1/45459'`, "wait",
+        `/bin/python -c 'import os, pty, signal
+p, f = pty.fork()
+if p == 0:
+    signal.signal(signal.SIGTTOU, signal.SIG_IGN); c = os.fork()
+    if c == 0: os.setpgid(0, 0); os.execv("/bin/cbash", ["cbash", "-c", "/bin/python -c \\"import os, signal; signal.signal(signal.SIGTTOU, signal.SIG_IGN); os.tcsetpgrp(0, os.getppid()); os.tcsetpgrp(0, os.getsid(0)); print(\\\\\\"took\\\\\\")\\"; true"])
+    os.waitpid(c, 0); os._exit(0)
+out = b""
+while True:
+    try: b = os.read(f, 99)
+    except OSError: break
+    if not b: break
+    out += b
+print(out.decode().strip())'`, "rm -f /home/.untickedrc2",
+      ].join("\n"))).toBe("all\nhello\ntook\n");
     } finally { s.host.display.options = chosen; }
     expect(await bash("/bin/cbash -c 'cat /etc/secret' 2>&1; true")).toBe("cat: /etc/secret: No such file or directory\n");
   }, 60_000);
@@ -248,14 +266,16 @@ describe("a confined program", () => {
       "for i in $(seq 1 50); do [ -s /tmp/pty.txt ] && break; sleep 0.2; done; pty=$(cat /tmp/pty.txt)",
       `/bin/cbash2 -c 'test -w "/home/!Boot/!Run" || echo not writable; test -w "/home/!Boot" || echo nor its directory; echo x > "/home/!Boot/!Run"; echo x > "/home/!BOOT/new"; echo x > /home/bootlink/new2; mv "/home/!Boot" /home/b2; ls -A "/home/!Boot"; cat "/home/!Boot/Recovery/doc";
         sleep 20 & mine=$!; kill -0 $mine && echo own child; test -d /proc/$mine && echo its own in /proc; kill -0 '$other' || echo not the other; test -d /proc/'$other' || echo nor in /proc;
-        timeout 2 cat '"$pty"'; ls /dev/pts; kill $mine' 2>&1`,
+        timeout 2 cat '"$pty"'; ls /dev/pts; ls /proc | grep kmsg || cat /proc/kmsg; kill $mine' 2>&1`,
       "ls $pty; kill $other $py",
     ].join("\n"));
     expect(held.split("\n")).toEqual([
       "not writable", "nor its directory", expect.stringMatching(/!Boot\/!Run: Read-only file system$/), expect.stringMatching(/!BOOT\/new: Read-only file system$/), expect.stringMatching(/bootlink\/new2: Read-only file system$/),
       expect.stringMatching(/^mv: cannot move .*Read-only file system$/), "'!Run'", expect.stringMatching(/^cat: .*Recovery\/doc.*: No such file or directory$/),
       "own child", "its own in /proc", expect.stringMatching(/kill: \(\d+\) - No such process$/), "not the other", "nor in /proc",
-      expect.stringMatching(/^cat: \/dev\/pts\/\d+: No such file or directory$/), expect.stringMatching(/^\/dev\/pts\/\d+$/), "",
+      expect.stringMatching(/^cat: \/dev\/pts\/\d+: No such file or directory$/),
+      // (Its /dev/pts is empty, and the kernel's log is not there: ADR 0169.)
+      "cat: /proc/kmsg: No such file or directory", expect.stringMatching(/^\/dev\/pts\/\d+$/), "",
     ]);
   }, 90_000);
 

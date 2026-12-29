@@ -19,10 +19,14 @@ Not yet released. This section is not shown on the public page.
 - Angus, an assistant to talk with (Apps ▸ Utilities). It is off until you choose the model that answers in Configure ▸ Angus: OpenAI, Anthropic or OpenRouter with a key of your own, a server of yours, or the small model that runs inside OSSys and sends nothing anywhere. It reads a file only if you show it one, and with an online model or your own server it can, when you ask, look at the list of your windows, arrange them, and open some applications and documents. Each thing it does is said in the window, with exactly what was sent. It cannot change or delete files, run commands or see what is in your windows.
 - Open Annihilation, an engine for Total Annihilation, with your own game data (Apps ▸ Games).
 - Geany, Mousepad, AbiWord, Gnumeric, Claws Mail, LibreOffice, GIMP and Inkscape open and save files with OSSys's own file chooser, their own choices (an encoding, a file format) on it. Where a program's dialog has more than it can show, More options... brings that dialog up.
+- An application that a resumed session starts again (GIMP, LibreOffice and Inkscape are) gets the settings it starts with. GIMP lost its icons.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
 - First support for phones: windows fill the screen one at a time, a finger scrolls the Terminal, and a row of keys gives it and Edit Esc, Tab, Ctrl and arrows. Title bars and menus are larger wherever the main pointer is a finger. See "OSSys on a phone" in Apps ▸ Docs.
+- Programs you confine in Configure ▸ System are held more tightly. They no longer change any name in /home that begins with a dot, or an application's `!Boot`; take the keyboard from your shell in a Terminal; reach other programs' UDP on this machine; or read the system's log. As before, nothing is confined unless you tick it.
+- Confined Linux programs have a home of their own, /home/linux/home, for their settings. What apt installed runs at the prompt by name, confined. Settings they made in /home before are not moved: copy what you want to keep.
+- A help page says what confining a program does, and what it does not: it can still read and change your files in /home, and use the network.
 
 ## 1.5 (28 to 29 December 2026)
 

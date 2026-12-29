@@ -11,6 +11,7 @@ import { err, FsOpenFlags, ok, type FsDescriptor, type FsDescriptorImpl, type Fs
 import type { ModuleDefinition } from "@ossys/kernel";
 import { MOST, offerPtys, Pty, PTS_INO } from "./pty.ts";
 import { deviceNumber, terminalsOf, TTY_INO } from "./tty.ts";
+import { treesOf } from "./trees.ts";
 
 // (New names go at the end: a device's inode number is its place in this list.)
 const NAMES = ["console", "full", "null", "random", "tty", "urandom", "zero", "dsp", "ptmx"] as const;
@@ -59,7 +60,7 @@ function device(name: Exclude<Name, "tty" | "console" | "ptmx">): FsDescriptorIm
 
 export default {
   manifest: {
-    title: "DevFS", version: "0.3.4", kind: "js", entry: "modules/devfs", isolation: "kernel",
+    title: "DevFS", version: "0.3.5", kind: "js", entry: "modules/devfs", isolation: "kernel",
     exports: [], imports: ["ossys:fs/fileswitch@0.3", "ossys:io/console@0.1", "ossys:kernel/process@0.2"],
   },
   async init(ctx) {
@@ -88,7 +89,7 @@ export default {
       const pty = new Pty(n, procs, (m) => ctx.log(m), (gone) => {
         terminals.remove(deviceNumber(136, gone.n), gone.terminal);
         if (ptys.get(gone.n) === gone) { ptys.delete(gone.n); ptsModes.delete(gone.n); ptsBorn.delete(gone.n); }
-      });
+      }, treesOf(ctx.host));
       ptys.set(n, pty);
       ptsBorn.set(n, BigInt(Date.now()) * 1_000_000n + (made++ % 1_000_000n));
       terminals.add(deviceNumber(136, n), `/dev/pts/${n}`, pty.terminal);

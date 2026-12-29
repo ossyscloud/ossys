@@ -1,0 +1,134 @@
+Blink for OSSys: for Linux programs the user has confined (OSSys's ADR 0169), and for them alone: a home of their own, as
+the filing system refuses them changes to the names in the user's home that begin with a dot (OwnHome in overlays.c), and
+a script given to blink by name started as a program here would start it. "blink -c" says by its status whether they are
+confined (0) or not (1), for bash's command_not_found_handle and apt.
+
+--- a/blink/blink.c
++++ b/blink/blink.c
+@@ -94,12 +94,14 @@
+ Revision: #" BLINK_COMMITS " " BLINK_GITSHA "\n\
+ Config: ./configure MODE=" BUILD_MODE " " CONFIG_ARGUMENTS "\n"
+ 
+-#define OPTS "hvjemZs0L:C:"
++#define OPTS "chvjemZs0L:C:"
+ 
+ _Alignas(1) static const char USAGE[] =
+     " [-" OPTS "] PROG [ARGS...]\n"
+     "Options:\n"
+     "  -h                   help\n"
++    "  -c                   say by the exit status whether Linux programs are\n"
++    "                       confined here: 0 if so, 1 if not\n"
+ #ifdef HAVE_JIT
+     "  -j                   disable jit\n"
+ #endif
+@@ -311,6 +313,8 @@
+ #endif
+   while ((opt = GetOpt(argc, argv, OPTS)) != -1) {
+     switch (opt) {
++      case 'c':
++        exit(!Confined());
+       case '0':
+         FLAG_zero = true;
+         break;
+@@ -393,6 +397,14 @@
+ }
+ #endif
+ 
++static bool IsScript(const char *path) {
++  char two[2];
++  int fd = VfsOpen(AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0);
++  bool script = fd != -1 && read(fd, two, 2) == 2 && two[0] == '#' && two[1] == '!';
++  if (fd != -1) close(fd);
++  return script;
++}
++
+ int main(int argc, char *argv[]) {
+   SetupWeb();
+   GetStartDir();
+@@ -420,6 +432,7 @@
+     WriteErrorString("bad blink overlays spec; see log for details\n");
+     exit(EXIT_FAILURE);
+   }
++  OwnHome();
+ #endif
+ #ifndef DISABLE_VFS
+   if (VfsInit(FLAG_prefix)) {
+@@ -437,5 +450,11 @@
+     exit(EXIT_FAILURE_EXEC_FAILED);
+   }
+   argv[optind_] = g_pathbuf;
++  // OSSys: a confined program's script is started as a program here would start
++  // it, so that one whose #! names a program of OSSys's own runs, confined as
++  // any program of a Linux program's is. One that cannot be is loaded below,
++  // where its interpreter is looked for among Linux's.
++  if (IsScript(g_pathbuf) && Confined())
++    VfsExecve(g_pathbuf, argv + optind_ + FLAG_zero, environ);
+   return Exec(g_pathbuf, g_pathbuf, argv + optind_ + FLAG_zero, environ);
+ }
+--- a/blink/overlays.c
++++ b/blink/overlays.c
+@@ -19,6 +19,7 @@
+ #include "blink/overlays.h"
+ #include <errno.h>
+ #include <fcntl.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/stat.h>
+@@ -58,6 +59,33 @@
+   return g_root_absent[g_linux_root];
+ }
+ 
++// Whether this program is confined (Configure's tick for Linux programs, ADR
++// 0169), as the filing system has it: a change to a name in the user's home
++// that begins with a dot, here one that does not exist, is refused as read-only
++// to a confined program, and to any other finds nothing. Asked once.
++bool Confined(void) {
++  static int confined = -1;
++  int e = errno;
++  if (confined == -1)
++    confined = chmod(USER_HOME "/.ossys-own-home", 0600) == -1 && errno == EROFS;
++  errno = e;
++  return confined;
++}
++
++// Confined Linux programs may not change the names in the user's home that
++// begin with a dot, which OSSys's own programs read their settings from. So
++// they have a home of their own beside apt's packages, made the first time and
++// put into HOME. Unconfined, or with another HOME, it stays as it is. Nothing
++// of the user's is moved there.
++void OwnHome(void) {
++  struct stat st;
++  const char *home = getenv("HOME");
++  if (!home || strcmp(home, USER_HOME) || !Confined()) return;
++  mkdir(USER_HOME USER_ROOT, 0755);
++  mkdir(OWN_HOME, 0700);
++  if (!stat(OWN_HOME, &st) && S_ISDIR(st.st_mode)) setenv("HOME", OWN_HOME, 1);
++}
++
+ // The default roots, as SetOverlays keeps them: "", then $HOME/linux where
+ // HOME is an absolute path that is not / (a ':' in it would split it), then
+ // LINUX_ROOT. Nothing is looked up.
+@@ -65,6 +93,8 @@
+   size_t n = 0;
+   char **paths, *user;
+   const char *home = getenv("HOME");
++  // (A confined program's own home is within the user's root already.)
++  if (home && !strcmp(home, OWN_HOME) && Confined()) home = USER_HOME;
+   if (!(paths = (char **)calloc(4, sizeof(*paths))) ||
+       !(paths[n++] = strdup(""))) {
+     free(paths);
+--- a/blink/overlays.h
++++ b/blink/overlays.h
+@@ -15,6 +15,11 @@
+ #define LINUX_ROOT       "/usr/systems/linux"
+ #define USER_ROOT        "/linux"
+ #define DEFAULT_OVERLAYS ":" LINUX_ROOT
++// The user's home, and a confined program's own within it (OwnHome).
++#define USER_HOME        "/home"
++#define OWN_HOME         USER_HOME USER_ROOT "/home"
++bool Confined(void);
++void OwnHome(void);
+ extern bool g_overlays_default;
+ bool LinuxRootAbsent(void);
+ 

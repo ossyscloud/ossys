@@ -3,7 +3,7 @@ import { createServer, type Server, type Socket as TcpSocket } from "node:net";
 import { createSocket } from "node:dgram";
 import { createPublicKey, diffieHellman, generateKeyPairSync } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub } from "@ossys/abi";
+import { FsOpenFlags, FsReadiness, NetReadiness, NetReceiveFlags, readCaller, Reader, writeCaller, Writer, type Client, type FsDescriptor, type FsFileswitch, type KernelCore, type KernelProcess, type NetLocal, type NetNetwork, type NetSocket, type NetWebsocket, type Stub } from "@ossys/abi";
 import { Kernel, type NetPort, type WebSocketLike } from "@ossys/kernel";
 import { createTestHost, type TestHost } from "@ossys/kernel/testing";
 import fileswitch from "../src/fileswitch.ts";
@@ -723,6 +723,24 @@ describe("Net over a relay", () => {
     expect(await s.connectAsync({ ip: LOOP, port: 80 }, false)).toEqual({ ok: false, error: "network-down" });
     expect((await api.statusAsync()).transport).toBe("none");
     expect(relay.connects).toBe(0);
+  });
+
+  it("keeps a confined personality's UDP on the machine's own address apart from everyone else's (ADR 0169)", async () => {
+    // Net's worker is told the personality's name with each call.
+    const w = new Writer();
+    writeCaller(w, 7, { id: 5, kind: "process", name: "p", program: "/bin/x", confined: { name: "linux", files: [["/home", true]] }, onInterrupt: () => () => {} });
+    const r = new Reader(w.finish());
+    expect([r.u32(), readCaller(r, () => () => {})]).toMatchObject([7, { id: 5, kind: "process", name: "p", program: "/bin/x", confined: { name: "linux", files: [] } }]);
+    const module = await net.init({ log: () => {}, host: createTestHost({ net }) } as never, "");
+    const make = (module.exports!["ossys:net/network@0.5.0"] as unknown as { createSocket(six: boolean, kind: string, caller: object): Promise<{ value: Record<string, (...a: unknown[]) => Promise<{ ok: boolean; error?: string; value: { port: number } }>> }> }).createSocket;
+    const socket = async (personality?: string) => (await make(false, "datagram", personality ? { confined: { name: personality, files: [] } } : {})).value;
+    const mine = await socket(), guest = await socket("linux"), other = await socket("dos"), sibling = await socket("linux");
+    // Each has the same port to itself, and a datagram goes to its own.
+    for (const s of [mine, guest, other]) expect(await s.bind!({ ip: LOOP, port: 45454 })).toMatchObject({ ok: true });
+    expect(await sibling.bind!({ ip: LOOP, port: 45454 })).toMatchObject({ ok: false, error: "address-in-use" });
+    await sibling.sendTo!(utf8.encode("hello"), { ip: LOOP, port: 45454 }, false, {});
+    const heard = await Promise.all([mine, guest, other].map((s) => s.receiveFrom!(10, NetReceiveFlags.dontWait, { onInterrupt: () => () => {} })));
+    expect(heard.map((h) => h.ok || h.error)).toEqual(["again", true, "again"]);
   });
 
   it("carries UDP to the machine's own address itself, networking off: addresses, boundaries, a connected pair, a port no one holds", async () => {

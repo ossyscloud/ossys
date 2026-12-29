@@ -108,7 +108,7 @@ def controls(defaults=False):
         state["confined"] = set(_names(CONFINE))
     if can:
         out += [{"kind": "heading", "label": "Confinement"},
-                {"kind": "label", "label": "A personality's programs reach what yours do. Confined, they reach only its own system files, /home, and folders you open with them or drop on them. A change applies to programs started from now on; those running keep how they started."}]
+                {"kind": "label", "label": "A personality's programs reach what yours do. Confined, they reach only its own system files, /home, /tmp, the network, and what you open with them or drop on them. They can still read and change your files in /home, but not settings there whose names begin with a dot, nor an application's !Boot. Help has a page on it: Confinement. A change applies to programs started from now on; those running keep how they started."}]
         out += [{"kind": "tick", "name": f"pers-confine-{p['name']}", "label": f"{p['title']}: confine its programs",
                  "value": "on" if p["name"] in state["confined"] else "off", "options": []} for p in can]
     return out

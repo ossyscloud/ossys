@@ -10,7 +10,8 @@
 //
 // A confined process reaches only the paths its personality's reach names: every walk checks where it
 // is going (so no "..", link or descriptor from elsewhere leads out), and changes need a path it may change.
-// Whatever its manifest says, /home/!Boot is read-only to it (its snapshots and Recovery not there at all), and
+// Whatever its manifest says, /home/!Boot is read-only to it (its snapshots and Recovery not there at all), as are the
+// names at the top of /home that begin with a dot and any application's !Boot (capOf), and
 // the rules are matched as a filing system that takes no notice of case would match them; in /proc it sees only its
 // own processes, and of /dev/pts only the terminals its own processes made or its session was given. What the user lent
 // its tree (a folder opened with its program, or dropped on its window) it reaches too: ADR 0136.
@@ -21,6 +22,7 @@ import { createLocks } from "./locks.ts";
 import { Watcher, type Resolve, type WatcherSaved } from "./watches.ts";
 import type { ModulePart } from "./checkpoint-api.ts";
 import { formatMtab, type MountRow } from "./mounttable.ts";
+import { Trees, treesOf } from "./trees.ts";
 
 interface Mount { path: string[]; filesystem: string; readOnly: boolean }
 interface Located { mount: Mount; root: FsDescriptor; rel: string }
@@ -88,55 +90,27 @@ const HIDDEN = [["home", "!boot", "snapshots"], ["home", "!boot", "recovery"], [
 const OWN = [["home", "!boot", "choices", "emulators"], ["home", "!boot", "resources", "emulators"]];
 const under = (path: readonly string[], prefix: readonly string[]) => prefix.length <= path.length && prefix.every((p, i) => path[i] === p);
 /**
- * And, read-only as !Boot is, the start-up files in /home that OSSys's own unconfined programs read and act on without
- * being asked to (ADR 0115), so that a confined program cannot have unconfined code run for it: the cron service's
- * crontab; bash's, sh's and readline's start-up files; Python's user site-packages (its .pth files run in every Python,
- * Configure's too) and pip's scripts and configuration; matplotlib's (a backend is a module to import); npm's
- * configuration and its global packages (on PATH); ssh's configuration and keys; git's configuration (commands it runs);
- * Vim's; NeoMutt's and mailcap (commands); GTK's settings (modules to load) and its applications' that load plugins at
- * the start (HexChat, Geany, Claws Mail). A name ending in "*" is any name beginning so. A directory on the way to one
- * (`.config`, `.local`, `.local/lib`) may be made, as a directory (`leadsToStartup`), and nothing else done to it (no
- * link put there, no rename, no removal), so that what is below it cannot be swapped for something else. The rest of
- * /home (`~/linux`, the rest of `.config` and `.local`) is as the manifest says. Kept by the name after /home, so a
- * confined caller's open costs a map lookup more, and at most a few comparisons for a dot-file.
+ * And, read-only as /home/!Boot is (ADR 0169), what OSSys's own unconfined programs read and act on without being asked:
+ * - every name at the top of /home that begins with a dot, whatever it is (`.bashrc`, `.config`, `.ssh`, `.local/bin`,
+ *   the start-up files of tmux, sqlite3, gnuplot, mpv, IPython, lldb, less and the next one), but for a path beneath one
+ *   that a personality's manifest names read-write as its own, spelt as it spells it (DOS: /home/.config/dosbox), whose
+ *   directories on the way it may make (`leadsToOwn`). (Linux programs have a home of their own, ~/linux/home: Blink.)
+ * - an application's `!Boot`, a file or a directory, wherever it is: the Filer acts on one's plain `filer` lines when its
+ *   directory is shown. Everywhere rather than under /home alone, since a link in /home leads the Filer to one in /tmp.
+ * As every rule here it is asked of where a path really leads, and of both ends of a rename or a link, so neither can
+ * be put in place under another name first.
  */
-const STARTUP = new Map<string, string[][]>();
-for (const path of [
-  ".config/cron", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".inputrc",
-  ".local/lib/python*", ".local/bin", ".config/pip", ".pip", ".config/matplotlib", ".npmrc", ".npm-global",
-  ".ssh", ".gitconfig", ".config/git", ".vimrc", ".vim", ".exrc", ".muttrc", ".neomuttrc", ".config/neomutt", ".config/mutt", ".mailcap",
-  ".gtkrc-2.0", ".config/gtk-2.0", ".config/gtk-3.0", ".config/hexchat", ".config/geany", ".claws-mail",
-  // (Hidden, and here too so that `.local/share` cannot be renamed to bring it into sight.)
-  ".local/share/angus",
-]) {
-  const parts = ["home", ...path.split("/")].map(foldName);
-  STARTUP.set(parts[1]!, [...(STARTUP.get(parts[1]!) ?? []), parts]);
-}
-/** Whether a folded path is within one of STARTUP ("in"), a directory on the way to one ("above"), or neither. */
-function startupOf(folded: readonly string[]): "in" | "above" | null {
-  const rules = folded[0] === "home" ? STARTUP.get(folded[1] ?? "") : undefined;
-  if (!rules) return null;
-  let above = false;
-  for (const rule of rules) {
-    const n = Math.min(rule.length, folded.length);
-    let i = 2;
-    while (i < n && (rule[i]!.endsWith("*") ? folded[i]!.startsWith(rule[i]!.slice(0, -1)) : folded[i] === rule[i])) i++;
-    if (i < n) continue;
-    if (folded.length >= rule.length) return "in";
-    above = true;
-  }
-  return above ? "above" : null;
-}
-/** Whether a confined caller may make `abs` as a directory though it may change nothing else there: one on the way to a start-up file (STARTUP). */
-export function leadsToStartup(caller: Caller | undefined, abs: readonly string[]): boolean {
-  return !!caller?.confined && startupOf(abs.map(foldName)) === "above";
-}
+const dotted = (abs: readonly string[], folded: readonly string[]) => folded[0] === "home" && abs.length > 1 && (abs[1]!.startsWith(".") || folded[1]!.startsWith("."));
 function capOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: readonly string[]): Reach {
+  const dot = dotted(abs, folded);
+  if (!dot && !folded.includes("!boot")) return "rw";
   if (HIDDEN.some((h) => under(folded, h))) return null;
-  if (!under(folded, BOOT)) return startupOf(folded) === null ? "rw" : "ro";
-  for (const [path, writable] of files) {
-    const parts = partsOf(path);
-    if (writable && OWN.some((o) => parts.folded.length > o.length && under(parts.folded, o)) && under(abs, parts.exact)) return "rw";
+  const boot = under(folded, BOOT);
+  if (boot || (dot && !folded.includes("!boot"))) {
+    for (const [path, writable] of files) {
+      const parts = partsOf(path);
+      if (writable && under(abs, parts.exact) && (boot ? OWN.some((o) => parts.folded.length > o.length && under(parts.folded, o)) : parts.exact.length > 1)) return "rw";
+    }
   }
   return "ro";
 }
@@ -277,12 +251,8 @@ class FileSwitch {
     return name && ZONE_NAME.test(name) && !name.split("/").includes("..") ? name : "UTC";
   }
 
-  /**
-   * Confined processes as they have called here, by pid, with their confinement: the kernel gives each entry into a
-   * confined personality one of its own, which every process it makes keeps, so a process belongs to a caller's tree
-   * when it or a process above it is noted with the caller's (process ids are not used again).
-   */
-  readonly seen = new Map<number, object>();
+  /** Confined processes by their trees (trees.ts), which the terminals ask of too. */
+  trees = new Trees();
   /** The pseudo-terminals confined processes made, by number: whose, and when DevFS made it (a number used again is another's). */
   readonly ptys = new Map<number, { confined: object; born: bigint }>();
   /** The kernel's process interface and the terminals', looked up when first wanted. */
@@ -291,17 +261,8 @@ class FileSwitch {
 
   /** The live processes of a confined caller's tree, and the caller's session. */
   async tree(caller: Caller): Promise<{ pids: Set<number>; session: number }> {
-    const list = await (await this.processes())?.listAsync().catch(() => []) ?? [];
-    const of = new Map(list.map((p) => [p.pid, p]));
-    const pids = new Set<number>();
-    for (const p of list) {
-      for (let q: typeof p | undefined = p, hops = 0; q && hops < 256; q = of.get(q.ppid), hops++) {
-        if (this.seen.get(q.pid) === caller.confined) { pids.add(p.pid); break; }
-      }
-    }
-    if (caller.kind === "process") pids.add(caller.id);
-    if (this.seen.size > 4096) for (const pid of this.seen.keys()) if (!of.has(pid)) this.seen.delete(pid);
-    return { pids, session: caller.kind === "process" ? of.get(caller.id)?.session ?? 0 : 0 };
+    const { pids, me } = this.trees.of(caller, await this.trees.list());
+    return { pids, session: me?.session ?? 0 };
   }
 
   /** Whether a pseudo-terminal is a confined caller's: one its tree made (opening /dev/ptmx), or its session's controlling terminal. */
@@ -324,11 +285,15 @@ class FileSwitch {
     if (st?.ok) this.ptys.set(n.value, { confined: caller.confined!, born: st.value.mtimeNs });
   }
 
-  /** Whether a confined caller sees what a path names, besides its reach: in /proc only its tree's processes, in /dev/pts only its terminals. */
+  /**
+   * Whether a confined caller sees what a path names, besides its reach: in /proc only its tree's processes, and not the
+   * kernel's log (`kmsg`), which names everyone's programs (ADR 0169); in /dev/pts only its terminals.
+   */
   async visible(abs: string[], caller: Caller): Promise<boolean> {
     const at = this.locate(abs);
     if (!at) return true;
     const base = at.mount.path.length, name = abs[base];
+    if (at.mount.filesystem === "procfs" && name === "kmsg") return false;
     if (at.mount.filesystem === "procfs" && name !== undefined && /^[0-9]+$/.test(name)) return (await this.tree(caller)).pids.has(Number(name));
     if (at.mount.filesystem === "devfs" && name === "pts" && abs.length > base + 1) return /^[0-9]+$/.test(abs[base + 1]!) && this.ownsPty(Number(abs[base + 1]), caller);
     return true;
@@ -340,7 +305,7 @@ class FileSwitch {
     const at = this.locate(path);
     if (at?.mount.filesystem === "procfs" && path.length === at.mount.path.length) {
       const { pids } = await this.tree(caller);
-      return entries.filter((e) => !/^[0-9]+$/.test(e.name) || pids.has(Number(e.name)));
+      return entries.filter((e) => (/^[0-9]+$/.test(e.name) ? pids.has(Number(e.name)) : e.name !== "kmsg"));
     }
     if (at?.mount.filesystem === "devfs" && path.length === at.mount.path.length + 1 && path[path.length - 1] === "pts") {
       const tree = await this.tree(caller), out: FsDirEntry[] = [];
@@ -539,7 +504,8 @@ class TreeDir implements FsDescriptorImpl {
       comps = this.#asCaller(comps, caller);
       // (Each time: a link followed may have led elsewhere.)
       if (caller?.confined) {
-        if (caller.kind === "process") this.#fsw.seen.set(caller.id, caller.confined);
+        const first = this.#fsw.trees.note(caller);
+        if (first) await first;
         if (reachOf(caller, collapse(comps)) === null || !(await this.#fsw.visible(collapse(comps), caller))) return { r: err("noent"), abs: collapse(comps) };
       }
       const p = this.#fsw.plan(comps);
@@ -807,8 +773,8 @@ class TreeDir implements FsDescriptorImpl {
       if (this.#fsw.mounts.some((m) => startsWith(m.path, p.abs))) return err("busy");
       if (this.#fsw.isMade(p.abs)) return err("rofs");
       if (!p.at) return err("noent");
-      // (A directory on the way to one a confined caller's manifest names read-write, or to a start-up file, may be made, nothing else there.)
-      if (p.at.mount.readOnly || (reachOf(caller, p.abs) !== "rw" && !(making && (leadsToOwn(caller, p.abs) || leadsToStartup(caller, p.abs))))) return this.#readOnly(p);
+      // (A directory on the way to one a confined caller's manifest names read-write may be made, nothing else there.)
+      if (p.at.mount.readOnly || (reachOf(caller, p.abs) !== "rw" && !(making && leadsToOwn(caller, p.abs)))) return this.#readOnly(p);
       return guard(op(p.at.root, p.rel));
     }, throughLinks)).r;
   }
@@ -904,7 +870,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.12.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.12.2", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.11.0", "ossys:fs/locks@0.11.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     // (And the kernel's modules, to load a filing system mounted ",demand" when it is first looked in.)
@@ -930,6 +896,8 @@ export default {
     const fsw = new FileSwitch();
     if (ctx.fifo) fsw.fifos = createFifos(ctx.fifo);
     let processes: Promise<KernelProcess | null> | null = null, terminals: Promise<IoTerminals | null> | null = null;
+    fsw.trees = treesOf(ctx.host);
+    fsw.trees.list = async () => await (await fsw.processes())?.listAsync().catch(() => []) ?? [];
     fsw.processes = () => (processes ??= ctx.lookup("ossys:kernel/process@0.2").catch(() => { processes = null; return null; }));
     fsw.terminals = () => (terminals ??= ctx.lookup("ossys:io/terminals@0.2").catch(() => { terminals = null; return null; }));
     /**

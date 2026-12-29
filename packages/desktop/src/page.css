@@ -326,6 +326,8 @@ fieldset.label-box legend { padding: 0 4px; }
 .window[data-kind="terminal"].barred > .resize { grid-row: 2; align-self: end; border-left: 1px solid var(--edge-colour); border-top: 1px solid var(--edge-colour); background: var(--slider-bg); }
 .window .content { background: #000; padding: 4px; overflow: hidden; box-sizing: content-box; }
 .window[data-kind="icons"] .content { background: var(--viewer-bg); width: 440px; height: 240px; overflow: auto; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 2px; }
+/* (The system's file chooser: its path, name and type side by side, and its buttons after them.) */
+.window[data-kind="icons"]:has(> .toolbar [data-name="cancel"]) .content { width: min(640px, calc(100vw - 40px)); }
 .window[data-kind="text"] .content { background: var(--paper-bg); padding: 0; width: 560px; height: 320px; display: grid; }
 .window[data-kind="text"] textarea { border: 0; margin: 0; padding: 6px; resize: none; outline: none; font: 14px/1.4 var(--mono-font); white-space: pre; overflow: auto; tab-size: 4; }
 .window[data-kind="text"] textarea.inverted { background: #111; color: #eee; }

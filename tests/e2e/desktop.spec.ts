@@ -384,6 +384,8 @@ test("a program asks for a file: the system's chooser names it and gives it what
   await page.keyboard.press("Escape");
   await expect(chooser).toHaveCount(0);
   await expect(textOf(term)).toContainText("chosen 0", { timeout: 20_000 });
+  // The keyboard is the program's window's again.
+  await expect(term).toHaveClass(/\bfocused\b/);
   // Saving (ask-file, ADR 0164): a name, a new directory, a type, the program's questions and buttons, and a question before replacing.
   const saver = page.locator('.window[data-kind="icons"]').filter({ has: page.locator(".title", { hasText: /^choosetest asks where to save a file$/ }) });
   const askSave = async () => {
@@ -915,7 +917,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     const chooser = page.locator("#sessions.chooser");
     await expect(chooser).toHaveCount(0);
     const term = await openTerminal(page);
-    expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && mkdir '!Wait' && printf '#!/bin/sh\\nsleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run' && ln -s notes.txt link && truncate -s 1T sparse && printf deep | dd of=sparse bs=1M seek=500000 conv=notrunc 2>/dev/null && echo marker-$((6*7))")).toBe("marker-42\n");
+    expect(await sh(page, term, "mkdir -p /tmp/proj && cd /tmp/proj && echo kept-text > notes.txt && echo second > notes2.txt && ln -s notes.txt link && truncate -s 1T sparse && printf deep | dd of=sparse bs=1M seek=500000 conv=notrunc 2>/dev/null && echo marker-$((6*7))")).toBe("marker-42\n");
+    expect(await sh(page, term, "mkdir '!Wait' && printf '#!/bin/sh\\necho ran >> /tmp/proj/ran\\nexec sleep 600\\n' > '!Wait/!Run' && chmod +x '!Wait/!Run'")).toBe("");
     expect(await sh(page, term, "echo run-kept > /run/kept")).toBe("");
     await sh(page, term, "mkdir '/tmp/proj/!Hello' && printf '#!/bin/sh\\nexec xclock >/dev/null 2>&1\\n' > '/tmp/proj/!Hello/!Run' && chmod +x '/tmp/proj/!Hello/!Run'");
     // (A Python application that draws once in a canvas whose pointer has a picture of its own, then waits: what the page
@@ -1053,7 +1056,7 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     await expect(form).toContainText("Pointer: resumes as it is");
     await expect(form).not.toContainText("connected to the X server");
     await expect(form).not.toContainText("xclock: started again");
-    await expect(form).toContainText("Wait: started again (it has no windows)");
+    await expect(form).toContainText("sleep: started again (it has no windows)");
     await expect(form).toContainText("resumes as it is");
     await expect(form).toContainText("Kept in /home/!Boot/snapshots");
     await form.locator("input").first().fill("Test session");
@@ -1217,6 +1220,8 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
     expect(await supervisor(again, "modules")).toContain("OPFSFS");
     // The X service's server (the first X server, the Filer's X program having been started first) is the service's again.
     expect(await supervisor(again, "services X")).toMatch(new RegExp(`^X\\s+\\S+\\s+running\\s+${xPids.split("\n")[0]}\\s`, "m"));
+    // What could not be frozen is started again through its application's !Run, not as the program that became.
+    expect(await sh(page, again, "cat ran")).toBe("ran\nran\n");
     // Kept: ten seconds after the programs were started again only the resume's marker goes, and it may be resumed again.
     await expect.poll(() => dropbox.text("/!Boot/snapshots/Renamed/taken") ?? null, { timeout: 30_000 }).toBeNull();
     expect(dropbox.text("/!Boot/snapshots/Renamed/session.json")).toContain('"name":"Renamed"');

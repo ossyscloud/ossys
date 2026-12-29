@@ -645,9 +645,25 @@ void reap(void) {
   }
 }
 
+/* Tells the Wimp what a program was started as, for a suspend: started again, it is started so, through its application's
+   !Run, which may set what it needs, rather than as what it has become. (Words with a tab or a line break could not be told apart.) */
+void started_as(uint32_t pid, const char *const argv[], uint32_t argc) {
+  struct buf b = { 0 };
+  buf_addf(&b, "%u", pid);
+  bool whole = pid != 0;
+  for (uint32_t i = 0; i < argc; i++) {
+    if (strpbrk(argv[i], "\t\n")) whole = false;
+    buf_addf(&b, "\t%s", argv[i]);
+  }
+  if (whole) set_option("system.program-started", b.data);
+  free(b.data);
+}
+
 /* Starts a program. A console window appears if it prints anything (an error, say). */
 static uint32_t start(const char *const argv[], uint32_t argc, const char *cwd) {
-  return run_program(argv, argc, strstr(argv[0], "/!") ? leaf(parent(argv[0])) : leaf(argv[0]), cwd);
+  uint32_t pid = run_program(argv, argc, strstr(argv[0], "/!") ? leaf(parent(argv[0])) : leaf(argv[0]), cwd);
+  started_as(pid, argv, argc);
+  return pid;
 }
 uint32_t start_program(const char *const argv[], uint32_t argc, const char *cwd) { return start(argv, argc, cwd); }
 
