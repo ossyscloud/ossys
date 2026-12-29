@@ -59,6 +59,14 @@ and filters. Slow on large images, fine for small ones.</li>
 they combine.</li>
 </ul>
 
+<h2>Pi, a coding agent</h2>
+<p>Pi, a coding agent for the Terminal, is not part of OSSys but installs from npm:
+<code>npm install -g --ignore-scripts @earendil-works/pi-coding-agent</code> (about 170 MB in your home directory),
+then <code>pi</code>. To reach a provider of language models it needs the network helper (see
+<a href="WireGuard.html#relay">Is a relay there?</a>), and an account or key of yours with the provider.
+<b>Pi does not ask before it acts</b>: it changes files and runs commands as the model tells it to. Like any program
+you run, it can read all your files, and what it reads may be sent to the provider.</p>
+
 <h2>Other native packages</h2>
 <p>A package with a native addon (a <code>.node</code> file) fails plainly when it is loaded, naming the file. Most have
 an alternative in JavaScript or WebAssembly: <code>bcryptjs</code> for <code>bcrypt</code>, <code>sass</code> for

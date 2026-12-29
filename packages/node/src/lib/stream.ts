@@ -5,11 +5,12 @@
 // Parts follow Node.js's lib/internal/streams/ (readable.js, writable.js, destroy.js and others), Copyright Node.js
 // contributors, MIT: see ../../NOTICE.
 import { callable } from "../callable.ts";
-import { nodeError } from "../errors.ts";
+import { argType, nodeError } from "../errors.ts";
 import { loop } from "../loop.ts";
 import { Buffer } from "./buffer.ts";
 import { EventEmitter } from "./events.ts";
 import { StringDecoder } from "./string_decoder.ts";
+import { isWebReadable, isWebTransform, isWebWritable, whenOver } from "./webfinished.ts";
 
 type Cb = (err?: Error | null) => void;
 const tick = (fn: (...a: never[]) => void, ...args: unknown[]) => loop.nextTick(fn as (...a: unknown[]) => void, args);
@@ -831,16 +832,46 @@ type Any2 = Readable | Writable | Duplex;
 const isReadableStream = (s: unknown): s is Readable => s instanceof ReadableClass;
 const isWritableStream = (s: unknown): s is Writable => s instanceof WritableClass || s instanceof DuplexClass;
 
-/** Calls `cb` once the stream has ended, finished, errored or closed early (ERR_STREAM_PREMATURE_CLOSE). Returns a function that stops listening. */
-export function finished(stream: Any2, opts: { readable?: boolean; writable?: boolean; error?: boolean } | ((e?: Error | null) => void), cb?: (e?: Error | null) => void): () => void {
+/** An HTTP message being sent (http.ts's OutgoingMessage): written to, but not a Writable. */
+const isOutgoing = (s: unknown): s is Writable => s instanceof StreamClass && !isReadableStream(s) && !isWritableStream(s) && typeof (s as unknown as Any).writableFinished === "boolean";
+
+/**
+ * Calls `cb` once the stream has ended, finished, errored or closed early (ERR_STREAM_PREMATURE_CLOSE); a web stream, once
+ * it has closed or failed (webfinished.ts). Returns a function that stops listening (which does nothing for a web stream, as Node's).
+ */
+export function finished(stream: Any2 | ReadableStream | WritableStream, opts: { readable?: boolean; writable?: boolean; error?: boolean; signal?: AbortSignal } | ((e?: Error | null) => void), cb?: (e?: Error | null) => void): () => void {
   if (typeof opts === "function") { cb = opts; opts = {}; }
-  const callback = cb!;
+  opts ??= {};
+  if (typeof cb !== "function") throw argType("callback", "of type function", cb);
+  let callback = cb;
+  const { signal } = opts;
+  if (signal) {
+    // The first of the stream's end and the signal is the one told of.
+    let over = false, stop = () => {};
+    const abort = () => { if (over) return; over = true; stop(); cb!.call(stream, abortError(signal)); };
+    if (signal.aborted) tick(abort); else signal.addEventListener("abort", abort, { once: true });
+    callback = function (this: unknown, err?: Error | null) { if (over) return; over = true; signal.removeEventListener("abort", abort); cb!.call(this, err); };
+    stop = watchEnd(stream, opts, callback);
+    return () => { over = true; signal.removeEventListener("abort", abort); stop(); };
+  }
+  return watchEnd(stream, opts, callback);
+}
+function watchEnd(stream: Any2 | ReadableStream | WritableStream, opts: { readable?: boolean; writable?: boolean; error?: boolean }, callback: (this: unknown, e?: Error | null) => void): () => void {
+  if (!(stream instanceof EventEmitter)) {
+    if (!isWebReadable(stream) && !isWebWritable(stream)) {
+      if (typeof (stream as Readable | null)?.on !== "function") throw argType("stream", "an instance of ReadableStream, WritableStream, or Stream", stream);
+    } else {
+      whenOver(stream, (err) => tick(() => callback.call(stream, err as Error | undefined)));
+      return () => {};
+    }
+  }
+  const outgoing = isOutgoing(stream);
   const readable = opts.readable ?? isReadableStream(stream);
-  const writable = opts.writable ?? isWritableStream(stream);
+  const writable = opts.writable ?? (outgoing || isWritableStream(stream));
   const r = (stream as unknown as Any)[kR] as RState | undefined, w = (stream as unknown as Any)[kW] as WState | undefined;
   let called = false;
   const done = (err?: Error | null) => { if (called) return; called = true; cleanup(); callback.call(stream, err ?? null); };
-  let writableDone = !writable || !!w?.finished, readableDone = !readable || !!r?.endEmitted;
+  let writableDone = !writable || !!w?.finished || (outgoing && stream.writableFinished), readableDone = !readable || !!r?.endEmitted;
   const onfinish = () => { writableDone = true; if (readableDone) done(); };
   const onend = () => { readableDone = true; if (writableDone) done(); };
   const onerror = (err: Error) => done(err);
@@ -860,7 +891,7 @@ export function finished(stream: Any2, opts: { readable?: boolean; writable?: bo
     stream.removeListener("error", onerror);
     stream.removeListener("close", onclose);
   };
-  if ((r?.closed || w?.closed) && !called) tick(onclose);
+  if ((r?.closed || w?.closed || (outgoing && (stream as unknown as { closed?: boolean }).closed)) && !called) tick(onclose);
   else if (readableDone && writableDone) tick(() => done());
   return cleanup;
 }
@@ -870,6 +901,7 @@ export function pipeline(...args: unknown[]): Any2 {
   const cb = typeof args[args.length - 1] === "function" ? (args.pop() as (e?: Error | null, v?: unknown) => void) : null;
   let streams = (args.length === 1 && Array.isArray(args[0]) ? args[0] : args) as unknown[];
   if (streams.length < 2) throw nodeError("ERR_MISSING_ARGS", 'The "streams" argument must be specified', TypeError);
+  const lastGiven = streams[streams.length - 1];
   // A stage made by a function reads the stage before it itself, so nothing is piped into it.
   const fed = new Set<number>();
   const made: unknown[] = [];
@@ -881,6 +913,9 @@ export function pipeline(...args: unknown[]): Any2 {
       if (i === streams.length - 1 && out && typeof (out as Promise<unknown>).then === "function") return { promise: out };
       return Readable.from(out as AsyncIterable<unknown>);
     }
+    // Web streams: by Node streams over them (a ReadableStream is read as any async iterable is, below).
+    if (isWebTransform(s)) return duplexify({ readable: readableFromWeb(s.readable, { objectMode: true }), writable: writableFromWeb(s.writable, { objectMode: true }) });
+    if (isWebWritable(s)) return writableFromWeb(s, { objectMode: true });
     if (!(s instanceof EventEmitter) && s && (typeof (s as AsyncIterable<unknown>)[Symbol.asyncIterator] === "function" || typeof (s as Iterable<unknown>)[Symbol.iterator] === "function")) return Readable.from(s);
     return s;
   })());
@@ -902,15 +937,15 @@ export function pipeline(...args: unknown[]): Any2 {
     }
     const stream = s as Any2;
     const isLast = i === streams.length - 1;
-    finished(stream, { readable: !isLast || isReadableStream(stream) && !isWritableStream(stream), writable: i > 0 && isWritableStream(stream) }, (err) => finish(err));
+    finished(stream, { readable: !isLast || isReadableStream(stream) && !isWritableStream(stream), writable: i > 0 && (isWritableStream(stream) || isOutgoing(stream)) }, (err) => finish(err));
     destroys.push((e) => { if (!stream.destroyed) stream.destroy(e); });
     if (i > 0 && !fed.has(i)) (streams[i - 1] as Readable).pipe(stream as Writable);
   }
-  return streams[streams.length - 1] as Any2;
+  return (isWebTransform(lastGiven) || isWebWritable(lastGiven) ? lastGiven : streams[streams.length - 1]) as Any2;
 }
 
 export function addAbortSignal(signal: AbortSignal, stream: Any2): Any2 {
-  const abort = () => stream.destroy(Object.assign(new Error("The operation was aborted", { cause: signal.reason }), { name: "AbortError", code: "ABORT_ERR" }));
+  const abort = () => stream.destroy(abortError(signal));
   if (signal.aborted) abort(); else signal.addEventListener("abort", abort, { once: true });
   return stream;
 }
@@ -922,11 +957,13 @@ export function isDisturbed(s: unknown): boolean { return isReadableStream(s) &&
 export const promises = {
   pipeline: (...streams: unknown[]) => new Promise<void>((resolve, reject) => {
     const last = streams[streams.length - 1];
-    const opts = last && typeof last === "object" && !(last instanceof EventEmitter) && !(Symbol.asyncIterator in last) && !(Symbol.iterator in last) ? (streams.pop() as { signal?: AbortSignal }) : null;
+    const opts = last && typeof last === "object" && !(last instanceof EventEmitter) && !isWebWritable(last) && !isWebTransform(last) && !(Symbol.asyncIterator in last) && !(Symbol.iterator in last) ? (streams.pop() as { signal?: AbortSignal }) : null;
     const out = pipeline(...streams, (err?: Error | null) => (err ? reject(err) : resolve()));
     if (opts?.signal) addAbortSignal(opts.signal, out);
   }),
-  finished: (stream: Any2, opts: { readable?: boolean; writable?: boolean } = {}) => new Promise<void>((resolve, reject) => { finished(stream, opts, (err) => (err ? reject(err) : resolve())); }),
+  finished: (stream: Any2 | ReadableStream | WritableStream, opts: { readable?: boolean; writable?: boolean; error?: boolean; signal?: AbortSignal; cleanup?: boolean } = {}) => new Promise<void>((resolve, reject) => {
+    const cleanup = finished(stream, opts, (err) => { if (opts?.cleanup) cleanup(); if (err) reject(err); else resolve(); });
+  }),
 };
 
 export function makeStream(): Record<string, unknown> {

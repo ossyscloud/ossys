@@ -10,6 +10,7 @@ Not yet released. This section is not shown on the public page.
 
 - Files with holes (parts never written, which take no room) keep them when copied, archived with `tar -S` or kept in a suspended session, and `fallocate` can free a part of a file in /tmp or a memory folder.
 - Node's own test runner: `node --test`, and `node:test` in programs.
+- More npm packages run in Node, the coding agent Pi among them (see "Node.js programs" in Apps ▸ Docs).
 - PIA, an application for Private Internet Access's VPN (Apps ▸ Internet): sign in, choose a region, connect. It is OSSys's own, not made or endorsed by Private Internet Access, and needs the network relay.
 - PIA can take connections in: tick it, and the one port PIA forwards reaches a program of yours that listens on it. Off unless you tick it.
 - Freeciv, a turn-based game of building an empire, against computer players or other people (Apps ▸ Games). Join Game reaches a server elsewhere, through the network relay; `freeciv-host` in the Terminal runs a game that others can join, with a password.

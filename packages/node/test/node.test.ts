@@ -131,6 +131,60 @@ describe.skipIf(!ready)("the Node personality", () => {
     ].join("\n"));
   }, 60_000);
 
+  it("loads a module that declares its own Symbol and globalThis, and has process.getBuiltinModule and node:sea", async () => {
+    await put("home/y/own.mjs", 'import def, { sep } from "node:path";\nimport { n } from "./c.cjs";\nimport { back } from "./back.mjs";\nfunction Symbol() { return "mine"; }\nconst globalThis = null, JSON = null;\nexport const more = () => import("./c.cjs");\nexport { Symbol };\nexport const seen = () => [Symbol(), globalThis, JSON, sep, def.sep, n, back(), import.meta.filename];\n');
+    await put("home/y/back.mjs", 'import { Symbol as S } from "./own.mjs";\nexport const back = () => `back ${S()}`;\n');
+    await put("home/y/c.cjs", "exports.n = 7;\n");
+    await put("home/y/main.mjs", [
+      'import { seen, more, Symbol as S } from "./own.mjs";',
+      'import sea, { isSea } from "node:sea";',
+      "console.log(JSON.stringify(seen()), (await more()).n, S(), typeof Symbol.iterator);",
+      "const code = (f) => { try { return f(); } catch (e) { return `${e.code} ${e.message}`; } }, g = process.getBuiltinModule;",
+      "console.log(isSea(), code(() => sea.getAsset('a')), code(() => sea.getAssetKeys()));",
+      "console.log(g('fs') === (await import('node:fs')).default, g('node:sea') === sea, g('sea'), g('node:nope'), g('nope'), g('sqlite'), code(() => g(1)));",
+    ].join("\n"));
+    const none = "ERR_NOT_IN_SINGLE_EXECUTABLE_APPLICATION Operation cannot be invoked when not in a single-executable application";
+    expect(await s.run("/usr/bin/node /home/y/main.mjs")).toBe([
+      '["mine",null,null,"/","/",7,"back mine","/home/y/own.mjs"] 7 mine symbol', `false ${none} ${none}`,
+      'true true undefined undefined undefined undefined ERR_INVALID_ARG_TYPE The "id" argument must be of type string. Received type number (1)', "",
+    ].join("\n"));
+  }, 60_000);
+
+  // (Node 24.11.1 prints the same.)
+  it("stream.finished and pipeline take web streams; performance.markResourceTiming keeps its entry", async () => {
+    await put("home/web.mjs", `
+import { finished, pipeline, Writable } from "node:stream"; import * as sp from "node:stream/promises"; import { setTimeout as after } from "node:timers/promises";
+let c; const mk = (type) => new ReadableStream({ start(x) { c = x; }, type }), feed = (n, type) => new ReadableStream({ pull(c) { if (n-- > 0) c.enqueue(new Uint8Array([n])); else { c.close(); c.byobRequest?.respond(0); } }, type });
+const all = async (s) => { for await (const x of s); };
+const out = []; const w = async (name, s, does, o = {}) => { finished(s, o, (e) => out.push(name + (e ? ":" + e.message : ""))); await does(s); await after(3); console.log(out.splice(0).sort().join(" ") || name + " waits"); };
+await w("closed", mk(), () => c.close());
+await w("error", mk("bytes"), () => c.error(new Error("bad")));
+await w("queued", mk(), async (s) => { c.enqueue(1); c.close(); await after(3); out.push(out.length ? "early" : "not-yet"); await all(s); });
+await w("reader", feed(3, "bytes"), async (s) => { let r = s.getReader(); await r.read(); r.releaseLock(); await after(3); if (out.length) out.push("early"); r = s.getReader(); while (!(await r.read()).done); });
+await w("cancel", feed(3), (s) => s.cancel());
+await w("break", feed(9), async (s) => { for await (const x of s) break; });
+await w("tee", feed(3, "bytes"), async (s) => { const [a, b] = s.tee(); await all(a); await all(b); });
+const t = new TransformStream(); finished(t.writable, () => out.push("writable")); await w("piped", feed(3), (s) => all(s.pipeThrough(t)));
+const held = new WritableStream(), wr = held.getWriter(); await w("writer", held, async () => { await wr.write(1); wr.close(); wr.releaseLock(); });
+await w("abort", new WritableStream(), (s) => s.abort(new Error("ab")));
+const ac = new AbortController(); await w("signal", mk(), () => ac.abort(), { signal: ac.signal });
+await w("open", mk(), () => {});
+const s = feed(2), p = sp.finished(s); await all(s); console.log("promise", await p);
+const sink = (l) => new WritableStream({ write(x) { l.push(...x); }, close() { l.push("closed"); }, abort(e) { l.push("aborted", e.message); } });
+let l = []; await sp.pipeline(feed(3), sink(l)); console.log(...l);
+l = []; const last = sink(l); console.log(await new Promise((ok) => { const got = pipeline(feed(3), new TransformStream({ transform(x, c) { c.enqueue(x.map((v) => v * 2)); } }), last, (e) => ok([got === last, !e])); }), ...l);
+l = []; const from = mk(), done = sp.pipeline(from, sink(l)); c.error(new Error("source")); console.log(await done.catch((e) => e.message), ...l);
+try { finished({}, () => {}); } catch (e) { console.log(e.code); }
+performance.markResourceTiming({ startTime: 1, endTime: 5, encodedBodySize: 7 }, "http://a/b", "fetch", globalThis, "", { encodedBodySize: 7, decodedBodySize: 9 }, 200);
+const [e] = performance.getEntriesByName("http://a/b"); console.log(e.entryType, e.duration, e.transferSize, e.responseStatus, performance.getEntriesByType("resource").length);
+performance.clearResourceTimings(); console.log(performance.getEntriesByType("resource").length);
+`);
+    expect(await s.run("/usr/bin/node /home/web.mjs")).toBe([
+      "closed", "error:bad", "not-yet queued", "reader", "cancel", "break", "tee", "piped writable", "writer", "abort:ab", "signal:The operation was aborted", "open waits",
+      "promise undefined", "2 1 0 closed", "[ true, true ] 4 2 0 closed", "source aborted source", "ERR_INVALID_ARG_TYPE", "resource 4 307 200 1", "0", "",
+    ].join("\n"));
+  }, 60_000);
+
   it("says what to use for packages that cannot run here: esbuild's native programs, sharp", async () => {
     await put("home/x/node_modules/esbuild/package.json", JSON.stringify({ name: "esbuild", version: "0.28.2" }));
     await put("home/x/node_modules/esbuild/install.js", "throw new Error(`Unsupported platform: ${process.platform} ${process.arch} LE`);\n");

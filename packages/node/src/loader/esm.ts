@@ -15,7 +15,11 @@ import { addonError, exportsResolve, formatOf, refusedPackage, importsResolve, j
 import { builtinOfUrl, formatWithTs, hookedLoad, hookedResolve, hooksOn, keyToUrl, pathOf, settle, urlToKey, type Format } from "./hooks.ts";
 
 export const IMPORT_CONDITIONS = ["node", "import", "module-sync"];
-const REGISTRY = Symbol.for("ossys.node.esm");
+/**
+ * The global by which module text reaches the runtime. Its text names nothing else: a module may declare a `Symbol`, a
+ * `globalThis` or a `JSON` of its own, but `__ossys$` begins only the names made here.
+ */
+const REGISTRY = "__ossys$esm";
 
 /** Where a specifier leads: a built-in, or a file and its format (and, through hooks, its text and the key it is known by). */
 type Target = { builtin: string } | { file: string; format: "module" | "commonjs" | "json" | "wasm" | "addon" | "unknown"; source?: string };
@@ -144,7 +148,6 @@ function facadeOf(names: string[], getter: string): string {
   });
   return lines.join("\n");
 }
-const R = () => `globalThis[Symbol.for("ossys.node.esm")]`;
 
 function linkTarget(t: Target, from: string, type?: string): string {
   if ("builtin" in t) {
@@ -154,7 +157,7 @@ function linkTarget(t: Target, from: string, type?: string): string {
     if (isLater(t.builtin)) throw notYet(t.builtin);
     const m = builtin(t.builtin) as object;
     const names = builtinExports(m);
-    const url = moduleUrl(facadeOf(names, `${R()}.builtin(${JSON.stringify(t.builtin)})`), `node:${t.builtin}`);
+    const url = moduleUrl(facadeOf(names, `${REGISTRY}.builtin(${JSON.stringify(t.builtin)})`), `node:${t.builtin}`);
     linked.set(key, { url, exportNames: names });
     return url;
   }
@@ -177,7 +180,7 @@ function linkTarget(t: Target, from: string, type?: string): string {
     if (format === "unknown") throw nodeError("ERR_UNKNOWN_FILE_EXTENSION", `Unknown file extension "${file.slice(file.lastIndexOf("."))}" for ${file}`, TypeError);
     const exports = requireFile(file, null, t.source);
     const names = exports !== null && (typeof exports === "object" || typeof exports === "function") ? Object.keys(exports) : [];
-    const url = moduleUrl(facadeOf(names, `${R()}.cjs(${JSON.stringify(file)})`), file);
+    const url = moduleUrl(facadeOf(names, `${REGISTRY}.cjs(${JSON.stringify(file)})`), file);
     linked.set(key, { url, exportNames: names });
     return url;
   }
@@ -222,8 +225,8 @@ function linkModule(file: string, given?: string): string {
   const open2 = linking.get(file)!;
   linking.delete(file);
   let prelude = "";
-  if (lexed.dynamic.length) prelude += `const __ossys$import = (s, o) => ${R()}.dynamicImport(s, o, ${JSON.stringify(file)});`;
-  if (lexed.meta.length) prelude += `const __ossys$meta = ${R()}.meta(${JSON.stringify(file)});`;
+  if (lexed.dynamic.length) prelude += `const __ossys$import = (s, o) => ${REGISTRY}.dynamicImport(s, o, ${JSON.stringify(file)});`;
+  if (lexed.meta.length) prelude += `const __ossys$meta = ${REGISTRY}.meta(${JSON.stringify(file)});`;
   let tail = "";
   if (open2.stub) {
     // Fill the stand-in at the start (functions declared are there already) and again at the end.

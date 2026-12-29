@@ -181,6 +181,38 @@ srv.listen(0, "localhost", async () => {
     expect(got).toBe("127.0.0.1 IPv4 true\nGET /a from IPv4\n200 GET /b from IPv4\n200 GET /c from IPv4\n:: IPv6 echo 127.0.0.1\nclosed\n");
   }, 60_000);
 
+  it("http's server is told when a response is over and when a client leaves early, with or without listeners for errors", async () => {
+    // (As Node 24.11.1 prints it, but that `finished` hears of /whole at its 'finish' here and at its 'close' there.)
+    const got = await node("left.js", `
+const http = require("http"), { finished } = require("stream"), out = [];
+const s = http.createServer((q, r) => {
+  if (q.url === "/dropped") return r.write("part");
+  const say = (...a) => out.push([q.url, ...a].join(" "));
+  for (const e of ["aborted", "close"]) q.on(e, () => say("req", e, q.destroyed, q.aborted));
+  if (q.url !== "/quiet") q.on("error", (e) => say("req", e.code, e.message));
+  for (const e of ["finish", "close"]) r.on(e, () => say("res", e, r.destroyed, r.writableFinished, !!r.socket));
+  if (q.url === "/whole") { finished(r, (e) => say("finished", !e)); setTimeout(() => r.end("ok"), 5); return; }
+  finished(r, (e) => say("finished", e.code));
+  if (q.url === "/upload") return;
+  r.write("part");
+  r.on("close", () => { say(r.write("x", (e) => say(e.code))); r.end(() => say("never")); });
+});
+const ask = (path, leave, body) => new Promise((ok) => {
+  const c = http.request({ port: s.address().port, host: "127.0.0.1", path, agent: false, method: body ? "POST" : "GET" }, (r) => { r.on("close", ok); if (leave) r.once("data", () => c.destroy()); else r.resume(); });
+  c.on("error", ok); if (body) { c.write(body); setTimeout(() => c.destroy(), 20); } else c.end();
+}).then(() => new Promise((r) => setTimeout(r, 50))).then(() => console.log(out.splice(0).join("\\n")));
+s.listen(0, "127.0.0.1", async () => { await ask("/whole"); await ask("/left", true); await ask("/quiet", true); await ask("/upload", true, "some");
+  // A body dropped before its end lets its connection go: else the server here, and any program, would never end.
+  const body = (await fetch("http://127.0.0.1:" + s.address().port + "/dropped")).body.getReader(); await body.read(); await body.cancel();
+  s.close(() => console.log("closed")); });
+`);
+    const gone = (u: string, ...rest: string[]) => ["req aborted true true", "res close true false true", "finished ERR_STREAM_PREMATURE_CLOSE", ...rest, "req close true true"].map((x) => `${u} ${x}`);
+    expect(got.split("\n")).toEqual([
+      "/whole res finish false true false", "/whole finished true", "/whole res close true true false", "/whole req close true false",
+      ...gone("/left", "false", "ERR_STREAM_DESTROYED", "req ECONNRESET aborted"), ...gone("/quiet", "false", "ERR_STREAM_DESTROYED"), ...gone("/upload", "req ECONNRESET aborted"), "closed", "",
+    ]);
+  }, 60_000);
+
   it("http2: a server and a client in one program over loopback (compatibility and core APIs, flow control, trailers, ping), and the client against the host's nghttp2", async () => {
     // The host's own HTTP/2 server (nghttp2: Huffman strings, its dynamic table, its window updates), reached through the relay.
     const { createServer: createH2 } = await import("node:http2");
