@@ -3,8 +3,8 @@
     python findlib.py [-c] <directory> <text>      prints what Find would list (-c: contents too)
 
 A search is of one directory and what is below it. Links are named but never followed, and a
-directory where other storage is mounted is not entered (it is counted), so a search stays in
-the tree, and on the storage, it was asked for. Names are matched without regard to case: the
+directory where other storage is mounted is not entered but noted (Tally.apart), so a search stays
+in the tree, and on the storage, it was asked for; the window offers to search those noted next. Names are matched without regard to case: the
 text anywhere in the name, or, with a * or ? in it, as a pattern the whole name must fit. Contents
 are plain text, also without regard to case: a file with a zero byte in its first 8 KiB is taken
 for binary and skipped, as is one over 16 MiB, and both are counted.
@@ -30,15 +30,16 @@ class Tally:
 
     def __init__(self):
         self.files = self.directories = self.found = 0
-        self.binary = self.large = self.unread = self.mounts = 0
+        self.binary = self.large = self.unread = 0
+        self.apart = []     # the directories where storage is mounted that were not entered
         self.bytes = 0      # of contents read (or, for count(), that would be)
 
     def skipped(self):
         """What was passed over, in words ("" for nothing)."""
         parts = [f"{n:,} {word}" for n, word in ((self.binary, "binary"), (self.large, "over 16 MB"), (self.unread, "could not be read")) if n]
         said = f"{sum((self.binary, self.large, self.unread)):,} skipped: {', '.join(parts)}" if parts else ""
-        if self.mounts:
-            said += f"{'; ' if said else ''}{self.mounts:,} mounted folder{'' if self.mounts == 1 else 's'} not entered"
+        if self.apart:
+            said += f"{'; ' if said else ''}{len(self.apart):,} mounted folder{'' if len(self.apart) == 1 else 's'} not entered"
         return said
 
 
@@ -58,6 +59,11 @@ def mounts():
             return {line.split(" ")[1].replace("\\040", " ") for line in f if line.count(" ") >= 2}
     except OSError:
         return set()
+
+
+def searchable(path):
+    """Whether a mounted directory holds files to search: not the system's own views of itself."""
+    return path not in ("/dev", "/proc") and not path.startswith(("/dev/", "/proc/"))
 
 
 def walk(top, tally, stop):
@@ -83,7 +89,7 @@ def walk(top, tally, stop):
             except OSError:
                 directory = False
             if directory and path in apart:
-                tally.mounts += 1
+                tally.apart.append(path)
                 continue
             if directory:
                 below.append(path)

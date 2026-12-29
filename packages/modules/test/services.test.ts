@@ -347,9 +347,15 @@ describe("the Services module", () => {
     expect((await run("grant !TaskList ossys:desktop/windows@0.1"))[0]).toBe(1);
     expect((await run("grant /apps"))[0]).toBe(1);
     expect(await run("grants")).toEqual([0, `${net}/apps/Utilities/!TaskList  ossys:desktop/windows\n`]);
+    // *ungrant is its reverse, whatever version is written, and says so when there is nothing to take.
+    expect(await run("grant /bin/trace ossys:kernel/attach")).toEqual([0, ""]);
+    expect(await run("ungrant /bin/trace ossys:kernel/attach@0.1")).toEqual([0, ""]);
+    expect(await run("ungrant /bin/trace ossys:kernel/attach")).toEqual([1, "/bin/trace has no grant of ossys:kernel/attach (*grants lists them)\n"]);
+    expect((await run("ungrant /bin/trace"))[0]).toBe(1);
+    expect(await run("grants")).toEqual([0, `${net}/apps/Utilities/!TaskList  ossys:desktop/windows\n`]);
     // A process (here one the kernel does not know, so with no program) may list but not change anything.
     const plain = { id: 99, kind: "process" as const };
-    for (const line of ["grant /home/x ossys:desktop/windows@0.1", "svload /tmp/svc.json", "svkill echo", "svstart echo", "svstop echo", "svreinit echo", "svensure echo", "rmload net", "rmkill Net", "rmreinit Net"]) {
+    for (const line of ["grant /home/x ossys:desktop/windows@0.1", "ungrant /apps/Utilities/!TaskList ossys:desktop/windows@0.1", "svload /tmp/svc.json", "svkill echo", "svstart echo", "svstop echo", "svreinit echo", "svensure echo", "rmload net", "rmkill Net", "rmreinit Net"]) {
       expect(await run(line, plain), line).toEqual(["denied", ""]);
     }
     expect((await run("grants", plain))[0]).toBe(0);
@@ -358,6 +364,9 @@ describe("the Services module", () => {
     expect((await run("svload /tmp/svc.json"))[1]).toBe("a service called 'echo' is declared already\n");
     expect((await run("services"))[1]).toMatch(/^Name +Version +State +Pid +Restarts +Provides\necho +1\.2\.0 +declared +- +0 +-\n$/);
     expect((await run("grants"))[1]).toBe(`${net}/apps/Utilities/!TaskList  ossys:desktop/windows\n/bin/svc  ossys:desktop/windows\n`);
+    // A service's own grant stays while the service does, given by hand as well or not.
+    expect(await run("grant /bin/svc ossys:desktop/windows@0.1")).toEqual([0, ""]);
+    expect(await run("ungrant /bin/svc ossys:desktop/windows@0.1")).toEqual([1, "/bin/svc keeps ossys:desktop/windows@0.1: service echo needs it (*svkill takes a service's grants away with it)\n"]);
     expect(await run("svensure echo 1.3")).toEqual([1, "'1.3' is not a version\n"]);
     expect(await run("svensure echo 1.3.0")).toEqual([1, "Service 'echo' is older than 1.3.0\n"]);
     const listed = await (await c.lookupAsync<SystemServices>("ossys:system/services@0.1")).listAsync();

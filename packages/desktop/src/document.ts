@@ -49,6 +49,15 @@ pre ins, pre del, pre mark { display: block; min-height: 1.35em; text-decoration
 pre ins { background: #d3f1d3; color: #0b4d0b; }
 pre del { background: #f8d4d4; color: #7a1010; }
 pre mark { background: #dbe6fa; color: #1a3d80; }
+/* (As wide as its text where that is wider than the pre, which scrolls: the colour goes under all of a long line.) */
+pre ins, pre del, pre mark { width: max-content; min-width: 100%; }
+/* The part of a line that changed. */
+pre ins b u { background: #96dd96; text-decoration: none; } pre del b u { background: #efa3a3; text-decoration: none; }
+html.inverted pre ins b u { background: #2c6a31; } html.inverted pre del b u { background: #7d2c2c; }
+/* Two columns, old beside new (!Git): a table that asks for them by this id (the cleaning keeps ids, never classes) has
+   sides of one width, whatever is in them, and each pre scrolls by itself. No other table is changed. */
+#ossys-columns { display: table; table-layout: fixed; width: 100%; }
+#ossys-columns td > pre { margin: 0; }
 html.inverted pre ins { background: #17391a; color: #a9e6a9; }
 html.inverted pre del { background: #441a1a; color: #f0b4b4; }
 html.inverted pre mark { background: #1d2c4a; color: #b6ccf5; }

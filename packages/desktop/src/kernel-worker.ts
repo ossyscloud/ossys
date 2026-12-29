@@ -97,6 +97,14 @@ function spareWorker(): void {
   if (!spareMarked) { spareMarked = true; performance.mark("ossys:spare process worker"); }
 }
 
+// How many workers a site may have at once. Firefox gives it 512 (its setting dom.workers.maxPerDomain), and one made past
+// them neither starts nor fails until another ends: a thread its program would wait for for ever, and no program could be
+// started, `kill` among them. So new threads are refused first (pthread_create's EAGAIN), which leaves some for programs,
+// and a program started past those ends at once, the kernel's log saying why. (Not counted: this worker, the modules',
+// the spare and the video helpers, for which the rest are left.) Chromium has no such number: memory is what ends there.
+const WORKERS = navigator.userAgent.includes("Firefox/") ? { threads: 512 - 80, processes: 512 - 32 } : { threads: Infinity, processes: Infinity };
+let working = 0;
+
 const host: KernelHost = {
   console: consolePort,
   display: displayPort,
@@ -118,6 +126,11 @@ const host: KernelHost = {
     // A Node program runs in the sandbox, on an origin of its own, never in a worker of this one.
     // (Not one whose personality is turned off: that only says so, in a worker here, and the sandbox is never made for it.)
     if (init.personality === "node" && !init.refused) return startNodeProcess(init, onCrash, processUser, (image) => kernel.threadImage(init.pid, image), surfaces);
+    const full = working >= (init.thread ? WORKERS.threads : WORKERS.processes) && `this browser gives a site no more workers (${working} are running programs and threads)`;
+    if (full && init.thread) throw new Error(full);
+    if (full) { setTimeout(() => onCrash(full), 0); return { terminate() {} }; }
+    working++;
+    let counted = true;
     // (Not for a thread: threads made together should start together, and in Firefox a worker that loads while
     // another runs or loads is some 100 ms late, so the first of two on the spare would be done before the second began.)
     const spared = init.thread ? null : spareProcess;
@@ -140,7 +153,7 @@ const host: KernelHost = {
     worker.postMessage({ ...init, shared: host.shared, ...(processUser ? { user: processUser } : {}) });
     // The next spare, once this start is on its way: an exec that follows a fork finds it made, if not yet loaded.
     if (!init.thread) setTimeout(spareWorker, 0);
-    return { terminate: () => { const video = surfaces.ended(worker); worker.terminate(); if (video !== null) send({ type: "video-gone", owner: video }); } };
+    return { terminate: () => { if (counted) { counted = false; working--; } const video = surfaces.ended(worker); worker.terminate(); if (video !== null) send({ type: "video-gone", owner: video }); } };
   },
   // A module in a worker of its own. An error nobody there caught counts as its death.
   startModule(start, onCrash, onLog) {

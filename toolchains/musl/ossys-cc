@@ -122,6 +122,10 @@ for arg in "$@"; do
   [ "$prev" = "-o" ] && out="$arg"
   prev="$arg"
 done
+# OSSYS_CC_LINKED=<directory>: the link leaves there <program>.extracted, wasm-ld's list of what it took from which
+# library and for what (its --why-extract), from which a recipe knows the libraries its program holds (note_linked
+# in toolchains/ports/lib.sh). The program is the same with it and without.
+if [ -n "${OSSYS_CC_LINKED:-}" ] && [ -z "$library" ]; then set -- "$@" -Wl,--why-extract="$OSSYS_CC_LINKED/$(basename "$out").extracted"; fi
 
 # OSSYS_CC_FREEZE_LIST=<file>: a wait-path build, for a program that is not otherwise instrumented
 # with Asyncify. Only the functions the file names (one a line; # starts a comment) are instrumented: those on the

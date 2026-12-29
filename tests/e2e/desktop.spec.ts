@@ -37,7 +37,7 @@ test("boots to the desktop, with the Terminal app on the icon bar", async ({ pag
   await expect(windows(page)).toHaveCount(0);
   await expect(page.locator('#iconbar .icon[data-icon-name="OSSys"]')).toBeVisible();
   // The Supervisor started the desktop and is waiting at its prompt behind it.
-  await expect(page.locator("#console-text")).toHaveText(/^OSSys v1\.5\.1(_\d+)? supervisor\n\n\*$/);
+  await expect(page.locator("#console-text")).toHaveText(/^OSSys v1\.5\.2(_\d+)? supervisor\n\n\*$/);
 });
 
 // ADR 0135: every window carries whose it is, drawn by the page from the kernel's account; a program that calls its
@@ -732,7 +732,7 @@ test("the OSSys menu: Info shows the version, Shutdown stops everything, Restart
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeHidden();
   await page.locator('.menu .entry[data-text="Info"]').hover();
   await expect(page.locator('.menu .entry[data-text="Info"] .menu-info')).toBeVisible();
-  await expect(page.locator('.menu .entry[data-text="Info"] .menu-info p')).toHaveText(["About this program", "Name: OSSys", "Purpose: A lightweight operating system in the browser", "Licence: BSD-3-Clause", "Others' notices: /THIRD-PARTY-NOTICES.txt (the page), /usr/share/doc/LICENCES (programs)", /^Version: 1\.5\.1(_\d+)?$/]);
+  await expect(page.locator('.menu .entry[data-text="Info"] .menu-info p')).toHaveText(["About this program", "Name: OSSys", "Purpose: A lightweight operating system in the browser", "Licence: BSD-3-Clause", "Others' notices: /THIRD-PARTY-NOTICES.txt (the page), /usr/share/doc/LICENCES (programs)", /^Version: 1\.5\.2(_\d+)?$/]);
   // Sessions are kept in /home: with /home in memory only, Suspend... says so instead of asking for a name.
   await page.locator('.menu .entry[data-text="Suspend..."]').click();
   await expect(box(page)).toContainText("while /home is in memory only");
@@ -2044,7 +2044,7 @@ test("supervisor in a Terminal window gives the * prompt in that window, not on 
   const before = (await page.locator("#console-text").textContent()) ?? "";
   await page.keyboard.type("supervisor");
   await page.keyboard.press("Enter");
-  await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.5\.1(_\d+)? supervisor\n\n\*$/);
+  await expect(textOf(term)).toHaveText(/supervisor\nOSSys v1\.5\.2(_\d+)? supervisor\n\n\*$/);
   await page.keyboard.type("mounts");
   await page.keyboard.press("Enter");
   await expect(textOf(term)).toHaveText(/\/home {5}ramfs {10}MemFS\n[^]*\*$/);
@@ -3105,10 +3105,12 @@ test("Filer: Stamp, Set type and Access; a protected file cannot be written; App
   // Protected: the shell cannot write to it until the protection is taken off again.
   await menu(page, item(home, "note.txt"), ["File 'note.txt'", "Access", "Protected"]);
   await toTerminal();
-  expect(await sh(page, term, "echo more >> /home/note.txt")).toMatch(/Permission denied/);
+  // (The Filer hears the choice after the menu has gone, on a busy machine most of a second later: wait for it, five seconds at most.)
+  const mode = (is: string) => `for i in $(seq 50); do [ $(stat -c %a /home/note.txt) = ${is} ] && break; sleep 0.1; done`;
+  expect(await sh(page, term, `${mode("444")}; echo more >> /home/note.txt`)).toMatch(/Permission denied/);
   await menu(page, item(home, "note.txt"), ["File 'note.txt'", "Access", "Protected"]);
   await toTerminal();
-  expect(await sh(page, term, "echo more >> /home/note.txt; cat /home/note.txt")).toBe("hello\nmore\n");
+  expect(await sh(page, term, `${mode("644")}; echo more >> /home/note.txt; cat /home/note.txt`)).toBe("hello\nmore\n");
   // chmod does the same from the shell.
   expect(await sh(page, term, "chmod a-w /home/note.txt; echo x >> /home/note.txt; chmod u+w /home/note.txt")).toMatch(/Permission denied/);
   // Set type changes the extension.
@@ -3861,7 +3863,7 @@ test("Configure ▸ System lists the personalities, POSIX always on; one turned 
   // Two lists: those enabled, with Disable greyed until a row that may be disabled is chosen (never POSIX's), and those disabled.
   const row = (list: string, text: RegExp) => pane.locator(`input[data-name="${list}"]`).and(pane.locator("label", { hasText: text }).locator("input"));
   const disable = pane.locator('button[data-name="pers-disable"]');
-  await expect(row("pers-on", /^POSIX programs \(1\.5\.1\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
+  await expect(row("pers-on", /^POSIX programs \(1\.5\.2\): programs importing ossys \(always on\)$/)).toBeVisible({ timeout: 60_000 });
   await expect(pane.locator('input[data-name="pers-off"]')).toHaveCount(0);
   await expect(disable).toBeDisabled();
   const enabled = pane.locator("fieldset.control.radio").first();
