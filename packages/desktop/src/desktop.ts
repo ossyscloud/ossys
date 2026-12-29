@@ -6,7 +6,7 @@
 // kernel is told afterwards.
 import { BAR_EDITING, BAR_LAYOUT, BAR_LAYOUTS, barKey, barTask, fitPlace, formatBarLayout, ImageStore, isStoredOption, openBlobCache, parseBarLayout, SAVED_OPTION, shadowsOn, STYLES, styleOf, tabsOn, UNSAVED_KEY, UNSAVED_OPTION, type BarPlace } from "@ossys/abi";
 import type { DisplayCommand, DisplayEvent, FormControl, FormLayout } from "@ossys/kernel";
-import type { ScreenCommand } from "@ossys/modules";
+import type { ScreenCommand, ScreenEvent } from "@ossys/modules";
 import { TerminalView } from "./console.ts";
 import { LiveCanvas, keysTaken } from "./live-canvas.ts";
 import { WorkArea, fineFor, fineOf, sizeCanvas, unfine } from "./extent.ts";
@@ -24,7 +24,9 @@ import { DragOut, dragOutOffered, OWN_DRAG } from "./dragout.ts";
 import { FormEdit, keepTo, layoutForm, remakeControl, type Made } from "./placed.ts";
 import { adoptSheet } from "./sheets.ts";
 import { FetchAhead } from "./ahead.ts";
+import type { Consent } from "./consent.ts";
 import type { Touch } from "./touch.ts";
+import { notePasted } from "./pasted.ts";
 
 const OPTIONS_KEY = "ossys-options";
 /** How long a submenu is kept open after each move towards it across its siblings (#aim). */
@@ -967,6 +969,20 @@ export class Desktop {
     return true;
   }
 
+  /** The page's own question, for Angus (consent.ts, ADR 0171): loaded when the first is asked. */
+  #consent: Promise<Consent> | null = null;
+  #asks: Consent | null = null;
+  #consents(command: Extract<ScreenCommand, { type: "consent-ask" | "consent-withdraw" }>): void {
+    const answer = (id: number, yes: boolean, also: boolean) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-answer", id, yes, also });
+    this.#consent ??= import("./consent.ts").then((m) => (this.#asks = new m.Consent(answer)));
+    void this.#consent.then((c) => { if (command.type === "consent-ask") c.ask(command, this.#scale, () => {
+      const had = this.#focused;
+      this.#focus(null);
+      return () => { if (had !== null && this.#focused === null && this.#open.has(had)) this.#focus(had, false); };
+    }); else c.withdraw(command.id); })
+      .catch(() => { this.#consent = null; if (command.type === "consent-ask") answer(command.id, false, false); });
+  }
+
   /** What a finger needs of the desktop (touch.ts, ADR 0168): null until one has pressed, or is the main pointer. A mouse never loads it. */
   #touch: Touch | null = null;
   /** Whether a finger has pressed, or is this device's main pointer. */
@@ -1041,6 +1057,7 @@ export class Desktop {
     // Keys the desktop keeps for itself: Ctrl-F2 closes the window with the keyboard, and
     // Shift-Ctrl-F12 shuts down. Escape puts a menu away. Ctrl-` (or Alt-`) is the window switcher.
     window.addEventListener("keydown", (event) => {
+      if (this.#asks?.keysIn(event)) return;
       // (Nor while the page's card covers the desktop: the chooser of suspended sessions, sessions.ts, has the keys.)
       if (document.body.dataset.view !== "desktop" || document.body.dataset.covered !== undefined) return;
       // The window switcher (Ctrl-`, or Alt-`): before anything else, and kept from every window, raw input's too.
@@ -1538,6 +1555,7 @@ export class Desktop {
         try { found = view?.find?.(command.text, command.matchCase, command.backwards, true) ?? false; } catch { /* nothing to search */ }
         return this.#send({ type: "document-found", request: command.request, found });
       }
+      case "consent-ask": case "consent-withdraw": return this.#consents(command);
       case "open-url": return this.#openUrl(command.url, command.gesture);
       case "host-choose": return this.#host.choose(command.owner, command.what, command.gesture);
       case "download": return this.#host.download(command.token, command.gesture);
@@ -2469,9 +2487,15 @@ export class Desktop {
   #setControls(id: number, controls: FormControl[], layout?: FormLayout): void {
     const win = this.#open.get(id);
     if (!win || win.el.dataset.kind !== "form") return;
-    const restore = this.#scrolled(win);
+    const restore = this.#scrolled(win), { el } = win, room = this.#windows.clientHeight, all = el.offsetHeight > 0 && el.offsetTop + el.offsetHeight <= room;
     this.#makeControls(id, win, controls, layout);
     restore();
+    // (One that was all on the screen and is now longer still is: its buttons are at the bottom.)
+    if (all && el.offsetTop + el.offsetHeight > room) {
+      this.#fitForm(el);
+      this.#keepInRoom(el);
+      if (this.#managed.has(id)) this.#reportMove(id);
+    }
   }
 
   /**
@@ -2804,6 +2828,8 @@ export class Desktop {
     if (c.kind === "field" && c.options[0] === "secret") { input.type = "password"; input.autocomplete = "off"; }
     // (What may be typed, desktop 0.24.0: kept to before the owner hears of it.)
     if (c.place?.allow || c.place?.most) keepTo(input, c.place.allow ?? "", c.place.most ?? 0);
+    // (Whether its text was typed: was-pasted. A toolbar set again with the text it had keeps what was said of it.)
+    if (c.kind === "field") notePasted(input, this.#open.get(id)?.el, (pasted) => (this.#send as (event: ScreenEvent) => void)({ type: "field-pasted", id, name: c.name, pasted }));
     input.addEventListener("input", () => changed(c.name, input.value));
     if (inline) input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); this.#send({ type: "form-button", id, name: c.name }); } });
     if (c.kind === "field" && c.options[0] === "centre") {

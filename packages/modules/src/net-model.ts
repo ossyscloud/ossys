@@ -48,6 +48,11 @@ const NOTHING: Kept = { provider: "none", address: "", model: "", dailyLimit: 0,
 /** What Angus may do (ADR 0171): each choice as it is shipped, and what it counts as where what the user chose cannot be read. */
 const CHOICES: Record<string, { shipped: boolean; safe: boolean }> = {
   "window-titles": { shipped: true, safe: false },
+  // Whether each action asks first. Shipped as the owner's table has it; the safe choice is always to ask.
+  ...Object.fromEntries(Object.entries({
+    "ask-look": false, "ask-arrange": false, "ask-close": true, "ask-read": true, "ask-open-reviewed": false, "ask-open-others": true,
+    "ask-open-documents": false, "ask-open-files": true, "ask-open-addresses": true,
+  }).map(([name, shipped]) => [name, { shipped, safe: true }])),
 };
 
 /** This browser's IndexedDB; in Node, which has none, nothing is kept beyond the module. */

@@ -1,7 +1,15 @@
 // What the Wimp module tells the screen beyond the kernel's DisplayCommand (desktop 0.29.0): kept here, beside the
 // module that sends it, so that the kernel is not touched for the screen's protocol. The page takes either.
 // Copyright (c) 2026, the OSSys authors. BSD-3-Clause.
-import type { DisplayCommand } from "@ossys/kernel";
+import type { DisplayCommand, DisplayEvent } from "@ossys/kernel";
+
+/** What the page tells the Wimp module beyond the kernel's DisplayEvent. */
+export type ScreenEvent =
+  | DisplayEvent
+  /** The user's answer to a question (consent.wit), or that the page could not ask it. */
+  | { type: "consent-answer"; id: number; yes: boolean; also: boolean }
+  /** Whether what is in a field was put there otherwise than by typing (was-pasted). Sent before the form-changed it goes with. */
+  | { type: "field-pasted"; id: number; name: string; pasted: boolean };
 
 type MenuShow = Extract<DisplayCommand, { type: "menu-show" }>;
 
@@ -41,6 +49,9 @@ export type ScreenCommand =
    * secret (a field that shows nothing of what is typed), and `who`, the Wimp's number for the owner (menu-from's).
    */
   | { type: "window-owner"; id: number; task: string; personality: string; confined: boolean; system: boolean; secret: boolean; who: number }
+  /** A question of the page's own (consent.wit, ADR 0171): what it is about, and whether its asker's window has the keyboard, else the page takes it from the window that has. */
+  | { type: "consent-ask"; id: number; task: string; kind: string; details: [string, string][]; also: boolean; keyboard: boolean }
+  | { type: "consent-withdraw"; id: number }
   /** Who asked for the menu that the next menu-show or menu-show-at shows (ADR 0135). */
   | { type: "menu-from"; who: number }
   /** The keyboard to a window that a press does not raise (its focus), without bringing it forward. */

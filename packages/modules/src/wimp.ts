@@ -4,7 +4,7 @@
 // desktop up: a program finds out what happened when it next polls.
 import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
-import type { ScreenCommand } from "./screen.ts";
+import type { ScreenCommand, ScreenEvent } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
 import { readFile } from "./launch.ts";
 import { lend, reachOf, splitAbsolute } from "./fileswitch.ts";
@@ -90,6 +90,8 @@ const STARTING_MOST_MS = 30_000;
 const WINDOWS_ID = "ossys:desktop/windows@0.1.0";
 /** Ending the session: also granted, not for every process. */
 const SESSION_ID = "ossys:desktop/session@0.6.0";
+/** The page's question, for !Angus alone (ADR 0171). */
+const CONSENT_ID = "ossys:desktop/consent@0.1.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
 /** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
 const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
@@ -161,7 +163,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 export default {
   manifest: {
     title: "Wimp", version: "0.51.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.42.0", WINDOWS_ID, SESSION_ID], grantOnly: [WINDOWS_ID, SESSION_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    exports: ["ossys:desktop/wimp@0.44.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -174,6 +176,9 @@ export default {
     /** What the screen is told beyond the kernel's DisplayCommand (desktop 0.29.0: screen.ts). */
     const screen = (command: ScreenCommand) => display?.send(command as DisplayCommand);
     const procs = await ctx.lookup("ossys:kernel/process@0.2");
+    ctx.grant?.("/apps/Utilities/!Angus", "ossys:desktop/consent@0.1");
+    /** The question being asked, if any: one at a time. */
+    let asked: { id: number; end(yes: boolean, also: boolean): void } | null = null, askedId = 0;
     const terminals = terminalsOf(ctx.host);
     const fs = await ctx.lookup("ossys:fs/fileswitch@0.3");
     let nextId = 1;
@@ -586,6 +591,9 @@ export default {
         if (this.open && this.kind === "form") display?.send({ type: "form-edit", id: this.number, on: edit, grid: Math.min(256, grid) });
       }
       getValues(): [string, string][] { return [...this.values]; }
+      /** The fields whose text was not all typed (was-pasted), as the page last said. */
+      readonly pasted = new Set<string>();
+      wasPasted(name: string) { return this.pasted.has(name); }
       setRows(rows: DesktopRow[]) {
         if (this.open && this.kind === "table") display?.send({ type: "window-rows", id: this.number, rows: rows.map((r) => ({ label: r.label, value: r.value, bar: r.bar, heading: r.heading, extra: r.extra })) });
       }
@@ -1045,9 +1053,12 @@ export default {
     };
 
     if (display) {
-      display.onEvent = (e) => {
+      display.onEvent = (told) => {
+        const e = told as ScreenEvent;
         // (What the user did, counted: a checkpoint is made only if this has moved since the last.)
         if (!QUIET_EVENTS.has(e.type)) activity++;
+        if (e.type === "consent-answer") { if (asked?.id === e.id) asked.end(e.yes, e.also); return; }
+        if (e.type === "field-pasted") { const pasted = windows.get(e.id)?.pasted; if (e.pasted) pasted?.add(e.name); else pasted?.delete(e.name); return; }
         if (e.type === "bar-edit") {
           for (const editor of barEditors) post(editor.owner, event("bar-edit", 0, { text: e.layout }));
           // With nobody editing the bar, applications dropped on it are the pinboard's owner's (the Filer's) to put on
@@ -2141,7 +2152,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.42.0": {
+        "ossys:desktop/wimp@0.44.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -2892,6 +2903,21 @@ export default {
             for (const t of await procs.listAsync()) await procs.killAsync(t.pid, 9).catch(() => {});
             display.send({ type: "power", restart: false, logOut: true });
             return ok(true);
+          },
+        },
+        [CONSENT_ID]: {
+          async ask(kind, details, also, caller) {
+            if (!display) return err("There is no screen to ask on.");
+            if (asked) return err("Another question is waiting for an answer.");
+            const id = ++askedId;
+            let settle!: (a: { yes: boolean; also: boolean }) => void;
+            const answered = new Promise<{ yes: boolean; also: boolean }>((done) => { settle = done; });
+            const mine = { id, end(yes: boolean, also: boolean) { if (asked === mine) asked = null; settle({ yes, also }); } };
+            asked = mine;
+            const withdraw = () => { if (asked !== mine) return; screen({ type: "consent-withdraw", id }); mine.end(false, false); };
+            const task = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.name ?? "" : caller.name;
+            screen({ type: "consent-ask", id, task, kind, details: details.map((d) => [d.name, d.value]), also, keyboard: [...windows.values()].some((w) => w.focused && w.open && w.owner === who(caller)) });
+            return ok({ answer: () => answered, withdraw, drop: withdraw });
           },
         },
         [WINDOWS_ID]: {

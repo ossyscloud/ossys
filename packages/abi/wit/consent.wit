@@ -1,0 +1,59 @@
+package ossys:desktop@0.1.0;
+
+/// The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program
+/// that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a
+/// !Boot).
+///
+/// The page draws the box and writes its words: `kind` picks a sentence of the page's, and `details` fills its gaps, each
+/// shown whole (scrolled if it is long) with what cannot be seen in it shown as codes. So a program can say what it
+/// is about to do, and nothing else. The box is above every window until it is answered; no program can cover, draw or
+/// answer it. It takes a real press only, and none in its first half second. Return, Escape and closing it mean no.
+interface consent {
+  /// What is asked about, and the details each must have (no other is taken):
+  enum kind {
+    /// `to`: who is told.
+    look-at-windows,
+    /// `steps`: a line for each.
+    arrange-windows,
+    /// `title`, `program`.
+    close-window,
+    /// `path`, `size` (in words), `to`: who is sent what is in it.
+    read-file,
+    /// `path`, `to`: who is sent the names.
+    list-folder,
+    /// `name`, `path`: an application of OSSys looked at and found harmless to start.
+    open-application,
+    /// `name`, `path`: any other application of OSSys.
+    start-application,
+    /// `path`: an application in the user's files.
+    run-program,
+    /// `path`, `program`: a document of a plain type.
+    open-document,
+    /// `path`, `program`: any other file.
+    open-file,
+    /// `path`: shown in a directory viewer.
+    show-folder,
+    /// `address`: http or https, whole. The page opens it, by the user's press of yes.
+    open-address,
+  }
+
+  record detail { name: string, value: string }
+
+  record answer {
+    yes: bool,
+    /// The box's tick, where the kind has one and it was asked for (none has yet).
+    also: bool,
+  }
+
+  /// A question being asked. Dropped (or its owner ended) before it is answered, it is taken from the screen.
+  resource question {
+    /// Waits for the user. No, for a question taken back.
+    answer: func() -> answer;
+    /// Takes it back: whoever waits for the answer has no.
+    withdraw: func();
+  }
+
+  /// Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known
+  /// or too long): the thing is then not to be done.
+  ask: func(kind: kind, details: list<detail>, also: bool) -> result<question, string>;
+}
