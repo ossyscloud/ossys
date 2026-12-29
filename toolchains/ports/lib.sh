@@ -125,3 +125,17 @@ curl() {
   if [ -n "$file" ] && [ -n "$url" ] && [ -f "$file" ]; then note_fetched "$url" "$(sha256sum "$file" | cut -d' ' -f1)" "$file"; fi
   return 0
 }
+
+# A large program linked statically by a build of its own (LibreOffice, Inkscape, GIMP) holds libraries whose recipes
+# its own recipe's stamp does not all name, and its build does not see that one of them has changed. So the recipe
+# notes what the program was linked with, by what each library held, and asks before it says there is nothing to do.
+# note_linked <name> <build tree> <.extracted file>...: writes .cache/ports/.<name>.linked, the SHA-256 of every
+# library the link took something from (the files OSSYS_CC_LINKED had ossys-cc leave), less the build tree's own.
+note_linked() {
+  local name="$1" tree="$2"; shift 2
+  cut -f2 "$@" | sed -n 's|^\(/.*\.a\)(.*|\1|p' | sort -u | xargs -r -d '\n' realpath | sort -u | { grep -v -F "$tree/" || true; } \
+    | xargs -r -d '\n' sha256sum > "$ports/.$name.linked"
+  [ -s "$ports/.$name.linked" ] || { echo "port: $name: the link named no library" >&2; exit 1; }
+}
+# same_linked <name>: true if every library noted still holds what it held (its date does not matter). About 0.1 s.
+same_linked() { [ -s "$ports/.$1.linked" ] && sha256sum -c --status "$ports/.$1.linked" 2>/dev/null; }
