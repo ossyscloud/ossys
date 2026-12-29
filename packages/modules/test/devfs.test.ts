@@ -1,12 +1,49 @@
 import { describe, expect, it } from "vitest";
 import type { Client, FsFileswitch, IoTerminals } from "@ossys/abi";
-import { FsOpenFlags, FsReadiness } from "@ossys/abi";
+import { type Caller, FsOpenFlags, FsReadiness, type KernelProcess } from "@ossys/abi";
 import { Kernel } from "@ossys/kernel";
 import { createTestHost } from "@ossys/kernel/testing";
 import consoleModule from "../src/console.ts";
 import devfs from "../src/devfs.ts";
 import fileswitch from "../src/fileswitch.ts";
 import memfs from "../src/memfs.ts";
+import { Trees } from "../src/trees.ts";
+import { createTerminal } from "../src/tty.ts";
+
+describe("a terminal, to confined programs (ADR 0169)", () => {
+  it("gives the keyboard only to a group of the caller's tree, from one of its tree's, and is read only then", async () => {
+    // The user's shell 10 with its job 20; a confined program 30 started by it, that one's child 31, and a job 40 of its own.
+    const p = (pid: number, ppid: number, group: number, session = 10) => ({ pid, ppid, group, session });
+    const list = [p(10, 2, 10), p(20, 10, 20), p(30, 10, 30), p(31, 30, 30), p(40, 30, 40), p(50, 30, 50, 50)];
+    const procs = { listAsync: async () => list, terminalAccessAsync: async (pid: number, group: number) => (list.find((q) => q.pid === pid)!.group === group ? "allowed" : "stopped"), killAsync: async () => ({ ok: true }) } as unknown as KernelProcess;
+    const trees = new Trees();
+    trees.list = () => procs.listAsync();
+    const tree = { name: "t", files: [] };
+    const as = (id: number, confined?: object) => ({ id, kind: "process", name: "p", confined, onInterrupt: () => () => {} }) as unknown as Caller;
+    const screen = { rows: 24, cols: 80, write: () => {}, onInput: null as ((b: Uint8Array) => void) | null, onResize: null };
+    const tty = createTerminal(screen, procs, () => {}, { trees });
+    const d = tty.open();
+    const give = async (group: number, by: Caller) => { const r = await d.setTerminal!({ ...tty.state(), foreground: group }, by); return r.ok ? tty.state().foreground : r.error; };
+    const guest = as(30, tree);
+    expect(await give(20, as(10))).toBe(20);
+    // Not from the user's job, nor to it, nor may its group be signalled; and nothing typed for it is read.
+    expect([await give(40, guest), await give(10, guest), await tty.foregroundIsOf(guest)]).toEqual(["perm", "perm", false]);
+    expect(await d.read(10, as(50, tree))).toEqual({ ok: false, error: "io" });
+    // Given it by the shell, the tree passes it among its own jobs and reads; it cannot hand it to others.
+    expect(await give(30, as(10))).toBe(30);
+    expect([await give(40, guest), await give(20, guest), await tty.foregroundIsOf(guest)]).toEqual([40, "perm", true]);
+    const line = d.read(10, as(40, tree));
+    screen.onInput!(new TextEncoder().encode("hi\n"));
+    expect(await line).toMatchObject({ ok: true, value: new TextEncoder().encode("hi\n") });
+    // The shell takes it back while a program left behind waits: what is typed next is the shell's.
+    const left = d.read(10, as(40, tree));
+    expect(await give(10, as(10))).toBe(10);
+    expect(await Promise.race([left, new Promise((r) => setTimeout(() => r("waits"), 20))])).not.toMatchObject({ ok: true });
+    const mine = d.read(10, as(10));
+    screen.onInput!(new TextEncoder().encode("secret\n"));
+    expect(await mine).toMatchObject({ ok: true, value: new TextEncoder().encode("secret\n") });
+  });
+});
 
 describe("DevFS", () => {
   it("lets a pseudo-terminal's mode be changed, and nothing else's", async () => {

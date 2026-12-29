@@ -9,6 +9,7 @@ import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, ty
 import { readFile } from "./launch.ts";
 import { lend, reachOf, splitAbsolute } from "./fileswitch.ts";
 import { createTerminal, deviceNumber, terminalsOf, TTY_INO, type Terminal } from "./tty.ts";
+import { treesOf } from "./trees.ts";
 
 /** How long a shell has to act on a hangup when its Terminal window goes, before it is ended outright (the Terminal's own grace). */
 const HANG_GRACE_MS = 1500;
@@ -30,6 +31,23 @@ export const webAddress = (url: string): string | null => {
 };
 
 const NOTHING: DesktopEvent = { kind: "none", target: 0, button: 0, index: -1, text: "", shift: false, x: 0, y: 0 };
+/**
+ * The items of a drop, which the page sends a line each. A name may hold a line break too, and then says no more than
+ * itself (ADR 0169): from a viewer an item is one of the viewer's own (`items`; the longest that fits), and what is none of
+ * them is taken whole; from the computer (no `items`) each begins at a "/", which no name there holds.
+ */
+export function droppedItems(data: string, items?: readonly { data: string }[]): string[] {
+  if (!data.includes("\n")) return [data];
+  if (!items) return data.split(/\n(?=\/)/);
+  const out: string[] = [];
+  for (let rest = data; rest; ) {
+    let item = "";
+    for (const i of items) if (i.data.length > item.length && (rest === i.data || rest.startsWith(`${i.data}\n`))) item = i.data;
+    out.push((item ||= rest));
+    rest = rest.slice(item.length + 1);
+  }
+  return out;
+}
 /** Text from a program that is to be one line of an event's. */
 const oneLine = (t: string) => t.replace(/[\n\r\t]/g, " ");
 const event = (kind: DesktopEvent["kind"], target: number, more: Partial<DesktopEvent> = {}): DesktopEvent => ({ ...NOTHING, kind, target, ...more });
@@ -99,6 +117,11 @@ const UNKEPT = "unkept ";
 const FILER_SERVICE = "/sys/services/filer.json";
 /** How the Filer asks for a session's files to be sealed or opened, and is answered (`sessionFiles`). */
 const FILES_OPTION = "system.session-files";
+/**
+ * How the Filer says what it started a program as, "<pid>" and its words, with tabs between: a suspend's lines name that, not
+ * what the program is by then, so that it is started again through its application's !Run, with all that sets.
+ */
+const STARTED_OPTION = "system.program-started";
 /** How long a Terminal's processes have to come to a wait when a session is suspended. */
 const FREEZE_MS = 2000;
 /** How many times a suspend tries to freeze a desktop program it found busy (BUSY), and how long it waits between. */
@@ -117,11 +140,6 @@ const NODE = /(^|\/)node$/;
 /** Where a session's own pids begin (the kernel's *sessionpids), and its programs' window and icon numbers. */
 const SESSION_PIDS = 1000;
 const SESSION_NUMBERS = 1_000_000;
-/**
- * How the Filer says what it started a program as, "<pid>" and its words, with tabs between: a suspend's lines name that, not
- * what the program is by then, so that it is started again through its application's !Run, with all that sets.
- */
-const STARTED_OPTION = "system.program-started";
 
 /**
  * Who a caller is, as one number: what windows, icons and event queues are kept by. Process
@@ -796,7 +814,7 @@ export default {
     const lendDropped = (owner: number, data: string, from: number) => {
       const to = confinedOwners.get(owner), source = from ? windows.get(from) : undefined;
       if (!to || (from && (!source || confinedOwners.has(source.owner)))) return;
-      for (const line of data.split("\n")) { const path = splitAbsolute(line); if (path?.length) lend(to, path, true, owner); }
+      for (const item of droppedItems(data, source?.items)) { const path = splitAbsolute(item); if (path?.length) lend(to, path, true, owner); }
     };
     const register = (win: Window, title: string, caller: Caller) => {
       if (win.kind !== "terminal" || win.shown) appeared(win.owner);
@@ -1432,7 +1450,7 @@ export default {
       win.port = { write: (bytes) => { win.wrote = true; display.send({ type: "terminal-output", id, bytes }); }, onInput: null, rows, cols, onResize: null };
       // Each terminal window is /dev/ttyN (4:N, the lowest number free), so tty, ps and /proc name it.
       const n = thawed && thawed.number > 0 && !terminals.get(deviceNumber(4, thawed.number)) ? thawed.number : terminals.nextWindow();
-      win.tty = createTerminal(win.port, procs, (m) => ctx.log(m), { ino: TTY_INO + BigInt(n), rdev: deviceNumber(4, n) });
+      win.tty = createTerminal(win.port, procs, (m) => ctx.log(m), { ino: TTY_INO + BigInt(n), rdev: deviceNumber(4, n), trees: treesOf(ctx.host) });
       win.ttyNumber = n;
       terminals.add(deviceNumber(4, n), `/dev/tty${n}`, win.tty);
       win.shown = !lazy;
@@ -1497,6 +1515,10 @@ export default {
       return true;
     };
 
+    /** Whether a caller is the system's Filer: a module, or the process Services runs as the service declared from FILER_SERVICE. */
+    const isFiler = async (caller: Caller) => caller.kind !== "process" || (await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === caller.id);
+    /** What the Filer started each program as (STARTED_OPTION): the words, tabs between. */
+    const startedAs = new Map<number, string>();
     /**
      * What a suspend keeps of the programs running: each program the Filer started (its arguments, to be
      * started again by the Filer, as "run" lines), and each Terminal window's shell (the screen adds the directory it was
@@ -1505,6 +1527,7 @@ export default {
      */
     const suspendPlan = async (exact?: CheckpointApi) => {
       const tasks = await procs.listAsync();
+      for (const pid of startedAs.keys()) if (!tasks.some((t) => t.pid === pid)) startedAs.delete(pid);
       const filer = [...windows.values()].find((w) => w.open && w.kind === "pinboard")?.owner ?? 0;
       const shells = new Map<number, Window>();
       for (const w of windows.values()) {
@@ -1515,10 +1538,6 @@ export default {
       for (const t of tasks) if (!taskNames.has(t.pid)) taskNames.set(t.pid, t.name);
       const report: { pid: number; name: string; resumes: boolean; why: string }[] = [];
       const resume: string[] = [];
-    /** Whether a caller is the system's Filer: a module, or the process Services runs as the service declared from FILER_SERVICE. */
-    const isFiler = async (caller: Caller) => caller.kind !== "process" || (await serviceList()).some((v) => v.name === "Filer" && v.origin === FILER_SERVICE && v.pid === caller.id);
-    /** What the Filer started each program as (STARTED_OPTION): the words, tabs between. */
-    const startedAs = new Map<number, string>();
       // (Whether each shell's tree can be frozen exactly, as far as can be told before it is tried.)
       const tree = (root: number) => {
         const pids = [root];
@@ -1527,7 +1546,6 @@ export default {
       };
       // (Less the members a freeze would leave out, which will not resume: their parents see them end.)
       const lost = new Map<number, string>();
-      for (const pid of startedAs.keys()) if (!tasks.some((t) => t.pid === pid)) startedAs.delete(pid);
       const keptOf = async (root: number) => { const all = tree(root); for (const [pid, why] of await exact!.apart(all)) lost.set(pid, why); return all.filter((p) => !lost.has(p)); };
       const unfrozen = new Map(await Promise.all([...shells.keys()].map(async (pid) => [pid, exact ? await exact.check(await keptOf(pid)) : "it was not looked at"] as const)));
       // The desktop programs the Filer started, each frozen exactly where it can be: the rest started again.
@@ -2475,6 +2493,12 @@ export default {
               optionSet(name);
               return;
             }
+            // (And what it started a program as, for a suspend: the Filer's alone to say, and told to nobody.)
+            if (name === STARTED_OPTION) {
+              const tab = value.indexOf("\t"), pid = Number(value.slice(0, tab));
+              if (tab > 0 && pid > 0 && (await isFiler(caller))) startedAs.set(pid, value.slice(tab + 1));
+              return;
+            }
             // (And Leave chosen where the page asked about being left: its own word back, for it to go.)
             if (name === "system.leave") return display?.send({ type: "option", name, value });
             // (And the page's list of this session's notifications asked for, from the OSSys menu: never kept, ADR 0101.)
@@ -2493,12 +2517,6 @@ export default {
             // Read-only names: what modules and the page say, and what reads differently, are never stored,
             // whoever asks (reads ignored them, but they were kept, and copied into the user's Choices).
             if (!isStoredOption(name)) return;
-            // (And what it started a program as, for a suspend: the Filer's alone to say, and told to nobody.)
-            if (name === STARTED_OPTION) {
-              const tab = value.indexOf("\t"), pid = Number(value.slice(0, tab));
-              if (tab > 0 && pid > 0 && (await isFiler(caller))) startedAs.set(pid, value.slice(tab + 1));
-              return;
-            }
             const counted = workspaces();
             const motion = reducedMotion();
             const was = styleOf(options.get("desktop.style") ?? "");

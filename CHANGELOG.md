@@ -19,6 +19,9 @@ Not yet released. This section is not shown on the public page.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
+- Programs you confine in Configure ▸ System are held more tightly. They no longer change any name in /home that begins with a dot, or an application's `!Boot`; take the keyboard from your shell in a Terminal; reach other programs' UDP on this machine; or read the system's log. As before, nothing is confined unless you tick it.
+- Confined Linux programs have a home of their own, /home/linux/home, for their settings. What apt installed runs at the prompt by name, confined. Settings they made in /home before are not moved: copy what you want to keep.
+- A help page says what confining a program does, and what it does not: it can still read and change your files in /home, and use the network.
 
 ## 1.5 (28 to 29 December 2026)
 

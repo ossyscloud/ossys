@@ -350,11 +350,18 @@ describe("Wimp", () => {
     const viewer = await wimp.createIconsAsync("Files");
     if (!viewer.ok) throw new Error(viewer.error);
     const reach = (c: object, path: string) => reachOf({ confined: c } as Caller, splitAbsolute(path)!);
-    host.user({ type: "item-drop", id: target, index: -1, data: "/host/a\nsave:x", from: 0 });
+    host.user({ type: "item-drop", id: target, index: -1, data: "/host/a\n/host/q\nr", from: 0 });
     host.user({ type: "item-drop", id: target, index: -1, data: "/mnt/b", from: await viewer.value.idAsync() });
     host.user({ type: "item-drop", id: target, index: -1, data: "/etc", from: other });
     await expect.poll(() => reach(mine, "/mnt/b/c")).toBe("rw");
-    expect([reach(mine, "/host/a/f"), reach(mine, "/host"), reach(mine, "/host/z"), reach(mine, "/etc/passwd"), reach(theirs, "/host/a")]).toEqual(["rw", "pass", null, null, null]);
+    expect([reach(mine, "/host/a/f"), reach(mine, "/host"), reach(mine, "/host/z"), reach(mine, "/host/q"), reach(mine, "/etc/passwd"), reach(theirs, "/host/a")]).toEqual(["rw", "pass", null, null, null, null]);
+    // A name with a line break in it lends itself alone (ADR 0169), whatever its second line says; several items lend each.
+    const item = (data: string) => ({ name: "x", sprite: "", data, detail: "", x: 0, y: 0 });
+    await viewer.value.setItemsAsync([item("/mnt/x"), item("/mnt/x\n/lib"), item("/mnt/z")] as never);
+    host.user({ type: "item-drop", id: target, index: -1, data: "/mnt/x\n/lib\n/mnt/z", from: await viewer.value.idAsync() });
+    host.user({ type: "item-drop", id: target, index: -1, data: "/mnt/gone\n/usr", from: await viewer.value.idAsync() });
+    await expect.poll(() => reach(mine, "/mnt/z")).toBe("rw");
+    expect(["/lib", "/usr", "/mnt/x", "/mnt/gone", "/mnt/x\n/lib/f"].map((p) => reach(mine, p))).toEqual([null, null, null, null, "rw"]);
   });
 
   it("passes a request for a file to the chooser (the pinboard's owner) and its answer back, lent to a confined asker; withdrawn, refused, cancelled (ADR 0139)", async () => {

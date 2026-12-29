@@ -65,8 +65,8 @@ export interface Caller {
   onInterrupt(stop: () => void): () => void;
   /**
    * A process held to a confined personality's reach: the personality's name, and the paths it may
-   * reach, each with whether it may change them. Absent for everyone else. Only the kernel's worker sees it (a module
-   * in a worker of its own is not told): FileSwitch, which checks it, is always there.
+   * reach, each with whether it may change them. Absent for everyone else. Only the kernel's worker sees the paths
+   * (FileSwitch, which checks them, is always there): a module in a worker of its own is told the name alone, `files` empty.
    */
   readonly confined?: { readonly name: string; readonly files: readonly (readonly [string, boolean])[] };
   /**

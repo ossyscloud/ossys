@@ -92,6 +92,8 @@ const mapped = (ip: Uint8Array) => (ip.length === 4 ? Uint8Array.of(0, 0, 0, 0, 
 /** A UDP port's holder by the address it was bound to: the address, or "*4"/"*6" for its family's any-address. */
 const udpKey = (ip: Uint8Array) => (isAny(ip) ? (ip.length === 4 ? "*4" : "*6") : formatIp(ip));
 type Hear = (d: NetDatagram) => void;
+/** Who hears UDP on the machine's own address: by port, then by address (`udpKey`). */
+type UdpPorts = Map<number, Map<string, Hear>>;
 
 /** An IPv4 address mapped into IPv6 (::ffff:a.b.c.d), as the IPv4 address. */
 function unmap(ip: Uint8Array): Uint8Array {
@@ -157,7 +159,7 @@ export class Net {
    * The datagram sockets here by UDP port, then by `udpKey`: a datagram to the machine's own address goes to one of them
    * at once, with no relay and no network. Ports are UDP's own space (not loopback TCP's); 0 takes one from 32768 to 60999.
    */
-  readonly #udp = new Map<number, Map<string, Hear>>();
+  readonly #udp = new Map<string, UdpPorts>();
   #nextUdp = 32768;
   readonly #off = new Set<string>();
   /** The WireGuard tunnel, while one is set (net-tunnel.ts). */
@@ -341,28 +343,38 @@ export class Net {
 
   nextIdent(): number { this.#ident = (this.#ident % 0xffff) + 1; return this.#ident; }
 
+  /**
+   * The UDP ports of the machine's own address held here: everyone's, and for each confined personality (`scope`, its
+   * name) its programs' own, as net/local's names are kept apart (ADR 0098, 0169): neither finds the other's sockets.
+   */
+  udpPorts(scope: string): UdpPorts {
+    let t = this.#udp.get(scope);
+    if (!t) this.#udp.set(scope, (t = new Map()));
+    return t;
+  }
+
   /** Takes UDP port `port` at `ip` for `hear` (0: a free one), as Linux allows (one address once, the any-address alone); the port, or null. */
-  udpBind(ip: Uint8Array, port: number, hear: Hear): number | null {
+  udpBind(udp: UdpPorts, ip: Uint8Array, port: number, hear: Hear): number | null {
     const at = udpKey(ip);
-    const free = (p: number) => { const h = this.#udp.get(p); return !h || (!at.startsWith("*") && !h.has(at) && !h.has("*4") && !h.has("*6")); };
+    const free = (p: number) => { const h = udp.get(p); return !h || (!at.startsWith("*") && !h.has(at) && !h.has("*4") && !h.has("*6")); };
     for (let i = 0; port === 0 && i <= 60999 - 32768; i++) {
       const p = this.#nextUdp;
       this.#nextUdp = p >= 60999 ? 32768 : p + 1;
       if (free(p)) port = p;
     }
     if (port === 0 || !free(port)) return null;
-    const h = this.#udp.get(port) ?? new Map<string, Hear>();
-    this.#udp.set(port, h.set(at, hear));
+    const h = udp.get(port) ?? new Map<string, Hear>();
+    udp.set(port, h.set(at, hear));
     return port;
   }
-  udpFree(ip: Uint8Array, port: number, hear: Hear): void {
-    const h = this.#udp.get(port);
+  udpFree(udp: UdpPorts, ip: Uint8Array, port: number, hear: Hear): void {
+    const h = udp.get(port);
     if (h?.get(udpKey(ip)) === hear) h.delete(udpKey(ip));
-    if (h && !h.size) this.#udp.delete(port);
+    if (h && !h.size) udp.delete(port);
   }
   /** Who hears UDP to `ip`:`port` here: bound to it, or to the any-address (IPv6's takes IPv4 too). */
-  udpFind(ip: Uint8Array, port: number): Hear | undefined {
-    const h = this.#udp.get(port);
+  udpFind(udp: UdpPorts, ip: Uint8Array, port: number): Hear | undefined {
+    const h = udp.get(port);
     return h && (h.get(formatIp(ip)) ?? (ip.length === 4 ? h.get("*4") : undefined) ?? h.get("*6"));
   }
 
@@ -503,8 +515,12 @@ export class Socket implements NetSocketImpl {
   #wantPort = 0;
   readonly #hear: Hear = (d) => this.#deliver(this.ipv6 ? { ...d, sender: { ip: mapped(d.sender.ip), port: d.sender.port } } : d);
 
-  constructor(net: Net, ipv6: boolean, kind: NetSocketKind) {
+  /** The ports of the machine's own address this socket is among (`Net.udpPorts`). */
+  readonly #udp: UdpPorts;
+
+  constructor(net: Net, ipv6: boolean, kind: NetSocketKind, scope: string) {
     this.#net = net;
+    this.#udp = net.udpPorts(scope);
     this.ipv6 = ipv6;
     this.kind = kind;
   }
@@ -539,14 +555,14 @@ export class Socket implements NetSocketImpl {
 
   /** Holds a UDP port in the Net's table at `ip` (0: any free one): datagrams to the machine's own address reach it so. */
   #claim(ip: Uint8Array, port: number): boolean {
-    const p = this.#net.udpBind(ip, port, this.#hear);
+    const p = this.#net.udpBind(this.#udp, ip, port, this.#hear);
     if (p === null) return false;
     this.#at = ip;
     this.#local = { ip, port: p };
     return true;
   }
   #release(): void {
-    if (this.#at && this.#local) this.#net.udpFree(this.#at, this.#local.port, this.#hear);
+    if (this.#at && this.#local) this.#net.udpFree(this.#udp, this.#at, this.#local.port, this.#hear);
     this.#at = null;
   }
 
@@ -681,7 +697,7 @@ export class Socket implements NetSocketImpl {
     if (loop) {
       // To the machine's own address: to a socket here bound there, at once, with the sender's address as its own would be.
       const ip = isAny(to.ip) ? (to.ip.length === 4 ? LOOP4 : LOOP6) : to.ip;
-      const hear = this.#net.udpFind(ip, to.port);
+      const hear = this.#net.udpFind(this.#udp, ip, to.port);
       const mine = this.#at && !isAny(this.#at) && this.#at.length === ip.length ? this.#at : ip.length === 4 ? LOOP4 : LOOP6;
       if (hear) { hear({ data: data.slice(), size: data.length, sender: { ip: mine, port: this.#local!.port }, ttl: 64 }); return ok(data.length); }
     }
@@ -989,7 +1005,7 @@ function ownHost(u: URL): boolean {
 export default {
   manifest: {
     // (The Wimp, optional, only to say that the tunnel's configuration was changed: looked up then, ADR 0030.)
-    title: "Net", version: "0.10.0", kind: "js", entry: "modules/net", isolation: "worker",
+    title: "Net", version: "0.10.1", kind: "js", entry: "modules/net", isolation: "worker",
     exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.3.0"], grantOnly: ["ossys:tunnel/tunnel@0.3.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
@@ -1129,7 +1145,7 @@ export default {
           session: async () => (await control()).session(), keepTicket: async (t) => (await control()).keepTicket(t), ticket: async () => (await control()).ticket(), setForward: async (p, caller) => (await control()).setForward(p, caller),
         },
         "ossys:net/network@0.5.0": {
-          createSocket: async (ipv6, kind) => {
+          createSocket: async (ipv6, kind, caller) => {
             if (kind === "icmp" && !net.tunnel) {
               const t = await net.transport();
               if (!t.ok || !t.value.icmp) {
@@ -1137,7 +1153,7 @@ export default {
                 return err("not-supported");
               }
             }
-            return ok(new Socket(net, ipv6, kind));
+            return ok(new Socket(net, ipv6, kind, caller.confined?.name ?? ""));
           },
           resolve: (name, family, caller) => unlessInterrupted(net.resolve(name, family), caller),
           echo: (host, sequence, size, timeoutMs, caller) => unlessInterrupted(net.echo(host, sequence, size, timeoutMs), caller),
