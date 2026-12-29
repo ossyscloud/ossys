@@ -23,8 +23,8 @@ export interface Owner {
   secret: boolean;
 }
 
-/** Where a mark goes: in the title bar's flow (`bar`), at the top left corner of a window with none (`corner`), or the frame of a system window asking a secret (`ring`). */
-type Place = "bar" | "corner" | "ring";
+/** Where a mark goes: in the title bar's flow (`bar`), at the top left corner of a window with none (`corner`), the frame of a system window asking a secret (`ring`), or the screen's corner over a window that fills it (`screen`, ADR 0172). */
+type Place = "bar" | "corner" | "ring" | "screen";
 
 const SHEET = `
 :host { }
@@ -40,6 +40,10 @@ const SHEET = `
 .secret svg { flex: none; width: 10px; height: 12px; }
 .secret .who { display: none; }
 :host(:hover) .secret .who, :host([data-open]) .secret .who { display: inline; }
+.screen { min-width: 16px; justify-content: center; }
+.screen.finger { min-width: 36px; height: 36px; }
+.screen .label { top: 0; transform: none; width: max-content; max-width: calc(100vw - 24px); white-space: normal; }
+.screen.finger .label { padding: 8px 12px 8px 6px; }
 .ring { position: absolute; inset: 0; box-sizing: border-box; border: 3px solid #b00020; outline: 1px solid #fff; outline-offset: -4px; pointer-events: none; }
 `;
 
@@ -62,11 +66,13 @@ function lock(host: HTMLElement, place: Place): void {
     s.setProperty("order", "0", "important");
     s.setProperty("margin", "0 3px", "important");
     s.setProperty("pointer-events", "auto", "important");
-  } else if (place === "corner") {
+  } else if (place === "corner" || place === "screen") {
+    // (Off the screen's very edge, where a program that scrolls by it has the pointer.)
+    const at = place === "corner" ? "2px" : "4px";
     s.setProperty("display", "block", "important");
-    s.setProperty("position", "absolute", "important");
-    s.setProperty("left", "2px", "important");
-    s.setProperty("top", "2px", "important");
+    s.setProperty("position", place === "corner" ? "absolute" : "fixed", "important");
+    s.setProperty("left", at, "important");
+    s.setProperty("top", at, "important");
     s.setProperty("pointer-events", "auto", "important");
   } else {
     s.setProperty("display", "block", "important");
@@ -115,17 +121,18 @@ function padlock(): SVGSVGElement {
   return svg;
 }
 
-/** Draws (again) what a mark says: its owner, or for a ring the frame alone. */
-export function drawOwner(host: HTMLElement, o: Owner | null): void {
+/** Draws (again) what a mark says: its owner, for a ring the frame alone, and for the screen's how to leave (`finger`: by one). */
+export function drawOwner(host: HTMLElement, o: Owner | null, finger = false): void {
   const shadow = shadows.get(host);
   if (!shadow) return;
   if (places.get(host) === "ring") {
     if (!shadow.firstChild) { const ring = document.createElement("div"); ring.className = "ring"; shadow.append(ring); }
     return;
   }
-  const words = ownerWords(o);
+  const screen = places.get(host) === "screen";
+  const words = screen ? `${ownerWords(o)}, fills the screen. ${finger ? "Tap here" : "Hold Esc, or press here,"} to leave full screen` : ownerWords(o);
   const mark = document.createElement("span");
-  if (o?.system && o.secret) {
+  if (o?.system && o.secret && !screen) {
     mark.className = "mark secret";
     const who = document.createElement("span");
     who.className = "who";
@@ -133,16 +140,16 @@ export function drawOwner(host: HTMLElement, o: Owner | null): void {
     mark.append(padlock(), document.createTextNode("OSSys asks"), who);
     host.title = `${words}: the system asks you this, and no program can draw this mark`;
   } else {
-    mark.className = `mark ${!o ? "program" : o.system ? "system" : o.confined ? "confined" : "program"}`;
+    mark.className = `mark ${!o ? "program" : o.system ? "system" : o.confined ? "confined" : "program"}${screen ? " screen" : ""}${screen && finger ? " finger" : ""}`;
     const dot = document.createElement("span"), label = document.createElement("span");
     dot.className = "dot";
     label.className = "label";
     label.append(dot.cloneNode(), document.createTextNode(words));
     mark.append(dot, label);
-    host.title = words;
+    if (!screen) host.title = words;
   }
-  host.setAttribute("role", "note");
-  host.setAttribute("aria-label", `Window of ${words}`);
+  host.setAttribute("role", screen ? "button" : "note");
+  host.setAttribute("aria-label", screen ? words : `Window of ${words}`);
   shadow.replaceChildren(mark);
 }
 

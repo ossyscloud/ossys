@@ -34,7 +34,7 @@ dev="$ports/dev-threads"
 export OSSYS_CC_THREADS=1
 linked="$ports/ffmpeg-$version/multi/ffmpeg.wasm"
 finish() { node "$repo/packages/cli/src/freeze-build.ts" "$linked" "$here/ffmpeg.freeze" "$out/usr/bin/ffmpeg"; }
-up_to_date ffmpeg "$repo/.cache/sysroot-threads/.built-from" "$here/main.c" "$(port sdl2)/build.sh" "$(port zlib)/build.sh" "$(port xz)/build.sh" "$(port libvorbis)/build.sh" \
+up_to_date ffmpeg "$repo/.cache/sysroot-threads/.built-from" "$here/main.c" "$(port sdl2)/build.sh" "$dev/lib/libSDL2.a" "$(port zlib)/build.sh" "$(port xz)/build.sh" "$(port libvorbis)/build.sh" \
   && [ -x "$out/usr/bin/ffmpeg" ] && [ -f "$linked" ] && { finish; exit 0; }
 for lib in libSDL2.a libz.a liblzma.a libvorbisenc.a; do
   [ -f "$dev/lib/$lib" ] || { echo "port: ffmpeg needs $lib in $dev (toolchains/ports/sdl2-libs/build.sh)" >&2; exit 1; }

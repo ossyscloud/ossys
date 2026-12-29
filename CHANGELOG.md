@@ -20,7 +20,9 @@ Not yet released. This section is not shown on the public page.
 - Open Annihilation, an engine for Total Annihilation, with your own game data (Apps ▸ Games).
 - Geany, Mousepad, AbiWord, Gnumeric, Claws Mail, LibreOffice, GIMP and Inkscape open and save files with OSSys's own file chooser, their own choices (an encoding, a file format) on it. Where a program's dialog has more than it can show, More options... brings that dialog up.
 - An application that a resumed session starts again (GIMP, LibreOffice and Inkscape are) gets the settings it starts with. GIMP lost its icons.
+- Games and other programs that go full screen fill the whole screen, and come back to their window as it was. Hold Esc for a second to leave, whatever the program does, or press the mark in the top left corner, which says whose window it is.
 - The file chooser can save: a name, a new directory, a question before a file is replaced.
+- The file chooser shows a small preview of the picture selected.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
 - Text copied outside OSSys can be pasted, with the keys that paste, in every program that draws its own window: WebDog's address bar, the GTK applications, xterm.

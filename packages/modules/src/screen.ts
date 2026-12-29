@@ -23,6 +23,8 @@ export type ScreenCommand =
   | { type: "window-density"; id: number; density: number }
   /** A canvas whose owner takes the desktop's keys while it has the keyboard (set-capture-keys, desktop 0.38.0, ADR 0125). */
   | { type: "window-keys"; id: number; capture: boolean }
+  /** A canvas whose contents fill the screen while it has the keyboard, or no longer (set-full-screen, desktop 0.43.0, ADR 0172). */
+  | { type: "window-full-screen"; id: number; on: boolean }
   /** A canvas shown scaled to fit its window (set-fit, desktop 0.33.0). */
   | { type: "window-fit"; id: number; fit: boolean }
   /** A fitted canvas shown as `width` to `height` whatever its pixels' shape (0 by 0: its own), smoothed or sharp; with a shape, window-size sizes the canvas alone (set-fit-shape, desktop 0.40.0, ADR 0154). */

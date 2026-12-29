@@ -131,11 +131,36 @@ static void thumbnail_sprite(struct buf *svg, const uint8_t *bytes, size_t len, 
   buf_add(svg, "\" x=\"1\" y=\"1\" width=\"32\" height=\"32\" preserveAspectRatio=\"xMidYMid meet\"/></svg>");
 }
 
+bool picture_of(const char *path, const struct entry *e, struct picture *p) {
+  const char *sprite = thumbnail_name(path, e, p->ext);
+  if (!sprite) return false;
+  p->sprite = keep(sprite);
+  p->path = keep(path);
+  p->big = e->size > THUMB_MAX_BYTES;
+  return true;
+}
+
+/* A small picture's file, whole, the caller's to free (NULL if it cannot be read). At most THUMB_MAX_BYTES of a regular
+   file, checked on the file opened: the name may be a link to a device. */
+static uint8_t *small_bytes(const char *path, size_t *len) {
+  struct stat st;
+  uint8_t *bytes = NULL;
+  int fd = open(path, O_RDONLY | O_NONBLOCK);
+  if (fd < 0) return NULL;
+  *len = 0;
+  if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= THUMB_MAX_BYTES) {
+    bytes = grab((size_t)st.st_size);
+    for (ssize_t r; *len < (size_t)st.st_size && (r = read(fd, bytes + *len, (size_t)st.st_size - *len)) > 0;) *len += (size_t)r;
+    if (*len != (size_t)st.st_size) { free(bytes); bytes = NULL; }
+  }
+  close(fd);
+  return bytes;
+}
+
 /* ---- Viewers --------------------------------------------------------------------------------------------- */
 
 enum { LARGE, SMALL, FULL };
 static const char *const SORTS[] = { "Name", "Type", "Size", "Date" };
-struct picture { char *sprite, *path; char ext[16]; bool big; };
 struct viewer {
   struct viewer *next;
   ossys_handle win;
@@ -165,8 +190,9 @@ struct viewer {
   int pictures_len, pictures_at, big_at;
 };
 static struct viewer *viewers;
-/* Thumbnails that are in the sprite pool (they stay there: the pool cannot forget, and the names say what they are of). */
-static char **loaded;
+/* Thumbnails that are in the sprite pool (they stay there: the pool cannot forget, and the names say what they are of),
+   and those that could not be made (`drawn` false), so that they are not tried again. */
+static struct { char *sprite; bool drawn; } *loaded;
 static int loaded_len;
 
 /* The changes that show a directory again: names coming and going, and the directory itself going. Writes to files do not. */
@@ -747,73 +773,81 @@ void view_show_due(void) {
   }
 }
 
-static bool is_loaded(const char *sprite) {
-  for (int i = 0; i < loaded_len; i++) if (!strcmp(loaded[i], sprite)) return true;
-  return false;
+enum thumbnail thumbnail_state(const char *sprite) {
+  for (int i = 0; i < loaded_len; i++) if (!strcmp(loaded[i].sprite, sprite)) return loaded[i].drawn ? THUMB_DRAWN : THUMB_FAILED;
+  return THUMB_NONE;
 }
+static bool is_loaded(const char *sprite) { return thumbnail_state(sprite) != THUMB_NONE; }
 
 /* The run of Images that is making thumbnails of big pictures, if one is (pid 0: none): their sprites and the files
    it is to write. */
 static struct { uint32_t pid; int n; char *sprite[THUMB_RUN], *file[THUMB_RUN]; } making;
 
-static void note_loaded(const char *sprite) {
+static void note_loaded(const char *sprite, bool drawn) {
   loaded = regrab(loaded, (size_t)(loaded_len + 1) * sizeof *loaded);
-  loaded[loaded_len++] = keep(sprite);
+  loaded[loaded_len].sprite = keep(sprite);
+  loaded[loaded_len++].drawn = drawn;
 }
 
 bool view_has_work(void) {
+  if (chooser_has_work()) return true;
   for (struct viewer *v = viewers; v; v = v->next)
     if (v->pictures_at < v->pictures_len || (!making.pid && v->big_at < v->pictures_len)) return true;
   return false;
 }
 
-/* Starts Images on the next few big pictures of a viewer that are not yet thumbnails. */
-static void make_big(struct viewer *v) {
+/* Starts Images on some big pictures. */
+static void make_these(const struct picture *const these[], int n) {
   static unsigned count;
   const char *argv[3 + THUMB_RUN * 2];
   uint32_t argc = 0;
   argv[argc++] = THUMB_MAKER;
   argv[argc++] = "-t";
   argv[argc++] = THUMB_SIDE;
-  making.n = 0;
-  if (mkdir("/tmp/.filer-thumbs", 0700) != 0 && errno != EEXIST) { v->big_at = v->pictures_len; return; }
-  while (making.n < THUMB_RUN && v->big_at < v->pictures_len) {
-    const struct picture *p = &v->pictures[v->big_at++];
-    if (!p->big || is_loaded(p->sprite)) continue;
+  for (making.n = 0; making.n < n;) {
+    const struct picture *p = these[making.n];
     making.sprite[making.n] = keep(p->sprite);
     making.file[making.n] = keep(text("/tmp/.filer-thumbs/%u.jpg", ++count));
     argv[argc++] = p->path;
     argv[argc++] = making.file[making.n++];
   }
-  if (making.n == 0) return;
-  making.pid = start_quietly(argv, argc, "Images");
+  if (mkdir("/tmp/.filer-thumbs", 0700) == 0 || errno == EEXIST) making.pid = start_quietly(argv, argc, "Images");
   /* (It could not be started: these are given up, as when it cannot read one.) */
   if (!making.pid) view_thumbnails_made(0);
 }
+
+/* The next few big pictures of a viewer that are not yet thumbnails. */
+static void make_big(struct viewer *v) {
+  const struct picture *these[THUMB_RUN];
+  int n = 0;
+  while (n < THUMB_RUN && v->big_at < v->pictures_len) {
+    const struct picture *p = &v->pictures[v->big_at++];
+    if (p->big && !is_loaded(p->sprite)) these[n++] = p;
+  }
+  if (n) make_these(these, n);
+}
+
+bool thumbnails_busy(void) { return making.pid != 0; }
+void thumbnail_make(const struct picture *p) { make_these(&p, 1); }
 
 /* The run of Images ended (the Filer's reap says): what it made becomes sprites. A picture it did not make is counted
    loaded all the same, so that it is not tried at each showing. */
 void view_thumbnails_made(uint32_t pid) {
   if (pid != making.pid) return;
   for (int i = 0; i < making.n; i++) {
-    struct stat st;
-    int fd = open(making.file[i], O_RDONLY);
-    if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= THUMB_MAX_BYTES) {
-      uint8_t *bytes = grab((size_t)st.st_size);
-      size_t got = 0;
-      for (ssize_t r; got < (size_t)st.st_size && (r = read(fd, bytes + got, (size_t)st.st_size - got)) > 0;) got += (size_t)r;
-      if (got == (size_t)st.st_size) {
-        struct buf made = { 0 };
-        thumbnail_sprite(&made, bytes, got, "image/jpeg");
-        struct sprite ready = { making.sprite[i], (const uint8_t *)made.data, made.len };
-        add_sprites(&ready, 1);
-        free(made.data);
-      }
+    bool drawn = false;
+    size_t len;
+    uint8_t *bytes = small_bytes(making.file[i], &len);
+    if (bytes) {
+      struct buf made = { 0 };
+      thumbnail_sprite(&made, bytes, len, "image/jpeg");
+      struct sprite ready = { making.sprite[i], (const uint8_t *)made.data, made.len };
+      drawn = add_sprites(&ready, 1);
+      free(made.data);
       free(bytes);
     }
-    if (fd >= 0) close(fd);
     unlink(making.file[i]);
-    note_loaded(making.sprite[i]);
+    note_loaded(making.sprite[i], drawn);
     free(making.sprite[i]);
     free(making.file[i]);
   }
@@ -821,8 +855,35 @@ void view_thumbnails_made(uint32_t pid) {
   making.n = 0;
 }
 
+bool thumbnail_small(const struct picture *p) {
+  size_t len;
+  bool drawn = false;
+  uint8_t *bytes = small_bytes(p->path, &len);
+  if (!bytes) return false;
+  /* (A viewer does not look: a damaged picture there is only an empty place. Here one the screen cannot draw is none.) */
+  ossys_desktop_pixels_t seen;
+  if (ossys_desktop_wimp_rasterise(ossys_wimp(), (ossys_bytes){ bytes, (uint32_t)len }, picture_type(p->ext), 8, 8, &seen, NULL) != 0) seen.data.len = 0;
+  /* (Nor one of which nothing is seen: a file cut short after its first bytes.) */
+  bool any = false;
+  for (uint32_t i = 3; i < seen.data.len && !any; i += 4) any = seen.data.data[i] != 0;
+  if (any) {
+    drawn = thumbnail_state(p->sprite) == THUMB_DRAWN;
+    if (!drawn) {
+      struct buf made = { 0 };
+      thumbnail_sprite(&made, bytes, len, picture_type(p->ext));
+      struct sprite ready = { p->sprite, (const uint8_t *)made.data, made.len };
+      drawn = add_sprites(&ready, 1);
+      if (drawn) note_loaded(p->sprite, true);
+      free(made.data);
+    }
+  }
+  free(bytes);
+  return drawn;
+}
+
 /* Makes a few of a viewer's thumbnails, after the listing is up. A viewer that moves on forgets the rest. */
 void view_work(void) {
+  if (chooser_has_work()) { chooser_work(); return; }
   struct viewer *v = viewers;
   while (v && v->pictures_at >= v->pictures_len && (making.pid || v->big_at >= v->pictures_len)) v = v->next;
   if (!v) return;
@@ -832,27 +893,18 @@ void view_work(void) {
   int n = 0;
   while (n < THUMB_BATCH && v->pictures_at < v->pictures_len) {
     const struct picture *p = &v->pictures[v->pictures_at++];
-    struct stat st;
+    size_t len;
     if (p->big || is_loaded(p->sprite)) continue;
-    /* (At most THUMB_MAX_BYTES of a regular file, checked on the file opened: the name may be a link to a device.) */
-    int fd = open(p->path, O_RDONLY);
-    if (fd < 0) continue;
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= THUMB_MAX_BYTES) {
-      uint8_t *bytes = grab((size_t)st.st_size);
-      size_t got = 0;
-      for (ssize_t r; got < (size_t)st.st_size && (r = read(fd, bytes + got, (size_t)st.st_size - got)) > 0;) got += (size_t)r;
-      if (got == (size_t)st.st_size) {
-        made[n] = (struct buf){ 0 };
-        thumbnail_sprite(&made[n], bytes, got, picture_type(p->ext));
-        ready[n] = (struct sprite){ p->sprite, (const uint8_t *)made[n].data, made[n].len };
-        n++;
-      }
-      free(bytes);
-    }
-    close(fd);
+    uint8_t *bytes = small_bytes(p->path, &len);
+    if (!bytes) continue;
+    made[n] = (struct buf){ 0 };
+    thumbnail_sprite(&made[n], bytes, len, picture_type(p->ext));
+    ready[n] = (struct sprite){ p->sprite, (const uint8_t *)made[n].data, made[n].len };
+    n++;
+    free(bytes);
   }
   if (n > 0 && add_sprites(ready, n))
-    for (int i = 0; i < n; i++) note_loaded(ready[i].name);
+    for (int i = 0; i < n; i++) note_loaded(ready[i].name, true);
   for (int i = 0; i < n; i++) free(made[i].data);
 }
 

@@ -420,6 +420,14 @@ img.sprite { display: block; pointer-events: none; }
 /* A popup (a menu or tooltip of a program's): its contents alone, no furniture. */
 #desktop .window.popup { border: none; border-radius: 0; box-shadow: none; background: none; }
 #desktop .window.popup > :not(.content) { display: none; }
+/* A window that fills the screen (full-screen.ts, ADR 0172): its contents alone, over everything but popups, the page's own
+   layers and its mark. Its own place and size stay in its style, for when it no longer does. */
+#desktop[data-full] #windows > .window.full-screen { position: fixed !important; inset: 0 !important; margin: 0 !important; width: auto !important; height: auto !important; max-width: none !important; max-height: none !important;
+  z-index: 49999 !important; display: block !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; background: #000 !important; }
+#desktop[data-full] #windows > .window.full-screen > :not(.content) { display: none !important; }
+#desktop[data-full] #windows > .window.full-screen > .content { position: absolute !important; inset: 0 !important; margin: 0 !important; width: auto !important; height: auto !important; max-width: none !important; max-height: none !important; padding: 0 !important; border: 0 !important; }
+#desktop[data-full] #windows > .window.full-screen canvas { touch-action: none; }
+#desktop[data-full] #iconbar { visibility: hidden; }
 /* A pointer grab: a layer over every window (under the desktop's menus) that takes the pointer for one window. */
 .pointer-grab { position: absolute; inset: 0; z-index: 99999; touch-action: none; }
 .save-name { display: flex; gap: 6px; }

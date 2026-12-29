@@ -52,7 +52,8 @@ typedef enum
     OSSYS_HOP_DROP_FILE,   /* data: a file's path, dropped on the surface (one event a file; the last has clicks 1) */
     OSSYS_HOP_MENU_CHOICE, /* button: the entry chosen of the menu last shown (SDL_OSSYS_ShowMenu); data: what was typed in it, or NULL (no surface) */
     OSSYS_HOP_HIDDEN,      /* the surface's window cannot be seen (iconised, on another workspace, a tab behind another, the browser's tab hidden) */
-    OSSYS_HOP_SHOWN        /* and can be seen again */
+    OSSYS_HOP_SHOWN,       /* and can be seen again */
+    OSSYS_HOP_FULLSCREEN_ENDED /* the user took it out of full screen, or the screen would not have it: surface_fullscreen off is still to be called */
 } OSSYS_HopEventKind;
 
 /* Modifiers held, as raw input will report them. */
@@ -121,6 +122,11 @@ typedef struct OSSYS_Hop
     /* How many of the screen's pixels there are to each of its points (1 or more), for a window made
        now with SDL_WINDOW_ALLOW_HIGHDPI. NULL if the screen has only one pixel to a point. */
     float (*density)(void);
+
+    /* The surface fills the whole screen, without its window's furniture (on), or its window is again as it was, w by h
+       (off). On with w and h 0, it takes the screen's size, which comes as OSSYS_HOP_RESIZED; else it is w by h whatever the
+       screen's, shown scaled to it, its shape kept. The same asked twice is nothing. NULL if the screen has no such thing. */
+    void (*surface_fullscreen)(OSSYS_HopSurface *surface, SDL_bool on, int w, int h);
 } OSSYS_Hop;
 
 extern const OSSYS_Hop OSSYS_hop_null;

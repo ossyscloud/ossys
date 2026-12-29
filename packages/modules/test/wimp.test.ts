@@ -774,6 +774,14 @@ describe("Wimp", () => {
     // The desktop's keys taken while it has the keyboard (desktop 0.38.0, ADR 0125): a canvas's to ask, the page's to keep.
     expect(await win.value.setCaptureKeysAsync(true)).toBe(true);
     expect(host.displayed.at(-1)).toEqual({ type: "window-keys", id, capture: true });
+    // The whole screen (desktop 0.43.0, ADR 0172): a canvas's to ask, the page's to give and to end.
+    expect(await text.value.setFullScreenAsync(true)).toBe(false);
+    expect(await win.value.setFullScreenAsync(true)).toBe(true);
+    expect(host.displayed.at(-1)).toEqual({ type: "window-full-screen", id, on: true });
+    while ((await wimp.pollAsync(0) as { value: { kind: string } }).value.kind !== "none") { /* (what opening the windows said) */ }
+    host.user({ type: "full-screen-ended", id });
+    expect(await wimp.pollAsync(0)).toMatchObject({ ok: true, value: { kind: "full-screen-ended", target: id } });
+    await win.value.setCaptureKeysAsync(true);
     expect(await text.value.setCaptureKeysAsync(true)).toBe(false);
     expect(host.displayed.at(-1)).toEqual({ type: "window-keys", id, capture: true });
     while ((await wimp.pollAsync(0) as { value: { kind: string } }).value.kind !== "none") { /* (what opening the windows said) */ }

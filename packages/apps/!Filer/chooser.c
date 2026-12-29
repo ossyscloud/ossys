@@ -12,7 +12,13 @@
    A request made by ask-file (ADR 0164) may ask for more, all of it on the same toolbar: where to save (a field for the
    name, which a click on a file fills, a button to make a directory, a question before a file that is there is given),
    a pull-down of types, questions and buttons of the program's. The program's words are only ever a control's label, a
-   choice in a pull-down or the quoted part of the status line. What the user left them at goes back with the answer. */
+   choice in a pull-down or the quoted part of the status line. What the user left them at goes back with the answer.
+
+   One picture selected (not when saving, nor choosing a directory) is shown small under the items: its thumbnail, as a
+   viewer would show it (view.c), made only for that file and only once it has been selected. It is a sprite among the
+   toolbar's controls, which the page puts there (packages/desktop/src/chooser.css); there is no room for it but while it
+   is shown. That room is made and given back only when a double-click would be over (PREVIEW_AFTER), as on a phone it
+   comes out of the items'. A picture that cannot be drawn is shown as any other file is: not at all. */
 #include <errno.h>
 #include <fnmatch.h>
 #include <stdlib.h>
@@ -40,8 +46,15 @@ struct chooser {
   char *target;
   struct entries entries;
   int *selection, selected;
+  /* The picture whose preview is shown (NULL: none), its name, and the one to be shown (`wanted`; until then `want` is
+     empty), looked at from `due_at` (0: at once). `leaving`: the one shown is to go at due_at. */
+  char *shown, *shown_name;
+  struct picture want;
+  bool wanted, leaving;
+  double due_at;
   struct chooser *next;
 };
+#define PREVIEW_AFTER 500
 static struct chooser *choosers;
 
 static struct chooser *by_window(uint32_t id) { for (struct chooser *c = choosers; c; c = c->next) if (c->id == id || (c->box_id && c->box_id == id)) return c; return NULL; }
@@ -60,7 +73,7 @@ static bool reads_as_text(const struct entry *e) {
 }
 
 /* Whether a file is of the type in force, or its extension among those asked for ("ssd,dsd"; none asked: any). */
-static bool wanted(const struct chooser *c, const struct entry *e) {
+static bool of_type(const struct chooser *c, const struct entry *e) {
   const char *name = e->name;
   if (c->nfilters) {
     const struct type *t = &c->filters[c->filter];
@@ -100,21 +113,21 @@ static void take_values(struct chooser *c) {
   }
 }
 
-/* The toolbar: Up, Home, the path, Open, Cancel (sent again only when the path changed, or `anew`); and what an
-   ask-file asked for beside them. */
-static void toolbar(struct chooser *c, bool anew) {
+/* The toolbar: Up, Home, the path (or `field`, what has been typed there), Open, Cancel (sent again only when the path
+   changed, or `anew`); what an ask-file asked for beside them; and the preview. */
+static void toolbar_with(struct chooser *c, bool anew, const char *field) {
   if (c->bar && !anew && !strcmp(c->bar, c->path)) return;
   free(c->bar);
   c->bar = keep(c->path);
   static const char *up[] = { "bar_up" }, *home[] = { "bar_home" }, *dots[] = { "bar_hidden", "on" }, *focus[] = { "focus" };
-  ossys_desktop_control_t *bar = ossys_alloc((c->nquestions + c->nbuttons + 10) * sizeof *bar);
+  ossys_desktop_control_t *bar = ossys_alloc((c->nquestions + c->nbuttons + 11) * sizeof *bar);
   uint32_t n = 0;
 #define ADD(kind, name, label, value, ...) bar[n++] = (ossys_desktop_control_t){ OSSYS_DESKTOP_CONTROL_KIND_##kind, name, label, value, __VA_ARGS__ }
 #define PLAIN { NULL, 0 }
   ADD(BUTTON, "up", "Up to the parent directory", strcmp(c->path, "/") ? "" : "disabled", { up, 1 });
   ADD(BUTTON, "home", "Home directory", "", { home, 1 });
   if (c->asks) ADD(BUTTON, "hidden", "Show hidden files", "", { dots, c->hidden ? 2 : 1 });
-  ADD(FIELD, "path", "", c->path, PLAIN);
+  ADD(FIELD, "path", "", field ? field : c->path, PLAIN);
   if (c->save || (c->asks && c->directory)) ADD(BUTTON, "new", "New directory...", "", PLAIN);
   if (c->save) ADD(FIELD, "name", "Name", c->name, { focus, c->fresh ? 1 : 0 });
   c->fresh = false;
@@ -132,7 +145,96 @@ static void toolbar(struct chooser *c, bool anew) {
   for (uint32_t i = 0; i < c->nbuttons; i++) ADD(BUTTON, text("b%u", i + 1), c->buttons[i], "", PLAIN);
   ADD(BUTTON, "open", c->save ? "Save" : c->directory ? "Choose" : "Open", "", PLAIN);
   ADD(BUTTON, "cancel", "Cancel", "", PLAIN);
+  if (c->shown) ADD(SPRITE, "preview", text("Preview of %s", c->shown_name), c->shown, PLAIN);
   ossys_desktop_window_set_toolbar(c->win, (ossys_desktop_control_list_t){ bar, n });
+}
+static void toolbar(struct chooser *c, bool anew) { toolbar_with(c, anew, NULL); }
+
+/* ---- The preview ---- */
+
+static void want_none(struct chooser *c) {
+  free(c->want.sprite);
+  free(c->want.path);
+  memset(&c->want, 0, sizeof c->want);
+  c->wanted = c->leaving = false;
+}
+
+/* What the path's field holds as it stands, or NULL. */
+static const char *in_field(struct chooser *c) {
+  ossys_string_string_tuple_list_t values = { NULL, 0 };
+  if (ossys_desktop_window_get_values(c->win, &values) == 0)
+    for (uint32_t i = 0; i < values.len; i++) if (!strcmp(values.items[i].f0, "path")) return values.items[i].f1;
+  return NULL;
+}
+
+/* The preview shown is now this one (NULL: none). What has been typed on the toolbar stays. */
+static void preview_is(struct chooser *c, const char *sprite, const char *name) {
+  if (!sprite && !c->shown) return;
+  char *was = c->shown, *was_name = c->shown_name;
+  c->shown = sprite ? keep(sprite) : NULL;
+  c->shown_name = sprite ? keep(name) : NULL;
+  free(was);
+  free(was_name);
+  take_values(c);
+  const char *now = in_field(c);
+  char *field = now ? keep(now) : NULL;
+  toolbar_with(c, true, field);
+  free(field);
+}
+
+/* The selection changed: the picture that is all of it is to be shown, else none. */
+static void preview_selection(struct chooser *c) {
+  if (c->save || c->directory) return;
+  int at = c->selected == 1 ? c->selection[0] : -1;
+  struct picture p;
+  bool one = at >= 0 && at < c->entries.len && picture_of(join(c->path, c->entries.items[at].name), &c->entries.items[at], &p);
+  want_none(c);
+  if (one && c->shown && !strcmp(c->shown, p.sprite)) { free(p.sprite); free(p.path); return; }
+  /* (With one up already the room stays, and the next takes its place at once.) */
+  c->due_at = one && c->shown ? 0 : now_ms() + PREVIEW_AFTER;
+  c->wanted = one;
+  c->leaving = !one && c->shown;
+  if (one) c->want = p;
+}
+
+/* Whether a chooser's wanted picture can be seen to now: a small one, or a big one that Images has done with or could begin. */
+static bool can_do(const struct chooser *c) {
+  return c->wanted && c->due_at == 0 && (!c->want.big || thumbnail_state(c->want.sprite) != THUMB_NONE || !thumbnails_busy());
+}
+bool chooser_has_work(void) { for (struct chooser *c = choosers; c; c = c->next) if (can_do(c)) return true; return false; }
+
+void chooser_work(void) {
+  struct chooser *c = choosers;
+  while (c && !can_do(c)) c = c->next;
+  if (!c) return;
+  bool drawn = c->want.big ? thumbnail_state(c->want.sprite) == THUMB_DRAWN : thumbnail_small(&c->want);
+  if (c->want.big && thumbnail_state(c->want.sprite) == THUMB_NONE) {
+    /* (It takes a moment: the last one is not left beside another file's name meanwhile.) */
+    preview_is(c, NULL, NULL);
+    thumbnail_make(&c->want);
+    return;
+  }
+  struct picture p = c->want;
+  memset(&c->want, 0, sizeof c->want);
+  c->wanted = false;
+  preview_is(c, drawn ? p.sprite : NULL, leaf(p.path));
+  free(p.sprite);
+  free(p.path);
+}
+
+double chooser_due(void) {
+  double due = -1;
+  for (struct chooser *c = choosers; c; c = c->next) if ((c->wanted || c->leaving) && c->due_at > 0 && (due < 0 || c->due_at < due)) due = c->due_at;
+  return due;
+}
+
+void chooser_tick(void) {
+  double now = now_ms();
+  for (struct chooser *c = choosers; c; c = c->next) {
+    if (!(c->wanted || c->leaving) || c->due_at == 0 || c->due_at > now) continue;
+    c->due_at = 0;
+    if (c->leaving) { c->leaving = false; preview_is(c, NULL, NULL); }
+  }
 }
 
 /* Shows a directory: what a viewer shows of it, less hidden files (unless they are asked for), files of other types, and (choosing a directory) files. */
@@ -142,7 +244,7 @@ static bool show(struct chooser *c, const char *path) {
   int shown = 0;
   for (int i = 0; i < all.len; i++) {
     struct entry *e = &all.items[i];
-    if ((e->name[0] == '.' && !c->hidden) || (!e->directory && (c->directory || !wanted(c, e)))) free(e->name);
+    if ((e->name[0] == '.' && !c->hidden) || (!e->directory && (c->directory || !of_type(c, e)))) free(e->name);
     else all.items[shown++] = *e;
   }
   all.len = shown;
@@ -150,6 +252,12 @@ static bool show(struct chooser *c, const char *path) {
   entries_free(&c->entries);
   c->entries = all;
   c->selected = 0;
+  /* (Nothing is selected now: no preview, its room gone with the toolbar sent below.) */
+  bool had = c->shown != NULL;
+  want_none(c);
+  free(c->shown);
+  free(c->shown_name);
+  c->shown = c->shown_name = NULL;
   if (path != c->path) { free(c->path); c->path = keep(path); }
   use_zone();
   ossys_desktop_item_t *items = ossys_alloc((size_t)all.len * sizeof *items);
@@ -160,7 +268,7 @@ static bool show(struct chooser *c, const char *path) {
   }
   ossys_desktop_window_set_items(c->win, (ossys_desktop_item_list_t){ items, (uint32_t)all.len });
   if (!c->bar || strcmp(c->bar, c->path)) take_values(c);
-  toolbar(c, false);
+  toolbar(c, had);
   status(c, text("%s%s%s%d item%s%s%s", *c->words ? "\"" : "", c->words, *c->words ? "\"  " : "", all.len, all.len == 1 ? "" : "s", *c->types ? ": " : "", *c->types ? c->types : ""));
   return true;
 }
@@ -188,6 +296,9 @@ static void forget(struct chooser *c, bool close) {
   for (struct chooser **at = &choosers; *at; at = &(*at)->next) if (*at == c) { *at = c->next; break; }
   if (close) ossys_desktop_window_close(c->win);
   entries_free(&c->entries);
+  want_none(c);
+  free(c->shown);
+  free(c->shown_name);
   free(c->selection);
   free(c->path);
   free(c->types);
@@ -296,10 +407,7 @@ static void open_selected(struct chooser *c) {
 
 /* What the field holds, whole: relative to the directory shown, "~" for home. */
 static const char *typed(struct chooser *c) {
-  ossys_string_string_tuple_list_t values = { NULL, 0 };
-  const char *got = NULL;
-  if (ossys_desktop_window_get_values(c->win, &values) == 0)
-    for (uint32_t i = 0; i < values.len; i++) if (!strcmp(values.items[i].f0, "path")) got = values.items[i].f1;
+  const char *got = in_field(c);
   if (!got) return NULL;
   while (*got == ' ') got++;
   if (!*got) return NULL;
@@ -413,6 +521,7 @@ bool chooser_handle(const event_t *e) {
         c->selection[c->selected++] = (int)i;
         at = *end == ',' ? end + 1 : end;
       }
+      preview_selection(c);
       /* (Saving: the name of the file clicked is the one offered.) */
       if (c->save && c->selected == 1 && entry && !entry->directory) {
         take_values(c);
