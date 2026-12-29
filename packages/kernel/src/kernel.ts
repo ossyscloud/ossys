@@ -1,7 +1,7 @@
 // The kernel core: call dispatch, the interface registry, the module manager, the event bus
 // and the process table. Everything else is a module.
 import {
-  applicationDirectory, Client, CodecError, CORE_ID, KERNEL_RELEASE, CPU_WORD, ENDED, Endpoint, RUN_WORD, Reader, Stub, Writer, compareVersions, createCallBuffer, decode, encode,
+  applicationDirectory, Client, CodecError, CORE_ID, KERNEL_RELEASE, CPU_WORD, ENDED, Endpoint, HEADER_WORDS, ORPHAN_PARENT, PARENT_SIGNAL_WORD, PARENT_WORD, RUN_WORD, Reader, Stub, Writer, compareVersions, createCallBuffer, decode, encode,
   describeInterface, err, interfaces as builtinInterfaces, FsOpenFlags, STATUS, KernelStartOptions, KernelWaitOptions, ok, parseId, runStamp, satisfies,
   type Conn, type FsDescriptor, type FsFileswitch, type FuncDesc, type HandleSink, type HandleSource, type InterfaceDesc,
   type Caller, type KernelAnswer, type KernelCall, type KernelChildImpl, type KernelCoreImpl, type KernelError, type KernelEventsImpl, type KernelExitStatus,
@@ -1397,11 +1397,12 @@ export class Kernel {
 
   #start(proc: Proc, extra: Pick<ProcessInit, "state" | "fork"> = {}): void {
     const sab = createCallBuffer();
-    const signals = new Int32Array(sab, 0, 8);
+    const signals = new Int32Array(sab, 0, HEADER_WORDS);
     // After an exec, signals that were waiting for the old program are waiting for the new one,
     // and the processor time it used still counts.
     if (proc.signals) {
       Atomics.store(signals, SIGNAL_WORD, Atomics.load(proc.signals, SIGNAL_WORD));
+      Atomics.store(signals, PARENT_SIGNAL_WORD, Atomics.load(proc.signals, PARENT_SIGNAL_WORD));
       this.#user(proc);
     }
     proc.signals = signals;
@@ -2105,12 +2106,16 @@ export class Kernel {
     for (const go of proc.resume.splice(0)) go();
     for (const wake of proc.waiters.splice(0)) wake(status);
     for (const wake of proc.childWaiters.splice(0)) wake();
-    // Its children have nobody to wait for them any more.
+    // Its children have nobody to wait for them any more: each reads so in its call buffer, and has the signal it asked for (PR_SET_PDEATHSIG).
     for (const child of [...this.#procs.values()]) {
       if (child.ppid !== proc.pid) continue;
-      child.ppid = 0;
+      child.ppid = ORPHAN_PARENT;
       child.detached = true;
-      if (child.status) this.#procs.delete(child.pid);
+      if (child.status) { this.#procs.delete(child.pid); continue; }
+      Atomics.store(child.signals, PARENT_WORD, ORPHAN_PARENT);
+      Atomics.notify(child.signals, PARENT_WORD);
+      const asked = Atomics.load(child.signals, PARENT_SIGNAL_WORD);
+      if (asked) this.signal(child.pid, asked, proc);
     }
     const parent = proc.ppid ? this.#procs.get(proc.ppid) : undefined;
     if (parent && !parent.status) {

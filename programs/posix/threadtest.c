@@ -23,6 +23,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -55,6 +56,30 @@ static void *add_one(void *arg) {
     snprintf(tls_name, sizeof tls_name, "t%ld", (long)arg);
     sched_yield();
     return (void *)(long)(tls_value * 100);
+}
+
+/* ---- Memory given again ---------------------------------------------------------------------- */
+
+/* Blocks written all over, given back and asked for again are zero, however large (past a megabyte in all another way of
+   clearing them is taken), and what lies beside them is untouched; MAP_FIXED over memory in use, and past its end, too. */
+static int all(const unsigned char *p, size_t n, int c) { while (n--) if (*p++ != c) return 0; return 1; }
+static void *memory_again(void *arg) {
+    const size_t pg = 65536;
+    const int prot = PROT_READ | PROT_WRITE, flags = MAP_PRIVATE | MAP_ANONYMOUS;
+    (void)arg;
+    for (size_t pages = 1; pages <= 64; pages *= 2) {
+        size_t len = pages * pg;
+        unsigned char *p = mmap(0, len + 2 * pg, prot, flags, -1, 0);
+        if (p == MAP_FAILED || !all(p, len + 2 * pg, 0)) return (void *)1;
+        memset(p, 0xa5, len + 2 * pg);
+        if (mmap(p + pg, len, prot, flags | MAP_FIXED, -1, 0) != p + pg || !all(p + pg, len, 0) || !all(p, pg, 0xa5) || !all(p + pg + len, pg, 0xa5)) return (void *)2;
+        memset(p, 0xa5, len + 2 * pg);
+        munmap(p + pg, len);
+        unsigned char *q = mremap(p, pg, pg + len, 0);
+        if (q != p || !all(p + pg, len, 0) || !all(p, pg, 0xa5) || !all(p + pg + len, pg, 0xa5)) return (void *)3;
+        munmap(p, len + 2 * pg);
+    }
+    return 0;
 }
 
 /* ---- Locks ----------------------------------------------------------------------------------- */
@@ -728,6 +753,11 @@ int main(int argc, char **argv) {
           && WIFEXITED(st) && WEXITSTATUS(st) == 0 && left == 0);
     sem_close(named);
     sem_unlink("/threadtest");
+
+    CHECK("memory given back and asked for again is zero, in the first thread", memory_again(0) == 0);
+    pthread_create(&t[0], 0, memory_again, 0);
+    pthread_join(t[0], &r);
+    CHECK("and in another", r == 0);
 
     /* Threads run at once, and their processor time is the process's. Two at once take about as
        long as one alone, and overlap (one after the other, or by turns on one processor, would

@@ -37,7 +37,7 @@ import _ossys
 
 import ossys
 
-__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_toolbar", "create_text", "create_icons", "create_save", "choose_file", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "watch_help", "type_text", "notify", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
+__all__ = ["create_applet", "watch_options", "theme", "create_document", "open_url", "set_toolbar", "create_text", "create_icons", "create_save", "choose_file", "ask_file", "create_terminal", "create_console", "create_box", "create_form", "set_controls", "get_option", "set_option", "supply", "supply_theme", "create_table", "create_canvas", "Picture", "Surface", "screen_density", "poll_input", "answer_quit", "create_icon", "take_icons", "show_menu", "claim_files", "offer_file", "watch_help", "type_text", "notify", "measure_text", "rasterise", "get_clipboard", "set_clipboard", "poll", "show"]
 
 # Events also include "hotkey" (a key kept for the system) for the system's own task.
 _NOTHING = {"kind": "none", "target": 0, "button": 0, "index": -1, "text": "", "shift": False, "x": 0, "y": 0}
@@ -103,6 +103,20 @@ def choose_file(title="", start="", types=(), several=False, directory=False):
     how many (0: cancelled). The request is open while the handle is: close it once the answer has come (closing it
     sooner withdraws it). Raises ossys.Error ("invalid") if there is no chooser or one is open for this program."""
     return _wimp().choose_file({"title": title, "start": start, "types": list(types), "several": bool(several), "directory": bool(directory)})
+
+
+def ask_file(kind="open", title="", start="", name="", filters=(), filter=0, questions=(), buttons=(), more="", replace=True, hidden=False):
+    """As choose_file, with all a program's own file dialog has (ADR 0164). kind: "open", "open-several", "directory" or
+    "save" (a place to save as `name`, which need not be there; the user is asked before a file that is there is
+    given, unless replace is False). filters: the types to pull down, each (name, [patterns]) ("*.png"; "text/plain" for
+    files that read as text; no patterns: every file). questions: (label, options, value) each, shown beside the file: a
+    tick ("on" or "off") if options is empty. buttons: further buttons that choose; more: one that ends it with nothing
+    chosen. After the file-chosen event, answer() on the handle gives what the user left them at: button (0 Open or
+    Save, from 1 those of buttons, -1 more), filter, values (of the questions, in their order) and hidden."""
+    return _wimp().ask_file({
+        "title": title, "start": start, "kind": kind, "name": name, "filters": [{"name": n, "patterns": list(p)} for n, p in filters],
+        "filter": filter, "questions": [{"label": q, "options": list(o), "value": v} for q, o, v in questions],
+        "buttons": list(buttons), "more": more, "replace": bool(replace), "hidden": bool(hidden)})
 
 
 def create_terminal(title, cols=80, rows=24):

@@ -21,7 +21,7 @@
   },
   "ossys-lgpl": {
     "repository": "https://github.com/ossyscloud/ossys-lgpl",
-    "commit": "70a598f3d26844f50f48ea408abbd423a15974f9",
+    "commit": "b932cf2d2ab5fa9c7ab2e4de96bf1a3deaac175a",
     "licence": "LGPL-2.1-or-later",
     "required": false,
     "needs": [
@@ -30,7 +30,7 @@
   },
   "ossys-gtk-apps": {
     "repository": "https://github.com/ossyscloud/ossys-gtk-apps",
-    "commit": "51889d716d2f5d5412805826058123b9d1162c8c",
+    "commit": "12384a2ebf60073df8886c47891e463549a8ffc3",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -41,7 +41,7 @@
   },
   "ossys-games": {
     "repository": "https://github.com/ossyscloud/ossys-games",
-    "commit": "86812d23dac3c8a0d91e91da2e64c583ea367aff",
+    "commit": "424f40109ea0052aafb06127eb3cac2010d9044b",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -87,7 +87,7 @@
   },
   "ossys-office": {
     "repository": "https://github.com/ossyscloud/ossys-office",
-    "commit": "106c3e76f6cf5f54baa06d427f36c917b377ddaa",
+    "commit": "e406c99a33538b6831abf40e6b94da5682eecb28",
     "licence": "MPL-2.0",
     "required": false,
     "needs": [
@@ -117,7 +117,7 @@
   },
   "ossys-graphics": {
     "repository": "https://github.com/ossyscloud/ossys-graphics",
-    "commit": "7ca6c618709f8402cef68bed4535a74e3baee3b4",
+    "commit": "ae562ece2274cf25b45afba0d9aaef4ccb7f24b6",
     "licence": "GPL-3.0-or-later",
     "required": false,
     "needs": [

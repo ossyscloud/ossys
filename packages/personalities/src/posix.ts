@@ -5,9 +5,10 @@
 //
 // Syscall numbers are Linux's generic set (the one riscv32 and arm64 use). A 64-bit argument
 // arrives as two 32-bit ones, low half first.
-import { applicationDirectory, CallError, groupOfDev, imageDev, rootOwns, userBits, FsOpenFlags, FsReadiness, FsWatchOptions, KernelStartOptions, KernelWaitOptions, err, ok, NetReadiness, NetReceiveFlags, cpuTime, meteredWait, meteredWaitOn, meteredWaitOnAsync, type FsDescriptor, type FsErrno, type FsFileType, type FsFsStat, type FsLockError, type FsLockOwner, type FsLocks, type FsPollState, type FsStat, type AudioError, type AudioOutput, type AudioSampleFormat, type AudioStream, type KernelCall, type KernelCore, type KernelProcess, type NetError, type NetLocal, type NetHttpHeader, type NetNetwork, type NetSocket, type NetWebsocket, type NetSocketKind, type NetSocketOption, type Result, type SyncRegion, type SyncRegionError, type SyncRegions, type SyncSemaphore, type SyncSemaphoreError, type SyncSemaphores, type SyncEvents, type SyncIpc, type SyncIpcError, type SyncIpcPerm, type SyncSemaphoreState, type SyncSemaphoreUser, type SystemPersonalities } from "@ossys/abi/process";
+import { applicationDirectory, CallError, PARENT_SIGNAL_WORD, PARENT_WORD, groupOfDev, imageDev, rootOwns, userBits, FsOpenFlags, FsReadiness, FsWatchOptions, KernelStartOptions, KernelWaitOptions, err, ok, NetReadiness, NetReceiveFlags, cpuTime, meteredWait, meteredWaitOn, meteredWaitOnAsync, type FsDescriptor, type FsErrno, type FsFileType, type FsFsStat, type FsLockError, type FsLockOwner, type FsLocks, type FsPollState, type FsStat, type AudioError, type AudioOutput, type AudioSampleFormat, type AudioStream, type KernelCall, type KernelCore, type KernelProcess, type NetError, type NetLocal, type NetHttpHeader, type NetNetwork, type NetSocket, type NetWebsocket, type NetSocketKind, type NetSocketOption, type Result, type SyncRegion, type SyncRegionError, type SyncRegions, type SyncSemaphore, type SyncSemaphoreError, type SyncSemaphores, type SyncEvents, type SyncIpc, type SyncIpcError, type SyncIpcPerm, type SyncSemaphoreState, type SyncSemaphoreUser, type SystemPersonalities } from "@ossys/abi/process";
 import type { ForkImage } from "@ossys/kernel";
 import { KERNEL_RELEASE, type Stub } from "@ossys/abi/process";
+import { Clearer } from "./clear.ts";
 import { ALL_SECTIONS, futexWait, SECTION, ThreadGroup, type SavedGroup, type ThreadImage } from "./threads.ts";
 import type { Linker, SavedLinker } from "./dylink.ts";
 import type { SavedSurface, Surfaces, SurfaceHost } from "./surfaces.ts";
@@ -749,6 +750,8 @@ interface SavedState {
   ptrace?: SavedTrace;
   /** prctl(PR_SET_DUMPABLE, 0) was said. */
   undumpable?: 1;
+  /** A freeze only: the signal asked for at the parent's end (PR_SET_PDEATHSIG), which the kernel reads in the call buffer. */
+  parentSignal?: number;
   cwd: string;
   /** The path of the program being run, as /proc/self/exe says it. */
   exe?: string;
@@ -990,6 +993,7 @@ export class Posix {
   /** The path of the program this process is running, if known (readlink of /proc/self/exe). */
   #exe: string | null;
   #umask = 0o022;
+  readonly #clear = new Clearer();
   /** Page ranges returned by munmap, available to later mmaps. */
   #free: { at: number; len: number }[] = [];
   /** Where the memory mmap hands out begins (the program's own data and stack are below it): MAP_FIXED may not go lower. */
@@ -1199,6 +1203,7 @@ export class Posix {
     const saved = options.fork ? (options.fork.state as SavedState) : options.state ? (JSON.parse(text.decode(options.state)) as SavedState) : null;
     if (options.trace && (options.tracer || saved?.ptrace)) this.#trace = new options.trace(this.#traceHost(), saved?.ptrace, options.stops);
     if (saved?.undumpable) this.#dumpable = false;
+    if (saved?.frozen && saved.parentSignal) Atomics.store(options.signals, PARENT_SIGNAL_WORD, saved.parentSignal);
     if (!saved) {
       options.stdio.forEach((desc, i) => this.#fds.set(i, { cloexec: false, file: this.#open(desc, i === 0 ? 0 : O.WRONLY, null, null) }));
       options.listening?.forEach((l, i) => {
@@ -2077,6 +2082,7 @@ export class Posix {
             if (why.why === "freeze") {
               // (The same process: its record locks stay its own.)
               state.close = [];
+              if (Atomics.load(this.#o.signals, PARENT_SIGNAL_WORD)) state.parentSignal = Atomics.load(this.#o.signals, PARENT_SIGNAL_WORD);
               if (this.#recordOwner) state.locks = [(this.#recordOwner as unknown as { handle: number }).handle, this.#recordFiles];
               if (this.#semUser) state.semUser = (this.#semUser as unknown as { handle: number }).handle;
               state.frozen = this.#frozenState();
@@ -7404,7 +7410,7 @@ export class Posix {
       const at = r.at;
       if (r.len === size) this.#free.splice(i, 1);
       else { r.at += size; r.len -= size; }
-      this.#bytes(at, size).fill(0);
+      this.#clear.clear(this.#memory, at, size);
       return at;
     }
     try {
@@ -7509,14 +7515,15 @@ export class Posix {
   #fixed(addr: number, size: number, keep: boolean): number {
     if (addr % PAGE !== 0 || addr < this.#base || addr + size > 2 ** 32) return -E.INVAL;
     const top = this.#memory.buffer.byteLength, end = addr + size;
+    let used = end; // (memory is zero as it is grown: only what was there before is cleared)
     if (keep && addr < top && !this.#isFree(addr, Math.min(end, top))) return -E.EXIST;
     if (end > top) {
-      try { this.#memory.grow((end - top) / PAGE); } catch { return -E.NOMEM; }
+      try { used = this.#memory.grow((end - top) / PAGE) * PAGE; } catch { return -E.NOMEM; }
       if (addr > top) this.#munmap(top, addr - top); // (the gap is free for later)
     }
     this.#takeFree(addr, Math.min(end, top));
     if (this.#maps.length > 0) this.#unmapFiles(addr, end);
-    this.#bytes(addr, size).fill(0);
+    this.#clear.clear(this.#memory, addr, Math.min(end, used) - addr);
     return addr;
   }
 
@@ -7658,15 +7665,15 @@ export class Posix {
     // (Taken out of the list meanwhile, so that giving back its old place below writes nothing back and ends nothing.)
     if (m) this.#maps.splice(this.#maps.indexOf(m), 1);
     const lo = old + from, hi = old + to, top = this.#memory.buffer.byteLength;
-    let at = -E.NOMEM;
+    let at = -E.NOMEM, used = hi;
     if (lo <= top && this.#isFree(lo, Math.min(hi, top))) {
       at = old;
       if (hi > top) {
-        try { this.#memory.grow((hi - top) / PAGE); } catch { at = -E.NOMEM; }
+        try { used = this.#memory.grow((hi - top) / PAGE) * PAGE; } catch { at = -E.NOMEM; }
       }
       if (at === old) {
         this.#takeFree(lo, Math.min(hi, top));
-        this.#bytes(lo, to - from).fill(0);
+        this.#clear.clear(this.#memory, lo, Math.min(hi, used) - lo);
       }
     } else if (flags & MAYMOVE) {
       at = this.#mmap(to);
@@ -8614,7 +8621,8 @@ export class Posix {
         return this.#tid;
       case SYS.gettid: return this.#tid;
       case SYS.getpid: return this.#o.pid;
-      case SYS.getppid: return this.#o.ppid;
+      // (No call: the kernel writes there who the parent is once the first has ended. A plain read: written once, and an atomic one costs a tenth more.)
+      case SYS.getppid: return this.#o.signals[PARENT_WORD] || this.#o.ppid;
       case SYS.getuid: case SYS.geteuid: return this.#userId;
       case SYS.getgid: case SYS.getegid: return this.#groupId;
       case SYS.sched_yield: return 0;
@@ -9064,10 +9072,16 @@ export class Posix {
       case SYS_RARE.setfsgid: return this.#groupId;
       case SYS_RARE.setgroups: return -E.PERM;
       case SYS.prctl: {
-        const PR_SET_NAME = 15, PR_GET_NAME = 16, PR_GET_DUMPABLE = 3, PR_SET_DUMPABLE = 4, PR_SET_PTRACER = 0x59616d61;
+        const PR_SET_PDEATHSIG = 1, PR_GET_PDEATHSIG = 2, PR_SET_CHILD_SUBREAPER = 36, PR_GET_CHILD_SUBREAPER = 37, PR_SET_NAME = 15, PR_GET_NAME = 16, PR_GET_DUMPABLE = 3, PR_SET_DUMPABLE = 4, PR_SET_PTRACER = 0x59616d61;
         // (Whether a tracer may attach, ptrace.ts: a program that holds what others should not read says 0. Nothing here dumps core.)
         if (a === PR_GET_DUMPABLE) return this.#dumpable ? 1 : 0;
         if (a === PR_SET_DUMPABLE) { if (b !== 0 && b !== 1) return -E.INVAL; this.#dumpable = b === 1; return 0; }
+        // The kernel reads the word as the parent ends (the process, where Linux has the thread that made this one). Kept across exec, not by a fork's child.
+        if (a === PR_SET_PDEATHSIG) { if (b < 0 || b > 64) return -E.INVAL; Atomics.store(this.#o.signals, PARENT_SIGNAL_WORD, b); return 0; }
+        if (a === PR_GET_PDEATHSIG) { v().setInt32(b, Atomics.load(this.#o.signals, PARENT_SIGNAL_WORD), true); return 0; }
+        // (An orphan is nobody's here: a program that would look after its descendants' is told so, not left to wait for them.)
+        if (a === PR_SET_CHILD_SUBREAPER) return b === 0 ? 0 : -E.INVAL;
+        if (a === PR_GET_CHILD_SUBREAPER) { v().setInt32(b, 0, true); return 0; }
         // (Yama's: who may attach is a grant's to say here, not the program's. ADR 0150.)
         if (a === PR_SET_PTRACER) return -E.INVAL;
         if (a === PR_SET_NAME) {

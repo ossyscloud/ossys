@@ -13,14 +13,22 @@
 //                     (the process writes; the kernel reads it often enough to count the wraps)
 //                 [7] 0 while the process is waiting for the kernel; otherwise when it last
 //                     began to run (see `runStamp`)
+//                 [8] 0, or the process's parent now, once the one it was started by has ended (the kernel writes)
+//                 [9] the signal the process asked for when its parent ends, or 0 (the process writes)
+//                 [10] to [15] nothing yet
 //   then `capacity` bytes of request ring and `capacity` bytes of reply ring.
 // Indices count bytes and wrap at 2^32; a ring position is index mod capacity.
 // A frame is a u32 length followed by that many bytes.
 
-const HEADER_WORDS = 8;
+export const HEADER_WORDS = 16;
 /** Header words 6 and 7: see the layout above. */
 export const CPU_WORD = 6;
 export const RUN_WORD = 7;
+/** Header words 8 and 9, likewise. */
+export const PARENT_WORD = 8;
+export const PARENT_SIGNAL_WORD = 9;
+/** Who an orphan's parent is said to be: Linux's init, which programs look for (`getppid() == 1`). No process has the id: they start at 2. */
+export const ORPHAN_PARENT = 1;
 
 // ---- A worker whose process has ended --------------------------------------------------------
 //

@@ -84,7 +84,7 @@ describe("/proc seen from bash and coreutils", () => {
     const [uptime, load, version] = (await bash("cat /proc/uptime /proc/loadavg /proc/version")).trim().split("\n");
     expect(uptime).toMatch(/^\d+\.\d\d \d+\.\d\d$/);
     expect(load).toMatch(/^\d+\.\d\d \d+\.\d\d \d+\.\d\d \d+\/\d+ \d+$/);
-    expect(version).toMatch(/^OSSys version 0\.7\.20 \(ossys@browser\) \(wasm32\) #1 /);
+    expect(version).toMatch(/^OSSys version 0\.7\.21 \(ossys@browser\) \(wasm32\) #1 /);
     // A file of size 0 with content: wc counts what is read, and cat and head cope.
     expect(Number(await bash("wc -c < /proc/uptime"))).toBeGreaterThan(8);
     expect(Number(await bash("wc -c /proc/loadavg | cut -d' ' -f1"))).toBeGreaterThan(14);
@@ -317,10 +317,10 @@ describe("a confined program", () => {
     if (!(await s.kernel.load("wimp")).ok) throw new Error("no wimp");
     let c!: Client;
     await s.kernel.install({
-      manifest: { title: `Chooser ${Date.now()}`, version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:desktop/wimp@0.39"] },
+      manifest: { title: `Chooser ${Date.now()}`, version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:desktop/wimp@0.42"] },
       init: (ctx) => { c = ctx.client; return {}; },
     });
-    const wimp = await c.lookupAsync<DesktopWimp>("ossys:desktop/wimp@0.39");
+    const wimp = await c.lookupAsync<DesktopWimp>("ossys:desktop/wimp@0.42");
     if (!(await wimp.createPinboardAsync()).ok) throw new Error("no pinboard");
     const enc = new TextEncoder();
     await s.root.createDirAtAsync("etc/discs", 0o755);
@@ -353,5 +353,29 @@ describe("a confined program", () => {
     expect(asked.text).toBe("cpython (tsq)\nInsert a disc\n/etc/discs\nssd\n");
     expect(await wimp.answerFileChoiceAsync(asked.target, ["/etc/discs/a.ssd"])).toEqual({ ok: true, value: undefined });
     expect(await ran).toBe("before: not found\n1 /etc/discs/a.ssd\npicked\nnot found\n");
+    // Saving (ask-file, ADR 0164): the place chosen is lent before anything is there; what is beside it is not.
+    const g = await s.root.openAtAsync("tmp/save.py", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+    if (!g.ok) throw new Error(g.error);
+    await g.value.writeAsync(enc.encode([
+      "from ossys import wimp",
+      "c = wimp.ask_file('save', 'Save the disc', '/etc/discs', 'new.ssd', [('Discs', ['*.ssd'])], questions=[('Protect', [], 'off')])",
+      "e = wimp.poll()",
+      "while e['kind'] != 'file-chosen': e = wimp.poll()",
+      "print(e['index'], e['text'], c.answer()['values'])",
+      "for p in ('/etc/discs/new.ssd', '/etc/discs/other.ssd'):",
+      "    try:",
+      "        with open(p, 'w') as f: f.write('made')",
+      "        print(open(p).read())",
+      "    except OSError: print('refused')",
+      "c.close()",
+    ].join("\n")));
+    await g.value.dropAsync();
+    const saving = bash("/bin/cpython /tmp/save.py 2>&1", 60_000);
+    asked = { kind: "none", target: 0, text: "" };
+    for (let i = 0; i < 600 && asked.kind !== "file-choice-asked"; i++) asked = ((await wimp.pollAsync(100)) as { value: typeof asked }).value;
+    expect(asked.text).toBe("cpython (tsq)\nSave the disc\n/etc/discs\n\nasked");
+    expect(await wimp.fileAskedAsync(asked.target)).toMatchObject({ ok: true, value: { kind: "save", name: "new.ssd", replace: true, filters: [{ name: "Discs", patterns: ["*.ssd"] }] } });
+    expect((await wimp.answerFileAskAsync(asked.target, ["/etc/discs/new.ssd"], { button: 0, filter: 0, values: ["on"], hidden: false })).ok).toBe(true);
+    expect(await saving).toBe("1 /etc/discs/new.ssd ['on']\nmade\nrefused\n");
   }, 120_000);
 });

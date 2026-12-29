@@ -1,4 +1,4 @@
-package ossys:desktop@0.41.0;
+package ossys:desktop@0.42.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -240,7 +240,8 @@ interface wimp {
     /// For the system's file chooser alone (the Filer; desktop 0.39.0): a program asks for a file. `target` is the
     /// request's number, which answer-file-choice takes. `index` 0: a new request, `text` its lines: the asking task's
     /// name as the kernel knows it, the title it gave, the directory to start in, the extensions wanted (with commas),
-    /// and its flags ("several", "directory", with spaces). `index` 1: withdrawn (the asker dropped it, or ended): the
+    /// and its flags ("several", "directory", with spaces; "asked": it came by ask-file, and file-asked gives the whole
+    /// of it, desktop 0.42.0). `index` 1: withdrawn (the asker dropped it, or ended): the
     /// chooser closes, unanswered. `index` 2: asked again while open: brought to the front.
     file-choice-asked,
   }
@@ -1110,6 +1111,62 @@ interface wimp {
   resource file-choice {
     /// The `target` of its file-chosen event.
     id: func() -> u32;
+    /// For a request made by ask-file (desktop 0.42.0), once its file-chosen event has come: what the user left the
+    /// chooser's own controls at. `invalid` before that, and for one made by choose-file.
+    answer: func() -> result<file-answer, error>;
+  }
+
+  /// What is asked for by ask-file (desktop 0.42.0): one file, one or more, a directory, or where to save (a file that
+  /// need not be there: a name to type, a directory to go to, a new directory to make).
+  enum file-ask-kind { open, open-several, directory, save }
+
+  /// Some of a directory's files, by name: one entry of the chooser's pull-down of types.
+  record file-filter {
+    name: string,
+    /// What the names shown match, as a shell matches them but whatever their case ("*.png"); "text/plain" for any
+    /// file that reads as text. Empty: every file. Directories are always shown.
+    patterns: list<string>,
+  }
+
+  /// A question the chooser asks beside the file: a tick (no `options`; its value "on" or "off") or a pull-down of
+  /// `options` (its value one of them, or "" for none yet).
+  record file-question {
+    label: string,
+    options: list<string>,
+    value: string,
+  }
+
+  /// A request for a file, a directory, or a place to save (desktop 0.42.0).
+  record file-ask {
+    /// What it is for, shown in quotes on the chooser's status line ("": nothing).
+    title: string,
+    /// The directory it opens at ("": the user's home).
+    start: string,
+    kind: file-ask-kind,
+    /// Saving: the name offered (no "/" in it).
+    name: string,
+    /// The pull-down of types (none: every file is shown), and which of them is in force first.
+    filters: list<file-filter>,
+    filter: u32,
+    questions: list<file-question>,
+    /// Further buttons that choose, as Open or Save does ("View").
+    buttons: list<string>,
+    /// A button that ends the request with nothing chosen, for the caller to show more of its own ("": none).
+    more: string,
+    /// Saving: whether the user is asked before a file that is there is chosen. (Off, for a caller that asks itself.)
+    replace: bool,
+    /// Whether hidden files (their names start with a dot) are shown at first.
+    hidden: bool,
+  }
+
+  /// What the user left the controls at.
+  record file-answer {
+    /// Which button: 0 Open or Save (or Cancel, with nothing chosen), from 1 those of `buttons`, -1 `more`.
+    button: s32,
+    filter: u32,
+    /// The questions' values, in their order.
+    values: list<string>,
+    hidden: bool,
   }
 
   /// Asks the user to choose a file (or files, or a directory) of OSSys's own in the system's chooser (desktop 0.39.0):
@@ -1123,6 +1180,18 @@ interface wimp {
   /// For the system's file chooser alone (the Filer's service; `invalid` for anyone else, and for a request that is
   /// over): the user's answer to request `number` (file-choice-asked's `target`), absolute paths (none: cancelled).
   answer-file-choice: func(number: u32, paths: list<string>) -> result<_, error>;
+
+  /// As choose-file, with everything a program's own file dialog has (desktop 0.42.0, ADR 0164): saving as well as
+  /// opening, types by name, questions of the program's beside the file. The same window of the system's, the same
+  /// file-chosen event (then file-choice.answer), the same loan to a confined caller: saving, of the path chosen,
+  /// which need not be there. `invalid` as for choose-file, for a name with a "/" in it, for a filter that is not
+  /// there, and for more than the chooser has room for (512 filters, 16 questions, 4 buttons).
+  ask-file: func(ask: file-ask) -> result<file-choice, error>;
+
+  /// For the system's file chooser alone, as answer-file-choice: the whole of request `number`, made by ask-file, and
+  /// the user's answer to it.
+  file-asked: func(number: u32) -> result<file-ask, error>;
+  answer-file-ask: func(number: u32, paths: list<string>, answer: file-answer) -> result<_, error>;
 
   /// Opens a save box: a file's icon over its name, which the user can change. The user saves
   /// by dragging the icon to a directory viewer; the owner then gets item-sent with the path.

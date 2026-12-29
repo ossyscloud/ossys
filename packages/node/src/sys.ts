@@ -1,7 +1,7 @@
 // The Node personality's link to the kernel: the call ring, the kernel's interfaces, the
 // process's descriptors, its directory and its signals. Everything the built-in modules do to the system goes
 // through here. One process to a worker, so this is set once, by runNode (worker.ts), and read by the rest.
-import { Client, interfaces, RingConn, meteredWait, rootOwns, type FsDescriptor, type FsErrno, type KernelCore, type KernelProcess, type Result } from "../../abi/src/process.ts";
+import { Client, HEADER_WORDS, PARENT_WORD, interfaces, RingConn, meteredWait, rootOwns, type FsDescriptor, type FsErrno, type KernelCore, type KernelProcess, type Result } from "../../abi/src/process.ts";
 
 /** The call buffer's header: word 4 holds the signals waiting for the process (packages/abi/src/ring.ts). */
 export const SIGNAL_WORD = 4;
@@ -46,7 +46,7 @@ export class Sys {
   /** Descriptors 0, 1 and 2. */
   readonly stdio: (FsDescriptor | undefined)[];
   readonly pid: number;
-  readonly ppid: number;
+  readonly #ppid: number;
   readonly uid: number;
   readonly gid: number;
   readonly groups: number[];
@@ -67,18 +67,21 @@ export class Sys {
   /** Set for a worker thread: how it ends (its Worker told, the thread alone ended). Does not return. */
   exitHook: ((code: number) => never) | null = null;
 
+  /** The parent now: the kernel says in the header when the first has ended. */
+  get ppid(): number { return Atomics.load(this.header, PARENT_WORD) || this.#ppid; }
+
   constructor(init: StartMessage) {
     this.thread = init.thread?.tid ?? 0;
     this.client = new Client(new RingConn(init.sab), interfaces);
     this.core = this.client.core<KernelCore>();
     this.kernel = this.client.lookup<KernelProcess>("ossys:kernel/process@0.2");
-    this.header = new Int32Array(init.sab, 0, 8);
+    this.header = new Int32Array(init.sab, 0, HEADER_WORDS);
     this.stdio = init.stdio.map((h) => this.descriptor(h));
     const root = init.preopens.find((p) => p.name === "/");
     if (!root) throw new Error("a Node program needs the root directory");
     this.root = this.descriptor(root.handle);
     this.pid = init.pid;
-    this.ppid = init.ppid;
+    this.#ppid = init.ppid;
     this.uid = init.user?.uid ?? 1000;
     this.gid = init.user?.gid ?? 1000;
     this.groups = init.user?.groups ?? [];

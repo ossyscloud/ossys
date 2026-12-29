@@ -30,7 +30,7 @@ export type ToFrame =
 // header the kernel reads (REPORT), then the call frame, if any (none: only the words changed). Or `{ crash }`, or
 // `{ thread }` (what a Worker hands the kernel's host before it calls start-thread: the kernel's threadImage), or
 // `{ surface }` (a pixel surface made, presented to, or let go).
-// From the kernel: a Uint8Array reply frame, `{ sig, seq }` (signals now waiting), `{ unsig }` (no longer), `{ end }`,
+// From the kernel: a Uint8Array reply frame, `{ sig, seq }` (signals now waiting), `{ unsig }` (no longer), `{ parent }`, `{ end }`,
 // `{ surfaceWords }` (a surface's counts, as they change).
 
 /** The header words reported, in this order: signals waiting (4), memory size (5), processor time (6), running since (7); then the last `seq` taken. */
@@ -55,4 +55,6 @@ export type PortControl =
   | { surfaceWords: [number, number, number, number, number] }
   | { sig: number; seq: number }
   | { unsig: number }
+  /** The process's parent now, its first having ended. */
+  | { parent: number }
   | { end: true };

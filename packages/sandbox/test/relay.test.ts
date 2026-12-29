@@ -2,7 +2,7 @@
 // replies, the header words the kernel reads, and signals both ways, over a MessageChannel as between the two origins.
 import { MessageChannel } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
-import { createCallBuffer, Endpoint, RingConn } from "../../abi/src/index.ts";
+import { createCallBuffer, Endpoint, HEADER_WORDS, ORPHAN_PARENT, PARENT_WORD, RingConn } from "../../abi/src/index.ts";
 import { kernelHalf, sandboxHalf } from "../src/relay.ts";
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -12,7 +12,7 @@ async function until(check: () => boolean, ms = 2000): Promise<void> {
 
 function pair() {
   const kernelSab = createCallBuffer(1 << 16), sandboxSab = createCallBuffer(1 << 16);
-  const kernel = new Int32Array(kernelSab, 0, 8), sandbox = new Int32Array(sandboxSab, 0, 8);
+  const kernel = new Int32Array(kernelSab, 0, HEADER_WORDS), sandbox = new Int32Array(sandboxSab, 0, HEADER_WORDS);
   const channel = new MessageChannel();
   const seen: number[] = [];
   // (What the kernel does with a call: answers with the method id and the arguments, reversed.)
@@ -69,6 +69,14 @@ describe("a Node process's relay", () => {
     Atomics.or(p.kernel, 4, SIGINT);
     Atomics.notify(p.kernel, 4);
     await until(() => (Atomics.load(p.sandbox, 4) & (SIGTERM | SIGINT)) === SIGINT);
+    p.stop();
+  });
+
+  it("tells the process that its parent has ended", async () => {
+    const p = pair();
+    Atomics.store(p.kernel, PARENT_WORD, ORPHAN_PARENT);
+    Atomics.notify(p.kernel, PARENT_WORD);
+    await until(() => Atomics.load(p.sandbox, PARENT_WORD) === ORPHAN_PARENT);
     p.stop();
   });
 
