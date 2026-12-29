@@ -212,7 +212,8 @@ body[data-view="desktop"] #boot { display: none; }
 .window[data-kind="form"] .content { background: var(--dialogue-bg); padding: 12px 16px; min-width: 300px; font: var(--font-size)/1.5 var(--font, var(--desktop-font)), sans-serif; display: grid; gap: 12px; }
 .window[data-kind="form"] .resize, .window[data-kind="form"] .toggle { display: none; }
 /* (A form taller than the screen scrolls its controls, and keeps its buttons in sight.) */
-.form-body { display: grid; gap: 6px; max-height: calc(100vh - 190px); overflow-y: auto; }
+/* (Rows as high as what is in them: in a form taller than it may be, one with a least height would be made as low as that, its text over the next.) */
+.form-body { display: grid; gap: 6px; grid-auto-rows: max-content; max-height: calc(100vh - 190px); overflow-y: auto; }
 .form-body .with-button { display: flex; gap: 8px; align-items: end; }
 .form-body .side-by-side { display: flex; gap: 8px; align-items: stretch; }
 .form-body .side-by-side > fieldset.control.radio { flex: 1 1 0; min-width: 0; min-height: 5.5em; max-height: 11em; overflow-y: auto; align-content: start; }
