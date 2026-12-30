@@ -199,11 +199,11 @@ export interface FsCloudImpl {
   discardWaiting(provider: string, caller: Caller): MaybePromise<string>;
 }
 
-// ---- ossys:desktop/consent@0.4.0 -----------------------------------------------------
+// ---- ossys:desktop/consent@0.5.0 -----------------------------------------------------
 
 /** What is asked about, and the details each must have (no other is taken): */
-export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting" | "run-command" | "run-command-writing" | "run-command-free" | "go-on" | "clear-record";
-const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record"], name: "kind" };
+export type DesktopKind = "look-at-windows" | "arrange-windows" | "close-window" | "read-file" | "list-folder" | "open-application" | "start-application" | "run-program" | "open-document" | "open-file" | "show-folder" | "open-address" | "change-file" | "make-file" | "change-setting" | "run-command" | "run-command-writing" | "run-command-free" | "go-on" | "clear-record" | "read-page";
+const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page"], name: "kind" };
 
 export interface DesktopDetail {
   name: string;
@@ -235,15 +235,45 @@ export interface DesktopQuestionImpl {
   drop?(): MaybePromise<void>;
 }
 
+/** The text of a window, as the user has seen it in the page's question and let it be given. */
+export interface DesktopWindowText {
+  title: string;
+  program: string;
+  text: string;
+  cut: boolean;
+}
+const T_desktop_consent_window_text: TypeDesc = { k: "record", fields: [["title", "string"], ["program", "string"], ["text", "string"], ["cut", "bool"]], name: "window-text" };
+
+/** The user being asked to point at a window (0.5). Dropped before it is answered, it is taken from the screen. */
+export interface DesktopPointing extends Handle {
+  /** Waits for the user. None: they pointed at none, or said no, or it was taken back. */
+  answer(): DesktopWindowText | undefined;
+  answerAsync(): Promise<DesktopWindowText | undefined>;
+  withdraw(): void;
+  withdrawAsync(): Promise<void>;
+}
+export interface DesktopPointingImpl {
+  /** Waits for the user. None: they pointed at none, or said no, or it was taken back. */
+  answer(caller: Caller): MaybePromise<DesktopWindowText | undefined>;
+  withdraw(caller: Caller): MaybePromise<void>;
+  /** Called when the last handle to this object is closed. */
+  drop?(): MaybePromise<void>;
+}
+
 /** The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a !Boot); and the system's modules may ask, as Net does before it clears Angus's record.  The page draws the box and writes its words: `kind` picks a sentence of the page's, and `details` fills its gaps, each shown whole (scrolled if it is long) with what cannot be seen in it shown as codes. So a program can say what it is about to do, and nothing else. The box is above every window until it is answered; no program can cover, draw or answer it. It takes a real press only, and none in its first half second. Return, Escape and closing it mean no. */
 export interface DesktopConsent extends Handle {
   /** Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known or too long): the thing is then not to be done. */
   ask(kind: DesktopKind, details: DesktopDetail[], also: boolean): Result<DesktopQuestion, string>;
   askAsync(kind: DesktopKind, details: DesktopDetail[], also: boolean): Promise<Result<DesktopQuestion, string>>;
+  /** Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most). The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows the whole text that would be given and asks. One question at a time, `ask`'s among them. */
+  point(to: string, most: number): Result<DesktopPointing, string>;
+  pointAsync(to: string, most: number): Promise<Result<DesktopPointing, string>>;
 }
 export interface DesktopConsentImpl {
   /** Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known or too long): the thing is then not to be done. */
   ask(kind: DesktopKind, details: DesktopDetail[], also: boolean, caller: Caller): MaybePromise<Result<DesktopQuestionImpl | DesktopQuestion, string>>;
+  /** Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most). The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows the whole text that would be given and asks. One question at a time, `ask`'s among them. */
+  point(to: string, most: number, caller: Caller): MaybePromise<Result<DesktopPointingImpl | DesktopPointing, string>>;
 }
 
 // ---- ossys:desktop/wimp@0.44.0 -------------------------------------------------------
@@ -3611,14 +3641,19 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.4.0": {
-    id: "ossys:desktop/consent@0.4.0",
+  "ossys:desktop/consent@0.5.0": {
+    id: "ossys:desktop/consent@0.5.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.4.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.5.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.5.0#pointing" }, err: "string" }, names: ["to", "most"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.4.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.5.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
+        { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
+      ] },
+      "pointing": { key: "ossys:desktop/consent@0.5.0#pointing", methods: [
+        { name: "answer", js: "answer", params: [], result: { k: "option", t: T_desktop_consent_window_text }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
     },
@@ -4282,12 +4317,13 @@ export interface InterfaceMap {
   "ossys:fs/cloud@0.3": FsCloud;
   "ossys:fs/cloud@0.4": FsCloud;
   "ossys:fs/cloud@0.5": FsCloud;
-  "ossys:desktop/consent@0.4.0": DesktopConsent;
+  "ossys:desktop/consent@0.5.0": DesktopConsent;
   "ossys:desktop/consent@0.0": DesktopConsent;
   "ossys:desktop/consent@0.1": DesktopConsent;
   "ossys:desktop/consent@0.2": DesktopConsent;
   "ossys:desktop/consent@0.3": DesktopConsent;
   "ossys:desktop/consent@0.4": DesktopConsent;
+  "ossys:desktop/consent@0.5": DesktopConsent;
   "ossys:desktop/wimp@0.44.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
@@ -4547,7 +4583,7 @@ export interface InterfaceMap {
 export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.5.0": FsCloudImpl;
-  "ossys:desktop/consent@0.4.0": DesktopConsentImpl;
+  "ossys:desktop/consent@0.5.0": DesktopConsentImpl;
   "ossys:desktop/wimp@0.44.0": DesktopWimpImpl;
   "ossys:fs/types@0.11.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;

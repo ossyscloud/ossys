@@ -502,6 +502,50 @@ describe("how a program starts and ends (toolchains/musl/overlay/crt/wasm32/crt1
   }, 60_000);
 });
 
+describe("a program with more than 2 GiB of memory", () => {
+  it("makes system calls with addresses in the upper half, which WebAssembly gives as negative numbers", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "high-"));
+    try {
+      writeFileSync(join(dir, "p.c"), `#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/uio.h>
+#include <time.h>
+#include <unistd.h>
+struct high { int fd[2]; char name[16], in[4]; struct iovec v[2]; struct stat st; struct timespec t; struct pollfd p; };
+int main(void) {
+  int all = PROT_READ | PROT_WRITE, how = MAP_PRIVATE | MAP_ANONYMOUS;
+  char *low = mmap(0, 0x7fff0000, all, how, -1, 0);
+  struct high *h = mmap(0, 65536, all, how, -1, 0);
+  if (low == MAP_FAILED || h == MAP_FAILED) return puts("no memory"), 1;
+  printf("%d", (uintptr_t) h > 0x7fffffff);
+  strcpy(h->name, "/bin");
+  printf(" %d %d", pipe(h->fd), stat(h->name, &h->st) == 0 && S_ISDIR(h->st.st_mode));
+  h->v[0] = (struct iovec) {h->name, 2}, h->v[1] = (struct iovec) {h->name + 2, 2};
+  printf(" %d", (int) writev(h->fd[1], h->v, 2));
+  h->p = (struct pollfd) {h->fd[0], POLLIN, 0};
+  printf(" %d %d", poll(&h->p, 1, 1000), h->p.revents == POLLIN);
+  printf(" %d %.4s", (int) read(h->fd[0], h->in, 4), h->in);
+  printf(" %d %d", clock_gettime(CLOCK_REALTIME, &h->t) == 0 && h->t.tv_sec > 1700000000, munmap(low, 0x7fff0000));
+  puts("");
+}
+`);
+      const built = spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, ["-o", join(dir, "p.wasm"), join(dir, "p.c")], { encoding: "utf8" });
+      expect(built.stderr).toBe("");
+      const f = await s.root.openAtAsync("bin/high", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+      if (!f.ok) throw new Error(f.error);
+      await f.value.writeAsync(readFileSync(join(dir, "p.wasm")));
+      await f.value.dropAsync();
+      expect(await s.run("/bin/high", 60_000)).toBe("1 0 1 4 1 1 4 /bin 1 0\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 90_000);
+});
+
 describe("setjmp and longjmp on WebAssembly's exceptions (ossys-cc -ossys-sjlj: toolchains/musl/dl/sjlj.c)", () => {
   const expected = (threads: boolean) => [
     "setjmp returns again with longjmp's value", "longjmp with 0 gives 1", "longjmp across twenty frames, a volatile local kept",

@@ -16,7 +16,7 @@ import anguslib as a
 GIVEN = 200         # lines shown at first, and more at each "Older"
 # How it was allowed, or what became of it, in words.
 ANSWERS = {"free": "not asked", "allowed": "folder allowed", "yes": "you said yes", "no": "you said no", "refused": "refused", "failed": "failed",
-           "ran": "ended", "back": "put back by you", "shown": "shown by you", "cleared": ""}
+           "ran": "ended", "read": "read", "back": "put back by you", "shown": "shown by you", "cleared": ""}
 
 
 class Record:

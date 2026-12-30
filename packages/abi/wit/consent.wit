@@ -1,4 +1,4 @@
-package ossys:desktop@0.4.0;
+package ossys:desktop@0.5.0;
 
 /// The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program
 /// that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a
@@ -57,6 +57,9 @@ interface consent {
     go-on,
     /// No details: the record of what Angus did is to be cleared (0.4). Asked by the Net module, which keeps it.
     clear-record,
+    /// `address`, `to`: the text of a web page is fetched, and `to` is given it (0.5). http or https, whole; the address is shown as
+    /// the page reads it, and a yes to one that it reads otherwise than as it was given is not to be had.
+    read-page,
   }
 
   record detail { name: string, value: string }
@@ -79,4 +82,27 @@ interface consent {
   /// Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known
   /// or too long): the thing is then not to be done.
   ask: func(kind: kind, details: list<detail>, also: bool) -> result<question, string>;
+
+  /// The text of a window, as the user has seen it in the page's question and let it be given.
+  record window-text {
+    title: string,
+    /// The task whose window it is, by the kernel's name for it.
+    program: string,
+    text: string,
+    /// Not all of it: a terminal's end, any other's beginning.
+    cut: bool,
+  }
+
+  /// The user being asked to point at a window (0.5). Dropped before it is answered, it is taken from the screen.
+  resource pointing {
+    /// Waits for the user. None: they pointed at none, or said no, or it was taken back.
+    answer: func() -> option<window-text>;
+    withdraw: func();
+  }
+
+  /// Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most).
+  /// The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the
+  /// page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows
+  /// the whole text that would be given and asks. One question at a time, `ask`'s among them.
+  point: func(to: string, most: u32) -> result<pointing, string>;
 }

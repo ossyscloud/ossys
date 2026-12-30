@@ -81,6 +81,12 @@ const KINDS: Record<string, Words> = {
     note: (d) => `You turned confinement off in Configure. What it prints will be sent to ${d.to}.` },
   "go-on": { ask: "Let Angus go on?", details: [["done", "Things it has done for this request"]], yes: "Go on",
     note: () => "What needs your yes will still ask for it, each time. Stop, in Angus's window, ends it at any moment." },
+  "read-page": { ask: "Let Angus read this web page?", details: [["address", "Address, as it is sent"], ["to", ""]], yes: "Let it read",
+    warn: () => "Look at all of the address: every word of it is sent to that site, and it could carry something of yours there.",
+    note: (d) => `OSSys fetches the page without your cookies, so as nobody signed in. The words on it will be given to ${d.to}.` },
+  // (The page's own, of a window the user has pointed at: pointing.ts. No program can name it: it is not among the interface's kinds.)
+  "show-window": { ask: "Show Angus this window?", details: [["title", "Window"], ["program", "Program"], ["text", "What it is given, all of it"], ["to", ""]], yes: "Show it",
+    note: (d) => `This text, and nothing else of the window, will be given to ${d.to}.` },
   "clear-record": { ask: "Clear the record of what Angus did?", details: [], note: () => "Every line of it goes, and cannot be brought back. One line will say that it was cleared, and when.", yes: "Clear it" },
   "change-setting": { ask: "Change this setting?", details: [["setting", "Setting"], ["from", "From"], ["to", "To"]], note: () => "Put back, in the conversation, undoes this.", yes: "Change it" },
 };
@@ -88,7 +94,7 @@ const KINDS: Record<string, Words> = {
 /** Not seen, or not as they are: controls, spaces that are none, marks that turn text round, joiners, tags. */
 const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
 
-/** A detail as it is shown: its text and, apart, the codes in it. Only `steps`, `command` and `change` have lines of their own. */
+/** A detail as it is shown: its text and, apart, the codes in it. Only `steps`, `command`, `text` and `change` have lines of their own. */
 export function shown(value: string, lines = false): { text: string; code: boolean }[] {
   const out: { text: string; code: boolean }[] = [];
   const push = (text: string, code: boolean) => { if (text) out.push({ text, code }); };
@@ -120,6 +126,8 @@ export function wordsOf(q: Question): { words: Words; details: Record<string, st
     if (!href) return null;
     details.address = href;
   }
+  // (Fetched by the asker, and so only if what it will send is what is shown.)
+  if (q.kind === "read-page" && addressOf(details.address!) !== details.address) return null;
   return { words, details };
 }
 
@@ -172,14 +180,14 @@ export class Consent {
     this.#host = null;
   }
 
-  /** `take` takes the keyboard from another's window, and gives what puts it back. */
-  ask(q: Question, scale: number, take: () => () => void): void {
+  /** `take` takes the keyboard from another's window, and gives what puts it back. `answer`: who hears of it, if not the asker. */
+  ask(q: Question, scale: number, take: () => () => void, answer = this.#answer): void {
     const what = wordsOf(q);
-    if (this.#host || !what) return this.#answer(q.id, false, false);
+    if (this.#host || !what) return answer(q.id, false, false);
     const { words, details } = what;
     const host = document.createElement("ossys-consent"), s = host.style;
     s.setProperty("all", "initial", "important");
-    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${details.change || details.command ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
+    for (const [k, v] of [["display", "block"], ["position", "fixed"], ["inset", "0"], ["margin", "auto"], ["width", `min(${details.change || details.command || details.text ? 760 : 520}px, ${98 / scale}vw)`], ["height", "fit-content"], ["max-height", `${96 / scale}dvh`],
       ["visibility", "visible"], ["opacity", "1"], ["pointer-events", "auto"], ["z-index", "2147483647"], ["zoom", String(scale)]]) s.setProperty(k!, v!, "important");
     host.setAttribute("popover", "manual");
     host.setAttribute("role", "alertdialog");
@@ -196,7 +204,7 @@ export class Consent {
       if (name === "to" && !label || name === "later" || name === "kept") continue;
       const value = element("div", "value");
       // (Each line of a change is a box of its own, coloured by its first character, so that a long one, or one that begins with another's sign, is not taken for two.)
-      const warning = name === "change" || name === "command" ? words.warn?.(details) : "";
+      const warning = name === "change" || name === "command" || name === "address" ? words.warn?.(details) : "";
       if (warning) body.append(element("p", "note warn", {}, warning));
       if (name === "change") {
         for (const line of details.change!.split("\n")) {
@@ -207,7 +215,7 @@ export class Consent {
         body.append(element("div", "label", {}, label), value);
         continue;
       }
-      for (const piece of shown(words.shows?.[name]?.[details[name]!] ?? details[name]!, name === "steps" || name === "command")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
+      for (const piece of shown(words.shows?.[name]?.[details[name]!] ?? details[name]!, name === "steps" || name === "command" || name === "text")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
       if (label) body.append(element("div", "label", {}, label));
       body.append(value);
     }
@@ -215,9 +223,9 @@ export class Consent {
     if (note) body.append(element("p", "note", {}, note));
     const more = q.also ? words.also?.(details) : null, tick = more ? element("input", "", { type: "checkbox" }) : null;
     if (tick) body.append(element("label", "also", {}, tick, element("span", "", {}, shown(more!).map((p) => p.text).join(""))));
-    // A change or a command is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
+    // A change, a command, a window's text or an address to be read is seen to its end before Yes can be pressed: a bad line at the foot of a long one would otherwise be agreed to unseen.
     const rest = element("div", "more", { hidden: "" }, "Scroll down to see all of it, then answer.");
-    let live = Infinity, seen = !details.change && !details.command;
+    let live = Infinity, seen = !details.change && !details.command && !details.text && q.kind !== "read-page";
     const look = () => {
       if (!seen && body.scrollHeight - body.clientHeight - body.scrollTop <= 4) seen = true;
       rest.hidden = seen;
@@ -227,7 +235,7 @@ export class Consent {
     // (The asker by the kernel's name for it, as a window's mark says it.)
     shadow.append(element("div", "box", {}, element("header", "", {}, element("span", "", {}, `OSSys asks${q.task ? `, for ${shown(q.task).map((p) => p.text).join("")}` : ""}`), cross), body, element("footer", "", {}, rest, no, yes)));
 
-    const end = (said: boolean) => { const { id } = q; this.#close(); this.#answer(id, said, said && tick?.checked === true); };
+    const end = (said: boolean) => { const { id } = q; this.#close(); answer(id, said, said && tick?.checked === true); };
     let down = false;
     const settle = () => {
       if (document.visibilityState !== "visible") return;

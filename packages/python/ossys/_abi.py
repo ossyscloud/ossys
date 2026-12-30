@@ -46,13 +46,18 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:desktop/consent@0.4.0": {
+    "ossys:desktop/consent@0.5.0": {
         "funcs": {
-            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.4.0#question"), "string")),
+            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.5.0#question"), "string")),
+            "point": ("point", ["string", "u32"], ("result", ("own", "ossys:desktop/consent@0.5.0#pointing"), "string")),
         },
         "resources": {
             "question": {
                 "answer": ("answer", [], ("record", [("yes", "bool"), ("also", "bool")])),
+                "withdraw": ("withdraw", [], None),
+            },
+            "pointing": {
+                "answer": ("answer", [], ("option", ("record", [("title", "string"), ("program", "string"), ("text", "string"), ("cut", "bool")]))),
                 "withdraw": ("withdraw", [], None),
             },
         },

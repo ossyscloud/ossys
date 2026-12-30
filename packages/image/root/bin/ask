@@ -17,8 +17,9 @@ Nothing you type or give it leaves this computer. Answers can be wrong: check wh
                 System lets programs use it. With another model than ask's own,
                 the processor unless you say --card: some models give wrong
                 answers by the card.)
-  --get         downloads the model, after saying what it is and asking
-  --remove      deletes the downloaded model
+  --get         downloads the model, after saying what it is and asking (Configure >
+                Angus has a choice of two, for ask too)
+  --remove      deletes what was downloaded
   --speed       measures how fast the model reads and writes here, by the processor
                 and by the graphics card
 """
@@ -30,18 +31,17 @@ import signal
 import subprocess
 import sys
 
-from ossys.localmodel import (FACTS, NAME, NO_SHORT, ON_PROCESSOR, PATH, RESULTS, Broken, card_info, card_name, conditions, decide, download, environment, expected, failure, known, no_card,
-                              option, test, threads)
+from ossys.localmodel import (NO_SHORT, Broken, card_info, card_name, chosen, conditions, decide, download, environment, expected, failure, known, no_card, of, option, remove, test,
+                              threads)
 
-ABOUT = "".join(f"  {name + ':':<10}{what}\n" for name, what in FACTS) + """
+KEPT = """
 It stays until you delete it (ask --remove) or log out of OSSys. The browser may also clear it when the disk is
 nearly full. Once it is here, ask works offline.
 """
-MOST = 8192    # tokens held at once, text and answer together: 80 KB of memory each with this model
+MOST = 8192    # tokens held at once, text and answer together: 80 KB of memory each with either model
 ANSWER = 1024  # of which at least so many are kept for the answer
 END = b" [end of text]"
 PLAIN = ["--temp", "0", "-lm", "none", "-fit", "off", "-st", "--no-display-prompt", "--simple-io", "--no-perf", "-co", "off", "--log-colors", "off", "-lv", "1"]
-KEPT_BACK = ["-ot", f"{ON_PROCESSOR}=CPU"]
 
 
 def fail(message, status=1):
@@ -49,11 +49,11 @@ def fail(message, status=1):
     sys.exit(status)
 
 
-def get():
-    """Downloads the model, if the user says yes."""
+def get(model):
+    """Downloads `model`, if the user says yes."""
     if not sys.stdin.isatty() and not os.path.exists("/dev/tty"):
         fail("there is no model here yet. Type `ask --get` in a Terminal to download one.", 2)
-    print(ABOUT, file=sys.stderr)
+    print("".join(f"  {name + ':':<10}{what}\n" for name, what in model.facts) + KEPT, file=sys.stderr)
     try:
         with open("/dev/tty") as tty:
             print("Download it now? [y/N] ", end="", file=sys.stderr, flush=True)
@@ -63,7 +63,7 @@ def get():
     if not yes:
         fail("nothing was downloaded.")
     try:
-        download(lambda n: print(f"\r{n}% of 1.02 GB\x1b[K", end="", file=sys.stderr, flush=True))
+        download(model, lambda n: print(f"\r{n}% of {model.gb}\x1b[K", end="", file=sys.stderr, flush=True))
     except OSError as e:
         print(file=sys.stderr)
         fail(f"the model could not be downloaded: {e.strerror or e}. What came was deleted.")
@@ -210,16 +210,15 @@ def main():
     if args.help:
         print(__doc__.strip())
         return 0
-    model = args.m or PATH
+    offered = chosen()
+    model = args.m or offered.path
     if args.remove:
-        if not os.path.exists(PATH):
+        gone = remove()
+        if not gone:
             fail("there is no downloaded model.")
-        os.remove(PATH)
-        if os.path.exists(RESULTS):
-            os.remove(RESULTS)
-        print("The model was deleted.")
+        print("The model was deleted." if gone == 1 else "Both models were deleted.")
         return 0
-    if args.get and os.path.exists(PATH):
+    if args.get and offered.here():
         print("The model is here already.")
         return 0
 
@@ -241,11 +240,11 @@ def main():
             fail(f"{model}: there is no such file")
         if not args.get:
             print("ask needs a language model, and there is none here yet.\n", file=sys.stderr)
-        get()
+        get(offered)
         if args.get:
             return 0
-    own = os.path.basename(model) == NAME
-    more = KEPT_BACK if own else []
+    own = of(model)
+    more = ["-ot", f"{own.keep}=CPU"] if own else []
     if args.speed:
         return speed(model, args.t, more, own)
     if args.card and not args.processor:
@@ -254,7 +253,7 @@ def main():
             fail(info[6:].strip() or "programs have no graphics card here")
         if "16-bit numbers: yes" not in info:
             fail(NO_SHORT)
-    # (What a model multiplies has to be measured, over many texts, before the card can be trusted with it: see ON_PROCESSOR in ossys.localmodel.)
+    # (What a model multiplies has to be measured, over many texts, before the card can be trusted with it: see `keep` in ossys.localmodel.)
     card, why = (args.card, "" if own or not args.card else "as you said; look its answer over, as not every model is right by it") if args.card or args.processor or not own else choose(model, args.t, len(prompt.encode()) // 4)
     if why and sys.stderr.isatty():
         print(f"(by the {'graphics card, ' if card else 'processor: '}{why})", file=sys.stderr)
