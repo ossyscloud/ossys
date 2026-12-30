@@ -117,7 +117,7 @@
   },
   "ossys-graphics": {
     "repository": "https://github.com/ossyscloud/ossys-graphics",
-    "commit": "ae562ece2274cf25b45afba0d9aaef4ccb7f24b6",
+    "commit": "70d5d8b7f48bc777335fa48f5bce85f283981da9",
     "licence": "GPL-3.0-or-later",
     "required": false,
     "needs": [

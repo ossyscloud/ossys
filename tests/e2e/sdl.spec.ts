@@ -165,11 +165,11 @@ for (const confined of [false, true]) test(`SDL 2: full screen${confined ? ", a 
   // At the screen's size, over the icon bar, the picture drawn at that size; out by the program.
   await page.keyboard.press("f");
   await filled();
-  const { width, height } = await room();
-  expect(await canvas.boundingBox()).toEqual({ x: 0, y: 0, width, height });
+  // (Asked for together until they agree: the browser may still be making the page larger.)
+  await expect(async () => expect(await canvas.boundingBox()).toEqual({ x: 0, y: 0, ...await room() })).toPass({ timeout: 10_000 });
   await expect(bar).toBeHidden();
   await expect(mark).toHaveAttribute("aria-label", confined ? /^sdl2-show, confined, fills the screen\. Hold Esc/ : /^sdl2-show, a program of yours, fills the screen\. Hold Esc/);
-  await expect.poll(() => canvas.evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(), { x: width - 5, y: height - 5 })).toBe("0,0,128");
+  await expect.poll(() => canvas.evaluate((c) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(innerWidth - 5, innerHeight - 5, 1, 1).data.slice(0, 3)].join())).toBe("0,0,128");
   await page.keyboard.press("f");
   await expect.poll(size).toBe("160x80");
   expect(await win.boundingBox()).toEqual(was);

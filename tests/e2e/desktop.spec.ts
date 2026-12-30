@@ -2581,6 +2581,8 @@ test("a window made narrow keeps its controls inside: toolbar rows wrap, the wor
   await page.locator('.menu .entry[data-text="Settings..."]').click();
   const pane = page.locator(".window").filter({ has: page.locator(".titlebar .title", { hasText: /^Icon bar configuration$/ }) });
   await expect(pane.locator('select[data-name="iconbar.background"]')).toBeVisible({ timeout: 60_000 });
+  // (Its choices come after the window, which grows for them: measured once it has kept one height a while.)
+  await expect(async () => { const was = (await check(pane)).height; await page.waitForTimeout(300); expect((await check(pane)).height).toBe(was); }).toPass({ timeout: 10_000 });
   const wide = await check(pane);
   expect(wide.outside).toEqual([]);
   await narrow(pane, -260);
