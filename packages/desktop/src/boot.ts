@@ -247,6 +247,22 @@ function graphicsOfThisBrowser(): string {
 }
 
 /**
+ * Whether the computer runs on "mains" or "battery" ("system.power"), told now and at each change after. Only Chromium says,
+ * and only to a page; elsewhere it is "unknown". Asked first when a program does (the model inside OSSys, ADR 0174).
+ */
+function tellPower(): void {
+  interface Battery extends EventTarget { charging: boolean }
+  const tell = (value: string) => desktop.tellSystem("system.power", value);
+  const ask = (navigator as { getBattery?: () => Promise<Battery> }).getBattery;
+  if (!ask) return tell("unknown");
+  ask.call(navigator).then((battery) => {
+    const now = () => tell(battery.charging ? "mains" : "battery");
+    battery.addEventListener("chargingchange", now);
+    now();
+  }).catch(() => tell("unknown"));
+}
+
+/**
  * Another account signing in on this browser: what the last one left here (its storage's connections, the copy of its
  * files, its changes waiting, its look and Choices' copy) is forgotten first, as at Log out (account.ts). Its local
  * storage at once, before the desktop reads it; the rest before any worker is made.
@@ -329,6 +345,7 @@ const phone = matchMedia("(pointer: coarse)").matches ? import("./phone.ts").the
 // What the Wimp asks the page (System info's Graphics line; Check for updates), answered when found out.
 desktop.onSystem = (name, value) => {
   if (name === "system.graphics") setTimeout(() => desktop.tellSystem(name, graphicsOfThisBrowser()), 0);
+  else if (name === "system.power") setTimeout(tellPower, 0);
   else if (name === "system.update" && value === "check") void checkForUpdate().catch(() => "failed").then((found) => desktop.tellSystem(name, found));
 };
 // The desktop's error beep and a terminal's bell are tones like any other.

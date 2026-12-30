@@ -1,3 +1,4 @@
+import { smallModel } from "../../packages/personalities/test/small-model.ts";
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
 import { pickFrom, typeCommand } from "./shell";
@@ -555,6 +556,66 @@ await t("child", () => require("child_process").execSync("cat /home/.ssh/key", {
   await shot("delete-kept");
   await sure.locator("button", { hasText: "Delete" }).click();
   await expect(reader(list)).toContainText("Angus has changed nothing that is still kept.", { timeout: 30_000 });
+});
+
+// The model inside OSSys: a tiny one the test makes, where the real one would be downloaded to, by the real program. In a Chromium whose flags give it
+// a graphics card imitated in software (as "WebGPU:" in desktop.spec.ts), which has not all that llama.cpp needs, and with a battery of the test's own.
+// (What is done with a card that has it is tested with a stand-in: angus.test.ts, "chooses the processor or the graphics card".)
+test("The model inside OSSys is timed at the first question, by the processor and by the graphics card where programs may use it, on mains and on battery; Configure says what is used, and why", async ({ playwright, baseURL }, info) => {
+  test.setTimeout(240_000);
+  const browser = await playwright.chromium.launch({ channel: "chromium", args: ["--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-vulkan=swiftshader", "--enable-unsafe-webgpu"] });
+  try {
+    const context = await browser.newContext({ baseURL: baseURL!, storageState: info.project.use.storageState! }), page = await context.newPage();
+    const shot = async (name: string) => { if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/${name}.png` }); };
+    await context.route("https://huggingface.co/**", (r) => r.fulfill({ body: Buffer.from(smallModel("\nYes.")), headers: { "access-control-allow-origin": "*" } }));
+    await page.addInitScript(() => {
+      const battery = Object.assign(new EventTarget(), { charging: true });
+      Object.assign(window, { battery });
+      Object.defineProperty(navigator, "getBattery", { value: () => Promise.resolve(battery) });
+    });
+    await page.goto("/");
+    await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 50_000 });
+    await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
+    const term = page.locator('.window[data-kind="terminal"]').first(), text = term.locator(".window-text");
+    await expect(text).toHaveText(/\$ $/, { timeout: 30_000 });
+    const sh = async (line: string) => { await front(term); await term.locator(".titlebar .title").click(); return typeCommand(page, text, line, 60_000); };
+    await sh('python -c "from ossys import net, localmodel as l; import os; os.listdir(l.MODELS); open(l.PATH, \'wb\').write(net.urlopen(l.URL).read())"');
+    expect(await sh("python -c \"from ossys import wimp; print(wimp.get_option('system.power'))\"")).toContain("mains");
+    await sh("/apps/!Configure/!Run Angus >/dev/null 2>&1 &");
+    const form = titled(page, "form", /^Angus configuration$/);
+    await form.locator('select[data-name="provider"]').selectOption("The model inside OSSys", { timeout: 60_000 });
+    await expect(form).toContainText("How fast it is here is tested at your first question");
+    await button(form, "save").click();
+    await expect(form).toContainText("Saved.");
+
+    // The first question: tested by the processor; the card is not, as the tick is off, and that is said once.
+    await sh("OSSYS_WEBGPU_SOFTWARE=1 /bin/python '/apps/Utilities/!Angus/!RunImage.py' >/dev/null 2>&1 &");
+    const main = titled(page, "document", /- Angus$/).first(), said = reader(main), field = main.locator('.toolbar input[data-name="message"]');
+    const ask = async (words: string) => { await front(main); await field.click(); await field.fill(words); await field.press("Enter"); };
+    await expect(said).toContainText("Write in the field along the top", { timeout: 60_000 });
+    await ask("Is it?");
+    await expect(said).toContainText("Yes.", { timeout: 60_000 });
+    await expect(said).toContainText("The graphics card was not tried: programs may not use it.");
+    await shot("speed-first");
+
+    // On request, from Configure: Angus shows what it found, and so does the pane. Again with the tick on, and on battery.
+    const found = page.locator('.window[data-kind="box"]', { hasText: "Tested on" });
+    const test_ = async () => { await front(form); await button(form, "speed-test").click(); await expect(found).toBeVisible({ timeout: 90_000 }); const words = await found.innerText(); await found.locator("button", { hasText: "OK" }).click(); return words; };
+    expect(await test_()).toMatch(/Uses the processor\.[^]*The tick is in Configure[^]*The processor reads [\d,]+ words a second[^]*on mains/);
+    await expect(form).toContainText("The graphics card was not tried");
+    await sh("python -c \"from ossys import wimp; wimp.set_option('compute.graphics-card', 'on')\"");
+    await page.evaluate(() => { const b = (window as unknown as { battery: EventTarget & { charging: boolean } }).battery; b.charging = false; b.dispatchEvent(new Event("chargingchange")); });
+    expect(await test_()).toMatch(/The graphics card was not tried: llama\.cpp needs 16-bit numbers in shaders[^]*on battery/);
+    await front(form);
+    await shot("speed-configure");
+    await form.locator('select[data-name="by"]').selectOption("The graphics card");
+    await expect(form).toContainText("You chose the graphics card, but it cannot be used.");
+    await ask("Is it so?");
+    await expect(said.getByText("Yes.")).toHaveCount(2, { timeout: 60_000 });
+    await expect(said).not.toContainText("failed");
+    await page.locator('#iconbar .icon[data-icon-name="Angus"]').click({ button: "right" });
+    await expect(page.locator('.entry[data-text="Test the speed..."]')).toBeVisible();
+  } finally { await browser.close(); }
 });
 
 // What changes.py promises, on the filing systems /home may be on: the old file is whole after a write that fails half way, the

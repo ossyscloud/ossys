@@ -7,12 +7,13 @@ whether each action asks first. Those are the pane's second page (`rights`).
 """
 
 import json
+import subprocess
 import sys
 import textwrap
 import threading
 
 import ossys
-from ossys import wimp
+from ossys import localmodel, wimp
 
 sys.path.insert(1, "/apps/Utilities/!Angus")
 import anguslib  # noqa: E402
@@ -44,7 +45,8 @@ RIGHTS = [
 ]
 SHIPPED = {TITLES: True, "ask-look": False, "ask-arrange": False, "ask-close": True, "ask-read": True, "ask-open-reviewed": False, "ask-open-others": True,
            "ask-open-documents": False, "ask-open-files": True, "ask-open-addresses": True, "ask-write": True, "ask-settings": True, "ask-commands": True, CONFINE: True}
-CLAIM, WAKE = "angus-configure", "angus:asked"
+CLAIM, WAKE, TEST = "angus-configure", "angus:asked", "angus:test"
+BY = [("", "Automatic"), ("processor", "The processor"), ("card", "The graphics card")]     # (the model inside OSSys)
 PROVIDERS = [("none", "Off"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"),
              ("compatible", "Another compatible address"), ("inside", "The model inside OSSys")]
 WORDS = dict(PROVIDERS)
@@ -146,6 +148,14 @@ class Form:
                                       "This counts tokens, not money: set a limit on the provider's website as well."]),
             ]
         out += lines("where", WHERE[provider])
+        if provider == "inside":
+            by, tests = localmodel.option(localmodel.CHOICE), localmodel.results()["tests"]
+            power = localmodel.option("system.power")
+            # (The one for how the computer is powered now, if there is one: the newest.)
+            tested = next((t for t in reversed(tests) if t["on"]["power"] == (power if power != "unknown" else "")), tests[-1] if tests else None)
+            out += [{"kind": "heading", "name": "speed", "label": "Its speed here"},
+                    {"kind": "choice", "name": "by", "label": "Answers by", "value": dict(BY).get(by, "Automatic"), "options": [w for _, w in BY]}]
+            out += lines("speed-note", [line for t in localmodel.described(tested, by) for line in textwrap.wrap(anguslib.show(t), 95)])
         if provider not in ("none", "inside"):
             out += lines("key-note", ["The key is sealed in this browser, and sent only to that address.", "No program can read it, Angus included. Log out forgets it."])
         if self.said:
@@ -154,6 +164,8 @@ class Form:
         if provider not in ("none", "inside"):
             out += [{"kind": "button", "name": "list", "label": "List models"}, {"kind": "button", "name": "test", "label": "Test"},
                     {"kind": "button", "name": "rights", "label": "What it may do..."}]
+        if provider == "inside":
+            out.append({"kind": "button", "name": "speed-test", "label": "Test the speed"})
         if self.set["provider"] != "none":
             out.append({"kind": "button", "name": "forget", "label": "Turn off and forget the key" if self.has_key else "Turn off"})
         out.append({"kind": "button", "name": "save", "label": "Save"})
@@ -244,6 +256,12 @@ class Form:
 
     def handle(self, event):
         kind, target, text = event["kind"], event["target"], event["text"]
+        if kind == "file-offered" and text == TEST:
+            # (Angus has tested the speed.)
+            if self.now["provider"] == "inside" and not self.rights:
+                self.said = ""
+                self.refresh()
+            return True
         if kind == "file-offered" and text == WAKE:
             self.answered()
             return True
@@ -257,6 +275,17 @@ class Form:
             self.now.update(provider=provider, model=self.set["model"] if same else "", address=self.set["address"] if same else "")
             self.found, self.said = [], ""
             self.refresh()
+        elif kind == "form-changed" and text == "by":
+            chosen = dict(self.pane.get_values()).get("by", "")
+            wimp.set_option(localmodel.CHOICE, next((v for v, w in BY if w == chosen), ""))
+            self.say("")
+        elif kind == "form-button" and text == "speed-test":
+            # (By Angus itself, whose window says how it goes and has Stop.)
+            if self.save():
+                if not wimp.offer_file(TEST, "angus-app"):
+                    subprocess.Popen(["/bin/python", "/apps/Utilities/!Angus/!RunImage.py", "--test"], cwd="/home", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                self.say("Angus's window shows how the test goes.")
         elif kind == "form-changed" and text == "found":
             self.now["model"] = dict(self.pane.get_values()).get("found", "")
             self.pane.update_controls([{"kind": "field", "name": "model", "label": "Model", "value": self.now["model"], "options": []}])

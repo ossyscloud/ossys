@@ -614,7 +614,7 @@ export class Desktop {
   #leaveNow = false;
   /** A new version of OSSys waits for the next start (boot.ts, noticeUpdates): the Wimp says so as "system.update", and the task manager offers Restart. */
   updateReady(): void { this.#send({ type: "update-ready" }); }
-  /** Asked by the Wimp (an unstored option: "system.graphics" "probe", "system.update" "check"); boot.ts finds out and answers with `tellSystem`. */
+  /** Asked by the Wimp (an unstored option: "system.graphics" and "system.power" "probe", "system.update" "check"); boot.ts finds out and answers with `tellSystem`. */
   onSystem: ((name: string, value: string) => void) | null = null;
   tellSystem(name: string, value: string): void { this.#send({ type: "system", name, value }); }
   /** The order of a title bar's parts, from the theme (Classic: back and close, the title, iconise and toggle size). */
@@ -1615,7 +1615,7 @@ export class Desktop {
         // (Nor this: whether a start the user waits for is under way.)
         if (command.name === STARTING) return this.#starting(command.value === "on");
         // (Nor these: questions for the page, answered as "system" events.)
-        if (command.name === "system.graphics" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
+        if (command.name === "system.graphics" || command.name === "system.power" || command.name === "system.update") return this.onSystem?.(command.name, command.value);
         // (Nor this: Leave chosen where leaving was asked about. The page's own word of that asking, back again.)
         if (command.name === "system.leave") {
           if (command.value !== this.#leaving || !command.value) return;

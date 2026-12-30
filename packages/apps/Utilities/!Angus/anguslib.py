@@ -19,11 +19,12 @@ import json
 import os
 import re
 import secrets
-import subprocess
 import threading
 import time
 import unicodedata
 import urllib.parse
+
+from ossys import localmodel
 
 HOME = "/home/.local/share/angus"
 NAMES = {"openai": "OpenAI", "anthropic": "Anthropic", "openrouter": "OpenRouter", "compatible": "the server", "inside": "the model inside OSSys"}
@@ -654,82 +655,135 @@ class Provider:
 
 
 class Inside:
-    """The model inside OSSys: /usr/bin/llama-talk (its protocol is at the top of talk.cpp), started with the first question and
-    kept, the model in its memory, until `close`."""
+    """The model inside OSSys: /usr/bin/llama-talk (ossys.localmodel), started with the first question and kept, the model in its
+    memory, until `close`. By the processor or the graphics card, whichever was found the faster here (ADR 0174): tested at the
+    first question, and when what it was tested on is no longer so."""
 
     who, model = "The model inside OSSys", ""
 
-    def __init__(self, path, threads):
-        self.command = ["/usr/bin/llama-talk", "-m", path, "-t", str(threads)]
-        self.process, self.busy, self.lock = None, False, threading.Lock()
-
-    def line(self):
-        said = self.process.stdout.readline()
-        if not said:
-            self.close()
-            raise Failure("The model inside OSSys stopped. It needs about 1.5 GB of memory: close some programs and try again.")
-        return json.loads(said)
+    def __init__(self, path):
+        self.path, self.talk, self.busy, self.lock = path, None, False, threading.Lock()
+        self.on, self.state, self.lost, self.note, self.tell = None, None, False, "", lambda note: None
 
     def acts(self):
         return False
 
-    def ask(self, messages, say, stop, steps=(), tools=()):
-        if self.process is None or self.process.poll() is not None:
+    def hold(self, talk):
+        """A program starts: the one before is ended first, as both would not fit in memory."""
+        self.close()
+        self.talk = talk
+
+    def test(self, stop):
+        """Tests the model now: what was found, or None if it was stopped."""
+        self.lost, self.state = False, None
+        try:
+            self.on = localmodel.conditions(self.path)
+            tested = localmodel.test(self.path, self.on, self.tell, stop.is_set, self.hold)
+        except (localmodel.Broken, OSError) as e:
             self.close()
+            raise self.failed(e) from None
+        if not tested:
+            self.close()
+        return tested
+
+    def failed(self, e):
+        return Failure(f"The model inside OSSys stopped{f': {show(e)}' if str(e) else ''}. It needs about 1.5 GB of memory: close some programs and try again.")
+
+    def ready(self, stop):
+        """Has the model in memory, by what should do it now."""
+        state = tuple(map(localmodel.option, ("system.power", localmodel.TICK, localmodel.CHOICE)))
+        if self.talk and self.talk.alive() and state == self.state:
+            return
+        want, card, power = state[2], False, ""
+        if want != "processor" and not self.lost:
+            self.tell("Looking at what this computer has...")
+            self.on = localmodel.conditions(self.path)
+            power, tested = self.on["power"], localmodel.known(self.on)
+            if not tested:
+                tested = self.test(stop)
+                if not tested:
+                    raise Stopped
+                self.note = self.after(tested)
+            card = localmodel.decide(tested, want)
+        if not (self.talk and self.talk.alive() and self.talk.card == card and (not card or self.talk.power == power)):
+            self.tell("Reading the model into memory...")
+            self.close()
+            self.hold(localmodel.Talk(self.path, card, power))
+            if stop.is_set():
+                raise Stopped
+            self.talk.line()
+        self.state = state
+        self.tell("Thinking...")
+
+    def after(self, tested):
+        """What is said under the answer the test was made for: once of the tick, and that the model is slow here."""
+        out, kept = [], localmodel.results()
+        if "the tick" in localmodel.no_card(tested["on"]["card"]) and not kept["told"]:
+            out.append("The graphics card was not tried: programs may not use it. It may be faster, or not. The tick is in Configure, System, Graphics card.")
+            localmodel.write_results({**kept, "told": True})
+        took = localmodel.expected(tested["card"] if localmodel.decide(tested) else tested["processor"])
+        if took > localmodel.SLOW:
+            out.append(f"This computer is slow for this model: a page read and answered takes about {max(2, round(took / 60))} minutes. Another can be chosen in Configure, Angus.")
+        return " ".join(out)
+
+    def ask(self, messages, say, stop, steps=(), tools=()):
+        said = []
+
+        def take(words):
+            said.append(words)
+            say(words)
+        while True:
             try:
-                # (By the processor: llama.cpp hands long sums to a graphics card it finds, layers there or not, and its 16-bit
-                # shaders spoil this model's: ADR 0167.)
-                self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                                env={**os.environ, "OSSYS_WEBGPU": "0"})
-            except OSError as e:
-                raise Failure(f"The model inside OSSys could not be started: {e.strerror or e}.") from None
-            if "error" in (first := self.line()):
+                self.ready(stop)
+                return self.answer(messages, take, stop, "".join(said))
+            except localmodel.Broken as e:
+                card = self.talk is not None and self.talk.card
                 self.close()
-                raise Failure(f"The model inside OSSys could not be started: {show(first['error'])}.")
-        if stop.is_set():
-            raise Stopped
+                if stop.is_set():
+                    raise Stopped from None
+                if not card:
+                    raise self.failed(e) from None
+                # (Not tried again until the next test. `lost`, should that not be kept.)
+                self.lost = True
+                if tested := localmodel.known(self.on):
+                    localmodel.keep({**tested, "no": f"it failed during an answer{f': {show(e)}' if str(e) else ''}"})
+                self.note = "The graphics card failed during this answer, so the processor went on with it. It is used from now on, until you test the speed again."
+                self.tell("The graphics card failed: going on by the processor...")
+
+    def answer(self, messages, say, stop, begun):
         with self.lock:
             self.busy = True
-            self.write({"messages": [{"role": "system", "content": SYSTEM}, *messages]})
+            self.talk.write({"messages": [{"role": "system", "content": SYSTEM}, *messages], **({"begun": begun} if begun else {})})
             if stop.is_set():
-                self.write({})
+                self.talk.write({})
         try:
             while True:
-                said = self.line()
+                said = self.talk.line()
                 if "text" in said:
                     say(said["text"])
                 elif said.get("done") == "stopped":
                     raise Stopped
                 elif "done" in said:
                     return {"end": said["done"], "used": 0}
-                elif said.get("error") == "too-long":
-                    raise Failure("That is too long for the model inside OSSys, which holds about 2,500 words at a time.", long=True)
                 else:
-                    raise Failure(f"The model inside OSSys failed: {show(said.get('error', ''))}.")
+                    raise Failure("That is too long for the model inside OSSys, which holds about 2,500 words at a time.", long=True)
         finally:
             with self.lock:
                 self.busy = False
 
-    def write(self, line):
-        try:
-            self.process.stdin.write(json.dumps(line).encode() + b"\n")
-            self.process.stdin.flush()
-        except (OSError, AttributeError, ValueError):
-            pass   # (it has ended: `line` says so)
-
     def halt(self):
         with self.lock:
-            if self.busy:
-                self.write({})
+            talk = self.talk
+            if talk and self.busy:
+                talk.write({})
+            elif talk:
+                # (Still reading the model into memory, or testing it: that is given up by ending it.)
+                talk.process.kill()
 
     def close(self):
-        """Ends the program, which gives the model's memory back."""
-        p, self.process = self.process, None
-        if p is not None:
-            p.kill()
-            p.wait()
-            p.stdin.close()
-            p.stdout.close()
+        talk, self.talk = self.talk, None
+        if talk:
+            talk.close()
 
 
 def converse(model, messages, say, stop, actions=None, budget=None):

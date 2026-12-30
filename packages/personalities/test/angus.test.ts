@@ -755,17 +755,102 @@ go()`;
       await f.value.writeAsync(smallModel(says));
       await f.value.dropAsync();
     }
+    // (The tick is off here, so no card is tried; the test is the real one, of the small model.)
     expect(await python(ANGUS, String.raw`
-m = a.Inside("/tmp/small.gguf", 2)
+from ossys import localmodel as l
+os.makedirs(l.MODELS, exist_ok=True); told = []
+m = a.Inside("/tmp/small.gguf"); m.tell = told.append
 ask = lambda said: a.converse(m, [{"role": "user" if i % 2 == 0 else "assistant", "text": t} for i, t in enumerate(said)], lambda t: None, stop)
 print([ask(["Is it?"])[k] for k in ("text", "end", "used")])
-first = m.process.pid
-print(ask(["Is it?", "Yes.", "Is it so?"])["text"], m.process.pid == first)
+t = l.results()["tests"]; print(len(t), t[0]["card"], t[0]["no"], min(t[0]["processor"]) > 0, len([w for w in told if "Testing" in w]))
+first = m.talk.process.pid
+print(ask(["Is it?", "Yes.", "Is it so?"])["text"], m.talk.process.pid == first)
 print(str(ask(["? " * 9000])["why"])[:25])
 r = ask(["? " * 5000, "Yes.", "Is it?"])
-print(r["text"], r["left_out"], m.process.pid == first)
+print(r["text"], r["left_out"], m.talk.process.pid == first)
 m.close()
-print(m.process)
-`)).toBe("['Yes.', 'stop', 0]\nYes. True\nThat is too long for the \nYes. 2 True\nNone\n");
+print(m.talk)
+`)).toBe("['Yes.', 'stop', 0]\n1 None  True 1\nYes. True\nThat is too long for the \nYes. 2 True\nNone\n");
+  }, 120_000);
+
+  it("chooses the processor or the graphics card by what was found, tests again when that no longer holds, and loses no answer with a card", async () => {
+    const text = await python(ANGUS, String.raw`
+from ossys import localmodel as l
+os.makedirs(l.MODELS, exist_ok=True); os.path.exists(l.RESULTS) and os.unlink(l.RESULTS)
+CARD = 'graphics card: maker "acme", kind "one"\n16-bit numbers: yes'
+def t(slow, fast, power="mains", no="", card=CARD):
+    return {"on": {"power": power, "card": card}, "at": time.time(), "processor": slow, "card": fast, "no": no}
+S = [100, 20, 5]     # (6 s to read and 10 to write a typical question)
+quick, bit, same, bad = [1000, 40, 9], [130, 30, 9], [105, 20, 9], [50, 5, 9]
+pick = lambda *a, **k: "CP"[not l.decide(*a, **k)]
+print("".join(pick(t(S, f, p)) for f in (quick, bit, same, bad) for p in ("mains", "", "battery")), pick(None), pick(t(S, None)))
+print("".join(pick(t(S, f, no=no), want) for want in ("card", "processor") for f, no in ((quick, ""), (bad, ""), (quick, "it failed"), (None, ""))))
+print(pick(t(S, [1000, 20, 9]), tokens=50), pick(t(S, [1000, 20, 9]), tokens=5000), pick(t(S, [1000, 20, 30]), tokens=1000), pick(t(S, [1000, 20, 30]), tokens=1000, held=False))
+for r, want in ((t(S, quick), ""), (t(S, bit, "battery"), ""), (t(S, same), ""), (t(S, bad), ""), (t(S, bad), "card"), (t(S, quick), "processor"), (t(S, quick, no="it failed: lost"), "card"), (t([4, 2, 9], None, "", card="none: programs may not: the tick is off"), ""), (None, "")):
+    print(" | ".join(x for x in l.described(r, want) if not x.startswith("Tested")))
+# Kept with what it holds for: another card, browser or state of power, or 30 days, and it is none.
+on = {"power": "mains", "card": CARD}
+l.keep(t(S, quick)); l.keep(t(S, bad)); l.keep(t(S, bit, "battery")); print(len(l.results()["tests"]), l.known(on)["card"] == bad, l.known({**on, "power": ""}), l.known(on, time.time() + 31 * 86400), l.known({"power": "battery", "card": CARD})["card"] == bit)
+open(l.RESULTS, "w").write("{"); print(l.known(on)); os.unlink(l.RESULTS)
+# The flow, by a stand-in for the model's program and for the card.
+open("/tmp/small.gguf", "a").close(); opts = {"system.power": "mains"}; l.option = lambda name: opts.get(name, "")
+info = [CARD]; l.card_info = lambda power="": info[0]
+put = lambda p, s: (open(p, "w").write(s), os.chmod(p, 0o755))
+put("/tmp/talk", r"""#!/bin/python
+import json, os, sys, time
+card = os.environ.get("OSSYS_WEBGPU") != "0"; how = open("/tmp/how").read()
+log = open("/tmp/log", "a"); print("card" + os.environ.get("OSSYS_WEBGPU_POWER", "") if card else "processor", file=log, flush=True)
+say = lambda **j: print(json.dumps(j), flush=True)
+if card and how == "dies": sys.exit("ggml_webgpu: Device error! Reason: 3, Message: too large")
+say(ready=True)
+for line in sys.stdin:
+    j = json.loads(line)
+    if "measure" in j:
+        if how == "hangs": time.sleep(60)
+        n = j["measure"]["tokens"] or 640
+        say(measured={"tokens": n, "read": 900 if card else 90, "write": 50 if card else 20, "first": 1, "words": "wrong words" if card and how == "wrong" else "right words"})
+    elif "messages" in j:
+        begun = j.get("begun", "")
+        if card and how == "lost" and not begun:
+            say(text="Half of "); print("ggml_webgpu: Device lost! Reason: 1, Message: gone", file=sys.stderr, flush=True); os._exit(134)
+        say(text="it." if begun else "All of it."); say(done="stop")
+""")
+P = l.subprocess.Popen; l.subprocess.Popen = lambda argv, **k: P(["/tmp/talk", *argv[1:]] if argv[0].endswith("llama-talk") else argv, **k)
+def ran():
+    out = open("/tmp/log").read().split() if os.path.exists("/tmp/log") else []; open("/tmp/log", "w").close(); return " ".join(out)
+def go(how, m=None):
+    open("/tmp/how", "w").write(how)
+    if m is None:
+        m = a.Inside("/tmp/small.gguf"); os.path.exists(l.RESULTS) and os.unlink(l.RESULTS)
+    m.note = ""; r = a.converse(m, [{"role": "user", "text": "Say it."}], lambda t: None, stop); print(how, "|", r["text"], r["end"], "|", ran(), "|", m.note[:60]); return m
+m = go("well"); go("well", m); opts["system.power"] = "battery"; go("well", m); opts["system.power"] = "mains"; go("well", m)
+opts[l.CHOICE] = "processor"; go("well", m); opts[l.CHOICE] = ""; m.close()
+m = go("lost"); go("well", m); print(l.results()["tests"][-1]["no"]); m.close()
+for how in ("dies", "wrong"): m = go(how); print(l.results()["tests"][-1]["no"]); m.close()
+info[0] = "none: programs may not use the graphics card for computing: the tick is off"; m = go("well"); opts["system.power"] = "battery"; go("well", m); m.close(); opts["system.power"] = "mains"
+m = a.Inside("/tmp/small.gguf"); open("/tmp/how", "w").write("hangs"); os.unlink(l.RESULTS)
+threading.Timer(2, lambda: (stop.set(), m.halt())).start(); at = time.time()
+print(a.converse(m, [{"role": "user", "text": "x"}], lambda t: None, stop)["end"], time.time() - at < 9, m.talk, l.results()["tests"])
+`);
+    expect(text.trim().split("\n")).toEqual([
+      "CCCCCPPPPPPP P P", "CCPPPPPP", "P C C P",
+      "Uses the graphics card (acme one): 2.9 times faster than the processor here. | The processor reads 75 words a second and writes 15; the graphics card reads 750 words a second and writes 30.",
+      "Uses the processor: the graphics card (acme one) is 1.4 times faster here. | On battery the graphics card is used only if it is at least twice as fast. | On battery the browser is asked for the graphics card that uses less power. Which one it gives is its own choice. | The processor reads 75 words a second and writes 15; the graphics card reads 98 words a second and writes 22.",
+      "Uses the processor: the graphics card (acme one) is about as fast here. | The processor reads 75 words a second and writes 15; the graphics card reads 79 words a second and writes 15.",
+      "Uses the processor: 3.2 times faster than the graphics card (acme one) here. | The processor reads 75 words a second and writes 15; the graphics card reads 38 words a second and writes 4.",
+      "Uses the graphics card (acme one), as you chose: 3.2 times slower than the processor here. | The processor reads 75 words a second and writes 15; the graphics card reads 38 words a second and writes 4.",
+      "Uses the processor, as you chose: the graphics card (acme one) is 2.9 times faster here. | The processor reads 75 words a second and writes 15; the graphics card reads 750 words a second and writes 30.",
+      "You chose the graphics card, but it cannot be used. | Uses the processor. The graphics card was tried and is not used: it failed: lost. | The processor reads 75 words a second and writes 15; the graphics card reads 750 words a second and writes 30.",
+      "Uses the processor. | The graphics card was not tried: programs may not use it. The tick is in Configure, System, Graphics card. | The processor reads 3 words a second and writes 2. | That is slow: a page read and answered takes about 4 minutes. A company's model, or a server of yours, answers sooner.",
+      "How fast it is here is tested at your first question: under a minute, once. The faster is then used, | the processor or the graphics card.",
+      "2 True None None True", "None",
+      "well | All of it. stop | processor card | ", "well | All of it. stop |  | ",
+      "well | All of it. stop | processor cardlow | ", "well | All of it. stop | card | ", "well | All of it. stop | processor | ",
+      "lost | Half of it. stop | processor card processor | The graphics card failed during this answer, so the processo", "well | All of it. stop |  | ", "it failed during an answer: gone",
+      "dies | All of it. stop | processor card processor | ", "it failed: too large",
+      "wrong | All of it. stop | processor card processor | ", "it gives other words than the processor with this model",
+      "well | All of it. stop | processor | The graphics card was not tried: programs may not use it. It", "well | All of it. stop | processor | ",
+      "stopped True None []",
+    ]);
   }, 120_000);
 });

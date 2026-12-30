@@ -162,7 +162,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.54.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.55.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.44.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -742,19 +742,20 @@ export default {
     /** The account behind the sign-in gate, as the page was told it: JSON (login, name, email, role,
      *  networking, expires, url), "" with no gate. Read-only (system.account): Configure's Account section shows it. */
     let account = "";
-    /** What programs have for graphics ("system.graphics"), asked of the page the first time it is read, never at boot. */
-    let graphics: string | Promise<string> | undefined;
-    let graphicsHeard: ((text: string) => void) | undefined;
-    const graphicsOption = (): string | Promise<string> => {
-      if (graphics !== undefined) return graphics;
+    /** What only the page can find out, asked of it the first time a program reads it, never at boot: what programs have for
+     * graphics ("system.graphics"), and whether the computer runs on "mains" or "battery" ("system.power"), which it tells again at each change. */
+    const pageFound = new Map<string, string | Promise<string>>(), pageHeard = new Map<string, (text: string) => void>();
+    const fromPage = (name: string): string | Promise<string> => {
+      const known = pageFound.get(name);
+      if (known !== undefined) return known;
       if (!display) return "unknown";
       const asked = new Promise<string>((heard) => {
-        graphicsHeard = (text) => { graphics = text; graphicsHeard = undefined; heard(text); };
+        pageHeard.set(name, heard);
         // (Not kept if the page never answers: the next read asks again.)
-        setTimeout(() => { if (graphics === asked) { graphics = undefined; graphicsHeard = undefined; heard("unknown"); } }, 3000);
+        setTimeout(() => { if (pageFound.get(name) === asked) { pageFound.delete(name); heard("unknown"); } }, 3000);
       });
-      graphics = asked;
-      display.send({ type: "option", name: "system.graphics", value: "probe" });
+      pageFound.set(name, asked);
+      display.send({ type: "option", name, value: "probe" });
       return asked;
     };
     /** The host browser's own reduced-motion preference, as the screen reports it ("on" or "off"; "" before it has). */
@@ -1143,7 +1144,10 @@ export default {
           return;
         }
         if (e.type === "system") {
-          if (e.name === "system.graphics") graphicsHeard?.(e.value);
+          if (e.name === "system.graphics" || e.name === "system.power") {
+            pageFound.set(e.name, e.value);
+            pageHeard.get(e.name)?.(e.value);
+          }
           if (e.name === "system.account" && e.value !== account) {
             account = e.value;
             optionSet("system.account");
@@ -2452,7 +2456,8 @@ export default {
             // (A new version waits for the next start: the task manager offers Restart for it.)
             : name === "system.update" ? (updateReady ? "ready" : updateCheck)
             // (OpenGL ES on WebGL 2, or none: the page finds out the first time it is asked.)
-            : name === "system.graphics" ? graphicsOption()
+            // (And whether it is on battery: "mains", "battery", or "unknown" where the browser does not say.)
+            : name === "system.graphics" || name === "system.power" ? fromPage(name)
             : name === "system.reduced-motion" ? reducedMotion()
             : name === "display.density" ? density
             : name === "system.account" ? account

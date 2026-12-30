@@ -46,6 +46,11 @@
           "event": "changes"
         },
         {
+          "name": "test",
+          "text": "Test the speed...",
+          "event": "test"
+        },
+        {
           "name": "configure",
           "text": "Configure...",
           "event": "configure"
@@ -67,7 +72,7 @@
       "name": "Angus",
       "purpose": "An assistant: talk, and simple actions",
       "licence": "BSD-3-Clause",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "sprite": "!angus"
     }
   }
