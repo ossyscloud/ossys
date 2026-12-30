@@ -54,7 +54,8 @@ interface session {
   /// suspended (session 0.4.0): their processes under their own pids, each window with its screen, the
   /// windows the caller's and the shells its children. Asked by the Terminal, once the Filer has put the session's files
   /// back. Those that could not be made again are not in the list; the read-only option `system.resumed-terminals` then
-  /// says of every tree "<pid> thawed" or "<pid> <why not>", a line each ("0 <why>": none could be), for the Filer.
+  /// says of every tree "<pid> thawed" or "<pid> <why not>", then a tab and its programs' names, a line each
+  /// ("0 <why>": none could be), for the Filer.
   /// `invalid` unless `name` is a leaf name.
   resume-terminals: func(name: string) -> result<list<resumed-terminal>, error>;
 

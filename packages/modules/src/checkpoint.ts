@@ -8,7 +8,7 @@
 // is reported, with the reason, as one to start again: never half frozen; one that cannot be thawed whole
 // (a pid taken, its program changed) is not made at all, and is reported so.
 import { err, FsOpenFlags, NetReadiness, ok, type AudioOutput, type AudioSampleFormat, type AudioStream, type FsDescriptor, type FsFileswitch, type IoConsole, type KernelModules, type KernelProcess, type NetAddress, type NetLocal, type NetSocket, type NetWebsocket, type NetWebsocketInfo, type Stub, type SystemServiceAdmin } from "@ossys/abi";
-import { KERNEL_VERSION, OSSYS_VERSION, pairContents, pipeContents, type CheckpointHooks, type FrozenProcess, type ModuleDefinition, type ProcessState } from "@ossys/kernel";
+import { KERNEL_VERSION, OSSYS_VERSION, pairContents, pipeContents, taskName, type CheckpointHooks, type FrozenProcess, type ModuleDefinition, type ProcessState } from "@ossys/kernel";
 import { offerCheckpoint, type CheckpointApi, type Held, type ModulePart, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
 import { digestOf, gunzip, gzip, keep, PAGE, reference, STORED, unmatched, whole, type KeptMemory, type Reference } from "./checkpoint-memory.ts";
 import { BIG, collect, knownAfter, parseTable, perPageOf, randomId, readTable, TABLE_FORMAT, TABLE_MAGIC, tableKeys, tableSums, writeTable, type Bound, type Known, type PackStore, type Parts } from "./checkpoint-blocks.ts";
@@ -111,7 +111,7 @@ interface Snapshot {
 
 export default {
   manifest: {
-    title: "Checkpoint", version: "0.11.9", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
+    title: "Checkpoint", version: "0.11.10", kind: "js", entry: "modules/checkpoint", isolation: "kernel", checkpoint: true,
     exports: [], imports: ["ossys:kernel/process@0.2", "ossys:kernel/modules@0.2", "ossys:fs/fileswitch@0.3"], optional: ["ossys:net/local@0.2", "ossys:audio/output@0.1", "ossys:system/services@0.3", "ossys:system/service-admin@0.4"],
     commands: [
       { name: "freeze", syntax: "*freeze [-k] [-p] [-t <ms>] <file> <pid>...", help: "Freezes each process's tree into a snapshot in <file>, then ends them (-k: they carry on). -p: its pages in packs in <file>.packs, only those changed since the last written there added. -t: how long each has to come to a wait.", trusted: true },
@@ -933,7 +933,12 @@ export async function thaw(ctx: Ctx, hooks: CheckpointHooks, store: SnapshotStor
   for (const s of made) await s.dropAsync().catch(() => {});
   await dir.dropAsync().catch(() => {});
   forget(new Set(snap.processes.filter((p) => refs.has(p.state.pid)).map((p) => p.state.hash)));
-  for (const t of trees) if (t.why) report.push(`Not thawed: pid ${t.root}: ${t.why}`);
+  for (const t of trees) {
+    if (!t.why) continue;
+    const pids = snap.trees.find((x) => x.root === t.root)!.pids;
+    t.names = [...new Set(snap.processes.filter((p) => pids.includes(p.state.pid)).map((p) => taskName(p.state.args.length ? p.state.args : [p.state.name])))];
+    report.push(`Not thawed: pid ${t.root}: ${t.why}`);
+  }
   for (const a of snap.again) report.push(`To be started again: ${a.args.join(" ")} (${a.why})`);
   return { trees, report };
 }

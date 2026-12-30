@@ -272,6 +272,8 @@ int main(int argc, char **argv) {
       || ossys_lookup(OSSYS_SYSTEM_ENV, &env) || ossys_lookup(OSSYS_SYSTEM_SERVICES, &services)) { say("%s", ossys_error()); return 1; }
   /* A program that ends interrupts the wait for an event. */
   signal(SIGCHLD, on_child);
+  /* (Before the user can start anything: the numbers of what is started from here on are this run's own.) */
+  session_pids();
   start_pinboard();
   /* The `filer` command is listened for (desk.c). */
   desk_listen();

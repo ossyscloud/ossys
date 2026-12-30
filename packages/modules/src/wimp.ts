@@ -5,7 +5,7 @@
 import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, DEVICE_OPTION, isProfileOption, PROFILE_OPTION, PROFILE_OPTIONS, PROFILE_OPTIONS_OPTION, PROFILE_USE_OPTION, profileUseOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "./screen.ts";
-import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
+import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore, type Thawed } from "./checkpoint-api.ts";
 import { readFile } from "./launch.ts";
 import { lend, reachOf, splitAbsolute } from "./fileswitch.ts";
 import { createTerminal, deviceNumber, terminalsOf, TTY_INO, type Terminal } from "./tty.ts";
@@ -162,7 +162,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.58.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.58.1", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.44.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -189,8 +189,10 @@ export default {
     let nextId = 1;
     // A session's programs (pids from SESSION_PIDS) number their windows and icons from SESSION_NUMBERS,
     // apart from boot's: a frozen program's are made again under theirs at a resume, above any made since.
-    let sessionId = SESSION_NUMBERS;
-    const numberFor = (owner: number) => (owner >= SESSION_PIDS ? sessionId++ : nextId++);
+    // (From a thousand for each pid up to the first such program's: pids begin at a number of the run's own, so what was
+    // opened in one run before a session's resume there has not the numbers of what was frozen in another.)
+    let sessionId = 0;
+    const numberFor = (owner: number) => (owner < SESSION_PIDS ? nextId++ : (sessionId ||= SESSION_NUMBERS + (owner % 1_000_000) * 1000, sessionId++));
     const queues = new Map<number, Queue>();
     const queue = (owner: number): Queue => {
       let q = queues.get(owner);
@@ -1643,6 +1645,8 @@ export default {
       return { report, resume, shells, programs, inShells, servers, ordinary, windows: kept.map((w) => ({ id: w.number, task: taskNames.get(w.owner) ?? "?", kind: w.kind, shell: w.shell })) };
     };
 
+    /** What became of each tree of a thaw, for the Filer: "<pid> thawed", or "<pid> <why>\t<its programs>", a line each. */
+    const treesSaid = (trees: Thawed["trees"]) => trees.map((t) => (t.why ? `${t.root} ${oneLine(t.why)}\t${oneLine((t.names ?? []).join(", "))}` : `${t.root} thawed`)).join("\n");
     /** The services declared (none if the Services module is not there). */
     const serviceList = async (): Promise<SystemServiceInfo[]> => {
       try { return await (await ctx.lookup("ossys:system/services@0.2")).listAsync(); } catch { return []; }
@@ -2867,7 +2871,7 @@ export default {
             // A window whose shell's tree did not come back goes again.
             const back = new Set(thawed.trees.filter((t) => !t.why).map((t) => t.root));
             const out = made.flatMap((m) => (back.has(m.shell) ? [{ window: m.win as unknown as DesktopWindow, shell: m.shell }] : (m.win.shut(true), [])));
-            said(thawed.trees.map((t) => `${t.root} ${t.why || "thawed"}`).join("\n") || "0 nothing was frozen");
+            said(treesSaid(thawed.trees) || "0 nothing was frozen");
             return ok(out);
           },
           async reseal(name, newName) {
@@ -2904,9 +2908,11 @@ export default {
           async resumePrograms(name, caller) {
             if (!display) return err("no-display");
             if (!SESSION_NAME.test(name)) return err("invalid");
+            const said = (text: string) => { options.set("system.resumed-programs", text); };
+            said("");
             const key = await snapshotKey(ctx.host);
             const api = await checkpoint();
-            if (typeof key === "string" || typeof api === "string") { ctx.log(`resume: the desktop programs will be started again: ${typeof key === "string" ? key : api}`); return ok([]); }
+            if (typeof key === "string" || typeof api === "string") { const why = typeof key === "string" ? key : api as string; said(`0 ${oneLine(why)}`); ctx.log(`resume: the desktop programs will be started again: ${why}`); return ok([]); }
             const made: Window[] = [];
             // The services the programs were connected to (the X server) stopped first, given back to Services after.
             const giveBack = await resumeServices(name);
@@ -2926,8 +2932,10 @@ export default {
               for (const line of thawed.report) ctx.log(`resume: ${line}`);
               const back = thawed.trees.filter((t) => !t.why).map((t) => t.root);
               await giveBack(new Set(back));
+              said(treesSaid(thawed.trees));
               return ok(back);
             } catch (e) {
+              said(`0 ${oneLine(e instanceof Error ? e.message : String(e))}`);
               await giveBack(new Set());
               for (const w of made) w.shut(true);
               ctx.log(`resume: the desktop programs will be started again: ${e instanceof Error ? e.message : String(e)}`);

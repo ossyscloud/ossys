@@ -534,6 +534,77 @@ test("Two browsers new to a /home: with profiles, one is asked which, once; a pr
   }
 });
 
+// A session begun before /home is connected (a Terminal opened at once, Edit started from it) and suspended comes back
+// exactly in another browser where a Terminal was opened as early: the two take no numbers of each other's. First, one of its
+// pids held on purpose there: the box names what did not come back, and the session is kept, to be resumed whole in the third.
+test("Two browsers whose Terminals were opened before /home was connected: a session of one resumes in the other, and is kept if a program cannot come back", async ({ page, browser }, info) => {
+  test.setTimeout(240_000);
+  const dropbox = new FakeDropbox(), server = await dropbox.listen(), KEPT = "/!Boot/snapshots/Across";
+  const early = async (page: Page) => {
+    await page.addInitScript((url) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${url}/oauth2/authorize`, api: url, content: url })), dropbox.url);
+    await page.goto("http://localhost:5173/");
+    return storageDesk(page);
+  };
+  const connect = async (page: Page, { pane, open }: Awaited<ReturnType<typeof storageDesk>>) => {
+    await open();
+    await expect(pane.locator('select[data-name="provider"] option', { hasText: "Dropbox" })).toHaveCount(1, { timeout: 30_000 });
+    await pickFrom(pane.locator('select[data-name="provider"]'), "Dropbox");
+    const popup = page.waitForEvent("popup");
+    await pane.locator('button[data-name="connect"]').click();
+    await popup;
+  };
+  // (Numbers given from `pid` on, by the Supervisor's command in the Terminal.)
+  const pidsFrom = async (page: Page, pid: string) => {
+    const text = page.locator('.window[data-kind="terminal"] .window-text').last();
+    for (const [line, prompt] of [["supervisor", /\*$/], [`sessionpids ${pid}`, /\d\n\*$/], ["exit", /\$ $/]] as const) {
+      await page.keyboard.type(`${line}\n`);
+      await expect(text).toHaveText(prompt, { timeout: 20_000 });
+    }
+  };
+  const resumeIn = async (hold = "") => {
+    const context = await browser.newContext({ storageState: info.project.use.storageState! }), other = await context.newPage();
+    const desk = await early(other);
+    if (hold) { await pidsFrom(other, hold); await desk.sh("for i in 1 2 3 4 5 6 7 8 9; do sleep 1000 & done"); }
+    await connect(other, desk);
+    await other.locator("#sessions button", { hasText: "Resume" }).click({ timeout: 30_000 });
+    return { context, text: other.locator('textarea[aria-label="/tmp/words.txt"]'), box: other.locator(".window", { hasText: "not all of it could be put back" }) };
+  };
+  try {
+    const a = await early(page);
+    // (Edit's pid put where the second browser can take it, above any a run begins at.)
+    await a.sh("echo words > /tmp/words.txt");
+    await pidsFrom(page, "100010");
+    await a.sh("/apps/!Edit/!Run /tmp/words.txt >/dev/null 2>&1 &");
+    const text = page.locator('textarea[aria-label="/tmp/words.txt"]');
+    await expect(text).toHaveValue("words\n", { timeout: 30_000 });
+    const pid = /\/(1000\d\d)\//.exec(await a.sh("grep -l '!Edit' /proc/1000*/cmdline"))![1]!;
+    await connect(page, a);
+    await expect(a.pane).toContainText(/Now: Dropbox.*connected/, { timeout: 30_000 });
+    await a.pane.locator(".close").click();
+    await text.fill("words not saved\n");
+    await page.locator('#iconbar .icon[data-icon-name="OSSys"]').click({ button: "right" });
+    await page.locator('.menu .entry[data-text="Suspend..."]').click();
+    const form = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Suspend session" }) });
+    await form.locator("input").first().fill("Across");
+    await form.locator("button", { hasText: "Suspend" }).click();
+    await expect(page.locator("#status")).toHaveText("Session 'Across' suspended.", { timeout: 60_000 });
+
+    const held = await resumeIn(`${Number(pid) - 5}`);
+    await expect(held.box).toContainText(new RegExp(`bash, .*Edit \\(not carried on as it was: pid \\d+ is in use\\)\\. The suspended session is kept`), { timeout: 60_000 });
+    await expect.poll(() => dropbox.text(`${KEPT}/taken`) ?? "", { timeout: 20_000 }).toBe("");
+    await held.context.close();
+
+    const whole = await resumeIn();
+    await expect(whole.text).toHaveValue("words not saved\n", { timeout: 60_000 });
+    await expect(whole.box).toHaveCount(0);
+    // (Used up now, as nothing of it is lost.)
+    await expect.poll(() => dropbox.text(`${KEPT}/session.json`) ?? "", { timeout: 40_000 }).toBe("");
+    await whole.context.close();
+  } finally {
+    server.close();
+  }
+});
+
 // Further folders, from the same section: a host folder (OPFS's stand-in, as
 // above) mounted at a path of the user's, and a memory volume; a system path refused; both mounted again after a reload
 // (the host folder's files still there); Remove unmounts, and the host folder keeps its files.

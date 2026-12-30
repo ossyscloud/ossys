@@ -32,15 +32,16 @@
    may instead name a session to resume without the chooser, or say that none is offered (see session_offer).
    Resume puts the files back at once; once !Run has been acted on (session_booted) the configuration is put back
    as far as it can be, the page is given the layout, and the programs are started again; what could not be put
-   back is said in a box. The snapshot is deleted ten seconds later (a resume that fails before then leaves it).
+   back is said in a box. The snapshot is deleted ten seconds later (a resume that fails before then leaves it, and so does
+   one where something frozen did not come back: keep_session).
 
    Exactly: a session whose `processes` was made by this version and build of OSSys has its Terminal
    windows' shells made again as they were before anything is started again: the Terminal is offered `processes` (and
    asks the Wimp to thaw them), and this program waits for the Wimp's word of each (the option
-   "system.resumed-terminals", at most RESUME_WAIT_MS), then starts again only the shells that did not come back, saying
-   why. One made by another version or build resumes as files and windows only, the chooser saying so. Every session
-   starts its programs at pid 1000 at least (*sessionpids), and a resumed one above the pids it froze, so that those are
-   free. While sessions with `processes` are kept, the page is told ("system.exact-sessions").
+   "system.resumed-terminals", at most RESUME_WAIT_MS; of the desktop programs, "system.resumed-programs"), then starts
+   again only what did not come back, saying what and why. One made by another version or build resumes as files and
+   windows only, the chooser saying so. Every session starts its programs from a pid of its own (session_pids), and a
+   resumed one above the pids it froze, so that those are free. While sessions with `processes` are kept, the page is told ("system.exact-sessions").
 
    Taken: /home may be in Dropbox, seen by two browsers at once. Resume first writes the marker "taken" in the snapshot's
    directory ("<seconds since the epoch> <a random token of this resume>\n"), stored as session.json is (fsync), and
@@ -1225,6 +1226,8 @@ static struct {
   struct list programs;
   /* Resume as files and windows only was chosen: what was frozen is started again, not thawed. */
   bool files_only;
+  /* Something frozen did not come back: the session is not deleted. */
+  bool keep;
 } resuming;
 /* This resume's token, written in the marker. */
 static char token[33];
@@ -1421,23 +1424,45 @@ static const char *exact_why(void) {
   return why;
 }
 
+/* The Wimp's word of a thaw: "<pid> thawed", or "<pid> <why not>\t<the programs of its tree>", a line each; "0 <why>" if
+   none could be. Those thawed are added to `thawed`, and what did not come back to resuming.not, by name. */
+static void thaw_word(const char *said, struct list *thawed) {
+  char *word = keep(said);
+  for (char *line = strtok(word, "\n"); line; line = strtok(NULL, "\n")) {
+    char *why = strchr(line, ' '), *names = why ? strchr(why, '\t') : NULL;
+    if (!why) continue;
+    *why++ = 0;
+    if (names) *names++ = 0;
+    if (!strcmp(why, "thawed")) { list_add(thawed, line); continue; }
+    char *not = keepf("%s (not carried on as it was: %s)", names && *names ? names : "what was running", why);
+    if (!list_has(&resuming.not, not)) list_add(&resuming.not, not);
+    free(not);
+    resuming.keep = true;
+  }
+  free(word);
+}
+
+/* A session some of which did not come back stays, to be resumed again: its marker goes at once, and what is kept from
+   here on (a checkpoint, a suspend) has a name of its own, the first free of "<name> 2", "<name> 3"..., not over it. */
+static void keep_session(void) {
+  struct stat st;
+  char *name = NULL;
+  untake(resuming.name);
+  for (int i = 2; !name || lstat(text("%s/%s", SNAPSHOTS, name), &st) == 0; i++) {
+    free(name);
+    name = keepf("%.90s %d", resuming.name, i);
+  }
+  set_option("system.session-name", name);
+  free(name);
+}
+
 /* The rest of a resume, once the Terminal windows' shells have been thawed (or not): the programs started again. */
 static void resumed(void) {
   struct list thawed = { 0 };
-  struct buf failed = { 0 };
-  /* The Wimp's word: "<pid> thawed" or "<pid> <why not>" a line, "0 <why>" if none could be. */
-  char *word = resuming.before ? keep(option("system.resumed-terminals")) : NULL;
-  if (resuming.before && !strcmp(word, resuming.before)) buf_add(&failed, "the Terminal did not make them again in time");
-  else if (word) for (char *line = strtok(word, "\n"); line; line = strtok(NULL, "\n")) {
-    char *sp = strchr(line, ' ');
-    if (!sp) continue;
-    *sp = 0;
-    if (!strcmp(sp + 1, "thawed")) list_add(&thawed, line);
-    else if (!failed.len || strcmp(line, "0")) buf_addf(&failed, "%s%s", failed.len ? "; " : "", sp + 1);
-  }
-  free(word);
-  if (failed.len) list_add(&resuming.not, text("Terminal windows were started again, not carried on as they were (%s)", failed.data));
-  free(failed.data);
+  if (resuming.before && !strcmp(option("system.resumed-terminals"), resuming.before)) {
+    list_add(&resuming.not, "the Terminal windows (not carried on as they were: the Terminal did not make them again in time)");
+    resuming.keep = true;
+  } else if (resuming.before) thaw_word(option("system.resumed-terminals"), &thawed);
   start_again(&resuming.lines, &thawed);
   /* (The windows of what was thawed are back, and what is started again is on its way: the page's cover may go.) */
   tell_state("resumed", resuming.name);
@@ -1453,14 +1478,16 @@ static void resumed(void) {
     struct buf b = { 0 };
     buf_addf(&b, "The session '%s' is resumed, but not all of it could be put back:", resuming.name);
     for (int i = 0; i < not.n; i++) buf_addf(&b, "%s %s", i ? ";" : "", not.items[i]);
-    buf_add(&b, ".");
+    buf_add(&b, resuming.keep ? ". The suspended session is kept, to be resumed again at another start." : ".");
     message(b.data);
     free(b.data);
   }
   list_free(&not);
   free(resuming.json);
   resuming.json = NULL;
-  resuming.delete_at = now_ms() + DELETE_AFTER_MS;
+  if (resuming.keep) keep_session();
+  else resuming.delete_at = now_ms() + DELETE_AFTER_MS;
+  resuming.keep = false;
 }
 
 void session_booted(void) {
@@ -1482,12 +1509,16 @@ void session_booted(void) {
   /* The desktop programs frozen exactly, made again with their windows: the Filer's children again. */
   static ossys_handle session;
   ossys_u32_list_t back = { 0 };
-  if ((session || ossys_lookup(OSSYS_DESKTOP_SESSION, &session) == 0) && ossys_desktop_session_resume_programs(session, resuming.name, &back, NULL) == 0)
+  if ((session || ossys_lookup(OSSYS_DESKTOP_SESSION, &session) == 0) && ossys_desktop_session_resume_programs(session, resuming.name, &back, NULL) == 0) {
+    struct list came = { 0 };
+    thaw_word(option("system.resumed-programs"), &came);
+    list_free(&came);
     for (uint32_t i = 0; i < back.len; i++) {
       list_add(&resuming.programs, text("%u", back.items[i]));
       if (i == 0) { thawed.n = 0; thawed.at = now_ms(); }
       if (thawed.n < 64) thawed.pids[thawed.n++] = back.items[i];
     }
+  }
   /* (The Terminal only if a shell was frozen: a "terminal" line with its pid.) */
   bool shells = false;
   for (int k = 0; k < resuming.lines.n && !shells; k++) {
@@ -1576,11 +1607,19 @@ void session_tick(void) {
   if (!remove_session(resuming.name)) say("the resumed session '%s' could not be deleted from %s", resuming.name, SNAPSHOTS);
 }
 
-/* From now on pids are given from 1000 up, and in a resumed session above those its processes had, so that they are
-   free for its Terminal windows' shells. At the start of every session, as boot's programs are done. */
+/* From now on pids are given from a number of this run's own up, and in a resumed session above those its processes had.
+   At this program's start, before the user can start anything, a number taken at random, always of five digits: a
+   session is suspended in one run and resumed in another, and what the user started in either before /home was connected
+   (the sessions kept were not known yet) must not have the numbers of the other's. Boot's programs are below 1000. The
+   Wimp numbers windows and icons after it. Then again once a session to be resumed is known. */
 void session_pids(void) {
   const char *top = resuming.json ? member(resuming.json, "top") : NULL;
   long n = top ? strtol(top, NULL, 10) : 0;
+  if (!resuming.json) {
+    uint32_t random_ = 0;
+    if (getentropy(&random_, sizeof random_) != 0) random_ = (uint32_t)now_ms() * 2654435761U >> 8;
+    n = 10000 + (long)(random_ % 80000);
+  }
   const char *why = NULL;
   if (!command(n > 0 ? text("sessionpids %ld", n + 1) : "sessionpids", &why)) say("pids could not be kept for a session's programs (%s)", why ? why : "?");
 }
