@@ -464,6 +464,33 @@ const highBit = (sig: number) => (1 << (sig - 33)) | 0;
 const RT_WAITING = 1 << 31;
 /** What #claim and #deliver call bit 31 once taken: not a signal, but "take one from the kernel's queue". */
 const QUEUED = 65;
+/**
+ * A program's memory once it is over 2 GiB: an address in its upper half comes from WebAssembly as a negative number, which a DataView refuses.
+ * (Below that, a plain DataView: no call pays for this.)
+ */
+class HighView extends (DataView as new (memory: ArrayBufferLike) => DataView) {
+  override getInt16(at: number, little?: boolean): number { return super.getInt16(at >>> 0, little); }
+  override getUint16(at: number, little?: boolean): number { return super.getUint16(at >>> 0, little); }
+  override getInt32(at: number, little?: boolean): number { return super.getInt32(at >>> 0, little); }
+  override getUint32(at: number, little?: boolean): number { return super.getUint32(at >>> 0, little); }
+  override getBigInt64(at: number, little?: boolean): bigint { return super.getBigInt64(at >>> 0, little); }
+  override getBigUint64(at: number, little?: boolean): bigint { return super.getBigUint64(at >>> 0, little); }
+  override getFloat64(at: number, little?: boolean): number { return super.getFloat64(at >>> 0, little); }
+  override getFloat32(at: number, little?: boolean): number { return super.getFloat32(at >>> 0, little); }
+  override getInt8(at: number): number { return super.getInt8(at >>> 0); }
+  override getUint8(at: number): number { return super.getUint8(at >>> 0); }
+  override setUint8(at: number, n: number): void { super.setUint8(at >>> 0, n); }
+  override setInt16(at: number, n: number, little?: boolean): void { super.setInt16(at >>> 0, n, little); }
+  override setUint16(at: number, n: number, little?: boolean): void { super.setUint16(at >>> 0, n, little); }
+  override setInt32(at: number, n: number, little?: boolean): void { super.setInt32(at >>> 0, n, little); }
+  override setUint32(at: number, n: number, little?: boolean): void { super.setUint32(at >>> 0, n, little); }
+  override setBigInt64(at: number, n: bigint, little?: boolean): void { super.setBigInt64(at >>> 0, n, little); }
+  override setBigUint64(at: number, n: bigint, little?: boolean): void { super.setBigUint64(at >>> 0, n, little); }
+  override setFloat64(at: number, n: number, little?: boolean): void { super.setFloat64(at >>> 0, n, little); }
+  override setFloat32(at: number, n: number, little?: boolean): void { super.setFloat32(at >>> 0, n, little); }
+  override setInt8(at: number, n: number): void { super.setInt8(at >>> 0, n); }
+}
+
 const bit = (sig: number) => (sig >= 1 && sig <= 32 ? (1 << (sig - 1)) >>> 0 : 0);
 /** The signal number where the kernel's pending-signal word lives in the call buffer. */
 const SIGNAL_WORD = 4;
@@ -4192,7 +4219,7 @@ export class Posix {
 
   // ---- Memory access ------------------------------------------------------------------------
 
-  #view(): DataView { return new DataView(this.#memory.buffer); }
+  #view(): DataView { const b = this.#memory.buffer; return b.byteLength > 2 ** 31 ? new HighView(b) : new DataView(b); }
   /** This thread's pixel surfaces, for a program that has them (PosixOptions.surfaces). */
   readonly #surfaces: Surfaces | null;
   /** The regions of the shared buffer this process holds. */
@@ -9031,7 +9058,7 @@ export class Posix {
       case 232: { // mincore: every page is in memory
         if (a % PAGE) return -E.INVAL;
         const pages = Math.ceil(b / PAGE);
-        if (a + b > this.#memory.buffer.byteLength) return -E.NOMEM;
+        if ((a >>> 0) + (b >>> 0) > this.#memory.buffer.byteLength) return -E.NOMEM;
         this.#bytes(c, pages).fill(1);
         return 0;
       }

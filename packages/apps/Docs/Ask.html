@@ -15,11 +15,12 @@ working on a text you give it than at facts: check what matters.</p>
 
 <h2 id="model">The model</h2>
 <p>The first time, <code>ask</code> says which model it needs and asks before downloading it: Granite 4.0 1B, made by IBM,
-under the Apache-2.0 licence, 1.02 GB. It needs 1.5 to 2 GB of free memory while it answers.</p>
+under the Apache-2.0 licence, 1.02 GB. It needs 1.5 to 2 GB of free memory while it answers. In Configure &#9656; Angus you can choose a larger one instead,
+Granite 4.1 3B: 2.1 GB, 2.5 to 3 GB of memory, better at sums and reasoning, and about half as fast.</p>
 <ul>
 <li>It is kept in this browser's own storage on this computer (<code>/var/cache/models</code>), not in your home folder,
 so it is never sent to Dropbox or wherever your files are kept.</li>
-<li><code>ask --remove</code> deletes it. Logging out of OSSys deletes it too. The browser may clear it when the disk is
+<li><code>ask --remove</code> deletes what was downloaded. Logging out of OSSys deletes it too. The browser may clear it when the disk is
 nearly full; <code>ask</code> then offers to download it again.</li>
 <li><code>ask -m file.gguf "..."</code> uses another model, any GGUF file that fits in memory.</li>
 </ul>

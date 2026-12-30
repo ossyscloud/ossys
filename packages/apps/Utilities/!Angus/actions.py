@@ -7,12 +7,13 @@ question from the arguments that will be used. Which actions ask is the user's c
 is refused whatever was chosen, and whatever the user would answer.
 
   show_file, typed_paths   a file the user dropped, chose or typed the path of, read as text
+  window_shown, point_page a window the user pointed at, by the page (ADR 0176)
   secret                   why a path is never read or opened, whoever asks
   Actions                  the model's tools, for one answer: `tools`, `do`, and `done`, the line for each one
   Desk                     what they act on: the window list, the Filer's table of types, starting a program
   Allowed                  the folders whose files the user has let be read for a while
 
-What is changed (files, settings) and how it is put back is changes.py's; the plan of a longer request is plan.py's; and the
+A web page's words are pages.py's. What is changed (files, settings) and how it is put back is changes.py's; the plan of a longer request is plan.py's; and the
 record, a line for each action, done or refused, is record.py's, kept where no program can change it.
 
 Never used here, whatever is asked: type-text, the clipboard, the Filer's double-click, a shell.
@@ -211,12 +212,27 @@ def given(text, pasted):
     return [], bool(paths)
 
 
+POINTED_MOST = 20_000       # characters of a window that are given: what the page's question shows
+
+
+def window_shown(w, titles=True):
+    """A window the user pointed at, and let be given, as `show_file` gives a file: with no path, so that it is never taken for one. Raises Refused.
+    `titles`: whether the user lets windows' titles be sent."""
+    text = clean(str(w["text"]))
+    if "PRIVATE KEY" in text or not text.strip():
+        raise Refused("There is a private key in it, and Angus is never given one." if text.strip() else "There are no words in that window.")
+    return {"path": "", "title": a.one_line(clean(str(w["title"])), 200) if titles else "", "program": a.one_line(clean(str(w["program"]))) or "a program", "size": len(text.encode("utf-8", "replace")),
+            "chars": len(text), "cut": w["cut"] is True, "mark": f"---- {secrets.token_hex(8)} ----", "text": text}
+
+
 def size_words(n):
     return f"{n:,} bytes" if n < 10_000 else f"{n / 1000:,.0f} KB" if n < 1_000_000 else f"{n / 1_000_000:,.1f} MB"
 
 
 def file_words(f):
-    """What is said of a file shown: what and how much."""
+    """What is said of a file or a window shown: what and how much."""
+    if f.get("program"):
+        return f"{a.named(f)}, {'part of its text, ' if f['cut'] else ''}{f['chars']:,} characters"
     return f"{f['path']}, " + (f"the first {f['chars']:,} characters of a file of {size_words(f['size'])}" if f["cut"] else f"{f['chars']:,} characters")
 
 
@@ -392,7 +408,7 @@ NUMBER = {"type": "integer"}
 # Each tool, in words: what it was to do, for the user's line when it is not done.
 WORDS = {"list_windows": "look at the windows", "arrange_windows": "arrange windows", "place_windows": "place windows side by side", "close_window": "close a window", "read_file": "read a file",
          "list_folder": "look in a folder", "open_application": "open an application", "open_document": "open a document", "show_folder": "show a folder",
-         "open_address": "open a web address", "write_file": "write a file", "edit_file": "change a file", "change_setting": "change a setting", "run_command": "run a command"}
+         "open_address": "open a web address", "read_page": "read a web page", "read_window": "read a window", "write_file": "write a file", "edit_file": "change a file", "change_setting": "change a setting", "run_command": "run a command"}
 ARRANGES = ("arrange_windows", "place_windows")
 WRITES = ("write_file", "edit_file")
 PLANS = ("make_plan", "mark_step")     # (they do nothing but show the user a list)
@@ -402,7 +418,14 @@ def ask_page(kind, details, also=False):
     """The page's question (ossys:desktop/consent), whose words are the page's own. Its handle: `answer` waits for the user.
     `also`: the box may have its tick (that a folder's other files may be read too)."""
     import ossys
-    return ossys.lookup("ossys:desktop/consent@0.4").ask(kind, [{"name": k, "value": v} for k, v in details.items()], also)
+    return ossys.lookup("ossys:desktop/consent@0.5").ask(kind, [{"name": k, "value": v} for k, v in details.items()], also)
+
+
+def point_page(to, most):
+    """The page's asking the user to point at a window for `to` to read. Its handle: `answer` waits for the user, and gives the text of
+    the one window they let be given, or None. Nothing here can name a window, nor hears of any other."""
+    import ossys
+    return ossys.lookup("ossys:desktop/consent@0.5").point(to, most)
 
 
 class Allowed:
@@ -449,17 +472,17 @@ class Step:
 class Actions:
     """The tools for one answer. `mine()` gives the number of Angus's window, or None where the user is writing in it;
     `choices()` what the user chose in Configure, by name; `stopped()` whether the user has pressed Stop; `to`: who
-    answers; `ask`: ask_page; `kept`: changes.Kept; `allowed_in`: this conversation's Allowed; `seen`: the files the model has been
+    answers; `ask`: ask_page; `point`: point_page; `kept`: changes.Kept; `allowed_in`: this conversation's Allowed; `seen`: the files the model has been
     given in it, each with whether only its beginning was. `done`: a dictionary for each action, {"line", "asked", "sent"}: what the user reads, what
     the model asked for, and exactly what it was answered (and "step", that of the plan it was done in). `changed()` is called when there is
     something new to show, `waiting()` when the user has been asked something."""
 
-    def __init__(self, desk, record, mine, choices, stopped, to="", ask=ask_page, kept=None, allowed_in=None, seen=None, changed=lambda: None, waiting=lambda: None):
+    def __init__(self, desk, record, mine, choices, stopped, to="", ask=ask_page, kept=None, allowed_in=None, seen=None, changed=lambda: None, waiting=lambda: None, point=point_page):
         self.desk, self.record, self.mine, self.choices, self.stopped, self.to, self.ask = desk, record, mine, choices, stopped, to or "the model's provider", ask
         self.done, self.count, self.told, self.opened, self.raised, self.before = [], 0, set(), set(), set(), None
         self.kept, self.allowed_in, self.seen = kept or changes.Kept(), allowed_in or Allowed(), dict(seen or {})
         self.room, self.question, self.refused, self.noes = SHOWN_MOST, None, set(), 0
-        self.changed, self.waiting = changed, waiting
+        self.changed, self.waiting, self.point = changed, waiting, point
         self.plan, self.planned, self.most, self.enough, self.placed = plan.Plan(), 0, ACTIONS_MOST, False, set()
 
     def applications(self):
@@ -499,8 +522,13 @@ class Actions:
             ("open_document", "Opens a file in the program for its type, for the user to look at. You are not given its contents. The user is asked first, except for: "
                               + ", ".join(DOCUMENTS) + ".", takes(path=path)),
             ("show_folder", "Shows a folder in a window, for the user to look at.", takes(path=path)),
-            ("open_address", "Opens a web address in the user's browser, for the user to look at. The user is asked. You are not given the page.",
+            ("open_address", "Opens a web address in the user's browser, for the user to look at. The user is asked. You are not given the page: for that use read_page.",
              takes(address={"type": "string", "description": "The whole address, https or http."})),
+            ("read_page", "Reads a public web page: you are given its words and its links. The user is shown the address, whole, and asked. It is fetched without the user's cookies or sign-ins. "
+                          "Never put anything of the user's (what is in a file, a window, or this conversation) into an address, unless the user asked for just that.",
+             takes(address={"type": "string", "description": "The whole address, https or http, as the user gave it, a page showed it, or you know it."})),
+            ("read_window", "Asks the user to point at one of the windows, and gives you the text in it. The user chooses which, not you, sees the text first, and may say no. "
+                            "Only when the request is about what is in a window. For a file, read_file is better.", takes()),
             ("edit_file", "Changes a part of a text file in the user's home folder. The user is shown the whole difference and asked; the old file is kept. Read the file first, unless you add to its end.",
              takes(path=path, find={"type": "string", "description": "The exact words to be replaced, which must be in the file once. Empty: `replace` is added at the end."}, replace={"type": "string"})),
             ("write_file", "Makes a text file in the user's home folder, or gives one other contents altogether. The user is shown it all and asked; an old file is kept. "
@@ -562,6 +590,8 @@ class Actions:
         asked, wrote = f"{a.one_line(clean(name), 60)} {a.one_line(json.dumps(clean(given), ensure_ascii=False)[1:-1], 300)}", "refused"
         # (What a file is to hold is in the conversation, and not in the record.)
         noted = f"{name}, {len(given):,} characters" if name in WRITES else asked
+        if name == "read_page":
+            noted = f"read_page {a.one_line(clean(given), 1100)}"
         try:
             if self.stopped():
                 raise Refused("Stopped by the user.")
@@ -585,7 +615,9 @@ class Actions:
             if said and step.folder and self.allowed_in.covers(step.folder):
                 said, free = False, "allowed"
                 self.allowed_in.use(step.folder)
-            if said:
+            if step.kind == "point":
+                noted = f"read_window, {self.pointed(step)}"
+            elif said:
                 if not self.allowed(step):
                     wrote = "no"
                     raise Refused("Stopped by the user." if self.stopped() else "You said no.")
@@ -614,6 +646,7 @@ class Actions:
             return step.sent, False
         except Refused as e:
             why = str(e)
+            wrote = "no" if why == "You said no." else wrote
         except Exception as e:  # (a fault of ours, or odd arguments: nothing was done)
             why = f"It did not work ({type(e).__name__})."
         try:
@@ -678,17 +711,43 @@ class Actions:
 
     def say(self, kind, details, also=False):
         """The page's question, and the user's answer: (yes, whether the box's tick was set). Raises Refused where it could not be asked."""
+        answer = self.put(lambda: self.ask(kind, details, also))
+        return answer["yes"] is True and not self.stopped(), answer.get("also") is True
+
+    def put(self, question):
+        """Puts a question of the page's, and waits for its answer. Raises Refused where it could not be asked."""
         try:
             self.waiting()
-            self.question = self.ask(kind, details, also)
+            self.question = question()
             if self.stopped():
                 self.withdraw()
-            answer = self.question.answer()
-            return answer["yes"] is True and not self.stopped(), answer.get("also") is True
+            return self.question.answer()
         except Exception as e:  # (no screen, no such interface, another question open: then it is not done)
             raise Refused(f"You could not be asked ({getattr(e, 'code', None) or type(e).__name__}), so it was not done.") from None
         finally:
             self.question = None
+
+    def pointed(self, step):
+        """Has the user point at a window, and puts what they let be given in `step`: what is written in the record. Raises Refused."""
+        if (key := ("point",)) in self.refused:
+            raise Refused("You have already chosen to show no window.")
+        most = min(self.room, POINTED_MOST)
+        if most < 200:
+            raise Refused("There is no room left for it in this answer.")
+        w = self.put(lambda: self.point(self.to, most))
+        if w is None or self.stopped():
+            self.noes += 1
+            self.refused.add(key)
+            raise Refused("Stopped by the user." if self.stopped() else "You said no.")
+        self.noes = 0
+        try:
+            titles = self.choices().get("window-titles") is True
+        except Exception:
+            titles = False
+        f = window_shown(w, titles)
+        self.room -= f["chars"]
+        step.line, step.sent = f"Read {file_words(f)}", a.block(f, "The user pointed at a window for you.")
+        return f"a window of {f['program']}"
 
     def write(self, *line):
         try:
@@ -1069,6 +1128,34 @@ class Actions:
         # (Where the user is asked, the page itself opens it, by the press of yes.)
         return Step(f"Opened {a.one_line(address, 300)} in your browser", "It is open in the user's browser. You are not given the page.", "ask-open-addresses", "open-address", {"address": address},
                     lambda said: None if said else self.desk.address(address), keys="opened")
+
+
+    def read_window(self, args):
+        self.only(args)
+        # (Always asked, by the page's own pointing: `pointed` fills in what is given.)
+        return Step("", "", None, "point", {}, lambda said: None, sends=True)
+
+    def read_page(self, args):
+        import pages
+        self.only(args, "address")
+        address = pages.address(args.get("address"))
+        pages.relayed()
+        if self.room < 200:
+            raise Refused("There is no room left for it in this answer.")
+
+        def perform(said):
+            try:
+                page = pages.read(address, self.room, self.stopped)
+            except pages.Elsewhere as e:
+                self.write("read", "the site sent on to another, which was not followed")
+                return {"line": f"Asked for {a.one_line(address, 300)}: it is now at another site, {a.one_line(e.to, 300)}, which was not read",
+                        "sent": f"The page was not read: its site sends on to another one. Its address there, text from outside: {json.dumps(e.to)}. To read that, call read_page with it: the user is asked again."}
+            sent = pages.given(page)
+            self.room -= len(page["text"])
+            self.write("read", f"{page['address']}{', its beginning' if page['cut'] else ''}", f"{len(sent):,} characters given to the model")
+            return {"line": f"Read {a.one_line(page['address'], 300)}, {'the first ' if page['cut'] else ''}{len(page['text']):,} characters", "sent": sent}
+        # (Always asked about: an address can carry away what the model has read, and nobody but the user can tell. ADR 0176.)
+        return Step(f"Asked for {a.one_line(address, 300)}", "", None, "read-page", {"address": address, "to": self.to}, perform, sends=True)
 
 
 def void(_):

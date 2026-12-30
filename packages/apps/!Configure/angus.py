@@ -60,8 +60,16 @@ WHERE = {
     "openrouter": ["What you write to Angus and show it, with the conversation so far, is sent to OpenRouter (openrouter.ai),", "and by it to the company whose model it is. It charges your account there."],
     "compatible": ["What you write to Angus and show it, with the conversation so far, is sent to the address above.", "The server there must take OpenAI's chat completions.",
                    "One on this computer (Ollama: http://127.0.0.1:11434/v1) needs the helper ossys-netd running: see Help."],
-    "inside": ["What you write to Angus and show it goes nowhere: the model runs inside OSSys.", "It is small, so expect simple answers.", "Angus asks before it downloads it (1.02 GB, once)."],
+    "inside": ["What you write to Angus and show it goes nowhere: the model runs inside OSSys.", "It is small, so expect simple answers."],
 }
+
+
+LOCAL = {"": "The quicker: right for short questions and for rewording or summing up a text. It often gets sums, dates and reasoning wrong.",
+         "larger": "The better of the two at sums, dates and reasoning, and about half as fast. It can still be wrong."}
+
+
+def local(m):
+    return f"{m.title} ({m.gb})"
 
 
 def lines(name, texts):
@@ -106,7 +114,7 @@ class Form:
                 out += lines(name + "-note", textwrap.wrap(risk, 95))
         out.append({"kind": "heading", "name": "sent", "label": "What is sent"})
         out.append({"kind": "tick", "name": TITLES, "label": "Angus may send the titles of your windows, when it looks at them for you", "value": "on" if self.ticks.get(TITLES) else "off"})
-        out += lines("titles-note", ["A title may hold a document's name or a web page's. What is in a window is never sent."])
+        out += lines("titles-note", ["A title may hold a document's name or a web page's. What is in a window is sent only if you point at it and say yes."])
         out += lines("never", ["Whatever is ticked: Angus is never given keys or passwords, sends no mail, and cannot change its own files or these choices.", "Each thing it does is a line in the conversation, and in a record that no program can change."])
         return out + [{"kind": "button", "name": "help", "label": "Help"}, {"kind": "button", "name": "record", "label": "Record of actions..."}, {"kind": "button", "name": "shipped", "label": "As shipped"},
                       {"kind": "button", "name": "back", "label": "Back"}, {"kind": "button", "name": "save", "label": "Save"}]
@@ -153,7 +161,13 @@ class Form:
             by, tests = localmodel.option(localmodel.CHOICE), localmodel.results()["tests"]
             power = localmodel.option("system.power")
             # (The one for how the computer is powered now, if there is one: the newest.)
+            it = localmodel.chosen()
+            # (Of the model chosen alone.)
+            tests = [t for t in tests if t["on"].get("model", [""])[0] == it.path]
             tested = next((t for t in reversed(tests) if t["on"]["power"] == (power if power != "unknown" else "")), tests[-1] if tests else None)
+            out += [{"kind": "choice", "name": "local", "label": "Which", "value": local(it), "options": [local(m) for m in localmodel.OFFERED]}]
+            out += lines("local-note", [LOCAL[it.choice], f"It needs {it.memory} of free memory while it answers. Its licence is Apache-2.0: anyone may use it.",
+                                        "It is here." if it.here() else f"Angus asks before it downloads it ({it.gb}, once, kept in this browser)."])
             out += [{"kind": "heading", "name": "speed", "label": "Its speed here"},
                     {"kind": "choice", "name": "by", "label": "Answers by", "value": dict(BY).get(by, "Automatic"), "options": [w for _, w in BY]}]
             out += lines("speed-note", [line for t in localmodel.described(tested, by) for line in textwrap.wrap(anguslib.show(t), 95)])
@@ -167,6 +181,8 @@ class Form:
                     {"kind": "button", "name": "rights", "label": "What it may do..."}]
         if provider == "inside":
             out.append({"kind": "button", "name": "speed-test", "label": "Test the speed"})
+            if any(m.here() for m in localmodel.OFFERED):
+                out.append({"kind": "button", "name": "remove", "label": "Delete downloads"})
         if self.set["provider"] != "none":
             out.append({"kind": "button", "name": "forget", "label": "Turn off and forget the key" if self.has_key else "Turn off"})
         out.append({"kind": "button", "name": "save", "label": "Save"})
@@ -291,6 +307,17 @@ class Form:
             chosen = dict(self.pane.get_values()).get("by", "")
             wimp.set_option(localmodel.CHOICE, next((v for v, w in BY if w == chosen), ""))
             self.say("")
+        elif kind == "form-changed" and text == "local":
+            # (Kept at once, as `by` is: Angus reads it at the next question.)
+            now = dict(self.pane.get_values()).get("local", "")
+            wimp.set_option(localmodel.CHOSEN, next((m.choice for m in localmodel.OFFERED if local(m) == now), ""))
+            self.say("")
+        elif kind == "form-button" and text == "remove":
+            try:
+                n = localmodel.remove()
+                self.say("What was downloaded is deleted." if n else "There is nothing to delete.")
+            except OSError as e:
+                self.say(f"It could not be deleted: {e.strerror or e}.")
         elif kind == "form-button" and text == "speed-test":
             # (By Angus itself, whose window says how it goes and has Stop.)
             if self.save():

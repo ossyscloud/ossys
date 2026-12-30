@@ -17,7 +17,7 @@ it("shows a detail whole, with what cannot be seen in it as codes", () => {
 it("has words for every kind of the interface, and asks only with the details each has", () => {
   const wit = readFileSync(new URL("../../abi/wit/consent.wit", import.meta.url), "utf8"), body = wit.slice(wit.indexOf("enum kind {"), wit.indexOf("record detail"));
   const kinds = [...body.matchAll(/((?:\s*\/\/\/.*\n)+)\s+([a-z-]+),/g)].map(([, doc, kind]) => [kind!, [...new Set([...doc!.matchAll(/`(\w+)`/g)].map((m) => m[1]!))]] as const);
-  expect(kinds.length).toBe(20);
+  expect(kinds.length).toBe(21);
   for (const [kind, names] of kinds) {
     const details = names.map((n): [string, string] => [n, n === "address" ? "https://a.example/" : n === "later" ? "script" : n === "kept" ? "days" : "x"]);
     if (!names.length) { expect([kind, ask(kind, []) !== null, ask(kind, [["more", "x"]])]).toEqual([kind, true, null]); continue; }
@@ -33,6 +33,8 @@ it("has words for every kind of the interface, and asks only with the details ea
 
 it("opens web addresses alone, shown as the browser reads them", () => {
   expect(["https://a.example", "javascript:alert(1)", "file:///home/x", "https://u:p@a.example/", "x"].map(addressOf)).toEqual(["https://a.example/", null, null, null, null]);
+  // One that Angus fetches itself must be the one shown.
+  expect(["https://a.example/?q=1", "https://a.example", "https://a.example/a b", "https://A.example/"].map((address) => ask("read-page", [["address", address], ["to", "x"]]) !== null)).toEqual([true, false, false, false]);
   expect(ask("open-address", [["address", "HTTPS://b\u00fccher.example/a b"]])?.details.address).toBe("https://xn--bcher-kva.example/a%20b");
 });
 

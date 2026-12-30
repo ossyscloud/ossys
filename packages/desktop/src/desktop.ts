@@ -26,6 +26,7 @@ import { FormEdit, keepTo, layoutForm, remakeControl, type Made } from "./placed
 import { adoptSheet } from "./sheets.ts";
 import { FetchAhead } from "./ahead.ts";
 import type { Consent } from "./consent.ts";
+import type { Pointing } from "./pointing.ts";
 import type { Touch } from "./touch.ts";
 import { notePasted } from "./pasted.ts";
 
@@ -976,15 +977,28 @@ export class Desktop {
   /** The page's own question, for Angus (consent.ts, ADR 0171): loaded when the first is asked. */
   #consent: Promise<Consent> | null = null;
   #asks: Consent | null = null;
-  #consents(command: Extract<ScreenCommand, { type: "consent-ask" | "consent-withdraw" }>): void {
+  #pointing: Pointing | null = null;
+  #consents(command: Extract<ScreenCommand, { type: "consent-ask" | "consent-withdraw" | "consent-point" }>): void {
     const answer = (id: number, yes: boolean, also: boolean) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-answer", id, yes, also });
     this.#consent ??= import("./consent.ts").then((m) => (this.#asks = new m.Consent(answer)));
-    void this.#consent.then((c) => { if (command.type === "consent-ask") c.ask(command, this.#scale, () => {
+    const take = () => {
       const had = this.#focused;
       this.#focus(null);
       return () => { if (had !== null && this.#focused === null && this.#open.has(had)) this.#focus(had, false); };
-    }); else c.withdraw(command.id); })
-      .catch(() => { this.#consent = null; if (command.type === "consent-ask") answer(command.id, false, false); });
+    };
+    void this.#consent.then(async (c) => {
+      if (command.type === "consent-ask") return c.ask(command, this.#scale, take);
+      // (The user is to point at a window: pointing.ts, loaded when that is first asked.)
+      if (command.type === "consent-point") {
+        const { Pointing } = await import("./pointing.ts");
+        this.#pointing ??= new Pointing(c, () => [...this.#open].filter(([id, w]) => id > 0 && w.el.dataset.kind !== "pinboard" && !w.el.classList.contains("popup"))
+          .map(([id, w]) => ({ id, el: w.el, content: w.content, terminal: w.terminal, reader: w.doc?.reader ?? null, site: !!w.doc?.site, owner: this.#owners.get(id)?.owner ?? null })),
+        (id, window) => (this.#send as (event: ScreenEvent) => void)({ type: "consent-window", id, window }));
+        return this.#pointing.ask(command, this.#scale, take);
+      }
+      this.#pointing?.withdraw(command.id);
+      c.withdraw(command.id);
+    }).catch(() => { this.#consent = null; if (command.type !== "consent-withdraw") answer(command.id, false, false); });
   }
 
   /** What a finger needs of the desktop (touch.ts, ADR 0168): null until one has pressed, or is the main pointer. A mouse never loads it. */
@@ -1085,7 +1099,7 @@ export class Desktop {
     // Keys the desktop keeps for itself: Ctrl-F2 closes the window with the keyboard, and
     // Shift-Ctrl-F12 shuts down. Escape puts a menu away. Ctrl-` (or Alt-`) is the window switcher.
     window.addEventListener("keydown", (event) => {
-      if (this.#asks?.keysIn(event)) return;
+      if (this.#asks?.keysIn(event) || this.#pointing?.keysIn(event)) return;
       // (Nor while the page's card covers the desktop: the chooser of suspended sessions, sessions.ts, has the keys.)
       if (document.body.dataset.view !== "desktop" || document.body.dataset.covered !== undefined) return;
       // The window switcher (Ctrl-`, or Alt-`): before anything else, and kept from every window, raw input's too.
@@ -1592,7 +1606,7 @@ export class Desktop {
         try { found = view?.find?.(command.text, command.matchCase, command.backwards, true) ?? false; } catch { /* nothing to search */ }
         return this.#send({ type: "document-found", request: command.request, found });
       }
-      case "consent-ask": case "consent-withdraw": return this.#consents(command);
+      case "consent-ask": case "consent-withdraw": case "consent-point": return this.#consents(command);
       case "open-url": return this.#openUrl(command.url, command.gesture);
       case "host-choose": return this.#host.choose(command.owner, command.what, command.gesture);
       case "download": return this.#host.download(command.token, command.gesture);

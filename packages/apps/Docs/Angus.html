@@ -17,10 +17,19 @@ things</a> when you ask. It can do nothing else, whatever it may say. <b>Its ans
 They charge your account for what you use. A subscription to a chat website is usually not the same thing as credit for a key.</li>
 <li><b>Another compatible address</b>: any server that takes OpenAI's format, one on your own computer too (below).</li>
 <li><b>The model inside OSSys</b>: free, private and small. It is the one <a href="Ask.html">ask</a> uses, and Angus asks before it
-downloads it (1.02 GB, once). It needs 1.5 to 2 GB of free memory while the window is open, and is slower.</li>
+downloads it. There are <a href="#inside">two to choose from</a>. It is slower than the others.</li>
 </ul>
 <p>Paste the key, press <b>List models</b> and choose one (or type a model's name), then <b>Test</b>, which asks one very short
 question. If a company's list is long, type part of a name in Model first.</p>
+
+<h2 id="inside">The two models inside OSSys</h2>
+<p>Choose one in Configure &#9656; Angus. <code>ask</code> uses the same one. Both are made by IBM, under the Apache-2.0 licence, which lets anyone use them for anything.</p>
+<ul>
+<li><b>Granite 4.0 1B</b>: 1.02 GB to download, 1.5 to 2 GB of free memory while Angus's window is open. The quicker. Good for short questions and for rewording or summing up
+a text; it often gets sums, dates and reasoning wrong.</li>
+<li><b>Granite 4.1 3B</b>: 2.1 GB to download, 2.5 to 3 GB of free memory. Better at sums, dates and reasoning, and about half as fast. It can still be wrong. A phone rarely has the memory for it.</li>
+</ul>
+<p>You can have both here and change between them. <b>Delete downloads</b> deletes what is here; so does logging out. There is none larger, because a program in a browser has at most 4 GB of memory.</p>
 
 <h2 id="speed">How fast the model inside OSSys is</h2>
 <p>At your first question Angus times the model on your computer, usually in under half a minute: by the processor, and by the graphics card if programs may use it. It then uses the better one. Nothing of this is sent
@@ -53,10 +62,20 @@ an ordinary file is not noticed: look before you show it.</li>
 What you showed stays in the conversation, is sent again with each later question in it, and is kept in the conversation's file until you
 delete the conversation.</p>
 
+<h2 id="window">Showing it a window</h2>
+<p>Press <b>Show a window...</b> and then press the window, or choose it from the list. With an online model you can also ask "what does this window say?", and OSSys asks you to
+point. You choose the window; Angus cannot, and it learns nothing of the others.</p>
+<ul>
+<li>OSSys then shows you <b>all the text</b> it would give. Read it to the end: only then can you say yes.</li>
+<li>Of a Terminal, it is the end of what is there, up to 40,000 characters. Of a form, its labels and what is filled in.</li>
+<li><b>Never</b>: a window with a password or key field, OSSys's own questions, a window of Angus's. A password printed in a Terminal is not noticed: look before you say yes.</li>
+<li>Programs that draw their own windows (games, Geany, GIMP, LibreOffice, WebDog) and pages of other websites cannot be read. Copy the words and paste them.</li>
+</ul>
+
 <h2 id="do">What it can do</h2>
 <p>With OpenAI, Anthropic, OpenRouter or another compatible address, and a model that can use tools, Angus can do these when you ask:</p>
 <ul>
-<li><b>Look at your windows</b>: their titles, kinds and workspaces, and the names of the programs running. Never what is in a window.</li>
+<li><b>Look at your windows</b>: their titles, kinds and workspaces, and the names of the programs running. Not what is in them.</li>
 <li><b>Arrange them</b>: bring to the front, iconise, restore, move to another workspace, or show another workspace. <b>Undo
 arrangement</b>, under the answer, puts them back.</li>
 <li><b>Put two, three or four windows side by side</b>, or one above the other, in halves and quarters of the desktop. Angus's own window stays in front. On a phone each
@@ -67,11 +86,22 @@ Mechanism, Paint, Patience, Player, Puzzle, ResEd, SciCalc, Scrapyard, Scribble 
 program for it. Angus is not given what is in it.</li>
 </ul>
 <p>These need your yes first: <b>reading</b> a file you did not show it or the names in a folder, <b>closing</b> a window, opening <b>any other
-application</b>, a program in your own files, any other kind of file or a web address, showing a folder, and <a href="#change"><b>changing</b> a
+application</b>, a program in your own files, any other kind of file or a web address, showing a folder, <a href="#page"><b>reading a web page</b></a>, and <a href="#change"><b>changing</b> a
 file or a setting</a>, and <a href="#command"><b>running a command</b></a>. Anything else it may try is refused, and the
 conversation says so. It moves and opens
 windows only while you wait for its answer with its window in front and nothing written in the field, so that it does not take the
 keyboard from you. <b>Stop</b>, or Escape with nothing written in the field, ends everything.</p>
+<h2 id="page">Reading a web page</h2>
+<p>Angus can read the words of a page on the web. OSSys always asks first, and shows the whole address.</p>
+<ul>
+<li><b>Look at all of the address.</b> Every word of it is sent to that website. A page or file that Angus has read may have told it to put something of yours into an address. If you see words of yours
+there, or a long run of letters you cannot explain, say no.</li>
+<li>The page is fetched as by nobody signed in: without your cookies, so not your mail or your bank.</li>
+<li>If the address leads to another website, Angus must ask again.</li>
+<li>Only the open web: never this computer, or others on your own network.</li>
+<li>Text only, 20,000 characters at most. A page that makes its words by a program may come out empty.</li>
+<li>It needs the relay helper, or the site's relay (Configure &#9656; Network).</li>
+</ul>
 <h2 id="plan">Longer requests</h2>
 <p>When what you ask takes several steps, Angus shows its plan first: a short list, ticked off as it goes, with the step it is at in bold. What it does is listed under each step.</p>
 <ul>

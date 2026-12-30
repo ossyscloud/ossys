@@ -66,7 +66,7 @@ class Work(threading.Thread):
         self.app, self.talk, self.model, self.fetch, self.budget = app, talk, model, fetch, budget
         self.text, self.halt, self.over, self.note, self.fresh, self.begun, self.asked = "", threading.Event(), False, "", False, time.monotonic(), 0
         self.actions = actions.Actions(app.desk, app.record, app.mine, app.choices, self.halt.is_set, model.who, kept=app.kept,
-                                       allowed_in=app.allowed_in(talk), seen={f["path"]: f["cut"] for m in talk.messages for f in m.get("files") or ()},
+                                       allowed_in=app.allowed_in(talk), seen={f["path"]: f["cut"] for m in talk.messages for f in m.get("files") or () if f["path"]},
                                        changed=self.moved, waiting=self.waits) if isinstance(model, a.Provider) else None
 
     def did(self):
@@ -101,7 +101,7 @@ class Work(threading.Thread):
         try:
             if self.fetch:
                 try:
-                    localmodel.download(lambda n: self.tell(f"Downloading the model: {n}% of 1.02 GB"), self.halt.is_set)
+                    localmodel.download(self.fetch, lambda n: self.tell(f"Downloading the model: {n}% of {self.fetch.gb}"), self.halt.is_set)
                 except OSError as e:
                     raise a.Stopped if self.halt.is_set() else a.Failure(f"The model could not be downloaded: {e.strerror or e}. What came was deleted.") from None
             local = isinstance(self.model, a.Inside)
@@ -189,6 +189,7 @@ class Main(Window):
             {"kind": "field", "name": "message", "label": "", "value": self.typed, "options": ["focus"]},
             {"kind": "button", "name": "stop" if self.answering else "send", "label": "Stop" if self.answering else "Send"},
             {"kind": "button", "name": "show", "label": "Show a file..."},
+            {"kind": "button", "name": "window", "label": "Show a window..."},
             {"kind": "button", "name": "new", "label": "New"},
             {"kind": "button", "name": "talks", "label": "Conversations"}])
 
@@ -212,7 +213,7 @@ class Main(Window):
             setup = f" &nbsp; {self.href('Configure...', app.configure)}" if why and why.setup else ""
             parts.append(f"<p><i>{esc(why) if why else 'This was not answered.'}</i></p><p>{again}{setup}</p>")
         for n, f in enumerate(app.showing):
-            see = self.href("See it", lambda f=f: app.see("Goes with your next message", [(f["path"], f["text"])]))
+            see = self.href("See it", lambda f=f: app.see("Goes with your next message", [(a.named(f), f["text"])]))
             out = self.href("Take it out", lambda n=n: app.take_out(n))
             parts.append(f"<p><small>Goes with your next message{esc(app.to_whom())}: {esc(actions.file_words(f))} &nbsp; {see} &nbsp; {out}</small></p>")
         for folder, minutes, uses in app.allowed_in(talk).now():
@@ -244,8 +245,8 @@ class Main(Window):
             may = "This model holds a conversation and nothing more: it sees a file only if you show it one, and cannot do anything on your computer."
         else:
             may = ("Angus can look at the list of your windows, arrange them, and open applications and documents, when you ask. It reads or changes a file, "
-                   "changes a setting or runs a command, only if you say yes when OSSys asks (or show it the file), and sees nothing of what is in your windows. Each thing it does is a line here: press the line to see exactly what was sent.")
-        return ("<h2>Angus</h2><p>Write in the field along the top and press Return. To show it a file, drop it on this window, press Show a file, or type its path.</p>"
+                   "changes a setting or runs a command, only if you say yes when OSSys asks (or show it the file), and is given what is in a window only if you point at it. Each thing it does is a line here: press the line to see exactly what was sent.")
+        return ("<h2>Angus</h2><p>Write in the field along the top and press Return. To show it a file, drop it on this window, press Show a file, or type its path. Show a window gives it the text of one you point at.</p>"
                 f"<p>{may} {esc(app.where())} What it says may be wrong.</p><p>{self.href('Help', app.help)}</p>")
 
     def done(self, did, undo=None, steps=()):
@@ -368,7 +369,7 @@ class Angus:
         self.talk, self.why, self.boxes, self.done = self.history.new(), {}, {}, queue.SimpleQueue()
         self.woken, self.shown, self.last = False, 0, 0
         self.desk, self.record = actions.Desk(), record.Record(self.asker)
-        self.recorded, self.cleared = None, False
+        self.recorded, self.cleared, self.windows = None, False, queue.SimpleQueue()
         self.showing, self.choosing, self.sheets, self.undos, self.agreed = [], None, {}, {}, set()
         self.kept, self.allowed, self.changed = changes.Kept(), {}, None
         self.kept.room(0)     # (those past their days go, though nothing is changed today)
@@ -424,6 +425,42 @@ class Angus:
         if refused:
             self.box("Not read:\n\n" + "\n\n".join(refused[:6]))
 
+    def show_window(self):
+        """The user is to point at a window, in the page's own way: what they let be given goes with the next message, as a file does."""
+        self.show()
+        self.look()
+        if self.settings["provider"] == "none":
+            return self.box("Angus is off: choose the model that answers in Configure.", "Configure", self.configure)
+        most = min(self.room(), actions.POINTED_MOST)
+        if len(self.showing) >= actions.FILES_MOST or most < 200:
+            return self.box("There is no room left for it with this message.")
+        to = self.giving()
+
+        def ask():
+            try:
+                w = actions.point_page(to, most).answer()
+                said = (to, w and actions.window_shown(w, self.choices().get("window-titles") is True), "")
+            except actions.Refused as e:
+                said = (to, None, str(e))
+            except (ossys.Error, ossys.CallError, LookupError) as e:
+                said = (to, None, f"You could not be asked for a window ({getattr(e, 'code', None) or type(e).__name__}).")
+            self.windows.put(said)
+            self.wake()
+        threading.Thread(target=ask, daemon=True).start()
+
+    def giving(self):
+        """Who is given what the user shows, as the page says it."""
+        return "the model inside OSSys, which sends it nowhere" if self.settings["provider"] == "inside" else a.Provider(None, self.settings).who
+
+    def window_given(self, to, f, why):
+        if f:
+            self.showing.append({**f, "to": to})
+            self.show()
+            self.main.follow = True
+            self.main.render("#end")
+        elif why:
+            self.box(why)
+
     def choose(self):
         """The system's file chooser. What is chosen comes as a file-chosen event."""
         if self.choosing is None:
@@ -472,17 +509,22 @@ class Angus:
 
     def send(self, text, pasted=True):
         if self.work or not text.strip():
-            return self.showing and not self.work and self.box("Write what Angus is to do with the file, then press Send.")
+            return self.showing and not self.work and self.box("Write what Angus is to do with what you show it, then press Send.")
         self.look()
         if self.settings["provider"] == "none":
             return self.box("Angus is off: choose the model that answers in Configure.", "Configure", self.configure)
+        if other := [f for f in self.showing if f.get("to", self.giving()) != self.giving()]:
+            # (What was agreed to was that one is given it, and no other.)
+            self.showing = [f for f in self.showing if f not in other]
+            self.main.render()
+            return self.box(f"You let {other[0]['to']} be given the text of a window, and another model answers now, so it was taken out. Show the window again if this one may have it.")
         if self.ready(lambda: self.send(text, pasted)):
             files, notes = self.typed(text.strip(), pasted)
-            files = [*self.showing, *files]
+            files = [*({k: v for k, v in f.items() if k != "to"} for f in self.showing), *files]
             who = a.Provider(None, self.settings).who if self.settings["provider"] != "inside" else a.Inside.who
             try:
                 for f in files:
-                    self.record.write("shown", a.one_line(f["path"], 1000), f"{f['size']:,} bytes, {f['chars']:,} characters given to {who}")
+                    self.record.write("shown", a.one_line(f["path"], 1000) or f"a window of {f['program']}", f"{f['size']:,} bytes, {f['chars']:,} characters given to {who}")
                 self.talk.add("user", text.strip(), **{k: v for k, v in (("files", files), ("notes", notes)) if v})
             except OSError as e:
                 return self.box(f"The conversation could not be kept, so nothing was sent: {e.strerror or e}.")
@@ -501,16 +543,17 @@ class Angus:
             def agree(key=(self.talk.name, who)):
                 self.agreed.add(key)
                 go()
-            self.box(f"This conversation holds what you showed to another model ({a.one_line(had[0]['files'][0]['path'], 200)}). To go on with it sends all of it to {who}. "
+            self.box(f"This conversation holds what you showed to another model ({a.one_line(a.named(had[0]['files'][0]), 200)}). To go on with it sends all of it to {who}. "
                      "New begins a conversation without it.", f"Send to {who}"[:40], agree)
             return False
         if self.settings["provider"] == "inside":
-            if os.path.exists(localmodel.PATH) or self.fetch:
+            wanted = localmodel.chosen()
+            if wanted.here() or self.fetch is wanted:
                 return True
-            facts = "\n".join(f"{name}: {what}" for name, what in localmodel.FACTS)
+            facts = "\n".join(f"{name}: {what}" for name, what in wanted.facts)
 
             def yes():
-                self.fetch = True
+                self.fetch = wanted
                 go()
             self.box(f"The model inside OSSys is not here yet.\n\n{facts}\n\nDownload it now?", "Download", yes)
             return False
@@ -520,7 +563,21 @@ class Angus:
             return False
         return True
 
-    fetch = False
+    fetch = None     # the model inside OSSys the user has said may be downloaded, until it is
+
+    def within(self):
+        """The model inside OSSys, the one chosen now: another held in memory is ended. (Not while it answers.)"""
+        path = localmodel.chosen().path
+        if self.inside and self.inside.path != path:
+            self.inside.close()
+            self.inside = None
+        self.inside = self.inside or a.Inside(path)
+        return self.inside
+
+    def lacking(self):
+        """The model to download first, None if it is here. (The answer to the question is used up.)"""
+        fetch, self.fetch = self.fetch, None
+        return fetch if fetch and not fetch.here() else None
 
     def ask(self, ready=False):
         """Asks for an answer to the conversation's last message."""
@@ -533,8 +590,7 @@ class Angus:
             if not self.ready(self.ask):
                 return
         if self.settings["provider"] == "inside":
-            self.inside = self.inside or a.Inside(localmodel.PATH)
-            model = self.inside
+            model = self.within()
         else:
             model = a.Provider(self.asker, self.settings)
         self.why.pop(self.talk.name, None)
@@ -543,8 +599,7 @@ class Angus:
             self.talk.asking(model.who)
         except OSError as e:
             return self.box(f"The conversation could not be kept, so nothing was sent: {e.strerror or e}.")
-        self.work, self.fetch, fetch = Work(self, self.talk, model, self.fetch, max(0, limit - self.used.today()) if limit else None), False, self.fetch
-        self.work.fetch = fetch and not os.path.exists(localmodel.PATH)
+        self.work = Work(self, self.talk, model, self.lacking(), max(0, limit - self.used.today()) if limit else None)
         self.work.note = "Asking..."
         self.work.start()
         self.main.follow = True
@@ -560,8 +615,7 @@ class Angus:
             return self.box("Angus is busy. Test the speed when it has finished, or press Stop first.")
         if not self.ready(self.test):
             return
-        self.inside = self.inside or a.Inside(localmodel.PATH)
-        self.work, self.fetch = Test(self, self.history.new(), self.inside, not os.path.exists(localmodel.PATH)), False
+        self.work = Test(self, self.history.new(), self.within(), self.lacking())
         self.work.note = "Testing..."
         self.work.start()
         self.main.render()
@@ -731,6 +785,8 @@ class Angus:
     def drain(self):
         while not self.done.empty():
             self.finish(*self.done.get())
+        while not self.windows.empty():
+            self.window_given(*self.windows.get())
         if self.cleared:
             self.cleared = False
             if self.recorded:
@@ -875,7 +931,7 @@ class Angus:
             else:
                 self.send(text, self.pasted())
         else:
-            {"stop": self.stop, "new": self.new, "talks": self.show_talks, "show": self.choose}.get(name, lambda: None)()
+            {"stop": self.stop, "new": self.new, "talks": self.show_talks, "show": self.choose, "window": self.show_window}.get(name, lambda: None)()
 
     def handle(self, event):
         kind, target = event["kind"], event["target"]
@@ -883,7 +939,7 @@ class Angus:
         if e is None:
             return
         if e.name:
-            do = {"main": self.show, "new": self.new, "talks": self.show_talks, "show": self.choose, "record": self.open_record, "changes": self.show_changes, "test": self.test, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
+            do = {"main": self.show, "new": self.new, "talks": self.show_talks, "show": self.choose, "window": self.show_window, "record": self.open_record, "changes": self.show_changes, "test": self.test, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
             return do and do()
         win = next((w for w in (self.main, self.talks, self.changed, self.recorded) if w and w.id == target), None)
         if kind == "file-offered":

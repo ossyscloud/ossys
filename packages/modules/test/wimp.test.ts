@@ -343,7 +343,7 @@ describe("Wimp", () => {
 
   it("asks a question for !Angus alone, one at a time, and says no for one taken back; says whether a field's text was pasted (ADR 0171)", async () => {
     await expect(client.lookupAsync("ossys:desktop/consent@0.3")).rejects.toThrow();
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.4.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.5.0"]!;
     const as = { id: 890, kind: "process", name: "Angus", onInterrupt: () => () => {} }, details = [{ name: "address", value: "https://a.example/" }];
     type Question = { ok: true; value: { answer(): Promise<{ yes: boolean }>; withdraw(): void; drop(): void } };
     const ask = async () => await api.ask!("open-address", details, false, as) as Question;
@@ -366,6 +366,19 @@ describe("Wimp", () => {
       expect(sent().at(-1)).toMatchObject({ kind: "clear-record", details: [], task });
       q.value.withdraw();
     }
+    // Pointed at: the asker names no window, its own are left out, and only what the page gives for this asking comes back (ADR 0176).
+    type Pointed = { ok: true; value: { answer(): Promise<unknown>; withdraw(): void } };
+    const point = async () => await api.point!("the provider", 900, as) as Pointed, window = { title: "Notes", program: "Edit", text: "milk", cut: false };
+    const pointed = await point(), at = sent().at(-1)!;
+    expect(at).toMatchObject({ type: "consent-point", to: "the provider", most: 900, own: [] });
+    expect(await ask()).toMatchObject({ ok: false });
+    user({ type: "consent-window", id: 999, window });
+    user({ type: "consent-window", id: at.id, window });
+    expect(await pointed.value.answer()).toEqual(window);
+    const none = await point();
+    none.value.withdraw();
+    user({ type: "consent-window", id: sent().at(-1)!.id, window });
+    expect(await none.value.answer()).toBeUndefined();
     // The room is the page's to say; a window that is not listed is not placed.
     const list = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/windows@0.2.0"]!;
     const room = list.room!();
