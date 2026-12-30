@@ -1,7 +1,11 @@
-OSSys's three changes to llama.cpp 1.2.0 (MIT, as the rest):
+OSSys's changes to llama.cpp 1.2.0 (MIT, as the rest):
 - a failed assertion starts no debugger (it forked to do so, which a program with threads and C++ exceptions cannot);
 - PATH_MAX comes from the C library's limits.h: there are no Linux kernel headers;
-- the WebGPU back end leaves out what only Dawn has beyond the standard webgpu.h, as it does for browsers and WASI.
+- the WebGPU back end leaves out what only Dawn has beyond the standard webgpu.h, as it does for browsers and WASI;
+- the processor's memory is taken in pieces of 1.5 GiB at most, so that a model over 2 GiB can be read;
+- llama-completion passes --reasoning and --chat-template-kwargs to the model's template, and a system message with the question,
+  not first alone, which some templates refuse;
+- "larger than 4 GiB" is not nothing on a 32-bit computer: every table marked for reading as it is wanted was, which needs mmap.
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
 @@ -81,7 +81,11 @@
@@ -84,3 +88,83 @@ OSSys's three changes to llama.cpp 1.2.0 (MIT, as the rest):
 On branch main
 Your branch is ahead of 'a/main' by 24 commits.
   (use "git push" to publish your local commits)
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -3195,6 +3195,11 @@
+     GGML_UNUSED(buft);
+ }
+ 
++// OSSys: no larger piece of memory at once: malloc gives none of 2 GiB, and a model may be larger.
++static size_t ggml_backend_cpu_buffer_type_get_max_size(ggml_backend_buffer_type_t) {
++    return 0x60000000;
++}
++
+ ggml_backend_buffer_type_t ggml_backend_cpu_buffer_type(void) {
+     static struct ggml_backend_buffer_type ggml_backend_cpu_buffer_type = {
+         /* .iface   = */ {
+@@ -3202,7 +3207,7 @@
+             /* .alloc_buffer        = */ ggml_backend_cpu_buffer_type_alloc_buffer,
+             /* .alloc_buffer_n      = */ NULL,
+             /* .get_alignment       = */ ggml_backend_cpu_buffer_type_get_alignment,
+-            /* .get_max_size        = */ NULL, // defaults to SIZE_MAX
++            /* .get_max_size        = */ ggml_backend_cpu_buffer_type_get_max_size,
+             /* .get_alloc_size      = */ NULL, // defaults to ggml_nbytes
+             /* .get_alloc_size_n    = */ NULL,
+             /* .is_host             = */ ggml_backend_cpu_buffer_type_is_host,
+--- a/ggml/src/ggml-cpu/repack.cpp
++++ b/ggml/src/ggml-cpu/repack.cpp
+@@ -5264,7 +5264,7 @@
+                            /* .alloc_buffer         = */ ggml_backend_cpu_repack_buffer_type_alloc_buffer,
+                            /* .alloc_buffer_n       = */ nullptr,
+                            /* .get_alignment        = */ ggml_backend_cpu_repack_buffer_type_get_alignment,
+-                           /* .get_max_size         = */ nullptr,  // defaults to SIZE_MAX
++                           /* .get_max_size         = */ [](ggml_backend_buffer_type_t) -> size_t { return 0x60000000; },  // OSSys: as the processor's own
+                            /* .get_alloc_size       = */ nullptr,  // defaults to ggml_nbytes
+                            /* .get_alloc_size_n     = */ NULL,
+                            /* .is_host              = */ nullptr,
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -1190,7 +1190,7 @@
+     }
+ 
+     // do not lazy-read small tensors, it has significant overhead and is not worth it
+-    constexpr size_t auto_min_size = 4ull * 1024 * 1024 * 1024;
++    constexpr uint64_t auto_min_size = 4ull * 1024 * 1024 * 1024;
+     if (mode != LLAMA_LAZY_MODE_ON && ggml_nbytes(t) <= auto_min_size) {
+         return false;
+     }
+--- a/tools/completion/completion.cpp
++++ b/tools/completion/completion.cpp
+@@ -249,13 +249,18 @@
+     {
+         if (params.conversation_mode && params.enable_chat_template) {
+             if (!params.system_prompt.empty()) {
+-                // format the system prompt (will use template default if empty)
+-                chat_add_and_format("system", params.system_prompt);
++                // OSSys: put in the template with the question, below: alone it is refused by some models' (Qwen3.5's)
++                common_chat_msg first;
++                first.role = "system";
++                first.content = params.system_prompt;
++                chat_msgs.push_back(first);
+             }
+ 
+             if (!params.prompt.empty()) {
+-                // format and append the user prompt
+-                chat_add_and_format("user", params.prompt);
++                common_chat_msg next;
++                next.role = "user";
++                next.content = params.prompt;
++                chat_msgs.push_back(next);
+             } else {
+                 waiting_for_first_input = true;
+             }
+@@ -263,6 +268,9 @@
+             if (!params.system_prompt.empty() || !params.prompt.empty()) {
+                 common_chat_templates_inputs inputs;
+                 inputs.use_jinja = g_params->use_jinja;
++                // OSSys: --reasoning and --chat-template-kwargs reach the template.
++                inputs.enable_thinking = g_params->enable_reasoning != 0;
++                inputs.chat_template_kwargs = g_params->default_template_kwargs;
+                 inputs.messages = chat_msgs;
+                 inputs.add_generation_prompt = !params.prompt.empty();
+                 inputs.force_pure_content = params.force_pure_content_parser;

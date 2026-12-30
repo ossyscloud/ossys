@@ -851,15 +851,15 @@ test("The model inside OSSys is timed at the first question, by the processor an
     await expect(page.locator('.entry[data-text="Test the speed..."]')).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // The larger model: chosen in Configure, and asked about before it is downloaded; the other is what answers again once it is chosen.
+    // Another model: chosen in Configure, and asked about before it is downloaded; the other is what answers again once it is chosen.
     await front(form);
-    await form.locator('select[data-name="local"]').selectOption("Granite 4.1 3B (2.1 GB)");
-    await expect(form).toContainText("2.5 to 3 GB of free memory");
+    await form.locator('select[data-name="local"]').selectOption("Qwen3.5 2B (1.28 GB)");
+    await expect(form).toContainText(/made by Alibaba's Qwen team; the file converted by Unsloth[^]*Apache-2\.0[^]*1\.7 to 2 GB of free memory/);
     await expect(form).toContainText("How fast it is here is tested at your first question");
-    await shot("model-larger");
+    await shot("model-another");
     await ask("And now?");
     const box = page.locator('.window[data-kind="box"]', { hasText: "is not here yet" });
-    await expect(box).toContainText(/Granite 4\.1 3B[^]*Apache-2\.0[^]*2\.1 GB to download/, { timeout: 30_000 });
+    await expect(box).toContainText(/Qwen3\.5 2B[^]*Unsloth[^]*Apache-2\.0[^]*1\.28 GB to download/, { timeout: 30_000 });
     await shot("model-download");
     await box.locator("button", { hasText: "Cancel" }).click();
     await front(form);

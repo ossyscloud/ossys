@@ -27,12 +27,14 @@ Not yet released. This section is not shown on the public page.
 - Configure's System window is narrower, like the others.
 - Configure ▸ Angus on a Windows computer says how to have the browser use a faster graphics card, if there is one.
 - WebDog: pressing a video on YouTube, in search results or beside another video, opens it. YouTube still refuses some, music above all, where it does not allow them to be played outside its own site. Presses on other sites that lay something see-through over their links work too.
-
 - Angus asks less. In Configure ▸ Angus ▸ What it may do, each kind of action is now Don't ask, Ask once or Ask every time. With Ask once, your yes counts until Angus quits, for what the question says: a folder and those in it, one website, one application. Angus's window lists what you agreed to, and you can take it back. What you had unticked stays Don't ask; what was ticked is now as shipped.
 - OSSys's questions about Angus always have the buttons No and Yes.
 - Angus's field to write in is at the bottom of its window, as wide as the window, and holds several lines (Shift and Return begin a new one).
 - Closing Angus's window no longer stops what it is doing: its icon shows how far it is, and Stop is in the icon's menu.
 - A suspended session comes back whole even if some of its programs were started before your home folder was connected. If a program still cannot carry on, or a file cannot be put back, you are told, and the suspended session is kept.
+- Five more models for `ask` and Angus to use inside OSSys: Qwen3.5 2B and 4B, MiniCPM5 2B, Gemma 4 E2B and Ministral 3 3B. Choose one in Configure's Angus, which says who made each, what it takes and what it is good for. The one you have unless you choose is as before.
+- Before a model is downloaded, OSSys says so if this browser will not give it the memory.
+- The test of the graphics card compares more of a model's words before the card is trusted with it.
 
 ## 1.6 (30 December 2026)
 

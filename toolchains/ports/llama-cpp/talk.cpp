@@ -8,22 +8,27 @@
 //
 // Standard input: a line of JSON for each question, the whole conversation, {"messages": [{"role", "content"}, ...]}.
 // What of it is the same as last time is not read again. With "begun": "..." the answer goes on from there.
-// {"measure": {"text", "question", "tokens", "seconds"}}: how fast it is here. It reads the text, no more than so many tokens or
-// seconds, then the question, and writes sixteen tokens. Standard output, a line of JSON each:
+// {"measure": {"text", "question", "tokens", "seconds", "follow"}}: how fast it is here. It reads the text, no more than so many
+// tokens or seconds, then the question, and writes up to 64 tokens. With "follow" (the "wrote" of the other of processor and
+// card) it is given those tokens in place of its own, and says of each by how much another had the better score with it.
+// The conversation is put as the model's own template has it, told not to think first. Standard output, a line of JSON each:
 //   {"ready": true, "context": n}             once the model is in memory
 //   {"text": "..."}                           a piece of the answer
 //   {"done": "stop" | "length" | "stopped", "in": n, "out": n}   the end: its own, no more room, or a line came
 //   {"error": "too-long", "tokens": n, "context": n}             the conversation leaves no room for an answer
-//   {"measured": {"tokens": n, "read": a second, "write": a second, "first": seconds, "words": "..."}}   ("first": the first
-//                                             piece, read once before, uncounted: a card's programs are made then)
+//   {"measured": {"tokens": n, "read": a second, "write": a second, "first": seconds, "words": "...",
+//                 "wrote": [token, ...], "gaps": [score, ...]}}   ("first": the first piece, read once before, uncounted: a card's programs are
+//                                             made then; "gaps": 0 where its own choice was the same)
 //   {"error": "..."}
 // A line that comes during an answer stops it; one with no messages does nothing else. The end of the input ends the program.
+#include "chat.h"
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 #include "llama.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -36,6 +41,8 @@ using json = nlohmann::ordered_json;
 
 // Room kept for an answer.
 static const int ANSWER = 512;
+// Tokens written to be timed, and compared with the other's: the first so many one at a time, as in an answer.
+static const int WRITTEN = 64, SINGLY = 16;
 
 static void say(const json & j) {
     std::string line = j.dump(-1, ' ', false, json::error_handler_t::replace);
@@ -111,31 +118,44 @@ int main(int argc, char ** argv) {
 
     // The tokens whose state the context holds.
     std::vector<llama_token> held;
-    auto feed = [&](const llama_token * t, int n) {
+    auto feed = [&](const llama_token * t, int n, bool all = false) {
         llama_batch_ext_clear(batch);
         for (int i = 0; i < n; i++) {
             int32_t at = llama_batch_ext_add_token(batch, 0, t[i]);
             llama_pos pos = (llama_pos) held.size() + i;
             llama_batch_ext_set_pos(batch, at, &pos);
         }
-        llama_batch_ext_set_output_logits(batch, n - 1, true);
+        for (int i = all ? 0 : n - 1; i < n; i++) llama_batch_ext_set_output_logits(batch, i, true);
         if (llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) return false;
         held.insert(held.end(), t, t + n);
         return true;
     };
 
+    // (A model without a template is spoken to in ChatML, the commonest.)
+    common_chat_templates_ptr templates;
+    try {
+        templates = common_chat_templates_init(model, "");
+    } catch (const std::exception & e) {
+        say({{"error", std::string("the model's template could not be read: ") + e.what()}});
+        return 1;
+    }
     using Said = std::vector<std::pair<std::string, std::string>>;
     // The conversation as the model is to have it, ending where its answer begins; "" if it cannot be put so.
     auto prompt_of = [&](const Said & said) {
-        std::vector<llama_chat_message> chat;
-        for (const auto & m : said) chat.push_back({ m.first.c_str(), m.second.c_str() });
-        // (A model whose template the library does not know is spoken to in ChatML, the commonest.)
-        const char * tmpl = llama_model_chat_template(model, nullptr);
-        int n = tmpl ? llama_chat_apply_template(tmpl, chat.data(), chat.size(), true, nullptr, 0) : -1;
-        if (n < 0) n = llama_chat_apply_template(tmpl = "chatml", chat.data(), chat.size(), true, nullptr, 0);
-        std::string prompt((size_t) std::max(n, 0) + 1, 0);
-        if (n > 0) llama_chat_apply_template(tmpl, chat.data(), chat.size(), true, prompt.data(), n + 1);
-        prompt.resize((size_t) std::max(n, 0));
+        common_chat_templates_inputs in;
+        in.enable_thinking = false;
+        for (const auto & m : said) {
+            common_chat_msg one;
+            one.role = m.first;
+            one.content = m.second;
+            in.messages.push_back(one);
+        }
+        std::string prompt;
+        try {
+            prompt = common_chat_templates_apply(templates.get(), in).prompt.str();
+        } catch (const std::exception & e) {
+            fprintf(stderr, "the model's template: %s\n", e.what());
+        }
         return prompt;
     };
     auto tokens_of = [&](const std::string & text, bool start) {
@@ -155,6 +175,7 @@ int main(int argc, char ** argv) {
         return std::string(buf, (size_t) std::max(got, 0));
     };
 
+    std::vector<llama_token_data> choices;
     auto measure = [&](const json & j) {
         auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
         auto clear = [&] { llama_memory_seq_rm(llama_get_memory(ctx), 0, -1, -1); held.clear(); };
@@ -164,7 +185,9 @@ int main(int argc, char ** argv) {
         size_t cut = whole_prompt.rfind(question);
         if (question.empty() || cut == std::string::npos) { say({{"error", "not a question"}}); return; }
         auto text = tokens_of(whole_prompt.substr(0, cut), true), tail = tokens_of(whole_prompt.substr(cut), false);
-        int n = std::min<int>((int) text.size(), n_ctx - (int) tail.size() - 32), given = j.value("tokens", 0);
+        int n = std::min<int>((int) text.size(), n_ctx - (int) tail.size() - WRITTEN), given = j.value("tokens", 0);
+        const std::vector<llama_token> follow = j.value("follow", std::vector<llama_token>());
+        for (llama_token t : follow) if (t < 0 || t >= llama_vocab_n_tokens(vocab)) { say({{"error", "not a question"}}); return; }
         if (given > 0) n = std::min(n, given);
         // (Clears what was held, and leaves nothing behind.)
         clear();
@@ -176,7 +199,7 @@ int main(int argc, char ** argv) {
         clear();
         int read = 0;
         for (from = now(); read < n && (read == 0 || now() - from < most); llama_synchronize(ctx)) {
-                int some = std::min(step, n - read);
+            int some = std::min(step, n - read);
             if (!feed(text.data() + read, some)) return failed();
             read += some;
         }
@@ -185,18 +208,54 @@ int main(int argc, char ** argv) {
         llama_synchronize(ctx);
         llama_sampler_reset(sampler);
         std::string words;
-        int wrote = 0;
-        for (from = now(); wrote < 16 && (wrote < 2 || now() - from < most / 2); wrote++) {
-                llama_token t = llama_sampler_sample(sampler, ctx, -1);
-            // (An answer already over is gone on with: it is the time that counts, and the words are the same or not.)
-            if (llama_vocab_is_eog(vocab, t)) words += " .";
-            else words += piece_of(t);
+        std::vector<llama_token> wrote;
+        std::vector<double> gaps;
+        // The likeliest token by the scores at `at`, as in an answer; what follows it is `forced`, if that is a token.
+        auto choose = [&](int at, llama_token forced) {
+            const float * scores = llama_get_logits_ith(ctx, at);
+            const int size = llama_vocab_n_tokens(vocab);
+            choices.resize((size_t) size);
+            for (llama_token t = 0; t < size; t++) choices[(size_t) t] = { t, scores[t], 0.0f };
+            llama_token_data_array list = { choices.data(), choices.size(), -1, false };
+            // (The scores with what the sampler does to those just used; it may reorder them.)
+            llama_sampler_apply(sampler, &list);
+            llama_token own = list.selected >= 0 ? list.data[list.selected].id : 0, next = forced >= 0 ? forced : own;
+            float best = 0, given = 0;
+            for (size_t i = 0; i < list.size; i++) {
+                if (list.data[i].id == own) best = list.data[i].logit;
+                if (list.data[i].id == next) given = list.data[i].logit;
+            }
+            // (Scores that are no numbers, of a card that spoils them, are as far off as can be.)
+            const double gap = own == next ? 0.0 : (double) best - (double) given;
+            gaps.push_back(std::isfinite(best) && gap >= 0 && gap < 1000 ? std::round(gap * 100) / 100 : 1000.0);
+            llama_sampler_accept(sampler, next);
+            wrote.push_back(next);
+            words += piece_of(next);
+            return next;
+        };
+        // (The processor's own answer ends where it ends, or the time does; but two tokens at least are timed.)
+        const size_t most_wrote = follow.empty() ? WRITTEN : std::min<size_t>(follow.size(), SINGLY);
+        for (from = now(); wrote.size() < most_wrote && (wrote.size() < 2 || now() - from < most); ) {
+            llama_token t = choose(-1, follow.empty() ? -1 : follow[wrote.size()]);
             if (!feed(&t, 1)) return failed();
             llama_synchronize(ctx);
+            if (follow.empty() && llama_vocab_is_eog(vocab, t) && wrote.size() >= 2) break;
         }
+        const int timed = (int) wrote.size();
         const double writing = now() - from;
+        // The rest of what is followed is read at once: the choice after each token of it is what is looked at.
+        if (wrote.size() < follow.size()) {
+            const std::vector<llama_token> rest(follow.begin() + (long) wrote.size(), follow.end());
+            choose(-1, rest[0]);
+            for (size_t at = 0; at + 1 < rest.size(); ) {
+                const int some = std::min<int>(step, (int) (rest.size() - 1 - at));
+                if (!feed(rest.data() + at, some, true)) return failed();
+                for (int i = 0; i < some; i++) choose(i, rest[at + (size_t) i + 1]);
+                at += (size_t) some;
+            }
+        }
         clear();
-        say({{"measured", {{"tokens", read}, {"read", read / std::max(reading, 1e-6)}, {"write", wrote / std::max(writing, 1e-6)}, {"first", first}, {"words", words}}}});
+        say({{"measured", {{"tokens", read}, {"read", read / std::max(reading, 1e-6)}, {"write", timed / std::max(writing, 1e-6)}, {"first", first}, {"words", words}, {"wrote", wrote}, {"gaps", gaps}}}});
     };
 
     std::string line;
