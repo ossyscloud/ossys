@@ -116,16 +116,20 @@ def _sprites():
         _state["sprites"] = False
         try:
             source = cbook._get_data_path("images")
-            where = os.path.join("/tmp", f".ossys-mpl-{os.getuid()}")
-            os.makedirs(where, exist_ok=True)
+            # (In /run, which no confined program reaches: in /tmp one could put sprites of its own among them.)
+            where = f"/run/mpl-{os.urandom(8).hex()}"
+            os.mkdir(where, 0o700)
             for name in _PICTURES:
                 with open(os.path.join(source, name + ".svg"), "rb") as f:
                     data = f.read()
-                with open(os.path.join(where, f"mpl_{name}.svg"), "wb") as f:
+                with open(os.path.join(where, f"mpl_{name}.svg"), "xb") as f:
                     f.write(data)
             with open(os.devnull, "w") as null:
                 _state["sprites"] = ossys.lookup("ossys:kernel/modules@0.2").run_command(
                     f"iconsprites {where}", ossys.handle_of(null)) == 0
+            for name in _PICTURES:
+                os.unlink(os.path.join(where, f"mpl_{name}.svg"))
+            os.rmdir(where)
         except (OSError, LookupError, ossys.Error):
             pass
     return _state["sprites"]

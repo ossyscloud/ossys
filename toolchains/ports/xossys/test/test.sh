@@ -16,7 +16,7 @@ place() { xwininfo -name "$1" 2>/dev/null | sed -n 's/.*Absolute upper-left \([X
 
 # The server rooted, twm and an xterm, as a user would start them (rootless.sh tries the other way).
 XSTART_SERVER_ARGS="-screen 640x480" xstart -rooted xterm -geometry 50x8+10+300 -title term -e /bin/bash --norc > /tmp/xstart.out 2>&1 &
-retry 120 xdpyinfo -display :0 > /tmp/dpyinfo.txt && ok "xstart started the server, and xdpyinfo reached it" || { fail "the server did not start"; cat /tmp/xstart.out /tmp/Xossys.0.log; echo "test.sh: finished"; exit 1; }
+retry 120 xdpyinfo -display :0 > /tmp/dpyinfo.txt && ok "xstart started the server, and xdpyinfo reached it" || { fail "the server did not start"; cat /tmp/xstart.out /run/Xossys.0.log; echo "test.sh: finished"; exit 1; }
 retry 20 test -s /tmp/.X0-lock > /dev/null
 server=$(tr -d ' ' < /tmp/.X0-lock)
 grep -E 'dimensions|depth of root' /tmp/dpyinfo.txt
@@ -81,5 +81,5 @@ step 6 "close"
 for i in $(seq 100); do [ -e /proc/$server/status ] || break; sleep 0.1; done
 [ -e /proc/$server/status ] && fail "the server did not end" || ok "closing the window ended the server"
 wait
-echo "--- the server's log"; head -20 /tmp/Xossys.0.log
+echo "--- the server's log"; head -20 /run/Xossys.0.log
 echo "test.sh: finished"

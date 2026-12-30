@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include "filer.h"
 
@@ -49,6 +50,14 @@ void say(const char *format, ...) {
   vfprintf(stderr, format, args);
   fputc('\n', stderr);
   va_end(args);
+}
+
+/* Where the Filer keeps files of its own for a moment (a script's environment, sprites, thumbnails): in /run, which no
+   confined program reaches, never in /tmp, where one could read, replace or plant them (ADR 0178). Small things only: it
+   holds 16 MiB for everyone. */
+const char *scratch(void) {
+  mkdir("/run/filer", 0700);
+  return "/run/filer";
 }
 
 /* ---- Paths ---------------------------------------------------------------------------------------- */

@@ -15,10 +15,10 @@ said() { retry 60 grep -q "$1" /tmp/wm.out > /dev/null; }
 
 # The server rootless, as xstart starts it (no -screen: the root is the desktop's size, which run.ts made
 # 1280x800), and the test client's two windows.
-rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+rm -f /run/X0.lock /tmp/.X0-lock /tmp/.X11-unix/X0
 XSTART_SERVER_ARGS="-idle 2" xstart /bin/xwmtest > /tmp/wm.out 2> /tmp/xstart.out &
 xs=$!
-retry 120 xdpyinfo > /tmp/dpyinfo.txt && ok "xstart started the server rootless" || { fail "the server did not start"; cat /tmp/xstart.out /tmp/Xossys.0.log; echo "rootless.sh: finished"; exit 1; }
+retry 120 xdpyinfo > /tmp/dpyinfo.txt && ok "xstart started the server rootless" || { fail "the server did not start"; cat /tmp/xstart.out /run/Xossys.0.log; echo "rootless.sh: finished"; exit 1; }
 grep -q 'dimensions: *1280x800 pixels' /tmp/dpyinfo.txt && ok "the root is 1280x800" || fail "the root is $(grep dimensions /tmp/dpyinfo.txt)"
 for w in alpha beta; do retry 120 sh -c "xwininfo -name $w | grep -q IsViewable" > /dev/null && ok "$w is mapped" || fail "$w is not mapped"; done
 sleep 1
@@ -54,5 +54,5 @@ for i in $(seq 600); do kill -0 $xs 2> /dev/null || break; sleep 0.1; done
 kill -0 $xs 2> /dev/null && fail "the server did not end when idle" || ok "the server ended once idle"
 wait
 echo "--- the client"; cat /tmp/wm.out | head -30
-echo "--- the server's log"; head -20 /tmp/Xossys.0.log
+echo "--- the server's log"; head -20 /run/Xossys.0.log
 echo "rootless.sh: finished"

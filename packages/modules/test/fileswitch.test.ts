@@ -288,6 +288,9 @@ describe("a confined caller's reach", () => {
     expect([at(riscos, "/home/!Boot/Choices/emulators/RISCOS/x"), at(riscos, "/home/!Boot/Choices/emulators/riscos/x"), at(linux, "/home/!Boot/Choices/emulators/RISCOS/x"), at(riscos, "/home/!Boot/Choices/Boot.json")])
       .toEqual(["rw", "ro", "ro", "ro"]);
     expect(at(undefined as never, "/home/!Boot/!Run")).toBe("rw");
+    // (ADR 0178: the system's scratch in /tmp and npm's cache, and /run, which no personality's manifest names. The rest of /tmp is everyone's.)
+    expect([at(linux, "/tmp/.npm"), at(linux, "/tmp/.NPM/_npx/x"), at(linux, "/tmp/.ossys/x"), at(linux, "/run/cron-session")]).toEqual([null, null, null, null]);
+    expect([at(linux, "/tmp"), at(linux, "/tmp/.npmx"), at(linux, "/tmp/.ossys-shm/a"), at(linux, "/tmp/.X11-unix/X0"), at(linux, "/tmp/a/.npm"), at(undefined as never, "/tmp/.npm/x")]).toEqual(["rw", "rw", "rw", "rw", "rw", "rw"]);
     // (The directories on the way to its own may be made by it, nothing beside them.)
     expect([leadsToOwn(riscos, ["home", "!Boot", "Choices", "emulators"]), leadsToOwn(riscos, ["home", "!Boot", "Choices", "other"]), leadsToOwn(linux, ["home", "!Boot", "Choices", "emulators"])]).toEqual([true, false, false]);
     // What unconfined programs act on unasked (ADR 0169): every dot-name at the top of /home, by any spelling, but a

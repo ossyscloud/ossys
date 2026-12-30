@@ -26,9 +26,11 @@
    browse.h says what each of its files does. */
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "browse.h"
 
 const char *const MODES[3] = { "Automatic", "Reader", "Framed" };
@@ -184,9 +186,13 @@ static void view_source(struct tab *t) {
   char *path = keepf("/tmp/%s-source.txt", safe.len ? safe.data : "page");
   free(safe.data);
   free(name);
-  FILE *f = fopen(path, "w");
+  /* (Made anew, never written through a link that something else put there under this name.) */
+  unlink(path);
+  int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
   if (f) { fputs(text, f); fclose(f); }
   free(text);
+  if (!f) { free(path); say("The source could not be written: %s.", strerror(errno)); return; }
   bool taken = false;
   if (ossys_desktop_wimp_offer_file(ossys_wimp(), path, "txt", &taken) != 0 || !taken) {
     const char *argv[] = { "/bin/edit", path, NULL };

@@ -57,6 +57,7 @@
    is not got round by asking the Filer. */
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -582,7 +583,11 @@ static void foreign_boot(const char *dir, const struct personality *p) {
 static void foreign_booted(struct foreign_boot *b) {
   struct buf got = { 0 };
   char chunk_[4096];
-  FILE *f = fopen(b->out, "r");
+  /* (In /tmp, since the personality's program writes it and a confined one reaches no /run: never a link or a pipe put there.) */
+  struct stat st;
+  int fd = open(b->out, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+  FILE *f = fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? fdopen(fd, "r") : NULL;
+  if (!f && fd >= 0) close(fd);
   for (size_t r; f && (r = fread(chunk_, 1, sizeof chunk_, f)) > 0;) buf_addn(&got, chunk_, r);
   if (f) fclose(f);
   unlink(b->out);

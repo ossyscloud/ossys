@@ -45,6 +45,7 @@ void *grab(size_t size);
 void *regrab(void *p, size_t size);
 /* The same as text and join, kept. */
 char *keepf(const char *format, ...) __attribute__((format(printf, 1, 2)));
+const char *scratch(void); /* the Filer's own directory in /run */
 const char *leaf(const char *path);
 /* A path as the file system interface wants it: relative to the root. */
 const char *rel(const char *path);

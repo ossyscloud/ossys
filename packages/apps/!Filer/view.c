@@ -807,11 +807,12 @@ static void make_these(const struct picture *const these[], int n) {
   for (making.n = 0; making.n < n;) {
     const struct picture *p = these[making.n];
     making.sprite[making.n] = keep(p->sprite);
-    making.file[making.n] = keep(text("/tmp/.filer-thumbs/%u.jpg", ++count));
+    making.file[making.n] = keep(text("%s/thumb-%u.jpg", scratch(), ++count));
     argv[argc++] = p->path;
     argv[argc++] = making.file[making.n++];
   }
-  if (mkdir("/tmp/.filer-thumbs", 0700) == 0 || errno == EEXIST) making.pid = start_quietly(argv, argc, "Images");
+  /* (At most THUMB_RUN small JPEGs at a time, taken away as they are read: /run holds 16 MiB.) */
+  making.pid = start_quietly(argv, argc, "Images");
   /* (It could not be started: these are given up, as when it cannot read one.) */
   if (!making.pid) view_thumbnails_made(0);
 }

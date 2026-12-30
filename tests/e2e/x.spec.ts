@@ -249,7 +249,7 @@ test("X on the desktop: xstart -rooted, twm, xterm and xclock in a window; typin
   // Figures, once: X round trips and full-window fills from a client, and what the page took.
   // (The server says every two seconds how many presents it made and the page took: during three seconds
   // of filling, one such line at least is all filling.)
-  const perf = await sh(page, term, "/bin/posix/xperf 3; tail -n 3 /tmp/Xossys.1.log");
+  const perf = await sh(page, term, "/bin/posix/xperf 3; tail -n 3 /run/Xossys.1.log");
   console.log(`[${info.project.name}] ${perf.trim().split("\n").join(" | ")}`);
   expect(perf).toContain("xperf done");
 

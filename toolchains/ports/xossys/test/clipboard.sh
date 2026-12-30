@@ -13,11 +13,11 @@ retry() { # retry N command...: up to N times, a quarter of a second apart
 step() { echo "@@ c$*"; local i; for i in $(seq 400); do [ -e "/tmp/go.c$1" ] && return 0; sleep 0.1; done; fail "run.ts did not answer step c$1"; }
 is() { [ "$(xcliptest get "$1" "$2")" = "$3" ]; }
 
-rm -f /tmp/.X0-lock /tmp/.X11-unix/X0
+rm -f /run/X0.lock /tmp/.X0-lock /tmp/.X11-unix/X0
 # The server, with a client that takes CLIPBOARD as it starts.
 XSTART_SERVER_ARGS="-screen 1024x768 -idle 2" xstart /bin/xcliptest own CLIPBOARD "from X: é" 60 > /tmp/own1.out 2> /tmp/xstart.out &
 xs=$!
-retry 120 grep -q owner /tmp/own1.out > /dev/null && ok "an X client took CLIPBOARD" || { fail "no client took CLIPBOARD"; cat /tmp/own1.out /tmp/xstart.out /tmp/Xossys.0.log; echo "clipboard.sh: finished"; exit 1; }
+retry 120 grep -q owner /tmp/own1.out > /dev/null && ok "an X client took CLIPBOARD" || { fail "no client took CLIPBOARD"; cat /tmp/own1.out /tmp/xstart.out /run/Xossys.0.log; echo "clipboard.sh: finished"; exit 1; }
 step 1 "clipboard"
 xcliptest own PRIMARY "primary from X" 60 > /tmp/own2.out &
 retry 40 grep -q owner /tmp/own2.out > /dev/null && ok "an X client took PRIMARY" || fail "no client took PRIMARY"
@@ -38,7 +38,7 @@ xcliptest own CLIPBOARD "short-lived" 1 > /tmp/own3.out
 retry 40 is CLIPBOARD UTF8_STRING "short-lived" && ok "after its owner ended, CLIPBOARD still holds what it held" || fail "after the owner ended: $(xcliptest get CLIPBOARD UTF8_STRING)"
 step 4 "ended"
 for i in $(seq 600); do kill -0 $xs 2> /dev/null || break; sleep 0.1; done
-kill -0 $xs 2> /dev/null && { fail "the server did not end when idle"; for p in /proc/[0-9]*; do echo "$p $(head -c 60 $p/cmdline | tr '\0' ' ') $(grep State $p/status)"; done; cat /tmp/Xossys.0.log; } || ok "the server ended once idle"
+kill -0 $xs 2> /dev/null && { fail "the server did not end when idle"; for p in /proc/[0-9]*; do echo "$p $(head -c 60 $p/cmdline | tr '\0' ' ') $(grep State $p/status)"; done; cat /run/Xossys.0.log; } || ok "the server ended once idle"
 wait
-echo "--- the server's log"; head -20 /tmp/Xossys.0.log
+echo "--- the server's log"; head -20 /run/Xossys.0.log
 echo "clipboard.sh: finished"

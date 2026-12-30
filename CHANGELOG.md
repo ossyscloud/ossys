@@ -40,6 +40,7 @@ Not yet released. This section is not shown on the public page.
 - A browser closed at the very end of a checkpoint no longer spoils the session kept in Dropbox or other cloud storage.
 - An urgent notification stays until you click it.
 - Programs you confine in Configure ▸ System are held more tightly. They no longer change any name in /home that begins with a dot, or an application's `!Boot`; take the keyboard from your shell in a Terminal; reach other programs' UDP on this machine; or read the system's log. As before, nothing is confined unless you tick it.
+- Confined programs no longer reach OSSys's own working files, which have left /tmp, or npm's cache.
 - Confined Linux programs have a home of their own, /home/linux/home, for their settings. What apt installed runs at the prompt by name, confined. Settings they made in /home before are not moved: copy what you want to keep.
 - A help page says what confining a program does, and what it does not: it can still read and change your files in /home, and use the network.
 - Videos in WebDog no longer stay blank where the network relay allows few connections.

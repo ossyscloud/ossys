@@ -110,13 +110,14 @@ def all_in(folder):
 
 
 class Before:
-    """A folder as it was before a command that may change it, with a copy of its files in memory (/tmp) until the command has
-    ended. Raises Refused if it cannot be copied: then the command is not run."""
+    """A folder as it was before a command that may change it, with a copy of its files in memory until the command has ended
+    (in /tmp/.ossys, which confined programs do not have: too large for /run). Raises Refused if it cannot be copied: then the command is not run."""
 
     def __init__(self, folder):
-        self.folder, self.where = folder, f"/tmp/.angus-before-{secrets.token_hex(8)}"
+        self.folder, self.where = folder, f"/tmp/.ossys/angus-before-{secrets.token_hex(8)}"
         self.was, self.copies = {}, {}
         try:
+            os.makedirs(os.path.dirname(self.where), 0o700, exist_ok=True)
             os.mkdir(self.where, 0o700)
             self.was = all_in(folder)
             for n, (path, was) in enumerate(self.was.items()):

@@ -8,7 +8,7 @@ when its time passed while OSSys was not running. Lines this does not understand
 as they are.
 
 The list shows each task's time in words where it is a simple one ("Every day at 09:00"), else its fields; its
-command; whether it is on; and its last run, from the service's records (/tmp/.cron-runs for this session,
+command; whether it is on; and its last run, from the service's records (/run/cron-runs for this session,
 ~/.config/cron/state for marked tasks). Add... and Edit... open a window of the task's own; Remove, Run now (the
 service runs it, "run <key>" on its socket @ossys-cron), and Turn off / Turn on act at once. After writing the file
 the pane tells the service ("reload"), which reads it at once. While the pane is open it claims the pseudo-type
@@ -29,7 +29,7 @@ HOME = os.environ.get("HOME") or "/home"
 DIR = os.path.join(HOME, ".config", "cron")
 CRONTAB = os.path.join(DIR, "crontab")
 STATE = os.path.join(DIR, "state")
-RUNS = "/tmp/.cron-runs"
+RUNS = "/run/cron-runs"
 MARK = "# run-if-missed"
 CHANGED = "cron-changed"
 

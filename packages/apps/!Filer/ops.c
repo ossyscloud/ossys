@@ -2454,15 +2454,14 @@ void free_space(void) {
    sprites from a directory, so they are put in a scratch one that is taken away again. False
    if they could not be. */
 bool add_sprites(const struct sprite *sprites, int n) {
-  static unsigned scratch;
   char dir[64], path[NAME_MAX + 80];
   bool ok = true;
   int written = 0;
-  snprintf(dir, sizeof dir, "/tmp/.filer-sprites/%u", ++scratch);
-  if ((mkdir("/tmp/.filer-sprites", 0755) != 0 && errno != EEXIST) || (mkdir(dir, 0755) != 0 && errno != EEXIST)) return false;
+  snprintf(dir, sizeof dir, "%s/sprites-XXXXXX", scratch());
+  if (!mkdtemp(dir)) return false;
   for (; ok && written < n; written++) {
     snprintf(path, sizeof path, "%s/%s.svg", dir, sprites[written].name);
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (fd < 0) { ok = false; break; }
     for (size_t at = 0; ok && at < sprites[written].len;) {
       ssize_t w = write(fd, sprites[written].bytes + at, sprites[written].len - at);
