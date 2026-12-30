@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { typeCommand, pickFrom } from "./shell";
+import { openTerminal, pickFrom, typeCommand } from "./shell";
 
 // The applets: applet icons, the window list behind its grant, workspaces
 // and where an iconised window goes, with the three programs on them: !TaskList and !Pager
@@ -51,18 +51,6 @@ async function bootModern(page: Page) {
   await expect(cell(page, 4)).toHaveCount(1, { timeout: 60_000 });
 }
 
-/** Opens a Terminal window and waits for its shell's prompt. */
-async function openTerminal(page: Page): Promise<Locator> {
-  const ids = () => page.locator('.window[data-kind="terminal"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.window!));
-  const before = await ids();
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  let id = "";
-  await expect.poll(async () => (id = (await ids()).find((i) => !before.includes(i)) ?? "")).not.toBe("");
-  // (By its id: other windows come and go, and the order of the rest with them.)
-  const win = page.locator(`.window[data-window="${id}"]`);
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 30_000 });
-  return win;
-}
 /** Types a command in the window with the keyboard and waits for the prompt after its output. */
 const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 60_000);
 async function openHome(page: Page): Promise<Locator> {

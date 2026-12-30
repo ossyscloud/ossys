@@ -5,14 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { typeCommand, pickFrom } from "./shell";
+import { openTerminal, pickFrom, typeCommand } from "./shell";
 
 // The Terminal's own furniture, after LXTerminal: its menu (on the menu button, where the
 // browser would show one of its own), copy and paste with the clipboard every program
 // shares, zoom, the preferences (Configure's Terminal section), and the window's scroll bar over the scrollback.
 
 // (Not the consoles, out of sight, of programs the Filer starts: Modern starts its applets so.)
-const windows = (page: Page) => page.locator(".window:not([hidden])");
 const terminals = (page: Page) => page.locator('.window[data-kind="terminal"]:not([hidden])');
 /** The text of the terminal in a window. */
 const textOf = (win: Locator) => win.locator(".window-text");
@@ -24,15 +23,6 @@ async function boot(page: Page) {
   await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();
 }
 
-/** Opens a Terminal window and waits for its shell's prompt. */
-async function openTerminal(page: Page): Promise<Locator> {
-  const before = await windows(page).count();
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  await expect(windows(page)).toHaveCount(before + 1);
-  const win = windows(page).nth(before);
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
-  return win;
-}
 
 /** Types a command in the window that has the keyboard and returns what it printed. */
 const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 20_000);

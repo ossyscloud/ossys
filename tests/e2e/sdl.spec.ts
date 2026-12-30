@@ -1,12 +1,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { typeCommand } from "./shell";
+import { openTerminal, typeCommand } from "./shell";
 
 // SDL's helper libraries on the desktop (toolchains/ports/sdl2-libs): /bin/posix/sdl2-show draws,
 // through SDL's ossys video driver (a pixel surface), a PNG loaded by SDL2_image,
 // text drawn by SDL2_ttf over FreeType and a circle by SDL2_gfx. The libraries themselves are
 // tested in Node (toolchains/ports/sdl2-libs/test/run.ts); this is the sanity run in each browser.
 
-const windows = (page: Page) => page.locator(".window");
 const textOf = (win: Locator) => win.locator(".window-text");
 
 async function boot(page: Page) {
@@ -15,14 +14,6 @@ async function boot(page: Page) {
   await expect(page.locator("body")).toHaveAttribute("data-view", "desktop", { timeout: 20_000 });
 }
 
-async function openTerminal(page: Page): Promise<Locator> {
-  const before = await windows(page).count();
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  await expect(windows(page)).toHaveCount(before + 1);
-  const win = windows(page).nth(before);
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
-  return win;
-}
 
 const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 20_000);
 const viewer = (page: Page, path: string) => page.locator(`.window[data-kind="icons"][data-help="${path}"]`);

@@ -120,6 +120,8 @@ export class LiveCanvas {
   raw = false;
   #wantsText = false;
   #area: HTMLTextAreaElement | null = null;
+  /** A text area that has the keyboard only while a key that pastes waits for the browser's paste (#awaitPaste). */
+  #paster: HTMLTextAreaElement | null = null;
   /** The desktop's keys are the owner's while it has the keyboard (set-capture-keys). */
   #captures = false;
   /** When the middle button was last pressed: a paste the browser makes for it (the primary selection, on Linux) is no typing. */
@@ -370,7 +372,7 @@ export class LiveCanvas {
 
   /** The mark the page's own key handlers look for (keysTaken), on whatever in the window may have the keyboard: only with raw input. */
   #markKeys(): void {
-    for (const el of [this.canvas, this.#area]) {
+    for (const el of [this.canvas, this.#area, this.#paster]) {
       if (!el) continue;
       if (this.#captures && this.raw) el.dataset.keys = "all";
       else delete el.dataset.keys;
@@ -533,10 +535,18 @@ export class LiveCanvas {
    * A key that pastes is about to be sent, and the browser left to do its own pasting: text copied outside OSSys is known
    * to the page only from that event. The key, and all that comes after it, goes once the event has come and the
    * desktop's clipboard has its text, or shortly without it (nothing to paste, or a browser that sends none here).
+   * A text area has the keyboard meanwhile: Firefox sends no paste to a canvas for Shift-Insert or Ctrl-Shift-V.
    */
   #awaitPaste(): void {
     this.#pasted();
     this.#behind = [];
+    if (document.activeElement === this.canvas) {
+      this.#paster = this.#textArea();
+      // (Not the class of one that wants text, for which a phone shows its keyboard.)
+      this.#paster.className = "raw-paste";
+      this.#markKeys();
+      this.#paster.focus({ preventScroll: true });
+    }
     const heard = (e: ClipboardEvent) => {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -550,6 +560,10 @@ export class LiveCanvas {
       this.#pasted = () => {};
       clearTimeout(timer);
       window.removeEventListener("paste", heard, true);
+      const paster = this.#paster;
+      if (paster && document.activeElement === paster) this.canvas.focus({ preventScroll: true });
+      this.#paster = null;
+      paster?.remove();
       const events = this.#behind ?? [];
       this.#behind = null;
       for (const event of events) this.#host.send(event);
@@ -634,7 +648,7 @@ export class LiveCanvas {
     });
     el.addEventListener("blur", () => {
       // (Moving between the canvas and its text area is not losing the keyboard.)
-      setTimeout(() => { if (document.activeElement !== this.canvas && document.activeElement !== this.#area) this.#lose(); });
+      setTimeout(() => { if (document.activeElement !== this.canvas && document.activeElement !== this.#area && !(this.#paster && document.activeElement === this.#paster)) this.#lose(); });
     });
   }
 
@@ -658,6 +672,9 @@ export class LiveCanvas {
     });
     // (A middle press would otherwise start the browser's own scrolling.)
     el.addEventListener("mousedown", (e) => { if (raw()) e.preventDefault(); });
+    // (Nor its pasting: Firefox on Linux pastes the primary selection for a middle click unless the click itself is refused,
+    // into whatever has the keyboard by the time the selection has come, which may be another window.)
+    el.addEventListener("auxclick", (e) => { if (raw() && e.button === 1) e.preventDefault(); });
     el.addEventListener("contextmenu", (e) => { if (grabbing) e.preventDefault(); });
     el.addEventListener("pointerup", (e) => { if (raw()) this.#buttonsNow(e); });
     el.addEventListener("pointercancel", (e) => { if (raw()) this.#buttonsNow(e); });

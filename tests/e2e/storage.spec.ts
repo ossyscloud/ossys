@@ -2,14 +2,14 @@ import { expect, test, type Page } from "@playwright/test";
 import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
 import { FakeGDrive, FakeOneDrive } from "../../packages/modules/test/fake-clouds.ts";
 import { FakeS3 } from "../../packages/modules/test/fake-s3.ts";
-import { item, viewer } from "../../packages/test-kit/src/e2e.ts";
+import { item, toFront, viewer } from "../../packages/test-kit/src/e2e.ts";
 import { pickFrom, typeCommand } from "./shell";
 
 // The user's storage from Configure's Storage section, on the dev server, with no gate: Dropbox
 // (a stand-in served here), a host folder, further folders, and a new browser told where its home is kept.
 
-// (The S3 bucket's test runs in Firefox too, on a port of its own.)
-test.beforeEach(({ browserName }, info) => test.skip(browserName !== "chromium" && !info.title.startsWith("An S3-compatible bucket"), "a host folder is Chromium's (showDirectoryPicker); one browser for the stand-ins' ports"));
+// (The S3 bucket's test runs in Firefox too.)
+test.beforeEach(({ browserName }, info) => test.skip(browserName !== "chromium" && !info.title.startsWith("An S3-compatible bucket"), "a host folder is Chromium's (showDirectoryPicker); the stand-ins are tried in one browser"));
 
 /** The desktop, a Terminal, and Configure's Storage section (where /home is kept), on the dev server. */
 async function storageDesk(page: Page) {
@@ -18,7 +18,7 @@ async function storageDesk(page: Page) {
   const term = page.locator('.window[data-kind="terminal"]').last();
   const text = term.locator(".window-text");
   await expect(text).toHaveText(/\$ $/, { timeout: 30_000 });
-  const sh = async (line: string) => { await term.locator(".titlebar .title").click(); return typeCommand(page, text, line, 30_000); };
+  const sh = async (line: string) => { await toFront(term); return typeCommand(page, text, line, 30_000); };
   const pane = page.locator('.window[data-kind="form"]').filter({ has: page.locator(".title", { hasText: "Storage configuration" }) });
   const open = async () => {
     await sh("/apps/!Configure/!Run Storage >/dev/null 2>&1 &");
@@ -65,9 +65,9 @@ test("Configure's Help opens its page in Browse, whose links work, and the pane 
 test("Dropbox connected from Configure's Storage section is /home, and is there again after a reload", async ({ page }) => {
   test.setTimeout(150_000);
   const dropbox = new FakeDropbox();
-  const server = await dropbox.listen(4190);
+  const server = await dropbox.listen();
   try {
-    const at = "http://localhost:4190";
+    const at = dropbox.url;
     await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at })), at);
     await page.goto("http://localhost:5173/");
     let { sh, pane, open } = await storageDesk(page);
@@ -125,16 +125,16 @@ test("Dropbox connected from Configure's Storage section is /home, and is there 
 // Google Drive and OneDrive, as Dropbox above, against stand-ins served here: connected from Configure's Storage section
 // (the provider's page in a window, back to /oauth/callback.html), /home is its folder (made at the first use); a file
 // written there is there, the space is the provider's quota, and after a reload the browser connects again by itself.
-for (const [provider, name, port, fake, settings] of [
-  ["gdrive", "Google Drive", 4192, () => new FakeGDrive(), (at: string) => ({ clientId: "test-client", authorize: `${at}/auth`, api: at, token: `${at}/token` })],
-  ["onedrive", "OneDrive", 4193, () => new FakeOneDrive(), (at: string) => ({ clientId: "test-client", authorize: `${at}/{tenant}/oauth2/v2.0/authorize`, api: `${at}/v1.0`, token: `${at}/{tenant}/oauth2/v2.0/token` })],
+for (const [provider, name, fake, settings] of [
+  ["gdrive", "Google Drive", () => new FakeGDrive(), (at: string) => ({ clientId: "test-client", authorize: `${at}/auth`, api: at, token: `${at}/token` })],
+  ["onedrive", "OneDrive", () => new FakeOneDrive(), (at: string) => ({ clientId: "test-client", authorize: `${at}/{tenant}/oauth2/v2.0/authorize`, api: `${at}/v1.0`, token: `${at}/{tenant}/oauth2/v2.0/token` })],
 ] as const) {
   test(`${name} connected from Configure's Storage section is /home, and is there again after a reload`, async ({ page }) => {
     test.setTimeout(150_000);
     const cloud = fake();
-    const server = await cloud.listen(port);
+    const server = await cloud.listen();
     try {
-      const at = `http://localhost:${port}`;
+      const at = cloud.url;
       await page.addInitScript(([p, s]) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ [p]: s })), [provider, settings(at)] as const);
       await page.goto("http://localhost:5173/");
       let { sh, pane, open } = await storageDesk(page);
@@ -166,9 +166,9 @@ for (const [provider, name, port, fake, settings] of [
 test("a Google Drive folder at /home/abc while /home is in Dropbox: its own Connect, each file in its own provider, both again after a reload", async ({ page }) => {
   test.setTimeout(150_000);
   const dropbox = new FakeDropbox(), drive = new FakeGDrive();
-  const servers = [await dropbox.listen(4194), await drive.listen(4199)];
+  const servers = [await dropbox.listen(), await drive.listen()];
   try {
-    const at = "http://localhost:4194", gd = "http://localhost:4199";
+    const at = dropbox.url, gd = drive.url;
     await page.addInitScript(([at, gd]) => localStorage.setItem("ossys-storage-dev", JSON.stringify({
       appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, gdrive: { clientId: "test-client", authorize: `${gd}/auth`, api: gd, token: `${gd}/token` },
     })), [at, gd] as const);
@@ -496,9 +496,9 @@ test("an SSH folder added in Configure's Storage section is mounted by sshfs, sa
 test("a new browser asks to connect the home the gate names, then runs /home/!Boot and applies its Choices", async ({ page }) => {
   test.setTimeout(150_000);
   const dropbox = new FakeDropbox();
-  const server = await dropbox.listen(4191);
+  const server = await dropbox.listen();
   try {
-    const at = "http://localhost:4191";
+    const at = dropbox.url;
     dropbox.touch("/!Boot/!Boot", '#!/bin/sh\nexport CHOICES="$APP/Choices"\nexport GREETING="hello from boot"\n');
     dropbox.touch("/!Boot/!Run", "#!/bin/sh\nexport FROM_RUN=yes\n");
     dropbox.touch("/!Boot/Choices/Desktop.json", '{\n "pinboard.backdrop": "None"\n}\n');
@@ -526,10 +526,10 @@ test("a new browser asks to connect the home the gate names, then runs /home/!Bo
 // (no other program may hand over keys); a file written is in the bucket, one changed in the bucket meanwhile
 // is kept beside as a "(conflict ...)" copy, a reload connects again by itself from what this browser keeps, and a bucket
 // over its cap keeps what waits in this browser, says why, keeps it over a reload, and Sync now sends it.
-test("An S3-compatible bucket chosen in Configure's Storage section is /home: Test, a conflict kept beside, again after a reload, over its cap kept in this browser and sent by Sync now, Discard waiting changes, and Log out forgets it all", async ({ page, browserName }) => {
+test("An S3-compatible bucket chosen in Configure's Storage section is /home: Test, a conflict kept beside, again after a reload, over its cap kept in this browser and sent by Sync now, Discard waiting changes, and Log out forgets it all", async ({ page }) => {
   test.setTimeout(180_000);
-  const s3 = new FakeS3(), port = browserName === "firefox" ? 4195 : 4194;
-  const server = await s3.listen(port);
+  const s3 = new FakeS3();
+  const server = await s3.listen();
   try {
     // (Behind a gate, as the development page is told to be, for Log out at the end.)
     await page.addInitScript(() => { if (location.pathname === "/") localStorage.setItem("ossys-storage-dev", JSON.stringify({ account: { login: "ann", name: "Ann", email: "ann@example.invalid", role: "user", networking: false, expires: null, url: "/account" } })); });
@@ -547,7 +547,7 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
     await expect(bucket.locator('input[data-name="cors"]')).toHaveValue(/"AllowedOrigins": \["http:\/\/localhost:5173"\].*"AllowedHeaders": \["authorization", .*"ExposeHeaders": \["ETag", /);
     // (The stand-in now allows only what that rule allows.)
     s3.corsRule = JSON.parse(await bucket.locator('input[data-name="cors"]').inputValue())[0];
-    await bucket.locator('input[data-name="endpoint"]').fill(`http://localhost:${port}`);
+    await bucket.locator('input[data-name="endpoint"]').fill(s3.url);
     await bucket.locator('input[data-name="bucket"]').fill("ossys-test");
     await bucket.locator('input[data-name="keyId"]').fill("AKIDTEST");
     await expect(bucket.locator('input[data-name="secret"]')).toHaveAttribute("type", "password");
@@ -558,7 +558,7 @@ test("An S3-compatible bucket chosen in Configure's Storage section is /home: Te
     await bucket.locator('input[data-name="secret"]').fill("secret/test+key");
     await bucket.locator('button[data-name="connect"]').click();
     await expect(bucket).toBeHidden({ timeout: 30_000 });
-    const asked = page.locator(".window.ask-open", { hasText: `Keep your home folder in the bucket ossys-test at http://localhost:${port}?` });
+    const asked = page.locator(".window.ask-open", { hasText: `Keep your home folder in the bucket ossys-test at ${s3.url}?` });
     await expect(asked).toBeVisible({ timeout: 30_000 });
     await asked.locator("button", { hasText: "Connect" }).click();
     await expect(pane).toContainText(/Now: S3-compatible bucket.*connected/, { timeout: 30_000 });

@@ -735,10 +735,12 @@ def main(argv):
                 list_sections()
             return
         style, theme = style_now(), wimp.get_option(THEME)
-        names = shown(sections)
-        list_sections()
+        # (The panes first: their controls are made again, and a press on a button as that happens is lost. Once the list
+        # has changed, all has.)
         for target in panes:
             set_out(target)
+        names = shown(sections)
+        list_sections()
 
     def revert(target):
         """Puts a live section back as it was (only what differs, so nothing flickers)."""

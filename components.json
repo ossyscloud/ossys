@@ -21,7 +21,7 @@
   },
   "ossys-lgpl": {
     "repository": "https://github.com/ossyscloud/ossys-lgpl",
-    "commit": "f6585b599eb4143f7efcae070222af16b3e92bbd",
+    "commit": "0777edd90c0158af0b07cf0425f1e0c4d9e4acb0",
     "licence": "LGPL-2.1-or-later",
     "required": false,
     "needs": [
@@ -30,7 +30,7 @@
   },
   "ossys-gtk-apps": {
     "repository": "https://github.com/ossyscloud/ossys-gtk-apps",
-    "commit": "492735a6eb7bd70327a3ed5bfbe2319cd940fee6",
+    "commit": "b4a37ce299d92e3a6c82e71524723043bedc707d",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -51,7 +51,7 @@
   },
   "ossys-agpl": {
     "repository": "https://github.com/ossyscloud/ossys-agpl",
-    "commit": "c510265bf28d8a6fea8e32df7e29d373753a8052",
+    "commit": "71106a731d8218e85fff1afd35c29d51b64d92a6",
     "licence": "AGPL-3.0-or-later",
     "required": false,
     "needs": [
@@ -107,7 +107,7 @@
   },
   "ossys-dos": {
     "repository": "https://github.com/ossyscloud/ossys-dos",
-    "commit": "cd8f52cde6ee8cddba26900635acc5e2239a4458",
+    "commit": "71de06c718599a49b6d87d8fb48a3c991cbdc49c",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [

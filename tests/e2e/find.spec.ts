@@ -59,12 +59,12 @@ test("Find: by name with a wildcard from the Filer's menu, by contents with the 
   await expect(status(find)).toHaveText(/^Stopped: [\d,]+ found in [\d,]+ files/);
   await expect(go(find)).toHaveText("Search");
 
-  // A mounted folder is not entered, and is offered: what is found there joins what is listed.
+  // Mounted folders (/var/tmp, and /var/cache/models of the language models) are not entered, and are offered: what is found there joins what is listed.
   await field(find, "in").fill("/var");
   await field(find, "text").fill("apart-");
   await go(find).click();
-  await expect(status(find)).toHaveText(/^Finished: 0 found in \d+ files?; 1 mounted folder not entered\.$/);
-  await find.locator('.toolbar button[data-name="more"]', { hasText: "Search tmp too" }).click();
+  await expect(status(find)).toHaveText(/^Finished: 0 found in \d+ files?; 2 mounted folders not entered\.$/);
+  await find.locator('.toolbar button[data-name="more"]', { hasText: "Search 2 mounted folders too" }).click();
   await expect(find.locator(".item span")).toHaveText(["tmp/apart-1.txt"]);
   await expect(status(find)).toHaveText(/^Finished: 1 found in \d+ files?\.$/);
   await expect(find.locator('.toolbar button[data-name="more"]')).toHaveCount(0);

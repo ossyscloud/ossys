@@ -8,6 +8,7 @@
 // the browser test. `touch` changes a file as another computer would.
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 
 interface File { path: string; data: Uint8Array; rev: string; modified: string }
 type Commit = { path: string; mode: string | { ".tag": string; update?: string }; autorename?: boolean; client_modified?: string };
@@ -24,6 +25,8 @@ const CORS = {
 };
 
 export class FakeDropbox {
+  /** Where `listen` serves it (`http://localhost:` and a port nobody had). */
+  url = "";
   readonly files = new Map<string, File>();
   readonly folders = new Map<string, string>();
   readonly changes: Change[] = [];
@@ -310,18 +313,21 @@ export class FakeDropbox {
     return null;
   }
 
-  /** Serves the API over HTTP (all of it on one port: authorize, api and content alike), for a browser. */
-  listen(port: number, host = "0.0.0.0"): Promise<Server> {
+  /**
+   * Serves the API over HTTP (all of it on one port: authorize, api and content alike), for a browser, at `url`. The port is
+   * one nobody has: tests that named their ports met on them, one file in two browsers, or two files beside each other.
+   */
+  listen(host = "0.0.0.0"): Promise<Server> {
     const server = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
         const body = req.method === "GET" || req.method === "OPTIONS" ? undefined : Buffer.concat(chunks);
-        void this.handle(new Request(`http://localhost:${port}${req.url}`, { method: req.method, headers: req.headers as Record<string, string>, body }))
+        void this.handle(new Request(`${this.url}${req.url}`, { method: req.method, headers: req.headers as Record<string, string>, body }))
           .then(async (r) => { res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer())); })
           .catch(() => res.destroy());
       });
     });
-    return new Promise((done) => server.listen(port, host, () => done(server)));
+    return new Promise((done) => server.listen(0, host, () => { this.url = `http://localhost:${(server.address() as AddressInfo).port}`; done(server); }));
   }
 }

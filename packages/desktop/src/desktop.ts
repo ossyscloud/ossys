@@ -1203,6 +1203,7 @@ export class Desktop {
     // Remember where the user types, so that text can be typed there for them (!Chars).
     root.addEventListener("focusin", (event) => {
       const target = event.target as HTMLElement;
+      if (target.classList.contains("raw-paste")) return;   // (a canvas's, for the moment a paste takes)
       if (target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === "text")) this.#typing = target;
     });
     // Interactive help: say what is under the pointer, when it changes, while someone is listening.

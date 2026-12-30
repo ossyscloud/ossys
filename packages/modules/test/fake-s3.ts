@@ -14,6 +14,7 @@
 // here rather than repeated. It is held to AWS's own examples in cloudfs-s3.test.ts.
 import { createHash, createHmac } from "node:crypto";
 import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 
 interface Obj { data: Uint8Array; etag: string; modified: number }
 interface Upload { key: string; parts: Map<number, Uint8Array> }
@@ -54,6 +55,8 @@ export interface CorsRule { AllowedOrigins: string[]; AllowedMethods: string[]; 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&${({ "&": "amp", "<": "lt", ">": "gt", '"': "quot", "'": "apos" } as Record<string, string>)[c]};`);
 
 export class FakeS3 {
+  /** Where `listen` serves it (`http://localhost:` and a port nobody had). */
+  url = "";
   readonly bucket: string;
   readonly keys = new Map<string, string>([["AKIDTEST", "secret/test+key"]]);
   readonly objects = new Map<string, Obj>();
@@ -259,18 +262,18 @@ export class FakeS3 {
 
   readonly fetch = (url: string, init?: RequestInit): Promise<Response> => this.handle(new Request(url, init));
 
-  listen(port: number, host = "0.0.0.0"): Promise<Server> {
+  listen(host = "0.0.0.0"): Promise<Server> {
     const server = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
         const body = req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS" ? undefined : Buffer.concat(chunks);
         const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k !== "host" && k !== "connection").map(([k, v]) => [k, String(v)]));
-        void this.handle(new Request(`http://${req.headers.host ?? `localhost:${port}`}${req.url}`, { method: req.method, headers, body }))
+        void this.handle(new Request(`http://${req.headers.host ?? this.url.slice(7)}${req.url}`, { method: req.method, headers, body }))
           .then(async (r) => { res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer())); })
           .catch(() => res.destroy());
       });
     });
-    return new Promise((done) => server.listen(port, host, () => done(server)));
+    return new Promise((done) => server.listen(0, host, () => { this.url = `http://localhost:${(server.address() as AddressInfo).port}`; done(server); }));
   }
 }

@@ -1,11 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { typeCommand } from "./shell";
+import { openTerminal, typeCommand } from "./shell";
 
 // Vim (toolchains/ports/vim) in a Terminal window and on the system console. The terminal's
 // text is mirrored up to the line the cursor is on, so the whole of Vim's screen can be read
 // while the cursor is on its bottom line: that is, while a `:` command is being typed.
 
-const windows = (page: Page) => page.locator(".window");
 /** The text of the terminal in a window. */
 const textOf = (win: Locator) => win.locator(".window-text");
 
@@ -16,15 +15,6 @@ async function boot(page: Page) {
   await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();
 }
 
-/** Opens a Terminal window and waits for its shell's prompt. */
-async function openTerminal(page: Page): Promise<Locator> {
-  const before = await windows(page).count();
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  await expect(windows(page)).toHaveCount(before + 1);
-  const win = windows(page).nth(before);
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
-  return win;
-}
 
 /** Types a command at the shell and returns what it printed. `text` is the terminal's mirror. */
 const sh = (page: Page, text: Locator, line: string) => typeCommand(page, text, line, 20_000);
