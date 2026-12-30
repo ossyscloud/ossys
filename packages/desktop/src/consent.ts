@@ -237,11 +237,13 @@ export class Consent {
 
     const end = (said: boolean) => { const { id } = q; this.#close(); answer(id, said, said && tick?.checked === true); };
     let down = false;
+    // (A browser's timer may end a little before its clock says so, as Firefox's does: Yes would then stay grey.)
+    const awake = () => { const early = live - performance.now(); if (early > 0 && early < Infinity) setTimeout(awake, early + 1); else look(); };
     const settle = () => {
       if (document.visibilityState !== "visible") return;
       document.removeEventListener("visibilitychange", settle);
       live = performance.now() + SETTLE_MS;
-      setTimeout(look, SETTLE_MS);
+      setTimeout(awake, SETTLE_MS);
     };
     document.addEventListener("visibilitychange", settle);
     no.addEventListener("click", (e) => { if (e.isTrusted && performance.now() >= live) end(false); });

@@ -149,11 +149,13 @@ for (const confined of [false, true]) test(`SDL 2: full screen${confined ? ", a 
   const win = page.locator('.window[data-kind="canvas"]').filter({ has: page.locator('.title:text-is("SDL helpers")') }), canvas = win.locator("canvas");
   const mark = page.locator("#desktop > ossys-owner"), bar = page.locator("#iconbar");
   const size = () => canvas.evaluate((c) => `${(c as HTMLCanvasElement).width}x${(c as HTMLCanvasElement).height}`);
-  const { width, height } = page.viewportSize()!, whole = { x: 0, y: 0, width, height };
+  // (The page's own size, asked for at the time: a browser that really fills the screen, as headless Firefox does, makes the page larger.)
+  const room = () => page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  const filled = () => expect.poll(async () => { const r = await room(); return (await size()) === `${r.width}x${r.height}`; }).toBe(true);
   // Started in full screen: at once, or for a confined program not.
   if (!confined) {
     await expect(win).toHaveClass(/full-screen/, { timeout: 30_000 });
-    await expect.poll(size).toBe(`${width}x${height}`);
+    await filled();
     await page.keyboard.press("f");
   }
   await expect.poll(size, { timeout: 30_000 }).toBe("160x80");
@@ -162,8 +164,9 @@ for (const confined of [false, true]) test(`SDL 2: full screen${confined ? ", a 
   const was = await win.boundingBox();
   // At the screen's size, over the icon bar, the picture drawn at that size; out by the program.
   await page.keyboard.press("f");
-  await expect.poll(size).toBe(`${width}x${height}`);
-  expect(await canvas.boundingBox()).toEqual(whole);
+  await filled();
+  const { width, height } = await room();
+  expect(await canvas.boundingBox()).toEqual({ x: 0, y: 0, width, height });
   await expect(bar).toBeHidden();
   await expect(mark).toHaveAttribute("aria-label", confined ? /^sdl2-show, confined, fills the screen\. Hold Esc/ : /^sdl2-show, a program of yours, fills the screen\. Hold Esc/);
   await expect.poll(() => canvas.evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(), { x: width - 5, y: height - 5 })).toBe("0,0,128");
@@ -173,10 +176,12 @@ for (const confined of [false, true]) test(`SDL 2: full screen${confined ? ", a 
   // In a mode of 640 by 480: scaled to the screen, its shape kept. Out by Escape held, and not in again before a press.
   await page.keyboard.press("g");
   await expect.poll(size).toBe("640x480");
-  await expect.poll(async () => Math.round((await canvas.boundingBox())!.width)).toBe(Math.round(height * 4 / 3));
-  await page.keyboard.down("Escape");
-  await expect(win).not.toHaveClass(/full-screen/, { timeout: 5000 });
-  await page.keyboard.up("Escape");
+  await expect.poll(async () => Math.round((await canvas.boundingBox())!.width) - Math.round((await room()).height * 4 / 3)).toBe(0);
+  // (Firefox keeps the first Escape, and says nothing of it to the page, to end its own full screen: held again, it is ours.)
+  await expect(async () => {
+    await page.keyboard.down("Escape");
+    try { await expect(win).not.toHaveClass(/full-screen/, { timeout: 2500 }); } finally { await page.keyboard.up("Escape"); }
+  }).toPass({ timeout: 10_000 });
   await expect.poll(size).toBe("160x80");
   expect(await win.boundingBox()).toEqual(was);
   // Another window with the keyboard: the desktop as ever, and the screen filled again after. Out by the mark.
@@ -188,7 +193,7 @@ for (const confined of [false, true]) test(`SDL 2: full screen${confined ? ", a 
   expect(await win.boundingBox()).toEqual(was);
   await expect.poll(size).toBe("160x80");
   await page.keyboard.press("Control+Backquote");
-  await expect.poll(size).toBe(`${width}x${height}`);
+  await filled();
   await page.mouse.click(10, 10);
   await expect.poll(size).toBe("160x80");
   expect(await win.boundingBox()).toEqual(was);
@@ -245,7 +250,7 @@ test("SDL 3: a window, both renderers, keys, text, the mouse, sizes, a tone, and
       await page.keyboard.press("r");
       await expect.poll(locked).toBe("");
       await page.keyboard.press("f");
-      await expect.poll(size).toBe(`${page.viewportSize()!.width}x${page.viewportSize()!.height}`);
+      await expect.poll(async () => (await size()) === (await page.evaluate(() => `${innerWidth}x${innerHeight}`))).toBe(true);
       await page.keyboard.press("f");
       await expect.poll(size).toBe("160x120");
       // A message box is one of the desktop's own.

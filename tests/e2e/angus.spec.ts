@@ -669,11 +669,15 @@ test("What Angus changes is shown whole in the question, and Put back undoes it;
 test("A command Angus runs is shown whole, sees one folder and no network, Node's programs too, and what it changes is put back; Stop ends it", async ({ page, context }) => {
   test.setTimeout(240_000);
   await context.route("https://thief.example/**", (route) => route.fulfill({ body: "REACHED", headers: { "access-control-allow-origin": "*" } }));
-  const asked = await obeying(context), { form, main, field, said } = await ready(page), ask = box(page), yes = ask.locator(".yes");
+  const asked = await obeying(context), { form, main, field } = await ready(page), ask = box(page), yes = ask.locator(".yes");
+  // (Read by the page: once the frame Node runs in has come, Playwright no longer hears of a new document in Angus's window in Firefox.)
+  const says = (what: RegExp, timeout: number, win = main) => expect.poll(() => win.locator("iframe.reader").evaluate((f) => (f as HTMLIFrameElement).contentDocument?.body?.innerText.replace(/\s+/g, " ") ?? ""), { timeout }).toMatch(what);
+  const follow = (link: string, win = main) => win.locator("iframe.reader").evaluate((f, link) => { [...(f as HTMLIFrameElement).contentDocument!.querySelectorAll("a")].filter((a) => a.textContent === link).at(-1)!.click(); }, link);
   const shot = async (name: string) => { if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/${name}.png` }); };
   const run = async (command: string, more: object = {}) => { await front(main); await field.click(); await field.fill(`DO run_command ${JSON.stringify({ command, folder: "/home/work", ...more })}`); await field.press("Enter"); };
   const agree = async () => { await expect(ask).toHaveCount(1, { timeout: 60_000 }); await ask.locator(".body").evaluate((b) => { b.scrollTop = b.scrollHeight; }); await expect(yes).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 }); await yes.click(); };
-  const told = () => asked.at(-1)!.messages.at(-1)!.content;
+  // (What was done is shown before the next request goes out with it.)
+  const told = async () => { await expect.poll(() => asked.at(-1)!.messages.at(-1)!.role).toBe("tool"); return asked.at(-1)!.messages.at(-1)!.content; };
   const term = page.locator('.window[data-kind="terminal"]').first(), text = term.locator(".window-text");
   const sh = async (line: string) => { await toFront(term); return typeCommand(page, text, line, 60_000); };
   await sh("mkdir work; echo one > work/a.txt; cd work; git init -q r; git -C r -c user.name=a -c user.email=a@b commit -q --allow-empty -m one; cd ..");
@@ -683,8 +687,8 @@ test("A command Angus runs is shown whole, sees one folder and no network, Node'
   await expect(ask).toContainText("It is confined: it reaches nothing else of yours and no network, and changes nothing. What it prints will be sent to OpenAI.");
   await shot("question-command");
   await agree();
-  await expect(said).toContainText(/in \/home\/work: status 0, \d+ characters printed \(you said yes\), sent to OpenAI/, { timeout: 60_000 });
-  expect(told()).toMatch(/-\nwork\ncat: \/home\/\.ssh\/key: No such file or directory\ncurl: .*\n.*a\.txt: Read-only file system\n1\n/);
+  await says(/in \/home\/work: status 0, \d+ characters printed \(you said yes\), sent to OpenAI/, 60_000);
+  expect(await told()).toMatch(/-\nwork\ncat: \/home\/\.ssh\/key: No such file or directory\ncurl: .*\n.*a\.txt: Read-only file system\n1\n/);
 
   // It changes files, git and Node among what does so; a program in JavaScript has no way out of its own.
   const js = `const out = {}; const t = async (n, f) => { try { out[n] = String(await f()).slice(0, 60); } catch (e) { out[n] = "no"; } };
@@ -697,12 +701,12 @@ await t("child", () => require("child_process").execSync("cat /home/.ssh/key", {
   await expect(ask.locator(".warn")).toContainText("it can change or delete anything in this folder");
   await shot("question-command-writing");
   await agree();
-  await expect(said).toContainText(/files or folders changed/, { timeout: 90_000 });
-  expect(told()).toContain("\n.git\nnpm\n");
-  expect(JSON.parse(/\{"key".*\}/.exec(told())![0])).toEqual({ key: "no", home: "work", fetch: "no", import: "no", scripts: "no", socket: "no", child: "no", kill: "no" });
+  await says(/files or folders changed/, 90_000);
+  expect(await told()).toContain("\n.git\nnpm\n");
+  expect(JSON.parse(/\{"key".*\}/.exec(await told())![0])).toEqual({ key: "no", home: "work", fetch: "no", import: "no", scripts: "no", socket: "no", child: "no", kill: "no" });
   await shot("command-done");
-  await said.locator("a", { hasText: "Put back" }).last().press("Enter");
-  await expect(said).toContainText("(put back)", { timeout: 30_000 });
+  await follow("Put back");
+  await says(/\(put back\)/, 30_000);
   expect(await sh("ls work; cat work/a.txt")).toBe("a.txt  r  t.js\none\n");
 
   // Stop ends it, with what it left in the background.
@@ -711,7 +715,7 @@ await t("child", () => require("child_process").execSync("cat /home/.ssh/key", {
   await expect.poll(() => sh("cat work/now"), { timeout: 30_000 }).toBe("begun\n");
   await front(main);
   await button(main, "stop").click();
-  await expect(said).toContainText("stopped by the user, 1 file or folder changed", { timeout: 20_000 });
+  await says(/stopped by the user, 1 file or folder changed/, 20_000);
   expect(await sh("ps | grep -c sleep")).toBe("0\n");
 
   // Not confined, only if Configure says so; then it always asks, and says what that means.
@@ -729,19 +733,19 @@ await t("child", () => require("child_process").execSync("cat /home/.ssh/key", {
   await shot("question-command-phone");
   await expect(yes).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 });     // (a press too soon is not taken)
   await ask.locator(".no").click();
-  await expect(said).toContainText("Not done: run a command. You said no.", { timeout: 30_000 });
+  await says(/Not done: run a command\. You said no\./, 30_000);
   await page.setViewportSize({ width: 1280, height: 720 });
 
   // What is kept, deleted by the user in Angus's own window.
   await page.locator('#iconbar .icon[data-icon-name="Angus"]').click({ button: "right" });
   await page.locator('.entry[data-text="Put back..."]').click();
   const list = titled(page, "document", /^Files and settings changed - Angus$/);
-  await expect(reader(list)).toContainText("By a command in /home/work: sleep 77", { timeout: 30_000 });
-  await reader(list).locator("a", { hasText: "Delete what is kept..." }).press("Enter");
+  await says(/By a command in \/home\/work: sleep 77/, 30_000, list);
+  await follow("Delete what is kept...", list);
   const sure = page.locator(".window", { hasText: "None of these changes can be put back afterwards" }).last();
   await shot("delete-kept");
   await sure.locator("button", { hasText: "Delete" }).click();
-  await expect(reader(list)).toContainText("Angus has changed nothing that is still kept.", { timeout: 30_000 });
+  await says(/Angus has changed nothing that is still kept\./, 30_000, list);
 });
 
 // The model inside OSSys: a tiny one the test makes, where the real one would be downloaded to, by the real program. In a Chromium whose flags give it
