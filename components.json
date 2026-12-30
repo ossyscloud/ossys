@@ -2,7 +2,7 @@
   "$comment": "The components OSSys is built with (`pnpm components`): each one's repository, the commit it is pinned at, its licence, whether the base needs it, and the components it builds on. `commit` is null while a component is in this tree, at `path`.",
   "ossys-gnu": {
     "repository": "https://github.com/ossyscloud/ossys-gnu",
-    "commit": "f6bf92acaa79e611920e6bf4b0b40cbabce421df",
+    "commit": "a9aee1e23c517bd0bc95e98c8f9e138e34fee65d",
     "licence": "GPL-3.0-or-later",
     "required": true,
     "needs": [
@@ -11,7 +11,7 @@
   },
   "webdog": {
     "repository": "https://github.com/ossyscloud/webdog",
-    "commit": "74317b2c4bb05007c1d895d6ea74c3c958f630f9",
+    "commit": "d87e07b10ce2370e1229857fceaf4d311619b8de",
     "licence": "GPL-2.0-only",
     "required": false,
     "needs": [
@@ -21,7 +21,7 @@
   },
   "ossys-lgpl": {
     "repository": "https://github.com/ossyscloud/ossys-lgpl",
-    "commit": "0777edd90c0158af0b07cf0425f1e0c4d9e4acb0",
+    "commit": "4c30e7a5c1850744cbec1ff5ee49f5ed265079de",
     "licence": "LGPL-2.1-or-later",
     "required": false,
     "needs": [
@@ -41,7 +41,7 @@
   },
   "ossys-games": {
     "repository": "https://github.com/ossyscloud/ossys-games",
-    "commit": "424f40109ea0052aafb06127eb3cac2010d9044b",
+    "commit": "7cc7dd0570bfbcb6938a84f4133f34642476757d",
     "licence": "GPL-2.0-or-later",
     "required": false,
     "needs": [
@@ -51,7 +51,7 @@
   },
   "ossys-agpl": {
     "repository": "https://github.com/ossyscloud/ossys-agpl",
-    "commit": "71106a731d8218e85fff1afd35c29d51b64d92a6",
+    "commit": "8949f2274ea49cff904e6aaf52a16364308c16d7",
     "licence": "AGPL-3.0-or-later",
     "required": false,
     "needs": [
@@ -87,7 +87,7 @@
   },
   "ossys-office": {
     "repository": "https://github.com/ossyscloud/ossys-office",
-    "commit": "c8f3d718d397ae01c7921d6f8ec61c31a6d28d84",
+    "commit": "b356e5c3dfbd8470cb46c2241273eadb029bec0b",
     "licence": "MPL-2.0",
     "required": false,
     "needs": [

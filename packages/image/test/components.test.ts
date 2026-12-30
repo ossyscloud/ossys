@@ -1,6 +1,6 @@
 // A component's `apps-need` (packages/image/src/components.ts): the file of the ports' output an application stands on,
 // one for all the component's applications or one an application.
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { appNeeds, type ComponentManifest } from "../src/components.ts";
 
@@ -33,10 +33,12 @@ describe("the system's scratch files", () => {
         const path = `${dir}${e.name}`;
         if (e.isDirectory()) { if (e.name !== "node_modules" && e.name !== "test") look(`${path.replaceAll("%", "%25")}/`); continue; }
         if (!e.isFile() || !(/\.(c|cpp|h|py|ts|sh)$/.test(e.name) || !e.name.includes("."))) continue;
-        for (const m of readFileSync(new URL(path, root), "utf8").matchAll(/(?<=["'=> ])\/tmp\/\.(?!\.)[^\s"']*/g)) if (!KNOWN.test(m[0])) found.push(`${path}: ${m[0]}`);
+        for (const m of readFileSync(new URL(path, root), "utf8").matchAll(/(?<=["'=> ])\/tmp\/\.(?!\.)[^\s"']*|(?<=>)\/tmp\/[^\s"']*/g)) if (!KNOWN.test(m[0])) found.push(`${path}: ${m[0]}`);
       }
     };
     for (const d of ["packages/apps/", "packages/python/", "programs/", "toolchains/ports/"]) look(d);
+    // (And the components that are here: what their applications' run scripts redirect to.)
+    for (const c of readdirSync(new URL("components/", root))) if (existsSync(new URL(`components/${c}/apps/`, root))) look(`components/${c}/apps/`);
     expect(found).toEqual([]);
   });
 });

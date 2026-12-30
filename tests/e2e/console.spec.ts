@@ -136,13 +136,13 @@ test("/home and /tmp are separate, and neither is kept in the browser", async ({
   expect(await run(page, "write /home/mine.txt in home")).toBe("");
   expect(await run(page, "write /tmp/scrap.txt in tmp")).toBe("");
   expect(await run(page, "cat /home")).toMatch(/^Dir\. \/home\nmine\.txt\s+\d+\n$/);
-  expect((await run(page, "cat /tmp")).replace(".X11-unix/\n", "")).toMatch(/^Dir\. \/tmp\nscrap\.txt\s+\d+\n$/);
+  expect((await run(page, "cat /tmp")).replace(".X11-unix/\n", "").replace(".ossys/\n", "")).toMatch(/^Dir\. \/tmp\nscrap\.txt\s+\d+\n$/);
 
   // User files belong in the cloud, not in this browser: a reload starts with an empty home.
   await page.reload();
   await boot(page);
   expect(await run(page, "cat /home")).toBe("Dir. /home\n");
-  expect((await run(page, "cat /tmp")).replace(".X11-unix/\n", "")).toBe("Dir. /tmp\n");
+  expect((await run(page, "cat /tmp")).replace(".X11-unix/\n", "").replace(".ossys/\n", "")).toBe("Dir. /tmp\n");
 });
 
 test("dir, cat and type work on files from the supervisor", async ({ page }) => {
@@ -160,7 +160,7 @@ test("dir, cat and type work on files from the supervisor", async ({ page }) => 
 
   expect(await run(page, "dir /tmp")).toBe("");
   expect(await run(page, "write /tmp/here.txt relative")).toBe("");
-  expect((await run(page, "cat")).replace(".X11-unix/\n", "")).toMatch(/^Dir\. \/tmp\nhere\.txt\s+9\n$/);
+  expect((await run(page, "cat")).replace(".X11-unix/\n", "").replace(".ossys/\n", "")).toMatch(/^Dir\. \/tmp\nhere\.txt\s+9\n$/);
   expect(await run(page, "type here.txt")).toBe("relative\n");
   expect(await run(page, "dir ..")).toBe("");
   expect(await run(page, "type tmp/here.txt")).toBe("relative\n");
@@ -183,7 +183,7 @@ test("cdir, copy, rename, info, up and delete work from the supervisor", async (
 
   expect(await run(page, "dir work")).toBe("");
   expect(await run(page, "up")).toBe("");
-  expect((await run(page, "cat")).replace(".X11-unix/\n", "")).toBe("Dir. /tmp\nwork/\n");
+  expect((await run(page, "cat")).replace(".X11-unix/\n", "").replace(".ossys/\n", "")).toBe("Dir. /tmp\nwork/\n");
 
   expect(await run(page, "delete work")).toBe("Directory 'work' is not empty\n");
   expect(await run(page, "delete work/motd")).toBe("");

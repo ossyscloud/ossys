@@ -219,6 +219,8 @@ void setup_finish(void) {
 
 int main(int argc, char **argv) {
   ossys_handle_list_t icons = { NULL, 0 };
+  /* (Where programs of the system keep scratch too large for /run, confined ones not seeing it: made here so that a !Run of the plain form may name a log in it. ADR 0178.) */
+  mkdir("/tmp/.ossys", 0700);
   if (ossys_lookup(OSSYS_SYSTEM_SERVICE_ADMIN, &admin) != 0) { say("not granted the services administration interface (%s)", ossys_error()); return 1; }
   /* The icon, Files, which the system has shown since the first screen and now hands over (the
      answer waits for the handing over, if the system has promised it: icon.promise). Run as
