@@ -31,6 +31,7 @@ Not yet released. This section is not shown on the public page.
 - OSSys's questions about Angus always have the buttons No and Yes.
 - Angus's field to write in is at the bottom of its window, as wide as the window, and holds several lines (Shift and Return begin a new one).
 - Closing Angus's window no longer stops what it is doing: its icon shows how far it is, and Stop is in the icon's menu.
+- A suspended session comes back whole even if some of its programs were started before your home folder was connected. If a program still cannot carry on, you are told which, and the suspended session is kept.
 
 ## 1.6 (30 December 2026)
 

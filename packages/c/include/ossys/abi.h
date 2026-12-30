@@ -4643,7 +4643,7 @@ static inline int ossys_desktop_session_suspend(ossys_handle self, const char *n
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* Makes again, exactly, the Terminal windows' shells (and what ran in them) frozen when the session `name` was suspended (session 0.4.0): their processes under their own pids, each window with its screen, the windows the caller's and the shells its children. Asked by the Terminal, once the Filer has put the session's files back. Those that could not be made again are not in the list; the read-only option `system.resumed-terminals` then says of every tree "<pid> thawed" or "<pid> <why not>", a line each ("0 <why>": none could be), for the Filer. `invalid` unless `name` is a leaf name. */
+/* Makes again, exactly, the Terminal windows' shells (and what ran in them) frozen when the session `name` was suspended (session 0.4.0): their processes under their own pids, each window with its screen, the windows the caller's and the shells its children. Asked by the Terminal, once the Filer has put the session's files back. Those that could not be made again are not in the list; the read-only option `system.resumed-terminals` then says of every tree "<pid> thawed" or "<pid> <why not>", then a tab and its programs' names, a line each ("0 <why>": none could be), for the Filer. `invalid` unless `name` is a leaf name. */
 static inline int ossys_desktop_session_resume_terminals(ossys_handle self, const char *name, ossys_desktop_resumed_terminal_list_t *out, ossys_desktop_error_t *error) {
   static uint32_t method_;
   if (!method_ && !(method_ = ossys_bind("ossys:desktop/session@0.6.0", "resume-terminals"))) return -1;
