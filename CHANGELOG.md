@@ -36,7 +36,7 @@ Not yet released. This section is not shown on the public page.
 - Videos in WebDog no longer stay blank where the network relay allows few connections.
 - WebDog shows a page while it is still loading, in place of a white window.
 - WebDog finds the pages you have visited again as you type in the address bar, by their address or title. They are kept in your home directory, for 90 days at most; the menu button in the address bar clears them or stops them being kept.
-- WebDog keeps its cookies from one run to the next, which it never did before.
+- WebDog keeps its cookies from one run to the next, which it never did before, so sites know you again; "Clear cookies..." in the address bar's menu deletes them all, and signs you out.
 - YouTube's own pages work in WebDog, signed out: the home page, searching, channels, and a video's page with its description, comments and the list of others, with YouTube's embedded player in it. The page with the player alone is still there (`video_player_page` in WebDog's choices opens videos in it).
 
 ## 1.5 (28 to 29 December 2026)
