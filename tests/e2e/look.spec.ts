@@ -261,7 +261,8 @@ test("every program hears its own events, whatever its process number", async ({
     await terminal.locator(".titlebar .title").click();
     await page.keyboard.type("python '/apps/!SciCalc/!RunImage.py' & echo started=$!");
     await page.keyboard.press("Enter");
-    await expect(text).toHaveText(new RegExp(`(started=\\d+[^]*){${round + 1}}`), { timeout: 30_000 });
+    // (Counted, not matched by one pattern, which takes for ever over numbers of five digits.)
+    await expect.poll(async () => (await text.textContent())?.match(/started=\d/g)?.length ?? 0, { timeout: 30_000 }).toBe(round + 1);
     const calc = titled(page, "canvas", /^SciCalc/);
     await expect(calc).toHaveCount(1, { timeout: 60_000 });
     await calc.locator("canvas").click({ position: { x: 30, y: 30 } });

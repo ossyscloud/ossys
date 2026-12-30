@@ -500,7 +500,7 @@ class Kept:
                     old = f.read()
                 if digest(old) != was[2]:
                     raise damaged
-            elif was and was[0] not in ("link", "folder"):
+            elif was and (was[0] not in ("link", "folder") or was[:2] == ["link", None]):
                 raise x.Refused(f"{a.one_line(x.clean(path), 300)} was no ordinary file, and cannot be put back.")
             todo.append((path, was, here, old))
         # What came goes, the deepest first; then what went comes back, the folders before what is in them.
