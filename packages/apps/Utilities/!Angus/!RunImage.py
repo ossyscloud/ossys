@@ -153,7 +153,7 @@ class Main(Window):
             setup = f" &nbsp; {self.href('Configure...', app.configure)}" if why and why.setup else ""
             parts.append(f"<p><i>{esc(why) if why else 'This was not answered.'}</i></p><p>{again}{setup}</p>")
         for n, f in enumerate(app.showing):
-            see = self.href("See it", lambda f=f: app.see("Goes with your next message", [(f"{a.named(f)}{', ' + f['part'] if f.get('part') else ''}", f["text"]), *pictured(f)]))
+            see = self.href("See it", lambda f=f: app.see_shown(f))
             out = self.href("Take it out", lambda n=n: app.take_out(n))
             parts.append(f"<p><small>Goes with your next message{esc(app.to_whom())}: {esc(actions.file_words(f))} &nbsp; {see} &nbsp; {out}</small></p>")
         if app.unread:
@@ -328,11 +328,21 @@ class Angus(talking.Talker):
     def __init__(self):
         super().__init__()
         self.tb = toolbox.load(os.path.join(APP, "Res"))
-        self.claim = wimp.claim_files([CLAIM])
+        self.claim, self.receiving = wimp.claim_files([CLAIM]), wimp.receive_handed(["angus"])
         self.main = self.talks = self.recorded = self.changed = self.choosing = self.busy = self.bar = None
         self.doer = Doer(self)
         self.boxes, self.sheets, self.undos, self.windows = {}, {}, {}, queue.SimpleQueue()
         self.woken, self.shown, self.cleared, self.all_yeses = False, 0, False, False
+
+    def look(self):
+        super().look()
+        try:
+            talking.say_whether(self.settings["provider"])
+        except (ossys.Error, ossys.CallError):
+            pass
+
+    def room(self):
+        return super().room() - sum(map(actions.weight, self.given))
 
     # -- The Ask bar --
 
@@ -346,7 +356,59 @@ class Angus(talking.Talker):
     def close_ask(self):
         if self.bar:
             self.bar.close()
-            self.bar = None
+            self.bar_gone()
+
+    def bar_gone(self):
+        """What was given to the bar and not asked about goes with it."""
+        self.bar, self.given = None, []
+
+    # -- What a program gives --
+
+    def handed(self, event):
+        """Something a program gave for the user: by its menu's Ask Angus, or its save icon let go here. It is only shown, with who gave it, and waits: it is
+        sent with the user's own next question, by their Return, and never otherwise."""
+        try:
+            h = wimp.take_handed(event["index"])
+        except (ossys.Error, ossys.CallError):
+            return
+        self.look()
+        if self.settings["provider"] == "none":
+            return self.box("Angus is off: choose the model that answers in Configure.", "Open Configure", self.configure)
+        in_bar = not h["dropped"] or self.bar is not None and event["target"] == self.bar.id
+        if in_bar and self.bar is None:
+            self.ask_bar()
+        if self.reading:
+            return self.box("Angus is still reading what you showed it before. Show it this again in a moment.")
+        done = self.given_files if in_bar else self.shown_files
+        paths = actions.files_handed(h)
+        if paths is not None:
+            return self.gather(paths, lambda files, others: done([{**f, "by": actions.giver(h)} for f in files], others))
+        try:
+            if len(self.showing) + len(self.given) >= actions.FILES_MOST:
+                raise actions.Refused(f"At most {actions.FILES_MOST} things go with one message.")
+            done([{**actions.handed_over(h, self.room()), "to": self.giving()}], [])
+        except actions.Refused as e:
+            self.box(f"This was not taken from {a.one_line(actions.clean(h['task']), 80) or 'the program'}: {e}")
+
+    def given_files(self, files, others):
+        """What was given to the bar is there to be seen, and to be asked about."""
+        if self.bar is None:
+            return self.shown_files(files, others)
+        room = max(0, actions.FILES_MOST - len(self.showing) - len(self.given))
+        others = [*others, *((f["path"], f"At most {actions.FILES_MOST} files go with one message.") for f in files[room:])]
+        self.given += files[:room]
+        self.bar.giving()
+        if others:
+            self.box("Not read:\n\n" + "\n\n".join(f"{a.one_line(path, 200)}\n{why}" for path, why in others[:6]))
+
+    def see_shown(self, f):
+        self.see("Goes with your next message", [(f"{a.named(f)}{', ' + f['part'] if f.get('part') else ''}", f["text"]), *pictured(f)])
+
+    def take_out_given(self, f):
+        self.showing, self.given = [g for g in self.showing if g is not f], [g for g in self.given if g is not f]
+        if self.bar:
+            self.bar.giving()
+        self.render()
 
     def asks(self, text):
         """The row that asks: at the foot, and the only one for a question."""
@@ -356,9 +418,14 @@ class Angus(talking.Talker):
             pasted = self.bar.window.was_pasted("ask") is not False
         except (ossys.Error, ossys.CallError, AttributeError):
             pasted = True
-        return quick.Row("ask", "Ask Angus", f"sent{self.to_whom()}" if self.to_whom() else "the model inside OSSys: nothing is sent", lambda: self.question(text, pasted))
+        return quick.Row("ask", "Ask Angus" if text == self.bar_text() else f"Ask Angus: {text}", f"sent{self.to_whom()}" if self.to_whom() else "the model inside OSSys: nothing is sent", lambda: self.question(text, pasted))
+
+    def bar_text(self):
+        return self.bar.asking.text if self.bar else ""
 
     def do_row(self, row):
+        if row.kind == "ask" and self.settings["provider"] != "none":
+            self.showing, self.given = [*self.showing, *self.given], []      # (what was given goes with it, as the bar said)
         self.close_ask()        # (first, so that what a row opens has the keyboard, and not the window it goes back to)
         try:
             row.do()
@@ -368,7 +435,9 @@ class Angus(talking.Talker):
     def question(self, text, pasted):
         """A question typed in the bar: in the conversation that is open, else in a new one."""
         if self.main is None and not self.work:
+            showing = self.showing
             self.new()
+            self.showing = showing
         self.show()
         if self.work or self.reading:
             if self.main.typed().strip():
@@ -393,6 +462,8 @@ class Angus(talking.Talker):
         self.show()
         self.main.follow = True
         self.main.render("#end")
+        if self.bar:
+            self.bar.giving()
         if others:
             self.box("Not read:\n\n" + "\n\n".join(f"{a.one_line(path, 200)}\n{why}" for path, why in others[:6]))
 
@@ -423,6 +494,8 @@ class Angus(talking.Talker):
         if f:
             self.showing.append({**f, "to": to})
             self.show()
+            if self.bar:
+                self.bar.giving()
             self.main.follow = True
             self.main.render("#end")
         elif why:
@@ -444,6 +517,8 @@ class Angus(talking.Talker):
 
     def take_out(self, n):
         del self.showing[n:n + 1]
+        if self.bar:
+            self.bar.giving()
         self.main.render()
 
     def pasted(self):
@@ -702,14 +777,6 @@ class Angus(talking.Talker):
             self.tb.set("icon", "text", now or "Angus")
             self.tb.entry("icon-menu", "stop", greyed=not self.work)
 
-    def dropped(self):
-        """Something was dragged here out of an application: only its name was offered, which any program can do, so it is not read; and the user is told what to do instead."""
-        self.show()
-        self.unread = ("What was dragged from an application here was not read: Angus reads only files that you show it. Save it in a folder first, then drop the file "
-                       "from that folder on this window, or press Show a file... For the text in a window, press Show a window...")
-        self.main.follow = True
-        self.main.render("#end")
-
     def show_talks(self):
         if self.talks is None:
             self.talks = Talks(self)
@@ -794,8 +861,8 @@ class Angus(talking.Talker):
                 self.ask_bar()
             elif event["text"] == "/":
                 self.show()     # (Angus started again)
-            else:
-                self.dropped()
+        elif kind == "handed":
+            self.handed(event)
         elif kind == "item-drop" and event["index"] != -2 and target not in self.sheets:
             if paths := [line for line in event["text"].split("\n") if line.startswith("/")]:
                 self.show_files(paths)
@@ -841,7 +908,7 @@ class Angus(talking.Talker):
     def closed(self, win):
         if win is self.bar:
             win.gone.set()
-            self.bar = None
+            self.bar_gone()
         elif win is self.talks:
             self.talks = None
         elif win is self.changed:
@@ -871,13 +938,14 @@ class Angus(talking.Talker):
 
 def main():
     # If Angus is already running, it shows its window and this one has nothing to do.
-    test, bar = sys.argv[1:] == ["--test"], sys.argv[1:] == ["--ask"]
-    if wimp.offer_file(TEST if test else ASK if bar else "/", CLAIM):
+    # (--handed: a program's Ask Angus started it, and what was given waits in the Wimp for whoever receives it.)
+    test, bar, given = (sys.argv[1:] == [f"--{w}"] for w in ("test", "ask", "handed"))
+    if wimp.offer_file(TEST if test else ASK if bar else WAKE if given else "/", CLAIM):
         return
     app = Angus()
     if bar:
         app.ask_bar()
-    else:
+    elif not given:
         app.show()
     if test:
         app.test()

@@ -1,8 +1,12 @@
 """The Ask bar (ADR 0187): a small window that a key opens over what the user is doing (Ctrl-Shift-Space; Configure, Windows). As they type it lists what OSSys can
 do itself (quick.py), and below that to ask Angus. Return does the row that is marked, the arrows mark another, a click does one; Escape closes it, and
-the keyboard is back where it was. Nothing is sent, and no model looked for, unless the row that asks is chosen."""
+the keyboard is back where it was. Nothing is sent, and no model looked for, unless the row that asks is chosen.
+
+It also opens with what another program gave, by its own "Ask Angus about this" (ADR 0188): that is shown first, with who gave it, and goes only with the
+question the user then sends from here; Escape, and it is gone."""
 
 import threading
+import time
 
 import actions
 import anguslib as a
@@ -10,6 +14,7 @@ import quick
 from ossys import wimp
 
 WIDE, HIGH = 600, 300
+SETTLE = 0.5        # seconds that what was given has been in sight before a Return can send it
 
 
 class Asking:
@@ -18,16 +23,36 @@ class Asking:
     def __init__(self, known, app, last):
         """`last(text)`: the row that asks the model."""
         self.known, self.app, self.last = known, app, last
-        self.text, self.rows, self.at = "", [], 0
+        self.text, self.rows, self.at, self.given, self.since = "", [], 0, [], 0
 
     def typed(self, text):
         if text != self.text:
-            self.text, self.at = text, 0
-            self.rows = [*quick.rows(text, self.known, self.app), self.last(text)] if text.strip() else []
+            self.text = text
+            self.list()
+
+    def list(self):
+        """With something given, there is only to ask about it: in the user's words, or in these."""
+        self.at = 0
+        if self.given:
+            words = self.text if self.text.strip() else "What went wrong here, and what can I do about it?" if self.given[-1].get("handed") == "output" else "Explain this."
+            self.rows = [self.last(words)]
+        else:
+            self.rows = [*quick.rows(self.text, self.known, self.app), self.last(self.text)] if self.text.strip() else []
+
+    def give(self, files):
+        """What programs gave, now."""
+        if len(files) > len(self.given):
+            self.since = time.monotonic()
+        self.given = files
+        self.list()
+
+    def settled(self):
+        """Whether the user can have seen what a Return would send: one that was on its way to another window is not meant for it."""
+        return not self.given or time.monotonic() - self.since >= SETTLE
 
     def later(self):
         """The files' names have come. What is there stays where it is, and what is marked: Return does what the user has seen. What is new goes below."""
-        if self.text.strip():
+        if self.text.strip() and not self.given:
             have = {(r.does, r.more) for r in self.rows}
             self.rows += [r for r in quick.rows(self.text, self.known, self.app) if r.kind == "file" and (r.does, r.more) not in have]
 
@@ -82,6 +107,12 @@ def window(Window):
                 self.asking.later()
                 self.render()
 
+        def giving(self):
+            """What was given has changed."""
+            self.asking.typed(self.value())
+            self.asking.give(list(self.app.given))
+            self.render()
+
         def again(self):
             """The key was pressed with the bar there: what is in it is kept, and marked, so that typing replaces it."""
             self.front()
@@ -104,15 +135,17 @@ def window(Window):
         def chosen(self):
             """Return: the row that is marked. (A click does the row it was on, whatever has been typed since.)"""
             self.asking.typed(self.value())
-            if row := self.asking.marked():
+            if (row := self.asking.marked()) and self.asking.settled():
                 self.app.do_row(row)
 
         def render(self):
-            self.links, parts = {}, []
+            self.links, parts, app = {}, [], self.app
+            given = "".join(f"<p><small>Goes with your question{a.esc(app.to_whom())}: <b>{a.esc(actions.file_words(f))}</b>{a.esc(', from ' + f['by'] if f.get('by') else '')} &nbsp; {self.href('See it', lambda f=f: app.see_shown(f))} &nbsp; "
+                            f"{self.href('Take it out', lambda f=f: app.take_out_given(f))}</small></p>" for f in [*app.showing, *app.given])
             for n, r in enumerate(self.asking.rows):
                 words = self.href(a.esc(r.does), lambda r=r: self.app.do_row(r))
                 parts.append(f"<tr><td>{'►' if n == self.asking.at else ''}</td><td{' id=\"at\"' if n == self.asking.at else ''}>{f'<b>{words}</b>' if n == self.asking.at else words}</td><td><small>{a.esc(r.more)}</small></td></tr>")
-            self.window.set_document(f"<table>{''.join(parts)}</table>" if parts else "<p><small>An application, a file, a setting (zoom 125), a sum (12*1.2), <i>find</i> or <i>help</i> and a word, or a question for Angus.</small></p>",
+            self.window.set_document(f"{given}<table>{''.join(parts)}</table>" if parts else given + "<p><small>An application, a file, a setting (zoom 125), a sum (12*1.2), <i>find</i> or <i>help</i> and a word, or a question for Angus.</small></p>",
                                      "/angus/doc", "")
 
         def close(self):

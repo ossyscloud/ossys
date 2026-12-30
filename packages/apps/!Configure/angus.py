@@ -95,6 +95,9 @@ class Form:
         self.now = {"provider": s["provider"], "address": s["address"] if s["provider"] == "compatible" else "", "model": s["model"],
                     "limit": str(s["daily_limit"] if s["provider"] != "none" else LIMIT)}
         self.set = dict(self.now)
+        on = "" if s["provider"] == "none" else "on"     # (Other programs' menus have "Ask Angus about this" only with a model to answer.)
+        if (wimp.get_option("angus.model") or "") != on:
+            wimp.set_option("angus.model", on)
         self.kept_choices()
 
     def kept_choices(self):

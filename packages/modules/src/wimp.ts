@@ -2,7 +2,7 @@
 // each, and a queue of events per owner. The screen (the page) draws them and does the moving,
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
-import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopDetail, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopKeys, type DesktopKind, type DesktopTypingImpl, type DesktopQuestionImpl, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopDetail, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopHandedOver, type DesktopKeys, type DesktopKind, type DesktopTypingImpl, type DesktopQuestionImpl, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
@@ -139,6 +139,22 @@ const BUSY = /at a wait its wait-path list does not name|did not come to a wait 
 const SESSION_NAME = /^[^/.\0-\x1f][^/\0-\x1f]{0,99}$/;
 /** How long an end of a save handed over through a pipe waits to be taken (take-transfer) before it is dropped. */
 const TRANSFER_MS = 30_000;
+/** The most one program may hand another (hand), and how long that waits: for a program that receives it, then to be taken. */
+const HANDED_MOST = 1 << 18, HANDED_MS = 30_000;
+/** What a descriptor holds from where it is, to its end or HANDED_MOST bytes, and the descriptor dropped. */
+async function readAll(from: FsDescriptor): Promise<Uint8Array> {
+  const data = new Uint8Array(HANDED_MOST);
+  let at = 0;
+  try {
+    while (at < HANDED_MOST) {
+      const r = await from.readAsync(Math.min(1 << 16, HANDED_MOST - at));
+      if (!r.ok || !r.value.length) break;
+      data.set(r.value, at);
+      at += r.value.length;
+    }
+  } finally { void from.dropAsync().catch(() => {}); }
+  return data.slice(0, at);
+}
 /** An applet's width: 16 to 1024 pixels, or 0 for the room the bar has left. */
 const appletWidth = (width: number) => width === 0 || (width >= 16 && width <= 1024);
 /** Node programs, whose state is the browser's engine's and is never frozen. Python and QuickJS take route b. */
@@ -169,8 +185,8 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.61.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
-    exports: ["ossys:desktop/wimp@0.46.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
+    title: "Wimp", version: "0.62.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    exports: ["ossys:desktop/wimp@0.47.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
     commands: [
@@ -548,6 +564,17 @@ export default {
         });
       }
       scrollPosition() { return this.scrolled; }
+      shownText(most: number): Result<string, DesktopError> | Promise<Result<string, DesktopError>> {
+        if (!this.open) return err("closed");
+        if (!this.tty || !display) return err("invalid");
+        // The page has the text, and answers; a stuck page is not waited for.
+        return new Promise((resolve) => {
+          const request = nextRequest++;
+          const timer = setTimeout(() => { reading.delete(request); resolve(err("no-display")); }, 5000);
+          reading.set(request, (text) => { clearTimeout(timer); reading.delete(request); resolve(ok(text)); });
+          screen({ type: "terminal-text", id: this.number, request, most: Math.min(most, HANDED_MOST) });
+        });
+      }
       paste(text: string) { if (this.open && this.tty && text) display?.send({ type: "terminal-paste", id: this.number, text }); }
       clearScrollback() { if (this.open && this.tty) display?.send({ type: "terminal-clear", id: this.number }); }
       selectAll(all: boolean) { if (this.open && (this.kind === "icons" || this.tty)) display?.send({ type: "window-select", id: this.number, all }); }
@@ -686,7 +713,7 @@ export default {
         // (A save that may go through a pipe: the sender may take its end just after it closes the box, as the Toolbox's
         // save box does; until it does, the file in /tmp is waited for as before.)
         const piped = to ? [...transfers].find(([, t]) => t.window === this.number && t.write)?.[0] : undefined;
-        if (to) void offerWhenSaved(to, piped).catch(() => {});
+        if (to) void offerWhenSaved(this.owner, to, piped).catch(() => {});
       }
     }
     // Icons their owner is about to hand to a program it is starting (icon.promise), each with the batch it was
@@ -998,7 +1025,27 @@ export default {
       return onto && /^directory(_mount)?(_open)?(\t|$)/.test(onto.sprite) ? onto.data : win.data;
     };
     /** Save boxes whose icon was dropped on another program: who gets the file, once it is saved. */
-    const handing = new Map<number, { owner: number; path: string }>();
+    const handing = new Map<number, { owner: number; path: string; target: number }>();
+    /** Who takes what is handed to a name (receive-handed; desktop 0.47.0): the system's programs before any other. */
+    const receivers = new Set<{ owner: number; types: string[]; system: boolean; drop(): void }>();
+    const receives = (owner: number) => [...receivers].some((r) => r.owner === owner);
+    /** What was handed over: told to its receiver and not yet taken, by number; and what waits for a receiver, one for each name. */
+    const handed = new Map<number, { from: number; to: number; what: DesktopHandedOver; timer: ReturnType<typeof setTimeout> }>();
+    const unreceived = new Map<string, { from: number; what: DesktopHandedOver; timer: ReturnType<typeof setTimeout> }>();
+    let nextHanded = 1;
+    /** Tells `to` that something was handed to it. (One at a time from each giver: the last is what it means.) */
+    const deliver = (from: number, to: number, what: DesktopHandedOver, target = 0) => {
+      for (const [n, h] of handed) if (h.from === from && h.to === to) { clearTimeout(h.timer); handed.delete(n); }
+      const number = nextHanded++;
+      handed.set(number, { from, to, what, timer: setTimeout(() => handed.delete(number), HANDED_MS) });
+      post(to, event("handed", target, { index: number }));
+    };
+    /** What was let go on a window or an icon of a receiver's, as what is handed to it: who gave it is by the kernel's account of the one it was dragged from. */
+    const deliverDropped = (from: number, to: { owner: number; path: string; target: number }, data: Uint8Array) => {
+      const mark = from < 0 ? { task: taskNames.get(from) ?? "", personality: "", confined: false, system: true } : ownerMarks.get(from)?.mark;
+      const { task, personality, confined, system } = !mark || mark instanceof Promise ? { task: "", personality: "", confined: false, system: false } : mark;
+      deliver(from, to.owner, { task, personality, confined, system, dropped: true, about: "document", name: to.path.slice(to.path.lastIndexOf("/") + 1), data }, to.target);
+    };
     /** Who hands saves over through a pipe (use-transfers; desktop 0.30.0). */
     const transferers = new Set<{ owner: number; send: boolean; receive: boolean; drop(): void }>();
     /**
@@ -1006,7 +1053,7 @@ export default {
      * handles, never the bytes, which go from the sender to the receiver), the sender's window, and the path in /tmp
      * the file would have had.
      */
-    const transfers = new Map<number, { from: number; window: number; to: number; path: string; read: FsDescriptor | null; write: FsDescriptor | null; timer: ReturnType<typeof setTimeout> }>();
+    const transfers = new Map<number, { from: number; window: number; to: number; target: number; path: string; read: FsDescriptor | null; write: FsDescriptor | null; timer: ReturnType<typeof setTimeout> }>();
     let nextTransfer = 1;
     /**
      * Ends of pipes of a session's (its archive on its way to be sealed, or its archive or details opened), by number
@@ -1044,22 +1091,39 @@ export default {
     const rasterising = new Map<number, (r: Result<{ width: number; height: number; data: Uint8Array }, DesktopError>) => void>();
     /** Searches in document windows the page has been asked for, by request number. */
     const finding = new Map<number, (found: boolean) => void>();
+    /** Terminal windows whose text the page has been asked for (shown-text), by request number. */
+    const reading = new Map<number, (text: string) => void>();
     let nextRequest = 1;
+    /** The beginning of a file another program may be writing still; null if it cannot be read. */
+    const startOf = async (root: FsDescriptor, path: string): Promise<Uint8Array | null> => {
+      // (Its sender may be writing it still: it is whole once it has stopped growing.)
+      for (let was = -1n, tries = 0; tries < 50; tries++) {
+        const st = await root.statAtAsync(path.slice(1));
+        if (!st.ok || st.value.kind !== "regular") return null;
+        if (st.value.size === was) break;
+        was = st.value.size;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      const file = await root.openAtAsync(path.slice(1), FsOpenFlags.read, 0);
+      return file.ok ? readAll(file.value) : null;
+    };
     /**
      * Offers a handed-over file to the program it was dropped on, once it is there. (The
      * sender may put its save box away a moment before it has written the file; and if the
      * box was closed without saving, there is nothing to offer.)
      */
-    const offerWhenSaved = async (to: { owner: number; path: string }, piped?: number) => {
+    const offerWhenSaved = async (from: number, to: { owner: number; path: string; target: number }, piped?: number) => {
       for (let tries = 0; tries < 30; tries++) {
         // (Its sender took the pipe: the receiver has been offered that instead.)
         if (piped !== undefined && !transfers.get(piped)?.write) return;
         const root = await fs.rootAsync();
         const there = root.ok && (await root.value.statAtAsync(to.path.slice(1))).ok;
+        // (For a receiver it is read here, at once: what it gets is not a file in /tmp that others may write.)
+        const data = there && receives(to.owner) ? await startOf(root.value, to.path) : null;
         if (root.ok) await root.value.dropAsync().catch(() => {});
         if (there) {
           if (piped !== undefined) dropTransfer(piped);
-          return post(to.owner, event("file-offered", 0, { text: to.path }));
+          return data ? deliverDropped(from, to, data) : post(to.owner, event("file-offered", 0, { text: to.path }));
         }
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
@@ -1111,6 +1175,7 @@ export default {
         // (What the user did, counted: a checkpoint is made only if this has moved since the last.)
         if (!QUIET_EVENTS.has(e.type)) activity++;
         if (e.type === "consent-answer") { if (asked?.id === e.id) asked.end(e.yes, e.also); return; }
+        if (e.type === "terminal-text") return reading.get(e.request)?.(e.text);
         if (e.type === "consent-window") { if (asked?.id === e.id) asked.window?.(e.window); return; }
         if (e.type === "window-room") { roomHeard.get(e.ask)?.(e); return; }
         if (e.type === "field-pasted") { const pasted = windows.get(e.id)?.pasted; if (e.pasted) pasted?.add(e.name); else pasted?.delete(e.name); return; }
@@ -1268,9 +1333,9 @@ export default {
           // (A form's icon to drag asks where something goes: there is no file to hand to a program.)
           if (!from || from.kind === "form" || owner === undefined || owner === from.owner) return;
           const path = `/tmp/${e.name.replace(/[/\\]/g, "") || "Scrap"}`;
-          handing.set(from.number, { owner, path });
+          handing.set(from.number, { owner, path, target: e.id });
           // (Both may hand it over through a pipe: the sender is told the transfer's number with the path.)
-          const piped = [...transferers].some((t) => t.owner === from.owner && t.send) && [...transferers].some((t) => t.owner === owner && t.receive);
+          const piped = [...transferers].some((t) => t.owner === from.owner && t.send) && (receives(owner) || [...transferers].some((t) => t.owner === owner && t.receive));
           // (Whatever an earlier hand-over left there goes first, so that it cannot be taken for this one.)
           void (async () => {
             const root = await fs.rootAsync();
@@ -1279,7 +1344,7 @@ export default {
             if (piped && handing.get(from.number)?.path === path) {
               const [read, write] = await procs.pipeAsync();
               index = nextTransfer++;
-              transfers.set(index, { from: from.owner, window: from.number, to: owner, path, read, write, timer: setTimeout(() => dropTransfer(index), TRANSFER_MS) });
+              transfers.set(index, { from: from.owner, window: from.number, to: owner, target: e.id, path, read, write, timer: setTimeout(() => dropTransfer(index), TRANSFER_MS) });
             }
             post(from.owner, event("item-sent", from.number, { text: path, index }));
           })().catch(() => {});
@@ -1299,13 +1364,20 @@ export default {
           // (see "save-drop"): the menu's owner saves in /tmp, and the other program is offered the file.
           const owner = e.icon ? icons.get(e.id)?.owner : onto?.owner;
           if (owner === undefined || owner === menuOwner) return;
-          const to = { owner, path: `/tmp/${e.name.replace(/[/\\]/g, "") || "Scrap"}` };
+          const to = { owner, path: `/tmp/${e.name.replace(/[/\\]/g, "") || "Scrap"}`, target: e.id };
           const saver = menuOwner;
           void (async () => {
             const root = await fs.rootAsync();
             if (root.ok) { await root.value.unlinkAtAsync(to.path.slice(1)); await root.value.dropAsync(); }
-            post(saver, event("menu-choice", 0, { index: e.index, text: to.path }));
-            await offerWhenSaved(to);
+            // (Through a pipe where both can, as a save box window's: the transfer's number is the event's `y`.)
+            let number = 0;
+            if ([...transferers].some((t) => t.owner === saver && t.send) && (receives(owner) || [...transferers].some((t) => t.owner === owner && t.receive))) {
+              const [read, write] = await procs.pipeAsync();
+              number = nextTransfer++;
+              transfers.set(number, { from: saver, window: 0, to: owner, target: e.id, path: to.path, read, write, timer: setTimeout(() => dropTransfer(number), TRANSFER_MS) });
+            }
+            post(saver, event("menu-choice", 0, { index: e.index, text: to.path, y: number }));
+            await offerWhenSaved(saver, to, number || undefined);
           })().catch(() => {});
           return;
         }
@@ -2215,7 +2287,7 @@ export default {
 
     return {
       exports: {
-        "ossys:desktop/wimp@0.46.0": {
+        "ossys:desktop/wimp@0.47.0": {
           createIcon(name, sprite, side, caller) {
             if (!display) return err("no-display");
             // (The far right is the system's: a program there would hear the shutdown key.)
@@ -2394,6 +2466,13 @@ export default {
               handing.delete(t.window);
               clearTimeout(t.timer);
               t.timer = setTimeout(() => dropTransfer(number), TRANSFER_MS);
+              if (receives(t.to)) {
+                // (A receiver of what is handed gets it whole, with who gave it: read here, to its end.)
+                const read = t.read!;
+                t.read = null;
+                void readAll(read).then((data) => deliverDropped(t.from, { owner: t.to, path: t.path, target: t.target }, data)).catch(() => {}).finally(() => dropTransfer(number));
+                return ok(write);
+              }
               post(t.to, event("file-offered", 0, { text: t.path, index: number }));
               return ok(write);
             }
@@ -2404,6 +2483,40 @@ export default {
               return ok(read);
             }
             return err("invalid");
+          },
+          async hand(to, about, name, data, caller) {
+            const from = who(caller), acted = Date.now() - (gestures.get(from) ?? -Infinity) < GESTURE_MS;
+            if (!acted || caller.confined || data.length > HANDED_MOST || !/^[a-z-]{1,16}$/.test(to)) return err("invalid");
+            gestures.delete(from);
+            const mark = await markFor(caller);
+            const what: DesktopHandedOver = { task: mark.task, personality: mark.personality, confined: mark.confined, system: mark.system, dropped: false, about: oneLine(about).slice(0, 32), name: oneLine(name).slice(0, 255), data };
+            const taker = [...receivers].filter((r) => r.types.includes(to)).sort((a, b) => Number(b.system) - Number(a.system))[0];
+            if (taker) { deliver(from, taker.owner, what); return ok(true); }
+            clearTimeout(unreceived.get(to)?.timer);
+            unreceived.set(to, { from, what, timer: setTimeout(() => unreceived.delete(to), HANDED_MS) });
+            return ok(false);
+          },
+          async receiveHanded(types, caller) {
+            if (caller.confined) return err("invalid");
+            const { system } = await markFor(caller);
+            const r = { owner: who(caller), types: [...types], system, drop() { receivers.delete(r); } };
+            receivers.add(r);
+            // (What was handed while its receiver was being started.)
+            for (const type of types) {
+              const w = unreceived.get(type);
+              if (!w) continue;
+              clearTimeout(w.timer);
+              unreceived.delete(type);
+              deliver(w.from, r.owner, w.what);
+            }
+            return ok(r);
+          },
+          takeHanded(number, caller) {
+            const h = handed.get(number);
+            if (!h || h.to !== who(caller)) return err("invalid");
+            clearTimeout(h.timer);
+            handed.delete(number);
+            return ok(h.what);
           },
           offerFile(path, fileType) {
             const type = fileType.toLowerCase();
@@ -3107,10 +3220,10 @@ export default {
           (c as Choice).chooser = chooser;
           post(chooser, event("file-choice-asked", c.number, { index: 0, text: c.text }));
         },
-        watches: { options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, transfers: transferers },
+        watches: { options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, receivers, transfers: transferers },
         makeWatch: (set, owner, d) => {
-          const into = ({ options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, transfers: transferers } as Record<string, Set<{ owner: number; drop(): void }>>)[set]!;
-          const w = { owner, ...(d.names ? { names: d.names } : {}), ...(d.types ? { types: d.types } : {}), ...(set === "transfers" ? { send: d.send === true, receive: d.receive === true } : {}), drop() { into.delete(w); if (into === helpers && helpers.size === 0) display?.send({ type: "help-watch", on: false }); } };
+          const into = ({ options: optionWatches, list: listWatches, clipboard: clipboardWatches, claims, helpers, receivers, transfers: transferers } as Record<string, Set<{ owner: number; drop(): void }>>)[set]!;
+          const w = { owner, ...(d.names ? { names: d.names } : {}), ...(d.types ? { types: d.types } : {}), ...(set === "receivers" ? { system: d.system === true } : {}), ...(set === "transfers" ? { send: d.send === true, receive: d.receive === true } : {}), drop() { into.delete(w); if (into === helpers && helpers.size === 0) display?.send({ type: "help-watch", on: false }); } };
           if (into === helpers && helpers.size === 0) display?.send({ type: "help-watch", on: true });
           into.add(w);
           return w;

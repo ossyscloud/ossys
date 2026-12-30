@@ -379,7 +379,7 @@ function menuFits(inside: HTMLElement): void {
 /** The Wimp's words of a suspended session to the page, as unstored options. */
 /** What the page does not keep of a window or icon for a resume: what adds to what is there, or passes. */
 const UNRECORDED = new Set(["text-insert", "text-undo", "text-select", "terminal-output", "terminal-paste", "terminal-clear", "terminal-style", "window-select", "window-act", "window-place", "window-room",
-  "window-raise", "document-find", "window-draw", "applet-draw", "pointer-grab", "pointer-lock", "surface-attach", "window-group", "window-workspace", "window-thawed", "icon-thawed", "canvas-drag"]);
+  "window-raise", "document-find", "terminal-text", "window-draw", "applet-draw", "pointer-grab", "pointer-lock", "surface-attach", "window-group", "window-workspace", "window-thawed", "icon-thawed", "canvas-drag"]);
 
 /** What says how a canvas is shown, which is one thing in its window and another filling the screen (full-screen.ts). */
 const CANVAS_SHAPE = new Set(["window-size", "window-fit", "window-fit-shape", "window-density"]);
@@ -1674,6 +1674,7 @@ export class Desktop {
         try { found = view?.find?.(command.text, command.matchCase, command.backwards, true) ?? false; } catch { /* nothing to search */ }
         return this.#send({ type: "document-found", request: command.request, found });
       }
+      case "terminal-text": return (this.#send as (event: ScreenEvent) => void)({ type: "terminal-text", request: command.request, text: (this.#open.get(command.id)?.terminal?.text() ?? "").slice(-command.most).toWellFormed() });
       case "consent-ask": case "consent-withdraw": case "consent-point": return this.#consents(command);
       case "open-url": return this.#openUrl(command.url, command.gesture);
       case "host-choose": return this.#host.choose(command.owner, command.what, command.gesture);

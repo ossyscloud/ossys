@@ -291,6 +291,8 @@ enum what {
   /* The item's or the selection's. */
   COPY_AS, LINK_AS, RENAME, DELETE, ACCESS_PROTECTED, ACCESS_PUBLIC, ACCESS_BIT, COUNT_ALL, STAMP, SET_TYPE, RUN_APP, RUN_PYTHON, RUN_FILE, EDIT_TEXT, EXTRACT, EXTRACT_AS, RUN_ACTION, OPEN_WITH, OPEN_ALT,
   DOWNLOAD, UPLOAD, MOUNT, DISCONNECT,
+  /* Ask Angus: about the files chosen, and about what the program of a console printed (`a`, its window). */
+  ASK_FILES, ASK_OUTPUT,
 };
 /* `a`, `b` and `s` are whatever the action needs (a layout, a mask, a path). */
 struct choice { enum what what; int a, b; char *s; };

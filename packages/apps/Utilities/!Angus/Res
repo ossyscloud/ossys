@@ -83,7 +83,7 @@
       "name": "Angus",
       "purpose": "An assistant: talk, and simple actions",
       "licence": "BSD-3-Clause",
-      "version": "0.12.0",
+      "version": "0.13.0",
       "sprite": "!angus"
     }
   }

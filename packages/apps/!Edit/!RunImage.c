@@ -125,7 +125,8 @@ static void toolbox_event(const ossys_toolbox_event_t *e) {
       if (e->window_id) d->close_after_save = false;
       else doc_saving = 0;
       /* (Dropped on a program that takes a save through a pipe: the transfer's number comes with the path.) */
-      if (!e->window_id && e->wimp.kind == EVENT(ITEM_SENT) && e->wimp.index > 0 && doc_sent(d, (uint32_t)e->wimp.index)) return;
+      int32_t number = e->wimp.kind == EVENT(ITEM_SENT) ? e->wimp.index : e->wimp.kind == EVENT(MENU_CHOICE) ? e->wimp.y : 0;
+      if (number > 0 && doc_sent(d, (uint32_t)number, e->value)) return;
       doc_saved_to(d, e->value);
     }
   } else if (!strcmp(e->object, "find") || !strcmp(e->object, "found")) {

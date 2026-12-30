@@ -265,6 +265,38 @@ def window_shown(w, titles=True):
             "chars": len(text), "cut": w["cut"] is True, "mark": f"---- {secrets.token_hex(8)} ----", "text": text}
 
 
+HANDED = {"selection": "what is selected", "document": "the document", "output": "the output", "screen": "the end of what it shows"}
+
+
+def giver(h):
+    """Who gave it, in the words of a window's mark (packages/desktop/src/owner-mark.ts). The kernel vouches for a program that a grant covers, and names the others."""
+    who = a.one_line(clean(h["task"]), 80) or "a program"
+    who += f" ({a.one_line(clean(h['personality']), 40)})" if h["personality"] else ""
+    return f"OSSys: {who}" if h["system"] else f"{who}, confined" if h["confined"] else f"{who}, a program of yours"
+
+
+def handed_over(h, room=SHOWN_MOST):
+    """What a program gave Angus for the user (wimp.take_handed's: an entry of its menu, or its save icon let go here), as `show_file` gives a file: with no
+    path, so that it is never taken for one. Who gave it is the kernel's account; its name and what it is are that program's words. Raises Refused."""
+    text = clean(as_text(h["data"], False))
+    if "PRIVATE KEY" in text or not text.strip():
+        raise Refused("There is a private key in it, and Angus is never given one." if text.strip() else "There are no words in it.")
+    if room < 200:
+        raise Refused("There is no room left for it with this message.")
+    about = h["about"] if h["about"] in HANDED else "document"
+    # (What a program printed is told by its end; anything else from its beginning.)
+    return {"path": "", "handed": about, "title": a.one_line(clean(h["name"]), 200), "program": giver(h), "size": len(h["data"]),
+            "chars": min(len(text), room), "cut": len(text) > room or len(h["data"]) >= 262_140, "mark": f"---- {secrets.token_hex(8)} ----", "text": text[-room:] if about in ("output", "screen") else text[:room]}
+
+
+def files_handed(h):
+    """The paths of the files the user chose in a viewer; None if it is not that. Only the system's Filer is believed, which the kernel vouches for: from any other
+    program they are words like the rest. They are read as files shown are, with what is refused of those."""
+    if h["about"] != "files" or h["dropped"] or not h["system"] or h["task"] != "Filer":
+        return None
+    return [p for p in h["data"].decode("utf-8", "surrogateescape").split("\0") if p.startswith("/")]
+
+
 def size_words(n):
     return f"{n:,} bytes" if n < 10_000 else f"{n / 1000:,.0f} KB" if n < 1_000_000 else f"{n / 1_000_000:,.1f} MB"
 

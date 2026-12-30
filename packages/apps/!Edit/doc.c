@@ -260,7 +260,7 @@ void doc_save_now(struct doc *d) {
   doc_save_as(d, false);
 }
 
-bool doc_sent(struct doc *d, uint32_t number) {
+bool doc_sent(struct doc *d, uint32_t number, const char *path) {
   /* (A program that cannot be tokenised goes the other way, to be refused there, saying why.) */
   size_t n;
   uint8_t *made;
@@ -270,7 +270,17 @@ bool doc_sent(struct doc *d, uint32_t number) {
   free(refused);
   basic_free(saved);
   ossys_handle pipe;
-  if (!bytes || n > TRANSFER_MOST || ossys_desktop_wimp_take_transfer(ossys_wimp(), number, &pipe, NULL) != 0) { free(made); return false; }
+  if (bytes && n > TRANSFER_MOST) {
+    /* (Larger than a pipe holds: a copy at the path in /tmp, which the other program is given when it is there.) */
+    FILE *f = fopen(path, "w");
+    bool ok = f && fwrite(bytes, 1, n, f) == n;
+    if (f && fclose(f) != 0) ok = false;
+    if (!ok) say("The document could not be given to the other program: %s.", strerror(errno));
+    free(made);
+    d->close_after_save = false;
+    return true;
+  }
+  if (!bytes || ossys_desktop_wimp_take_transfer(ossys_wimp(), number, &pipe, NULL) != 0) { free(made); return false; }
   uint8_t *copy = made ? made : (uint8_t *)keep((const char *)bytes);
   for (size_t at = 0; at < n;) {
     uint32_t wrote = 0;
@@ -490,6 +500,7 @@ void doc_menu(struct doc *d) {
   free(type);
   /* Misc has New tab only where the desktop has tabs: the Res file has it both ways. */
   ossys_toolbox_entry(tb, "menu", "misc", "submenu", tabs_on() ? "misc-tabs" : "misc");
+  ossys_toolbox_entry(tb, "menu-angus", "misc", "submenu", tabs_on() ? "misc-tabs" : "misc");
   ossys_toolbox_entry(tb, "misc", "wrap", "ticked", on(d->wrap));
   ossys_toolbox_entry(tb, "misc-tabs", "wrap", "ticked", on(d->wrap));
   /* Save leads to the save field (the file's icon over its name): Return saves to what is typed. */
@@ -515,7 +526,8 @@ void doc_menu(struct doc *d) {
   ossys_toolbox_entry(tb, "language", "auto", "ticked", on(!d->chosen));
   ossys_toolbox_entry(tb, "language", "none", "ticked", on(d->chosen && !*d->chosen));
   for (size_t i = 0; i < LANGUAGE_COUNT; i++) ossys_toolbox_entry(tb, "language", LANGUAGES[i].id, "ticked", on(d->chosen && !strcmp(d->chosen, LANGUAGES[i].id)));
-  ossys_toolbox_show_menu(tb, "menu", d->id);
+  /* (Ask Angus is there only while a model is chosen to answer, and there are words to give it.) */
+  ossys_toolbox_show_menu(tb, *text_now(d) && ossys_angus_answers() ? "menu-angus" : "menu", d->id);
 }
 
 /* Print: the text as it is in the window handed to lpr (which lays it out as a PDF for the browser's print), from a
@@ -551,12 +563,25 @@ static void print(struct doc *d) {
   if (r != 0) { unlink(path); say("The text could not be printed: lpr: %s.", strerror(r)); }
 }
 
+/* Ask Angus about this: what is selected, else the document as it is in the window, saved or not. Angus shows it, and sends it when the user says (ADR 0188). */
+static void ask_angus(struct doc *d) {
+  uint32_t start, end;
+  const char *text = doc_selection(d, &start, &end);
+  bool some = end > start;
+  size_t from = some ? byte_at(text, start) : 0, to = some ? byte_at(text, end) : strlen(text);
+  char *given = keepf("%.*s", (int)(to - from), text + from), *name = keepf("%s%s", doc_name(d), !some && d->modified ? ", not saved" : "");
+  if (!ossys_ask_angus(some ? "selection" : "document", name, given, to - from)) say("This could not be given to Angus.");
+  free(name);
+  free(given);
+}
+
 void doc_menu_choice(struct doc *d, const char *event, const char *entry, const char *typed) {
 #define IS(name) (!strcmp(event, name))
   if (IS("new-tab")) doc_open("", d->id);
   else if (IS("save-now")) doc_save_now(d);
   else if (IS("wrap")) doc_set_wrap(d, !d->wrap);
   else if (IS("print")) print(d);
+  else if (IS("ask-angus")) ask_angus(d);
   else if (IS("select-all")) doc_select_all(d);
   else if (IS("copy")) doc_copy(d);
   else if (IS("cut")) doc_cut(d);

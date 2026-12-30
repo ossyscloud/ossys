@@ -21,6 +21,14 @@ ENDS = {"length": "The answer stopped here, at the most it may have. Ask Angus t
 TOLD_EVERY = 60     # seconds between two notices that a question waits, while OSSys is in view
 
 
+def say_whether(provider):
+    """Whether a model is chosen, for the menus of other programs, which have Ask Angus about this only then (ossys_angus_answers). An option, which any program
+    may set: it decides nothing here."""
+    on = "" if provider == "none" else "on"
+    if (wimp.get_option("angus.model") or "") != on:
+        wimp.set_option("angus.model", on)
+
+
 class Work(threading.Thread):
     """A question being answered: the thread that asks, and what has come. `over`: the window has done with it."""
 
@@ -104,6 +112,7 @@ class Talker:
         self.talk, self.why, self.done, self.last = self.history.new(), {}, queue.SimpleQueue(), 0
         self.desk, self.record = actions.Desk(), record.Record(self.asker)
         self.showing, self.unread, self.agreed = [], "", set()
+        self.given = []     # (what programs gave to the Ask bar: apart from `showing`, so that only a question asked there takes it along)
         self.kept, self.session = changes.Kept(), actions.Session()
         self.kept.room(0)     # (those past their days go, though nothing is changed today)
         self.look()
@@ -148,9 +157,9 @@ class Talker:
     def gather(self, paths, done):
         """Reads the files the user showed, then calls done(those read, [(path, why)] of the others). A PDF, a picture or an office document takes a while, and
         the page asks about pictures, so where there is one it is done by a thread, and `done` called by `gathered`: `reading` is set until then."""
-        to, room, taken, left = self.giving(), self.room(), {f["path"] for f in self.showing}, self.left()
+        to, room, taken, left = self.giving(), self.room(), {f["path"] for f in [*self.showing, *self.given]}, self.left()
         model = {"none": a.Off, "inside": a.Inside}.get(self.settings["provider"]) or a.Provider(self.asker, self.settings)
-        stop, talk, count = threading.Event(), self.talk, len(self.showing)
+        stop, talk, count = threading.Event(), self.talk, len(self.showing) + len(self.given)
 
         def read():
             files, others = [], []
@@ -235,7 +244,7 @@ class Talker:
             # (What was agreed to was that one is given it, and no other.)
             self.showing = [f for f in self.showing if f not in other]
             self.render()
-            return self.box(f"You let {other[0]['to']} be given {'a picture' if other[0].get('pictures') else 'the text of a window'}, and another model answers now, so it was taken out. Show it again if this one may have it.")
+            return self.box(f"You let {other[0]['to']} be given {'a picture' if other[0].get('pictures') else 'what a program gave' if other[0].get('handed') else 'the text of a window'}, and another model answers now, so it was taken out. Show it again if this one may have it.")
         if self.ready(lambda: self.send(text, pasted)):
             paths, notes = self.typed(text.strip(), pasted)
             # (A path of the system's may be only spoken of: nothing is said of one that is not read.)
@@ -244,11 +253,11 @@ class Talker:
     def put(self, text, files, notes):
         """The message is put in the conversation, with what goes with it, and asked."""
         if not self.work:
-            files = [{k: v for k, v in f.items() if k != "to"} for f in [*self.showing, *files]]
+            files = [{k: v for k, v in f.items() if k not in ("to", "by")} for f in [*self.showing, *files]]
             who = a.Provider(None, self.settings).who if self.settings["provider"] != "inside" else a.Inside.who
             try:
                 for f in files:
-                    self.record.write("shown", a.one_line(f["path"], 1000) or ("what the command angus was given" if f.get("piped") else f"a window of {f['program']}"), f"{f['size']:,} bytes, {f['chars']:,} characters{actions.many(f.get('pictures'))} given to {who}")
+                    self.record.write("shown", a.one_line(f["path"], 1000) or ("what the command angus was given" if f.get("piped") else a.one_line(a.named(f), 1000) if f.get("handed") else f"a window of {f['program']}"), f"{f['size']:,} bytes, {f['chars']:,} characters{actions.many(f.get('pictures'))} given to {who}")
                 self.talk.add("user", text.strip(), **{k: v for k, v in (("files", files), ("notes", notes)) if v})
             except OSError as e:
                 return self.box(f"The conversation could not be kept, so nothing was sent: {e.strerror or e}.")

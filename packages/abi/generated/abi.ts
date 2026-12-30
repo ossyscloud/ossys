@@ -319,13 +319,13 @@ export interface DesktopConsentImpl {
   hearKeys(terminal: bigint, caller: Caller): MaybePromise<Result<DesktopTypingImpl | DesktopTyping, string>>;
 }
 
-// ---- ossys:desktop/wimp@0.46.0 -------------------------------------------------------
+// ---- ossys:desktop/wimp@0.47.0 -------------------------------------------------------
 
 export type DesktopError = "no-display" | "invalid" | "closed" | "interrupted";
 const T_desktop_wimp_error: TypeDesc = { k: "enum", cases: ["no-display", "invalid", "closed", "interrupted"], name: "error" };
 
-export type DesktopEventKind = "none" | "icon-click" | "window-closed" | "close-request" | "box-choice" | "quit-request" | "pointer-down" | "pointer-up" | "pointer-move" | "key-press" | "window-resized" | "hotkey" | "help" | "form-button" | "form-changed" | "save-typed" | "file-offered" | "window-focus" | "item-click" | "item-open" | "window-menu" | "menu-choice" | "item-drop" | "item-sent" | "window-changed" | "document-link" | "frame-state" | "option-changed" | "windows-changed" | "workspace-changed" | "bar-edit" | "bar-menu" | "close-menu" | "key-down" | "key-up" | "text-input" | "wheel" | "pointer-enter" | "pointer-leave" | "focus-out" | "pointer-lock" | "window-moved" | "window-iconised" | "grab-ended" | "clipboard-changed" | "host-chosen" | "controls-edited" | "window-scrolled" | "applet-wheel" | "file-chosen" | "file-choice-asked" | "full-screen-ended";
-const T_desktop_wimp_event_kind: TypeDesc = { k: "enum", cases: ["none", "icon-click", "window-closed", "close-request", "box-choice", "quit-request", "pointer-down", "pointer-up", "pointer-move", "key-press", "window-resized", "hotkey", "help", "form-button", "form-changed", "save-typed", "file-offered", "window-focus", "item-click", "item-open", "window-menu", "menu-choice", "item-drop", "item-sent", "window-changed", "document-link", "frame-state", "option-changed", "windows-changed", "workspace-changed", "bar-edit", "bar-menu", "close-menu", "key-down", "key-up", "text-input", "wheel", "pointer-enter", "pointer-leave", "focus-out", "pointer-lock", "window-moved", "window-iconised", "grab-ended", "clipboard-changed", "host-chosen", "controls-edited", "window-scrolled", "applet-wheel", "file-chosen", "file-choice-asked", "full-screen-ended"], name: "event-kind" };
+export type DesktopEventKind = "none" | "icon-click" | "window-closed" | "close-request" | "box-choice" | "quit-request" | "pointer-down" | "pointer-up" | "pointer-move" | "key-press" | "window-resized" | "hotkey" | "help" | "form-button" | "form-changed" | "save-typed" | "file-offered" | "window-focus" | "item-click" | "item-open" | "window-menu" | "menu-choice" | "item-drop" | "item-sent" | "window-changed" | "document-link" | "frame-state" | "option-changed" | "windows-changed" | "workspace-changed" | "bar-edit" | "bar-menu" | "close-menu" | "key-down" | "key-up" | "text-input" | "wheel" | "pointer-enter" | "pointer-leave" | "focus-out" | "pointer-lock" | "window-moved" | "window-iconised" | "grab-ended" | "clipboard-changed" | "host-chosen" | "controls-edited" | "window-scrolled" | "applet-wheel" | "file-chosen" | "file-choice-asked" | "full-screen-ended" | "handed";
+const T_desktop_wimp_event_kind: TypeDesc = { k: "enum", cases: ["none", "icon-click", "window-closed", "close-request", "box-choice", "quit-request", "pointer-down", "pointer-up", "pointer-move", "key-press", "window-resized", "hotkey", "help", "form-button", "form-changed", "save-typed", "file-offered", "window-focus", "item-click", "item-open", "window-menu", "menu-choice", "item-drop", "item-sent", "window-changed", "document-link", "frame-state", "option-changed", "windows-changed", "workspace-changed", "bar-edit", "bar-menu", "close-menu", "key-down", "key-up", "text-input", "wheel", "pointer-enter", "pointer-leave", "focus-out", "pointer-lock", "window-moved", "window-iconised", "grab-ended", "clipboard-changed", "host-chosen", "controls-edited", "window-scrolled", "applet-wheel", "file-chosen", "file-choice-asked", "full-screen-ended", "handed"], name: "event-kind" };
 
 export interface DesktopEvent {
   kind: DesktopEventKind;
@@ -473,6 +473,9 @@ export interface DesktopWindow extends Handle {
   /** For a terminal or document window: the text the user has selected ("" if none). */
   selectedText(): string;
   selectedTextAsync(): Promise<string>;
+  /** For a terminal window (a console too), for its owner (desktop 0.47.0): the end of all the text it holds, what has scrolled off the top included: at most `most` characters, lines as they were printed. `invalid` for another kind. */
+  shownText(most: number): Result<string, DesktopError>;
+  shownTextAsync(most: number): Promise<Result<string, DesktopError>>;
   /** For a terminal window: gives the program in it `text` as if it had been pasted (marked as a paste, if the program has asked for pastes to be marked). */
   paste(text: string): void;
   pasteAsync(text: string): Promise<void>;
@@ -669,6 +672,8 @@ export interface DesktopWindowImpl {
   setTerminalStyle(style: DesktopTerminalStyle, caller: Caller): MaybePromise<void>;
   /** For a terminal or document window: the text the user has selected ("" if none). */
   selectedText(caller: Caller): MaybePromise<string>;
+  /** For a terminal window (a console too), for its owner (desktop 0.47.0): the end of all the text it holds, what has scrolled off the top included: at most `most` characters, lines as they were printed. `invalid` for another kind. */
+  shownText(most: number, caller: Caller): MaybePromise<Result<string, DesktopError>>;
   /** For a terminal window: gives the program in it `text` as if it had been pasted (marked as a paste, if the program has asked for pastes to be marked). */
   paste(text: string, caller: Caller): MaybePromise<void>;
   /** For a terminal window: forgets everything that has scrolled off the top, and clears the screen down to the line the cursor is on. */
@@ -916,6 +921,19 @@ export interface DesktopClipboardWatchImpl {
   drop?(): MaybePromise<void>;
 }
 
+/** What another program gave (desktop 0.47.0). `about` and `name` are the giver's own words; who gave it is the kernel's. */
+export interface DesktopHandedOver {
+  task: string;
+  personality: string;
+  confined: boolean;
+  system: boolean;
+  dropped: boolean;
+  about: string;
+  name: string;
+  data: Uint8Array;
+}
+const T_desktop_wimp_handed_over: TypeDesc = { k: "record", fields: [["task", "string"], ["personality", "string"], ["confined", "bool"], ["system", "bool"], ["dropped", "bool"], ["about", "string"], ["name", "string"], ["data", { k: "list", t: "u8" }]], name: "handed-over" };
+
 /** Holding one of these says: saves handed straight between this program and another may go without a file (use-transfers). Dropping it says they go by files in /tmp again. */
 export interface DesktopTransfers extends Handle {
 
@@ -1110,7 +1128,16 @@ export interface DesktopWimp extends Handle {
   /** Offers a file to whoever has claimed its type, as a file-offered event. False if nobody has, in which case the caller starts a program for it. */
   offerFile(path: string, fileType: string): boolean;
   offerFileAsync(path: string, fileType: string): Promise<boolean>;
-  /** Saves handed straight to another program through a pipe, not a file in /tmp (desktop 0.30.0), as RISC OS's RAM transfer carries a save from task to task. With `send`, when the caller's save box icon (or a drag out of its canvas) is dropped on a program that receives so, its item-sent carries a transfer's number in `index`; with `receive`, another program's save may come to it as file-offered with a transfer's number in `index`. Until a program asks, and after it drops the handle, it saves into and is offered files in /tmp, as before; each side alone decides nothing, so a program that never asks meets no change. */
+  /** Gives something to the program that receives `to` ("angus", the assistant): text in UTF-8, or paths. For a menu's entry or a button, so only within two seconds of the user having acted on one of the caller's windows, icons or menus, once for each time they did, and never from a confined program: `invalid` otherwise, and for more than 262144 bytes. The Wimp adds who gives it. Its receiver does nothing with it but show it until the user says. False if no program receives it yet: it is kept for 30 seconds for one that does, and the caller starts it (desktop 0.47.0). */
+  hand(to: string, about: string, name: string, data: Uint8Array): Result<boolean, DesktopError>;
+  handAsync(to: string, about: string, name: string, data: Uint8Array): Promise<Result<boolean, DesktopError>>;
+  /** Says that the caller takes what is handed to these names, as handed events, until the claim is dropped; and what is dropped on its windows and icons from a save box, in place of file-offered. A program of the system image goes before any other that says so. `invalid` for a confined program (desktop 0.47.0). */
+  receiveHanded(types: string[]): Result<DesktopClaim, DesktopError>;
+  receiveHandedAsync(types: string[]): Promise<Result<DesktopClaim, DesktopError>>;
+  /** What a handed event told of, once and within 30 seconds: `invalid` after, and for a number not the caller's. */
+  takeHanded(number: number): Result<DesktopHandedOver, DesktopError>;
+  takeHandedAsync(number: number): Promise<Result<DesktopHandedOver, DesktopError>>;
+  /** Saves handed straight to another program through a pipe, not a file in /tmp (desktop 0.30.0), as RISC OS's RAM transfer carries a save from task to task. With `send`, when the caller's save box icon (or a drag out of its canvas) is dropped on a program that receives so, its item-sent carries a transfer's number in `index`; with `receive`, another program's save may come to it as file-offered with a transfer's number in `index`. Until a program asks, and after it drops the handle, it saves into and is offered files in /tmp, as before; each side alone decides nothing, so a program that never asks meets no change. Since 0.47 a save field's icon dragged out of a menu goes so too: the menu-choice that tells the sender the path in /tmp has the transfer's number in `y` (0: there is none). */
   useTransfers(send: boolean, receive: boolean): Result<DesktopTransfers, DesktopError>;
   useTransfersAsync(send: boolean, receive: boolean): Promise<Result<DesktopTransfers, DesktopError>>;
   /** One end of transfer `number` (item-sent's or file-offered's `index`), each given once: to the sender the write end of a pipe, to the receiver the read end. The Wimp only hands the ends over: the bytes go from one program to the other through the pipe. The sender takes its end only for a file of at most 65536 bytes (what a pipe holds, so it writes the whole file and drops the end without waiting for the receiver); for a larger one it saves to the path in /tmp, as without a transfer, and the receiver is offered that file when the save box closes. Once the sender has taken its end the receiver is sent file-offered, and reads its end to the end of file. `invalid` for a number that is not the caller's, an end already given, or a transfer that has gone: one whose sender's window closed without taking it, or an end not taken within 30 seconds. */
@@ -1243,7 +1270,13 @@ export interface DesktopWimpImpl {
   claimFiles(types: string[], caller: Caller): MaybePromise<Result<DesktopClaimImpl | DesktopClaim, DesktopError>>;
   /** Offers a file to whoever has claimed its type, as a file-offered event. False if nobody has, in which case the caller starts a program for it. */
   offerFile(path: string, fileType: string, caller: Caller): MaybePromise<boolean>;
-  /** Saves handed straight to another program through a pipe, not a file in /tmp (desktop 0.30.0), as RISC OS's RAM transfer carries a save from task to task. With `send`, when the caller's save box icon (or a drag out of its canvas) is dropped on a program that receives so, its item-sent carries a transfer's number in `index`; with `receive`, another program's save may come to it as file-offered with a transfer's number in `index`. Until a program asks, and after it drops the handle, it saves into and is offered files in /tmp, as before; each side alone decides nothing, so a program that never asks meets no change. */
+  /** Gives something to the program that receives `to` ("angus", the assistant): text in UTF-8, or paths. For a menu's entry or a button, so only within two seconds of the user having acted on one of the caller's windows, icons or menus, once for each time they did, and never from a confined program: `invalid` otherwise, and for more than 262144 bytes. The Wimp adds who gives it. Its receiver does nothing with it but show it until the user says. False if no program receives it yet: it is kept for 30 seconds for one that does, and the caller starts it (desktop 0.47.0). */
+  hand(to: string, about: string, name: string, data: Uint8Array, caller: Caller): MaybePromise<Result<boolean, DesktopError>>;
+  /** Says that the caller takes what is handed to these names, as handed events, until the claim is dropped; and what is dropped on its windows and icons from a save box, in place of file-offered. A program of the system image goes before any other that says so. `invalid` for a confined program (desktop 0.47.0). */
+  receiveHanded(types: string[], caller: Caller): MaybePromise<Result<DesktopClaimImpl | DesktopClaim, DesktopError>>;
+  /** What a handed event told of, once and within 30 seconds: `invalid` after, and for a number not the caller's. */
+  takeHanded(number: number, caller: Caller): MaybePromise<Result<DesktopHandedOver, DesktopError>>;
+  /** Saves handed straight to another program through a pipe, not a file in /tmp (desktop 0.30.0), as RISC OS's RAM transfer carries a save from task to task. With `send`, when the caller's save box icon (or a drag out of its canvas) is dropped on a program that receives so, its item-sent carries a transfer's number in `index`; with `receive`, another program's save may come to it as file-offered with a transfer's number in `index`. Until a program asks, and after it drops the handle, it saves into and is offered files in /tmp, as before; each side alone decides nothing, so a program that never asks meets no change. Since 0.47 a save field's icon dragged out of a menu goes so too: the menu-choice that tells the sender the path in /tmp has the transfer's number in `y` (0: there is none). */
   useTransfers(send: boolean, receive: boolean, caller: Caller): MaybePromise<Result<DesktopTransfersImpl | DesktopTransfers, DesktopError>>;
   /** One end of transfer `number` (item-sent's or file-offered's `index`), each given once: to the sender the write end of a pipe, to the receiver the read end. The Wimp only hands the ends over: the bytes go from one program to the other through the pipe. The sender takes its end only for a file of at most 65536 bytes (what a pipe holds, so it writes the whole file and drops the end without waiting for the receiver); for a larger one it saves to the path in /tmp, as without a transfer, and the receiver is offered that file when the save box closes. Once the sender has taken its end the receiver is sent file-offered, and reads its end to the end of file. `invalid` for a number that is not the caller's, an end already given, or a transfer that has gone: one whose sender's window closed without taking it, or an end not taken within 30 seconds. */
   takeTransfer(number: number, caller: Caller): MaybePromise<Result<FsDescriptorImpl | FsDescriptor, DesktopError>>;
@@ -2985,7 +3018,7 @@ export interface DesktopResumedTerminal {
   window: DesktopWindow;
   shell: number;
 }
-const T_desktop_session_resumed_terminal: TypeDesc = { k: "record", fields: [["window", { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }], ["shell", "u32"]], name: "resumed-terminal" };
+const T_desktop_session_resumed_terminal: TypeDesc = { k: "record", fields: [["window", { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }], ["shell", "u32"]], name: "resumed-terminal" };
 
 /** Ending the session: a power over every program and the machine, so its own interface, which a process may look up only if it has been granted it. The Wimp module exports it beside `wimp`. The task manager (/apps/Utilities/!Tasks) is granted it by its service manifest.  (Our parser versions each file's package, so this one starts at 0.1.0 beside desktop.wit's 0.9.6, as windows.wit does.) */
 export interface DesktopSession extends Handle {
@@ -3767,56 +3800,59 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       ] },
     },
   },
-  "ossys:desktop/wimp@0.46.0": {
-    id: "ossys:desktop/wimp@0.46.0",
+  "ossys:desktop/wimp@0.47.0": {
+    id: "ossys:desktop/wimp@0.47.0",
     funcs: [
-      { name: "create-icon", js: "createIcon", params: ["string", "string", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "side"] },
-      { name: "create-placed-icon", js: "createPlacedIcon", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "entry"] },
-      { name: "edit-bar", js: "editBar", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#bar-edit" }, err: T_desktop_wimp_error }, names: [] },
-      { name: "take-icons", js: "takeIcons", params: [], result: { k: "list", t: { k: "own", res: "ossys:desktop/wimp@0.46.0#icon" } }, names: [] },
-      { name: "create-applet", js: "createApplet", params: ["string", "u32", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "width", "side"] },
-      { name: "watch-options", js: "watchOptions", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#option-watch" }, err: T_desktop_wimp_error }, names: ["names"] },
-      { name: "create-canvas", js: "createCanvas", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height"] },
-      { name: "create-canvas-with", js: "createCanvasWith", params: ["string", "u32", "u32", T_desktop_wimp_canvas_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height", "options"] },
-      { name: "create-pinboard", js: "createPinboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "create-icon", js: "createIcon", params: ["string", "string", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "side"] },
+      { name: "create-placed-icon", js: "createPlacedIcon", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "sprite", "entry"] },
+      { name: "edit-bar", js: "editBar", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#bar-edit" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "take-icons", js: "takeIcons", params: [], result: { k: "list", t: { k: "own", res: "ossys:desktop/wimp@0.47.0#icon" } }, names: [] },
+      { name: "create-applet", js: "createApplet", params: ["string", "u32", T_desktop_wimp_bar_side], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#icon" }, err: T_desktop_wimp_error }, names: ["name", "width", "side"] },
+      { name: "watch-options", js: "watchOptions", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#option-watch" }, err: T_desktop_wimp_error }, names: ["names"] },
+      { name: "create-canvas", js: "createCanvas", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height"] },
+      { name: "create-canvas-with", js: "createCanvasWith", params: ["string", "u32", "u32", T_desktop_wimp_canvas_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title", "width", "height", "options"] },
+      { name: "create-pinboard", js: "createPinboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: [] },
       { name: "request-quit", js: "requestQuit", params: [], result: "bool", names: [] },
       { name: "answer-quit", js: "answerQuit", params: ["bool"], result: null, names: ["agree"] },
-      { name: "create-form", js: "createForm", params: ["string", { k: "list", t: T_desktop_wimp_control }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls"] },
-      { name: "create-form-with", js: "createFormWith", params: ["string", { k: "list", t: T_desktop_wimp_placed_control }, T_desktop_wimp_form_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls", "options"] },
+      { name: "create-form", js: "createForm", params: ["string", { k: "list", t: T_desktop_wimp_control }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls"] },
+      { name: "create-form-with", js: "createFormWith", params: ["string", { k: "list", t: T_desktop_wimp_placed_control }, T_desktop_wimp_form_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title", "controls", "options"] },
       { name: "get-option", js: "getOption", params: ["string"], result: "string", names: ["name"] },
       { name: "set-option", js: "setOption", params: ["string", "string"], result: null, names: ["name", "value"] },
       { name: "supply", js: "supply", params: ["string", "string", { k: "list", t: "u8" }, "bool"], result: null, names: ["what", "path", "data", "more"] },
-      { name: "create-table", js: "createTable", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-table", js: "createTable", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
       { name: "power", js: "power", params: ["bool"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["restart"] },
-      { name: "create-console", js: "createConsole", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
-      { name: "create-box", js: "createBox", params: ["string", "string", { k: "option", t: "string" }, { k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title", "message", "field", "buttons"] },
-      { name: "watch-help", js: "watchHelp", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#help-watch" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "create-console", js: "createConsole", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
+      { name: "create-box", js: "createBox", params: ["string", "string", { k: "option", t: "string" }, { k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title", "message", "field", "buttons"] },
+      { name: "watch-help", js: "watchHelp", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#help-watch" }, err: T_desktop_wimp_error }, names: [] },
       { name: "type-text", js: "typeText", params: ["string"], result: null, names: ["text"] },
       { name: "notify", js: "notify", params: ["string", "string", "u8", "u32"], result: null, names: ["summary", "body", "urgency", "timeout"] },
       { name: "rasterise", js: "rasterise", params: [{ k: "list", t: "u8" }, "string", "u32", "u32"], result: { k: "result", ok: T_desktop_wimp_pixels, err: T_desktop_wimp_error }, names: ["data", "media-type", "width", "height"] },
       { name: "measure-text", js: "measureText", params: ["string", "u32", "string"], result: "u32", names: ["text", "size", "family"] },
       { name: "set-clipboard", js: "setClipboard", params: ["string"], result: null, names: ["text"] },
       { name: "get-clipboard", js: "getClipboard", params: [], result: "string", names: [] },
-      { name: "watch-clipboard", js: "watchClipboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#clipboard-watch" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "watch-clipboard", js: "watchClipboard", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#clipboard-watch" }, err: T_desktop_wimp_error }, names: [] },
       { name: "starting", js: "starting", params: ["u32"], result: null, names: ["pid"] },
-      { name: "starting-soon", js: "startingSoon", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#claim" }, err: T_desktop_wimp_error }, names: [] },
-      { name: "claim-files", js: "claimFiles", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
+      { name: "starting-soon", js: "startingSoon", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#claim" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "claim-files", js: "claimFiles", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
       { name: "offer-file", js: "offerFile", params: ["string", "string"], result: "bool", names: ["path", "file-type"] },
-      { name: "use-transfers", js: "useTransfers", params: ["bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#transfers" }, err: T_desktop_wimp_error }, names: ["send", "receive"] },
+      { name: "hand", js: "hand", params: ["string", "string", "string", { k: "list", t: "u8" }], result: { k: "result", ok: "bool", err: T_desktop_wimp_error }, names: ["to", "about", "name", "data"] },
+      { name: "receive-handed", js: "receiveHanded", params: [{ k: "list", t: "string" }], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#claim" }, err: T_desktop_wimp_error }, names: ["types"] },
+      { name: "take-handed", js: "takeHanded", params: ["u32"], result: { k: "result", ok: T_desktop_wimp_handed_over, err: T_desktop_wimp_error }, names: ["number"] },
+      { name: "use-transfers", js: "useTransfers", params: ["bool", "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#transfers" }, err: T_desktop_wimp_error }, names: ["send", "receive"] },
       { name: "take-transfer", js: "takeTransfer", params: ["u32"], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_desktop_wimp_error }, names: ["number"] },
-      { name: "create-terminal", js: "createTerminal", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
-      { name: "create-icons", js: "createIcons", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
-      { name: "create-text", js: "createText", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
-      { name: "create-document", js: "createDocument", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-terminal", js: "createTerminal", params: ["string", "u32", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title", "cols", "rows"] },
+      { name: "create-icons", js: "createIcons", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-text", js: "createText", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
+      { name: "create-document", js: "createDocument", params: ["string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title"] },
       { name: "open-url", js: "openUrl", params: ["string"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["url"] },
       { name: "choose-from-host", js: "chooseFromHost", params: ["string"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["what"] },
       { name: "offer-download", js: "offerDownload", params: ["string", "u32", "u32", "u64"], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["name", "token", "writer", "since-ms"] },
-      { name: "choose-file", js: "chooseFile", params: [T_desktop_wimp_file_choice_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#file-choice" }, err: T_desktop_wimp_error }, names: ["options"] },
+      { name: "choose-file", js: "chooseFile", params: [T_desktop_wimp_file_choice_options], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#file-choice" }, err: T_desktop_wimp_error }, names: ["options"] },
       { name: "answer-file-choice", js: "answerFileChoice", params: ["u32", { k: "list", t: "string" }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["number", "paths"] },
-      { name: "ask-file", js: "askFile", params: [T_desktop_wimp_file_ask], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#file-choice" }, err: T_desktop_wimp_error }, names: ["ask"] },
+      { name: "ask-file", js: "askFile", params: [T_desktop_wimp_file_ask], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#file-choice" }, err: T_desktop_wimp_error }, names: ["ask"] },
       { name: "file-asked", js: "fileAsked", params: ["u32"], result: { k: "result", ok: T_desktop_wimp_file_ask, err: T_desktop_wimp_error }, names: ["number"] },
       { name: "answer-file-ask", js: "answerFileAsk", params: ["u32", { k: "list", t: "string" }, T_desktop_wimp_file_answer], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["number", "paths", "answer"] },
-      { name: "create-save", js: "createSave", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.46.0#window" }, err: T_desktop_wimp_error }, names: ["title", "name", "sprite"] },
+      { name: "create-save", js: "createSave", params: ["string", "string", "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/wimp@0.47.0#window" }, err: T_desktop_wimp_error }, names: ["title", "name", "sprite"] },
       { name: "show-menu", js: "showMenu", params: ["string", { k: "list", t: T_desktop_wimp_menu_entry }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["title", "entries"] },
       { name: "show-menu-at", js: "showMenuAt", params: ["s32", "s32", "string", { k: "list", t: T_desktop_wimp_menu_entry }], result: { k: "result", ok: null, err: T_desktop_wimp_error }, names: ["x", "y", "title", "entries"] },
       { name: "poll", js: "poll", params: ["s32"], result: { k: "result", ok: T_desktop_wimp_event, err: T_desktop_wimp_error }, names: ["timeout-ms"] },
@@ -3827,12 +3863,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
       { name: "open-copy", js: "openCopy", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_desktop_wimp_error }, names: ["data"] },
     ],
     resources: {
-      "window": { key: "ossys:desktop/wimp@0.46.0#window", methods: [
+      "window": { key: "ossys:desktop/wimp@0.47.0#window", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "set-title", js: "setTitle", params: ["string"], result: null, names: ["title"] },
         { name: "terminal", js: "terminal", params: [], result: { k: "result", ok: { k: "own", res: "ossys:fs/types@0.11.0#descriptor" }, err: T_desktop_wimp_error }, names: [] },
         { name: "set-terminal-style", js: "setTerminalStyle", params: [T_desktop_wimp_terminal_style], result: null, names: ["style"] },
         { name: "selected-text", js: "selectedText", params: [], result: "string", names: [] },
+        { name: "shown-text", js: "shownText", params: ["u32"], result: { k: "result", ok: "string", err: T_desktop_wimp_error }, names: ["most"] },
         { name: "paste", js: "paste", params: ["string"], result: null, names: ["text"] },
         { name: "clear-scrollback", js: "clearScrollback", params: [], result: null, names: [] },
         { name: "set-text", js: "setText", params: ["string"], result: null, names: ["text"] },
@@ -3896,7 +3933,7 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "grab-pointer", js: "grabPointer", params: ["bool"], result: "bool", names: ["grab"] },
         { name: "close", js: "close", params: [], result: null, names: [] },
       ] },
-      "icon": { key: "ossys:desktop/wimp@0.46.0#icon", methods: [
+      "icon": { key: "ossys:desktop/wimp@0.47.0#icon", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "set-name", js: "setName", params: ["string"], result: null, names: ["name"] },
         { name: "draw", js: "draw", params: ["string"], result: null, names: ["commands"] },
@@ -3907,13 +3944,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
         { name: "take-back", js: "takeBack", params: [], result: null, names: [] },
         { name: "promise", js: "promise", params: ["u32"], result: null, names: ["batch"] },
       ] },
-      "bar-edit": { key: "ossys:desktop/wimp@0.46.0#bar-edit", methods: [] },
-      "option-watch": { key: "ossys:desktop/wimp@0.46.0#option-watch", methods: [] },
-      "claim": { key: "ossys:desktop/wimp@0.46.0#claim", methods: [] },
-      "help-watch": { key: "ossys:desktop/wimp@0.46.0#help-watch", methods: [] },
-      "clipboard-watch": { key: "ossys:desktop/wimp@0.46.0#clipboard-watch", methods: [] },
-      "transfers": { key: "ossys:desktop/wimp@0.46.0#transfers", methods: [] },
-      "file-choice": { key: "ossys:desktop/wimp@0.46.0#file-choice", methods: [
+      "bar-edit": { key: "ossys:desktop/wimp@0.47.0#bar-edit", methods: [] },
+      "option-watch": { key: "ossys:desktop/wimp@0.47.0#option-watch", methods: [] },
+      "claim": { key: "ossys:desktop/wimp@0.47.0#claim", methods: [] },
+      "help-watch": { key: "ossys:desktop/wimp@0.47.0#help-watch", methods: [] },
+      "clipboard-watch": { key: "ossys:desktop/wimp@0.47.0#clipboard-watch", methods: [] },
+      "transfers": { key: "ossys:desktop/wimp@0.47.0#transfers", methods: [] },
+      "file-choice": { key: "ossys:desktop/wimp@0.47.0#file-choice", methods: [
         { name: "id", js: "id", params: [], result: "u32", names: [] },
         { name: "answer", js: "answer", params: [], result: { k: "result", ok: T_desktop_wimp_file_answer, err: T_desktop_wimp_error }, names: [] },
       ] },
@@ -4446,7 +4483,7 @@ export interface InterfaceMap {
   "ossys:desktop/consent@0.6": DesktopConsent;
   "ossys:desktop/consent@0.7": DesktopConsent;
   "ossys:desktop/consent@0.8": DesktopConsent;
-  "ossys:desktop/wimp@0.46.0": DesktopWimp;
+  "ossys:desktop/wimp@0.47.0": DesktopWimp;
   "ossys:desktop/wimp@0.0": DesktopWimp;
   "ossys:desktop/wimp@0.1": DesktopWimp;
   "ossys:desktop/wimp@0.2": DesktopWimp;
@@ -4494,6 +4531,7 @@ export interface InterfaceMap {
   "ossys:desktop/wimp@0.44": DesktopWimp;
   "ossys:desktop/wimp@0.45": DesktopWimp;
   "ossys:desktop/wimp@0.46": DesktopWimp;
+  "ossys:desktop/wimp@0.47": DesktopWimp;
   "ossys:fs/types@0.11.0": FsTypes;
   "ossys:fs/types@0.0": FsTypes;
   "ossys:fs/types@0.1": FsTypes;
@@ -4714,7 +4752,7 @@ export interface ImplMap {
   "ossys:audio/output@0.1.0": AudioOutputImpl;
   "ossys:fs/cloud@0.5.0": FsCloudImpl;
   "ossys:desktop/consent@0.8.0": DesktopConsentImpl;
-  "ossys:desktop/wimp@0.46.0": DesktopWimpImpl;
+  "ossys:desktop/wimp@0.47.0": DesktopWimpImpl;
   "ossys:fs/types@0.11.0": FsTypesImpl;
   "ossys:fs/fileswitch@0.11.0": FsFileswitchImpl;
   "ossys:fs/locks@0.11.0": FsLocksImpl;

@@ -17,6 +17,7 @@ Not yet released. This section is not shown on the public page.
 - OSSys's questions about Angus always have the buttons No and Yes.
 - Angus's field to write in is at the bottom of its window, as wide as the window, and holds several lines (Shift and Return begin a new one).
 - The Ask bar: press Ctrl-Shift-Space anywhere and type. It opens applications and files, changes settings and does sums at once, with no model needed; a question goes on to Angus. Choose another key, or none, in Configure ▸ Windows.
+- Ask Angus about this, in the menus of Edit, folder windows, the Terminal and the windows programs print in, once a model is chosen. The Ask bar shows what would be sent, and nothing goes until you press Return. A program's save icon can be dragged onto Angus too.
 - Angus reads PDFs, Word, Excel, PowerPoint and OpenDocument files, and pictures. A picture is made smaller, without the place or camera kept in it, and OSSys shows you exactly what will be sent before you say yes. Pictures need an online model that takes them (see "Showing it a file" in Apps ▸ Docs ▸ Angus).
 - Angus in the Terminal: type `angus` to talk, or `angus "question"` for one answer (see "In the Terminal" in Apps ▸ Docs ▸ Angus).
 - Closing Angus's window no longer stops what it is doing: its icon shows how far it is, and Stop is in the icon's menu.

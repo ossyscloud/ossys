@@ -1,4 +1,4 @@
-package ossys:desktop@0.46.0;
+package ossys:desktop@0.47.0;
 
 /// The window manager. The Wimp module exports this.
 ///
@@ -248,6 +248,10 @@ interface wimp {
     /// user's doing (the way out the desktop keeps for them), or was not let. The window is as it was before; its owner
     /// leaves whatever it calls full screen, and may ask again when the user next presses a button or a key in it.
     full-screen-ended,
+    /// For a holder of receive-handed (desktop 0.47.0): something was given to this program, by another's `hand` or by a
+    /// save box's icon let go on one of its windows or icons. `index` is its number, which take-handed takes; `target` the
+    /// window or icon it was let go on (0: it came by `hand`).
+    handed,
   }
 
   record event {
@@ -480,6 +484,9 @@ interface wimp {
     set-terminal-style: func(style: terminal-style);
     /// For a terminal or document window: the text the user has selected ("" if none).
     selected-text: func() -> string;
+    /// For a terminal window (a console too), for its owner (desktop 0.47.0): the end of all the text it holds, what has
+    /// scrolled off the top included: at most `most` characters, lines as they were printed. `invalid` for another kind.
+    shown-text: func(most: u32) -> result<string, error>;
     /// For a terminal window: gives the program in it `text` as if it had been pasted
     /// (marked as a paste, if the program has asked for pastes to be marked).
     paste: func(text: string);
@@ -1059,6 +1066,40 @@ interface wimp {
   /// has, in which case the caller starts a program for it.
   offer-file: func(path: string, file-type: string) -> bool;
 
+  /// What another program gave (desktop 0.47.0). `about` and `name` are the giver's own words; who gave it is the kernel's.
+  record handed-over {
+    /// The giver's task, by the kernel's list of processes, never by its own word.
+    task: string,
+    /// The label of the personality it runs under ("" for none), and whether it is confined.
+    personality: string,
+    confined: bool,
+    /// Whether it is a program of the system image (/apps, /bin, /usr).
+    system: bool,
+    /// Whether the user let a save box's icon go on this program, as the page saw: else the giver called `hand`.
+    dropped: bool,
+    /// What it is: "selection", "document", "output" (what a program printed), "screen" (a terminal's text) or "files" (paths,
+    /// each ended by a NUL). "document" for what was dropped. A receiver takes a word it does not know for "document".
+    about: string,
+    /// What it is of: a file's or a window's name, or "".
+    name: string,
+    data: list<u8>,
+  }
+
+  /// Gives something to the program that receives `to` ("angus", the assistant): text in UTF-8, or paths. For a menu's
+  /// entry or a button, so only within two seconds of the user having acted on one of the caller's windows, icons or menus,
+  /// once for each time they did, and never from a confined program: `invalid` otherwise, and for more than 262144
+  /// bytes. The Wimp adds who gives it. Its receiver does nothing with it but show it until the user says. False if no program
+  /// receives it yet: it is kept for 30 seconds for one that does, and the caller starts it (desktop 0.47.0).
+  hand: func(to: string, about: string, name: string, data: list<u8>) -> result<bool, error>;
+
+  /// Says that the caller takes what is handed to these names, as handed events, until the claim is dropped; and what is
+  /// dropped on its windows and icons from a save box, in place of file-offered. A program of the system image goes
+  /// before any other that says so. `invalid` for a confined program (desktop 0.47.0).
+  receive-handed: func(types: list<string>) -> result<claim, error>;
+
+  /// What a handed event told of, once and within 30 seconds: `invalid` after, and for a number not the caller's.
+  take-handed: func(number: u32) -> result<handed-over, error>;
+
   /// Holding one of these says: saves handed straight between this program and another may go
   /// without a file (use-transfers). Dropping it says they go by files in /tmp again.
   resource transfers;
@@ -1069,7 +1110,8 @@ interface wimp {
   /// so, its item-sent carries a transfer's number in `index`; with `receive`, another program's
   /// save may come to it as file-offered with a transfer's number in `index`. Until a program asks,
   /// and after it drops the handle, it saves into and is offered files in /tmp, as before; each side
-  /// alone decides nothing, so a program that never asks meets no change.
+  /// alone decides nothing, so a program that never asks meets no change. Since 0.47 a save field's icon dragged out of a menu goes so
+  /// too: the menu-choice that tells the sender the path in /tmp has the transfer's number in `y` (0: there is none).
   use-transfers: func(send: bool, receive: bool) -> result<transfers, error>;
 
   /// One end of transfer `number` (item-sent's or file-offered's `index`), each given once: to the
