@@ -49,7 +49,8 @@ const loadSurfaces = () => import("./surfaces.ts").then((m) => m.Surfaces);
 // attach, which the kernel says (`ProcessInit.attach`: some program has been granted that in this session), since a
 // program that runs can load nothing. Its object is made only for the first two, and at an attach. Stop points,
 // stops.ts and its reader of DWARF: only for a program started traced whose tracer asked for them, which the mark's
-// last character says. ADR 0150.)
+// last character says; for its threads, whose image says; and for one started, while a tracer may attach, with
+// OSSYS_DEBUGGABLE=1, so that it can be stopped at its lines when one does. ADR 0150.)
 const loadTrace = () => import("./ptrace.ts").then((m) => m.Ptrace);
 const loadStops = () => import("./stops.ts").then((m) => m.Traced);
 // (The browser's video decoder, vdec.ts, ADR 0158: for a program that imports `vdec` and was started with
@@ -108,6 +109,8 @@ function tracedStart(state: Uint8Array | undefined): number {
   for (let i = 0; i < TRACED.length; i++) if (state[i] !== TRACED.charCodeAt(i)) return 0;
   return state[TRACED.length] === 0x31 ? 2 : 1;
 }
+/** Whether a program is to have stop points though nothing traces it yet: it was started so, and a tracer may come. (Not one with threads, which is not attached to.) */
+const debuggable = (init: ProcessInit): boolean => init.attach === true && !init.memory && !init.fork && init.env.some(([k, v]) => k === "OSSYS_DEBUGGABLE" && v === "1");
 /** Loads begun before a program came: a spare worker (the kernel worker says so while it waits) loads them ahead. */
 const early: { linker?: Promise<typeof Linker>; surfaces?: Promise<typeof Surfaces> } = {};
 
@@ -143,7 +146,8 @@ self.onmessage = (message: MessageEvent<ProcessInit | { warm: true }>) => {
   if (init.personality !== "posix" && !init.refused) { loadWasi().then((wasi) => start(init, { wasi }), failed); return; }
   const want = init.personality === "posix" && !init.refused ? partsFor(init.module) : null;
   // (A fork's child of a traced process is told of ptrace in its state, which is an object: it may be followed, whatever its program imports.)
-  const traced = want === null || init.thread ? 0 : init.fork ? ((init.fork.state as { ptrace?: unknown } | undefined)?.ptrace ? 1 : 0) : tracedStart(init.state);
+  const trace = (init.thread?.image as ThreadImage | undefined)?.trace;
+  const traced = want === null ? 0 : init.thread ? (trace ? (trace.stops ? 2 : 1) : 0) : init.fork ? ((init.fork.state as { ptrace?: unknown } | undefined)?.ptrace ? 1 : 0) : tracedStart(init.state) || (debuggable(init) ? 2 : 0);
   if (!want || (!want.gl && !want.linker && !want.surfaces && !want.code && !want.trace && !want.vdec && !want.webgpu && !traced && !init.attach)) { start(init, {}); return; }
   // (A helper is given the program's memory before the program runs: made here then, once.)
   let memory: WebAssembly.Memory | undefined;
@@ -330,12 +334,14 @@ function start(init: ProcessInit, { gl, linker, surfaces, code: loaded, jspi, wa
         // and its cache of compiled programs, are the unrewritten program's). One that cannot have them says why and
         // runs as it is, traced all the same.
         let traced: Traced | undefined;
-        if (stops) {
-          const path = init.args[0]?.startsWith("/") ? init.args[0] : (JSON.parse(new TextDecoder().decode(init.state!)) as { exe?: string }).exe ?? "";
+        if (stops && image) traced = new stops({ loaded: image.trace!.stops, memory: image.memory });
+        else if (stops) {
+          const path = init.args[0]?.startsWith("/") ? init.args[0] : init.state ? (JSON.parse(new TextDecoder().decode(init.state)) as { exe?: string }).exe ?? "" : "";
           try {
-            traced = new stops({ path, root: root.dir });
+            traced = new stops({ path, root: root.dir, ...(memory ? { memory } : {}) });
           } catch (e) {
-            stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: no stop points: ${e instanceof Error ? e.message : String(e)}\n`));
+            // (Nothing is said for a program that only may be debugged: it may be any, as may those it starts.)
+            if (tracedStart(init.state)) stdio[2]?.write(new TextEncoder().encode(`${init.args[0] ?? "program"}: no stop points: ${e instanceof Error ? e.message : String(e)}\n`));
           }
         }
         const program = traced?.module ?? init.module;

@@ -3,3 +3,7 @@
 # would otherwise take a program for its host's own and look for lldb-server.
 platform select wasm
 settings set platform.plugin.wasm.runtime-path /bin/debugserver
+# All of a program's threads go on together here, whichever is stepped: said so, lldb takes a stop of any of them.
+settings set target.process.run-all-threads true
+# A breakpoint is asked for as it is set, not as the program next goes on, so that one that cannot be is said to be so.
+settings set target.process.use-delayed-breakpoints false

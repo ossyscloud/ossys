@@ -1201,6 +1201,7 @@ export class Posix {
     if (options.thread) {
       // Another thread of a process: everything per process comes from the thread group.
       this.#joinGroup(options.thread.image);
+      if (options.trace && options.thread.image.trace) this.#trace = new options.trace(this.#traceHost(), options.thread.image.trace.saved, options.stops);
       return;
     }
     const saved = options.fork ? (options.fork.state as SavedState) : options.state ? (JSON.parse(text.decode(options.state)) as SavedState) : null;
@@ -2032,7 +2033,9 @@ export class Posix {
     if (this.#o.thread!.image.dl) this.#dl().restore(this.#o.thread!.image.dl, "thread");
     // (And what another thread loaded since its creator saved that: it catches up before it runs.)
     if (this.#dlWatch) this.#dlCheck();
+    this.#running = true;
     this.#reportSignals();
+    if (this.#traced) this.#trace!.threadStarted(instance);
     return this.#drive(instance, x.__ossys_thread_entry, st.fn, st.arg, st.tp, st.tls);
   }
 
@@ -2705,7 +2708,8 @@ export class Posix {
   #traceHost(): TraceHost {
     const o = this.#o;
     return {
-      pid: o.pid, ppid: o.ppid, forked: !!o.fork, threads: !!o.memory, tracer: !!o.tracer, process: o.process, regions: () => o.regions?.(), wrapRegion: o.wrapRegion, shared: o.sharedBuffer,
+      pid: o.pid, ppid: o.ppid, tid: this.#tid, many: () => this.#group !== null, group: () => this.#group?.live() ?? [[this.#slot, this.#tid]], slot: () => this.#slot,
+      stops: o.stops, instance: () => ({ exports: this.#exports }) as WebAssembly.Instance, forked: !!o.fork, threads: !!o.memory, tracer: !!o.tracer, process: o.process, regions: () => o.regions?.(), wrapRegion: o.wrapRegion, shared: o.sharedBuffer,
       signals: o.signals, meter: o.meter ?? o.signals, root: o.root, exe: () => this.#exe ?? "", memory: () => this.#memory.buffer,
       sp: () => (this.#exports.__stack_pointer as WebAssembly.Global).value as number,
       // (Before the program runs, `run` tells the kernel.)
@@ -2748,7 +2752,8 @@ export class Posix {
       this.#group.setMask(this.#slot, this.#blocked, this.#blockedHigh, (all, allHigh) => {
         this.#underMaskLock = true;
         try {
-          this.#o.process.setSignals(caught >>> 0, ignored >>> 0, all);
+          // (#catching: as below.)
+          this.#o.process.setSignals((caught | this.#catching) >>> 0, (ignored & ~this.#catching) >>> 0, all);
           if (high || this.#highSent[0] !== 0) { this.#highSent[0] = high ? 1 : 0; this.#o.process.setHighSignals(caughtHigh >>> 0, ignoredHigh >>> 0, allHigh); }
         } finally { this.#underMaskLock = false; }
       });
@@ -7793,7 +7798,8 @@ export class Posix {
     const slot = g.reserve(this.#blocked, this.#blockedHigh);
     g.unlock();
     if (slot < 0) return -E.AGAIN;
-    this.#o.sendThread({ memory: this.#memory, group: g.sab, slot, mask: [this.#blocked, this.#blockedHigh], start, ...(this.#asleep ? { asleep: this.#asleep } : {}), ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}), ...(this.#o.vdec ? { vdec: this.#o.vdec.ctl } : {}), ...(this.#o.webgpu !== undefined ? { webgpu: typeof this.#o.webgpu === "object" ? this.#o.webgpu.ctl : this.#o.webgpu } : {}) });
+    const trace = this.#traced ? this.#trace!.threadMade(slot) : undefined;
+    this.#o.sendThread({ ...(trace ? { trace } : {}), memory: this.#memory, group: g.sab, slot, mask: [this.#blocked, this.#blockedHigh], start, ...(this.#asleep ? { asleep: this.#asleep } : {}), ...(this.#linker?.loaded ? { dl: this.#linker.save() } : {}), ...(this.#o.vdec ? { vdec: this.#o.vdec.ctl } : {}), ...(this.#o.webgpu !== undefined ? { webgpu: typeof this.#o.webgpu === "object" ? this.#o.webgpu.ctl : this.#o.webgpu } : {}) });
     const r = this.#o.process.startThread();
     if (!r.ok) { g.release(slot); return -E.AGAIN; }
     g.name(slot, r.value);
@@ -7902,6 +7908,8 @@ export class Posix {
     if (n === SYS.sched_yield && (this.#exports as { asyncify_get_state?: () => number }).asyncify_get_state?.()) return 0;
     const mask = touches(n, d, a);
     for (;;) {
+      // (Traced: as in `syscall`; and as the call ends this thread stops, if another has (ptrace.ts, `back`).)
+      if (this.#traced) { const changed = this.#trace!.enter(n, defer, a, b, c, d, e, f); if (changed) [, a, b, c, d, e, f] = changed as unknown as [number, number, number, number, number, number, number]; }
       this.#during = "none";
       this.#deferring = defer;
       let r: number;
@@ -7912,6 +7920,7 @@ export class Posix {
         this.#hold(mask);
         try { r = this.#call(n, a, b, c, d, e, f); } finally { this.#release(); }
       }
+      if (this.#traced) r = this.#trace!.exit(n, defer, r);
       this.#tick();
       const during = this.#during as "none" | "restart" | "interrupt";
       const after = this.#deliver(n, r);
@@ -7919,9 +7928,10 @@ export class Posix {
       // (Libraries another thread has loaded, before the program goes on: one read of the group's generation.)
       if (this.#dlWatch) this.#dlCheck();
       const ran = during === "interrupt" || after === "none" ? during : after;
-      if (this.#queued && defer) return this.#park([n, a, b, c, d, e, f], r, ran);
-      if (again(r, ran, n)) continue;
-      return r;
+      const parked = this.#queued && defer;
+      if (!parked && again(r, ran, n)) continue;
+      if (this.#traced) this.#trace!.back();
+      return parked ? this.#park([n, a, b, c, d, e, f], r, ran) : r;
     }
   }
 
@@ -8256,6 +8266,7 @@ export class Posix {
 
   /** Whether the process handles a signal this thread does not block: a futex wait then looks for one now and then. */
   #catches(): boolean {
+    if (this.#traced) return true; // (its tracer sees every signal, handled or not)
     for (const [sig, a] of this.#actions) if (sig <= 31 && a.handler !== SIG_DFL && a.handler !== SIG_IGN && !(this.#blocked & bit(sig))) return true;
     return false;
   }

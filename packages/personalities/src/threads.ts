@@ -26,6 +26,7 @@
 // The personality decides what goes in a section and when; this file only keeps them consistent.
 import { meteredWaitOn } from "@ossys/abi/process";
 import type { SavedLinker } from "./dylink.ts";
+import type { ThreadTrace } from "./ptrace.ts";
 
 /** The sections: open files and mappings; the memory allocator's free list; the rest. */
 export const SECTION = { FILES: 0, MEMORY: 1, PROCESS: 2 } as const;
@@ -162,6 +163,13 @@ export class ThreadGroup {
   find(tid: number): number {
     for (let i = 0; i < MAX_THREADS; i++) if (Atomics.load(this.#w, this.#slot(i, S.TID)) === tid) return i;
     return -1;
+  }
+
+  /** Every live thread's slot and id. */
+  live(): [number, number][] {
+    const out: [number, number][] = [];
+    for (let i = 0; i < MAX_THREADS; i++) { const t = Atomics.load(this.#w, this.#slot(i, S.TID)); if (t > 0) out.push([i, t]); }
+    return out;
   }
 
   /** Every live thread's id. */
@@ -374,6 +382,8 @@ export interface ThreadImage {
   dl?: SavedLinker;
   /** The time the process has spent frozen that the monotonic clock did not count (ms), which CLOCK_BOOTTIME adds. */
   asleep?: number;
+  /** A traced process: what makes the thread traced with it (ptrace.ts). */
+  trace?: ThreadTrace;
   /** The control block of the helper that owns the process's video decoders (vdec.ts), where it has one. */
   vdec?: SharedArrayBuffer;
   /** The same of the helper that owns its GPU device (webgpu.ts), or why it has none, as -errno. */

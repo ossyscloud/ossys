@@ -3,7 +3,8 @@
 //
 //   debug program [argument...]   starts the program under /bin/debugserver, stopped before anything of it has run
 //   debug -p pid [file]           attaches to a program that runs (debugserver --attach: it must have been granted
-//                                 ossys:kernel/attach); such a program has no breakpoints and no steps
+//                                 ossys:kernel/attach); such a program has breakpoints and steps only if it was
+//                                 started with OSSYS_DEBUGGABLE=1 in its environment
 //
 // It is a client of the stub: everything it knows of the program comes as packets of GDB's remote protocol over a
 // socket pair (the stop, the call stack by qWasmCallStack, a frame's base by qWasmLocal, memory by m), and the
@@ -17,6 +18,9 @@
 // whether it is that frame's or one deeper (a recursive call's). `finish` runs out of the frame it is in the same
 // way. Which frame is which is told by the frames' bases (a deeper frame's is lower), and by the stack's depth
 // where a base is not known.
+//
+// A program with threads stops and goes on as a whole. The thread that came to the stop is the one shown, `thread`
+// chooses another, and the one chosen is the one stepped, the others running meanwhile.
 //
 // Not read: location lists and any location that is not DW_OP_fbreg or DW_OP_addr (so a variable of an optimised
 // build), DWARF 5, block scopes given as ranges, bit fields, arrays of more than one dimension by index, C++.
@@ -531,6 +535,11 @@ static void took_stop(void) {
   took_stack();
 }
 
+/* Thread `t` is the one looked at, and stepped. */
+static void choose(unsigned t) { tid = t; ask("Hg%x", t); took_stack(); }
+/* The thread last said to be the one looked at. */
+static unsigned told_tid;
+
 /* The function of frame `i` and its line's row (-1: not known). */
 static struct func *frame_func(int i) { return i < depth && pcs[i] ? func_at(pcs[i]) : NULL; }
 static int frame_row(int i) { struct func *f = frame_func(i); return f ? row_at(f, pcs[i]) : -1; }
@@ -548,18 +557,20 @@ static unsigned frame_base(int i) {
 /* The program goes on (`how`: 'c' or 's'), passing on the signal it stopped for unless that was the debugger's own way of stopping it. */
 static void resume(int how) {
   int sig = stop.kind == 'T' && stop.sig != SIGTRAP && stop.sig != SIGINT && stop.sig != SIGSTOP ? stop.sig : 0;
-  char req[16];
-  if (sig) snprintf(req, sizeof req, "%c%02x", toupper(how), rsp_from_signal(sig)); else snprintf(req, sizeof req, "%c", how);
+  unsigned who = tid;
+  char req[40], pass[8] = "";
   fflush(stdout);
   interrupted = 0;
   for (;;) {
+    if (sig) snprintf(pass, sizeof pass, ";C%02x", rsp_from_signal(sig));
+    if (how == 's') snprintf(req, sizeof req, "vCont%s;s:%x", pass, who); else snprintf(req, sizeof req, "vCont%s;c", pass);
     put(req);
     if (get(1) < 0) pkt[0] = 0;
     ran = 1;
     took_stop();
     // (The signals a program gets in the ordinary way of things are passed on unseen, as debuggers do.)
     if (stop.kind != 'T' || (stop.sig != SIGCHLD && stop.sig != SIGALRM && stop.sig != SIGWINCH && stop.sig != SIGURG && stop.sig != SIGIO && stop.sig != SIGVTALRM && stop.sig != SIGPROF) || interrupted) break;
-    snprintf(req, sizeof req, "%c%02x", toupper(how), rsp_from_signal(stop.sig));
+    sig = stop.sig;
   }
   interrupted = 0;
 }
@@ -780,11 +791,28 @@ static struct bp *bps;
 static int nbps, next_bp = 1;
 static struct bp *bp_at(unsigned addr) { for (int i = 0; i < nbps; i++) if (bps[i].addr == addr) return &bps[i]; return NULL; }
 
+/* On (`how`: 'c' or 's') for the sake of thread `who`: another's stop is passed over, unless it is at a breakpoint of the user's or for a signal. */
+static void resume_for(unsigned who, int how) {
+  do { if (tid != who) choose(who); resume(how); } while (stop.kind == 'T' && stop.sig == SIGTRAP && tid != who && !(depth && bp_at(pcs[0]) && stop.why == 1));
+}
+
+/* Thread `t`'s name as the stub has it. */
+static const char *thread_name(unsigned t) {
+  static char name[64];
+  const char *r = ask("qThreadExtraInfo,%x", t);
+  size_t n = 0;
+  for (; n < sizeof name - 1 && digit(r[2 * n]) >= 0 && digit(r[2 * n + 1]) >= 0; n++) name[n] = (char)(digit(r[2 * n]) << 4 | digit(r[2 * n + 1]));
+  name[n] = 0;
+  return name;
+}
+
 /* Says how the program stopped. `whole`: with the function, as for a place newly come to. */
 static void report(int whole) {
   if (stop.kind == 'W') { if (stop.sig) printf("[Program exited with status %d]\n", stop.sig); else puts("[Program exited normally]"); gone(); return; }
   if (stop.kind == 'X') { printf("\nProgram terminated with signal %s.\n", signal_name(stop.sig)); gone(); return; }
   struct bp *b = depth && stop.sig == SIGTRAP ? bp_at(pcs[0]) : NULL;
+  if (told_tid && tid != told_tid) { printf("[Switching to thread %u (%s)]\n", tid, thread_name(tid)); whole = 1; }
+  told_tid = tid;
   if (stop.sig != SIGTRAP) { printf("\nProgram received signal %s%s.\n", signal_name(stop.sig), stop.sig == SIGSTOP || stop.sig == SIGINT ? " (interrupted)" : ""); whole = 1; }
   else if (b && stop.why == 1) { printf("\nBreakpoint %d, ", b->num); whole = 1; }
   if (!depth || !frame_func(0)) {
@@ -804,10 +832,11 @@ static char **program;     // what to start: the program and its arguments
 static char *path;         // the program's file, as the stub names it
 static int attach_pid;
 static const char *attach_file;
+static int stopless;       // attached to, and not started so as to have stop points
 
 static void sync_bp(const struct bp *b, int on) {
   const char *r = ask("%c0,%llx,1", on ? 'Z' : 'z', (unsigned long long)(OBJECT | (code + b->addr)));
-  if (on && strcmp(r, "OK")) printf("Breakpoint %d could not be set in the program%s.\n", b->num, attached ? ": one attached to has no breakpoints and no steps (they are put into a program as it starts)" : "");
+  if (on && strcmp(r, "OK")) printf("Breakpoint %d could not be set in the program%s.\n", b->num, stopless ? ": it has no stop points" : "");
 }
 
 /* Starts the stub with the program (or attaches): 1 when it is there, stopped. */
@@ -932,6 +961,7 @@ static int deeper(struct fid a, struct fid b) {
 static int run_out(struct fid ref, int *user) {
   static unsigned temps[TEMPS];
   int ntemps = 0, back = 0;
+  unsigned who = tid;
   struct func *set = NULL;
   *user = 0;
   for (;;) {
@@ -949,8 +979,9 @@ static int run_out(struct fid ref, int *user) {
       }
     }
     // (Where the function is not known, or is too long: a statement at a time.)
-    resume(f ? 'c' : 's');
+    resume_for(who, f ? 'c' : 's');
     if (stop.kind != 'T' || stop.sig != SIGTRAP) break;
+    if (tid != who) { back = 1; *user = 1; break; }
     if (!deeper(fid_of(0), ref)) { back = 1; break; }
     if (bp_at(pcs[0]) && (stop.why == 1 || !f)) { back = 1; *user = 1; break; }
   }
@@ -963,10 +994,10 @@ static void step(int over) {
   struct fid from = fid_of(0);
   struct func *f0 = frame_func(0);
   int row0 = frame_row(0), user = 0;
-  unsigned line0 = row0 >= 0 ? rows[row0].line : 0;
+  unsigned line0 = row0 >= 0 ? rows[row0].line : 0, who = tid;
   for (;;) {
-    resume('s');
-    if (stop.kind != 'T' || stop.sig != SIGTRAP) { report(1); return; }
+    resume_for(who, 's');
+    if (stop.kind != 'T' || stop.sig != SIGTRAP || tid != who) { report(1); return; }
     struct fid now = fid_of(0);
     if (deeper(now, from)) {
       // (A call gone into, at a breakpoint of the user's: that is where it stops.)
@@ -1010,13 +1041,14 @@ static const char HELP[] =
   "finish                         out of this function    backtrace [n]     the call stack (bt, where)\n"
   "frame n | up | down            choose a frame          print expression  a variable, a.b, p->b, a[3], *p, &a (p)\n"
   "list [line | function]         the source (l)          x/<n>x address    n words of memory\n"
+  "info threads                   the threads             thread n          look at one, and step it (t)\n"
   "kill                           end the program         quit              leave (q)\n"
   "Ctrl-C stops the running program. An empty line repeats next, step, continue, finish, list, up and down.\n";
 
 static int need_live(void) { if (!live) puts("The program is not being run."); return live; }
 static int need_stops(void) {
   if (!need_live()) return 0;
-  if (attached) { puts("A program attached to has no steps and no breakpoints (they are put into a program as it starts): continue, Ctrl-C, backtrace, print and x work."); return 0; }
+  if (stopless) { puts("This program has no steps and no breakpoints: they are put into a program as it starts, and it was not started with OSSYS_DEBUGGABLE=1. continue, Ctrl-C, backtrace, print and x work."); return 0; }
   if (!ran) { puts("The program has not started: run."); return 0; }
   return 1;
 }
@@ -1038,6 +1070,32 @@ static void backtrace(int most) {
     struct func *last = frame_func(top - 1);
     if (top == depth && last && cut()) printf("(The %d innermost frames: the callers beyond them are not shown by the engine or the stub.)\n", depth);
   }
+}
+
+/* The threads, or (`which`) the choice of one. */
+static void threads(unsigned which) {
+  static char all[sizeof pkt];
+  unsigned was = tid;
+  int found = 0, frame = sel;
+  if (!need_live()) return;
+  if (which == was) { printf("[Thread %u (%s) is the one looked at]\n", was, thread_name(was)); return; }
+  snprintf(all, sizeof all, "%s", ask("qfThreadInfo"));
+  for (char *at = all; *at == 'm' || *at == ',';) {
+    unsigned t = (unsigned)strtoul(at + 1, &at, 16);
+    char before[100];
+    if (which && t != which) continue;
+    found = 1;
+    snprintf(before, sizeof before, "%c %-5u %-16s ", t == was ? '*' : ' ', t, thread_name(t));
+    if (which) snprintf(before, sizeof before, "[Thread %u (%s)]\n", t, thread_name(t));
+    choose(t);
+    for (sel = 0; sel < depth && !frame_func(sel);) sel++;
+    if (sel == depth) { sel = 0; printf("%s(no frame with debugging information)\n", before); }
+    else if (which) { fputs(before, stdout); snprintf(before, sizeof before, "#%d  ", sel); where(sel, 1, before); }
+    else { int row = frame_row(sel); printf("%s%s%s ", before, sel ? "in a call from " : "", frame_func(sel)->name); show_args(sel); if (row >= 0) printf(" at %s:%u", base_name(files[rows[row].file]), rows[row].line); putchar('\n'); }
+  }
+  if (which && found) told_tid = tid;
+  else if (!which) { choose(was); sel = frame; }
+  if (which && !found) printf("There is no thread %u: info threads lists them.\n", which);
 }
 
 static void list(const char *arg) {
@@ -1125,7 +1183,7 @@ static int command(char *line) {
   if (IS("quit", 1)) return 0;
   else if (IS("help", 1)) fputs(HELP, stdout);
   else if (IS("break", 1) || !strcmp(name, "br")) {
-    int at = find_place(arg);
+    int at = stopless && !need_stops() ? -1 : find_place(arg);
     if (at >= 0) {
       char text[300];
       struct bp *b = bp_at(places[at].addr);
@@ -1144,12 +1202,13 @@ static int command(char *line) {
       if (!nbps) puts("No breakpoints.");
       else { puts("Num  Where"); for (int i = 0; i < nbps; i++) { char text[300]; describe(bps[i].addr, text, sizeof text); printf("%-4d %s\n", bps[i].num, text); } }
     } else if (!strncmp(arg, "lo", 2)) locals();
-    else puts("info breakpoints | info locals");
+    else if (*arg == 't') threads(0);
+    else puts("info breakpoints | info locals | info threads");
   }
   else if (IS("run", 1)) {
     if (attached) puts("The program was attached to: continue.");
     else if (live && ran) puts("The program is running already: continue, or kill and then run.");
-    else if (live || start()) { resume('c'); report(1); }
+    else if (live || start()) { told_tid = 0; resume('c'); report(1); }
   }
   else if (IS("continue", 1)) { repeat = 1; if (need_live()) { resume('c'); report(1); } }
   else if (IS("next", 1)) { repeat = 1; if (need_stops()) step(1); }
@@ -1168,6 +1227,7 @@ static int command(char *line) {
       else { sel = to; snprintf(before, sizeof before, "#%d  ", sel); where(sel, 1, before); }
     }
   }
+  else if (IS("thread", 1)) { if (atoi(arg) > 0) threads((unsigned)atoi(arg)); else puts("thread n: info threads lists them."); }
   else if (IS("print", 1)) print(arg);
   else if (IS("list", 1)) { repeat = 1; list(arg); if (repeat) arg = ""; }
   else if (!strcmp(name, "x")) examine(arg);
@@ -1197,8 +1257,9 @@ int main(int argc, char **argv) {
   else {
     read_lines(); read_info();
     // (The program has said why on its own standard error, as it was loaded.)
-    const char *points = attached || !nplaces ? "" : ask("qOSSysStopPoints");
-    int none = !strcmp(points, "0");
+    const char *points = nplaces || attached ? ask("qOSSysStopPoints") : "";
+    int none = !strcmp(points, "0") && !attached;
+    stopless = attached && !strcmp(points, "0");
     if (none) nplaces = 0;
     if (none) printf("%s can be stopped at none of its lines: it runs, and shows its signals and memory.\n", path);
     else if (!nplaces) printf("%s has no debugging information this debugger reads (build it with ossys-cc -ossys-debug, or clang -g inside OSSys): it runs, and shows its signals and memory.\n", path);
@@ -1206,7 +1267,9 @@ int main(int argc, char **argv) {
   }
   // (An attached program is somewhere already: its stack again, now that its file says where its code is.)
   if (attached) took_stack();
-  if (attached) { printf("Attached to process %d: it has no breakpoints and no steps (they are put into a program as it starts); continue, Ctrl-C, backtrace, print and x work.\n", attach_pid); report(1); }
+  if (stopless) printf("Attached to process %d: it has no breakpoints and no steps (they are put into a program as it starts, and it was not started with OSSYS_DEBUGGABLE=1); continue, Ctrl-C, backtrace, print and x work.\n", attach_pid);
+  else if (attached) printf("Attached to process %d.\n", attach_pid);
+  if (attached) report(1);
   for (;;) {
     fputs("(debug) ", stdout);
     fflush(stdout);

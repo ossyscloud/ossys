@@ -37,6 +37,7 @@ Not yet released. This section is not shown on the public page.
 - WebDog finds the pages you have visited again as you type in the address bar, by their address or title. They are kept in your home directory, for 90 days at most; the menu button in the address bar clears them or stops them being kept.
 - WebDog keeps its cookies from one run to the next, which it never did before.
 - YouTube's own pages work in WebDog, signed out: the home page, searching, channels, and a video's page with its description, comments and the list of others, with YouTube's embedded player in it. The page with the player alone is still there (`video_player_page` in WebDog's choices opens videos in it).
+- `debug` and `lldb` debug programs with threads: all of them stop together, and you can look at each. `lldb` can attach to a running program (`attach -p`), and one started with `OSSYS_DEBUGGABLE=1` can then have breakpoints. `trace` shows every thread's calls.
 
 ## 1.5 (28 to 29 December 2026)
 

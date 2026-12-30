@@ -1,0 +1,18 @@
+--- a/source/Plugins/Process/gdb-remote/ProcessGDBRemote.cpp
++++ b/source/Plugins/Process/gdb-remote/ProcessGDBRemote.cpp
+@@ -3450,6 +3450,15 @@
+       return llvm::Error::success();
+     }
+     if (gdb_comm.SupportsGDBStoppointPacket(eBreakpointSoftware)) {
++      // OSSys: debugserver's word for a program that can stop at no line.
++      if (error_no == 0x4e)
++        return llvm::createStringError(
++            "the program has no stop points, so it can stop at no line: they "
++            "are put into a program as it starts, one built for debugging and "
++            "started by the debugger, or with OSSYS_DEBUGGABLE=1 in its "
++            "environment");
++      if (error_no == 1)
++        return llvm::createStringError("the program can stop at no line there");
+       if (error_no != UINT8_MAX)
+         return llvm::createStringErrorV(
+             "error sending the breakpoint request: {0}", error_no);

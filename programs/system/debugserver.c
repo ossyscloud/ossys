@@ -14,9 +14,10 @@
 //   debugserver [host:]port|- --attach pid [file]   attaches to a program that runs (PTRACE_ATTACH: this program must
 //                                                   have been granted ossys:kernel/attach, and the program not have
 //                                                   said no); `file` is its program, where its first argument does
-//                                                   not find it. It has no stop points, so no breakpoints or steps:
-//                                                   it stops (the first time as it is attached to), shows its call
-//                                                   stack and memory, and goes on. It is left running at the end.
+//                                                   not find it. Unless it was started with OSSYS_DEBUGGABLE=1 it has
+//                                                   no stop points, so no breakpoints or steps: it stops (the first
+//                                                   time as it is attached to), shows its call stack and memory, and
+//                                                   goes on. It is left running at the end.
 //
 // Addresses are lldb's for WebAssembly: the top two bits say which space (0: the program's memory; 1: its file, which
 // is where code is), the next thirty which module (always 0: there is one), the low 32 an offset. A place in the code
@@ -26,6 +27,8 @@
 // instruction. The one register is pc; a frame's base is the local DWARF names for it (qWasmLocal), and no other
 // local can be read; the stack pointer is the one global (qWasmGlobal). A program built without -ossys-debug (or
 // -g by clang in OSSys) has no stop points: it runs, stops for its signals, and shows its call stack and memory.
+//
+// A program with threads stops and goes on as a whole, whichever of its threads came to the stop ("Threads" below).
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
@@ -60,7 +63,6 @@ static char *path;        // the program's file
 static unsigned code;     // where its code section's contents begin in the file
 static unsigned *bodies;  // each function's body: its place (an offset in the code section), and after the last the end
 static int nbodies;
-static int threads;       // it imports its memory, as a program with threads does
 static unsigned entry;    // the place of _start's first instruction
 static off_t size;
 static struct user_regs_struct regs;
@@ -72,7 +74,8 @@ struct span { int from, to; }; // some stop points, by number: `from` up to, not
 static struct brk {
   uint64_t addr;            // as it was asked for (0: none)
   int id;                   // the stop point it is met at
-  int back, depth, cut;     // it is a return address on the stack: how deep that frame is (the outermost is 1), whether that was of a stack cut short, and its base
+  int back, depth, cut;     // it is a return address on the stack: how deep that frame is (the outermost is 1), whether that was of a stack cut short, its base, and the thread whose stack it is
+  int tid;
   unsigned base;
   struct span *of;          // and the stop points that end the wait for it
   int nof;
@@ -84,6 +87,13 @@ static int why;           // it was stopped by a breakpoint
 static char pkt[8192], rep[8192];
 static struct termios cooked;
 static int raw, own_interrupt;
+static int threaded;      // it imports its memory, as a program with threads does
+static int came;          // the thread that came to the stop
+static int now;           // the thread `regs`, `stops`, `frames` and `locals` are of
+static int chosen;        // the thread the debugger asks of (Hg)
+static uint64_t lifted;   // the breakpoint last cleared since the stop
+static struct ptrace_ossys_thread threads[256];
+static int nthreads;
 
 static void leave(int with) {
   if (child > 0 && !attached) { kill(child, SIGKILL); waitpid(child, NULL, 0); }
@@ -203,10 +213,9 @@ static void read_module(void) {
     if (id == 2) for (unsigned n = leb(&p, next); n && p < next; n--) {
       for (int i = 0; i < 2; i++) { unsigned skip = leb(&p, next); p += skip < (size_t)(next - p) ? skip : (size_t)(next - p); }
       int kind = p < next ? *p++ : 0;
-      if (kind == 2) threads = 1;
       if (kind == 0) { imported++; leb(&p, next); }
       else if (kind == 3) p += 2;
-      else { if (kind == 1 || kind == 4) p++; if (kind == 4) leb(&p, next); else { int flags = p < next ? *p++ : 0; leb(&p, next); if (flags & 1) leb(&p, next); } }
+      else { if (kind == 2) threaded = 1; if (kind == 1 || kind == 4) p++; if (kind == 4) leb(&p, next); else { int flags = p < next ? *p++ : 0; leb(&p, next); if (flags & 1) leb(&p, next); } }
     }
     else if (id == 7) for (unsigned n = leb(&p, next); n && p < next; n--) {
       unsigned skip = leb(&p, next);
@@ -249,11 +258,14 @@ static size_t poke(uint64_t at, const void *from, size_t n) {
   return r < 0 ? 0 : (size_t)r;
 }
 
-/* What the stopped program says of itself. */
-static void look(void) {
+/* What the stopped program says of itself, or of its thread `tid`. */
+static void look_at(int tid) {
   struct iovec set = { &regs, sizeof regs };
+  if (tid == now) return;
+  if (tid) ptrace(PTRACE_OSSYS_THREAD, child, tid, 0);
   memset(&regs, 0, sizeof regs); memset(&stops, 0, sizeof stops); stops.stop = -1;
   ptrace(PTRACE_GETREGSET, child, NT_PRSTATUS, &set);
+  now = (int)regs.tid;
   set = (struct iovec){ &stops, sizeof stops };
   ptrace(PTRACE_GETREGSET, child, NT_OSSYS_STOPS, &set);
   set = (struct iovec){ frames, sizeof frames };
@@ -264,6 +276,13 @@ static void look(void) {
     set = (struct iovec){ places, stops.count * sizeof *places };
     ptrace(PTRACE_GETREGSET, child, NT_OSSYS_PLACES, &set);
   }
+}
+static void look(void) {
+  struct iovec set = { threads, sizeof threads };
+  now = -1; lifted = 0;
+  look_at(0);
+  came = chosen = now;
+  nthreads = ptrace(PTRACE_GETREGSET, child, NT_OSSYS_THREADS, &set) < 0 ? 0 : (int)(set.iov_len / sizeof *threads);
 }
 
 // ---- Where it is ------------------------------------------------------------------------------------
@@ -292,6 +311,20 @@ static struct span function_of(unsigned place) {
 }
 
 static uint64_t here(void) { return address(nframes ? frames[0].pc : regs.pc || attached ? (unsigned)regs.pc : entry); }
+
+// ---- Threads ----------------------------------------------------------------------------------------
+//
+// One thread came to the stop, and what is said above is of it. Any other is where it was stopped (or in a call of the
+// system's), and has no reason of its own. One that was stopped just as it came to a breakpoint has still to report it,
+// as it goes on: were it shown at the breakpoint, a debugger would step it past, so it is shown an address further.
+static uint64_t place_of(int tid) {
+  look_at(tid);
+  if (tid == came) return shown;
+  if (!nframes) return regs.pc ? address((unsigned)regs.pc) : address(entry);
+  return address(frames[0].pc) + (stops.stop >= 0 && marks && marks[stops.stop] ? 1 : 0);
+}
+static int is_thread(int tid) { for (int i = 0; i < nthreads; i++) if (threads[i].tid == tid) return 1; return 0; }
+
 /* Whether the innermost frame is no deeper than the one breakpoint `b` waits to return to: by their bases, or by depth where those do not tell (a function with no frame of its own has its caller's base). */
 static int returned(const struct brk *b) {
   if (frames[0].base && b->base && (frames[0].base != b->base || b->cut || stops.cut)) return frames[0].base >= b->base;
@@ -311,27 +344,29 @@ static void at(const struct brk *b) {
   ahead = b && shown < here() ? EARLIER : 0;
 }
 
-/* The program has stopped: where to say it is. 0: at a statement marked for a return that is still to come (a deeper call of the same function), and it should go on. */
-static int settle(int request) {
+/* The program has stopped: where to say it is. 0: at a statement marked for a return that is still to come (a deeper call of the same function), or another thread's, and it should go on. `stepper`: the thread that steps. */
+static int settle(int request, int stepper) {
   int out = 0;
   at(NULL);
   if ((WSTOPSIG(status) & 0x7f) != SIGTRAP || stops.stop < 0 || !nframes) return 1;
-  for (const struct brk *b = breaks; b < breaks + BREAKS; b++) if (b->addr && b->back && returned(b)) {
+  for (const struct brk *b = breaks; b < breaks + BREAKS; b++) if (b->addr && b->back && b->tid == came && returned(b)) {
     struct span f = function_of((unsigned)b->addr - code);
     // (Out of that frame too, which had no statement left to run: it is where it is.)
     if (stops.stop < f.from || stops.stop >= f.to || (b->cut || stops.cut ? frames[0].base != b->base : nframes != b->depth)) { out = 1; continue; }
     shown = b->addr; ahead = RETURNED; why = 1;
     return 1;
   }
-  const struct brk *b = met(0, request == PTRACE_CONT ? ~0ULL : here());
+  int steps = request != PTRACE_CONT && came == stepper;
+  const struct brk *b = met(0, steps ? here() : ~0ULL);
   at(b);
-  return b || out || request != PTRACE_CONT;
+  return b || out || steps;
 }
 
 /* Goes on without running the program, where what it is asked for lies between where it is said to be and where it is, or in the same statement: 1 if so. */
-static int advance(int request) {
+static int advance(int request, int stepper) {
   int was = ahead;
-  if (stops.stop < 0 || !nframes) return 0;
+  look_at(came);
+  if (stops.stop < 0 || !nframes || (request != PTRACE_CONT && stepper != came)) return 0;
   // (Straight on in the statement it is said to be in: a step comes to a breakpoint there too, since it would otherwise pass it unseen.)
   unsigned place = (unsigned)shown - code;
   int id = was == EARLIER ? -1 : upto(places, (int)stops.count, place) - 1;
@@ -339,21 +374,57 @@ static int advance(int request) {
   for (const struct brk *b = breaks; id >= 0 && b < breaks + BREAKS; b++)
     if (b->addr > shown && b->id == id && !b->back && (!next || b->addr < next->addr)) next = b;
   if (next) { shown = next->addr; why = 1; return 1; }
-  if (!was) return 0;
+  if (!was) {
+    // (A debugger steps off a breakpoint, cleared for that, with every other thread held; here all go on together, and
+    // the statement may be one that waits for another. Nothing need run: only what is said moves off the address.)
+    if (request == PTRACE_CONT || nthreads < 2 || lifted != shown) return 0;
+    shown++; why = 0; lifted = 0;
+    return 1;
+  }
   const struct brk *b = met(was == EARLIER ? shown : 0, request == PTRACE_CONT ? ~0ULL : here());
   if (request == PTRACE_CONT && !b) return 0;
   at(b);
   return 1;
 }
 
-/* The stop's packet: its signal, the thread (the process), where, and why; or the program's end. */
-static void stopped(void) {
+static const char *its_name(int tid) {
+  static char name[64];
+  char file[64];
+  int f;
+  ssize_t n = 0;
+  snprintf(file, sizeof file, "/proc/%d/task/%d/comm", (int)child, tid);
+  if (tid != child && (f = open(file, O_RDONLY | O_CLOEXEC)) >= 0) { n = read(f, name, sizeof name - 1); close(f); }
+  for (ssize_t i = 0; i < n; i++) if (strchr(";:\n#$}*", name[i])) { name[i] = 0; break; }
+  if (n > 0) name[n] = 0;
+  return n > 0 && *name ? name : strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+}
+
+/* A thread's name: the one it gave itself (or its creator gave it), or the program's; and, where nothing is known of where it is, why. */
+static const char *name_of(int tid) {
+  static char name[96];
+  for (int i = 0; i < nthreads; i++) if (threads[i].tid == tid && tid != came) {
+    look_at(tid);
+    if (threads[i].running) snprintf(name, sizeof name, "%s (still running)", its_name(tid));
+    else if (!nframes) snprintf(name, sizeof name, "%s (not begun)", its_name(tid));
+    else break;
+    return name;
+  }
+  return its_name(tid);
+}
+
+/* Thread `tid`'s stop, as a packet: its signal, which thread, where, and why (nothing, for one that only stopped with the rest); or the program's end. */
+static void stopped(int tid) {
   char where[17];
   if (WIFEXITED(status)) { child = 0; say("W%02x", WEXITSTATUS(status)); return; }
   if (WIFSIGNALED(status)) { child = 0; say("X%02x", rsp_from_signal(WTERMSIG(status))); return; }
-  int sig = WSTOPSIG(status) & 0x7f;
-  hex(where, &shown, 8);
-  say("T%02xthread:%x;name:%s;thread-pcs:%llx;00:%s;reason:%s;", rsp_from_signal(sig), (unsigned)child, strrchr(path, '/') ? strrchr(path, '/') + 1 : path,
+  int sig = WSTOPSIG(status) & 0x7f, n = 0;
+  uint64_t place = place_of(tid);
+  char list[2600] = "";
+  hex(where, &place, 8);
+  if (tid != came) { say("T00thread:%x;name:%s;00:%s;", (unsigned)tid, name_of(tid), where); return; }
+  // (Every thread, where there are several: a debugger then need not ask.)
+  if (nthreads > 1) { n = sprintf(list, "threads:"); for (int i = 0; i < nthreads; i++) n += sprintf(list + n, "%s%x", i ? "," : "", (unsigned)threads[i].tid); strcpy(list + n, ";"); }
+  say("T%02xthread:%x;name:%s;%sthread-pcs:%llx;00:%s;reason:%s;", rsp_from_signal(sig), (unsigned)tid, name_of(tid), list,
     (unsigned long long)shown, where, sig != SIGTRAP ? "signal" : why ? "breakpoint" : "trace");
 }
 
@@ -371,12 +442,13 @@ static void output(void) {
 
 static void child_changed(int sig) { (void)sig; }
 
-/* The program goes on (`request`: PTRACE_CONT or PTRACE_OSSYS_STEP, with signal `sig`) until it stops or ends; an interrupt from the debugger stops it. */
-static void run(int request, int sig) {
+/* The program goes on (`request`: PTRACE_CONT, or PTRACE_OSSYS_STEP of thread `stepper`, the others going on; with signal `sig`) until it stops or ends; an interrupt from the debugger stops it. */
+static void run(int request, int stepper, int sig) {
   sigset_t none;
   sigemptyset(&none);
-  if (child > 0 && !sig && advance(request)) { stopped(); return; }
+  if (child > 0 && !sig && advance(request, stepper)) { stopped(came); return; }
 again:
+  if (child > 0 && nthreads > 1 && request != PTRACE_CONT) ptrace(PTRACE_OSSYS_THREAD, child, stepper, 0);
   if (child <= 0 || ptrace(request, child, 0, sig) < 0) { say("E01"); return; }
   for (;;) {
     struct pollfd p[2] = { { in, POLLIN, 0 }, { feed, POLLIN, 0 } };
@@ -392,8 +464,8 @@ again:
     }
   }
   output();
-  if (WIFSTOPPED(status)) { look(); if (!settle(request)) { sig = 0; goto again; } }
-  stopped();
+  if (WIFSTOPPED(status)) { look(); if (!settle(request, stepper)) { sig = 0; goto again; } }
+  stopped(came);
 }
 
 // ---- Breakpoints ------------------------------------------------------------------------------------
@@ -431,9 +503,17 @@ static int breakpoint(uint64_t addr, int on) {
   int r = 0;
   if (child <= 0 || addr >> 62 != 1 || (addr >> 32 & 0x3fffffff) || (unsigned)addr < code) return -1;
   for (struct brk *k = breaks; k < breaks + BREAKS; k++) { if (k->addr == addr) b = k; else if (!k->addr && !spare) spare = k; }
-  if (!on) return b ? clear(b) : 0;
+  if (!on) { if (addr == shown) lifted = addr; return b ? clear(b) : 0; }
   if (b) return 0;
   if (!(b = spare)) return -1;
+  // (A return address is on the stack of the thread that came to the stop, or of another.)
+  int found = 0;
+  for (int t = -1; t < nthreads && !found; t++) {
+    if (t >= 0 && threads[t].tid == came) continue;
+    look_at(t < 0 ? came : threads[t].tid);
+    for (int i = 1; i < nframes && !found; i++) found = frames[i].pc + 1 == place;
+  }
+  if (!found) look_at(came);
   for (int i = 1; i < nframes; i++) if (frames[i].pc + 1 == place) {
     // (The statements of that frame's function, and of those that called it.)
     if (!(b->of = calloc(SPANS, sizeof *b->of))) return -1;
@@ -445,7 +525,7 @@ static int breakpoint(uint64_t addr, int on) {
       if (k == i && seen) { free(b->of); *b = (struct brk){ 0 }; return -1; }
       if (!seen) b->of[b->nof++] = f;
     }
-    b->back = 1; b->depth = nframes - i; b->cut = (int)stops.cut; b->base = frames[i].base;
+    b->back = 1; b->depth = nframes - i; b->cut = (int)stops.cut; b->base = frames[i].base; b->tid = now;
     break;
   }
   if (b->back) for (int i = 0; i < b->nof; i++) r |= mark(b->of[i], 1);
@@ -461,6 +541,15 @@ static int breakpoint(uint64_t addr, int on) {
 
 // ---- The requests -----------------------------------------------------------------------------------
 
+/* The thread a request names after a colon, as lldb does (qWasmCallStack:<tid>, and ours, qWasmLocal:<frame>;<n>:<tid>); else the one chosen. */
+static int thread_named(const char *request) {
+  const char *colon = strchr(request, ':');
+  int tid = colon ? (int)strtol(colon + 1, NULL, 16) : 0;
+  return is_thread(tid) ? tid : chosen;
+}
+
+/* "no stop points, so no steps", as the protocol has text. */
+static const char NO_STEPS[] = "6e6f2073746f7020706f696e74732c20736f206e6f207374657073";
 static const char TRIPLE[] = "wasm32-unknown-wasi";
 
 static void serve(void) {
@@ -473,27 +562,49 @@ static void serve(void) {
     if (pkt[1] == 'H') say("vendor:unknown;ostype:wasi;arch:wasm32;triple:%s;endian:little;ptrsize:4;", triple);
     else say("pid:%x;parent-pid:%x;vendor:unknown;ostype:wasi;arch:wasm32;triple:%s;endian:little;ptrsize:4;", (unsigned)child, (unsigned)getpid(), triple);
   }
-  else if (is("qfThreadInfo")) say("m%x", (unsigned)child);
+  else if (is("qfThreadInfo")) {
+    int n = sprintf(rep, "m%x", (unsigned)(nthreads ? threads[0].tid : child));
+    for (int i = 1; i < nthreads; i++) n += sprintf(rep + n, ",%x", (unsigned)threads[i].tid);
+    put(rep, (size_t)n);
+  }
   else if (is("qsThreadInfo")) say("l");
-  else if (is("qC")) say("QC%x", (unsigned)child);
+  else if (is("qC")) say("QC%x", (unsigned)came);
   else if (is("qAttached")) say("0");
-  else if (is("H") || (pkt[0] == 'T' && child > 0)) say("OK");
-  else if (is("?") || is("qThreadStopInfo")) { if (child > 0) stopped(); else say("W00"); }
+  else if (is("H")) { int tid = (int)strtol(pkt + 2, NULL, 16); if (pkt[1] == 'g') chosen = is_thread(tid) ? tid : came; say("OK"); }
+  else if (pkt[0] == 'T' && child > 0) say(is_thread((int)strtol(pkt + 1, NULL, 16)) ? "OK" : "E01");
+  else if (is("?")) { if (child > 0) stopped(came); else say("W00"); }
+  else if (is("qThreadStopInfo")) { int tid = (int)strtol(pkt + 15, NULL, 16); if (child <= 0) say("W00"); else if (is_thread(tid)) stopped(tid); else say("E01"); }
+  else if (is("qThreadExtraInfo,")) {
+    const char *text = name_of((int)strtol(pkt + 17, NULL, 16));
+    *hex(rep, text, strlen(text)) = 0; put(rep, 2 * strlen(text));
+  }
   else if (is("qRegisterInfo")) {
     if (!strcmp(pkt, "qRegisterInfo0")) say("name:pc;alt-name:pc;bitsize:64;offset:0;encoding:uint;format:hex;set:General Purpose Registers;gcc:16;dwarf:16;generic:pc;");
     else say("E45");
   }
-  else if (pkt[0] == 'g' || is("p0")) { *hex(rep, &shown, 8) = 0; put(rep, 16); }
+  else if (pkt[0] == 'g' || is("p0")) { uint64_t at = place_of(chosen); *hex(rep, &at, 8) = 0; put(rep, 16); }
   else if (is("vCont?")) say("vCont;c;C;s;S");
   else if (is("vCont;") || pkt[0] == 'c' || pkt[0] == 'C' || pkt[0] == 's' || pkt[0] == 'S') {
-    const char *how = pkt[0] == 'v' ? pkt + 6 : pkt;
-    int sig = *how == 'C' || *how == 'S' ? rsp_to_signal((int)strtol(how + 1, NULL, 16)) : 0;
-    if (*how == 's' || *how == 'S') { if (stops.count) run(PTRACE_OSSYS_STEP, sig); else say("E01"); }
-    else run(PTRACE_CONT, sig);
+    // (Every thread goes on, whatever is said of each: which steps, and what signal the one that stopped goes on with, is all that is taken.)
+    const char *how = pkt[0] == 'v' ? strchr(pkt, ';') : pkt;
+    int sig = 0, stepper = 0;
+    if (how && pkt[0] == 'v') how++;
+    while (how && *how) {
+      char what = *how;
+      int given = what == 'C' || what == 'S' ? rsp_to_signal((int)strtol(how + 1, &end, 16)) : (end = (char *)how + 1, 0);
+      int tid = *end == ':' ? (int)strtol(end + 1, NULL, 16) : 0;
+      if (given && (tid <= 0 || tid == came)) sig = given;
+      if ((what == 's' || what == 'S') && !stepper) stepper = tid > 0 ? tid : chosen;
+      how = pkt[0] == 'v' && (how = strchr(how, ';')) ? how + 1 : NULL;
+    }
+    if (!stepper) run(PTRACE_CONT, 0, sig);
+    else if (stops.count) run(PTRACE_OSSYS_STEP, stepper, sig);
+    else say("T05thread:%x;name:%s;reason:exception;description:%s;", (unsigned)came, name_of(came), NO_STEPS); // (An error here is the end of the session, to lldb.)
   }
   else if (pkt[0] == 'Z' || pkt[0] == 'z') {
     if (pkt[1] != '0') say("");
-    else say(breakpoint(strtoull(pkt + 3, NULL, 16), pkt[0] == 'Z') < 0 ? "E01" : "OK");
+    // (E4e: the program has no stop points, so there can be no breakpoint in it at all; our lldb puts it into words.)
+    else say(breakpoint(strtoull(pkt + 3, NULL, 16), pkt[0] == 'Z') < 0 ? (stops.count ? "E01" : "E4e") : "OK");
   }
   else if (pkt[0] == 'm' || pkt[0] == 'M') {
     static unsigned char bytes[MOST];
@@ -519,14 +630,16 @@ static void serve(void) {
   else if (is("qWasmCallStack:")) {
     // (An outer frame's place is its call's: one more, since a debugger looks up the address before a return address.)
     char *to = rep;
+    uint64_t first = place_of(thread_named(pkt));
     // (Before anything of the program has run there is no frame: the one place it is at stands for one.)
-    for (int i = 0; i < (nframes ? nframes : 1) && to + 16 < rep + sizeof rep; i++) { uint64_t at = i ? address(frames[i].pc + 1) : shown; to = hex(to, &at, 8); }
+    for (int i = 0; i < (nframes ? nframes : 1) && to + 16 < rep + sizeof rep; i++) { uint64_t at = i ? address(frames[i].pc + 1) : first; to = hex(to, &at, 8); }
     put(rep, (size_t)(to - rep));
   }
   else if (is("qWasmLocal:") || is("qWasmGlobal:")) {
     int frame = (int)strtol(strchr(pkt, ':') + 1, &end, 10), index = *end == ';' ? (int)strtol(end + 1, NULL, 10) : -1;
     unsigned value = 0;
     int known = 0;
+    look_at(*end == ';' ? thread_named(end + 1) : chosen);
     if (frame >= 0 && frame < nframes && pkt[5] == 'L') { known = frame + 1 < nlocals && locals[frame + 1] == index && frames[frame].base; value = frames[frame].base; }
     else if (frame >= 0 && frame < nframes) { known = index == (nlocals ? locals[0] : 0); value = frame && frames[frame].base ? frames[frame].base : (unsigned)regs.sp; }
     if (known) { *hex(rep, &value, 4) = 0; put(rep, 8); } else say("E03");
@@ -577,6 +690,7 @@ static void serve(void) {
   // where it is in memory's stack, and among those at one place (functions with no frame of their own) how many are outside
   // it. A debugger that numbers frames from the outermost would mistake them where the engine shows only the innermost.)
   else if (is("qOSSysFrames")) {
+    look_at(thread_named(pkt));
     int n = nframes ? nframes : 1;
     if (n > (int)(sizeof rep - 1) / 16) n = (int)(sizeof rep - 1) / 16;
     char *to = rep;
@@ -609,8 +723,10 @@ int main(int argc, char **argv) {
     int f;
     attached = 1; child = atoi(argv[3]);
     snprintf(name, sizeof name, "/proc/%d/cmdline", (int)child);
+    if (child <= 0 || (kill(child, 0) < 0 && errno == ESRCH)) { fprintf(stderr, "debugserver: there is no process %s\n", argv[3]); return 1; }
     if (argc < 5 && (f = open(name, O_RDONLY | O_CLOEXEC)) >= 0) { if (read(f, first, sizeof first - 1) < 0) first[0] = 0; close(f); }
     argv[2] = argc > 4 ? argv[4] : first;
+    if (!*argv[2]) { fprintf(stderr, "debugserver: which program process %s runs is not known: name its file\n", argv[3]); return 1; }
   }
   path = locate(argv[2]);
   if (!path || (module = open(path, O_RDONLY | O_CLOEXEC)) < 0 || fstat(module, &st) < 0) { fprintf(stderr, "debugserver: %s: %s\n", argv[2], strerror(errno ? errno : ENOENT)); return 127; }
@@ -651,7 +767,7 @@ int main(int argc, char **argv) {
     // (Its first stop: SIGSTOP's, wherever it was.)
     pid_t it = child;
     child = 0;
-    if (ptrace(PTRACE_ATTACH, it, 0, 0) < 0) { fprintf(stderr, "debugserver: %d: %s%s\n", (int)it, strerror(errno), errno == EPERM ? " (attaching takes the grant ossys:kernel/attach, a program started after it was granted, and one that has not said no)"
+    if (ptrace(PTRACE_ATTACH, it, 0, 0) < 0) { fprintf(stderr, "debugserver: %d: %s%s\n", (int)it, strerror(errno), errno == EPERM && threaded ? " (a program with threads is not attached to: it is debugged when a debugger starts it)" : errno == EPERM ? " (attaching takes the grant ossys:kernel/attach, a program started after it was granted, and one that has not said no)"
       : errno == EAGAIN ? " (it did not answer in five seconds: a program hears at its next system call, or in a loop; one built for debugging has no checks in its loops unless a debugger started it)" : ""); leave(1); }
     child = it;
     if (waitpid(child, &status, __WALL) != child || !WIFSTOPPED(status)) { fputs("debugserver: the program could not be traced\n", stderr); leave(1); }
@@ -659,8 +775,6 @@ int main(int argc, char **argv) {
     while (get() >= 0) serve();
     leave(0);
   }
-  // (Said before it starts: it would run to its end undebugged.)
-  if (threads) { fprintf(stderr, "debugserver: %s has threads: such a program cannot be debugged, and was not started\n", path); leave(1); }
   if (ptrace(PTRACE_OSSYS_SPAWN, 0, 0, PTRACE_O_OSSYS_STOPS) < 0) { perror("debugserver: ptrace"); leave(1); }
   // (The program has neither: no signal kept back, and SIGPIPE as it comes.)
   sigemptyset(&none); sigemptyset(&pipe_); sigaddset(&pipe_, SIGPIPE);

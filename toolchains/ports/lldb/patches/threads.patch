@@ -1,0 +1,43 @@
+--- a/source/Plugins/Process/wasm/RegisterContextWasm.cpp
++++ b/source/Plugins/Process/wasm/RegisterContextWasm.cpp
+@@ -80,7 +80,7 @@
+           const_cast<RegisterInfo *>(reg_info));
+ 
+   llvm::Expected<DataBufferSP> maybe_buffer = process->GetWasmVariable(
+-      wasm_reg_info->kind, frame_index, wasm_reg_info->index);
++      wasm_reg_info->kind, frame_index, wasm_reg_info->index, thread->GetID());
+   if (!maybe_buffer) {
+     LLDB_LOG_ERROR(GetLog(LLDBLog::Process), maybe_buffer.takeError(),
+                    "Failed to read Wasm local: {0}");
+--- a/source/Plugins/Process/wasm/ProcessWasm.cpp
++++ b/source/Plugins/Process/wasm/ProcessWasm.cpp
+@@ -138,7 +138,7 @@
+ 
+ llvm::Expected<lldb::DataBufferSP>
+ ProcessWasm::GetWasmVariable(WasmVirtualRegisterKinds kind, int frame_index,
+-                             int index) {
++                             int index, lldb::tid_t tid) {
+   StreamString packet;
+   switch (kind) {
+   case eWasmTagLocal:
+@@ -154,6 +154,8 @@
+     return llvm::createStringError("not a Wasm location");
+   }
+   packet.Printf("%d;%d", frame_index, index);
++  // OSSys: and of which thread, which the request otherwise leaves out.
++  packet.Printf(";thread:%" PRIx64, tid);
+ 
+   StringExtractorGDBRemote response;
+   if (m_gdb_comm.SendPacketAndWaitForResponse(packet.GetString(), response) !=
+--- a/source/Plugins/Process/wasm/ProcessWasm.h
++++ b/source/Plugins/Process/wasm/ProcessWasm.h
+@@ -77,7 +77,8 @@
+   /// Query the value of a WebAssembly variable from the WebAssembly
+   /// remote process.
+   llvm::Expected<lldb::DataBufferSP>
+-  GetWasmVariable(WasmVirtualRegisterKinds kind, int frame_index, int index);
++  GetWasmVariable(WasmVirtualRegisterKinds kind, int frame_index, int index,
++                  lldb::tid_t tid);
+ 
+ protected:
+   std::shared_ptr<process_gdb_remote::ThreadGDBRemote>

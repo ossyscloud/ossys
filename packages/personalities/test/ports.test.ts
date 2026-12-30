@@ -768,6 +768,9 @@ int main(void) {
 }
 `;
 
+/** A program that never ends, to be attached to. */
+const FOREVER = "#include <unistd.h>\nint ticks;\nstatic void count(int by) {\n  for (;;) { ticks += by; usleep(1000); }\n}\nint main(void) {\n  count(2);\n}\n";
+
 describe("debugserver: a debugger's remote protocol for a program of OSSys's own (programs/system/debugserver.c, on ptrace; ADR 0150)", () => {
   /** Programs built with ossys-cc, by name. */
   const built = (what: Record<string, string[]>, sources: Record<string, string> = {}): Record<string, Uint8Array> => {
@@ -991,7 +994,7 @@ describe("debug: a line debugger, a client of the stub (programs/system/debug.c;
     const dir = mkdtempSync(join(tmpdir(), "debug-"));
     try {
       // (And a program that never ends, to attach to.)
-      writeFileSync(join(dir, "forever.c"), "#include <unistd.h>\nint ticks;\nstatic void count(int by) {\n  for (;;) { ticks += by; usleep(1000); }\n}\nint main(void) {\n  count(2);\n}\n");
+      writeFileSync(join(dir, "forever.c"), FOREVER);
       for (const [name, source] of [["stops", new URL("fixtures/stops.c", import.meta.url).pathname], ["forever", join(dir, "forever.c")]] as const) {
         expect(spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, ["-ossys-debug", source, "-o", join(dir, name)], { encoding: "utf8", env: { ...process.env, OSSYS_CC_NOASYNCIFY: "1" } }).stderr).toBe("");
         const f = await s.root.openAtAsync(`bin/${name}`, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
@@ -1021,8 +1024,43 @@ describe("debug: a line debugger, a client of the stub (programs/system/debug.c;
     // -p attaches (the stub's --attach, by the grant): the stack by places, a global, no frame's variables and no steps; the program is left running.
     s.kernel.grant("/bin/debugserver", "ossys:kernel/attach");
     const attached = await bash("/bin/forever & p=$!; sleep 0.5; printf '%s\\n' backtrace 'print by' 'print ticks' next kill | /bin/debug -p $p /bin/forever 2>&1; kill -0 $p && echo runs; kill $p");
-    expect(attached).toMatch(/\n#\d {2}count \(by=\?\) at forever\.c:4\n#\d {2}main \(\) at forever\.c:7\n\(debug\) by is in a frame whose base is not known here\.\n\(debug\) \$1 = \d+\n\(debug\) A program attached to has no steps[^\n]*\n\(debug\) \[Detached: the program runs on\]\n\(debug\) \nruns\n$/);
+    expect(attached).toMatch(/\n#\d {2}count \(by=\?\) at forever\.c:4\n#\d {2}main \(\) at forever\.c:7\n\(debug\) by is in a frame whose base is not known here\.\n\(debug\) \$1 = \d+\n\(debug\) This program has no steps and no breakpoints[^\n]*\n\(debug\) \[Detached: the program runs on\]\n\(debug\) \nruns\n$/);
+    // Started with OSSYS_DEBUGGABLE=1 it has them, and its frames' variables: a loop's first statement is met at every turn. Let go, it runs on, and is attached to again.
+    const later = (...what: string[]) => `(printf '%s\\n' ${what.map((c) => `'${c}'`).join(" ")} | /bin/debug -p $p /bin/forever 2>&1)`;
+    const free = await bash(`OSSYS_DEBUGGABLE=1 /bin/forever & p=$!; sleep 0.5; ${later("break forever.c:4", "continue", "print by", "continue", "next", "quit")}; sleep 0.3; ${later("print by", "quit")}; kill -0 $p && echo runs; kill $p`);
+    expect([...free.matchAll(/^.*(?:Attached to|count \(by|= 2$|runs$).*$/gm)].map((m) => m[0].replace(/process \d+/, "process N"))).toEqual(["Attached to process N.", "count (by=2) at forever.c:4", "Breakpoint 1, count (by=2) at forever.c:4", "(debug) $1 = 2",
+      "Breakpoint 1, count (by=2) at forever.c:4", expect.stringContaining("count (by=2) at forever.c:4"), "Attached to process N.", "count (by=2) at forever.c:4", "(debug) $1 = 2", "(debug) runs"]);
   }, 120_000);
+
+  it("a program with threads: listed, one chosen, its stack and variables, a step of one while the others run, a breakpoint that is any thread's, a thread's abort; trace shows each thread's calls", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "debug-"));
+    try {
+      expect(spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, ["-ossys-debug", "-pthread", new URL("fixtures/threads.c", import.meta.url).pathname, "-o", join(dir, "threads")], { encoding: "utf8" }).stderr).toBe("");
+      const f = await s.root.openAtAsync("bin/threads", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o755);
+      if (!f.ok) throw new Error(f.error);
+      await f.value.writeAsync(readFileSync(join(dir, "threads")));
+      await f.value.dropAsync();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const sums = "sums 10 100, turns 8, spun 1";
+    // (Every hit of the breakpoint is one stop, whichever thread's: eight turns. Which thread comes first is not known.)
+    const debug = async (args: string, ...commands: string[]) => (await bash(`printf '%s\n' ${commands.map((c) => `'${c}'`).join(" ")} | /bin/debug /bin/threads ${args} 2>&1`));
+    const hits = await debug("", "break turn", "run", "info threads", ...Array<string>(8).fill("continue"), "quit");
+    expect(hits.match(/^Breakpoint 1, turn \(job=0x[0-9a-f]+, round=[1-4]\) at threads\.c:14$/gm)?.length).toBe(8);
+    expect(hits).toMatch(/\n\(debug\) \* \d+ +threads +turn \(/);
+    expect(hits).toMatch(/\n {2}\d+ +threads +in a call from main \(argc=1, argv=0x[0-9a-f]+\) at threads\.c:5\d\n/);
+    expect(hits).toContain(`${sums}\n[Program exited normally]\n`);
+    expect(await debug("", "break turn", "run", "delete", "next", "print round", "quit")).toMatch(/\nturn \(.*, round=1\) at threads\.c:15\n\(debug\) \$1 = 1\n|\(debug\) turn \(.*, round=1\) at threads\.c:15\n\(debug\) \$1 = 1\n/);
+    // A thread's abort: the stop is in it, with its variables; and the first thread, chosen by its number (the program's: one of the next few), is where it waits, with its own.
+    const abort = await bash(`{ echo run; echo 'info locals'; for i in 1 2 3 4; do echo "thread $((BASHPID + i))"; done; echo 'info locals'; } | /bin/debug /bin/threads more 2>&1`);
+    expect(abort).toMatch(/Program received signal SIGABRT\.\n.*\ncrash \(arg=0x[0-9a-f]+\) at threads\.c:41\n/);
+    expect(abort).toMatch(/\(debug\) by = 0\n/);
+    expect(abort).toMatch(/\[Thread \d+ \(threads\)\]\n#\d+ {2}main \(argc=2, .*\) at threads\.c:60\n/);
+    expect(abort).toContain("{id = 1, rounds = 4, sum = 10}");
+    expect(await bash("trace -o /tmp/t.out /bin/threads; grep -c 'not implemented' /tmp/t.out; grep -o '\\[pid [0-9]*\\] exit(0) = ?' /tmp/t.out | sort -u | wc -l")).toMatch(new RegExp(`^${sums}\n0\n *4\n$`));
+    expect(s.kernel.processes()).toEqual([]);
+  }, 60_000);
 
   it("next over calls, in a loop and over a recursive one, and a signal by its name; a program built with -g alone says that it cannot be stopped, and how to build it", async () => {
     const dir = mkdtempSync(join(tmpdir(), "debug-"));
@@ -1055,7 +1093,7 @@ describe("debug: a line debugger, a client of the stub (programs/system/debug.c;
 
 describe("lldb, LLVM's debugger, on the stub (toolchains/ports/lldb; ADR 0160)", () => {
   const root = new URL("../../../.cache/ports/lldb/root/", import.meta.url);
-  it.skipIf(!existsSync(new URL("usr/bin/lldb", root)))("a session: a breakpoint, the stack, next, step into a call and finish out of it, a frame's variables, an expression, and on to an abort; a trap is a stop at its line, in a signal's handler too, with the stack and the variables; a program with threads is refused before it starts", async () => {
+  it.skipIf(!existsSync(new URL("usr/bin/lldb", root)))("a session: a breakpoint, the stack, next, step into a call and finish out of it, a frame's variables, an expression, and on to an abort; a trap is a stop at its line, in a signal's handler too, with the stack and the variables; a program with threads: every hit of a breakpoint, the threads, another's variables; one attached to, with stop points and without", async () => {
     const dir = mkdtempSync(join(tmpdir(), "lldb-"));
     const put = async (path: string, from: string | URL, mode: number) => {
       const f = await s.root.openAtAsync(path, FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, mode);
@@ -1073,6 +1111,11 @@ describe("lldb, LLVM's debugger, on the stub (toolchains/ports/lldb; ADR 0160)",
         "  case 'u': __builtin_trap();", "  case 'n': return none(1);", "  case 's': return (int)strlen((const char *)0xfffffff0u);", "  case 'h': signal(SIGUSR2, handler); raise(SIGUSR2);", "  }", "  return 0;", "}", ""].join("\n"));
       expect(spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, ["-ossys-debug", "traps.c", "-o", "traps"], { cwd: dir, encoding: "utf8", env: { ...process.env, OSSYS_CC_NOASYNCIFY: "1" } }).stderr).toBe("");
       await put("bin/traps", join(dir, "traps"), 0o755);
+      writeFileSync(join(dir, "forever.c"), FOREVER);
+      for (const [name, ...how] of [["forever", "forever.c"], ["threads", "-pthread", new URL("fixtures/threads.c", import.meta.url).pathname]] as const) {
+        expect(spawnSync(new URL("../../../toolchains/musl/ossys-cc", import.meta.url).pathname, ["-ossys-debug", ...how, "-o", name], { cwd: dir, encoding: "utf8" }).stderr).toBe("");
+        await put(`bin/${name}`, join(dir, name), 0o755);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1102,8 +1145,22 @@ describe("lldb, LLVM's debugger, on the stub (toolchains/ports/lldb; ADR 0160)",
     }
     // (And undebugged, a trap is what it was.)
     expect(await bash("/bin/traps d; echo status $?")).toMatch(/divide by zero[^\n]*\n(.*\n)?status 134\n$/);
-    const threads = await bash("/bin/lldb -b -o run /bin/tlstest 2>&1 | cat");
-    expect(threads).toContain("/bin/tlstest has threads: such a program cannot be debugged, and was not started");
+    // (Every one of the eight turns, by whichever thread; and another thread's frame, whose variables are its own.)
+    const hits = await bash("/bin/lldb -b -o 'b turn' -o 'br modify -G true 1' -o 'b main' -o run -o 'br list 1' -o c -o 'br list 1' -o quit /bin/threads 2>&1 | cat");
+    expect([...hits.matchAll(/resolved = 1(?:, hit count = (\d+))? Options/g)].map((m) => m[1] ?? "0")).toEqual(["0", "8"]);
+    expect(hits).toContain("sums 10 100, turns 8, spun 1");
+    const threads = await bash("/bin/lldb -b -o 'b turn' -o run -o next -o 'thread list' -o 'frame variable round' -o 'thread select 1' -o 'up 5' -o 'frame variable argc zero' -o 'br delete -f' -o c -o quit /bin/threads 2>&1 | cat");
+    expect([...threads.matchAll(/stop reason = (.*)/g)].slice(0, 2).map((m) => m[1])).toEqual(["breakpoint 1.1", "step over"]);
+    expect(threads).toMatch(/\* thread #\d+: tid = 0x[0-9a-f]+, 0x[0-9a-f]+ threads`turn\(job=0x[0-9a-f]+, round=1\) at threads\.c:15:\d+/);
+    expect(threads).toMatch(/\(int\) round = 1\n/);
+    expect(threads).toMatch(/\(int\) argc = 1\n\(int\) zero = 0\n/);
+    expect(threads).toContain("exited with status = 0");
+    // `attach -p`: with stop points if it was started so; without, a breakpoint is said not to be possible and a step stops at once, saying why; and both run on.
+    s.kernel.grant("/bin/debugserver", "ossys:kernel/attach");
+    const attach = await bash("OSSYS_DEBUGGABLE=1 /bin/forever & p=$!; /bin/forever & q=$!; sleep 0.5; for n in $p $q; do /bin/lldb -b -o \"attach -p $n\" -o 'b forever.c:4' -o next -o 'br list' -o quit /bin/forever 2>&1 | cat; done; kill -0 $p && kill -0 $q && echo run; kill $p $q");
+    expect([...attach.matchAll(/stop reason = (.*)/g)].map((m) => m[1])).toEqual([expect.stringMatching(/^(breakpoint 1\.1|step over)$/), "no stop points, so no steps"]);
+    expect(attach.match(/^warning: failed to set breakpoint site .*: the program has no stop points, so it can stop at no line: .*OSSYS_DEBUGGABLE=1/gm)?.length).toBe(1);
+    expect(attach).toMatch(/\nrun\n$/);
     expect(s.kernel.processes()).toEqual([]);
   }, 60_000);
 });

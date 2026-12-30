@@ -11,7 +11,8 @@
 // read, up to 32 bytes), flags and modes as numbers; a call this does not know by name is shown by its number with its
 // six arguments in hexadecimal. A program the traced one starts is not traced (its fork or spawn is shown, with the
 // child's process number) unless `-f` is given: then every program it and they start is, a fork's child from its first
-// call and a spawned program from its exec, and each line begins with its process, `[pid N]`. A program that is not
+// call and a spawned program from its exec, and each line begins with its process, `[pid N]`. The calls of a program's
+// threads are all shown, each line beginning with its thread in the same way once there is more than one. A program that is not
 // one of OSSys's own (a Linux program, a WASI one) shows its exec and its end, and nothing between.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -158,20 +159,31 @@ static const char *signame(int sig) {
 
 /* The programs traced: with -f, the first and those it and they start. `entered`: 1 inside a call whose line is begun,
    2 if that line was broken off. `begun`: the one whose line is begun and not ended, which anything else breaks off. */
-static struct tracee { pid_t pid; int entered, deferred; const struct call *call; } tracees[32], *begun;
+static struct tracee { pid_t pid; int entered, deferred; const struct call *call; pid_t of; } tracees[32], threads[256], *begun; // (a thread but the first: the process it is `of`)
 static int follow;
 
 static struct tracee *tracee(pid_t pid, int make) {
   struct tracee *spare = NULL;
   for (struct tracee *t = tracees; t < tracees + 32; t++) { if (t->pid == pid) return t; if (!t->pid && !spare) spare = t; }
-  if (make && spare) *spare = (struct tracee){ pid, 0, -1, NULL };
+  if (make && spare) *spare = (struct tracee){ pid, 0, -1, NULL, 0 };
   return make ? spare : NULL;
+}
+
+/* The thread `tid` of the process `t`: itself for its first (and where there is no room for more). */
+static struct tracee *thread(struct tracee *t, pid_t tid) {
+  struct tracee *spare = NULL;
+  if (tid == t->pid) return t;
+  for (struct tracee *o = threads; o < threads + 256; o++) { if (o->pid == tid) return o; if (!o->pid && !spare) spare = o; }
+  if (spare) *spare = (struct tracee){ tid, 0, -1, NULL, t->pid };
+  return spare ? spare : t;
 }
 
 /* A line of `t` begins, or (`resume`) goes on: another's that is begun is broken off, and so is its own unless it goes on. */
 static void line(struct tracee *t, int resume) {
   if (begun && (begun != t || !resume)) { fputs(" <unfinished ...>\n", out); begun->entered = 2; begun = NULL; }
-  if (begun != t && follow) fprintf(out, "[pid %d] ", (int)t->pid);
+  static int several;
+  if (t->of) several = 1;
+  if (begun != t && (follow || several)) fprintf(out, "[pid %d] ", (int)t->pid);
 }
 
 static volatile sig_atomic_t leaving;
@@ -256,6 +268,7 @@ traced:
       else fprintf(out, "+++ killed by %s +++\n", signame(WTERMSIG(status)));
       fflush(out);
       t->pid = 0;
+      for (struct tracee *o = threads; o < threads + 256; o++) if (o->of == child) o->pid = 0;
       if (child == first) result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
       // (It ends with the first program, as that program's own caller would see it end; with -f, when all have.)
       int left = 0;
@@ -268,12 +281,15 @@ traced:
     if (stop == (SIGTRAP | 0x80)) {
       set.iov_len = sizeof regs;
       if (ptrace(PTRACE_GETREGSET, child, NT_PRSTATUS, &set) == 0) {
+        t = thread(t, (pid_t)regs.tid);
         if (!t->entered) {
           line(t, 0);
           t->call = find(regs.nr);
           fprintf(out, "%s(", t->call->name);
           t->deferred = arguments(t->call, &regs, 0, 0, 0);
           t->entered = 1; begun = t;
+          // (A thread's end: nothing more comes of it.)
+          if (t->of && regs.nr == SYS_exit) { fputs(") = ?\n", out); begun = NULL; t->pid = 0; }
           // (A call that does not come back has its line now; a wait may be long, so what there is of any line is put out.)
           fflush(out);
         } else {

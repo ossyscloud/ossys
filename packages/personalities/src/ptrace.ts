@@ -29,12 +29,17 @@
 // though it has no handler. ptrace's requests read and write the slot, or put a command in it and wait for the
 // tracee's answer.
 //
-// Not here: PTRACE_LISTEN (EPERM), threads (a program with threads is not traced, nor attached to). A tracee's
+// A tracee with threads is one tracee: each thread has an object of this class on the one slot, the thread that stops
+// answers, and the others are stopped with it (trace-threads.ts). A program with threads is not attached to, and traces nothing.
+//
+// Not here: PTRACE_LISTEN (EPERM). A tracee's
 // children are followed where its tracer asked (PTRACE_O_TRACEFORK for a fork's, TRACEVFORK for a posix_spawn's): the
 // child has a slot with the same tracer and options, and stops with SIGSTOP before anything of it runs. It is not its
 // tracer's child, so its end is reported through its slot, as an attached program's is. A forked child has no stop
-// points (it runs the program as its file has it), and neither has a program attached to.
+// points (it runs the program as its file has it), and neither has a program attached to, unless it was started to be
+// debugged later (process-worker.ts, OSSYS_DEBUGGABLE).
 import { FsOpenFlags, KernelWaitOptions, err, ok, meteredWaitOn, type FsDescriptor, type KernelProcess, type KernelWaitStatus, type Result, type SyncRegion, type SyncRegions } from "@ossys/abi/process";
+import { ThreadStops, type Place } from "./trace-threads.ts";
 
 const E = { PERM: 1, SRCH: 3, IO: 5, AGAIN: 11, FAULT: 14, INVAL: 22, NOSYS: 38 };
 const SIGILL = 4, SIGFPE = 8, SIGSEGV = 11, SIGKILL = 9, SIGTRAP = 5, SIGCHLD = 17, SIGCONT = 18, SIGSTOP = 19, SIGTSTP = 20, SIGTTIN = 21, SIGTTOU = 22, SIGURG = 23, SIGWINCH = 28;
@@ -48,13 +53,13 @@ const ALL = (0x7fffffff & ~(bit(SIGKILL) | bit(SIGSTOP))) >>> 0;
 const REQ = {
   TRACEME: 0, PEEKTEXT: 1, PEEKDATA: 2, POKETEXT: 4, POKEDATA: 5, CONT: 7, KILL: 8, SINGLESTEP: 9, ATTACH: 16, DETACH: 17, SYSCALL: 24,
   SETOPTIONS: 0x4200, GETEVENTMSG: 0x4201, GETSIGINFO: 0x4202, GETREGSET: 0x4204, SETREGSET: 0x4205, SEIZE: 0x4206, INTERRUPT: 0x4207,
-  LISTEN: 0x4208, GET_SYSCALL_INFO: 0x420e, OSSYS_STEP: 0x4f01, OSSYS_SPAWN: 0x4f02,
+  LISTEN: 0x4208, GET_SYSCALL_INFO: 0x420e, OSSYS_STEP: 0x4f01, OSSYS_SPAWN: 0x4f02, OSSYS_THREAD: 0x4f03,
 } as const;
 export const OPTION = { SYSGOOD: 1, FORK: 2, VFORK: 4, CLONE: 8, EXEC: 16, VFORKDONE: 32, EXIT: 64, EXITKILL: 0x100000, STOPS: 0x01000000 } as const;
 const OPTIONS = 0x7f | OPTION.EXITKILL | OPTION.STOPS;
 const EVENT = { FORK: 1, VFORK: 2, EXEC: 4, VFORKDONE: 5, EXIT: 6, STOP: 128 } as const;
 /** The register sets: NT_PRSTATUS (struct user_regs_struct), OSSys's own three, and (inside this file) PTRACE_GET_SYSCALL_INFO's. */
-const SET = { PRSTATUS: 1, STOPS: 0x4f530001, FRAMES: 0x4f530002, PLACES: 0x4f530003, LOCALS: 0x4f530004, SYSCALL_INFO: -1 } as const;
+const SET = { PRSTATUS: 1, STOPS: 0x4f530001, FRAMES: 0x4f530002, PLACES: 0x4f530003, LOCALS: 0x4f530004, THREADS: 0x4f530005, SYSCALL_INFO: -1 } as const;
 const ARCH = 0x40004f57;
 const TRAP = { BRKPT: 1, TRACE: 2 };
 
@@ -81,6 +86,7 @@ const S = {
   stops: 64,     // how many stop points its program has
   parent: 68,    // its parent, where that is not its tracer (a followed child, a program attached to: the kernel tells its tracer nothing of it)
   seized: 72,    // attached to by PTRACE_SEIZE
+  thread: 76,    // in a program with threads, whose registers and stack are asked for, and which thread steps: the one that stopped, until the tracer names another
   child: 80,     // 32 bytes: the token of the slot it made for the child it is making, until its tracer has taken it
   siginfo: 128, buffer: 1024,
 } as const;
@@ -110,8 +116,14 @@ export interface StopPoints {
   frames(id: number, base: number, stack?: string): { frames: [number, number][]; cut: boolean; locals?: number[] };
   /** It is to stop at the next statement: 0 anywhere, 1 no deeper than now, 2 shallower. */
   step(kind: number, id: number, base: number): void;
+  /** A step this thread was told to make is begun, from where it is. */
+  begin(id?: number, base?: number): void;
   /** Every breakpoint cleared and no step under way: it runs on undebugged. */
   clear(): void;
+  /** Threads: `stops` is what they stop one another by, and `rest` says where this one is before it waits. All are to stop at their next check (`on`), or need not; `keep`: this one has begun a step. What a new thread's worker is given. */
+  join(stops: ThreadStops, rest: (id: number, base: number) => void): void;
+  halt(on: boolean, keep?: boolean): void;
+  share(): unknown;
 }
 
 /** What an exec or a posix_spawn passes of a traced process to the program's worker: first in the state, so that the worker sees it at once (process-worker.ts). */
@@ -121,15 +133,27 @@ export interface SavedTrace {
   table: string; tracer: number;
   /** The slot's region as a handle the process already holds: a fork's child's (inherited), an exec's (its own). */
   handle?: number;
+  /** A thread that is not its process's first: the block the threads stop one another by. */
+  threads?: SharedArrayBuffer;
   /** A tracee's child, followed: it stops before it runs. */
   followed?: 1;
   /** A fork's child: the handles on ptrace's regions it inherited that are not its own, which it gives up before it runs. */
   drop?: number[];
 }
 
+/** What a new thread's worker is given of a traced process (ThreadImage.trace). */
+export interface ThreadTrace { saved: SavedTrace; /** Its program with stop points (stops.ts). */ stops?: unknown }
+
 /** What this part needs of the personality. */
 export interface TraceHost {
-  pid: number; ppid: number;
+  pid: number; ppid: number; tid: number;
+  /** Whether it has made a thread; its thread group's slots and thread ids (its own alone, if it has not); and this thread's slot. */
+  many(): boolean;
+  group(): [number, number][];
+  slot(): number;
+  /** The stop points a program not traced was loaded with, to be attached to (OSSYS_DEBUGGABLE), and its instance. */
+  stops: StopPoints | undefined;
+  instance(): WebAssembly.Instance;
   /** Made by fork and not since replaced by exec; a program with threads; one that imports `ossys.ptrace` (a tracer, or its fork). */
   forked: boolean; threads: boolean; tracer: boolean;
   process: KernelProcess;
@@ -155,6 +179,8 @@ export interface TraceHost {
   /** Sleeps until the signal word is no longer `seen`, or `ms` pass. */
   sleep(seen: number, ms: number): void;
 }
+
+const words = (n: number[]) => new Uint8Array(Uint32Array.from(n).buffer);
 
 /** What a wait reports: a child's change of state, or a tracee's stop (`code` is then the stop's signal, with what ptrace adds to it). */
 export type Waited = KernelWaitStatus | { pid: number; state: "trapped"; code: number; signal: number };
@@ -191,6 +217,9 @@ export class Ptrace {
   #stops: StopPoints | undefined;
   /** Where the program's code section begins in its file (for a program without stop points: found when first asked). */
   #code: number | undefined;
+  /** Threads: what they stop one another by; and which step the tracer asked for, of which thread, at this stop. */
+  #all: ThreadStops | undefined;
+  #next: [number, number] = [0, 0];
 
   constructor(host: TraceHost, saved?: SavedTrace, stops?: StopPoints) {
     this.#h = host;
@@ -303,7 +332,6 @@ export class Ptrace {
    * followed): its slot is there already. What it is told is its starter's word: it must be a slot that names it.
    */
   #resume(saved: SavedTrace, stops: StopPoints | undefined): void {
-    if (this.#h.threads) return;
     const e = this.#told(saved);
     if (!e) return;
     const s = e.s, pid = this.#get(s, S.pid);
@@ -312,7 +340,44 @@ export class Ptrace {
     this.#put(s, S.stops, stops ? stops.places.length : 0);
     if (saved.tracer !== this.#h.ppid) this.#put(s, S.parent, this.#h.ppid);
     this.#born = saved.followed === 1;
+    if (this.#h.threads) {
+      this.#all = new ThreadStops(this.#h.meter, this.#h.tid, this.#h.slot, saved.threads);
+      stops?.join(this.#all, (id, base) => this.#rest(id, base));
+    }
     this.#h.set(true, ALL);
+  }
+
+  // ---- Its threads (trace-threads.ts) ---------------------------------------------------------------
+
+  /** This thread is at rest where it is. (Only a debugger wants every thread's stack: one that asked for stop points.) */
+  #rest(id: number, base: number): void {
+    const debugged = (this.#get(this.#slot, S.options) & OPTION.STOPS) !== 0;
+    let place: Place | null = null;
+    if (debugged) {
+      const f = this.#stops ? this.#stops.frames(id, base) : this.#raw(undefined);
+      place = { id, sp: this.#h.sp(), cut: f.cut, frames: f.frames, locals: f.locals ?? [] };
+    }
+    this.#all!.rest(place);
+  }
+  /** Traced no longer, as another thread found: this one then has nothing of ptrace's left. */
+  #over(): boolean {
+    if (!this.#all?.gone()) return false;
+    if (this.#slot >= 0) { this.#slot = -1; this.#region = null; this.#h.set(false, 0); }
+    return true;
+  }
+  /** A system call is over, and the program goes on: here a thread stops for another's stop. */
+  back(): void { if (this.#slot >= 0 && !this.#over() && this.#all) { this.#all.run(); this.#stops?.begin(); } }
+  /** This thread is making another, in `slot`: what its worker is given. */
+  threadMade(slot: number): ThreadTrace | undefined {
+    if (this.#slot < 0 || !this.#all) return undefined;
+    this.#all.made(slot);
+    return { saved: { stops: this.#stops ? 1 : 0, table: "", tracer: this.#tracer, handle: this.#handle(this.#region!), threads: this.#all.sab }, ...(this.#stops ? { stops: this.#stops.share() } : {}) };
+  }
+  /** A thread that is not the first is about to run. */
+  threadStarted(instance: WebAssembly.Instance): void {
+    if (this.#slot < 0) return;
+    this.#attachStops(instance);
+    this.back();
   }
 
   /**
@@ -329,7 +394,8 @@ export class Ptrace {
     const may = dumpable && this.#slot < 0 && !this.#h.threads && tracer !== this.#h.pid;
     const took = Atomics.compareExchange(w, (s + S.state) >> 2, asked, may ? RUNNING : REFUSED) === asked;
     if (may && took) {
-      this.#region = region; this.#slot = s; this.#tracer = tracer; this.#stops = undefined;
+      this.#region = region; this.#slot = s; this.#tracer = tracer; this.#stops = this.#h.stops;
+      if (this.#stops) { this.#put(s, S.stops, this.#stops.places.length); this.#attachStops(this.#h.instance()); }
       this.#put(s, S.seized, asked === SEIZING ? 1 : 0);
       if (tracer !== this.#h.ppid) this.#put(s, S.parent, this.#h.ppid);
       this.#regs.fill(-1);
@@ -348,6 +414,7 @@ export class Ptrace {
   #release(): void {
     const s = this.#slot, kill = s >= 0 && (this.#get(s, S.options) & OPTION.EXITKILL) !== 0 && this.#get(s, S.tracer) === this.#tracer && !this.#alive(this.#tracer);
     this.#stops?.clear();
+    this.#all?.end();
     this.#giveUp();
     this.#h.set(false, this.#watching ? bit(SIGCHLD) : 0);
     // (PTRACE_O_EXITKILL, where the tracer ended in a way that left it no time to say so.)
@@ -368,6 +435,23 @@ export class Ptrace {
    * says go on, with the signal the tracer gave; or when the tracer has gone, with `otherwise`.
    */
   #stop(status: number, kind: number, code: number, sender = 0, otherwise = 0): number {
+    const all = this.#all;
+    if (!all) return this.#stopped(status, kind, code, sender, otherwise);
+    if (this.#over()) return otherwise;
+    if (this.#h.many()) this.#rest(...this.#at);
+    if (!all.take()) { this.#over(); return otherwise; }
+    // (At a system call's own stop the others need not stop: they wait only if they come to one.)
+    const every = kind === KIND.NONE;
+    if (every) { this.#stops?.halt(true); all.settle(() => this.#h.group()); }
+    this.#put(this.#slot, S.thread, this.#h.tid);
+    this.#next = [0, 0];
+    try { return this.#stopped(status, kind, code, sender, otherwise); } finally {
+      const [stepper, how] = this.#next;
+      if (every) this.#stops?.halt(false, stepper === this.#h.tid);
+      all.release(stepper, how);
+    }
+  }
+  #stopped(status: number, kind: number, code: number, sender: number, otherwise: number): number {
     const s = this.#slot, w = this.#w!;
     this.#kind = kind;
     this.#sets.clear();
@@ -426,7 +510,11 @@ export class Ptrace {
         else if (this.#kind === KIND.EXIT) { this.#regs[7] = from.getInt32(28, true); this.#changed = true; }
       } else if (command === REQ.CONT || command === REQ.SYSCALL || command === REQ.OSSYS_STEP || command === REQ.DETACH) {
         sig = this.#get(s, S.sig);
-        if (command === REQ.OSSYS_STEP) this.#stops?.step(Math.max(0, Math.min(this.#get(s, S.arg), 2)), ...this.#at);
+        if (command === REQ.OSSYS_STEP) {
+          const how = Math.max(0, Math.min(this.#get(s, S.arg), 2)), who = this.#all ? this.#get(s, S.thread) : this.#h.tid;
+          this.#next = [who, how];
+          if (who === this.#h.tid) this.#stops?.step(how, ...this.#at);
+        }
         this.#put(s, S.mode, command === REQ.SYSCALL ? REQ.SYSCALL : REQ.CONT);
         this.#put(s, S.state, RUNNING);
         going = true;
@@ -453,6 +541,13 @@ export class Ptrace {
    */
   enter(n: number, defer: boolean, a: number, b: number, c: number, d: number, e: number, f: number): Int32Array | undefined {
     const r = this.#regs;
+    if (this.#all && this.#h.many()) {
+      if (this.#over()) return undefined;
+      this.#rest(-1, 0);
+      // (A stop is on: the call waits for its end, so that nothing more of the program is done meanwhile.)
+      this.#all.wait();
+      if (this.#over()) return undefined;
+    }
     if (n === SYS_SCHED_YIELD && !defer) return undefined;
     r[0] = n; r[1] = a; r[2] = b; r[3] = c; r[4] = d; r[5] = e; r[6] = f; r[7] = -E.NOSYS;
     if (this.#get(this.#slot, S.mode) !== REQ.SYSCALL) return undefined;
@@ -481,6 +576,7 @@ export class Ptrace {
    */
   signal(sig: number, pid: number | undefined): number {
     const s = this.#slot;
+    if (s < 0) return sig;
     let code = 0;
     // (SIGSTOP from its tracer, or its own: carried by SIGCONT, since the kernel would act on the real one unseen.)
     if (sig === SIGCONT) {
@@ -530,7 +626,7 @@ export class Ptrace {
    * otherwise, in a program that may trace (one that imports ptrace), one offered it, in which it can say PTRACE_TRACEME.
    */
   forking(): SavedTrace | undefined {
-    if (this.#h.threads) return undefined;
+    if (this.#h.threads && this.#slot < 0) return undefined;
     const drop = [...this.#mine.map((e) => e.region), ...(this.#region ? [this.#region] : [])].map((r) => this.#handle(r));
     const follow = this.#following(OPTION.FORK);
     if (follow) return { stops: 0, table: "", tracer: this.#tracer, handle: this.#handle(follow.region), followed: 1, drop };
@@ -601,11 +697,7 @@ export class Ptrace {
     // (A followed child's first stop is SIGSTOP's, as Linux has it; a fork's child then runs on inside its fork.)
     if (this.#born) { this.#born = false; this.#stop((SIGSTOP << 8) | 0x7f, KIND.NONE, 0, this.#h.ppid); }
     if (this.#h.forked || this.#slot < 0) return;
-    this.#stops?.attach(instance, (id, base, stepped) => {
-      if (this.#slot < 0) return;
-      this.#at = [id, base];
-      this.#stop((SIGTRAP << 8) | 0x7f, KIND.NONE, stepped ? TRAP.TRACE : TRAP.BRKPT);
-    });
+    this.#attachStops(instance);
     const exit = () => {
       if (this.#slot < 0 || this.#get(s, S.mode) !== REQ.SYSCALL) return;
       this.#regs.fill(0); this.#regs[0] = SYS_EXECVE;
@@ -617,11 +709,22 @@ export class Ptrace {
     this.#regs[0] = -1;
   }
 
+  #attachStops(instance: WebAssembly.Instance): void {
+    this.#stops?.attach(instance, (id, base, stepped) => {
+      if (this.#slot < 0) return;
+      this.#at = [id, base];
+      this.#stop((SIGTRAP << 8) | 0x7f, KIND.NONE, stepped ? TRAP.TRACE : TRAP.BRKPT);
+      if (this.#all) { this.#all.run(); this.#stops?.begin(id, base); }
+    });
+  }
+
   /**
    * The process ends with `code` (posix.ts, `#leave`). A tracee: the event's stop if its tracer asked for it, and its
    * slot given up. A tracer: its tracees are let go, or ended (PTRACE_O_EXITKILL).
    */
   leave(code: number): void {
+    // (With threads: not while another's stop is on, and none begins after.)
+    if (this.#slot >= 0 && this.#all && !this.#all.take()) this.#over();
     if (this.#slot >= 0) {
       if (this.#get(this.#slot, S.options) & OPTION.EXIT) this.#event(EVENT.EXIT, (code & 0xff) << 8);
       this.#ended((code & 0xff) << 8);
@@ -641,16 +744,30 @@ export class Ptrace {
 
   /** A register set's bytes, made when first asked for at this stop. */
   #set(type: number): Uint8Array | null {
+    if (this.#all) {
+      const group = this.#h.group(), who = this.#get(this.#slot, S.thread);
+      // struct ptrace_ossys_thread each, the one that stopped first.
+      if (type === SET.THREADS) return words([this.#h.tid, 0, ...group.flatMap(([slot, tid]) => (tid === this.#h.tid ? [] : [tid, this.#all!.rests(slot) ? 0 : 1]))]);
+      if (who !== this.#h.tid && type !== SET.PLACES) {
+        const slot = group.find(([, tid]) => tid === who)?.[0];
+        if (slot === undefined) return null;
+        const p = this.#all.place(slot);
+        if (type === SET.PRSTATUS) return words([-1, 0, 0, 0, 0, 0, 0, 0, p.frames[0]?.[0] ?? 0, p.sp, who]);
+        if (type === SET.STOPS) return words([this.#stops?.table ?? 0, this.#stops?.places.length ?? 0, p.id, p.cut ? 1 : 0]);
+        if (type === SET.FRAMES) return words(p.frames.flat());
+        if (type === SET.LOCALS) return this.#stops ? words([this.#stops.global, ...p.locals]) : new Uint8Array(0);
+        return null;
+      }
+    } else if (type === SET.THREADS) return words([this.#h.tid, 0]);
     let set = this.#sets.get(type);
     if (set) return set;
-    const words = (n: number[]) => new Uint8Array(Uint32Array.from(n).buffer);
     const r = this.#regs;
-    if (type === SET.PRSTATUS) set = words([...r, this.#frames().frames[0]?.[0] ?? 0, this.#h.sp()]);
+    if (type === SET.PRSTATUS) set = words([...r, this.#frames().frames[0]?.[0] ?? 0, this.#h.sp(), this.#h.tid]);
     else if (type === SET.STOPS) set = words([this.#stops?.table ?? 0, this.#stops?.places.length ?? 0, this.#at[0], this.#frames().cut ? 1 : 0]);
     else if (type === SET.FRAMES) set = words(this.#frames().frames.flat());
     else if (type === SET.PLACES) set = words(this.#stops?.places ?? []);
     // (For a debugger that asks by WebAssembly's own names, as DWARF does: the stack pointer's global, then the local that holds each frame's base.)
-    else if (type === SET.LOCALS) set = this.#stops ? new Uint8Array(Int32Array.from([this.#stops.global, ...(this.#frames().locals ?? [])]).buffer) : new Uint8Array(0);
+    else if (type === SET.LOCALS) set = this.#stops ? words([this.#stops.global, ...(this.#frames().locals ?? [])]) : new Uint8Array(0);
     else if (type === SET.SYSCALL_INFO) {
       // struct ptrace_syscall_info: what kind of stop, the place and the stack pointer, then the call's number and arguments or its result.
       set = new Uint8Array(this.#kind === KIND.ENTRY ? 80 : this.#kind === KIND.EXIT ? 33 : 24);
@@ -668,12 +785,14 @@ export class Ptrace {
   /** The call stack at this stop. A program without stop points gives each frame's place alone: nothing says how large its frames are. */
   #frames(): { frames: [number, number][]; cut: boolean; locals?: number[] } {
     if (this.#stack) return this.#stack;
-    if (this.#stops) return (this.#stack = this.#stops.frames(...this.#at, this.#fallen));
+    return (this.#stack = this.#stops ? this.#stops.frames(...this.#at, this.#fallen) : this.#raw(this.#fallen));
+  }
+  #raw(stack: string | undefined): { frames: [number, number][]; cut: boolean; locals?: number[] } {
     (Error as unknown as { stackTraceLimit: number }).stackTraceLimit = Infinity;
     const code = (this.#code ??= this.#codeStart());
     const frames: [number, number][] = [];
-    if (code > 0) for (const m of (this.#fallen ?? new Error().stack ?? "").matchAll(/wasm-function\[\d+\]:0x([0-9a-f]+)/g)) frames.push([parseInt(m[1]!, 16) - code, 0]);
-    return (this.#stack = { frames, cut: false });
+    if (code > 0) for (const m of (stack ?? new Error().stack ?? "").matchAll(/wasm-function\[\d+\]:0x([0-9a-f]+)/g)) frames.push([parseInt(m[1]!, 16) - code, 0]);
+    return { frames, cut: false };
   }
 
   /** Where the code section's contents begin in the program's file (what the engine's stack counts from the file's start, DWARF from here); 0 if it cannot be read. */
@@ -820,6 +939,7 @@ export class Ptrace {
         if (request === REQ.DETACH && r === 0) this.#forget(entry);
         return r;
       }
+      case REQ.OSSYS_THREAD: this.#put(s, S.thread, addr); return 0;
       case REQ.SETOPTIONS: if (data & ~OPTIONS) return -E.INVAL; this.#put(s, S.options, data); return 0;
       case REQ.GETEVENTMSG: if (!fits(data, 4)) return -E.FAULT; v.setUint32(data, this.#get(s, S.message), true); return 0;
       case REQ.GETSIGINFO:
@@ -836,7 +956,7 @@ export class Ptrace {
       }
       case REQ.SETREGSET: {
         if (!fits(data, 8)) return -E.FAULT;
-        const from = v.getUint32(data, true), n = Math.min(v.getUint32(data + 4, true), 40);
+        const from = v.getUint32(data, true), n = Math.min(v.getUint32(data + 4, true), 44);
         if (!fits(from, n)) return -E.FAULT;
         this.#u8!.set(new Uint8Array(v.buffer, from, n), s + S.buffer);
         this.#put(s, S.arg, addr); this.#put(s, S.length, n);

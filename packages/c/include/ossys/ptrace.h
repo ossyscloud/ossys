@@ -23,8 +23,10 @@
    (`*grant /bin/mydebugger ossys:kernel/attach`, and the tracer started by that whole path): EPERM without the grant,
    of a program that said prctl(PR_SET_DUMPABLE, 0), is traced already, has threads, holds a grant itself or is not
    one of OSSys's own POSIX programs. A program attached to has system-call and signal stops, its memory and its
-   call stack, and no stop points (those are put in as a program is loaded). PTRACE_LISTEN is EPERM; anything else is
-   EIO. A program with threads is not traced. */
+   call stack, and stop points only if it was started with OSSYS_DEBUGGABLE=1 (they are put in as a program is loaded).
+   PTRACE_LISTEN is EPERM; anything else is EIO. A program with threads is one tracee: at any stop but a system call's
+   every thread of it is stopped, and PTRACE_CONT, PTRACE_SYSCALL and PTRACE_OSSYS_STEP let them all go on. It cannot be
+   attached to, and cannot itself trace. */
 #ifndef OSSYS_PTRACE_H
 #define OSSYS_PTRACE_H
 #include <errno.h>
@@ -41,6 +43,7 @@ struct user_regs_struct {
   long ret;              /* its result at its exit (-ENOSYS at its entry) */
   unsigned long pc;      /* the innermost frame's place: an offset in the program's code section, as DWARF counts (0: not known) */
   unsigned long sp;      /* the stack pointer in memory (the global __stack_pointer) */
+  unsigned long tid;     /* the thread this is of (the process's own number, for its first) */
 };
 
 /* (As <elf.h> has it.) */
@@ -69,12 +72,23 @@ struct user_regs_struct {
    tracer that cannot fork (a program linked in OSSys). */
 #define PTRACE_OSSYS_SPAWN 0x4f02
 
+/* ptrace(PTRACE_OSSYS_THREAD, pid, tid, 0): in a program with threads, the thread whose registers and call stack are
+   read, and which PTRACE_OSSYS_STEP steps (the others go on). At each stop it is the thread that stopped. */
+#define PTRACE_OSSYS_THREAD 0x4f03
+
 /* Register sets of OSSys's own, read by PTRACE_GETREGSET. */
 #define NT_OSSYS_STOPS  0x4f530001 /* struct ptrace_ossys_stops */
 #define NT_OSSYS_FRAMES 0x4f530002 /* the call stack, innermost first: a struct ptrace_ossys_frame each */
 #define NT_OSSYS_PLACES 0x4f530003 /* every stop point's place, by number: an unsigned each */
 #define NT_OSSYS_LOCALS 0x4f530004 /* ints: which global is the stack pointer, then for each frame of the call stack the
                                       local that holds its base (-1: none), as DWARF's DW_OP_WASM_location names them */
+
+#define NT_OSSYS_THREADS 0x4f530005 /* a struct ptrace_ossys_thread for each thread, the one that stopped first */
+
+struct ptrace_ossys_thread {
+  int tid;
+  int running;    /* 1: it had not come to a stop (it calls nothing, and has no checks in its loops): nothing is known of where it is */
+};
 
 struct ptrace_ossys_stops {
   unsigned table; /* where the stop points' bytes are in the tracee's memory: 1 written to one is a breakpoint, 0 none */

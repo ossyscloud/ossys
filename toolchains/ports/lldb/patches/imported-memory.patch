@@ -1,0 +1,21 @@
+--- a/source/Plugins/ObjectFile/wasm/ObjectFileWasm.cpp
++++ b/source/Plugins/ObjectFile/wasm/ObjectFileWasm.cpp
+@@ -353,6 +353,18 @@
+ 
+     // For function imports, this is a type index. For others it's different.
+     // We don't need it, just need to parse it to advance the cursor.
++    // OSSys: all of it. (A program with threads imports its memory, whose limits
++    // are up to three numbers: every import after it would be misread.)
++    if (kind == llvm::wasm::WASM_EXTERNAL_TABLE ||
++        kind == llvm::wasm::WASM_EXTERNAL_GLOBAL ||
++        kind == llvm::wasm::WASM_EXTERNAL_TAG)
++      data.getU8(c);
++    if (kind == llvm::wasm::WASM_EXTERNAL_TABLE ||
++        kind == llvm::wasm::WASM_EXTERNAL_MEMORY) {
++      const uint64_t flags = data.getULEB128(c);
++      if (flags & llvm::wasm::WASM_LIMITS_FLAG_HAS_MAX)
++        data.getULEB128(c);
++    }
+     data.getULEB128(c);
+   }
+ 

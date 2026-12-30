@@ -290,7 +290,7 @@ test.describe("the compiler in the browser", () => {
 
   // lldb on the stub (ADR 0160), for what only an engine shows: the call stack its error tells after a trap, and one cut
   // at the innermost frames (Firefox), where lldb must still tell a frame from those deeper.
-  test("lldb: next and finish inside a recursion 200 deep stop in the right call, and a trap is a stop at its line, with its variables", async ({ page }) => {
+  test("lldb: next and finish inside a recursion 200 deep stop in the right call, and a trap is a stop at its line, with its variables; a program with threads", async ({ page }) => {
     test.setTimeout(300_000);
     await boot(page);
     test.skip((await sh(page, "test -x /usr/bin/lldb && echo yes")) !== "yes\n", "the image has no lldb (toolchains/ports/lldb)");
@@ -300,5 +300,15 @@ test.describe("the compiler in the browser", () => {
     const said = await sh(page, `lldb -b -o 'breakpoint set -f deep.c -l 4 -c "n == 30"' -o run -o 'breakpoint delete -f' -o next -o finish -o continue -k 'frame variable' -k continue -k quit ./deep >o 2>&1; grep -aoE 'stop reason = .*|frame #0: .*|^\\(int\\) .*|status = .*' o | sed 's/frame.*\`//'`);
     expect(said.split("\n")).toEqual(["stop reason = breakpoint 1.1", "down(n=30) at deep.c:4:14", "stop reason = step over", "down(n=30) at deep.c:5:5", "stop reason = step out", "down(n=31) at deep.c:4:9",
       "stop reason = signal SIGFPE", "divide(a=201, b=0) at deep.c:10:12", "(int) a = 201", "(int) b = 0", "(int) before = 202", "status = 134 (0x00000086)", ""]);
+    // A program with threads: every hit of a breakpoint, whichever thread's; one stopped, another's stack and variables; a thread's abort.
+    await put(page, "threads.c", readFileSync(new URL("../../packages/personalities/test/fixtures/threads.c", import.meta.url), "utf8"));
+    expect(await sh(page, "clang -g -pthread threads.c -o threads")).toBe("");
+    const hits = await sh(page, "lldb -b -o 'b turn' -o 'br modify -G true 1' -o 'b threads.c:57' -o run -o 'br list 1' -o c -o quit ./threads >o 2>&1; grep -aoE '1.1: .*hit count = [0-9]+|sums .* [0-9]|status = .*' o | sed 's/.*hit/hit/'");
+    expect(hits).toBe("hit count = 8\nsums 10 100, turns 8, spun 1\nstatus = 0 (0x00000000)\n");
+    const threads = await sh(page, "lldb -b -o run -k 'frame select 3' -k 'frame variable by' -k 'thread select 1' -k 'up 5' -k 'frame variable argc zero' -k c -k quit ./threads -- more >o 2>&1; grep -aoE 'stop reason = .*|^\\(int\\) .*|main\\(argc.*' o | sed 's/(argc.*)/()/'");
+    expect(threads).toMatch(/^stop reason = signal SIGABRT\n\(int\) by = 0\n(.*\n)*main\(\) at threads\.c:60:\d+\n\(int\) argc = 2\n\(int\) zero = 0\n/);
+    // (`debug` shows the line itself where it has the source; what it says follows its prompt.)
+    const small = await sh(page, "printf '%s\\n' 'break turn' run 'info threads' delete next continue quit | debug ./threads >o 2>&1; grep -aoE 'in a call from main|\\(debug\\) 15|spun 1' o");
+    expect(small).toBe("in a call from main\n(debug) 15\nspun 1\n");
   });
 });

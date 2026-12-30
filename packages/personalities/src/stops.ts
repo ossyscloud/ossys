@@ -8,10 +8,12 @@
 //   if (table[id]) stop(id, frame base)
 //
 // `table` is a byte for each stop point, in pages added to the program's memory after what it was linked with, where
-// its heap would otherwise have begun; so a breakpoint is set by writing a byte, and the program is never
-// instantiated again. `stop` is a function added after the program's last, which makes OSSys's system call STOP,
-// answered here and never seen by the personality. The call does not return until the debugger says go on: the
-// program's stack stays as it is, in WebAssembly and in its memory, and nothing is unwound (no Asyncify).
+// its heap would otherwise have begun (a program with threads is given its memory, which is made that much larger
+// before it runs: its threads share the table, and their stops: trace-threads.ts); so a breakpoint is set by writing a
+// byte, and the program is never instantiated again. `stop` is a function added after the program's last, which makes
+// OSSys's system call STOP, answered here and never seen by the personality. The call does not return until the
+// debugger says go on: the program's stack stays as it is, in WebAssembly and in its memory, and nothing is unwound (no
+// Asyncify).
 //
 // What the debugger learns at a stop: which stop point (so the exact place), the function's frame base (the
 // WebAssembly local DWARF names, which clang's code for -O0 keeps every variable from), and the call stack, from
@@ -33,6 +35,7 @@
 import { FsOpenFlags, type FsDescriptor } from "@ossys/abi/process";
 import { readInfo, readLines, ROW, type Info, type Lines } from "./dwarf.ts";
 import type { StopPoints } from "./ptrace.ts";
+import type { ThreadStops } from "./trace-threads.ts";
 
 /** OSSys's own system call the inserted code makes (no Linux call has the number; the personality's own end at 1105). */
 const SYS_STOP = 1190;
@@ -153,8 +156,12 @@ export interface Plan {
   spills: number[]; calls: number[];
   /** Where each loop's body begins (after its `loop` instruction), ascending. */
   loops: number[];
-  /** How many functions it imports (its own are numbered after them), which is ossys.syscall, which its entry (-1: none), and which global its stack pointer. */
-  imported: number; syscall: number; entry: number; sp: number;
+  /** How many functions it imports (its own are numbered after them), which is ossys.syscall, which its entries (what its threads begin in), and which global its stack pointer. */
+  imported: number; syscall: number; entries: number[]; sp: number;
+  /** It imports its memory (a program with threads). */
+  shared: boolean;
+  /** How many globals it imports. */
+  globals: number;
   info: Info; lines: Lines;
 }
 
@@ -163,9 +170,10 @@ export function plan(wasm: Uint8Array): Plan {
   const all = sections(wasm);
   const by = (id: number) => all.find((s) => s.id === id)?.body;
   const custom = (name: string) => all.find((s) => s.id === 0 && s.name === name)?.body;
+  // (Said before the code is read: a program run to be debugged later may be any program.)
+  if (!custom(".debug_line")?.length) throw new Error(NO_LINES);
   const types = by(1), imports = by(2), functions = by(3), exports = by(7), code = by(10);
   if (!types || !imports || !functions || !code) throw new Error("it has no code");
-  if (!by(5)) throw new Error("it imports its memory (a program with threads), which stage 0 does not debug");
 
   // Each type's parameters.
   const params: Uint8Array[] = [];
@@ -177,7 +185,7 @@ export function plan(wasm: Uint8Array): Plan {
       const [nr, q] = leb(types, p + np);
       at = q + nr;
     } }
-  let imported = 0, syscall = -1;
+  let imported = 0, syscall = -1, shared = false, foreign = 0;
   { let [n, at] = leb(imports, 0);
     const name = () => { const [len, p] = leb(imports, at); at = p + len; return new TextDecoder().decode(imports.subarray(p, at)); };
     const limits = () => { const flags = imports[at++]!; at = skip(imports, at); if (flags & 1) at = skip(imports, at); };
@@ -187,13 +195,14 @@ export function plan(wasm: Uint8Array): Plan {
         const [type, p] = leb(imports, at);
         if (module === "ossys" && field === "syscall" && params[type]?.length === 7) syscall = imported;
         imported++; at = p;
-      } else if (kind === 1) { at++; limits(); } else if (kind === 2) limits(); else if (kind === 3) at += 2; else at = skip(imports, at + 1);
+      } else if (kind === 1) { at++; limits(); } else if (kind === 2) { shared = true; limits(); } else if (kind === 3) { foreign++; at += 2; } else at = skip(imports, at + 1);
     } }
   if (syscall < 0) throw new Error("it is not one of OSSys's POSIX programs");
   const typeOf: number[] = [];
   { let [n, at] = leb(functions, 0); while (n-- > 0) { const [t, p] = leb(functions, at); typeOf.push(t); at = p; } }
   // The stack pointer: the global exported as __stack_pointer (the first, where it is not exported).
-  let sp = 0, entry = -1;
+  let sp = 0;
+  const entries: number[] = [];
   if (exports) {
     let [n, at] = leb(exports, 0);
     while (n-- > 0) {
@@ -201,12 +210,12 @@ export function plan(wasm: Uint8Array): Plan {
       const name = new TextDecoder().decode(exports.subarray(p, p + len)), kind = exports[p + len]!;
       const [index, q] = leb(exports, p + len + 1);
       if (kind === 3 && name === "__stack_pointer") sp = index;
-      if (kind === 0 && name === "_start") entry = index;
+      if (kind === 0 && (name === "_start" || name === "__ossys_thread_entry")) entries.push(index);
       at = q;
     }
   }
 
-  const out: Plan = { stops: [], locals: [], starts: [], ends: [], frames: [], kept: [], spills: [], calls: [], loops: [], imported, syscall, entry, sp, info: readInfo(custom), lines: readLines(custom) };
+  const out: Plan = { stops: [], locals: [], starts: [], ends: [], frames: [], kept: [], spills: [], calls: [], loops: [], imported, syscall, entries, sp, shared, globals: foreign, info: readInfo(custom), lines: readLines(custom) };
   const { info, lines } = out;
   // Each body: where it begins and ends, and where its instructions begin.
   const first: number[] = [], index = new Map<number, number>();
@@ -302,34 +311,45 @@ export function plan(wasm: Uint8Array): Plan {
   return out;
 }
 
+const NO_LINES = "it has no line table this reads (build it with -ossys-debug, or by clang -g in OSSys)";
+
 export interface Rewritten {
   wasm: Uint8Array;
-  /** Where the stop points' bytes are in the program's memory. */
-  table: number;
+  /** Where the stop points' bytes are in the program's memory, and the word that has every loop's check look (threads: trace-threads.ts). */
+  table: number; halt: number;
   /** The functions added: the one the checks call, and after it the loops' (which is not a frame of the program's either). */
   helper: number;
   /** Places in the rewritten program (offsets in the file, ascending) and the code-section offsets they had before: each body's start and each stop point. */
   now: number[]; was: number[];
 }
 
-/** The program with its checks. */
-export function rewrite(wasm: Uint8Array, p: Plan): Rewritten {
+/** How many pages of memory a program's stop points take: their bytes, and after them the word `halt`. */
+export function pagesFor(p: Plan): number { return Math.ceil((p.stops.length + 8) / PAGE); }
+
+/** The program with its checks. `given`: how large the memory it is given is without them, in pages (a program with threads). */
+export function rewrite(wasm: Uint8Array, p: Plan, given = 0): Rewritten {
   const all = sections(wasm);
   const body = (id: number) => all.find((s) => s.id === id)!;
-  const types = body(1), functions = body(3), memory = body(5), code = body(10);
+  const types = body(1), functions = body(3), globals = body(6), code = body(10);
   // Two more types, (i32, i32) -> () and () -> (), and a function of each, after the others: nothing is renumbered.
   const [typeCount, typesFrom] = leb(types.body, 0);
   const [functionCount, functionsFrom] = leb(functions.body, 0);
   const helper = p.imported + functionCount;
   // The memory: more pages at first (and at most), the table in them.
-  const m = memory.body;
-  if (m[0] !== 1 || m[1]! & ~1) throw new Error("its memory is of a kind stage 0 does not debug");
-  const [initial, afterInitial] = leb(m, 2);
-  // (After the stop points' bytes, the last word of the pages added: the loops' counter.)
-  const more = Math.max(1, Math.ceil((p.stops.length + 8) / PAGE));
-  const table = initial * PAGE, counter = (initial + more) * PAGE - 4;
+  const more = pagesFor(p);
+  let initial = given;
+  const replaced = new Map<Section, Uint8Array>();
+  if (!p.shared) {
+    const memory = body(5), m = memory.body;
+    if (m[0] !== 1 || m[1]! & ~1) throw new Error("its memory is of a kind that is not debugged");
+    const [first, after] = leb(m, 2);
+    initial = first;
+    replaced.set(memory, Uint8Array.from([1, m[1]!, ...unsigned(initial + more), ...(m[1]! & 1 ? unsigned(Math.min(65536, leb(m, after)[0] + more)) : [])]));
+  }
+  const table = initial * PAGE, halt = (initial + more) * PAGE - 4;
   if (initial + more > 65536) throw new Error("its memory has no room for the stop points");
-  const limit = m[1]! & 1 ? unsigned(Math.min(65536, leb(m, afterInitial)[0] + more)) : [];
+  // A global more, the loops' counter: each thread has its own.
+  const [globalCount, globalsFrom] = leb(globals.body, 0), counter = unsigned(p.globals + globalCount);
 
   const b = code.body;
   const out: Uint8Array[] = [Uint8Array.from(unsigned(functionCount + 2))];
@@ -350,7 +370,10 @@ export function rewrite(wasm: Uint8Array, p: Plan): Rewritten {
     for (; l < p.loops.length && p.loops[l]! < end; l++) added.push([p.loops[l]!, 0.5, turn]);
     for (; k < p.stops.length && p.stops[k]! < end; k++) {
       const local = p.locals[k]!;
-      added.push([p.stops[k]!, 1, Uint8Array.from([
+      // (A loop whose body begins with the statement begins it too: the check goes inside, to be met at every turn.)
+      let where = p.stops[k]!;
+      while (b[where] === 0x02 || b[where] === 0x03) where = next(b, where);
+      added.push([where, 1, Uint8Array.from([
         0x41, ...signed(table + k), 0x2d, 0, 0, 0x04, 0x40,                 // if (table[k])
         0x41, ...signed(k), ...(local < 0 ? [0x41, 0] : [0x20, ...unsigned(local)]), 0x10, ...unsigned(helper), 0x0b, // stop(k, frame base)
       ])]);
@@ -378,18 +401,17 @@ export function rewrite(wasm: Uint8Array, p: Plan): Rewritten {
   // stop(id, base): ossys.syscall(STOP, id, base, 0, 0, 0, 0), its answer dropped.
   const stop = [0, 0x41, ...signed(SYS_STOP), 0x20, 0, 0x20, 1, 0x41, 0, 0x41, 0, 0x41, 0, 0x41, 0, 0x10, ...unsigned(p.syscall), 0x1a, 0x0b];
   out.push(Uint8Array.from([...unsigned(stop.length), ...stop]));
-  // tick(): counter -= 1; if (counter <= 0) { ossys.syscall(POLL, 0, ...); counter = PERIOD; }
-  const where = signed(counter);
-  const poll = [1, 1, 0x7f, 0x41, ...where, 0x41, ...where, 0x28, 2, 0, 0x41, 1, 0x6b, 0x22, 0, 0x41, 0, 0x4a, 0x04, 0x7f, 0x20, 0, 0x05,
-    0x41, ...signed(SYS_POLL), 0x41, 0, 0x41, 0, 0x41, 0, 0x41, 0, 0x41, 0, 0x41, 0, 0x10, ...unsigned(p.syscall), 0x1a, 0x41, ...signed(PERIOD), 0x0b, 0x36, 2, 0, 0x0b];
+  // tick(): counter -= 1; if (counter <= 0 (or, with threads, *halt)) { ossys.syscall(POLL, 0, ...); counter = PERIOD; }
+  const poll = [0, 0x23, ...counter, 0x41, 1, 0x6b, 0x24, ...counter, 0x23, ...counter, 0x41, 0, 0x4c, ...(p.shared ? [0x41, ...signed(halt), 0xfe, 0x10, 2, 0, 0x72] : []), 0x04, 0x40,
+    0x41, ...signed(SYS_POLL), 0x41, 0, 0x41, 0, 0x41, 0, 0x41, 0, 0x41, 0, 0x41, 0, 0x10, ...unsigned(p.syscall), 0x1a, 0x41, ...signed(PERIOD), 0x24, ...counter, 0x0b, 0x0b];
   out.push(Uint8Array.from([...unsigned(poll.length), ...poll]));
 
-  const replaced = new Map<Section, Uint8Array>([
+  for (const [section, bytes] of [
     [types, Uint8Array.from([...unsigned(typeCount + 2), ...types.body.subarray(typesFrom), 0x60, 2, 0x7f, 0x7f, 0, 0x60, 0, 0])],
     [functions, Uint8Array.from([...unsigned(functionCount + 2), ...functions.body.subarray(functionsFrom), ...unsigned(typeCount), ...unsigned(typeCount + 1)])],
-    [memory, Uint8Array.from([1, m[1]!, ...unsigned(initial + more), ...limit])],
+    [globals, concat([Uint8Array.from(unsigned(globalCount + 1)), globals.body.subarray(globalsFrom), Uint8Array.from([0x7f, 1, 0x41, ...signed(PERIOD), 0x0b])])],
     [code, concat(out)],
-  ]);
+  ] as const) replaced.set(section, bytes);
   const pieces: Uint8Array[] = [wasm.subarray(0, 8)];
   let length = 8, codeAt = 0;
   for (const s of all) {
@@ -400,7 +422,7 @@ export function rewrite(wasm: Uint8Array, p: Plan): Rewritten {
     pieces.push(head, content);
     length += head.length + content.length;
   }
-  return { wasm: concat(pieces), table, helper, now: now.map((n) => n + codeAt), was };
+  return { wasm: concat(pieces), table, halt, helper, now: now.map((n) => n + codeAt), was };
 }
 
 function concat(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
@@ -412,14 +434,17 @@ function concat(parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
 
 // ---- The program stopped --------------------------------------------------------------------------
 
+/** What there is of a program loaded with stop points that its threads share, each thread's worker being given it. */
+type Loaded = Pick<Plan, "stops" | "locals" | "frames" | "kept" | "spills" | "imported" | "entries" | "sp"> & Pick<Rewritten, "table" | "halt" | "helper" | "now" | "was"> & {
+  module: WebAssembly.Module;
+  /** The function each stop point is in. */
+  within: Int32Array;
+};
+
 /** A program loaded with stop points: its rewritten module, and what ptrace.ts asks of it. */
 export class Traced implements StopPoints {
-  readonly module: WebAssembly.Module;
-  readonly #plan: Plan;
-  readonly #code: Rewritten;
-  /** The function each stop point is in. */
-  readonly #within: Int32Array;
-  #memory!: WebAssembly.Memory;
+  readonly #p: Loaded;
+  #memory: WebAssembly.Memory | undefined;
   #sp!: WebAssembly.Global;
   #hit: (id: number, base: number, stepped: boolean) => void = () => {};
   /** Asyncify's state, in a program that has it: not 0 while the stack is being unwound or put back (a fork, a longjmp), when code is passed through, not run. */
@@ -428,9 +453,19 @@ export class Traced implements StopPoints {
   #mode: number = COMMAND.go;
   #level0 = -Infinity;
   #fn0 = -1;
+  /** Threads: what they stop one another by, and what says where this one is. */
+  #threads: { stops: ThreadStops; rest(id: number, base: number): void } | undefined;
 
-  /** Reads the program at `path` under `root`, rewrites it and compiles that. Throws, saying why, if it cannot be debugged. */
-  constructor(o: { path: string; root: FsDescriptor }) {
+  /**
+   * Reads the program at `path` under `root`, rewrites it and compiles that. Throws, saying why, if it cannot be
+   * debugged. `memory`: a program with threads, whose memory was made for it, and grows by what the stop points take.
+   * Or, in the worker of a thread that is not its process's first, `loaded` is what the first made (`share`).
+   */
+  constructor(o: { path: string; root: FsDescriptor; memory?: WebAssembly.Memory } | { loaded: unknown; memory?: WebAssembly.Memory }) {
+    this.#memory = o.memory;
+    // (Every frame is wanted: V8 shows ten unless asked. Firefox shows the innermost 128 at most.)
+    (Error as unknown as { stackTraceLimit: number }).stackTraceLimit = Infinity;
+    if ("loaded" in o) { this.#p = o.loaded as Loaded; return; }
     const file = o.root.openAt(o.path.replace(/^\/+/, ""), FsOpenFlags.read, 0);
     if (!file.ok) throw new Error(`${o.path}: ${file.error}`);
     const parts: Uint8Array[] = [];
@@ -441,25 +476,26 @@ export class Traced implements StopPoints {
       parts.push(r.value);
     }
     file.value.drop();
-    const wasm = concat(parts);
-    this.#plan = plan(wasm);
-    if (this.#plan.stops.length === 0) throw new Error("it has no line table this reads (build it with -ossys-debug, or by clang -g in OSSys)");
+    const wasm = concat(parts), p = plan(wasm);
+    if (p.stops.length === 0) throw new Error(NO_LINES);
     // (ossys-cc with -g alone changes the code after its line table is written: a function described where none begins tells it.)
-    const starts = new Set(this.#plan.starts);
-    if (this.#plan.info.funcs.some((f) => !starts.has(f.low))) throw new Error("its line table does not fit its code, as when it is built with -g alone (build it with -ossys-debug, or by clang -g in OSSys)");
-    this.#code = rewrite(wasm, this.#plan);
-    this.module = new WebAssembly.Module(this.#code.wasm as Uint8Array<ArrayBuffer>);
-    const { stops, ends } = this.#plan;
-    this.#within = new Int32Array(stops.length);
-    for (let i = 0, f = 0; i < stops.length; i++) { while (ends[f]! <= stops[i]!) f++; this.#within[i] = f + this.#plan.imported; }
-    // (Every frame is wanted: V8 shows ten unless asked. Firefox shows the innermost 128 at most.)
-    (Error as unknown as { stackTraceLimit: number }).stackTraceLimit = Infinity;
+    const starts = new Set(p.starts);
+    if (p.info.funcs.some((f) => !starts.has(f.low))) throw new Error("its line table does not fit its code, as when it is built with -g alone (build it with -ossys-debug, or by clang -g in OSSys)");
+    if (p.shared && !o.memory) throw new Error("its memory is not there");
+    const code = rewrite(wasm, p, p.shared ? o.memory!.buffer.byteLength / PAGE : 0);
+    const module = new WebAssembly.Module(code.wasm as Uint8Array<ArrayBuffer>);
+    if (p.shared) o.memory!.grow(pagesFor(p));
+    const within = new Int32Array(p.stops.length);
+    for (let i = 0, f = 0; i < within.length; i++) { while (p.ends[f]! <= p.stops[i]!) f++; within[i] = f + p.imported; }
+    this.#p = { module, within, stops: p.stops, locals: p.locals, frames: p.frames, kept: p.kept, spills: p.spills, imported: p.imported, entries: p.entries, sp: p.sp, table: code.table, halt: code.halt, helper: code.helper, now: code.now, was: code.was };
   }
 
+  get module(): WebAssembly.Module { return this.#p.module; }
+  share(): unknown { return this.#p; }
   #bases: Map<number, number> | undefined;
-  get table(): number { return this.#code.table; }
-  get global(): number { return this.#plan.sp; }
-  get places(): number[] { return this.#plan.stops; }
+  get table(): number { return this.#p.table; }
+  get global(): number { return this.#p.sp; }
+  get places(): number[] { return this.#p.stops; }
 
   /** Puts the stop's answer among the personality's imports. */
   wrap(imports: WebAssembly.Imports): void {
@@ -469,18 +505,18 @@ export class Traced implements StopPoints {
   }
 
   attach(instance: WebAssembly.Instance, hit: (id: number, base: number, stepped: boolean) => void): void {
-    this.#memory = instance.exports.memory as WebAssembly.Memory;
+    this.#memory ??= instance.exports.memory as WebAssembly.Memory;
     this.#sp = instance.exports.__stack_pointer as WebAssembly.Global;
     this.#moving = instance.exports.asyncify_get_state as (() => number) | undefined;
     this.#hit = hit;
   }
 
-  #table(): Uint8Array { return new Uint8Array(this.#memory.buffer, this.#code.table, this.#plan.stops.length); }
+  #table(): Uint8Array { return new Uint8Array(this.#memory!.buffer, this.#p.table, this.#p.stops.length); }
 
   /** The program's frames on the stack, innermost first, without the functions added: function and place in the rewritten file. Both engines write a frame as `wasm-function[N]:0x<offset in the file>`. */
   #stack(from = new Error().stack ?? ""): [number, number][] {
     const frames: [number, number][] = [];
-    for (const m of from.matchAll(/wasm-function\[(\d+)\]:0x([0-9a-f]+)/g)) if (Number(m[1]) < this.#code.helper) frames.push([Number(m[1]), parseInt(m[2]!, 16)]);
+    for (const m of from.matchAll(/wasm-function\[(\d+)\]:0x([0-9a-f]+)/g)) if (Number(m[1]) < this.#p.helper) frames.push([Number(m[1]), parseInt(m[2]!, 16)]);
     return frames;
   }
 
@@ -494,26 +530,57 @@ export class Traced implements StopPoints {
    */
   #check(id: number, base: number): number {
     if (this.#moving?.()) return 0;
+    // Another thread's stop is on: this one waits here for its end, and may then have been told to step. If a step of
+    // its own had come to an end here, that is what is said, now; else its step begins here, with this statement still to run.
+    const t = this.#threads;
+    let ended: boolean;
+    if (t) {
+      ended = t.stops.steps() && this.#ends(id, base);
+      if (t.stops.stopping()) { t.rest(id, base); t.stops.run(); }
+      const how = t.stops.ordered();
+      if (how < 0) ended &&= t.stops.steps();
+      else if (!ended) this.step(how, id, base);
+      if (!ended && how >= 0 && !(this.#table()[id]! & MARKED)) return 0;
+    } else ended = this.#ends(id, base);
     const marked = (this.#table()[id]! & MARKED) !== 0;
-    if (!marked) {
-      const mode = this.#mode;
-      if (mode === COMMAND.go) return 0;
-      if (mode !== COMMAND.step) {
-        const level = base ? base >>> 0 : ((this.#sp.value as number) >>> 0) - 0.5;
-        if (level < this.#level0) return 0;
-        const fn = this.#within[id]!;
-        const deeper = level === this.#level0 && !base && fn !== this.#fn0 && this.#stack()[1]?.[0] === this.#fn0;
-        if (deeper || (mode === COMMAND.finish && level === this.#level0 && (base !== 0 || fn === this.#fn0))) return 0;
-      }
-    }
+    if (!marked && !ended) return 0;
     this.#quiet();
     this.#hit(id, base, !marked);
     return 0;
   }
 
-  /** No step is under way. */
+  /** Whether the step under way ends at stop point `id`. */
+  #ends(id: number, base: number): boolean {
+    const mode = this.#mode;
+    if (mode === COMMAND.go) return false;
+    if (mode === COMMAND.step) return true;
+    const level = base ? base >>> 0 : ((this.#sp.value as number) >>> 0) - 0.5;
+    if (level < this.#level0) return false;
+    const fn = this.#p.within[id]!;
+    const deeper = level === this.#level0 && !base && fn !== this.#fn0 && this.#stack()[1]?.[0] === this.#fn0;
+    return !(deeper || (mode === COMMAND.finish && level === this.#level0 && (base !== 0 || fn === this.#fn0)));
+  }
+
+  // ---- Threads (trace-threads.ts): the table is theirs all, and one steps at a time --------------------
+
+  join(stops: ThreadStops, rest: (id: number, base: number) => void): void { this.#threads = { stops, rest }; }
+
+  halt(on: boolean, keep = false): void {
+    if (!this.#memory) return; // (exec's stop, before it runs)
+    const t = this.#table();
+    if (on) for (let i = 0; i < t.length; i++) t[i] = t[i]! | STEPPING;
+    else if (!keep) for (let i = 0; i < t.length; i++) t[i] = t[i]! & MARKED;
+    Atomics.store(new Int32Array(this.#memory.buffer), this.#p.halt >> 2, on ? 1 : 0);
+  }
+
+  begin(id = -1, base = 0): void {
+    const how = this.#threads?.stops.ordered() ?? -1;
+    if (how >= 0) this.step(how, id, base);
+  }
+
+  /** No step is under way. (With threads the table is cleared as the stop this leads to ends.) */
   #quiet(): void {
-    if (this.#mode !== COMMAND.go) { const t = this.#table(); for (let i = 0; i < t.length; i++) t[i] = t[i]! & MARKED; }
+    if (!this.#threads && this.#mode !== COMMAND.go) { const t = this.#table(); for (let i = 0; i < t.length; i++) t[i] = t[i]! & MARKED; }
     this.#mode = COMMAND.go;
   }
 
@@ -526,7 +593,7 @@ export class Traced implements StopPoints {
     const sp = this.#sp.value as number;
     this.#mode = COMMAND.step + kind;
     this.#level0 = base ? base >>> 0 : (sp >>> 0) - 0.5;
-    this.#fn0 = id < 0 ? this.#stack()[0]?.[0] ?? -1 : this.#within[id]!;
+    this.#fn0 = id < 0 ? this.#stack()[0]?.[0] ?? -1 : this.#p.within[id]!;
     const t = this.#table();
     for (let i = 0; i < t.length; i++) t[i] = t[i]! | STEPPING;
   }
@@ -537,10 +604,10 @@ export class Traced implements StopPoints {
    * the engine showed only the innermost frames (the outermost shown is not the program's entry), as Firefox does past 128.
    */
   frames(id: number, base: number, from?: string): { frames: [number, number][]; cut: boolean; locals: number[] } {
-    const p = this.#plan, c = this.#code, stack = this.#stack(from), out: [number, number][] = [];
+    const p = this.#p, c = p, stack = this.#stack(from), out: [number, number][] = [];
     // (Which local of each frame's function holds its base, as DWARF names it: what a debugger that asks for that local is told.)
-    if (!this.#bases) { this.#bases = new Map(); this.#within.forEach((fn, i) => { if (p.locals[i]! >= 0) this.#bases!.set(fn, p.locals[i]!); }); }
-    const memory = new DataView(this.#memory.buffer);
+    if (!this.#bases) { this.#bases = new Map(); this.#p.within.forEach((fn, i) => { if (p.locals[i]! >= 0) this.#bases!.set(fn, p.locals[i]!); }); }
+    const memory = new DataView(this.#memory!.buffer);
     let at = base || (this.#sp.value as number), lost = false;
     // (Stopped elsewhere than at a stop point, in a function that never set the stack pointer to its frame: its base is that much below.)
     if (!base && stack.length) { const own = stack[0]![0] - p.imported; if (!p.kept[own]) at -= p.frames[own] ?? 0; }
@@ -553,6 +620,6 @@ export class Traced implements StopPoints {
       out.push([n === 0 && id >= 0 ? p.stops[id]! : c.was[lo]! + (pc - c.now[lo]!), lost ? 0 : at]);
       at += p.frames[own] ?? 0;
     }
-    return { frames: out, cut: stack.length > 0 && p.entry >= 0 && stack.at(-1)![0] !== p.entry, locals: stack.slice(0, out.length).map(([fn]) => this.#bases!.get(fn) ?? -1) };
+    return { frames: out, cut: stack.length > 0 && p.entries.length > 0 && !p.entries.includes(stack.at(-1)![0]), locals: stack.slice(0, out.length).map(([fn]) => this.#bases!.get(fn) ?? -1) };
   }
 }

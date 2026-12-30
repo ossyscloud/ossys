@@ -1,6 +1,6 @@
---- a/source/Plugins/Platform/WebAssembly/PlatformWasm.cpp	2026-12-29 00:37:56.707371339 +0000
-+++ b/source/Plugins/Platform/WebAssembly/PlatformWasm.cpp	2026-12-29 00:38:41.870835808 +0000
-@@ -6,6 +6,9 @@
+--- a/source/Plugins/Platform/WebAssembly/PlatformWasm.cpp
++++ b/source/Plugins/Platform/WebAssembly/PlatformWasm.cpp
+@@ -6,10 +6,15 @@
  //
  //===----------------------------------------------------------------------===//
  
@@ -10,7 +10,13 @@
  #include "Plugins/Platform/WebAssembly/PlatformWasm.h"
  #include "Plugins/Platform/WebAssembly/PlatformWasmRemoteGDBServer.h"
  #include "Plugins/Platform/WebAssembly/PlatformWebInspectorWasm.h"
-@@ -123,7 +126,7 @@
+ #include "Plugins/Process/wasm/ProcessWasm.h"
++#include "lldb/Core/Debugger.h"
++#include "lldb/Core/Module.h"
+ #include "lldb/Core/PluginManager.h"
+ #include "lldb/Host/FileSystem.h"
+ #include "lldb/Host/ProcessLaunchInfo.h"
+@@ -123,7 +128,7 @@
  
  llvm::Expected<uint16_t> PlatformWasm::FindFreeTCPPort() {
    TCPSocket sock(/*should_close=*/true);
@@ -19,7 +25,46 @@
    if (status.Fail())
      return status.takeError();
    return sock.GetLocalPortNumber();
-@@ -224,7 +227,7 @@
+@@ -140,9 +145,35 @@
+   if (m_remote_platform_sp)
+     return m_remote_platform_sp->Attach(attach_info, debugger, target, status);
+ 
+-  status = Status::FromErrorString(
+-      "attaching is only supported when connected to a remote Wasm platform");
+-  return nullptr;
++  // OSSys: the runtime attaches: `<runtime> <port> --attach <pid> [<file>]`.
++  if (attach_info.GetProcessID() == LLDB_INVALID_PROCESS_ID) {
++    status = Status::FromErrorString(
++        "attaching takes the process's number (attach -p)");
++    return nullptr;
++  }
++  if (!target) {
++    TargetSP target_sp;
++    status = debugger.GetTargetList().CreateTarget(
++        debugger, "", "", eLoadDependentsNo, nullptr, target_sp);
++    if (status.Fail())
++      return nullptr;
++    target = target_sp.get();
++  }
++  ProcessLaunchInfo launch_info;
++  launch_info.SetListener(attach_info.GetListenerForProcess(debugger));
++  launch_info.SetHijackListener(attach_info.GetHijackListener());
++  launch_info.GetArguments().AppendArgument("--attach");
++  launch_info.GetArguments().AppendArgument(
++      std::to_string(attach_info.GetProcessID()));
++  // (Its file, if that is known; else the runtime finds it.)
++  if (ModuleSP module_sp = target->GetExecutableModule())
++    launch_info.GetArguments().AppendArgument(
++        module_sp->GetPlatformFileSpec().GetPath());
++  ProcessSP process_sp = DebugProcess(launch_info, debugger, *target, status);
++  // It is left running when the debugger goes.
++  if (process_sp)
++    process_sp->SetShouldDetach(true);
++  return process_sp;
+ }
+ 
+ lldb::ProcessSP PlatformWasm::DebugProcess(ProcessLaunchInfo &launch_info,
+@@ -224,7 +255,7 @@
    process_sp->HijackProcessEvents(launch_info.GetHijackListener());
  
    error = process_sp->ConnectRemote(
@@ -28,7 +73,7 @@
    if (error.Fail()) {
      // If we know the runtime has exited, that's a better error message than
      // failing to connect.
-@@ -233,6 +236,17 @@
+@@ -233,6 +264,17 @@
            llvm::createStringErrorV(
                "WebAssembly runtime exited with exit code {0}", **exit_code),
            error.takeError()));

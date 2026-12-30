@@ -64,6 +64,15 @@ that did it, in <code>debug</code> and in <code>lldb</code>: the signal is SIGFP
 <code>continue</code> ends it. Address 0 is ordinary memory in OSSys, so reading through a null pointer does not
 stop a program.</p>
 
+<h2 id="threads">Programs with threads</h2>
+<p>When one thread stops, all of them do, and they go on together. <code>debug</code> shows the thread that stopped;
+<code>info threads</code> lists them all and <code>thread 12</code> chooses another, whose functions and variables
+<code>backtrace</code> and <code>print</code> then show. In <code>lldb</code> these are <code>thread list</code> and
+<code>thread select 2</code>. <code>next</code>, <code>step</code> and <code>finish</code> are of the thread chosen; the
+others run meanwhile, and a breakpoint that one of them reaches stops the program there. A thread that waits (for a
+lock, or for input) is shown where it waits. One that has not begun, or that never came to a place where it can stop,
+says so.</p>
+
 <h2 id="limits">What it does not do</h2>
 <ul>
 <li><code>print</code> does no arithmetic and calls no functions: <code>print a + 1</code> is refused. It cannot
@@ -73,17 +82,22 @@ field, or an array whose length is set as the program runs.</li>
 not print.</li>
 <li>A program that calls <code>fork</code> is followed in the parent: the child runs by itself, without
 stopping at breakpoints.</li>
-<li>Programs with threads are not debugged, and neither are Linux programs (those have <code>gdb</code> where
-Linux's files are installed).</li>
+<li>Linux programs are not debugged here (they have <code>gdb</code>, where Linux's files are installed).</li>
 <li>In Firefox <code>backtrace</code> shows at most the innermost 128 functions of a deep recursion, and says
 so.</li>
 </ul>
 
 <h2 id="attach">A program that is already running</h2>
 <p><code>debug -p 123</code> looks at the program with process number 123: <code>backtrace</code>, globals by
-<code>print</code>, <code>x</code>, <code>continue</code> and Ctrl-C work, but there are no breakpoints and no
-steps, which are put into a program as it starts. <code>kill</code> or <code>quit</code> leaves the program
-running. No program may look into another until you allow it: at the Supervisor's prompt type
+<code>print</code>, <code>x</code>, <code>continue</code> and Ctrl-C work. Breakpoints and steps are put into a
+program as it starts, so there are none, and the debugger says so, unless you started it to be debugged later:</p>
+<pre>OSSYS_DEBUGGABLE=1 ./prog &amp;
+debug -p $!</pre>
+<p>Such a program runs more slowly, as one does in the debugger, and so do the programs it starts that were built for debugging.
+<code>kill</code> or <code>quit</code> leaves the program running. A program with threads cannot be attached to: start it
+in the debugger. In <code>lldb</code> the command is <code>attach -p 123</code>, and <code>detach</code> leaves the
+program running.</p>
+<p>No program may look into another until you allow it: at the Supervisor's prompt type
 <code>*grant /bin/debugserver ossys:kernel/attach</code>, and it then holds for programs started afterwards.
 When you have finished, <code>*ungrant /bin/debugserver ossys:kernel/attach</code> takes it away again.</p>
 
@@ -102,11 +116,8 @@ lldb ./prog
 <code>up</code> and <code>down</code> are as in <code>debug</code>. Strings, vectors and maps are shown by what they
 hold. The up arrow brings back earlier commands, Tab completes, <code>help</code> explains, and <code>quit</code>
 leaves. Arguments for the program follow two dashes: <code>lldb ./prog -- one two</code>.</p>
-<p>It cannot call the program's functions in an expression (<code>print list.size()</code>), and does not debug
-programs with threads. <code>finish</code> does not stop when it leaves a function that the C library called, such
-as <code>qsort</code>'s comparison. To look at a program already running, allow it as above, then type
-<code>/bin/debugserver 4444 --attach 123 &amp;</code> and, in <code>lldb ./prog</code>,
-<code>process connect --plugin wasm connect://127.0.0.1:4444</code>; <code>detach</code> leaves it running.
-Breakpoints set there are never reached.</p>
+<p>It cannot call the program's functions in an expression (<code>print list.size()</code>). <code>finish</code> does not stop when it leaves a function that the C library called, such
+as <code>qsort</code>'s comparison. A breakpoint in a program that can stop at none of its lines is answered with a
+warning that says so.</p>
 </body>
 </html>
