@@ -8,6 +8,10 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+## 1.6 (30 December 2026)
+
+### 1.6.0 (30 December 2026)
+
 - Configure's windows are no wider than they need to be: long explanations wrap, Network's among them.
 - Git asks before it runs commands that a repository itself names, in its hooks or its settings, and asks again only if they change. `git ossys-trust` shows them (see "Git" in Apps ▸ Docs).
 - Files with holes (parts never written, which take no room) keep them when copied, archived with `tar -S` or kept in a suspended session, and `fallocate` can free a part of a file in /tmp or a memory folder.
