@@ -228,8 +228,8 @@ bool line_in(const char *lines, const char *name) {
 }
 
 /* Lists the user has built up, each kept as one option: in a browser that has never had the Choices, the one kept is taken
-   whatever was made here before /home was connected, or the kept one would be written over unread. (The pins and the
-   further folders are joined instead.) */
+   whatever was made here before /home was connected, or the kept one would be written over unread. (The pins, the
+   further folders and the personalities turned off or confined are joined instead.) */
 static const char *const HELD[] = { "iconbar.layout", "browse.hotlist", "git.recent" };
 static bool held(const char *name) {
   for (size_t i = 0; i < COUNT(HELD); i++) if (!strcmp(HELD[i], name)) return true;
@@ -251,6 +251,30 @@ static char *folders_joined(const char *theirs, const char *mine) {
   return b.data;
 }
 
+/* The names in a comma-separated list, and after them those only this browser has (kept: the caller frees it). */
+static char *names_joined(const char *theirs, const char *mine) {
+  struct buf b = { 0 };
+  buf_add(&b, "");
+  for (int pass = 0; pass < 2; pass++) {
+    for (const char *at = pass ? mine : theirs; *at; ) {
+      at += strspn(at, ", \t");
+      size_t len = strcspn(at, ","), all = len;
+      while (len && (at[len - 1] == ' ' || at[len - 1] == '\t')) len--;
+      if (len && !strstr(text(",%s,", b.data), text(",%.*s,", (int)len, at))) { if (b.len) buf_add(&b, ","); buf_addn(&b, at, len); }
+      at += all;
+    }
+  }
+  return b.data;
+}
+
+/* What a browser that has never had the Choices makes of a list changed in it and in the file: both together (NULL: not such a
+   list). The personalities turned off and those confined are among them: what the user has shut off stays so everywhere. */
+static char *both(const char *name, const char *theirs, const char *mine) {
+  if (!strcmp(name, "storage.folders")) return folders_joined(theirs, mine);
+  if (!strcmp(name, "personalities.off") || !strcmp(name, "personalities.confined")) return names_joined(theirs, mine);
+  return NULL;
+}
+
 /* Options from a file, set where they differ from what is stored (the page then corrects its copy, the look among it); but
    not those changed in this browser since the files were last written (system.choices-unsaved), whose stored value is
    newer: the files are written with it once applied. */
@@ -264,7 +288,7 @@ static void apply_options(const struct pairs *p, const char *from) {
   for (int i = 0; i < p->n; i++) {
     const char *name = p->items[i].name, *value = p->items[i].value;
     bool changed = line_in(unsaved, name);
-    char *joined = !strcmp(name, PINS) ? pins_merged(now[i], value) : changed && new_here && !strcmp(name, "storage.folders") ? folders_joined(value, now[i]) : NULL;
+    char *joined = !strcmp(name, PINS) ? pins_merged(now[i], value) : changed && new_here ? both(name, value, now[i]) : NULL;
     if (!strcmp(name, PINS)) pins_based(value);
     if (joined) value = joined;
     if (!strcmp(now[i], value)) { free(joined); continue; }

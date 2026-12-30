@@ -29,6 +29,7 @@ import type { Consent } from "./consent.ts";
 import type { Pointing } from "./pointing.ts";
 import type { Touch } from "./touch.ts";
 import { notePasted } from "./pasted.ts";
+import { keepViewerSize, viewerSize, type Size } from "./viewer-sizes.ts";
 
 const OPTIONS_KEY = "ossys-options";
 /** How long a submenu is kept open after each move towards it across its siblings (#aim). */
@@ -677,7 +678,7 @@ export class Desktop {
   /** What desktop.window-shadows says ("" for the style's own: Modern on, Classic off). */
   #shadowsOption = "";
   /** For a window whose toggle size icon has made it large: where it was, and its size, to put back. */
-  readonly #was = new Map<number, { left: string; top: string; width: string; height: string; outer: { w: number; h: number } }>();
+  readonly #was = new Map<number, { left: string; top: string; width: string; height: string; outer: { w: number; h: number }; viewer?: { path: string; size: Size | undefined } }>();
   #nextGroup = 1;
   /**
    * Workspaces: how many (desktop.workspaces, else 4 in Modern and 1 in
@@ -1986,7 +1987,10 @@ export class Desktop {
         return;
       case "window-help": {
         const win = this.#open.get(command.id);
-        if (win) win.el.dataset.help = command.text;
+        if (!win) return;
+        win.el.dataset.help = command.text;
+        // (The Filer says a new viewer's folder after its toolbar and before its items: it is given its size before it is filled.)
+        if (!win.sized) this.#keptSize(command.id, win);
         return;
       }
       case "notify": return this.#notices.show(command);
@@ -3091,10 +3095,13 @@ export class Desktop {
         Object.assign(content.style, { width: was.width, height: was.height });
         if (was.width === "") { const win = this.#open.get(id); if (win) this.#fit(win, was.outer.w, was.outer.h); }
         this.#was.delete(id);
+        // (A directory viewer put back: what was remembered of its folder before is too.)
+        if (was.viewer) keepViewerSize(was.viewer.path, was.viewer.size);
       } else {
         // (The size is noted in pixels: a terminal has no set size until it is first resized.)
         const now = getComputedStyle(content);
-        this.#was.set(id, { left: el.style.left, top: el.style.top, width: now.width, height: now.height, outer: { w: el.offsetWidth, h: el.offsetHeight } });
+        const path = this.#viewerPath(id);
+        this.#was.set(id, { left: el.style.left, top: el.style.top, width: now.width, height: now.height, outer: { w: el.offsetWidth, h: el.offsetHeight }, viewer: path === null ? undefined : { path, size: viewerSize(path) } });
         const extra = { w: el.offsetWidth - content.clientWidth, h: el.offsetHeight - content.clientHeight };
         // Icons and tables grow only as far as it takes to show everything; the rest fill the desktop.
         const fits = kind === "icons" || kind === "table";
@@ -3106,6 +3113,7 @@ export class Desktop {
         if ((!fits && !most) || el.offsetLeft + want.w + extra.w > this.#windows.clientWidth || el.offsetTop + want.h + extra.h > this.#windows.clientHeight) Object.assign(el.style, { left: "0px", top: "0px" });
         content.style.width = `${want.w}px`;
         content.style.height = `${want.h}px`;
+        if (path !== null) keepViewerSize(path, want);
       }
       requestAnimationFrame(() => { resized(); this.#changed(id); });
       // The button took the keyboard when it was pressed: give it back to the window.
@@ -3136,7 +3144,10 @@ export class Desktop {
       if (due) return;
       due = true;
       requestAnimationFrame(() => { due = false; resized(); });
-    }, el, content);
+    }, el, content, () => {
+      const path = this.#viewerPath(id);
+      if (path !== null) keepViewerSize(path, { w: parseFloat(content.style.width), h: parseFloat(content.style.height) });
+    });
     // (A window made smaller than its title bar's tools, or its toolbar's widest control, is widened once it is laid out.)
     requestAnimationFrame(() => this.#holdLeast(id));
     return el;
@@ -4659,6 +4670,31 @@ export class Desktop {
     if (!pinboard && !win.sized) { win.sized = true; this.#firstSize(id, win, items.length); }
   }
 
+  /** The folder a directory viewer in a window of its own shows (its help is the whole path); null for any other window, and for a tab. */
+  #viewerPath(id: number): string | null {
+    const win = this.#open.get(id), path = win?.el.dataset.help;
+    return win?.el.dataset.kind === "icons" && !win.group && path?.startsWith("/") ? path : null;
+  }
+
+  /**
+   * A new viewer of a folder whose viewer the user has sized opens at that size, in place of its first size: no larger
+   * than the desktop (what is remembered stays as it is), and moved up or left if it would not be all on it.
+   */
+  #keptSize(id: number, win: Win): void {
+    const path = this.#viewerPath(id), { el, content } = win;
+    if (path === null || this.#touch?.small || content.style.height !== "" || el.hidden) return;
+    const size = viewerSize(path, true);
+    if (!size) return;
+    win.sized = true;
+    const now = getComputedStyle(content), room = { w: this.#windows.clientWidth, h: this.#windows.clientHeight };
+    const extra = { w: el.offsetWidth - parseFloat(now.width), h: el.offsetHeight - parseFloat(now.height) };
+    content.style.width = `${Math.max(MIN_WIDTH, Math.min(size.w, room.w - extra.w))}px`;
+    content.style.height = `${Math.max(MIN_HEIGHT, Math.min(size.h, room.h - extra.h))}px`;
+    el.style.left = `${Math.max(0, Math.min(el.offsetLeft, room.w - el.offsetWidth))}px`;
+    el.style.top = `${Math.max(0, Math.min(el.offsetTop, room.h - el.offsetHeight))}px`;
+    requestAnimationFrame(() => { this.#resizers.get(id)?.(); this.#changed(id); });
+  }
+
   /**
    * A viewer's first size: as tall as its items need, when the desktop has the room below where it opened (as RISC OS's
    * Filer opens a directory). Only when nothing has sized it (a tab's frame, a session's place), and it is not asked
@@ -5107,7 +5143,7 @@ export class Desktop {
   }
 
   /** Follows a drag that starts on `handle`, reporting how far the pointer has moved. */
-  #drag(handle: HTMLElement, move: (dx: number, dy: number, from: { left: number; top: number; width: number; height: number }) => void, win: HTMLElement, sized: HTMLElement = win): void {
+  #drag(handle: HTMLElement, move: (dx: number, dy: number, from: { left: number; top: number; width: number; height: number }) => void, win: HTMLElement, sized: HTMLElement = win, done?: () => void): void {
     handle.addEventListener("pointerdown", (down) => {
       if (down.button !== 0 || (down.target as HTMLElement).closest("button")) return;
       down.preventDefault();
@@ -5115,11 +5151,13 @@ export class Desktop {
       if (this.#touch?.small) return;
       const from = { left: win.offsetLeft, top: win.offsetTop, width: sized.clientWidth, height: sized.clientHeight };
       handle.setPointerCapture(down.pointerId);
-      const onMove = (e: PointerEvent) => move((e.clientX - down.clientX) / this.#scale, (e.clientY - down.clientY) / this.#scale, from);
+      let moved = false;
+      const onMove = (e: PointerEvent) => { moved = true; move((e.clientX - down.clientX) / this.#scale, (e.clientY - down.clientY) / this.#scale, from); };
       const end = () => {
         handle.removeEventListener("pointermove", onMove);
         handle.removeEventListener("pointerup", end);
         handle.removeEventListener("pointercancel", end);
+        if (moved) done?.();
         this.refocus();
       };
       handle.addEventListener("pointermove", onMove);
