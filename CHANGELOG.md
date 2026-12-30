@@ -10,6 +10,8 @@ Not yet released. This section is not shown on the public page.
 
 - What GIMP, PDF and NeoMutt keep in temporary files (pictures, documents being printed, mail) is out of reach of confined programs. If NeoMutt starts a confined Linux editor or viewer for you, put `set tmp_dir=/tmp` in `~/.neomuttrc`.
 - A link that a confined program makes no longer leads your other programs to write where that program could not, such as `~/.bashrc` at your next `git commit`. They are told "Permission denied" (see "Confining other systems' programs" in Apps ▸ Docs).
+- A confined program can no longer leave packages or settings at the top of your home folder or `/tmp` for Node and npm to find from all your projects. Projects it can write are still its to change: "Confining other systems' programs" in Apps ▸ Docs says what that means before you run one.
+- OSSys's own Node, started by a confined program, can start other programs, as `npm install` does. It failed before.
 - Git also asks before `git rebase --continue` runs commands from a paused rebase's list. Those you give with `git rebase -x` run without a question.
 - A plain program started with `2>&1` keeps both its streams when it closes one of them.
 - Two computers with the same home folder no longer undo each other's settings: each saves only what was changed on it.

@@ -100,12 +100,18 @@ const under = (path: readonly string[], prefix: readonly string[]) => prefix.len
  *   directories on the way it may make (`leadsToOwn`). (Linux programs have a home of their own, ~/linux/home: Blink.)
  * - an application's `!Boot`, a file or a directory, wherever it is: the Filer acts on one's plain `filer` lines when its
  *   directory is shown. Everywhere rather than under /home alone, since a link in /home leads the Filer to one in /tmp.
+ * - at the top of /home and of /tmp, what is looked for there from any project beneath that has none of its own (ADR 0181):
+ *   `node_modules` (Node, from every program and every package npx fetched), `package.json` (npm) and tools' settings that
+ *   are programs (`eslint.config.js`, `<tool>.config.mjs`). In a project they are the project's, as its sources are.
  * As every rule here it is asked of where a path really leads, and of both ends of a rename or a link, so neither can
  * be put in place under another name first.
  */
+const ABOVE_PROJECTS = /^(node_modules|package\.json|.+\.config\.[cm]?[jt]s)$/;
+const aboveProjects = (folded: readonly string[]) => folded.length > 1 && (folded[0] === "home" || folded[0] === "tmp") && ABOVE_PROJECTS.test(folded[1]!);
 const dotted = (abs: readonly string[], folded: readonly string[]) => folded[0] === "home" && abs.length > 1 && (abs[1]!.startsWith(".") || folded[1]!.startsWith("."));
 function capOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: readonly string[]): Reach {
   if (HIDDEN.some((h) => under(folded, h))) return null;
+  if (aboveProjects(folded)) return "ro";
   const dot = dotted(abs, folded);
   if (!dot && !folded.includes("!boot")) return "rw";
   const boot = under(folded, BOOT);
@@ -940,7 +946,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.13.0", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.13.1", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.11.0", "ossys:fs/locks@0.11.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     // (And the kernel's modules, to load a filing system mounted ",demand" when it is first looked in.)

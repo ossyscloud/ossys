@@ -18,6 +18,9 @@ drop on it;</li>
 <li>cannot change what your other programs read when they start: the names in <code>/home</code> that begin with a dot
 (<code>.bashrc</code>, <code>.config</code>, <code>.ssh</code>), any application's <code>!Boot</code>, and
 <code>/home/!Boot</code>;</li>
+<li>cannot put <code>node_modules</code>, <code>package.json</code> or a tool's settings such as
+<code>eslint.config.js</code> straight into <code>/home</code> or <code>/tmp</code>, where Node and npm would find them from
+every project. So run a confined <code>npm install</code> in a folder of its own;</li>
 <li>does not find OSSys's own working files, or the packages <code>npm</code> keeps in <code>/tmp/.npm</code>;</li>
 <li>cannot have your other programs write there for it by a link. A link that it makes to such a place can be read through
 but not written through: your programs say &ldquo;Permission denied&rdquo;. <code>ls -l</code> shows a confined program's
@@ -37,6 +40,20 @@ your keys in <code>.ssh</code> among them;</li>
 <p>So look before you run a program or a script that a confined one has changed: once you run it yourself, it is not
 confined. Commands that a Git repository itself names are the exception: <a href="Git.html">Git asks you first</a>. If you do
 not trust a program at all, do not run it where your files are.</p>
+
+<h2>Projects</h2>
+<p>A confined editor, compiler or <code>npm</code> has to change your project's files to be of use. When you then run the
+project yourself, with <code>npm test</code>, <code>npx</code>, <code>make</code> or <code>python</code>, what it wrote runs
+with all that you can reach. That goes for files you seldom look at: <code>node_modules</code>, <code>.npmrc</code>, the
+scripts in <code>package.json</code>, tools' settings.</p>
+<ul>
+<li><code>npm ci</code> deletes <code>node_modules</code> and installs it again, but from <code>package-lock.json</code>, which
+the program could change too.</li>
+<li><code>git status</code> does not prove that nothing changed: a program that can write in <code>.git</code> can keep a
+changed file out of it.</li>
+<li>If you doubt a program, clone the project afresh from another computer or a server before you run it, or go on running it
+confined.</li>
+</ul>
 
 <h2>Linux programs</h2>
 <ul>

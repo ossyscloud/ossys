@@ -1272,8 +1272,8 @@ export class Kernel {
         return taken;
       },
       highPending: (caller) => (self(caller)?.queue ?? []).reduce((set, q) => set | highBit(q.signal), 0) >>> 0,
-      watch: (pid) => {
-        const p = this.#procs.get(pid);
+      watch: (pid, caller) => {
+        const p = sees(caller, this.#procs.get(pid));
         return p ? ok(createWatch(() => p.status !== null, p.waiters as unknown as (() => void)[])) : err("not-found");
       },
       pipe: () => createPipe(),

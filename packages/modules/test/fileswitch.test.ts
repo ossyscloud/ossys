@@ -300,6 +300,9 @@ describe("a confined caller's reach", () => {
       "/home/!App/!Boot", "/home/a/b/!App/!BOOT", "/home/a/!boot./x", "/tmp/show/!App/!Boot", "/home/.config/dosbox/!App/!Boot"]) expect([p, at(linux, p), at(dos, p)]).toEqual([p, "ro", "ro"]);
     for (const p of ["/home/linux/home/.config/app/rc", "/home/x/.git/config", "/home/!App/!Run", "/home/!App/!Boot,feb", "/home/a.b"]) expect([p, at(linux, p)]).toEqual([p, "rw"]);
     expect([at(dos, "/home/.config/dosbox/x.conf"), at(dos, "/home/.config/DOSBOX/x.conf"), at(dos, "/home/.config"), at(undefined as never, "/home/.bashrc"), at(undefined as never, "/home/!App/!Boot")]).toEqual(["rw", "ro", "ro", "rw", "rw"]);
+    // What every project beneath /home and /tmp finds there, for want of its own (ADR 0181), but not in a project.
+    for (const p of ["/home/node_modules", "/home/Node_Modules/x/index.js", "/tmp/node_modules/x", "/home/package.json", "/home/eslint.config.mjs", "/tmp/vite.config.ts"]) expect([p, at(linux, p), at(undefined as never, p)]).toEqual([p, "ro", "rw"]);
+    for (const p of ["/home/p/node_modules/x", "/home/p/package.json", "/tmp/p/eslint.config.js", "/home/package.json.bak", "/home/config.js", "/tmp/x.config.json"]) expect([p, at(linux, p)]).toEqual([p, "rw"]);
     expect([leadsToOwn(dos, ["home", ".config"]), leadsToOwn(dos, ["home", ".local"]), leadsToOwn(linux, ["home", ".config"])]).toEqual([true, false, false]);
   });
 });
