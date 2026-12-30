@@ -518,7 +518,7 @@ real, k.STARTER = k.STARTER, "/bin/bash-none"; print(go("touch /home/work/ran", 
 real, shutil.copyfile = shutil.copyfile, lambda *_: unreadable(); print(go("touch /home/work/ran", changes=True)["line"], os.path.exists("/home/work/ran")); shutil.copyfile = real
 # Not confined, by the user's choice: with all the user's reach, and ended as a group.
 d = go("cat /home/far/a.txt; echo x > /home/work/free; sleep 99 &", chosen=FREE); print(asked[-1]); print(d["line"], "kept" in d, printed(d), alive())
-print([n for n in os.listdir("/tmp") if "angus-" in n])
+print([n for n in os.listdir("/tmp") + os.listdir("/tmp/.ossys") if "angus-" in n])
 print(c.Kept().size()[0] > 0, c.Kept().drop_all(), c.Kept().size(), os.listdir(c.Kept().where))
 `);
     const all = text.trim().split("\n");

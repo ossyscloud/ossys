@@ -180,7 +180,9 @@ static int run(const char *const argv[], const char *out, const char *err) {
 }
 
 static int by_curl(const char *url, size_t limit, struct fetched *out, char **why) {
-  char dir[] = "/tmp/browse-XXXXXX";
+  /* (A part of /tmp that confined programs do not have: curl would follow a link put in place of a file it writes. ADR 0178.) */
+  char dir[] = "/tmp/.ossys/browse-XXXXXX";
+  mkdir("/tmp/.ossys", 0700);
   if (!mkdtemp(dir)) { *why = keep(strerror(errno)); return -1; }
   char *head = keepf("%s/head", dir), *body = keepf("%s/body", dir), *so = keepf("%s/out", dir), *se = keepf("%s/err", dir), *most = keepf("%zu", limit);
   const char *argv[] = { CURL, "-sS", "-L", "--compressed", "--max-time", "30", "--max-filesize", most, "--proto", "=http,https", "--proto-redir", "=http,https",

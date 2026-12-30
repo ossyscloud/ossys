@@ -12,7 +12,9 @@
 # in it, then the program; closing that window ends the server, and with it every X program. Its display
 # is :1 when :0 is the service's (:0 otherwise). If the server is running already, only runs the program.
 #
-# The server's messages are in /tmp/Xossys.<display>.log, the window manager's in /tmp/xstart-wm.<display>.log.
+# The server's messages are in /run/Xossys.<display>.log, the window manager's in /run/xstart-wm.<display>.log, and the
+# server's process in /run/X<display>.lock: in /run, which no confined program reaches (ADR 0178). /tmp/.X<display>-lock,
+# where other X servers and x2go look for a display in use, is written too but never believed here.
 #
 #   XSTART_DISPLAY      another display
 #   XSTART_SERVER_ARGS  more arguments for the server (for example -screen 1024x768)
@@ -22,11 +24,12 @@
 rooted=
 if [ "$1" = "-rooted" ]; then rooted=1; shift; fi
 if [ -n "$XSTART_DISPLAY" ]; then display=$XSTART_DISPLAY
-elif [ -n "$rooted" ] && [ -S /tmp/.X11-unix/X0 ] && [ ! -f /tmp/.X0-lock ]; then display=:1
+elif [ -n "$rooted" ] && [ -S /tmp/.X11-unix/X0 ] && [ ! -f /run/X0.lock ]; then display=:1
 else display=:0
 fi
 n=${display#:}
-lock=/tmp/.X$n-lock
+lock=/run/X$n.lock
+shown=/tmp/.X$n-lock
 export DISPLAY="$display"
 
 running() {
@@ -43,9 +46,9 @@ if running; then
 fi
 
 # A server that ended without tidying up left its lock and socket.
-rm -f "$lock" "/tmp/.X11-unix/X$n"
-log=/tmp/Xossys.$n.log
-ready=/tmp/.xstart-ready.$n.$$
+rm -f "$lock" "$shown" "/tmp/.X11-unix/X$n"
+log=/run/Xossys.$n.log
+ready=/run/xstart-ready.$n.$$
 : > "$ready"
 # (-displayfd: the server writes its display's number there once it accepts connections.)
 # shellcheck disable=SC2086
@@ -74,13 +77,15 @@ rm -f "$ready"
 # (A server told -displayfd keeps no lock file of its own: this is the one it would have kept, so that
 # a second xstart, or another server, finds the display taken.)
 printf '%10d\n' "$server" > "$lock"
+# (noclobber: made anew, never written through a link put there.)
+(set -C; printf '%10d\n' "$server" > "$shown") 2>/dev/null
 
 if [ -n "$rooted" ]; then
   wm=${XSTART_WM:-twm}
   if [ "$wm" != none ]; then
-    "$wm" > "/tmp/xstart-wm.$n.log" 2>&1 &
+    "$wm" > "/run/xstart-wm.$n.log" 2>&1 &
   fi
 fi
 if [ $# -gt 0 ]; then "$@" & else xterm & fi
 wait "$server"
-rm -f "$lock"
+rm -f "$lock" "$shown"

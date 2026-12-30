@@ -86,7 +86,8 @@ function ruleOf(files: readonly (readonly [string, boolean])[], abs: readonly st
  * Choices/emulators/RISCOS, Resources/emulators/RISCOS), which only that personality reads. Compared folded.
  */
 const BOOT = ["home", "!boot"];
-const HIDDEN = [["home", "!boot", "snapshots"], ["home", "!boot", "recovery"], ["home", ".local", "share", "angus"]];
+/* And (ADR 0178) npm's cache, whose packages the user's npm and npx run, and /tmp/.ossys, where the system's own programs keep scratch too large for /run. */
+const HIDDEN = [["home", "!boot", "snapshots"], ["home", "!boot", "recovery"], ["home", ".local", "share", "angus"], ["tmp", ".npm"], ["tmp", ".ossys"]];
 const OWN = [["home", "!boot", "choices", "emulators"], ["home", "!boot", "resources", "emulators"]];
 const under = (path: readonly string[], prefix: readonly string[]) => prefix.length <= path.length && prefix.every((p, i) => path[i] === p);
 /**
@@ -102,9 +103,9 @@ const under = (path: readonly string[], prefix: readonly string[]) => prefix.len
  */
 const dotted = (abs: readonly string[], folded: readonly string[]) => folded[0] === "home" && abs.length > 1 && (abs[1]!.startsWith(".") || folded[1]!.startsWith("."));
 function capOf(files: readonly (readonly [string, boolean])[], abs: readonly string[], folded: readonly string[]): Reach {
+  if (HIDDEN.some((h) => under(folded, h))) return null;
   const dot = dotted(abs, folded);
   if (!dot && !folded.includes("!boot")) return "rw";
-  if (HIDDEN.some((h) => under(folded, h))) return null;
   const boot = under(folded, BOOT);
   if (boot || (dot && !folded.includes("!boot"))) {
     for (const [path, writable] of files) {
@@ -875,7 +876,7 @@ class TreeDir implements FsDescriptorImpl {
 
 export default {
   manifest: {
-    title: "FileSwitch", version: "0.12.3", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
+    title: "FileSwitch", version: "0.12.4", kind: "js", entry: "modules/fileswitch", isolation: "kernel",
     exports: ["ossys:fs/fileswitch@0.11.0", "ossys:fs/locks@0.11.0"], imports: [],
     // (For what confined callers see of /proc and /dev/pts: looked up when one first looks there.)
     // (And the kernel's modules, to load a filing system mounted ",demand" when it is first looked in.)

@@ -155,6 +155,14 @@ test("Modern: a picture's icon is the picture", async ({ page }) => {
   }).toPass({ timeout: 20_000 });
   const typeIcon = await item(home, "a.txt").locator("img").getAttribute("src");
   expect(await pic.locator("img").getAttribute("src")).not.toBe(typeIcon);
+  // One too large to give the page whole (here noise, 480 KB) is made small by Images first, in the Filer's own place in /run (ADR 0178), and nothing is left there.
+  const term = await openTerminal(page);
+  await sh(page, term, `python -c "import os,zlib,struct; c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)); open('/home/big.png','wb').write(bytes.fromhex('89504e470d0a1a0a')+c(b'IHDR',struct.pack('>IIBBBBB',400,400,8,2,0,0,0))+c(b'IDAT',zlib.compress(b''.join(bytes(1)+os.urandom(1200) for _ in range(400))))+c(b'IEND',b''))"`);
+  await expect(async () => {
+    const svg = await page.evaluate(async (src) => (await fetch(src)).text(), (await item(home, "big.png").locator("img").getAttribute("src"))!);
+    expect(svg).toContain("data:image/jpeg");
+  }).toPass({ timeout: 40_000 });
+  expect(await sh(page, term, "ls -A /run/filer")).toBe("");
 });
 
 test("Modern: a directory shown in a viewer is drawn open where its icon is, shut when the viewer closes, and shut with the option off", async ({ page }) => {

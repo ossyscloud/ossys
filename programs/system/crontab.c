@@ -121,9 +121,10 @@ static bool yes(const char *question) {
 }
 
 static int edit(void) {
-  char tmp[] = "/tmp/crontab.XXXXXX";
+  /* (In /run, which no confined program reaches: what is there when the editor ends is what cron will run. ADR 0178.) */
+  char tmp[] = "/run/crontab.XXXXXX";
   int fd = mkstemp(tmp);
-  if (fd < 0) { perror("crontab: /tmp"); return 1; }
+  if (fd < 0) { perror("crontab: /run"); return 1; }
   char *was = read_path(path);
   if (was && *was && write(fd, was, strlen(was)) != (ssize_t)strlen(was)) { perror("crontab"); close(fd); unlink(tmp); return 1; }
   close(fd);

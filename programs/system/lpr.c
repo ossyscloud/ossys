@@ -206,7 +206,11 @@ static void text_pdf(const buf_t *in, const char *title, paper_t paper, buf_t *o
 /* ---- PostScript made a PDF by Ghostscript. */
 
 static int ps_pdf(const buf_t *in, buf_t *out) {
-  char src[] = "/tmp/lpr-XXXXXX", dst[] = "/tmp/lpr-XXXXXX";
+  /* (Jobs may be large, so not /run: the part of /tmp that confined programs do not have. Run by one, lpr has it no more than they: /tmp.) */
+  const char *at = mkdir("/tmp/.ossys", 0700) == 0 || errno == EEXIST ? "/tmp/.ossys" : "/tmp";
+  char src[32], dst[32];
+  snprintf(src, sizeof src, "%s/lpr-XXXXXX", at);
+  snprintf(dst, sizeof dst, "%s/lpr-XXXXXX", at);
   int fd = mkstemp(src);
   if (fd < 0) { fprintf(stderr, "%s: /tmp: %s\n", me, strerror(errno)); return -1; }
   int ok = write(fd, in->data, in->len) == (ssize_t)in->len;

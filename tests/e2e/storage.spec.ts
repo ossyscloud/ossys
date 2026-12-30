@@ -500,7 +500,8 @@ test("a new browser asks to connect the home the gate names, then runs /home/!Bo
   try {
     const at = dropbox.url;
     dropbox.touch("/!Boot/!Boot", '#!/bin/sh\nexport CHOICES="$APP/Choices"\nexport GREETING="hello from boot"\n');
-    dropbox.touch("/!Boot/!Run", "#!/bin/sh\nexport FROM_RUN=yes\n");
+    // (Not of the plain form, so sh runs it and the Filer takes back its environment, by a file in /run: ADR 0178.)
+    dropbox.touch("/!Boot/!Run", "#!/bin/sh\nif [ -d /home ]; then export FROM_RUN=yes; fi\n");
     dropbox.touch("/!Boot/Choices/Desktop.json", '{\n "pinboard.backdrop": "None"\n}\n');
     await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
     await page.goto("http://localhost:5173/");
@@ -514,6 +515,7 @@ test("a new browser asks to connect the home the gate names, then runs /home/!Bo
     await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
     await expect(page.locator('.window[data-kind="terminal"]')).toHaveCount(2, { timeout: 20_000 });
     expect(await sh('echo "$GREETING|$FROM_RUN|$CHOICES"')).toBe("hello from boot|yes|/home/!Boot/Choices\n");
+    expect(await sh("ls -A /run/filer")).toBe("");
   } finally {
     server.close();
   }

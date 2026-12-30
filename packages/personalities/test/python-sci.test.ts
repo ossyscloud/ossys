@@ -147,6 +147,7 @@ print(open("/tmp/plot.png", "rb").read(4))
   it.skipIf(!have("matplotlib"))("shows matplotlib's figures in desktop windows (ossys.mpl, the default once installed): pixels, events, toolbar, resize, show() until closed", async () => {
     if (!(await s.kernel.load("wimp")).ok) throw new Error("could not load the Wimp");
     await install("matplotlib");
+    await s.root.createDirAtAsync("run", 0o755);
     const ran = python(`
 import matplotlib, matplotlib.pyplot as plt
 print(matplotlib.get_backend())

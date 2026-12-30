@@ -45,7 +45,7 @@ async function tree(s: Stack, from: string, to: string): Promise<void> {
 }
 
 const s = await bootStack({}, {}, { mounts: "/=memfs /dev=devfs /proc=procfs" });
-for (const dir of ["bin", "etc", "tmp", "usr/bin"]) await dirs(s, dir);
+for (const dir of ["bin", "etc", "run", "tmp", "usr/bin"]) await dirs(s, dir);
 await s.root.createDirAtAsync("tmp", 0o777).catch(() => {});
 const etc = new URL("packages/image/root/etc/", root);
 for (const f of readdirSync(etc)) if (lstatSync(new URL(f, etc)).isFile()) await install(s, `etc/${f}`, readFileSync(new URL(f, etc)), 0o644);

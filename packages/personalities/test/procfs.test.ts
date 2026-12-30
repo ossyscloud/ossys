@@ -332,6 +332,35 @@ print(out.decode().strip())'`, "rm -f /home/.untickedrc2",
     expect(await bash("/bin/python /tmp/lend.py 2>&1", 60_000)).toBe("lend allowed\nloans allowed\nfileswitch allowed\ndone\n");
   }, 120_000);
 
+  it("neither reads nor plants the system's scratch: /run, /tmp/.ossys and npm's cache are not there for it (ADR 0178)", async () => {
+    const f = await s.root.openAtAsync("tmp/scratch.py", FsOpenFlags.write | FsOpenFlags.create | FsOpenFlags.truncate, 0o644);
+    if (!f.ok) throw new Error(f.error);
+    await f.value.writeAsync(new TextEncoder().encode(`
+import os
+def tried(what, *args):
+    try: return what(*args) or "done"
+    except OSError as e: return type(e).__name__
+os.chdir("/tmp")
+os.makedirs("mine", exist_ok=True)
+print([n for n in sorted(os.listdir(".")) if n.startswith((".npm", ".ossys"))])
+for d in ("/run", "/tmp/.ossys", "/tmp/.npm"):
+    print(d, tried(os.listdir, d), tried(lambda: open(d + "/x").read()), tried(lambda: open("/home/to" + d.replace("/", "-") + "/x").read()),
+          tried(lambda: open(d + "/new", "x").close()), tried(os.mkdir, d), tried(os.rename, "mine", d), tried(os.symlink, "/home", d))
+`));
+    await f.value.dropAsync();
+    // (Before the system has made them, when a guest might make them first; and after.)
+    const none = (d: string) => `${d}${" FileNotFoundError".repeat(4)}`;
+    const refused = (text: string) => {
+      const [listed, ...rest] = text.trimEnd().split("\n");
+      expect(listed).toBe("[]");
+      expect(rest.map((l) => l.split(" ")[0])).toEqual(["/run", "/tmp/.ossys", "/tmp/.npm"]);
+      for (const l of rest) { expect(l.startsWith(none(l.split(" ")[0]!))).toBe(true); expect(l).not.toContain("done"); }
+    };
+    refused(await bash("/bin/cpython /tmp/scratch.py 2>&1", 60_000));
+    refused(await bash("mkdir -p /run /tmp/.ossys /tmp/.npm; for d in /run /tmp/.ossys /tmp/.npm; do echo x > $d/x; ln -s $d /home/to${d//\\//-}; done; /bin/cpython /tmp/scratch.py 2>&1", 60_000));
+    expect(await bash("cat /run/x /tmp/.ossys/x /tmp/.npm/x; ls /run /tmp/.ossys /tmp/.npm | grep -c new; rm -r /run /tmp/.ossys /tmp/.npm")).toBe("x\nx\nx\n0\n");
+  }, 120_000);
+
   it("is lent the file the user picks in the system's chooser (ADR 0139), and nothing beside it", async () => {
     // (The Wimp, and a module in the Filer's place: the pinboard's owner, which answers as the user picked.)
     if (!(await s.kernel.load("wimp")).ok) throw new Error("no wimp");

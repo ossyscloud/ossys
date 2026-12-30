@@ -807,7 +807,7 @@ describe("X: the server and its clients frozen as one tree", () => {
     await install(s, "usr/bin/xplanet", readFileSync(new URL("usr/bin/xplanet", out)), 0o755);
     await copy(new URL("usr/share/xplanet", out).pathname, "usr/share/xplanet");
     const etc = new URL("../../image/root/etc/", import.meta.url);
-    await s.root.createDirAtAsync("etc", 0o755).catch(() => {});
+    for (const d of ["etc", "run"]) await s.root.createDirAtAsync(d, 0o755).catch(() => {});
     for (const f of readdirSync(etc)) if (lstatSync(new URL(f, etc)).isFile()) await install(s, `etc/${f}`, readFileSync(new URL(f, etc)), 0o644);
     // (The first system may have the Wimp already, from the tests before.)
     for (const m of ["checkpoint", "wimp"]) if (!(await s.kernel.load(m)).ok && s !== a) throw new Error(`could not load ${m}`);
@@ -863,9 +863,9 @@ describe("X: the server and its clients frozen as one tree", () => {
     const stopB = page(b);
     try {
       for (const [path, text] of Object.entries(scripts)) await write(b.root, path, text);
-      // (A session carries /tmp, a memory volume: here the server's log, open in it, and the socket's directory.)
+      // (A session carries /tmp and /run, memory volumes: here the server's log, open in it, and the socket's directory.)
       await write(b.root, "tmp/snap", await read(a.root, "tmp/snap"));
-      await write(b.root, "tmp/Xossys.1.log", await read(a.root, "tmp/Xossys.1.log"));
+      await write(b.root, "run/Xossys.1.log", await read(a.root, "run/Xossys.1.log"));
       await b.root.createDirAtAsync("tmp/.X11-unix", 0o1777).catch(() => {});
       const thawed = await command(b, "thaw /tmp/snap");
       expect(thawed).toContain("Thawed:");

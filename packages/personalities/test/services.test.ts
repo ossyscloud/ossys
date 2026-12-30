@@ -128,6 +128,7 @@ describe.skipIf(!cronReady)("the cron service and crontab", () => {
     for (const name of readFileSync(new URL("coreutils.names", ports), "utf8").split("\n").filter(Boolean)) files[`bin/${name}`] = new URL("bin/coreutils", ports);
     for (const n of ["crond", "crontab", "logd", "logread"]) files[`bin/${n}`] = new URL(`system/${n}.wasm`, programs);
     s = await bootStack(files, {}, { mounts: "/=memfs /dev=devfs" });
+    await s.root.createDirAtAsync("run", 0o755);
     if (!(await s.kernel.load("services")).ok) throw new Error("no Services");
     await write("tmp/log.json", readFileSync(new URL("../../image/root/sys/services/log.json", import.meta.url), "utf8"));
     expect(await s.run("svload /tmp/log.json")).toBe("");
@@ -150,11 +151,11 @@ describe.skipIf(!cronReady)("the cron service and crontab", () => {
     await expect.poll(() => read("tmp/reboots"), { timeout: 20_000 }).toBe("up\n");
     await expect.poll(async () => (await read("tmp/ticks")).split("\n").length - 1, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
     await expect.poll(() => s.run("/bin/logread -e cron"), { timeout: 15_000 }).toMatch(/cron\.info cron\[\d+\]: echo "\$GREETING: hello there from \/home$/m);
-    expect(await read("tmp/.cron-runs")).toContain(`${key("* * * * * echo tick >> /tmp/ticks")}\t`);
+    expect(await read("run/cron-runs")).toContain(`${key("* * * * * echo tick >> /tmp/ticks")}\t`);
     // Restarted, it does not run @reboot again in this session.
     expect(await s.run("svstop cron")).toBe("");
     expect(await s.run("svstart cron")).toBe("");
-    await expect.poll(() => s.run("services cron"), { timeout: 15_000 }).toMatch(/^cron +0\.2\.1 +running +\d+/m);
+    await expect.poll(() => s.run("services cron"), { timeout: 15_000 }).toMatch(/^cron +0\.2\.2 +running +\d+/m);
     // A crontab changed is read at once (crontab tells the service); removed, nothing more runs.
     await write("tmp/tab2", "* * * * * echo second >> /tmp/second\n");
     expect(await sh("crontab /tmp/tab2")).toBe("");
@@ -191,7 +192,7 @@ describe.skipIf(!cronReady)("the cron service and crontab", () => {
     expect(await sh("crontab /tmp/tab4")).toBe("");
     expect(await s.run("svload /tmp/cron.json")).toBe("");
     const told = () => (s.host.displayed as unknown as { type: string; body: string }[]).filter((d) => d.type === "notify");
-    await expect.poll(async () => (await read("tmp/.cron-runs")).match(/\texit 1$/gm)?.length ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+    await expect.poll(async () => (await read("run/cron-runs")).match(/\texit 1$/gm)?.length ?? 0, { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
     // (A minute a second: it has failed again by now, and is not told again.)
     await new Promise((r) => setTimeout(r, 3000));
     expect(told()).toHaveLength(1);

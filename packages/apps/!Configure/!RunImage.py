@@ -338,7 +338,6 @@ class Tiles:
 
     def __init__(self):
         self.made = {}       # (sprite, section path, theme, piece) -> name
-        self.scratch = 0
 
     @staticmethod
     def composed(section, base):
@@ -373,13 +372,12 @@ class Tiles:
         made, self.waiting = self.waiting, []
         if not made:
             return
-        self.scratch += 1
-        top = "/tmp/.configure-sprites"
-        where = os.path.join(top, f"{os.getpid()}-{self.scratch}")
+        # (In /run, which no confined program reaches: in /tmp one could put sprites of its own among them. ADR 0178.)
+        where = f"/run/configure-{os.urandom(8).hex()}"
         try:
-            os.makedirs(where, exist_ok=True)
+            os.mkdir(where, 0o700)
             for name, svg in made:
-                with open(os.path.join(where, name + ".svg"), "wb") as f:
+                with open(os.path.join(where, name + ".svg"), "xb") as f:
                     f.write(svg)
             filer.ask("sprites", where)
         except OSError as e:

@@ -418,7 +418,7 @@ static void run_stage(void) {
   free(script);
   struct running *r = nscripts < (int)COUNT(scripts) ? &scripts[nscripts] : NULL;
   if (!r) { envs_free(&now); free(path); next_stage(); return; }
-  *r = (struct running){ .stage = stage, .out = keepf("/tmp/.home-boot-%d-%s", (int)getpid(), stage == BOOTING ? "boot" : "run") };
+  *r = (struct running){ .stage = stage, .out = keepf("%s/home-boot-%d-%s", scratch(), (int)getpid(), stage == BOOTING ? "boot" : "run") };
   unlink(r->out);
   r->given = now.items;
   r->ngiven = now.n;

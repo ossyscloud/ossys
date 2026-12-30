@@ -24,9 +24,9 @@
    at the start (and after such a gap) it is run once if its last due time is after its last run. Its last run is
    kept in $HOME/.config/cron/state ("<key> <last run> <first seen>", seconds), so it lasts as long as /home is kept;
    a job never run counts from when it was first seen. @reboot jobs run when the service first reads the crontab of a
-   /home in a session (a restart of the service does not run them again: /tmp/.cron-session says what was done).
+   /home in a session (a restart of the service does not run them again: /run/cron-session says what was done).
 
-   Every job's last start and how it ended are kept for the session in /tmp/.cron-runs ("<key>\t<start>\t<status>"),
+   Every job's last start and how it ended are kept for the session in /run/cron-runs ("<key>\t<start>\t<status>"),
    which Configure shows. After each change of either file, and after reading a changed crontab, the service offers
    the pseudo-file "cron-changed:<crontab>" of type cron-changed on the desktop: Configure's Scheduled tasks section,
    while it is open, claims that type and shows the change.
@@ -59,8 +59,9 @@ extern char **environ;
 #define MOST_RUNNING 64
 #define MOST_VARS 64
 #define GAP (5 * 60)
-#define SESSION "/tmp/.cron-session"
-#define RUNS "/tmp/.cron-runs"
+/* (In /run, which no confined program reaches and a suspended session keeps as it keeps /tmp: ADR 0178.) */
+#define SESSION "/run/cron-session"
+#define RUNS "/run/cron-runs"
 
 struct job {
   char *text;          /* the job's text, schedule and command (for the key and the log) */
@@ -157,7 +158,7 @@ static char *read_file(const char *path) {
 static void write_file(const char *path, const char *text) {
   char tmp[PATH_MAX + 8];
   snprintf(tmp, sizeof tmp, "%s.new", path);
-  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
   if (fd < 0) return;
   size_t n = strlen(text), done = 0;
   while (done < n) {
