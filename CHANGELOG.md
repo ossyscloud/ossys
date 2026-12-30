@@ -8,6 +8,11 @@ The newest release comes first, and within each release its later updates (1.3.5
 
 Not yet released. This section is not shown on the public page.
 
+- Two computers with the same home folder no longer undo each other's settings: each saves only what was changed on it.
+- Pins on the pinboard are no longer lost when your home folder is connected late. A pin whose file cannot be reached is kept, and shown again when it can.
+- In a browser new to your home folder, your pins and a theme or icon set of your own appear as soon as the folder is connected, and what you pinned there before is added to them.
+- A settings file that is damaged is left as it is, and you are told, where before it was written over.
+
 ## 1.6 (30 December 2026)
 
 ### 1.6.0 (30 December 2026)

@@ -13,14 +13,20 @@
    trap on its exit), and nothing waits for it more than SCRIPT_WAIT_MS. Names the system owns are refused (REFUSED).
    Programs already running keep the environment they have, as with a change of time zone.
 
-   The two files are written here, whole (a file beside, then renamed), WRITE_AFTER_MS after the last stored option
-   changed (the Wimp's watch on "*"), and at once when the session ends (quit-request); only once this connection's
-   !Run has been applied, so a browser's older copy never overwrites them. The first screen is still drawn from the
-   browser's copy (localStorage): when the files differ, the options that differ are set, and the page corrects its
-   copy; but not those this browser changed since the files were last written (the page keeps their names, given as the
-   read-only option system.choices-unsaved), which a reload, a closed tab or a crash within WRITE_AFTER_MS of a change
-   would otherwise lose: they are kept as stored, and the files written with them at once. After each write the Filer
-   sets system.choices-saved to what it wrote, and the names it holds as they are now are forgotten. /home in memory, or a guest: nothing is run, made or written. ?noboot (the read-only option system.noboot):
+   The two files are written here WRITE_AFTER_MS after the last stored option changed (the Wimp's watch on "*"), and at
+   once when the session ends (quit-request); only once this connection's !Run has been applied, so a browser's older
+   copy never overwrites them. Other browsers write them too, so a file is never written from what is held here alone: it
+   is read again, the options changed here since it was last written (the read-only option system.choices-unsaved: the
+   page keeps their names, so a reload, a closed tab or a crash meanwhile loses none) are put in, all else in it staying
+   as it is, and it is written whole (a file beside, then renamed). What another browser changed meanwhile is so kept,
+   and shown here at the next start. The pins are joined pin by pin (pins_merged). A file that cannot be read, or not as
+   settings, is not written: it stays as it is, the user is told, the changes wait in this browser, and it is applied and
+   written once it can be read, or written anew once it is gone. After each write the Filer sets system.choices-saved to
+   what it wrote, and the names it holds as they are now are forgotten.
+   The first screen is still drawn from the browser's copy (localStorage): when the files differ, the options that differ
+   are set, and the page corrects its copy; but not those this browser changed since the files were last written, which
+   are kept as stored and written at once. (A browser that has never had Choices takes the lists kept, though: HELD.)
+   /home in memory, or a guest: nothing is run, made or written. ?noboot (the read-only option system.noboot):
    neither scripts nor Choices for the session, and nothing written.
 
    Moved in once: a /home/!Boot that is a file (before 6 Dec 2026) becomes /home/!Boot/!Boot with the CHOICES line
@@ -70,12 +76,14 @@ struct pair { char *name, *value; };
 struct running { uint32_t pid; enum stage stage; struct pair *given; int ngiven; char *out; double until; bool waited; };
 static struct running scripts[4];
 static int nscripts;
-/* The writer: on once this connection's !Run has been applied; when it next writes (-1: nothing waits); what it last wrote of each file. */
+/* The writer: on once this connection's !Run has been applied; when it next writes (-1: nothing waits); whether each file has been read and applied (or was not there). */
 static bool writing;
 static double write_at = -1;
-static char *written[2];
-/* (Said once, until a write works again.) */
-static bool write_failed;
+static bool applied[2];
+/* (Said once, until a write works again; a file that is not settings, in a window, once.) */
+static bool write_failed, damage_told;
+/* Whether this browser had never read or written the Choices when /home was connected: then nothing it stores has been saved. */
+static bool new_here;
 
 static void next_stage(void);
 
@@ -121,12 +129,14 @@ static char *read_text(const char *path, size_t most) {
   char piece[4096];
   buf_add(&b, "");
   for (size_t got; (got = fread(piece, 1, sizeof piece, f)) > 0 && b.len <= most;) buf_addn(&b, piece, got);
+  bool failed = ferror(f) != 0;
   fclose(f);
-  if (memchr(b.data, 0, b.len)) { free(b.data); return NULL; }
+  if (failed || memchr(b.data, 0, b.len)) { free(b.data); return NULL; }
   return b.data;
 }
 
-/* Writes a file whole: a file beside it, then renamed into place (where the filing system cannot rename over a file, written in place). */
+/* Writes a file whole: a file beside it, then renamed into place (where the filing system cannot rename over a file, written
+   in place; if that fails half-way, the file beside it stays, which has it all). */
 static bool write_whole(const char *path, const char *data) {
   char *beside = keepf("%s/.%s.new", parent(path), leaf(path));
   FILE *f = fopen(beside, "w");
@@ -136,6 +146,7 @@ static bool write_whole(const char *path, const char *data) {
     FILE *g = fopen(path, "w");
     ok = g && fwrite(data, 1, strlen(data), g) == strlen(data);
     if (g && fclose(g) != 0) ok = false;
+    if (g && !ok) { free(beside); return false; }
   }
   unlink(beside);
   free(beside);
@@ -175,30 +186,37 @@ static void pairs_free(struct pairs *p) {
   *p = (struct pairs){ 0 };
 }
 
-/* An object of strings ({"name": "value", ...}), added to `out`; where it ended, or NULL (members that are not strings are passed over). */
-static const char *json_strings(const char *at, struct pairs *out) {
+/* An object's members, each value as it is written (JSON), added to `out`; where it ended, or NULL. */
+static const char *json_members(const char *at, struct pairs *out) {
   at = json_space(at);
   if (!at || *at != '{') return NULL;
   at = json_space(at + 1);
   while (at && *at && *at != '}') {
-    char *name = NULL, *value = NULL;
+    char *name = NULL;
     at = json_space(json_string(at, &name));
-    if (!at || *at != ':') { free(name); return NULL; }
-    const char *v = json_space(at + 1);
-    at = v && *v == '"' ? json_string(v, &value) : json_skip(v);
-    if (name && value) {
-      out->items = regrab(out->items, (size_t)(out->n + 1) * sizeof *out->items);
-      out->items[out->n++] = (struct pair){ name, value };
-    } else { free(name); free(value); }
+    const char *from = at && *at == ':' ? json_space(at + 1) : NULL;
+    at = from ? json_skip(from) : NULL;
+    if (!at) { free(name); return NULL; }
+    out->items = regrab(out->items, (size_t)(out->n + 1) * sizeof *out->items);
+    out->items[out->n++] = (struct pair){ name, keepf("%.*s", (int)(at - from), from) };
     at = json_space(at);
-    if (at && *at == ',') at = json_space(at + 1);
-    else if (at && *at != '}') return NULL;
+    if (*at == ',') at = json_space(at + 1);
+    else if (*at != '}') return NULL;
   }
   return at && *at == '}' ? at + 1 : NULL;
 }
+static struct pair *member(const struct pairs *p, const char *name) {
+  for (int i = 0; i < p->n; i++) if (!strcmp(p->items[i].name, name)) return &p->items[i];
+  return NULL;
+}
+static char *quoted(const char *value) {
+  struct buf b = { 0 };
+  buf_json(&b, value);
+  return b.data;
+}
 
 /* Whether a name is a line of `lines` (the unsaved set: names a line each). */
-static bool among(const char *lines, const char *name) {
+bool line_in(const char *lines, const char *name) {
   size_t len = strlen(name);
   for (const char *at = lines; *at; ) {
     size_t line = strcspn(at, "\n");
@@ -207,6 +225,30 @@ static bool among(const char *lines, const char *name) {
     if (*at) at++;
   }
   return false;
+}
+
+/* Lists the user has built up, each kept as one option: in a browser that has never had the Choices, the one kept is taken
+   whatever was made here before /home was connected, or the kept one would be written over unread. (The pins and the
+   further folders are joined instead.) */
+static const char *const HELD[] = { "iconbar.layout", "browse.hotlist", "git.recent" };
+static bool held(const char *name) {
+  for (size_t i = 0; i < COUNT(HELD); i++) if (!strcmp(HELD[i], name)) return true;
+  return false;
+}
+
+/* The further folders kept ("<path>\t..." a line each), and after them those only this browser has (kept: the caller frees it). */
+static char *folders_joined(const char *theirs, const char *mine) {
+  struct buf b = { 0 };
+  buf_add(&b, theirs);
+  for (const char *line = mine; *line; ) {
+    size_t len = strcspn(line, "\n"), path = strcspn(line, "\t\n");
+    bool there = false;
+    for (const char *t = theirs; *t && !there; t += strcspn(t, "\n"), t += *t == '\n') there = strcspn(t, "\t\n") == path && !strncmp(t, line, path);
+    if (len && !there) { if (b.len) buf_add(&b, "\n"); buf_addn(&b, line, len); }
+    line += len;
+    if (*line) line++;
+  }
+  return b.data;
 }
 
 /* Options from a file, set where they differ from what is stored (the page then corrects its copy, the look among it); but
@@ -220,10 +262,19 @@ static void apply_options(const struct pairs *p, const char *from) {
   options(names, p->n, now);
   int set = 0, kept = 0;
   for (int i = 0; i < p->n; i++) {
-    if (!strcmp(now[i], p->items[i].value)) continue;
-    if (among(unsaved, p->items[i].name)) { kept++; continue; }
-    set_option(p->items[i].name, p->items[i].value);
+    const char *name = p->items[i].name, *value = p->items[i].value;
+    bool changed = line_in(unsaved, name);
+    char *joined = !strcmp(name, PINS) ? pins_merged(now[i], value) : changed && new_here && !strcmp(name, "storage.folders") ? folders_joined(value, now[i]) : NULL;
+    if (!strcmp(name, PINS)) pins_based(value);
+    if (joined) value = joined;
+    if (!strcmp(now[i], value)) { free(joined); continue; }
+    if (changed && !joined && !(new_here && *value && held(name))) { kept++; continue; }
+    /* (The page reads only the image: a theme or an icon set of the user's own that it has not had is handed over first, as Configure does.) */
+    if (!strcmp(name, "desktop.theme")) look_supply("theme", value);
+    else if (!strcmp(name, "desktop.iconset")) look_supply("iconset", value);
+    set_option(name, value);
     set++;
+    free(joined);
   }
   if (set) say("%s: %d option%s applied", from, set, set == 1 ? "" : "s");
   if (kept) say("%s: %d option%s changed in this browser since it was written kept as %s", from, kept, kept == 1 ? "" : "s", kept == 1 ? "it is" : "they are");
@@ -232,14 +283,40 @@ static void apply_options(const struct pairs *p, const char *from) {
   free(now);
 }
 
-static void apply_file(const char *path) {
+static const char DAMAGED[] = "it cannot be read as settings: it is cut short, or was changed by hand";
+
+/* A file's options as they are written there: NULL, or why it could not be read. `there`: whether there is one. */
+static const char *read_choices(const char *path, struct pairs *out, bool *there) {
+  struct stat st;
+  *there = stat(path, &st) == 0;
+  if (!*there) return errno == ENOENT ? NULL : strerror(errno);
+  errno = 0;
   char *body = read_text(path, CHOICES_MOST);
-  struct pairs p = { 0 };
-  if (!body) return;
-  if (!json_strings(body, &p)) say("%s is not an object of options (left as it is, not applied)", path);
-  else apply_options(&p, path);
-  pairs_free(&p);
+  if (!body && errno) return strerror(errno);
+  const char *end = body ? json_space(json_members(body, out)) : NULL;
+  bool whole = end && !*end;
   free(body);
+  if (whole) return NULL;
+  pairs_free(out);
+  return DAMAGED;
+}
+
+/* A file's options applied (NULL, also where there is no file), or why not. Values that are not strings are passed over. */
+static const char *apply_file(const char *path) {
+  struct pairs raw = { 0 }, p = { 0 };
+  bool there;
+  const char *why = read_choices(path, &raw, &there);
+  for (int i = 0; i < raw.n; i++) {
+    char *value = NULL;
+    if (*raw.items[i].value != '"' || !json_string(raw.items[i].value, &value)) continue;
+    p.items = regrab(p.items, (size_t)(p.n + 1) * sizeof *p.items);
+    p.items[p.n++] = (struct pair){ keep(raw.items[i].name), value };
+  }
+  if (why) say("%s: %s (left as it is, not applied)", path, why);
+  apply_options(&p, path);
+  pairs_free(&raw);
+  pairs_free(&p);
+  return why;
 }
 
 /* The page's Choices of before 6 Dec 2026: {"options": [["name", "value"], ...]}. */
@@ -271,7 +348,7 @@ static void apply_old_choices(void) {
 
 /* ---- The writer ---------------------------------------------------------------------------------------------- */
 
-static const char *const FILES[2] = { "Boot.json", "Desktop.json" };
+static const char *const FILES[2] = { "Boot.json", "Desktop.json" }, *const PARTS[2] = { "boot", "desktop" };
 
 static char *as_file(const struct pairs *p) {
   struct buf b = { 0 };
@@ -279,53 +356,108 @@ static char *as_file(const struct pairs *p) {
   for (int i = 0; i < p->n; i++) {
     buf_add(&b, i ? ",\n " : "\n ");
     buf_json(&b, p->items[i].name);
-    buf_add(&b, ": ");
-    buf_json(&b, p->items[i].value);
+    buf_addf(&b, ": %s", p->items[i].value);
   }
   buf_add(&b, p->n ? "\n}\n" : "}\n");
   return b.data;
 }
 
-/* Writes Boot.json and Desktop.json if what they would hold differs from what is there. */
+/* Puts what was changed here (the names in `unsaved`) of `mine` into a file, read again for it; where there is none, all of
+   `mine` is written. The file is not read where nothing of it was changed. NULL, or why it was not written (it is then as it was). */
+static const char *write_file(const char *path, const struct pairs *mine, const char *unsaved) {
+  struct pairs now = { 0 };
+  struct stat st;
+  bool any = false, there = true, differs = false;
+  for (int i = 0; i < mine->n && !any; i++) any = line_in(unsaved, mine->items[i].name);
+  if (!any && stat(path, &st) == 0) return NULL;
+  const char *why = read_choices(path, &now, &there);
+  if (why) return why;
+  char *pins = NULL, *pins_mine = NULL;
+  for (int i = 0; i < mine->n; i++) {
+    const struct pair *p = &mine->items[i];
+    if (there && !line_in(unsaved, p->name)) continue;
+    struct pair *was = member(&now, p->name);
+    char *value = keep(p->value);
+    if (!strcmp(p->name, PINS)) {
+      char *theirs = NULL;
+      json_string(p->value, &pins_mine);
+      if (was && *was->value == '"') json_string(was->value, &theirs);
+      pins = pins_merged(pins_mine ? pins_mine : "", theirs ? theirs : "");
+      free(theirs);
+      free(value);
+      value = quoted(pins);
+    }
+    if (was && !strcmp(was->value, value)) { free(value); continue; }
+    differs = true;
+    if (was) { free(was->value); was->value = value; continue; }
+    /* (In the order of their names.) */
+    int at = 0;
+    while (at < now.n && strcmp(now.items[at].name, p->name) < 0) at++;
+    now.items = regrab(now.items, (size_t)(now.n + 1) * sizeof *now.items);
+    memmove(&now.items[at + 1], &now.items[at], (size_t)(now.n++ - at) * sizeof *now.items);
+    now.items[at] = (struct pair){ keep(p->name), value };
+  }
+  if (differs || !there) {
+    char *body = as_file(&now);
+    errno = 0;
+    if (!make_dirs(parent(path)) || !write_whole(path, body)) why = errno ? strerror(errno) : "it could not be written";
+    free(body);
+  }
+  if (pins && !why) {
+    pins_based(pins);
+    /* (With another browser's pins among them: shown here too, and not then taken for ones removed here.) */
+    if (strcmp(pins, pins_mine ? pins_mine : "")) set_option(PINS, pins);
+  }
+  free(pins);
+  free(pins_mine);
+  pairs_free(&now);
+  return why;
+}
+
+/* Writes what was changed here into Boot.json and Desktop.json. */
 static void write_choices(void) {
   write_at = -1;
   if (!writing) return;
-  char *all = keep(option("system.choices"));
-  const char *at = json_space(all);
-  struct pairs parts[2] = { { 0 }, { 0 } };
-  if (!at || *at != '{') { free(all); return; }
-  at = json_space(at + 1);
-  while (at && *at == '"') {
-    char *key = NULL;
-    at = json_space(json_string(at, &key));
-    if (!at || *at != ':') { free(key); break; }
-    int which = key && !strcmp(key, "boot") ? 0 : key && !strcmp(key, "desktop") ? 1 : -1;
-    free(key);
-    at = which >= 0 ? json_strings(at + 1, &parts[which]) : json_skip(at + 1);
-    at = json_space(at);
-    if (at && *at == ',') at = json_space(at + 1);
-  }
-  const char *dir = keep(choices_dir());
-  bool failed = false;
-  int why = 0;
+  char *dir = keep(choices_dir()), *paths[2];
+  const char *why[2];
   for (int i = 0; i < 2; i++) {
-    char *body = as_file(&parts[i]), *path = keepf("%s/%s", dir, FILES[i]);
-    if (!written[i]) written[i] = read_text(path, CHOICES_MOST);
-    if (!written[i] || strcmp(written[i], body)) {
-      if (make_dirs(dir) && write_whole(path, body)) { free(written[i]); written[i] = body; body = NULL; }
-      else { failed = true; why = errno; }
-    }
-    free(body);
-    free(path);
-    pairs_free(&parts[i]);
+    paths[i] = keepf("%s/%s", dir, FILES[i]);
+    /* (One that could not be read when /home was connected is applied before anything is put in it.) */
+    why[i] = applied[i] ? NULL : apply_file(paths[i]);
+    applied[i] = !why[i];
   }
-  if (failed && !write_failed) say("the Choices could not be written to %s (%s): tried again at the next change", dir, strerror(why));
+  /* (The values, then the names: an option changed between the two is still unsaved once this is written, savedOf in choices.ts.) */
+  char *all = keep(option("system.choices")), *unsaved = keep(option("system.choices-unsaved"));
+  struct pairs parts = { 0 };
+  struct buf saved = { 0 };
+  bool failed = false;
+  json_members(all, &parts);
+  for (int i = 0; i < 2; i++) {
+    const struct pair *part = member(&parts, PARTS[i]);
+    struct pairs mine = { 0 };
+    if (!why[i] && part && json_members(part->value, &mine)) {
+      why[i] = write_file(paths[i], &mine, unsaved);
+      if (!why[i]) buf_addf(&saved, "%s\"%s\": %s", saved.len ? ", " : "{", PARTS[i], part->value);
+    }
+    pairs_free(&mine);
+    if (!why[i]) continue;
+    failed = true;
+    if (!write_failed) say("%s was not written (%s): tried again at the next change", paths[i], why[i]);
+    if (why[i] == DAMAGED && !damage_told) {
+      damage_told = true;
+      message(text("%s cannot be read as settings: it is cut short, or was changed by hand. It is left as it is, and settings changed here are kept in this browser only. "
+                   "Mend the file, or delete it to have it made again from this browser's settings.", paths[i]));
+    }
+  }
   write_failed = failed;
-  /* Both files hold what was read: the Wimp and the page forget the names changed since that are now saved (those changed
-     again meanwhile stay). */
-  if (!failed && *option("system.choices-unsaved")) set_option("system.choices-saved", all);
+  /* The Wimp and the page forget the names changed since that are now in the files written (those changed again meanwhile stay). */
+  if (saved.len && *unsaved) { buf_add(&saved, "}"); set_option("system.choices-saved", saved.data); }
+  free(saved.data);
+  pairs_free(&parts);
   free(all);
-  free((char *)dir);
+  free(unsaved);
+  for (int i = 0; i < 2; i++) free(paths[i]);
+  free(dir);
 }
 
 void home_option_changed(const char *name) {
@@ -452,23 +584,21 @@ static void next_stage(void) {
   const char *dir = choices_dir();
   if (stage == BOOTING) {
     char *boot = keepf("%s/Boot.json", dir), *desk = keepf("%s/Desktop.json", dir);
-    if (!exists(boot) && !exists(desk) && exists(OLD_CHOICES)) apply_old_choices();
-    else apply_file(boot);
+    if (!exists(boot) && !exists(desk) && exists(OLD_CHOICES)) { apply_old_choices(); applied[0] = applied[1] = true; }
+    else applied[0] = !apply_file(boot);
     free(boot);
     free(desk);
     /* (Sessions suspended are offered here, before !Run: it waits for the choice. session.c.) */
     if (!session_offer()) home_carry_on();
   } else if (stage == RUNNING) {
     char *desk = keepf("%s/Desktop.json", dir);
-    apply_file(desk);
+    if (!applied[1]) applied[1] = !apply_file(desk);
     free(desk);
+    pins_read();
     /* (Desktop.json may be what names a picture of the user's as the backdrop: a new browser's first connection.) */
     backdrop_supply(NULL);
     stage = DONE;
     writing = true;
-    free(written[0]);
-    free(written[1]);
-    written[0] = written[1] = NULL;
     /* (Made now where there are none: from what this browser has.) */
     write_choices();
     /* (What the system is as boot and /home/!Boot left it; a resumed session's configuration and programs.) */
@@ -607,12 +737,33 @@ static void move_old(void) {
   free(old);
 }
 
+/* Whether every option this browser stores is still unsaved: one that has read or written Choices has some that are not.
+   (Not counting the note that the Welcome window was seen, which a browser may be given.) */
+static bool never_saved(void) {
+  char *all = keep(option("system.choices")), *unsaved = keep(option("system.choices-unsaved"));
+  struct pairs parts = { 0 };
+  bool never = true;
+  json_members(all, &parts);
+  for (int i = 0; i < parts.n; i++) {
+    struct pairs p = { 0 };
+    json_members(parts.items[i].value, &p);
+    for (int k = 0; k < p.n; k++) if (strcmp(p.items[k].name, "welcome.seen") && !line_in(unsaved, p.items[k].name)) never = false;
+    pairs_free(&p);
+  }
+  pairs_free(&parts);
+  free(all);
+  free(unsaved);
+  return never;
+}
+
 /* /home has become the user's storage (or `filer home` asks again): the scripts are run and the Choices applied, in order. */
 void home_begin(void) {
   if (!kept()) return;
   if (option_on("system.noboot")) { say("?noboot: %s is left alone for this session (its scripts not run, its Choices neither read nor written)", BOOT_DIR); return; }
   writing = false;
   write_at = -1;
+  applied[0] = applied[1] = damage_told = false;
+  new_here = never_saved();
   move_old();
   const char *why = home_make();
   if (why) say("%s", why);

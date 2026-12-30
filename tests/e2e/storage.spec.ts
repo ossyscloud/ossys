@@ -8,8 +8,8 @@ import { pickFrom, typeCommand } from "./shell";
 // The user's storage from Configure's Storage section, on the dev server, with no gate: Dropbox
 // (a stand-in served here), a host folder, further folders, and a new browser told where its home is kept.
 
-// (The S3 bucket's test runs in Firefox too.)
-test.beforeEach(({ browserName }, info) => test.skip(browserName !== "chromium" && !info.title.startsWith("An S3-compatible bucket"), "a host folder is Chromium's (showDirectoryPicker); the stand-ins are tried in one browser"));
+// (The S3 bucket's test, and the one of settings shared by two browsers, run in Firefox too.)
+test.beforeEach(({ browserName }, info) => test.skip(browserName !== "chromium" && !/^(An S3-compatible bucket|Two browsers)/.test(info.title), "a host folder is Chromium's (showDirectoryPicker); the stand-ins are tried in one browser"));
 
 /** The desktop, a Terminal, and Configure's Storage section (where /home is kept), on the dev server. */
 async function storageDesk(page: Page) {
@@ -283,6 +283,97 @@ test("a host folder chosen in Configure's Storage section is /home, again after 
   await expect(pane).toContainText("Now: in memory", { timeout: 30_000 });
   expect(await sh("test -e /home/note.txt && echo there || echo gone")).toBe("gone\n");
   expect(await inFolder("note.txt")).toBe("kept in the folder\n");
+});
+
+// One /home, two browsers: this one is new to it, and "the other" writes to the storage itself (a host folder's stand-in
+// in Chromium, Dropbox's in Firefox). What the other keeps in $CHOICES/Desktop.json is shown once /home connects, joined
+// with what was pinned here before; a change here leaves the other's in the file; a pin whose file cannot be found stays
+// in the list, with /home disconnected too; and a file that cannot be read as settings is never written over.
+test("Two browsers with one /home keep each other's settings, pins and icon bar; a damaged settings file is left alone", async ({ page, browserName }) => {
+  test.setTimeout(200_000);
+  const folder = browserName === "chromium", dropbox = new FakeDropbox(), server = await dropbox.listen(), at = dropbox.url;
+  const DESKTOP = "!Boot/Choices/Desktop.json";
+  const write = async (path: string, text: string) => {
+    if (!folder) return dropbox.touch(`/${path}`, text);
+    await page.evaluate(async ([path, text]) => {
+      let dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("shared", { create: true });
+      const parts = path!.split("/");
+      for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p, { create: true });
+      const out = await (await dir.getFileHandle(parts.at(-1)!, { create: true })).createWritable();
+      await out.write(text!);
+      await out.close();
+    }, [path, text]);
+  };
+  const read = async () => !folder ? dropbox.text(`/${DESKTOP}`) ?? "" : page.evaluate(async (path) => {
+    let dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("shared");
+    const parts = path.split("/");
+    for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p);
+    return (await (await dir.getFileHandle(parts.at(-1)!)).getFile()).text();
+  }, DESKTOP);
+  const kept = async () => JSON.parse(await read()) as Record<string, string>;
+  const paths = async () => (JSON.parse((await kept())["pinboard.pins"]!) as { path: string }[]).map((p) => p.path).sort();
+  const pin = (path: string, x: number, directory = false) => ({ path, directory, x, y: 300 });
+  const pinned = page.locator("#pinboard .item");
+  try {
+    await page.addInitScript(([folder, at]) => localStorage.setItem("ossys-storage-dev", JSON.stringify(folder ? { folder: "shared" } : { appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at })), [folder, at] as const);
+    await page.goto("http://localhost:5173/");
+    await write("a.txt", "a");
+    await write("look/theme.json", '{"name": "Mine", "backdrop": "Slate"}');
+    await write("look/theme.css", "#desktop { --bar-bg: #123456; }");
+    const bar = "/apps/!Filer:Files\n/apps/!Terminal\n/apps/!Edit";
+    await write(DESKTOP, JSON.stringify({ "a.number": 5, "desktop.theme": "/home/look", "iconbar.layout": bar, "pinboard.pins": JSON.stringify([pin("/home/a.txt", 300), pin("/home/away.txt", 400), pin("/apps", 500, true)]), "sound.volume": "37" }));
+    let { sh, pane, open } = await storageDesk(page);
+    const connect = async () => {
+      await open();
+      await expect(pane.locator('select[data-name="provider"] option', { hasText: folder ? "A host folder" : "Dropbox" })).toHaveCount(1, { timeout: 30_000 });
+      await pickFrom(pane.locator('select[data-name="provider"]'), folder ? "A host folder" : "Dropbox");
+      const popup = folder ? null : page.waitForEvent("popup");
+      await pane.locator('button[data-name="connect"]').click();
+      await popup;
+      await expect(pane).toContainText(/Now: (the host folder|Dropbox).*connected/, { timeout: 30_000 });
+    };
+    // Before /home is connected: a pin, and an icon put on the bar.
+    await sh("filer pin /tmp 600 300");
+    await sh(`python3 -c "from ossys import wimp; wimp.set_option('iconbar.layout', '/apps/!Filer:Files\\n/apps/!Terminal\\n/apps/!Clock')"`);
+    await connect();
+    await expect(pinned).toHaveText(["a.txt", "apps", "tmp"], { timeout: 30_000 });
+    await expect.poll(paths, { timeout: 20_000 }).toEqual(["/apps", "/home/a.txt", "/home/away.txt", "/tmp"]);
+    expect(await sh("filer pins | grep away | tr '\\t' ,")).toBe("400,300,/home/away.txt,(not found now)\n");
+    expect(await kept()).toMatchObject({ "a.number": 5, "iconbar.layout": bar, "sound.volume": "37" });
+    // (The user's own theme, which only a program can hand to the page.)
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.querySelector("#iconbar")!).getPropertyValue("--bar-bg").trim()), { timeout: 20_000 }).toBe("#123456");
+    // The other browser changes a setting and pins something; this one another setting, then a pin, and takes one off.
+    const now = await kept();
+    await write(DESKTOP, JSON.stringify({ ...now, "sound.volume": "12", "pinboard.pins": JSON.stringify([...JSON.parse(now["pinboard.pins"]!) as object[], pin("/usr", 700, true)]) }));
+    await expect.poll(() => sh(`grep -c '"12"' '/home/${DESKTOP}'`), { timeout: 30_000 }).toBe("1\n");
+    await sh("filer backdrop --none");
+    await expect.poll(kept, { timeout: 20_000 }).toMatchObject({ "a.number": 5, "pinboard.backdrop": "None", "sound.volume": "12" });
+    await sh("filer pin /bin 800 300; filer unpin /tmp");
+    await expect.poll(paths, { timeout: 20_000 }).toEqual(["/apps", "/bin", "/home/a.txt", "/home/away.txt", "/usr"]);
+    // A file cut short is left as it is, and the user told; once it is gone, all is written again.
+    await write(DESKTOP, '{"sound.volume": "12"');
+    await expect.poll(() => sh(`grep -c backdrop '/home/${DESKTOP}'`), { timeout: 30_000 }).toBe("0\n");
+    await sh("filer backdrop --texture Slate");
+    const told = page.locator(".window", { hasText: "cannot be read as settings" });
+    await expect(told).toBeVisible({ timeout: 20_000 });
+    expect(await read()).toBe('{"sound.volume": "12"');
+    await told.locator("button", { hasText: "OK" }).click();
+    await sh(`rm '/home/${DESKTOP}'; filer backdrop --texture Moss`);
+    await expect.poll(async () => { try { return (await kept())["pinboard.backdrop"]; } catch { return ""; } }, { timeout: 20_000 }).toBe("Moss");
+    expect(await paths()).toEqual(["/apps", "/bin", "/home/a.txt", "/home/away.txt", "/usr"]);
+    // /home connected late: its pins are not shown until then, and are not forgotten.
+    await pane.locator('button[data-name="disconnect"]').dispatchEvent("click");
+    await expect(pinned).toHaveText(["apps", "usr", "bin"], { timeout: 30_000 });
+    await page.reload();
+    ({ sh, pane, open } = await storageDesk(page));
+    await sh("filer pin /etc 100 400");
+    await expect(pinned).toHaveText(["apps", "usr", "bin", "etc"]);
+    await connect();
+    await expect(pinned).toHaveText(["a.txt", "apps", "usr", "bin", "etc"], { timeout: 30_000 });
+    await expect.poll(paths, { timeout: 20_000 }).toEqual(["/apps", "/bin", "/etc", "/home/a.txt", "/home/away.txt", "/usr"]);
+  } finally {
+    server.close();
+  }
 });
 
 // Further folders, from the same section: a host folder (OPFS's stand-in, as
