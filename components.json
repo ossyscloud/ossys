@@ -51,7 +51,7 @@
   },
   "ossys-agpl": {
     "repository": "https://github.com/ossyscloud/ossys-agpl",
-    "commit": "b550e6f717c30e07e777438f7ed1bf8b8ddf3eb9",
+    "commit": "ba125492b9d3d230da7059128321071dac4ec73a",
     "licence": "AGPL-3.0-or-later",
     "required": false,
     "needs": [
