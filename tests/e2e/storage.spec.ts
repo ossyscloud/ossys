@@ -322,6 +322,7 @@ test("Two browsers with one /home keep each other's settings, pins and icon bar;
     await write("look/theme.css", "#desktop { --bar-bg: #123456; }");
     const bar = "/apps/!Filer:Files\n/apps/!Terminal\n/apps/!Edit";
     await write(DESKTOP, JSON.stringify({ "a.number": 5, "desktop.theme": "/home/look", "iconbar.layout": bar, "pinboard.pins": JSON.stringify([pin("/home/a.txt", 300), pin("/home/away.txt", 400), pin("/apps", 500, true)]), "sound.volume": "37" }));
+    await write("!Boot/Choices/Boot.json", JSON.stringify({ "personalities.confined": "node,linux", "personalities.off": "riscos" }));
     let { sh, pane, open } = await storageDesk(page);
     const connect = async () => {
       await open();
@@ -335,11 +336,16 @@ test("Two browsers with one /home keep each other's settings, pins and icon bar;
     // Before /home is connected: a pin, and an icon put on the bar.
     await sh("filer pin /tmp 600 300");
     await sh(`python3 -c "from ossys import wimp; wimp.set_option('iconbar.layout', '/apps/!Filer:Files\\n/apps/!Terminal\\n/apps/!Clock')"`);
+    // (And a personality confined.)
+    await sh(`python3 -c "from ossys import wimp; wimp.set_option('personalities.confined', 'bbc,node')"`);
     await connect();
     await expect(pinned).toHaveText(["a.txt", "apps", "tmp"], { timeout: 30_000 });
     await expect.poll(paths, { timeout: 20_000 }).toEqual(["/apps", "/home/a.txt", "/home/away.txt", "/tmp"]);
     expect(await sh("filer pins | grep away | tr '\\t' ,")).toBe("400,300,/home/away.txt,(not found now)\n");
     expect(await kept()).toMatchObject({ "a.number": 5, "iconbar.layout": bar, "sound.volume": "37" });
+    // (What was confined or turned off stays so, here and in the file.)
+    await expect.poll(() => sh("cat /home/!Boot/Choices/Boot.json"), { timeout: 20_000 }).toMatch(/"personalities.confined": ?"node,linux,bbc"/);
+    expect(await sh(`python3 -c "from ossys import wimp; print(wimp.get_option('personalities.confined'), wimp.get_option('personalities.off'))"`)).toBe("node,linux,bbc riscos\n");
     // (The user's own theme, which only a program can hand to the page.)
     await expect.poll(() => page.evaluate(() => getComputedStyle(document.querySelector("#iconbar")!).getPropertyValue("--bar-bg").trim()), { timeout: 20_000 }).toBe("#123456");
     // The other browser changes a setting and pins something; this one another setting, then a pin, and takes one off.

@@ -106,6 +106,50 @@ test("Modern: a directory opens in the same window; Up, Home and Refresh work", 
   await expect(textOf(views(page))).toContainText("renamed.txt");
 });
 
+test("a viewer opens at the size the user last gave that folder's, no larger than the screen", async ({ page }) => {
+  test.setTimeout(120_000);
+  await boot(page, "Modern");
+  await makeFiles(page);
+  let home = await openHome(page);
+  const size = () => home.locator(".content").evaluate((c) => { const now = getComputedStyle(c); return [Math.round(parseFloat(now.width)), Math.round(parseFloat(now.height))]; });
+  const again = async (screen?: { width: number; height: number }) => {
+    await home.locator(".close").click();
+    await expect(views(page)).toHaveCount(0);
+    if (screen) await page.setViewportSize(screen);
+    home = await openHome(page);
+    await expect(item(home, "a.txt")).toBeVisible();
+  };
+  await expect(item(home, "a.txt")).toBeVisible();
+  const first = await size();
+  // Toggled and put back, nothing is remembered.
+  await home.locator(".titlebar .toggle").click();
+  await home.locator(".titlebar .toggle").click();
+  await again();
+  expect(await size()).toEqual(first);
+  const grip = (await home.locator(".resize").boundingBox())!;
+  await page.mouse.move(grip.x + 8, grip.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 128, grip.y + 78, { steps: 4 });
+  await page.mouse.up();
+  const given = await size();
+  expect(given).toEqual([first[0]! + 120, first[1]! + 70]);
+  await again();
+  expect(await size()).toEqual(given);
+  // Another folder in the same window leaves it as it is, and has no size of its own.
+  await item(home, "docs").dblclick();
+  home = viewer(page, "/home/docs");
+  await expect(item(home, "inner.txt")).toBeVisible();
+  expect(await size()).toEqual(given);
+  expect(await page.evaluate(() => (JSON.parse(localStorage.getItem("ossys-viewer-sizes")!) as [string][]).map((k) => k[0]))).toEqual(["/home"]);
+  // A smaller screen: all of it is on it, and what is remembered stays.
+  const screen = page.viewportSize()!;
+  await again({ width: 520, height: 330 });
+  const box = (await home.boundingBox())!, room = (await page.locator("#windows").boundingBox())!;
+  expect([box.x >= room.x, box.y >= room.y, box.x + box.width <= room.x + room.width + 1, box.y + box.height <= room.y + room.height + 1]).toEqual([true, true, true, true]);
+  await again(screen);
+  expect(await size()).toEqual(given);
+});
+
 test("Modern: the item menu opens a directory in a new window; hidden files toggle; the layout buttons", async ({ page }) => {
   test.setTimeout(120_000);
   await boot(page, "Modern");

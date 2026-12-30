@@ -20,6 +20,8 @@ Not yet released. This section is not shown on the public page.
 - Two computers with the same home folder no longer undo each other's settings: each saves only what was changed on it.
 - Pins on the pinboard are no longer lost when your home folder is connected late. A pin whose file cannot be reached is kept, and shown again when it can.
 - In a browser new to your home folder, your pins and a theme or icon set of your own appear as soon as the folder is connected, and what you pinned there before is added to them.
+- A folder's window opens at the size you last gave it. The sizes are remembered in this browser.
+- What you have confined or turned off in Configure's Personalities stays so when a browser new to your home folder is connected to it.
 - A settings file that is damaged is left as it is, and you are told, where before it was written over.
 - No more red frame and "OSSys asks" round OSSys's own windows that have a field for a password or key.
 - Configure's System window is narrower, like the others.
