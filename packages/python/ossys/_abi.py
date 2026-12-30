@@ -46,9 +46,9 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:desktop/consent@0.3.0": {
+    "ossys:desktop/consent@0.4.0": {
         "funcs": {
-            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.3.0#question"), "string")),
+            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.4.0#question"), "string")),
         },
         "resources": {
             "question": {
@@ -405,7 +405,7 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:model/types@0.2.0": {
+    "ossys:model/types@0.3.0": {
         "funcs": {
         },
         "resources": {
@@ -414,24 +414,29 @@ INTERFACES = {
             },
         },
     },
-    "ossys:model/keeper@0.2.0": {
+    "ossys:model/keeper@0.3.0": {
         "funcs": {
             "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
             "set": ("set", [("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"]), "string", "string", "u32", ("list", "u8")], ("result", None, "string")),
             "forget": ("forget", [], None),
             "choices": ("choices", [], ("list", ("record", [("name", "string"), ("on", "bool")]))),
             "set_choice": ("set-choice", ["string", "bool"], ("result", None, "string")),
-            "models": ("models", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.2.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
-            "test": ("test", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.2.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            "recorded": ("recorded", ["u32", "u32"], ("result", ("list", ("record", [("number", "u32"), ("at", "u32"), ("answer", "string"), ("what", "string"), ("sent", "string")])), "string")),
+            "clear_record": ("clear-record", [], ("result", "bool", "string")),
+            "models": ("models", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.3.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            "test": ("test", [], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.3.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
         },
         "resources": {
         },
     },
-    "ossys:model/asker@0.2.0": {
+    "ossys:model/asker@0.3.0": {
         "funcs": {
             "status": ("status", [], ("record", [("provider", ("enum", ["none", "openai", "anthropic", "openrouter", "compatible", "inside"])), ("address", "string"), ("model", "string"), ("has_key", "bool"), ("daily_limit", "u32")])),
             "choices": ("choices", [], ("list", ("record", [("name", "string"), ("on", "bool")]))),
-            "ask": ("ask", [("list", "u8")], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.2.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
+            "note": ("note", ["string", "string", "string"], ("result", None, "string")),
+            "recorded": ("recorded", ["u32", "u32"], ("result", ("list", ("record", [("number", "u32"), ("at", "u32"), ("answer", "string"), ("what", "string"), ("sent", "string")])), "string")),
+            "clear_record": ("clear-record", [], ("result", "bool", "string")),
+            "ask": ("ask", [("list", "u8")], ("result", ("record", [("status", "u16"), ("retry_after", "u32"), ("body", ("own", "ossys:model/types@0.3.0#answer"))]), ("enum", ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"]))),
         },
         "resources": {
         },
@@ -656,16 +661,18 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:desktop/windows@0.1.0": {
+    "ossys:desktop/windows@0.2.0": {
         "funcs": {
             "list": ("list", [], ("list", ("record", [("id", "u32"), ("title", "string"), ("task", "string"), ("kind", "string"), ("sprite", "string"), ("workspace", "s32"), ("iconised", "bool"), ("focused", "bool"), ("group", "u32"), ("front", "bool"), ("x", "s32"), ("y", "s32"), ("width", "u32"), ("height", "u32"), ("z", "s32")]))),
-            "watch": ("watch", [], ("result", ("own", "ossys:desktop/windows@0.1.0#watch"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
-            "present_iconised": ("present-iconised", [], ("result", ("own", "ossys:desktop/windows@0.1.0#presenter"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "watch": ("watch", [], ("result", ("own", "ossys:desktop/windows@0.2.0#watch"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
+            "present_iconised": ("present-iconised", [], ("result", ("own", "ossys:desktop/windows@0.2.0#presenter"), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "raise": ("raise", ["u32"], "bool"),
             "iconise": ("iconise", ["u32"], "bool"),
             "restore": ("restore", ["u32"], "bool"),
             "close": ("close", ["u32"], "bool"),
             "move_to_workspace": ("move-to-workspace", ["u32", "s32"], "bool"),
+            "place": ("place", ["u32", "s32", "s32", "u32", "u32"], "bool"),
+            "room": ("room", [], ("result", ("record", [("width", "u32"), ("height", "u32"), ("phone", "bool"), ("seen", "bool")]), ("enum", ["no-display", "invalid", "closed", "interrupted"]))),
             "workspace": ("workspace", [], "u32"),
             "workspace_count": ("workspace-count", [], "u32"),
             "switch_workspace": ("switch-workspace", ["u32"], "bool"),

@@ -802,7 +802,7 @@ describe("taskName", () => {
 });
 
 describe("lookup grants", () => {
-  const WINDOWS = "ossys:desktop/windows@0.1.0";
+  const WINDOWS = "ossys:desktop/windows@0.2.0";
   const ADMIN = "ossys:system/service-admin@0.1";
   /** A module exporting a privileged interface (only its workspace call is answered), and one ordinary interface. */
   const privileged: ModuleDefinition = {

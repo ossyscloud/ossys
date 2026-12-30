@@ -1,7 +1,8 @@
 #!/bin/python
 """!Angus: OSSys's assistant: a conversation with a language model (ADR 0170), which the user may show a file, and which may
 look at the list of windows, arrange them, read files, open things and change files and settings, most of it only once the user
-has said yes (ADR 0171: all of it, with its checks, is actions.py; what it changes, and Put back, changes.py). The model inside OSSys only talks.
+has said yes (ADR 0171: all of it, with its checks, is actions.py; what it changes, and Put back, changes.py; a longer request's plan, plan.py;
+the record of it all, record.py). The model inside OSSys only talks.
 
 One window: the conversation, with a field along the top to write in (Return or Send; Stop while an answer comes), Show a
 file (or drop one on the window, or write its path), New, and Conversations, a second window with those kept: a click on
@@ -29,6 +30,8 @@ sys.path.insert(0, APP)
 import actions  # noqa: E402
 import anguslib as a  # noqa: E402
 import changes  # noqa: E402
+import plan  # noqa: E402
+import record  # noqa: E402
 import ossys  # noqa: E402
 from ossys import localmodel, toolbox, wimp  # noqa: E402
 
@@ -39,9 +42,11 @@ HELP = "/apps/Docs/Angus.html"
 SECTION = "/apps/!Configure/Sections/Angus.json"
 IDLE = 600          # seconds after which the model inside OSSys is let go
 SHOW_EVERY = 0.25   # seconds between two showings of an answer as it comes
+LONG = 15           # seconds after which an answer's end is told to a user who is in another window (or it had a plan)
+TOLD_EVERY = 60     # seconds between two notices that a question waits, while OSSys is in view
 ENDS = {"length": "The answer stopped here, at the most it may have. Ask Angus to go on.",
         "refused": "The model declined to answer this.", "stopped": "Stopped.",
-        "actions": f"Angus stopped here: it does at most {actions.ACTIONS_MOST} actions in one answer. Ask it to go on.",
+        "actions": "Angus stopped here, as it was not to go on. Ask it to go on if there is more to do.",
         "refusals": "You said no twice, so Angus stopped here. Tell it what you want instead.",
         "budget": "Angus stopped here: today's limit of tokens is reached."}
 _started = []
@@ -59,12 +64,28 @@ class Work(threading.Thread):
     def __init__(self, app, talk, model, fetch, budget=None):
         super().__init__(daemon=True)
         self.app, self.talk, self.model, self.fetch, self.budget = app, talk, model, fetch, budget
-        self.text, self.halt, self.over, self.note = "", threading.Event(), False, ""
+        self.text, self.halt, self.over, self.note, self.fresh, self.begun, self.asked = "", threading.Event(), False, "", False, time.monotonic(), 0
         self.actions = actions.Actions(app.desk, app.record, app.mine, app.choices, self.halt.is_set, model.who, kept=app.kept,
-                                       allowed_in=app.allowed_in(talk), seen={f["path"]: f["cut"] for m in talk.messages for f in m.get("files") or ()}) if isinstance(model, a.Provider) else None
+                                       allowed_in=app.allowed_in(talk), seen={f["path"]: f["cut"] for m in talk.messages for f in m.get("files") or ()},
+                                       changed=self.moved, waiting=self.waits) if isinstance(model, a.Provider) else None
 
     def did(self):
         return list(self.actions.done) if self.actions else []
+
+    def plan(self):
+        return [dict(s) for s in self.actions.plan.steps] if self.actions else []
+
+    def moved(self):
+        """Something was done, or a step ticked: the window shows it."""
+        self.fresh = True
+        self.tell("")
+
+    def waits(self):
+        """The page is about to ask the user something. (No word of what it is about: a notice may show on a locked screen.)"""
+        away = self.app.away()
+        if away and (away == "hidden" or time.monotonic() - self.asked > TOLD_EVERY or not self.asked):
+            self.asked = time.monotonic()
+            self.app.notify("Angus waits for your answer", "OSSys asks whether it may do something.")
 
     def tell(self, note=None):
         if note is not None:
@@ -73,6 +94,7 @@ class Work(threading.Thread):
 
     def say(self, words):
         self.text += words
+        self.fresh = True
         self.tell("")
 
     def run(self):
@@ -183,7 +205,7 @@ class Main(Window):
             parts.append(self.said(m))
         work = app.work if app.work and app.work.talk is talk else None
         if work:
-            parts.append(f"<p><b>Angus</b></p>{self.done(work.did())}{a.render(work.text, self.web_link)}")
+            parts.append(f"<p><b>Angus</b></p>{self.done(work.did(), steps=work.plan())}{a.render(work.text, self.web_link)}")
         elif talk.messages and talk.messages[-1]["role"] == "user":
             again = self.href("Try again", app.ask)
             why = app.why.get(talk.name)
@@ -226,8 +248,20 @@ class Main(Window):
         return ("<h2>Angus</h2><p>Write in the field along the top and press Return. To show it a file, drop it on this window, press Show a file, or type its path.</p>"
                 f"<p>{may} {esc(app.where())} What it says may be wrong.</p><p>{self.href('Help', app.help)}</p>")
 
-    def done(self, did, undo=None):
-        """The lines of what an answer did. `undo`: the Actions that arranged windows, while they can be put back."""
+    def done(self, did, undo=None, steps=()):
+        """What an answer did: a line for each action, below the step of its plan if it had one. `undo`: the Actions that arranged
+        windows, while they can be put back."""
+        put_back = f"<p><small>{self.href('Undo arrangement', lambda: self.app.undo(undo))}</small></p>" if undo and undo.before else ""
+        if not steps:
+            return self.lines(did) + put_back
+        out = [self.lines([d for d in did if d.get("step") not in range(len(steps))]), f"<p><small>Plan: {esc(plan.count(steps))}</small></p>"]
+        for i, s in enumerate(steps):
+            words = f"{plan.MARKS[s['state']]} {i + 1}. {esc(s['text'])}"
+            why = "" if not s["why"] else f" <small>({esc(s['why'])})</small>"
+            out.append(f"<p>{f'<b>{words}</b>' if s['state'] == 'now' else words}{why}</p>{self.lines([d for d in did if d.get('step') == i])}")
+        return "".join(out) + put_back
+
+    def lines(self, did):
         out = []
         for d in did:
             to = f", sent to {d['to']}" if isinstance(d.get("to"), str) else ""
@@ -240,8 +274,7 @@ class Main(Window):
                 see.append(("Made (+), deleted (-) and changed (*)", d["files"]))
             # (Only what was read or found is said to be sent, on the line: "Opened letter.txt, sent to" would say that the file was.)
             out.append(f"<li><small>{self.href(esc(d['line'] + (to if d.get('sends') is True else '')), lambda see=see: self.app.see('What Angus did', see))}{self.back(d.get('kept'))}</small></li>")
-        put_back = f"<p><small>{self.href('Undo arrangement', lambda: self.app.undo(undo))}</small></p>" if undo and undo.before else ""
-        return (f"<ul>{''.join(out)}</ul>" if out else "") + put_back
+        return f"<ul>{''.join(out)}</ul>" if out else ""
 
     def back(self, key):
         """Beside the line of a change: Put back, or that it was."""
@@ -261,7 +294,7 @@ class Main(Window):
                     + (f"<ul>{''.join(shown)}</ul>" if shown else ""))
         copy = self.href("Copy", lambda: wimp.set_clipboard(a.show(m["text"])))
         out = [f"<p><b>Angus</b> <small>{esc(a.one_line(m.get('model', ''), 80))} &nbsp; {copy}</small></p>",
-               self.done(m.get("did") or (), self.app.undos.get(id(m))), a.render(m["text"], self.web_link)]
+               self.done(m.get("did") or (), self.app.undos.get(id(m)), m.get("plan") or ()), a.render(m["text"], self.web_link)]
         if m.get("left_out"):
             n = m["left_out"]
             out.append(f"<p><small><i>This conversation is long: the oldest {n} message{'s were' if n > 1 else ' was'} not sent with this question, so the model did not know of {'them' if n > 1 else 'it'}.</i></small></p>")
@@ -276,13 +309,18 @@ class Main(Window):
     def status(self):
         app = self.app
         if app.work:
-            note = app.work.note if app.work.talk is app.talk or isinstance(app.work, Test) else f"Angus is answering in another conversation: {a.one_line(app.work.talk.title, 40)}"
+            note = app.work.note or self.working() if app.work.talk is app.talk or isinstance(app.work, Test) else f"Angus is answering in another conversation: {a.one_line(app.work.talk.title, 40)}"
         else:
             note = app.where()
             limit, provider = app.settings["daily_limit"], app.settings["provider"]
             if provider not in ("none", "inside"):
                 note += f" Used today: {app.used.today():,}{f' of {limit:,}' if limit else ''} tokens."
         self.window.set_status(note)
+
+    def working(self):
+        steps = self.app.work.plan()
+        now = next((i for i, s in enumerate(steps, 1) if s["state"] == "now"), None)
+        return f"Step {now} of {len(steps)}: {steps[now - 1]['text']}" if now else ""
 
 
 class Talks(Window):
@@ -324,12 +362,13 @@ class Angus:
     def __init__(self):
         self.tb = toolbox.load(os.path.join(APP, "Res"))
         self.claim = wimp.claim_files([CLAIM])
-        self.asker = ossys.lookup("ossys:model/asker@0.2")
+        self.asker = ossys.lookup("ossys:model/asker@0.3")
         self.history, self.used = a.History(), a.Used()
         self.main = self.talks = self.work = self.inside = None
         self.talk, self.why, self.boxes, self.done = self.history.new(), {}, {}, queue.SimpleQueue()
         self.woken, self.shown, self.last = False, 0, 0
-        self.desk, self.record = actions.Desk(), actions.Record()
+        self.desk, self.record = actions.Desk(), record.Record(self.asker)
+        self.recorded, self.cleared = None, False
         self.showing, self.choosing, self.sheets, self.undos, self.agreed = [], None, {}, {}, set()
         self.kept, self.allowed, self.changed = changes.Kept(), {}, None
         self.kept.room(0)     # (those past their days go, though nothing is changed today)
@@ -592,10 +631,40 @@ class Angus:
         self.sheets[w.id] = w
 
     def open_record(self):
-        if os.path.exists(self.record.path()):
-            self.desk.start("/apps/!Edit", self.record.path())
+        if self.recorded is None:
+            self.recorded = record.View(self.asker, self.record_cleared)
         else:
-            self.box("Angus has done nothing yet this month, and was shown nothing.")
+            self.recorded.front()
+        self.recorded.render()
+
+    def record_cleared(self):
+        """(Called by the record's own thread, once the user has answered.)"""
+        self.cleared = True
+        self.wake()
+
+    # -- The user elsewhere --
+
+    def away(self):
+        """Whether the user is not looking at Angus: "hidden" (OSSys is not in view), "elsewhere" (in another window), or "". (Called by a Work's thread too.)"""
+        main = self.main
+        try:
+            if not self.desk.room()["seen"]:
+                return "hidden"
+            return "" if main is None or any(w["id"] == main.id and w["focused"] for w in self.desk.windows()) else "elsewhere"
+        except (LookupError, ossys.Error, ossys.CallError):
+            return ""
+
+    @staticmethod
+    def notify(summary, body):
+        try:
+            wimp.notify(summary, body)
+        except (ossys.Error, ossys.CallError):
+            pass
+
+    def ended(self, work, result, steps):
+        """The end of a longer task is told to a user who is elsewhere: general words, nothing of what it was about."""
+        if (steps or time.monotonic() - work.begun >= LONG) and result["end"] != "stopped" and self.away():
+            self.notify("Angus has finished" if result["end"] == "stop" else "Angus has stopped", f"{plan.count(steps)}." if steps else "Its answer is in its window.")
 
     def stop(self):
         work = self.work
@@ -631,9 +700,10 @@ class Angus:
         work.over, self.work, self.last = True, None, time.monotonic()
         if result["end"] == "failed":
             self.why[work.talk.name] = result["why"]
-        did = work.did()
-        if result["text"].strip() or did or result["end"] == "refused":
-            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("unable", result.get("unable")), ("note", result.get("note"))) if v}
+        did, steps = work.did(), work.actions.plan.ended(result["end"]) if work.actions else []
+        self.ended(work, result, steps)
+        if result["text"].strip() or did or steps or result["end"] == "refused":
+            more = {k: v for k, v in (("left_out", result["left_out"]), ("end", result["end"] if result["end"] in ENDS else ""), ("did", did), ("plan", steps), ("unable", result.get("unable")), ("note", result.get("note"))) if v}
             try:
                 m = work.talk.add("assistant", result["text"], model=a.one_line(self.settings["model"] or work.model.who, 80), **more)
                 if work.actions and work.actions.before:
@@ -661,10 +731,15 @@ class Angus:
     def drain(self):
         while not self.done.empty():
             self.finish(*self.done.get())
+        if self.cleared:
+            self.cleared = False
+            if self.recorded:
+                self.recorded.render()
         if self.work and self.main:
             if self.work.note:
                 self.main.status()
-            elif time.monotonic() - self.shown >= SHOW_EVERY:
+            elif self.work.fresh and time.monotonic() - self.shown >= SHOW_EVERY:
+                self.work.fresh = False
                 self.main.render()
                 self.shown = time.monotonic()
         if self.inside and not self.work and time.monotonic() - self.last > IDLE:
@@ -810,7 +885,7 @@ class Angus:
         if e.name:
             do = {"main": self.show, "new": self.new, "talks": self.show_talks, "show": self.choose, "record": self.open_record, "changes": self.show_changes, "test": self.test, "configure": self.configure, "help": self.help, "quit": self.leave}.get(e.name)
             return do and do()
-        win = next((w for w in (self.main, self.talks, self.changed) if w and w.id == target), None)
+        win = next((w for w in (self.main, self.talks, self.changed, self.recorded) if w and w.id == target), None)
         if kind == "file-offered":
             # (Any program may offer anything here: what is offered so is never taken for a file the user shows.)
             if event["text"] == WAKE:
@@ -857,6 +932,8 @@ class Angus:
             self.talks = None
         elif win is self.changed:
             self.changed = None
+        elif win is self.recorded:
+            self.recorded = None
         elif win is self.main:
             self.main = None
             self.stop()
@@ -866,7 +943,7 @@ class Angus:
     def loop(self):
         while True:
             wait = -1
-            if self.work and not self.work.note:
+            if self.work and self.work.fresh and not self.work.note:
                 wait = int(SHOW_EVERY * 1000)
             elif self.inside and not self.work:
                 wait = max(1000, int((self.last + IDLE - time.monotonic()) * 1000) + 100)

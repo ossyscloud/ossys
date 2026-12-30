@@ -12,7 +12,7 @@
 //    count only half a second after the last key, so that what was being typed answers nothing.
 import { element } from "./dom.ts";
 
-/** A question as the Wimp module gives it. */
+/** A question as the Wimp module gives it. `task` "": one of the system's modules asks. */
 export interface Question { id: number; task: string; kind: string; details: [string, string][]; also: boolean; keyboard: boolean }
 
 /** Presses in the first of these milliseconds count for nothing: they were meant for what was there before. */
@@ -79,6 +79,9 @@ const KINDS: Record<string, Words> = {
   "run-command-free": { ask: "Run this command, not confined?", details: [["command", "Command"], ["folder", "Started in"], ["to", ""]], yes: "Run it",
     warn: () => "Be careful: it can read, change and delete everything you can, keys and passwords among them, and use the network. Nothing it does can be put back.",
     note: (d) => `You turned confinement off in Configure. What it prints will be sent to ${d.to}.` },
+  "go-on": { ask: "Let Angus go on?", details: [["done", "Things it has done for this request"]], yes: "Go on",
+    note: () => "What needs your yes will still ask for it, each time. Stop, in Angus's window, ends it at any moment." },
+  "clear-record": { ask: "Clear the record of what Angus did?", details: [], note: () => "Every line of it goes, and cannot be brought back. One line will say that it was cleared, and when.", yes: "Clear it" },
   "change-setting": { ask: "Change this setting?", details: [["setting", "Setting"], ["from", "From"], ["to", "To"]], note: () => "Put back, in the conversation, undoes this.", yes: "Change it" },
 };
 
@@ -222,7 +225,7 @@ export class Consent {
     };
     body.addEventListener("scroll", look);
     // (The asker by the kernel's name for it, as a window's mark says it.)
-    shadow.append(element("div", "box", {}, element("header", "", {}, element("span", "", {}, `OSSys asks, for ${shown(q.task || "a program").map((p) => p.text).join("")}`), cross), body, element("footer", "", {}, rest, no, yes)));
+    shadow.append(element("div", "box", {}, element("header", "", {}, element("span", "", {}, `OSSys asks${q.task ? `, for ${shown(q.task).map((p) => p.text).join("")}` : ""}`), cross), body, element("footer", "", {}, rest, no, yes)));
 
     const end = (said: boolean) => { const { id } = q; this.#close(); this.#answer(id, said, said && tick?.checked === true); };
     let down = false;

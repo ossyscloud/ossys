@@ -3,7 +3,7 @@
 Nothing here is an option: options may be set by any program. The Net module keeps all of it, behind an interface granted to
 Configure alone (ossys:model/keeper): the key goes in and never comes back, so the pane can only say that there is one.
 What Angus may do is kept there too (`choices`, ADR 0171), for the same reason: whether windows' titles are sent, and
-whether each action asks first. Those are the pane's second page (`rights`).
+whether each action asks first. Those are the pane's second page (`rights`), with a button for the record of what it did, which is kept there too (ADR 0175).
 """
 
 import json
@@ -17,6 +17,7 @@ from ossys import localmodel, wimp
 
 sys.path.insert(1, "/apps/Utilities/!Angus")
 import anguslib  # noqa: E402
+import record  # noqa: E402
 
 TITLES, CONFINE = "window-titles", "confine-commands"
 # What it may do: each choice of the keeper's, its tick, and what turning the question off risks. As the owner shipped them: SHIPPED.
@@ -45,7 +46,7 @@ RIGHTS = [
 ]
 SHIPPED = {TITLES: True, "ask-look": False, "ask-arrange": False, "ask-close": True, "ask-read": True, "ask-open-reviewed": False, "ask-open-others": True,
            "ask-open-documents": False, "ask-open-files": True, "ask-open-addresses": True, "ask-write": True, "ask-settings": True, "ask-commands": True, CONFINE: True}
-CLAIM, WAKE, TEST = "angus-configure", "angus:asked", "angus:test"
+CLAIM, WAKE, TEST, CLEARED = "angus-configure", "angus:asked", "angus:test", "angus:cleared"
 BY = [("", "Automatic"), ("processor", "The processor"), ("card", "The graphics card")]     # (the model inside OSSys)
 PROVIDERS = [("none", "Off"), ("openai", "OpenAI"), ("anthropic", "Anthropic"), ("openrouter", "OpenRouter"),
              ("compatible", "Another compatible address"), ("inside", "The model inside OSSys")]
@@ -71,8 +72,8 @@ class Form:
     """The pane, as Configure's other forms are: `controls`, `attach`, `refresh`, `handle`, `close`."""
 
     def __init__(self):
-        self.pane, self.said, self.found, self.busy, self.rights = None, "", [], False, False
-        self.keeper = ossys.lookup("ossys:model/keeper@0.2")
+        self.pane, self.said, self.found, self.busy, self.rights, self.record = None, "", [], False, False, None
+        self.keeper = ossys.lookup("ossys:model/keeper@0.3")
         self.claim = wimp.claim_files([CLAIM])
         self.kept()
 
@@ -106,8 +107,8 @@ class Form:
         out.append({"kind": "heading", "name": "sent", "label": "What is sent"})
         out.append({"kind": "tick", "name": TITLES, "label": "Angus may send the titles of your windows, when it looks at them for you", "value": "on" if self.ticks.get(TITLES) else "off"})
         out += lines("titles-note", ["A title may hold a document's name or a web page's. What is in a window is never sent."])
-        out += lines("never", ["Whatever is ticked: Angus is never given keys or passwords, sends no mail, and cannot change its own files or these choices.", "Each thing it does is a line in the conversation."])
-        return out + [{"kind": "button", "name": "help", "label": "Help"}, {"kind": "button", "name": "shipped", "label": "As shipped"},
+        out += lines("never", ["Whatever is ticked: Angus is never given keys or passwords, sends no mail, and cannot change its own files or these choices.", "Each thing it does is a line in the conversation, and in a record that no program can change."])
+        return out + [{"kind": "button", "name": "help", "label": "Help"}, {"kind": "button", "name": "record", "label": "Record of actions..."}, {"kind": "button", "name": "shipped", "label": "As shipped"},
                       {"kind": "button", "name": "back", "label": "Back"}, {"kind": "button", "name": "save", "label": "Save"}]
 
     def save_rights(self):
@@ -265,6 +266,17 @@ class Form:
         if kind == "file-offered" and text == WAKE:
             self.answered()
             return True
+        if kind == "file-offered" and text == CLEARED:
+            if self.record:
+                self.record.render()
+            return True
+        if self.record and target == self.record.id:
+            if kind == "document-link":
+                self.record.link(text)
+            elif kind in ("close-request", "window-closed"):
+                self.record.close()
+                self.record = None
+            return True
         if self.pane is None or target != self.pane.id():
             return False
         if kind == "form-changed" and text == "provider":
@@ -297,6 +309,12 @@ class Form:
             self.rights = False
             self.kept_choices()
             self.say("")
+        elif kind == "form-button" and text == "record":
+            if self.record is None:
+                self.record = record.View(self.keeper, lambda: wimp.offer_file(CLEARED, CLAIM))
+            else:
+                self.record.front()
+            self.record.render()
         elif kind == "form-button" and text == "shipped":
             self.ticks.update({k: v for k, v in SHIPPED.items() if k in self.ticks})
             self.say("These are as shipped. Press Save to keep them.")
@@ -322,4 +340,6 @@ class Form:
             self.claim.close()
         except Exception:
             pass
-        self.pane = None
+        if self.record:
+            self.record.close()
+        self.pane = self.record = None

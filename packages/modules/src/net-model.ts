@@ -9,11 +9,14 @@
 // nowhere else: not into a log, an error, a status or an answer (what a server writes back of it is blanked: `Blanked`).
 // Redirects are refused, never followed. Log out deletes the database (forgetAccount in the page's account.ts).
 //
+// Beside it stands the record of what Angus did (ADR 0175): Angus adds a line before each thing it does, nothing changes one,
+// and they are cleared only once the page has asked the user, which this module has it do.
+//
 // Three roads: https: by the browser's fetch; https: to an address the WireGuard tunnel carries by the service Carrier
 // (net-tunnel.ts's `carry`, told to follow nothing); http:, allowed only to this computer or a private network, by a
 // stream of the relay helper's (`plainHttp`), so that a program here listening on the same port of 127.0.0.1 is never
 // asked in its place, and the page's Content-Security-Policy stays as it is.
-import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelChoice, type ModelFailure, type ModelProvider, type ModelReply, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
+import { err, ok, type Caller, type ModelAnswer, type ModelAnswerImpl, type ModelChoice, type ModelEntry, type ModelFailure, type ModelProvider, type ModelReply, type ModelSettings, type NetError, type NetHttpHeader, type Result } from "@ossys/abi";
 import type { NetPort } from "@ossys/kernel";
 import type { Tunnel } from "./net-tunnel.ts";
 import { parseIp, type Endpoint, type StreamConn, type StreamEvents, type Transport } from "./net-types.ts";
@@ -42,7 +45,12 @@ export interface Store {
   load(): Promise<Kept | null>; save(k: Kept | null): Promise<void>;
   /** What the user changed of CHOICES (undefined: nothing), as it was found. */
   loadChoices(): Promise<unknown>; saveChoices(c: Record<string, boolean> | null): Promise<void>;
+  /** The record: its lines below `before`, the newest first; one added, and those numbered up to `gone` let go. */
+  lines(before: number, most: number): Promise<ModelEntry[]>; add(line: ModelEntry, gone: number): Promise<void>;
 }
+/** How many lines of the record are kept, how many are given at once, and how long a line's two parts may be. */
+export const RECORD_MOST = 4000;
+const RECORD_GIVEN = 200, WHAT_MOST = 1200, SENT_MOST = 200;
 const NOTHING: Kept = { provider: "none", address: "", model: "", dailyLimit: 0, key: null };
 
 /** What Angus may do (ADR 0171): each choice as it is shipped, and what it counts as where what the user chose cannot be read. */
@@ -61,7 +69,34 @@ export const browserStore: Store = {
   save: (k) => put("model", k),
   loadChoices: () => find("choices"),
   saveChoices: (c) => put("choices", c),
+  lines: (before, most) => (typeof indexedDB === "undefined" ? unkept.lines(before, most) : some(before, most)),
+  add: async (line, gone) => {
+    if (typeof indexedDB === "undefined") return unkept.add(line, gone);
+    // (Both in one transaction: a clearing is the line that says so, and the others gone, or neither.)
+    await inStore("readwrite", (s) => { if (gone > 0) s.delete(IDBKeyRange.bound(nameOf(0), nameOf(gone))); return s.put(line, nameOf(line.number)); }, true);
+  },
 };
+/** The record in memory alone: Node's, and the tests'. */
+export function memoryRecord(): Pick<Store, "lines" | "add"> {
+  let all: ModelEntry[] = [];
+  return {
+    lines: async (before, most) => all.filter((l) => l.number < before).slice(-most).reverse(),
+    add: async (line, gone) => { all = [...all.filter((l) => l.number > gone), line]; },
+  };
+}
+const unkept = memoryRecord();
+const nameOf = (n: number) => `record:${String(n).padStart(10, "0")}`;
+/** The record's lines below a number, from the newest. (The database is not made by being looked in: `find`.) */
+async function some(before: number, most: number): Promise<ModelEntry[]> {
+  if (!((await indexedDB.databases?.()) ?? [{ name: KEPT_DB }]).some((d) => d.name === KEPT_DB)) return [];
+  const found: ModelEntry[] = [];
+  await inStore("readonly", (s) => {
+    const r = s.openCursor(IDBKeyRange.bound(nameOf(0), nameOf(before), false, true), "prev");
+    r.addEventListener("success", () => { if (r.result) { found.push(r.result.value as ModelEntry); if (found.length < most) r.result.continue(); } });
+    return r;
+  }, true);
+  return found;
+}
 async function find(name: string): Promise<unknown> {
   // (Not made by being looked in: that it is there is what Log out goes by, to say that it forgets a key.)
   if (typeof indexedDB === "undefined" || !((await indexedDB.databases?.()) ?? [{ name: KEPT_DB }]).some((d) => d.name === KEPT_DB)) return undefined;
@@ -75,13 +110,19 @@ async function put(name: string, value: unknown): Promise<void> {
   if (await inStore("readonly", (s) => s.count())) return;
   await new Promise<void>((done, fail) => { const r = indexedDB.deleteDatabase(KEPT_DB); r.onsuccess = r.onblocked = () => done(); r.onerror = () => fail(r.error); });
 }
-function inStore<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+/** `whole`: answered once the transaction is over (and, where it writes, what it wrote is on the disc), not the request. */
+function inStore<T>(mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>, whole = false): Promise<T> {
   return new Promise((done, fail) => {
     const open = indexedDB.open(KEPT_DB, 1);
     open.onupgradeneeded = () => open.result.createObjectStore("kept");
     open.onerror = () => fail(open.error);
     open.onsuccess = () => {
-      const db = open.result, r = act(db.transaction("kept", mode).objectStore("kept"));
+      const db = open.result, t = db.transaction("kept", mode, whole ? { durability: "strict" } : undefined), r = act(t.objectStore("kept"));
+      if (whole) {
+        t.oncomplete = () => { done(r.result); db.close(); };
+        t.onabort = () => { fail(t.error); db.close(); };
+        return;
+      }
       r.onsuccess = () => { done(r.result); db.close(); };
       r.onerror = () => { fail(r.error); db.close(); };
     };
@@ -271,7 +312,8 @@ export interface ModelNet {
   resolve(name: string, family: number): Promise<Result<Uint8Array[], NetError>>;
 }
 
-export function control(net: ModelNet, port: NetPort | undefined, log: (m: string) => void, store: Store = browserStore) {
+/** `sure`: has the page ask the user whether the record is to be cleared (an error, in words, where it cannot). */
+export function control(net: ModelNet, port: NetPort | undefined, log: (m: string) => void, store: Store = browserStore, sure: (caller: Caller) => Promise<Result<boolean, string>> = async () => err("There is no screen to ask on.")) {
   let held: Promise<Kept | "unreadable"> | null = null;
   const kept = () => (held ??= store.load().then((k) => k ?? NOTHING, () => "unreadable" as const));
   const keep = async (k: Kept | null) => { await store.save(k); held = Promise.resolve(k ?? NOTHING); };
@@ -374,6 +416,22 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
       return { name, on: readable && typeof v === "boolean" ? v : c.safe };
     });
   };
+  // The record. One line at a time, each with the number after the last's.
+  const UNKEPT = "This browser would not keep the record (its storage may be full or turned off).";
+  let last: number | null = null, turn: Promise<unknown> = Promise.resolve();
+  const add = (answer: string, what: string, sent: string, clear = false): Promise<Result<void, string>> => {
+    const done = turn.then(async () => {
+      try {
+        last ??= (await store.lines(2 ** 32 - 1, 1))[0]?.number ?? 0;
+        const number = last + 1;
+        await store.add({ number, at: Math.floor(Date.now() / 1000), answer, what: what.slice(0, WHAT_MOST).toWellFormed(), sent: sent.slice(0, SENT_MOST).toWellFormed() }, clear ? last : number - RECORD_MOST);
+        last = number;
+        return ok(undefined);
+      } catch { last = null; return err(UNKEPT); }
+    });
+    turn = done;
+    return done;
+  };
   const asking = (k: Kept) => (k.provider === "anthropic" ? "/messages" : "/chat/completions");
   return {
     status,
@@ -410,6 +468,18 @@ export function control(net: ModelNet, port: NetPort | undefined, log: (m: strin
       const to = all.length ? Object.fromEntries(all.map((c) => [c.name, c.on])) : null;
       try { await store.saveChoices(to); changed = { to }; } catch { return err("This browser would not keep it (its storage may be full or turned off)."); }
       return ok(undefined);
+    },
+    // (The module's own word is not the caller's to use.)
+    note: async (answer: string, what: string, sent: string) => (/^[a-z]{1,12}$/.test(answer) && answer !== "cleared" ? add(answer, what, sent) : err("That is not a word of the record's.")),
+    async recorded(before: number, most: number): Promise<Result<ModelEntry[], string>> {
+      await turn;
+      try { return ok(most ? await store.lines(before || 2 ** 32 - 1, Math.min(most, RECORD_GIVEN)) : []); } catch { return err("The record could not be read."); }
+    },
+    async clearRecord(caller: Caller): Promise<Result<boolean, string>> {
+      const said = await sure(caller);
+      if (!said.ok || !said.value) return said;
+      const done = await add("cleared", "The record was cleared", "", true);
+      return done.ok ? ok(true) : done;
     },
     models: (caller: Caller) => request("GET", (k) => (k.provider === "anthropic" ? "/models?limit=1000" : "/models"), () => new Uint8Array(0), caller),
     test: (caller: Caller) => request("POST", asking, (k) => utf8.encode(JSON.stringify({ model: k.model, messages: [{ role: "user", content: "Say OK." }], ...(k.provider === "anthropic" ? { max_tokens: 64 } : {}), ...(k.provider === "openai" ? { store: false } : {}) })), caller),

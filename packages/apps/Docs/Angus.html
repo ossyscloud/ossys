@@ -59,6 +59,8 @@ delete the conversation.</p>
 <li><b>Look at your windows</b>: their titles, kinds and workspaces, and the names of the programs running. Never what is in a window.</li>
 <li><b>Arrange them</b>: bring to the front, iconise, restore, move to another workspace, or show another workspace. <b>Undo
 arrangement</b>, under the answer, puts them back.</li>
+<li><b>Put two, three or four windows side by side</b>, or one above the other, in halves and quarters of the desktop. Angus's own window stays in front. On a phone each
+window fills the screen, so this cannot be done there.</li>
 <li><b>Open an application</b>, with nothing in it: Alarm, Apps, Browse, Chars, Clock, Configure, Draw, Edit, Find, Help, Images,
 Mechanism, Paint, Patience, Player, Puzzle, ResEd, SciCalc, Scrapyard, Scribble and WinEd.</li>
 <li><b>Open a document</b> for you to look at: plain text, pictures (png, jpg, gif, webp), sound (wav, mp3, ogg) and PDF, in OSSys's own
@@ -69,7 +71,16 @@ application</b>, a program in your own files, any other kind of file or a web ad
 file or a setting</a>, and <a href="#command"><b>running a command</b></a>. Anything else it may try is refused, and the
 conversation says so. It moves and opens
 windows only while you wait for its answer with its window in front and nothing written in the field, so that it does not take the
-keyboard from you. It does at most 20 things in one answer, and <b>Stop</b>, or Escape with nothing written in the field, ends them all.</p>
+keyboard from you. <b>Stop</b>, or Escape with nothing written in the field, ends everything.</p>
+<h2 id="plan">Longer requests</h2>
+<p>When what you ask takes several steps, Angus shows its plan first: a short list, ticked off as it goes, with the step it is at in bold. What it does is listed under each step.</p>
+<ul>
+<li><b>The plan allows nothing.</b> Each thing in it asks you as it would without one.</li>
+<li>A step is ticked (&#10003;) only if what was done in it worked. A cross (&#10007;) is a step that was refused or failed, with why. Angus then goes on with the steps that do not depend on it.</li>
+<li>However it ends, the list shows what was done and what was not, and is kept with the conversation.</li>
+<li>After 30 things OSSys asks whether Angus may go on, for 30 more at most.</li>
+<li>You can work in another window meanwhile. A notice tells you when a question waits for you, and when a longer task has ended. But Angus arranges and opens windows only while its own window has the keyboard.</li>
+</ul>
 <h2 id="change">Changing files and settings</h2>
 <p>Angus can make a text file in your home folder, change one, or add to the end of one, and change these settings: theme, zoom, backdrop, tabs, workspaces,
 volume, mute and the beep. The question shows every line that goes (-) and comes (+). If there is more than fits, scroll to the end; only then can you
@@ -107,8 +118,9 @@ without it, and As shipped puts them back. Angus cannot change them.</p>
 <p>A file or a web page's title can hold words meant to mislead a model. That is why Angus itself, not the model, decides what may be done.</p>
 <p><b>Titles are sent to the company whose model answers</b> each time Angus looks at your windows, and the conversation says so. To send none,
 untick <b>Angus may send the titles of your windows</b> in Configure &#9656; Angus &#9656; What it may do.</p>
-<p><b>Record of actions</b>, in the menu of Angus's icon, opens a list of everything done, refused or shown this month: names and sizes, no
-contents. It is a text file, one for each month.</p>
+<p><b>Record of actions</b>, in the menu of Angus's icon, opens a list of everything done, refused or shown, the newest first: names and sizes, no
+contents. Configure &#9656; Angus &#9656; What it may do has it too. It is kept in this browser, where no program can change it; the newest 4,000 lines are kept. <b>Clear the record...</b> empties it, once you
+have said yes to OSSys's own question, and leaves a line saying when. Logging out deletes it.</p>
 <p>The model inside OSSys only talks. So do some online models, by the way Angus asks them: it says so under the answer.</p>
 
 <h2 id="where">Where your words go</h2>

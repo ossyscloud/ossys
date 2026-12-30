@@ -39,7 +39,7 @@
 //
 // The language model Angus talks to (ossys:model, ADR 0170), its key and its requests, are net-model.ts, loaded at that
 // interface's first call and never before.
-import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type DesktopWimp, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result, type TunnelTunnelStatus } from "@ossys/abi";
+import { err, ok, NetReadiness, NetReceiveFlags, type Caller, type NetLocalImpl, type NetAddress, type NetDatagram, type NetError, type NetHttpBody, type NetHttpBodyImpl, type NetHttpRequest, type NetHttpResponse, type NetHttpUpload, type NetHttpUploadImpl, type DesktopConsent, type DesktopWimp, type KernelProcess, type SystemPersonalities, type NetHttpHeader, type NetSocketImpl, type NetSocketKind, type NetSocketOption, type NetStatus, type Result, type TunnelTunnelStatus } from "@ossys/abi";
 import type { ModuleDefinition, NetPort } from "@ossys/kernel";
 import { Browser, RELAY_NEEDED } from "./net-browser.ts";
 import { buildAnswer, parseQuery, RCODE, TYPE } from "./net-dns.ts";
@@ -1007,9 +1007,9 @@ function ownHost(u: URL): boolean {
 
 export default {
   manifest: {
-    // (The Wimp, optional, only to say that the tunnel's configuration was changed: looked up then, ADR 0030.)
-    title: "Net", version: "0.12.4", kind: "js", entry: "modules/net", isolation: "worker",
-    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.2.0", "ossys:model/asker@0.2.0"], grantOnly: ["ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.2.0", "ossys:model/asker@0.2.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36"],
+    // (The Wimp, optional, only to say that the tunnel's configuration was changed, and to ask before Angus's record is cleared: looked up then, ADR 0030.)
+    title: "Net", version: "0.13.0", kind: "js", entry: "modules/net", isolation: "worker",
+    exports: ["ossys:net/network@0.5.0", "ossys:net/local@0.5.0", "ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.3.0", "ossys:model/asker@0.3.0"], grantOnly: ["ossys:tunnel/tunnel@0.3.0", "ossys:model/keeper@0.3.0", "ossys:model/asker@0.3.0"], imports: ["ossys:kernel/process@0.2"], optional: ["ossys:system/personalities@0.2", "ossys:desktop/wimp@0.36", "ossys:desktop/consent@0.4"],
     commands: [{ name: "net", syntax: "*net", help: "Says what carries network traffic (the relay, the browser alone, or nothing), and why." }],
   },
   async init(ctx, args = "") {
@@ -1105,7 +1105,15 @@ export default {
     for (const program of ["/apps/!Configure", "/bin/tunnel", "/apps/Internet/!PIA"]) ctx.grant?.(program, "ossys:tunnel/tunnel@0.3");
     // Angus's model: its key set by Configure alone, asked by Angus alone (two interfaces: a grant goes by the name).
     let models: Promise<ReturnType<typeof import("./net-model.ts")["control"]>> | undefined;
-    const model = () => (models ??= import("./net-model.ts").then((m) => m.control(net, ctx.host.net, (line) => ctx.log(line))));
+    /** The page's own question before Angus's record is cleared (ADR 0175): asked by this module, so that no program can clear it alone. */
+    const clearing = async (caller: Caller): Promise<Result<boolean, string>> => {
+      const page = await (ctx.lookup("ossys:desktop/consent@0.4") as Promise<DesktopConsent>).catch(() => null);
+      const q = await page?.askAsync("clear-record", [], false);
+      if (!q?.ok) return err(q?.error ?? "There is no screen to ask on.");
+      const stop = caller.onInterrupt(() => void q.value.withdrawAsync().catch(() => {}));
+      try { return ok((await q.value.answerAsync()).yes); } catch { return err("The question could not be answered."); } finally { stop(); void q.value.dropAsync().catch(() => {}); }
+    };
+    const model = () => (models ??= import("./net-model.ts").then((m) => m.control(net, ctx.host.net, (line) => ctx.log(line), undefined, clearing)));
     ctx.grant?.("/apps/!Configure", "ossys:model/keeper@0.1");
     ctx.grant?.("/apps/Utilities/!Angus", "ossys:model/asker@0.1");
     const shut = await keepsTunnel() ? await (await control()).restore() : "";
@@ -1152,14 +1160,18 @@ export default {
           sessionKey: async () => (await control()).sessionKey(), setSession: async (c, caller) => (await control()).setSession(c, caller), endSession: async (caller) => (await control()).endSession(caller),
           session: async () => (await control()).session(), keepTicket: async (t) => (await control()).keepTicket(t), ticket: async () => (await control()).ticket(), setForward: async (p, caller) => (await control()).setForward(p, caller),
         },
-        "ossys:model/keeper@0.2.0": {
+        "ossys:model/keeper@0.3.0": {
           status: async () => (await model()).status(),
           set: async (provider, address, name, limit, key) => (await model()).set(provider, address, name, limit, key),
           forget: async () => (await model()).forget(),
           choices: async () => (await model()).choices(), setChoice: async (name, on) => (await model()).setChoice(name, on),
+          recorded: async (before, most) => (await model()).recorded(before, most), clearRecord: async (caller) => (await model()).clearRecord(caller),
           models: async (caller) => (await model()).models(caller), test: async (caller) => (await model()).test(caller),
         },
-        "ossys:model/asker@0.2.0": { status: async () => (await model()).status(), choices: async () => (await model()).choices(), ask: async (body, caller) => (await model()).ask(body, caller) },
+        "ossys:model/asker@0.3.0": {
+          status: async () => (await model()).status(), choices: async () => (await model()).choices(), ask: async (body, caller) => (await model()).ask(body, caller),
+          note: async (answer, what, sent) => (await model()).note(answer, what, sent), recorded: async (before, most) => (await model()).recorded(before, most), clearRecord: async (caller) => (await model()).clearRecord(caller),
+        },
         "ossys:net/network@0.5.0": {
           createSocket: async (ipv6, kind, caller) => {
             if (kind === "icmp" && !net.tunnel) {

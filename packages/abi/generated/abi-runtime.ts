@@ -13,7 +13,7 @@ const T_audio_output_status: TypeDesc = { k: "record", fields: [["state", T_audi
 const T_audio_output_latency: TypeDesc = { k: "record", fields: [["bufferedFrames", "u32"], ["latencyUs", "u32"]], name: "latency" };
 const T_audio_output_stream_info: TypeDesc = { k: "record", fields: [["sampleRate", "u32"], ["channels", "u8"], ["format", T_audio_output_sample_format], ["bufferBytes", "u32"], ["framesPlayed", "u64"], ["underruns", "u32"], ["peak", "f32"]], name: "stream-info" };
 const T_fs_cloud_cloud_status: TypeDesc = { k: "record", fields: [["provider", "string"], ["state", "string"], ["account", "string"], ["pending", "u32"], ["suggested", "string"], ["failed", { k: "list", t: "string" }], ["unsaved", "bool"]], name: "cloud-status" };
-const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free"], name: "kind" };
+const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record"], name: "kind" };
 const T_desktop_consent_detail: TypeDesc = { k: "record", fields: [["name", "string"], ["value", "string"]], name: "detail" };
 const T_desktop_consent_answer: TypeDesc = { k: "record", fields: [["yes", "bool"], ["also", "bool"]], name: "answer" };
 const T_desktop_wimp_error: TypeDesc = { k: "enum", cases: ["no-display", "invalid", "closed", "interrupted"], name: "error" };
@@ -99,7 +99,8 @@ const T_model_types_provider: TypeDesc = { k: "enum", cases: ["none", "openai", 
 const T_model_types_failure: TypeDesc = { k: "enum", cases: ["off", "no-key", "unreadable", "unreachable", "needs-helper", "redirected", "network-off", "too-large", "timed-out", "intr"], name: "failure" };
 const T_model_types_settings: TypeDesc = { k: "record", fields: [["provider", T_model_types_provider], ["address", "string"], ["model", "string"], ["hasKey", "bool"], ["dailyLimit", "u32"]], name: "settings" };
 const T_model_types_choice: TypeDesc = { k: "record", fields: [["name", "string"], ["on", "bool"]], name: "choice" };
-const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.2.0#answer" }]], name: "reply" };
+const T_model_types_entry: TypeDesc = { k: "record", fields: [["number", "u32"], ["at", "u32"], ["answer", "string"], ["what", "string"], ["sent", "string"]], name: "entry" };
+const T_model_types_reply: TypeDesc = { k: "record", fields: [["status", "u16"], ["retryAfter", "u32"], ["body", { k: "own", res: "ossys:model/types@0.3.0#answer" }]], name: "reply" };
 const T_net_network_error: TypeDesc = { k: "enum", cases: ["access", "again", "address-in-use", "address-not-available", "already", "connection-refused", "connection-reset", "connection-aborted", "host-unreachable", "in-progress", "intr", "invalid", "io", "is-connected", "message-size", "network-down", "network-unreachable", "no-name", "name-unavailable", "not-connected", "not-supported", "pipe", "timed-out", "too-many", "destination-required", "family-not-supported"], name: "error" };
 const T_net_network_socket_kind: TypeDesc = { k: "enum", cases: ["stream", "datagram", "icmp"], name: "socket-kind" };
 const T_net_network_address: TypeDesc = { k: "record", fields: [["ip", { k: "list", t: "u8" }], ["port", "u16"]], name: "address" };
@@ -147,6 +148,7 @@ const T_tunnel_tunnel_tunnel_config: TypeDesc = { k: "record", fields: [["privat
 const T_tunnel_tunnel_tunnel_status: TypeDesc = { k: "record", fields: [["state", "string"], ["endpoint", "string"], ["handshakeAgeMs", "s64"], ["sent", "u64"], ["received", "u64"], ["allowedIps", { k: "list", t: "string" }], ["dns", { k: "list", t: "string" }], ["message", "string"]], name: "tunnel-status" };
 const T_tunnel_tunnel_session_status: TypeDesc = { k: "record", fields: [["active", "bool"], ["aside", "string"], ["forward", "u16"], ["taken", "u32"]], name: "session-status" };
 const T_desktop_windows_window_info: TypeDesc = { k: "record", fields: [["id", "u32"], ["title", "string"], ["task", "string"], ["kind", "string"], ["sprite", "string"], ["workspace", "s32"], ["iconised", "bool"], ["focused", "bool"], ["group", "u32"], ["front", "bool"], ["x", "s32"], ["y", "s32"], ["width", "u32"], ["height", "u32"], ["z", "s32"]], name: "window-info" };
+const T_desktop_windows_room: TypeDesc = { k: "record", fields: [["width", "u32"], ["height", "u32"], ["phone", "bool"], ["seen", "bool"]], name: "room" };
 export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
   "ossys:audio/output@0.1.0": {
     id: "ossys:audio/output@0.1.0",
@@ -191,13 +193,13 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.3.0": {
-    id: "ossys:desktop/consent@0.3.0",
+  "ossys:desktop/consent@0.4.0": {
+    id: "ossys:desktop/consent@0.4.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.3.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.4.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.3.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.4.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
@@ -555,34 +557,39 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:model/types@0.2.0": {
-    id: "ossys:model/types@0.2.0",
+  "ossys:model/types@0.3.0": {
+    id: "ossys:model/types@0.3.0",
     funcs: [],
     resources: {
-      "answer": { key: "ossys:model/types@0.2.0#answer", methods: [
+      "answer": { key: "ossys:model/types@0.3.0#answer", methods: [
         { name: "read", js: "read", params: ["u32"], result: { k: "result", ok: { k: "list", t: "u8" }, err: T_model_types_failure }, names: ["len"] },
       ] },
     },
   },
-  "ossys:model/keeper@0.2.0": {
-    id: "ossys:model/keeper@0.2.0",
+  "ossys:model/keeper@0.3.0": {
+    id: "ossys:model/keeper@0.3.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "set", js: "set", params: [T_model_types_provider, "string", "string", "u32", { k: "list", t: "u8" }], result: { k: "result", ok: null, err: "string" }, names: ["provider", "address", "model", "daily-limit", "key"] },
       { name: "forget", js: "forget", params: [], result: null, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
       { name: "set-choice", js: "setChoice", params: ["string", "bool"], result: { k: "result", ok: null, err: "string" }, names: ["name", "on"] },
+      { name: "recorded", js: "recorded", params: ["u32", "u32"], result: { k: "result", ok: { k: "list", t: T_model_types_entry }, err: "string" }, names: ["before", "most"] },
+      { name: "clear-record", js: "clearRecord", params: [], result: { k: "result", ok: "bool", err: "string" }, names: [] },
       { name: "models", js: "models", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
       { name: "test", js: "test", params: [], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: [] },
     ],
     resources: {
     },
   },
-  "ossys:model/asker@0.2.0": {
-    id: "ossys:model/asker@0.2.0",
+  "ossys:model/asker@0.3.0": {
+    id: "ossys:model/asker@0.3.0",
     funcs: [
       { name: "status", js: "status", params: [], result: T_model_types_settings, names: [] },
       { name: "choices", js: "choices", params: [], result: { k: "list", t: T_model_types_choice }, names: [] },
+      { name: "note", js: "note", params: ["string", "string", "string"], result: { k: "result", ok: null, err: "string" }, names: ["answer", "what", "sent"] },
+      { name: "recorded", js: "recorded", params: ["u32", "u32"], result: { k: "result", ok: { k: "list", t: T_model_types_entry }, err: "string" }, names: ["before", "most"] },
+      { name: "clear-record", js: "clearRecord", params: [], result: { k: "result", ok: "bool", err: "string" }, names: [] },
       { name: "ask", js: "ask", params: [{ k: "list", t: "u8" }], result: { k: "result", ok: T_model_types_reply, err: T_model_types_failure }, names: ["body"] },
     ],
     resources: {
@@ -821,24 +828,26 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/windows@0.1.0": {
-    id: "ossys:desktop/windows@0.1.0",
+  "ossys:desktop/windows@0.2.0": {
+    id: "ossys:desktop/windows@0.2.0",
     funcs: [
       { name: "list", js: "list", params: [], result: { k: "list", t: T_desktop_windows_window_info }, names: [] },
-      { name: "watch", js: "watch", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/windows@0.1.0#watch" }, err: T_desktop_wimp_error }, names: [] },
-      { name: "present-iconised", js: "presentIconised", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/windows@0.1.0#presenter" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "watch", js: "watch", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/windows@0.2.0#watch" }, err: T_desktop_wimp_error }, names: [] },
+      { name: "present-iconised", js: "presentIconised", params: [], result: { k: "result", ok: { k: "own", res: "ossys:desktop/windows@0.2.0#presenter" }, err: T_desktop_wimp_error }, names: [] },
       { name: "raise", js: "raise", params: ["u32"], result: "bool", names: ["id"] },
       { name: "iconise", js: "iconise", params: ["u32"], result: "bool", names: ["id"] },
       { name: "restore", js: "restore", params: ["u32"], result: "bool", names: ["id"] },
       { name: "close", js: "close", params: ["u32"], result: "bool", names: ["id"] },
       { name: "move-to-workspace", js: "moveToWorkspace", params: ["u32", "s32"], result: "bool", names: ["id", "workspace"] },
+      { name: "place", js: "place", params: ["u32", "s32", "s32", "u32", "u32"], result: "bool", names: ["id", "x", "y", "width", "height"] },
+      { name: "room", js: "room", params: [], result: { k: "result", ok: T_desktop_windows_room, err: T_desktop_wimp_error }, names: [] },
       { name: "workspace", js: "workspace", params: [], result: "u32", names: [] },
       { name: "workspace-count", js: "workspaceCount", params: [], result: "u32", names: [] },
       { name: "switch-workspace", js: "switchWorkspace", params: ["u32"], result: "bool", names: ["workspace"] },
     ],
     resources: {
-      "watch": { key: "ossys:desktop/windows@0.1.0#watch", methods: [] },
-      "presenter": { key: "ossys:desktop/windows@0.1.0#presenter", methods: [] },
+      "watch": { key: "ossys:desktop/windows@0.2.0#watch", methods: [] },
+      "presenter": { key: "ossys:desktop/windows@0.2.0#presenter", methods: [] },
     },
   },
 };

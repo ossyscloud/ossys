@@ -25,7 +25,7 @@ many there are).
 import ossys
 
 __all__ = ["list", "watch", "present_iconised", "raise_window", "iconise", "restore", "close", "move_to_workspace",
-           "workspace", "workspace_count", "switch_workspace"]
+           "place", "room", "workspace", "workspace_count", "switch_workspace"]
 
 INTERFACE = "ossys:desktop/windows@0.1"
 _service = None
@@ -85,6 +85,17 @@ def close(window_id):
 def move_to_workspace(window_id, workspace):
     """Moves a window's frame, with its tabs, to a workspace (from 0; -1: every workspace)."""
     return _windows().move_to_workspace(window_id, workspace)
+
+
+def place(window_id, x, y, width, height):
+    """Gives a window's frame a place and size, above the others, without the keyboard (0.2)."""
+    return _windows().place(window_id, x, y, width, height)
+
+
+def room():
+    """The room windows have, as the page has it now: a dict of width, height, phone (each window fills it) and seen
+    (the page is in view) (0.2)."""
+    return _windows().room()
 
 
 def workspace():

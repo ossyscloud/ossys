@@ -2,7 +2,7 @@
 // each, and a queue of events per owner. The screen (the page) draws them and does the moving,
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
-import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopRoom, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
@@ -87,11 +87,11 @@ const REDUCED_MOTION = "desktop.reduced-motion";
  */
 const STARTING_MOST_MS = 30_000;
 /** The interface for the window list, which a process looks up only if granted it. */
-const WINDOWS_ID = "ossys:desktop/windows@0.1.0";
+const WINDOWS_ID = "ossys:desktop/windows@0.2.0";
 /** Ending the session: also granted, not for every process. */
 const SESSION_ID = "ossys:desktop/session@0.6.0";
 /** The page's question, for !Angus alone (ADR 0171). */
-const CONSENT_ID = "ossys:desktop/consent@0.3.0";
+const CONSENT_ID = "ossys:desktop/consent@0.4.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
 /** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
 const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
@@ -162,7 +162,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.55.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.56.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.44.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -179,6 +179,9 @@ export default {
     ctx.grant?.("/apps/Utilities/!Angus", "ossys:desktop/consent@0.3");
     /** The question being asked, if any: one at a time. */
     let asked: { id: number; end(yes: boolean, also: boolean): void } | null = null, askedId = 0;
+    /** Who waits for the page to say what room there is (windows.wit, `room`), by the number each asked with. */
+    const roomHeard = new Map<number, (room: DesktopRoom) => void>();
+    let roomAsked = 0;
     const terminals = terminalsOf(ctx.host);
     const fs = await ctx.lookup("ossys:fs/fileswitch@0.3");
     let nextId = 1;
@@ -1065,6 +1068,7 @@ export default {
         // (What the user did, counted: a checkpoint is made only if this has moved since the last.)
         if (!QUIET_EVENTS.has(e.type)) activity++;
         if (e.type === "consent-answer") { if (asked?.id === e.id) asked.end(e.yes, e.also); return; }
+        if (e.type === "window-room") { roomHeard.get(e.ask)?.(e); return; }
         if (e.type === "field-pasted") { const pasted = windows.get(e.id)?.pasted; if (e.pasted) pasted?.add(e.name); else pasted?.delete(e.name); return; }
         if (e.type === "bar-edit") {
           for (const editor of barEditors) post(editor.owner, event("bar-edit", 0, { text: e.layout }));
@@ -2928,7 +2932,8 @@ export default {
             const mine = { id, end(yes: boolean, also: boolean) { if (asked === mine) asked = null; settle({ yes, also }); } };
             asked = mine;
             const withdraw = () => { if (asked !== mine) return; screen({ type: "consent-withdraw", id }); mine.end(false, false); };
-            const task = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.name ?? "" : caller.name;
+            // ("": a module of the system's, whose question the page asks as its own.)
+            const task = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.name || "a program" : "";
             screen({ type: "consent-ask", id, task, kind, details: details.map((d) => [d.name, d.value]), also, keyboard: [...windows.values()].some((w) => w.focused && w.open && w.owner === who(caller)) });
             return ok({ answer: () => answered, withdraw, drop: withdraw });
           },
@@ -2966,6 +2971,21 @@ export default {
             if (!display || !win?.listed || to < -1 || to >= workspaces()) return false;
             display.send({ type: "window-workspace", id, workspace: to });
             return true;
+          },
+          place(id, x, y, width, height) {
+            if (!display || !windows.get(id)?.listed) return false;
+            screen({ type: "window-place", id, x, y, width, height });
+            return true;
+          },
+          room: () => {
+            if (!display) return err("no-display");
+            const ask = ++roomAsked;
+            return new Promise((done) => {
+              const end = (r: Result<DesktopRoom, "no-display">) => { roomHeard.delete(ask); clearTimeout(late); done(r); };
+              const late = setTimeout(() => end(err("no-display")), 2000);
+              roomHeard.set(ask, ({ width, height, phone, seen }) => end(ok({ width, height, phone, seen })));
+              screen({ type: "window-room", ask });
+            });
           },
           workspace: () => workspace,
           workspaceCount: () => workspaces(),

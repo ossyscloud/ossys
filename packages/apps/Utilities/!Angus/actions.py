@@ -11,9 +11,9 @@ is refused whatever was chosen, and whatever the user would answer.
   Actions                  the model's tools, for one answer: `tools`, `do`, and `done`, the line for each one
   Desk                     what they act on: the window list, the Filer's table of types, starting a program
   Allowed                  the folders whose files the user has let be read for a while
-  Record                   the record of actions: a line for each, done or refused, in HOME/record/<month>.txt
 
-What is changed (files, settings) and how it is put back is changes.py's.
+What is changed (files, settings) and how it is put back is changes.py's; the plan of a longer request is plan.py's; and the
+record, a line for each action, done or refused, is record.py's, kept where no program can change it.
 
 Never used here, whatever is asked: type-text, the clipboard, the Filer's double-click, a shell.
 """
@@ -32,12 +32,14 @@ import time
 import anguslib as a
 import changes
 import commands
+import plan
 
 SHOWN_MOST = 40_000         # characters of files sent with one message
 INSIDE_MOST = 9_000         # the same for the model inside OSSys, which holds 4,096 tokens in all
 READ_MOST = 256 * 1024      # bytes of a file that are looked at
 FILES_MOST = 5              # files with one message
-ACTIONS_MOST = 20           # actions in one answer
+ACTIONS_MOST = 30           # actions in one answer, and again each time the user says that it may go on
+PLANNING_MOST = 40          # calls that only make or mark a plan: after these, each counts as an action
 NOT_ONE = "Angus has no such action."
 
 
@@ -316,6 +318,15 @@ class Desk:
             return windows.move_to_workspace(window, workspace)
         return {"iconise": windows.iconise, "restore": windows.restore, "bring_to_front": windows.raise_window}[what](window)
 
+    def room(self):
+        """{"width", "height", "phone", "seen"}: the page's word, as it is now."""
+        from ossys import windows
+        return windows.room()
+
+    def place(self, window, x, y, width, height):
+        from ossys import windows
+        return windows.place(window, x, y, width, height)
+
     def programs(self):
         """The names of the programs running, and nothing else of them: a command line may hold a password."""
         import ossys
@@ -367,41 +378,31 @@ class Desk:
             pass
 
 
-class Record:
-    """The record of actions: plain text, a file a month, a line each. No file's contents, nor any window's title, is in it."""
-
-    def __init__(self, where=None):
-        self.where = where or os.path.join(a.HOME, "record")
-
-    def path(self):
-        return os.path.join(self.where, time.strftime("%Y-%m.txt"))
-
-    def write(self, answer, what, sent=""):
-        """`answer`: "free" (not asked), "allowed" (by a folder's allowance), "yes" or "no" (the user's), "back" (put back), "refused", "shown" or "failed". Raises OSError if it could not be written."""
-        a.folder(a.HOME)
-        a.folder(self.where)
-        fd = os.open(self.path(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with open(fd, "w", encoding="utf-8", errors="replace") as f:
-            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {answer:<8} {what}{'  ' if sent else ''}{sent}\n")
-
-
 # ---- The model's tools ----
 
 ARRANGE = ("bring_to_front", "iconise", "restore", "move_to_workspace", "show_workspace")
 TAKES_KEYS = ("bring_to_front", "restore")
+# Where two, three and four windows are placed: each a part of the desktop (left, top, width, height, in halves), and its words.
+LEFT, RIGHT, TOP, BOTTOM = (0, 0, 1, 2, "in the left half"), (1, 0, 1, 2, "in the right half"), (0, 0, 2, 1, "in the top half"), (0, 1, 2, 1, "in the bottom half")
+QUARTERS = [(0, 0, 1, 1, "in the top left quarter"), (1, 0, 1, 1, "in the top right quarter"), (0, 1, 1, 1, "in the bottom left quarter"), (1, 1, 1, 1, "in the bottom right quarter")]
+LAYOUTS = {"side_by_side": {2: [LEFT, RIGHT], 3: [LEFT, QUARTERS[1], QUARTERS[3]], 4: QUARTERS},
+           "one_above_other": {2: [TOP, BOTTOM], 3: [TOP, QUARTERS[2], QUARTERS[3]], 4: QUARTERS}}
+LEAST = (240, 160)      # pixels a part must have for a window to be of use in it
 NUMBER = {"type": "integer"}
 # Each tool, in words: what it was to do, for the user's line when it is not done.
-WORDS = {"list_windows": "look at the windows", "arrange_windows": "arrange windows", "close_window": "close a window", "read_file": "read a file",
+WORDS = {"list_windows": "look at the windows", "arrange_windows": "arrange windows", "place_windows": "place windows side by side", "close_window": "close a window", "read_file": "read a file",
          "list_folder": "look in a folder", "open_application": "open an application", "open_document": "open a document", "show_folder": "show a folder",
          "open_address": "open a web address", "write_file": "write a file", "edit_file": "change a file", "change_setting": "change a setting", "run_command": "run a command"}
+ARRANGES = ("arrange_windows", "place_windows")
 WRITES = ("write_file", "edit_file")
+PLANS = ("make_plan", "mark_step")     # (they do nothing but show the user a list)
 
 
 def ask_page(kind, details, also=False):
     """The page's question (ossys:desktop/consent), whose words are the page's own. Its handle: `answer` waits for the user.
     `also`: the box may have its tick (that a folder's other files may be read too)."""
     import ossys
-    return ossys.lookup("ossys:desktop/consent@0.3").ask(kind, [{"name": k, "value": v} for k, v in details.items()], also)
+    return ossys.lookup("ossys:desktop/consent@0.4").ask(kind, [{"name": k, "value": v} for k, v in details.items()], also)
 
 
 class Allowed:
@@ -450,13 +451,16 @@ class Actions:
     `choices()` what the user chose in Configure, by name; `stopped()` whether the user has pressed Stop; `to`: who
     answers; `ask`: ask_page; `kept`: changes.Kept; `allowed_in`: this conversation's Allowed; `seen`: the files the model has been
     given in it, each with whether only its beginning was. `done`: a dictionary for each action, {"line", "asked", "sent"}: what the user reads, what
-    the model asked for, and exactly what it was answered."""
+    the model asked for, and exactly what it was answered (and "step", that of the plan it was done in). `changed()` is called when there is
+    something new to show, `waiting()` when the user has been asked something."""
 
-    def __init__(self, desk, record, mine, choices, stopped, to="", ask=ask_page, kept=None, allowed_in=None, seen=None):
+    def __init__(self, desk, record, mine, choices, stopped, to="", ask=ask_page, kept=None, allowed_in=None, seen=None, changed=lambda: None, waiting=lambda: None):
         self.desk, self.record, self.mine, self.choices, self.stopped, self.to, self.ask = desk, record, mine, choices, stopped, to or "the model's provider", ask
         self.done, self.count, self.told, self.opened, self.raised, self.before = [], 0, set(), set(), set(), None
         self.kept, self.allowed_in, self.seen = kept or changes.Kept(), allowed_in or Allowed(), dict(seen or {})
         self.room, self.question, self.refused, self.noes = SHOWN_MOST, None, set(), 0
+        self.changed, self.waiting = changed, waiting
+        self.plan, self.planned, self.most, self.enough, self.placed = plan.Plan(), 0, ACTIONS_MOST, False, set()
 
     def applications(self):
         """Every application of OSSys, by name."""
@@ -480,9 +484,13 @@ class Actions:
         return [
             ("list_windows", "Lists the windows on the user's desktop, front first, and the names of the programs running. It gives no window's contents.", takes()),
             ("arrange_windows", "Arranges windows, in one call for all of them: brings to the front (the last one brought ends on top), iconises, restores, moves one to "
-                                "another workspace, or shows another workspace. It cannot place, size or close a window. Call list_windows first, and this before opening "
+                                "another workspace, or shows another workspace. To put windows side by side use place_windows. Call list_windows first, and this before opening "
                                 "anything: once a window has been brought to the front the keyboard is the user's, and no more is arranged.",
              takes(steps={"type": "array", "items": step, "description": "What to do, in order."})),
+            ("place_windows", "Puts two, three or four windows side by side, filling the user's desktop: halves for two, a half and two quarters for three, quarters for four. "
+                              "Call list_windows first.",
+             takes(windows={"type": "array", "items": NUMBER, "description": "The windows' numbers, from list_windows: the first goes on the left, or on top."},
+                   layout={"type": "string", "enum": list(LAYOUTS)})),
             ("close_window", "Closes one window. The user is asked. Call list_windows first.", takes(window={**NUMBER, "description": "The window's number, from list_windows."})),
             ("read_file", "Reads a text file of the user's. The user is asked, so only ask for a file that the user's request needs.", takes(path=path)),
             ("list_folder", "Gives the names in a folder of the user's. The user is asked.", takes(path=path)),
@@ -503,6 +511,11 @@ class Actions:
                             "Python, git), one folder of the user's, no network and no window. It has five minutes and no input. A program needing more than that cannot be run.",
              takes(command={"type": "string"}, folder={"type": "string", "description": "The whole path of the one folder it is given, where it starts: the smallest that will do, below /home. Empty: none, only a scratch folder of its own."},
                    changes={"type": "boolean", "description": "Whether it is to change anything in that folder. If not, it cannot."})),
+            ("make_plan", f"Shows the user your plan, as a short list that is ticked off. Only for a request that takes three or more actions, and before the first of them. It allows nothing: "
+                          "each action asks as it would. Calling it again changes the steps not yet begun.",
+             takes(steps={"type": "array", "items": {"type": "string"}, "description": f"2 to {plan.STEPS_MOST} steps, each a few words in the user's language."})),
+            ("mark_step", "Marks a step of your plan: now, as you begin it; done, once it is; not_done, if it could not be. If a step fails or is refused, go on with those that do not depend on it.",
+             takes(step={**NUMBER, "description": "The step, counted from 1."}, state={"type": "string", "enum": ["now", "done", "not_done"]})),
         ]
 
     def sending(self, who):
@@ -511,8 +524,8 @@ class Actions:
             d.setdefault("to", who)
 
     def over(self):
-        """Why no more is to be done in this answer: "actions" (as many as may be), "refusals" (two in a row), or ""."""
-        return "refusals" if self.noes >= 2 else "actions" if self.count >= ACTIONS_MOST else ""
+        """Why no more is to be done in this answer: "actions" (as many as may be, and the user has not said to go on), "refusals" (two in a row), or ""."""
+        return "refusals" if self.noes >= 2 else "actions" if self.enough else ""
 
     def withdraw(self):
         """Takes away the question on the screen, if there is one: its answer is then no. (Called by the window's thread, at Stop.)"""
@@ -523,9 +536,29 @@ class Actions:
             except Exception:  # (answered, or gone, at that moment)
                 pass
 
+    def spend(self, name, args):
+        """Counts an action: an arrangement as one for each of its steps or windows. At the limit the user is asked whether it may go on for as
+        many again, which allows none of them. Raises Refused."""
+        listed = args.get({"arrange_windows": "steps", "place_windows": "windows"}.get(name, "")) if isinstance(args, dict) else None
+        n = max(1, len(listed)) if isinstance(listed, list) else 1
+        if n > ACTIONS_MOST:
+            self.count += 1
+            raise Refused(f"That is more than {ACTIONS_MOST} actions at once.")
+        if self.count + n > self.most:
+            self.enough = True      # (also where nobody can be asked)
+            if not self.say("go-on", {"done": str(self.count)})[0]:
+                raise Refused("Stopped by the user." if self.stopped() else f"You said that Angus is not to go on after {self.count} actions.")
+            self.most, self.room = self.count + ACTIONS_MOST, max(self.room, SHOWN_MOST)
+            self.write("yes", f"to go on after {self.count} actions")
+            self.enough = False
+        self.count += n
+
     def do(self, name, given):
         """Does what a model asked for, or does not: (what it is told, whether that is a refusal). Never raises. `given`: its arguments, as JSON text."""
         name, given = str(name), str(given)
+        if name in PLANS and self.planned < PLANNING_MOST and not self.stopped() and not self.over():
+            self.planned += 1
+            return self.planning(name, given)
         asked, wrote = f"{a.one_line(clean(name), 60)} {a.one_line(json.dumps(clean(given), ensure_ascii=False)[1:-1], 300)}", "refused"
         # (What a file is to hold is in the conversation, and not in the record.)
         noted = f"{name}, {len(given):,} characters" if name in WRITES else asked
@@ -533,20 +566,20 @@ class Actions:
             if self.stopped():
                 raise Refused("Stopped by the user.")
             if why := self.over():
-                raise Refused("The user said no twice." if why == "refusals" else f"Angus does at most {ACTIONS_MOST} actions in one answer.")
-            self.count += 1
-            act = getattr(self, name) if name in WORDS else None
-            if act is None:
-                raise Refused(NOT_ONE)
+                raise Refused("The user said no twice." if why == "refusals" else "The user has not said that Angus may go on.")
             try:
                 args = json.loads(given or "{}")
             except (ValueError, RecursionError):
-                raise Refused("What the model asked for could not be read.") from None
+                args = None
+            self.spend(name, args)
+            act = getattr(self, name) if name in WORDS else None
+            if act is None:
+                raise Refused(NOT_ONE)
             if not isinstance(args, dict) or len(given) > 20_000:
                 raise Refused("What the model asked for could not be read.")
             if name in WRITES and isinstance(args.get("path"), str):
                 noted = f"{name} {json.dumps(a.one_line(clean(args['path']), 1000), ensure_ascii=False)}, {len(given):,} characters"
-            step, counted = act(args), self.count
+            step = act(args)
             said = self.asks(step.row)
             free = "free"
             if said and step.folder and self.allowed_in.covers(step.folder):
@@ -557,11 +590,10 @@ class Actions:
                     wrote = "no"
                     raise Refused("Stopped by the user." if self.stopped() else "You said no.")
                 # (The user may have taken their time: all is looked at again, and it must still be what they were asked about.)
-                self.count -= len(args["steps"]) - 1 if name == "arrange_windows" else 0
                 again = act(args)
                 if (again.kind, again.details) != (step.kind, step.details):
                     raise Refused("It changed while you were being asked, so it was not done.")
-                step, self.count = again, counted
+                step = again
             elif step.keys:
                 self.keyboard(opened=step.keys == "opened")
             self.write("yes" if said else free, noted, f"{len(step.sent):,} characters given to the model" if step.sent else "")
@@ -578,6 +610,7 @@ class Actions:
             more = dict(more or {})
             step.line, step.sent = more.pop("line", step.line), more.pop("sent", step.sent)     # (a command's are known only now)
             self.done.append({"line": step.line + (" (you said yes)" if said else " (you allowed this folder)" if free == "allowed" else ""), "asked": asked, "sent": step.sent, **({"sends": True} if step.sends else {}), **more})
+            self.acted("")
             return step.sent, False
         except Refused as e:
             why = str(e)
@@ -588,8 +621,38 @@ class Actions:
         except Refused:
             pass
         # (Some of an arrangement may have been done before it failed: that too can be undone.)
-        self.done.append({"line": f"Not done: {self.words(name)}. {why}", "asked": asked, "sent": why, **({"undo": True} if self.before and name == "arrange_windows" else {})})
+        self.done.append({"line": f"Not done: {self.words(name)}. {why}", "asked": asked, "sent": why, **({"undo": True} if self.before and name in ARRANGES else {})})
+        self.acted(why)
         return why.replace("You said no", "The user said no"), True
+
+    def acted(self, why):
+        """What was last done is noted with the plan's step, if there is a plan."""
+        if (step := self.plan.acted(why)) is not None:
+            self.done[-1]["step"] = step
+        self.changed()
+
+    def planning(self, name, given):
+        """make_plan and mark_step: they change a list the user sees, and nothing else."""
+        try:
+            args = json.loads(given or "{}")
+            if not isinstance(args, dict) or len(given) > 20_000:
+                raise Refused("What the model asked for could not be read.")
+            if name == "make_plan":
+                self.only(args, "steps")
+                now = self.plan.make(args.get("steps"))
+                for d in self.done:
+                    if "step" in d:
+                        d["step"] = now[d["step"]]
+                said = "The user sees the plan. Mark each step as you begin it. The plan allows nothing: each action asks as it would."
+            else:
+                self.only(args, "step", "state")
+                said = self.plan.mark(args.get("step"), args.get("state"))
+        except Refused as e:
+            return str(e), True
+        except Exception:  # (odd arguments)
+            return "What the model asked for could not be read.", True
+        self.changed()
+        return said, False
 
     def asks(self, row):
         """Whether the user is asked first. What cannot be read counts as yes, and None is always asked about."""
@@ -603,24 +666,29 @@ class Actions:
         key = (step.kind, *step.details.items())
         if key in self.refused:
             raise Refused("You have said no to this already.")
-        try:
-            self.question = self.ask(step.kind, step.details, bool(step.folder and step.kind == "read-file" and step.folder.count("/") >= 2))
-            if self.stopped():
-                self.withdraw()
-            answer = self.question.answer()
-            yes = answer["yes"] is True
-        except Exception as e:  # (no screen, no such interface, another question open: then it is not done)
-            raise Refused(f"You could not be asked ({getattr(e, 'code', None) or type(e).__name__}), so it was not done.") from None
-        finally:
-            self.question = None
-        if yes and not self.stopped():
+        yes, also = self.say(step.kind, step.details, bool(step.folder and step.kind == "read-file" and step.folder.count("/") >= 2))
+        if yes:
             self.noes = 0
-            if answer.get("also") is True and step.folder and step.kind == "read-file":
+            if also and step.folder and step.kind == "read-file":
                 self.allowed_in.add(step.folder)
             return True
         self.noes += 1
         self.refused.add(key)
         return False
+
+    def say(self, kind, details, also=False):
+        """The page's question, and the user's answer: (yes, whether the box's tick was set). Raises Refused where it could not be asked."""
+        try:
+            self.waiting()
+            self.question = self.ask(kind, details, also)
+            if self.stopped():
+                self.withdraw()
+            answer = self.question.answer()
+            return answer["yes"] is True and not self.stopped(), answer.get("also") is True
+        except Exception as e:  # (no screen, no such interface, another question open: then it is not done)
+            raise Refused(f"You could not be asked ({getattr(e, 'code', None) or type(e).__name__}), so it was not done.") from None
+        finally:
+            self.question = None
 
     def write(self, *line):
         try:
@@ -684,9 +752,7 @@ class Actions:
         steps, now, (_, count) = args.get("steps"), {w["id"]: w for w in self.desk.windows()}, self.desk.workspaces()
         if not isinstance(steps, list) or not steps or not all(isinstance(s, dict) for s in steps):
             raise Refused("What the model asked for is not a list of windows to arrange.")
-        if self.count - 1 + len(steps) > ACTIONS_MOST:
-            raise Refused(f"Angus does at most {ACTIONS_MOST} actions in one answer.")
-        plan, lines = [], []
+        todo, lines = [], []
         for s in steps:
             self.only(s, "do", "window", "workspace")
             do, window, workspace = s.get("do"), s.get("window"), s.get("workspace")
@@ -695,17 +761,15 @@ class Actions:
             name = "" if do == "show_workspace" else f"'{a.one_line(clean(self.window(window, now)['title']), 60)}'"
             if do in ("move_to_workspace", "show_workspace") and (type(workspace) is not int or not 1 <= workspace <= count):
                 raise Refused(f"There is no such workspace: they are 1 to {count}.")
-            plan.append((do, window if do != "show_workspace" else 0, workspace - 1 if type(workspace) is int else 0))
+            todo.append((do, window if do != "show_workspace" else 0, workspace - 1 if type(workspace) is int else 0))
             lines.append({"bring_to_front": f"brought {name} to the front", "iconise": f"iconised {name}", "restore": f"restored {name}",
                           "move_to_workspace": f"moved {name} to workspace {workspace}", "show_workspace": f"showed workspace {workspace}"}[do])
         # (What takes the keyboard comes last, so that the rest is done while it is still Angus's.)
-        plan.sort(key=lambda p: p[0] in TAKES_KEYS)
-        self.count += len(steps) - 1
+        todo.sort(key=lambda p: p[0] in TAKES_KEYS)
 
         def perform(said):
-            if self.before is None:
-                self.before = (list(now.values()), self.desk.workspaces()[0])
-            for p in plan:
+            self.remember(now)
+            for p in todo:
                 if self.stopped():
                     raise InterruptedError(4, "stopped by the user")
                 self.desk.arrange(*p)
@@ -715,7 +779,44 @@ class Actions:
         words = "; ".join(lines)
         said = {"brought ": "bring ", "iconised ": "iconise ", "restored ": "restore ", "moved ": "move ", "showed ": "show "}
         shown = "\n".join(next(now_ + line[len(was):] for was, now_ in said.items() if line.startswith(was)) for line in lines)
-        return Step(words[:1].upper() + words[1:], f"Done: {len(plan)} step{'' if len(plan) == 1 else 's'}.", "ask-arrange", "arrange-windows", {"steps": shown}, perform, keys="mine")
+        return Step(words[:1].upper() + words[1:], f"Done: {len(todo)} step{'' if len(todo) == 1 else 's'}.", "ask-arrange", "arrange-windows", {"steps": shown}, perform, keys="mine")
+
+    def remember(self, now):
+        """How the windows were, before this answer first arranges any."""
+        if self.before is None:
+            self.before = (list(now.values()), self.desk.workspaces()[0])
+
+    def place_windows(self, args):
+        self.only(args, "windows", "layout")
+        ids, layout, now = args.get("windows"), args.get("layout", "side_by_side"), {w["id"]: w for w in self.desk.windows()}
+        if not isinstance(ids, list) or not 2 <= len(ids) <= 4 or not isinstance(layout, str) or layout not in LAYOUTS:
+            raise Refused("Two, three or four windows can be placed: side_by_side or one_above_other.")
+        some = [self.window(i, now) for i in ids]
+        if len(set(ids)) != len(ids):
+            raise Refused("The same window cannot be in two places.")
+        frames = [w["group"] for w in some if w["group"]]
+        if len(set(frames)) != len(frames):
+            raise Refused("Two of these windows are tabs of one frame, so they cannot be side by side. The user can drag a tab out of it.")
+        room = self.desk.room()
+        if room["phone"]:
+            raise Refused("On a screen this small each window fills the desktop, so windows cannot be put side by side.")
+        half = room["width"] // 2, room["height"] // 2
+        if half[0] < LEAST[0] or half[1] < LEAST[1]:
+            raise Refused("The desktop is too small to put windows side by side.")
+        parts = LAYOUTS[layout][len(ids)]
+        names = [f"'{a.one_line(clean(w['title']), 60)}' {part[4]}" for w, part in zip(some, parts)]
+
+        def perform(said):
+            self.remember(now)
+            for w, (x, y, across, down, _) in zip(some, parts):
+                if self.stopped():
+                    raise InterruptedError(4, "stopped by the user")
+                self.placed.add(w["id"])
+                self.desk.place(w["id"], x * half[0], y * half[1], across * half[0], down * half[1])
+            return {"undo": True}
+        # (It never takes the keyboard. But the window with it stays on top, so it is for when the user is not writing elsewhere.)
+        return Step(f"Placed {'; '.join(names)}", "Done. A window that keeps a size of its own was put in the middle of its place. Angus's own window stays in front.", "ask-arrange", "arrange-windows",
+                    {"steps": "\n".join(f"place {n}" for n in names)}, perform, keys="opened")
 
     def undo(self, main):
         """Puts the windows back as they were before this answer arranged any, and Angus's own (`main`) in front."""
@@ -724,6 +825,10 @@ class Actions:
         for w in was:
             if (n := now.get(w["id"])) is None:
                 continue
+            if w["id"] in self.placed:
+                # (Placing shows it on the workspace in use, which the rest then puts right.)
+                self.desk.place(*(w[k] for k in ("id", "x", "y", "width", "height")))
+                n = {**n, "workspace": n["workspace"] if n["workspace"] < 0 else self.desk.workspaces()[0], "iconised": False}
             if n["workspace"] != w["workspace"]:
                 self.desk.arrange("move_to_workspace", w["id"], w["workspace"])
             if n["iconised"] and not w["iconised"]:
@@ -735,6 +840,7 @@ class Actions:
             if w["id"] in now and w["front"] and not w["iconised"] and w["workspace"] in (shown, -1) and w["id"] != main:
                 self.desk.arrange("bring_to_front", w["id"])
         self.desk.arrange("bring_to_front", main)
+        self.placed = set()
 
     def close_window(self, args):
         self.only(args, "window")

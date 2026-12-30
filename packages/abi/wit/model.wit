@@ -1,4 +1,4 @@
-package ossys:model@0.2.0;
+package ossys:model@0.3.0;
 
 /// The language model Angus talks to (ADR 0170): where it is asked, by which key, and the asking itself, the Net
 /// module's. Two interfaces, since a grant goes by an interface's name: `keeper` for the program that sets it
@@ -72,6 +72,20 @@ interface types {
     on: bool,
   }
 
+  /// A line of the record of what Angus did (0.3, ADR 0175): names and sizes, no contents. Kept beside the choices, so that no
+  /// program can change it: `asker.note` adds one, nothing alters one, and only the user takes them away (`clear-record`).
+  /// The newest 4,000 are kept.
+  record entry {
+    /// Counted from 1 and never used again, so that a gap shows where lines were let go or cleared.
+    number: u32,
+    /// When, in seconds since 1970, by the module's clock.
+    at: u32,
+    /// How it was allowed or what became of it, as `note` was given it; or "cleared", the module's own line after a clearing.
+    answer: string,
+    what: string,
+    sent: string,
+  }
+
   /// An answer: its status, and its body as it comes.
   record reply {
     status: u16,
@@ -89,7 +103,7 @@ interface types {
 
 /// For the program that sets the model: /apps/!Configure alone.
 interface keeper {
-  use types.{provider, settings, choice, failure, reply};
+  use types.{provider, settings, choice, entry, failure, reply};
 
   status: func() -> settings;
   /// Sets where the model is. `address` is used only for `compatible`; the others' are the module's own. A key is kept
@@ -102,6 +116,11 @@ interface keeper {
   choices: func() -> list<choice>;
   /// Sets one of them. An error for a name that is not there, or where it could not be kept.
   set-choice: func(name: string, on: bool) -> result<_, string>;
+  /// The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3)
+  recorded: func(before: u32, most: u32) -> result<list<entry>, string>;
+  /// Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear
+  /// it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3)
+  clear-record: func() -> result<bool, string>;
   /// The provider's own list of its models, as it gives it (JSON).
   models: func() -> result<reply, failure>;
   /// A question of the module's own ("Say OK."), as `asker.ask` asks one, to see that the address, the key and the model
@@ -111,11 +130,19 @@ interface keeper {
 
 /// For the program that asks: /apps/Utilities/!Angus alone.
 interface asker {
-  use types.{settings, choice, failure, reply};
+  use types.{settings, choice, entry, failure, reply};
 
   status: func() -> settings;
   /// What Angus may do, as the user chose it in Configure (0.2): read before each use, and changed by nobody else.
   choices: func() -> list<choice>;
+  /// Adds a line to the record, before the thing is done: an error says that it is not there, and then nothing is to be done.
+  /// `answer` is a word of small letters; `what` and `sent` are cut at 1,200 and 200 characters. (0.3)
+  note: func(answer: string, what: string, sent: string) -> result<_, string>;
+  /// The record's lines, the newest first: up to `most` (at most 200) of those numbered below `before` (0: from the newest). (0.3)
+  recorded: func(before: u32, most: u32) -> result<list<entry>, string>;
+  /// Clears the record, once the user has said so to the page's own question, which this module asks: neither caller can clear
+  /// it alone. False if they said no. An error where they could not be asked, or it could not be done. (0.3)
+  clear-record: func() -> result<bool, string>;
   /// Sends `body` (JSON, in the provider's format) to the address set, as a POST to the one path that asks a question
   /// there. The caller chooses neither the address, the path nor a header. It is made once: trying again is the
   /// caller's.

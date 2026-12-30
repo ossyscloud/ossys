@@ -366,7 +366,7 @@ export function showSuspended(name: string, gate: { logOut(): void; waiting: num
       details.textContent = `Log out? This browser then forgets your storage: its connection to ${to}, the copy of your files kept here and anything not yet sent. Your files there, and this session, stay in your home folder.${n ? ` ${n} change${n === 1 ? "" : "s"} waiting to be sent will be lost.` : ""}`;
       // (A VPN tunnel kept here, its key with it, is forgotten too: said when there is one, as the task manager's question says it.)
       void keptHere("ossys-tunnel").then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets the VPN tunnel set here, with its configuration and private key."; });
-      void keptHere("ossys-model").then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets the model chosen for Angus, with its key, and what Angus may send."; });
+      void keptHere("ossys-model").then((kept) => { if (kept && details.isConnected) details.textContent += " It also forgets the model chosen for Angus, with its key, what Angus may do, and the record of what it did."; });
       buttons.replaceChildren(button("Cancel", "cancel"), button("Log out", "logout-now"));
       card.querySelector<HTMLButtonElement>('[data-do="cancel"]')!.focus();
     } else if (what === "cancel") { root.remove(); showSuspended(name, gate, lost); }

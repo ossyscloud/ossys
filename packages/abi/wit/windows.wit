@@ -1,4 +1,4 @@
-package ossys:desktop@0.1.0;
+package ossys:desktop@0.2.0;
 
 /// The window list: every program's windows, for a task list or a pager to show and act on.
 /// The Wimp module exports this beside `wimp`, as its own interface so that it can be granted
@@ -46,6 +46,17 @@ interface windows {
     z: s32,
   }
 
+  /// The room windows have on the desktop (0.2), as the page has it at this moment.
+  record room {
+    /// In the pixels of window-info: the screen without the icon bar.
+    width: u32,
+    height: u32,
+    /// A phone's screen, where each window fills the room: none can be placed.
+    phone: bool,
+    /// Whether the page is in view (not a tab behind another, nor a browser put away).
+    seen: bool,
+  }
+
   /// Holding one of these says: tell me when windows or workspaces change.
   resource watch;
 
@@ -77,6 +88,15 @@ interface windows {
   close: func(id: u32) -> bool;
   /// Moves a window's frame, with all its tabs, to another workspace (-1: every workspace).
   move-to-workspace: func(id: u32, workspace: s32) -> bool;
+
+  /// Gives a window's frame a place and size (0.2), as far as they can be had: never smaller than its furniture, always with
+  /// its title bar within reach. It is put back from being iconised, on the workspace shown, its tab in front of its frame, and
+  /// above the other windows; but the keyboard stays where it is, and the window that has it stays above it. One that keeps a
+  /// size of its own is put in the middle of the place. Nothing is done to one that fills the screen, nor on a phone. False if
+  /// there is no such window listed.
+  place: func(id: u32, x: s32, y: s32, width: u32, height: u32) -> bool;
+  /// The room there is (0.2).
+  room: func() -> result<room, error>;
 
   /// The workspace shown, from 0.
   workspace: func() -> u32;
