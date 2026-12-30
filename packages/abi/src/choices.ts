@@ -49,7 +49,7 @@ export const PROFILE_OPTIONS: readonly string[] = Object.entries({
   browse: "text-size",
   clock: "hours seconds style",
   cpumon: "background load span view",
-  desktop: "ask-leaving glass-titles iconset kind-colours style theme window-shadows workspaces",
+  desktop: "ask-leaving glass-titles iconset kind-colours large-furniture style theme window-shadows workspaces",
   display: "scale",
   edit: "line-numbers",
   filer: "display hidden icon-size open open-icons reverse single-click small-icon-size sort status thumbnail-size thumbnails toolbar",

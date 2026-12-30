@@ -26,6 +26,8 @@ const EDGE_PX = 48, EDGE_STEP = 6;
 const CANVAS = '.window[data-kind="canvas"] canvas, .applet canvas, .pointer-grab';
 /** Where there is a menu to be had by holding, besides a canvas. Elsewhere a press is the browser's alone. */
 const HOLDS = '.window:is([data-kind="icons"], [data-kind="terminal"], [data-kind="text"], [data-kind="table"]) > .content, .window > .toolbar, .titlebar .close, #pinboard, #iconbar .icon';
+/** What the desktop itself drags. */
+const FURNITURE = ".titlebar, .resize, .trough, .tabstrip";
 const VIEWER = '.window[data-kind="icons"] > .content';
 
 /** What it needs of touch.ts. */
@@ -34,6 +36,8 @@ export interface GestureHost {
   scale(): number;
   /** Whether a window is a phone's, one at a time. */
   small(): boolean;
+  /** Whether the main pointer is a finger (a phone or a tablet): then one drags in a viewer only once it has held. */
+  coarse(): boolean;
   /** Whether a finger's drag is to scroll in a canvas window: its program has raw input, and is WebDog, X or SDL. */
   scrolls(window: HTMLElement): boolean;
   /** A press in a window has been held; and its menu has been asked for. */
@@ -91,19 +95,22 @@ export class Gestures {
     // Once it is known not to be a tap or the browser's, the finger is ours: the browser neither scrolls with it, nor makes a
     // click of its lifting, nor a fling, which would take the next tap for its end (even where touch-action is none).
     for (const type of ["touchmove", "touchend"]) host.root.addEventListener(type, (event) => {
-      if (event.cancelable && this.#press && this.#press.state !== "" && this.#press.state !== "over") event.preventDefault();
+      const state = this.#press?.state ?? "", ours = (state !== "" && state !== "over") || (type === "touchmove" && !!(event.target as HTMLElement).closest(FURNITURE));
+      if (event.cancelable && ours) event.preventDefault();
     }, { passive: false });
     host.root.addEventListener("dragstart", (event) => { if (this.#press && !this.#press.ended) event.preventDefault(); }, true);
   }
 
   /** Whether the desktop's own handling of a press among a viewer's icons (a drag, a selection box) is to wait for a hold. */
   waits(event: PointerEvent): boolean {
-    return this.#host.small() && event.pointerType !== "mouse" && !!(event.target as HTMLElement).closest(VIEWER);
+    return this.#host.coarse() && event.pointerType !== "mouse" && !!(event.target as HTMLElement).closest(VIEWER);
   }
 
   #down(event: PointerEvent): void {
-    if (!event.isTrusted || event.pointerType !== "touch") return;
-    const target = event.target as HTMLElement, canvas = target.matches(CANVAS), first = this.#press?.ended ? null : this.#press;
+    const target = event.target as HTMLElement, canvas = target.matches(CANVAS);
+    // (A pencil is a finger but on a canvas, where it draws and presses as a mouse does.)
+    if (!event.isTrusted || !(event.pointerType === "touch" || (event.pointerType === "pen" && !canvas && this.#host.coarse() && event.button === 0))) return;
+    const first = this.#press?.ended ? null : this.#press;
     if (first) {
       // Another finger: two together scroll a canvas; anywhere else they are the browser's, to zoom with.
       if (first.canvas) event.stopPropagation();
@@ -120,7 +127,7 @@ export class Gestures {
 
   #move(event: PointerEvent): void {
     const press = this.#press;
-    if (!press || press.ended || !event.isTrusted || event.pointerType !== "touch") return;
+    if (!press || press.ended || !event.isTrusted || !hand(event, press)) return;
     if (event.pointerId !== press.id) { if (press.canvas) event.stopPropagation(); return; }
     if (press.state === "direct") return;
     if (press.canvas) event.stopPropagation();
@@ -148,7 +155,7 @@ export class Gestures {
 
   #up(event: PointerEvent): void {
     const press = this.#press;
-    if (!press || press.ended || !event.isTrusted || event.pointerType !== "touch") return;
+    if (!press || press.ended || !event.isTrusted || !hand(event, press)) return;
     if (press.canvas && (press.state !== "direct" || event.pointerId !== press.id)) event.stopPropagation();
     if (event.pointerId !== press.id) return;
     press.ended = true;
@@ -251,7 +258,7 @@ export class Gestures {
   /** A held finger has set off: what a mouse's button held would do from where it began. */
   #drag(press: Press): void {
     const target = press.target = there(press);
-    if (target.closest(VIEWER) && this.#host.small()) {
+    if (target.closest(VIEWER) && this.#host.coarse()) {
       target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerId: press.id, pointerType: "mouse", isPrimary: true, clientX: press.x, clientY: press.y, button: 0, buttons: 1 }));
       const content = target.closest(VIEWER)!;
       const edge = () => {
@@ -291,6 +298,9 @@ export class Gestures {
     return [start, end];
   }
 }
+
+/** Whether an event is a finger's, or the pencil's that is taken for one. */
+const hand = (event: PointerEvent, press: Press) => event.pointerType === "touch" || (event.pointerType === "pen" && event.pointerId === press.id);
 
 /** What was pressed, or what stands in its place since: a viewer may have been filled again while the finger held. */
 function there(press: Press): HTMLElement {

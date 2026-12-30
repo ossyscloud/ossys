@@ -674,16 +674,20 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 .tab-ghost { position: fixed; z-index: 100000; pointer-events: none; opacity: 0.85; }
 /* An entry that leads on: a solid arrow at the right. */
 .menu-panel .entry.leads::after { content: ""; top: 50%; margin-top: -5px; border: 5px solid transparent; border-left: 7px solid currentColor; border-right: 0; }
-/* ---- A finger (touch.ts, ADR 0168). `data-touch`: the main pointer is one; `data-small`: and the screen is a phone's;
+/* ---- A finger (touch.ts, ADR 0168). `data-touch`: the main pointer is one; `data-large`: larger furniture, a setting (desktop.ts); `data-small`: and the screen is a phone's;
    `data-keyboard`: the on-screen keyboard is up; `data-keys`: the row of keys is shown; `data-finger`: a finger has pressed.
-   None is ever set where only a mouse is used, and nothing outside this part knows of them. ---- */
+   None is ever set where only a mouse is used, unless the user turns the larger furniture on, and nothing outside this part knows of them. ---- */
 /* (A downward drag must not reload the page, which ends the session.) */
 @media (pointer: coarse) { html, body { overscroll-behavior: none; } }
 /* Title bars and menu entries a finger can hit, whatever the theme (whose own sizes would otherwise win: theme.ts). */
-#desktop[data-touch] { --title-height: 36px !important; --tool-size: 36px !important; --tool-sprite-size: 24px !important; }
-#desktop[data-touch] .menu-panel .entry { min-height: 40px; box-sizing: border-box; align-items: center; }
-#desktop[data-touch] .menu-title { line-height: 32px; }
-#desktop[data-touch] .menu-panel input { min-height: 36px; box-sizing: border-box; }
+#desktop:is([data-large], [data-small]) { --title-height: 36px !important; --tool-size: 36px !important; --tool-sprite-size: 24px !important; }
+#desktop:is([data-large], [data-small]) .menu-panel .entry { min-height: 40px; box-sizing: border-box; align-items: center; }
+#desktop:is([data-large], [data-small]) .menu-title { line-height: 32px; }
+#desktop:is([data-large], [data-small]) .menu-panel input { min-height: 36px; box-sizing: border-box; }
+/* And, but on a phone, whose windows have no use for them, scroll bars and the adjust size icon, tabs, and the rows of small icons, full info and lists. */
+#desktop[data-large]:not([data-small]) { --scroll-width: 28px !important; --tab-strip-height: 34px !important; }
+#desktop[data-large]:not([data-small]) .content:is([data-layout="small"], [data-layout="full"]) .item { min-height: 32px; }
+#desktop[data-large]:not([data-small]) .window[data-kind="table"] .row:not(.heading) { min-height: 32px; align-items: center; }
 /* What is small keeps its look and takes presses a little way round it. The bars only where a finger's drag does not scroll
    (a drawn window): elsewhere a finger at the edge is scrolling. */
 #desktop[data-touch] :is(.gadget > button, .form-body button, .buttons button, .toolbar button, .save-name button, .bumped button, .tab-close) { position: relative; }
@@ -692,6 +696,7 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
 #desktop[data-touch] .form-body:not(.placed) .control:has(> input:is([type="checkbox"], [type="radio"])), #desktop[data-touch] .form-body:not(.placed) fieldset.control label { min-height: 32px; }
 #desktop[data-touch] .window[data-kind="canvas"] .vbar :is(.slider, .arrow)::after { content: ""; position: absolute; inset: 0 0 0 -20px; }
 #desktop[data-touch] .window[data-kind="canvas"] .hbar :is(.slider, .arrow)::after { content: ""; position: absolute; inset: -20px 0 0 0; }
+#desktop[data-touch] .resize > i { position: absolute; inset: -4px -14px -14px -4px; }
 /* A terminal is scrolled by touch.ts. (Two fingers still zoom the page.) */
 #desktop[data-finger] .window[data-kind="terminal"] :is(.content, .xterm, .xterm-viewport, .xterm-scrollable-element, .xterm-screen) { touch-action: pinch-zoom; }
 /* The row of keys, above the icon bar, or above the on-screen keyboard, which takes the bar's place. (--seen: how much of
@@ -745,23 +750,23 @@ fieldset.control { border-color: var(--rule-colour); box-shadow: inset 1px 1px 0
   #desktop[data-small] #iconbar .icon { min-width: 0; padding: 0 9px; }
   #desktop[data-small] #iconbar .icon > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
-#desktop[data-small] #iconbar { overflow: auto hidden; scrollbar-width: none; }
+#desktop[data-touch] #iconbar { overflow: auto hidden; scrollbar-width: none; }
 #desktop[data-small] #iconbar > * { flex-shrink: 0; }
 /* Bars: the one along the bottom only when there is something to it, and to the corner the resize icon had. */
 #desktop[data-small] .window.barred.no-hbar > .hbar { display: none; }
 #desktop[data-small] .window.barred > .hbar { grid-column: 1 / 3; }
 #desktop[data-small] .window.barred > .vbar { margin-bottom: 0; }
 /* A finger scrolls a viewer, wherever it begins. */
-#desktop[data-small] .window[data-kind="icons"] .item { touch-action: auto; }
-/* A menu no taller than the screen, which scrolls, and narrower, so that there is somewhere to tap it away; what an entry leads to opens under it, within the menu, at a tap. */
-#desktop[data-small] .menu { max-width: calc(100% - 48px); max-height: 100%; box-sizing: border-box; overflow: hidden auto; overscroll-behavior: contain; }
-#desktop[data-small] .menu-panel .entry.leads { flex-wrap: wrap; }
-#desktop[data-small] .menu-panel .entry.leads.open { align-content: flex-start; row-gap: 9px; padding-top: 9px; background: none; color: var(--text-colour); }
-#desktop[data-small] .menu-panel .entry.leads:not(.open) > :is(.menu-panel, .menu-info) { display: none; }
-#desktop[data-small] .menu-panel .entry.leads.open > :is(.menu-panel, .menu-info) { display: block; position: static; flex: 1 0 100%; width: auto; min-width: 0; box-sizing: border-box; box-shadow: none; }
-#desktop[data-small] .menu-panel .entry.leads::after { top: 20px; }
-#desktop[data-small] .menu-panel .entry.leads.open::after { rotate: 90deg; }
-#desktop[data-small] .menu-info p { white-space: normal; }
+#desktop[data-touch] .window[data-kind="icons"] .item { touch-action: auto; }
+/* (`data-within`: a phone's, and a tablet's that has no room.) A menu no taller than the screen, which scrolls, and narrower, so that there is somewhere to tap it away; what an entry leads to opens under it, within the menu, at a tap. */
+#desktop .menu[data-within] { max-width: calc(100% - 48px); max-height: 100%; box-sizing: border-box; overflow: hidden auto; overscroll-behavior: contain; }
+#desktop .menu[data-within] .entry.leads { flex-wrap: wrap; }
+#desktop .menu[data-within] .entry.leads.open { align-content: flex-start; row-gap: 9px; padding-top: 9px; background: none; color: var(--text-colour); }
+#desktop .menu[data-within] .entry.leads:not(.open) > :is(.menu-panel, .menu-info) { display: none; }
+#desktop .menu[data-within] .entry.leads.open > :is(.menu-panel, .menu-info) { display: block; position: static; flex: 1 0 100%; width: auto; min-width: 0; box-sizing: border-box; box-shadow: none; }
+#desktop .menu[data-within] .entry.leads::after { top: 20px; }
+#desktop .menu[data-within] .entry.leads.open::after { rotate: 90deg; }
+#desktop .menu[data-within] .menu-info p { white-space: normal; }
 #desktop[data-small] .info-rows .display.pictured > img.sprite { width: 100%; max-width: 170px; }
 #desktop[data-small] .info-rows .display { min-width: 0; overflow-wrap: anywhere; }
 /* The switcher, tapped: rows for a finger, each with a way to close its window. */

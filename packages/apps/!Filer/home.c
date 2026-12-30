@@ -761,7 +761,12 @@ static const char *profile_new(const struct profiles *l, const char *from, const
     ok = dir || errno == EEXIST;
   }
   if (dir) {
-    for (int i = 0; i < p.n; i++) { char *q = quoted(p.items[i].value); pairs_add(&raw, p.items[i].name, q); free(q); }
+    /* (One made on a tablet says so of its title bars and menus, which are large there unless it is told otherwise.) */
+    const char *large = "desktop.large-furniture";
+    const struct pair *said_large = member(&p, large);
+    bool tablet = !strcmp(option("system.device"), "tablet") && (!said_large || !*said_large->value);
+    for (int i = 0; i < p.n; i++) if (!tablet || strcmp(p.items[i].name, large)) { char *q = quoted(p.items[i].value); pairs_add(&raw, p.items[i].name, q); free(q); }
+    if (tablet) pairs_add(&raw, large, "\"on\"");
     struct pairs whole = { 0 };
     char *said = quoted(name), *device = quoted(option("system.device")), *options_ = as_file(&raw);
     pairs_add(&whole, "name", said);

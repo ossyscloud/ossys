@@ -1017,6 +1017,8 @@ export class Desktop {
         terminal: (window) => this.#open.get(id(window))?.terminal ?? null,
         windows: () => [...this.#open.values()].map((w) => w.el),
         resized: (window) => this.#resizers.get(id(window))?.(),
+        moved: (window, sized) => { if (sized) this.#resizers.get(id(window))?.(); this.#changed(id(window)); },
+        fitForm: (window) => this.#fitForm(window),
         switcher: () => this.#tapSwitcher(),
         closeMenu: () => this.#closeMenu(),
         // (X's windows, and those with raw input that want text: SDL's, WebDog among them, and RISC OS's. Not Paint, or a plot.)
@@ -1025,6 +1027,18 @@ export class Desktop {
       // (What is in force where the user has not said, for Configure: ask-leaving, #themeValues.)
       this.#themeChanged();
     }).catch((e: unknown) => console.warn("the desktop under a finger:", e));
+  }
+
+  /**
+   * Larger title bars, menus, tabs, scroll bars and rows (#desktop[data-large], page.css): the option desktop.large-furniture,
+   * "on" or "off", or unset as the device has it, which is so where the main pointer is a finger. (A phone has them always.)
+   */
+  #furniture(): void {
+    const said = this.#options.get("desktop.large-furniture"), large = said === "on" || (said !== "off" && matchMedia("(pointer: coarse)").matches);
+    if (large === this.#root.hasAttribute("data-large")) return;
+    this.#root.toggleAttribute("data-large", large);
+    for (const id of this.#open.keys()) this.#holdLeast(id);
+    this.#touch?.refit();
   }
 
   /** The window that fills the screen, if any (set-full-screen, desktop 0.43.0, ADR 0172). */
@@ -1090,7 +1104,8 @@ export class Desktop {
     }, { capture: true, passive: true });
     const coarse = matchMedia("(pointer: coarse)");
     if (coarse.matches) this.#fingers();
-    coarse.addEventListener("change", () => { if (coarse.matches) this.#fingers(); });
+    coarse.addEventListener("change", () => { if (coarse.matches) this.#fingers(); this.#furniture(); });
+    this.#furniture();
     root.dataset.style = "classic";
     root.dataset.windowShadows = "off";
     try { for (const [name, value] of JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? "[]") as [string, string][]) this.#options.set(name, value); } catch { /* none kept */ }
@@ -1526,6 +1541,7 @@ export class Desktop {
     for (const [w] of this.#restacked) this.#open.get(w)!.el.style.zIndex = String(++this.#top);
     if (l.workspace > 0 && l.workspace !== Number(win.el.dataset.workspace ?? 0)) this.#moveToWorkspace(id, l.workspace);
     if (l.text) win.terminal?.write(new TextEncoder().encode(`${l.text.replace(/\n/g, "\r\n")}\r\n`));
+    this.#touch?.placed(win.el);
     // (Windows that were tabs of one frame share one again, as they were.)
     if (l.group > 0) this.#regroup(id, l);
     if (l.iconised) this.#iconise(id);
@@ -2352,6 +2368,7 @@ export class Desktop {
         return;
       case "pinboard.iconise-to": this.#iconiseTo = value || "Top right"; return;
       case "sound.beep": this.#beep = value === "on"; return;
+      case "desktop.large-furniture": return this.#furniture();
       case "windows.textures": root.classList.toggle("no-textures", value === "off"); return;
       // The desktop style: the one place on the page that style-dependent behaviour looks.
       case "desktop.style":
@@ -2389,8 +2406,10 @@ export class Desktop {
       case "display.scale":
         this.#scale = Math.min(3, Math.max(0.5, (parseInt(value, 10) || 100) / 100));
         root.style.setProperty("zoom", String(this.#scale));
+        this.#touch?.measure();
         // Forms stay all on the screen at the new size, as when they opened (Configure's Zoom is in a tall pane).
         for (const { el } of this.#open.values()) if (el.dataset.kind === "form") { this.#fitForm(el); this.#keepInRoom(el); }
+        this.#touch?.refit();
         return this.#themeChanged();
     }
   }
@@ -5001,8 +5020,8 @@ export class Desktop {
           // opened on the other side if it would run off the left or the right.
           const place = () => {
             const led = el.querySelector<HTMLElement>(":scope > .menu-panel, :scope > .menu-info");
-            // (On a phone a submenu opens within its menu, page.css, which is moved up to hold it.)
-            if (this.#touch?.small) { menuFits(menu); return; }
+            // (On a phone, and in a menu a tablet has no room for, a submenu opens within its menu, page.css, which is moved up to hold it.)
+            if (this.#menu?.hasAttribute("data-within")) { menuFits(menu); return; }
             if (!led || led.offsetParent === null) return;
             Object.assign(led.style, { top: "", left: "", right: "" });
             const edge = this.#root.getBoundingClientRect();
@@ -5036,6 +5055,9 @@ export class Desktop {
     // a choice is not the window losing the keyboard, and typing goes on there after it.)
     menu.addEventListener("mousedown", (event) => { if (!(event.target as HTMLElement).closest("input")) event.preventDefault(); });
     this.#root.append(menu);
+    // (A phone's menu is no taller than the screen and holds its submenus: page.css. So is a tablet's that would not fit.)
+    const row = menu.querySelector<HTMLElement>(".entry")?.offsetHeight ?? 0, high = this.#root.clientHeight;
+    menu.toggleAttribute("data-within", !!this.#touch?.coarse && (this.#touch.small || menu.offsetHeight > high || [...menu.querySelectorAll(".menu-panel")].some((p) => p.childElementCount * row > high)));
     // Where the button was pressed, moved in if it would run off the screen. Near the right
     // edge, submenus open to the left.
     // A menu from the icon bar sits above the bar, as on RISC OS.
@@ -5056,6 +5078,7 @@ export class Desktop {
     if (again) return;
     const menu = document.createElement("div");
     menu.className = "menu-panel menu";
+    menu.toggleAttribute("data-within", this.#touch?.small === true);
     menu.setAttribute("role", "menu");
     menu.dataset.for = select.dataset.name ?? "";
     const heading = document.createElement("div");

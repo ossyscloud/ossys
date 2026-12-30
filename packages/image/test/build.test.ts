@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -43,6 +43,10 @@ describe("image builder", () => {
     // What gzip does not shrink is kept as it is.
     expect(manifest.files["noise"]!.packed).toBeUndefined();
     expect(readdirSync(join(out, "blobs")).sort()).toEqual([`${hash}.gzip`, "FORMAT", manifest.files["noise"]!.hash].sort());
+    // One that fails leaves the last image whole: its manifest, and every blob it names.
+    const before = readFileSync(join(out, "manifest.json"), "utf8");
+    expect(() => buildImage([{ path: "big", data: enc("other"), mode: 0o755 }, { path: "a", link: "nowhere" }], out)).toThrow(/does not lead/);
+    expect([readFileSync(join(out, "manifest.json"), "utf8"), existsSync(join(out, "blobs", `${hash}.gzip`)), existsSync(join(out, "blobs", manifest.files["noise"]!.hash))]).toEqual([before, true, true]);
     // A later build without "noise" removes its blob and leaves the other.
     const again = buildImage([{ path: "big", data: big, mode: 0o755 }], out);
     expect(again.files["big"]).toEqual(manifest.files["big"]);
