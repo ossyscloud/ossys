@@ -341,9 +341,56 @@ describe("Wimp", () => {
     expect((await wimp.pollAsync(0) as { value: unknown }).value).toMatchObject({ kind: "none" });
   });
 
+  it("gives a terminal window's input to one that hears it, with where it came from, only in front and only in a window of the Terminal's; asks no second question for a command just told no (ADR 0183)", async () => {
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.7.0"]!;
+    const as = { id: 890, kind: "process", name: "angus", onInterrupt: () => () => {} }, user = host.user as (e: unknown) => void;
+    type Typing = { ok: boolean; error?: string; value: { window(): number; next(ms: number, by: unknown): Promise<unknown>; drop(): void } };
+    const made = await wimp.createTerminalAsync("T", 80, 24);
+    if (!made.ok) throw new Error(made.error);
+    const id = await made.value.idAsync(), tty = await made.value.terminalAsync();
+    if (!tty.ok) throw new Error(tty.error);
+    const dev = await tty.value.deviceNumberAsync();
+    if (!dev.ok) throw new Error(dev.error);
+    // Not a window (a pseudo-terminal's number), and not of one who is not in the terminal's foreground.
+    expect((await api.hearKeys!((136n << 32n) | 1n, as) as Typing).error).toContain("in a window of OSSys's Terminal");
+    expect((await api.hearKeys!(dev.value, as) as Typing).error).toContain("not started in the front");
+    let c!: Client;
+    await kernel.install({ manifest: { title: "Starter", version: "0.1.0", kind: "js", entry: "", isolation: "kernel", exports: [], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3"] }, init: (ctx) => { c = ctx.client; return {}; } });
+    const procs = await c.lookupAsync<KernelProcess>("ossys:kernel/process@0.2"), fs = await c.lookupAsync<FsFileswitch>("ossys:fs/fileswitch@0.3");
+    const stdio = await Promise.all([0, 1, 2].map(async () => { const r = await fs.rootAsync(); if (!r.ok) throw new Error(r.error); return r.value; }));
+    const child = await procs.spawnAsync(TINY_WASI, ["angus"], [], stdio, []);
+    if (!child.ok) throw new Error(child.error);
+    const mine = { ...as, id: await child.value.pidAsync() }, group = (await procs.listAsync()).find((p) => p.pid === mine.id)!.group, state = await tty.value.getTerminalAsync();
+    if (!state.ok) throw new Error(state.error);
+    const front = async (g: number) => { await tty.value.setTerminalAsync({ ...state.value, foreground: g }); };
+    await front(group);
+    const t = await api.hearKeys!(dev.value, mine) as Typing;
+    expect([t.ok, t.value.window(), (await api.hearKeys!(dev.value, mine) as Typing).ok]).toEqual([true, id, false]);
+    const next = t.value.next(-1, mine);
+    user({ type: "terminal-input", id, bytes: utf8.encode("a"), origin: "typed" });
+    user({ type: "terminal-input", id, bytes: utf8.encode("b") });
+    expect([await next, await t.value.next(0, mine), await t.value.next(0, mine)]).toEqual([{ data: utf8.encode("a"), origin: "typed" }, { data: utf8.encode("b"), origin: "other" }, undefined]);
+    // Behind another group, or let go of, the terminal has its input again, and first what was not taken.
+    user({ type: "terminal-input", id, bytes: utf8.encode("l"), origin: "typed" });
+    await front(group + 1000);
+    user({ type: "terminal-input", id, bytes: utf8.encode("s\r"), origin: "typed" });
+    expect(await t.value.next(0, mine)).toBeUndefined();
+    await front(group);
+    user({ type: "terminal-input", id, bytes: utf8.encode("pwd\r"), origin: "typed" });
+    t.value.drop();
+    await front(0);
+    expect([text(await tty.value.readAsync(100)), text(await tty.value.readAsync(100))]).toEqual(["ls\n", "pwd\n"]);
+    // A window that another program made could be pasted into by it: never that one.
+    const theirs = await (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)[Object.keys(wimpImpl.exports!).find((k) => k.startsWith("ossys:desktop/wimp@"))!]!.createTerminal!("T", 80, 24, { ...as, program: "/bin/other" }) as { ok: boolean; value: { terminal(): { value: { deviceNumber(): { value: bigint } } } } };
+    expect((await api.hearKeys!(theirs.value.terminal().value.deviceNumber().value, mine) as Typing).error).toContain("in a window of OSSys's Terminal");
+    const ask = async () => await api.ask!("ask-model", [], false, as) as { ok: boolean; error?: string; value: { withdraw(): void } };
+    (await ask()).value.withdraw();
+    expect((await ask()).error).toContain("a moment ago");
+  });
+
   it("asks a question for !Angus alone, one at a time, and says no for one taken back; says whether a field's text was pasted (ADR 0171)", async () => {
     await expect(client.lookupAsync("ossys:desktop/consent@0.3")).rejects.toThrow();
-    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.6.0"]!;
+    const api = (wimpImpl.exports as Record<string, Record<string, (...a: unknown[]) => unknown>>)["ossys:desktop/consent@0.7.0"]!;
     const as = { id: 890, kind: "process", name: "Angus", onInterrupt: () => () => {} }, details = [{ name: "address", value: "https://a.example/" }];
     type Question = { ok: true; value: { answer(): Promise<{ yes: boolean }>; withdraw(): void; drop(): void } };
     const ask = async () => await api.ask!("open-address", details, false, as) as Question;

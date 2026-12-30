@@ -1,0 +1,4 @@
+#!/bin/sh
+# angus: Angus in the Terminal (ADR 0183). A conversation, or, given a question, its answer: angus --help.
+# (Python is started here by the whole names, so that the kernel finds Angus's own program in it, and its grants.)
+exec /bin/python "/apps/Utilities/!Angus/angus" "$@"

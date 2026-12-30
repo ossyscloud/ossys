@@ -2,7 +2,7 @@
 // each, and a queue of events per owner. The screen (the page) draws them and does the moving,
 // resizing, stacking and closing by itself, so nothing here or in any program can hold the
 // desktop up: a program finds out what happened when it next polls.
-import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopDetail, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopKind, type DesktopQuestionImpl, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
+import { BAR_EDITING, BAR_LAYOUT, CHOICES_OPTION, choicesOf, SAVED_OPTION, savedOf, UNSAVED_OPTION, err, isStoredOption, FsOpenFlags, FOLDERS_STATE_OPTION, HOME_OFFERS_OPTION, HOME_OPTION, ok, presetOf, STYLE_DEFAULTS, STYLES, styleOf, tabsOn, type BarPlace, type Caller, type DesktopError, type DesktopEvent, type DesktopControl, type DesktopDetail, type DesktopFileAnswer, type DesktopFileAsk, type DesktopFormOptions, type DesktopKeys, type DesktopKind, type DesktopTypingImpl, type DesktopQuestionImpl, type DesktopRoom, type DesktopWindowText, type DesktopFurniture, type DesktopPlacedControl, type DesktopIconImpl, type DesktopInputEvent, type DesktopItem, type DesktopRow, type DesktopTerminalStyle, type DesktopWindow, type DesktopWindowImpl, type FsDescriptor, type FsDescriptorImpl, type KernelProcessInfo, type Result, type SystemServiceAdmin, type SystemServiceInfo } from "@ossys/abi";
 import { OSSYS_VERSION, type CheckpointPart, type ConsolePort, type DisplayCommand, type ModuleDefinition } from "@ossys/kernel";
 import type { ScreenCommand, ScreenEvent } from "./screen.ts";
 import { checkpointOf, NOT_SEALED, SEALED_1_REFUSED, snapshotKey, type Bound, type CheckpointApi, type Held, type SnapshotStore } from "./checkpoint-api.ts";
@@ -90,8 +90,10 @@ const STARTING_MOST_MS = 30_000;
 const WINDOWS_ID = "ossys:desktop/windows@0.2.0";
 /** Ending the session: also granted, not for every process. */
 const SESSION_ID = "ossys:desktop/session@0.6.0";
+/** How long after a no the command `angus` may not ask again whether a question may be sent (ADR 0183). */
+const REFUSED_MS = 10_000;
 /** The page's question, for !Angus alone (ADR 0171). */
-const CONSENT_ID = "ossys:desktop/consent@0.6.0";
+const CONSENT_ID = "ossys:desktop/consent@0.7.0";
 /** The page's events that are not the user doing something (the count of the rest reads as "system.activity"). */
 /** A program of the system image: what nothing may be mounted over (Configure ▸ Storage's SYSTEM_TOPS). */
 const SYSTEM_PROGRAM = /^\/(bin|usr|sbin|lib|apps)\//;
@@ -153,6 +155,9 @@ const who = (caller: Caller): number => (caller.kind === "process" ? caller.id :
 /** What a recovery copy is sealed as (`seal-copy`): a role, never a session's "<name>/<part>". */
 const RECOVERY_LABEL = "recovery";
 
+/** Who hears a terminal window's input: its process group, what is given each piece (null: only to look again, the size having changed), and what gives the terminal back those not taken. */
+interface Hearing { group: number; give(piece: DesktopKeys | null): void; back(): void }
+
 /** Whose a window is, as the screen marks it (ADR 0135). */
 interface Mark { task: string; personality: string; confined: boolean; system: boolean }
 
@@ -162,7 +167,7 @@ const menuEntries = (entries: { text: string; info: string[]; parent: number; di
 
 export default {
   manifest: {
-    title: "Wimp", version: "0.58.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
+    title: "Wimp", version: "0.59.0", kind: "js", entry: "modules/wimp", isolation: "kernel",
     exports: ["ossys:desktop/wimp@0.45.0", WINDOWS_ID, SESSION_ID, CONSENT_ID], grantOnly: [WINDOWS_ID, SESSION_ID, CONSENT_ID], imports: ["ossys:kernel/process@0.2", "ossys:fs/fileswitch@0.3", "ossys:system/env@1", "ossys:kernel/modules@0.2", "ossys:kernel/events@0.7"],
     // (The X service is frozen with the desktop's X programs at a suspend, and given back to Services at a resume.)
     optional: ["ossys:system/services@0.2", "ossys:system/service-admin@0.3"],
@@ -180,15 +185,17 @@ export default {
     /** An asker as the page names it. ("": a module of the system's, whose question the page asks as its own.) */
     const askerCalled = async (caller: Caller) => (caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.name || "a program" : "");
     /** The question being asked, if any: one at a time. */
-    let asked: { id: number; end(yes: boolean, also: boolean): void; window?(w: DesktopWindowText | null): void } | null = null, askedId = 0;
+    let asked: { id: number; end(yes: boolean, also: boolean): void; window?(w: DesktopWindowText | null): void } | null = null, askedId = 0, refusedUntil = -Infinity;
     /** Asks one of the page's questions (consent.wit). `covers`: what else its yes is to count for, which the page holds to its own words. */
     const askPage = async (kind: DesktopKind, details: DesktopDetail[], also: boolean, covers: string | undefined, caller: Caller): Promise<Result<DesktopQuestionImpl, string>> => {
       if (!display) return err("There is no screen to ask on.");
       if (asked) return err("Another question is waiting for an answer.");
+      // (Any program can start the command that asks this: one that is told no is not to fill the screen with it. ADR 0183.)
+      if (kind === "ask-model" && performance.now() < refusedUntil) return err("You said no to a question like this a moment ago.");
       const id = ++askedId;
       let settle!: (a: { yes: boolean; also: boolean }) => void;
       const answered = new Promise<{ yes: boolean; also: boolean }>((done) => { settle = done; });
-      const mine = { id, end(yes: boolean, also: boolean) { if (asked === mine) asked = null; settle({ yes, also }); } };
+      const mine = { id, end(yes: boolean, also: boolean) { if (asked === mine) asked = null; if (kind === "ask-model" && !yes) refusedUntil = performance.now() + REFUSED_MS; settle({ yes, also }); } };
       asked = mine;
       const withdraw = () => { if (asked !== mine) return; screen({ type: "consent-withdraw", id }); mine.end(false, false); };
       const task = await askerCalled(caller);
@@ -270,6 +277,9 @@ export default {
       fixed = false;
       /** For a Terminal window (not a console): the shell on it does not outlive it (endSession). */
       shell = false;
+      /** For a terminal window: whether OSSys's own Terminal made it (or a module), and who hears its input in the terminal's place (hear-keys, ADR 0183). */
+      ours = false;
+      hears: Hearing | null = null;
       /** For a console: whether anything has been written to it. */
       wrote = false;
       /** Running while the owner has a close-request it has not collected. */
@@ -1436,11 +1446,13 @@ export default {
         } else if (e.type === "terminal-selection") {
           win.picked = e.text;
         } else if (e.type === "terminal-input") {
-          win.port?.onInput?.(e.bytes);
+          if (win.hears && win.tty?.state().foreground === win.hears.group) win.hears.give({ data: e.bytes, origin: e.origin ?? "other" });
+          else { win.hears?.back(); win.port?.onInput?.(e.bytes); }
         } else if (e.type === "terminal-size" && win.port) {
           win.port.rows = e.rows;
           win.port.cols = e.cols;
           win.port.onResize?.();
+          win.hears?.give(null);
         }
       };
     }
@@ -1507,6 +1519,7 @@ export default {
       if (cols < 10 || cols > 500 || rows < 2 || rows > 300) return err("invalid");
       const win = new Window(who(caller));
       const id = win.number;
+      win.ours = caller.kind !== "process" || caller.program?.startsWith("/apps/!Terminal/") === true;
       win.port = { write: (bytes) => { win.wrote = true; display.send({ type: "terminal-output", id, bytes }); }, onInput: null, rows, cols, onResize: null };
       // Each terminal window is /dev/ttyN (4:N, the lowest number free), so tty, ps and /proc name it.
       const n = thawed && thawed.number > 0 && !terminals.get(deviceNumber(4, thawed.number)) ? thawed.number : terminals.nextWindow();
@@ -2957,6 +2970,30 @@ export default {
         [CONSENT_ID]: {
           ask: (kind, details, also, caller) => askPage(kind, details, also, undefined, caller),
           askLasting: (kind, details, covers, caller) => askPage(kind, details, false, covers, caller),
+          async hearKeys(terminal, caller): Promise<Result<DesktopTypingImpl, string>> {
+            const win = [...windows.values()].find((w) => w.open && w.tty && deviceNumber(4, w.ttyNumber) === terminal);
+            if (!win?.ours) return err("Angus talks in a window of OSSys's Terminal, as only there is it known what you type.");
+            const group = caller.kind === "process" ? (await procs.listAsync().catch(() => [])).find((p) => p.pid === caller.id)?.group ?? 0 : 0;
+            if (!group || win.tty!.state().foreground !== group) return err("Angus was not started in the front of this terminal.");
+            if (win.hears) return err("Angus is in use in this window already.");
+            const pieces: DesktopKeys[] = [];
+            let waiting: (() => void) | null = null, again = false;
+            const mine: Hearing = win.hears = { group, give(piece) { if (piece) pieces.push(piece); again = !waiting; waiting?.(); },
+              // (Typed ahead, for the shell, as the hearer was ending.)
+              back() { for (const p of pieces.splice(0)) win.port?.onInput?.(p.data); } };
+            const drop = () => { if (win.hears === mine) win.hears = null; mine.back(); waiting?.(); };
+            return ok({
+              window: () => win.number,
+              next: (timeoutMs, by) => new Promise<DesktopKeys | undefined>((done) => {
+                if (pieces.length || timeoutMs === 0 || again) { again = false; return done(pieces.shift()); }
+                const end = () => { waiting = null; clearTimeout(timer); forget(); done(pieces.shift()); };
+                const timer = timeoutMs > 0 ? setTimeout(end, timeoutMs) : undefined, forget = by.onInterrupt(() => end());
+                waiting?.();
+                waiting = end;
+              }),
+              drop,
+            });
+          },
           async point(to, most, caller) {
             if (!display) return err("There is no screen to ask on.");
             if (asked) return err("Another question is waiting for an answer.");

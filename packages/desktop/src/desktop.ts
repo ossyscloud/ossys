@@ -1996,7 +1996,7 @@ export class Desktop {
         if (!target?.isConnected) return;
         // A terminal's keyboard is a hidden text area: what is typed goes to the terminal itself.
         const into = Number(target.closest<HTMLElement>(".window")?.dataset.window ?? -1), terminal = this.#open.get(into)?.terminal;
-        if (terminal) return terminal.type(command.text);
+        if (terminal) return terminal.type(command.text, "other");
         // (Never into the system's directory windows, the file chooser among them (ADR 0139): no program types a path there.)
         if (this.#owners.get(into)?.owner?.system && this.#open.get(into)?.el.dataset.kind === "icons") return;
         target.focus();
@@ -3437,7 +3437,7 @@ export class Desktop {
     let scrolled = () => {};
     const view = terminal = new TerminalView(content, el.querySelector<HTMLElement>(".window-text")!, {
       cols, rows,
-      onInput: (bytes) => this.#send({ type: "terminal-input", id, bytes }),
+      onInput: (bytes, origin) => (this.#send as (event: ScreenEvent) => void)({ type: "terminal-input", id, bytes, origin }),
       onSize: (r, c) => this.#send({ type: "terminal-size", id, rows: r, cols: c }),
       onCopy: (text) => this.#copied(text),
       onKey: (key) => this.#send({ type: "key", id, key }),

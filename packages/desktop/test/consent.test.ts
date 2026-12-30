@@ -17,7 +17,7 @@ it("shows a detail whole, with what cannot be seen in it as codes", () => {
 it("has words for every kind of the interface, and asks only with the details each has", () => {
   const wit = readFileSync(new URL("../../abi/wit/consent.wit", import.meta.url), "utf8"), body = wit.slice(wit.indexOf("enum kind {"), wit.indexOf("record detail"));
   const kinds = [...body.matchAll(/((?:\s*\/\/\/.*\n)+)\s+([a-z-]+),/g)].map(([, doc, kind]) => [kind!, [...new Set([...doc!.matchAll(/`(\w+)`/g)].map((m) => m[1]!))]] as const);
-  expect(kinds.length).toBe(21);
+  expect(kinds.length).toBe(22);
   for (const [kind, names] of kinds) {
     const details = names.map((n): [string, string] => [n, n === "address" ? "https://a.example/" : n === "later" ? "script" : n === "kept" ? "days" : "x"]);
     if (!names.length) { expect([kind, ask(kind, []) !== null, ask(kind, [["more", "x"]])]).toEqual([kind, true, null]); continue; }

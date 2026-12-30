@@ -2,7 +2,10 @@
 // for Angus's requests and refused to every other program; both formats read as a provider streams them, its errors in plain
 // words, tries made again; a model's text made fit to show; the history; and the model inside OSSys, held between questions.
 // The providers are a scripted stand-in: nothing goes to a real one.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FsOpenFlags } from "@ossys/abi";
 import { NodeRelay as FakeRelay } from "@ossys/modules/node";
@@ -28,14 +31,22 @@ describe.skipIf(!pythonBuilt)("!Angus's library", () => {
       asked.push({ url, headers: new Headers(init?.headers), body: init?.body ? new TextDecoder().decode(init.body as Uint8Array) : "" });
       return (answers.shift() ?? (() => new Response("", { status: 500 })))();
     };
-    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["anguslib.py", "actions.py", "changes.py", "commands.py", "pages.py", "plan.py", "record.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
+    const files = pythonFiles({ ...ETC, ...Object.fromEntries(["angus", "field.py", "talking.py", "anguslib.py", "actions.py", "changes.py", "commands.py", "pages.py", "plan.py", "record.py"].map((n) => [`apps/Utilities/!Angus/${n}`, new URL(`../../apps/Utilities/!Angus/${n}`, import.meta.url)])) });
     for (const t of ["Classic", "Modern", "Frost"]) files[`usr/themes/${t}/theme.json`] = new URL(`../../image/root/usr/themes/${t}/theme.json`, import.meta.url);
     files["sys/backdrops/brushed-metal.svg"] = new URL("../../image/root/sys/backdrops/brushed-metal.svg", import.meta.url);
     files["usr/lib/personalities/angus-command.json"] = new URL("../../image/root/usr/lib/personalities/angus-command.json", import.meta.url);
     if (existsSync(COMMAND)) files["usr/libexec/angus-command"] = COMMAND;
+    files["bin/angus"] = new URL("../../image/root/bin/angus", import.meta.url);
     for (const n of ["bash", "grep", "git", "curl"]) if (existsSync(new URL(`bin/${n}`, out))) files[`bin/${n}`] = new URL(`bin/${n}`, out);
     if (existsSync(new URL("coreutils.names", out))) for (const n of readFileSync(new URL("coreutils.names", out), "utf8").split("\n").filter(Boolean)) files[`bin/${n}`] = new URL("bin/coreutils", out);
     files["bin/sh"] = new URL("bin/bash", out);
+    // (A shell that is always confined, as Angus's commands are, but may see and start all of /apps.)
+    const commands = JSON.parse(readFileSync(files["usr/lib/personalities/angus-command.json"]!, "utf8")) as { reach: { files: object; starts: string[] } };
+    const dir = mkdtempSync(join(tmpdir(), "held-")), held = join(dir, "held.json"), at = "/usr/libexec/held", mark = "\x0dossys.confineheld";
+    writeFileSync(held, JSON.stringify({ ...commands, name: "held", program: at, launch: [at], reach: { ...commands.reach, files: { ...commands.reach.files, "/apps": "ro" }, starts: [...commands.reach.starts, "/apps"] } }));
+    files["usr/lib/personalities/held.json"] = pathToFileURL(held);
+    writeFileSync(join(dir, "held"), Buffer.concat([readFileSync(files["bin/sh"]), Buffer.from([0, mark.length]), Buffer.from(mark, "latin1")]));
+    files["usr/libexec/held"] = pathToFileURL(join(dir, "held"));
     files["bin/git-upload-pack"] = new URL("bin/git", out);
     if (existsSync(TALK)) files["usr/bin/llama-talk"] = TALK;
     s = await bootStack(files, { net: relay.port(), options: [["network.token", relay.token]] });
@@ -60,6 +71,40 @@ def ask(*texts):
     print(json.dumps([r["text"], r["end"], r["used"], r["left_out"], str(r["why"] or "")]))
 a.WAITS = (0.01, 0.01, 0.01)
 `;
+
+  it("in the Terminal: sends nothing that the user was not asked about, is nobody else's to run, and draws its field below the text at any width (ADR 0183)", async () => {
+    await set("openai");
+    const before = asked.length;
+    // (There is no page here to ask on.) A question, one with a pipe, a conversation without a terminal, a copy of the program.
+    const sh = String.raw`cd /tmp; angus "Read ~/x" 2>&1; echo $?; echo words | angus -- "And this?" 2>&1; echo $?; angus </dev/null 2>&1 | head -1; echo "-----BEGIN PRIVATE KEY-----" | angus x 2>&1
+cp -r '/apps/Utilities/!Angus' mine; /bin/python mine/angus x 2>&1; PYTHONPATH=/tmp/evil angus --help | wc -l; cd /; /usr/libexec/held -c "test -e /home || angus x" 2>&1; true`;
+    await python("/tmp", `open("/tmp/t.sh", "w").write(${JSON.stringify(sh)})`);
+    expect(await s.run("/bin/bash /tmp/t.sh", 100_000)).toBe([
+      "angus: You could not be asked, so nothing was sent.", "1", "angus: You could not be asked, so nothing was sent.", "1", "Usage: angus                 a conversation, in a Terminal window",
+      "angus: There is a private key in what came through the pipe, and Angus is never given one.", "angus: OSSys does not let this program use Angus: it is confined, or is not OSSys's own Angus.", "3",
+      // (Started by a program that is confined, though it may see all of /apps.)
+      "angus: OSSys does not let this program use Angus: it is confined, or is not OSSys's own Angus.", ""].join("\n"));
+    expect(asked.length).toBe(before);
+    expect(await python(ANGUS, String.raw`
+import re, field
+f = field.Field(); f.put("ls /home/x", pasted=True); f.key("word", 20); print(f.pasted, repr(f.text)); f.key("cut", 20); f.put("mine"); print(f.pasted); f.empty(); f.key("up", 20); print(f.text)
+print([k or w for k, w in field.keys("ab\x1b[A\r\x1b\r\x1b[1;5D\x7f\x1b")], [r for _, r in field.rows("hello world foo\n\u65e5\u672c\u8a9e", 5)])
+print(repr(field.Dress()("# Head\n**a** b\n~~~\nx\x1b]0;t\x07\n".replace("~~~", chr(96) * 3))))
+grid, at, size = [""], [0, 0], [20, 9]
+def write(b):
+    for n, c, line, words in re.findall("\x1b\\[(\\d*)([A-Za-z])|([\r\n])|([^\x1b\r\n]+)", b.decode()):
+        if c == "A": at[0] -= int(n or 1); assert at[0] >= 0
+        elif c == "C": at[1] += int(n or 1)
+        elif c == "J": del grid[at[0] + 1:]; grid[at[0]] = grid[at[0]][:at[1]]
+        elif line == "\r": at[1] = 0
+        elif line: at[0] += 1; grid.extend([""] * (at[0] + 1 - len(grid)))
+        elif words: grid[at[0]] = grid[at[0]].ljust(at[1])[:at[1]] + words + grid[at[0]][at[1] + len(words):]; at[1] += len(words)
+sc = field.Screen(write, lambda: tuple(size)); sc.begin()
+sc.field.put("a question longer than the line"); sc.status = "Working"; sc.draw("Hello\nthere"); sc.coming = "an answer still being written"; sc.draw(); sc.coming = sc.status = ""; sc.draw("An answer written.")
+print("|".join(grid[8:]), at)`)).toBe([
+      "True 'ls '", "False", "mine", "['ab', 'up', 'send', 'newline', 'word-left', 'back', 'escape'] ['hello', ' ', 'world', ' foo', '\u65e5\u672c', '\u8a9e']",
+      String.raw`'\x1b[1mHead\x1b[0m\n\x1b[1ma\x1b[0m b\n    x]0;t\n    '`, "Hello|there|An answer written.||> a question |  longer than the |  line [14, 6]", ""].join("\n"));
+  }, 120_000);
 
   it("asks with the key Configure set, which it cannot read, in both formats; tries again where that helps; says errors plainly", async () => {
     const shown = await set("openai");

@@ -3,9 +3,16 @@
 // Copyright (c) 2026, the OSSys authors. BSD-3-Clause.
 import type { DisplayCommand, DisplayEvent, FormControl } from "@ossys/kernel";
 
+/**
+ * Where a piece of a terminal window's input came from (ADR 0183): the user's typing (a keyboard, an on-screen one, the phone's row
+ * of keys), the user's pasting, or anything else: text a program typed (type-text), what the terminal answers to a program's codes.
+ */
+export type InputOrigin = "typed" | "pasted" | "other";
+
 /** What the page tells the Wimp module beyond the kernel's DisplayEvent. */
 export type ScreenEvent =
-  | DisplayEvent
+  | Exclude<DisplayEvent, { type: "terminal-input" }>
+  | (Extract<DisplayEvent, { type: "terminal-input" }> & { origin?: InputOrigin })
   /** The user's answer to a question (consent.wit), or that the page could not ask it. */
   | { type: "consent-answer"; id: number; yes: boolean; also: boolean }
   /** The text of the window the user pointed at and let be given (consent.wit, `point`), or null. */

@@ -1,0 +1,353 @@
+#!/bin/python
+"""angus: Angus in the Terminal (ADR 0183).
+
+  angus                 a conversation: what is written at the bottom goes with Return, and the answers come above it
+  angus "question"      one question, answered, and no more; what comes through a pipe is shown to Angus with it
+
+The model, the key, what Angus may do and the record are the window's (talking.py, actions.py); each run is a conversation of its own, among
+the window's afterwards. A conversation hears the keys of its terminal window from the page, which says what the user typed, so nothing
+another program writes to the terminal can speak for them; a question given to the command may be any program's, so the page shows it to the user and
+asks, whatever is chosen in Configure. All questions are the page's: nothing said here is an answer to one.
+"""
+
+import os
+import secrets
+import signal
+import sys
+import threading
+
+APP = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, APP)
+
+import actions  # noqa: E402
+import anguslib as a  # noqa: E402
+import field  # noqa: E402
+import plan  # noqa: E402
+import talking  # noqa: E402
+import ossys  # noqa: E402
+
+CONSENT = "ossys:desktop/consent@0.7"
+QUESTION_MOST = 10_000      # characters of a question given to the command
+LOOK_EVERY = 100            # milliseconds between two looks at an answer that is coming
+USAGE = """Usage: angus                 a conversation, in a Terminal window
+       angus "question"      one question, and its answer
+       command | angus "question"      the same, with what the command prints"""
+
+
+class Refused(Exception):
+    """Why the command cannot do what it was asked, in words."""
+
+
+def terminal():
+    """The device of the terminal the command was started in, None if it has none."""
+    for fd in (0, 1, 2):
+        if os.isatty(fd):
+            dev = os.fstat(fd).st_rdev
+            return os.major(dev) << 32 | os.minor(dev)     # (as OSSys numbers it)
+    return None
+
+
+class Angus(talking.Talker):
+    HOW = "To show it a file, type its path in your message yourself."
+
+    def __init__(self):
+        try:
+            super().__init__()
+        except (LookupError, ossys.Error):
+            raise Refused("OSSys does not let this program use Angus: it is confined, or is not OSSys's own Angus.") from None
+        self.number, self.seen, self.told, self.marks, self.dress = None, 0, 0, [], field.Dress()
+
+    def place(self):
+        return self.number
+
+    mine = place
+
+    def wake(self):
+        # (Where in the answer each thing was done: noted by the thread that did it, as it is.)
+        work = self.work
+        if work and work.actions and len(work.actions.done) > len(self.marks):
+            self.marks += [len(work.text)] * (len(work.actions.done) - len(self.marks))
+
+    def fresh(self, work, whole):
+        """What has come of the answer since the last look: [(kind, text)], "text" or "did". Unless `whole`, a line still being written is left for later."""
+        out = []
+        for i, d in list(enumerate(work.did()))[self.told:]:
+            at = max(self.seen, self.marks[i] if i < len(self.marks) else len(work.text))
+            if words := work.text[self.seen:at].strip("\n"):
+                out.append(("text", words))
+            to = f", sent to {d['to']}" if d.get("sends") is True and isinstance(d.get("to"), str) else ""
+            out.append(("did", a.one_line(d["line"] + to, 400)))
+            self.seen, self.told = at, i + 1
+        rest = work.text[self.seen:]
+        if not whole:
+            rest = rest[:rest.rfind("\n") + 1]
+        if words := rest if not whole else rest.rstrip("\n"):
+            out.append(("text", words[:-1] if words.endswith("\n") else words))
+        self.seen += len(rest)
+        return out
+
+    def last_words(self, result, steps):
+        """What is said below an answer."""
+        out = [f"{plan.MARKS[s['state']]} {i}. {s['text']}{f' ({s["why"]})' if s['why'] else ''}" for i, s in enumerate(steps, 1)]
+        if result["left_out"]:
+            out.append("This conversation is long: its oldest messages were not sent with this question.")
+        if result.get("unable"):
+            out.append("This model could only talk: by the way Angus asks it, it does not take actions.")
+        if isinstance(result.get("note"), str):
+            out.append(result["note"])
+        if result["end"] in talking.ENDS:
+            out.append(talking.ENDS[result["end"]])
+        if result["end"] == "failed":
+            out.append(str(result["why"]))
+        return [a.one_line(line, 600) for line in out]
+
+    def start_over(self):
+        self.seen, self.told, self.marks, self.dress = 0, 0, [], field.Dress()
+
+
+class Talk(Angus):
+    """A conversation in a Terminal window."""
+
+    def __init__(self):
+        super().__init__()
+        try:
+            self.keys = ossys.lookup(CONSENT).hear_keys(terminal())
+        except ossys.Error as e:
+            raise Refused(str(e.code)) from None
+        except LookupError:
+            raise Refused("There is no desktop here, and Angus asks its questions there.") from None
+        self.number, self.leaving = self.keys.window(), False
+        self.screen = field.Screen(lambda b: write_all(1, b), lambda: os.get_terminal_size(1))
+
+    def mine(self):
+        return None if self.screen.field.text else self.number
+
+    def say(self, words, look=field.DIM):
+        self.screen.draw("\n".join(f"{look}{line}{field.PLAIN}" if line else "" for line in a.show(words).split("\n")))
+
+    def box(self, message, button=None, done=None, field=None):
+        self.say(message + (f"\n({button}: in Angus's own window, which its icon opens.)" if button else ""))
+
+    def emptied(self):
+        said, _ = self.screen.field.empty()
+        self.screen.draw("\n" + "\n".join(f"{field.BOLD}{field.PROMPT if i == 0 else '  '}{line}{field.PLAIN}" for i, line in enumerate(a.show(said.strip()).split("\n"))))
+        for note in self.talk.messages[-1].get("notes") or ():
+            self.say(note)
+        for f in self.talk.messages[-1].get("files") or ():
+            self.say(f"Read {actions.file_words(f)}{self.to_whom()}")
+
+    def follow(self):
+        self.start_over()
+        self.screen.draw("")
+
+    def ended(self, work, result, steps):
+        self.progress(work, True)
+        for line in self.last_words(result, steps):
+            self.say(line)
+
+    def progress(self, work, whole=False):
+        for kind, words in self.fresh(work, whole):
+            self.screen.coming = ""
+            if kind == "did":
+                self.say(f"- {words}")
+            else:
+                self.screen.draw(self.dress(words))
+        coming, status = "" if whole else a.show(work.text[self.seen:]), "" if whole else f"{work.note or work.working() or 'Answering...'}  Ctrl-C stops"
+        if (coming, status) != (self.screen.coming, self.screen.status):
+            self.screen.coming, self.screen.status = coming, status
+            self.screen.draw()
+
+    def heard(self, piece):
+        """Keys, as the page says where they came from. Only what was typed can send, stop or leave; what a program put there is nobody's word."""
+        words, origin = piece["data"].decode("utf-8", "replace"), piece["origin"]
+        f, s = self.screen.field, self.screen
+        if origin == "other":
+            if not words.startswith("\x1b"):
+                s.status = "What a program typed here was not taken"
+            return s.draw()
+        s.status = ""
+        if origin == "pasted":
+            f.put(words.replace("\x1b[200~", "").replace("\x1b[201~", ""), pasted=True)
+            return s.draw()
+        for name, typed in field.keys(words):
+            stopping = name in ("stop", "escape")
+            if name == "":
+                f.put(typed)
+            elif name == "send":
+                if self.work:
+                    s.status = "Angus is still answering"
+                elif f.text.strip():
+                    self.send(f.text, f.pasted)
+            elif name == "stop" and not self.work and (self.leaving or not f.text) or name == "end" and not f.text and not self.work:
+                if name == "end" or self.leaving:
+                    raise SystemExit(0)
+                s.status = "Ctrl-C again leaves"
+            elif stopping:
+                if self.work:
+                    self.stop()
+                elif name == "stop":
+                    f.empty()
+            elif name == "suspend":
+                s.end()
+                os.killpg(0, signal.SIGTSTP)
+            elif name != "redraw":
+                f.key(name, max(2, s.width() - len(field.PROMPT)))
+            self.leaving = name == "stop"
+        s.draw()
+
+    def loop(self):
+        self.screen.begin()
+        self.say(f"Angus. {self.where()} What it says may be wrong.\nReturn sends, Alt-Return begins a new line, Ctrl-C stops an answer and then leaves. OSSys itself asks you, in a box, before anything that needs your yes.")
+        size = os.get_terminal_size(1)
+        try:
+            while True:
+                piece = self.keys.next(LOOK_EVERY if self.work else -1)
+                if piece:
+                    self.heard(piece)
+                while not self.done.empty():
+                    self.finish(*self.done.get())
+                if self.work:
+                    self.progress(self.work)
+                if (now := os.get_terminal_size(1)) != size:
+                    size = now
+                    self.screen.draw()
+        finally:
+            if self.work:
+                self.stop()
+            if self.work:
+                self.finish(self.work, {"text": self.work.text, "end": "stopped", "left_out": 0, "used": 0, "why": None})
+            self.let_go()
+            self.screen.status = ""
+            self.screen.end()
+
+
+class Once(Angus):
+    """One question, given to the command."""
+
+    def __init__(self):
+        super().__init__()
+        self.result, self.plain = None, not os.isatty(1)
+        try:
+            # (Only for the number of the window, which Angus may then take the keyboard from: the keys stay the terminal's.)
+            keys = ossys.lookup(CONSENT).hear_keys(terminal()) if terminal() is not None else None
+            self.number = keys and keys.window()
+            del keys
+        except (LookupError, ossys.Error, ossys.CallError):
+            pass
+
+    def box(self, message, button=None, done=None, field=None):
+        raise Refused(message.split("\n\nDownload it now?")[0] + (f"\n({button}: in Angus's own window, which its icon opens.)" if button else ""))
+
+    def out(self, work, whole=False):
+        for kind, words in self.fresh(work, whole):
+            if kind == "did":
+                print(f"- {words}", file=sys.stderr, flush=True)
+            else:
+                print(a.show(words) if self.plain else self.dress(words), flush=True)
+
+    def ended(self, work, result, steps):
+        self.out(work, True)
+        for line in self.last_words(result, steps):
+            print(line, file=sys.stderr)
+        self.result = result
+
+    def ask_first(self, question, piped):
+        """The page shows the user all that is to be sent, and asks."""
+        try:
+            asked = ossys.lookup(CONSENT).ask("ask-model", [{"name": k, "value": v} for k, v in (("question", question), ("text", piped["text"] if piped else "none"), ("to", self.giving()))], False)
+        except (LookupError, ossys.CallError):
+            raise Refused("You could not be asked, so nothing was sent.") from None
+        except ossys.Error as e:
+            raise Refused(f"{e.code} Nothing was sent.") from None
+        said = []
+        waits = threading.Thread(target=lambda: said.append(asked.answer()), daemon=True)
+        waits.start()
+        try:
+            while waits.is_alive():
+                waits.join(0.1)
+        except KeyboardInterrupt:
+            asked.withdraw()
+            raise
+        if not said or said[0]["yes"] is not True:
+            raise Refused("You said no, so nothing was sent.")
+
+    def answer(self, question, piped):
+        if self.settings["provider"] == "none":
+            raise Refused("Angus is off: choose the model that answers in Configure, under Angus.")
+        if self.settings["provider"] != "inside":
+            self.ask_first(question, piped)
+            self.record.write("yes", f"a question given to the command angus, {len(question):,} characters", self.giving())
+        self.showing = [piped] if piped else []
+        self.send(question, pasted=True)
+        for note in self.talk.messages[-1].get("notes") or ():
+            print(a.show(note), file=sys.stderr)
+        try:
+            while self.result is None:
+                try:
+                    self.finish(*self.done.get(timeout=LOOK_EVERY / 1000))
+                except talking.queue.Empty:
+                    if self.work:
+                        self.out(self.work)
+        except KeyboardInterrupt:
+            if self.work:
+                self.stop()
+            if self.work:
+                self.finish(self.work, {"text": self.work.text, "end": "stopped", "left_out": 0, "used": 0, "why": None})
+            return 130
+        finally:
+            self.let_go()
+        return 0 if self.result["end"] == "stop" else 1
+
+
+def write_all(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def through_pipe(most):
+    """What the command was given on its input, as a file shown is; None: nothing."""
+    if os.isatty(0):
+        return None
+    data = sys.stdin.buffer.read(4 * most + 4)
+    text = actions.clean(actions.as_text(data, len(data) < 4 * most + 4))
+    if "PRIVATE KEY" in text:
+        raise Refused("There is a private key in what came through the pipe, and Angus is never given one.")
+    if not text.strip():
+        return None
+    return {"path": "", "piped": True, "size": len(data), "chars": min(len(text), most), "cut": len(text) > most, "mark": f"---- {secrets.token_hex(8)} ----", "text": text[:most]}
+
+
+def main():
+    words = sys.argv[1:]
+    if words and words[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0
+    if words and words[0].startswith("-") and words[0] != "--":
+        print(USAGE, file=sys.stderr)
+        return 2
+    question = a.show(" ".join(words[1:] if words[:1] == ["--"] else words)).strip()
+    try:
+        if question:
+            if len(question) > QUESTION_MOST:
+                raise Refused(f"A question may have {QUESTION_MOST:,} characters.")
+            app = Once()
+            piped = through_pipe(actions.INSIDE_MOST if app.settings["provider"] == "inside" else actions.POINTED_MOST)
+            if piped and piped["cut"]:
+                print(f"Only the first {piped['chars']:,} characters of what came through the pipe are shown to Angus.", file=sys.stderr)
+            return app.answer(question, piped)
+        if not (os.isatty(0) and os.isatty(1)) or os.fstat(0).st_rdev != os.fstat(1).st_rdev:
+            print(USAGE, file=sys.stderr)
+            return 2
+        Talk().loop()
+    except (Refused, actions.Refused) as e:
+        print(f"angus: {a.show(e)}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    except OSError as e:
+        print(f"angus: {e.strerror or e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

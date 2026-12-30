@@ -46,11 +46,12 @@ INTERFACES = {
         "resources": {
         },
     },
-    "ossys:desktop/consent@0.6.0": {
+    "ossys:desktop/consent@0.7.0": {
         "funcs": {
-            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.6.0#question"), "string")),
-            "ask_lasting": ("ask-lasting", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page"]), ("list", ("record", [("name", "string"), ("value", "string")])), "string"], ("result", ("own", "ossys:desktop/consent@0.6.0#question"), "string")),
-            "point": ("point", ["string", "u32"], ("result", ("own", "ossys:desktop/consent@0.6.0#pointing"), "string")),
+            "ask": ("ask", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page", "ask-model"]), ("list", ("record", [("name", "string"), ("value", "string")])), "bool"], ("result", ("own", "ossys:desktop/consent@0.7.0#question"), "string")),
+            "ask_lasting": ("ask-lasting", [("enum", ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page", "ask-model"]), ("list", ("record", [("name", "string"), ("value", "string")])), "string"], ("result", ("own", "ossys:desktop/consent@0.7.0#question"), "string")),
+            "point": ("point", ["string", "u32"], ("result", ("own", "ossys:desktop/consent@0.7.0#pointing"), "string")),
+            "hear_keys": ("hear-keys", ["u64"], ("result", ("own", "ossys:desktop/consent@0.7.0#typing"), "string")),
         },
         "resources": {
             "question": {
@@ -60,6 +61,10 @@ INTERFACES = {
             "pointing": {
                 "answer": ("answer", [], ("option", ("record", [("title", "string"), ("program", "string"), ("text", "string"), ("cut", "bool")]))),
                 "withdraw": ("withdraw", [], None),
+            },
+            "typing": {
+                "window": ("window", [], "u32"),
+                "next": ("next", ["s32"], ("option", ("record", [("data", ("list", "u8")), ("origin", ("enum", ["typed", "pasted", "other"]))]))),
             },
         },
     },

@@ -13,10 +13,12 @@ const T_audio_output_status: TypeDesc = { k: "record", fields: [["state", T_audi
 const T_audio_output_latency: TypeDesc = { k: "record", fields: [["bufferedFrames", "u32"], ["latencyUs", "u32"]], name: "latency" };
 const T_audio_output_stream_info: TypeDesc = { k: "record", fields: [["sampleRate", "u32"], ["channels", "u8"], ["format", T_audio_output_sample_format], ["bufferBytes", "u32"], ["framesPlayed", "u64"], ["underruns", "u32"], ["peak", "f32"]], name: "stream-info" };
 const T_fs_cloud_cloud_status: TypeDesc = { k: "record", fields: [["provider", "string"], ["state", "string"], ["account", "string"], ["pending", "u32"], ["suggested", "string"], ["failed", { k: "list", t: "string" }], ["unsaved", "bool"]], name: "cloud-status" };
-const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page"], name: "kind" };
+const T_desktop_consent_kind: TypeDesc = { k: "enum", cases: ["look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page", "ask-model"], name: "kind" };
 const T_desktop_consent_detail: TypeDesc = { k: "record", fields: [["name", "string"], ["value", "string"]], name: "detail" };
 const T_desktop_consent_answer: TypeDesc = { k: "record", fields: [["yes", "bool"], ["also", "bool"]], name: "answer" };
 const T_desktop_consent_window_text: TypeDesc = { k: "record", fields: [["title", "string"], ["program", "string"], ["text", "string"], ["cut", "bool"]], name: "window-text" };
+const T_desktop_consent_origin: TypeDesc = { k: "enum", cases: ["typed", "pasted", "other"], name: "origin" };
+const T_desktop_consent_keys: TypeDesc = { k: "record", fields: [["data", { k: "list", t: "u8" }], ["origin", T_desktop_consent_origin]], name: "keys" };
 const T_desktop_wimp_error: TypeDesc = { k: "enum", cases: ["no-display", "invalid", "closed", "interrupted"], name: "error" };
 const T_desktop_wimp_event_kind: TypeDesc = { k: "enum", cases: ["none", "icon-click", "window-closed", "close-request", "box-choice", "quit-request", "pointer-down", "pointer-up", "pointer-move", "key-press", "window-resized", "hotkey", "help", "form-button", "form-changed", "save-typed", "file-offered", "window-focus", "item-click", "item-open", "window-menu", "menu-choice", "item-drop", "item-sent", "window-changed", "document-link", "frame-state", "option-changed", "windows-changed", "workspace-changed", "bar-edit", "bar-menu", "close-menu", "key-down", "key-up", "text-input", "wheel", "pointer-enter", "pointer-leave", "focus-out", "pointer-lock", "window-moved", "window-iconised", "grab-ended", "clipboard-changed", "host-chosen", "controls-edited", "window-scrolled", "applet-wheel", "file-chosen", "file-choice-asked", "full-screen-ended"], name: "event-kind" };
 const T_desktop_wimp_event: TypeDesc = { k: "record", fields: [["kind", T_desktop_wimp_event_kind], ["target", "u32"], ["button", "u8"], ["index", "s32"], ["text", "string"], ["shift", "bool"], ["x", "s32"], ["y", "s32"]], name: "event" };
@@ -196,21 +198,26 @@ export const interfaces: Readonly<Record<string, InterfaceDesc>> = {
     resources: {
     },
   },
-  "ossys:desktop/consent@0.6.0": {
-    id: "ossys:desktop/consent@0.6.0",
+  "ossys:desktop/consent@0.7.0": {
+    id: "ossys:desktop/consent@0.7.0",
     funcs: [
-      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.6.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
-      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.6.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
-      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.6.0#pointing" }, err: "string" }, names: ["to", "most"] },
+      { name: "ask", js: "ask", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "bool"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#question" }, err: "string" }, names: ["kind", "details", "also"] },
+      { name: "ask-lasting", js: "askLasting", params: [T_desktop_consent_kind, { k: "list", t: T_desktop_consent_detail }, "string"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#question" }, err: "string" }, names: ["kind", "details", "covers"] },
+      { name: "point", js: "point", params: ["string", "u32"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#pointing" }, err: "string" }, names: ["to", "most"] },
+      { name: "hear-keys", js: "hearKeys", params: ["u64"], result: { k: "result", ok: { k: "own", res: "ossys:desktop/consent@0.7.0#typing" }, err: "string" }, names: ["terminal"] },
     ],
     resources: {
-      "question": { key: "ossys:desktop/consent@0.6.0#question", methods: [
+      "question": { key: "ossys:desktop/consent@0.7.0#question", methods: [
         { name: "answer", js: "answer", params: [], result: T_desktop_consent_answer, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
       ] },
-      "pointing": { key: "ossys:desktop/consent@0.6.0#pointing", methods: [
+      "pointing": { key: "ossys:desktop/consent@0.7.0#pointing", methods: [
         { name: "answer", js: "answer", params: [], result: { k: "option", t: T_desktop_consent_window_text }, names: [] },
         { name: "withdraw", js: "withdraw", params: [], result: null, names: [] },
+      ] },
+      "typing": { key: "ossys:desktop/consent@0.7.0#typing", methods: [
+        { name: "window", js: "window", params: [], result: "u32", names: [] },
+        { name: "next", js: "next", params: ["s32"], result: { k: "option", t: T_desktop_consent_keys }, names: ["timeout-ms"] },
       ] },
     },
   },

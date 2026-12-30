@@ -231,7 +231,7 @@ def size_words(n):
 
 def file_words(f):
     """What is said of a file or a window shown: what and how much."""
-    if f.get("program"):
+    if f.get("program") or f.get("piped"):
         return f"{a.named(f)}, {'part of its text, ' if f['cut'] else ''}{f['chars']:,} characters"
     return f"{f['path']}, " + (f"the first {f['chars']:,} characters of a file of {size_words(f['size'])}" if f["cut"] else f"{f['chars']:,} characters")
 
@@ -418,7 +418,7 @@ def ask_page(kind, details, covers=""):
     """The page's question (ossys:desktop/consent), whose words are the page's own. Its handle: `answer` waits for the user.
     `covers`: what else a yes is to count for until Angus quits, which the page says in the box ("": nothing else)."""
     import ossys
-    page, asked = ossys.lookup("ossys:desktop/consent@0.6"), [{"name": k, "value": v} for k, v in details.items()]
+    page, asked = ossys.lookup("ossys:desktop/consent@0.7"), [{"name": k, "value": v} for k, v in details.items()]
     return page.ask_lasting(kind, asked, covers) if covers else page.ask(kind, asked, False)
 
 
@@ -426,7 +426,7 @@ def point_page(to, most):
     """The page's asking the user to point at a window for `to` to read. Its handle: `answer` waits for the user, and gives the text of
     the one window they let be given, or None. Nothing here can name a window, nor hears of any other."""
     import ossys
-    return ossys.lookup("ossys:desktop/consent@0.6").point(to, most)
+    return ossys.lookup("ossys:desktop/consent@0.7").point(to, most)
 
 
 def away():

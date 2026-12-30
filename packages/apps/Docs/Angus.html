@@ -197,6 +197,14 @@ home folder (<code>.local/share/angus</code>), kept wherever that is kept, Dropb
 confined cannot see them; other programs of yours can, as they can the rest of your files.</p>
 <p>When a conversation is too long for the model, its oldest messages are left out of what is sent, and the window says so.</p>
 
+<h2 id="terminal">In the Terminal</h2>
+<p>Type <code>angus</code> in a Terminal window for a conversation there: you write at the bottom, and the answers come above and stay in the window's scrollback.
+Return sends; Alt and Return, or Ctrl-J, begin a new line; the up and down arrows bring back what you wrote before. Ctrl-C or Escape stops an answer, and Ctrl-C after that leaves, as does Ctrl-D. Each run is a new conversation, kept in the
+same list as the window's. It has the same model, choices and record; your yeses count for that run alone.</p>
+<p>It works in the windows of OSSys's Terminal, not inside tmux or over ssh, since only there does OSSys know what you typed yourself.</p>
+<p><code>angus "What does this error mean?"</code> answers once and ends, and <code>make 2&gt;&amp;1 | angus "What went wrong?"</code> shows Angus what the command printed (its first 20,000 characters).
+Any program could start the command so, and read the answer. So OSSys first shows you all that is to be sent and asks, each time, whatever you chose in Configure. The model inside OSSys, which sends nothing anywhere, is not asked about.</p>
+<p>No question of OSSys's is ever answered in the Terminal. If something there asks you to type yes for Angus, it is not Angus.</p>
 <h2 id="trouble">When it does not answer</h2>
 <dl>
 <dt>It did not accept the key</dt><dd>Paste the key again. Make sure it belongs to the provider chosen.</dd>

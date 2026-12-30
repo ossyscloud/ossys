@@ -79,6 +79,9 @@ const KINDS: Record<string, Words> = {
   // (The page's own, of a window the user has pointed at: pointing.ts. No program can name it: it is not among the interface's kinds.)
   "show-window": { ask: "Show Angus this window?", details: [["title", "Window"], ["program", "Program"], ["text", "What it is given, all of it"], ["to", ""]],
     note: (d) => `This text, and nothing else of the window, will be given to ${d.to}.` },
+  // (Whatever is chosen in Configure: the words may be another program's, and so may be who reads the answer. ADR 0183.)
+  "ask-model": { ask: "Send this question to a model?", details: [["question", "Question"], ["text", "What goes with it"], ["to", ""]], shows: { text: { none: "Nothing" } },
+    note: (d) => `The command angus was started with this question. If you did not start it, say no: another program did, and it can read the answer.\nYes sends all that is shown here to ${d.to}, with your key.` },
   "clear-record": { ask: "Clear the record of what Angus did?", details: [], note: () => "Every line of it goes, and cannot be brought back. One line will say that it was cleared, and when." },
   "change-setting": { ask: "Change this setting?", details: [["setting", "Setting"], ["from", "From"], ["to", "To"]], note: () => "Put back, in the conversation, undoes this." },
 };
@@ -111,7 +114,7 @@ const LASTING: Record<string, (d: Record<string, string>) => Lasts | null> = {
 /** Not seen, or not as they are: controls, spaces that are none, marks that turn text round, joiners, tags. */
 const UNSEEN = /(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
 
-/** A detail as it is shown: its text and, apart, the codes in it. Only `steps`, `command`, `text` and `change` have lines of their own. */
+/** A detail as it is shown: its text and, apart, the codes in it. Only `steps`, `command`, `question`, `text` and `change` have lines of their own. */
 export function shown(value: string, lines = false): { text: string; code: boolean }[] {
   const out: { text: string; code: boolean }[] = [];
   const push = (text: string, code: boolean) => { if (text) out.push({ text, code }); };
@@ -233,7 +236,7 @@ export class Consent {
         body.append(element("div", "label", {}, label), value);
         continue;
       }
-      for (const piece of shown(words.shows?.[name]?.[details[name]!] ?? details[name]!, name === "steps" || name === "command" || name === "text")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
+      for (const piece of shown(words.shows?.[name]?.[details[name]!] ?? details[name]!, name === "steps" || name === "command" || name === "text" || name === "question")) value.append(piece.code ? element("span", "code", {}, piece.text) : piece.text);
       if (label) body.append(element("div", "label", {}, label));
       body.append(value);
     }

@@ -56,8 +56,21 @@ typedef struct { bool some; ossys_desktop_window_text_t value; } ossys_desktop_w
 static inline void ossys_put_desktop_window_text_option(const ossys_desktop_window_text_option_t *v) { ossys_w_u8(v->some); if (v->some) { ossys_put_desktop_window_text(&v->value); } }
 static inline void ossys_get_desktop_window_text_option(ossys_desktop_window_text_option_t *v) { memset(v, 0, sizeof *v); v->some = ossys_r_u8() != 0; if (v->some) { ossys_get_desktop_window_text(&v->value); } }
 
-typedef enum { OSSYS_DESKTOP_KIND_LOOK_AT_WINDOWS, OSSYS_DESKTOP_KIND_ARRANGE_WINDOWS, OSSYS_DESKTOP_KIND_CLOSE_WINDOW, OSSYS_DESKTOP_KIND_READ_FILE, OSSYS_DESKTOP_KIND_LIST_FOLDER, OSSYS_DESKTOP_KIND_OPEN_APPLICATION, OSSYS_DESKTOP_KIND_START_APPLICATION, OSSYS_DESKTOP_KIND_RUN_PROGRAM, OSSYS_DESKTOP_KIND_OPEN_DOCUMENT, OSSYS_DESKTOP_KIND_OPEN_FILE, OSSYS_DESKTOP_KIND_SHOW_FOLDER, OSSYS_DESKTOP_KIND_OPEN_ADDRESS, OSSYS_DESKTOP_KIND_CHANGE_FILE, OSSYS_DESKTOP_KIND_MAKE_FILE, OSSYS_DESKTOP_KIND_CHANGE_SETTING, OSSYS_DESKTOP_KIND_RUN_COMMAND, OSSYS_DESKTOP_KIND_RUN_COMMAND_WRITING, OSSYS_DESKTOP_KIND_RUN_COMMAND_FREE, OSSYS_DESKTOP_KIND_GO_ON, OSSYS_DESKTOP_KIND_CLEAR_RECORD, OSSYS_DESKTOP_KIND_READ_PAGE } ossys_desktop_kind_t;
-static inline const char *ossys_desktop_kind_name(ossys_desktop_kind_t v) { static const char *const names[] = { "look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page" }; return (unsigned)v < 21 ? names[v] : "?"; }
+typedef enum { OSSYS_DESKTOP_ORIGIN_TYPED, OSSYS_DESKTOP_ORIGIN_PASTED, OSSYS_DESKTOP_ORIGIN_OTHER } ossys_desktop_origin_t;
+static inline const char *ossys_desktop_origin_name(ossys_desktop_origin_t v) { static const char *const names[] = { "typed", "pasted", "other" }; return (unsigned)v < 3 ? names[v] : "?"; }
+static inline void ossys_put_desktop_origin(const ossys_desktop_origin_t *v) { ossys_w_u8((uint8_t)*v); }
+static inline void ossys_get_desktop_origin(ossys_desktop_origin_t *v) { *v = (ossys_desktop_origin_t)ossys_r_u8(); }
+
+typedef struct { ossys_bytes data; ossys_desktop_origin_t origin; } ossys_desktop_keys_t;
+static inline void ossys_put_desktop_keys(const ossys_desktop_keys_t *v) { ossys_w_bytes(v->data.data, v->data.len); ossys_put_desktop_origin(&v->origin); }
+static inline void ossys_get_desktop_keys(ossys_desktop_keys_t *v) { v->data = ossys_r_bytes(); ossys_get_desktop_origin(&v->origin); }
+
+typedef struct { bool some; ossys_desktop_keys_t value; } ossys_desktop_keys_option_t;
+static inline void ossys_put_desktop_keys_option(const ossys_desktop_keys_option_t *v) { ossys_w_u8(v->some); if (v->some) { ossys_put_desktop_keys(&v->value); } }
+static inline void ossys_get_desktop_keys_option(ossys_desktop_keys_option_t *v) { memset(v, 0, sizeof *v); v->some = ossys_r_u8() != 0; if (v->some) { ossys_get_desktop_keys(&v->value); } }
+
+typedef enum { OSSYS_DESKTOP_KIND_LOOK_AT_WINDOWS, OSSYS_DESKTOP_KIND_ARRANGE_WINDOWS, OSSYS_DESKTOP_KIND_CLOSE_WINDOW, OSSYS_DESKTOP_KIND_READ_FILE, OSSYS_DESKTOP_KIND_LIST_FOLDER, OSSYS_DESKTOP_KIND_OPEN_APPLICATION, OSSYS_DESKTOP_KIND_START_APPLICATION, OSSYS_DESKTOP_KIND_RUN_PROGRAM, OSSYS_DESKTOP_KIND_OPEN_DOCUMENT, OSSYS_DESKTOP_KIND_OPEN_FILE, OSSYS_DESKTOP_KIND_SHOW_FOLDER, OSSYS_DESKTOP_KIND_OPEN_ADDRESS, OSSYS_DESKTOP_KIND_CHANGE_FILE, OSSYS_DESKTOP_KIND_MAKE_FILE, OSSYS_DESKTOP_KIND_CHANGE_SETTING, OSSYS_DESKTOP_KIND_RUN_COMMAND, OSSYS_DESKTOP_KIND_RUN_COMMAND_WRITING, OSSYS_DESKTOP_KIND_RUN_COMMAND_FREE, OSSYS_DESKTOP_KIND_GO_ON, OSSYS_DESKTOP_KIND_CLEAR_RECORD, OSSYS_DESKTOP_KIND_READ_PAGE, OSSYS_DESKTOP_KIND_ASK_MODEL } ossys_desktop_kind_t;
+static inline const char *ossys_desktop_kind_name(ossys_desktop_kind_t v) { static const char *const names[] = { "look-at-windows", "arrange-windows", "close-window", "read-file", "list-folder", "open-application", "start-application", "run-program", "open-document", "open-file", "show-folder", "open-address", "change-file", "make-file", "change-setting", "run-command", "run-command-writing", "run-command-free", "go-on", "clear-record", "read-page", "ask-model" }; return (unsigned)v < 22 ? names[v] : "?"; }
 static inline void ossys_put_desktop_kind(const ossys_desktop_kind_t *v) { ossys_w_u8((uint8_t)*v); }
 static inline void ossys_get_desktop_kind(ossys_desktop_kind_t *v) { *v = (ossys_desktop_kind_t)ossys_r_u8(); }
 
@@ -1165,15 +1178,15 @@ static inline int ossys_fs_cloud_discard_waiting(ossys_handle self, const char *
   return ossys_r_ok() ? 0 : -1;
 }
 
-/* ---- ossys:desktop/consent@0.6.0 ----------------------------------------------------- */
+/* ---- ossys:desktop/consent@0.7.0 ----------------------------------------------------- */
 
 /* The page's own question (ADR 0171): whether something may be done, asked of the user by the page and not by the program that wants it. The Wimp module exports it for `!Angus` alone, by a grant of its own (the module's, not a line of a !Boot); and the system's modules may ask, as Net does before it clears Angus's record.  The page draws the box and writes its words: `kind` picks a sentence of the page's, and `details` fills its gaps, each shown whole (scrolled if it is long) with what cannot be seen in it shown as codes. So a program can say what it is about to do, and nothing else. The box is above every window until it is answered; no program can cover, draw or answer it. It takes a real press only, and none in its first half second. Return, Escape and closing it mean no. */
-#define OSSYS_DESKTOP_CONSENT "ossys:desktop/consent@0.6"
+#define OSSYS_DESKTOP_CONSENT "ossys:desktop/consent@0.7"
 
 /* Waits for the user. No, for a question taken back. */
 static inline int ossys_desktop_question_answer(ossys_handle self, ossys_desktop_answer_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.6.0", "question.answer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.7.0", "question.answer"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_desktop_answer_t got; ossys_get_desktop_answer(&got); if (out) *out = got; }
@@ -1183,7 +1196,7 @@ static inline int ossys_desktop_question_answer(ossys_handle self, ossys_desktop
 /* Takes it back: whoever waits for the answer has no. */
 static inline int ossys_desktop_question_withdraw(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.6.0", "question.withdraw"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.7.0", "question.withdraw"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   return ossys_r_ok() ? 0 : -1;
@@ -1192,7 +1205,7 @@ static inline int ossys_desktop_question_withdraw(ossys_handle self) {
 /* Waits for the user. None: they pointed at none, or said no, or it was taken back. */
 static inline int ossys_desktop_pointing_answer(ossys_handle self, ossys_desktop_window_text_option_t *out) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.6.0", "pointing.answer"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.7.0", "pointing.answer"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
   { ossys_desktop_window_text_option_t got; ossys_get_desktop_window_text_option(&got); if (out) *out = got; }
@@ -1201,16 +1214,36 @@ static inline int ossys_desktop_pointing_answer(ossys_handle self, ossys_desktop
 
 static inline int ossys_desktop_pointing_withdraw(ossys_handle self) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.6.0", "pointing.withdraw"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.7.0", "pointing.withdraw"))) return -1;
   ossys_w_reset();
   if (ossys_call(method_, self) != 0) return -1;
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* The window's number, as `ossys:desktop/windows` has it. */
+static inline int ossys_desktop_typing_window(ossys_handle self, uint32_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.7.0", "typing.window"))) return -1;
+  ossys_w_reset();
+  if (ossys_call(method_, self) != 0) return -1;
+  { uint32_t got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* The next piece, waiting `timeout-ms` for it at most (-1: for ever). None: the time is up, a signal came or the window has another size. */
+static inline int ossys_desktop_typing_next(ossys_handle self, int32_t timeout_ms, ossys_desktop_keys_option_t *out) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.7.0", "typing.next"))) return -1;
+  ossys_w_reset(); ossys_w_s32(timeout_ms);
+  if (ossys_call(method_, self) != 0) return -1;
+  { ossys_desktop_keys_option_t got; ossys_get_desktop_keys_option(&got); if (out) *out = got; }
   return ossys_r_ok() ? 0 : -1;
 }
 
 /* Asks. An error, in words, where it cannot be asked (no screen, another question open, a detail missing, not known or too long): the thing is then not to be done. */
 static inline int ossys_desktop_consent_ask(ossys_handle self, ossys_desktop_kind_t kind, ossys_desktop_detail_list_t details, bool also, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.6.0", "ask"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.7.0", "ask"))) return -1;
   ossys_w_reset(); ossys_put_desktop_kind(&kind); ossys_put_desktop_detail_list(&details); ossys_w_bool(also);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1221,7 +1254,7 @@ static inline int ossys_desktop_consent_ask(ossys_handle self, ossys_desktop_kin
 /* Asks, where a yes is to count for more than this once (0.6, ADR 0179): the page says in the box what else it covers until the asker ends. `covers` names that, and must be what the page itself makes of the kind and its details, or nothing is asked and the answer is no: - read-file: "<folder>/", the file's folder and all below it; or the file's path, that file alone, where the folder is /home or at the top of the tree, or a name on the way begins with a dot; - list-folder: "<path>/", it and all below it; or the path, where a name in it begins with a dot. Not for "/"; - read-page, open-address: the site, "https://<host>"; - open-application, start-application, run-program, open-document, open-file, show-folder, change-file, make-file: the `path` (the last two only where `later` is "no"); close-window: the `program`; change-setting: the `setting`; run-command: the `command`; - look-at-windows, arrange-windows: "all". No other kind may be asked so. The asker keeps to what was said, in memory alone. */
 static inline int ossys_desktop_consent_ask_lasting(ossys_handle self, ossys_desktop_kind_t kind, ossys_desktop_detail_list_t details, const char *covers, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.6.0", "ask-lasting"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.7.0", "ask-lasting"))) return -1;
   ossys_w_reset(); ossys_put_desktop_kind(&kind); ossys_put_desktop_detail_list(&details); ossys_w_string(covers);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
@@ -1232,8 +1265,19 @@ static inline int ossys_desktop_consent_ask_lasting(ossys_handle self, ossys_des
 /* Asks the user to point at one window, for `to` to be given its text, no more than `most` characters of it (20,000 at most). The asker names no window, and hears of none but the one whose text it is given: the user presses it, or chooses it from the page's list; the page says why one cannot be read (it draws itself, asks for a password, is the asker's own); then it shows the whole text that would be given and asks. One question at a time, `ask`'s among them. */
 static inline int ossys_desktop_consent_point(ossys_handle self, const char *to, uint32_t most, ossys_handle *out, const char **error) {
   static uint32_t method_;
-  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.6.0", "point"))) return -1;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.7.0", "point"))) return -1;
   ossys_w_reset(); ossys_w_string(to); ossys_w_u32(most);
+  if (ossys_call(method_, self) != 0) return -1;
+  if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
+  { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
+  return ossys_r_ok() ? 0 : -1;
+}
+
+/* Begins to hear the input of the terminal with this device number (0.7, ADR 0183). An error, in words, unless it is a window that OSSys's own Terminal made, with the caller in its foreground and nobody hearing it already: another program could write into any other terminal and have it pass for the user. */
+static inline int ossys_desktop_consent_hear_keys(ossys_handle self, uint64_t terminal, ossys_handle *out, const char **error) {
+  static uint32_t method_;
+  if (!method_ && !(method_ = ossys_bind("ossys:desktop/consent@0.7.0", "hear-keys"))) return -1;
+  ossys_w_reset(); ossys_w_u64(terminal);
   if (ossys_call(method_, self) != 0) return -1;
   if (ossys_r_u8() != 0) { { const char *got; got = ossys_r_string(); if (error) *error = got; } return ossys_r_ok() ? 1 : -1; }
   { ossys_handle got; got = ossys_r_u32(); if (out) *out = got; }
