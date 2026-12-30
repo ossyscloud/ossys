@@ -18,14 +18,29 @@ export async function boot(page: Page): Promise<void> {
   await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();
 }
 
-/** Opens a Terminal window from the icon bar and waits for its prompt. */
+/**
+ * Opens a Terminal window from the icon bar and waits for its prompt. It is known by its number, as the one shown that was
+ * not there before: other windows may open or close meanwhile, and a program running may have a console not shown.
+ */
 export async function openTerminal(page: Page): Promise<Locator> {
-  const before = await windows(page).count();
+  const had = await page.locator('.window[data-kind="terminal"]').evaluateAll((all) => all.map((el) => el.getAttribute("data-window")));
   await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  await expect(windows(page)).toHaveCount(before + 1);
-  const win = windows(page).nth(before);
+  const fresh = page.locator('.window[data-kind="terminal"]:not([hidden])' + had.map((id) => `:not([data-window="${id}"])`).join("")).first();
+  await expect(fresh).toBeVisible({ timeout: 20_000 });
+  const win = page.locator(`.window[data-window="${await fresh.getAttribute("data-window")}"]`);
   await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
   return win;
+}
+
+/**
+ * Brings a window to the front and gives it the keyboard, whatever lies over it: raised by a press, then its title clicked.
+ * (Both again if another window opens over it in between: a click alone waits for that window to go, which it does not.)
+ */
+export async function toFront(win: Locator, timeout = 30_000): Promise<void> {
+  await expect(async () => {
+    await win.dispatchEvent("pointerdown", {}, { timeout: 2000 });
+    await win.locator(".titlebar .title").click({ timeout: 2000 });
+  }).toPass({ timeout });
 }
 
 /** A command typed into a Terminal window that has the keyboard, and what it printed. */

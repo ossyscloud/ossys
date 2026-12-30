@@ -1,11 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { typeCommand } from "./shell";
+import { openTerminal, typeCommand } from "./shell";
 
 // Processor time, uptime and the load average, as the shell's tools and the Task Manager show
 // them. A process measures its own processor time (the time its worker is not waiting for the
 // kernel) and the kernel measures its own; see packages/abi/src/ring.ts and the kernel.
 
-const windows = (page: Page) => page.locator(".window");
 /** The text of the terminal in a window. */
 const textOf = (win: Locator) => win.locator(".window-text");
 
@@ -16,15 +15,6 @@ async function boot(page: Page) {
   await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();
 }
 
-/** Opens a Terminal window and waits for its shell's prompt. */
-async function openTerminal(page: Page): Promise<Locator> {
-  const before = await windows(page).count();
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  await expect(windows(page)).toHaveCount(before + 1);
-  const win = windows(page).nth(before);
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
-  return win;
-}
 
 /** Types a command in the window that has the keyboard and returns what it printed. */
 const sh = (page: Page, win: Locator, line: string, timeout = 20_000) => typeCommand(page, textOf(win), line, timeout);

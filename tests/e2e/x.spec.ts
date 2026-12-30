@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { typeCommand } from "./shell";
+import { openTerminal, typeCommand } from "./shell";
 import { copyOutside } from "@ossys/test-kit/e2e";
 
 // X on the desktop. Rootless: X programs started in a
@@ -21,14 +21,6 @@ async function boot(page: Page) {
   await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();
 }
 
-async function openTerminal(page: Page): Promise<Locator> {
-  const before = await windows(page).count();
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  await expect(windows(page)).toHaveCount(before + 1);
-  const win = windows(page).nth(before);
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
-  return win;
-}
 
 /** Types into the X window as keys of a US keyboard, Shift held for capitals and the signs above digits
     (an X server reads keys, not characters: Playwright's type() sends ":" without Shift). */

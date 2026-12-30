@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { typeCommand } from "./shell";
+import { openTerminal, typeCommand } from "./shell";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { createServer as createHttp, type Server as HttpServer } from "node:http";
 import { createServer } from "node:net";
@@ -12,7 +12,6 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 // machine, served by the host-native Dropbear server the Node tests build
 // (.cache/ports/native-dropbear; skipped if it is not built) running this machine's git.
 
-const windows = (page: Page) => page.locator(".window");
 const textOf = (win: Locator) => win.locator(".window-text");
 
 async function boot(page: Page, options: [string, string][] = []) {
@@ -23,14 +22,6 @@ async function boot(page: Page, options: [string, string][] = []) {
   await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();
 }
 
-async function openTerminal(page: Page): Promise<Locator> {
-  const before = await windows(page).count();
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  await expect(windows(page)).toHaveCount(before + 1);
-  const win = windows(page).nth(before);
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
-  return win;
-}
 
 /** Types a command at the shell and returns what it printed. */
 const sh = (page: Page, text: Locator, line: string, timeout = 60_000) => typeCommand(page, text, line, timeout);

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { typeCommand } from "./shell";
+import { openTerminal, typeCommand } from "./shell";
 
 // Tabs: in the Modern style any windows can share one frame, shown as tabs on a
 // strip under the title bar. Each tab is still its own window (its own `.window` element, hidden
@@ -30,15 +30,6 @@ async function boot(page: Page, style: "Modern" | "Classic" = "Modern", theme?: 
   await expect(page.locator("#desktop")).toHaveAttribute("data-style", style.toLowerCase());
 }
 
-/** Opens a Terminal window and waits for its shell's prompt. */
-async function openTerminal(page: Page): Promise<Locator> {
-  const before = await terminals(page).count();
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  await expect(terminals(page)).toHaveCount(before + 1);
-  const win = terminals(page).nth(before);
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
-  return win;
-}
 
 /** Types a command in the window that has the keyboard and returns what it printed. */
 const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 30_000);

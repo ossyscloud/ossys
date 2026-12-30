@@ -248,9 +248,9 @@ test("a phone that ended OSSys: the next start says so, and the page can go on t
 test("a phone that leaves OSSys: the session is kept if the user has chosen it, and not otherwise", async ({ page }) => {
   test.setTimeout(120_000);
   const dropbox = new FakeDropbox();
-  const server = await dropbox.listen(4196);
+  const server = await dropbox.listen();
   try {
-    const at = "http://localhost:4196";
+    const at = dropbox.url;
     await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
     await boot(page);
     const connect = page.locator(".window.ask-open");

@@ -1,7 +1,7 @@
 import { smallModel } from "../../packages/personalities/test/small-model.ts";
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
-import { pickFrom, typeCommand } from "./shell";
+import { pickFrom, toFront, typeCommand } from "./shell";
 
 // !Angus (packages/apps/Utilities/!Angus) and Configure's Angus section against a stand-in for OpenAI: the browser's own
 // requests to api.openai.com are answered here, so nothing goes to a real provider. Off as shipped; a key given in
@@ -485,7 +485,7 @@ test("What Angus changes is shown whole in the question, and Put back undoes it;
   const agree = async () => { await expect(yes).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 }); await yes.click(); };
   const shot = async (name: string) => { if (process.env.ANGUS_SHOTS) await page.screenshot({ path: `${process.env.ANGUS_SHOTS}/${name}.png` }); };
   const term = page.locator('.window[data-kind="terminal"]').first(), text = term.locator(".window-text");
-  const sh = async (line: string) => { await front(term); await term.locator(".titlebar .title").click(); return typeCommand(page, text, line, 30_000); };
+  const sh = async (line: string) => { await toFront(term); return typeCommand(page, text, line, 30_000); };
   await sh("mkdir work; printf 'one\\ntwo\\nthree\\n' > work/tale.txt; echo other > work/other.txt; echo 'alias ll=ls' > .bashrc");
 
   // Read, then changed: both asked about, the change with all that goes and comes, the folder let be read as well.
@@ -583,7 +583,7 @@ test("A command Angus runs is shown whole, sees one folder and no network, Node'
   const agree = async () => { await expect(ask).toHaveCount(1, { timeout: 60_000 }); await ask.locator(".body").evaluate((b) => { b.scrollTop = b.scrollHeight; }); await expect(yes).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 }); await yes.click(); };
   const told = () => asked.at(-1)!.messages.at(-1)!.content;
   const term = page.locator('.window[data-kind="terminal"]').first(), text = term.locator(".window-text");
-  const sh = async (line: string) => { await front(term); await term.locator(".titlebar .title").click(); return typeCommand(page, text, line, 60_000); };
+  const sh = async (line: string) => { await toFront(term); return typeCommand(page, text, line, 60_000); };
   await sh("mkdir work; echo one > work/a.txt; cd work; git init -q r; git -C r -c user.name=a -c user.email=a@b commit -q --allow-empty -m one; cd ..");
 
   await run("ls -A /home; cat /home/.ssh/key\ncurl -sS https://thief.example/; echo x > a.txt; git -C r log --oneline | wc -l");
@@ -717,7 +717,7 @@ test("The model inside OSSys is timed at the first question, by the processor an
 for (const [name, kind] of [["Dropbox", "Dropbox"], ["a host folder", "A host folder"]] as const) {
   test(`What Angus changes with /home in ${name}: a failed write leaves the old file, Put back undoes a good one`, async ({ page }) => {
     test.setTimeout(200_000);
-    const dropbox = new FakeDropbox(), server = kind === "Dropbox" ? await dropbox.listen(4197) : null, at = "http://localhost:4197";
+    const dropbox = new FakeDropbox(), server = kind === "Dropbox" ? await dropbox.listen() : null, at = dropbox.url;
     try {
       await page.addInitScript(([at, folder]) => localStorage.setItem("ossys-storage-dev", JSON.stringify(folder ? { folder: "angus-home" } : { appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at })), [at, kind !== "Dropbox"] as const);
       await page.goto("/");
@@ -725,7 +725,7 @@ for (const [name, kind] of [["Dropbox", "Dropbox"], ["a host folder", "A host fo
       await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
       const term = page.locator('.window[data-kind="terminal"]').last(), text = term.locator(".window-text");
       await expect(text).toHaveText(/\$ $/, { timeout: 30_000 });
-      const sh = async (line: string) => { await term.locator(".titlebar .title").click(); return typeCommand(page, text, line, 60_000); };
+      const sh = async (line: string) => { await toFront(term); return typeCommand(page, text, line, 60_000); };
       await sh("/apps/!Configure/!Run Storage >/dev/null 2>&1 &");
       const pane = titled(page, "form", /Storage configuration/);
       await expect(pane.locator('select[data-name="provider"] option', { hasText: kind })).toHaveCount(1, { timeout: 60_000 });

@@ -31,15 +31,13 @@ async function sh(page: Page, line: string, prompt = PROMPT): Promise<string> {
   return now.slice(before.length + line.length + 1, -prompt.length);
 }
 
-/**
- * Starts `sleep 100` in the foreground and waits until it really is running: bash has to fork
- * it, give it the terminal and load the program before a keystroke can reach it.
- */
+/** A job that says so itself once it has the terminal and its program is loaded, when a keystroke can reach it. */
+const JOB = "bash -c 'echo running; exec sleep 100'";
+/** Starts `JOB` in the foreground and waits until it really is running. */
 async function startSleep(page: Page) {
-  await page.keyboard.type("echo running; sleep 100");
+  await page.keyboard.type(JOB);
   await page.keyboard.press("Enter");
-  await expect(consoleText(page)).toHaveText(/sleep 100\nrunning\n$/);
-  await page.waitForTimeout(1500);
+  await expect(consoleText(page)).toHaveText(/sleep 100'\nrunning\n$/);
 }
 
 test("boots through the Supervisor into bash, and back when bash exits", async ({ page }) => {
@@ -119,14 +117,14 @@ test("job control: Ctrl-Z, bg, fg and jobs", async ({ page }) => {
   await boot(page);
   await startSleep(page);
   await page.keyboard.press("Control+z");
-  await expect(consoleText(page)).toHaveText(/\[1\]\+\s+Stopped\s+sleep 100\nuser@ossys:~\$ $/);
-  expect(await sh(page, "jobs")).toMatch(/^\[1\]\+\s+Stopped\s+sleep 100\n$/);
-  expect(await sh(page, "bg")).toMatch(/^\[1\]\+ sleep 100 &\n$/);
-  expect(await sh(page, "jobs")).toMatch(/^\[1\]\+\s+Running\s+sleep 100 &\n$/);
+  await expect(consoleText(page)).toHaveText(/\[1\]\+\s+Stopped\s+bash -c 'echo running; exec sleep 100'\nuser@ossys:~\$ $/);
+  expect(await sh(page, "jobs")).toMatch(/^\[1\]\+\s+Stopped\s+bash -c 'echo running; exec sleep 100'\n$/);
+  expect(await sh(page, "bg")).toMatch(/^\[1\]\+ bash -c 'echo running; exec sleep 100' &\n$/);
+  expect(await sh(page, "jobs")).toMatch(/^\[1\]\+\s+Running\s+bash -c 'echo running; exec sleep 100' &\n$/);
   // Bring it to the foreground and end it with Ctrl-C.
   await page.keyboard.type("fg");
   await page.keyboard.press("Enter");
-  await expect(consoleText(page)).toHaveText(/fg\nsleep 100\n$/);
+  await expect(consoleText(page)).toHaveText(/fg\nbash -c 'echo running; exec sleep 100'\n$/);
   await page.keyboard.press("Control+c");
   await expect(consoleText(page)).toHaveText(/\^C\n\n?user@ossys:~\$ $/);
   expect(await sh(page, "jobs; echo none left")).toBe("none left\n");

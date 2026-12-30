@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { typeCommand } from "./shell";
+import { openTerminal, typeCommand } from "./shell";
 
 // The Filer's view options, as the Modern style sets them: a toolbar and a status line, a
 // directory that opens in the window it was opened from, thumbnails, hidden files, and what
@@ -23,14 +23,6 @@ async function boot(page: Page, style?: "Modern") {
   await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();
 }
 
-async function openTerminal(page: Page): Promise<Locator> {
-  const before = await windows(page).count();
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  await expect(windows(page)).toHaveCount(before + 1);
-  const win = windows(page).nth(before);
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
-  return win;
-}
 
 const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 20_000);
 

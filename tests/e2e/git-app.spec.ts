@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { pickFrom } from "./shell";
+import { pickFrom, toFront } from "./shell";
 
 // !Git: git gui and gitk as OSSys windows, driving the real git (packages/apps/Programming/!Git). Repositories are made in a
 // Terminal, then looked at and changed through !Git; remotes are local bare repositories. The last part is a hostile
@@ -33,8 +33,7 @@ async function sh(page: Page, line: string): Promise<string> {
     term = terminals().first();
     await expect(textOf(term)).toHaveText(/\$ $/, { timeout: 20_000 });
   }
-  await term.dispatchEvent("pointerdown");
-  await term.locator(".content").click();
+  await toFront(term);
   const mark = `@@${Math.floor(Math.random() * 1e6)}@@`;
   await page.keyboard.insertText(`printf '%s%s\\n' '${mark.slice(0, 3)}' '${mark.slice(3)}'; ${line}`);
   await page.keyboard.press("Enter");

@@ -6,6 +6,7 @@
 // with CORS, for the browser test. `touch` changes a file as another computer would.
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 
 interface Item { id: string; name: string; parent: string; folder: boolean; data: Uint8Array; rev: number; modified: string; gone: boolean }
 
@@ -19,6 +20,8 @@ const CORS = {
 
 /** What both share: the items, the changes, the tokens, and serving over HTTP. */
 abstract class FakeStore {
+  /** Where `listen` serves it (`http://localhost:` and a port nobody had). */
+  url = "";
   readonly items = new Map<string, Item>();
   /** Ids in the order they changed. */
   readonly changes: string[] = [];
@@ -95,18 +98,18 @@ abstract class FakeStore {
   abstract handle(req: Request): Promise<Response>;
   readonly fetch = (url: string, init?: RequestInit): Promise<Response> => this.handle(new Request(url, init));
 
-  listen(port: number, host = "0.0.0.0"): Promise<Server> {
+  listen(host = "0.0.0.0"): Promise<Server> {
     const server = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (c: Buffer) => chunks.push(c));
       req.on("end", () => {
         const body = req.method === "GET" || req.method === "OPTIONS" || req.method === "DELETE" ? undefined : Buffer.concat(chunks);
-        void this.handle(new Request(`http://localhost:${port}${req.url}`, { method: req.method, headers: req.headers as Record<string, string>, body }))
+        void this.handle(new Request(`${this.url}${req.url}`, { method: req.method, headers: req.headers as Record<string, string>, body }))
           .then(async (r) => { res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer())); })
           .catch(() => res.destroy());
       });
     });
-    return new Promise((done) => server.listen(port, host, () => done(server)));
+    return new Promise((done) => server.listen(0, host, () => { this.url = `http://localhost:${(server.address() as AddressInfo).port}`; done(server); }));
   }
 }
 

@@ -1,5 +1,5 @@
 import { deflateSync } from "node:zlib";
-import { typeCommand } from "./shell";
+import { openTerminal, typeCommand } from "./shell";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // !Paint: pictures of any size up to 16384 either way and 33,554,432 pixels in all, drawn by Paint into a pixel
@@ -21,15 +21,6 @@ const pixelOf = (canvas: Locator, x: number, y: number) =>
   canvas.evaluate((c, at) => [...(c as HTMLCanvasElement).getContext("2d")!.getImageData(at.x, at.y, 1, 1).data.slice(0, 3)].join(","), { x, y });
 const sizeOf = (canvas: Locator) => canvas.evaluate((c) => `${(c as HTMLCanvasElement).width} by ${(c as HTMLCanvasElement).height}`);
 
-/** Opens a Terminal window and waits for its shell's prompt. */
-async function openTerminal(page: Page): Promise<Locator> {
-  // (The new one: not one there already, nor the unseen console of a program that is running.)
-  const had = await page.locator('.window[data-kind="terminal"]').evaluateAll((all) => all.map((el) => (el as HTMLElement).dataset.window));
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  const win = page.locator('.window[data-kind="terminal"]:not([hidden])' + had.map((id) => `:not([data-window="${id}"])`).join(""));
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
-  return win;
-}
 
 /** Types a command in the window that has the keyboard and returns what it printed. */
 const sh = (page: Page, win: Locator, line: string) => typeCommand(page, textOf(win), line, 30_000);

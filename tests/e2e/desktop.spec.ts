@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { listing, typeCommand, pickFrom } from "./shell";
+import { listing, openTerminal, pickFrom, typeCommand } from "./shell";
 import { FakeDropbox } from "../../packages/modules/test/fake-dropbox.ts";
 
 // OSSys boots to the desktop. The icon bar holds the Terminal app; each click on it
@@ -17,15 +17,6 @@ async function boot(page: Page) {
   await expect(page.locator('#iconbar .icon[data-icon-name="Terminal"]')).toBeVisible();
 }
 
-/** Opens a Terminal window and waits for its shell's prompt. */
-async function openTerminal(page: Page): Promise<Locator> {
-  const before = await windows(page).count();
-  await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
-  await expect(windows(page)).toHaveCount(before + 1);
-  const win = windows(page).nth(before);
-  await expect(textOf(win)).toHaveText(/\$ $/, { timeout: 20_000 });
-  return win;
-}
 
 /** Types a command in the window that has the keyboard and returns what it printed. */
 const sh = (page: Page, win: Locator, line: string, timeout = 20_000) => typeCommand(page, textOf(win), line, timeout);
@@ -912,9 +903,9 @@ test("notify-send puts up a box in the corner, as text, that leaves the keyboard
 test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it is offered once /home is connected, and Resume puts back files, a module, windows and programs, a Terminal window's script carrying on as it was, renamed in between and kept after it", async ({ page }) => {
   test.setTimeout(300_000);
   const dropbox = new FakeDropbox();
-  const server = await dropbox.listen(4195);
+  const server = await dropbox.listen();
   try {
-    const at = "http://localhost:4195";
+    const at = dropbox.url;
     await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
     // (Tabs on, for a tab group that comes back as it was.)
     await page.addInitScript(() => { if (!localStorage.getItem("ossys-options")) localStorage.setItem("ossys-options", JSON.stringify([["windows.tabs", "on"]])); });
@@ -1271,9 +1262,9 @@ test("Suspend... keeps the session in /home/!Boot/snapshots; after a reload it i
 test("with no key, Suspend keeps the session without its files in memory, saying so, the older session's files gone; Resume brings its windows back with no word of files", async ({ page }) => {
   test.setTimeout(180_000);
   const dropbox = new FakeDropbox();
-  const server = await dropbox.listen(4189);
+  const server = await dropbox.listen();
   try {
-    const at = "http://localhost:4189";
+    const at = dropbox.url;
     await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox", noSessionKey: true })), at);
     // An older session under the same name, with its files sealed (as with a key, in another start).
     dropbox.touch("/!Boot/snapshots/Keyless/session.json", JSON.stringify({ format: 2, name: "Keyless", time: Date.UTC(2026, 11, 14, 9, 30), tasks: [], resume: [] }));
@@ -1329,9 +1320,9 @@ test("with no key, Suspend keeps the session without its files in memory, saying
 test("Suspend stops and asks in one form when programs will not freeze: Cancel leaves them running, Try again lists those still busy, Suspend anyway has each asked first and started again at the resume, the rest exact", async ({ page }) => {
   test.setTimeout(240_000);
   const dropbox = new FakeDropbox();
-  const server = await dropbox.listen(4188);
+  const server = await dropbox.listen();
   try {
-    const at = "http://localhost:4188";
+    const at = dropbox.url;
     await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
     await boot(page);
     const connect = page.locator(".window.ask-open");
@@ -1465,9 +1456,9 @@ const sizeText = (n: number) => (n >= 10 << 20 ? `${(n / (1 << 20)).toFixed(1)}M
 test("a session chosen as the start's is resumed without the chooser, kept afterwards; one gone falls back to the chooser, saying why", async ({ page }) => {
   test.setTimeout(180_000);
   const dropbox = new FakeDropbox();
-  const server = await dropbox.listen(4196);
+  const server = await dropbox.listen();
   try {
-    const at = "http://localhost:4196";
+    const at = dropbox.url;
     await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
     // (Whether the chooser's list was ever shown.)
     await page.addInitScript(() => new MutationObserver(() => { if (document.querySelector("#sessions .list")) (window as unknown as { listed: boolean }).listed = true; }).observe(document, { subtree: true, childList: true }));
@@ -1514,9 +1505,9 @@ test("a session chosen as the start's is resumed without the chooser, kept after
 test("a checkpoint the same as the last writes nothing; one after a change in /tmp, or after the session was deleted, is written", async ({ page }) => {
   test.setTimeout(180_000);
   const dropbox = new FakeDropbox();
-  const server = await dropbox.listen(4197);
+  const server = await dropbox.listen();
   try {
-    const at = "http://localhost:4197";
+    const at = dropbox.url;
     await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
     await boot(page);
     const connect = page.locator(".window.ask-open");
@@ -1574,9 +1565,9 @@ test("a checkpoint the same as the last writes nothing; one after a change in /t
 test("a tab lost while a checkpoint is written over the last leaves the last whole, and it is offered at the next start", async ({ page }) => {
   test.setTimeout(180_000);
   const dropbox = new FakeDropbox();
-  const server = await dropbox.listen(4198);
+  const server = await dropbox.listen();
   try {
-    const at = "http://localhost:4198";
+    const at = dropbox.url;
     await page.addInitScript((at) => localStorage.setItem("ossys-storage-dev", JSON.stringify({ appKey: "test-key", authorize: `${at}/oauth2/authorize`, api: at, content: at, home: "dropbox" })), at);
     await boot(page);
     const connect = page.locator(".window.ask-open");
@@ -3051,7 +3042,10 @@ test("!Alarm puts a clock on the icon bar and goes off at the time set", async (
   await form.locator('button[data-name="set"]').click();
   await expect(box(page).locator("p")).toHaveText("The time must be given as HH:MM, such as 07:30.");
   await box(page).locator("button", { hasText: "OK" }).click();
-  const now = (await clock.locator("span").textContent())!;
+  // (Not at the very end of a minute: one set for a minute that has just gone is for tomorrow.)
+  let now = (await clock.locator("span").textContent())!;
+  if (new Date().getSeconds() > 40) await expect(clock.locator("span")).not.toHaveText(now, { timeout: 30_000 });
+  now = (await clock.locator("span").textContent())!;
   await form.locator('input[data-name="time"]').fill(now);
   await form.locator('input[data-name="message"]').fill("Tea");
   await form.locator('button[data-name="set"]').click();

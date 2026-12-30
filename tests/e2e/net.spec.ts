@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:net";
 import { expect, test, type Page } from "@playwright/test";
 import { startWsServer, type WsServer } from "../../packages/modules/src/node/ws-server.ts";
 import { keyPair, WgPeer } from "../../packages/personalities/test/wg-peer.ts";
-import { typeCommand } from "@ossys/test-kit/e2e";
+import { toFront, typeCommand } from "@ossys/test-kit/e2e";
 
 // Networking in the browser: the Net module in a worker of its own, sockets in the
 // POSIX layer, and the tools in the image.
@@ -198,8 +198,8 @@ test.describe("with the ossys-netd helper", () => {
         await page.locator('#iconbar .icon[data-icon-name="Terminal"]').click();
         const term = page.locator('.window[data-kind="terminal"]').last();
         await expect(term.locator(".window-text")).toHaveText(/\$ $/, { timeout: 30_000 });
-        // (Near the title bar's top edge: Configure's form opens over the middle of it, by a pixel or two in Firefox.)
-        return async (line: string, timeout = 30_000) => { await term.locator(".titlebar").click({ position: { x: 200, y: 4 } }); return typeCommand(page, term.locator(".window-text"), line, timeout); };
+        // (Configure's form lies over nearly all of it.)
+        return async (line: string, timeout = 30_000) => { await toFront(term); return typeCommand(page, term.locator(".window-text"), line, timeout); };
       };
       let run = await desk();
       const secret = Buffer.from(own.privateKey).toString("base64");

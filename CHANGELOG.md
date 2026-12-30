@@ -30,6 +30,7 @@ Not yet released. This section is not shown on the public page.
 - Threaded programs get large blocks of memory faster in Chrome, Edge and other browsers built on Chromium.
 - A program whose parent has ended is told so (`getppid` says 1), and can ask for a signal when it happens.
 - Text copied outside OSSys can be pasted, with the keys that paste, in every program that draws its own window: WebDog's address bar, the GTK applications, xterm.
+- In Firefox on Linux, a middle click in a program's window no longer pastes the text selected elsewhere into another window.
 - First support for phones: windows fill the screen one at a time, a finger scrolls the Terminal, and a row of keys gives it and Edit Esc, Tab, Ctrl and arrows. Title bars and menus are larger wherever the main pointer is a finger. Hold for the menu, in every window; hold, then drag to move files or select text; a drag scrolls WebDog too. OSSys can go on the home screen, can keep your session as you leave it (Configure ▸ Checkpointing), and says so at the next start if the phone ended it. See "OSSys on a phone" in Apps ▸ Docs.
 - A browser closed at the very end of a checkpoint no longer spoils the session kept in Dropbox or other cloud storage.
 - An urgent notification stays until you click it.
